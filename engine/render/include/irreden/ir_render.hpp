@@ -412,9 +412,9 @@ MouseTrixelPick getMouseTrixelPick();
 /// completions again, so a pick fetched separately can be older than this on
 /// OpenGL; compare against MouseTrixelPick::newestCompletedFrameId_ instead.
 std::uint64_t newestCompletedMouseTrixelPickFrameId();
-/// Writable image retained until this frame completes. The composite writes
-/// directly into it so publication adds no whole-frame GPU copy.
-Buffer *beginMouseTrixelPickImage();
+/// GPU-timeline copy of the current hover buffer, tagged with this frame's id
+/// and render-time cursor. Called after the final hover writer.
+void publishMouseTrixelPick(Buffer *hoverBuffer);
 /// Entity id of the voxel under the mouse cursor, read from the entity-id GPU texture.
 IREntity::EntityId getEntityIdAtMouseTrixel();
 /// @}
