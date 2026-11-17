@@ -109,6 +109,7 @@ MouseTrixelPick resolveServedPick(
     result.newestCompletedFrameId_ = history.newestFrameId();
     return result;
 }
+
 } // namespace IRRender
 
 #endif /* PRESENTED_PICK_H */

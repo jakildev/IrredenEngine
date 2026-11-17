@@ -343,15 +343,15 @@ bool RenderManager::takeMouseTrixelPickQuery(
 MouseTrixelPick RenderManager::mouseTrixelPick() {
     drainCompletedMouseTrixelPicks();
     const ivec2 currentCursor = IRRender::mouseMainFramebufferPixel();
-    MouseTrixelPick result = resolvePresentedPick(
-        m_presentedPickHistory.served(m_presentedPickPreviousCompletedFault),
+    MouseTrixelPick result = resolveServedPick(
+        m_presentedPickHistory,
+        m_presentedPickPreviousCompletedFault,
         currentCursor,
         [](IREntity::EntityId entity) {
             return IREntity::entityExists(entity) &&
                    !IREntity::getEntityManager().isMarkedForDeletion(entity);
         }
     );
-    result.newestCompletedFrameId_ = m_presentedPickHistory.newestFrameId();
     IRInput::InputManager &input = IRInput::getInputManager();
     if (result.stale_ && input.currentEvent() == IRTime::Events::INPUT &&
         input.inputTick() != m_lastStalePickInputTick) {
