@@ -156,6 +156,10 @@ else
     # would compare equal forever and silently pretend the check was running.
     fleet_surface_hash() { return 1; }
     fleet_reload_gate() { return 1; }
+    # The singleton lock refuses rather than falling back to the external
+    # `mkdir`, which is not exclusive under uutils coreutils.
+    fleet_mkdir_excl() { return 1; }
+    FLEET_MKDIR_EXCL_MISSING=1
     # Unreachable in practice (fleet_parse_target refuses above, so no lane
     # reaches the pre-claim) — but this branch's contract is to define every
     # symbol the rest of the script names, and set -u would abort on it.
@@ -4402,12 +4406,15 @@ write_pid_file() {
 }
 
 acquire_dispatcher_lock() {
-    # Portable single-instance guard. mkdir is atomic on every POSIX
-    # filesystem (Linux + macOS) and doesn't require flock (which is
-    # not present on macOS by default). The lock-dir's pid file lets
-    # us recover from a crashed previous instance that left the
-    # directory behind.
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
+    # Portable single-instance guard: an exclusive directory create
+    # (fleet_mkdir_excl), which doesn't require flock (not present on
+    # macOS by default). The lock-dir's pid file lets us recover from a
+    # crashed previous instance that left the directory behind.
+    if [[ -n "${FLEET_MKDIR_EXCL_MISSING:-}" ]]; then
+        log "fleet-common.sh missing at boot; refusing the singleton lock rather than running unlocked"
+        return 1
+    fi
+    if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
         printf '%d\n' "$$" >"$LOCK_DIR/pid"
         return 0
     fi
@@ -4429,7 +4436,7 @@ acquire_dispatcher_lock() {
     fi
     log "stale lock dir found (owner pid=${owner_pid:-?} not running); removing"
     rm -rf "$LOCK_DIR"
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
+    if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
         printf '%d\n' "$$" >"$LOCK_DIR/pid"
         return 0
     fi

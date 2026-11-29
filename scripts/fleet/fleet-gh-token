@@ -17,7 +17,7 @@
 # expiry. A token is served from cache until fewer than
 # STALE_MARGIN_SECONDS remain (~55 effective minutes out of the 1h
 # installation-token lifetime), so repeat callers within that window pay a
-# single JSON read, not a mint. On a cache miss, mints under a mkdir lock
+# single JSON read, not a mint. On a cache miss, mints under a directory lock
 # (shared across every fleet process on this host) with a post-lock cache
 # re-check, so concurrent panes near expiry mint once, not once each.
 #
@@ -112,29 +112,42 @@ if _cached_token; then
     exit 0
 fi
 
-# Stale or missing — mint under a lock. mkdir is atomic on every POSIX
-# filesystem (same idiom as fleet-dispatcher's acquire_dispatcher_lock), with
-# a bounded retry so concurrent panes near expiry queue behind the minter
-# instead of each racing their own curl call. The retry count is
-# env-overridable (default 50 × 0.2s ≈ 10s) so the contention path is
-# testable without a real ten-second wait.
+# Stale or missing — mint under a lock: fleet_mkdir_excl from the sibling
+# fleet-common.sh (the same primitive as fleet-dispatcher's
+# acquire_dispatcher_lock), with a bounded retry so concurrent panes near
+# expiry queue behind the minter instead of each racing their own curl call.
+# The retry count is env-overridable (default 50 × 0.2s ≈ 10s) so the
+# contention path is testable without a real ten-second wait.
+#
+# Sourced only here, past both cache-hit exits, because the gh shim runs this
+# on every call. A missing library refuses the lock at once — straight to the
+# not-acquired fallback, never the retry loop and never the external `mkdir`.
+_fleet_common="$(dirname "${BASH_SOURCE[0]}")/fleet-common.sh"
+if [[ -f "$_fleet_common" ]]; then
+    # shellcheck source=/dev/null
+    source "$_fleet_common"
+fi
+unset _fleet_common
 lock_acquired=0
 lock_max_tries="${FLEET_GH_TOKEN_LOCK_TRIES:-50}"
-for _ in $(seq 1 "$lock_max_tries"); do
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-        lock_acquired=1
-        break
-    fi
-    owner_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-    if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
-        rm -rf "$LOCK_DIR"
-        continue
-    fi
-    sleep 0.2
-done
+if declare -F fleet_mkdir_excl >/dev/null; then
+    for _ in $(seq 1 "$lock_max_tries"); do
+        if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
+            lock_acquired=1
+            break
+        fi
+        owner_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+        if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
+            rm -rf "$LOCK_DIR"
+            continue
+        fi
+        sleep 0.2
+    done
+fi
 
 if (( ! lock_acquired )); then
-    # Another process is minting and hasn't released in ~10s — fall back to
+    # Another process is minting and hasn't released in ~10s, or the lock
+    # primitive is missing — fall back to
     # whatever's cached (any token still within its real 1h validity, even if
     # inside the stale margin) rather than blocking the caller indefinitely.
     _cached_token 0 || true

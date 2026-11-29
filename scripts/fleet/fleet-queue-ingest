@@ -64,13 +64,25 @@ log() {
         | tee -a "$LOG_FILE" >&2
 }
 
-# Directory-based lockfile (atomic on POSIX). Concurrent same-host runs
-# would only waste API budget (gh issue edit --add-label is idempotent),
-# but the seen-hash invalidation below matters: without it, scout writes
-# the seen-hash before the spawn returns, so a lock-bailed spawn silently
-# consumes the projection-change signal and approved issues can strand
-# until the hash is manually deleted.
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+# Directory-based lockfile (fleet_mkdir_excl from the sibling fleet-common.sh).
+# Concurrent same-host runs would only waste API budget (gh issue edit
+# --add-label is idempotent), but the seen-hash invalidation below matters:
+# without it, scout writes the seen-hash before the spawn returns, so a
+# lock-bailed spawn silently consumes the projection-change signal and approved
+# issues can strand until the hash is manually deleted. A missing library
+# refuses the run the same way rather than falling back to the external `mkdir`.
+_fleet_common="$(dirname "${BASH_SOURCE[0]}")/fleet-common.sh"
+if [[ -f "$_fleet_common" ]]; then
+    # shellcheck source=/dev/null
+    source "$_fleet_common"
+fi
+unset _fleet_common
+if ! declare -F fleet_mkdir_excl >/dev/null; then
+    log "fleet-common.sh missing beside fleet-queue-ingest; refusing to run unlocked"
+    rm -f "$HOME/.fleet/state/seen-hashes/queue-manager-ingest" || true
+    exit 1
+fi
+if ! fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
     log "another fleet-queue-ingest is running; exiting"
     rm -f "$HOME/.fleet/state/seen-hashes/queue-manager-ingest" || true
     exit 0

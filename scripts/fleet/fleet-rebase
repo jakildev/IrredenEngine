@@ -101,6 +101,12 @@ if [[ -f "$FLEET_LIB_DIR/fleet-net.sh" ]]; then
     # shellcheck source=/dev/null
     source "$FLEET_LIB_DIR/fleet-net.sh"
 fi
+# fleet_mkdir_excl for the rebase lock. A missing lib leaves it undefined and
+# acquire_lock refuses (fail closed), never falling back to external `mkdir`.
+if [[ -f "$FLEET_LIB_DIR/fleet-common.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "$FLEET_LIB_DIR/fleet-common.sh"
+fi
 
 DRY_RUN=0
 REARM=0
@@ -222,7 +228,7 @@ export FLEET_REBASE_SKIP_RE="$SKIP_LABEL_RE"
 RETIRED_PATH_RE='^\.fleet/plans/'
 
 # Serialization: a second fleet-rebase against the same scratch worktree
-# would corrupt an in-flight rebase. mkdir is the atomic lock; the pid
+# would corrupt an in-flight rebase. fleet_mkdir_excl is the atomic lock; the pid
 # file lets us break a stale lock left by a SIGKILL/host crash (which
 # skips the EXIT trap) — without the break, a dead lock would silently
 # eat every future merger trigger.
@@ -247,7 +253,11 @@ stamp_lock_holder() {
 }
 
 acquire_lock() {
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
+    if ! declare -F fleet_mkdir_excl >/dev/null; then
+        log "fleet-common.sh missing from $FLEET_LIB_DIR; refusing the rebase lock rather than running unlocked"
+        return 1
+    fi
+    if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
         stamp_lock_holder
         return 0
     fi
@@ -256,7 +266,7 @@ acquire_lock() {
     if [[ -z "$holder" ]] || ! kill -0 "$holder" 2>/dev/null; then
         log "breaking stale lock (holder pid '${holder:-unknown}' not running)"
         rm -rf "$LOCK_DIR"
-        if mkdir "$LOCK_DIR" 2>/dev/null; then
+        if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
             stamp_lock_holder
             return 0
         fi

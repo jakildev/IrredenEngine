@@ -389,9 +389,40 @@ fleet_release_assignment() {
     fi
 }
 
+# fleet_mkdir_excl <path> — the exclusive-create primitive behind every fleet
+# directory mutex. Exit 0 only when THIS call created <path>; nonzero, with the
+# directory untouched, on contention or any other create failure (missing
+# python3 included, so a broken host fails closed rather than unlocked).
+#
+# Deliberately not the external `mkdir` utility: uutils coreutils (Ubuntu
+# 26.04's default /usr/bin/mkdir) can report success to both of two concurrent
+# creators of one path. Python's os.mkdir is the bare mkdir(2) call, which the
+# kernel makes exclusive, and it applies the caller's umask exactly as
+# mkdir(1) does. Locks stay directories (not noclobber files, not flock, which
+# macOS lacks) because callers keep owner tokens and holder pids inside them.
+# The path travels via argv so MSYS converts it on native Windows.
+# tests/test_fleet_mkdir_excl.sh races it and ratchets every production caller.
+fleet_mkdir_excl() {
+    if (( $# != 1 )) || [[ -z "$1" ]]; then
+        echo "fleet_mkdir_excl: expected exactly one non-empty path" >&2
+        return 2
+    fi
+    python3 -c '
+import os, sys
+try:
+    os.mkdir(sys.argv[1])
+except FileExistsError:
+    sys.exit(1)
+except OSError as e:
+    sys.stderr.write("fleet_mkdir_excl: %s\n" % e)
+    sys.exit(1)
+' "$1"
+}
+
 # fleet_install_maybe_refresh [main-clone-root] — the guarded entry point both
 # hooks call. Stale-check first (sub-ms common path); if stale, take an atomic
-# mkdir-lock (same primitive fleet-claim uses; NOT flock, absent on macOS) so
+# directory lock (fleet_mkdir_excl, the primitive fleet-claim uses; NOT flock,
+# absent on macOS) so
 # concurrent pane dispatches don't race install.sh's `ln -sf` + stamp, re-check
 # under the lock (double-checked locking — a peer may have just refreshed), and
 # refresh. Never blocks dispatch: a crashed lock holder is stolen after 1 min,
@@ -405,7 +436,7 @@ fleet_install_maybe_refresh() {
     local wait_max="${FLEET_INSTALL_WAIT_MAX:-12}"
     mkdir -p "$(dirname "$lock")" 2>/dev/null || true
     local waited=0
-    while ! mkdir "$lock" 2>/dev/null; do
+    while ! fleet_mkdir_excl "$lock" 2>/dev/null; do
         # Steal a lock a crashed holder left behind (install.sh finishes in a
         # couple seconds, so >1 min old means the holder died).
         if [[ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; then

@@ -195,4 +195,26 @@ for arg in --help -h bogus; do
     assert_no_path "$CURL_STUB_ARGS" "arg '$arg' -> no mint"
 done
 
+# --- Case 9: no fleet-common.sh beside the script -> refuses the lock at once ---
+# A lone copy cannot load fleet_mkdir_excl. It must skip the 50 x 0.2 s retry
+# loop entirely (default tries left in force), serve the still-valid cache, and
+# never mint unlocked.
+sd="$TMPROOT/s9"; mkdir -p "$sd" "$TMPROOT/lone"
+cp "$GHT" "$TMPROOT/lone/fleet-gh-token"
+export CURL_STUB_ARGS="$TMPROOT/args_c9"
+export CURL_STUB_BODY='{"token":"ghs_SHOULDNOTMINT3","expires_at":"2099-01-01T00:00:00Z"}'
+write_cache "$sd" "ghs_NOLIB" 100             # inside margin but still real-valid
+rm -f "$CURL_STUB_ARGS"
+GHT_REPO="$GHT"; GHT="$TMPROOT/lone/fleet-gh-token"
+started=$SECONDS
+set +e; out=$(run_ght "$sd" 2>/dev/null); rc=$?; set -e
+elapsed=$((SECONDS - started))
+GHT="$GHT_REPO"
+assert_eq "$out" "ghs_NOLIB" "no lock primitive -> serves still-valid cache"
+assert_eq "$rc" "0" "no lock primitive -> exit 0"
+assert_no_path "$CURL_STUB_ARGS" "no lock primitive -> no unlocked mint"
+assert_no_path "$sd/gh-app-token.lock" "no lock primitive -> no lock directory created"
+(( elapsed < 5 )) && ok "no lock primitive -> skips the retry loop (${elapsed}s)" \
+    || bad "no lock primitive -> took ${elapsed}s (retry loop ran)"
+
 summarize "fleet-gh-token tests"
