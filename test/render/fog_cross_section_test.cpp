@@ -442,10 +442,24 @@ TEST(FogCrossSectionShaderParity, StageOneDropExpressionsAreIdenticalAcrossBacke
     EXPECT_EQ(gridBranch.find("RevealZ"), std::string::npos)
         << "the non-detached single-canvas drop must be z-free: " << gridBranch;
 
-    const std::string glslPerAxis =
-        extractSpan(glsl, "perAxisRoute != 0) {", "if (!fogWholeBodyExempt", "return;");
-    const std::string metalPerAxis =
-        extractSpan(metal, "perAxisRoute != 0) {", "if (!fogWholeBodyExempt", "return;");
+    // The per-axis drop is the first BODY-exempt guard after the exemption is
+    // declared, and it must open inside the `#if IR_PER_AXIS_PASS` block that
+    // directly follows that declaration — otherwise the span would be some
+    // other route's guard.
+    const std::string exemptDecl = "const bool fogWholeBodyExempt";
+    const std::string perAxisGuard = "if (!fogWholeBodyExempt";
+    for (const std::string *source : {&glsl, &metal}) {
+        const std::string preamble = extractSpan(*source, exemptDecl, exemptDecl, perAxisGuard);
+        ASSERT_FALSE(preamble.empty()) << "BODY-exempt declaration or guard not found";
+        EXPECT_NE(preamble.find("#if IR_PER_AXIS_PASS"), std::string::npos)
+            << "the first BODY-exempt guard is no longer the per-axis drop: " << preamble;
+        for (const char *directive : {"#else", "#endif"}) {
+            EXPECT_EQ(preamble.find(directive), std::string::npos)
+                << "the per-axis block closes before its drop: " << preamble;
+        }
+    }
+    const std::string glslPerAxis = extractSpan(glsl, exemptDecl, perAxisGuard, "return;");
+    const std::string metalPerAxis = extractSpan(metal, exemptDecl, perAxisGuard, "return;");
     ASSERT_FALSE(glslPerAxis.empty()) << "per-axis drop not found in GLSL";
     ASSERT_FALSE(metalPerAxis.empty()) << "per-axis drop not found in MSL";
     EXPECT_EQ(normalizeKernelMath(glslPerAxis), normalizeKernelMath(metalPerAxis))
@@ -731,25 +745,26 @@ TEST(FogCrossSectionShaderParity, OverflowFogClassEncodingIsIdenticalAcrossBacke
         glslStage,
         "const uint fogClassByte",
         "const uint fogClassByte",
-        ";\n        overflowAppendTap"
+        "overflowAppendTap("
     );
     const std::string metalAppend = extractSpan(
         metalStage,
         "const uint fogClassByte",
         "const uint fogClassByte",
-        ";\n        overflowAppendTap"
+        "overflowAppendTap("
     );
     ASSERT_FALSE(glslAppend.empty()) << "overflow fog class append not found in GLSL";
     ASSERT_FALSE(metalAppend.empty()) << "overflow fog class append not found in MSL";
-    EXPECT_EQ(normalizeKernelMath(glslAppend), normalizeKernelMath(metalAppend));
+    const std::string glslAppendMath = normalizeKernelMath(glslAppend);
+    EXPECT_EQ(glslAppendMath, normalizeKernelMath(metalAppend));
     EXPECT_NE(
-        glslAppend.find(
-            "encodeFogOverflowClassByte(\n            fogWholeBodyExempt, "
-            "(voxels[voxelIndex].reserved >> 4u) & 0xFFu"
+        glslAppendMath.find(
+            "encodeFogOverflowClassByte(fogWholeBodyExempt, "
+            "(voxels[voxelIndex].reserved >> 4u) & 0xFFu)"
         ),
         std::string::npos
     ) << "overflow class byte must carry the BODY bit and the reserved-word factor: "
-      << glslAppend;
+      << glslAppendMath;
 
     const std::string glslOverflow = readShaderSource(kGlslFogOverflowPath);
     const std::string metalOverflow = readShaderSource(kMetalFogOverflowPath);
