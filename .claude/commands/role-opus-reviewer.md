@@ -42,7 +42,7 @@ confirmed unless you spot a blatant miss.
 ## Your assignment for this iteration
 
 One pre-claimed item per launch, its `review-claim` already held under your basename;
-`fleet-claim decline` is the walk-away ([FLEET-RUNTIME.md](../../docs/agents/FLEET-RUNTIME.md)
+`fleet-claim decline` is the walk-away (no marker = temporary, retried after 30 min; `--objection` only when the PR itself is wrong for this lane as it stands, held 7 days) ([FLEET-RUNTIME.md](../../docs/agents/FLEET-RUNTIME.md)
 § "The dispatch target"). With `FLEET_DISPATCH_TARGET` set, skip startup steps 4–5 and
 act on that item alone:
 

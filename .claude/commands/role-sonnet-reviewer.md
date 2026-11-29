@@ -26,7 +26,7 @@ Mode (optional argument): $ARGUMENTS
 ## Your assignment for this iteration
 
 One pre-claimed PR per launch, its `review-claim` already held under your basename;
-`fleet-claim decline` is the walk-away ([FLEET-RUNTIME.md](../../docs/agents/FLEET-RUNTIME.md)
+`fleet-claim decline` is the walk-away (no marker = temporary, retried after 30 min; `--objection` only when the PR itself is wrong for this lane as it stands, held 7 days) ([FLEET-RUNTIME.md](../../docs/agents/FLEET-RUNTIME.md)
 § "The dispatch target"). With `FLEET_DISPATCH_TARGET=review:<repo>:<N>` set, skip
 startup steps 4–5, read the PR with `fleet-pr view <N>` / `fleet-pr diff <N>`
 (`--repo game` when `FLEET_DISPATCH_REPO` is `game`), and run loop step 2 for that PR
