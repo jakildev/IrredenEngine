@@ -47,7 +47,7 @@ PR #`FLEET_DISPATCH_NUMBER` alone: apply step 3's candidate rule and skip set to
 PR live (`gh pr view <N> --json mergeable,labels`), skip the candidate scan (steps 2
 and 4) and the other repo's pass; `FLEET_DISPATCH_REPO` `game` takes the § Game-repo
 pass substitutions. A target that fails step 3 is the walk-away:
-`fleet-claim decline merge <N> <basename> --reason "<why>"` (`--repo game` before the
+`fleet-claim decline merge <N> <basename> --reason "<why>"` (no marker: a step-3 miss is temporary; `--repo game` before the
 subcommand for game). Unset (a manual `/role-merger`, a `dry-run` boot): the discovery
 flow below.
 

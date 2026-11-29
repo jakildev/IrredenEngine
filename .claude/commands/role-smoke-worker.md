@@ -45,7 +45,7 @@ Mode (optional argument): $ARGUMENTS
 ## Your assignment for this iteration
 
 One pre-claimed PR per launch, its `review-claim` already held under your basename;
-`fleet-claim decline` is the walk-away ([FLEET-RUNTIME.md](../../docs/agents/FLEET-RUNTIME.md)
+`fleet-claim decline` is the walk-away (no marker = temporary, retried after 30 min; `--objection` only when the PR itself is wrong for this lane as it stands, held 7 days) ([FLEET-RUNTIME.md](../../docs/agents/FLEET-RUNTIME.md)
 § "The dispatch target"). With `FLEET_DISPATCH_TARGET=smoke:<repo>:<N>` set (the
 dispatcher only elects PRs whose pending label names this host), skip startup steps 5–6
 and loop step 1 and go from step 0 to step 2 with `<N>` = `FLEET_DISPATCH_NUMBER` and
@@ -127,7 +127,7 @@ One smoke run per invocation.
      `gh pr comment <N> --repo jakildev/IrredenEngine --body "Cross-host smoke on <host>: environment failure, not a PR failure — <one-line symptom>. Log excerpt: <lines>. Smoke label left on; no verdict."`
      then `fleet-claim decline smoke <N> <basename> --reason "<symptom>"` (game:
      `fleet-claim --repo game decline …`) — the decline releases the claim and posts the
-     `declined:` record, so a recurrence reads as a host issue — then step 6's reset
+     `declined:` record with no marker (an ENV-FAIL is a host condition, so it stays temporary), so a recurrence reads as a host issue — then step 6's reset
      (skip its `review-release`; the decline already released).
 6. Release and reset, always (game: `--repo game` on the release, and reset the game
    twin — `git -C ~/src/IrredenEngine/creations/game/.claude/worktrees/<basename> checkout -B claude/game-<basename>-scratch origin/master`
