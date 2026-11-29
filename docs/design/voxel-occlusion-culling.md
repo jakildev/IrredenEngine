@@ -69,9 +69,12 @@ NONE chunk pass. None of these switches changes the source-face sun baker.
 voxel indices are counted with an atomic seen-bitset and read back only after
 the producer submission completes. It is excluded from performance runs.
 
-The IRPerfGrid manifest requires on/off identity against existing references
-for NONE, FULL and POSITION_ONLY. `--occlusion-motion` captures each changed
-pose on its **first rendered frame**, including small pans, zoom changes, a
+The IRPerfGrid manifest requires on/off identity in NONE, FULL and POSITION_ONLY.
+NONE and POSITION_ONLY use the existing references; FULL uses separate `full_*`
+labels captured with culling disabled, because its subdivided pan poses differ
+from NONE even without the cull. Existing reference images are unchanged.
+`--occlusion-motion` captures each changed pose on its **first rendered frame**,
+including small pans, zoom changes, a
 large jump and all four cardinal snaps. Its paired captures must be byte
 identical; normal settled references cannot prove that property.
 `occlusion-fire-verify.py` independently requires positive marginal rejection

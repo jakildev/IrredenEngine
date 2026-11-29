@@ -84,20 +84,88 @@ beside the replaced occlusion comment. Retaining the accurate common comment
 prefix allows both shader bodies to three-way merge while retaining both
 mechanisms. The full publication overlap gate still needs a final-head run.
 
+## Current-master identity replay (2026-11-29)
+
+Source `5fde2b038d5670c10d5343134adc7a2950cb816e` replays the prototype on
+`c8891cc956d8e6e7238f6d074f4bc93ef38fb180`. The merged per-axis dispatch
+helper and current-frame occlusion function both remain present. The rebased
+tree equals the independent three-way merge tree. Runtime: Codex,
+GPT-6 Astra; host: Apple M4 Max, macOS, Metal, Debug.
+
+The architect's subsequent same-host base/off/on control established that
+FULL needs its own reference labels. Seven new `full_*` references were
+captured on this rebased source with the cull disabled; no existing PNG was
+replaced. The static-cycle reference repair is already in the new base.
+The settled command was:
+
+```sh
+fleet-jobs start render-verify --name 4955-settled -- --target IRPerfGrid --no-build
+```
+
+Terminal wait: `20261129T224727Z-render-verify-961953 succeeded exit=0`.
+**All 63 checks pass at 100% match, max delta 0**, including NONE, FULL,
+POSITION_ONLY, the NONE chunk-only arm, and both static-cycle arms.
+
+Each mode also ran both arms of the following capture, with `MODE` expanded
+to `none`, `full`, or `position_only` and `CULL` expanded to
+`--no-occlusion-cull` or `--occlusion-cull`:
+
+```sh
+fleet-run IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-freeze --subdivision-mode MODE --occlusion-motion CULL
+```
+
+All six launches exited 0 with `RESULT=CLEAN`. All **36 on/off PNG pairs are
+byte-identical**: twelve poses per mode, including the first frame after the
+large jump, zoom changes and cardinal snaps. The full-frame contact sheet
+was visually inspected. Frames are 2560×1440 for a 1280×720 canvas.
+`metal-motion-2026-11-29.json` records every SHA-256 pair;
+`metal-identity-2026-11-29-logs.tar.gz` retains the six capture logs, settled
+verifier log and terminal job records. Debug IRPerfGrid binary SHA-256:
+`154d9da1fcabb6988aad74f87868589250da1db0b13d58332f9a1e5e22fa4060`.
+
+The Debug build jobs `20261129T222955Z-build-53fd55`,
+`20261129T224741Z-build-91de31`, and `20261129T225201Z-build-ad41a7`, plus
+Release IRPerfGrid job `20261129T225003Z-build-046def`, all reached terminal
+`succeeded exit=0`. Six focused native census/compact tests passed with no
+skips. The fire harness's 17 unit tests and render harness's 127 unit tests
+passed. Shader parity, standalone headers, Metal registry, GLSL validation
+and affected-script Ruff checks passed. These do not replace native fire or
+performance acceptance.
+
+Two later operations were blocked:
+
+```sh
+python3 scripts/occlusion-fire-verify.py --no-build
+```
+
+The first arm waited through the 600-second benchmark queue bound, then
+returned `QUIET-REFUSED 896d1d39-4670-415a-987a-76e661a1e2ae pid=50166
+state=busy age=3444s`, `QUIET=refused`, and
+`RESULT=HOST-NOT-QUIET exe=IRPerfGrid exit=75`; the verifier exited 1.
+That witness belongs to another worker. This establishes no fire result.
+
+```sh
+fleet-jobs start render-verify --name 4955-defaults -- --all --json-out /private/tmp/fleet-pool-4/4955/default-render-results.json
+```
+
+The fleet job policy rejected the output path with exit 2:
+`fleet-jobs: --json-out value '/private/tmp/fleet-pool-4/4955/default-render-results.json' is not allowed`.
+No job was created and this blocked operation was not retried.
+
 ## Remaining native validation
 
-The display slept before image verification. Detached job
+Earlier, on November 16, the display slept before image verification. Detached job
 `20261116T153050Z-render-verify-3f76d6` and the post-wake-attempt job
 `20261116T153144Z-render-verify-f66495` both exited 69 before capture:
 `CoreGraphics online=1 awake=0 NSScreen=1; the engine will discover 0 monitors`.
-No reference image was updated. Wake and unlock the Aqua display before
-resuming. Headless Metal kernel tests do run on this host.
+No reference image was updated by those attempts. The November 29 captures
+ran with the Aqua display awake; the former display block is resolved.
 
-Pending: resolve the current-master identity failures above, every first-frame
-motion on/off pair, all-mode positive fire and its negative control, all five
+The November 29 replay resolves the settled and first-frame motion identity
+gates. Pending: all-mode positive fire and its negative control, the remaining
 default render target sets, light/cull/feeder verifiers, final million admission,
-and the paired timing/no-regression controls. The legacy post-raster Hi-Z
-builder still repeats pyramid work and needs measurement during optimization;
-its binding effects are also a candidate to investigate for the rotated rows,
-not an established cause. OpenGL native coverage remains pending on its own
-host (#3544, confirmed open on 2026-11-17).
+and all five interleaved timing/no-regression pairs for each required scene.
+The legacy post-raster Hi-Z builder still repeats pyramid work and needs
+measurement during optimization. The prototype remains WIP; no performance
+acceptance is claimed. OpenGL native coverage remains pending on its own host
+(#3544, confirmed open on 2026-11-29).
