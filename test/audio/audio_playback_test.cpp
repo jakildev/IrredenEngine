@@ -2,11 +2,23 @@
 
 #include <irreden/audio/audio_playback.hpp>
 
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <thread>
+
 // Regression for the AudioPlayback graceful-degradation contract.
 // On headless CI (no audio device, ma_engine_init fails) every play* call must
 // return kInvalidSoundHandle and every setter must be a no-op — never a crash.
 // On a dev machine the same no-crash invariant holds for bad file paths and
 // kInvalidSoundHandle-valued handles.
+//
+// The transport suite plays a generated tone on the silent output (miniaudio's
+// null backend), which runs the mixer in real time with no hardware. Its
+// tolerances are sized for a loaded CI runner, not a quiet desktop.
 
 namespace {
 
@@ -42,11 +54,24 @@ TEST_F(AudioPlaybackTest, PlaySoundAtBadPathReturnsInvalidHandle) {
     EXPECT_EQ(h, kInvalidSoundHandle);
 }
 
+TEST_F(AudioPlaybackTest, PrepareMusicBadPathReturnsInvalidHandle) {
+    EXPECT_EQ(playback.prepareMusic("/irreden_test_audio_nonexistent.ogg"), kInvalidSoundHandle);
+}
+
 TEST_F(AudioPlaybackTest, InvalidHandleOpsDoNotCrash) {
     EXPECT_NO_FATAL_FAILURE(playback.stop(kInvalidSoundHandle));
     EXPECT_NO_FATAL_FAILURE(playback.setSoundVolume(kInvalidSoundHandle, 0.5f));
     EXPECT_NO_FATAL_FAILURE(playback.fadeIn(kInvalidSoundHandle, 100u));
     EXPECT_NO_FATAL_FAILURE(playback.fadeOut(kInvalidSoundHandle, 100u));
+}
+
+TEST_F(AudioPlaybackTest, InvalidHandleTransportDegrades) {
+    EXPECT_NO_FATAL_FAILURE(playback.start(kInvalidSoundHandle));
+    EXPECT_NO_FATAL_FAILURE(playback.pause(kInvalidSoundHandle));
+    EXPECT_NO_FATAL_FAILURE(playback.seek(kInvalidSoundHandle, 1.0));
+    EXPECT_EQ(playback.position(kInvalidSoundHandle), std::nullopt);
+    EXPECT_EQ(playback.duration(kInvalidSoundHandle), std::nullopt);
+    EXPECT_FALSE(playback.isPlaying(kInvalidSoundHandle));
 }
 
 TEST_F(AudioPlaybackTest, GlobalSettersDoNotCrash) {
@@ -62,6 +87,216 @@ TEST_F(AudioPlaybackTest, TickPlaybackDoesNotCrash) {
     for (int i = 0; i < 10; ++i) {
         EXPECT_NO_FATAL_FAILURE(playback.tickPlayback());
     }
+}
+
+using Clock = std::chrono::steady_clock;
+
+constexpr int kToneSampleRate = 48000;
+constexpr double kToneSeconds = 2.0;
+
+void writeLittleEndian(std::ofstream &out, std::uint32_t value, int bytes) {
+    for (int i = 0; i < bytes; ++i) {
+        out.put(static_cast<char>((value >> (8 * i)) & 0xFFu));
+    }
+}
+
+// A mono 16-bit PCM `.wav` of a square tone, @p seconds long.
+std::filesystem::path writeToneWav(const std::string &name, double seconds) {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / name;
+    const auto frames = static_cast<std::uint32_t>(seconds * kToneSampleRate);
+    const std::uint32_t dataBytes = frames * 2u;
+    std::ofstream out(path, std::ios::binary);
+    out.write("RIFF", 4);
+    writeLittleEndian(out, 36u + dataBytes, 4);
+    out.write("WAVEfmt ", 8);
+    writeLittleEndian(out, 16u, 4);
+    writeLittleEndian(out, 1u, 2);
+    writeLittleEndian(out, 1u, 2);
+    writeLittleEndian(out, static_cast<std::uint32_t>(kToneSampleRate), 4);
+    writeLittleEndian(out, static_cast<std::uint32_t>(kToneSampleRate) * 2u, 4);
+    writeLittleEndian(out, 2u, 2);
+    writeLittleEndian(out, 16u, 2);
+    out.write("data", 4);
+    writeLittleEndian(out, dataBytes, 4);
+    constexpr std::uint32_t kHalfPeriodFrames = kToneSampleRate / 880;
+    for (std::uint32_t frame = 0; frame < frames; ++frame) {
+        const bool high = (frame / kHalfPeriodFrames) % 2u == 0u;
+        writeLittleEndian(out, high ? 0x1000u : 0xF000u, 2);
+    }
+    return path;
+}
+
+double secondsSince(Clock::time_point start) {
+    return std::chrono::duration<double>(Clock::now() - start).count();
+}
+
+void sleepMs(int milliseconds) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+}
+
+class AudioPlaybackTransportTest : public ::testing::Test {
+  protected:
+    static void SetUpTestSuite() {
+        s_tonePath = writeToneWav("irreden_audio_transport_tone.wav", kToneSeconds);
+    }
+    static void TearDownTestSuite() {
+        std::filesystem::remove(s_tonePath);
+    }
+
+    SoundHandle prepareTone(bool loop = false) {
+        return playback.prepareMusic(s_tonePath.string(), 1.0f, loop);
+    }
+
+    double positionOf(SoundHandle handle) {
+        const std::optional<double> seconds = playback.position(handle);
+        EXPECT_TRUE(seconds.has_value());
+        return seconds.value_or(-1.0);
+    }
+
+    inline static std::filesystem::path s_tonePath;
+    AudioPlayback playback{PlaybackOutput::SILENT};
+};
+
+TEST_F(AudioPlaybackTransportTest, SilentOutputRunsTheMixer) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.start(handle);
+    sleepMs(200);
+    EXPECT_GT(positionOf(handle), 0.05);
+}
+
+TEST_F(AudioPlaybackTransportTest, PreparedSoundHoldsAtZero) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    EXPECT_EQ(positionOf(handle), 0.0);
+    EXPECT_FALSE(playback.isPlaying(handle));
+    const std::optional<double> length = playback.duration(handle);
+    ASSERT_TRUE(length.has_value());
+    EXPECT_NEAR(*length, kToneSeconds, 0.001);
+    sleepMs(200);
+    playback.tickPlayback();
+    EXPECT_EQ(positionOf(handle), 0.0);
+    EXPECT_FALSE(playback.isPlaying(handle));
+}
+
+TEST_F(AudioPlaybackTransportTest, PositionFollowsRealTime) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    const Clock::time_point started = Clock::now();
+    playback.start(handle);
+    sleepMs(300);
+    const double elapsed = secondsSince(started);
+    EXPECT_NEAR(positionOf(handle), elapsed, 0.1);
+    EXPECT_TRUE(playback.isPlaying(handle));
+}
+
+TEST_F(AudioPlaybackTransportTest, PositionIsContinuous) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.start(handle);
+    sleepMs(50);
+    double previous = positionOf(handle);
+    int lower = 0;
+    int higher = 0;
+    for (int i = 0; i < 200; ++i) {
+        sleepMs(1);
+        const double current = positionOf(handle);
+        lower += current < previous ? 1 : 0;
+        higher += current > previous ? 1 : 0;
+        previous = current;
+    }
+    EXPECT_EQ(lower, 0);
+    EXPECT_GE(higher, 150);
+}
+
+TEST_F(AudioPlaybackTransportTest, PositionIsIndependentOfTheReader) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.start(handle);
+    sleepMs(100);
+    const double before = positionOf(handle);
+    sleepMs(500);
+    EXPECT_NEAR(positionOf(handle) - before, 0.5, 0.1);
+}
+
+TEST_F(AudioPlaybackTransportTest, PauseHoldsAndResumes) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.start(handle);
+    sleepMs(300);
+    playback.pause(handle);
+    const double paused = positionOf(handle);
+    EXPECT_GT(paused, 0.0);
+    EXPECT_FALSE(playback.isPlaying(handle));
+    sleepMs(150);
+    playback.tickPlayback();
+    EXPECT_EQ(positionOf(handle), paused);
+    EXPECT_FALSE(playback.isPlaying(handle));
+
+    playback.start(handle);
+    EXPECT_TRUE(playback.isPlaying(handle));
+    const double resumed = positionOf(handle);
+    EXPECT_GE(resumed, paused);
+    EXPECT_LE(resumed, paused + 0.05);
+    sleepMs(100);
+    EXPECT_GT(positionOf(handle), paused + 0.03);
+}
+
+TEST_F(AudioPlaybackTransportTest, SeekIsReadBackAndFollowed) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.start(handle);
+    sleepMs(100);
+    playback.pause(handle);
+    playback.seek(handle, 1.0);
+    EXPECT_NEAR(positionOf(handle), 1.0, 0.001);
+
+    playback.start(handle);
+    sleepMs(50);
+    playback.seek(handle, 0.5);
+    sleepMs(100);
+    const double followed = positionOf(handle);
+    EXPECT_GE(followed, 0.5);
+    EXPECT_LE(followed, 0.75);
+
+    playback.pause(handle);
+    playback.seek(handle, 10.0);
+    EXPECT_NEAR(positionOf(handle), kToneSeconds, 0.001);
+    playback.seek(handle, -1.0);
+    EXPECT_EQ(positionOf(handle), 0.0);
+}
+
+TEST_F(AudioPlaybackTransportTest, FinishedSoundIsReaped) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.seek(handle, kToneSeconds - 0.05);
+    playback.start(handle);
+    sleepMs(300);
+    playback.tickPlayback();
+    EXPECT_EQ(playback.position(handle), std::nullopt);
+    EXPECT_EQ(playback.duration(handle), std::nullopt);
+    EXPECT_FALSE(playback.isPlaying(handle));
+}
+
+TEST_F(AudioPlaybackTransportTest, StaleHandleTransportDegrades) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.stop(handle);
+    EXPECT_NO_FATAL_FAILURE(playback.start(handle));
+    EXPECT_NO_FATAL_FAILURE(playback.pause(handle));
+    EXPECT_NO_FATAL_FAILURE(playback.seek(handle, 0.5));
+    EXPECT_EQ(playback.position(handle), std::nullopt);
+    EXPECT_EQ(playback.duration(handle), std::nullopt);
+    EXPECT_FALSE(playback.isPlaying(handle));
 }
 
 } // namespace

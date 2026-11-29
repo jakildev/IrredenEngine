@@ -1,0 +1,74 @@
+#include <gtest/gtest.h>
+
+#include <irreden/ir_audio.hpp>
+#include <irreden/ir_entity.hpp>
+#include <irreden/ir_system.hpp>
+#include <irreden/audio/audio_manager.hpp>
+#include <irreden/script/lua_script.hpp>
+
+#include <sol/sol.hpp>
+
+#include <string>
+
+// The Lua playback-transport surface: every function is on the IRAudio table,
+// and with no sound behind the handle the queries read nil / false and the
+// controls are no-ops, whether or not a playback device came up.
+
+namespace {
+
+class LuaAudioTransportTest : public ::testing::Test {
+  protected:
+    LuaAudioTransportTest()
+        : m_lua{}
+        , m_entity_manager{}
+        , m_system_manager{}
+        , m_audio_manager{} {
+        m_lua.bindLuaDrivenEcs();
+    }
+
+    bool luaBool(const char *expr) {
+        auto r = m_lua.lua().safe_script(std::string("return ") + expr, sol::script_pass_on_error);
+        return r.valid() && r.get<bool>();
+    }
+
+    IRScript::LuaScript m_lua;
+    IREntity::EntityManager m_entity_manager;
+    IRSystem::SystemManager m_system_manager;
+    IRAudio::AudioManager m_audio_manager;
+};
+
+TEST_F(LuaAudioTransportTest, TransportFunctionsAreBound) {
+    for (const char *name :
+         {"prepareMusic",
+          "startSound",
+          "pauseSound",
+          "seekSound",
+          "soundPosition",
+          "soundDuration",
+          "isSoundPlaying"}) {
+        EXPECT_TRUE(luaBool((std::string("type(IRAudio.") + name + ") == 'function'").c_str()))
+            << name;
+    }
+}
+
+TEST_F(LuaAudioTransportTest, InvalidHandleReadsNilAndFalse) {
+    auto r = m_lua.lua().safe_script(
+        R"(
+            IRAudio.startSound(0)
+            IRAudio.pauseSound(0)
+            IRAudio.seekSound(0, 1.5)
+            position = IRAudio.soundPosition(0)
+            length = IRAudio.soundDuration(0)
+            playing = IRAudio.isSoundPlaying(0)
+            prepared = IRAudio.prepareMusic("/irreden_test_audio_nonexistent.ogg")
+        )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(r.valid());
+    EXPECT_TRUE(luaBool("position == nil"));
+    EXPECT_TRUE(luaBool("length == nil"));
+    EXPECT_TRUE(luaBool("playing == false"));
+    EXPECT_TRUE(luaBool("prepared == 0"));
+}
+
+} // namespace

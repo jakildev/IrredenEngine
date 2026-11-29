@@ -226,6 +226,7 @@ add_executable(IrredenEngineTest
   script/lua_audio_midi_clock_test.cpp
   script/lua_audio_midi_observer_test.cpp
   script/lua_audio_monitor_test.cpp
+  script/lua_audio_transport_test.cpp
   script/lua_collision_bindings_test.cpp
   script/lua_collision_response_test.cpp
   script/lua_catalog_test.cpp
