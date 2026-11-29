@@ -1,7 +1,7 @@
 {
   "cpu": {
     "cores": 2,
-    "mhz": 3445,
+    "mhz": 3110,
     "model": "Intel(R) Xeon(R) 6975P-C",
     "threads": 4
   },
@@ -10,7 +10,7 @@
   },
   "os": {
     "distro": "Ubuntu 24.04.5 LTS",
-    "kernel": "Linux 7.0.0-1014-aws"
+    "kernel": "Linux 7.0.0-1018-aws"
   },
   "ram": {
     "gb": 15
