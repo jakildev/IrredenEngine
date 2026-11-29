@@ -2196,8 +2196,11 @@ inline ivec2 perAxisStoreAnchor(
 /// value through `voxelRenderOptions.y` for store, scatter and screen-depth
 /// resolve. Lighting recovers positions from the store frame independently of
 /// density. Pass the same @p minOnScreenTrixelPx used to allocate the canvas
-/// (e.g. `kMinOnScreenTrixelSizePx`) so the cap is sized against the actual
-/// allocated canvas rather than the default. Returns ≥ 1.
+/// (e.g. `kMinOnScreenTrixelSizePx`) so the cap is deliberately sized against
+/// the default-headroom canvas. A content-grown live store is never smaller,
+/// so the capped density still fits it. Sizing against the live store would
+/// make rotating density step whenever content-derived headroom grows.
+/// Returns ≥ 1.
 inline int perAxisSubdivisionCap(
     const ivec2 cardinalExtent, const vec2 zoom, const float minOnScreenTrixelPx = 1.0f
 ) {
