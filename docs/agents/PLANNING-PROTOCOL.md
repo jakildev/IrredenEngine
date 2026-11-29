@@ -155,15 +155,15 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      framebuffer pixel — a `(2·scale+1)²` screen-pixel window at output
      scale `scale`, exact RGB compare, a `2·scale`-pixel frame border
      ignored. It does not prove a colour that vanished (run the reverse
-     direction, old in new, to see it) or a shaded gradient re-sampled at
-     a new phase; the before/after pairs and the placement oracle cover
-     those. Never write a face-colour-equality clause ("new colour equals
-     the adjacent lit face") — it fails on the merged reference's own
-     changed pixels. The first host to capture runs the check and records
-     the readings with the script; a pixel-level clause is never left as a
+     direction, old in new, to see it). A change that re-samples a shading
+     factor (sun visibility, ambient occlusion, light falloff) takes the
+     [shade-factor clause](VALIDATION-RENDER-FEATURES.md#shade-factor-re-bless-clause).
+     Never write a face-colour-equality clause ("new colour equals the
+     adjacent lit face") — it fails on the merged reference's own changed
+     pixels. The first host to capture runs the check and records the
+     readings with the script; a pixel-level clause is never left as a
      prediction for the cross-host twin. Executor and "old" source per
-     [`AUTHOR-PIPELINE.md`](AUTHOR-PIPELINE.md) §"Render-verify and
-     light-verify rows".
+     [`AUTHOR-PIPELINE.md`](AUTHOR-PIPELINE.md) §"Render-verify and light-verify rows".
    - **Gotchas** — invariants the implementation must not violate.
    - **Cross-system audit** when deleting or migrating a shared resource
      (component, SSBO, GPU buffer, system, coordinate convention): every
