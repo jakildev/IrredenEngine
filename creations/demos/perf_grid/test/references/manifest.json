@@ -25,12 +25,12 @@
     {
       "name": "full_cull_off",
       "demo_args": ["--mode", "voxel_set", "--no-overlay", "--wave-amplitude", "0", "--subdivision-mode", "full", "--no-occlusion-cull"],
-      "shots": ["fit_grid", "zoom1_origin", "profiler_overlay", "zoom1_rot", "zoom4_rot", "zoom4_pan", "zoom4_rot_pan"]
+      "shots": ["full_fit_grid", "full_zoom1_origin", "full_profiler_overlay", "full_zoom1_rot", "full_zoom4_rot", "full_zoom4_pan", "full_zoom4_rot_pan"]
     },
     {
       "name": "full_cull_on",
       "demo_args": ["--mode", "voxel_set", "--no-overlay", "--wave-amplitude", "0", "--subdivision-mode", "full", "--occlusion-cull"],
-      "shots": ["fit_grid", "zoom1_origin", "profiler_overlay", "zoom1_rot", "zoom4_rot", "zoom4_pan", "zoom4_rot_pan"]
+      "shots": ["full_fit_grid", "full_zoom1_origin", "full_profiler_overlay", "full_zoom1_rot", "full_zoom4_rot", "full_zoom4_pan", "full_zoom4_rot_pan"]
     },
     {
       "name": "position_only_cull_off",
@@ -55,5 +55,5 @@
       "shots": ["cycle_fit_grid", "cycle_zoom1_origin", "cycle_profiler_overlay", "cycle_zoom1_rot", "cycle_zoom4_rot", "cycle_zoom4_pan", "cycle_zoom4_rot_pan"]
     }
   ],
-  "notes": "Exact cardinal occlusion identity gate (#4955). NONE, FULL and POSITION_ONLY compare cull-off and cull-on against the committed reference frames at byte-exact thresholds. The NONE chunk-only arm isolates per-voxel refinement. Four standard poses are cardinal; three rotated poses exercise the unchanged path. Run occlusion-fire-verify alongside identity so a disabled cull cannot pass vacuously. Metal references are committed; OpenGL reference capture remains tracked by #3544. Never loosen thresholds or rebless an existing reference to pass this gate. STATIC-CYCLE PAIR: static_cycle and static_cycle_dynamic preserve the seven cycle_* reference labels and 48-frame settlement warmup. The static arm creates frozen cells with C_Static and thaws, moves and re-freezes every hundredth cell; the --no-static arm performs the same moves dynamically. The demo asserts settlement and, for static residents, empty pending position ranges, cull-cache chunks and stale light-grid boxes before capture."
+  "notes": "Exact cardinal occlusion identity gate (#4955). NONE, FULL and POSITION_ONLY compare cull-off and cull-on at byte-exact thresholds. FULL owns full_* reference labels from its cull-off arm; NONE and POSITION_ONLY retain the original references. The NONE chunk-only arm isolates per-voxel refinement. Four standard poses are cardinal; three rotated poses exercise the unchanged path. Run occlusion-fire-verify alongside identity so a disabled cull cannot pass vacuously. Metal references are committed; OpenGL reference capture remains tracked by #3544. Never loosen thresholds or rebless an existing reference to pass this gate. STATIC-CYCLE PAIR: static_cycle and static_cycle_dynamic preserve the seven cycle_* reference labels and 48-frame settlement warmup. The static arm creates frozen cells with C_Static and thaws, moves and re-freezes every hundredth cell; the --no-static arm performs the same moves dynamically. The demo asserts settlement and, for static residents, empty pending position ranges, cull-cache chunks and stale light-grid boxes before capture."
 }
