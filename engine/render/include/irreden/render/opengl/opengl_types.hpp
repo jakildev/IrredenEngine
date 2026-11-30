@@ -64,6 +64,8 @@ inline GLenum toGLTextureAccess(TextureAccess access) {
 
 inline GLenum toGLTextureFormat(TextureFormat format) {
     switch (format) {
+    case TextureFormat::R8:
+        return GL_R8;
     case TextureFormat::RGBA8:
         return GL_RGBA8;
     case TextureFormat::RGBA16F:
@@ -82,6 +84,8 @@ inline GLenum toGLTextureFormat(TextureFormat format) {
 
 inline GLenum toGLPixelDataFormat(PixelDataFormat format) {
     switch (format) {
+    case PixelDataFormat::RED:
+        return GL_RED;
     case PixelDataFormat::RGBA:
         return GL_RGBA;
     case PixelDataFormat::RED_INTEGER:
