@@ -12,6 +12,7 @@
 #                                          --rearm-trigger a near retry
 #                                          deadline, never a merger target
 #   dead holder                         -> stale-break acquires (no escalation)
+#   fresh pid-less lock                 -> held: defers, never broken
 #   alive holder + missing `started`    -> no escalation (skip the age check)
 #
 # Escalate-then-quiet, T5-T8: the wedged holder persists until a human acts and
@@ -145,6 +146,14 @@ seed_lock "$dead" "$(( now - 4000 ))"     # old, but the holder is dead
 out=$(run_rebase)
 echo "$out" | grep -q "breaking stale lock" && ok "breaks a dead holder's lock" || fail "did not break dead lock: $out"
 echo "$out" | grep -q "HUNG-LOCK" && fail "escalated a dead holder: $out" || ok "no escalation for a dead holder"
+
+echo "T3b: fresh pid-less lock -> held (defers), not broken"
+rm -rf "$LOCK" "$ADIR" "$COUNTER"
+mkdir -p "$LOCK"; : > "$LOCK/started"      # stamped by some other protocol, pid not yet written
+out=$(run_rebase)
+echo "$out" | grep -q "breaking stale lock" && fail "broke a fresh pid-less lock: $out" || ok "a fresh pid-less lock is not broken"
+echo "$out" | grep -q "deferring this pass" && ok "defers to the pid-less holder" || fail "did not defer: $out"
+[[ -d "$LOCK" ]] && ok "pid-less lock left intact" || fail "pid-less lock was removed"
 
 echo "T4: alive holder, missing started -> no escalation"
 spawn_live; hp=$HOLDER_PID

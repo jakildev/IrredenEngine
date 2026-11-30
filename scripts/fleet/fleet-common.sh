@@ -419,6 +419,136 @@ except OSError as e:
 ' "$1"
 }
 
+# fleet_pid_lock_acquire <dir> [<pid>] — take a directory lock that records its
+# holder's pid (default $$) and is broken only when that holder is dead. Exit 0
+# = held by <pid>; 1 = held by a live process, or another contender is breaking
+# it; 2 = no path. The lock holds `pid` and `started` (epoch seconds).
+#
+# The pid is inside the directory before the directory appears at <dir>: it is
+# built under a private sibling name and renamed into place. Create-then-stamp
+# is wrong here: its pid-less moment reads as an abandoned lock, and a second
+# contender removes it and wins as well. rename(2) refuses a non-empty target,
+# which every published lock is; on POSIX it does replace an EMPTY directory,
+# which only a process that crashed mid-create under some other protocol leaves.
+#
+# Breaking is serialized on <dir>.break (fleet_mkdir_excl) and re-reads the pid
+# under it: two contenders that judged the same dead pid would otherwise both
+# break, the second removing the first's fresh lock. The break renames <dir>
+# aside and restores it unless the moved pid is the one it judged dead. A
+# pid-less <dir>, and a <dir>.break whose breaker died mid-section, are held
+# until FLEET_PID_LOCK_GRACE_SECS old (default 30).
+#
+# Sets FLEET_PID_LOCK_BROKEN to the dead holder's pid ("none" when pid-less)
+# when this call broke a stale lock, else empty. FLEET_PID_LOCK_PUBLISH_HOLD=<dir>
+# is a test seam: each publish, stamped but not yet renamed, creates
+# <dir>/paused and waits (30 s at most) until it is removed.
+# tests/test_fleet_pid_lock.sh drives it and races both paths.
+fleet_pid_lock_acquire() {
+    local dir="${1:-}" pid="${2:-$$}" holder
+    FLEET_PID_LOCK_BROKEN=""
+    if [[ -z "$dir" ]]; then
+        echo "fleet_pid_lock_acquire: expected a lock path" >&2
+        return 2
+    fi
+    _fleet_pid_lock_publish "$dir" "$pid" && return 0
+    holder=$(cat "$dir/pid" 2>/dev/null || true)
+    # Our own pid is this process (an exec'd image keeps it) or a dead
+    # holder's pid recycled to us; either way nobody else holds the lock.
+    [[ "${holder%$'\r'}" == "$pid" ]] && return 0
+    _fleet_pid_lock_break_stale "$dir" || return 1
+    _fleet_pid_lock_publish "$dir" "$pid"
+}
+
+_fleet_pid_lock_publish() {
+    python3 -c '
+import os, shutil, sys, tempfile, time
+lock, pid = os.path.normpath(sys.argv[1]), sys.argv[2]
+hold = os.environ.get("FLEET_PID_LOCK_PUBLISH_HOLD")
+parent, base = os.path.split(lock)
+try:
+    tmp = tempfile.mkdtemp(prefix="." + base + ".init-", dir=parent or ".")
+except OSError as e:
+    sys.stderr.write("fleet_pid_lock_acquire: %s\n" % e)
+    sys.exit(1)
+try:
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(tmp, 0o777 & ~umask)
+    for name, value in (("pid", pid), ("started", str(int(time.time())))):
+        with open(os.path.join(tmp, name), "w", newline="\n") as f:
+            f.write(value + "\n")
+    if hold:
+        paused = os.path.join(hold, "paused")
+        open(paused, "w").close()
+        deadline = time.time() + 30
+        while os.path.exists(paused) and time.time() < deadline:
+            time.sleep(0.01)
+    os.rename(tmp, lock)
+except OSError:
+    shutil.rmtree(tmp, ignore_errors=True)
+    sys.exit(1)
+' "$1" "$2"
+}
+
+# Prints <path>'s age in whole seconds, or a huge age when it is gone.
+_fleet_pid_lock_age() {
+    python3 -c '
+import os, sys, time
+try:
+    print(max(0, int(time.time() - os.path.getmtime(sys.argv[1]))))
+except OSError:
+    print(2 ** 31)
+' "$1" 2>/dev/null | tr -d '\r'
+}
+
+_fleet_pid_lock_break_stale() {
+    local dir="$1" brk="$1.break" grace="${FLEET_PID_LOCK_GRACE_SECS:-30}"
+    local holder age rc=1
+    if ! fleet_mkdir_excl "$brk" 2>/dev/null; then
+        age=$(_fleet_pid_lock_age "$brk")
+        if [[ "$age" =~ ^[0-9]+$ ]] && (( age >= grace )); then
+            rmdir "$brk" 2>/dev/null || true
+        fi
+        return 1
+    fi
+    holder=$(cat "$dir/pid" 2>/dev/null || true)
+    holder=${holder%$'\r'}
+    if [[ -n "$holder" ]]; then
+        kill -0 "$holder" 2>/dev/null || rc=0
+    else
+        age=$(_fleet_pid_lock_age "$dir")
+        [[ "$age" =~ ^[0-9]+$ ]] && (( age >= grace )) && rc=0
+    fi
+    if (( rc == 0 )) && ! python3 -c '
+import os, shutil, sys
+lock, judged = os.path.normpath(sys.argv[1]), sys.argv[2]
+aside = "%s.stale-%d" % (lock, os.getpid())
+try:
+    os.rename(lock, aside)
+except FileNotFoundError:
+    sys.exit(0)
+except OSError:
+    sys.exit(1)
+try:
+    with open(os.path.join(aside, "pid")) as f:
+        moved = f.read().strip()
+except OSError:
+    moved = ""
+if moved != judged:
+    try:
+        os.rename(aside, lock)
+    except OSError:
+        pass
+    sys.exit(1)
+shutil.rmtree(aside, ignore_errors=True)
+' "$dir" "$holder"; then
+        rc=1
+    fi
+    rmdir "$brk" 2>/dev/null || true
+    (( rc == 0 )) && FLEET_PID_LOCK_BROKEN="${holder:-none}"
+    return "$rc"
+}
+
 # fleet_install_maybe_refresh [main-clone-root] — the guarded entry point both
 # hooks call. Stale-check first (sub-ms common path); if stale, take an atomic
 # directory lock (fleet_mkdir_excl, the primitive fleet-claim uses; NOT flock,

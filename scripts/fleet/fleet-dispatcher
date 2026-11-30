@@ -158,7 +158,8 @@ else
     fleet_reload_gate() { return 1; }
     # The singleton lock refuses rather than falling back to the external
     # `mkdir`, which is not exclusive under uutils coreutils.
-    fleet_mkdir_excl() { return 1; }
+    fleet_pid_lock_acquire() { return 1; }
+    FLEET_PID_LOCK_BROKEN=""
     FLEET_MKDIR_EXCL_MISSING=1
     # Unreachable in practice (fleet_parse_target refuses above, so no lane
     # reaches the pre-claim) — but this branch's contract is to define every
@@ -4406,41 +4407,21 @@ write_pid_file() {
 }
 
 acquire_dispatcher_lock() {
-    # Portable single-instance guard: an exclusive directory create
-    # (fleet_mkdir_excl), which doesn't require flock (not present on
-    # macOS by default). The lock-dir's pid file lets us recover from a
-    # crashed previous instance that left the directory behind.
+    # Portable single-instance guard (no flock on macOS): a pid-stamped
+    # directory lock whose dead holder is broken safely (fleet_pid_lock_acquire).
+    # A lock recording our own pid is kept — `exec` (the self-reload) keeps
+    # the pid and does NOT run the EXIT trap, so after a reload the lock dir is
+    # still here and its recorded owner is US; treating it as another live
+    # dispatcher would make the first live reload kill the daemon.
     if [[ -n "${FLEET_MKDIR_EXCL_MISSING:-}" ]]; then
         log "fleet-common.sh missing at boot; refusing the singleton lock rather than running unlocked"
         return 1
     fi
-    if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
-        printf '%d\n' "$$" >"$LOCK_DIR/pid"
-        return 0
+    fleet_pid_lock_acquire "$LOCK_DIR" "$$" || return 1
+    if [[ -n "$FLEET_PID_LOCK_BROKEN" ]]; then
+        log "stale lock dir found (owner pid=$FLEET_PID_LOCK_BROKEN not running); removed"
     fi
-    local owner_pid
-    owner_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-    # Self-reload adoption. `exec` keeps the pid and does NOT run the
-    # EXIT trap, so after a reload the lock dir is still here and its recorded
-    # owner is US. Without this arm the liveness probe below asks `kill -0 $$`
-    # — which a running process always answers yes to — and the freshly
-    # exec'd image would log "another dispatcher is already running" and exit,
-    # i.e. the first live reload would kill the daemon. The image changed; the
-    # process did not, so the lock is ours to keep.
-    if [[ -n "$owner_pid" && "$owner_pid" == "$$" ]]; then
-        printf '%d\n' "$$" >"$LOCK_DIR/pid"
-        return 0
-    fi
-    if [[ -n "$owner_pid" ]] && kill -0 "$owner_pid" 2>/dev/null; then
-        return 1
-    fi
-    log "stale lock dir found (owner pid=${owner_pid:-?} not running); removing"
-    rm -rf "$LOCK_DIR"
-    if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
-        printf '%d\n' "$$" >"$LOCK_DIR/pid"
-        return 0
-    fi
-    return 1
+    return 0
 }
 
 # --- Self-reload at the tick boundary --------------------------------------

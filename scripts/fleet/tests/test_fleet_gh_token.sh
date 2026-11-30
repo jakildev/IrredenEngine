@@ -10,8 +10,8 @@
 #
 # Covers: unconfigured guarded-empty, cache hit (no mint), cache miss (mint +
 # cache write), JWT payload shape (iss + 10-min window), stale-margin boundary
-# (re-mint inside / serve outside), and the lock stale-owner cleanup +
-# live-owner fallback paths.
+# (re-mint inside / serve outside), and the lock stale-owner cleanup,
+# live-owner and fresh pid-less fallback paths.
 
 set -euo pipefail
 
@@ -158,6 +158,21 @@ LOCK_TRIES=""
 assert_eq "$out" "ghs_WITHINMARGIN" "live-owner contention -> serves still-valid cache"
 assert_eq "$rc" "0" "live-owner contention -> exit 0"
 assert_no_path "$CURL_STUB_ARGS" "live-owner contention -> no mint"
+
+# --- Case 6b: a FRESH pid-less lock (a minter mid-publish) → held, never broken ---
+sd="$TMPROOT/s6b"; mkdir -p "$sd"
+export CURL_STUB_ARGS="$TMPROOT/args_c6b"
+export CURL_STUB_BODY='{"token":"ghs_SHOULDNOTMINT4","expires_at":"2099-01-01T00:00:00Z"}'
+mkdir -p "$sd/gh-app-token.lock"; : > "$sd/gh-app-token.lock/started"
+write_cache "$sd" "ghs_PIDLESS" 100
+rm -f "$CURL_STUB_ARGS"
+LOCK_TRIES=2
+set +e; out=$(run_ght "$sd" 2>/dev/null); rc=$?; set -e
+LOCK_TRIES=""
+assert_eq "$out" "ghs_PIDLESS" "fresh pid-less lock -> serves still-valid cache"
+assert_no_path "$CURL_STUB_ARGS" "fresh pid-less lock -> no mint"
+[[ -d "$sd/gh-app-token.lock" ]] && ok "fresh pid-less lock -> left in place" \
+    || bad "fresh pid-less lock -> broken"
 
 # --- Case 7: group/other-readable signing key → warns on stderr, still serves ---
 sd="$TMPROOT/s7"; mkdir -p "$sd"

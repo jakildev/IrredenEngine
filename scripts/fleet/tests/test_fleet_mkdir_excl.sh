@@ -15,7 +15,8 @@
 #   A1  ratchet: zero executable `mkdir` commands without -p in production
 #       shell sources under scripts/fleet/ (tests/ excluded).
 #   A2  adoption census: each lock-taking script makes its expected number of
-#       fleet_mkdir_excl acquisitions.
+#       fleet_mkdir_excl / fleet_pid_lock_acquire acquisitions (the pid lock
+#       is tests/test_fleet_pid_lock.sh's subject).
 #   A3  scanner fidelity: A1's scanner fires on a production script with one
 #       acquisition reverted to `mkdir`, and stays quiet on -p / comment /
 #       os.mkdir lines.
@@ -182,7 +183,7 @@ fi
 # scan <mode> <root> — mode `bare` prints every executable `mkdir` command
 # without -p / --parents in the shell sources under <root> (tests/ pruned);
 # mode `census` prints "<relpath> <n>" for each file making n
-# command-position fleet_mkdir_excl calls.
+# command-position fleet_mkdir_excl / fleet_pid_lock_acquire calls.
 scan() {
     python3 -I - "$@" <<'PY'
 import os, re, sys
@@ -191,7 +192,7 @@ mode, root = sys.argv[1], sys.argv[2]
 BARE = re.compile(r'(?:^|[\s;&|(!{`])mkdir(?=\s|$)')
 PARENTS = re.compile(r'(?:^|\s)(?:-[A-Za-z]*p[A-Za-z]*|--parents)(?=\s|$)')
 CALL = re.compile(
-    r'(?:^|[;&|(]|\b(?:if|then|do|while|until|elif|else)\b|!)\s*fleet_mkdir_excl\s')
+    r'(?:^|[;&|(]|\b(?:if|then|do|while|until|elif|else)\b|!)\s*(?:fleet_mkdir_excl|fleet_pid_lock_acquire)\s')
 
 
 def is_shell(path):
@@ -245,19 +246,19 @@ echo "== A2: helper-backed acquisitions"
 census=$(scan census "$SCRIPT_DIR")
 printf '%s\n' "$census" | sed 's/^/    /'
 expected="fleet-claim 3
-fleet-common.sh 1
-fleet-dispatcher 2
+fleet-common.sh 2
+fleet-dispatcher 1
 fleet-gh-token 1
 fleet-queue-ingest 1
-fleet-rebase 2"
-assert_eq "$census" "$expected" "A2: every lock-taking script acquires through fleet_mkdir_excl"
+fleet-rebase 1"
+assert_eq "$census" "$expected" "A2: every lock-taking script acquires through fleet_mkdir_excl / fleet_pid_lock_acquire"
 
 echo "== A3: scanner fidelity"
 fixture="$TMPROOT/scan-fixture"
 mkdir -p "$fixture/tests"
-if [[ -f "$SCRIPT_DIR/fleet-rebase" ]]; then
+if [[ -f "$SCRIPT_DIR/fleet-queue-ingest" ]]; then
     sed 's/fleet_mkdir_excl "\$LOCK_DIR"/mkdir "$LOCK_DIR"/' \
-        "$SCRIPT_DIR/fleet-rebase" > "$fixture/fleet-rebase"
+        "$SCRIPT_DIR/fleet-queue-ingest" > "$fixture/fleet-queue-ingest"
 fi
 cat > "$fixture/quiet.sh" <<'SH'
 #!/usr/bin/env bash
@@ -274,11 +275,11 @@ cat > "$fixture/tests/fires-but-pruned.sh" <<'SH'
 mkdir "$LOCK"
 SH
 fixture_hits=$(scan bare "$fixture")
-reverted=$(grep -c '^fleet-rebase:' <<<"$fixture_hits" || true)
+reverted=$(grep -c '^fleet-queue-ingest:' <<<"$fixture_hits" || true)
 if (( reverted >= 1 )); then
-    ok "A3: a reverted fleet-rebase acquisition is caught ($reverted hit(s))"
+    ok "A3: a reverted fleet-queue-ingest acquisition is caught ($reverted hit(s))"
 else
-    bad "A3: the scanner missed a reverted fleet-rebase acquisition"
+    bad "A3: the scanner missed a reverted fleet-queue-ingest acquisition"
 fi
 assert_absent "$fixture_hits" "quiet.sh" "A3: -p / --parents / comment / os.mkdir lines stay quiet"
 assert_absent "$fixture_hits" "fires-but-pruned" "A3: tests/ is outside the ratchet's scope"

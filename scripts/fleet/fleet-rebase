@@ -101,7 +101,7 @@ if [[ -f "$FLEET_LIB_DIR/fleet-net.sh" ]]; then
     # shellcheck source=/dev/null
     source "$FLEET_LIB_DIR/fleet-net.sh"
 fi
-# fleet_mkdir_excl for the rebase lock. A missing lib leaves it undefined and
+# fleet_pid_lock_acquire for the rebase lock. A missing lib leaves it undefined and
 # acquire_lock refuses (fail closed), never falling back to external `mkdir`.
 if [[ -f "$FLEET_LIB_DIR/fleet-common.sh" ]]; then
     # shellcheck source=/dev/null
@@ -228,7 +228,7 @@ export FLEET_REBASE_SKIP_RE="$SKIP_LABEL_RE"
 RETIRED_PATH_RE='^\.fleet/plans/'
 
 # Serialization: a second fleet-rebase against the same scratch worktree
-# would corrupt an in-flight rebase. fleet_mkdir_excl is the atomic lock; the pid
+# would corrupt an in-flight rebase. fleet_pid_lock_acquire is the lock; the pid
 # file lets us break a stale lock left by a SIGKILL/host crash (which
 # skips the EXIT trap) — without the break, a dead lock would silently
 # eat every future merger trigger.
@@ -244,34 +244,19 @@ HUNG_LOCK_ALERT="$ALERTS_DIR/fleet-rebase-hung-lock"
 # streak every release.
 HUNG_LOCK_COUNTER="$STATE_DIR/.fleet-rebase-hung-lock-skip"
 
-# Stamp the lock we just created with our pid and acquisition time. The
+# The lock records our pid and acquisition time (fleet_pid_lock_acquire). The
 # `started` stamp powers the hung-lock escalation below; the EXIT trap removes
 # the whole LOCK_DIR, so both files vanish on a clean release.
-stamp_lock_holder() {
-    echo $$ > "$LOCK_DIR/pid"
-    date +%s > "$LOCK_DIR/started"
-}
-
 acquire_lock() {
-    if ! declare -F fleet_mkdir_excl >/dev/null; then
+    if ! declare -F fleet_pid_lock_acquire >/dev/null; then
         log "fleet-common.sh missing from $FLEET_LIB_DIR; refusing the rebase lock rather than running unlocked"
         return 1
     fi
-    if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
-        stamp_lock_holder
-        return 0
+    fleet_pid_lock_acquire "$LOCK_DIR" "$$" || return 1
+    if [[ -n "$FLEET_PID_LOCK_BROKEN" ]]; then
+        log "breaking stale lock (holder pid '$FLEET_PID_LOCK_BROKEN' not running)"
     fi
-    local holder
-    holder=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-    if [[ -z "$holder" ]] || ! kill -0 "$holder" 2>/dev/null; then
-        log "breaking stale lock (holder pid '${holder:-unknown}' not running)"
-        rm -rf "$LOCK_DIR"
-        if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
-            stamp_lock_holder
-            return 0
-        fi
-    fi
-    return 1
+    return 0
 }
 
 # Consecutive contended invocations past the age ceiling before the loud line

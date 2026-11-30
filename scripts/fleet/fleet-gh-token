@@ -112,12 +112,12 @@ if _cached_token; then
     exit 0
 fi
 
-# Stale or missing — mint under a lock: fleet_mkdir_excl from the sibling
-# fleet-common.sh (the same primitive as fleet-dispatcher's
-# acquire_dispatcher_lock), with a bounded retry so concurrent panes near
-# expiry queue behind the minter instead of each racing their own curl call.
-# The retry count is env-overridable (default 50 × 0.2s ≈ 10s) so the
-# contention path is testable without a real ten-second wait.
+# Stale or missing — mint under a lock: fleet_pid_lock_acquire from the sibling
+# fleet-common.sh (the same lock as fleet-dispatcher's acquire_dispatcher_lock),
+# with a bounded retry so concurrent panes near expiry queue behind the minter
+# instead of each racing their own curl call. The retry count is
+# env-overridable (default 50 × 0.2s ≈ 10s) so the contention path is
+# testable without a real ten-second wait.
 #
 # Sourced only here, past both cache-hit exits, because the gh shim runs this
 # on every call. A missing library refuses the lock at once — straight to the
@@ -130,16 +130,11 @@ fi
 unset _fleet_common
 lock_acquired=0
 lock_max_tries="${FLEET_GH_TOKEN_LOCK_TRIES:-50}"
-if declare -F fleet_mkdir_excl >/dev/null; then
+if declare -F fleet_pid_lock_acquire >/dev/null; then
     for _ in $(seq 1 "$lock_max_tries"); do
-        if fleet_mkdir_excl "$LOCK_DIR" 2>/dev/null; then
+        if fleet_pid_lock_acquire "$LOCK_DIR" "$$"; then
             lock_acquired=1
             break
-        fi
-        owner_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-        if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
-            rm -rf "$LOCK_DIR"
-            continue
         fi
         sleep 0.2
     done
@@ -153,8 +148,7 @@ if (( ! lock_acquired )); then
     _cached_token 0 || true
     exit 0
 fi
-printf '%d\n' "$$" >"$LOCK_DIR/pid"
-trap 'rm -rf "$LOCK_DIR"' EXIT
+trap 'rm -rf "$LOCK_DIR" 2>/dev/null' EXIT
 
 # Post-lock re-check: another pane may have refreshed while we waited.
 if _cached_token; then
