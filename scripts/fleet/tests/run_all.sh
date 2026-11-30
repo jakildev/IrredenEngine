@@ -48,6 +48,10 @@
 # this runner recognizes. Do not `exit 0` from a guard that never actually
 # exercised the subject; that counts as an unverified PASS.
 #
+# A passing suite's output is dropped, except lines it starts with
+# "EVIDENCE: ", which are echoed under its PASS line so a measurement it must
+# show (a race count, the runner's tool versions) reaches the CI log.
+#
 # Exit status:
 #   0  every selected suite passed or was skipped (or --list / --help)
 #   1  at least one suite failed, timed out, or none matched --only
@@ -301,6 +305,7 @@ for f in "${suites[@]}"; do
     elif [[ "$rc" -eq 0 ]]; then
         passed=$((passed + 1))
         printf 'PASS  %s\n' "$name"
+        grep '^EVIDENCE: ' <<<"$out" | sed 's/^/      | /' || true
     elif [[ "$rc" -eq "$SKIP_STATUS" ]]; then
         skipped_names+=("$name")
         printf 'SKIP  %s\n' "$name"

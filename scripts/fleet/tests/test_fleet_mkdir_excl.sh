@@ -54,8 +54,9 @@ TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/mkdir-excl.XXXXXX")
 trap 'exec 3>&- 2>/dev/null || true; rm -rf "$TMPROOT"' EXIT
 
 echo "fleet_mkdir_excl tests"
-echo "  mkdir on PATH: $(command -v mkdir || echo none)"
-echo "  mkdir version: $(mkdir --version 2>/dev/null | head -1 || echo 'no --version (BSD mkdir)')"
+# EVIDENCE: lines are the ones run_all.sh keeps in the CI log on a pass.
+echo "EVIDENCE: mkdir on PATH: $(command -v mkdir || echo none)"
+echo "EVIDENCE: mkdir version: $(mkdir --version 2>/dev/null | head -1 || echo 'no --version (BSD mkdir)')"
 
 _ext_mkdir() { mkdir "$1"; }
 _check_then_create() { [[ -e "$1" ]] && return 1; mkdir -p "$1"; }
@@ -103,7 +104,7 @@ run_races() {
         b=$((b + 1))
     done
     RACE_SECS=$((SECONDS - start))
-    echo "  $label: races=$total single=$RACE_SINGLE double=$RACE_DOUBLE none=$RACE_NONE (batch $BATCH, ${RACE_SECS}s)"
+    echo "EVIDENCE: $label: races=$total single=$RACE_SINGLE double=$RACE_DOUBLE none=$RACE_NONE (batch $BATCH, ${RACE_SECS}s)"
 }
 
 # fifo_barrier_ok — the host can make a FIFO and hold it open read-write.
