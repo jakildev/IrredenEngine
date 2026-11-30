@@ -15,9 +15,17 @@
 #       broken; an empty pid-less directory is replaced at once.
 #   H4  a live holder is never broken; our own recorded pid is adopted; a dead
 #       holder is broken and named in FLEET_PID_LOCK_BROKEN.
-#   H5  a breaker's <dir>.break defers the break until it is grace-old.
-#   H6  a won lock records pid and started and leaves no sibling debris; a
-#       missing path exits 2.
+#   H5  a live breaker's ticket defers the break at any age; a dead
+#       breaker's ticket is passed over; our own pid's ticket is reused; every
+#       ticket of a broken publication is removed.
+#   H6  a won lock records pid, started and token and leaves no sibling
+#       debris; a missing path exits 2.
+#   H7  a breaker paused under its ticket, just before it renames the stale
+#       lock aside, past the grace period: no contender passes its ticket or
+#       touches the lock; resumed, it takes the lock and a later contender
+#       finds it held.
+#   H8  the same breaker killed while paused: the next contender passes its
+#       ticket, breaks the lock and takes it.
 #   S1  synchronized two-contender races on a fresh path: exactly one owner.
 #   S2  the same races on a dead holder's lock: exactly one owner. A
 #       create-then-stamp control through the same harness is logged only.
@@ -59,14 +67,17 @@ cleanup() {
 trap cleanup EXIT
 
 # A contender process: its own $$ is the pid it locks under, so a test can
-# hold it alive as a real owner. argv: helper prim lock result release [hold]
-# prim `helper` = fleet_pid_lock_acquire; `legacy` = create-then-stamp with
-# the dead/missing-pid break the helper replaced. Writes "<rc> <pid>" to
-# <result>, then stays alive until <release> exists (60 s at most).
+# hold it alive as a real owner. argv: helper prim lock result release
+# [hold] [break-hold] [grace]. prim `helper` = fleet_pid_lock_acquire, <hold>
+# its publish seam and <break-hold> its break seam; `legacy` =
+# create-then-stamp with the dead/missing-pid break the helper replaced,
+# pausing at <hold>. Writes "<rc> <pid>" to <result>, then stays alive until
+# <release> exists (60 s at most).
 CONTENDER="$TMPROOT/contender.sh"
 cat > "$CONTENDER" <<'SH'
 #!/usr/bin/env bash
-helper=$1 prim=$2 lock=$3 result=$4 release=$5 hold=${6:-}
+helper=$1 prim=$2 lock=$3 result=$4 release=$5 hold=${6:-} brk=${7:-}
+[[ -n "${8:-}" ]] && export FLEET_PID_LOCK_GRACE_SECS=$8
 # shellcheck source=/dev/null
 source "$helper"
 pause() {
@@ -91,7 +102,8 @@ legacy() {
 if [[ -n "${FLEET_TEST_BARRIER:-}" ]]; then read -r -n 1 -u 3 _; fi
 rc=0
 if [[ "$prim" == helper ]]; then
-    FLEET_PID_LOCK_PUBLISH_HOLD="$hold" fleet_pid_lock_acquire "$lock" "$$" || rc=$?
+    FLEET_PID_LOCK_PUBLISH_HOLD="$hold" FLEET_PID_LOCK_BREAK_HOLD="$brk" \
+        fleet_pid_lock_acquire "$lock" "$$" || rc=$?
 else
     legacy || rc=$?
 fi
@@ -120,11 +132,14 @@ dead_pid() { sh -c 'echo $$'; }
 assert_path() { if [[ -e "$1" ]]; then ok "$2"; else bad "$2 (missing: $1)"; fi; }
 assert_no_path() { if [[ ! -e "$1" ]]; then ok "$2"; else bad "$2 (present: $1)"; fi; }
 
-# start <case-dir> <name> <prim> <lock> [hold] — background contender.
+# start <case-dir> <name> <prim> <lock> [hold] [break-hold] [grace] —
+# background contender; its pid is left in STARTED.
 start() {
-    local d=$1 name=$2 prim=$3 lock=$4 hold=${5:-}
-    bash "$CONTENDER" "$HELPER" "$prim" "$lock" "$d/$name.res" "$d/release" "$hold" &
-    LIVE_PIDS+=("$!")
+    local d=$1 name=$2 prim=$3 lock=$4 hold=${5:-} brk=${6:-} grace=${7:-}
+    bash "$CONTENDER" "$HELPER" "$prim" "$lock" "$d/$name.res" "$d/release" \
+        "$hold" "$brk" "$grace" &
+    STARTED=$!
+    LIVE_PIDS+=("$STARTED")
 }
 res_rc() { cut -d' ' -f1 < "$1"; }
 res_pid() { cut -d' ' -f2 < "$1"; }
@@ -230,17 +245,28 @@ rc=0; fleet_pid_lock_acquire "$lock" "$$" || rc=$?
 assert_eq "$rc" "0" "H4: a dead holder's lock is broken and taken"
 assert_eq "$FLEET_PID_LOCK_BROKEN" "$dead" "H4: the break names the dead holder"
 
-echo "== H5: a breaker mid-section defers the break"
-lock="$TMPROOT/h5.lock"
-mkdir -p "$lock" "$lock.break"; dead_pid > "$lock/pid"
-rc=0; fleet_pid_lock_acquire "$lock" "$$" || rc=$?
-assert_eq "$rc" "1" "H5: a fresh break lock defers the break"
-assert_path "$lock/pid" "H5: the stale lock waits for the live breaker"
+echo "== H5: break tickets"
+lock="$TMPROOT/h5.lock"; ticket="$lock.break-th5"
+mkdir -p "$lock" "$ticket-1"; stale=$(dead_pid)
+echo "$stale" > "$lock/pid"; echo h5 > "$lock/token"; echo "$live" > "$ticket-1/pid"
 rc=0; FLEET_PID_LOCK_GRACE_SECS=0 fleet_pid_lock_acquire "$lock" "$$" || rc=$?
-assert_eq "$rc" "1" "H5: a grace-old break lock is cleared, not broken through"
-assert_no_path "$lock.break" "H5: the abandoned break lock is removed"
+assert_eq "$rc" "1" "H5: a live breaker's ticket defers the break, whatever its age"
+assert_eq "$(cat "$lock/token")" "h5" "H5: the stale lock waits for the live breaker"
+assert_eq "$(cat "$ticket-1/pid")" "$live" "H5: the live breaker's ticket is left in place"
+assert_no_path "$ticket-2" "H5: no ticket is taken past a live breaker"
+rm -rf "$lock" "$ticket-"*; mkdir -p "$lock" "$ticket-1"
+echo "$stale" > "$lock/pid"; echo h5 > "$lock/token"; dead_pid > "$ticket-1/pid"
 rc=0; fleet_pid_lock_acquire "$lock" "$$" || rc=$?
-assert_eq "$rc" "0" "H5: the next attempt breaks the stale lock"
+assert_eq "$rc" "0" "H5: a dead breaker's ticket is passed over and the lock broken"
+assert_eq "$FLEET_PID_LOCK_BROKEN" "$stale" "H5: the break names the lock's dead holder"
+assert_no_path "$ticket-1" "H5: the dead breaker's ticket is removed with the publication"
+assert_no_path "$ticket-2" "H5: the breaker's own ticket is removed with the publication"
+rm -rf "$lock"; mkdir -p "$lock" "$ticket-1"
+dead_pid > "$lock/pid"; echo h5 > "$lock/token"; echo "$$" > "$ticket-1/pid"
+rc=0; fleet_pid_lock_acquire "$lock" "$$" || rc=$?
+assert_eq "$rc" "0" "H5: a ticket recording our own pid is reused"
+assert_no_path "$ticket-2" "H5: reusing our own ticket takes no second one"
+assert_no_path "$ticket-1" "H5: the reused ticket is removed with the publication"
 
 echo "== H6: lock contents, debris, argument contract"
 d="$TMPROOT/h6"; mkdir -p "$d"; lock="$d/x.lock"
@@ -253,9 +279,65 @@ else
 fi
 echo "$(dead_pid)" > "$lock/pid"
 fleet_pid_lock_acquire "$lock" "$$"
+if [[ "$(cat "$lock/token")" =~ ^[A-Za-z0-9_]+$ ]]; then
+    ok "H6: token records the publication"
+else
+    bad "H6: token is not a bare word: $(cat "$lock/token" 2>/dev/null)"
+fi
 assert_eq "$(cd "$d" && ls -A | tr '\n' ' ')" "x.lock " "H6: no init / stale / break siblings remain"
 rc=0; fleet_pid_lock_acquire "" 2>/dev/null || rc=$?
 assert_eq "$rc" "2" "H6: an empty path exits 2"
+
+echo "== H7: a live breaker paused past the grace period"
+d="$TMPROOT/h7"; mkdir -p "$d/hold"; lock="$d/x.lock"; ticket="$lock.break-th7"
+mkdir -p "$lock"; dead_pid > "$lock/pid"; echo h7 > "$lock/token"
+start "$d" a helper "$lock" "" "$d/hold" 0
+apid=$STARTED
+if wait_for "$d/hold/paused"; then
+    assert_eq "$(cat "$ticket-1/pid" 2>/dev/null)" "$apid" "H7: the paused breaker holds the first ticket"
+    start "$d" b helper "$lock" "" "" 0
+    start "$d" c helper "$lock" "" "" 0
+    wait_for "$d/b.res" || true
+    wait_for "$d/c.res" || true
+    assert_eq "$(res_rc "$d/b.res")" "1" "H7: a contender does not pass the live breaker's ticket"
+    assert_eq "$(res_rc "$d/c.res")" "1" "H7: nor does a third contender"
+    assert_eq "$(cat "$lock/token" 2>/dev/null)" "h7" "H7: the stale lock is untouched while its breaker is paused"
+    assert_no_path "$ticket-2" "H7: no second ticket is taken"
+    rm -f "$d/hold/paused"
+    wait_for "$d/a.res" || true
+    assert_eq "$(res_rc "$d/a.res")" "0" "H7: the resumed breaker breaks the lock and takes it"
+    assert_eq "$(cat "$lock/pid" 2>/dev/null)" "$apid" "H7: the lock records the resumed breaker"
+    assert_no_path "$ticket-1" "H7: the ticket is removed once the publication is gone"
+    start "$d" e helper "$lock" "" "" 0
+    wait_for "$d/e.res" || true
+    assert_eq "$(res_rc "$d/e.res")" "1" "H7: a later contender finds the resumed breaker's lock held"
+    assert_eq "$(cat "$lock/pid" 2>/dev/null)" "$apid" "H7: the resumed breaker's lock survives"
+else
+    bad "H7: the breaker never reached the break pause"
+fi
+: > "$d/release"
+
+echo "== H8: a breaker killed while paused"
+d="$TMPROOT/h8"; mkdir -p "$d/hold"; lock="$d/x.lock"; ticket="$lock.break-th8"
+mkdir -p "$lock"; dead_pid > "$lock/pid"; echo h8 > "$lock/token"
+start "$d" a helper "$lock" "" "$d/hold"
+apid=$STARTED
+if wait_for "$d/hold/paused"; then
+    seam=$(tr -d '\r' < "$d/hold/paused")
+    kill -9 "$apid" 2>/dev/null || true
+    wait "$apid" 2>/dev/null || true
+    [[ -n "$seam" ]] && kill -9 "$seam" 2>/dev/null || true
+    rm -f "$d/hold/paused"
+    start "$d" b helper "$lock"
+    wait_for "$d/b.res" || true
+    assert_eq "$(res_rc "$d/b.res")" "0" "H8: the next contender passes the dead breaker's ticket and takes the lock"
+    assert_eq "$(cat "$lock/pid" 2>/dev/null)" "$(res_pid "$d/b.res")" "H8: the lock records the next contender"
+    assert_no_path "$ticket-1" "H8: the dead breaker's ticket is removed"
+    assert_no_path "$ticket-2" "H8: the next contender's ticket is removed"
+else
+    bad "H8: the breaker never reached the break pause"
+fi
+: > "$d/release"
 
 # run_races <prim> <label> <seed> — two-contender races, BATCH at a time.
 # <seed> `fresh` races on an absent path, `dead` on a dead holder's lock.
