@@ -1170,7 +1170,8 @@ def read_bdf(path) -> tuple[dict[str, int], dict[str, frozenset]]:
     Returns the font properties and, per character, the lit pixels in the
     generator's coordinates (y = 0 at the cap line).
     """
-    lines = open(path, encoding="ascii").read().split("\n")
+    with open(path, encoding="ascii") as handle:
+        lines = handle.read().split("\n")
     props: dict[str, int] = {}
     for line in lines:
         key, _, value = line.partition(" ")

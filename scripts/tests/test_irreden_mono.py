@@ -14,6 +14,7 @@ import json
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 
 _SCRIPTS = Path(__file__).resolve().parent.parent
@@ -57,6 +58,13 @@ class CommittedStrikes(unittest.TestCase):
                 self.assertEqual(props["PIXEL_SIZE"], m.line)
                 self.assertEqual(props["ADVANCE"], m.adv)
                 self.assertEqual(mono.check_font(m, font), [])
+
+    def test_reading_a_strike_closes_its_file(self):
+        entry = self.entries[0]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            mono.read_bdf(_STRIKES / entry["file"])
+        self.assertEqual([str(w.message) for w in caught], [])
 
 
 class Generator(unittest.TestCase):
