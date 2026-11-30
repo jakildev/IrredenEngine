@@ -79,7 +79,8 @@ class AudioPlayback {
     void start(SoundHandle handle);
     /// Stops output and holds the position. A paused sound is not reaped.
     void pause(SoundHandle handle);
-    /// Moves the position to @p seconds, clamped to `[0, duration]`.
+    /// Moves the position to @p seconds, clamped to `[0, duration]`. A
+    /// non-finite @p seconds is refused: a no-op, state unchanged.
     void seek(SoundHandle handle, double seconds);
     /// Seconds on the sound's own timeline of the audio most recently handed to
     /// the output device; output latency is not included. While playing it is

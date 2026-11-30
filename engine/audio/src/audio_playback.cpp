@@ -356,6 +356,11 @@ void AudioPlayback::pause(SoundHandle handle) {
 }
 
 void AudioPlayback::seek(SoundHandle handle, double seconds) {
+    // NaN passes both clamps, and a non-finite value cast to a frame index is
+    // undefined.
+    if (!IRMath::isFinite(seconds)) {
+        return;
+    }
     LiveSound *live = m_impl->find(handle);
     if (live == nullptr) {
         return;

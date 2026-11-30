@@ -71,4 +71,23 @@ TEST_F(LuaAudioTransportTest, InvalidHandleReadsNilAndFalse) {
     EXPECT_TRUE(luaBool("prepared == 0"));
 }
 
+TEST_F(LuaAudioTransportTest, NonFiniteSeekRaises) {
+    for (const char *seconds : {"0/0", "math.huge", "-math.huge"}) {
+        auto r = m_lua.lua().safe_script(
+            std::string("IRAudio.seekSound(0, ") + seconds + ")",
+            sol::script_pass_on_error
+        );
+        ASSERT_FALSE(r.valid()) << seconds;
+        const sol::error error = r;
+        EXPECT_NE(
+            std::string(error.what()).find("IRAudio.seekSound: seconds must be a finite number"),
+            std::string::npos
+        ) << seconds
+          << ": " << error.what();
+    }
+    EXPECT_TRUE(
+        m_lua.lua().safe_script("IRAudio.seekSound(0, 1e9)", sol::script_pass_on_error).valid()
+    );
+}
+
 } // namespace

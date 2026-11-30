@@ -193,7 +193,8 @@ SoundHandle prepareMusic(const std::string &path, float volume = 1.0f, bool loop
 void startSound(SoundHandle handle);
 /// Stops output and holds the position; a paused sound is not reaped.
 void pauseSound(SoundHandle handle);
-/// Moves a playing or paused sound to @p seconds, clamped to `[0, duration]`.
+/// Moves a playing or paused sound to @p seconds, clamped to `[0, duration]`;
+/// a non-finite @p seconds is a no-op.
 void seekSound(SoundHandle handle, double seconds);
 /// Seconds on the sound's own timeline of the audio most recently handed to
 /// the output device (output latency not included): continuous while playing,

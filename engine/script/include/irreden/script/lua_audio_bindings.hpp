@@ -167,6 +167,9 @@ inline void bindAudioApi(LuaScript &script) {
         IRAudio::pauseSound(static_cast<IRAudio::SoundHandle>(handle));
     };
     audio["seekSound"] = [](lua_Integer handle, double seconds) {
+        if (!IRMath::isFinite(seconds)) {
+            throw sol::error{"IRAudio.seekSound: seconds must be a finite number"};
+        }
         IRAudio::seekSound(static_cast<IRAudio::SoundHandle>(handle), seconds);
     };
     audio["soundPosition"] = [](lua_Integer handle) -> sol::optional<double> {

@@ -2,12 +2,15 @@
 
 #include <irreden/audio/audio_playback.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
 
 // Regression for the AudioPlayback graceful-degradation contract.
@@ -100,9 +103,8 @@ void writeLittleEndian(std::ofstream &out, std::uint32_t value, int bytes) {
     }
 }
 
-// A mono 16-bit PCM `.wav` of a square tone, @p seconds long.
-std::filesystem::path writeToneWav(const std::string &name, double seconds) {
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / name;
+// A mono 16-bit PCM `.wav` of a square tone, @p seconds long, at @p path.
+void writeToneWav(const std::filesystem::path &path, double seconds) {
     const auto frames = static_cast<std::uint32_t>(seconds * kToneSampleRate);
     const std::uint32_t dataBytes = frames * 2u;
     std::ofstream out(path, std::ios::binary);
@@ -123,7 +125,6 @@ std::filesystem::path writeToneWav(const std::string &name, double seconds) {
         const bool high = (frame / kHalfPeriodFrames) % 2u == 0u;
         writeLittleEndian(out, high ? 0x1000u : 0xF000u, 2);
     }
-    return path;
 }
 
 double secondsSince(Clock::time_point start) {
@@ -136,15 +137,25 @@ void sleepMs(int milliseconds) {
 
 class AudioPlaybackTransportTest : public ::testing::Test {
   protected:
-    static void SetUpTestSuite() {
-        s_tonePath = writeToneWav("irreden_audio_transport_tone.wav", kToneSeconds);
+    // CTest runs each test as its own process, in parallel and across
+    // worktrees on one host, so every test streams its own fixture: a shared
+    // path is truncated or unlinked under a concurrent reader.
+    void SetUp() override {
+        static std::atomic<std::uint64_t> counter{0};
+        const auto stamp = Clock::now().time_since_epoch().count();
+        m_tone_path = std::filesystem::temp_directory_path() /
+                      ("irreden_audio_transport_tone_" + std::to_string(stamp) + "_" +
+                       std::to_string(counter.fetch_add(1)) + ".wav");
+        writeToneWav(m_tone_path, kToneSeconds);
     }
-    static void TearDownTestSuite() {
-        std::filesystem::remove(s_tonePath);
+
+    void TearDown() override {
+        std::error_code error;
+        std::filesystem::remove(m_tone_path, error);
     }
 
     SoundHandle prepareTone(bool loop = false) {
-        return playback.prepareMusic(s_tonePath.string(), 1.0f, loop);
+        return playback.prepareMusic(m_tone_path.string(), 1.0f, loop);
     }
 
     double positionOf(SoundHandle handle) {
@@ -153,7 +164,7 @@ class AudioPlaybackTransportTest : public ::testing::Test {
         return seconds.value_or(-1.0);
     }
 
-    inline static std::filesystem::path s_tonePath;
+    std::filesystem::path m_tone_path;
     AudioPlayback playback{PlaybackOutput::SILENT};
 };
 
@@ -271,6 +282,24 @@ TEST_F(AudioPlaybackTransportTest, SeekIsReadBackAndFollowed) {
     EXPECT_NEAR(positionOf(handle), kToneSeconds, 0.001);
     playback.seek(handle, -1.0);
     EXPECT_EQ(positionOf(handle), 0.0);
+}
+
+TEST_F(AudioPlaybackTransportTest, NonFiniteSeekIsRefused) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.seek(handle, 1.0);
+    for (const double seconds :
+         {std::numeric_limits<double>::quiet_NaN(),
+          std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity()}) {
+        playback.seek(handle, seconds);
+        EXPECT_NEAR(positionOf(handle), 1.0, 0.001) << seconds;
+        EXPECT_FALSE(playback.isPlaying(handle));
+    }
+    EXPECT_NO_FATAL_FAILURE(
+        playback.seek(kInvalidSoundHandle, std::numeric_limits<double>::quiet_NaN())
+    );
 }
 
 TEST_F(AudioPlaybackTransportTest, FinishedSoundIsReaped) {
