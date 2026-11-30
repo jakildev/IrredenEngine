@@ -53,10 +53,15 @@ depth and face/flip low-bit contenders survive, preserving deterministic
 winner election. Removing rejected candidates cannot affect any color or
 entity-id write, and the depth prepass itself is unchanged.
 
-The CPU chunk bounds are currently used only in NONE. Subdivided modes use
-the per-voxel proof; disabling per-voxel refinement in those modes is a full
-candidate-count control. Binding a sampled Metal texture evicts the sibling
-image binding at that unit, so chunk pyramid inputs need only sampler binds.
+The CPU chunk bounds are used only in NONE and only for chunks whose voxels
+all use static transform indices. GPU-transformed positions live only in the
+GPU buffer, so those chunks bypass the CPU-bound pre-pass and remain eligible
+for the exact per-voxel refine. The chunk query extends its maximum pixel by
+the NONE raster's round-half-up reach and face hull before choosing a Hi-Z
+level. Subdivided modes use the per-voxel proof; disabling per-voxel refinement
+in those modes is a full candidate-count control. Binding a sampled Metal
+texture evicts the sibling image binding at that unit, so chunk pyramid inputs
+need only sampler binds.
 
 ## Verification and controls
 

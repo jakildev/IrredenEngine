@@ -5971,24 +5971,39 @@ void initShadowFootprintProbeScene() {
     );
 }
 
-// Spawn one voxel cube routed through the GPU voxel-position prepass.
-// The fixed 45° SO(3) rotation can only reach the rendered voxels via the
-// prepass — UPDATE_VOXEL_SET_CHILDREN folds in translation only — so a rotated
-// cube on screen is the smoke test that the prepass computed modelToWorld *
-// localPos for every voxel in this set. Opt-in (--gpu-voxel-smoke) so the
-// default scene stays byte-identical.
+// The foreground plane covers the CPU mirror's screen footprint and sits one
+// depth unit closer. The GPU-rotated bar must remain visible where its live
+// footprint leaves that occluder; CPU chunk bounds cannot reject it.
 void createGpuVoxelTransformSmoke() {
-    const vec3 axis = IRMath::normalize(vec3(0.3f, 0.7f, 0.5f));
-    const vec4 rot = IRMath::quatAxisAngle(axis, IRMath::kQuarterPi);
-    const vec3 position = vec3(0.0f, 0.0f, -14.0f);
-    const ivec3 halfExtent = ivec3(5, 5, 5);
-    const ivec3 size = halfExtent * 2 + ivec3(1);
+    const ivec3 size{17, 1, 1};
+    const ivec3 occluderSize{31, 31, 1};
+    constexpr int kAlignedPrefix = 4 * IRRender::kVoxelChunkSize;
+    // Pad the foreground allocation to a chunk boundary so the transformed
+    // bar's stale CPU bounds are independently rejectable.
+    IREntity::createEntity(
+        C_LocalTransform{vec3(256.0f)},
+        C_VoxelSetNew{
+            ivec3{kAlignedPrefix - occluderSize.x * occluderSize.y, 1, 1},
+            Color{0, 0, 0, 0}
+        }
+    );
+    constexpr vec3 kLocalOffset{64.0f, 0.0f, 0.0f};
+    const vec3 occluderDepthOffset{-1.0f};
+    IREntity::createEntity(
+        C_LocalTransform{occluderDepthOffset},
+        C_VoxelSetNew{occluderSize, Color{220, 90, 80, 255}, EntityAnchor::CENTER}
+    );
+
+    const vec4 rot = IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), IRMath::kQuarterPi);
 
     EntityId entity = IREntity::createEntity(
-        C_LocalTransform{position, rot},
-        C_VoxelSetNew{size, Color{120, 220, 160, 255}, true}
+        C_LocalTransform{-kLocalOffset, rot},
+        C_VoxelSetNew{size, Color{120, 220, 160, 255}, EntityAnchor::CENTER}
     );
     auto &vs = IREntity::getComponent<C_VoxelSetNew>(entity);
+    for (IRRender::VoxelGpuPosition &position : vs.positions_) {
+        position.pos_ += kLocalOffset;
+    }
 
     // Slot 0 carries this set's SO(3)+translation each frame; every owned voxel
     // points at slot 0 so the prepass transforms it instead of the CPU path.
@@ -6001,7 +6016,7 @@ void createGpuVoxelTransformSmoke() {
         kSmokeSlot
     );
     IR_LOG_INFO(
-        "GPU voxel-transform smoke entity={} canvas={} voxels={} slot={}",
+        "GPU voxel-transform occlusion smoke entity={} canvas={} voxels={} slot={}",
         entity,
         vs.canvasEntity_,
         vs.numVoxels_,
@@ -6964,6 +6979,13 @@ void initEntities() {
         initPivotFocusScene();
         return;
     }
+    if (g_gpuVoxelSmoke) {
+        IR_LOG_INFO("--- GPU voxel-position prepass occlusion smoke ---");
+        IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
+        createGpuVoxelTransformSmoke();
+        setupCanvasLighting();
+        return;
+    }
 
     constexpr float kSpacingX = 16.0f;
     constexpr float kRowSeparationY = 12.0f;
@@ -7445,11 +7467,6 @@ void initEntities() {
             if (g_vxsFrame >= 0)
                 showVxsFrame(g_vxsFrame);
         }
-    }
-
-    if (g_gpuVoxelSmoke) {
-        IR_LOG_INFO("--- GPU voxel-position prepass smoke (#1396) ---");
-        createGpuVoxelTransformSmoke();
     }
 
     if (g_skinSmoke) {

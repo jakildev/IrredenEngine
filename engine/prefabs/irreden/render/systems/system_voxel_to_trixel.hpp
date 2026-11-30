@@ -1812,11 +1812,16 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
             // off-screen shadow feeder (which lives in the wider swept viewport).
             const bool hasVoxels = cb.isoMin_.x <= cb.isoMax_.x && cb.minDepth_ < kNoDepth;
             const bool fullyVisible =
-                hasVoxels && cb.isoMin_.x >= visibleVp.min_.x && cb.isoMin_.y >= visibleVp.min_.y &&
+                hasVoxels && !voxelPool.chunkHasGpuTransforms(static_cast<std::size_t>(c)) &&
+                cb.isoMin_.x >= visibleVp.min_.x && cb.isoMin_.y >= visibleVp.min_.y &&
                 cb.isoMax_.x <= visibleVp.max_.x && cb.isoMax_.y <= visibleVp.max_.y;
             if (fullyVisible) {
                 q.pixelMin_ = frameOffset + ivec2(IRMath::floor(cb.isoMin_));
-                q.pixelMax_ = frameOffset + ivec2(IRMath::ceil(cb.isoMax_));
+                // Stage 1 rounds each source axis before projection and its face
+                // hull reaches two pixels below the rounded origin. Include both
+                // reaches before selecting and sampling the Hi-Z level.
+                const ivec2 kRasterMaxPad{1, 4};
+                q.pixelMax_ = frameOffset + ivec2(IRMath::ceil(cb.isoMax_)) + kRasterMaxPad;
                 // Encode the chunk's nearest depth like trixelDistances at NONE
                 // mode (encodeDepthWithFace: rawDepth * kDepthEncodeShift,
                 // flip 0, face slot 0).

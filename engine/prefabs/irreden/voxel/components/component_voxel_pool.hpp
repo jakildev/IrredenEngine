@@ -171,6 +171,10 @@ struct C_VoxelPool {
             m_voxelTransformIndices.end(),
             IRRender::kVoxelTransformStatic
         );
+        m_gpuTransformCounts.assign(
+            static_cast<std::size_t>(IRMath::divCeil(m_voxelPoolSize, IRRender::kVoxelChunkSize)),
+            0u
+        );
 
         const std::size_t maskWords =
             (static_cast<std::size_t>(m_voxelPoolSize) + kVoxelActiveMaskBits - 1) /
@@ -1118,6 +1122,10 @@ struct C_VoxelPool {
         return m_voxelTransformIndices;
     }
 
+    bool chunkHasGpuTransforms(std::size_t chunk) const {
+        return m_gpuTransformCounts[chunk] != 0;
+    }
+
     // Point a voxel range at a GPU transform slot (or back at
     // `kVoxelTransformStatic`). Queues the slice for upload via the same
     // pending-range flush the positions use — set once at voxel-set creation,
@@ -1140,11 +1148,9 @@ struct C_VoxelPool {
             transformIndex,
             IRRender::kMaxGpuVoxelTransforms
         );
-        std::fill(
-            m_voxelTransformIndices.begin() + startIdx,
-            m_voxelTransformIndices.begin() + startIdx + count,
-            transformIndex
-        );
+        for (std::size_t i = startIdx; i < startIdx + count; ++i) {
+            setTransformIndex(i, transformIndex);
+        }
         if (m_pendingTransformIndexRanges.size() < kMaxPendingTransformIndexRanges) {
             m_pendingTransformIndexRanges.emplace_back(startIdx, count);
         }
@@ -1179,7 +1185,9 @@ struct C_VoxelPool {
                 IRRender::kMaxGpuVoxelTransforms
             );
         }
-        std::copy(indices.begin(), indices.end(), m_voxelTransformIndices.begin() + startIdx);
+        for (std::size_t i = 0; i < indices.size(); ++i) {
+            setTransformIndex(startIdx + i, indices[i]);
+        }
         if (m_pendingTransformIndexRanges.size() < kMaxPendingTransformIndexRanges) {
             m_pendingTransformIndexRanges.emplace_back(startIdx, indices.size());
         }
@@ -1281,6 +1289,10 @@ struct C_VoxelPool {
     std::vector<std::pair<size_t, size_t>> m_pendingMaskWordRanges;
     // Per-voxel GPU transform-slot index (see `setTransformIndexForRange`).
     std::vector<std::uint32_t> m_voxelTransformIndices;
+    // Push-maintained count per pool chunk. CPU cardinal bounds cannot describe
+    // GPU-transformed positions, so the chunk occlusion pass excludes any chunk
+    // whose count is nonzero while the exact per-voxel refine remains active.
+    std::vector<std::uint32_t> m_gpuTransformCounts;
     // Per-frame queue of transform-index slices that pack transform-slot indices
     // into the .w lane of binding 17 (kBufferIndex_LocalVoxelPositions);
     // mirrors `m_pendingPositionRanges`. Empty for static scenes.
@@ -1299,6 +1311,21 @@ struct C_VoxelPool {
     std::uint64_t m_contentGeneration = 0;
     FogCarrierPolicy m_fogCarrierPolicy = FogCarrierPolicy::UNMANAGED;
     std::uint8_t m_fogBodyFactor = 0;
+
+    void setTransformIndex(std::size_t index, std::uint32_t transformIndex) {
+        const bool wasGpu = m_voxelTransformIndices[index] != IRRender::kVoxelTransformStatic;
+        const bool isGpu = transformIndex != IRRender::kVoxelTransformStatic;
+        std::uint32_t &chunkCount =
+            m_gpuTransformCounts[index / static_cast<std::size_t>(IRRender::kVoxelChunkSize)];
+        if (wasGpu != isGpu) {
+            if (isGpu) {
+                ++chunkCount;
+            } else {
+                --chunkCount;
+            }
+        }
+        m_voxelTransformIndices[index] = transformIndex;
+    }
 
     // Count of voxels in this pool carrying a non-zero per-trixel priority.
     // Maintained push-at-mutation via adjustPerTrixelPriorityVoxelCount (called by
