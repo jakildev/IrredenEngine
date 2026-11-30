@@ -15,8 +15,8 @@
 #       broken; an empty pid-less directory is replaced at once.
 #   H4  a live holder is never broken; our own recorded pid is adopted; a dead
 #       holder is broken and named in FLEET_PID_LOCK_BROKEN.
-#   H5  a live breaker's ticket defers the break at any age; a dead
-#       breaker's ticket is passed over; our own pid's ticket is reused; every
+#   H5  a live breaker's ticket defers the break at any age, even one naming
+#       the caller's own pid; a dead breaker's ticket is passed over; every
 #       ticket of a broken publication is removed.
 #   H6  a won lock records pid, started and token and leaves no sibling
 #       debris; a missing path exits 2.
@@ -26,6 +26,10 @@
 #       finds it held.
 #   H8  the same breaker killed while paused: the next contender passes its
 #       ticket, breaks the lock and takes it.
+#   H9  the same breaker with only its caller killed while paused: the ticket
+#       names the surviving breaking process, so no contender passes it; once
+#       resumed the orphan breaks the lock, one contender takes it and a third
+#       finds it held.
 #   S1  synchronized two-contender races on a fresh path: exactly one owner.
 #   S2  the same races on a dead holder's lock: exactly one owner. A
 #       create-then-stamp control through the same harness is logged only.
@@ -142,6 +146,22 @@ start() {
     LIVE_PIDS+=("$STARTED")
 }
 res_rc() { cut -d' ' -f1 < "$1"; }
+# assert_ticket_names_breaker <ticket> <caller-pid> <seam-pid> <case> — the
+# ticket names the live breaking process, not the contender that called it.
+# POSIX exec keeps the pid, so it is the rename seam's own; native Windows
+# python reports a Windows pid the MSYS one cannot be compared with.
+assert_ticket_names_breaker() {
+    local tpid
+    tpid=$(tr -d '\r' < "$1/pid" 2>/dev/null || true)
+    if [[ -n "$tpid" && "$tpid" != "$2" ]] && kill -0 "$tpid" 2>/dev/null; then
+        ok "$4: the paused breaker's ticket names a live process other than its caller"
+    else
+        bad "$4: the ticket names ${tpid:-nothing}, caller $2"
+    fi
+    if [[ "$default_races" != 60 ]]; then
+        assert_eq "$tpid" "$3" "$4: the ticket names the process paused at the rename"
+    fi
+}
 res_pid() { cut -d' ' -f2 < "$1"; }
 
 echo "fleet_pid_lock_acquire tests"
@@ -264,9 +284,9 @@ assert_no_path "$ticket-2" "H5: the breaker's own ticket is removed with the pub
 rm -rf "$lock"; mkdir -p "$lock" "$ticket-1"
 dead_pid > "$lock/pid"; echo h5 > "$lock/token"; echo "$$" > "$ticket-1/pid"
 rc=0; fleet_pid_lock_acquire "$lock" "$$" || rc=$?
-assert_eq "$rc" "0" "H5: a ticket recording our own pid is reused"
-assert_no_path "$ticket-2" "H5: reusing our own ticket takes no second one"
-assert_no_path "$ticket-1" "H5: the reused ticket is removed with the publication"
+assert_eq "$rc" "1" "H5: a live ticket naming the caller's own pid still defers the break"
+assert_no_path "$ticket-2" "H5: no ticket is taken past the caller-pid ticket"
+rm -rf "$lock" "$ticket-"*
 
 echo "== H6: lock contents, debris, argument contract"
 d="$TMPROOT/h6"; mkdir -p "$d"; lock="$d/x.lock"
@@ -294,7 +314,7 @@ mkdir -p "$lock"; dead_pid > "$lock/pid"; echo h7 > "$lock/token"
 start "$d" a helper "$lock" "" "$d/hold" 0
 apid=$STARTED
 if wait_for "$d/hold/paused"; then
-    assert_eq "$(cat "$ticket-1/pid" 2>/dev/null)" "$apid" "H7: the paused breaker holds the first ticket"
+    assert_ticket_names_breaker "$ticket-1" "$apid" "$(tr -d '\r' < "$d/hold/paused")" "H7"
     start "$d" b helper "$lock" "" "" 0
     start "$d" c helper "$lock" "" "" 0
     wait_for "$d/b.res" || true
@@ -336,6 +356,45 @@ if wait_for "$d/hold/paused"; then
     assert_no_path "$ticket-2" "H8: the next contender's ticket is removed"
 else
     bad "H8: the breaker never reached the break pause"
+fi
+: > "$d/release"
+
+echo "== H9: a breaker whose caller is killed while it is paused"
+d="$TMPROOT/h9"; mkdir -p "$d/hold"; lock="$d/x.lock"; ticket="$lock.break-th9"
+mkdir -p "$lock"; dead_pid > "$lock/pid"; echo h9 > "$lock/token"
+start "$d" a helper "$lock" "" "$d/hold" 0
+apid=$STARTED
+if wait_for "$d/hold/paused"; then
+    tpid=$(tr -d '\r' < "$ticket-1/pid" 2>/dev/null || true)
+    [[ -n "$tpid" ]] && LIVE_PIDS+=("$tpid")
+    assert_ticket_names_breaker "$ticket-1" "$apid" "$(tr -d '\r' < "$d/hold/paused")" "H9"
+    kill -9 "$apid" 2>/dev/null || true
+    wait "$apid" 2>/dev/null || true
+    if [[ -n "$tpid" ]] && kill -0 "$tpid" 2>/dev/null; then
+        ok "H9: the ticket's holder outlives its killed caller"
+    else
+        bad "H9: the ticket's holder died with its caller (pid ${tpid:-none})"
+    fi
+    start "$d" b helper "$lock" "" "" 0
+    wait_for "$d/b.res" || true
+    assert_eq "$(res_rc "$d/b.res")" "1" "H9: a contender does not pass the orphaned breaker's ticket"
+    assert_eq "$(cat "$lock/token" 2>/dev/null)" "h9" "H9: the stale lock is untouched while the orphan is paused"
+    assert_no_path "$ticket-2" "H9: no second ticket is taken"
+    rm -f "$d/hold/paused"
+    if wait_gone "$lock"; then
+        ok "H9: the resumed orphan breaks the stale lock"
+    else
+        bad "H9: the resumed orphan never broke the stale lock"
+    fi
+    start "$d" c helper "$lock" "" "" 0
+    wait_for "$d/c.res" || true
+    start "$d" e helper "$lock" "" "" 0
+    wait_for "$d/e.res" || true
+    assert_eq "$(res_rc "$d/c.res")" "0" "H9: a contender takes the lock the orphan broke"
+    assert_eq "$(res_rc "$d/e.res")" "1" "H9: a third contender finds it held"
+    assert_eq "$(cat "$lock/pid" 2>/dev/null)" "$(res_pid "$d/c.res")" "H9: the lock records its sole owner"
+else
+    bad "H9: the breaker never reached the break pause"
 fi
 : > "$d/release"
 

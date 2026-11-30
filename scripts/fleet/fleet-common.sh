@@ -433,15 +433,16 @@ except OSError as e:
 # which only a process that crashed mid-create under some other protocol leaves.
 #
 # Breaking is serialized per lock publication, on tickets
-# <dir>.break-<identity>-<n> published the same way with the breaker's pid. A
-# breaker takes ticket n+1 only past a ticket n whose holder is dead, so a live
-# breaker keeps the right to break however long it is descheduled; expiring it
-# by age would let a successor replace the lock and the resumed breaker move
-# the replacement aside. Under its ticket a breaker re-judges the holder and
-# renames <dir> aside only if <dir> still carries the identity the ticket
-# names. Tickets are removed once that publication is gone, and one re-created
-# afterwards finds the identity changed and moves nothing. A pid-less <dir> is
-# held until FLEET_PID_LOCK_GRACE_SECS old (default 30).
+# <dir>.break-<identity>-<n> published the same way with the pid of the process
+# that does the rename. A breaker takes ticket n+1 only past a ticket n whose
+# holder is dead, so a live breaker keeps the right to break however long it is
+# descheduled, and whether or not its caller survives; expiring it by age would
+# let a successor replace the lock and the resumed breaker move the replacement
+# aside. Under its ticket a breaker re-judges the holder and renames <dir> aside
+# only if <dir> still carries the identity the ticket names. Tickets are
+# removed once that publication is gone, and one re-created afterwards finds
+# the identity changed and moves nothing. A pid-less <dir> is held until
+# FLEET_PID_LOCK_GRACE_SECS old (default 30).
 #
 # Sets FLEET_PID_LOCK_BROKEN to the dead holder's pid ("none" when pid-less)
 # when this call broke a stale lock, else empty. Test seams, each holding the
@@ -463,7 +464,7 @@ fleet_pid_lock_acquire() {
     # Our own pid is this process (an exec'd image keeps it) or a dead
     # holder's pid recycled to us; either way nobody else holds the lock.
     [[ "${holder%$'\r'}" == "$pid" ]] && return 0
-    _fleet_pid_lock_break_stale "$dir" "$pid" || return 1
+    _fleet_pid_lock_break_stale "$dir" || return 1
     _fleet_pid_lock_publish "$dir" "$pid" "${FLEET_PID_LOCK_PUBLISH_HOLD:-}"
 }
 
@@ -555,33 +556,47 @@ _fleet_pid_lock_stale() {
     fi
 }
 
-# _fleet_pid_lock_break_stale <dir> <pid> — 0 when <dir> is no longer the
-# stale publication it was (broken here, or gone), so a publish may follow.
+# _fleet_pid_lock_break_stale <dir> — 0 when <dir> is no longer the stale
+# publication it was (broken here, or gone), so a publish may follow.
 _fleet_pid_lock_break_stale() {
-    local dir="$1" pid="$2" grace="${FLEET_PID_LOCK_GRACE_SECS:-30}"
-    local ident ticket holder n=1 k rc max_tickets=32
+    local dir="$1" grace="${FLEET_PID_LOCK_GRACE_SECS:-30}"
+    local ident out n holder k rc=0
     ident=$(_fleet_pid_lock_ident "$dir") || return 0
     _fleet_pid_lock_stale "$dir" "$grace" || return 1
+    out=$(_fleet_pid_lock_break_ticketed "$dir" "$ident" "$grace") || rc=$?
+    read -r n holder <<<"$out"
+    # A ticket outlives a break that left the publication in place, so the
+    # next contender passes over it only once its breaker is dead.
+    (( rc == 0 || rc == 3 )) || return 1
+    for (( k = 1; k <= ${n:-0}; k++ )); do
+        rm -rf "$dir.break-$ident-$k"
+    done
+    (( rc == 0 )) && FLEET_PID_LOCK_BROKEN="${holder:-none}"
+    return 0
+}
+
+# _fleet_pid_lock_break_ticketed <dir> <ident> <grace> — prints "<n> <holder>"
+# (the ticket taken, the stale holder's pid) and exits 0 broken, 3 gone, 1 not
+# broken. A subshell, so the pid stamped on its ticket is the process that
+# execs into the rename: a ticket naming the caller would read as dead once the
+# caller is killed, while the rename it fences could still run.
+_fleet_pid_lock_break_ticketed() (
+    dir="$1" ident="$2" grace="$3" me=$BASHPID n=1 max_tickets=32
     while :; do
-        (( n > max_tickets )) && return 1
+        (( n > max_tickets )) && exit 1
         ticket="$dir.break-$ident-$n"
-        _fleet_pid_lock_publish "$ticket" "$pid" 2>/dev/null && break
+        _fleet_pid_lock_publish "$ticket" "$me" >/dev/null 2>&1 && break
         holder=$(cat "$ticket/pid" 2>/dev/null || true)
         holder=${holder%$'\r'}
-        [[ -n "$holder" ]] || return 1
-        # Our own pid: a ticket an earlier attempt in this process kept.
-        [[ "$holder" == "$pid" ]] && break
-        kill -0 "$holder" 2>/dev/null && return 1
+        [[ -n "$holder" ]] || exit 1
+        kill -0 "$holder" 2>/dev/null && exit 1
         n=$((n + 1))
     done
     holder=$(cat "$dir/pid" 2>/dev/null || true)
-    holder=${holder%$'\r'}
-    rc=3
-    if [[ "$(_fleet_pid_lock_ident "$dir")" == "$ident" ]]; then
-        rc=1
-        if _fleet_pid_lock_stale "$dir" "$grace"; then
-            rc=0
-            python3 -c "$_FLEET_PID_LOCK_PY"'
+    printf '%s %s\n' "$n" "${holder%$'\r'}"
+    [[ "$(_fleet_pid_lock_ident "$dir")" == "$ident" ]] || exit 3
+    _fleet_pid_lock_stale "$dir" "$grace" || exit 1
+    exec >/dev/null python3 -c "$_FLEET_PID_LOCK_PY"'
 import shutil
 lock, ident = os.path.normpath(sys.argv[1]), sys.argv[2]
 try:
@@ -608,19 +623,8 @@ if moved != ident:
         pass
     sys.exit(1)
 shutil.rmtree(aside, ignore_errors=True)
-' "$dir" "$ident" "${FLEET_PID_LOCK_BREAK_HOLD:-}" || rc=$?
-            (( rc == 0 || rc == 3 )) || rc=1
-        fi
-    fi
-    # A ticket outlives a break that left the publication in place, so the
-    # next contender passes over it only once this breaker is dead.
-    (( rc == 1 )) && return 1
-    for (( k = 1; k <= n; k++ )); do
-        rm -rf "$dir.break-$ident-$k"
-    done
-    (( rc == 0 )) && FLEET_PID_LOCK_BROKEN="${holder:-none}"
-    return 0
-}
+' "$dir" "$ident" "${FLEET_PID_LOCK_BREAK_HOLD:-}"
+)
 
 # fleet_install_maybe_refresh [main-clone-root] — the guarded entry point both
 # hooks call. Stale-check first (sub-ms common path); if stale, take an atomic
