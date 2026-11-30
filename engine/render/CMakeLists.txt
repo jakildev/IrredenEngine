@@ -11,6 +11,9 @@ set(RENDER_CORE_SRC
     src/vao.cpp
     src/voxel_pool_config.cpp
     src/image_data.cpp
+    src/font_data.cpp
+    src/glyph_atlas.cpp
+    src/utf8.cpp
 )
 
 set(OPENGL_SRC

@@ -27,12 +27,20 @@ enum class TextureAccess : std::uint8_t {
 /// - @c R32I — canvas distance texture; written via @c imageAtomicMin.
 /// - @c RG32UI — entity-id texture; stores (low, high) 32-bit halves.
 /// - @c DEPTH24_STENCIL8 — framebuffer depth+stencil attachment.
-enum class TextureFormat : std::uint8_t { RGBA8, RGBA16F, RGBA32F, R32I, RG32UI, DEPTH24_STENCIL8 };
+enum class TextureFormat : std::uint8_t {
+    RGBA8,
+    RGBA16F,
+    RGBA32F,
+    R32I,
+    RG32UI,
+    DEPTH24_STENCIL8,
+    R8
+};
 
 /// CPU-side pixel format for @c glReadPixels / texture upload.
 /// @c DEPTH_COMPONENT reads the depth plane of a @c DEPTH24_STENCIL8 attachment
 /// back to a single-channel @c FLOAT32 buffer (window depth in [0, 1]).
-enum class PixelDataFormat : std::uint8_t { RGBA, RED_INTEGER, RG_INTEGER, DEPTH_COMPONENT };
+enum class PixelDataFormat : std::uint8_t { RGBA, RED_INTEGER, RG_INTEGER, DEPTH_COMPONENT, RED };
 
 /// CPU-side pixel data type for @c glReadPixels / texture upload.
 enum class PixelDataType : std::uint8_t { UNSIGNED_BYTE, INT32, UINT32, FLOAT32 };
