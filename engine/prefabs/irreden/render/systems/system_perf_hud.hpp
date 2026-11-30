@@ -12,6 +12,7 @@
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/perf_hud_state.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_rect.hpp>
 #include <irreden/render/widget_theme.hpp>
@@ -31,6 +32,9 @@ inline constexpr IRMath::ivec2 kPerfHudPadding{12, 12};
 inline constexpr IRMath::ivec2 kPerfHudBgPadding{6, 4};
 
 inline constexpr int kPerfHudFontSize = 1;
+inline constexpr IRPrefab::Text::TextSpec kPerfHudTextSpec{
+    IRRender::TextSize::LARGE, kPerfHudFontSize, 0
+};
 
 // Both text lines are formatted to exactly this many characters, so the
 // content width is fixed and every value column stays put as digits change.
@@ -41,7 +45,7 @@ inline constexpr int kPerfHudTextLines = 2;
 // the window it shows — and the window MIN and DROP are measured over — is
 // this many frames: about two seconds at 60 Hz.
 inline constexpr int kPerfHudGraphWidth =
-    kPerfHudLineChars * IRRender::kGlyphStepX * kPerfHudFontSize;
+    kPerfHudLineChars * IRPrefab::Text::advance(kPerfHudTextSpec);
 inline constexpr int kPerfHudGraphHeight = 16;
 inline constexpr int kPerfHudGraphGap = 4;
 inline constexpr int kPerfHudHistoryFrames = kPerfHudGraphWidth;
@@ -181,7 +185,7 @@ template <> struct System<PERF_HUD> {
         const IRMath::ivec2 origin =
             IRRender::parityAlignedPosition(contentOrigin(), canvas_->size_);
         paintPanel(origin);
-        paintGraph(origin + IRMath::ivec2(0, textBlockHeight() + kPerfHudGraphGap));
+        paintGraph(origin + IRMath::ivec2(0, textAreaHeight() + kPerfHudGraphGap));
         queueText(origin);
         lastGlyphCommandCount_ = static_cast<int>(textCmds_.size());
         IRPrefab::GuiText::dispatchGuiText(textCmds_);
@@ -199,14 +203,14 @@ template <> struct System<PERF_HUD> {
             AlsoWrites<IRComponents::C_TriangleCanvasTextures>>("PerfHud");
     }
 
-    static int textBlockHeight() {
-        return IRRender::textBlockHeight(kPerfHudTextLines, kPerfHudFontSize);
+    static int textAreaHeight() {
+        return IRPrefab::Text::blockHeight(kPerfHudTextLines, kPerfHudTextSpec);
     }
 
     static IRMath::ivec2 contentSize() {
         return IRMath::ivec2(
             kPerfHudGraphWidth,
-            textBlockHeight() + kPerfHudGraphGap + kPerfHudGraphHeight
+            textAreaHeight() + kPerfHudGraphGap + kPerfHudGraphHeight
         );
     }
 
@@ -400,8 +404,8 @@ template <> struct System<PERF_HUD> {
             textCmds_,
             line.substr(first, count),
             origin + IRMath::ivec2(
-                         first * IRRender::kGlyphStepX * kPerfHudFontSize,
-                         row * IRRender::kGlyphStepY * kPerfHudFontSize
+                         IRPrefab::Text::caretOffset(line, first, kPerfHudTextSpec),
+                         row * IRPrefab::Text::lineHeight(kPerfHudTextSpec)
                      ),
             canvas_->size_,
             color,

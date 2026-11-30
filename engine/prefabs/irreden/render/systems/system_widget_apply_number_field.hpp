@@ -5,6 +5,7 @@
 #include <irreden/ir_system.hpp>
 
 #include <irreden/render/components/component_widget.hpp>
+#include <irreden/render/widget_draw.hpp>
 
 #include <string>
 
@@ -56,9 +57,10 @@ template <> struct System<WIDGET_APPLY_NUMBER_FIELD> {
         const IRComponents::C_WidgetState &state,
         IRComponents::C_WidgetNumberField &field
     ) {
-        const int glyphWidth = IRRender::glyphMetrics(field.textSize_).stepX_;
+        const int characterAdvance =
+            IRPrefab::Text::advance(IRPrefab::Widget::detail::widgetTextSpec(field.textSize_));
         const int innerWidth = IRMath::max(0, widget.size_.x - 4);
-        const int maxCharacters = IRMath::clamp(innerWidth / glyphWidth, 0, 16);
+        const int maxCharacters = IRMath::clamp(innerWidth / characterAdvance, 0, 16);
         field.updateEdit(
             state.focused_,
             !widget.visible_ || widget.disabled_,

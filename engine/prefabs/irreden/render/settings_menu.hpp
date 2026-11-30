@@ -40,6 +40,7 @@
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/systems/system_settings_menu.hpp>
 #include <irreden/render/systems/system_widget_apply_checkbox.hpp>
@@ -206,12 +207,10 @@ inline GuiRect rowLabelRect(int index) {
         IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas).size_;
     const IRMath::ivec2 pos = IREntity::getComponent<IRComponents::C_GuiPosition>(label).pos_;
     const std::string &text = IREntity::getComponent<IRComponents::C_WidgetLabel>(label).text_;
-    return IRPrefab::GuiText::textBounds(
-        pos,
-        canvasSize,
-        text,
-        IRPrefab::Widget::detail::kWidgetTextFontSize
-    );
+    return {
+        IRRender::parityAlignedPosition(pos, canvasSize),
+        IRPrefab::Text::measure(text, IRPrefab::Widget::detail::widgetTextSpec()).size_
+    };
 }
 
 inline bool enumRowsStacked() {

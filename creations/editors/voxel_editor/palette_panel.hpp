@@ -4,7 +4,7 @@
 #include "editor_widget_geometry.hpp"
 #include "palette_model.hpp"
 
-#include <irreden/render/trixel_text.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
 
 #include <array>
@@ -234,10 +234,10 @@ class PalettePanel {
 
     std::string clipped(std::string text) const {
         const float width = static_cast<float>(m_size.x - 24);
-        if (IRRender::measureText(text, 0, IRRender::TextSize::SMALL).x <= width)
+        if (IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x <= width)
             return text;
         while (!text.empty() &&
-               IRRender::measureText(text + "...", 0, IRRender::TextSize::SMALL).x > width)
+               IRPrefab::Text::measure(text + "...", {IRRender::TextSize::SMALL}).size_.x > width)
             text.pop_back();
         return text + "...";
     }

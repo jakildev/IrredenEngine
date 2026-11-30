@@ -206,6 +206,7 @@ add_executable(IrredenEngineTest
   render/voxel_record_upload_test.cpp
   render/voxel_font_test.cpp
   render/voxel_text_test.cpp
+  render/text_metrics_test.cpp
   render/sprite_animation_test.cpp
   render/sprite_components_test.cpp
   render/sprite_render_test.cpp

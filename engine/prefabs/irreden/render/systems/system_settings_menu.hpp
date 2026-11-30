@@ -160,18 +160,15 @@ template <> struct System<SETTINGS_MENU> {
         const std::string hint = controlsHintText();
         IRPrefab::SettingsMenu::LayoutInput layoutInput;
         layoutInput.canvasSize_ = canvasSize;
-        layoutInput.hintTextWidth_ =
-            IRPrefab::GuiText::textRunWidth(hint, IRPrefab::Widget::detail::kWidgetTextFontSize);
+        const IRPrefab::Text::TextSpec textSpec = IRPrefab::Widget::detail::widgetTextSpec();
+        layoutInput.hintTextWidth_ = IRPrefab::Text::measure(hint, textSpec).size_.x;
         layoutInput.rows_.reserve(settings.size());
         const int dropdownPadding = IRPrefab::Widget::defaultTheme().padding_;
         for (const IRComponents::SettingEntry &setting : settings) {
             IRPrefab::SettingsMenu::LayoutRowInput rowInput;
             rowInput.hasSeparateLabel_ = setting.kind_ == IRComponents::SettingEntry::Kind::ENUM;
             if (rowInput.hasSeparateLabel_) {
-                rowInput.labelTextWidth_ = IRPrefab::GuiText::textRunWidth(
-                    setting.name_,
-                    IRPrefab::Widget::detail::kWidgetTextFontSize
-                );
+                rowInput.labelTextWidth_ = IRPrefab::Text::measure(setting.name_, textSpec).size_.x;
                 for (const std::string &item : setting.enumLabels_) {
                     rowInput.controlMinWidth_ = IRMath::max(
                         rowInput.controlMinWidth_,
