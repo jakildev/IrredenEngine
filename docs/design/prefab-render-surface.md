@@ -18,13 +18,12 @@ another design doc. Feature-level designs are their own documents:
 format triple in its `detail::makeCanvas*Texture` factories so every other
 canvas component allocates through them; a second copy of the formats would
 drift. The Hi-Z max-depth mip chain over the distance texture is allocated
-with the canvas and built by `COMPUTE_DISTANCE_HIZ` only on frames with the
-cull enabled (`IRRender::setVoxelOcclusionCullEnabled`), so toggling the cull
-changes no texture lifetime. The cull's lag source is last frame's chain,
-which is stale across a camera cut and after a cull-off frame;
-`VOXEL_TO_TRIXEL_STAGE_1::beginTick` therefore keeps every chunk for one
-frame after either (`IRPrefab::OcclusionCull::LagSource`). The cull is bit-identical on and off
-because a fully occluded voxel writes nothing either way.
+with the canvas. `VOXEL_TO_TRIXEL_STAGE_1` builds it from the complete current
+frame depth prepass immediately before the cardinal occlusion queries. The
+retained `COMPUTE_DISTANCE_HIZ` registration performs no GPU work because no
+post-raster consumer needs a final-distance pyramid. Toggling the cull changes
+no texture lifetime. The cull is bit-identical on and off because a fully
+occluded voxel writes nothing either way.
 
 `renderedSubdivisions_` on the canvas records the subdivision the canvas
 actually rastered at, which is below the global effective subdivision when

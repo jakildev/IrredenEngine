@@ -2332,10 +2332,12 @@ void initSystems() {
                     // Last completed samples are per dispatch scope, not whole-frame totals.
                     IR_LOG_INFO(
                         "Auto-profile GPU — canvasClear:{:.3f} voxelCompact:{:.3f} "
-                        "voxelStage1:{:.3f} voxelCardinalElect:{:.3f} voxelStage2:{:.3f}",
+                        "voxelStage1:{:.3f} voxelCardinalOcclusion:{:.3f} "
+                        "voxelCardinalElect:{:.3f} voxelStage2:{:.3f}",
                         gpu.canvasClearMs_,
                         gpu.voxelCompactMs_,
                         gpu.voxelStage1Ms_,
+                        gpu.voxelCardinalOcclusionMs_,
                         gpu.voxelCardinalElectMs_,
                         gpu.voxelStage2Ms_
                     );

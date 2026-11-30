@@ -16,12 +16,13 @@ inline constexpr float kFrameTimeBudgetMs = 1000.0f / 60.0f;
 
 // Number of named GPU stages in `gpuStageRegistry()`. Single source of truth
 // for both the registry array and the parallel per-stage accumulator array.
-inline constexpr std::size_t kGpuStageCount = 48;
+inline constexpr std::size_t kGpuStageCount = 49;
 
 struct GpuStageTiming {
     float canvasClearMs_ = 0.0f;
     float voxelCompactMs_ = 0.0f;
     float voxelStage1Ms_ = 0.0f;
+    float voxelCardinalOcclusionMs_ = 0.0f;
     float voxelCardinalElectMs_ = 0.0f;
     float voxelStage2Ms_ = 0.0f;
     float voxelSunFacesMs_ = 0.0f;
@@ -622,6 +623,8 @@ inline void commitGpuStageSample(
 //   `canvasClear`  ← the per-frame distance-texture clear (blit)
 //   `voxelCompact` ← the visibility-compaction dispatch
 //   `voxelStage1`  ← the stage-1 raster dispatch only
+//   `voxelCardinalOcclusion` ← depth resolve, Hi-Z build, chunk cull and
+//                                second compact
 //   `voxelCardinalElect` ← single-canvas winner election + storage barrier;
 //                           excludes winner allocation, clear and binding setup
 //   `voxelStage2`  ← the stage-2 dispatch (runs inside STAGE_1's tick)
@@ -677,6 +680,7 @@ inline const std::array<GpuStageInfo, kGpuStageCount> &gpuStageRegistry() {
         {"canvasClear", &GpuStageTiming::canvasClearMs_, 0.05f},
         {"voxelCompact", &GpuStageTiming::voxelCompactMs_, 0.10f},
         {"voxelStage1", &GpuStageTiming::voxelStage1Ms_, 0.20f},
+        {"voxelCardinalOcclusion", &GpuStageTiming::voxelCardinalOcclusionMs_, 0.0f},
         {"voxelCardinalElect", &GpuStageTiming::voxelCardinalElectMs_, 0.0f},
         {"voxelStage2", &GpuStageTiming::voxelStage2Ms_, 0.15f},
         {"voxelSunFaces", &GpuStageTiming::voxelSunFacesMs_, 0.0f},

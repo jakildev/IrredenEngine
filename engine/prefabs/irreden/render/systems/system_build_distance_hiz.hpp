@@ -1,11 +1,6 @@
 #ifndef SYSTEM_BUILD_DISTANCE_HIZ_H
 #define SYSTEM_BUILD_DISTANCE_HIZ_H
 
-// Explicit final-distance pyramid build for existing pipeline registrations.
-// The voxel raster builds its own current-frame pyramid before election and
-// never uses this later pass as a temporal proof source. It is retained for
-// pipelines that consume final distances after shapes and AO.
-
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
@@ -23,10 +18,6 @@ using namespace IRMath;
 using namespace IRRender;
 
 namespace IRSystem {
-
-// Matches local_size_{x,y} in c_build_distance_hiz.glsl (and the Metal
-// threadgroup size registered in metal_pipeline.cpp).
-constexpr int kBuildDistanceHiZGroupSize = 16;
 
 template <> struct System<COMPUTE_DISTANCE_HIZ> {
     ShaderProgram *program_ = nullptr;

@@ -55,8 +55,8 @@ entity-id write, and the depth prepass itself is unchanged.
 
 The CPU chunk bounds are currently used only in NONE. Subdivided modes use
 the per-voxel proof; disabling per-voxel refinement in those modes is a full
-candidate-count control. Metal binds chunk pyramid inputs as images as well
-as samplers because its compute texture table prefers a live image binding.
+candidate-count control. Binding a sampled Metal texture evicts the sibling
+image binding at that unit, so chunk pyramid inputs need only sampler binds.
 
 ## Verification and controls
 

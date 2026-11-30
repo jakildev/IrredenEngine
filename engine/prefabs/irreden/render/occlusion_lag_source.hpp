@@ -1,20 +1,16 @@
 #ifndef IR_PREFAB_OCCLUSION_LAG_SOURCE_H
 #define IR_PREFAB_OCCLUSION_LAG_SOURCE_H
 
-// Legacy previous-frame culling policy, retained for existing consumers.
-// The voxel raster uses a current-frame depth proof and no longer calls it.
-
 #include <irreden/ir_math.hpp>
 
 namespace IRPrefab::OcclusionCull {
 
-// COMPUTE_DISTANCE_HIZ builds the chain only on a frame whose successor can
-// cull from it: a cull-off frame leaves the chain from before the gap in place.
-constexpr bool buildsDistanceHiZ(bool cullEnabled) {
-    return cullEnabled;
+// No registered pass consumes a final-distance pyramid after the voxel raster.
+constexpr bool buildsDistanceHiZ(bool) {
+    return false;
 }
 
-// What a frame's view says about the chain the previous frame built.
+// View state for consumers that retain a previous-frame depth chain.
 struct LagSourceView {
     IRMath::vec2 cameraIso_{0.0f};
     IRMath::vec2 zoom_{0.0f};
@@ -24,7 +20,7 @@ struct LagSourceView {
     bool backingResized_ = false;
 };
 
-// Decides once per frame whether the chain the cull would read is stale: built
+// Decides once per frame whether a retained chain is stale: built
 // for a different view (a camera cut, a zoom or density change, a backing
 // resize), or not built at all because the previous frame had the cull off.
 // Staleness disables the cull for that frame, which keeps every chunk.

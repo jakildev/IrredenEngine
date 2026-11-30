@@ -1842,7 +1842,6 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         for (int u = 0; u < kChunkOcclusionMaxHiZLevels; ++u) {
             const auto *mip = canvas.getHiZMip(IRMath::min(u, mipCount - 1));
             mip->bind(u);
-            mip->bindAsImage(u, TextureAccess::READ_ONLY, TextureFormat::R32I);
         }
 
         // Matches local_size_x in c_chunk_occlusion_cull.{glsl,metal}.
@@ -2758,7 +2757,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 // scratch), and only the texels GL has and Metal lacks change.
                 // Stage 2 is order-independent of this blit — it re-tests depth
                 // from the scratch, never from the texture.
-                if (shadowFeederRing) {
+                if (shadowFeederRing && !occlusionCullActive) {
                     IRRender::device()->resolveImageAtomicScratch(
                         triangleCanvasTextures.getTextureDistances()
                     );
@@ -2767,6 +2766,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
 
             if (occlusionCullActive) {
                 IR_PROFILE_SCOPE("vs1_occlusion");
+                IRRender::GpuSubStageScope gpuScope("voxelCardinalOcclusion");
                 // Metal atomics live in scratch until explicitly resolved. The
                 // cull must read the complete depth pass of this very frame.
                 IRRender::device()->resolveImageAtomicScratch(
@@ -2776,6 +2776,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                     triangleCanvasTextures,
                     *currentHiZProgram_
                 );
+                IRRender::device()->memoryBarrier(BarrierType::TEXTURE_FETCH);
                 if (frameData_.voxelRenderOptions_.x == 0) {
                     dispatchChunkOcclusion(voxelPool, triangleCanvasTextures, visibleVp);
                 }
