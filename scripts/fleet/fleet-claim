@@ -5,7 +5,7 @@
 # primary key. Blocker, model, and stackable-PR lookups all read
 # GitHub directly.
 #
-# Same-host atomicity: atomic mkdir(2) under $CLAIMS_DIR. Cross-host
+# Same-host atomicity: fleet_mkdir_excl (mkdir(2)) under $CLAIMS_DIR. Cross-host
 # atomicity: a `fleet:claim-<host>-<agent>` label on the linked issue
 # with a sole-holder claim (the same primitive used by review-claim,
 # resolving-claim, and amending-claim — see _acquire_label_on).
@@ -75,7 +75,7 @@ FLEET_GITHUB_REPO="${FLEET_GITHUB_REPO:-jakildev/IrredenEngine}"
 
 # --- claim sidecar layout --------------------------------------------------
 #
-# Each claim is the directory $CLAIMS_DIR/<slug>/ (atomic mkdir-as-lock).
+# Each claim is the directory $CLAIMS_DIR/<slug>/ (a fleet_mkdir_excl lock).
 # A claim made with --stackable-on additionally writes a sibling file
 # $CLAIMS_DIR/<slug>.meta containing two lines:
 #
@@ -491,7 +491,7 @@ _file_fresh() {
 #   the PR is open to a second feedback claimant. Each side re-reads the live
 #   state INSIDE the lock, so whichever enters second sees the other's write.
 #
-#   Same primitive as the claim locks (atomic mkdir; flock is absent on
+#   Same primitive as the claim locks (fleet_mkdir_excl; flock is absent on
 #   macOS), keyed beside the ownership record so FLEET_AMEND_SNAPSHOTS_DIR
 #   sandboxes it with the record. Host-local by construction, which is the
 #   right scope: only the owning host ever vouches for or reaps its own
@@ -580,7 +580,7 @@ _amend_lock_acquire() {
     local stale_secs="${FLEET_AMEND_LOCK_STALE_SECS:-600}"
     local deadline=$(( $(date +%s) + wait_max ))
     while :; do
-        if mkdir "$lock" 2>/dev/null; then
+        if fleet_mkdir_excl "$lock" 2>/dev/null; then
             if : > "$lock/owner-$_AMEND_LOCK_TOKEN" 2>/dev/null; then
                 _AMEND_LOCK_RECORD_FP=$(_amend_record_fingerprint "$pr")
                 _amend_sweep_intents_scan "$pr"
@@ -906,7 +906,7 @@ _clear_sweep_cooldown() {
 #   For the amending prefix this decide-then-remove runs inside the per-PR
 #   amend lock that cmd_amending_claim holds across the whole acquire — the
 #   only caller that reaches here with that prefix — so it does not take the
-#   lock itself (a nested mkdir would deadlock on our own hold).
+#   lock itself (a nested acquire would deadlock on our own hold).
 _sweep_stale_prefix_holders() {
     local repo="$1" target="$2" prefix="$3" mine="$4"
     case "$prefix" in
@@ -1905,7 +1905,7 @@ for pr in prs:
         fi
     fi
 
-    if mkdir "$CLAIMS_DIR/$slug" 2>/dev/null; then
+    if fleet_mkdir_excl "$CLAIMS_DIR/$slug" 2>/dev/null; then
         echo "$agent" > "$CLAIMS_DIR/$slug/owner"
         echo "$issue_num" > "$CLAIMS_DIR/$slug/title"
         date +%s     > "$CLAIMS_DIR/$slug/created"
@@ -5910,9 +5910,9 @@ reconcile_unpark_infra() {
 
 cmd_stack() {
     # Atomically claim a chain of dependent tasks. All-or-nothing.
-    # Cross-host locking: FS lock only (atomic mkdir). Unlike cmd_claim,
+    # Cross-host locking: FS lock only (fleet_mkdir_excl). Unlike cmd_claim,
     # cmd_stack does NOT stamp fleet:claim-<host>-<agent> on each issue's
-    # GH labels — only the local FS mkdir is the concurrency barrier.
+    # GH labels — only the local FS directory create is the concurrency barrier.
     # Usage: fleet-claim stack "<n1> <n2> <n3>" <agent>
     local task_list="$1"
     local agent="${2:-unknown}"
@@ -5974,7 +5974,7 @@ cmd_stack() {
             return 1
         fi
 
-        if mkdir "$CLAIMS_DIR/$slug" 2>/dev/null; then
+        if fleet_mkdir_excl "$CLAIMS_DIR/$slug" 2>/dev/null; then
             echo "$agent" > "$CLAIMS_DIR/$slug/owner"
             echo "$issue_num" > "$CLAIMS_DIR/$slug/title"
             date +%s     > "$CLAIMS_DIR/$slug/created"
