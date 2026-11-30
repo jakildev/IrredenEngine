@@ -78,7 +78,9 @@ struct AudioInputArmResult {
 };
 
 /// Opaque handle to a live playback sound, returned by `IRAudio::playSound` /
-/// `playMusic`. Pass back to `stop` / `setSoundVolume` / `fade*`. Values are
+/// `playMusic` / `prepareMusic`. Pass back to `stop` / `setSoundVolume` /
+/// `fade*` and the transport (`startSound` / `pauseSound` / `seekSound` /
+/// `soundPosition`). Values are
 /// monotonic per session; @ref kInvalidSoundHandle means "no sound" (the load
 /// failed or playback is disabled).
 using SoundHandle = unsigned int;

@@ -218,6 +218,34 @@ SoundHandle playSoundAt(
     return getAudioManager().getAudioPlayback().playSoundAt(path, bus, position, volume, loop);
 }
 
+SoundHandle prepareMusic(const std::string &path, float volume, bool loop) {
+    return getAudioManager().getAudioPlayback().prepareMusic(path, volume, loop);
+}
+
+void startSound(SoundHandle handle) {
+    getAudioManager().getAudioPlayback().start(handle);
+}
+
+void pauseSound(SoundHandle handle) {
+    getAudioManager().getAudioPlayback().pause(handle);
+}
+
+void seekSound(SoundHandle handle, double seconds) {
+    getAudioManager().getAudioPlayback().seek(handle, seconds);
+}
+
+std::optional<double> soundPosition(SoundHandle handle) {
+    return getAudioManager().getAudioPlayback().position(handle);
+}
+
+std::optional<double> soundDuration(SoundHandle handle) {
+    return getAudioManager().getAudioPlayback().duration(handle);
+}
+
+bool isSoundPlaying(SoundHandle handle) {
+    return getAudioManager().getAudioPlayback().isPlaying(handle);
+}
+
 void stopSound(SoundHandle handle) {
     getAudioManager().getAudioPlayback().stop(handle);
 }

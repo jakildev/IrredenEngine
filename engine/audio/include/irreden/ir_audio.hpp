@@ -170,7 +170,7 @@ std::optional<AudioInputLevels> audioInputLevels();
 
 /// @name File playback (miniaudio) — load + play `.wav`/`.ogg` through category buses
 /// Forwards to `AudioManager::getAudioPlayback()`. When no playback device came
-/// up these are silent no-ops (the `play*` calls return @ref kInvalidSoundHandle).
+/// up these are silent no-ops (`play*` / `prepareMusic` return @ref kInvalidSoundHandle).
 /// @{
 /// Plays @p path once (or looped) through @p bus, decoded into memory. For SFX.
 SoundHandle
@@ -186,6 +186,28 @@ SoundHandle playSoundAt(
     float volume = 1.0f,
     bool loop = false
 );
+/// Streams @p path through the `Music` bus like @ref playMusic, loaded and held
+/// at position 0 without starting. @ref startSound begins playback.
+SoundHandle prepareMusic(const std::string &path, float volume = 1.0f, bool loop = true);
+/// Starts a prepared sound, or resumes a paused one, from its position.
+void startSound(SoundHandle handle);
+/// Stops output and holds the position; a paused sound is not reaped.
+void pauseSound(SoundHandle handle);
+/// Moves a playing or paused sound to @p seconds, clamped to `[0, duration]`;
+/// a non-finite @p seconds is a no-op.
+void seekSound(SoundHandle handle, double seconds);
+/// Seconds on the sound's own timeline of the audio most recently handed to
+/// the output device (output latency not included): continuous while playing,
+/// constant while paused or prepared. A creation that follows a sound derives
+/// its frame from this, not from a count of UPDATE ticks, which drop under a
+/// long frame. `nullopt` for an unknown or reaped handle.
+std::optional<double> soundPosition(SoundHandle handle);
+/// Length of the sound in seconds; `nullopt` for an unknown handle or a source
+/// that reports no length.
+std::optional<double> soundDuration(SoundHandle handle);
+/// True while the sound is producing output (false when prepared, paused,
+/// finished, or unknown).
+bool isSoundPlaying(SoundHandle handle);
 /// Stops and reclaims a live sound now.
 void stopSound(SoundHandle handle);
 /// Sets a live sound's linear volume (1.0 = unity).
