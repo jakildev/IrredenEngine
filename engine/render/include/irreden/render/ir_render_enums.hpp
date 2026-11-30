@@ -85,6 +85,7 @@ enum class BarrierType : std::uint8_t {
     ALL,
     SHADER_STORAGE,
     SHADER_IMAGE_ACCESS,
+    TEXTURE_FETCH,
     COMMAND,
     // Shader writes become visible to a following buffer copy or subData.
     BUFFER_UPDATE

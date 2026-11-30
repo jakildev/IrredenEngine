@@ -188,6 +188,8 @@ inline GLbitfield toGLBarrierType(BarrierType barrierType) {
         return GL_SHADER_STORAGE_BARRIER_BIT;
     case BarrierType::SHADER_IMAGE_ACCESS:
         return GL_SHADER_IMAGE_ACCESS_BARRIER_BIT;
+    case BarrierType::TEXTURE_FETCH:
+        return GL_TEXTURE_FETCH_BARRIER_BIT;
     case BarrierType::COMMAND:
         return GL_COMMAND_BARRIER_BIT;
     case BarrierType::BUFFER_UPDATE:

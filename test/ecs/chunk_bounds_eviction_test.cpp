@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -136,6 +137,37 @@ TEST_F(ChunkBoundsEvictionTest, ContinuousYawViewportHasNoDepthCutoff) {
             EXPECT_EQ(mask[1], 0u);
         }
     }
+}
+
+TEST_F(ChunkBoundsEvictionTest, GpuTransformEligibilityTracksEachChunk) {
+    C_VoxelPool pool = makeTwoChunkPool();
+    EXPECT_FALSE(pool.chunkHasGpuTransforms(0));
+    EXPECT_FALSE(pool.chunkHasGpuTransforms(1));
+
+    pool.setTransformIndexForRange(static_cast<std::size_t>(kChunk - 1), 2, 0u);
+    EXPECT_TRUE(pool.chunkHasGpuTransforms(0));
+    EXPECT_TRUE(pool.chunkHasGpuTransforms(1));
+
+    pool.setTransformIndexForRange(
+        static_cast<std::size_t>(kChunk - 1),
+        1,
+        IRRender::kVoxelTransformStatic
+    );
+    EXPECT_FALSE(pool.chunkHasGpuTransforms(0));
+    EXPECT_TRUE(pool.chunkHasGpuTransforms(1));
+
+    const std::array<std::uint32_t, 2> replacement{
+        1u,
+        IRRender::kVoxelTransformStatic,
+    };
+    pool.setTransformIndicesForRange(static_cast<std::size_t>(kChunk), replacement);
+    EXPECT_TRUE(pool.chunkHasGpuTransforms(1));
+    pool.setTransformIndexForRange(
+        static_cast<std::size_t>(kChunk),
+        2,
+        IRRender::kVoxelTransformStatic
+    );
+    EXPECT_FALSE(pool.chunkHasGpuTransforms(1));
 }
 
 TEST_F(ChunkBoundsEvictionTest, SunFaceMaskAdmitsCasterInsideShadowThrow) {

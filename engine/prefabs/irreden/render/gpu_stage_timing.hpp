@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include <irreden/ir_math.hpp>
+#include <irreden/ir_profile.hpp>
 #include <irreden/render/render_device.hpp>
 
 namespace IRRender {
@@ -15,12 +16,13 @@ inline constexpr float kFrameTimeBudgetMs = 1000.0f / 60.0f;
 
 // Number of named GPU stages in `gpuStageRegistry()`. Single source of truth
 // for both the registry array and the parallel per-stage accumulator array.
-inline constexpr std::size_t kGpuStageCount = 48;
+inline constexpr std::size_t kGpuStageCount = 49;
 
 struct GpuStageTiming {
     float canvasClearMs_ = 0.0f;
     float voxelCompactMs_ = 0.0f;
     float voxelStage1Ms_ = 0.0f;
+    float voxelCardinalOcclusionMs_ = 0.0f;
     float voxelCardinalElectMs_ = 0.0f;
     float voxelStage2Ms_ = 0.0f;
     float voxelSunFacesMs_ = 0.0f;
@@ -268,6 +270,10 @@ class ScopedCpuPhaseTimer {
 // between canvases within a frame. Visible and feeder are disjoint source
 // candidates; axis entries count repeated per-axis list work.
 struct VoxelCullAccumulator {
+    std::uint64_t winnersSum_ = 0;
+    std::uint64_t winnerCandidatesSum_ = 0;
+    std::uint32_t maxWinners_ = 0;
+    std::uint32_t winnerSampleCount_ = 0;
     std::uint64_t visibleSum_ = 0;
     std::uint64_t totalSum_ = 0;
     std::uint64_t feederSum_ = 0;
@@ -300,7 +306,19 @@ struct VoxelCullAccumulator {
         ++sampleCount_;
     }
 
+    void recordWinners(std::uint32_t winners, std::uint32_t candidates) {
+        IR_ASSERT(winners <= candidates, "Winners exceed admitted voxels");
+        winnersSum_ += winners;
+        winnerCandidatesSum_ += candidates;
+        maxWinners_ = IRMath::max(maxWinners_, winners);
+        ++winnerSampleCount_;
+    }
+
     void reset() {
+        winnersSum_ = 0;
+        winnerCandidatesSum_ = 0;
+        maxWinners_ = 0;
+        winnerSampleCount_ = 0;
         visibleSum_ = 0;
         totalSum_ = 0;
         feederSum_ = 0;
@@ -605,6 +623,8 @@ inline void commitGpuStageSample(
 //   `canvasClear`  ← the per-frame distance-texture clear (blit)
 //   `voxelCompact` ← the visibility-compaction dispatch
 //   `voxelStage1`  ← the stage-1 raster dispatch only
+//   `voxelCardinalOcclusion` ← depth resolve, Hi-Z build, chunk cull and
+//                                second compact
 //   `voxelCardinalElect` ← single-canvas winner election + storage barrier;
 //                           excludes winner allocation, clear and binding setup
 //   `voxelStage2`  ← the stage-2 dispatch (runs inside STAGE_1's tick)
@@ -660,6 +680,7 @@ inline const std::array<GpuStageInfo, kGpuStageCount> &gpuStageRegistry() {
         {"canvasClear", &GpuStageTiming::canvasClearMs_, 0.05f},
         {"voxelCompact", &GpuStageTiming::voxelCompactMs_, 0.10f},
         {"voxelStage1", &GpuStageTiming::voxelStage1Ms_, 0.20f},
+        {"voxelCardinalOcclusion", &GpuStageTiming::voxelCardinalOcclusionMs_, 0.0f},
         {"voxelCardinalElect", &GpuStageTiming::voxelCardinalElectMs_, 0.0f},
         {"voxelStage2", &GpuStageTiming::voxelStage2Ms_, 0.15f},
         {"voxelSunFaces", &GpuStageTiming::voxelSunFacesMs_, 0.0f},
