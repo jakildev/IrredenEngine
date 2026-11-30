@@ -90,6 +90,7 @@
 #include <irreden/render/components/component_fog_ghost.hpp>
 #include <irreden/render/components/component_fog_reveal_settings.hpp>
 #include <irreden/render/components/component_fog_revealed.hpp>
+#include <irreden/render/components/component_font_library.hpp>
 #include <irreden/render/components/component_frame_data_trixel_to_framebuffer.hpp>
 #include <irreden/render/components/component_framebuffer_image_queue.hpp>
 #include <irreden/render/components/component_geometric_shape.hpp>
@@ -208,6 +209,9 @@ IR_SAVE_OPT_OUT(IRComponents::C_StatelessParticleEmitters)
 IR_SAVE_OPT_OUT(IRComponents::C_DetachedRevoxelizeBuffer)
 IR_SAVE_OPT_OUT(IRComponents::C_SpriteSheet)
 IR_SAVE_OPT_OUT(IRComponents::C_Sprite)
+// Loaded font strikes and atlas pages own session-local GPU resources; setup
+// reloads them from their authored paths in each process.
+IR_SAVE_OPT_OUT(IRComponents::C_FontLibrary)
 
 // Class B — derived / rebuildable
 IR_SAVE_OPT_OUT(IRComponents::C_VoxelPool)
@@ -573,6 +577,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_DetachedRevoxelizeBuffer,
     IRComponents::C_SpriteSheet,
     IRComponents::C_Sprite,
+    IRComponents::C_FontLibrary,
     IRComponents::C_VoxelPool,
     IRComponents::C_VoxelPoolTeardownHook,
     IRComponents::C_EntityCanvasTeardownHook,

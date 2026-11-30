@@ -120,6 +120,7 @@ add_executable(IrredenEngineTest
   render/entity_canvas_hitbox_test.cpp
   render/entity_id_carrier_test.cpp
   render/fog_carrier_policy_test.cpp
+  render/font_data_test.cpp
   render/font_maker_source_test.cpp
   render/fog_cross_section_test.cpp
   render/fog_ghost_policy_test.cpp
@@ -154,6 +155,7 @@ add_executable(IrredenEngineTest
   render/offscreen_frame_pacer_test.cpp
   render/gpu_encoder_intervals_test.cpp
   render/gpu_timestamp_poll_test.cpp
+  render/glyph_atlas_test.cpp
   render/light_volume_boundary_seed_test.cpp
   render/light_volume_dispatch_test.cpp
   render/metal_pipeline_key_test.cpp
@@ -173,6 +175,7 @@ add_executable(IrredenEngineTest
   render/run_witness_test.cpp
   render/settings_menu_layout_test.cpp
   render/trixel_font_test.cpp
+  render/utf8_test.cpp
   render/settings_menu_reset_test.cpp
   render/shape_tile_bounds_test.cpp
   render/sun_direction_test.cpp
@@ -383,6 +386,8 @@ target_link_libraries(IrredenEngineTest PUBLIC
 target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_RENDER_SHADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/src/shaders"
     IR_TEST_GPU_SHADER_DIR="${CMAKE_SOURCE_DIR}/test/render/shaders"
+    IR_TEST_FONT_DATA_DIR="${CMAKE_SOURCE_DIR}/engine/data/fonts/irreden_mono"
+    IR_TEST_MALFORMED_BDF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/malformed"
     IR_LUA_VOXEL_ASSET_PATH="${CMAKE_SOURCE_DIR}/assets/voxel/entities/rock.vxs"
     IR_FLOWER_PREFAB_PATH="${CMAKE_SOURCE_DIR}/assets/prefabs/flower.prefab.lua"
     IR_FLOWER_ASSET_ROOT="${CMAKE_SOURCE_DIR}"
