@@ -11,6 +11,7 @@
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/help_overlay_layout.hpp>
 #include <irreden/render/help_overlay_state.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_rect.hpp>
 #include <irreden/render/widget_theme.hpp>
@@ -40,6 +41,9 @@ inline constexpr int kHelpOverlayBindingColumnChars = 16;
 // scale 1; the GUI canvas is `mainCanvasSize / guiScale`, so scale 1 keeps a
 // ~40-command list inside a 480-trixel canvas.
 inline constexpr int kHelpOverlayFontSize = 1;
+inline constexpr IRPrefab::Text::TextSpec kHelpOverlayTextSpec{
+    IRRender::TextSize::LARGE, kHelpOverlayFontSize, 0
+};
 
 // Registry-driven command help overlay.
 //
@@ -181,7 +185,7 @@ template <> struct System<HELP_OVERLAY> {
         if (rows.empty())
             return;
 
-        constexpr int charWidth = IRRender::kGlyphStepX * kHelpOverlayFontSize;
+        constexpr int charWidth = IRPrefab::Text::advance(kHelpOverlayTextSpec);
         const int fullWidth =
             IRMath::max(1, (canvas_->size_.x - 2 * kHelpOverlayPadding.x) / charWidth);
         const auto writeColumn = [](IRPrefab::HelpOverlay::WrappedText &output,
@@ -209,7 +213,7 @@ template <> struct System<HELP_OVERLAY> {
         };
         writeColumn(layout_, rows, fullWidth, true);
         const int singleHeight =
-            IRRender::textBlockHeight(layout_.lineCount_, kHelpOverlayFontSize);
+            IRPrefab::Text::blockHeight(layout_.lineCount_, kHelpOverlayTextSpec);
         constexpr int gapChars = 3;
         const int columnWidth = (fullWidth - gapChars) / 2;
         if (singleHeight <= canvas_->size_.y - 2 * kHelpOverlayPadding.y || rows.size() < 2 ||
@@ -222,9 +226,9 @@ template <> struct System<HELP_OVERLAY> {
         const auto split = rows.size() / 2;
         writeColumn(layout_, rows.first(split), columnWidth, true);
         writeColumn(secondColumn_, rows.subspan(split), columnWidth, false);
-        const auto height = IRRender::textBlockHeight(
+        const auto height = IRPrefab::Text::blockHeight(
             IRMath::max(layout_.lineCount_, secondColumn_.lineCount_),
-            kHelpOverlayFontSize
+            kHelpOverlayTextSpec
         );
         if (height >= singleHeight) {
             writeColumn(layout_, rows, fullWidth, true);
@@ -234,19 +238,17 @@ template <> struct System<HELP_OVERLAY> {
         secondColumnOffset_ = (columnWidth + gapChars) * charWidth;
     }
 
-    // Panel behind the text. `measureText` has no fontSize parameter (it
-    // measures at scale 1), so the extents are derived from the character
-    // counts collected during the build and scaled here — keeping the two in
-    // sync through one multiply rather than a second measuring pass.
+    // Panel behind the text, sized from the character counts collected during
+    // the build rather than a second measuring pass over the wrapped text.
     void paintBackground() {
-        constexpr int charWidth = IRRender::kGlyphStepX * kHelpOverlayFontSize;
+        constexpr int charWidth = IRPrefab::Text::advance(kHelpOverlayTextSpec);
         const int textW = IRMath::max(
             layout_.maxLineChars_ * charWidth,
             secondColumnOffset_ + secondColumn_.maxLineChars_ * charWidth
         );
-        const int textH = IRRender::textBlockHeight(
+        const int textH = IRPrefab::Text::blockHeight(
             IRMath::max(layout_.lineCount_, secondColumn_.lineCount_),
-            kHelpOverlayFontSize
+            kHelpOverlayTextSpec
         );
 
         panelPos_ = IRMath::ivec2{

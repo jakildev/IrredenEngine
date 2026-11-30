@@ -11,6 +11,7 @@
 #include <irreden/input/components/component_mouse_scroll.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 
@@ -126,12 +127,14 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         system.keyboardOwnsHighlight_ = false;
     }
 
+    // Whether `query` followed by `next` fits the header's text region.
     static bool queryFits(
         const IRComponents::C_Widget &widget,
         const IRComponents::C_WidgetDropdown &dropdown,
-        std::size_t queryLength
+        std::string_view query,
+        char next
     ) {
-        if (queryLength > IRComponents::C_WidgetDropdown::kMaxTypeaheadCharacters) {
+        if (query.size() + 1 > IRComponents::C_WidgetDropdown::kMaxTypeaheadCharacters) {
             return false;
         }
         const auto &theme = IRPrefab::Widget::defaultTheme();
@@ -139,12 +142,10 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             IRPrefab::WidgetText::dropdownHeaderTextRegion(widget, IRMath::ivec2(0), theme)
                 .size_.x -
             IRPrefab::Widget::detail::dropdownHorizontalInset(theme.padding_);
-        const int fontSize = IRPrefab::Widget::detail::kWidgetTextFontSize;
-        const int textWidth =
-            queryLength == 0 ? 0
-                             : static_cast<int>(queryLength) *
-                                       IRPrefab::GuiText::glyphStepX(fontSize, dropdown.textSize_) -
-                                   IRPrefab::GuiText::glyphSpacingX(fontSize, dropdown.textSize_);
+        const IRPrefab::Text::TextSpec spec =
+            IRPrefab::Widget::detail::widgetTextSpec(dropdown.textSize_);
+        const int textWidth = IRPrefab::Text::caretOffset(query, query.size(), spec) +
+                              IRPrefab::Text::measure(std::string_view(&next, 1), spec).size_.x;
         return textWidth <= IRMath::max(0, regionWidth);
     }
 
@@ -189,7 +190,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         bool edited = false;
         if (focusedWidget_ == entityId && !typedText_.empty()) {
             for (const char character : typedText_) {
-                if (queryFits(widget, dd, dd.typeahead_.size() + 1)) {
+                if (queryFits(widget, dd, dd.typeahead_, character)) {
                     dd.typeahead_.push_back(character);
                     edited = true;
                 }

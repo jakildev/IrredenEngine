@@ -17,7 +17,7 @@
 #include <irreden/script/lua_script.hpp>
 
 #include <irreden/render/trixel_font.hpp>
-#include <irreden/render/trixel_text.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/voxel_text.hpp>
 
 #include <string>
@@ -102,11 +102,12 @@ inline void bindText(LuaScript &script) {
     text["VoxelFacing"] = facings;
 
     text["measure"] = [](const std::string &str, sol::object size, sol::optional<int> wrapWidth) {
-        const IRMath::ivec2 extent = IRRender::measureText(
-            str,
-            wrapWidth.value_or(0),
-            textSizeFromLua(size, "IRText.measure")
-        );
+        const IRMath::ivec2 extent =
+            IRPrefab::Text::measure(
+                str,
+                {textSizeFromLua(size, "IRText.measure"), 1, wrapWidth.value_or(0)}
+            )
+                .size_;
         return std::make_tuple(extent.x, extent.y);
     };
 }

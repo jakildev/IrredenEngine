@@ -82,13 +82,15 @@ template <> struct System<WIDGET_RENDER_NUMBER_FIELD> {
         }
         const int cursorWidth = IRPrefab::WidgetText::numberFieldCursorWidth(field, theme_);
         const int padding = theme_.padding_ * 2;
-        const IRRender::GlyphMetrics metrics = IRRender::glyphMetrics(field.textSize_);
+        const int cursorHeight =
+            IRPrefab::Text::measure({}, IRPrefab::Widget::detail::widgetTextSpec(field.textSize_))
+                .size_.y;
         const int cursorX = guiPos.pos_.x + widget.size_.x - padding - cursorWidth;
-        const int cursorY = guiPos.pos_.y + (widget.size_.y - metrics.height_) / 2;
+        const int cursorY = guiPos.pos_.y + (widget.size_.y - cursorHeight) / 2;
         IRRender::fillRect(
             *canvas_,
             IRMath::ivec2(cursorX, cursorY),
-            IRMath::ivec2(cursorWidth, metrics.height_),
+            IRMath::ivec2(cursorWidth, cursorHeight),
             theme_.textInputCursor_,
             IRRender::kWidgetBorderDistance,
             scratch_

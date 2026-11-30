@@ -11,7 +11,7 @@
 #include <irreden/render/actions_window_layout.hpp>
 #include <irreden/render/components/component_actions_window.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/trixel_text.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
 
 #include <string>
@@ -242,11 +242,11 @@ template <> struct System<ACTIONS_WINDOW> {
     }
 
     static std::string fitText(std::string text, int width) {
-        if (IRRender::measureText(text, 0, IRRender::TextSize::SMALL).x <= width) {
+        if (IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x <= width) {
             return text;
         }
         while (!text.empty() &&
-               IRRender::measureText(text + "..", 0, IRRender::TextSize::SMALL).x > width) {
+               IRPrefab::Text::measure(text + "..", {IRRender::TextSize::SMALL}).size_.x > width) {
             text.pop_back();
         }
         return text + "..";

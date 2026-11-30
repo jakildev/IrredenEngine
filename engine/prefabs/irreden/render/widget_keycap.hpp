@@ -2,15 +2,13 @@
 #define WIDGET_KEYCAP_H
 
 #include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_rect.hpp>
 #include <irreden/render/gui_rect.hpp>
 
 namespace IRPrefab::Widget {
 inline IRMath::ivec2 keycapSize(std::string_view shortcut) {
-    return {
-        GuiText::textRunWidth(shortcut, 1, IRRender::TextSize::SMALL) + 4,
-        GuiText::glyphHeight(1, IRRender::TextSize::SMALL) + 4
-    };
+    return Text::measure(shortcut, {IRRender::TextSize::SMALL, 1, 0}).size_ + IRMath::ivec2(4);
 }
 inline void drawKeycap(
     IRComponents::C_TriangleCanvasTextures &canvas,

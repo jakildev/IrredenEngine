@@ -4,7 +4,8 @@
 #include <irreden/ir_math.hpp>
 
 #include <irreden/render/gui_rect.hpp>
-#include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text_metrics.hpp>
+#include <irreden/render/trixel_text.hpp>
 #include <irreden/render/widget_draw.hpp>
 
 #include <vector>
@@ -19,7 +20,6 @@ inline constexpr int kRowGap = 6;
 inline constexpr int kTitleHeight = 26;
 inline constexpr int kQuitHeight = 26;
 inline constexpr int kEnumLabelPercent = 45;
-inline constexpr int kEnumLabelControlGap = IRRender::kGlyphStepX;
 
 struct LayoutRowInput {
     bool hasSeparateLabel_ = false;
@@ -50,9 +50,16 @@ struct MenuLayout {
 
 namespace detail {
 
+inline int textHeight() {
+    return Text::measure({}, Widget::detail::widgetTextSpec()).size_.y;
+}
+
 inline int textBaseline(int rowTop) {
-    const int textHeight = IRRender::kGlyphHeight * Widget::detail::kWidgetTextFontSize;
-    return rowTop + (kRowHeight - textHeight) / 2;
+    return rowTop + (kRowHeight - textHeight()) / 2;
+}
+
+inline int enumLabelControlGap() {
+    return Text::advance(Widget::detail::widgetTextSpec());
 }
 
 } // namespace detail
@@ -68,7 +75,7 @@ inline MenuLayout layoutMenu(const LayoutInput &input) {
         if (!row.hasSeparateLabel_) {
             continue;
         }
-        const int labelMinWidth = row.labelTextWidth_ + kEnumLabelControlGap +
+        const int labelMinWidth = row.labelTextWidth_ + detail::enumLabelControlGap() +
                                   Widget::detail::kDropdownTextParityAllowance;
         if (labelMinWidth > labelColumnWidth || row.controlMinWidth_ > controlColumnWidth) {
             layout.enumRowsStacked_ = true;
@@ -108,10 +115,7 @@ inline MenuLayout layoutMenu(const LayoutInput &input) {
         row.labelOrigin_ = IRMath::ivec2(contentX, detail::textBaseline(y));
         row.label_ = {
             IRRender::parityAlignedPosition(row.labelOrigin_, input.canvasSize_),
-            IRMath::ivec2(
-                inputRow.labelTextWidth_,
-                GuiText::glyphHeight(Widget::detail::kWidgetTextFontSize)
-            )
+            IRMath::ivec2(inputRow.labelTextWidth_, detail::textHeight())
         };
         if (layout.enumRowsStacked_) {
             row.control_ = {
@@ -133,10 +137,7 @@ inline MenuLayout layoutMenu(const LayoutInput &input) {
         layout.hintOrigin_ = IRMath::ivec2(contentX, detail::textBaseline(y));
         layout.hint_ = {
             IRRender::parityAlignedPosition(layout.hintOrigin_, input.canvasSize_),
-            IRMath::ivec2(
-                input.hintTextWidth_,
-                GuiText::glyphHeight(Widget::detail::kWidgetTextFontSize)
-            )
+            IRMath::ivec2(input.hintTextWidth_, detail::textHeight())
         };
         y += rowStride;
     }

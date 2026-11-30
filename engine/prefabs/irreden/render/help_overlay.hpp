@@ -35,6 +35,7 @@
 #include <cstddef>
 #include <list>
 #include <string>
+#include <string_view>
 
 namespace IRPrefab::HelpOverlay {
 
@@ -153,19 +154,15 @@ inline GuiRect textLineRect(int line) {
     if (lineEnd == std::string::npos || lineEnd == lineStart) {
         return {};
     }
-    const int fontSize = IRSystem::kHelpOverlayFontSize;
+    const IRPrefab::Text::TextSpec &spec = IRSystem::kHelpOverlayTextSpec;
     const IRMath::ivec2 textOrigin = IRRender::parityAlignedPosition(
         IRSystem::kHelpOverlayPadding + IRMath::ivec2(second ? system->secondColumnOffset_ : 0, 0),
         system->canvas_->size_
     );
     return GuiRect{
-        textOrigin + IRMath::ivec2(0, line * IRRender::kGlyphStepY * fontSize),
-        IRMath::ivec2(
-            (static_cast<int>(lineEnd - lineStart) * IRRender::kGlyphStepX -
-             IRRender::kGlyphSpacingX) *
-                fontSize,
-            IRRender::kGlyphHeight * fontSize
-        )
+        textOrigin + IRMath::ivec2(0, line * IRPrefab::Text::lineHeight(spec)),
+        IRPrefab::Text::measure(std::string_view(text).substr(lineStart, lineEnd - lineStart), spec)
+            .size_
     };
 }
 

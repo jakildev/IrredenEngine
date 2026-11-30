@@ -244,10 +244,10 @@ TEST_F(PerfHudTest, BarHeightClampsToOneRowAndToTheFullGraph) {
 }
 
 TEST_F(PerfHudTest, ContentHeightStacksTheTextBlockTheGapAndTheGraph) {
-    EXPECT_EQ(Hud::textBlockHeight(), IRRender::kGlyphStepY + IRRender::kGlyphHeight);
+    EXPECT_EQ(Hud::textAreaHeight(), IRRender::kGlyphStepY + IRRender::kGlyphHeight);
     EXPECT_EQ(
         Hud::contentSize(),
-        IRMath::ivec2(kWidth, Hud::textBlockHeight() + IRSystem::kPerfHudGraphGap + kHeight)
+        IRMath::ivec2(kWidth, Hud::textAreaHeight() + IRSystem::kPerfHudGraphGap + kHeight)
     );
 }
 

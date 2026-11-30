@@ -209,6 +209,7 @@
 #include <irreden/render/trixel_rect.hpp>
 #include <irreden/render/trixel_text.hpp>
 #include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/mask_grid_painter.hpp>
 #include <irreden/render/layout.hpp>
 
@@ -5311,9 +5312,9 @@ bool initModuleUi() {
     const int labelWidth = kRecipeListSize.x - IRPrefab::Widget::defaultTheme().padding_ * 4;
     for (const ModuleRecipe &recipe : g_moduleHost.recipes()) {
         std::string label = recipe.name_;
-        if (IRRender::measureText(label, 0, IRRender::TextSize::SMALL).x > labelWidth) {
+        if (IRPrefab::Text::measure(label, {IRRender::TextSize::SMALL}).size_.x > labelWidth) {
             while (!label.empty() &&
-                   IRRender::measureText(label + "...", 0, IRRender::TextSize::SMALL).x >
+                   IRPrefab::Text::measure(label + "...", {IRRender::TextSize::SMALL}).size_.x >
                        labelWidth)
                 label.pop_back();
             label += "...";
@@ -6208,9 +6209,10 @@ void updateWorkspaces() {
     }
     if (g_editor.documentStatusLabel_ != IREntity::kNullEntity) {
         std::string status = g_editor.documentStatus_;
-        if (IRRender::measureText(status, 0, IRRender::TextSize::SMALL).x > 450) {
+        if (IRPrefab::Text::measure(status, {IRRender::TextSize::SMALL}).size_.x > 450) {
             while (!status.empty() &&
-                   IRRender::measureText(status + "...", 0, IRRender::TextSize::SMALL).x > 450)
+                   IRPrefab::Text::measure(status + "...", {IRRender::TextSize::SMALL}).size_.x >
+                       450)
                 status.pop_back();
             status += "...";
         }
