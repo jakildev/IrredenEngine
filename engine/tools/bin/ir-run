@@ -12,6 +12,10 @@
 #   --auto-screenshot N  → ir-acquire gpu
 #   --auto-record N      → ir-acquire gpu
 #   --auto-profile N     → ir-acquire benchmark (cpu(budget-1) + gpu + perf)
+#   --counts-only … --auto-profile N
+#                        → ir-acquire gpu, no quiet window: the caller reads
+#                          counts, not timing, so the run reports
+#                          QUIET=unguarded
 #   interactive (none)   → no acquire (human-supervised); on native Windows
 #                          every run takes the gpu lock (IR_RUN_GL_EXCLUSIVE=0
 #                          opts out) — see the note at the verb detection.
@@ -25,6 +29,7 @@
 #   ir-run --release IRShapeDebug
 #   ir-run --timeout 5 IRShapeDebug          # auto-kill after 5 seconds
 #   ir-run --timeout 0 IRShapeDebug          # explicit opt-out of any default
+#   ir-run --counts-only IRPerfGrid --auto-profile 60   # counts, not timing
 #   ir-run --build-dir /path/to/build IrredenEngineTest
 #   ir-run --env IR_SHAPE_PROBE=1 IRShapeDebug
 #   ir-run --child-unset DYLD_LIBRARY_PATH --child-prefix /usr/bin/sandbox-exec \
@@ -106,6 +111,7 @@ BUILD_DIR=""
 BUILD_MODE="debug"
 TIMEOUT=""
 TIMEOUT_EXPLICIT=0
+COUNTS_ONLY=0
 RESULT_FILE="${IR_RUN_RESULT_FILE:-}"
 CHILD_UNSET=()
 CHILD_SET=()
@@ -114,6 +120,10 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --release)
             BUILD_MODE="release"
+            shift
+            ;;
+        --counts-only)
+            COUNTS_ONLY=1
             shift
             ;;
         --env)
@@ -218,6 +228,13 @@ Run mode
     --auto-record N      → wrapped in ir-acquire gpu
     --auto-profile N     → wrapped in ir-acquire benchmark (cpu+gpu+perf)
     Profiling takes precedence over screenshot/record in any argument order.
+    --counts-only before <executable-name>, with --auto-profile among the
+                         program's args → wrapped in ir-acquire gpu instead:
+                         no quiet window, no QUIET=refused/breach verdict,
+                         and the run prints QUIET=unguarded — its timing rows
+                         are not a measurement. For callers that read only
+                         the report's counts. Without --auto-profile it is a
+                         usage error (exit 2) and nothing runs.
     no exclusive verb    → no acquire (interactive / unit-test mode);
                            on native Windows every run takes the gpu lock
                            (IR_RUN_GL_EXCLUSIVE=0 opts out)
@@ -226,6 +243,8 @@ Run mode
 
   Options (run mode):
     --release          Use the worktree's separate release build tree.
+    --counts-only      Profile under the gpu lock, unguarded for timing (see
+                       the verb list above).
     --env KEY=VALUE    Export a variable into the child process. Repeat before
                        <executable-name> for multiple variables; use this for
                        probe switches such as IR_SHAPE_PROBE=1.
@@ -361,7 +380,8 @@ Run mode
     ir-run: RESULT=CONTAMINATED exe=<name> exit=76
         A successful program run overlapped dispatched-session activity and
         its measurement is invalid. Benchmark runs also print
-        QUIET=guarded|unguarded|breach|refused.
+        QUIET=guarded|unguarded|breach|refused. A --counts-only run always
+        prints QUIET=unguarded and never ends HOST-NOT-QUIET or CONTAMINATED.
 
   Build directory (when not using --build-dir):
     1. $IRREDEN_BUILD_DIR if set
@@ -401,7 +421,7 @@ USAGE
 done
 
 if [[ $# -eq 0 ]]; then
-    echo "usage: ir-run [--env KEY=VALUE] [--child-env KEY=VALUE] [--child-unset NAME] [--child-prefix ARG] [--build-dir <dir>] [--timeout <secs>] <executable-name> [args...]" >&2
+    echo "usage: ir-run [--counts-only] [--env KEY=VALUE] [--child-env KEY=VALUE] [--child-unset NAME] [--child-prefix ARG] [--build-dir <dir>] [--timeout <secs>] <executable-name> [args...]" >&2
     echo "       ir-run --targets [--plain | --plan | --built] [--build-dir <dir>]" >&2
     echo "       ir-run --help" >&2
     exit 2
@@ -444,6 +464,21 @@ for arg in "$@"; do
         --window-mode|--window-mode=*) window_mode_given=1 ;;
     esac
 done
+
+# --counts-only: the caller reads the profile report's counts, never its
+# timing, so the run needs exclusive GPU use but not a quiet host. It keeps
+# the gpu lock (it still serializes with captures and parks behind a live
+# benchmark window) and raises no window of its own. Accepted only where it
+# changes the lock; a switch that does nothing would let a caller believe it
+# took a lock it did not.
+if (( COUNTS_ONLY )); then
+    if [[ "$acquire_verb" != "benchmark" ]]; then
+        echo "ir-run: --counts-only needs --auto-profile among the program's args" \
+             "(it selects the gpu lock in place of benchmark); nothing launched" >&2
+        exit 2
+    fi
+    acquire_verb="gpu"
+fi
 
 # --- Window mode ------------------------------------------------------------
 # An unattended run must never take the host's screen; a human's run must
@@ -1018,17 +1053,23 @@ ir_host_closed_event() {
 ir_report_result() {
     local rc="$1"
     local quiet=""
-    if [[ -n "$QUIET_REPORT_FILE" && -s "$QUIET_REPORT_FILE" ]]; then
+    if (( COUNTS_ONLY )); then
+        # Printed even under an inherited hold: the marker never claims
+        # guarded, whatever window the outer holder may have raised.
+        echo "ir-run: QUIET=unguarded exe=$EXE_NAME"
+        echo "ir-run: --counts-only run: timing is unguarded (no quiet window" \
+             "was raised); read only the report's counts"
+    elif [[ -n "$QUIET_REPORT_FILE" && -s "$QUIET_REPORT_FILE" ]]; then
         read -r quiet < "$QUIET_REPORT_FILE" || true
         quiet="$(tr '[:upper:]' '[:lower:]' <<<"$quiet")"
         echo "ir-run: QUIET=$quiet exe=$EXE_NAME"
     fi
-    if [[ "$quiet" == "refused" || $rc -eq 75 ]]; then
+    if [[ "$quiet" == "refused" ]] || (( rc == 75 && ! COUNTS_ONLY )); then
         echo "ir-run: RESULT=HOST-NOT-QUIET exe=$EXE_NAME exit=75" >&2
         ir_write_result "HOST-NOT-QUIET" 75
         return
     fi
-    if [[ "$quiet" == "breach" || $rc -eq 76 ]]; then
+    if [[ "$quiet" == "breach" ]] || (( rc == 76 && ! COUNTS_ONLY )); then
         echo "ir-run: RESULT=CONTAMINATED exe=$EXE_NAME exit=76" >&2
         ir_write_result "CONTAMINATED" 76
         return
@@ -1102,7 +1143,7 @@ fi
 # mode (no verb, no timeout) keeps the exec path so signals and stdin
 # pass straight through to the human-supervised process.
 if [[ -z "$TIMEOUT" ]]; then
-    if [[ -n "$acquire_verb" || -n "$RESULT_FILE" ]]; then
+    if [[ -n "$acquire_verb" || -n "$RESULT_FILE" ]] || (( COUNTS_ONLY )); then
         echo "ir-run: ${acquire_prefix[*]} $EXE_PATH $*$WINDOW_MODE_NOTE"
         cd "$EXE_DIR"
         launch=("${child_cmd[@]}")

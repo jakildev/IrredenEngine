@@ -108,7 +108,8 @@ is no `--build-dir` flag — `IRREDEN_BUILD_DIR` is the knob. Pick the
 a solo dev, and CI); `scripts/fleet/fleet-build` and `fleet-run` are
 one-line shims that `exec` them. `ir-build` wraps `cmake --build` in
 `ir-acquire cpu N`; `ir-run` wraps `--auto-screenshot` / `--auto-record` runs
-in `ir-acquire gpu` and `--auto-profile` in `ir-acquire benchmark`, so parallel
+in `ir-acquire gpu` and `--auto-profile` in `ir-acquire benchmark` (`gpu`,
+unguarded for timing, under `ir-run --counts-only`), so parallel
 workers serialize on the CPU budget or split it (`IR_FLEET_WORKERS=2` → each
 build caps at `budget/2`). On native Windows `ir-run` takes the gpu lock for
 **every** engine executable, tests and interactive runs included

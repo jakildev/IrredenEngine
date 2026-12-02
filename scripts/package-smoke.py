@@ -45,7 +45,12 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verify_common import run_capture, run_result, select_package_zip  # noqa: E402
+from verify_common import (  # noqa: E402
+    resolve_fleet_run,
+    run_capture,
+    run_result,
+    select_package_zip,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PREFIX = "package-smoke"
@@ -154,18 +159,6 @@ def windows_system_path(environ: dict[str, str]) -> str:
     return f"{root}/System32:{root}"
 
 
-def resolve_fleet_run() -> str:
-    """This checkout's wrapper, or ``$FLEET_RUN``.
-
-    Not the ``fleet-run`` on PATH: that one belongs to whichever clone
-    install.sh linked, and an ir-run without the child options rejects them.
-    """
-    wrapper = Path(os.environ.get("FLEET_RUN") or REPO_ROOT / "scripts" / "fleet" / "fleet-run")
-    if not wrapper.is_file():
-        raise UsageError(f"no fleet-run wrapper at {wrapper}")
-    return wrapper.as_posix()
-
-
 def smoke(args: argparse.Namespace, host: str) -> int:
     host_platform = HOST_PLATFORMS.get(host)
     if host_platform is None:
@@ -175,7 +168,10 @@ def smoke(args: argparse.Namespace, host: str) -> int:
                                       args.zip.resolve() if args.zip else None)
     except ValueError as exc:
         raise UsageError(str(exc)) from exc
-    fleet_run = resolve_fleet_run()
+    try:
+        fleet_run = resolve_fleet_run()
+    except FileNotFoundError as exc:
+        raise UsageError(str(exc)) from exc
     options, isolation = child_options(host, dict(os.environ))
 
     with tempfile.TemporaryDirectory(prefix="package-smoke-") as tmp:
