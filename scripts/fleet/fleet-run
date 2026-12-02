@@ -6,8 +6,8 @@
 # fleet's window-mode defaults.
 # The worktree-aware build dir, exe lookup, --timeout watchdog,
 # --targets delegation, and verb-conditional ir-acquire wrapping
-# (--auto-screenshot / --auto-record → gpu, --auto-profile → benchmark) all live
-# in ir-run.
+# (--auto-screenshot / --auto-record → gpu, --auto-profile → benchmark, or gpu
+# with no quiet window under --counts-only) all live in ir-run.
 #
 # Source of truth: scripts/fleet/fleet-run in the engine repo (shim).
 # Installed to ~/bin/fleet-run (as a symlink) by scripts/fleet/install.sh.
