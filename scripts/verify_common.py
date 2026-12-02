@@ -200,6 +200,21 @@ def platform_launch_argv(cmd: list[str]) -> list[str]:
     return [resolve_bash(), "-lc", " ".join(shlex.quote(c) for c in cmd)]
 
 
+def resolve_fleet_run() -> str:
+    """This checkout's ``scripts/fleet/fleet-run``, or ``$FLEET_RUN``.
+
+    Not the ``fleet-run`` on PATH: that one belongs to whichever clone
+    install.sh linked, and its ir-run rejects an option this checkout added
+    with exit 2. POSIX form, so ``platform_launch_argv``'s ``bash -lc`` reads
+    it on native Windows. Raises ``FileNotFoundError`` when the wrapper is
+    missing.
+    """
+    wrapper = Path(os.environ.get("FLEET_RUN") or SCRIPT_DIR / "fleet" / "fleet-run")
+    if not wrapper.is_file():
+        raise FileNotFoundError(f"no fleet-run wrapper at {wrapper}")
+    return wrapper.as_posix()
+
+
 def select_package_zip(build_dir: Path, target: str, host_platform: str,
                        zip_path: Path | None) -> Path:
     """``zip_path``, else the one ``<target>-<host_platform>-*.zip`` in ``build_dir``.

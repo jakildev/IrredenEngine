@@ -18,7 +18,8 @@ Sub-tasks 1–3 of issue #1074 (T-318, T-329, T-330). Lands:
 - `ir-acquire` — CPU / GPU / perf lock primitives + `benchmark` canned mode
 - `ir-build` — cmake wrapper, wraps the build in `ir-acquire cpu`
 - `ir-run` — exe runner, verb-conditional `ir-acquire` (`gpu` for
-  `--auto-screenshot`, `benchmark` for `--auto-profile`)
+  `--auto-screenshot` and for `--counts-only` profiling, `benchmark` for
+  `--auto-profile`)
 - `ir-perf-grid` — perf-matrix runner; wraps the matrix in
   `ir-acquire benchmark` and captures `ref_ms` from `ir_ref_bench` so the
   comparator can normalize per-cell measurements when the host was loaded
@@ -43,7 +44,7 @@ release-early rule) ships as its own follow-up PR.
 | `bin/ir-host-probe` | Print this host's JSON fingerprint. Cached at `$XDG_CACHE_HOME/irreden/host-fingerprint.json`. |
 | `bin/ir-acquire` | Acquire CPU slots, GPU, perf, or all three (`benchmark`). Releases on command exit. |
 | `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`. |
-| `bin/ir-run` | Run a built executable from its own directory; wraps `--auto-screenshot` in `ir-acquire gpu` and `--auto-profile` in `ir-acquire benchmark`. On native Windows every run takes the gpu lock (`IR_RUN_GL_EXCLUSIVE=0` opts out) — a second live GL context stalls other engine processes' shader links for minutes. |
+| `bin/ir-run` | Run a built executable from its own directory; wraps `--auto-screenshot` in `ir-acquire gpu` and `--auto-profile` in `ir-acquire benchmark` — or in `gpu`, unguarded for timing, when `--counts-only` precedes the executable name. On native Windows every run takes the gpu lock (`IR_RUN_GL_EXCLUSIVE=0` opts out) — a second live GL context stalls other engine processes' shader links for minutes. |
 | `bin/ir-perf-grid` | Perf-matrix runner (`ir-perf-grid [matrix-args]`, `ir-perf-grid calibrate`, `ir-perf-grid ref`). Wraps `scripts/perf/perf_grid_matrix.sh` in `ir-acquire benchmark` and splices ref_ms + host fingerprint into `manifest.json`; each cell also records `load_ref_ms` readings taken inside the hold: `before`, the median of three back-to-back samples (kept in `before_samples`), and one `after`. `check_regression.py` grades on `before` only, and only for the host classes in `scripts/perf/README.md`. |
 | `bench/ir_ref_bench.cpp` | Deterministic IRMath hot-path mini-bench. Tuned to ~50ms on the calibration host; ref_ms above target means the host was loaded and per-cell measurements should be weighted normalized. |
 | `lib/concurrency_helpers.sh` | Sourced by `bin/ir-*`. Lock primitives + 3-layer config resolver. |
@@ -127,6 +128,16 @@ the measurement is contaminated. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
 `QUIET=guarded|unguarded|breach|refused` for every benchmark run.
 
+A caller that reads only a profile report's counts, never its timing (the
+occlusion fire verifier), runs `ir-run --counts-only <exe> --auto-profile N`.
+That launch takes `gpu` in place of `benchmark`: it still serializes with other
+GPU users and parks behind a live window, but raises none, so a busy host can
+neither refuse nor contaminate it and the dispatcher never waits on it. Its
+timing is therefore unguarded, and it always prints `QUIET=unguarded` (never
+`refused` or `breach`) with a line saying so, even under an outer hold; the
+perf readers already reject that token. `--counts-only` without
+`--auto-profile` exits 2 and launches nothing.
+
 A queued `gpu` / `perf` acquisition that parks behind a window is charged for
 the park: it still ends at its queue bound (`ir-acquire: timeout waiting for
 lock …`, `RESULT=LOCK-FAILED` under `ir-run`). A queued `cpu` acquisition
@@ -199,10 +210,13 @@ ir-acquire --nonblock gpu -- ./tool
 test/tools/concurrency_test.sh     # lock primitives, PID-death recovery
 test/tools/calibration_test.sh     # probe JSON + determinism, ir_ref_bench schema
 test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate decisions
+test/tools/ir_run_counts_only_test.sh  # --counts-only: gpu held, no quiet window
 ```
 
-All three isolate via temp `$XDG_RUNTIME_DIR` / `$XDG_CACHE_HOME` so they
-don't conflict with a live fleet on the same host. An exported
+The first three isolate via temp `$XDG_RUNTIME_DIR` / `$XDG_CACHE_HOME`, and
+`ir_run_counts_only_test.sh` via a temp `IR_LOCK_ROOT` (it also pins
+`FLEET_DISPLAY_PLATFORM=linux`, so a sleeping macOS display cannot fail it),
+so they don't conflict with a live fleet on the same host. An exported
 `IR_LOCK_ROOT` outranks that temp dir and an exported `IR_QUIET_OWNER` parks
 every acquisition, so run them from a fleet pane as
 `env -u IR_LOCK_ROOT -u IR_QUIET_OWNER bash test/tools/concurrency_test.sh`.
