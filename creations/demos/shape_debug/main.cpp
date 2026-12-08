@@ -4777,9 +4777,11 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
         }
     );
+    if (g_nativeTextSample) {
+        renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
+    }
     if (g_gatherFilterFixture || g_lodZoomProfile) {
         renderPipeline.insert(
             std::next(

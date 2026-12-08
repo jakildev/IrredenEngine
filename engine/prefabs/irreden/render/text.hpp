@@ -188,13 +188,13 @@ inline bool queueNative(
     return true;
 }
 
-inline void warnFallback(IRComponents::C_ScreenTextQueue &queue) {
-    if (!queue.warnedFallback_) {
+inline void warnFallback(bool &warned) {
+    if (!warned) {
         IRE_LOG_WARN(
             "Native text unavailable: using lattice LARGE (requires SCREEN_TEXT, screen GUI "
             "composite and an exact font strike)"
         );
-        queue.warnedFallback_ = true;
+        warned = true;
     }
 }
 
@@ -204,17 +204,20 @@ inline void warnFallback(IRComponents::C_ScreenTextQueue &queue) {
 inline void
 queue(std::string_view utf8, IRMath::ivec2 guiTexelPos, const TextSpec &spec, IRMath::Color color) {
     auto &pending = screenQueue();
-    if (detail::queueNative(pending, library(), utf8, guiTexelPos, spec, color)) {
+    if (spec.font_ != IRRender::kInvalidFontId &&
+        detail::queueNative(pending, library(), utf8, guiTexelPos, spec, color)) {
         return;
     }
     if (spec.font_ != IRRender::kInvalidFontId) {
-        detail::warnFallback(pending);
+        detail::warnFallback(pending.warnedFallback_);
     }
+    const auto &canvas =
+        IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
     GuiText::queueGuiText(
         pending.latticeCommands_,
         utf8,
         guiTexelPos,
-        pending.canvasSize_,
+        canvas.size_,
         color,
         spec.fontSize_,
         IRComponents::TextAlignH::LEFT,

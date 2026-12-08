@@ -51,6 +51,7 @@ template <> struct System<TEXT_TO_TRIXEL> {
     C_TriangleCanvasTextures *canvasTextures_ = nullptr;
     C_ScreenTextQueue *screenQueue_ = nullptr;
     C_FontLibrary *fontLibrary_ = nullptr;
+    bool warnedNativeFallback_ = false;
 
     void tick(
         const C_TextSegment &text,
@@ -66,7 +67,8 @@ template <> struct System<TEXT_TO_TRIXEL> {
                 style.font_,
                 style.sizePx_
             };
-            if (IRPrefab::Text::detail::queueNative(
+            if (screenQueue_ != nullptr && fontLibrary_ != nullptr &&
+                IRPrefab::Text::detail::queueNative(
                     *screenQueue_,
                     *fontLibrary_,
                     text.text_,
@@ -79,7 +81,7 @@ template <> struct System<TEXT_TO_TRIXEL> {
                 )) {
                 return;
             }
-            IRPrefab::Text::detail::warnFallback(*screenQueue_);
+            IRPrefab::Text::detail::warnFallback(warnedNativeFallback_);
             C_TextStyle fallback = style;
             fallback.textSize_ = TextSize::LARGE;
             IRPrefab::WidgetText::queueStyledText(
@@ -115,20 +117,22 @@ template <> struct System<TEXT_TO_TRIXEL> {
         canvasTextures_ = &IREntity::getComponent<C_TriangleCanvasTextures>(guiCanvas_);
         canvasTextures_->clear();
 
-        screenQueue_ = &IRPrefab::Text::screenQueue();
-        fontLibrary_ = &IRPrefab::Text::library();
-        screenQueue_->instances_.clear();
-        screenQueue_->runBounds_.clear();
-        screenQueue_->canvasSize_ = canvasTextures_->size_;
-        screenQueue_->nativeEnabled_ = IRPrefab::GuiCanvas::compositesOnScreen() &&
-                                       findSystem(GUI_CANVAS_TO_SCREEN) != kNullSystemId &&
-                                       findSystem(SCREEN_TEXT) != kNullSystemId;
-        const auto &framebuffer =
-            IREntity::getComponent<C_TrixelCanvasFramebuffer>("mainFramebuffer");
-        const vec2 quadPixels =
-            vec2(framebuffer.getResolutionPlusBuffer()) * vec2(IRRender::getOutputScaleFactor());
-        screenQueue_->canvasOriginPx_ = (vec2(IRRender::getViewport()) - quadPixels) * 0.5f;
-        screenQueue_->texelScreenPx_ = quadPixels / vec2(canvasTextures_->size_);
+        screenQueue_ = IREntity::singletonOrNull<C_ScreenTextQueue>();
+        fontLibrary_ = IREntity::singletonOrNull<C_FontLibrary>();
+        if (screenQueue_ != nullptr) {
+            screenQueue_->instances_.clear();
+            screenQueue_->runBounds_.clear();
+            screenQueue_->canvasSize_ = canvasTextures_->size_;
+            screenQueue_->nativeEnabled_ = IRPrefab::GuiCanvas::compositesOnScreen() &&
+                                           findSystem(GUI_CANVAS_TO_SCREEN) != kNullSystemId &&
+                                           findSystem(SCREEN_TEXT) != kNullSystemId;
+            const auto &framebuffer =
+                IREntity::getComponent<C_TrixelCanvasFramebuffer>("mainFramebuffer");
+            const vec2 quadPixels = vec2(framebuffer.getResolutionPlusBuffer()) *
+                                    vec2(IRRender::getOutputScaleFactor());
+            screenQueue_->canvasOriginPx_ = (vec2(IRRender::getViewport()) - quadPixels) * 0.5f;
+            screenQueue_->texelScreenPx_ = quadPixels / vec2(canvasTextures_->size_);
+        }
 
         drawCommands_.clear();
     }
@@ -146,9 +150,6 @@ template <> struct System<TEXT_TO_TRIXEL> {
     }
 
     static SystemId create() {
-        IRPrefab::Text::screenQueue();
-        IRPrefab::Text::library();
-        IRPrefab::GuiCanvas::ensureDisplaySingleton();
         IRRender::createNamedResource<ShaderProgram>(
             "TextToTrixelProgram",
             std::vector{ShaderStage{IRRender::kFileCompTextToTrixel, ShaderType::COMPUTE}}
