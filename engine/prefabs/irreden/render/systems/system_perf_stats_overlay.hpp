@@ -13,6 +13,7 @@
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_rect.hpp>
 
@@ -465,7 +466,7 @@ template <> struct System<PERF_STATS_OVERLAY> {
                 ++lineCount;
         }
 
-        const int textH = lineCount * IRRender::kGlyphStepY;
+        const int textH = lineCount * IRPrefab::Text::lineHeight({});
         const int colW = columnTrixels();
         const int textLeft = leftEdge();
         const int topEdge = kPerfStatsPadding.y;

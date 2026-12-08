@@ -104,6 +104,7 @@
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/settings_menu.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_text_segment.hpp>
@@ -6581,7 +6582,7 @@ void initTextSizeSampleScene() {
     for (const Column column :
          {Column{IRRender::TextSize::LARGE, 8}, Column{IRRender::TextSize::SMALL, 192}}) {
         const IRRender::TextSize size = column.size_;
-        const int stepY = IRRender::glyphMetrics(size).stepY_;
+        const int stepY = IRPrefab::Text::lineHeight({size});
         IREntity::createEntity(
             C_TextSegment{kCharacterSheet},
             C_GuiPosition{column.x_, kTop},

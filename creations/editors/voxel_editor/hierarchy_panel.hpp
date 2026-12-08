@@ -4,7 +4,7 @@
 #include "editor_widget_geometry.hpp"
 #include "entity_scene.hpp"
 
-#include <irreden/render/trixel_text.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
 
 #include <optional>
@@ -177,10 +177,10 @@ class HierarchyPanel {
 
   private:
     static std::string clipped(std::string text, int width) {
-        if (IRRender::measureText(text, 0, IRRender::TextSize::SMALL).x <= width)
+        if (IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x <= width)
             return text;
         while (!text.empty() &&
-               IRRender::measureText(text + "...", 0, IRRender::TextSize::SMALL).x > width)
+               IRPrefab::Text::measure(text + "...", {IRRender::TextSize::SMALL}).size_.x > width)
             text.pop_back();
         return text + "...";
     }

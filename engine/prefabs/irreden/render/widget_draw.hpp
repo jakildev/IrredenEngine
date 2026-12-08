@@ -5,6 +5,7 @@
 #include <irreden/render/trixel_text.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
@@ -23,6 +24,11 @@ namespace IRPrefab::Widget::detail {
 // for larger body text without touching call sites.
 constexpr int kWidgetTextFontSize = 1;
 
+inline IRPrefab::Text::TextSpec
+widgetTextSpec(IRRender::TextSize size = IRRender::TextSize::LARGE) {
+    return {size, kWidgetTextFontSize, 0};
+}
+
 // The chevron is a 6-wide "v" of lattice diamonds; its display spans one row
 // above and below its three bitmap rows, and the width leaves room for the
 // parity-alignment shift.
@@ -37,7 +43,7 @@ inline int dropdownHorizontalInset(int padding) {
 
 inline int dropdownMinimumWidth(std::string_view text, int padding) {
     return dropdownHorizontalInset(padding) + kDropdownTextParityAllowance +
-           IRPrefab::GuiText::textRunWidth(text, kWidgetTextFontSize) + kDropdownTextChevronGap +
+           IRPrefab::Text::measure(text, widgetTextSpec()).size_.x + kDropdownTextChevronGap +
            kDropdownChevronWidth + dropdownHorizontalInset(padding);
 }
 

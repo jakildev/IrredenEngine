@@ -6,6 +6,7 @@
 #include "integer_stepper.hpp"
 #include "sculpt_panel.hpp"
 #include "recipes_panel.hpp"
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
 #include <array>
 #include <optional>
@@ -181,7 +182,8 @@ class ShapesPanel {
         return m_widgets;
     }
     void showStatus(std::string text) {
-        while (!text.empty() && IRRender::measureText(text, 0, IRRender::TextSize::SMALL).x > 200)
+        while (!text.empty() &&
+               IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x > 200)
             text.pop_back();
         IRPrefab::Widget::setLabelText(m_status, std::move(text));
     }

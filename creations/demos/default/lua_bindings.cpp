@@ -13,6 +13,7 @@
 #include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/common/components/component_tags_all.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_text.hpp>
 #include <irreden/script/lua_bindings_default.hpp>
 #include <irreden/script/lua_text_bindings.hpp>
@@ -162,16 +163,19 @@ void registerLuaBindings() {
         };
         luaScript.lua()["IRRender"]["measureText"] =
             [](const std::string &text, sol::optional<int> wrapWidth, sol::this_state L) {
-                ivec2 size = IRRender::measureText(text, wrapWidth.value_or(0));
+                const ivec2 size =
+                    IRPrefab::Text::measure(text, {.wrapWidth_ = wrapWidth.value_or(0)}).size_;
                 sol::table t = sol::state_view(L).create_table();
                 t[1] = size.x;
                 t[2] = size.y;
                 return t;
             };
-        luaScript.lua()["IRRender"]["glyphWidth"] = IRRender::kGlyphWidth;
-        luaScript.lua()["IRRender"]["glyphHeight"] = IRRender::kGlyphHeight;
-        luaScript.lua()["IRRender"]["glyphStepX"] = IRRender::kGlyphStepX;
-        luaScript.lua()["IRRender"]["glyphStepY"] = IRRender::kGlyphStepY;
+        const IRPrefab::Text::TextSpec glyphSpec;
+        const ivec2 glyphSize = IRPrefab::Text::measure("M", glyphSpec).size_;
+        luaScript.lua()["IRRender"]["glyphWidth"] = glyphSize.x;
+        luaScript.lua()["IRRender"]["glyphHeight"] = glyphSize.y;
+        luaScript.lua()["IRRender"]["glyphStepX"] = IRPrefab::Text::advance(glyphSpec);
+        luaScript.lua()["IRRender"]["glyphStepY"] = IRPrefab::Text::lineHeight(glyphSpec);
 
         // Audio API
         luaScript.lua()["IRAudio"] = luaScript.lua().create_table();

@@ -276,7 +276,8 @@ TEST_F(WidgetDropdownTypeahead, NoMatchStaysOpenAndHeaderWidthCapsTheQuery) {
     while (IRSystem::System<IRSystem::WIDGET_APPLY_DROPDOWN>::queryFits(
         widget,
         dropdown,
-        static_cast<std::size_t>(charactersThatFit + 1)
+        std::string(static_cast<std::size_t>(charactersThatFit), 'A'),
+        'A'
     )) {
         ++charactersThatFit;
     }

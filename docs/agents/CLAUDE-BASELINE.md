@@ -72,6 +72,7 @@ rule or protocol): [`INSTRUCTION-AUTHORING.md`](INSTRUCTION-AUTHORING.md#what-be
 | Math substitution rules (machine-checkable) | `.claude/rules/cpp-math.md` |
 | System-state smells (machine-checkable) | `.claude/rules/cpp-systems.md` |
 | Global-state patterns · header-global ban (machine-checkable) | `.claude/rules/cpp-globals.md` |
+| Text measurement through `IRPrefab::Text`, never a fixed glyph cell (machine-checkable) | `.claude/rules/cpp-text-metrics.md` |
 | Comment policy — explain, never narrate; no issue/PR numbers (ratcheted) | `.claude/rules/comments.md` |
 | Engine executables launch only through `ir-run` / `fleet-run` (machine-checkable) | `.claude/rules/engine-process-launches.md` |
 | Running a rules detector tree-wide · the `creations/` sweep trap | `.claude/rules/README.md` |

@@ -75,8 +75,10 @@
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/gui_layout_audit.hpp>
 #include <irreden/render/systems/system_widget_lua_dispatch.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/widget_actions.hpp>
+#include <irreden/render/widget_draw.hpp>
 #include <irreden/render/widgets.hpp>
 
 #include <algorithm>
@@ -421,9 +423,9 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
     };
 
     gui["glyphStep"] = [](sol::object size) {
-        const IRRender::GlyphMetrics metrics =
-            IRRender::glyphMetrics(textSizeFromLua(size, "IRGui.glyphStep"));
-        return std::make_tuple(metrics.stepX_, metrics.stepY_);
+        const IRPrefab::Text::TextSpec spec =
+            IRPrefab::Widget::detail::widgetTextSpec(textSizeFromLua(size, "IRGui.glyphStep"));
+        return std::make_tuple(IRPrefab::Text::advance(spec), IRPrefab::Text::lineHeight(spec));
     };
 
     // ── Value widgets: slider, checkbox, dropdown ────────────────────────────

@@ -15,6 +15,7 @@
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/ir_render_types.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/widget_draw.hpp>
 
@@ -128,7 +129,9 @@ inline TextRun radioCaption(
 // A slider's label row: one line of its text size, or 0 with no label. The
 // label and the value readout share it; the track and thumb sit below it.
 inline int sliderLabelHeight(const IRComponents::C_WidgetSlider &slider) {
-    return slider.label_.empty() ? 0 : IRRender::glyphMetrics(slider.textSize_).stepY_;
+    return slider.label_.empty()
+               ? 0
+               : Text::lineHeight(Widget::detail::widgetTextSpec(slider.textSize_));
 }
 
 inline TextRun sliderLabel(const IRComponents::C_WidgetSlider &slider, IRMath::ivec2 pos) {
@@ -165,7 +168,7 @@ inline TextRun sliderValue(
 }
 
 inline int panelTitleBarHeight(const IRPrefab::Widget::WidgetTheme &theme) {
-    return IRRender::kGlyphStepY + theme.padding_ * 2;
+    return Text::lineHeight(Widget::detail::widgetTextSpec()) + theme.padding_ * 2;
 }
 
 inline TextRun panelTitle(
@@ -234,21 +237,24 @@ inline TextInputViewport textInputViewport(
     const int inset = IRMath::min(theme.padding_ * 2, width / 2);
     const int innerWidth = width - inset * 2;
     const int cursorWidth = IRMath::min(theme.textInputCursorWidth_, innerWidth);
-    const int capacity = (innerWidth - cursorWidth) / IRRender::kGlyphStepX;
+    const Text::TextSpec spec = Widget::detail::widgetTextSpec();
+    const int capacity = (innerWidth - cursorWidth) / Text::advance(spec);
     const int length = static_cast<int>(textInput.text_.size());
     const int cursor = IRMath::clamp(textInput.cursorPos_, 0, length);
     const int first = IRMath::clamp(cursor - capacity / 2, 0, IRMath::max(0, length - capacity));
     TextInputViewport viewport;
+    const std::string_view shown = std::string_view(textInput.text_).substr(first, capacity);
     viewport.text_ = leftCentered(
-        std::string_view(textInput.text_).substr(first, capacity),
+        shown,
         IRMath::ivec2(pos.x + inset, pos.y),
         widget.size_.y,
         IRRender::TextSize::LARGE
     );
-    const int cursorHeight = IRMath::min(IRRender::kGlyphHeight, IRMath::max(0, widget.size_.y));
+    const int cursorHeight =
+        IRMath::min(Text::measure({}, spec).size_.y, IRMath::max(0, widget.size_.y));
     viewport.cursor_ = {
         IRMath::ivec2(
-            pos.x + inset + (cursor - first) * IRRender::kGlyphStepX,
+            pos.x + inset + Text::caretOffset(shown, cursor - first, spec),
             pos.y + (widget.size_.y - cursorHeight) / 2
         ),
         IRMath::ivec2(cursorWidth, cursorHeight)

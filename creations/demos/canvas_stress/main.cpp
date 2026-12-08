@@ -85,6 +85,7 @@
 #include <irreden/render/entity_canvas.hpp>
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_text.hpp>
 
 // Command suites
@@ -3003,7 +3004,8 @@ void initSystems() {
                         );
                         const ivec2 cellTrixel =
                             originOffset + cameraTerm + IRMath::roundVec(iso * subF);
-                        const ivec2 labelSize = IRRender::measureText(kCompareLabels[i]);
+                        const ivec2 labelSize =
+                            IRPrefab::Text::measure(kCompareLabels[i], {}).size_;
                         const ivec2 labelPos =
                             cellTrixel + ivec2(-labelSize.x / 2, kCompareLabelBelowCells * sub);
                         IRRender::renderText(

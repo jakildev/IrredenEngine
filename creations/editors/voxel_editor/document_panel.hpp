@@ -4,7 +4,7 @@
 #include "editor_widget_geometry.hpp"
 #include "document_lifecycle.hpp"
 
-#include <irreden/render/trixel_text.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
 
 #include <array>
@@ -155,10 +155,10 @@ class DocumentPanel {
 
   private:
     static std::string clipped(std::string text) {
-        if (IRRender::measureText(text, 0, IRRender::TextSize::SMALL).x <= 606)
+        if (IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x <= 606)
             return text;
         while (!text.empty() &&
-               IRRender::measureText(text + "...", 0, IRRender::TextSize::SMALL).x > 606)
+               IRPrefab::Text::measure(text + "...", {IRRender::TextSize::SMALL}).size_.x > 606)
             text.pop_back();
         return text + "...";
     }

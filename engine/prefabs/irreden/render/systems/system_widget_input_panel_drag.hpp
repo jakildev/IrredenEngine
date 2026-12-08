@@ -12,7 +12,7 @@
 #include <irreden/render/components/component_layout_leaf.hpp>
 #include <irreden/render/layout.hpp>
 #include <irreden/render/widget_theme.hpp>
-#include <irreden/render/trixel_font.hpp>
+#include <irreden/render/widget_text_layout.hpp>
 
 namespace IRSystem {
 
@@ -20,8 +20,8 @@ namespace IRSystem {
 // panel drag-to-dock flow in IRPrefab::Layout. Panels that are NOT
 // layout leaves are ignored (not part of the managed dockspace).
 //
-// Panel title-bar height is kGlyphStepY + 2*theme_.padding_ (same value
-// used by WIDGET_RENDER_PANEL to draw the title bar).
+// Panel title-bar height is WidgetText::panelTitleBarHeight, the bar
+// WIDGET_RENDER_PANEL draws.
 //
 // Pipeline order requirement (INPUT pipeline):
 //   HITBOX_MOUSE_TEST_GUI → WIDGET_INPUT → WIDGET_INPUT_SPLITTER
@@ -53,7 +53,7 @@ template <> struct System<WIDGET_INPUT_PANEL_DRAG> {
         const IRComponents::C_GuiPosition &guiPos,
         const IRComponents::C_LayoutLeaf &leaf
     ) {
-        const int titleBarH = IRRender::kGlyphStepY + theme_.padding_ * 2;
+        const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme_);
 
         const IRMath::ivec2 mouseI =
             IRMath::ivec2(static_cast<int>(mouseGuiTrixel_.x), static_cast<int>(mouseGuiTrixel_.y));
