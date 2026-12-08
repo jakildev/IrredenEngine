@@ -230,10 +230,13 @@ TEST_F(GpuComputeDispatchTest, DeviceUnbindClearsIndexedStorageBinding) {
 #include <irreden/render/texture.hpp>
 #include <irreden/render/vao.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -3200,6 +3203,16 @@ std::vector<std::uint32_t> readWords(const IRRender::Buffer &buffer, std::size_t
     return words;
 }
 
+std::thread startDelayedMetalGateSignal(MTL::SharedEvent *gate, std::atomic_bool &canRelease) {
+    return std::thread([gate, &canRelease]() {
+        while (!canRelease.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        gate->setSignaledValue(1);
+    });
+}
+
 using MetalFrameOverlapTest = MetalGpuComputeDispatchTest;
 
 TEST_F(MetalFrameOverlapTest, ExecutingFrameKeepsOldBufferBytesAndStagingSlices) {
@@ -3231,6 +3244,92 @@ TEST_F(MetalFrameOverlapTest, ExecutingFrameKeepsOldBufferBytesAndStagingSlices)
     EXPECT_EQ(readWords(source, 4), std::vector<std::uint32_t>(newBytes.begin(), newBytes.end()));
     EXPECT_GE(device_->completedSubmissionSerial(), serial);
     EXPECT_EQ(device_->framesInFlight(), 0u);
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+TEST_F(MetalFrameOverlapTest, BufferReadbackJoinsSubmittedWorkWithoutCommittingRecordingFrame) {
+    using namespace IRRender;
+    device_->setGpuFrameTimingEnabled(true);
+    device_->prepareCpuFrame(true);
+    const std::array<std::uint32_t, 4> expected{11, 22, 33, 44};
+    Buffer source(expected.data(), sizeof(expected), BUFFER_STORAGE_DYNAMIC);
+    Buffer snapshot(nullptr, sizeof(expected), BUFFER_STORAGE_DYNAMIC);
+    auto *gate = metalDevice()->newSharedEvent();
+    ASSERT_NE(gate, nullptr);
+    metalCommandBuffer()->encodeWait(gate, 1);
+    device_->copyBufferSubData(&source, 0, &snapshot, 0, sizeof(expected));
+    std::atomic_bool canReleaseGate = false;
+    std::thread releaseGate = startDelayedMetalGateSignal(gate, canReleaseGate);
+    device_->present();
+    EXPECT_EQ(device_->framesInFlight(), 1u);
+    canReleaseGate.store(true, std::memory_order_release);
+    const auto actual = readWords(snapshot, expected.size());
+    releaseGate.join();
+    gate->release();
+
+    EXPECT_EQ(actual, std::vector<std::uint32_t>(expected.begin(), expected.end()));
+    EXPECT_EQ(device_->framesInFlight(), 0u);
+    EXPECT_NE(metalCommandBuffer(), nullptr);
+    device_->finish();
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+TEST_F(MetalFrameOverlapTest, TextureReadbackJoinsSubmittedWorkWithoutCommittingRecordingFrame) {
+    using namespace IRRender;
+    device_->setGpuFrameTimingEnabled(true);
+    Texture2D texture{TextureKind::TEXTURE_2D, 4, 1, TextureFormat::RGBA8};
+    const std::array<std::uint32_t, 4> initial{};
+    const std::array<std::uint32_t, 4> expected{
+        0x11223344u,
+        0x55667788u,
+        0x99AABBCCu,
+        0xDDEEFF00u,
+    };
+    texture.subImage2D(
+        0,
+        0,
+        4,
+        1,
+        PixelDataFormat::RGBA,
+        PixelDataType::UNSIGNED_BYTE,
+        initial.data()
+    );
+    device_->finish();
+    device_->prepareCpuFrame(true);
+    auto *gate = metalDevice()->newSharedEvent();
+    ASSERT_NE(gate, nullptr);
+    metalCommandBuffer()->encodeWait(gate, 1);
+    texture.subImage2D(
+        0,
+        0,
+        4,
+        1,
+        PixelDataFormat::RGBA,
+        PixelDataType::UNSIGNED_BYTE,
+        expected.data()
+    );
+    std::atomic_bool canReleaseGate = false;
+    std::thread releaseGate = startDelayedMetalGateSignal(gate, canReleaseGate);
+    device_->present();
+    EXPECT_EQ(device_->framesInFlight(), 1u);
+    canReleaseGate.store(true, std::memory_order_release);
+    std::array<std::uint32_t, 4> actual{};
+    texture.getSubImage2D(
+        0,
+        0,
+        4,
+        1,
+        PixelDataFormat::RGBA,
+        PixelDataType::UNSIGNED_BYTE,
+        actual.data()
+    );
+    releaseGate.join();
+    gate->release();
+
+    EXPECT_EQ(actual, expected);
+    EXPECT_EQ(device_->framesInFlight(), 0u);
+    EXPECT_NE(metalCommandBuffer(), nullptr);
+    device_->finish();
     device_->setGpuFrameTimingEnabled(false);
 }
 
