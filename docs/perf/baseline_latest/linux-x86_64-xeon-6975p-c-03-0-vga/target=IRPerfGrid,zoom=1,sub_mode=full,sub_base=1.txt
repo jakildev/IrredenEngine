@@ -1,52 +1,52 @@
 === PROFILE REPORT (60 frames) ===
-Frame time:   avg=476.93ms   p50=352.19ms   p95=367.82ms   p99=7742.90ms   min=344.76ms   max=7742.90ms
-Steady frame time (first 15 of 60 frames excluded):   avg=353.92ms   p50=352.19ms   p95=367.49ms   p99=368.20ms   min=344.76ms   max=368.20ms
+Frame time:   avg=523.84ms   p50=399.69ms   p95=425.88ms   p99=7762.78ms   min=393.12ms   max=7762.78ms
+Steady frame time (first 15 of 60 frames excluded):   avg=400.44ms   p50=399.79ms   p95=409.82ms   p99=419.27ms   min=393.12ms   max=419.27ms
 Update ticks: avg=7.9/frame  max=8
 Entity count: 262340 (59 archetypes)
 
 --- Per-system timing (by pipeline, then total descending) ---
 Pipeline System                                Total(ms)   Avg(ms)   Min(ms)   Max(ms)   Calls   Entities     Walked
-INPUT    InputKeyMouse                              3.40     0.007     0.004     0.025     473      59125      59125
-UPDATE   FogRevealEval                           3411.73     7.213     7.053     8.331     473  123994112  123994112
-UPDATE   PropagateTransform                      2396.79     5.067     3.595     5.351     473  124056547  124056547
-UPDATE   PeriodicIdle                            1514.86     3.203     2.741     4.697     473  123994112  123994112
-UPDATE   PeriodicIdlePositionOffset               722.48     1.527     1.252     5.106     473  123994112  123994112
-UPDATE   ModifierDecay                            398.11     0.842     0.702     1.921     473  123994112  123994112
-UPDATE   FogSubjectAdopt                           38.43     0.081     0.006    34.093     473     262144     262144
-UPDATE   FogRevealEvalGhost                         6.43     0.014     0.010     0.037     473          0          0
-UPDATE   FogRevealEvalShapeGhost                    2.19     0.005     0.003     0.023     473          0          0
-UPDATE   FogRevealEvalCanvasGhost                   2.04     0.004     0.003     0.019     473          0          0
-UPDATE   FogRevealEvalShape                         1.93     0.004     0.003     0.024     473          0          0
-UPDATE   FogSubjectExempt                           1.87     0.004     0.003     0.027     473          0          0
-UPDATE   FogSubjectAdoptShape                       1.65     0.003     0.002     0.025     473          0          0
-UPDATE   FogRevealEvalCanvas                        1.32     0.003     0.002     0.012     473          0          0
-UPDATE   FogSubjectExemptCanvas                     1.17     0.002     0.002     0.008     473          0          0
-UPDATE   FogSubjectAdoptCanvas                      0.73     0.002     0.001     0.007     473          0          0
-UPDATE   FogSubjectExemptShape                      0.67     0.001     0.001     0.007     473          0          0
-RENDER   SingleVoxelToCanvasFirst               10606.17   176.770   138.009  2198.712      60         60         60
-RENDER   CanvasToFramebuffer                     2255.09    37.585    17.478  1152.831      60        180        180
-RENDER   ComputeSunShadow                        1814.11    30.235     1.012  1749.043      60         60         60
-RENDER   ComputeLightVolume                      1419.50    23.658    20.717   114.024      60         60         60
-RENDER   LightingToTrixel                        1094.19    18.237     1.078  1022.995      60         60         60
-RENDER   BakeSunShadowMap                         499.40     8.323     4.903   182.329      60         60         60
-RENDER   FogToTrixel                              263.71     4.395     0.886   207.057      60         60         60
-RENDER   ComputeVoxelAO                           234.81     3.914     1.608   130.629      60         60         60
-RENDER   UpdateVoxelSetChildren                   193.14     3.219     3.010     5.091      60   15728640   15728640
-RENDER   BuildLightOcclusionGrid                  169.81     2.830     2.562     3.131      60         60         60
-RENDER   TextToTrixel                             100.99     1.683     1.224    22.055      60         60         60
-RENDER   FramebufferToScreen                       84.78     1.413     0.890    24.668      60         60         60
-RENDER   GuiCanvasToScreen                         45.76     0.763     0.057    41.849      60         60         60
-RENDER   PerfStatsOverlay                          22.95     0.383     0.315     0.802      60         59         59
-RENDER   ShapesToTrixel                             3.28     0.055     0.048     0.111      60          0          0
-RENDER   FogLosBuild                                1.31     0.022     0.018     0.042      60         60         60
-RENDER   ResolvePerAxisScreenDepth                  1.17     0.019     0.016     0.027      60        120        120
-RENDER   AutoProfile                                0.98     0.016     0.009     0.196      60        240        240
-RENDER   CameraMousePan                             0.50     0.008     0.006     0.023      60         60         60
-RENDER   BuildDistanceHiZ                           0.36     0.006     0.005     0.016      60        120        120
-RENDER   Camera                                     0.29     0.005     0.004     0.014      60         60         60
-RENDER   CameraMouseRotate                          0.24     0.004     0.003     0.012      60         60         60
-RENDER   CameraKeyDragPan                           0.16     0.003     0.002     0.011      60         60         60
-RENDER   CameraKeyDragRotate                        0.13     0.002     0.002     0.003      60         60         60
+INPUT    InputKeyMouse                              2.92     0.006     0.004     0.020     473      59125      59125
+UPDATE   FogRevealEval                           3411.94     7.213     6.993     9.188     473  123994112  123994112
+UPDATE   PropagateTransform                      2278.86     4.818     3.532     5.475     473  124056547  124056547
+UPDATE   PeriodicIdle                            1504.65     3.181     2.430     5.163     473  123994112  123994112
+UPDATE   PeriodicIdlePositionOffset               647.01     1.368     0.965     5.085     473  123994112  123994112
+UPDATE   ModifierDecay                            373.00     0.789     0.578     1.924     473  123994112  123994112
+UPDATE   FogSubjectAdopt                           40.39     0.085     0.005    36.815     473     262144     262144
+UPDATE   FogRevealEvalGhost                         5.23     0.011     0.008     0.030     473          0          0
+UPDATE   FogRevealEvalShapeGhost                    1.77     0.004     0.002     0.011     473          0          0
+UPDATE   FogRevealEvalShape                         1.75     0.004     0.003     0.019     473          0          0
+UPDATE   FogRevealEvalCanvasGhost                   1.74     0.004     0.003     0.017     473          0          0
+UPDATE   FogSubjectExempt                           1.48     0.003     0.002     0.021     473          0          0
+UPDATE   FogSubjectAdoptShape                       1.46     0.003     0.002     0.023     473          0          0
+UPDATE   FogRevealEvalCanvas                        1.08     0.002     0.002     0.016     473          0          0
+UPDATE   FogSubjectExemptCanvas                     0.97     0.002     0.001     0.005     473          0          0
+UPDATE   FogSubjectAdoptCanvas                      0.71     0.002     0.001     0.006     473          0          0
+UPDATE   FogSubjectExemptShape                      0.59     0.001     0.001     0.005     473          0          0
+RENDER   SingleVoxelToCanvasFirst               13777.51   229.625   189.538  2276.673      60         60         60
+RENDER   CanvasToFramebuffer                     2212.35    36.872    17.191  1123.086      60        180        180
+RENDER   ComputeSunShadow                        1781.84    29.697     1.016  1715.439      60         60         60
+RENDER   ComputeLightVolume                      1398.69    23.312    20.780   110.106      60         60         60
+RENDER   LightingToTrixel                        1083.75    18.063     1.079  1015.275      60         60         60
+RENDER   BakeSunShadowMap                         489.11     8.152     4.844   179.052      60         60         60
+RENDER   FogToTrixel                              259.61     4.327     0.895   204.010      60         60         60
+RENDER   ComputeVoxelAO                           233.24     3.887     1.577   129.112      60         60         60
+RENDER   UpdateVoxelSetChildren                   184.89     3.081     2.741     4.853      60   15728640   15728640
+RENDER   BuildLightOcclusionGrid                  158.74     2.646     2.217     3.016      60         60         60
+RENDER   TextToTrixel                              99.49     1.658     1.223    21.932      60         60         60
+RENDER   FramebufferToScreen                       84.44     1.407     0.883    24.300      60         60         60
+RENDER   GuiCanvasToScreen                         43.92     0.732     0.055    40.202      60         60         60
+RENDER   PerfStatsOverlay                          25.11     0.419     0.318     3.360      60         59         59
+RENDER   ShapesToTrixel                             2.98     0.050     0.038     0.130      60          0          0
+RENDER   ResolvePerAxisScreenDepth                  1.18     0.020     0.015     0.031      60        120        120
+RENDER   FogLosBuild                                1.14     0.019     0.016     0.028      60         60         60
+RENDER   AutoProfile                                0.91     0.015     0.009     0.192      60        240        240
+RENDER   CameraMousePan                             0.45     0.007     0.006     0.021      60         60         60
+RENDER   BuildDistanceHiZ                           0.35     0.006     0.004     0.018      60        120        120
+RENDER   Camera                                     0.27     0.004     0.003     0.008      60         60         60
+RENDER   CameraMouseRotate                          0.21     0.003     0.003     0.009      60         60         60
+RENDER   CameraKeyDragPan                           0.15     0.003     0.002     0.009      60         60         60
+RENDER   CameraKeyDragRotate                        0.13     0.002     0.002     0.006      60         60         60
 
 --- GPU frame timing ---
 Envelope includes inter-submission gaps; buffer spans include GPU stalls.
@@ -59,13 +59,13 @@ Mean over the 60 recorded frames of the Frame time line; the rows add up to the 
 System rows are a pipeline's summed Total(ms) over those frames. GPU is the commandBufferSpans mean.
 Pacing is the offscreen pacer's sleep. Remainder is the frame mean minus the other rows (present() commits and waits outside any system); a negative remainder means the terms overlap.
 Term         ms/frame     Share
-INPUT           0.057     0.01%
-UPDATE        141.707    29.71%
-RENDER        313.547    65.74%
+INPUT           0.049     0.01%
+UPDATE        137.877    26.32%
+RENDER        364.008    69.49%
 GPU        unavailable
 Pacing          0.000     0.00%
-Remainder      21.616     4.53%  includes GPU time
-Frame         476.927   100.00%
+Remainder      21.906     4.18%  includes GPU time
+Frame         523.840   100.00%
 
 --- Input latency ---
 End event: gpu-complete
@@ -74,12 +74,12 @@ input_to_present runs from the frame's last OS-event poll to the end event; curs
 from RENDER's cursor sample; submit_to_present from the frame's last commit.
 frame_start_to_submit is the frame's CPU time, from its loop iteration's start to that commit.
 Steady frames: 45 (first 15 of 60 excluded) samples=45
-input_to_present_ms: mean=226.466 p99=242.340 max=242.340
-cursor_to_present_ms: mean=208.522 p99=223.783 max=223.783
-frame_start_to_submit_ms: mean=348.056 p99=362.086 max=362.086
-submit_to_present_ms: mean=5.346 p99=6.499 max=6.499
+input_to_present_ms: mean=276.320 p99=295.297 max=295.297
+cursor_to_present_ms: mean=259.079 p99=277.831 max=277.831
+frame_start_to_submit_ms: mean=394.558 p99=413.503 max=413.503
+submit_to_present_ms: mean=5.366 p99=6.274 max=6.274
 Frames in flight at frame start: max=0
-End observed by the CPU after the end event: mean=0.489ms max=0.566ms; clock mapping error <= 0.0113ms
+End observed by the CPU after the end event: mean=0.492ms max=0.547ms; clock mapping error <= 0.0087ms
 
 --- Render device counters ---
 Supported: 0
@@ -103,35 +103,34 @@ Window(ms) spans its first encoder's start to its last encoder's end and include
 Samples counts invocations with exclusive time; WindowOnly counts invocations with a window only.
 Each row is one sampled invocation per frame, not a frame total for a stage run on several canvases.
 Stage                                  Avg(ms)   Min(ms)   Max(ms) Samples Window(ms) WindowOnly
-canvasClear                             15.821     0.000    19.874      59     15.821          0
-voxelCompact                            54.605    42.391   646.046      59     54.605          0
-voxelStage1                              0.688     0.452     9.381      59      0.688          0
-voxelCardinalOcclusion                  17.468    10.263   395.454      59     17.468          0
-voxelCardinalElect                       5.867     0.093   338.503      59      5.867          0
-voxelStage2                              7.718     5.255   130.739      59      7.718          0
-voxelSunFaces                           62.262    58.718   159.446      59     62.262          0
-textToTrixel                             1.328     0.362     1.577      59      1.328          0
+canvasClear                             15.812     0.000    21.218      59     15.812          0
+voxelCompact                            54.286    42.191   655.338      59     54.286          0
+voxelStage1                             43.000    35.572   402.725      59     43.000          0
+voxelCardinalElect                       6.265     0.114   361.221      59      6.265          0
+voxelStage2                             35.393    33.203   129.298      59     35.393          0
+voxelSunFaces                           61.985    58.192   175.070      59     61.985          0
+textToTrixel                             1.309     0.157     1.941      59      1.309          0
 buildLightOcclusionGrid                  0.000     0.000     0.000      59      0.000          0
-computeVoxelAO                           4.711     1.512   179.759      59      4.711          0
-bakeSunShadowMap                        36.009     5.888  1752.180      59     36.009          0
-computeSunShadow                         0.539     0.090    23.470      59      0.539          0
-computeLightVolume                      40.643    20.740  1113.719      59     40.643          0
-lightingToTrixel                         4.535     0.955   207.107      59      4.535          0
-fogToTrixel                              1.427     0.982    22.719      59      1.427          0
-trixelToFb                               0.165     0.120     0.279      59      0.165          0
-cardinalSurfaceFb                        0.175     0.120     0.641      59      0.175          0
+computeVoxelAO                           4.602     1.545   176.694      59      4.602          0
+bakeSunShadowMap                        35.338     5.871  1718.346      59     35.338          0
+computeSunShadow                         0.530     0.111    21.742      59      0.530          0
+computeLightVolume                      40.159    20.803  1103.721      59     40.159          0
+lightingToTrixel                         4.456     0.944   203.879      59      4.456          0
+fogToTrixel                              1.451     0.979    22.767      59      1.451          0
+trixelToFb                               0.166     0.117     0.284      59      0.166          0
+cardinalSurfaceFb                        0.187     0.113     1.232      59      0.187          0
 resolvePerAxisScreenDepth                0.000     0.000     0.000      59      0.000          0
-fbToScreen                               7.430     5.994    71.863      59      7.430          0
-Exclusive sum: 261.392 ms; commandBufferSpans: unavailable
+fbToScreen                               7.443     5.854    70.255      59      7.443          0
+Exclusive sum: 312.383 ms; commandBufferSpans: unavailable
 
 --- Voxel cull stats ---
                         Avg            Max    Samples
-Visible             36661.1          37049         59
+Visible            262144.0         262144         59
 SunFaceAdmit       262144.0         262144         59
 Total              262144.0         262144         59
 AxisEntries             0.0              0         59
 Feeder                  0.0              0         59
-Ratio:               0.1399 (unique retained candidates / pool slots; includes separate feeders)
+Ratio:               1.0000 (unique retained candidates / pool slots; includes separate feeders)
 Feeder ratio: cross-run only — this report's Avg is one config's feeder count, not a total to divide by. Compute pv-on Avg / pv-off Avg from two separate --occlusion-cull on/off invocations of the same scene.
 
 --- Light occlusion chunk stats ---
@@ -143,43 +142,42 @@ WorldRebuild           64.0             64         60
 
 --- CPU phase timing ---
 Phase                                  Avg(ms)   Max(ms) Samples
-BuildLightOcclusionGrid::Clear           0.173     0.205      60
-BuildLightOcclusionGrid::Refresh         0.111     0.141      60
-BuildLightOcclusionGrid::Visit           2.236     2.477      60
-BuildLightOcclusionGrid::Upload          0.269     0.314      60
-ComputeLightVolume::Clear               12.147    23.147      60
-ComputeLightVolume::Populate            11.398    90.804      60
-ComputeLightVolume::Upload               0.097     0.133      60
-FogWindowGather                          0.025     2.241     120
-bakeSunShadowMap                         8.333   182.339      60
-buildLightOcclusionGrid                  2.887     3.200      60
-computeLightVolume                      23.669   114.035      60
-computeSunShadow                        30.246  1749.051      60
-computeVoxelAO                           3.794   130.557      60
-fbToScreen                               1.435    24.692      60
-fogToTrixel                              4.377   207.029      60
-fogWindowGather                          0.026     2.241     120
-guiCanvasToScreen                        0.746    41.819      60
-input                                    0.095     0.752     473
-lightingToTrixel                        18.087  1022.902      60
-render                                 319.896  6862.156      60
-resolvePerAxisScreenDepth                0.028     0.038      60
+BuildLightOcclusionGrid::Clear           0.171     0.197      60
+BuildLightOcclusionGrid::Refresh         0.109     0.134      60
+BuildLightOcclusionGrid::Visit           2.054     2.408      60
+BuildLightOcclusionGrid::Upload          0.274     0.422      60
+ComputeLightVolume::Clear               11.792    21.509      60
+ComputeLightVolume::Populate            11.372    88.540      60
+ComputeLightVolume::Upload               0.132     1.873      60
+FogWindowGather                          0.025     2.272     120
+bakeSunShadowMap                         8.162   179.062      60
+buildLightOcclusionGrid                  2.698     3.065      60
+computeLightVolume                      23.322   110.116      60
+computeSunShadow                        29.708  1715.447      60
+computeVoxelAO                           3.739   129.040      60
+fbToScreen                               1.430    24.345      60
+fogToTrixel                              4.310   203.983      60
+fogWindowGather                          0.025     2.273     120
+guiCanvasToScreen                        0.717    40.176      60
+input                                    0.083     0.452     473
+lightingToTrixel                        17.932  1015.180      60
+render                                 370.399  6855.356      60
+resolvePerAxisScreenDepth                0.028     0.039      60
 shapeEncode                              0.000     0.000      60
-staticDrain                              0.007     0.043    1006
-textToTrixel                             1.709    22.072      60
-trixelToFb                              18.638  1082.103     120
-ttf_hover_reset                          0.087     0.226      60
-update                                  19.799   879.838     473
-voxelStage1                            171.862  2152.911      60
-voxelSunFaces                           76.639   648.995      60
-vs1_clear                                1.200     1.302      60
-vs1_compact                              7.830   109.320      60
-vs1_cull_readback                        0.010     0.023      59
-vs1_elect                               11.797   372.286      60
-vs1_occlusion                            6.014    32.065      60
-vs1_pos                                  0.470     0.884      60
-vs1_stage1                              54.373   645.667      60
-vs1_stage2                              11.075   338.180      60
+staticDrain                              0.006     0.041    1006
+textToTrixel                             1.684    21.946      60
+trixelToFb                              18.285  1053.748     120
+ttf_hover_reset                          0.084     0.123      60
+update                                  19.360   906.829     473
+voxelStage1                            224.364  2210.650      60
+voxelSunFaces                           76.660   680.524      60
+vs1_clear                                1.193     1.290      60
+vs1_compact                              7.864   105.617      60
+vs1_cull_readback                        0.008     0.011      59
+vs1_elect                               42.672   402.309      60
+vs1_pos                                  0.449     0.971      60
+vs1_stage1                              54.058   654.994      60
+vs1_stage2                              39.125   360.892      60
 
 --- Run witness ---
 Camera yaw: first=0.000deg last=0.000deg travel=0.000deg samples=60
@@ -196,30 +194,30 @@ Per-axis store: maxDropped=0
 --- Static residents ---
 Population: static=0 settling=0 settled=0
 Transitions: promoted=0 thawed=0 resettled=0 restarted=0 held=0 held_by_global=0 refused=0
-Transition cost: promotion_ms_max=0.000 drain_ms_max=0.042
+Transition cost: promotion_ms_max=0.000 drain_ms_max=0.041
 Position upload: bytes=251658240 max_frame_bytes=4194304 frames=60 of 60
 Cull bounds: slots_rebuilt=16711680 max_frame_slots=278528 frames=60 of 60
 Cull bounds camera/full rebuild: slots=262144 frames=1 of 60
-Cull writes: notifications=524892 frames=60 of 60
+Cull writes: notifications=525018 frames=60 of 60
 
 --- Frame times (ms, in order) ---
-7742.903 365.653 349.155 348.997 354.015 347.513 351.793 352.225 352.075 363.322
-349.284 350.608 358.349 353.439 350.024 367.818 358.112 367.492 365.207 351.186
-349.868 354.889 348.059 347.209 351.113 350.375 351.139 353.829 349.989 350.282
-354.183 354.062 359.244 350.660 349.484 361.308 350.509 349.170 363.194 352.192
-351.920 367.310 356.385 347.313 359.751 347.031 354.422 368.203 355.136 352.392
-357.247 349.912 348.946 344.757 346.549 350.736 353.718 345.480 355.537 352.952
+7762.776 425.881 399.656 396.726 399.477 398.956 396.013 397.961 397.414 405.186
+401.162 394.983 406.082 398.230 430.029 398.536 394.441 394.515 395.069 409.822
+395.278 403.485 398.991 394.726 393.739 394.970 397.751 395.548 395.125 395.641
+397.535 393.121 402.660 395.641 395.861 399.454 396.442 409.912 403.770 401.882
+402.750 400.029 404.655 400.766 399.690 419.272 397.996 404.839 404.094 399.794
+408.849 404.262 403.552 397.735 403.103 404.708 400.696 405.191 404.032 399.918
 
 --- Update ticks (per frame, in order) ---
 1 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
 
 --- Input to present (ms, in order; - = no end) ---
-7741.518 236.794 222.285 222.004 224.055 222.377 224.420 222.798 224.875 236.146
-223.712 223.522 231.820 226.797 222.613 239.612 232.485 237.404 236.801 222.147
-221.404 229.951 221.811 221.592 224.717 223.562 223.177 223.683 220.244 223.926
-224.105 224.691 233.660 223.856 224.370 229.953 222.040 223.385 234.451 224.156
-222.115 238.540 224.746 219.534 233.734 221.436 226.970 242.340 227.276 225.855
-230.727 223.539 222.555 218.976 222.397 224.362 224.284 220.115 228.869 225.420
+7761.485 301.620 276.835 273.114 275.921 273.996 273.153 273.035 274.111 283.501
+277.190 271.746 280.152 274.781 306.028 276.103 271.094 271.405 273.160 286.037
+272.238 278.926 276.240 271.807 271.078 271.257 275.512 273.462 272.861 273.574
+272.695 270.669 281.344 273.193 272.998 275.160 272.034 283.948 279.209 276.609
+277.334 277.215 281.000 275.609 275.736 295.297 273.338 280.345 279.548 275.529
+283.715 276.709 277.752 272.592 277.325 278.157 274.704 280.873 273.176 275.852
 
 === END REPORT ===
