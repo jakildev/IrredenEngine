@@ -38,6 +38,33 @@ void GlyphAtlas::addPage() {
     m_pages.push_back(page);
 }
 
+// An exact fit first, so re-registering an unchanged layout reclaims every
+// slot; otherwise the smallest slot that holds the glyph.
+std::optional<GlyphAtlasRegion> GlyphAtlas::reuseFreeSlot(int width, int height) {
+    std::size_t best = m_freeSlots.size();
+    for (std::size_t index = 0; index < m_freeSlots.size(); ++index) {
+        const GlyphAtlasRegion &slot = m_freeSlots[index];
+        if (slot.width_ < width || slot.height_ < height) {
+            continue;
+        }
+        if (slot.width_ == width && slot.height_ == height) {
+            best = index;
+            break;
+        }
+        if (best == m_freeSlots.size() ||
+            slot.width_ * slot.height_ < m_freeSlots[best].width_ * m_freeSlots[best].height_) {
+            best = index;
+        }
+    }
+    if (best == m_freeSlots.size()) {
+        return std::nullopt;
+    }
+    const GlyphAtlasRegion slot = m_freeSlots[best];
+    m_freeSlots[best] = m_freeSlots.back();
+    m_freeSlots.pop_back();
+    return slot;
+}
+
 std::optional<GlyphAtlasRegion> GlyphAtlas::place(int width, int height) {
     for (std::size_t pageIndex = 0; pageIndex < m_pages.size(); ++pageIndex) {
         Page &page = m_pages[pageIndex];
@@ -63,7 +90,7 @@ const GlyphAtlasRegion &GlyphAtlas::insert(
     GlyphAtlasKey key, int width, int height, std::span<const std::uint8_t> coverage
 ) {
     if (const auto found = m_regions.find(key); found != m_regions.end()) {
-        return found->second;
+        return found->second.region_;
     }
     if (width < 0 || height < 0 || width + 2 > m_pageSize || height + 2 > m_pageSize) {
         throw std::invalid_argument("glyph does not fit in an atlas page");
@@ -72,21 +99,25 @@ const GlyphAtlasRegion &GlyphAtlas::insert(
         throw std::invalid_argument("glyph coverage size does not match its dimensions");
     }
 
-    std::optional<GlyphAtlasRegion> region = place(width, height);
-    if (!region) {
-        addPage();
-        region = place(width, height);
+    std::optional<GlyphAtlasRegion> slot = reuseFreeSlot(width, height);
+    if (!slot) {
+        slot = place(width, height);
     }
-    IR_ASSERT(region.has_value(), "A bounded glyph must fit on a fresh atlas page");
-    auto [entry, inserted] = m_regions.emplace(key, *region);
-    IR_ASSERT(inserted, "Glyph atlas keys are write-once");
+    if (!slot) {
+        addPage();
+        slot = place(width, height);
+    }
+    IR_ASSERT(slot.has_value(), "A bounded glyph must fit on a fresh atlas page");
+    const GlyphAtlasRegion region{slot->page_, slot->x_, slot->y_, width, height};
+    auto [entry, inserted] = m_regions.emplace(key, Entry{region, *slot});
+    IR_ASSERT(inserted, "A live glyph atlas key is write-once");
 
-    const Page &page = m_pages[entry->second.page_];
+    const Page &page = m_pages[region.page_];
     if (page.texture_ && !coverage.empty()) {
         getResource<Texture2D>(*page.texture_)
             ->subImage2D(
-                entry->second.x_,
-                entry->second.y_,
+                region.x_,
+                region.y_,
                 width,
                 height,
                 PixelDataFormat::RED,
@@ -94,12 +125,22 @@ const GlyphAtlasRegion &GlyphAtlas::insert(
                 coverage.data()
             );
     }
-    return entry->second;
+    return entry->second.region_;
 }
 
 const GlyphAtlasRegion *GlyphAtlas::find(GlyphAtlasKey key) const {
     const auto found = m_regions.find(key);
-    return found == m_regions.end() ? nullptr : &found->second;
+    return found == m_regions.end() ? nullptr : &found->second.region_;
+}
+
+void GlyphAtlas::evict(std::uint32_t strikeId) {
+    std::erase_if(m_regions, [&](const auto &entry) {
+        if (entry.first.strikeId_ != strikeId) {
+            return false;
+        }
+        m_freeSlots.push_back(entry.second.slot_);
+        return true;
+    });
 }
 
 std::size_t GlyphAtlas::pageCount() const {

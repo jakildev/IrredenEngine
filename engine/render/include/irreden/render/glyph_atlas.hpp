@@ -34,6 +34,10 @@ class GlyphAtlas {
     const GlyphAtlasRegion &
     insert(GlyphAtlasKey key, int width, int height, std::span<const std::uint8_t> coverage = {});
     const GlyphAtlasRegion *find(GlyphAtlasKey key) const;
+    // Drops every region of `strikeId`; later inserts reuse their space.
+    // Instances already queued against those regions must not be drawn after
+    // the next insert.
+    void evict(std::uint32_t strikeId);
     std::size_t pageCount() const;
     ResourceId pageTexture(std::size_t page) const;
     void release();
@@ -46,17 +50,26 @@ class GlyphAtlas {
         std::optional<ResourceId> texture_;
     };
 
+    // A placed rectangle: `region_` is the glyph's extent, `slot_` the space
+    // reserved for it, which a reused slot can exceed.
+    struct Entry {
+        GlyphAtlasRegion region_;
+        GlyphAtlasRegion slot_;
+    };
+
     struct KeyHash {
         std::size_t operator()(GlyphAtlasKey key) const;
     };
 
+    std::optional<GlyphAtlasRegion> reuseFreeSlot(int width, int height);
     std::optional<GlyphAtlasRegion> place(int width, int height);
     void addPage();
 
     int m_pageSize;
     bool m_gpuBacked;
     std::vector<Page> m_pages;
-    std::unordered_map<GlyphAtlasKey, GlyphAtlasRegion, KeyHash> m_regions;
+    std::vector<GlyphAtlasRegion> m_freeSlots;
+    std::unordered_map<GlyphAtlasKey, Entry, KeyHash> m_regions;
 };
 
 } // namespace IRRender

@@ -72,9 +72,9 @@ With a BDF strike picked:
   lit pixel), `SAME AS <char>` (another glyph has the same bitmap) and
   `OUTSIDE CELL x,y` (a lit pixel outside the cell, drawn red).
 - **Sample strip.** The text-input string drawn by the screen text pass with
-  the working strike at its own pixel size. Each change registers the working
-  strike as a new font, since glyph atlas regions are never rewritten, so a
-  long session grows the atlas; restart to reclaim it. The strike forces the
+  the working strike at its own pixel size. Each change replaces the glyphs of
+  one preview font in place and hands its atlas space back for the new pixels,
+  so edits do not grow the font library or the atlas. The strike forces the
   screen GUI composite while it is picked.
 
 ## Controls

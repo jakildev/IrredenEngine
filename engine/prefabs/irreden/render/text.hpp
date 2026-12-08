@@ -12,6 +12,7 @@
 #include <irreden/render/native_text_layout.hpp>
 #include <irreden/render/text_metrics.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -22,13 +23,53 @@ inline IRComponents::C_FontLibrary &library() {
     return IREntity::singleton<IRComponents::C_FontLibrary>();
 }
 
-// Registers an in-memory family under no path. Every call is a new font,
-// because atlas regions are never rewritten: to show changed glyphs, register
-// the changed family again and draw with the new id.
+namespace detail {
+
+// Atlas strike ids number every registered strike in family order from 1, so
+// a family's strikes take the ids after all earlier families' strikes.
+inline std::uint32_t
+firstStrikeId(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font) {
+    std::uint32_t strikeId = 1;
+    for (std::size_t family = 0; family + 1 < font; ++family) {
+        strikeId += static_cast<std::uint32_t>(fonts.families_[family].strikes_.size());
+    }
+    return strikeId;
+}
+
+inline void replaceFont(
+    IRComponents::C_FontLibrary &fonts, IRRender::FontId font, IRRender::FontFamily family
+) {
+    IR_ASSERT(
+        font != IRRender::kInvalidFontId && font <= fonts.families_.size(),
+        "replaceFont needs a registered font"
+    );
+    IRRender::FontFamily &current = fonts.families_[font - 1];
+    IR_ASSERT(
+        family.strikes_.size() == current.strikes_.size(),
+        "A replaced font keeps its strike count, which later fonts' strike ids depend on"
+    );
+    const std::uint32_t first = firstStrikeId(fonts, font);
+    for (std::uint32_t strike = 0; strike < current.strikes_.size(); ++strike) {
+        fonts.atlas_.evict(first + strike);
+    }
+    current = std::move(family);
+}
+
+} // namespace detail
+
+// Registers an in-memory family under no path and returns its new id.
 inline IRRender::FontId addFont(IRRender::FontFamily family) {
     auto &fontLibrary = library();
     fontLibrary.families_.push_back(std::move(family));
     return static_cast<IRRender::FontId>(fontLibrary.families_.size());
+}
+
+// Swaps the glyphs of a registered font in place, keeping its id, and
+// releases its atlas regions so the next queue uploads the new pixels into
+// reclaimed space. `family` has as many strikes as the font it replaces.
+// Call before any text in `font` is queued this frame.
+inline void replaceFont(IRRender::FontId font, IRRender::FontFamily family) {
+    detail::replaceFont(library(), font, std::move(family));
 }
 
 inline IRRender::FontId loadFont(std::string_view path, std::string &error) {
@@ -118,10 +159,7 @@ inline bool queueNative(
         spec.font_ > fonts.families_.size()) {
         return false;
     }
-    std::uint32_t strikeId = 1;
-    for (std::size_t family = 0; family + 1 < spec.font_; ++family) {
-        strikeId += static_cast<std::uint32_t>(fonts.families_[family].strikes_.size());
-    }
+    std::uint32_t strikeId = firstStrikeId(fonts, spec.font_);
     const IRRender::FontStrike *selected = nullptr;
     for (const auto &candidate : fonts.families_[spec.font_ - 1].strikes_) {
         if (candidate.pixelSize_ == spec.sizePx_ &&

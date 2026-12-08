@@ -534,8 +534,9 @@ inline void rasterGrid(App &app) {
     }
 }
 
-// Registers the working strike as a new font when it changed since the last
-// registration, so the preview never draws a stale atlas region.
+// Puts the working strike in the one preview font whenever the strike changed
+// since it was last written, so the preview never draws stale glyphs and the
+// font library stays one family however long the session runs.
 inline void refreshPreviewFont(App &app) {
     const StrikeSet &strike = app.editor_.activeStrike();
     Preview &preview = app.preview_;
@@ -546,7 +547,11 @@ inline void refreshPreviewFont(App &app) {
     IRRender::FontFamily family;
     family.name_ = strike.label_;
     family.strikes_.push_back(strike.workingStrike());
-    preview.font_ = IRPrefab::Text::addFont(std::move(family));
+    if (preview.font_ == IRRender::kInvalidFontId) {
+        preview.font_ = IRPrefab::Text::addFont(std::move(family));
+    } else {
+        IRPrefab::Text::replaceFont(preview.font_, std::move(family));
+    }
     preview.slot_ = app.editor_.active_;
     preview.revision_ = strike.revision_;
 }
