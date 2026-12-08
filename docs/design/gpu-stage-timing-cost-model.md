@@ -91,12 +91,14 @@ waits and adds no lookup to the per-frame timing brackets.
   `shapeCompact`. Their public fields remain for compatibility; zero samples
   mean unwired, not zero-cost. Historical `shapePass1` reports measured the
   complete shape-system bundle.
-- **`canvasClear` / `voxelCompact` / `voxelStage1` / `voxelStage2` are
+- **`canvasClear` / `voxelCompact` / `voxelStage1` /
+  `voxelCardinalOcclusion` / `voxelStage2` are
   intra-tick sub-rows (#2280).** `VOXEL_TO_TRIXEL_STAGE_1` is no longer tagged
   for the per-system observer; its per-canvas tick brackets each dispatch group
   with a `GpuSubStageScope`, so `voxelStage1` now measures the stage-1 dispatch
-  ONLY and the other three rows carry the clear / compact / stage-2 costs. The
-  original four rows cover clear, compact and the two raster stages. (CPU
+  ONLY, `voxelCardinalOcclusion` measures the resolve, current-frame Hi-Z build,
+  chunk cull and second compact, and the other rows carry the clear / first
+  compact / stage-2 costs. (CPU
   `voxelStage1` stays the whole tick — an `IR_PROFILE_SCOPE` replaces the
   observer's CPU bracket.)
 - **`voxelCardinalElect` measures the single-canvas winner-election dispatch**

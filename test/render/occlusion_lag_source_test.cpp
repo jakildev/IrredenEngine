@@ -2,10 +2,6 @@
 
 #include <irreden/render/occlusion_lag_source.hpp>
 
-// The Hi-Z build gate and the cull's staleness latch with the ECS and GPU
-// lifted out (`IRPrefab::OcclusionCull`): COMPUTE_DISTANCE_HIZ builds only on a
-// cull-on frame, and a frame whose predecessor built nothing culls nothing.
-
 namespace {
 
 using IRPrefab::OcclusionCull::buildsDistanceHiZ;
@@ -22,9 +18,9 @@ LagSourceView steadyView() {
     };
 }
 
-TEST(OcclusionLagSource, ChainIsBuiltOnlyWhileTheCullIsOn) {
+TEST(OcclusionLagSource, FinalDistanceBuildIsDisabledWithoutAConsumer) {
     EXPECT_FALSE(buildsDistanceHiZ(false));
-    EXPECT_TRUE(buildsDistanceHiZ(true));
+    EXPECT_FALSE(buildsDistanceHiZ(true));
 }
 
 TEST(OcclusionLagSource, FirstEnabledFrameIsStaleThenTheSteadyViewIsNot) {
@@ -38,8 +34,6 @@ TEST(OcclusionLagSource, FrameAfterAReEnableIsStale) {
     LagSource lag;
     lag.advance(true, steadyView());
     ASSERT_FALSE(lag.advance(true, steadyView()));
-    // Each cull-off frame skips the build, so the chain the next cull-on frame
-    // would read predates the gap even though the view never moved.
     EXPECT_TRUE(lag.advance(false, {}));
     EXPECT_FALSE(buildsDistanceHiZ(false));
     EXPECT_TRUE(lag.advance(true, steadyView()));
