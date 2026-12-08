@@ -710,6 +710,10 @@ bool wasMetalBufferEncoded(MTL::Buffer *buffer) {
     return set.contains(buffer) || g_runtime().submitted_.encodedBuffers_.contains(buffer);
 }
 
+bool wasMetalBufferSubmitted(MTL::Buffer *buffer) {
+    return buffer != nullptr && g_runtime().submitted_.encodedBuffers_.contains(buffer);
+}
+
 void replaceMetalBufferInBindings(MTL::Buffer *oldBuffer, MTL::Buffer *newBuffer) {
     if (oldBuffer == nullptr || oldBuffer == newBuffer) {
         return;

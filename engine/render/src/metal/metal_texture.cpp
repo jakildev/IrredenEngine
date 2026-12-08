@@ -1,5 +1,6 @@
 #include <irreden/render/texture.hpp>
 #include <irreden/render/metal/metal_runtime.hpp>
+#include <irreden/render/render_device.hpp>
 #include <irreden/ir_profile.hpp>
 
 #include <cstring>
@@ -226,6 +227,7 @@ class MetalTexture2DImpl final : public Texture2DImpl {
         }
         const std::size_t bytesPerRow =
             static_cast<std::size_t>(width) * pixelSizeBytes(format, type);
+        device()->waitForSubmittedWork();
         m_texture->getBytes(
             data,
             static_cast<NS::UInteger>(bytesPerRow),

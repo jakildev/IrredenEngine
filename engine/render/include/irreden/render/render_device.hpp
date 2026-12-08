@@ -228,6 +228,11 @@ class RenderDevice {
         std::size_t sizeBytes
     ) = 0;
     virtual void finish() = 0;
+    // Wait for work that has already been submitted without committing the
+    // recording frame when the backend can keep the two separate.
+    virtual void waitForSubmittedWork() {
+        finish();
+    }
     // GPU completion without a CPU wait. Work encoded now belongs to
     // submissionSerial(); it has finished on the GPU once
     // completedSubmissionSerial() reaches that value, so a CPU read of what

@@ -303,6 +303,7 @@ void untrackMetalBuffer(MTL::Buffer *buffer);
 
 void markMetalBufferEncoded(MTL::Buffer *buffer);
 bool wasMetalBufferEncoded(MTL::Buffer *buffer);
+bool wasMetalBufferSubmitted(MTL::Buffer *buffer);
 
 // Per-texture scratch buffer mirroring an R32I distance texture, used as
 // the target for `device atomic_int*` min ops because MSL has no portable

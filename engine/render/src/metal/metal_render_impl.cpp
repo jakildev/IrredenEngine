@@ -531,6 +531,10 @@ class MetalRenderDevice final : public RenderDevice {
                 );
             }
             while (steadyClockSeconds() < deadline) {
+                const auto status = m_submittedFrame->status();
+                if (status == MTL::CommandBufferStatusCompleted || status == MTL::CommandBufferStatusError) {
+                    break;
+                }
             }
             if (!m_longCpuLead) {
                 const auto status = m_submittedFrame->status();
@@ -576,6 +580,10 @@ class MetalRenderDevice final : public RenderDevice {
         }
         const double deadline = m_submitSeconds + m_submitToEndSeconds - kShortInputLeadSeconds;
         while (steadyClockSeconds() < deadline) {
+            const auto status = m_submittedFrame->status();
+            if (status == MTL::CommandBufferStatusCompleted || status == MTL::CommandBufferStatusError) {
+                break;
+            }
         }
     }
 
@@ -1261,6 +1269,10 @@ class MetalRenderDevice final : public RenderDevice {
         recordCompletedFrameBuffer(commandBuffer, m_frameNumber);
         releaseDeferredMetalBuffers();
         setMetalCommandBuffer(metalCommandQueue()->commandBuffer());
+    }
+
+    void waitForSubmittedWork() override {
+        collectSubmittedFrame(true);
     }
 
     std::uint64_t submissionSerial() const override {

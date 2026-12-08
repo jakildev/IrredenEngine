@@ -126,6 +126,10 @@ class MetalBufferImpl final : public BufferImpl {
             static_cast<std::size_t>(offset) + size <= m_size,
             "Metal buffer getSubData read exceeded buffer size"
         );
+        device()->completedSubmissionSerial();
+        if (wasMetalBufferSubmitted(m_buffer)) {
+            device()->waitForSubmittedWork();
+        }
         std::memcpy(data, static_cast<std::uint8_t *>(m_buffer->contents()) + offset, size);
     }
 
