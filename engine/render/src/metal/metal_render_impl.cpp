@@ -42,6 +42,11 @@ constexpr double kMaxShortLeadAdjustmentSeconds = 0.0001;
 constexpr double kShortInputLeadSeconds = 0.00002;
 constexpr double kPacingSpinSeconds = 0.002;
 
+bool isFinished(MTL::CommandBufferStatus status) {
+    return status == MTL::CommandBufferStatusCompleted ||
+           status == MTL::CommandBufferStatusError;
+}
+
 // Host time in seconds: the timebase of a command buffer's GPUStartTime and
 // GPUEndTime. steady_clock's epoch on macOS is not guaranteed to be the same.
 double hostTimeSeconds() {
@@ -523,8 +528,8 @@ class MetalRenderDevice final : public RenderDevice {
                                    (m_longCpuLead ? 0.0 : m_shortLeadAdjustmentSeconds);
             const double deadline = m_submitSeconds + m_submitToEndSeconds - cpuLead;
             const double delay = deadline - steadyClockSeconds();
-            // Coalesced sleeps can overshoot a sub-millisecond CPU frame.
-            // Bound the active wait to the final part of the pacing interval.
+            // Coalesced sleeps can overshoot a sub-millisecond CPU frame, so
+            // bounded spinning trades a little CPU time for input timing.
             if (delay > kPacingSpinSeconds) {
                 std::this_thread::sleep_for(
                     std::chrono::duration<double>(delay - kPacingSpinSeconds)
@@ -532,14 +537,13 @@ class MetalRenderDevice final : public RenderDevice {
             }
             while (steadyClockSeconds() < deadline) {
                 const auto status = m_submittedFrame->status();
-                if (status == MTL::CommandBufferStatusCompleted || status == MTL::CommandBufferStatusError) {
+                if (isFinished(status)) {
                     break;
                 }
             }
             if (!m_longCpuLead) {
                 const auto status = m_submittedFrame->status();
-                const bool completed = status == MTL::CommandBufferStatusCompleted ||
-                                       status == MTL::CommandBufferStatusError;
+                const bool completed = isFinished(status);
                 m_shortLeadAdjustmentSeconds = completed
                     ? IRMath::min(
                           m_shortLeadAdjustmentSeconds + kShortLeadMissStepSeconds,
@@ -581,7 +585,7 @@ class MetalRenderDevice final : public RenderDevice {
         const double deadline = m_submitSeconds + m_submitToEndSeconds - kShortInputLeadSeconds;
         while (steadyClockSeconds() < deadline) {
             const auto status = m_submittedFrame->status();
-            if (status == MTL::CommandBufferStatusCompleted || status == MTL::CommandBufferStatusError) {
+            if (isFinished(status)) {
                 break;
             }
         }
@@ -1272,6 +1276,7 @@ class MetalRenderDevice final : public RenderDevice {
     }
 
     void waitForSubmittedWork() override {
+        // Keep the recording buffer open: callers only need submitted work.
         collectSubmittedFrame(true);
     }
 
@@ -1477,7 +1482,7 @@ class MetalRenderDevice final : public RenderDevice {
             m_submittedFrame->waitUntilCompleted();
         }
         const auto status = m_submittedFrame->status();
-        if (status != MTL::CommandBufferStatusCompleted && status != MTL::CommandBufferStatusError) {
+        if (!isFinished(status)) {
             return;
         }
         reportFrameEnd(m_frameCompletions, m_submittedFrame);
