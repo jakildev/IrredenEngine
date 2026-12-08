@@ -830,8 +830,6 @@ TEST_F(MetalGpuComputeDispatchTest, BoundedLightVolumeMatchesFullVolumeAfterEver
 
     for (const Frame &frame : frames) {
         SCOPED_TRACE(frame.name_);
-        // Texture3D::subImage3D uses CPU replaceRegion on Metal. Complete all
-        // queued work before poisoning or cloning a seeded texture.
         device_->finish();
         for (auto &texture : textures) {
             texture.subImage3D(

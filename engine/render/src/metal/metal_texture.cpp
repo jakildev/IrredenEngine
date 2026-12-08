@@ -362,9 +362,9 @@ class MetalTexture3DImpl final : public Texture3DImpl {
         const std::size_t bytesPerPixel = pixelSizeBytes(format, type);
         const auto bytesPerRow = static_cast<NS::UInteger>(width * bytesPerPixel);
         const auto bytesPerImage = bytesPerRow * height;
-        if (auto *commandBuffer = metalCommandBuffer(); commandBuffer != nullptr) {
+        if (metalCommandBuffer() != nullptr) {
             const auto staging = stageMetalUpload(data, bytesPerImage * depth);
-            auto *blit = commandBuffer->blitCommandEncoder();
+            auto *blit = createMetalBlitEncoder();
             blit->copyFromBuffer(
                 staging.buffer_, staging.offset_, bytesPerRow, bytesPerImage,
                 MTL::Size::Make(width, height, depth), m_texture, 0, 0,
