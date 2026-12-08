@@ -2748,12 +2748,10 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 // that writes the distance TEXTURE — stage 2's winner tap — skips
                 // feeders (the depth-only skip). So ring texels stay at the
                 // 65535 clear sentinel in the texture, and every texture-reading
-                // consumer (BAKE_SUN_SHADOW_MAP, COMPUTE_VOXEL_AO,
-                // COMPUTE_DISTANCE_HIZ, which builds nothing while
-                // buildsDistanceHiZ is false) loses the feeder ring that GL's
-                // imageAtomicMin writes straight to the texture. Materialize the
-                // scratch here to restore that parity. No-op on GL (defaulted
-                // virtual).
+                // consumer (BAKE_SUN_SHADOW_MAP, COMPUTE_VOXEL_AO) loses the
+                // feeder ring that GL's imageAtomicMin writes straight to the
+                // texture. Materialize the scratch here to restore that parity.
+                // No-op on GL (defaulted virtual).
                 //
                 // Whole-canvas, not ring-only rects: at this point the scratch IS
                 // the distance state GL's texture holds, so visible-domain texels
