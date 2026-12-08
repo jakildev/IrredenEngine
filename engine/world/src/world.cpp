@@ -429,6 +429,7 @@ struct World::FrameStages {
         return world_.m_timeManager.shouldUpdate();
     }
     void pollEvents() {
+        IRRender::device()->prepareInput();
         world_.m_IRGLFWWindow.pollEvents();
         world_.m_inputLatency.recordPoll(IRRender::steadyClockSeconds);
         world_.m_renderer.recordPickInputPoll(IRRender::steadyClockSeconds());

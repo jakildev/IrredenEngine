@@ -32,8 +32,14 @@ constexpr NS::UInteger kTimestampAttachmentIndex = 0;
 // buffers exist, so a stage grows its own buffer instead of taking one per
 // encoder. The largest stage at the million rotated control creates 72 encoders.
 constexpr NS::UInteger kTimestampEncoderPairCapacity = 128;
-constexpr double kCpuOverlapFraction = 0.3;
-constexpr double kMaxCpuLeadSeconds = 0.00015;
+constexpr double kShortCpuOverlapFraction = 0.19;
+constexpr double kLongCpuOverlapFraction = 0.55;
+constexpr double kLongCpuEnterRatio = 0.07;
+constexpr double kLongCpuExitRatio = 0.05;
+constexpr double kShortLeadMissStepSeconds = 0.000005;
+constexpr double kShortLeadHitStepSeconds = 0.0000005;
+constexpr double kMaxShortLeadAdjustmentSeconds = 0.0001;
+constexpr double kShortInputLeadSeconds = 0.00002;
 constexpr double kPacingSpinSeconds = 0.002;
 
 // Host time in seconds: the timebase of a command buffer's GPUStartTime and
@@ -364,6 +370,8 @@ class MetalRenderDevice final : public RenderDevice {
         m_cpuSeconds = 0.0;
         m_submitToEndSeconds = 0.0;
         m_cpuStartSeconds = 0.0;
+        m_longCpuLead = false;
+        m_shortLeadAdjustmentSeconds = 0.0;
         initializeMetalRuntime(device, layer);
         bindMetalDefaultRenderTarget();
         m_timestampCounterSet = findTimestampCounterSet(device);
@@ -503,8 +511,16 @@ class MetalRenderDevice final : public RenderDevice {
             collectSubmittedFrame(true);
         } else if (m_submittedFrame != nullptr && m_submitToEndSeconds > m_cpuSeconds &&
                    m_cpuSeconds > 0.0) {
-            const double cpuLead =
-                IRMath::min(kCpuOverlapFraction * m_cpuSeconds, kMaxCpuLeadSeconds);
+            const double cpuToGpuRatio = m_cpuSeconds / m_submitToEndSeconds;
+            if (m_longCpuLead) {
+                m_longCpuLead = cpuToGpuRatio >= kLongCpuExitRatio;
+            } else {
+                m_longCpuLead = cpuToGpuRatio >= kLongCpuEnterRatio;
+            }
+            const double cpuOverlapFraction =
+                m_longCpuLead ? kLongCpuOverlapFraction : kShortCpuOverlapFraction;
+            const double cpuLead = cpuOverlapFraction * m_cpuSeconds +
+                                   (m_longCpuLead ? 0.0 : m_shortLeadAdjustmentSeconds);
             const double deadline = m_submitSeconds + m_submitToEndSeconds - cpuLead;
             const double delay = deadline - steadyClockSeconds();
             // Coalesced sleeps can overshoot a sub-millisecond CPU frame.
@@ -515,6 +531,19 @@ class MetalRenderDevice final : public RenderDevice {
                 );
             }
             while (steadyClockSeconds() < deadline) {
+            }
+            if (!m_longCpuLead) {
+                const auto status = m_submittedFrame->status();
+                const bool completed = status == MTL::CommandBufferStatusCompleted ||
+                                       status == MTL::CommandBufferStatusError;
+                m_shortLeadAdjustmentSeconds = completed
+                    ? IRMath::min(
+                          m_shortLeadAdjustmentSeconds + kShortLeadMissStepSeconds,
+                          kMaxShortLeadAdjustmentSeconds
+                      )
+                    : IRMath::max(
+                          m_shortLeadAdjustmentSeconds - kShortLeadHitStepSeconds, 0.0
+                      );
             }
         }
         collectSubmittedFrame(false);
@@ -538,6 +567,16 @@ class MetalRenderDevice final : public RenderDevice {
             recordMetalSkippedFrame();
         }
         setMetalDrawable(drawable);
+    }
+
+    void prepareInput() override {
+        if (!m_overlap || m_longCpuLead || m_submittedFrame == nullptr ||
+            m_submitToEndSeconds <= 0.0) {
+            return;
+        }
+        const double deadline = m_submitSeconds + m_submitToEndSeconds - kShortInputLeadSeconds;
+        while (steadyClockSeconds() < deadline) {
+        }
     }
 
     void present() override {
@@ -1511,6 +1550,8 @@ class MetalRenderDevice final : public RenderDevice {
     MTL::CommandBuffer *m_submittedFrame = nullptr;
     bool m_overlap = false;
     bool m_timingStarted = false;
+    bool m_longCpuLead = false;
+    double m_shortLeadAdjustmentSeconds = 0.0;
     double m_submitSeconds = 0.0;
     double m_cpuStartSeconds = 0.0;
     double m_cpuSeconds = 0.0;

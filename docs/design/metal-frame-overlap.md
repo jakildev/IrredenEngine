@@ -1,13 +1,9 @@
 # Metal frame overlap
 
-This implementation is WIP. The [complete measurement record](../perf/metal-frame-overlap/README.md)
-retains the failing pre-rebase matrix. After rebasing over render-pass batching,
-one fresh million-entity 0° pair has correct overlap coverage and latency
-within the established noise bound, but it is not the required five-pair
-matrix. The display is now awake; the attempted exact-base render control was
-invalidated by shared GPU-lock timeouts, and the remaining Release matrix was
-blocked by repeated macOS launch-service failures. This must not be treated as
-a demonstrated latency improvement or an accepted default.
+The [complete measurement record](../perf/metal-frame-overlap/README.md)
+retains the failed experiments and the final passing 30-run matrix. The
+verified continuation passes the throughput, bounded-queue, latency,
+resource-lifetime, capture and render gates and supports the enabled default.
 
 ## Mechanism
 
@@ -31,21 +27,30 @@ late error into the profile's final counter sample before writing the report.
 blocking present in the same binary; the PerfGrid blocking presets load the
 same scene preset and change only that field. OpenGL's frame preparation is
 unchanged. The backend-neutral `prepareCpuFrame` hook lets World schedule input
-without depending on Metal types.
+without depending on Metal types; `prepareInput` lets the backend defer the
+poll independently of the CPU frame's admission point.
 
 ## Input scheduling and measurement
 
 Before input or fixed-update accounting, `prepareCpuFrame` delays the next CPU
-frame toward predicted completion minus 30% of predicted CPU work, capped at
-0.15 ms. Exponential means
-track CPU encoding and submit-to-completion durations. The CPU estimate ends
-before the admission wait. The short lead leaves room for CPU cost variation
-without deliberately waiting behind most of the preceding GPU frame. A
-coalesced sleep covers the long part of the delay; an active wait of at most
-two milliseconds avoids sleeping through a short CPU frame. This consumes
-CPU time while pacing and remains subject to the latency and throughput gates.
-The next poll's placement changes; fixed updates still consume input through
-the same `runMainLoopFrame` sequence.
+frame toward predicted completion. Exponential means track CPU encoding and
+submit-to-completion durations. The CPU estimate ends before the admission
+wait. A coalesced sleep covers the long part of the delay; an active wait of at
+most two milliseconds avoids sleeping through a short CPU frame.
+
+The short-CPU mode begins with a 19% CPU lead. A bounded controller adds 5 μs
+after a frame misses the overlap start and removes 0.5 μs after a hit, which
+converges just above the 90% positive-fire requirement instead of paying a
+fixed worst-case lead. Immediately before polling events, `prepareInput`
+delays short-mode input until 20 μs before predicted GPU completion. That
+separates the CPU admission point needed for throughput from the later input
+sample needed for latency.
+
+Longer GPU-bound CPU work enters a hysteretic long-lead mode at a 7% CPU/GPU
+ratio and leaves it below 5%. Its lead is 55% of predicted CPU work. The
+hysteresis keeps transient short-frame spikes from changing modes while the
+45° control retains enough overlap to satisfy the longer-half gate. Fixed
+updates still consume input through the same `runMainLoopFrame` sequence.
 
 When the CPU estimate is at least the submit-to-completion estimate, admission
 keeps the blocking present. Always overlapping the CPU-bound fixture reduced

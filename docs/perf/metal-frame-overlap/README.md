@@ -1,13 +1,56 @@
-# Metal overlap: WIP measurements
+# Metal overlap measurements
 
-This candidate does **not** satisfy the acceptance contract of issue 5000.
-The pre-rebase 30-run matrix is retained below, including the failing
-million-entity 0° block. The rebased continuation has one clean 0° signal
-pair, not the required five interleaved pairs. It now has a valid exact-base
-full render control/head pair, but the required Release offscreen matrix is
-blocked by the inherited macOS launch-domain failure tracked in #5159. Do not
-use the passing subset or a normal-window diagnostic to claim the task is
-complete.
+The verified continuation satisfies the acceptance contract of issue 5000.
+The earlier failing and blocked continuations remain below as development
+history; they are not mixed into the final readings.
+
+## 2026-12-08 verified continuation
+
+PR 5173 removed the inherited macOS launch-domain blocker. The candidate was
+rebased onto current master and the full Release matrix completed in the
+required unattended offscreen mode. All 30 runs used one final binary
+(`d082e8d917c51fe750bec91465e55d82eabd9014977d44caa87428ec9a560d75`),
+reported `QUIET=guarded` and `RESULT=CLEAN`, and retained 300/300 valid GPU
+frames with no invalid samples, command-buffer errors, skipped frames or
+mid-frame drains.
+
+The final pacing keeps separate short- and long-CPU lead modes with hysteresis.
+The short mode adjusts its lead toward the 90% overlap target and delays only
+the input poll to preserve latency; the long mode keeps enough CPU lead for
+the 45° throughput gate. CPU-bound frames retain the serialized fallback.
+
+| Scene | Arm | Frame mean | CPU mean | GPU mean | Per-run ratio range |
+|---|---|---:|---:|---:|---:|
+| Million 0° | blocking | 11.700 ms | 0.412 ms | 11.080 ms | 1.052–1.059 |
+| Million 0° | overlap | 11.520 ms | 0.490 ms | 11.057 ms | 1.039–1.049 |
+| Million 45° | blocking | 9.942 ms | 0.696 ms | 9.017 ms | 1.098–1.106 |
+| Million 45° | overlap | 9.756 ms | 1.305 ms | 9.061 ms | 1.074–1.081 |
+| CPU-bound | blocking | 14.398 ms | 10.459 ms | 3.040 ms | 1.360–1.403 |
+| CPU-bound | overlap switch on | 13.954 ms | 10.256 ms | 2.890 ms | 1.344–1.375 |
+
+The CPU-bound rows use the serialized fallback, so their ratio is diagnostic,
+not criterion 1's GPU-bound throughput gate.
+
+| Scene | Input mean off → on | Input p99 off → on | Delta / bound | Result |
+|---|---:|---:|---:|---|
+| Million 0° | 15.037 → 15.095 ms | 23.544 → 23.312 ms | +0.058 / 0.118 ms mean; −0.232 / 0.361 ms p99 | PASS |
+| CPU-bound | 16.108 → 15.949 ms | 22.597 → 22.511 ms | −0.159 / 0.140 ms mean; −0.086 / 2.119 ms p99 | PASS |
+
+The additional 45° latency reading was 13.795 → 14.468 ms mean and
+20.875 → 21.353 ms p99. It is not the mandated latency scene; the longer
+lead is what makes all five 45° throughput ratios pass.
+
+| Scene | Enabled steady frames starting with GPU work, pairs 1–5 | Disabled | Max in flight | Drains |
+|---|---|---|---:|---:|
+| Million 0° | 208, 214, 204, 209, 214 of 224 (91.1–95.5%) | 0 each | 1 | 0 |
+| Million 45° | 224, 221, 222, 223, 218 of 224 (97.3–100%) | 0 each | 1 | 0 |
+| CPU-bound | 0 each, serialized fallback | 0 each | 0 | 0 |
+
+Pick age, reported but not gated, rose from 11.686 to 17.254 ms mean at 0°
+and from 9.936 to 19.429 ms at 45°. The CPU-bound fallback changed it from
+9.022 to 8.134 ms. Stale INPUT ticks were zero in every arm. Full manifests,
+logs, reports and per-run summaries are in
+[`verified-2026-12-08/raw/`](verified-2026-12-08/raw/).
 
 ## 2026-11-26 rebased continuation
 
@@ -243,7 +286,7 @@ pinned at `df5c2c53e395730bd4a209872f80e3bc37a4e58d`:
 [nine pairs](https://github.com/jakildev/IrredenEngine/tree/df5c2c53e395730bd4a209872f80e3bc37a4e58d/docs/pr-screenshots/claude/5000-metal-overlap),
 [side-by-side clip](https://raw.githubusercontent.com/jakildev/IrredenEngine/df5c2c53e395730bd4a209872f80e3bc37a4e58d/docs/pr-screenshots/claude/5000-metal-overlap/IRCanvasStress-clip.mp4).
 
-## Blocked validation and continuation
+## Historical blocked validation
 
 `fleet-jobs start render-verify -- --all --record-control --tracker 4904
 --json-out build/metal-overlap-render-parent.json` at clean parent `6236f5854`
@@ -255,14 +298,13 @@ This is not a valid complete parent control. A head `--against-control` run
 was not launched. The earlier attempt on a pre-rebase tree also failed with
 NO-DISPLAY; neither attempt is counted as passing render evidence.
 
-The sleeping-display blocker is resolved: this continuation observed
+The sleeping-display blocker was resolved: this continuation observed
 `online=1 awake=1 NSScreen=1`. The exact-base render control/head comparison is
-also complete and passes its control grade. The remaining blocker is #5159:
+also complete and passes its control grade. The remaining blocker at that time was #5159:
 both the PR head and exact base hang before engine logging when the required
-300-frame Release profile uses the unattended offscreen path. Resume the full
-interleaved performance blocks after that issue lands, and fix any remaining
-performance failure before removing WIP. The existing ShapeDebug reference
-tracker is issue 4904; it does not excuse an incomplete performance matrix.
+300-frame Release profile uses the unattended offscreen path. PR 5173 later
+resolved that blocker; the verified continuation above supersedes this park.
+The existing ShapeDebug reference tracker is issue 4904.
 
 Blocked operations recorded for the completion contract:
 
@@ -277,5 +319,6 @@ The two older blocked-operation rows above are retained as historical records.
 The current permission-blocked commands are recorded in the rebased
 continuation section.
 
-Runtime/model for the rebased continuation: Codex / GPT-5. No merge or
-review approval is claimed.
+Runtime/model for the rebased continuation: Codex / GPT-5. Runtime/model for
+the verified continuation: Codex / GPT-6.2 Sol. Human merge authority is
+preserved; no merge or review approval is claimed.

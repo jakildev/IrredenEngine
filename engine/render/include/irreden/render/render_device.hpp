@@ -140,9 +140,11 @@ class RenderDevice {
         return {};
     }
 
-    // Before input sampling; a backend may delay CPU work to avoid sampling
-    // input early while the previous GPU frame is still executing.
+    // Before frame work begins; a backend may delay CPU admission while the
+    // previous GPU frame is still executing. prepareInput() may then preserve
+    // late input sampling independently of that admission point.
     virtual void prepareCpuFrame(bool) {}
+    virtual void prepareInput() {}
     virtual void beginFrame() = 0;
     virtual void present() = 0;
 
