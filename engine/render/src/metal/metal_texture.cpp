@@ -10,6 +10,8 @@ namespace {
 
 MTL::PixelFormat toMetalTextureFormat(TextureFormat format) {
     switch (format) {
+        case TextureFormat::R8:
+            return MTL::PixelFormatR8Unorm;
         case TextureFormat::RGBA8:
             return MTL::PixelFormatRGBA8Unorm;
         case TextureFormat::RGBA16F:
@@ -47,6 +49,8 @@ std::size_t pixelSizeBytes(PixelDataFormat format, PixelDataType type) {
 
     const std::size_t components = [&]() -> std::size_t {
         switch (format) {
+            case PixelDataFormat::RED:
+                return 1;
             case PixelDataFormat::RGBA:
                 return 4;
             case PixelDataFormat::RED_INTEGER:
