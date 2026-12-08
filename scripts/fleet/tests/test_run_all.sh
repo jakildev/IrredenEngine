@@ -46,6 +46,18 @@ assert_contains "$out" "3 suite(s) — 3 passed, 0 failed, 0 skipped" "T1 summar
 assert_contains "$out" "PASS  test_alpha.sh" "T1 per-suite PASS line"
 assert_contains "$out" "PASS  test_gamma.py" "T1 .py suite ran under python3"
 
+echo "T1b: a passing suite's EVIDENCE: lines reach the log; its other output does not"
+d=$(new_sandbox t1b)
+printf '#!/usr/bin/env bash\necho "chatter line"\necho "EVIDENCE: races=3 double=0"\nexit 0\n' \
+    > "$d/test_evident.sh"
+fixture_pass "$d" quiet
+out=$(bash "$d/run_all.sh" 2>&1); rc=$?
+assert_eq "$rc" "0" "T1b exit 0"
+after_pass=$(awk '/^PASS  test_evident\.sh$/ { getline; print; exit }' <<<"$out")
+assert_eq "$after_pass" "      | EVIDENCE: races=3 double=0" "T1b the evidence line follows its suite's PASS line"
+assert_absent "$out" "chatter line" "T1b unmarked output of a passing suite stays dropped"
+assert_contains "$out" "2 suite(s) — 2 passed, 0 failed, 0 skipped" "T1b tally unchanged by evidence lines"
+
 echo "T2: one failing suite exits 1 and names the failure"
 d=$(new_sandbox t2)
 fixture_pass "$d" alpha
