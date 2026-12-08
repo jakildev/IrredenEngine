@@ -96,6 +96,8 @@
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
+#include <irreden/render/systems/system_widget_apply_text_input.hpp>
+#include <irreden/render/systems/system_widget_render_text_input.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/common/settings_registry.hpp>
@@ -105,6 +107,7 @@
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/settings_menu.hpp>
+#include <irreden/render/text.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
@@ -2566,6 +2569,113 @@ struct HoverPixelOracle {
 };
 HoverPixelOracle g_hoverPixel;
 
+// Native widget text fixture. Its widgets exist for the whole run but are
+// shown, and the theme names the built-in font, only during the native shots,
+// so every other shot draws exactly what it drew before. The open strip of
+// `dropdown_` lies over `coveredLabels_`; `hiddenLabel_` is hidden for the
+// hidden-widget shot alone.
+constexpr int kNativeWidgetSizePx = 12;
+constexpr Color kNativeCoveredLabelColor{20, 255, 80, 255};
+constexpr const char *kNativeHiddenLabelText = "HIDDEN WIDGET";
+struct NativeWidgetFixture {
+    EntityId dropdown_ = IREntity::kNullEntity;
+    EntityId coveredLabels_[2]{IREntity::kNullEntity, IREntity::kNullEntity};
+    EntityId hiddenLabel_ = IREntity::kNullEntity;
+    EntityId textInput_ = IREntity::kNullEntity;
+    ClickTriple openClick_;
+    ClickTriple closeClick_;
+    // A click to focus the text input, then three typed keys.
+    IRVideo::GuiInputEvent typeEvents_[9]{
+        {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {1,
+         IRVideo::GuiInputEvent::Type::PRESS,
+         IRMath::ivec2(0),
+         vec2(0.0f),
+         IRInput::kMouseButtonLeft},
+        {2,
+         IRVideo::GuiInputEvent::Type::RELEASE,
+         IRMath::ivec2(0),
+         vec2(0.0f),
+         IRInput::kMouseButtonLeft},
+        {4, IRVideo::GuiInputEvent::Type::PRESS, {}, {}, IRInput::kKeyButtonA},
+        {5, IRVideo::GuiInputEvent::Type::RELEASE, {}, {}, IRInput::kKeyButtonA},
+        {6, IRVideo::GuiInputEvent::Type::PRESS, {}, {}, IRInput::kKeyButtonB},
+        {7, IRVideo::GuiInputEvent::Type::RELEASE, {}, {}, IRInput::kKeyButtonB},
+        {8, IRVideo::GuiInputEvent::Type::PRESS, {}, {}, IRInput::kKeyButtonC},
+        {9, IRVideo::GuiInputEvent::Type::RELEASE, {}, {}, IRInput::kKeyButtonC},
+    };
+    static constexpr std::size_t kTypedCharacters = 3;
+    bool active_ = false;
+    // Screen text instances drawn with every fixture widget shown, latched on
+    // the first native capture.
+    std::size_t shownInstances_ = 0;
+    // Covered-label pixels in the label colour with the strip closed.
+    int closedLabelInk_ = 0;
+};
+NativeWidgetFixture g_nativeWidgets;
+
+void initNativeWidgetFixture() {
+    IRPrefab::Text::builtinFont();
+    auto &fixture = g_nativeWidgets;
+    fixture.dropdown_ = IRPrefab::Widget::makeDropdown(
+        ivec2(24, 40),
+        ivec2(120, 20),
+        std::vector<std::string>{"ALPHA", "BETA", "GAMMA"},
+        0,
+        18
+    );
+    fixture.coveredLabels_[0] =
+        IRPrefab::Widget::makeLabel(ivec2(28, 64), "COVERED ONE", kNativeCoveredLabelColor);
+    fixture.coveredLabels_[1] =
+        IRPrefab::Widget::makeLabel(ivec2(28, 82), "COVERED TWO", kNativeCoveredLabelColor);
+    fixture.hiddenLabel_ = IRPrefab::Widget::makeLabel(ivec2(180, 40), kNativeHiddenLabelText);
+    fixture.textInput_ = IRPrefab::Widget::makeTextInput(ivec2(180, 70), ivec2(160, 22), "", 16);
+    for (const EntityId widget :
+         {fixture.dropdown_,
+          fixture.coveredLabels_[0],
+          fixture.coveredLabels_[1],
+          fixture.hiddenLabel_,
+          fixture.textInput_}) {
+        IRPrefab::Widget::setVisible(widget, false);
+    }
+}
+
+void setNativeWidgetFixtureActive(bool active) {
+    auto &fixture = g_nativeWidgets;
+    if (fixture.active_ == active) {
+        return;
+    }
+    fixture.active_ = active;
+    auto &theme = IRPrefab::Widget::defaultTheme();
+    theme.font_ = active ? IRPrefab::Text::builtinFont() : IRRender::kInvalidFontId;
+    theme.sizePx_ = kNativeWidgetSizePx;
+    for (const EntityId widget :
+         {fixture.dropdown_,
+          fixture.coveredLabels_[0],
+          fixture.coveredLabels_[1],
+          fixture.hiddenLabel_,
+          fixture.textInput_}) {
+        IRPrefab::Widget::setVisible(widget, active);
+    }
+}
+
+IRMath::ivec2 widgetCenterScreenPx(EntityId widget) {
+    const ivec2 pos = IREntity::getComponent<C_GuiPosition>(widget).pos_;
+    const ivec2 size = IREntity::getComponent<C_Widget>(widget).size_;
+    return IRRender::guiTrixelToScreenPx(vec2(pos) + vec2(size) * 0.5f);
+}
+
+void aimNativeWidgetFixture() {
+    auto &fixture = g_nativeWidgets;
+    const IRMath::ivec2 header = widgetCenterScreenPx(fixture.dropdown_);
+    fixture.openClick_.aimAt(header);
+    fixture.closeClick_.aimAt(header);
+    const IRMath::ivec2 input = widgetCenterScreenPx(fixture.textInput_);
+    for (int i = 0; i < 3; ++i) {
+        fixture.typeEvents_[i].screenPx_ = input;
+    }
+}
+
 void fillClickTargets() {
     const IRMath::ivec2 pausePx = IRPrefab::SettingsMenu::rowWidgetScreenPx(kPauseSettingIndex);
     if (pausePx == IRMath::ivec2(0)) {
@@ -3384,6 +3494,11 @@ constexpr IRVideo::GuiTestShot kHelpOverlayGuiShots[] = {
     {{4.0f, vec2(0.0f), 0.0f, "help_overlay_closed"}, kHelpCloseEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "perf_hud_open"}, kPerfHudToggleEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "perf_hud_closed"}, kPerfHudToggleEvents, 2},
+    // Native widget text: the theme names the built-in font for these four.
+    {{4.0f, vec2(0.0f), 0.0f, "native_dropdown_closed"}, nullptr, 0},
+    {{4.0f, vec2(0.0f), 0.0f, "native_dropdown_open"}, g_nativeWidgets.openClick_.events_, 3},
+    {{4.0f, vec2(0.0f), 0.0f, "native_hidden_widget"}, g_nativeWidgets.closeClick_.events_, 3},
+    {{4.0f, vec2(0.0f), 0.0f, "native_caret_offset"}, g_nativeWidgets.typeEvents_, 9},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_open"}, kMenuOpenEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_hover_idle"}, g_hoverPixel.awayEvents_, 1},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_hover_row"}, g_hoverPixel.hoverEvents_, 1},
@@ -3736,6 +3851,150 @@ const IRPrefab::GuiTest::Assertion kPerfHudClosedAssertions[] = {
     ),
 };
 
+// --- Native widget text predicates ---------------------------------
+
+// Pixels of the screen probe inside the GUI-texel rect `rect` that match `color`.
+int countScreenPixels(const IRPrefab::GuiRect &rect, Color color) {
+    const vec2 lo = guiTrixelToScreenTargetPx(vec2(rect.pos_), g_screenProbe.size_);
+    const vec2 hi = guiTrixelToScreenTargetPx(vec2(rect.pos_ + rect.size_), g_screenProbe.size_);
+    int count = 0;
+    for (int y = static_cast<int>(lo.y); y < static_cast<int>(hi.y); ++y) {
+        for (int x = static_cast<int>(lo.x); x < static_cast<int>(hi.x); ++x) {
+            const IRMath::ivec2 px(x, y);
+            if (g_screenProbe.contains(px) &&
+                colorsMatch(g_screenProbe.at(px), color, kScreenProbeColorTolerance)) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+// The texels a covered label's run spans under the resolved theme spec.
+IRPrefab::GuiRect nativeLabelRect(EntityId label, const IRPrefab::Text::TextSpec &themeText) {
+    const auto &data = IREntity::getComponent<IRComponents::C_WidgetLabel>(label);
+    const ivec2 pos = IREntity::getComponent<C_GuiPosition>(label).pos_;
+    const IRPrefab::WidgetText::TextRun run = IRPrefab::WidgetText::label(data, pos, themeText);
+    return {pos, IRPrefab::Text::measure(run.text_, run.spec_).size_};
+}
+
+int coveredLabelInk(const IRPrefab::Text::TextSpec &themeText) {
+    int ink = 0;
+    for (const EntityId label : g_nativeWidgets.coveredLabels_) {
+        ink += countScreenPixels(nativeLabelRect(label, themeText), kNativeCoveredLabelColor);
+    }
+    return ink;
+}
+
+// The closed shot: the theme resolves native, text is drawn through the screen
+// pass, and the covered labels show their ink. Latches both for later shots.
+bool nativeDropdownClosedPredicate(const void *, std::string &actual) {
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    const auto &queue = IRPrefab::Text::screenQueue();
+    g_nativeWidgets.shownInstances_ = queue.drawnInstances_;
+    g_nativeWidgets.closedLabelInk_ = g_screenProbe.valid_ ? coveredLabelInk(themeText) : 0;
+    actual = std::string(IRPrefab::Text::isNative(themeText) ? "native" : "lattice") +
+             " drawn=" + std::to_string(queue.drawnInstances_) +
+             " label_ink=" + std::to_string(g_nativeWidgets.closedLabelInk_) +
+             (g_screenProbe.valid_ ? "" : " no-readback");
+    return IRPrefab::Text::isNative(themeText) && queue.drawnInstances_ > 0 &&
+           g_nativeWidgets.closedLabelInk_ > 0;
+}
+
+// The open strip covers the labels: none of their ink survives, and the strip's
+// fill shows where they were.
+bool nativeDropdownCoverPredicate(const void *, std::string &actual) {
+    const auto &dropdown =
+        IREntity::getComponent<IRComponents::C_WidgetDropdown>(g_nativeWidgets.dropdown_);
+    const auto &theme = IRPrefab::Widget::defaultTheme();
+    const IRPrefab::Text::TextSpec themeText = IRPrefab::Widget::detail::resolveThemeText(theme);
+    if (!g_screenProbe.valid_) {
+        actual = "no-readback";
+        return false;
+    }
+    const int ink = coveredLabelInk(themeText);
+    int fill = 0;
+    for (const EntityId label : g_nativeWidgets.coveredLabels_) {
+        const IRPrefab::GuiRect rect = nativeLabelRect(label, themeText);
+        fill += countScreenPixels(rect, theme.backgroundIdle_) +
+                countScreenPixels(rect, theme.listRowSelected_);
+    }
+    actual = std::string("open=") + (dropdown.isOpen_ ? "1" : "0") +
+             " closed_ink=" + std::to_string(g_nativeWidgets.closedLabelInk_) +
+             " open_ink=" + std::to_string(ink) + " strip_fill=" + std::to_string(fill);
+    return dropdown.isOpen_ && g_nativeWidgets.closedLabelInk_ > 0 && ink == 0 && fill > 0;
+}
+
+// Hiding a labelled widget removes exactly its glyphs from the screen pass.
+bool nativeHiddenWidgetPredicate(const void *, std::string &actual) {
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    std::size_t inked = 0;
+    if (IRPrefab::Text::isNative(themeText)) {
+        for (const char c : std::string_view(kNativeHiddenLabelText)) {
+            const auto *glyph = themeText.native_.strike_->glyph(static_cast<char32_t>(c));
+            inked += glyph != nullptr && glyph->width_ > 0 && glyph->height_ > 0 ? 1 : 0;
+        }
+    }
+    const auto &dropdown =
+        IREntity::getComponent<IRComponents::C_WidgetDropdown>(g_nativeWidgets.dropdown_);
+    const std::size_t drawn = IRPrefab::Text::screenQueue().drawnInstances_;
+    const bool hidden = !IRPrefab::Widget::isVisible(g_nativeWidgets.hiddenLabel_);
+    actual = std::string("hidden=") + (hidden ? "1" : "0") +
+             " open=" + (dropdown.isOpen_ ? "1" : "0") +
+             " shown=" + std::to_string(g_nativeWidgets.shownInstances_) +
+             " drawn=" + std::to_string(drawn) + " label_glyphs=" + std::to_string(inked);
+    return hidden && !dropdown.isOpen_ && inked > 0 &&
+           g_nativeWidgets.shownInstances_ == drawn + inked;
+}
+
+// The caret after N typed characters sits at the texel holding the sum of
+// their advances in the strike.
+bool nativeCaretOffsetPredicate(const void *, std::string &actual) {
+    const EntityId id = g_nativeWidgets.textInput_;
+    const auto &theme = IRPrefab::Widget::defaultTheme();
+    const IRPrefab::Text::TextSpec themeText = IRPrefab::Widget::detail::resolveThemeText(theme);
+    const auto &input = IREntity::getComponent<IRComponents::C_WidgetTextInput>(id);
+    if (!IRPrefab::Text::isNative(themeText)) {
+        actual = "lattice";
+        return false;
+    }
+    const auto viewport = IRPrefab::WidgetText::textInputViewport(
+        IREntity::getComponent<C_Widget>(id),
+        input,
+        IREntity::getComponent<C_GuiPosition>(id).pos_,
+        theme,
+        themeText
+    );
+    int advancePx = 0;
+    for (const char c : input.text_) {
+        const auto *glyph = themeText.native_.strike_->glyph(static_cast<char32_t>(c));
+        advancePx += glyph != nullptr ? glyph->advance_ : 0;
+    }
+    const int expected = static_cast<int>(
+        IRMath::floor(static_cast<float>(advancePx) / themeText.native_.texelPxX_)
+    );
+    const int offset = viewport.cursor_.pos_.x - viewport.text_.pos_.x;
+    actual = "text=" + input.text_ + " advance_px=" + std::to_string(advancePx) +
+             " expected=" + std::to_string(expected) + " caret=" + std::to_string(offset);
+    return input.text_.size() == NativeWidgetFixture::kTypedCharacters && advancePx > 0 &&
+           offset > 0 && offset == expected;
+}
+
+const IRPrefab::GuiTest::Assertion kNativeDropdownClosedAssertions[] = {
+    IRPrefab::GuiTest::predicate(&nativeDropdownClosedPredicate, nullptr, "native_text_drawn"),
+};
+const IRPrefab::GuiTest::Assertion kNativeDropdownOpenAssertions[] = {
+    IRPrefab::GuiTest::predicate(&nativeDropdownCoverPredicate, nullptr, "native_dropdown_cover"),
+};
+const IRPrefab::GuiTest::Assertion kNativeHiddenAssertions[] = {
+    IRPrefab::GuiTest::predicate(&nativeHiddenWidgetPredicate, nullptr, "native_hidden_widget"),
+};
+const IRPrefab::GuiTest::Assertion kNativeCaretAssertions[] = {
+    IRPrefab::GuiTest::predicate(&nativeCaretOffsetPredicate, nullptr, "native_caret_offset"),
+};
+
 // --- Settings-menu predicates --------------------------------------
 
 bool settingsMenuOpenPredicate(const void *context, std::string &actual) {
@@ -4029,6 +4288,10 @@ const ShotAssertions kShotAssertions[] = {
     shotAssertions(kHelpClosedAssertions),
     shotAssertions(kPerfHudOpenAssertions),
     shotAssertions(kPerfHudClosedAssertions),
+    shotAssertions(kNativeDropdownClosedAssertions, true),
+    shotAssertions(kNativeDropdownOpenAssertions, true),
+    shotAssertions(kNativeHiddenAssertions),
+    shotAssertions(kNativeCaretAssertions),
     shotAssertions(kMenuOpenAssertions),
     shotAssertions(kMenuHoverIdleAssertions, true),
     shotAssertions(kMenuHoverRowAssertions, true),
@@ -4058,7 +4321,15 @@ static_assert(
 // silently stop aiming the early menu clicks and leave them at the screen
 // corner. Identified by the events the shot carries — the label is not
 // constexpr-comparable, and kMenuOpenEvents IS what "opens the menu" means here.
-constexpr int kMenuOpenShotIndex = kPresentedPickDestroyedShotIndex + 5;
+constexpr int kNativeWidgetFirstShotIndex = kPresentedPickDestroyedShotIndex + 5;
+constexpr int kNativeHiddenShotIndex = kNativeWidgetFirstShotIndex + 2;
+constexpr int kNativeWidgetShotCount = 4;
+static_assert(
+    kHelpOverlayGuiShots[kNativeWidgetFirstShotIndex].inputs_ == nullptr &&
+        kHelpOverlayGuiShots[kNativeHiddenShotIndex].inputs_ == g_nativeWidgets.closeClick_.events_,
+    "the native widget indices must name the native block"
+);
+constexpr int kMenuOpenShotIndex = kNativeWidgetFirstShotIndex + kNativeWidgetShotCount;
 constexpr bool isFirstMenuOpeningShot(int index) {
     for (int i = 0; i < index; ++i) {
         if (kHelpOverlayGuiShots[i].inputs_ == kMenuOpenEvents) {
@@ -4551,6 +4822,16 @@ void onHelpOverlayAssertFrame(int shotIndex, bool isCaptureFrame) {
     onHoverParityAssertFrame(shotIndex);
     onPresentedPickAssertFrame(shotIndex);
     onDragPanAssertFrame(shotIndex, kHelpDragPanShotIndex);
+    const bool nativeShot = shotIndex >= kNativeWidgetFirstShotIndex &&
+                            shotIndex < kNativeWidgetFirstShotIndex + kNativeWidgetShotCount;
+    setNativeWidgetFixtureActive(nativeShot);
+    if (nativeShot) {
+        IRPrefab::Widget::setVisible(
+            g_nativeWidgets.hiddenLabel_,
+            shotIndex != kNativeHiddenShotIndex
+        );
+        aimNativeWidgetFixture();
+    }
     // Every live frame from the first menu shot on: the panel centers itself and
     // a dropdown's item strip exists only while expanded, so the targets have to
     // be resolved continuously rather than once at first open.
@@ -4676,6 +4957,9 @@ void initSystems() {
         IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()
     };
     inputPipeline.splice(inputPipeline.end(), IRPrefab::SettingsMenu::inputSystems());
+    if (g_guiTest) {
+        inputPipeline.push_back(IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>());
+    }
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
@@ -4763,7 +5047,15 @@ void initSystems() {
     // Settings-menu widgets draw on the same GUI canvas, after the
     // overlay so an open menu paints over it. Both are default-off and own no
     // entities until opened, so captures stay byte-identical.
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::SettingsMenu::renderSystems());
+    std::list<IRSystem::SystemId> menuRenderSystems = IRPrefab::SettingsMenu::renderSystems();
+    if (g_guiTest) {
+        // The native widget fixture's text input; the dropdown renderer stays last.
+        menuRenderSystems.insert(
+            std::prev(menuRenderSystems.end()),
+            IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>()
+        );
+    }
+    renderPipeline.splice(renderPipeline.end(), menuRenderSystems);
     renderPipeline.insert(
         renderPipeline.end(),
         {
@@ -4779,7 +5071,7 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
         }
     );
-    if (g_nativeTextSample) {
+    if (g_nativeTextSample || g_guiTest) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
     }
     if (g_gatherFilterFixture || g_lodZoomProfile) {
@@ -7333,6 +7625,9 @@ void initEntities() {
 
     if (g_guiTest || g_continuousZoomGuiTest) {
         initHoverParityFixture();
+    }
+    if (g_guiTest) {
+        initNativeWidgetFixture();
     }
     if (g_continuousZoomGuiTest) {
         initContinuousZoomGuiFixture();

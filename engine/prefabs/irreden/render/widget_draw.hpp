@@ -5,6 +5,7 @@
 #include <irreden/render/trixel_text.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
@@ -27,6 +28,44 @@ constexpr int kWidgetTextFontSize = 1;
 inline IRPrefab::Text::TextSpec
 widgetTextSpec(IRRender::TextSize size = IRRender::TextSize::LARGE) {
     return {size, kWidgetTextFontSize, 0};
+}
+
+// The theme's text spec bound to this frame (`Text::resolve`). Widget systems
+// resolve it once in `beginTick` and pass it to every placement helper.
+inline IRPrefab::Text::TextSpec resolveThemeText(const WidgetTheme &theme) {
+    IRPrefab::Text::TextSpec spec = widgetTextSpec();
+    spec.font_ = theme.font_;
+    spec.sizePx_ = theme.sizePx_;
+    return IRPrefab::Text::resolve(spec);
+}
+
+// A widget's spec under the resolved theme spec `themeText`: the theme's font
+// when it draws natively, else the lattice set the widget's own `size` names.
+inline IRPrefab::Text::TextSpec
+widgetTextSpec(const IRPrefab::Text::TextSpec &themeText, IRRender::TextSize size) {
+    if (IRPrefab::Text::isNative(themeText)) {
+        return themeText;
+    }
+    IRPrefab::Text::TextSpec spec = widgetTextSpec(size);
+    spec.native_ = themeText.native_;
+    return spec;
+}
+
+// `IRRender::fillRect`, plus a cover over any native text queued earlier that
+// the fill hides. Only a fully opaque fill covers.
+inline void fillOpaque(
+    IRComponents::C_TriangleCanvasTextures &canvas,
+    IRMath::ivec2 pos,
+    IRMath::ivec2 size,
+    IRMath::Color color,
+    int distance,
+    IRRender::RectFillScratch &scratch,
+    const IRPrefab::Text::TextSpec &themeText
+) {
+    IRRender::fillRect(canvas, pos, size, color, distance, scratch);
+    if (themeText.native_.queue_ != nullptr && color.alpha_ == 255) {
+        IRPrefab::Text::queueCover(*themeText.native_.queue_, {pos, size});
+    }
 }
 
 // The chevron is a 6-wide "v" of lattice diamonds; its display spans one row

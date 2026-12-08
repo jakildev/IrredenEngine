@@ -37,11 +37,13 @@ template <> struct System<SCREEN_TEXT> {
     }
 
     void tick(IRComponents::C_ScreenTextQueue &queue) {
+        queue.drawnInstances_ = 0;
         if (queue.instances_.empty()) {
             return;
         }
         if (queue.nativeEnabled_) {
             draw(queue);
+            queue.drawnInstances_ = queue.instances_.size();
         }
         queue.instances_.clear();
         queue.runBounds_.clear();

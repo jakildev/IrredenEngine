@@ -2,6 +2,7 @@
 
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/text.hpp>
+#include <irreden/render/widget_text_layout.hpp>
 
 #include <algorithm>
 #include <array>
@@ -37,6 +38,10 @@ class NativeTextTest : public testing::Test {
             {.font_ = 1, .sizePx_ = size},
             IRMath::IRColors::kWhite
         );
+    }
+
+    IRPrefab::Text::TextSpec resolved(int size = 12) {
+        return IRPrefab::Text::resolve({.font_ = 1, .sizePx_ = size}, m_queue, &m_fonts);
     }
 
     IREntity::EntityManager m_entities;
@@ -158,6 +163,87 @@ TEST_F(NativeTextTest, ReplaceRejectsUnknownFontAndChangedStrikeCount) {
     EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 2, single), std::runtime_error);
     EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 1, single), std::runtime_error);
     EXPECT_EQ(m_fonts.families_[0].strikes_.size(), 8u);
+}
+
+TEST_F(NativeTextTest, ResolvedSpecMeasuresInContainingTexels) {
+    const IRPrefab::Text::TextSpec spec = resolved();
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    // The 12 px strike advances 6 px per glyph; a texel here is 4x2 px.
+    EXPECT_EQ(IRPrefab::Text::measure("Ag", spec).size_, IRMath::ivec2(3, 6));
+    EXPECT_EQ(IRPrefab::Text::measure("Ag\nA", spec).lineCount_, 2);
+    EXPECT_EQ(IRPrefab::Text::lineHeight(spec), 6);
+    EXPECT_EQ(IRPrefab::Text::blockHeight(3, spec), 18);
+    EXPECT_EQ(IRPrefab::Text::advance(spec), 2);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("Ag", 0, spec), 0);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("Ag", 1, spec), 1);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("Ag", 2, spec), 3);
+}
+
+TEST_F(NativeTextTest, UnresolvableSpecFallsBackToTheLatticeLargeSet) {
+    IRPrefab::Text::TextSpec spec = resolved(13);
+    EXPECT_FALSE(IRPrefab::Text::isNative(spec));
+    EXPECT_EQ(spec.font_, IRRender::kInvalidFontId);
+    EXPECT_EQ(spec.size_, IRRender::TextSize::LARGE);
+    EXPECT_EQ(spec.native_.queue_, m_queue);
+    m_queue->nativeEnabled_ = false;
+    spec = resolved();
+    EXPECT_FALSE(IRPrefab::Text::isNative(spec));
+    EXPECT_EQ(spec.native_.queue_, nullptr);
+}
+
+TEST_F(NativeTextTest, AlignmentCentresInDevicePixels) {
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved(
+            "A",
+            {10, 20},
+            resolved(),
+            IRMath::IRColors::kWhite,
+            IRComponents::TextAlignH::CENTER,
+            IRComponents::TextAlignV::CENTER,
+            {10, 10}
+        )
+    );
+    // Box 40x20 px at (40, 40); the 6x12 run is centred to (57, 44).
+    EXPECT_EQ(m_queue->instances_[0].origin_, IRMath::ivec2(57, 44));
+}
+
+TEST_F(NativeTextTest, HighlightRecoloursItsByteSpanOnly) {
+    const IRMath::Color match{240, 200, 120, 255};
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved(
+            "AB",
+            {10, 20},
+            resolved(),
+            IRMath::IRColors::kWhite,
+            IRComponents::TextAlignH::LEFT,
+            IRComponents::TextAlignV::TOP,
+            {},
+            {1, 1, match}
+        )
+    );
+    ASSERT_EQ(m_queue->instances_.size(), 2u);
+    EXPECT_EQ(m_queue->instances_[0].color_, IRMath::IRColors::kWhite.toPackedRGBA());
+    EXPECT_EQ(m_queue->instances_[1].color_, match.toPackedRGBA());
+}
+
+TEST_F(NativeTextTest, TextInputCaretSitsInTheTexelHoldingTheAdvanceSum) {
+    IRComponents::C_Widget widget{IRComponents::WidgetKind::TEXT_INPUT, {100, 22}};
+    IRComponents::C_WidgetTextInput input;
+    input.text_ = "abc";
+    input.cursorPos_ = 3;
+    const IRPrefab::Widget::WidgetTheme theme;
+    const auto viewport =
+        IRPrefab::WidgetText::textInputViewport(widget, input, {10, 10}, theme, resolved());
+    // Three 6 px advances end at 18 px, inside texel 4 of a 4 px texel.
+    EXPECT_EQ(viewport.cursor_.pos_.x - viewport.text_.pos_.x, 4);
+    EXPECT_TRUE(IRPrefab::Text::isNative(viewport.text_.spec_));
+    // A label run carries the resolved spec; the default theme stays lattice.
+    IRComponents::C_WidgetLabel label;
+    label.text_ = "abc";
+    EXPECT_TRUE(
+        IRPrefab::Text::isNative(IRPrefab::WidgetText::label(label, {0, 0}, resolved()).spec_)
+    );
+    EXPECT_FALSE(IRPrefab::Text::isNative(IRPrefab::WidgetText::label(label, {0, 0}).spec_));
 }
 
 } // namespace

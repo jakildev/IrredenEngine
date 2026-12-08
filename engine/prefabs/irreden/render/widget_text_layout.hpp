@@ -28,8 +28,16 @@
 
 namespace IRPrefab::WidgetText {
 
-// Everything `GuiText::expandTextToCommands` reads but the colour. `text_`
-// views a string the caller owns for as long as the run is queued.
+// The theme's text spec as `Widget::detail::resolveThemeText` binds it for a
+// frame. The default is the lattice theme, for callers outside a widget tick.
+using ThemeText = IRPrefab::Text::TextSpec;
+
+inline ThemeText latticeThemeText() {
+    return Widget::detail::widgetTextSpec();
+}
+
+// Everything a renderer queues for one run but the colour. `text_` views a
+// string the caller owns for as long as the run is queued.
 struct TextRun {
     std::string_view text_;
     IRMath::ivec2 pos_ = IRMath::ivec2(0);
@@ -37,78 +45,102 @@ struct TextRun {
     IRComponents::TextAlignV alignV_ = IRComponents::TextAlignV::TOP;
     // Alignment box; 0 on an axis aligns against the canvas extent.
     IRMath::ivec2 box_ = IRMath::ivec2(0);
-    int wrapWidth_ = 0;
-    int fontSize_ = IRPrefab::Widget::detail::kWidgetTextFontSize;
-    IRRender::TextSize size_ = IRRender::TextSize::LARGE;
+    Text::TextSpec spec_ = Widget::detail::widgetTextSpec();
 };
 
+// Queues `run`: onto the screen text queue when its spec draws natively,
+// otherwise into `commands` as lattice glyphs. `highlight` recolours a byte span.
 inline void queue(
     std::vector<IRRender::GlyphDrawCommand> &commands,
     const TextRun &run,
     IRMath::ivec2 canvasSize,
-    IRMath::Color color
+    IRMath::Color color,
+    Text::detail::ColorSpan highlight = {}
 ) {
+    if (Text::detail::queueResolved(
+            run.text_,
+            run.pos_,
+            run.spec_,
+            color,
+            run.alignH_,
+            run.alignV_,
+            run.box_,
+            highlight
+        )) {
+        return;
+    }
+    const std::size_t firstCommand = commands.size();
     IRPrefab::GuiText::queueGuiText(
         commands,
         run.text_,
         run.pos_,
         canvasSize,
         color,
-        run.fontSize_,
+        run.spec_.fontSize_,
         run.alignH_,
         run.alignV_,
         run.box_.x,
         run.box_.y,
-        run.wrapWidth_,
-        run.size_
+        run.spec_.wrapWidth_,
+        run.spec_.size_
     );
+    const std::size_t begin = firstCommand + highlight.begin_;
+    const std::size_t end = IRMath::min(begin + highlight.length_, commands.size());
+    for (std::size_t command = begin; command < end; ++command) {
+        commands[command].colorPacked = highlight.color_.toPackedRGBA();
+    }
 }
 
 // Centred both ways inside `[pos, pos + size)`.
-inline TextRun centered(
-    std::string_view text, IRMath::ivec2 pos, IRMath::ivec2 size, IRRender::TextSize textSize
-) {
+inline TextRun
+centered(std::string_view text, IRMath::ivec2 pos, IRMath::ivec2 size, const Text::TextSpec &spec) {
     TextRun run;
     run.text_ = text;
     run.pos_ = pos;
     run.alignH_ = IRComponents::TextAlignH::CENTER;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
     run.box_ = size;
-    run.size_ = textSize;
+    run.spec_ = spec;
     return run;
 }
 
 // Left-aligned at `pos`, centred vertically within `height`.
 inline TextRun
-leftCentered(std::string_view text, IRMath::ivec2 pos, int height, IRRender::TextSize textSize) {
+leftCentered(std::string_view text, IRMath::ivec2 pos, int height, const Text::TextSpec &spec) {
     TextRun run;
     run.text_ = text;
     run.pos_ = pos;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
     run.box_ = IRMath::ivec2(0, height);
-    run.size_ = textSize;
+    run.spec_ = spec;
     return run;
+}
+
+inline Text::TextSpec widgetSpec(const ThemeText &themeText, IRRender::TextSize size) {
+    return Widget::detail::widgetTextSpec(themeText, size);
 }
 
 inline TextRun buttonCaption(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetButton &button,
-    IRMath::ivec2 pos
+    IRMath::ivec2 pos,
+    const ThemeText &themeText = latticeThemeText()
 ) {
-    return centered(button.label_, pos, widget.size_, button.textSize_);
+    return centered(button.label_, pos, widget.size_, widgetSpec(themeText, button.textSize_));
 }
 
 inline TextRun checkboxCaption(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetCheckbox &checkbox,
     IRMath::ivec2 pos,
-    const IRPrefab::Widget::WidgetTheme &theme
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     return leftCentered(
         checkbox.label_,
         IRMath::ivec2(pos.x + theme.checkboxBoxSize_ + theme.padding_ * 2, pos.y),
         widget.size_.y,
-        checkbox.textSize_
+        widgetSpec(themeText, checkbox.textSize_)
     );
 }
 
@@ -116,26 +148,36 @@ inline TextRun radioCaption(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetRadio &radio,
     IRMath::ivec2 pos,
-    const IRPrefab::Widget::WidgetTheme &theme
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     return leftCentered(
         radio.label_,
         IRMath::ivec2(pos.x + theme.radioBoxSize_ + theme.padding_ * 2, pos.y),
         widget.size_.y,
-        IRRender::TextSize::LARGE
+        widgetSpec(themeText, IRRender::TextSize::LARGE)
     );
 }
 
-// A slider's label row: one line of its text size, or 0 with no label. The
-// label and the value readout share it; the track and thumb sit below it.
-inline int sliderLabelHeight(const IRComponents::C_WidgetSlider &slider) {
-    return slider.label_.empty()
-               ? 0
-               : Text::lineHeight(Widget::detail::widgetTextSpec(slider.textSize_));
+// A slider's label row: one line of its text, or 0 with no label. The label
+// and the value readout share it; the track and thumb sit below it.
+inline int sliderLabelHeight(
+    const IRComponents::C_WidgetSlider &slider, const ThemeText &themeText = latticeThemeText()
+) {
+    return slider.label_.empty() ? 0 : Text::lineHeight(widgetSpec(themeText, slider.textSize_));
 }
 
-inline TextRun sliderLabel(const IRComponents::C_WidgetSlider &slider, IRMath::ivec2 pos) {
-    return leftCentered(slider.label_, pos, sliderLabelHeight(slider), slider.textSize_);
+inline TextRun sliderLabel(
+    const IRComponents::C_WidgetSlider &slider,
+    IRMath::ivec2 pos,
+    const ThemeText &themeText = latticeThemeText()
+) {
+    return leftCentered(
+        slider.label_,
+        pos,
+        sliderLabelHeight(slider, themeText),
+        widgetSpec(themeText, slider.textSize_)
+    );
 }
 
 // The value readout's text, in a buffer the caller keeps alive while the run
@@ -155,33 +197,37 @@ inline TextRun sliderValue(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetSlider &slider,
     IRMath::ivec2 pos,
-    const SliderValueText &value
+    const SliderValueText &value,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     TextRun run;
     run.text_ = value.text_;
     run.pos_ = pos;
     run.alignH_ = IRComponents::TextAlignH::RIGHT;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
-    run.box_ = IRMath::ivec2(widget.size_.x, sliderLabelHeight(slider));
-    run.size_ = slider.textSize_;
+    run.box_ = IRMath::ivec2(widget.size_.x, sliderLabelHeight(slider, themeText));
+    run.spec_ = widgetSpec(themeText, slider.textSize_);
     return run;
 }
 
-inline int panelTitleBarHeight(const IRPrefab::Widget::WidgetTheme &theme) {
-    return Text::lineHeight(Widget::detail::widgetTextSpec()) + theme.padding_ * 2;
+inline int panelTitleBarHeight(
+    const IRPrefab::Widget::WidgetTheme &theme, const ThemeText &themeText = latticeThemeText()
+) {
+    return Text::lineHeight(widgetSpec(themeText, IRRender::TextSize::LARGE)) + theme.padding_ * 2;
 }
 
 inline TextRun panelTitle(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetPanel &panel,
     IRMath::ivec2 pos,
-    const IRPrefab::Widget::WidgetTheme &theme
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     return centered(
         panel.title_,
         pos,
-        IRMath::ivec2(widget.size_.x, panelTitleBarHeight(theme)),
-        IRRender::TextSize::LARGE
+        IRMath::ivec2(widget.size_.x, panelTitleBarHeight(theme, themeText)),
+        widgetSpec(themeText, IRRender::TextSize::LARGE)
     );
 }
 
@@ -204,7 +250,8 @@ inline TextRun numberFieldText(
     const IRComponents::C_WidgetNumberField &field,
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
-    std::string_view shownText
+    std::string_view shownText,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     const int padding = theme.padding_ * 2;
     TextRun run;
@@ -216,8 +263,29 @@ inline TextRun numberFieldText(
         IRMath::max(0, widget.size_.x - padding * 2 - numberFieldCursorWidth(field, theme)),
         widget.size_.y
     );
-    run.size_ = field.textSize_;
+    run.spec_ = widgetSpec(themeText, field.textSize_);
     return run;
+}
+
+// The edit caret: the shown text is right-aligned against the caret's
+// reserve, so the caret sits at the reserve's left edge, one line tall.
+inline GuiRect numberFieldCursor(
+    const IRComponents::C_Widget &widget,
+    const IRComponents::C_WidgetNumberField &field,
+    IRMath::ivec2 pos,
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
+) {
+    const int padding = theme.padding_ * 2;
+    const int width = numberFieldCursorWidth(field, theme);
+    const int height = Text::measure({}, widgetSpec(themeText, field.textSize_)).size_.y;
+    return {
+        IRMath::ivec2(
+            pos.x + widget.size_.x - padding - width,
+            pos.y + (widget.size_.y - height) / 2
+        ),
+        IRMath::ivec2(width, height)
+    };
 }
 
 struct TextInputViewport {
@@ -231,25 +299,21 @@ inline TextInputViewport textInputViewport(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetTextInput &textInput,
     IRMath::ivec2 pos,
-    const IRPrefab::Widget::WidgetTheme &theme
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     const int width = IRMath::max(0, widget.size_.x);
     const int inset = IRMath::min(theme.padding_ * 2, width / 2);
     const int innerWidth = width - inset * 2;
     const int cursorWidth = IRMath::min(theme.textInputCursorWidth_, innerWidth);
-    const Text::TextSpec spec = Widget::detail::widgetTextSpec();
+    const Text::TextSpec spec = widgetSpec(themeText, IRRender::TextSize::LARGE);
     const int capacity = (innerWidth - cursorWidth) / Text::advance(spec);
     const int length = static_cast<int>(textInput.text_.size());
     const int cursor = IRMath::clamp(textInput.cursorPos_, 0, length);
     const int first = IRMath::clamp(cursor - capacity / 2, 0, IRMath::max(0, length - capacity));
     TextInputViewport viewport;
     const std::string_view shown = std::string_view(textInput.text_).substr(first, capacity);
-    viewport.text_ = leftCentered(
-        shown,
-        IRMath::ivec2(pos.x + inset, pos.y),
-        widget.size_.y,
-        IRRender::TextSize::LARGE
-    );
+    viewport.text_ = leftCentered(shown, IRMath::ivec2(pos.x + inset, pos.y), widget.size_.y, spec);
     const int cursorHeight =
         IRMath::min(Text::measure({}, spec).size_.y, IRMath::max(0, widget.size_.y));
     viewport.cursor_ = {
@@ -266,9 +330,10 @@ inline TextRun textInputText(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetTextInput &textInput,
     IRMath::ivec2 pos,
-    const IRPrefab::Widget::WidgetTheme &theme
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
 ) {
-    return textInputViewport(widget, textInput, pos, theme).text_;
+    return textInputViewport(widget, textInput, pos, theme, themeText).text_;
 }
 
 // Item `index` drawn on visible row `row` (0 = the top row).
@@ -277,14 +342,15 @@ inline TextRun listRow(
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
     int row,
-    int index
+    int index,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     const int itemH = list.rowHeight();
     return leftCentered(
         list.items_[static_cast<std::size_t>(index)],
         IRMath::ivec2(pos.x + theme.padding_ * 2, pos.y + row * itemH),
         itemH,
-        list.textSize_
+        widgetSpec(themeText, list.textSize_)
     );
 }
 
@@ -304,7 +370,8 @@ inline TextRun dropdownHeader(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetDropdown &dd,
     IRMath::ivec2 pos,
-    const IRPrefab::Widget::WidgetTheme &theme
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     return leftCentered(
         dropdownHeaderLabel(dd),
@@ -313,7 +380,7 @@ inline TextRun dropdownHeader(
             pos.y
         ),
         widget.size_.y,
-        dd.textSize_
+        widgetSpec(themeText, dd.textSize_)
     );
 }
 
@@ -348,7 +415,8 @@ inline TextRun dropdownStripRow(
     IRMath::ivec2 pos,
     const IRComponents::C_WidgetDropdown::StripLayout &layout,
     const IRPrefab::Widget::WidgetTheme &theme,
-    int index
+    int index,
+    const ThemeText &themeText = latticeThemeText()
 ) {
     return leftCentered(
         dd.items_[static_cast<std::size_t>(index)],
@@ -357,7 +425,7 @@ inline TextRun dropdownStripRow(
             pos.y + dd.itemTopOffsetY(layout, index)
         ),
         dd.rowHeight(),
-        dd.textSize_
+        widgetSpec(themeText, dd.textSize_)
     );
 }
 
@@ -369,24 +437,31 @@ inline void queueDropdownStripRow(
     const IRPrefab::Widget::WidgetTheme &theme,
     int index,
     IRMath::ivec2 canvasSize,
-    IRMath::Color textColor
+    IRMath::Color textColor,
+    const ThemeText &themeText = latticeThemeText()
 ) {
-    const std::size_t firstCommand = commands.size();
-    queue(commands, dropdownStripRow(dd, pos, layout, theme, index), canvasSize, textColor);
     const IRComponents::C_WidgetDropdown::MatchSpan span =
         dd.matchSpan(dd.items_[static_cast<std::size_t>(index)]);
-    const std::size_t begin = firstCommand + static_cast<std::size_t>(span.begin_);
-    const std::size_t end = begin + static_cast<std::size_t>(span.length_);
-    for (std::size_t command = begin; command < end; ++command) {
-        commands[command].colorPacked = theme.matchText_.toPackedRGBA();
-    }
+    queue(
+        commands,
+        dropdownStripRow(dd, pos, layout, theme, index, themeText),
+        canvasSize,
+        textColor,
+        {static_cast<std::size_t>(span.begin_),
+         static_cast<std::size_t>(span.length_),
+         theme.matchText_}
+    );
 }
 
-inline TextRun label(const IRComponents::C_WidgetLabel &labelData, IRMath::ivec2 pos) {
+inline TextRun label(
+    const IRComponents::C_WidgetLabel &labelData,
+    IRMath::ivec2 pos,
+    const ThemeText &themeText = latticeThemeText()
+) {
     TextRun run;
     run.text_ = labelData.text_;
     run.pos_ = pos;
-    run.size_ = labelData.textSize_;
+    run.spec_ = widgetSpec(themeText, labelData.textSize_);
     return run;
 }
 

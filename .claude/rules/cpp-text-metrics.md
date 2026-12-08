@@ -31,7 +31,10 @@ behind `text_metrics.hpp` only if no caller multiplies a cell by a count.
 | `i * glyphStepX(f, size)` (caret, column of byte `i`) | `Text::caretOffset(s, i, spec)` |
 | `width / kGlyphStepX` (a field sized by character count) | `width / Text::advance(spec)` |
 
-Widget code takes its spec from `Widget::detail::widgetTextSpec(size)`.
+Widget code takes its spec from `Widget::detail::widgetTextSpec(themeText, size)`,
+where `themeText` is the theme resolved once per tick
+(`Widget::detail::resolveThemeText`); a native spec measures in the texels
+that contain its device-pixel run.
 Placement is not measurement: `IRRender::parityAlignedPosition` and the
 `GuiText::queueGuiText` / `expandTextToCommands` layout stay where they are.
 

@@ -18,12 +18,14 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_LABEL> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
 
     void beginTick() {
         IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -44,7 +46,7 @@ template <> struct System<WIDGET_RENDER_LABEL> {
                                         : label.colorOverride_;
         IRPrefab::WidgetText::queue(
             textCmds_,
-            IRPrefab::WidgetText::label(label, guiPos.pos_),
+            IRPrefab::WidgetText::label(label, guiPos.pos_, themeText_),
             canvas_->size_,
             color
         );

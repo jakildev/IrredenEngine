@@ -5,6 +5,7 @@
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/ir_render_types.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -33,6 +34,8 @@ struct C_ScreenTextQueue {
     IRMath::vec2 canvasOriginPx_{};
     IRMath::vec2 texelScreenPx_{1.0f};
     IRMath::ivec2 canvasSize_{};
+    // Instances the last SCREEN_TEXT tick drew.
+    std::size_t drawnInstances_ = 0;
     bool nativeEnabled_ = false;
     bool warnedFallback_ = false;
 };

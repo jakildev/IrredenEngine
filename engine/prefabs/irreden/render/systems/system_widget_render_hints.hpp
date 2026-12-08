@@ -21,6 +21,7 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_HINTS> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec keycapText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCommands_;
     std::size_t lastHintGlyphCommandCount_ = 0;
@@ -31,6 +32,8 @@ template <> struct System<WIDGET_RENDER_HINTS> {
         const IREntity::EntityId canvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(canvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        keycapText_ =
+            IRPrefab::Widget::keycapTextSpec(IRPrefab::Widget::detail::resolveThemeText(theme_));
         lastHintGlyphCommandCount_ = 0;
         lastFocusRingWidget_ = IREntity::kNullEntity;
         const auto *frame = IREntity::singletonOrNull<IRComponents::C_WidgetInputFrame>();
@@ -81,7 +84,8 @@ template <> struct System<WIDGET_RENDER_HINTS> {
             position.pos_,
             hotkey.hint_,
             state.focused_ ? theme_.hintFocusedBackground_ : theme_.hintBackground_,
-            theme_.hintText_
+            theme_.hintText_,
+            keycapText_
         );
     }
 

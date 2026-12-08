@@ -26,6 +26,7 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_RADIO> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
 
@@ -33,6 +34,7 @@ template <> struct System<WIDGET_RENDER_RADIO> {
         IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -51,13 +53,14 @@ template <> struct System<WIDGET_RENDER_RADIO> {
         const int box = theme_.radioBoxSize_;
         const int boxY = guiPos.pos_.y + (widget.size_.y - box) / 2;
 
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             IRMath::ivec2(guiPos.pos_.x, boxY),
             IRMath::ivec2(box, box),
             IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
         IRRender::drawBorder(
             *canvas_,
@@ -71,19 +74,20 @@ template <> struct System<WIDGET_RENDER_RADIO> {
 
         if (radio.selected_) {
             const int inset = theme_.borderThickness_ + 2;
-            IRRender::fillRect(
+            IRPrefab::Widget::detail::fillOpaque(
                 *canvas_,
                 IRMath::ivec2(guiPos.pos_.x + inset, boxY + inset),
                 IRMath::ivec2(box - 2 * inset, box - 2 * inset),
                 theme_.radioFill_,
                 IRRender::kWidgetLabelDistance,
-                scratch_
+                scratch_,
+                themeText_
             );
         }
 
         IRPrefab::WidgetText::queue(
             textCmds_,
-            IRPrefab::WidgetText::radioCaption(widget, radio, guiPos.pos_, theme_),
+            IRPrefab::WidgetText::radioCaption(widget, radio, guiPos.pos_, theme_, themeText_),
             canvas_->size_,
             IRPrefab::Widget::detail::stateText(theme_, widget)
         );

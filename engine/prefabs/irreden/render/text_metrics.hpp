@@ -4,17 +4,39 @@
 // The one way to measure text outside the text module: callers describe a run
 // with a TextSpec and never multiply a glyph cell by a character count, so a
 // font with its own advances can stand behind these functions unchanged.
-// Every extent is in GUI texels, and the line breaks are the ones the GUI text
-// batch makes (IRPrefab::GuiText::expandTextToCommands).
+// Every extent is in GUI texels. On the lattice path the line breaks are the
+// ones the GUI text batch makes (IRPrefab::GuiText::expandTextToCommands); a
+// spec `Text::resolve` (text.hpp) bound to a native strike is laid out in
+// device pixels and reported as the whole texels that contain it.
 
 #include <irreden/ir_math.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/font_data.hpp>
+#include <irreden/render/native_text_layout.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
+namespace IRComponents {
+struct C_ScreenTextQueue;
+struct C_FontLibrary;
+} // namespace IRComponents
+
 namespace IRPrefab::Text {
+
+// What `Text::resolve` binds a spec to for one frame. `queue_` and `fonts_`
+// are set whenever native text is drawn this frame (so opaque fills can queue
+// covers); `strike_` only when the spec itself draws natively.
+struct NativeFace {
+    const IRRender::FontStrike *strike_ = nullptr;
+    std::uint32_t strikeId_ = 0;
+    // Device pixels per GUI texel.
+    float texelPxX_ = 1.0f;
+    float texelPxY_ = 1.0f;
+    IRComponents::C_ScreenTextQueue *queue_ = nullptr;
+    IRComponents::C_FontLibrary *fonts_ = nullptr;
+};
 
 struct TextSpec {
     IRRender::TextSize size_ = IRRender::TextSize::LARGE;
@@ -24,7 +46,12 @@ struct TextSpec {
     int wrapWidth_ = 0;
     IRRender::FontId font_ = IRRender::kInvalidFontId;
     int sizePx_ = 12;
+    NativeFace native_{};
 };
+
+constexpr bool isNative(const TextSpec &spec) {
+    return spec.native_.strike_ != nullptr;
+}
 
 struct TextExtent {
     IRMath::ivec2 size_ = IRMath::ivec2(0);
@@ -32,6 +59,32 @@ struct TextExtent {
 };
 
 namespace detail {
+
+// Whole texels covering `px` device pixels at `texelPx` pixels per texel.
+constexpr int texelsCovering(int px, float texelPx) {
+    const float texels = static_cast<float>(px) / texelPx;
+    const int whole = static_cast<int>(texels);
+    return whole + (static_cast<float>(whole) < texels ? 1 : 0);
+}
+
+// The texel holding device-pixel offset `px`.
+constexpr int texelContaining(int px, float texelPx) {
+    return static_cast<int>(static_cast<float>(px) / texelPx);
+}
+
+constexpr int nativeWrapPx(const TextSpec &spec) {
+    return spec.wrapWidth_ > 0
+               ? static_cast<int>(static_cast<float>(spec.wrapWidth_) * spec.native_.texelPxX_)
+               : 0;
+}
+
+constexpr int nativeLineHeightPx(const TextSpec &spec) {
+    return spec.native_.strike_->ascent_ + spec.native_.strike_->descent_;
+}
+
+inline NativeTextLayout nativeLayout(std::string_view text, const TextSpec &spec) {
+    return layoutNativeText(text, *spec.native_.strike_, nativeWrapPx(spec), [](auto &&...) {});
+}
 
 struct ScaledMetrics {
     int width_;
@@ -109,6 +162,16 @@ inline void advancePast(
 // Inked extent of `text`: the widest line without its trailing glyph gap, by
 // the line count's glyph block. Empty text is one line tall and zero wide.
 inline TextExtent measure(std::string_view text, const TextSpec &spec) {
+    if (isNative(spec)) {
+        const IRMath::ivec2 extent = detail::nativeLayout(text, spec).extent_;
+        return {
+            IRMath::ivec2(
+                detail::texelsCovering(extent.x, spec.native_.texelPxX_),
+                detail::texelsCovering(extent.y, spec.native_.texelPxY_)
+            ),
+            extent.y / detail::nativeLineHeightPx(spec)
+        };
+    }
     const detail::ScaledMetrics metrics = detail::scaledMetrics(spec);
     detail::LayoutCursor cursor;
     for (std::size_t i = 0; i < text.size(); ++i) {
@@ -127,6 +190,17 @@ inline TextExtent measure(std::string_view text, const TextSpec &spec) {
 // Horizontal offset from the start of its line at which the glyph at
 // `byteIndex` is drawn; `byteIndex == text.size()` is the caret after the run.
 inline int caretOffset(std::string_view text, std::size_t byteIndex, const TextSpec &spec) {
+    if (isNative(spec)) {
+        return detail::texelContaining(
+            detail::nativeCaretPx(
+                text,
+                byteIndex,
+                *spec.native_.strike_,
+                detail::nativeWrapPx(spec)
+            ),
+            spec.native_.texelPxX_
+        );
+    }
     const detail::ScaledMetrics metrics = detail::scaledMetrics(spec);
     const std::size_t stop = IRMath::min(byteIndex, text.size());
     detail::LayoutCursor cursor;
@@ -142,17 +216,32 @@ inline int caretOffset(std::string_view text, std::size_t byteIndex, const TextS
 
 // Distance between the tops of consecutive lines.
 constexpr int lineHeight(const TextSpec &spec) {
+    if (isNative(spec)) {
+        return detail::texelsCovering(detail::nativeLineHeightPx(spec), spec.native_.texelPxY_);
+    }
     return detail::scaledMetrics(spec).stepY_;
 }
 
 // Height of a block of `lineCount` lines, the same as measuring that many lines.
 constexpr int blockHeight(int lineCount, const TextSpec &spec) {
+    if (isNative(spec)) {
+        return detail::texelsCovering(
+            lineCount * detail::nativeLineHeightPx(spec),
+            spec.native_.texelPxY_
+        );
+    }
     const detail::ScaledMetrics metrics = detail::scaledMetrics(spec);
     return lineCount * metrics.stepY_ - metrics.spacingY_;
 }
 
 // Advance of one character, for a field sized by a character count.
 constexpr int advance(const TextSpec &spec) {
+    if (isNative(spec)) {
+        return detail::texelsCovering(
+            detail::nativeCellAdvancePx(*spec.native_.strike_),
+            spec.native_.texelPxX_
+        );
+    }
     return detail::scaledMetrics(spec).stepX_;
 }
 

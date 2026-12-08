@@ -5,6 +5,8 @@
 // image's placeholder. `--auto-screenshot` runs the GUI-test shot table, so one
 // capture serves render-verify (the references and the image-widget probe
 // metric) and gui-verify (the image and number-field assertions).
+// `--native-text` draws every widget's text in the built-in font at 12 px and
+// captures the one `native_widget_sample` shot instead.
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_system.hpp>
@@ -25,6 +27,7 @@
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_widget_input.hpp>
 #include <irreden/render/systems/system_widget_apply_slider.hpp>
@@ -48,7 +51,9 @@
 #include <irreden/render/systems/system_widget_render_number_field.hpp>
 #include <irreden/render/systems/system_widget_render_scroll.hpp>
 
+#include <irreden/render/gui_layout_audit.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
+#include <irreden/render/text.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/render/widget_theme.hpp>
 
@@ -98,6 +103,9 @@ const IRMath::ivec2 kImageMissingPos(136, 350);
 IREntity::EntityId g_image = IREntity::kNullEntity;
 IREntity::EntityId g_imageMissing = IREntity::kNullEntity;
 std::string g_imagePath = kImageProbePath;
+
+bool g_nativeText = false;
+constexpr int kNativeTextSizePx = 12;
 
 int g_clickCount = 0;
 int g_resetCount = 0;
@@ -159,6 +167,10 @@ constexpr IRVideo::GuiTestShot kShots[] = {
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "number_field_cancelled"},
      kCancelledEvents,
      static_cast<int>(std::size(kCancelledEvents))},
+};
+
+constexpr IRVideo::GuiTestShot kNativeShots[] = {
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "native_widget_sample"}, nullptr, 0},
 };
 
 struct ExpectedState {
@@ -265,7 +277,7 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         g_guiLatch,
         shotIndex,
         isCaptureFrame,
-        kShots[shotIndex].render_.label_,
+        (g_nativeText ? kNativeShots : kShots)[shotIndex].render_.label_,
         assertions,
         count
     );
@@ -287,7 +299,18 @@ int main(int argc, char **argv) {
         "PNG the image widget shows (run-dir relative)",
         IRWidgetsDemo::kImageProbePath
     );
+    IREngine::args().flag(
+        "--native-text",
+        "Draw widget text in the built-in font at 12 px and capture native_widget_sample"
+    );
+    IREngine::args().flag(
+        IRPrefab::GuiAudit::kLayoutCheckFlag,
+        IRPrefab::GuiAudit::kLayoutCheckFlagHelp
+    );
     IREngine::init(argc, argv);
+    IRWidgetsDemo::g_nativeText = IREngine::args().getFlag("--native-text");
+    IRWidgetsDemo::g_guiLatch.layoutCheck_ =
+        IREngine::args().getFlag(IRPrefab::GuiAudit::kLayoutCheckFlag);
     IRWidgetsDemo::g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     IRWidgetsDemo::g_imagePath = IREngine::args().getString("--image-path");
     initSystems();
@@ -417,13 +440,21 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
         }
     );
+    if (IRWidgetsDemo::g_nativeText) {
+        renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
+    }
 
     if (IRWidgetsDemo::g_autoWarmupFrames > 0) {
         IRVideo::GuiTestConfig config{};
         config.warmupFrames_ = IRWidgetsDemo::g_autoWarmupFrames;
         config.settleFrames_ = 3;
-        config.shots_ = IRWidgetsDemo::kShots;
-        config.numShots_ = static_cast<int>(std::size(IRWidgetsDemo::kShots));
+        if (IRWidgetsDemo::g_nativeText) {
+            config.shots_ = IRWidgetsDemo::kNativeShots;
+            config.numShots_ = static_cast<int>(std::size(IRWidgetsDemo::kNativeShots));
+        } else {
+            config.shots_ = IRWidgetsDemo::kShots;
+            config.numShots_ = static_cast<int>(std::size(IRWidgetsDemo::kShots));
+        }
         config.onAssertFrame_ = &IRWidgetsDemo::onGuiAssertFrame;
         renderPipeline.push_back(IRVideo::createGuiTestSystem(config));
     }
@@ -441,6 +472,13 @@ void initCommands() {
 
 void initEntities() {
     using IRMath::ivec2;
+
+    if (IRWidgetsDemo::g_nativeText) {
+        auto &theme = IRPrefab::Widget::defaultTheme();
+        theme.font_ = IRPrefab::Text::builtinFont();
+        theme.sizePx_ = IRWidgetsDemo::kNativeTextSizePx;
+        IR_ASSERT(theme.font_ != IRRender::kInvalidFontId, "--native-text needs the bundled font");
+    }
 
     // The GUI canvas with the default game resolution (1280x720) at
     // gui_scale=1 measures 640x720 trixels — the panel must fit inside

@@ -12,6 +12,7 @@
 #include <irreden/render/native_text_layout.hpp>
 #include <irreden/render/text_metrics.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -144,64 +145,87 @@ inline IRComponents::C_ScreenTextQueue &screenQueue() {
 
 namespace detail {
 
-inline bool queueNative(
-    IRComponents::C_ScreenTextQueue &queue,
-    IRComponents::C_FontLibrary &fonts,
-    std::string_view text,
-    IRMath::ivec2 guiPosition,
-    const TextSpec &spec,
-    IRMath::Color color,
-    IRComponents::TextAlignH alignH = IRComponents::TextAlignH::LEFT,
-    IRComponents::TextAlignV alignV = IRComponents::TextAlignV::TOP,
-    IRMath::ivec2 box = IRMath::ivec2(0)
+// The strike `font` has at exactly `sizePx` and `weight`, and its atlas key id
+// (strikes numbered from 1 across every family in load order).
+inline const IRRender::FontStrike *findStrike(
+    const IRComponents::C_FontLibrary &fonts,
+    IRRender::FontId font,
+    int sizePx,
+    IRRender::FontWeight weight,
+    std::uint32_t &strikeId
 ) {
-    if (!queue.nativeEnabled_ || spec.font_ == IRRender::kInvalidFontId ||
-        spec.font_ > fonts.families_.size()) {
-        return false;
+    if (font == IRRender::kInvalidFontId || font > fonts.families_.size()) {
+        return nullptr;
     }
-    std::uint32_t strikeId = firstStrikeId(fonts, spec.font_);
-    const IRRender::FontStrike *selected = nullptr;
-    for (const auto &candidate : fonts.families_[spec.font_ - 1].strikes_) {
-        if (candidate.pixelSize_ == spec.sizePx_ &&
-            candidate.weight_ == IRRender::FontWeight::REGULAR) {
-            selected = &candidate;
-            break;
+    strikeId = firstStrikeId(fonts, font);
+    for (const IRRender::FontStrike &candidate : fonts.families_[font - 1].strikes_) {
+        if (candidate.pixelSize_ == sizePx && candidate.weight_ == weight) {
+            return &candidate;
         }
         ++strikeId;
     }
-    if (selected == nullptr) {
-        return false;
+    return nullptr;
+}
+
+} // namespace detail
+
+// Binds `spec` to this frame's screen text route. A font spec that can draw
+// natively gets its strike and texel scale; one that cannot falls back to the
+// lattice LARGE set, which is what `queue` would draw for it. Either way the
+// spec carries the queue while native text is drawn, so an opaque fill made
+// with it can queue a cover. Resolve once per tick, not per entity.
+inline TextSpec
+resolve(TextSpec spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary *fonts) {
+    spec.native_ = {};
+    if (queue != nullptr && fonts != nullptr && queue->nativeEnabled_) {
+        spec.native_.queue_ = queue;
+        spec.native_.fonts_ = fonts;
+        spec.native_.texelPxX_ = queue->texelScreenPx_.x;
+        spec.native_.texelPxY_ = queue->texelScreenPx_.y;
+        spec.native_.strike_ = detail::findStrike(
+            *fonts,
+            spec.font_,
+            spec.sizePx_,
+            IRRender::FontWeight::REGULAR,
+            spec.native_.strikeId_
+        );
     }
-    const auto &strike = *selected;
-    const int wrap = spec.wrapWidth_ < 0 ? queue.canvasSize_.x - guiPosition.x : spec.wrapWidth_;
-    const int wrapPx = static_cast<int>(IRMath::floor(wrap * queue.texelScreenPx_.x));
-    const std::size_t first = queue.instances_.size();
-    const auto required = first + text.size();
-    if (required > queue.instances_.capacity()) {
-        queue.instances_.reserve(IRMath::max(required, queue.instances_.capacity() * 2));
+    if (spec.font_ != IRRender::kInvalidFontId && !isNative(spec)) {
+        spec.font_ = IRRender::kInvalidFontId;
+        spec.size_ = IRRender::TextSize::LARGE;
     }
-    const IRMath::ivec2 extent =
-        layoutNativeText(text, strike, wrapPx, [&](const auto &glyph, auto pos) {
-            if (glyph.width_ == 0 || glyph.height_ == 0) {
-                return;
-            }
-            const IRRender::GlyphAtlasKey key{strikeId, glyph.codepoint_};
-            const auto *region = fonts.atlas_.find(key);
-            if (region == nullptr) {
-                region =
-                    &fonts.atlas_.insert(key, glyph.width_, glyph.height_, strike.bitmap(glyph));
-            }
-            queue.instances_.push_back(
-                {pos,
-                 {glyph.width_, glyph.height_},
-                 {region->x_, region->y_},
-                 {region->width_, region->height_},
-                 color.toPackedRGBA(),
-                 IRComponents::ScreenTextKind::GLYPH,
-                 1,
-                 static_cast<std::uint32_t>(region->page_)}
-            );
-        });
+    return spec;
+}
+
+// Never creates the singletons: without a registered screen text route the
+// spec resolves to the lattice.
+inline TextSpec resolve(const TextSpec &spec) {
+    return resolve(
+        spec,
+        IREntity::singletonOrNull<IRComponents::C_ScreenTextQueue>(),
+        IREntity::singletonOrNull<IRComponents::C_FontLibrary>()
+    );
+}
+
+namespace detail {
+
+// A native run's placement in device pixels: the origin its glyph offsets are
+// relative to, and the union of the glyph bitmaps it draws (empty for blanks).
+struct NativePlacement {
+    IRMath::ivec2 origin_ = IRMath::ivec2(0);
+    GuiRect ink_{};
+};
+
+// Aligns a run of `extent` device pixels inside `box` GUI texels at
+// `guiPosition` (0 on an axis is the canvas extent), centring in pixels.
+inline IRMath::ivec2 nativeOrigin(
+    const IRComponents::C_ScreenTextQueue &queue,
+    IRMath::ivec2 extent,
+    IRMath::ivec2 guiPosition,
+    IRComponents::TextAlignH alignH,
+    IRComponents::TextAlignV alignV,
+    IRMath::ivec2 box
+) {
     const IRMath::vec2 boxPx = IRMath::vec2(
                                    box.x > 0 ? box.x : queue.canvasSize_.x,
                                    box.y > 0 ? box.y : queue.canvasSize_.y
@@ -216,12 +240,116 @@ inline bool queueNative(
         offset.y =
             (boxPx.y - extent.y) * (alignV == IRComponents::TextAlignV::CENTER ? 0.5f : 1.0f);
     }
-    const IRMath::ivec2 origin = IRMath::ivec2(
+    return IRMath::ivec2(
         IRMath::floor(
             queue.canvasOriginPx_ + IRMath::vec2(guiPosition) * queue.texelScreenPx_ + offset +
             IRMath::vec2(0.5f)
         )
     );
+}
+
+// The run `spec` (resolved native) draws, without queueing it.
+inline NativePlacement placeNative(
+    std::string_view text,
+    IRMath::ivec2 guiPosition,
+    const TextSpec &spec,
+    IRComponents::TextAlignH alignH,
+    IRComponents::TextAlignV alignV,
+    IRMath::ivec2 box
+) {
+    NativePlacement placement;
+    const auto layout = layoutNativeText(
+        text,
+        *spec.native_.strike_,
+        nativeWrapPx(spec),
+        [&](const auto &glyph, auto pos, std::size_t) {
+            if (glyph.width_ > 0 && glyph.height_ > 0) {
+                placement.ink_ = boundingBox(placement.ink_, {pos, {glyph.width_, glyph.height_}});
+            }
+        }
+    );
+    placement.origin_ =
+        nativeOrigin(*spec.native_.queue_, layout.extent_, guiPosition, alignH, alignV, box);
+    placement.ink_.pos_ += placement.origin_;
+    return placement;
+}
+
+// The GUI texels holding device-pixel rect `pixels`.
+inline GuiRect
+containingTexels(const IRComponents::C_ScreenTextQueue &queue, const GuiRect &pixels) {
+    if (isEmpty(pixels)) {
+        return {};
+    }
+    const IRMath::vec2 lo =
+        (IRMath::vec2(pixels.pos_) - queue.canvasOriginPx_) / queue.texelScreenPx_;
+    const IRMath::vec2 hi =
+        (IRMath::vec2(pixels.pos_ + pixels.size_) - queue.canvasOriginPx_) / queue.texelScreenPx_;
+    const IRMath::ivec2 first = IRMath::ivec2(IRMath::floor(lo));
+    return {first, IRMath::ivec2(IRMath::ceil(hi)) - first};
+}
+
+// Byte span drawn in `color_` instead of the run's colour.
+struct ColorSpan {
+    std::size_t begin_ = 0;
+    std::size_t length_ = 0;
+    IRMath::Color color_{};
+};
+
+// Queues the glyphs of a run whose `spec` resolved native; returns false (and
+// queues nothing) for any other spec.
+inline bool queueResolved(
+    std::string_view text,
+    IRMath::ivec2 guiPosition,
+    const TextSpec &spec,
+    IRMath::Color color,
+    IRComponents::TextAlignH alignH = IRComponents::TextAlignH::LEFT,
+    IRComponents::TextAlignV alignV = IRComponents::TextAlignV::TOP,
+    IRMath::ivec2 box = IRMath::ivec2(0),
+    ColorSpan highlight = {}
+) {
+    if (!isNative(spec)) {
+        return false;
+    }
+    auto &queue = *spec.native_.queue_;
+    auto &fonts = *spec.native_.fonts_;
+    const auto &strike = *spec.native_.strike_;
+    const std::size_t first = queue.instances_.size();
+    const auto required = first + text.size();
+    if (required > queue.instances_.capacity()) {
+        queue.instances_.reserve(IRMath::max(required, queue.instances_.capacity() * 2));
+    }
+    const std::uint32_t packed = color.toPackedRGBA();
+    const std::uint32_t highlightPacked = highlight.color_.toPackedRGBA();
+    const IRMath::ivec2 extent =
+        layoutNativeText(
+            text,
+            strike,
+            nativeWrapPx(spec),
+            [&](const auto &glyph, auto pos, std::size_t byte) {
+                if (glyph.width_ == 0 || glyph.height_ == 0) {
+                    return;
+                }
+                const IRRender::GlyphAtlasKey key{spec.native_.strikeId_, glyph.codepoint_};
+                const auto *region = fonts.atlas_.find(key);
+                if (region == nullptr) {
+                    region = &fonts.atlas_
+                                  .insert(key, glyph.width_, glyph.height_, strike.bitmap(glyph));
+                }
+                const bool highlighted =
+                    byte >= highlight.begin_ && byte < highlight.begin_ + highlight.length_;
+                queue.instances_.push_back(
+                    {pos,
+                     {glyph.width_, glyph.height_},
+                     {region->x_, region->y_},
+                     {region->width_, region->height_},
+                     highlighted ? highlightPacked : packed,
+                     IRComponents::ScreenTextKind::GLYPH,
+                     1,
+                     static_cast<std::uint32_t>(region->page_)}
+                );
+            }
+        ).extent_;
+    const IRMath::ivec2 origin = nativeOrigin(queue, extent, guiPosition, alignH, alignV, box);
     GuiRect bounds{};
     for (std::size_t i = first; i < queue.instances_.size(); ++i) {
         auto &instance = queue.instances_[i];
@@ -232,6 +360,28 @@ inline bool queueNative(
         queue.runBounds_.push_back(bounds);
     }
     return true;
+}
+
+inline bool queueNative(
+    IRComponents::C_ScreenTextQueue &queue,
+    IRComponents::C_FontLibrary &fonts,
+    std::string_view text,
+    IRMath::ivec2 guiPosition,
+    const TextSpec &spec,
+    IRMath::Color color,
+    IRComponents::TextAlignH alignH = IRComponents::TextAlignH::LEFT,
+    IRComponents::TextAlignV alignV = IRComponents::TextAlignV::TOP,
+    IRMath::ivec2 box = IRMath::ivec2(0)
+) {
+    return queueResolved(
+        text,
+        guiPosition,
+        resolve(spec, &queue, &fonts),
+        color,
+        alignH,
+        alignV,
+        box
+    );
 }
 
 inline void warnFallback(bool &warned) {
@@ -251,7 +401,7 @@ inline void
 queue(std::string_view utf8, IRMath::ivec2 guiTexelPos, const TextSpec &spec, IRMath::Color color) {
     auto &pending = screenQueue();
     if (spec.font_ != IRRender::kInvalidFontId &&
-        detail::queueNative(pending, library(), utf8, guiTexelPos, spec, color)) {
+        detail::queueResolved(utf8, guiTexelPos, resolve(spec, &pending, &library()), color)) {
         return;
     }
     if (spec.font_ != IRRender::kInvalidFontId) {
@@ -276,9 +426,9 @@ queue(std::string_view utf8, IRMath::ivec2 guiTexelPos, const TextSpec &spec, IR
     GuiText::dispatchGuiText(pending.latticeCommands_);
 }
 
-// Only opaque GUI fills may queue a cover; translucent fills would composite twice.
-inline void queueCover(const GuiRect &rect) {
-    auto &pending = screenQueue();
+// Only opaque GUI fills may queue a cover; translucent fills would composite
+// twice. A cover is queued only over an earlier run it overlaps.
+inline void queueCover(IRComponents::C_ScreenTextQueue &pending, const GuiRect &rect) {
     if (!pending.nativeEnabled_ || isEmpty(rect)) {
         return;
     }
@@ -299,6 +449,10 @@ inline void queueCover(const GuiRect &rect) {
             return;
         }
     }
+}
+
+inline void queueCover(const GuiRect &rect) {
+    queueCover(screenQueue(), rect);
 }
 
 } // namespace IRPrefab::Text
