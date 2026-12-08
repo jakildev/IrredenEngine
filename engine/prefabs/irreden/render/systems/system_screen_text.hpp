@@ -10,6 +10,7 @@ namespace IRSystem {
 
 template <> struct System<SCREEN_TEXT> {
     static constexpr Concurrency kConcurrency = Concurrency::MAIN_THREAD;
+    static constexpr std::size_t kInitialCapacity = 256;
 
     struct FrameData {
         IRMath::vec2 viewport_{};
@@ -26,7 +27,7 @@ template <> struct System<SCREEN_TEXT> {
     IRRender::VAO *quad_ = nullptr;
     IRComponents::C_FontLibrary *fonts_ = nullptr;
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    std::size_t capacity_ = 256;
+    std::size_t capacity_ = kInitialCapacity;
 
     void beginTick() {
         fonts_ = &IRPrefab::Text::library();
@@ -39,7 +40,6 @@ template <> struct System<SCREEN_TEXT> {
         if (queue.instances_.empty()) {
             return;
         }
-        IR_PROFILE_SCOPE("screenText");
         if (queue.nativeEnabled_) {
             draw(queue);
         }
@@ -120,7 +120,7 @@ template <> struct System<SCREEN_TEXT> {
         createNamedResource<Buffer>(
             "ScreenTextInstances",
             nullptr,
-            256 * sizeof(IRComponents::ScreenTextInstance),
+            kInitialCapacity * sizeof(IRComponents::ScreenTextInstance),
             BUFFER_STORAGE_DYNAMIC
         );
         createNamedResource<Buffer>(
