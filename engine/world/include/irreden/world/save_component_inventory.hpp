@@ -114,6 +114,7 @@
 #include <irreden/render/components/component_post_effects_state.hpp>
 #include <irreden/render/components/component_render_cache.hpp>
 #include <irreden/render/components/component_screen_space_marker.hpp>
+#include <irreden/render/components/component_screen_text_queue.hpp>
 #include <irreden/render/components/component_settings_menu.hpp>
 #include <irreden/render/components/component_splitter.hpp>
 #include <irreden/render/components/component_sprite.hpp>
@@ -212,6 +213,7 @@ IR_SAVE_OPT_OUT(IRComponents::C_Sprite)
 // Loaded font strikes and atlas pages own session-local GPU resources; setup
 // reloads them from their authored paths in each process.
 IR_SAVE_OPT_OUT(IRComponents::C_FontLibrary)
+IR_SAVE_OPT_OUT(IRComponents::C_ScreenTextQueue)
 
 // Class B — derived / rebuildable
 IR_SAVE_OPT_OUT(IRComponents::C_VoxelPool)
@@ -437,10 +439,9 @@ IR_SAVE_OPT_IN(IRComponents::C_MidiDevice, 1)
 IR_SAVE_OPT_IN(IRComponents::C_MidiDelay, 1)
 IR_SAVE_OPT_IN(IRComponents::C_MidiSourcePort, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TextSegment, 1)
-// Version 1 was the raw struct image, before the glyph-set size; version 2
-// had no voxel style. The render serializer owns both migrations and the
-// current layout.
-IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_TextStyle, 3)
+// Version 1 was the raw struct image; version 2 lacked the voxel style and
+// version 3 lacked native-font fields. The render serializer owns the migrations.
+IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_TextStyle, 4)
 IR_SAVE_OPT_IN(IRComponents::C_GuiPosition, 1)
 IR_SAVE_OPT_IN(IRComponents::C_GuiElement, 1)
 IR_SAVE_OPT_IN(IRComponents::C_GuiHoverState, 1)
@@ -578,6 +579,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_SpriteSheet,
     IRComponents::C_Sprite,
     IRComponents::C_FontLibrary,
+    IRComponents::C_ScreenTextQueue,
     IRComponents::C_VoxelPool,
     IRComponents::C_VoxelPoolTeardownHook,
     IRComponents::C_EntityCanvasTeardownHook,

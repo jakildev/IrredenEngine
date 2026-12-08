@@ -240,6 +240,15 @@
       }
     },
     {
+      "name": "native_text",
+      "demo_args": ["--native-text-sample"],
+      "shots": ["native_text_sample"],
+      "capture_offset": 0,
+      "structural": {
+        "native_text_sample": [{"metric": "native-text-exact", "max_errors": 0}]
+      }
+    },
+    {
       "name": "voxel_text",
       "demo_args": ["--voxel-text-sample"],
       "shots": ["voxel_text_sample"],

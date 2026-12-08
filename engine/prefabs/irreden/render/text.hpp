@@ -5,6 +5,12 @@
 #include <irreden/ir_profile.hpp>
 
 #include <irreden/render/components/component_font_library.hpp>
+#include <irreden/render/components/component_screen_text_queue.hpp>
+#include <irreden/render/components/component_text_style.hpp>
+#include <irreden/render/gui_canvas.hpp>
+#include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/native_text_layout.hpp>
+#include <irreden/render/text_metrics.hpp>
 
 #include <filesystem>
 #include <string>
@@ -81,6 +87,169 @@ strike(IRRender::FontId font, int pixelSize, IRRender::FontWeight weight) {
         }
     }
     return nullptr;
+}
+
+inline IRComponents::C_ScreenTextQueue &screenQueue() {
+    return IREntity::singleton<IRComponents::C_ScreenTextQueue>();
+}
+
+namespace detail {
+
+inline bool queueNative(
+    IRComponents::C_ScreenTextQueue &queue,
+    IRComponents::C_FontLibrary &fonts,
+    std::string_view text,
+    IRMath::ivec2 guiPosition,
+    const TextSpec &spec,
+    IRMath::Color color,
+    IRComponents::TextAlignH alignH = IRComponents::TextAlignH::LEFT,
+    IRComponents::TextAlignV alignV = IRComponents::TextAlignV::TOP,
+    IRMath::ivec2 box = IRMath::ivec2(0)
+) {
+    if (!queue.nativeEnabled_ || spec.font_ == IRRender::kInvalidFontId ||
+        spec.font_ > fonts.families_.size()) {
+        return false;
+    }
+    std::uint32_t strikeId = 1;
+    for (std::size_t family = 0; family + 1 < spec.font_; ++family) {
+        strikeId += static_cast<std::uint32_t>(fonts.families_[family].strikes_.size());
+    }
+    const IRRender::FontStrike *selected = nullptr;
+    for (const auto &candidate : fonts.families_[spec.font_ - 1].strikes_) {
+        if (candidate.pixelSize_ == spec.sizePx_ &&
+            candidate.weight_ == IRRender::FontWeight::REGULAR) {
+            selected = &candidate;
+            break;
+        }
+        ++strikeId;
+    }
+    if (selected == nullptr) {
+        return false;
+    }
+    const auto &strike = *selected;
+    const int wrap = spec.wrapWidth_ < 0 ? queue.canvasSize_.x - guiPosition.x : spec.wrapWidth_;
+    const int wrapPx = static_cast<int>(IRMath::floor(wrap * queue.texelScreenPx_.x));
+    const std::size_t first = queue.instances_.size();
+    const auto required = first + text.size();
+    if (required > queue.instances_.capacity()) {
+        queue.instances_.reserve(IRMath::max(required, queue.instances_.capacity() * 2));
+    }
+    const IRMath::ivec2 extent =
+        layoutNativeText(text, strike, wrapPx, [&](const auto &glyph, auto pos) {
+            if (glyph.width_ == 0 || glyph.height_ == 0) {
+                return;
+            }
+            const IRRender::GlyphAtlasKey key{strikeId, glyph.codepoint_};
+            const auto *region = fonts.atlas_.find(key);
+            if (region == nullptr) {
+                region =
+                    &fonts.atlas_.insert(key, glyph.width_, glyph.height_, strike.bitmap(glyph));
+            }
+            queue.instances_.push_back(
+                {pos,
+                 {glyph.width_, glyph.height_},
+                 {region->x_, region->y_},
+                 {region->width_, region->height_},
+                 color.toPackedRGBA(),
+                 IRComponents::ScreenTextKind::GLYPH,
+                 1,
+                 static_cast<std::uint32_t>(region->page_)}
+            );
+        });
+    const IRMath::vec2 boxPx = IRMath::vec2(
+                                   box.x > 0 ? box.x : queue.canvasSize_.x,
+                                   box.y > 0 ? box.y : queue.canvasSize_.y
+                               ) *
+                               queue.texelScreenPx_;
+    IRMath::vec2 offset(0.0f);
+    if (alignH != IRComponents::TextAlignH::LEFT) {
+        offset.x =
+            (boxPx.x - extent.x) * (alignH == IRComponents::TextAlignH::CENTER ? 0.5f : 1.0f);
+    }
+    if (alignV != IRComponents::TextAlignV::TOP) {
+        offset.y =
+            (boxPx.y - extent.y) * (alignV == IRComponents::TextAlignV::CENTER ? 0.5f : 1.0f);
+    }
+    const IRMath::ivec2 origin = IRMath::ivec2(
+        IRMath::floor(
+            queue.canvasOriginPx_ + IRMath::vec2(guiPosition) * queue.texelScreenPx_ + offset +
+            IRMath::vec2(0.5f)
+        )
+    );
+    GuiRect bounds{};
+    for (std::size_t i = first; i < queue.instances_.size(); ++i) {
+        auto &instance = queue.instances_[i];
+        instance.origin_ += origin;
+        bounds = boundingBox(bounds, {instance.origin_, instance.size_});
+    }
+    if (!isEmpty(bounds)) {
+        queue.runBounds_.push_back(bounds);
+    }
+    return true;
+}
+
+inline void warnFallback(IRComponents::C_ScreenTextQueue &queue) {
+    if (!queue.warnedFallback_) {
+        IRE_LOG_WARN(
+            "Native text unavailable: using lattice LARGE (requires SCREEN_TEXT, screen GUI "
+            "composite and an exact font strike)"
+        );
+        queue.warnedFallback_ = true;
+    }
+}
+
+} // namespace detail
+
+// Queue after TEXT_TO_TRIXEL clears the GUI canvas and before SCREEN_TEXT.
+inline void
+queue(std::string_view utf8, IRMath::ivec2 guiTexelPos, const TextSpec &spec, IRMath::Color color) {
+    auto &pending = screenQueue();
+    if (detail::queueNative(pending, library(), utf8, guiTexelPos, spec, color)) {
+        return;
+    }
+    if (spec.font_ != IRRender::kInvalidFontId) {
+        detail::warnFallback(pending);
+    }
+    GuiText::queueGuiText(
+        pending.latticeCommands_,
+        utf8,
+        guiTexelPos,
+        pending.canvasSize_,
+        color,
+        spec.fontSize_,
+        IRComponents::TextAlignH::LEFT,
+        IRComponents::TextAlignV::TOP,
+        0,
+        0,
+        spec.wrapWidth_,
+        spec.font_ != IRRender::kInvalidFontId ? IRRender::TextSize::LARGE : spec.size_
+    );
+    GuiText::dispatchGuiText(pending.latticeCommands_);
+}
+
+// Only opaque GUI fills may queue a cover; translucent fills would composite twice.
+inline void queueCover(const GuiRect &rect) {
+    auto &pending = screenQueue();
+    if (!pending.nativeEnabled_ || isEmpty(rect)) {
+        return;
+    }
+    const IRMath::ivec2 lo = IRMath::ivec2(
+        IRMath::floor(pending.canvasOriginPx_ + IRMath::vec2(rect.pos_) * pending.texelScreenPx_)
+    );
+    const IRMath::ivec2 hi = IRMath::ivec2(
+        IRMath::ceil(
+            pending.canvasOriginPx_ + IRMath::vec2(rect.pos_ + rect.size_) * pending.texelScreenPx_
+        )
+    );
+    const GuiRect pixels{lo, hi - lo};
+    for (const GuiRect &run : pending.runBounds_) {
+        if (intersects(pixels, run)) {
+            pending.instances_.push_back(
+                {lo, hi - lo, {}, {}, 0, IRComponents::ScreenTextKind::COVER, 1, 0}
+            );
+            return;
+        }
+    }
 }
 
 } // namespace IRPrefab::Text

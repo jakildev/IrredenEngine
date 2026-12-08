@@ -121,6 +121,7 @@ add_executable(IrredenEngineTest
   render/entity_id_carrier_test.cpp
   render/fog_carrier_policy_test.cpp
   render/font_data_test.cpp
+  render/native_text_test.cpp
   render/font_maker_source_test.cpp
   render/fog_cross_section_test.cpp
   render/fog_ghost_policy_test.cpp

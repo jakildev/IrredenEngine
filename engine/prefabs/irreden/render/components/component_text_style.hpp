@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/render/trixel_font.hpp>
+#include <irreden/render/font_data.hpp>
 #include <irreden/render/voxel_text.hpp>
 
 namespace IRComponents {
@@ -19,6 +20,8 @@ struct C_TextStyle {
     int boxHeight_ = 0; // 0=canvas height, >0=explicit trixel height
     int fontSize_ = 2;  // output pixels per glyph-bitmap trixel (1=smallest, 2=normal)
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE; // glyph set; scaled by fontSize_
+    IRRender::FontId font_ = IRRender::kInvalidFontId;
+    int sizePx_ = 12;
     // voxel_.voxelSize_ > 0 draws isometric voxel letters (voxel_text.hpp)
     // coloured per face by faceColors_; color_, fontSize_, textSize_ and
     // wrapWidth_ then do not apply.

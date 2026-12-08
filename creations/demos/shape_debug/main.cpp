@@ -95,6 +95,7 @@
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/common/settings_registry.hpp>
@@ -649,6 +650,31 @@ constexpr IRVideo::AutoScreenshotShot kViewportLodSwapShots[] = {
 // the full character sheet as fontSize-1 free text, then a label, a button, a
 // slider with its readout, a checkbox and an open dropdown in that size.
 bool g_textSizeSample = false;
+bool g_nativeTextSample = false;
+constexpr IRVideo::AutoScreenshotShot kNativeTextSampleShots[] = {
+    {1.0f, vec2(0, 0), 0.0f, "native_text_sample"},
+};
+
+void queueNativeTextSampleCover(IRRender::RectFillScratch &scratch) {
+    auto &canvas = IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
+    const ivec2 origin = canvas.size_ / 2 + ivec2(-80, 40);
+    const IRPrefab::GuiRect cover{origin - ivec2(2), ivec2(100, 30)};
+    IRRender::fillRect(
+        canvas,
+        cover.pos_,
+        cover.size_,
+        Color{40, 60, 80, 255},
+        IRRender::kWidgetBackgroundDistance,
+        scratch
+    );
+    IRPrefab::Text::queueCover(cover);
+    IRPrefab::Text::queue(
+        "After gj 09",
+        origin + ivec2(1),
+        {.font_ = IRPrefab::Text::builtinFont(), .sizePx_ = 12},
+        Color{20, 255, 80, 255}
+    );
+}
 ivec2 g_requestedFramebufferSize{0};
 constexpr IRVideo::AutoScreenshotShot kTextSizeSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "text_size_sample"},
@@ -1904,6 +1930,10 @@ void registerCliArgs() {
         "sheet and one of each text widget per size, over an empty world"
     );
     args.flag(
+        "--native-text-sample",
+        "Draw exact 12/24 px BDF strikes and an opaque-cover ordering fixture"
+    );
+    args.flag(
         "--voxel-text-sample",
         "Replace the scene + capture table with isometric voxel GUI text in each facing and "
         "face-colour style, over an empty world"
@@ -2009,6 +2039,7 @@ void readCliArgs() {
     g_lodZoomProfile = args.getFlag("--lod-zoom-profile");
     g_viewportPortrait = args.getFlag("--viewport-portrait");
     g_textSizeSample = args.getFlag("--text-size-sample");
+    g_nativeTextSample = args.getFlag("--native-text-sample");
     g_voxelTextSample = args.getFlag("--voxel-text-sample");
     g_canvasImageSample = args.getFlag("--canvas-image-sample");
     g_canvasImagePan = args.getFlag("--canvas-image-pan");
@@ -4715,6 +4746,16 @@ void initSystems() {
     // default and an empty gui canvas composites to nothing, so `--auto-screenshot`
     // captures stay byte-identical.
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    if (g_nativeTextSample) {
+        auto scratch = std::make_unique<IRRender::RectFillScratch>();
+        const auto system = IRSystem::createSystem<C_GuiCanvas>(
+            "NativeTextSampleCover",
+            [](const C_GuiCanvas &) {},
+            [params = scratch.get()]() { queueNativeTextSampleCover(*params); }
+        );
+        IRSystem::setSystemParams(system, std::move(scratch));
+        renderPipeline.push_back(system);
+    }
     // Player-facing frame-rate HUD, F3, bottom-right; ahead of the help
     // overlay so an open command list paints over everything else.
     renderPipeline.splice(renderPipeline.end(), IRPrefab::PerfHud::systems());
@@ -4736,6 +4777,7 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
+            IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
         }
     );
     if (g_gatherFilterFixture || g_lodZoomProfile) {
@@ -5482,6 +5524,8 @@ void initSystems() {
             IRVideo::setAutoScreenshotShots(cfg, kViewportLodSwapShots);
         } else if (g_viewportPortrait) {
             IRVideo::setAutoScreenshotShots(cfg, kViewportPortraitShots);
+        } else if (g_nativeTextSample) {
+            IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
         } else if (g_textSizeSample) {
             IRVideo::setAutoScreenshotShots(cfg, kTextSizeSampleShots);
         } else if (g_voxelTextSample) {
@@ -6876,6 +6920,27 @@ void initEntities() {
     if (g_shadowFootprintProbe) {
         IR_LOG_INFO("--- Shape shadow-footprint probe scene ---");
         initShadowFootprintProbeScene();
+        return;
+    }
+    if (g_nativeTextSample) {
+        const auto font = IRPrefab::Text::builtinFont();
+        IR_ASSERT(font != 0, "Native text sample requires the bundled font");
+        const ivec2 center =
+            IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui")).size_ / 2;
+        const auto add = [&](const char *text, ivec2 pos, int size) {
+            C_TextStyle style;
+            style.font_ = font;
+            style.sizePx_ = size;
+            IREntity::createEntity(
+                C_TextSegment{text},
+                C_GuiPosition{pos.x, pos.y},
+                C_GuiElement{},
+                style
+            );
+        };
+        add("Agjp 0159 ->", center + ivec2(-80, -80), 12);
+        add("Agjp 0159 ->", center + ivec2(-80, -40), 24);
+        add("HIDDEN BEFORE", center + ivec2(-80, 40), 24);
         return;
     }
     if (g_textSizeSample) {

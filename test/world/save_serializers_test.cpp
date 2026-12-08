@@ -888,6 +888,22 @@ TEST(SaveSerializers, TextStyleRoundTripsTheVoxelStyle) {
     expectTruncationIsRecoverable(style);
 }
 
+TEST(SaveSerializers, TextStyleNativeFieldsRoundTripAndMigrate) {
+    C_TextStyle style;
+    style.font_ = 7;
+    style.sizePx_ = 24;
+    const C_TextStyle restored = roundTrip(style);
+    EXPECT_EQ(restored.font_, 7u);
+    EXPECT_EQ(restored.sizePx_, 24);
+    expectTruncationIsRecoverable(style);
+    auto bytes = serialize(style);
+    bytes.resize(bytes.size() - 8);
+    const auto old = migrate<C_TextStyle>(3, bytes);
+    ASSERT_TRUE(old.ok()) << old.status_.message_;
+    EXPECT_EQ(old.value_.font_, 0u);
+    EXPECT_EQ(old.value_.sizePx_, 12);
+}
+
 TEST(SaveSerializers, TextStyleRejectsAnOutOfRangeVoxelStyle) {
     const C_TextStyle style = C_TextStyle::voxel(IRRender::VoxelFaceColors{}, 2);
     // The text-size byte ends the flat fields at 22; voxel size (4 bytes),
@@ -911,6 +927,16 @@ TEST(SaveSerializers, TextStyleRejectsAnOutOfRangeVoxelStyle) {
     }
 }
 
+TEST(SaveSerializers, TextStyleRejectsNonpositiveNativeSize) {
+    auto bytes = serialize(C_TextStyle{});
+    std::fill(bytes.end() - 4, bytes.end(), 0);
+    const auto invalid = deserialize<C_TextStyle>(bytes);
+    EXPECT_FALSE(invalid.ok());
+    C_TextStyle style;
+    style.sizePx_ = 0;
+    EXPECT_THROW(serialize(style), std::runtime_error);
+}
+
 TEST(SaveSerializers, TextStyleVersionTwoReadsAsFlatText) {
     const C_TextStyle style{
         IRMath::Color{10, 20, 30, 40},
@@ -925,7 +951,7 @@ TEST(SaveSerializers, TextStyleVersionTwoReadsAsFlatText) {
     std::vector<std::uint8_t> bytes = serialize(style);
     // Version 2 is the current record without the voxel style.
     constexpr std::size_t kVoxelStyleBytes = 4 + 4 + 1 + 3 * 4;
-    bytes.resize(bytes.size() - kVoxelStyleBytes);
+    bytes.resize(bytes.size() - kVoxelStyleBytes - 8);
     const IRAsset::Result<C_TextStyle> restored = migrate<C_TextStyle>(2, bytes);
     ASSERT_TRUE(restored.ok()) << restored.status_.message_;
     EXPECT_EQ(restored.value_.color_.blue_, 30);
@@ -1008,7 +1034,7 @@ TEST(SaveSerializers, TextStyleV1MigrationPreservesEveryFieldAndReadsLarge) {
     IRAsset::MemoryBinaryWriter writer;
     writer.writeBytes(&old, sizeof(old));
 
-    ASSERT_EQ(IRWorld::SaveMigration<C_TextStyle>::migrators().size(), 2u);
+    ASSERT_EQ(IRWorld::SaveMigration<C_TextStyle>::migrators().size(), 3u);
     const IRAsset::Result<C_TextStyle> restored = migrate<C_TextStyle>(1u, writer.buffer());
     ASSERT_TRUE(restored.ok()) << restored.status_.message_;
     EXPECT_EQ(restored.value_.color_.red_, 1);
@@ -1020,7 +1046,7 @@ TEST(SaveSerializers, TextStyleV1MigrationPreservesEveryFieldAndReadsLarge) {
     EXPECT_EQ(restored.value_.boxHeight_, 30);
     EXPECT_EQ(restored.value_.fontSize_, 1);
     EXPECT_EQ(restored.value_.textSize_, IRRender::TextSize::LARGE);
-    EXPECT_EQ(IRWorld::saveVersion<C_TextStyle>(), 3u);
+    EXPECT_EQ(IRWorld::saveVersion<C_TextStyle>(), 4u);
 }
 
 TEST(SaveSerializers, TextStyleV1MigrationRejectsAnOutOfRangeAlignment) {
