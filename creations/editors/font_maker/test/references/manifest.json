@@ -8,7 +8,8 @@
     "sample_screen_scale1",
     "sample_screen_scale2",
     "sample_pixelated_scale1",
-    "sample_pixelated_scale2"
+    "sample_pixelated_scale2",
+    "sample_bdf_scale1"
   ],
   "thresholds": {
     "per_pixel_tol": 8,
@@ -16,5 +17,5 @@
     "max_delta": 64,
     "psnr_db": 35.0
   },
-  "notes": "Shot order mirrors kSampleShots in main.cpp: the sample strip with an unsaved edit to E, through the screen and pixelated composites at gui_scale 1 and 2. The session's sample_preview predicate gates lit LARGE and SMALL sample texels and the edited strip differing from its unedited control."
+  "notes": "Shot order mirrors kSampleShots in main.cpp: the sample strip with an unsaved edit to E, through the screen and pixelated composites at gui_scale 1 and 2, then the Irreden Mono 6x12 strike with an unsaved edit to E, its sample drawn by the screen text pass at gui_scale 1. The session's sample_preview predicate gates lit LARGE and SMALL sample texels and the edited strip differing from its unedited control; bdf_sample_preview gates native glyph instances queued from a current preview font that differs from the strike file."
 }

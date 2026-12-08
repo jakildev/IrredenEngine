@@ -22,6 +22,15 @@ inline IRComponents::C_FontLibrary &library() {
     return IREntity::singleton<IRComponents::C_FontLibrary>();
 }
 
+// Registers an in-memory family under no path. Every call is a new font,
+// because atlas regions are never rewritten: to show changed glyphs, register
+// the changed family again and draw with the new id.
+inline IRRender::FontId addFont(IRRender::FontFamily family) {
+    auto &fontLibrary = library();
+    fontLibrary.families_.push_back(std::move(family));
+    return static_cast<IRRender::FontId>(fontLibrary.families_.size());
+}
+
 inline IRRender::FontId loadFont(std::string_view path, std::string &error) {
     error.clear();
     auto &fontLibrary = library();
@@ -52,8 +61,7 @@ inline IRRender::FontId loadFont(std::string_view path, std::string &error) {
         return IRRender::kInvalidFontId;
     }
 
-    fontLibrary.families_.push_back(std::move(family));
-    const IRRender::FontId id = static_cast<IRRender::FontId>(fontLibrary.families_.size());
+    const IRRender::FontId id = addFont(std::move(family));
     fontLibrary.paths_.emplace(pathString, id);
     return id;
 }

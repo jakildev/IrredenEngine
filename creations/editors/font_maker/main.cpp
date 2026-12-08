@@ -12,12 +12,15 @@
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_widget_input.hpp>
+#include <irreden/render/systems/system_widget_apply_dropdown.hpp>
 #include <irreden/render/systems/system_widget_apply_text_input.hpp>
 #include <irreden/render/systems/system_widget_render_panel.hpp>
 #include <irreden/render/systems/system_widget_render_label.hpp>
 #include <irreden/render/systems/system_widget_render_button.hpp>
 #include <irreden/render/systems/system_widget_render_text_input.hpp>
+#include <irreden/render/systems/system_widget_render_dropdown.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
@@ -50,15 +53,23 @@ FontMaker::App g_app;
 // Scripted sessions selected by --font-maker-test. Each drives the editor
 // through injected clicks and direct model mutations and asserts what the
 // editor drew and reports.
-enum class Session { NONE, TABLE, EDIT, SAMPLE };
+enum class Session { NONE, TABLE, EDIT, SAMPLE, BDF_TABLE, BDF_EDIT };
 Session g_session = Session::NONE;
 int g_setupShot = -1;
 std::uint64_t g_previewBaseline = 0;
 IRPrefab::GuiTest::LatchState g_latch;
 
 constexpr const char *kSampleText = "HELLO, WORLD 2468?";
+// One Space, so a toggled Space pixel changes exactly one preview pixel.
+constexpr const char *kOneSpaceText = "HELLO WORLD";
 constexpr int kToggleCol = 2;
 constexpr int kToggleRow = 5;
+// The strike the BDF sessions edit: 106 glyphs, every one in a full-cell BBX.
+constexpr const char *kTestStrikeLabel = "MONO 6X12";
+constexpr int kTestStrikeGlyphs = 106;
+// LATIN SMALL LETTER E WITH ACUTE, which the strike lacks.
+constexpr const char *kAddedText = "\xC3\xA9";
+constexpr char32_t kAddedCodepoint = 0xE9;
 
 GuiInputEvent g_selectEvents[] = {
     {1, GuiInputEvent::Type::MOVE, {}, {}, IRInput::kNullButton},
@@ -66,6 +77,11 @@ GuiInputEvent g_selectEvents[] = {
     {3, GuiInputEvent::Type::RELEASE, {}, {}, IRInput::kMouseButtonLeft},
 };
 GuiInputEvent g_toggleEvents[] = {
+    {1, GuiInputEvent::Type::MOVE, {}, {}, IRInput::kNullButton},
+    {2, GuiInputEvent::Type::PRESS, {}, {}, IRInput::kMouseButtonLeft},
+    {3, GuiInputEvent::Type::RELEASE, {}, {}, IRInput::kMouseButtonLeft},
+};
+GuiInputEvent g_addEvents[] = {
     {1, GuiInputEvent::Type::MOVE, {}, {}, IRInput::kNullButton},
     {2, GuiInputEvent::Type::PRESS, {}, {}, IRInput::kMouseButtonLeft},
     {3, GuiInputEvent::Type::RELEASE, {}, {}, IRInput::kMouseButtonLeft},
@@ -104,6 +120,19 @@ constexpr IRVideo::GuiTestShot kSampleShots[] = {
     shot("sample_screen_scale2"),
     shot("sample_pixelated_scale1"),
     shot("sample_pixelated_scale2"),
+    shot("sample_bdf_scale1"),
+};
+
+const IRVideo::GuiTestShot kBdfTableShots[] = {
+    shot("bdf_table_6x12"),
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "bdf_table_add_glyph"}, g_addEvents, 3},
+};
+
+const IRVideo::GuiTestShot kBdfEditShots[] = {
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "bdf_select_space"}, g_selectEvents, 3},
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "bdf_toggle_pixel"}, g_toggleEvents, 3},
+    shot("bdf_duplicate"),
+    shot("bdf_blank"),
 };
 
 std::span<const IRVideo::GuiTestShot> sessionShots() {
@@ -114,6 +143,10 @@ std::span<const IRVideo::GuiTestShot> sessionShots() {
         return kEditShots;
     case Session::SAMPLE:
         return kSampleShots;
+    case Session::BDF_TABLE:
+        return kBdfTableShots;
+    case Session::BDF_EDIT:
+        return kBdfEditShots;
     case Session::NONE:
         break;
     }
@@ -319,6 +352,214 @@ bool samplePreview(const void *context, std::string &actual) {
            stats.largeHash_ != g_previewBaseline;
 }
 
+// --- BDF strike predicates ----------------------------------------------------
+
+int strikeSlot(const char *label) {
+    const std::vector<std::string> labels = g_app.editor_.pickerLabels();
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        if (labels[i] == label) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+std::string activeStrikeLabel() {
+    return g_app.editor_.strikeActive() ? g_app.editor_.activeStrike().label_ : "-";
+}
+
+IRMath::Color drawnColor(const FontMaker::LatticeImage &image, IRMath::ivec2 texel) {
+    if (!image.contains(texel)) {
+        return IRMath::Color{0, 0, 0, 0};
+    }
+    const IRMath::ivec2 local = texel - image.origin_;
+    return image.colors_[static_cast<std::size_t>(local.y * image.size_.x + local.x)];
+}
+
+bool sameColor(IRMath::Color a, IRMath::Color b) {
+    return a.toPackedRGBA() == b.toPackedRGBA();
+}
+
+bool strikeCells(const void *context, std::string &actual) {
+    const int expected = *static_cast<const int *>(context);
+    const Editor &editor = g_app.editor_;
+    const int count =
+        editor.strikeActive() ? static_cast<int>(editor.activeStrike().glyphs_.size()) : -1;
+    const int shown = IRPrefab::Widget::dropdownSelectedIndex(g_app.widgets_.picker_);
+    actual = "strike=" + activeStrikeLabel() + " cells=" + std::to_string(count) +
+             " picker=" + std::to_string(shown) + " active=" + std::to_string(editor.active_);
+    return count == expected && shown == editor.active_;
+}
+
+bool latticeControlsHidden(const void *, std::string &actual) {
+    const bool composite = IRPrefab::Widget::isVisible(g_app.widgets_.composite_);
+    const bool add = IRPrefab::Widget::isVisible(g_app.widgets_.addGlyph_);
+    const bool pixelated = IRPrefab::GuiCanvas::isPixelated();
+    actual = "composite_visible=" + std::to_string(composite) +
+             " add_visible=" + std::to_string(add) + " pixelated=" + std::to_string(pixelated);
+    return !composite && add && !pixelated;
+}
+
+struct StrikeCellExpect {
+    char32_t codepoint_;
+    GlyphState state_;
+    bool added_;
+};
+
+// The glyph's state and its table cell drawn where a click selects it.
+bool strikeCellState(const void *context, std::string &actual) {
+    const auto &expect = *static_cast<const StrikeCellExpect *>(context);
+    const Editor &editor = g_app.editor_;
+    if (!editor.strikeActive()) {
+        actual = "no strike active";
+        return false;
+    }
+    const FontMaker::StrikeSet &strike = editor.activeStrike();
+    const int index = strike.find(expect.codepoint_);
+    const GlyphState state = strike.state(index);
+    const bool added = index >= 0 && strike.glyphs_[index].added_;
+    const IRMath::ivec2 cell =
+        FontMaker::strikeCellOrigin(g_app.layout_, index, g_app.tableScroll_) + IRMath::ivec2(1);
+    const int drawn = g_app.frame_.table_.ownerAt(cell);
+    actual = "char=" + FontMaker::codepointText(expect.codepoint_) +
+             " index=" + std::to_string(index) + " state=" + FontMaker::glyphStateName(state) +
+             " added=" + std::to_string(added) + " cell_owner=" + std::to_string(drawn);
+    return index >= 0 && state == expect.state_ && added == expect.added_ && drawn == index;
+}
+
+bool selectedCodepoint(const void *context, std::string &actual) {
+    const char32_t expected = *static_cast<const char32_t *>(context);
+    actual = "selected=" + FontMaker::codepointText(g_app.editor_.selectedCodepoint_);
+    return g_app.editor_.strikeActive() && g_app.editor_.selectedCodepoint_ == expected;
+}
+
+// Every working bit that differs from the strike file, as "U+XXXX@x,y" in
+// cell pixels.
+std::vector<std::string> changedStrikeBits() {
+    const FontMaker::StrikeSet &strike = g_app.editor_.activeStrike();
+    std::vector<std::string> changed;
+    for (int i = 0; i < static_cast<int>(strike.glyphs_.size()); ++i) {
+        const FontMaker::BdfGlyph *block = strike.sourceGlyph(i);
+        const FontMaker::StrikeGlyph &glyph = strike.glyphs_[i];
+        for (int row = 0; block != nullptr && row < glyph.height_; ++row) {
+            for (int col = 0; col < glyph.width_; ++col) {
+                const std::size_t bit = static_cast<std::size_t>(row * glyph.width_ + col);
+                if (glyph.bits_[bit] != block->bits_[bit]) {
+                    const IRMath::ivec2 cell = strike.cellPixel(glyph, col, row);
+                    changed.push_back(
+                        FontMaker::detail::codepointName(glyph.codepoint_) + "@" +
+                        std::to_string(cell.x) + "," + std::to_string(cell.y)
+                    );
+                }
+            }
+        }
+    }
+    return changed;
+}
+
+bool oneStrikeBitChanged(const void *, std::string &actual) {
+    if (!g_app.editor_.strikeActive()) {
+        actual = "no strike active";
+        return false;
+    }
+    const std::vector<std::string> changed = changedStrikeBits();
+    actual = "changed_bits=" + std::to_string(changed.size());
+    for (const std::string &bit : changed) {
+        actual += " " + bit;
+    }
+    const IRMath::ivec2 aim =
+        FontMaker::strikeGridAimTexel(g_app.layout_, IRMath::ivec2(kToggleCol, kToggleRow));
+    const bool lit = sameColor(drawnColor(g_app.frame_.grid_, aim), FontMaker::kGlyphColor);
+    actual += lit ? " grid=lit" : " grid=unlit";
+    const std::string expected =
+        "U+0020@" + std::to_string(kToggleCol) + "," + std::to_string(kToggleRow);
+    return changed.size() == 1 && changed[0] == expected && lit;
+}
+
+// Pixels where the sample text drawn with the registered preview font
+// differs from the same text drawn with the strike file as the engine loads
+// it; -1 when either cannot be drawn.
+int previewDiffPixels(std::string &detail) {
+    const FontMaker::StrikeSet &strike = g_app.editor_.activeStrike();
+    const IRRender::FontStrike *shown = IRPrefab::Text::strike(
+        g_app.preview_.font_,
+        strike.source_.pixelSize_,
+        IRRender::FontWeight::REGULAR
+    );
+    const auto saved = IRRender::loadBdf(strike.path_);
+    if (shown == nullptr || !saved) {
+        detail = shown == nullptr ? "no preview font" : saved.error();
+        return -1;
+    }
+    const std::string &text = IRPrefab::Widget::textInputValue(g_app.widgets_.sampleText_);
+    const FontMaker::CoverageImage now = FontMaker::rasterStrikeRun(*shown, text);
+    const FontMaker::CoverageImage before = FontMaker::rasterStrikeRun(*saved, text);
+    if (now.size_ != before.size_) {
+        detail = "run sizes differ";
+        return -1;
+    }
+    int differing = 0;
+    for (std::size_t i = 0; i < now.coverage_.size(); ++i) {
+        differing += now.coverage_[i] != before.coverage_[i] ? 1 : 0;
+    }
+    return differing;
+}
+
+// The preview is current, drew native glyphs, and differs from the saved
+// strike in exactly `expected` pixels (any positive number for -1).
+bool strikePreview(const void *context, std::string &actual) {
+    const int expected = *static_cast<const int *>(context);
+    if (!g_app.editor_.strikeActive()) {
+        actual = "no strike active";
+        return false;
+    }
+    const FontMaker::StrikeSet &strike = g_app.editor_.activeStrike();
+    const bool current = g_app.preview_.slot_ == g_app.editor_.active_ &&
+                         g_app.preview_.revision_ == strike.revision_;
+    std::string detail;
+    const int differing = previewDiffPixels(detail);
+    actual = "instances=" + std::to_string(g_app.frame_.previewInstances_) +
+             " current=" + std::to_string(current) + " diff_pixels=" + std::to_string(differing) +
+             " gui_scale=" + std::to_string(IRRender::getGuiScale()) +
+             " pixelated=" + std::to_string(IRPrefab::GuiCanvas::isPixelated()) +
+             (detail.empty() ? "" : " " + detail);
+    const bool diffOk = expected < 0 ? differing > 0 : differing == expected;
+    return g_app.frame_.previewInstances_ > 0 && current && diffOk &&
+           !IRPrefab::GuiCanvas::isPixelated();
+}
+
+struct StrikeFindingExpect {
+    char32_t selected_;
+    char32_t duplicateOf_;
+};
+
+// The selected glyph's finding (a duplicate of `duplicateOf_`, or blank when
+// that is 0) on the info line and as its table cell's finding bar.
+bool strikeFinding(const void *context, std::string &actual) {
+    const auto &expect = *static_cast<const StrikeFindingExpect *>(context);
+    const FontMaker::Frame &frame = g_app.frame_;
+    actual = "selected=" + FontMaker::codepointText(g_app.editor_.selectedCodepoint_) +
+             " blank=" + std::to_string(frame.strikeBlank_) + " duplicate_of=";
+    for (char32_t c : frame.strikeDuplicates_) {
+        actual += FontMaker::codepointText(c) + ";";
+    }
+    if (!g_app.editor_.strikeActive()) {
+        return false;
+    }
+    const int index = g_app.editor_.activeStrike().find(expect.selected_);
+    const IRMath::ivec2 bar =
+        FontMaker::strikeCellOrigin(g_app.layout_, index, g_app.tableScroll_) +
+        IRMath::ivec2(1, g_app.layout_.strikeCell_.y - 3);
+    const bool flagged = sameColor(drawnColor(frame.table_, bar), FontMaker::kFlagColor);
+    actual += flagged ? " cell=flagged" : " cell=unflagged";
+    const bool finding = expect.duplicateOf_ == 0
+                             ? frame.strikeBlank_ && frame.strikeDuplicates_.empty()
+                             : frame.strikeDuplicates_.size() == 1 &&
+                                   frame.strikeDuplicates_[0] == expect.duplicateOf_ &&
+                                   !frame.strikeBlank_;
+    return g_app.editor_.selectedCodepoint_ == expect.selected_ && finding && flagged;
+}
+
 using IRPrefab::GuiTest::Assertion;
 using IRPrefab::GuiTest::predicate;
 
@@ -358,6 +599,43 @@ const Assertion kSample[][1] = {
     {predicate(&samplePreview, &kDisplay[3], "sample_preview")},
 };
 
+constexpr int kTestStrikeCells = kTestStrikeGlyphs;
+constexpr int kAddedStrikeCells = kTestStrikeGlyphs + 1;
+constexpr int kOnePreviewPixel = 1;
+constexpr int kAnyPreviewPixels = -1;
+constexpr StrikeCellExpect kStrikeSpaceEmpty{U' ', GlyphState::EMPTY, false};
+constexpr StrikeCellExpect kStrikeAddedEmpty{kAddedCodepoint, GlyphState::EMPTY, true};
+constexpr char32_t kSpaceCodepoint = U' ';
+constexpr StrikeFindingExpect kStrikeDuplicate{U'A', U'B'};
+constexpr StrikeFindingExpect kStrikeBlank{U'C', 0};
+
+const Assertion kSampleBdf[] = {
+    predicate(&strikePreview, &kAnyPreviewPixels, "bdf_sample_preview"),
+};
+const Assertion kBdfTable[] = {
+    predicate(&strikeCells, &kTestStrikeCells, "strike_cells"),
+    predicate(&strikeCellState, &kStrikeSpaceEmpty, "space_state"),
+    predicate(&latticeControlsHidden, nullptr, "lattice_controls_hidden"),
+};
+const Assertion kBdfAdd[] = {
+    predicate(&strikeCells, &kAddedStrikeCells, "strike_cells"),
+    predicate(&strikeCellState, &kStrikeAddedEmpty, "added_state"),
+    predicate(&selectedCodepoint, &kAddedCodepoint, "added_selected"),
+};
+const Assertion kBdfSelect[] = {
+    predicate(&selectedCodepoint, &kSpaceCodepoint, "selected_space"),
+};
+const Assertion kBdfToggle[] = {
+    predicate(&oneStrikeBitChanged, nullptr, "one_working_bit"),
+    predicate(&strikePreview, &kOnePreviewPixel, "one_preview_pixel"),
+};
+const Assertion kBdfDuplicate[] = {
+    predicate(&strikeFinding, &kStrikeDuplicate, "duplicate_bitmap"),
+};
+const Assertion kBdfBlank[] = {
+    predicate(&strikeFinding, &kStrikeBlank, "blank_glyph"),
+};
+
 // --- Per-shot setup --------------------------------------------------------
 
 fs::path shippedHeader(const char *file) {
@@ -387,6 +665,22 @@ void setGlyphRows(char c, std::initializer_list<const char *> rows) {
     std::size_t row = 0;
     for (const char *pattern : rows) {
         set.working_[glyph][row++] = IRRender::detail::packGlyphRow(pattern, set.source_.width_);
+    }
+}
+
+void selectTestStrike() {
+    g_app.editor_.select(strikeSlot(kTestStrikeLabel));
+}
+
+// Lights cell pixel (x, y) of the active strike's glyph for `codepoint`.
+void setStrikeGlyph(char32_t codepoint, int x, int y) {
+    FontMaker::StrikeSet &strike = g_app.editor_.activeStrike();
+    const int index = strike.find(codepoint);
+    g_app.editor_.selectedCodepoint_ = codepoint;
+    const FontMaker::StrikeGlyph &glyph = strike.glyphs_[index];
+    const IRMath::ivec2 pixel = strike.bitmapPixel(glyph, IRMath::ivec2(x, y));
+    if (glyph.bits_[static_cast<std::size_t>(pixel.y * glyph.width_ + pixel.x)] == 0) {
+        strike.toggle(index, IRMath::ivec2(x, y));
     }
 }
 
@@ -444,8 +738,38 @@ void setupShot(int shotIndex) {
                  "XXXXXX"}
             );
         }
-        IRRender::setGuiScale(kDisplay[shotIndex].guiScale_);
-        IRPrefab::GuiCanvas::setPixelated(kDisplay[shotIndex].pixelated_);
+        if (shotIndex < static_cast<int>(std::size(kDisplay))) {
+            IRRender::setGuiScale(kDisplay[shotIndex].guiScale_);
+            IRPrefab::GuiCanvas::setPixelated(kDisplay[shotIndex].pixelated_);
+        } else {
+            IRRender::setGuiScale(1);
+            IRPrefab::GuiCanvas::setPixelated(false);
+            selectTestStrike();
+            setStrikeGlyph(U'E', 2, 6);
+        }
+    } else if (g_session == Session::BDF_TABLE) {
+        if (shotIndex == 0) {
+            selectTestStrike();
+        } else if (shotIndex == 1) {
+            IRPrefab::Widget::setTextInputValue(g_app.widgets_.addText_, kAddedText);
+        }
+    } else if (g_session == Session::BDF_EDIT) {
+        if (shotIndex == 0) {
+            selectTestStrike();
+            editor.selectedCodepoint_ = U'A';
+            IRPrefab::Widget::setTextInputValue(g_app.widgets_.sampleText_, kOneSpaceText);
+        } else if (shotIndex == 2) {
+            FontMaker::StrikeSet &strike = editor.activeStrike();
+            editor.selectedCodepoint_ = U'A';
+            strike.glyphs_[strike.find(U'A')].bits_ = strike.glyphs_[strike.find(U'B')].bits_;
+            ++strike.revision_;
+        } else if (shotIndex == 3) {
+            FontMaker::StrikeSet &strike = editor.activeStrike();
+            editor.selectedCodepoint_ = U'C';
+            std::vector<std::uint8_t> &bits = strike.glyphs_[strike.find(U'C')].bits_;
+            std::fill(bits.begin(), bits.end(), 0);
+            ++strike.revision_;
+        }
     }
 }
 
@@ -461,6 +785,23 @@ void onAssertFrame(int shotIndex, bool isCaptureFrame) {
                 FontMaker::kTableCell / 2
         );
         aimClick(g_toggleEvents, FontMaker::gridAimTexel(g_app.layout_, kToggleCol, kToggleRow));
+    } else if (g_session == Session::BDF_EDIT && g_app.editor_.strikeActive()) {
+        const int space = g_app.editor_.activeStrike().find(U' ');
+        aimClick(
+            g_selectEvents,
+            FontMaker::strikeCellOrigin(g_app.layout_, space, g_app.tableScroll_) +
+                g_app.layout_.strikeCell_ / 2
+        );
+        aimClick(
+            g_toggleEvents,
+            FontMaker::strikeGridAimTexel(g_app.layout_, IRMath::ivec2(kToggleCol, kToggleRow))
+        );
+    } else if (g_session == Session::BDF_TABLE) {
+        aimClick(
+            g_addEvents,
+            IREntity::getComponent<IRComponents::C_GuiPosition>(g_app.widgets_.addGlyph_).pos_ +
+                IREntity::getComponent<IRComponents::C_Widget>(g_app.widgets_.addGlyph_).size_ / 2
+        );
     }
 
     const Assertion *assertions = nullptr;
@@ -494,7 +835,32 @@ void onAssertFrame(int shotIndex, bool isCaptureFrame) {
             break;
         }
     } else if (g_session == Session::SAMPLE) {
-        use(kSample[shotIndex]);
+        if (shotIndex < static_cast<int>(std::size(kSample))) {
+            use(kSample[shotIndex]);
+        } else {
+            use(kSampleBdf);
+        }
+    } else if (g_session == Session::BDF_TABLE) {
+        if (shotIndex == 0) {
+            use(kBdfTable);
+        } else {
+            use(kBdfAdd);
+        }
+    } else if (g_session == Session::BDF_EDIT) {
+        switch (shotIndex) {
+        case 0:
+            use(kBdfSelect);
+            break;
+        case 1:
+            use(kBdfToggle);
+            break;
+        case 2:
+            use(kBdfDuplicate);
+            break;
+        default:
+            use(kBdfBlank);
+            break;
+        }
     }
     IRPrefab::GuiTest::onFrame(
         g_latch,
@@ -516,6 +882,12 @@ Session sessionFromName(const std::string &name) {
     if (name == "sample") {
         return Session::SAMPLE;
     }
+    if (name == "bdf-table") {
+        return Session::BDF_TABLE;
+    }
+    if (name == "bdf-edit") {
+        return Session::BDF_EDIT;
+    }
     return Session::NONE;
 }
 
@@ -531,10 +903,17 @@ int main(int argc, char **argv) {
         "make<Prefix>Glyph literals, a get<Prefix>Glyph switch) in the slot its prefix selects",
         ""
     );
+    IREngine::args().string(
+        "--font",
+        "open this BDF strike, or every strike of this .irfont family, after the Irreden Mono "
+        "strikes, and start on it",
+        ""
+    );
     IREngine::args().enumValue(
         "--font-maker-test",
-        "scripted GUI-test session: none | table | edit | sample (needs --auto-screenshot)",
-        {"none", "table", "edit", "sample"},
+        "scripted GUI-test session: none | table | edit | sample | bdf-table | bdf-edit (needs "
+        "--auto-screenshot)",
+        {"none", "table", "edit", "sample", "bdf-table", "bdf-edit"},
         "none"
     );
     IREngine::init(argc, argv);
@@ -546,6 +925,14 @@ int main(int argc, char **argv) {
     const std::string custom = IREngine::args().getString("--font-header");
     if (!custom.empty()) {
         editor.openHeader(fs::absolute(custom), true);
+    }
+    editor.openStrikes(FONT_MAKER_SHIPPED_FAMILY, "MONO");
+    const std::string font = IREngine::args().getString("--font");
+    if (!font.empty()) {
+        const int slot = editor.openStrikes(fs::absolute(font), "FONT");
+        if (slot >= 0) {
+            editor.select(slot);
+        }
     }
 
     FontMaker::createWidgets(g_app);
@@ -562,6 +949,7 @@ void initSystems(int warmupFrames) {
             IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
             IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
             IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
+            IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>(),
             IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>(),
         }
     );
@@ -579,11 +967,14 @@ void initSystems(int warmupFrames) {
         IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>(),
         IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>(),
         FontMaker::createRenderSystem(g_app),
+        // After the editor's images, so an open picker strip covers the table.
+        IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>(),
         IRSystem::System<IRSystem::PERF_HUD>::create(),
         IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
         IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
         IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
         IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
+        IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
     };
     if (warmupFrames > 0) {
         const std::span<const IRVideo::GuiTestShot> shots = sessionShots();
