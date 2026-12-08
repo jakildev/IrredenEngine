@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "family": "Irreden Mono",
+  "strikes": [
+    {
+      "file": "irreden_mono_6x11.bdf",
+      "pixel_size": 11,
+      "weight": "regular"
+    },
+    {
+      "file": "irreden_mono_6x12.bdf",
+      "pixel_size": 12,
+      "weight": "regular"
+    },
+    {
+      "file": "irreden_mono_8x16.bdf",
+      "pixel_size": 16,
+      "weight": "regular"
+    },
+    {
+      "file": "irreden_mono_10x16b.bdf",
+      "pixel_size": 16,
+      "weight": "bold"
+    },
+    {
+      "file": "irreden_mono_10x20.bdf",
+      "pixel_size": 20,
+      "weight": "regular"
+    },
+    {
+      "file": "irreden_mono_12x24.bdf",
+      "pixel_size": 24,
+      "weight": "regular"
+    },
+    {
+      "file": "irreden_mono_18x36.bdf",
+      "pixel_size": 36,
+      "weight": "regular"
+    },
+    {
+      "file": "irreden_mono_24x48.bdf",
+      "pixel_size": 48,
+      "weight": "regular"
+    }
+  ],
+  "fallback": []
+}
