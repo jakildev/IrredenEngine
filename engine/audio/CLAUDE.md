@@ -24,9 +24,11 @@ functions:
   arm with a level meter (`armAudioInput`, `audioInputLevels`; see below).
 - File playback: `playSound` / `playMusic` / `playSoundAt`, `stopSound`,
   `setSoundVolume`, `fadeInSound` / `fadeOutSound`, `setBusVolume`,
-  `setMasterVolume`, `setListenerPosition`. The Lua mirror is the `IRAudio`
-  table (`engine/script/include/irreden/script/lua_audio_bindings.hpp`,
-  bound by `bindLuaDrivenEcs()`).
+  `setMasterVolume`, `setListenerPosition`; the transport `prepareMusic`,
+  `startSound` / `pauseSound` / `seekSound`, `soundPosition` / `soundDuration`
+  / `isSoundPlaying`. The Lua mirror is the `IRAudio` table
+  (`engine/script/include/irreden/script/lua_audio_bindings.hpp`, bound by
+  `bindLuaDrivenEcs()`).
 
 ## AudioManager owns
 
@@ -46,51 +48,49 @@ functions:
 
 ## File playback model (`AudioPlayback`)
 
-`engine/audio/include/irreden/audio/audio_playback.hpp` — a pImpl wrapper
-over miniaudio's **high-level engine** (`ma_engine` / `ma_sound` /
-`ma_sound_group`). miniaudio is a private implementation detail: only
-`src/audio_playback.cpp` defines `MINIAUDIO_IMPLEMENTATION`, and the
-`ma_*` types never appear in any public header.
+`audio_playback.hpp` — a pImpl wrapper over miniaudio's high-level engine;
+only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
 
-- **Library decision — miniaudio, high-level `ma_engine` API.** Single-
-  header, public-domain, cross-platform (CoreAudio / WASAPI / ALSA) with
-  built-in decoding, mixing, **sound groups (= our buses)**, a **listener +
-  3D spatialization (= the #207 seam)**, per-sound volume/loop, and fades —
-  so the engine code is a thin wrapper, not a device/decoder build-out.
-  Vendored via `FetchContent` pinned to a tag (matches the RtMidi/RtAudio
-  pattern), compiled playback-only with `MA_NO_ENCODING`. macOS links the
-  CoreAudio frameworks; Linux pulls `pthread m dl` (ALSA is dlopen'd at
-  runtime, no `-lasound`); Windows needs nothing extra (WASAPI via system).
-  See `CMakeLists.txt`.
-- **Buses.** `AudioBus { CREATURE, ENVIRONMENT, ABILITY, UI, MUSIC, COUNT }`
-  (`ir_audio_types.hpp`) — one `ma_sound_group` each, parented under the
-  engine endpoint. The integer values double as the C++ group-array index
-  and the `IRAudio.Bus` Lua table; keep them contiguous from 0 with `COUNT`
-  last. `setBusVolume` scales a whole category; `setMasterVolume` scales the
-  engine.
+- **Library decision — miniaudio, high-level `ma_engine` API.** Single-header,
+  public-domain, cross-platform, with decoding, mixing, **sound groups (= our
+  buses)**, a **listener + 3D spatialization (= the #207 seam)**, and fades.
+  `FetchContent`-pinned, compiled with `MA_NO_ENCODING`; platform link deps in
+  `CMakeLists.txt` (Linux dlopens ALSA, no `-lasound`).
+- **Buses.** `AudioBus` (`ir_audio_types.hpp`) — one `ma_sound_group` each.
+  The values double as the group-array index and the `IRAudio.Bus` Lua table;
+  keep them contiguous from 0 with `COUNT` last.
 - **Handles + lifetime.** `playSound` (decode-into-memory one-shot) /
   `playMusic` (streamed, loops by default) / `playSoundAt` (spatialized)
   return a `SoundHandle` into a handle table of heap-owned `ma_sound`s;
   `kInvalidSoundHandle` (0) on failure. A **finished one-shot is reaped on
-  the main thread** by `tickPlayback()` — wired into `World::input()` next
-  to `MidiIn::tick()` — never from miniaudio's audio callback. The reap rule
-  is "non-looping AND no longer playing", which also covers a faded-out
-  sound (`fadeOutSound` fades then stops). Looping sounds live until an
-  explicit `stopSound`.
+  the main thread** by `tickPlayback()` (`World::input()`). The reap rule
+  is "non-looping AND no longer playing AND not held", which also covers a
+  faded-out sound (`fadeOutSound` fades then stops, and releases a hold).
+  Looping sounds live until an explicit `stopSound`; a finished non-looping
+  sound's handle then reads `nullopt` / `false`.
+- **Transport + position clock.** `prepareMusic` streams like `playMusic` but
+  holds at 0; `pauseSound` stops and holds; `startSound` starts or resumes;
+  `seekSound` clamps to `[0, duration]` and refuses a non-finite target; all take any live handle. `soundPosition` is seconds on the sound's own timeline
+  of the audio most recently handed to the device — **output latency is not
+  folded in**, on any backend. Playing, it is continuous: between mixer reads
+  it runs on `steady_clock`, at most one device period past miniaudio's
+  cursor, never backwards but across a seek or loop wrap; paused or prepared
+  it is constant; the read after a seek is the target. **A creation following
+  a sound derives its frame from `soundPosition`, never from a count of UPDATE
+  ticks**: `World` clamps update lag to `max_update_ticks_per_frame` per
+  iteration, so a long frame drops ticks for good while the sound keeps time.
 - **No device = silent, never a crash.** If `ma_engine_init` fails (no
   playback device, e.g. a headless box) `AudioPlayback` stays uninitialised:
   every `play*` returns `kInvalidSoundHandle` and the setters no-op.
   **Every degrade path ships with a `test/audio/` arm** driving each public
   method through the uninitialised state (`test/audio/audio_playback_test.cpp`
-  is the shape). On a dev box with a device the doctrine is unobservable, so
-  review and CI both read green — `MidiIn`/`MidiOut`'s degrade (#2559) landed
-  without one.
-- **Forward seams (depth is #207/#208, not built here).** `playSoundAt` +
-  `setListenerPosition` drive the one built-in `ma_engine` listener and a
-  sound's world position — #207 layers occlusion / biome ambience on this
-  existing positional source. A world-time scheduler / bus-gain automation
-  keyed on `IRSim::tick()` / `IRSim::cycleFraction` is the #208 seam (not
-  stubbed; build it there).
+  is the shape); on a dev box with a device the doctrine is unobservable.
+  `AudioPlayback(PlaybackOutput::SILENT)` opens miniaudio's null backend
+  instead of a device — a real-time mixer with no hardware — so a headless
+  test can play a sound; no device never falls back to it.
+- **Forward seams (#207/#208, not built here).** `playSoundAt` +
+  `setListenerPosition` are the positional source #207 layers occlusion on; a
+  world-time scheduler keyed on `IRSim::tick()` is the #208 seam.
 
 The `creations/demos/audio_playback/` demo drives the whole surface from
 Lua (`scripts/audio_demo.lua`).

@@ -24,7 +24,8 @@ namespace IRScript::detail {
 //
 // Exposes the miniaudio-backed file playback substrate as the `IRAudio` Lua
 // table: load + play `.wav`/`.ogg` one-shots and streamed music through
-// per-category buses, with master / per-bus volume, looping, and fades. Every
+// per-category buses, with master / per-bus volume, looping, fades, and a
+// transport with a position clock (prepare / start / pause / seek). Every
 // binding is a thin forward to an `IRAudio::` free function — no playback
 // logic lives here. Bound by `bindLuaDrivenEcs()` like the render glue / sim
 // surfaces, so every Lua-first creation gets it without per-creation wiring.
@@ -148,6 +149,41 @@ inline void bindAudioApi(LuaScript &script) {
             volume.value_or(1.0f),
             loop.value_or(false)
         ));
+    };
+
+    // Transport and position clock. The queries return nil / false for an
+    // unknown handle, so `IRAudio.soundPosition(0)` is nil.
+    audio["prepareMusic"] = [](const std::string &path,
+                               sol::optional<float> volume,
+                               sol::optional<bool> loop) -> lua_Integer {
+        return static_cast<lua_Integer>(
+            IRAudio::prepareMusic(path, volume.value_or(1.0f), loop.value_or(true))
+        );
+    };
+    audio["startSound"] = [](lua_Integer handle) {
+        IRAudio::startSound(static_cast<IRAudio::SoundHandle>(handle));
+    };
+    audio["pauseSound"] = [](lua_Integer handle) {
+        IRAudio::pauseSound(static_cast<IRAudio::SoundHandle>(handle));
+    };
+    audio["seekSound"] = [](lua_Integer handle, double seconds) {
+        if (!IRMath::isFinite(seconds)) {
+            throw sol::error{"IRAudio.seekSound: seconds must be a finite number"};
+        }
+        IRAudio::seekSound(static_cast<IRAudio::SoundHandle>(handle), seconds);
+    };
+    audio["soundPosition"] = [](lua_Integer handle) -> sol::optional<double> {
+        const std::optional<double> seconds =
+            IRAudio::soundPosition(static_cast<IRAudio::SoundHandle>(handle));
+        return seconds ? sol::optional<double>(*seconds) : sol::nullopt;
+    };
+    audio["soundDuration"] = [](lua_Integer handle) -> sol::optional<double> {
+        const std::optional<double> seconds =
+            IRAudio::soundDuration(static_cast<IRAudio::SoundHandle>(handle));
+        return seconds ? sol::optional<double>(*seconds) : sol::nullopt;
+    };
+    audio["isSoundPlaying"] = [](lua_Integer handle) {
+        return IRAudio::isSoundPlaying(static_cast<IRAudio::SoundHandle>(handle));
     };
 
     audio["stop"] = [](lua_Integer handle) {
