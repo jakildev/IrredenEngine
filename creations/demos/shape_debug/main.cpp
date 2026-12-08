@@ -5972,9 +5972,10 @@ void initShadowFootprintProbeScene() {
     );
 }
 
-// The foreground plane covers the CPU mirror's screen footprint and sits one
-// depth unit closer. The GPU-rotated bar must remain visible where its live
-// footprint leaves that occluder; CPU chunk bounds cannot reject it.
+// A GPU-transformed bar sits beside a foreground plane one depth unit closer.
+// The scene does not isolate the GPU-transform exclusion from chunk culling:
+// shots are byte-identical with the cull on and off, and the bar's CPU chunk
+// bounds land at its rotated position, off the occluder.
 void createGpuVoxelTransformSmoke() {
     const ivec3 size{17, 1, 1};
     const ivec3 occluderSize{31, 31, 1};

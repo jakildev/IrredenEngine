@@ -912,7 +912,8 @@ void registerCliArgs() {
     args.flag("--legacy-depth-shadows", "Benchmark the legacy point-depth shadow caster");
     args.flag(
         "--count-voxel-winners",
-        "Count distinct cardinal texel winners in the profile report"
+        "Count distinct cardinal texel winners in the profile report (a counted run "
+        "takes the cardinal-election program)"
     );
     args.flag(
         "--sun-bake-footprint-probe",
