@@ -66,6 +66,8 @@ struct BinaryStatus {
 /// Generic result wrapper for binary reads. `value_` is default-constructed
 /// when `status_.ok()` is false; check `ok()` before consuming it.
 template <typename T> struct Result {
+    using ValueType = T;
+
     BinaryStatus status_;
     T value_{};
 
@@ -87,6 +89,25 @@ template <typename T> struct Result {
         return r;
     }
 };
+
+/// Rebuild a failed status as a `Result<TOut>` error, keeping its code and
+/// message, so a sub-read failure surfaces with the caller's return type.
+/// Moves the message out of @p source.
+template <typename TOut> Result<TOut> forwardError(BinaryStatus &source) {
+    return Result<TOut>::error(source.code_, std::move(source.message_));
+}
+
+/// `forwardError` for a failed `Result` of another value type.
+template <typename TOut, typename TIn> Result<TOut> forwardError(Result<TIn> &source) {
+    return forwardError<TOut>(source.status_);
+}
+
+/// Clamp a count read from the wire to @p cap (normally a bound derived
+/// from `BinaryReader::remaining()`) before reserving, so a corrupt count
+/// claiming billions of elements cannot pre-allocate that much.
+constexpr std::size_t cappedCount(std::uint64_t count, std::uint64_t cap) {
+    return static_cast<std::size_t>(count < cap ? count : cap);
+}
 
 // ---- Writer ------------------------------------------------------------
 

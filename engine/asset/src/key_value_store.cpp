@@ -118,33 +118,24 @@ Result<KeyValueStore> decodeKvprChunk(const LoadedChunk &chunk, const std::strin
 
     auto countR = r.readVarUInt();
     if (!countR.ok()) {
-        return Result<KeyValueStore>::error(
-            countR.status_.code_,
-            std::move(countR.status_.message_)
-        );
+        return forwardError<KeyValueStore>(countR);
     }
 
     for (std::uint64_t i = 0; i < countR.value_; ++i) {
         auto keyR = r.readString();
         if (!keyR.ok()) {
-            return Result<KeyValueStore>::error(
-                keyR.status_.code_,
-                std::move(keyR.status_.message_)
-            );
+            return forwardError<KeyValueStore>(keyR);
         }
         auto tagR = r.readU8();
         if (!tagR.ok()) {
-            return Result<KeyValueStore>::error(
-                tagR.status_.code_,
-                std::move(tagR.status_.message_)
-            );
+            return forwardError<KeyValueStore>(tagR);
         }
         const auto tag = static_cast<ValueType>(tagR.value_);
         switch (tag) {
         case ValueType::NUMBER: {
             auto v = r.readF64();
             if (!v.ok()) {
-                return Result<KeyValueStore>::error(v.status_.code_, std::move(v.status_.message_));
+                return forwardError<KeyValueStore>(v);
             }
             store.set(keyR.value_, Value{v.value_});
             break;
@@ -152,7 +143,7 @@ Result<KeyValueStore> decodeKvprChunk(const LoadedChunk &chunk, const std::strin
         case ValueType::BOOL: {
             auto v = r.readU8();
             if (!v.ok()) {
-                return Result<KeyValueStore>::error(v.status_.code_, std::move(v.status_.message_));
+                return forwardError<KeyValueStore>(v);
             }
             store.set(keyR.value_, Value{v.value_ != 0});
             break;
@@ -160,7 +151,7 @@ Result<KeyValueStore> decodeKvprChunk(const LoadedChunk &chunk, const std::strin
         case ValueType::STRING: {
             auto v = r.readString();
             if (!v.ok()) {
-                return Result<KeyValueStore>::error(v.status_.code_, std::move(v.status_.message_));
+                return forwardError<KeyValueStore>(v);
             }
             store.set(keyR.value_, Value{std::move(v.value_)});
             break;
@@ -168,28 +159,19 @@ Result<KeyValueStore> decodeKvprChunk(const LoadedChunk &chunk, const std::strin
         case ValueType::LIST: {
             auto nR = r.readVarUInt();
             if (!nR.ok()) {
-                return Result<KeyValueStore>::error(
-                    nR.status_.code_,
-                    std::move(nR.status_.message_)
-                );
+                return forwardError<KeyValueStore>(nR);
             }
             std::vector<ListElem> list;
-            // Cap the reserve to the remaining bytes so a corrupted count
-            // claiming billions of elements can't pre-allocate.
-            const std::uint64_t cap = r.remaining();
-            list.reserve(static_cast<std::size_t>(nR.value_ < cap ? nR.value_ : cap));
+            list.reserve(cappedCount(nR.value_, r.remaining()));
             for (std::uint64_t e = 0; e < nR.value_; ++e) {
                 auto elemTagR = r.readU8();
                 if (!elemTagR.ok()) {
-                    return Result<KeyValueStore>::error(
-                        elemTagR.status_.code_,
-                        std::move(elemTagR.status_.message_)
-                    );
+                    return forwardError<KeyValueStore>(elemTagR);
                 }
                 const auto elemTag = static_cast<ValueType>(elemTagR.value_);
                 ListElem elem;
                 if (auto st = decodeScalar(r, elemTag, elem); !st.ok()) {
-                    return Result<KeyValueStore>::error(st.code_, std::move(st.message_));
+                    return forwardError<KeyValueStore>(st);
                 }
                 list.push_back(std::move(elem));
             }
@@ -269,10 +251,7 @@ Result<KeyValueStore> readKeyValueStore(BinaryReader &r) {
     AssetHeader header{};
     auto chunksR = readChunks(r, kKeyValueMagic, kKeyValueFormatVersion, &header);
     if (!chunksR.ok()) {
-        return Result<KeyValueStore>::error(
-            chunksR.status_.code_,
-            std::move(chunksR.status_.message_)
-        );
+        return forwardError<KeyValueStore>(chunksR);
     }
     const LoadedChunk *kvpr = findChunk(chunksR.value_, kKvprTag);
     if (kvpr == nullptr) {

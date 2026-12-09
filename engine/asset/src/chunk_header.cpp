@@ -42,16 +42,16 @@ BinaryStatus writeChunked(
 Result<AssetHeader> readHeader(BinaryReader &r) {
     AssetHeader h{};
     if (auto st = r.readBytes(h.magic_.data(), 4); !st.ok()) {
-        return Result<AssetHeader>::error(st.code_, std::move(st.message_));
+        return forwardError<AssetHeader>(st);
     }
     auto verR = r.readU32();
     if (!verR.ok()) {
-        return Result<AssetHeader>::error(verR.status_.code_, std::move(verR.status_.message_));
+        return forwardError<AssetHeader>(verR);
     }
     h.version_ = verR.value_;
     auto cntR = r.readU32();
     if (!cntR.ok()) {
-        return Result<AssetHeader>::error(cntR.status_.code_, std::move(cntR.status_.message_));
+        return forwardError<AssetHeader>(cntR);
     }
     h.chunkCount_ = cntR.value_;
     return Result<AssetHeader>::success(h);
@@ -64,22 +64,16 @@ Result<std::vector<ChunkTableEntry>> readChunkTable(BinaryReader &r, const Asset
     for (std::uint32_t i = 0; i < header.chunkCount_; ++i) {
         ChunkTableEntry e{};
         if (auto st = r.readBytes(e.tag_.data(), 4); !st.ok()) {
-            return Result<std::vector<ChunkTableEntry>>::error(st.code_, std::move(st.message_));
+            return forwardError<std::vector<ChunkTableEntry>>(st);
         }
         auto offR = r.readU64();
         if (!offR.ok()) {
-            return Result<std::vector<ChunkTableEntry>>::error(
-                offR.status_.code_,
-                std::move(offR.status_.message_)
-            );
+            return forwardError<std::vector<ChunkTableEntry>>(offR);
         }
         e.offset_ = offR.value_;
         auto szR = r.readU64();
         if (!szR.ok()) {
-            return Result<std::vector<ChunkTableEntry>>::error(
-                szR.status_.code_,
-                std::move(szR.status_.message_)
-            );
+            return forwardError<std::vector<ChunkTableEntry>>(szR);
         }
         e.size_ = szR.value_;
 
@@ -106,10 +100,7 @@ Result<std::vector<LoadedChunk>> readChunks(
 ) {
     auto headerR = readHeader(r);
     if (!headerR.ok()) {
-        return Result<std::vector<LoadedChunk>>::error(
-            headerR.status_.code_,
-            std::move(headerR.status_.message_)
-        );
+        return forwardError<std::vector<LoadedChunk>>(headerR);
     }
     if (outHeader) {
         *outHeader = headerR.value_;
@@ -131,24 +122,21 @@ Result<std::vector<LoadedChunk>> readChunks(
 
     auto tableR = readChunkTable(r, headerR.value_);
     if (!tableR.ok()) {
-        return Result<std::vector<LoadedChunk>>::error(
-            tableR.status_.code_,
-            std::move(tableR.status_.message_)
-        );
+        return forwardError<std::vector<LoadedChunk>>(tableR);
     }
 
     std::vector<LoadedChunk> chunks;
     chunks.reserve(tableR.value_.size());
     for (const auto &entry : tableR.value_) {
         if (auto st = r.seek(entry.offset_); !st.ok()) {
-            return Result<std::vector<LoadedChunk>>::error(st.code_, std::move(st.message_));
+            return forwardError<std::vector<LoadedChunk>>(st);
         }
         LoadedChunk lc;
         lc.tag_ = entry.tag_;
         lc.data_.resize(static_cast<std::size_t>(entry.size_));
         if (entry.size_ > 0) {
             if (auto st = r.readBytes(lc.data_.data(), lc.data_.size()); !st.ok()) {
-                return Result<std::vector<LoadedChunk>>::error(st.code_, std::move(st.message_));
+                return forwardError<std::vector<LoadedChunk>>(st);
             }
         }
         chunks.push_back(std::move(lc));
