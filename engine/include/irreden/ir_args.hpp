@@ -3,6 +3,7 @@
 
 #include <initializer_list>
 #include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -121,6 +122,13 @@ class Parser {
         const char *name,
         const char *help,
         std::initializer_list<const char *> allowed,
+        const char *defaultValue,
+        const char *shortAlias = nullptr
+    );
+    Parser &enumValue(
+        const char *name,
+        const char *help,
+        std::span<const char *const> allowed,
         const char *defaultValue,
         const char *shortAlias = nullptr
     );

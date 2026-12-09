@@ -8831,80 +8831,8 @@ int main(int argc, char **argv) {
     // --auto-screenshot as well (that is what wires the harness at all).
     IREngine::args().enumValue(
         "--gui-session",
-        "replay an authoring session's scripted gestures: none | drag_probe | place_below | "
-        "fill_ghost | face_pick | screen_alignment | shadow_rotation | camera_gestures | "
-        "click_orbit | viewport_scroll | spatial_navigation | palette_workflow | array_workflow | "
-        "lod_workflow | "
-        "region_tools | material_tools | shapes_workflow | shapes_erase | workspace_controls | "
-        "workspace_restore "
-        "| rock | "
-        "mushroom | ant | bird | tree | "
-        "parts_roundtrip | "
-        "tier_scrub | remove_part | undo_history | animation_boundary | sculpt_workflow | "
-        "sculpt_single_save | local_canvas | workarea_focus | motion_preview | "
-        "radial_array | "
-        "linear_array | nway_symmetry | "
-        "mode_preview | "
-        "mode_preview_shots | part_mode_cycle | corner_part_revox_refused | "
-        "parts_scroll | module_loaded | component_attach | component_field_page | "
-        "component_field_key | text_input_command_capture | actions_workflow | "
-        "actions_restart | part_sizes | part_gizmo_reach | part_ring_turn | composite_proof",
-        {"none",
-         "drag_probe",
-         "place_below",
-         "fill_ghost",
-         "face_pick",
-         "screen_alignment",
-         "camera_gestures",
-         "click_orbit",
-         "viewport_scroll",
-         "spatial_navigation",
-         "palette_workflow",
-         "array_workflow",
-         "lod_workflow",
-         "region_tools",
-         "material_tools",
-         "shapes_workflow",
-         "shapes_erase",
-         "workspace_controls",
-         "workspace_restore",
-         "shadow_rotation",
-         "rock",
-         "mushroom",
-         "ant",
-         "bird",
-         "tree",
-         "parts_roundtrip",
-         "remove_part",
-         "undo_history",
-         "animation_boundary",
-         "sculpt_workflow",
-         "sculpt_single_save",
-         "document_workflow",
-         "local_canvas",
-         "motion_preview",
-         "workarea_focus",
-         "hierarchy_workflow",
-         "tier_scrub",
-         "radial_array",
-         "linear_array",
-         "nway_symmetry",
-         "mode_preview",
-         "mode_preview_shots",
-         "part_mode_cycle",
-         "corner_part_revox_refused",
-         "parts_scroll",
-         "module_loaded",
-         "component_attach",
-         "component_field_page",
-         "component_field_key",
-         "text_input_command_capture",
-         "actions_workflow",
-         "actions_restart",
-         "part_sizes",
-         "part_gizmo_reach",
-         "part_ring_turn",
-         "composite_proof"},
+        "replay an authoring session's scripted gestures",
+        IRVoxelEditor::Session::names(),
         "none"
     );
     IREngine::args().string(

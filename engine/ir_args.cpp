@@ -271,6 +271,22 @@ Parser &Parser::enumValue(
     const char *defaultValue,
     const char *shortAlias
 ) {
+    return enumValue(
+        name,
+        help,
+        std::span<const char *const>(allowed.begin(), allowed.size()),
+        defaultValue,
+        shortAlias
+    );
+}
+
+Parser &Parser::enumValue(
+    const char *name,
+    const char *help,
+    std::span<const char *const> allowed,
+    const char *defaultValue,
+    const char *shortAlias
+) {
     IR_ASSERT(allowed.size() > 0, "IRArgs: enumValue() needs at least one allowed value");
     Entry &e = add(name, help, Type::ENUM, shortAlias);
     for (const char *a : allowed) {
