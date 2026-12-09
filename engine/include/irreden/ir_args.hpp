@@ -38,6 +38,9 @@ inline constexpr int kDefaultAutoScreenshotWarmup = 10;
 // flag is given without a trailing count: 180 frames = 3 s of sim time at
 // IRConstants::kFPS.
 inline constexpr int kDefaultAutoRecordFrames = 180;
+// The engine-common --auto-profile window (render frames) when the flag is
+// given without a trailing count.
+inline constexpr int kDefaultAutoProfileFrames = 300;
 
 // What workerThreads() reports when --worker-threads was absent, so the
 // creation's configured `worker_thread_count` stands. Far below any count a
@@ -83,7 +86,9 @@ class Parser {
     // Declarative registration. All return *this so calls can chain.
     // `name` must start with "--"; `shortAlias` is an optional single-dash
     // alias such as "-z" (nullptr for none). Registering a duplicate name
-    // asserts in debug.
+    // asserts in debug, with one exception: the first re-declaration of a
+    // shadowable engine-common arg (only --auto-profile) replaces the engine's
+    // specification whole — type, default, help — and isShadowed() reports it.
     Parser &flag(const char *name, const char *help, const char *shortAlias = nullptr);
     Parser &
     integer(const char *name, const char *help, int defaultValue, const char *shortAlias = nullptr);
@@ -167,6 +172,11 @@ class Parser {
     // --auto-screenshot, where presence alone changes behavior.
     bool wasProvided(const char *name) const;
 
+    // True when the target re-declared the shadowable engine-common arg
+    // `name`, so its own specification is in force and the engine's consumer
+    // of that arg stands down.
+    bool isShadowed(const char *name) const;
+
     // Positional access, valid after parse(). getPositional returns the value
     // bound to a fixed positional by name (asserts in debug if `name` wasn't
     // registered via positional()). positionalArgs returns every positional
@@ -182,6 +192,9 @@ class Parser {
     //     frames (kDefaultAutoRecordFrames for the bare switch).
     //   - 0 when --exit-after-frames is absent, else the requested render-frame
     //     limit.
+    //   - 0 when --auto-profile is absent or shadowed, else the profile window
+    //     in render frames (kDefaultAutoProfileFrames for the bare switch). A
+    //     target that shadows the arg reads its own declaration back instead.
     //   - empty string when --config-preset is absent, else the path.
     //   - kWorkerThreadsUnset when --worker-threads is absent, else the
     //     requested worker count: -1 for auto, 0 for inline-serial, N for an
@@ -197,6 +210,7 @@ class Parser {
     int autoScreenshotWarmupFrames() const;
     int autoRecordFrames() const;
     int exitAfterFrames() const;
+    int autoProfileFrames() const;
     bool autoRecordRealTime() const;
     std::string configPreset() const;
     int workerThreads() const;
@@ -221,6 +235,8 @@ class Parser {
         int listCount_ = 0;                   // FLOAT_LIST arity
         std::vector<std::string> enumValues_; // ENUM: the accepted set
         bool provided_ = false;
+        bool shadowable_ = false;
+        bool shadowed_ = false;
     };
 
     // A declared positional argument. The `variadic_` tail captures all

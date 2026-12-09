@@ -24,8 +24,8 @@ Before editing code here, read [`docs/agents/CODE-CONVENTIONS.md`](../docs/agent
 the engine **owns the parse**: `IREngine::args()` is a process-global
 `IRArgs::Parser` pre-loaded with the engine-common args (`--auto-screenshot`,
 `--auto-record`, `--auto-record-realtime`, `--exit-after-frames`,
-`--config-preset`, `--worker-threads`, `--window-mode`, `--subdivision-mode`,
-`--base-subdivisions`) plus a free `--help` /
+`--auto-profile`, `--config-preset`, `--worker-threads`, `--window-mode`,
+`--subdivision-mode`, `--base-subdivisions`) plus a free `--help` /
 `-h`. `IREngine::init(argc, argv)`
 calls `args().parse(argc, argv)` as its **first action**, before any window /
 GL / Metal init, so `--help` is instant and headless-safe.
@@ -44,6 +44,16 @@ working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realti
   modes"; subdivision names are `none|position|position_only|full`, with both middle spellings
   mapping to `POSITION_ONLY`; `--base-subdivisions` below 1 is ignored; a target setter after
   `init` wins).
+- **`--auto-profile [N]`** (bare = 300, `.autoProfileFrames()`): `IREngine::gameLoop()`
+  enables frame timing and closes after N render frames, which writes
+  `save_files/profile_report.txt`. It is the one **shadowable** arg: a target's
+  own declaration of that name replaces the engine's whole (`.isShadowed(...)`),
+  `.autoProfileFrames()` reads 0 and the target owns timing and exit. Any other
+  duplicate name still asserts.
+- **Capture wire-up:** `IREngine::appendCaptureSystems(renderPipeline, kShots)` appends
+  the `--auto-screenshot` cycler and the `--auto-record` clip from the parsed
+  counts, before `registerPipeline`; `engine/video/CLAUDE.md` covers the
+  multi-table and Lua-callback cases that keep the `IRVideo` calls.
 - **Custom flags?** Register them on `IREngine::args()` (`.flag` / `.integer` /
   `.number` / `.string` / `.optionalInt` / `.numbers` for a fixed-count float
   list like `--sweep-yaw <from> <to> <n>` / `.enumValue` for a value validated

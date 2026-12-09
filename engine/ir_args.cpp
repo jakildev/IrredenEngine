@@ -162,6 +162,15 @@ Parser::Parser(const char *programDescription, Common common)
         "Close the window after this many rendered frames, allowing normal teardown",
         0
     );
+    // Shadowable: a target that declares --auto-profile itself keeps its own
+    // shape (a bare flag, a count of UPDATE ticks) and its own consumer.
+    optionalInt(
+        "--auto-profile",
+        "Headless timing: write save_files/profile_report.txt and exit after N rendered "
+        "frames (default 300)",
+        kDefaultAutoProfileFrames
+    );
+    m_entries.back().shadowable_ = true;
     flag(
         "--auto-record-realtime",
         "Pace auto-record against wall clock for external audio or MIDI synchronization"
@@ -207,7 +216,11 @@ Parser::Entry &Parser::add(const char *name, const char *help, Type type, const 
         name != nullptr && std::strncmp(name, "--", 2) == 0,
         "IRArgs: argument name must start with '--'"
     );
-    IR_ASSERT(find(name) == nullptr, "IRArgs: duplicate argument registered");
+    Entry *const existing = find(name);
+    IR_ASSERT(
+        existing == nullptr || existing->shadowable_,
+        "IRArgs: duplicate argument registered"
+    );
     IR_ASSERT(
         shortAlias == nullptr || find(shortAlias) == nullptr,
         "IRArgs: duplicate short alias registered"
@@ -217,6 +230,13 @@ Parser::Entry &Parser::add(const char *name, const char *help, Type type, const 
     entry.shortAlias_ = shortAlias != nullptr ? shortAlias : "";
     entry.help_ = help != nullptr ? help : "";
     entry.type_ = type;
+    if (existing != nullptr && existing->shadowable_) {
+        // The replacement is not itself shadowable, so a second
+        // re-declaration asserts like any other duplicate.
+        entry.shadowed_ = true;
+        *existing = std::move(entry);
+        return *existing;
+    }
     m_entries.push_back(std::move(entry));
     return m_entries.back();
 }
@@ -612,6 +632,12 @@ bool Parser::wasProvided(const char *name) const {
     return e != nullptr && e->provided_;
 }
 
+bool Parser::isShadowed(const char *name) const {
+    const Entry *e = findByName(name);
+    IR_ASSERT(e != nullptr, "IRArgs: isShadowed on unregistered arg");
+    return e != nullptr && e->shadowed_;
+}
+
 std::string Parser::getPositional(const char *name) const {
     // Fixed positionals fill the first slots of m_positionalValues in
     // registration order (the variadic tail, if any, captures the rest), so a
@@ -639,6 +665,11 @@ int Parser::autoRecordFrames() const {
 
 int Parser::exitAfterFrames() const {
     return getInt("--exit-after-frames");
+}
+
+int Parser::autoProfileFrames() const {
+    return wasProvided("--auto-profile") && !isShadowed("--auto-profile") ? getInt("--auto-profile")
+                                                                          : 0;
 }
 
 bool Parser::autoRecordRealTime() const {

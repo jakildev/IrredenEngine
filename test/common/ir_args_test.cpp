@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <irreden/ir_args.hpp>
+#include <irreden/ir_engine.hpp>
 #include <irreden/render/ir_render_types.hpp>
 
 #include "env_var.hpp"
@@ -388,6 +389,93 @@ TEST(IRArgsExitAfterFramesTest, AbsentReadsBackZeroAndUsageAdvertisesFlag) {
     EXPECT_FALSE(p.wasProvided("--exit-after-frames"));
     EXPECT_EQ(p.exitAfterFrames(), 0);
     EXPECT_NE(p.usage().find("--exit-after-frames <int>"), std::string::npos);
+}
+
+// --auto-profile is engine-common and shadowable: the engine's optional count
+// stands until a target declares the name itself, whose shape then replaces
+// it whole and turns the engine's consumer off (autoProfileFrames() reads 0).
+TEST(IRArgsAutoProfileTest, EngineSpecificationReadsBareDefaultAndCount) {
+    Parser bare(nullptr, Common::ENGINE);
+    Argv bareArgs({"prog", "--auto-profile"});
+    bare.parse(bareArgs.argc(), bareArgs.argv());
+    EXPECT_FALSE(bare.isShadowed("--auto-profile"));
+    EXPECT_EQ(bare.autoProfileFrames(), kDefaultAutoProfileFrames);
+    EXPECT_EQ(kDefaultAutoProfileFrames, 300);
+
+    Parser counted(nullptr, Common::ENGINE);
+    Argv countedArgs({"prog", "--auto-profile", "30"});
+    counted.parse(countedArgs.argc(), countedArgs.argv());
+    EXPECT_EQ(counted.autoProfileFrames(), 30);
+
+    Parser absent(nullptr, Common::ENGINE);
+    Argv absentArgs({"prog"});
+    absent.parse(absentArgs.argc(), absentArgs.argv());
+    EXPECT_EQ(absent.autoProfileFrames(), 0);
+}
+
+TEST(IRArgsAutoProfileTest, RedeclarationReplacesTheEngineSpecificationAndShadows) {
+    Parser p(nullptr, Common::ENGINE);
+    p.flag("--auto-profile", "Creation timing switch");
+    p.integer("--profile-frames", "Creation frame count", 0);
+    Argv a({"prog", "--auto-profile", "--profile-frames", "45"});
+    p.parse(a.argc(), a.argv());
+    EXPECT_TRUE(p.isShadowed("--auto-profile"));
+    EXPECT_TRUE(p.getFlag("--auto-profile"));
+    EXPECT_EQ(p.getInt("--profile-frames"), 45);
+    EXPECT_EQ(p.autoProfileFrames(), 0);
+    const std::string text = p.usage();
+    EXPECT_NE(text.find("Creation timing switch"), std::string::npos);
+    EXPECT_EQ(text.find("--auto-profile [int]"), std::string::npos);
+}
+
+TEST(IRArgsAutoProfileTest, ShadowingOptionalCountKeepsTheCreationDefault) {
+    Parser p(nullptr, Common::ENGINE);
+    p.optionalInt("--auto-profile", "Run for N UPDATE ticks then exit", 600);
+    Argv a({"prog", "--auto-profile"});
+    p.parse(a.argc(), a.argv());
+    EXPECT_TRUE(p.isShadowed("--auto-profile"));
+    EXPECT_EQ(p.getInt("--auto-profile"), 600);
+    EXPECT_EQ(p.autoProfileFrames(), 0);
+}
+
+TEST(IRArgsAutoProfileDeathTest, SecondRedeclarationAsserts) {
+    Parser p(nullptr, Common::ENGINE);
+    p.optionalInt("--auto-profile", "Creation count", 300);
+    EXPECT_DEBUG_DEATH(p.flag("--auto-profile", "Another copy"), "duplicate argument registered");
+}
+
+TEST(IRArgsAutoProfileDeathTest, DuplicateOfAnotherEngineArgStillAsserts) {
+    Parser p(nullptr, Common::ENGINE);
+    EXPECT_DEBUG_DEATH(
+        p.integer("--exit-after-frames", "Creation copy", 0),
+        "duplicate argument registered"
+    );
+}
+
+TEST(IRArgsAutoProfileDeathTest, IsShadowedOnAnUnregisteredNameAsserts) {
+    Parser p(nullptr, Common::NONE);
+    EXPECT_DEBUG_DEATH(p.isShadowed("--auto-profile"), "isShadowed on unregistered arg");
+}
+
+TEST(IRArgsAutoProfileDeathTest, StandaloneParserHasNoAutoProfile) {
+    Parser p(nullptr, Common::NONE);
+    Argv a({"prog", "--auto-profile"});
+    EXPECT_EXIT(
+        p.parse(a.argc(), a.argv()),
+        ::testing::ExitedWithCode(2),
+        "Unknown argument: --auto-profile"
+    );
+}
+
+// With no capture arg on the command line, the capture entry point appends
+// nothing, so a target can call it unconditionally.
+TEST(IRArgsAutoProfileTest, AppendCaptureSystemsIsANoOpWithoutCaptureArgs) {
+    ASSERT_FALSE(IREngine::args().wasProvided("--auto-screenshot"));
+    ASSERT_FALSE(IREngine::args().wasProvided("--auto-record"));
+    static constexpr IRVideo::AutoScreenshotShot kShots[] = {{}};
+    std::vector<IRSystem::SystemId> pipeline;
+    IREngine::appendCaptureSystems(pipeline, kShots);
+    EXPECT_TRUE(pipeline.empty());
 }
 
 // ─────────────────────────────────────────────
