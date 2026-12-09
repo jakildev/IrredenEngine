@@ -187,6 +187,35 @@ struct VideoRecorder::FFmpegState {
     std::string workerError;
     std::size_t maxQueuedAudioChunks = 128;
     int64_t droppedVideoFrames = 0;
+
+    ~FFmpegState() {
+        if (packet != nullptr) {
+            av_packet_free(&packet);
+        }
+        if (audioFrame != nullptr) {
+            av_frame_free(&audioFrame);
+        }
+        if (videoFrame != nullptr) {
+            av_frame_free(&videoFrame);
+        }
+        if (scaleContext != nullptr) {
+            sws_freeContext(scaleContext);
+            scaleContext = nullptr;
+        }
+        if (videoCodecContext != nullptr) {
+            avcodec_free_context(&videoCodecContext);
+        }
+        if (audioCodecContext != nullptr) {
+            avcodec_free_context(&audioCodecContext);
+        }
+        if (formatContext != nullptr) {
+            if ((formatContext->oformat->flags & AVFMT_NOFILE) == 0 &&
+                formatContext->pb != nullptr) {
+                avio_closep(&formatContext->pb);
+            }
+            avformat_free_context(formatContext);
+        }
+    }
 #endif
 };
 
@@ -219,6 +248,11 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
     return false;
 #else
     std::unique_ptr<FFmpegState> state = std::make_unique<FFmpegState>();
+    auto fail = [this](std::string error) {
+        m_lastError = std::move(error);
+        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
+        return false;
+    };
     state->audioCaptureRequested = config.capture_audio_input_;
     state->audioSampleRate = IRMath::max(config.audio_sample_rate_, 8'000);
     state->audioChannels = IRMath::clamp(config.audio_channels_, 1, 2);
@@ -235,9 +269,7 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
 
     const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_H264);
     if (codec == nullptr) {
-        m_lastError = "Could not find H264 encoder (AV_CODEC_ID_H264).";
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        return false;
+        return fail("Could not find H264 encoder (AV_CODEC_ID_H264).");
     }
 
     int result = avformat_alloc_output_context2(
@@ -247,25 +279,17 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
         config.output_file_path_.c_str()
     );
     if (result < 0 || state->formatContext == nullptr) {
-        m_lastError = "Could not allocate output context: " + makeErrorString(result);
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        return false;
+        return fail("Could not allocate output context: " + makeErrorString(result));
     }
 
     state->videoStream = avformat_new_stream(state->formatContext, codec);
     if (state->videoStream == nullptr) {
-        m_lastError = "Could not create output video stream.";
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not create output video stream.");
     }
 
     state->videoCodecContext = avcodec_alloc_context3(codec);
     if (state->videoCodecContext == nullptr) {
-        m_lastError = "Could not allocate video codec context.";
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not allocate video codec context.");
     }
 
     state->videoCodecContext->codec_id = codec->id;
@@ -290,19 +314,13 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
     result = avcodec_open2(state->videoCodecContext, codec, &codecOptions);
     av_dict_free(&codecOptions);
     if (result < 0) {
-        m_lastError = "Could not open video codec: " + makeErrorString(result);
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not open video codec: " + makeErrorString(result));
     }
 
     result =
         avcodec_parameters_from_context(state->videoStream->codecpar, state->videoCodecContext);
     if (result < 0) {
-        m_lastError = "Could not copy stream parameters: " + makeErrorString(result);
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not copy stream parameters: " + makeErrorString(result));
     }
     state->videoStream->time_base = state->videoCodecContext->time_base;
 
@@ -346,14 +364,12 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
                     if (result < 0) {
                         IRE_LOG_WARN("Could not open audio codec: {}. Audio muxing disabled.",
                                      makeErrorString(result).c_str());
-                        avcodec_free_context(&state->audioCodecContext);
                         state->audioStream = nullptr;
                     } else {
                         result = avcodec_parameters_from_context(
                             state->audioStream->codecpar, state->audioCodecContext);
                         if (result < 0) {
                             IRE_LOG_WARN("Could not copy audio stream params. Audio muxing disabled.");
-                            avcodec_free_context(&state->audioCodecContext);
                             state->audioStream = nullptr;
                         } else {
                             state->audioStream->time_base = state->audioCodecContext->time_base;
@@ -370,8 +386,6 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
                                 if (result < 0) {
                                     IRE_LOG_WARN("Could not allocate audio frame buffer. "
                                                  "Audio muxing disabled.");
-                                    av_frame_free(&state->audioFrame);
-                                    avcodec_free_context(&state->audioCodecContext);
                                     state->audioStream = nullptr;
                                 } else {
                                     state->audioMuxEnabled = true;
@@ -402,10 +416,7 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
         result =
             avio_open(&state->formatContext->pb, config.output_file_path_.c_str(), AVIO_FLAG_WRITE);
         if (result < 0) {
-            m_lastError = "Could not open output file: " + makeErrorString(result);
-            IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-            stop();
-            return false;
+            return fail("Could not open output file: " + makeErrorString(result));
         }
     }
 
@@ -414,10 +425,7 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
     result = avformat_write_header(state->formatContext, &formatOptions);
     av_dict_free(&formatOptions);
     if (result < 0) {
-        m_lastError = "Could not write stream header: " + makeErrorString(result);
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not write stream header: " + makeErrorString(result));
     }
 
     const int srcW = (config.source_width_ > 0) ? config.source_width_ : config.width_;
@@ -435,18 +443,12 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
         nullptr
     );
     if (state->scaleContext == nullptr) {
-        m_lastError = "Could not create RGBA->YUV420P conversion context.";
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not create RGBA->YUV420P conversion context.");
     }
 
     state->videoFrame = av_frame_alloc();
     if (state->videoFrame == nullptr) {
-        m_lastError = "Could not allocate video frame.";
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not allocate video frame.");
     }
     state->videoFrame->format = state->videoCodecContext->pix_fmt;
     state->videoFrame->width = config.width_;
@@ -457,18 +459,12 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
 
     result = av_frame_get_buffer(state->videoFrame, 32);
     if (result < 0) {
-        m_lastError = "Could not allocate video frame buffer: " + makeErrorString(result);
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not allocate video frame buffer: " + makeErrorString(result));
     }
 
     state->packet = av_packet_alloc();
     if (state->packet == nullptr) {
-        m_lastError = "Could not allocate output packet.";
-        IRE_LOG_ERROR("VideoRecorder start failed: {}", m_lastError.c_str());
-        stop();
-        return false;
+        return fail("Could not allocate output packet.");
     }
 
     m_state = state.release();
@@ -781,32 +777,6 @@ void VideoRecorder::stop() {
                 );
             }
         }
-        if (state->packet != nullptr) {
-            av_packet_free(&state->packet);
-        }
-        if (state->audioFrame != nullptr) {
-            av_frame_free(&state->audioFrame);
-        }
-        if (state->videoFrame != nullptr) {
-            av_frame_free(&state->videoFrame);
-        }
-        if (state->scaleContext != nullptr) {
-            sws_freeContext(state->scaleContext);
-        }
-        if (state->videoCodecContext != nullptr) {
-            avcodec_free_context(&state->videoCodecContext);
-        }
-        if (state->audioCodecContext != nullptr) {
-            avcodec_free_context(&state->audioCodecContext);
-        }
-        if (state->formatContext != nullptr) {
-            if ((state->formatContext->oformat->flags & AVFMT_NOFILE) == 0 &&
-                state->formatContext->pb != nullptr) {
-                avio_closep(&state->formatContext->pb);
-            }
-            avformat_free_context(state->formatContext);
-        }
-
         delete state;
         m_state = nullptr;
     }
