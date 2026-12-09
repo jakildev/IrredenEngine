@@ -42,6 +42,8 @@
 // pre-removal shape_debug setup; the rest of the skeleton follows the smaller
 // day_cycle demo.
 
+#include "fog_demo_state.hpp"
+
 #include <irreden/ir_args.hpp>
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_entity.hpp>
@@ -129,6 +131,7 @@ using IRMath::Color;
 using IRMath::vec2;
 using IRMath::vec3;
 using IRMath::vec4;
+using namespace FogDemo;
 
 namespace {
 
@@ -156,15 +159,8 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {8.0f, vec2(0, 0), 0.0f, "fog_zoom8_origin"},
 };
 
-int g_autoWarmupFrames = 0; // 0 = --auto-screenshot not requested
-
-bool g_movingObserver = false; // --moving-observer: per-frame analytic vision circle
-int g_observerFrame = 0;       // deterministic frame index for the orbit
-bool g_luaFogSelftest = false;
-bool g_luaFogCapSelftestDone = false;
-bool g_luaFogSetupSelftestDone = false;
-int g_luaFogProbePhase = 0;
-IREntity::EntityId g_luaFogProbeEntity = IREntity::kNullEntity;
+// The demo's one mutable object; its types live in fog_demo_state.hpp.
+State g_fogDemo;
 
 void requireFogProbe(const char *tag, bool condition, const char *message) {
     if (condition) {
@@ -179,16 +175,16 @@ void requireLuaFogSelftest(bool condition, const char *message) {
 }
 
 void probeLuaFogUpload() {
-    if (g_luaFogProbePhase > 1) {
+    if (g_fogDemo.luaProbe_.probePhase_ > 1) {
         return;
     }
     IRRender::Buffer *buffer = IRRender::getNamedResource<IRRender::Buffer>("FogObserverData");
     FrameDataFogObservers observers{};
     buffer->getSubData(0, sizeof(observers), &observers);
 
-    if (g_luaFogProbePhase == 0) {
+    if (g_fogDemo.luaProbe_.probePhase_ == 0) {
         requireLuaFogSelftest(
-            g_luaFogCapSelftestDone,
+            g_fogDemo.luaProbe_.capSelftestDone_,
             "cap script did not complete all Lua assertions"
         );
         requireLuaFogSelftest(
@@ -206,11 +202,11 @@ void probeLuaFogUpload() {
         IREngine::getWorld().runScript(
             IREngine::resolveScriptPath("fog_binding_selftest.lua").c_str()
         );
-        g_luaFogProbePhase = 1;
+        g_fogDemo.luaProbe_.probePhase_ = 1;
         return;
     }
     requireLuaFogSelftest(
-        g_luaFogSetupSelftestDone,
+        g_fogDemo.luaProbe_.setupSelftestDone_,
         "setup script did not complete all Lua assertions"
     );
     requireLuaFogSelftest(
@@ -259,7 +255,7 @@ void probeLuaFogUpload() {
         observers.dissolveDensity(),
         observers.capTone()
     );
-    g_luaFogProbePhase = 2;
+    g_fogDemo.luaProbe_.probePhase_ = 2;
 }
 
 // Per-frame hook for --moving-observer: point the single analytic vision
@@ -267,11 +263,11 @@ void probeLuaFogUpload() {
 // upload — the shader evaluates the disc per pixel, so the reveal tracks the
 // sub-cell motion with a crisp, smoothly-sliding edge.
 void driveMovingObserver() {
-    const float theta = static_cast<float>(g_observerFrame) * kObserverAngularStep;
+    const float theta = static_cast<float>(g_fogDemo.movingObserver_.frame_) * kObserverAngularStep;
     const float cx = kObserverOrbit * IRMath::cos(theta);
     const float cy = kObserverOrbit * IRMath::sin(theta);
     IRPrefab::Fog::setVisionCircle(cx, cy, static_cast<float>(kRevealRadius));
-    ++g_observerFrame;
+    ++g_fogDemo.movingObserver_.frame_;
 }
 
 // --player-walk: a "detached player" — an SDF pillar marker —
@@ -306,9 +302,6 @@ constexpr IRVideo::AutoScreenshotShot kWalkShots[] = {
     {7.0f, vec2(0, 0), 0.0f, "fog_walk_5"},
 };
 
-bool g_playerWalk = false; // --player-walk: walking detached player + tracking vision circle
-int g_walkFrame = 0;       // deterministic per-frame index for the walk
-IREntity::EntityId g_playerEntity{}; // the moving marker, repositioned each frame
 
 // Per-frame RENDER-front hook for --player-walk: advance the player's float
 // position a sub-voxel step, move the marker entity there (UPDATE's
@@ -321,16 +314,19 @@ void drivePlayerWalk() {
     // captured sequence begins at kWalkStartX (otherwise the warmup frames walk
     // the player past the framed region before shot 0). The vision circle is
     // still set during warmup so the disc is present in the very first capture.
-    if (g_walkFrame < g_autoWarmupFrames) {
+    if (g_fogDemo.playerWalk_.frame_ < g_fogDemo.capture_.warmupFrames_) {
         IRPrefab::Fog::setVisionCircle(kWalkStartX, kWalkY, kWalkVisionRadius);
-        ++g_walkFrame;
+        ++g_fogDemo.playerWalk_.frame_;
         return;
     }
-    const int walkedFrames = g_walkFrame - g_autoWarmupFrames;
+    const int walkedFrames = g_fogDemo.playerWalk_.frame_ - g_fogDemo.capture_.warmupFrames_;
     const float px = kWalkStartX + static_cast<float>(walkedFrames) * kWalkStepPerFrame;
-    IREntity::setComponent(g_playerEntity, C_LocalTransform{vec3(px, kWalkY, kWalkGroundZ)});
+    IREntity::setComponent(
+        g_fogDemo.playerWalk_.entity_,
+        C_LocalTransform{vec3(px, kWalkY, kWalkGroundZ)}
+    );
     IRPrefab::Fog::setVisionCircle(px, kWalkY, kWalkVisionRadius);
-    ++g_walkFrame;
+    ++g_fogDemo.playerWalk_.frame_;
 }
 
 // --edge-zoom (filled cross-section): a STATIC analytic vision
@@ -346,7 +342,6 @@ void drivePlayerWalk() {
 // pillars) cut on back faces and read as a clean object end. The grid stays
 // all-unexplored, so only the disc reveals — the cleanest read of the cut wall
 // against the floor edge.
-bool g_edgeZoom = false; // --edge-zoom
 constexpr float kEdgeVisionRadius = 9.0f;
 
 // ROI crop over the green slab's cut face at zoom9 (engine/render/CLAUDE.md
@@ -384,7 +379,6 @@ constexpr IRVideo::AutoScreenshotShot kEdgeShots[] = {
 // geometric cap does not special-case or exclude blockers). -Y is camera-visible
 // at cardinal yaw 0, so the cut face shows directly. The committed zoom5 + zoom9
 // refs are the gate.
-bool g_edgeSdfBlocker = false; // --edge-sdf-blocker
 // The blocker BOX: centered on the -Y disc arc (y == -kEdgeVisionRadius at x=0)
 // and standing up off the floor (iso +Z is downward; base ≈ floor top z=5, top
 // up-screen). Its near (+Y) half falls inside the disc and renders; its far
@@ -414,25 +408,6 @@ constexpr IRVideo::AutoScreenshotShot kEdgeSdfBlockerShots[] = {
      sizeof(kCropsEdgeSdfBlocker9) / sizeof(kCropsEdgeSdfBlocker9[0])},
 };
 
-// --detached-edge (filled cross-section on a DETACHED canvas):
-// the SAME static origin vision circle as --edge-zoom, but the boundary-
-// straddling object is a WORLD-PLACED DETACHED_REVOXELIZE solid (its own canvas +
-// pool, composited by ENTITY_CANVAS_TO_FRAMEBUFFER) instead of a GRID voxel set. A
-// detached canvas carries no fog of its own, so this validates that the WORLD fog
-// + observers thread into its STAGE_1/STAGE_2 dispatch and each voxel's WORLD
-// column is recovered from worldCellOffset (detachedWorldReceive) — the solid
-// cross-sections against the world boundary exactly like the GRID twin, instead of
-// rendering whole (no fog) or fully black. Identity rotation keeps the re-voxelize
-// raster on its deterministic SOURCE path (a spinning solid round-to-cell
-// speckles); the cut-face code is rotation-agnostic, so the static pose
-// proves the mechanism deterministically.
-bool g_detachedEdge = false;        // --detached-edge
-bool g_detachedBody = false;        // --detached-body
-bool g_detachedBodyHidden = false;  // --detached-body-hidden
-bool g_detachedBodyNoSolid = false; // --detached-body-no-solid
-bool g_detachedExempt = false;      // --detached-exempt
-bool g_detachedFieldHidden = false; // --detached-field-hidden
-IREntity::EntityId g_detachedCanvasOwner = IREntity::kNullEntity;
 constexpr float kDetachedVisionRadius = 9.0f;
 constexpr IRMath::ivec2 kDetachedCanvasSize{200, 200};
 constexpr IRMath::ivec3 kDetachedPoolSize{24, 24, 24};
@@ -465,7 +440,7 @@ constexpr IRVideo::AutoScreenshotShot kDetachedFieldHiddenShots[] = {
 };
 
 void probeDetachedCanvas(int) {
-    const auto &canvas = IREntity::getComponent<C_EntityCanvas>(g_detachedCanvasOwner);
+    const auto &canvas = IREntity::getComponent<C_EntityCanvas>(g_fogDemo.detached_.canvasOwner_);
     IR_LOG_INFO(
         "FOG-CANVAS-PROBE factor={:.6f} hidden={}",
         canvas.fogRevealFactor_,
@@ -483,7 +458,6 @@ void probeDetachedCanvas(int) {
 // object's silhouette + cut wall on the same curve as the floor. Same geometry
 // + camera as --edge-zoom so a side-by-side reads the smooth silhouette
 // directly.
-bool g_edgeSmooth = false;              // --edge-smooth
 constexpr float kEdgeSmoothEdge = 3.0f; // world-unit soft-band half-width (≫ the 1-cell lattice)
 
 constexpr IRVideo::AutoScreenshotShot kEdgeSmoothShots[] = {
@@ -503,7 +477,6 @@ constexpr IRVideo::AutoScreenshotShot kEdgeSmoothShots[] = {
 // (own-column drop) per voxel in VOXEL_TO_TRIXEL_STAGE_1. Static, straight-down
 // sun, all-unexplored grid (only the disc reveals) → deterministic refs. zCost 0
 // would render byte-identical to --edge-zoom; the point of this scene is zCost>0.
-bool g_edgeZCost = false; // --edge-zcost
 constexpr float kEdgeZCostRadius = 14.0f;
 constexpr float kEdgeZCostObserverZ = 4.5f; // ~floor level (iso +Z is downward)
 constexpr float kEdgeZCostFactor = 1.0f;    // extra reach per world unit of |z - observerZ|
@@ -561,7 +534,6 @@ constexpr IRVideo::AutoScreenshotShot kEdgeZCostShots[] = {
 // `kEdgeZCostAsymDownXOffset` sits close enough to the disc
 // radius that the small achievable |Δz| still produces a measurable reveal
 // delta between the shipped low cost and a mirrored (zCostUp-equal) cost.
-bool g_edgeZCostAsym = false; // --edge-zcost-asym
 constexpr float kEdgeZCostAsymUpCost = 1.0f;
 constexpr float kEdgeZCostAsymDownCost = 0.25f;
 constexpr float kEdgeZCostAsymFreeBand = 0.0f;
@@ -594,7 +566,6 @@ constexpr IRVideo::AutoScreenshotShot kEdgeZCostAsymShots[] = {
 // ~1 unit past the band — a hard ceiling instead of a linear fade. Matter
 // within freeBand units above the observer reads fully revealed; past it, the
 // pillar cuts off sharply.
-bool g_edgeZCostCeiling = false; // --edge-zcost-ceiling
 constexpr float kEdgeZCostCeilingFreeBand = 8.0f;
 // >= radius per unit so the reveal collapses within ~1 unit past the band —
 // the "hard ceiling" readout rather than a linear fade.
@@ -614,15 +585,6 @@ constexpr IRVideo::AutoScreenshotShot kEdgeZCostCeilingShots[] = {
      sizeof(kCropsEdgeZCostCeiling9) / sizeof(kCropsEdgeZCostCeiling9[0])},
 };
 
-// --fog-debug-color: paint fully unexplored matter magenta instead of black, so
-// matter the fog pass paints reads apart from matter the raster removed (the
-// black background shows through both otherwise). Under --edge-zcost-ceiling it
-// also arms the FOG-PAINT-PROBE: one readback after warmup that counts the
-// central pillar's texels (entity-id low word) and how many carry the debug
-// colour within kFogPaintProbeTolerance per channel. A pillar whose above-ceiling
-// voxels are painted rather than dropped reads a large painted fraction.
-bool g_fogDebugColor = false;   // --fog-debug-color
-bool g_perAxisOverflow = false; // --peraxis-overflow
 constexpr Color kFogDebugUnexploredColor{255, 0, 255, 255};
 // Same framing as kEdgeZCostCeilingShots; own labels so both variants gate.
 // The last shot parks a non-cardinal yaw, so the scene renders through the
@@ -650,7 +612,6 @@ constexpr IRVideo::AutoScreenshotShot kEdgeZCostCeilingPaintShots[] = {
 constexpr IRVideo::AutoScreenshotShot kPerAxisOverflowShots[] = {
     {9.0f, vec2(0, 0), kEdgeZCostCeilingPaintYaw, "fog_peraxis_overflow_yaw9"},
 };
-bool g_lightingDensityCheck = false;
 constexpr IRVideo::AutoScreenshotShot kLightingDensityShots[] = {
     {4.0f, vec2(0, 0), 0.35f, "fog_lighting_density_rotated"},
     {4.0f, vec2(0, 0), 0.0f, "fog_lighting_density_cardinal"},
@@ -676,8 +637,9 @@ void probeLightingDensity(int shotIndex) {
                              IRMath::abs(zoom.y - shot.zoom_) < 0.001f;
     // A cardinal hold parks the live set; resumed rotation requires live axes.
     const bool valid =
-        poseMatches && (rotated ? live && capped < effective && (!g_perAxisOverflow || overflow > 0)
-                                : !live && parked);
+        poseMatches &&
+        (rotated ? live && capped < effective && (!g_fogDemo.misc_.perAxisOverflow_ || overflow > 0)
+                 : !live && parked);
     std::printf(
         "LIGHTING-DENSITY-CHECK shot=%d effective=%d capped=%d live=%d parked=%d "
         "overflowAvailable=%d overflow=%u %s\n",
@@ -696,9 +658,6 @@ void probeLightingDensity(int shotIndex) {
 }
 
 constexpr int kFogPaintProbeTolerance = 2;
-IREntity::EntityId g_ceilingPillar = IREntity::kNullEntity;
-int g_fogPaintProbeFrame = 0;
-bool g_fogPerAxisProbeDone = false;
 
 // Every channel of @p color within @p tolerance (in 0..255) of the
 // normalized @p expected.
@@ -721,7 +680,7 @@ bool matchesFogDebugColor(Color color) {
 // Runs at the render front, so it reads the previous frame's completed colour
 // (post-FOG_TO_TRIXEL) and entity-id planes.
 void probeCeilingPillarPaint() {
-    if (++g_fogPaintProbeFrame != g_autoWarmupFrames) {
+    if (++g_fogDemo.misc_.fogPaintProbeFrame_ != g_fogDemo.capture_.warmupFrames_) {
         return;
     }
     const auto &textures =
@@ -731,7 +690,7 @@ void probeCeilingPillarPaint() {
     textures.readEntityIdCarriers(carriers);
     textures.readColors(colors);
 
-    const auto expected = static_cast<std::uint32_t>(g_ceilingPillar);
+    const auto expected = static_cast<std::uint32_t>(g_fogDemo.ceiling_.pillar_);
     int texels = 0;
     int painted = 0;
     for (std::size_t i = 0; i < carriers.size(); ++i) {
@@ -743,11 +702,16 @@ void probeCeilingPillarPaint() {
             ++painted;
         }
     }
-    IR_LOG_INFO("FOG-PAINT-PROBE pillar={} texels={} painted={}", g_ceilingPillar, texels, painted);
+    IR_LOG_INFO(
+        "FOG-PAINT-PROBE pillar={} texels={} painted={}",
+        g_fogDemo.ceiling_.pillar_,
+        texels,
+        painted
+    );
 }
 
 void probePerAxisPaint() {
-    if (g_fogPerAxisProbeDone ||
+    if (g_fogDemo.misc_.fogPerAxisProbeDone_ ||
         IRMath::abs(IRPrefab::Camera::getYaw() - kEdgeZCostCeilingPaintYaw) > 0.001f) {
         return;
     }
@@ -757,8 +721,8 @@ void probePerAxisPaint() {
         return;
     }
 
-    g_fogPerAxisProbeDone = true;
-    const auto expected = static_cast<std::uint32_t>(g_ceilingPillar);
+    g_fogDemo.misc_.fogPerAxisProbeDone_ = true;
+    const auto expected = static_cast<std::uint32_t>(g_fogDemo.ceiling_.pillar_);
     int pillarCells = 0;
     int pillarPainted = 0;
     int painted = 0;
@@ -784,7 +748,7 @@ void probePerAxisPaint() {
     }
     IR_LOG_INFO(
         "FOG-PERAXIS-PROBE pillar={} pillarCells={} pillarPainted={} painted={}",
-        g_ceilingPillar,
+        g_fogDemo.ceiling_.pillar_,
         pillarCells,
         pillarPainted,
         painted
@@ -801,14 +765,12 @@ void probePerAxisPaint() {
 // logs the window origin, the field statistics since the previous shot, the
 // resident state of the far disc's centre (read without touching the access
 // bit) and the floor's texel counts.
-bool g_worldPan = false;
 constexpr float kWorldPanFloorZ = 5.0f;
 // The strip is several boxes, not one: the shape rasterizer tiles a shape's
 // whole iso footprint every frame, so one 3300-cell box would cost thousands
 // of tiles per frame and run into the tile-descriptor cap from its far end.
 constexpr int kWorldPanFloorMinX = -300;
 constexpr int kWorldPanFloorSegmentLength = 300;
-constexpr int kWorldPanFloorSegments = 11;
 constexpr float kWorldPanFloorWidth = 96.0f;
 constexpr int kWorldPanRevealRadius = 40;
 constexpr IRMath::ivec2 kWorldPanFarCell{2400, 0};
@@ -821,7 +783,6 @@ constexpr IRVideo::AutoScreenshotShot kWorldPanShots[] = {
     {2.0f, vec2(0, 0), 0.0f, "fog_world_pan_origin_return"},
     {2.0f, kWorldPanFarIso, 0.0f, "fog_world_pan_far_return"},
 };
-std::array<IREntity::EntityId, kWorldPanFloorSegments> g_worldPanFloor{};
 
 // Counts the texels of any entity in @p entities on the active canvas and how
 // many of them carry the debug unexplored colour.
@@ -885,7 +846,7 @@ void probeWorldPan(int shotIndex) {
     const std::optional<std::uint8_t> farCell = fog.field_->peekCell(kWorldPanFarCell);
     int floorTexels = 0;
     int unexploredTexels = 0;
-    countEntityTexels(g_worldPanFloor, floorTexels, unexploredTexels);
+    countEntityTexels(g_fogDemo.worldPan_.floor_, floorTexels, unexploredTexels);
     IR_LOG_INFO(
         "FOG-WORLD-PAN shot={} origin={},{} edge={} resident={} probes={} loads={} evictions={} "
         "farCell={} floorTexels={} unexploredTexels={}",
@@ -912,7 +873,6 @@ void probeWorldPan(int shotIndex) {
 // out-of-window tap reads unexplored, so the far platform is culled and paints
 // no texel; a tap that read visible there would render it. Shot 2 parks yaw
 // π/4, where the depth shift is axis-aligned and longest in Chebyshev terms.
-bool g_depthSlab = false;
 constexpr int kDepthSlabInZ = -120;
 constexpr int kDepthSlabOutZPastHalfEdge = 64;
 constexpr int kDepthSlabRevealRadius = 8;
@@ -928,8 +888,6 @@ constexpr IRVideo::AutoScreenshotShot kDepthSlabShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "fog_depth_slab_yaw0"},
     {1.0f, vec2(0, 0), IRMath::kPi / 4.0f, "fog_depth_slab_yaw45"},
 };
-IREntity::EntityId g_depthSlabIn = IREntity::kNullEntity;
-IREntity::EntityId g_depthSlabOut = IREntity::kNullEntity;
 
 // The world point at height @p z under the viewport centre offset by
 // @p isoOffset canvas pixels, for the live camera and yaw: the same
@@ -961,8 +919,9 @@ void driveDepthSlab() {
         vec2(0.0f),
         -(IRPrefab::Fog::windowEdge() / 2 + kDepthSlabOutZPastHalfEdge)
     );
-    IREntity::getComponent<C_LocalTransform>(g_depthSlabIn).translation_ = vec3(inSlab);
-    IREntity::getComponent<C_LocalTransform>(g_depthSlabOut).translation_ = vec3(outSlab);
+    IREntity::getComponent<C_LocalTransform>(g_fogDemo.depthSlab_.in_).translation_ = vec3(inSlab);
+    IREntity::getComponent<C_LocalTransform>(g_fogDemo.depthSlab_.out_).translation_ =
+        vec3(outSlab);
     IRPrefab::Fog::revealRadius(inSlab.x, inSlab.y, kDepthSlabRevealRadius);
 }
 
@@ -980,10 +939,10 @@ bool depthSlabCovered(IRMath::ivec3 centre) {
 
 void probeDepthSlab(int shotIndex) {
     const IRMath::ivec3 inSlab = IRMath::roundVec3HalfUp(
-        IREntity::getComponent<C_LocalTransform>(g_depthSlabIn).translation_
+        IREntity::getComponent<C_LocalTransform>(g_fogDemo.depthSlab_.in_).translation_
     );
     const IRMath::ivec3 outSlab = IRMath::roundVec3HalfUp(
-        IREntity::getComponent<C_LocalTransform>(g_depthSlabOut).translation_
+        IREntity::getComponent<C_LocalTransform>(g_fogDemo.depthSlab_.out_).translation_
     );
     const int inTexels = countHuePixels(kDepthSlabInHueChannel);
     const int outTexels = countHuePixels(kDepthSlabOutHueChannel);
@@ -1005,7 +964,6 @@ void probeDepthSlab(int shotIndex) {
 // last eight are field-tier, each covering floor no analytic disc reaches
 // (neighbouring discs on the ring never touch). The tier discs read as
 // cell-quantized circles beside the smooth analytic ones.
-bool g_manySources = false;
 constexpr int kManySources = 16;
 constexpr float kManySourcesRingRadius = 30.0f;
 constexpr float kManySourcesRadius = 5.0f;
@@ -1018,7 +976,6 @@ static_assert(kManySources == 2 * kMaxFogVisionCircles, "half the ring must be f
 constexpr IRVideo::AutoScreenshotShot kManySourcesShots[] = {
     {2.0f, vec2(0, 0), 0.0f, "fog_many_sources"},
 };
-int g_manySourcesFieldTier = 0;
 
 vec2 manySourceCentre(int index) {
     const int ringStep =
@@ -1032,7 +989,7 @@ void initManySourcesScene() {
     for (int i = 0; i < kManySources; ++i) {
         const vec2 centre = manySourceCentre(i);
         if (IRPrefab::Fog::addVisionCircle(centre.x, centre.y, kManySourcesRadius) < 0) {
-            ++g_manySourcesFieldTier;
+            ++g_fogDemo.manySources_.fieldTier_;
         }
     }
 }
@@ -1056,7 +1013,7 @@ void probeManySources(int) {
     IR_LOG_INFO(
         "FOG-TIER analytic={} field={} fieldCells={} centreCells={}",
         fog.observers_.visionCircleCount_,
-        g_manySourcesFieldTier,
+        g_fogDemo.manySources_.fieldTier_,
         fieldCells,
         centreCells
     );
@@ -1066,14 +1023,10 @@ void probeManySources(int) {
 // matching/default masks, and a FIELD slab. BODY evaluation filters by the
 // subject mask; FIELD rendering only consumes the default channel and must
 // therefore leave the slab unexplored.
-bool g_channelProbe = false;
 constexpr std::uint32_t kChannelProbeMask = 1u << 1u;
 constexpr IRVideo::AutoScreenshotShot kChannelProbeShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_channel_probe"},
 };
-IREntity::EntityId g_channelMatchedBody = IREntity::kNullEntity;
-IREntity::EntityId g_channelDefaultBody = IREntity::kNullEntity;
-IREntity::EntityId g_channelField = IREntity::kNullEntity;
 
 void initChannelProbeScene() {
     IRPrefab::Fog::clearVisionCircles();
@@ -1089,17 +1042,17 @@ void initChannelProbeScene() {
         kChannelProbeMask
     );
     IRPrefab::Fog::addVisionCircle(32.0f, 0.0f, 6.0f);
-    g_channelField = IREntity::createEntity(
+    g_fogDemo.channel_.field_ = IREntity::createEntity(
         C_LocalTransform{vec3(0.0f, 0.0f, 4.0f)},
         C_VoxelSetNew{IRMath::ivec3{20, 20, 2}, Color{150, 150, 160, 255}, true},
         C_FogField{}
     );
-    g_channelMatchedBody = IREntity::createEntity(
+    g_fogDemo.channel_.matchedBody_ = IREntity::createEntity(
         C_LocalTransform{vec3(-4.0f, 2.0f, 0.0f)},
         C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(4, 4, 8, 0), Color{80, 220, 100, 255}},
         C_FogRevealed{0.0f, false, FogOverride::NONE, false, kChannelProbeMask}
     );
-    g_channelDefaultBody = IREntity::createEntity(
+    g_fogDemo.channel_.defaultBody_ = IREntity::createEntity(
         C_LocalTransform{vec3(4.0f, -2.0f, 0.0f)},
         C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(4, 4, 8, 0), Color{220, 90, 90, 255}},
         C_FogRevealed{}
@@ -1113,14 +1066,14 @@ void probeChannel(int) {
     int defaultUnexplored = 0;
     int fieldTexels = 0;
     int fieldUnexplored = 0;
-    const std::array matched{g_channelMatchedBody};
-    const std::array defaults{g_channelDefaultBody};
-    const std::array field{g_channelField};
+    const std::array matched{g_fogDemo.channel_.matchedBody_};
+    const std::array defaults{g_fogDemo.channel_.defaultBody_};
+    const std::array field{g_fogDemo.channel_.field_};
     countEntityTexels(matched, matchedTexels, matchedUnexplored);
     countEntityTexels(defaults, defaultTexels, defaultUnexplored);
     countEntityTexels(field, fieldTexels, fieldUnexplored);
-    const auto &matchedFog = IREntity::getComponent<C_FogRevealed>(g_channelMatchedBody);
-    const auto &defaultFog = IREntity::getComponent<C_FogRevealed>(g_channelDefaultBody);
+    const auto &matchedFog = IREntity::getComponent<C_FogRevealed>(g_fogDemo.channel_.matchedBody_);
+    const auto &defaultFog = IREntity::getComponent<C_FogRevealed>(g_fogDemo.channel_.defaultBody_);
     IR_LOG_INFO(
         "FOG-CHANNEL-PROBE matchedShown={} defaultShown={} matchedTexels={} "
         "matchedUnexplored={} defaultTexels={} defaultUnexplored={} fieldTexels={} "
@@ -1149,7 +1102,6 @@ void probeChannel(int) {
 // 4 the return, and shot 5 a non-cardinal yaw over the source panels with a
 // fog-hidden box outside the eighth disc's rim for the per-axis routes.
 // Unexplored matter is painted the debug colour so the probe can count it.
-bool g_exploredDecay = false;
 constexpr std::uint64_t kExploredDecayDurationMs = 10000;
 constexpr const char *kExploredDecaySaveRoot = "save_files/fog_explored_decay";
 constexpr std::uint32_t kExploredDecayChannel = 1u << 1u;
@@ -1188,16 +1140,6 @@ static_assert(
         sizeof(kExploredDecayShots) / sizeof(kExploredDecayShots[0]),
     "one clock per explored-decay shot"
 );
-std::uint64_t g_exploredDecayClockMs = 0;
-IREntity::EntityId g_exploredDecayMemory = IREntity::kNullEntity;
-IREntity::EntityId g_exploredDecayShielded = IREntity::kNullEntity;
-IREntity::EntityId g_exploredDecayVisible = IREntity::kNullEntity;
-IREntity::EntityId g_exploredDecayEighthMatch = IREntity::kNullEntity;
-IREntity::EntityId g_exploredDecayEighthDisjoint = IREntity::kNullEntity;
-IREntity::EntityId g_exploredDecayNinthMatch = IREntity::kNullEntity;
-IREntity::EntityId g_exploredDecayNinthDisjoint = IREntity::kNullEntity;
-IREntity::EntityId g_exploredDecayFar = IREntity::kNullEntity;
-IREntity::EntityId g_exploredDecayOverflow = IREntity::kNullEntity;
 
 // BOX parameters are full sizes. The authored fog square conservatively covers
 // this smaller SDF panel; it is not the voxel panel's geometric footprint.
@@ -1263,7 +1205,7 @@ void createExploredDecaySourcePanels(
 }
 
 void driveExploredDecayClock() {
-    IRPrefab::Fog::setExploredTimeMs(g_exploredDecayClockMs);
+    IRPrefab::Fog::setExploredTimeMs(g_fogDemo.exploredDecay_.clockMs_);
 }
 
 void initExploredDecayScene() {
@@ -1293,39 +1235,39 @@ void initExploredDecayScene() {
             C_FogField{}
         );
     }
-    g_exploredDecayMemory = createExploredDecayPanel(
+    g_fogDemo.exploredDecay_.memory_ = createExploredDecayPanel(
         kExploredDecayMemoryCell,
         kExploredDecayPanelHalf,
         Color{120, 180, 240, 255}
     );
-    g_exploredDecayShielded = createExploredDecayPanel(
+    g_fogDemo.exploredDecay_.shielded_ = createExploredDecayPanel(
         kExploredDecayShieldedCell,
         kExploredDecayPanelHalf,
         Color{240, 200, 110, 255}
     );
-    g_exploredDecayVisible = createExploredDecayPanel(
+    g_fogDemo.exploredDecay_.visible_ = createExploredDecayPanel(
         kExploredDecayVisibleCell,
         kExploredDecayPanelHalf,
         Color{230, 230, 230, 255}
     );
-    g_exploredDecayFar = createExploredDecayPanel(
+    g_fogDemo.exploredDecay_.far_ = createExploredDecayPanel(
         kExploredDecayFarCell,
         kExploredDecayPanelHalf,
         Color{120, 180, 240, 255}
     );
     createExploredDecaySourcePanels(
         kExploredDecayEighthCell,
-        g_exploredDecayEighthMatch,
-        g_exploredDecayEighthDisjoint
+        g_fogDemo.exploredDecay_.eighthMatch_,
+        g_fogDemo.exploredDecay_.eighthDisjoint_
     );
     createExploredDecaySourcePanels(
         kExploredDecayNinthCell,
-        g_exploredDecayNinthMatch,
-        g_exploredDecayNinthDisjoint
+        g_fogDemo.exploredDecay_.ninthMatch_,
+        g_fogDemo.exploredDecay_.ninthDisjoint_
     );
     // Fog-hidden matter just outside the eighth disc's rim, inside the keep
     // ring, so the rotated shot's per-axis and overflow lanes paint it.
-    g_exploredDecayOverflow = IREntity::createEntity(
+    g_fogDemo.exploredDecay_.overflow_ = IREntity::createEntity(
         C_LocalTransform{vec3(
             static_cast<float>(kExploredDecayOverflowCell.x),
             static_cast<float>(kExploredDecayOverflowCell.y),
@@ -1489,21 +1431,21 @@ void probeExploredDecay(int shotIndex) {
             "the yaw shot must take the per-axis route"
         );
         const C_PerAxisTrixelCanvases &axes = *perAxis.value();
-        eighthMatch = countExploredDecayPerAxis(axes, g_exploredDecayEighthMatch);
-        eighthDisjoint = countExploredDecayPerAxis(axes, g_exploredDecayEighthDisjoint);
-        ninthMatch = countExploredDecayPerAxis(axes, g_exploredDecayNinthMatch);
-        ninthDisjoint = countExploredDecayPerAxis(axes, g_exploredDecayNinthDisjoint);
-        overflow = countExploredDecayPerAxis(axes, g_exploredDecayOverflow);
+        eighthMatch = countExploredDecayPerAxis(axes, g_fogDemo.exploredDecay_.eighthMatch_);
+        eighthDisjoint = countExploredDecayPerAxis(axes, g_fogDemo.exploredDecay_.eighthDisjoint_);
+        ninthMatch = countExploredDecayPerAxis(axes, g_fogDemo.exploredDecay_.ninthMatch_);
+        ninthDisjoint = countExploredDecayPerAxis(axes, g_fogDemo.exploredDecay_.ninthDisjoint_);
+        overflow = countExploredDecayPerAxis(axes, g_fogDemo.exploredDecay_.overflow_);
         overflowEntries = axes.settledOverflowCount_;
     } else {
-        memory = countExploredDecayPanel(g_exploredDecayMemory);
-        shielded = countExploredDecayPanel(g_exploredDecayShielded);
-        visible = countExploredDecayPanel(g_exploredDecayVisible);
-        eighthMatch = countExploredDecayPanel(g_exploredDecayEighthMatch);
-        eighthDisjoint = countExploredDecayPanel(g_exploredDecayEighthDisjoint);
-        ninthMatch = countExploredDecayPanel(g_exploredDecayNinthMatch);
-        ninthDisjoint = countExploredDecayPanel(g_exploredDecayNinthDisjoint);
-        far = countExploredDecayPanel(g_exploredDecayFar);
+        memory = countExploredDecayPanel(g_fogDemo.exploredDecay_.memory_);
+        shielded = countExploredDecayPanel(g_fogDemo.exploredDecay_.shielded_);
+        visible = countExploredDecayPanel(g_fogDemo.exploredDecay_.visible_);
+        eighthMatch = countExploredDecayPanel(g_fogDemo.exploredDecay_.eighthMatch_);
+        eighthDisjoint = countExploredDecayPanel(g_fogDemo.exploredDecay_.eighthDisjoint_);
+        ninthMatch = countExploredDecayPanel(g_fogDemo.exploredDecay_.ninthMatch_);
+        ninthDisjoint = countExploredDecayPanel(g_fogDemo.exploredDecay_.ninthDisjoint_);
+        far = countExploredDecayPanel(g_fogDemo.exploredDecay_.far_);
     }
     IR_LOG_INFO(
         "{} shot={} clock={} expired={} loads={} evictions={} memoryState={} shieldedState={} "
@@ -1511,7 +1453,7 @@ void probeExploredDecay(int shotIndex) {
         "ninthMatch={}/{} ninthDisjoint={}/{} far={}/{} overflowBox={}/{} overflowEntries={}",
         kTag,
         label,
-        g_exploredDecayClockMs,
+        g_fogDemo.exploredDecay_.clockMs_,
         stats.expired_,
         stats.loads_,
         stats.evictions_,
@@ -1624,27 +1566,12 @@ void probeExploredDecay(int shotIndex) {
     }
     if (shotIndex + 1 <
         static_cast<int>(sizeof(kExploredDecayShotClocks) / sizeof(kExploredDecayShotClocks[0]))) {
-        g_exploredDecayClockMs = kExploredDecayShotClocks[shotIndex + 1];
+        g_fogDemo.exploredDecay_.clockMs_ = kExploredDecayShotClocks[shotIndex + 1];
     }
 }
 
-// --entity-reveal: fog BODY subjects under the --edge-zcost-ceiling hard
-// ceiling. One screen row (x + y = 0) of equal-height bodies rising past the
-// ceiling, each pair side by side so its crops compare like for like: an
-// untagged pillar (adopted as a BODY) and a governed one, two BODY SDF boxes,
-// a hidden BODY box with a co-located FIELD control, a governed pillar whose
-// anchor is inside the disc while its outer columns cross the XY rim, and a
-// FIELD control column whose outer columns straddle the rim too. A governed
-// pillar outside every circle stays hidden; an EXEMPT pillar outside every
-// circle renders whole. Row offsets are along (1, -1); kEntityRevealSpacing
-// leaves a 2-unit gap between the 4-wide footprints. Slot 0 lands screen-right,
-// and each crop frames one whole body at the 2560x1440 zoom-6 shot.
-bool g_entityReveal = false;         // --entity-reveal
-bool g_entityRevealSoftEdge = false; // --entity-reveal-soft-edge
-bool g_ghostPolicy = false;
 struct C_GhostPolicyMover {};
 struct C_GhostPolicyElbow {};
-int g_ghostPolicyFrame = 0;
 constexpr float kGhostPolicyHiddenObserverX = -80.0f;
 constexpr IRVideo::AutoScreenshotShot kGhostPolicyShots[] = {
     {5.0f, vec2(12.0f, 0.0f), 0.0f, "fog_ghost_policy_held"},
@@ -1656,8 +1583,6 @@ constexpr float kEntityRevealSoftEdge = 4.0f;
 constexpr float kEntityRevealSpacing = 5.0f;
 constexpr int kEntityRevealBodyHeight = 16;
 constexpr int kEntityRevealDropColumnHeight = 6;
-IREntity::EntityId g_entityRevealProbe = IREntity::kNullEntity;
-int g_entityRevealProbeFrame = 0;
 constexpr IRVideo::RoiCrop kCropsEntityReveal[] = {
     {1580, 240, 300, 680, "untagged_pillar"},
     {1260, 240, 300, 680, "governed_pillar"},
@@ -1686,30 +1611,6 @@ constexpr IRVideo::AutoScreenshotShot kEntityRevealSoftShots[] = {
      sizeof(kCropsEntityReveal) / sizeof(kCropsEntityReveal[0])},
 };
 
-// FOG-BODY-PROBE: per fixture body, the luminance ratio after fog over before
-// fog on the body's carrier texels, the texels whose recovered world z is
-// past the ceiling, and the texels carrying the cut-face bit. The "before"
-// colours come from a snapshot taken immediately ahead of FOG_TO_TRIXEL on
-// the frame preceding the readback frame; the "after" colours, carriers and
-// depths are read at the render front the next frame, as FOG-ID-PROBE does,
-// so both halves describe the same frame.
-struct BodyProbeSubject {
-    const char *label_;
-    IREntity::EntityId entity_;
-    IREntity::EntityId carrierEntity_ = IREntity::kNullEntity;
-};
-std::vector<BodyProbeSubject> g_bodyProbeSubjects;
-enum class GhostPolicyRoute : std::uint8_t { RIGID, SKINNED, SHAPE, CANVAS };
-struct GhostPolicyProbeSubject {
-    GhostPolicyRoute route_;
-    IREntity::EntityId entity_;
-    IREntity::EntityId carrierEntity_;
-    bool ghost_;
-};
-std::vector<GhostPolicyProbeSubject> g_ghostPolicyProbeSubjects;
-std::vector<Color> g_bodyProbeBeforeColors;
-int g_bodyProbeBeforeFrame = 0;
-int g_bodyProbeFrame = 0;
 // A texel darker than this before fog contributes no ratio: the divisor is
 // noise there.
 constexpr float kBodyProbeMinLuminance = 8.0f;
@@ -1720,12 +1621,12 @@ float luminanceOf(Color color) {
 }
 
 void snapshotBodyProbeBeforeFog() {
-    if (++g_bodyProbeBeforeFrame != g_autoWarmupFrames - 1) {
+    if (++g_fogDemo.bodyProbe_.beforeFrame_ != g_fogDemo.capture_.warmupFrames_ - 1) {
         return;
     }
     const auto &textures =
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
-    textures.readColorsSynced(g_bodyProbeBeforeColors);
+    textures.readColorsSynced(g_fogDemo.bodyProbe_.beforeColors_);
 }
 
 // The voxel raster's subdivision for @p frameData's frame.
@@ -1751,7 +1652,8 @@ vec3 canvasTexelToWorld(
 }
 
 void probeEntityRevealBodies() {
-    if (++g_bodyProbeFrame != g_autoWarmupFrames || g_bodyProbeBeforeColors.empty()) {
+    if (++g_fogDemo.bodyProbe_.frame_ != g_fogDemo.capture_.warmupFrames_ ||
+        g_fogDemo.bodyProbe_.beforeColors_.empty()) {
         return;
     }
     const auto &textures =
@@ -1768,7 +1670,7 @@ void probeEntityRevealBodies() {
         );
     const float zCeiling = kEdgeZCostObserverZ - kEdgeZCostCeilingFreeBand;
 
-    for (const BodyProbeSubject &subject : g_bodyProbeSubjects) {
+    for (const BodyProbeSubject &subject : g_fogDemo.bodyProbe_.subjects_) {
         const IREntity::EntityId carrierEntity = subject.carrierEntity_ == IREntity::kNullEntity
                                                      ? subject.entity_
                                                      : subject.carrierEntity_;
@@ -1795,7 +1697,7 @@ void probeEntityRevealBodies() {
                 if (world.z < zCeiling) {
                     ++aboveCeiling;
                 }
-                const float before = luminanceOf(g_bodyProbeBeforeColors[i]);
+                const float before = luminanceOf(g_fogDemo.bodyProbe_.beforeColors_[i]);
                 if (before < kBodyProbeMinLuminance) {
                     continue;
                 }
@@ -1832,15 +1734,15 @@ void probeGhostPolicy(int shotIndex) {
         int totalTexels = 0;
         int exploredTexels = 0;
     };
-    std::vector<ProbeStats> stats(g_ghostPolicyProbeSubjects.size());
+    std::vector<ProbeStats> stats(g_fogDemo.ghostPolicy_.probeSubjects_.size());
     std::uint32_t maxCarrier = 0;
-    for (const GhostPolicyProbeSubject &subject : g_ghostPolicyProbeSubjects) {
+    for (const GhostPolicyProbeSubject &subject : g_fogDemo.ghostPolicy_.probeSubjects_) {
         maxCarrier = IRMath::max(maxCarrier, static_cast<std::uint32_t>(subject.carrierEntity_));
     }
     std::vector<int> subjectByCarrier(static_cast<std::size_t>(maxCarrier) + 1u, -1);
-    for (std::size_t i = 0; i < g_ghostPolicyProbeSubjects.size(); ++i) {
+    for (std::size_t i = 0; i < g_fogDemo.ghostPolicy_.probeSubjects_.size(); ++i) {
         const auto carrier =
-            static_cast<std::uint32_t>(g_ghostPolicyProbeSubjects[i].carrierEntity_);
+            static_cast<std::uint32_t>(g_fogDemo.ghostPolicy_.probeSubjects_[i].carrierEntity_);
         subjectByCarrier[carrier] = static_cast<int>(i);
     }
     for (std::size_t pixel = 0; pixel < carriers.size(); ++pixel) {
@@ -1882,8 +1784,8 @@ void probeGhostPolicy(int shotIndex) {
         }
         return "unknown";
     };
-    for (std::size_t i = 0; i < g_ghostPolicyProbeSubjects.size(); ++i) {
-        const GhostPolicyProbeSubject &subject = g_ghostPolicyProbeSubjects[i];
+    for (std::size_t i = 0; i < g_fogDemo.ghostPolicy_.probeSubjects_.size(); ++i) {
+        const GhostPolicyProbeSubject &subject = g_fogDemo.ghostPolicy_.probeSubjects_[i];
         const ProbeStats &subjectStats = stats[i];
         const auto &fog = IREntity::getComponent<C_FogRevealed>(subject.entity_);
 
@@ -1944,24 +1846,6 @@ void probeGhostPolicy(int shotIndex) {
     }
 }
 
-// --ceiling-treatment: the reveal-surface ceiling on FIELD columns. A soft
-// disc (so the radial rim lift and cap stay off) from an observer on the
-// slab's top plane, capped by a soft ceiling kCeilingHeight above it that
-// fades over kCeilingFade; a centre and a rim FIELD column of equal height,
-// so the band falls at the same dzUp in both, and a governed BODY twin
-// anchored under the ceiling that renders whole. Unexplored matter is
-// painted the debug colour. --reveal-treatment adds the canvas treatment
-// (dissolve density kRevealTreatmentDensity, cap tone kRevealTreatmentTone);
-// without it the same rows are the untreated control. The cardinal shot runs
-// FOG-SURFACE-PROBE; the yaw shot renders through the per-axis routes. With
-// --occlusion=high-ground --los-softness, --reveal-treatment instead treats
-// the soft line-of-sight band on the ground slab (FOG-SURFACE-PROBE too).
-bool g_ceilingTreatment = false; // --ceiling-treatment
-bool g_ceilingShadow = false;    // --ceiling-shadow
-bool g_ceilingHard = false;
-bool g_ceilingShadowGrid = false;
-float g_ceilingPhase = 0.0f;
-bool g_revealTreatment = false; // --reveal-treatment
 constexpr float kCeilingVisionRadius = 14.0f;
 constexpr float kCeilingVisionEdge = 2.0f;
 constexpr float kCeilingObserverZ = 4.0f;
@@ -2002,7 +1886,6 @@ static_assert(kCeilingShadowControlHeight == 9);
 // cylinders of the same footprint, which only the analytic-shape caster route
 // bakes. A shape takes its BODY reveal verdict at its centre, so the centre
 // stays under the ceiling plane while the top rises past the retained levels.
-bool g_ceilingShadowCurved = false;
 constexpr float kCeilingShadowCylinderHeight = 10.0f;
 static_assert(
     0.5f * (kCeilingShadowCylinderHeight - 1.0f) < kCeilingHeight &&
@@ -2038,27 +1921,6 @@ constexpr IRVideo::AutoScreenshotShot kCeilingShadowCurvedShots[] = {
 constexpr IRVideo::AutoScreenshotShot kOcclusionHighGroundSoftTreatedShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_high_ground_soft_treated"},
 };
-IREntity::EntityId g_ceilingCentreColumn = IREntity::kNullEntity;
-IREntity::EntityId g_ceilingRimColumn = IREntity::kNullEntity;
-IREntity::EntityId g_ceilingBodyTwin = IREntity::kNullEntity;
-IREntity::EntityId g_ceilingShadowControl = IREntity::kNullEntity;
-IREntity::EntityId g_occlusionSlab = IREntity::kNullEntity;
-int g_surfaceProbeFrame = 0;
-int g_shadowProbeFrame = 0;
-// probeCeilingShadow's composited reading: whether the fixture's frames take a
-// surface route, the sun-shadow setting it restores, and the main framebuffer
-// colours of the frame it drew with sun shadows off, in texture row order.
-bool g_shadowProbeComposited = false;
-bool g_shadowProbeSunShadows = true;
-std::vector<Color> g_shadowProbeUnshadowedFrame;
-bool g_noSunShadows = false; // --no-sun-shadows
-// The fog output of the frame ahead of the probed one, rendered with the
-// treatment off: the control half of the ceiling probe's treatment diff.
-std::vector<Color> g_surfaceControlColors;
-std::vector<IRMath::uvec2> g_ceilingUncutCarriers;
-std::vector<int> g_ceilingUncutDistances;
-std::vector<IRMath::uvec2> g_ceilingStaticCarriers;
-std::vector<int> g_ceilingStaticDistances;
 // A readback channel within this of its prediction matches it.
 constexpr float kSurfaceProbeColorTolerance = 3.0f;
 // The fog pass's hard-disc rim lift, mirrored from ir_fog_apply
@@ -2119,8 +1981,6 @@ SurfaceHeights surfaceHeights(const std::map<int, SurfaceLevelCount> &levels) {
     return heights;
 }
 
-int g_ceilingYawProbeFrame = 0;
-std::array<std::vector<IRMath::uvec2>, 3> g_ceilingYawCore;
 
 // A short solid control supplies the exact occupied vertical-face carrier
 // footprint on each axis. Every such cell must remain in the full cut solid;
@@ -2130,40 +1990,45 @@ void probeCeilingYawSurface() {
         IRSystem::getSystemParams<IRSystem::System<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>>(
             IRSystem::findSystem(IRSystem::VOXEL_TO_TRIXEL_STAGE_1)
         );
-    if (stage1->frameData_.residualYaw_ == 0.0f || g_ceilingYawProbeFrame >= 4)
+    if (stage1->frameData_.residualYaw_ == 0.0f || g_fogDemo.ceiling_.yawProbeFrame_ >= 4)
         return;
     const auto &axes =
         IREntity::getComponent<C_PerAxisTrixelCanvases>(IRRender::getActiveCanvasEntity());
     if (!axes.isAllocated())
         return;
-    ++g_ceilingYawProbeFrame;
-    if (g_ceilingYawProbeFrame == 1) {
+    ++g_fogDemo.ceiling_.yawProbeFrame_;
+    if (g_fogDemo.ceiling_.yawProbeFrame_ == 1) {
         IRPrefab::Fog::clearRevealSurfaceTreatment();
         IRPrefab::Fog::setRevealSurfacePhase(0);
         IRPrefab::Fog::setVisionCircleCeiling(0, 2, 0);
         return;
     }
-    if (g_ceilingYawProbeFrame == 2) {
+    if (g_fogDemo.ceiling_.yawProbeFrame_ == 2) {
         for (int axis = 0; axis < 3; ++axis)
-            axes.axes_[axis].readEntityIdCarriers(axes.size_, g_ceilingYawCore[axis]);
-        IRPrefab::Fog::setVisionCircleCeiling(0, kCeilingHeight, g_ceilingHard ? 0 : kCeilingFade);
-        if (g_revealTreatment)
+            axes.axes_[axis].readEntityIdCarriers(axes.size_, g_fogDemo.ceiling_.yawCore_[axis]);
+        IRPrefab::Fog::setVisionCircleCeiling(
+            0,
+            kCeilingHeight,
+            g_fogDemo.ceiling_.hard_ ? 0 : kCeilingFade
+        );
+        if (g_fogDemo.ceiling_.revealTreatment_)
             IRPrefab::Fog::setRevealSurfaceTreatment(kRevealTreatmentDensity, kRevealTreatmentTone);
-        IRPrefab::Fog::setRevealSurfacePhase(g_ceilingPhase);
+        IRPrefab::Fog::setRevealSurfacePhase(g_fogDemo.ceiling_.phase_);
         return;
     }
-    if (g_ceilingYawProbeFrame != 4)
+    if (g_fogDemo.ceiling_.yawProbeFrame_ != 4)
         return;
     std::array<std::vector<IRMath::uvec2>, 3> carriers;
     for (int axis = 0; axis < 3; ++axis)
         axes.axes_[axis].readEntityIdCarriers(axes.size_, carriers[axis]);
     for (const auto &[label, entity] :
-         {std::pair{"centre", g_ceilingCentreColumn}, std::pair{"rim", g_ceilingRimColumn}}) {
+         {std::pair{"centre", g_fogDemo.ceiling_.centreColumn_},
+          std::pair{"rim", g_fogDemo.ceiling_.rimColumn_}}) {
         const auto id = static_cast<std::uint32_t>(entity);
         int core = 0, hollow = 0, caps = 0, topCaps = 0;
         for (int axis = 0; axis < 3; ++axis) {
             for (std::size_t i = 0; i < carriers[axis].size(); ++i) {
-                const auto now = carriers[axis][i], control = g_ceilingYawCore[axis][i];
+                const auto now = carriers[axis][i], control = g_fogDemo.ceiling_.yawCore_[axis][i];
                 const auto capBit = IRRender::kEntityIdCutFaceMaskInHighWord;
                 if (now.x == id && (now.y & capBit)) {
                     ++caps;
@@ -2194,33 +2059,34 @@ void probeCeilingYawSurface() {
 // solid core, then phase zero witnesses the animated band's pixel delta.
 void probeCeilingSurface() {
     probeCeilingYawSurface();
-    ++g_surfaceProbeFrame;
+    ++g_fogDemo.surfaceProbe_.frame_;
     const auto canvas = IRRender::getActiveCanvasEntity();
     const auto &textures = IREntity::getComponent<C_TriangleCanvasTextures>(canvas);
     const auto &fog = IREntity::getComponent<C_CanvasFogOfWar>(canvas);
-    if (g_surfaceProbeFrame == g_autoWarmupFrames - 4) {
+    if (g_fogDemo.surfaceProbe_.frame_ == g_fogDemo.capture_.warmupFrames_ - 4) {
         IRPrefab::Fog::setVisionCircleCeiling(0, -1.0f);
         IRPrefab::Fog::setRevealSurfacePhase(0.0f);
         return;
     }
-    if (g_surfaceProbeFrame == g_autoWarmupFrames - 3) {
-        textures.readEntityIdCarriers(g_ceilingUncutCarriers);
-        textures.readDistances(g_ceilingUncutDistances);
+    if (g_fogDemo.surfaceProbe_.frame_ == g_fogDemo.capture_.warmupFrames_ - 3) {
+        textures.readEntityIdCarriers(g_fogDemo.ceiling_.uncutCarriers_);
+        textures.readDistances(g_fogDemo.ceiling_.uncutDistances_);
         IRPrefab::Fog::setVisionCircleCeiling(
             0,
             kCeilingHeight,
-            g_ceilingHard ? 0.0f : kCeilingFade
+            g_fogDemo.ceiling_.hard_ ? 0.0f : kCeilingFade
         );
         return;
     }
-    if (g_surfaceProbeFrame == g_autoWarmupFrames - 2) {
-        textures.readColors(g_surfaceControlColors);
-        textures.readEntityIdCarriers(g_ceilingStaticCarriers);
-        textures.readDistances(g_ceilingStaticDistances);
-        IRPrefab::Fog::setRevealSurfacePhase(g_ceilingPhase);
+    if (g_fogDemo.surfaceProbe_.frame_ == g_fogDemo.capture_.warmupFrames_ - 2) {
+        textures.readColors(g_fogDemo.surfaceProbe_.controlColors_);
+        textures.readEntityIdCarriers(g_fogDemo.ceiling_.staticCarriers_);
+        textures.readDistances(g_fogDemo.ceiling_.staticDistances_);
+        IRPrefab::Fog::setRevealSurfacePhase(g_fogDemo.ceiling_.phase_);
         return;
     }
-    if (g_surfaceProbeFrame != g_autoWarmupFrames || g_bodyProbeBeforeColors.empty())
+    if (g_fogDemo.surfaceProbe_.frame_ != g_fogDemo.capture_.warmupFrames_ ||
+        g_fogDemo.bodyProbe_.beforeColors_.empty())
         return;
     std::vector<IRMath::uvec2> carriers;
     std::vector<Color> colors;
@@ -2235,12 +2101,13 @@ void probeCeilingSurface() {
     const auto &frame = stage1->frameData_;
     const vec3 unexplored(IRMath::colorToVec4(kFogDebugUnexploredColor));
     requireSurfaceProbe(
-        g_ceilingUncutCarriers.size() == carriers.size() &&
-            g_surfaceControlColors.size() == colors.size(),
+        g_fogDemo.ceiling_.uncutCarriers_.size() == carriers.size() &&
+            g_fogDemo.surfaceProbe_.controlColors_.size() == colors.size(),
         "ceiling controls were not captured"
     );
-    const float span = g_revealTreatment ? IRPrefab::Fog::detail::kFogCeilingFlickerSpan : 0.0f;
-    const float bandEnd = kCeilingHeight + (g_ceilingHard ? 0.0f : kCeilingFade) + span;
+    const float span =
+        g_fogDemo.ceiling_.revealTreatment_ ? IRPrefab::Fog::detail::kFogCeilingFlickerSpan : 0.0f;
+    const float bandEnd = kCeilingHeight + (g_fogDemo.ceiling_.hard_ ? 0.0f : kCeilingFade) + span;
     const auto ownerAt = [&](std::size_t i, const std::vector<int> &depths) {
         const int slot = depths[i] & 3;
         const auto face =
@@ -2259,7 +2126,8 @@ void probeCeilingSurface() {
         return IRMath::roundVec3HalfUp(surface - 0.5f * IRMath::faceOutwardNormal(face));
     };
     for (const auto &[label, entity] :
-         {std::pair{"centre", g_ceilingCentreColumn}, std::pair{"rim", g_ceilingRimColumn}}) {
+         {std::pair{"centre", g_fogDemo.ceiling_.centreColumn_},
+          std::pair{"rim", g_fogDemo.ceiling_.rimColumn_}}) {
         const auto id = static_cast<std::uint32_t>(entity);
         int texels = 0, above = 0, caps = 0, hollow = 0, core = 0, highest = -1, expectedTop = -1;
         const auto &set = IREntity::getComponent<C_VoxelSetNew>(entity);
@@ -2269,7 +2137,12 @@ void probeCeilingSurface() {
                 fog.field_->getCell(IRMath::ivec2(voxel)),
                 fog.field_->getCellChannels(IRMath::ivec2(voxel))
             };
-            if (IRPrefab::Fog::detail::ceilingRetained(fog.observers_, voxel, cell, g_ceilingPhase))
+            if (IRPrefab::Fog::detail::ceilingRetained(
+                    fog.observers_,
+                    voxel,
+                    cell,
+                    g_fogDemo.ceiling_.phase_
+                ))
                 expectedTop = IRMath::max(expectedTop, int(kCeilingObserverZ) - voxel.z);
         }
         for (std::size_t i = 0; i < carriers.size(); ++i) {
@@ -2281,8 +2154,8 @@ void probeCeilingSurface() {
                 above += rise > expectedTop ? 1 : 0;
                 caps += (carriers[i].y & IRRender::kEntityIdCutFaceMaskInHighWord) != 0u ? 1 : 0;
             }
-            if (g_ceilingUncutCarriers[i].x == id) {
-                const auto owner = ownerAt(i, g_ceilingUncutDistances);
+            if (g_fogDemo.ceiling_.uncutCarriers_[i].x == id) {
+                const auto owner = ownerAt(i, g_fogDemo.ceiling_.uncutDistances_);
                 const float rise = kCeilingObserverZ - static_cast<float>(owner.z);
                 if (rise > 0.0f && rise < kCeilingHeight - span - 1.0f) {
                     ++core;
@@ -2309,16 +2182,16 @@ void probeCeilingSurface() {
     }
     int changed = 0, outsideBand = 0;
     for (std::size_t i = 0; i < colors.size(); ++i) {
-        if (colorEquals(colors[i], g_surfaceControlColors[i]) &&
-            carriers[i] == g_ceilingStaticCarriers[i])
+        if (colorEquals(colors[i], g_fogDemo.surfaceProbe_.controlColors_[i]) &&
+            carriers[i] == g_fogDemo.ceiling_.staticCarriers_[i])
             continue;
         ++changed;
         bool inBand = false;
         for (int control = 0; control < 2; ++control) {
-            const auto &ids = control == 0 ? carriers : g_ceilingStaticCarriers;
-            const auto &depths = control == 0 ? distances : g_ceilingStaticDistances;
-            if (ids[i].x != static_cast<std::uint32_t>(g_ceilingCentreColumn) &&
-                ids[i].x != static_cast<std::uint32_t>(g_ceilingRimColumn))
+            const auto &ids = control == 0 ? carriers : g_fogDemo.ceiling_.staticCarriers_;
+            const auto &depths = control == 0 ? distances : g_fogDemo.ceiling_.staticDistances_;
+            if (ids[i].x != static_cast<std::uint32_t>(g_fogDemo.ceiling_.centreColumn_) &&
+                ids[i].x != static_cast<std::uint32_t>(g_fogDemo.ceiling_.rimColumn_))
                 continue;
             const float rise = kCeilingObserverZ - static_cast<float>(ownerAt(i, depths).z);
             inBand |= rise >= kCeilingHeight - span && rise <= bandEnd;
@@ -2327,17 +2200,17 @@ void probeCeilingSurface() {
     }
     IR_LOG_INFO(
         "FOG-SURFACE-PROBE roi=band phase={} changed={} outsideBand={}",
-        g_ceilingPhase,
+        g_fogDemo.ceiling_.phase_,
         changed,
         outsideBand
     );
     requireSurfaceProbe(outsideBand == 0, "phase moved pixels outside the ceiling band");
     requireSurfaceProbe(
-        g_ceilingPhase == 0.0f ? changed == 0 : changed > 0,
+        g_fogDemo.ceiling_.phase_ == 0.0f ? changed == 0 : changed > 0,
         "phase control did not match the requested animation"
     );
 
-    const auto twin = static_cast<std::uint32_t>(g_ceilingBodyTwin);
+    const auto twin = static_cast<std::uint32_t>(g_fogDemo.ceiling_.bodyTwin_);
     int texels = 0;
     int aboveCeiling = 0;
     int painted = 0;
@@ -2356,8 +2229,8 @@ void probeCeilingSurface() {
                 canvasTexelToWorld(IRMath::ivec2(x, y), distances[i], stage1->frameData_);
             aboveCeiling += kCeilingObserverZ - world.z > kCeilingHeight ? 1 : 0;
             painted += colorMatches(colors[i], unexplored) ? 1 : 0;
-            partial += colorEquals(colors[i], g_bodyProbeBeforeColors[i]) ? 0 : 1;
-            const float before = luminanceOf(g_bodyProbeBeforeColors[i]);
+            partial += colorEquals(colors[i], g_fogDemo.bodyProbe_.beforeColors_[i]) ? 0 : 1;
+            const float before = luminanceOf(g_fogDemo.bodyProbe_.beforeColors_[i]);
             if (before < kBodyProbeMinLuminance) {
                 continue;
             }
@@ -2420,25 +2293,25 @@ IRMath::ivec2 readCompositedFrame(std::vector<Color> &colors) {
 // set of receiver pixels that sun shadows change: one frame is drawn with them
 // off and compared with the next.
 void probeCeilingShadow() {
-    const int probeFrame = ++g_shadowProbeFrame;
-    if (probeFrame == g_autoWarmupFrames - 2) {
-        g_shadowProbeComposited =
+    const int probeFrame = ++g_fogDemo.shadowProbe_.frame_;
+    if (probeFrame == g_fogDemo.capture_.warmupFrames_ - 2) {
+        g_fogDemo.shadowProbe_.composited_ =
             IRSystem::getSystemParams<IRSystem::System<IRSystem::TRIXEL_TO_FRAMEBUFFER>>(
                 IRSystem::findSystem(IRSystem::TRIXEL_TO_FRAMEBUFFER)
             )
                 ->cardinalLightingEnabled_;
-        if (g_shadowProbeComposited) {
-            g_shadowProbeSunShadows = IRRender::getSunShadowsEnabled();
+        if (g_fogDemo.shadowProbe_.composited_) {
+            g_fogDemo.shadowProbe_.sunShadows_ = IRRender::getSunShadowsEnabled();
             IRRender::setSunShadowsEnabled(false);
         }
         return;
     }
-    if (probeFrame == g_autoWarmupFrames - 1 && g_shadowProbeComposited) {
-        readCompositedFrame(g_shadowProbeUnshadowedFrame);
-        IRRender::setSunShadowsEnabled(g_shadowProbeSunShadows);
+    if (probeFrame == g_fogDemo.capture_.warmupFrames_ - 1 && g_fogDemo.shadowProbe_.composited_) {
+        readCompositedFrame(g_fogDemo.shadowProbe_.unshadowedFrame_);
+        IRRender::setSunShadowsEnabled(g_fogDemo.shadowProbe_.sunShadows_);
         return;
     }
-    if (probeFrame != g_autoWarmupFrames) {
+    if (probeFrame != g_fogDemo.capture_.warmupFrames_) {
         return;
     }
 
@@ -2458,26 +2331,29 @@ void probeCeilingShadow() {
             ->cardinalLightingEnabled_;
     requireFogProbe(
         "FOG-SHADOW-PROBE",
-        surfaceRoute == g_shadowProbeComposited,
+        surfaceRoute == g_fogDemo.shadowProbe_.composited_,
         "the surface route changed during the reading, or the warmup is under three frames"
     );
-    if (g_shadowProbeComposited) {
+    if (g_fogDemo.shadowProbe_.composited_) {
         frameSize = readCompositedFrame(shadowedFrame);
         requireFogProbe(
             "FOG-SHADOW-PROBE",
-            shadowedFrame.size() == g_shadowProbeUnshadowedFrame.size(),
+            shadowedFrame.size() == g_fogDemo.shadowProbe_.unshadowedFrame_.size(),
             "the main framebuffer was resized during the reading"
         );
         gatherMap = IRPrefab::ShapeSampleProbe::gatherMap(canvas, textures.size_);
     } else {
         shadow.readFactorsSynced(factors);
     }
-    IR_LOG_INFO("FOG-SHADOW-PROBE reading={}", g_shadowProbeComposited ? "composited" : "sampled");
+    IR_LOG_INFO(
+        "FOG-SHADOW-PROBE reading={}",
+        g_fogDemo.shadowProbe_.composited_ ? "composited" : "sampled"
+    );
     textures.readEntityIdCarriers(carriers);
     textures.readDistances(distances);
     // 1 shadowed, 0 lit, -1 when the texel lies outside the composited frame.
     const auto sunShadowAt = [&](int x, int y, std::size_t texel) {
-        if (!g_shadowProbeComposited) {
+        if (!g_fogDemo.shadowProbe_.composited_) {
             return factors[texel].red_ >= 250 ? 0 : 1;
         }
         const vec2 fragment = vec2(gatherMap.canvasFromPixel_) +
@@ -2495,8 +2371,12 @@ void probeCeilingShadow() {
             static_cast<std::size_t>(IRRender::compositeDepthTextureRow(pixel.y, frameSize.y)) *
                 static_cast<std::size_t>(frameSize.x) +
             static_cast<std::size_t>(pixel.x);
-        return colorEquals(shadowedFrame[framePixel], g_shadowProbeUnshadowedFrame[framePixel]) ? 0
-                                                                                                : 1;
+        return colorEquals(
+                   shadowedFrame[framePixel],
+                   g_fogDemo.shadowProbe_.unshadowedFrame_[framePixel]
+               )
+                   ? 0
+                   : 1;
     };
 
     const auto *stage1 =
@@ -2534,17 +2414,19 @@ void probeCeilingShadow() {
         return cells;
     };
     const auto controlCells =
-        retainedCells(g_ceilingShadowControl, kCeilingShadowControlPosition, false);
+        retainedCells(g_fogDemo.ceiling_.shadowControl_, kCeilingShadowControlPosition, false);
     requireFogProbe(
         "FOG-SHADOW-PROBE",
-        g_revealTreatment ||
+        g_fogDemo.ceiling_.revealTreatment_ ||
             (controlCells.size() ==
                  static_cast<std::size_t>(
                      kCeilingColumnFootprint * kCeilingColumnFootprint * kCeilingShadowControlHeight
                  ) &&
-             retainedCells(g_ceilingRimColumn, kCeilingShadowRim, true) == controlCells &&
-             (g_ceilingShadowCurved || g_ceilingShadowGrid ||
-              retainedCells(g_ceilingCentreColumn, kCeilingShadowCentre, true) == controlCells)),
+             retainedCells(g_fogDemo.ceiling_.rimColumn_, kCeilingShadowRim, true) ==
+                 controlCells &&
+             (g_fogDemo.ceiling_.shadowCurved_ || g_fogDemo.ceiling_.shadowGrid_ ||
+              retainedCells(g_fogDemo.ceiling_.centreColumn_, kCeilingShadowCentre, true) ==
+                  controlCells)),
         "the authored control differs from the translated ceiling-retained occupancy"
     );
     const auto floorSample = [&](IRMath::ivec2 pixel, int encoded) {
@@ -2567,7 +2449,7 @@ void probeCeilingShadow() {
     vec2 shadowDirection = -vec2(sun);
     shadowDirection /= IRMath::length(shadowDirection);
     const vec2 lateral{-shadowDirection.y, shadowDirection.x};
-    const std::uint32_t slab = static_cast<std::uint32_t>(g_occlusionSlab);
+    const std::uint32_t slab = static_cast<std::uint32_t>(g_fogDemo.occlusion_.slab_);
     const auto read = [&](vec3 origin, const std::vector<IRMath::ivec3> &retained) {
         ShadowFootprintReading reading;
         for (int y = 0; y < textures.size_.y; ++y) {
@@ -2623,16 +2505,20 @@ void probeCeilingShadow() {
 
     const ShadowFootprintReading centre = read(
         kCeilingShadowCentre,
-        g_ceilingShadowCurved ? std::vector<IRMath::ivec3>{}
-                              : retainedCells(g_ceilingCentreColumn, kCeilingShadowCentre, true)
+        g_fogDemo.ceiling_.shadowCurved_
+            ? std::vector<IRMath::ivec3>{}
+            : retainedCells(g_fogDemo.ceiling_.centreColumn_, kCeilingShadowCentre, true)
     );
-    const ShadowFootprintReading rim =
-        read(kCeilingShadowRim, retainedCells(g_ceilingRimColumn, kCeilingShadowRim, true));
+    const ShadowFootprintReading rim = read(
+        kCeilingShadowRim,
+        retainedCells(g_fogDemo.ceiling_.rimColumn_, kCeilingShadowRim, true)
+    );
     const ShadowFootprintReading control = read(kCeilingShadowControlPosition, controlCells);
     const ShadowFootprintReading body = read(
         kCeilingShadowBody,
-        g_ceilingShadowCurved ? std::vector<IRMath::ivec3>{}
-                              : retainedCells(g_ceilingBodyTwin, kCeilingShadowBody, false)
+        g_fogDemo.ceiling_.shadowCurved_
+            ? std::vector<IRMath::ivec3>{}
+            : retainedCells(g_fogDemo.ceiling_.bodyTwin_, kCeilingShadowBody, false)
     );
     IR_LOG_INFO(
         "FOG-SHADOW-PROBE cap witnesses centre={}/{} rim={}/{} control={}/{}",
@@ -2646,11 +2532,13 @@ void probeCeilingShadow() {
     for (const auto &reading : {rim, control}) {
         requireFogProbe(
             "FOG-SHADOW-PROBE",
-            g_revealTreatment || (reading.capWitnesses_ > 0 && reading.capWitnessesLit_ == 0),
+            g_fogDemo.ceiling_.revealTreatment_ ||
+                (reading.capWitnesses_ > 0 && reading.capWitnessesLit_ == 0),
             "a voxel cut-cap interior is missing its geometrically required shadow"
         );
     }
-    if (!g_ceilingShadowCurved && !g_ceilingShadowGrid && !g_revealTreatment) {
+    if (!g_fogDemo.ceiling_.shadowCurved_ && !g_fogDemo.ceiling_.shadowGrid_ &&
+        !g_fogDemo.ceiling_.revealTreatment_) {
         requireFogProbe(
             "FOG-SHADOW-PROBE",
             centre.capWitnesses_ > 0 && centre.capWitnessesLit_ == 0,
@@ -2667,7 +2555,7 @@ void probeCeilingShadow() {
     IR_LOG_INFO(
         "FOG-SHADOW-PROBE casters={} centre={}:{:.3f} rim={}:{:.3f} control={}:{:.3f} "
         "body=twin {}:{:.3f} sunTexel={:.3f}",
-        g_ceilingShadowCurved ? "cylinder" : "voxel",
+        g_fogDemo.ceiling_.shadowCurved_ ? "cylinder" : "voxel",
         centre.texels_,
         centre.reach_,
         rim.texels_,
@@ -2683,7 +2571,7 @@ void probeCeilingShadow() {
         centre.texels_ > 0 && rim.texels_ > 0 && control.texels_ > 0 && body.texels_ > 0,
         "a shadow footprint lane is empty"
     );
-    if (g_revealTreatment || g_ceilingShadowGrid) {
+    if (g_fogDemo.ceiling_.revealTreatment_ || g_fogDemo.ceiling_.shadowGrid_) {
         IR_LOG_INFO(
             "FOG-SHADOW-PROBE retained-oracle centre={:.3f}/{:.3f} rim={:.3f}/{:.3f}",
             centre.reach_,
@@ -2701,13 +2589,13 @@ void probeCeilingShadow() {
     }
     requireFogProbe(
         "FOG-SHADOW-PROBE",
-        g_revealTreatment || IRMath::abs(rim.reach_ - control.reach_) <= sunTexel,
+        g_fogDemo.ceiling_.revealTreatment_ || IRMath::abs(rim.reach_ - control.reach_) <= sunTexel,
         "the cut rim footprint differs from the cut-height control by more than one sun texel"
     );
     // A cylinder's footprint differs from the voxel control, so compare identical
     // curved casters. The BODY twin must keep at least half the throw of its
     // height above the static retained boundary.
-    if (g_ceilingShadowCurved) {
+    if (g_fogDemo.ceiling_.shadowCurved_) {
         // Unlike the voxel oracle, this comparison needs both complete shadows.
         for (const auto &reading : {centre, body}) {
             requireFogProbe(
@@ -2735,7 +2623,7 @@ void probeCeilingShadow() {
     } else {
         requireFogProbe(
             "FOG-SHADOW-PROBE",
-            g_revealTreatment || g_ceilingShadowGrid ||
+            g_fogDemo.ceiling_.revealTreatment_ || g_fogDemo.ceiling_.shadowGrid_ ||
                 IRMath::abs(centre.reach_ - control.reach_) <= sunTexel,
             "the cut centre footprint differs from the cut-height control by more than one "
             "sun texel"
@@ -2755,7 +2643,7 @@ void probeCeilingShadow() {
 // readEntityIdAt. Runs at the render front, so it reads the previous frame's
 // completed ids.
 void probeEntityRevealIds() {
-    if (++g_entityRevealProbeFrame != g_autoWarmupFrames) {
+    if (++g_fogDemo.entityReveal_.probeFrame_ != g_fogDemo.capture_.warmupFrames_) {
         return;
     }
     const auto &textures =
@@ -2763,7 +2651,7 @@ void probeEntityRevealIds() {
     std::vector<IRMath::uvec2> carriers;
     textures.readEntityIdCarriers(carriers);
 
-    const auto expected = static_cast<std::uint32_t>(g_entityRevealProbe);
+    const auto expected = static_cast<std::uint32_t>(g_fogDemo.entityReveal_.probe_);
     int texels = 0;
     int flagged = 0;
     int mismatched = 0;
@@ -2775,7 +2663,7 @@ void probeEntityRevealIds() {
                 continue;
             }
             ++texels;
-            if (IRRender::decodeCarrierEntityId(raw) != g_entityRevealProbe) {
+            if (IRRender::decodeCarrierEntityId(raw) != g_fogDemo.entityReveal_.probe_) {
                 ++mismatched;
             }
             if ((raw.y & IRRender::kEntityIdFogWholeBodyMaskInHighWord) == 0u) {
@@ -2791,7 +2679,7 @@ void probeEntityRevealIds() {
         top.y < 0 ? IREntity::kNullEntity : textures.readEntityIdAt(top);
     IR_LOG_INFO(
         "FOG-ID-PROBE expected={} read={} texel=({}, {}) texels={} flagged={} mismatched={}",
-        g_entityRevealProbe,
+        g_fogDemo.entityReveal_.probe_,
         read,
         top.x,
         top.y,
@@ -2801,47 +2689,6 @@ void probeEntityRevealIds() {
     );
 }
 
-// --occlusion=<scene>: line-of-sight fog. Static, marker-free scenes on the
-// shared ground slab (top voxel centre 4, drawn top plane 4) with every vision
-// circle gated at eye height kOcclusionEyeHeight above kOcclusionGroundZ
-// (E.z = 3, one unit above the slab top). The ridge is a voxel wall on the
-// slab — an even-sized set at x -0.5..0.5, y -7.5..7.5, z -0.5..2.5, drawn at
-// the shots' subdivision as the boxes x -0.5..1.5, y -7.5..8.5 with its top
-// plane at -0.5, four and a half units above the ground — the only occluder in
-// the ground scenes; the grid stays unexplored so only the discs reveal. The
-// warmup frames render at subdivision 1, which snaps the half-integer set to
-// x 0..2, y -7..9, top plane 0, so there the high-ground observer stands on
-// the ridge's -X edge and only the +X ground is shadowed:
-//   ground           observer on the ground at -X: the near ground and the
-//                    ridge's facing wall reveal, the ridge top (the eye is
-//                    below it) and the ground behind the ridge (+X) stay black
-//   high-ground      the observer stands on the ridge top, the eye 1.5 above
-//                    it: the far ground reveals past six units from the
-//                    ridge's far edge, the strip in its own shadow stays dark
-//   blocker          the ridge is an SDF box with C_LightBlocker{blocksLOS_}
-//   blocker-inert    the same box with blocksLOS_ = false: nothing occludes
-//   two-sources      a long wall between two gated sources offset in y: each
-//                    reveals only its own side
-//   flat             the slab alone: the gated disc reveals exactly as an
-//                    ungated one would
-//   ground-los-off   the ground scene with LOS off (the img_diff control)
-//   column-top       two plateaus and two gated sources: a wall under a
-//                    revealed plateau top is revealed with it
-enum class OcclusionScene {
-    NONE,
-    GROUND,
-    HIGH_GROUND,
-    BLOCKER,
-    BLOCKER_INERT,
-    TWO_SOURCES,
-    FLAT,
-    GROUND_LOS_OFF,
-    COLUMN_TOP,
-};
-OcclusionScene g_occlusion = OcclusionScene::NONE;
-// --los-softness: every gated --occlusion source grades its verdict over this
-// clearance band (world units); 0 keeps the hard gate.
-float g_occlusionLosSoftness = kFogLosHardGate;
 constexpr float kOcclusionRadius = 12.0f;
 constexpr float kOcclusionGroundZ = 4.5f;
 constexpr float kOcclusionEyeHeight = 1.5f;
@@ -2926,8 +2773,6 @@ constexpr IRVideo::AutoScreenshotShot kOcclusionColumnTopShots[] = {
     {8.0f, vec2(0, 0), 0.0f, "fog_occlusion_column_top"},
     {8.0f, vec2(0, 0), kColumnTopShotYaw, "fog_occlusion_column_top_yaw"},
 };
-IREntity::EntityId g_columnTopPlateau = IREntity::kNullEntity;
-IREntity::EntityId g_columnTopControl = IREntity::kNullEntity;
 
 constexpr float columnTopSquaredDistance(vec2 a, vec2 b) {
     return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
@@ -2975,16 +2820,11 @@ static_assert(
     "the foot source must stand in front of both camera-facing walls of the main plateau"
 );
 
-// One-shot point-query probe for the --occlusion scenes: after warmup, ask
-// `IRPrefab::Fog::lineOfSight` — which rebuilds its own column view and needs
-// no registered vision circle — whether the ground observer's eye sees the
-// ground in front of the ridge and behind it, and log both verdicts.
-int g_occlusionProbeFrame = 0;
 constexpr IRMath::ivec3 kOcclusionNearProbe{-3, 0, 4};
 constexpr IRMath::ivec3 kOcclusionFarProbe{6, 0, 4};
 
 void probeOcclusionLineOfSight() {
-    if (++g_occlusionProbeFrame != g_autoWarmupFrames) {
+    if (++g_fogDemo.occlusion_.probeFrame_ != g_fogDemo.capture_.warmupFrames_) {
         return;
     }
     const vec3 eye(kOcclusionGroundObserver, kOcclusionGroundZ - kOcclusionEyeHeight);
@@ -3120,35 +2960,28 @@ struct HoleOracleCell {
     float clearance_ = 0.0f;
 };
 
-// The capture frame's two controls, taken at the shot pose: the fog output
-// of the frame ahead of it, rendered with the treatment off, and the capture
-// frame's lit composite ahead of the fog pass.
-int g_holeProbeFrame = 0;
-int g_autoSettleFrames = 0;
-std::vector<Color> g_holeControlColors;
-std::vector<Color> g_holeBeforeColors;
 
 int holeProbeCaptureFrame() {
-    return g_autoWarmupFrames + 1 + g_autoSettleFrames;
+    return g_fogDemo.capture_.warmupFrames_ + 1 + g_fogDemo.capture_.settleFrames_;
 }
 
 // Render front: the frame ahead of the capture renders untreated, and the
 // capture frame restores the treatment after reading that frame back.
 void driveOcclusionHoleControl() {
-    ++g_holeProbeFrame;
-    if (g_holeProbeFrame == holeProbeCaptureFrame() - 1) {
+    ++g_fogDemo.holeProbe_.frame_;
+    if (g_fogDemo.holeProbe_.frame_ == holeProbeCaptureFrame() - 1) {
         IRPrefab::Fog::clearRevealSurfaceTreatment();
-    } else if (g_holeProbeFrame == holeProbeCaptureFrame()) {
+    } else if (g_fogDemo.holeProbe_.frame_ == holeProbeCaptureFrame()) {
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity())
-            .readColors(g_holeControlColors);
+            .readColors(g_fogDemo.holeProbe_.controlColors_);
         IRPrefab::Fog::setRevealSurfaceTreatment(kRevealTreatmentDensity, kRevealTreatmentTone);
     }
 }
 
 void snapshotOcclusionHoleBefore() {
-    if (g_holeProbeFrame == holeProbeCaptureFrame()) {
+    if (g_fogDemo.holeProbe_.frame_ == holeProbeCaptureFrame()) {
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity())
-            .readColorsSynced(g_holeBeforeColors);
+            .readColorsSynced(g_fogDemo.holeProbe_.beforeColors_);
     }
 }
 
@@ -3172,9 +3005,9 @@ void probeOcclusionHoles(int) {
     textures.readColorsSynced(colors);
     textures.readDistances(distances);
     requireSurfaceProbe(
-        g_holeProbeFrame == holeProbeCaptureFrame() &&
-            g_holeControlColors.size() == colors.size() &&
-            g_holeBeforeColors.size() == colors.size(),
+        g_fogDemo.holeProbe_.frame_ == holeProbeCaptureFrame() &&
+            g_fogDemo.holeProbe_.controlColors_.size() == colors.size() &&
+            g_fogDemo.holeProbe_.beforeColors_.size() == colors.size(),
         "the hole oracle's controls were not taken at the capture pose"
     );
     const auto &frameData =
@@ -3186,8 +3019,8 @@ void probeOcclusionHoles(int) {
     const OcclusionRidgeBounds ridge = snappedOcclusionRidge(scale);
     const vec3 unexplored(fog.observers_.unexploredColor_);
     const vec2 centre(kOcclusionRidgeObserver);
-    const auto slab = static_cast<std::uint32_t>(g_occlusionSlab);
-    const float softness = g_occlusionLosSoftness;
+    const auto slab = static_cast<std::uint32_t>(g_fogDemo.occlusion_.slab_);
+    const float softness = g_fogDemo.occlusion_.losSoftness_;
     const float density = fog.observers_.dissolveDensity();
     const float gradedRadius = kOcclusionRadius - 1.0f;
 
@@ -3232,7 +3065,8 @@ void probeOcclusionHoles(int) {
                 low
             };
             const bool hidden = colorMatches(colors[i], unexplored);
-            const bool controlHidden = colorMatches(g_holeControlColors[i], unexplored);
+            const bool controlHidden =
+                colorMatches(g_fogDemo.holeProbe_.controlColors_[i], unexplored);
             const auto hiddenUnder = [&](HoleOraclePolicy policy, IRMath::ivec3 at) {
                 return holeOracleHidden(policy, clearance, at, softness, density);
             };
@@ -3251,7 +3085,8 @@ void probeOcclusionHoles(int) {
             if (hidden && !controlHidden) {
                 ++treatedHoles;
                 holesOutsideDissolve += dissolved ? 0 : 1;
-                holesUnlitBefore += colorMatches(g_holeBeforeColors[i], unexplored) ? 1 : 0;
+                holesUnlitBefore +=
+                    colorMatches(g_fogDemo.holeProbe_.beforeColors_[i], unexplored) ? 1 : 0;
             }
             if (controlHidden && visibility >= kHoleOracleMinRetainedState) {
                 ++controlRemoved;
@@ -3402,7 +3237,8 @@ void probeOcclusionHoles(int) {
 // no cap. The dissolve is graded against the oracle's own hash decision per
 // texel, and the band must stay a thin strip of the slab.
 void probeOcclusionSurface() {
-    if (++g_surfaceProbeFrame != g_autoWarmupFrames || g_bodyProbeBeforeColors.empty()) {
+    if (++g_fogDemo.surfaceProbe_.frame_ != g_fogDemo.capture_.warmupFrames_ ||
+        g_fogDemo.bodyProbe_.beforeColors_.empty()) {
         return;
     }
     const auto &textures =
@@ -3420,7 +3256,7 @@ void probeOcclusionSurface() {
         );
     const vec3 unexplored(fog.observers_.unexploredColor_);
     const vec2 centre(kOcclusionRidgeObserver);
-    const auto expected = static_cast<std::uint32_t>(g_occlusionSlab);
+    const auto expected = static_cast<std::uint32_t>(g_fogDemo.occlusion_.slab_);
 
     int slabTexels = 0;
     int hidden = 0;
@@ -3440,7 +3276,7 @@ void probeOcclusionSurface() {
                 continue;
             }
             ++slabTexels;
-            const Color before = g_bodyProbeBeforeColors[i];
+            const Color before = g_fogDemo.bodyProbe_.beforeColors_[i];
             const bool gpuHidden = colorMatches(colors[i], unexplored);
             const bool gpuLit = colorEquals(colors[i], before);
             gpuPartial += !gpuHidden && !gpuLit ? 1 : 0;
@@ -3536,20 +3372,21 @@ struct ColumnTopBandCount {
 // column top, on both the oracle and the readback; on the control plateau,
 // whose top no source reveals, the whole band stays painted.
 void probeColumnTop() {
-    ++g_surfaceProbeFrame;
+    ++g_fogDemo.surfaceProbe_.frame_;
     const auto &textures =
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
-    if (g_surfaceProbeFrame == g_autoWarmupFrames - 2) {
+    if (g_fogDemo.surfaceProbe_.frame_ == g_fogDemo.capture_.warmupFrames_ - 2) {
         IRPrefab::Fog::setVisionCircleCeiling(1, -1.0f);
         return;
     }
-    if (g_surfaceProbeFrame == g_autoWarmupFrames - 1) {
-        textures.readEntityIdCarriers(g_ceilingUncutCarriers);
-        textures.readDistances(g_ceilingUncutDistances);
+    if (g_fogDemo.surfaceProbe_.frame_ == g_fogDemo.capture_.warmupFrames_ - 1) {
+        textures.readEntityIdCarriers(g_fogDemo.ceiling_.uncutCarriers_);
+        textures.readDistances(g_fogDemo.ceiling_.uncutDistances_);
         IRPrefab::Fog::setVisionCircleCeiling(1, kColumnTopFootCeiling);
         return;
     }
-    if (g_surfaceProbeFrame != g_autoWarmupFrames || g_bodyProbeBeforeColors.empty())
+    if (g_fogDemo.surfaceProbe_.frame_ != g_fogDemo.capture_.warmupFrames_ ||
+        g_fogDemo.bodyProbe_.beforeColors_.empty())
         return;
     const auto &fog = IREntity::getComponent<C_CanvasFogOfWar>(IRRender::getActiveCanvasEntity());
     std::vector<IRMath::uvec2> carriers;
@@ -3610,18 +3447,20 @@ void probeColumnTop() {
                 count.ownHidden_ += own <= 0.0f ? 1 : 0;
                 count.oracleHidden_ += withColumnTop <= 0.0f ? 1 : 0;
                 count.painted_ += colorMatches(colors[i], unexplored) ? 1 : 0;
-                count.lit_ += colorEquals(colors[i], g_bodyProbeBeforeColors[i]) ? 1 : 0;
+                count.lit_ += colorEquals(colors[i], g_fogDemo.bodyProbe_.beforeColors_[i]) ? 1 : 0;
             }
         }
         return count;
     };
 
-    const ColumnTopBandCount band = countBand(g_columnTopPlateau, kColumnTopPlateauMin);
-    const ColumnTopBandCount control = countBand(g_columnTopControl, kColumnTopControlMin);
+    const ColumnTopBandCount band =
+        countBand(g_fogDemo.occlusion_.columnTopPlateau_, kColumnTopPlateauMin);
+    const ColumnTopBandCount control =
+        countBand(g_fogDemo.occlusion_.columnTopControl_, kColumnTopControlMin);
     int controlCap = 0, controlCore = 0, controlHollow = 0;
-    const auto controlId = static_cast<std::uint32_t>(g_columnTopControl);
+    const auto controlId = static_cast<std::uint32_t>(g_fogDemo.occlusion_.columnTopControl_);
     requireSurfaceProbe(
-        g_ceilingUncutCarriers.size() == carriers.size(),
+        g_fogDemo.ceiling_.uncutCarriers_.size() == carriers.size(),
         "column-top control missing"
     );
     for (std::size_t i = 0; i < carriers.size(); ++i) {
@@ -3629,10 +3468,10 @@ void probeColumnTop() {
                               (carriers[i].y & IRRender::kEntityIdCutFaceMaskInHighWord) != 0u
                           ? 1
                           : 0;
-        if (g_ceilingUncutCarriers[i].x == controlId) {
+        if (g_fogDemo.ceiling_.uncutCarriers_[i].x == controlId) {
             const vec3 world = canvasTexelToWorld(
                 IRMath::ivec2(i % textures.size_.x, i / textures.size_.x),
-                g_ceilingUncutDistances[i],
+                g_fogDemo.ceiling_.uncutDistances_[i],
                 stage1->frameData_
             );
             if (world.z > kColumnTopCeilingPlaneZ + 1.0f &&
@@ -3693,19 +3532,8 @@ void probeColumnTop() {
 // 1 when any arm's verdict differs or the verdicts are not mixed.
 constexpr int kLosBenchFrame = 30;
 constexpr int kLosBenchRounds = 6;
-constexpr int kLosBenchTargetsPerAxis = 16;
-constexpr int kLosBenchTargetCount = kLosBenchTargetsPerAxis * kLosBenchTargetsPerAxis;
 constexpr float kLosBenchTargetSpan = 24.0f;
 constexpr float kLosBenchTargetZ = 4.0f;
-bool g_losQueryBench = false;
-int g_losBenchFrameCount = 0;
-std::array<vec3, kLosBenchTargetCount> g_losBenchTargets{};
-IRPrefab::Fog::LineOfSightView g_losBenchView;
-bool g_losBenchLuaReported = false;
-double g_losBenchLuaPerCallMicros = 0.0;
-double g_losBenchLuaCapturedMicros = 0.0;
-std::array<bool, kLosBenchTargetCount> g_losBenchLuaPerCall{};
-std::array<bool, kLosBenchTargetCount> g_losBenchLuaCaptured{};
 
 vec3 losBenchEye() {
     return vec3(kOcclusionGroundObserver, kOcclusionGroundZ - kOcclusionEyeHeight);
@@ -3730,14 +3558,15 @@ void copyLosBenchLuaVerdicts(sol::table verdicts, std::array<bool, kLosBenchTarg
 }
 
 void runLosQueryBench() {
-    if (++g_losBenchFrameCount != kLosBenchFrame) {
+    if (++g_fogDemo.losBench_.frameCount_ != kLosBenchFrame) {
         return;
     }
     for (int y = 0; y < kLosBenchTargetsPerAxis; ++y) {
         for (int x = 0; x < kLosBenchTargetsPerAxis; ++x) {
             const vec2 t = vec2(static_cast<float>(x), static_cast<float>(y)) /
                            static_cast<float>(kLosBenchTargetsPerAxis - 1);
-            g_losBenchTargets[static_cast<std::size_t>(y * kLosBenchTargetsPerAxis + x)] =
+            g_fogDemo.losBench_
+                .targets_[static_cast<std::size_t>(y * kLosBenchTargetsPerAxis + x)] =
                 vec3((t - vec2(0.5f)) * kLosBenchTargetSpan, kLosBenchTargetZ);
         }
     }
@@ -3752,30 +3581,38 @@ void runLosQueryBench() {
     for (int round = 0; round < kLosBenchRounds; ++round) {
         double start = losBenchMicros();
         for (int i = 0; i < kLosBenchTargetCount; ++i) {
-            perCall[static_cast<std::size_t>(i)] =
-                IRPrefab::Fog::lineOfSight(eye, g_losBenchTargets[static_cast<std::size_t>(i)]);
+            perCall[static_cast<std::size_t>(i)] = IRPrefab::Fog::lineOfSight(
+                eye,
+                g_fogDemo.losBench_.targets_[static_cast<std::size_t>(i)]
+            );
         }
         const double cppPerCall = (losBenchMicros() - start) / kTargets;
 
         start = losBenchMicros();
-        IRPrefab::Fog::captureLineOfSight(g_losBenchView);
+        IRPrefab::Fog::captureLineOfSight(g_fogDemo.losBench_.view_);
         for (int i = 0; i < kLosBenchTargetCount; ++i) {
-            captured[static_cast<std::size_t>(i)] =
-                g_losBenchView.visible(eye, g_losBenchTargets[static_cast<std::size_t>(i)]);
+            captured[static_cast<std::size_t>(i)] = g_fogDemo.losBench_.view_.visible(
+                eye,
+                g_fogDemo.losBench_.targets_[static_cast<std::size_t>(i)]
+            );
         }
         const double cppCaptured = (losBenchMicros() - start) / kTargets;
 
-        g_losBenchLuaReported = false;
+        g_fogDemo.losBench_.luaReported_ = false;
         IREngine::runScript("fog_los_bench.lua");
-        requireFogProbe("FOG-LOS-BENCH", g_losBenchLuaReported, "fog_los_bench.lua did not report");
         requireFogProbe(
             "FOG-LOS-BENCH",
-            perCall == captured && perCall == g_losBenchLuaPerCall &&
-                perCall == g_losBenchLuaCaptured,
+            g_fogDemo.losBench_.luaReported_,
+            "fog_los_bench.lua did not report"
+        );
+        requireFogProbe(
+            "FOG-LOS-BENCH",
+            perCall == captured && perCall == g_fogDemo.losBench_.luaPerCall_ &&
+                perCall == g_fogDemo.losBench_.luaCaptured_,
             "the four arms disagree on a target's verdict"
         );
-        const double luaPerCall = g_losBenchLuaPerCallMicros / kTargets;
-        const double luaCaptured = g_losBenchLuaCapturedMicros / kTargets;
+        const double luaPerCall = g_fogDemo.losBench_.luaPerCallMicros_ / kTargets;
+        const double luaCaptured = g_fogDemo.losBench_.luaCapturedMicros_ / kTargets;
         IR_LOG_INFO(
             "FOG-LOS-BENCH round={} voxels={} targets={} cppPerCallUs={:.3f} "
             "cppCapturedUs={:.3f} luaPerCallUs={:.3f} luaCapturedUs={:.3f}",
@@ -3833,27 +3670,6 @@ OcclusionScene parseOcclusionScene(const std::string &name) {
         return OcclusionScene::COLUMN_TOP;
     return OcclusionScene::NONE;
 }
-
-// --edge-yaw-sweep: the edge-zoom cross-section under CONTINUOUS
-// camera yaw. Reuses the static --edge-zoom scene (same boundary voxel objects +
-// origin vision circle) but steps the camera Z-yaw in fine increments inside one
-// cardinal quadrant (residual yaw 0.05..0.70 rad < π/4, constant visible-face
-// triplet) so the per-axis rotation route (perAxisRoute 1/2/3) drives the raster.
-// The headline check: a boundary-cut object must keep its FILLED interior
-// cross-section through the whole sweep — no holes opening/closing, no flicker —
-// the same wall the cardinal --edge-zoom shots show at yaw 0. Built dynamically
-// (one shot per step) because the auto-screenshot harness applies shot.yawRadians_
-// via Camera::setYaw per shot. jitter_probe the sequence to score temporal
-// stability. Implies --edge-zoom (it owns the scene).
-// --auto-profile [N]: N render frames (default 300) with per-system frame
-// timing and GPU stage timing on, then exit; the World writes
-// save_files/profile_report.txt on shutdown.
-int g_autoProfileFrames = 0;
-int g_autoProfileCount = 0;
-
-bool g_edgeYawSweep = false; // --edge-yaw-sweep
-std::vector<IRVideo::AutoScreenshotShot> g_edgeYawSweepShots;
-std::vector<std::array<char, 40>> g_edgeYawSweepShotLabels;
 
 } // namespace
 
@@ -4076,13 +3892,15 @@ int main(int argc, char **argv) {
     IREngine::registerLuaBindings([](IRScript::LuaScript &script) {
         script.bindLuaFog();
         script.lua()["fogSelftestEntity"] = []() {
-            return static_cast<double>(g_luaFogProbeEntity);
+            return static_cast<double>(g_fogDemo.luaProbe_.probeEntity_);
         };
         script.lua()["fogSelftestEntityHandle"] = []() {
-            return IRScript::LuaEntity{g_luaFogProbeEntity};
+            return IRScript::LuaEntity{g_fogDemo.luaProbe_.probeEntity_};
         };
-        script.lua()["fogCapSelftestDone"] = []() { g_luaFogCapSelftestDone = true; };
-        script.lua()["fogSetupSelftestDone"] = []() { g_luaFogSetupSelftestDone = true; };
+        script.lua()["fogCapSelftestDone"] = []() { g_fogDemo.luaProbe_.capSelftestDone_ = true; };
+        script.lua()["fogSetupSelftestDone"] = []() {
+            g_fogDemo.luaProbe_.setupSelftestDone_ = true;
+        };
         script.lua()["fogBenchMicros"] = []() { return losBenchMicros(); };
         script.lua()["fogLosBenchEye"] = [](sol::this_state state) {
             const vec3 eye = losBenchEye();
@@ -4091,7 +3909,7 @@ int main(int argc, char **argv) {
         script.lua()["fogLosBenchTargets"] = [](sol::this_state state) {
             sol::table targets = sol::state_view(state).create_table(3 * kLosBenchTargetCount, 0);
             for (int i = 0; i < kLosBenchTargetCount; ++i) {
-                const vec3 target = g_losBenchTargets[static_cast<std::size_t>(i)];
+                const vec3 target = g_fogDemo.losBench_.targets_[static_cast<std::size_t>(i)];
                 targets[3 * i + 1] = target.x;
                 targets[3 * i + 2] = target.y;
                 targets[3 * i + 3] = target.z;
@@ -4102,22 +3920,23 @@ int main(int argc, char **argv) {
                                                double capturedMicros,
                                                sol::table perCall,
                                                sol::table captured) {
-            g_losBenchLuaPerCallMicros = perCallMicros;
-            g_losBenchLuaCapturedMicros = capturedMicros;
-            copyLosBenchLuaVerdicts(perCall, g_losBenchLuaPerCall);
-            copyLosBenchLuaVerdicts(captured, g_losBenchLuaCaptured);
-            g_losBenchLuaReported = true;
+            g_fogDemo.losBench_.luaPerCallMicros_ = perCallMicros;
+            g_fogDemo.losBench_.luaCapturedMicros_ = capturedMicros;
+            copyLosBenchLuaVerdicts(perCall, g_fogDemo.losBench_.luaPerCall_);
+            copyLosBenchLuaVerdicts(captured, g_fogDemo.losBench_.luaCaptured_);
+            g_fogDemo.losBench_.luaReported_ = true;
         };
     });
     IREngine::init(argc, argv);
-    g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
-    g_lightingDensityCheck = IREngine::args().getFlag("--lighting-density-check");
-    if (g_lightingDensityCheck) {
+    g_fogDemo.capture_.warmupFrames_ = IREngine::args().autoScreenshotWarmupFrames();
+    g_fogDemo.misc_.lightingDensityCheck_ = IREngine::args().getFlag("--lighting-density-check");
+    if (g_fogDemo.misc_.lightingDensityCheck_) {
         const auto &args = IREngine::args();
         const bool overflow = args.getFlag("--peraxis-overflow");
         const auto occlusion = args.getEnum("--occlusion");
-        bool compatible = g_autoWarmupFrames > 0 && ((overflow && occlusion == "none") ||
-                                                     (!overflow && occlusion == "high-ground"));
+        bool compatible =
+            g_fogDemo.capture_.warmupFrames_ > 0 &&
+            ((overflow && occlusion == "none") || (!overflow && occlusion == "high-ground"));
         for (const char *flag :
              {"--moving-observer",
               "--player-walk",
@@ -4158,209 +3977,238 @@ int main(int argc, char **argv) {
         IRRender::setSubdivisionMode(IRRender::SubdivisionMode::FULL);
         IRRender::setVoxelRenderSubdivisions(8);
     }
-    g_movingObserver = IREngine::args().getFlag("--moving-observer");
-    g_playerWalk = IREngine::args().getFlag("--player-walk");
-    g_edgeZoom = IREngine::args().getFlag("--edge-zoom");
-    g_edgeSdfBlocker = IREngine::args().getFlag("--edge-sdf-blocker");
-    g_detachedBodyNoSolid = IREngine::args().getFlag("--detached-body-no-solid");
-    g_detachedExempt = IREngine::args().getFlag("--detached-exempt");
-    g_detachedFieldHidden = IREngine::args().getFlag("--detached-field-hidden");
-    g_detachedBodyHidden =
-        IREngine::args().getFlag("--detached-body-hidden") || g_detachedBodyNoSolid;
-    g_detachedBody = IREngine::args().getFlag("--detached-body") || g_detachedBodyHidden;
-    g_detachedEdge = IREngine::args().getFlag("--detached-edge") || g_detachedBody ||
-                     g_detachedExempt || g_detachedFieldHidden;
-    g_edgeSmooth = IREngine::args().getFlag("--edge-smooth");
-    g_edgeYawSweep = IREngine::args().getFlag("--edge-yaw-sweep");
-    g_edgeZCost = IREngine::args().getFlag("--edge-zcost");
-    g_edgeZCostAsym = IREngine::args().getFlag("--edge-zcost-asym");
-    g_edgeZCostCeiling = IREngine::args().getFlag("--edge-zcost-ceiling");
-    g_entityReveal = IREngine::args().getFlag("--entity-reveal");
-    g_entityRevealSoftEdge = IREngine::args().getFlag("--entity-reveal-soft-edge");
-    g_ghostPolicy = IREngine::args().getFlag("--ghost-policy");
-    g_entityRevealSoftEdge = g_entityRevealSoftEdge || g_ghostPolicy;
-    g_entityReveal = g_entityReveal || g_ghostPolicy;
-    g_entityReveal = g_entityReveal || (g_entityRevealSoftEdge && !g_detachedBody);
-    g_ceilingPhase = IREngine::args().getFloat("--ceiling-phase");
-    g_ceilingHard = IREngine::args().getFlag("--ceiling-hard");
-    g_ceilingShadowGrid = IREngine::args().getFlag("--ceiling-shadow-grid");
-    g_ceilingShadowCurved = IREngine::args().getFlag("--ceiling-shadow-curved");
-    g_ceilingShadow = IREngine::args().getFlag("--ceiling-shadow") || g_ceilingShadowCurved ||
-                      g_ceilingShadowGrid;
-    g_ceilingTreatment = IREngine::args().getFlag("--ceiling-treatment") || g_ceilingShadow;
-    g_revealTreatment = IREngine::args().getFlag("--reveal-treatment");
-    g_fogDebugColor = IREngine::args().getFlag("--fog-debug-color") || g_ceilingTreatment;
-    g_perAxisOverflow = IREngine::args().getFlag("--peraxis-overflow");
-    if (g_perAxisOverflow) {
-        g_edgeZCostCeiling = true;
-        g_fogDebugColor = true;
+    g_fogDemo.movingObserver_.enabled_ = IREngine::args().getFlag("--moving-observer");
+    g_fogDemo.playerWalk_.enabled_ = IREngine::args().getFlag("--player-walk");
+    g_fogDemo.edge_.zoom_ = IREngine::args().getFlag("--edge-zoom");
+    g_fogDemo.edge_.sdfBlocker_ = IREngine::args().getFlag("--edge-sdf-blocker");
+    g_fogDemo.detached_.bodyNoSolid_ = IREngine::args().getFlag("--detached-body-no-solid");
+    g_fogDemo.detached_.exempt_ = IREngine::args().getFlag("--detached-exempt");
+    g_fogDemo.detached_.fieldHidden_ = IREngine::args().getFlag("--detached-field-hidden");
+    g_fogDemo.detached_.bodyHidden_ =
+        IREngine::args().getFlag("--detached-body-hidden") || g_fogDemo.detached_.bodyNoSolid_;
+    g_fogDemo.detached_.body_ =
+        IREngine::args().getFlag("--detached-body") || g_fogDemo.detached_.bodyHidden_;
+    g_fogDemo.detached_.edge_ = IREngine::args().getFlag("--detached-edge") ||
+                                g_fogDemo.detached_.body_ || g_fogDemo.detached_.exempt_ ||
+                                g_fogDemo.detached_.fieldHidden_;
+    g_fogDemo.edge_.smooth_ = IREngine::args().getFlag("--edge-smooth");
+    g_fogDemo.edge_.yawSweep_ = IREngine::args().getFlag("--edge-yaw-sweep");
+    g_fogDemo.edge_.zCost_ = IREngine::args().getFlag("--edge-zcost");
+    g_fogDemo.edge_.zCostAsym_ = IREngine::args().getFlag("--edge-zcost-asym");
+    g_fogDemo.edge_.zCostCeiling_ = IREngine::args().getFlag("--edge-zcost-ceiling");
+    g_fogDemo.entityReveal_.enabled_ = IREngine::args().getFlag("--entity-reveal");
+    g_fogDemo.entityReveal_.softEdge_ = IREngine::args().getFlag("--entity-reveal-soft-edge");
+    g_fogDemo.ghostPolicy_.enabled_ = IREngine::args().getFlag("--ghost-policy");
+    g_fogDemo.entityReveal_.softEdge_ =
+        g_fogDemo.entityReveal_.softEdge_ || g_fogDemo.ghostPolicy_.enabled_;
+    g_fogDemo.entityReveal_.enabled_ =
+        g_fogDemo.entityReveal_.enabled_ || g_fogDemo.ghostPolicy_.enabled_;
+    g_fogDemo.entityReveal_.enabled_ =
+        g_fogDemo.entityReveal_.enabled_ ||
+        (g_fogDemo.entityReveal_.softEdge_ && !g_fogDemo.detached_.body_);
+    g_fogDemo.ceiling_.phase_ = IREngine::args().getFloat("--ceiling-phase");
+    g_fogDemo.ceiling_.hard_ = IREngine::args().getFlag("--ceiling-hard");
+    g_fogDemo.ceiling_.shadowGrid_ = IREngine::args().getFlag("--ceiling-shadow-grid");
+    g_fogDemo.ceiling_.shadowCurved_ = IREngine::args().getFlag("--ceiling-shadow-curved");
+    g_fogDemo.ceiling_.shadow_ = IREngine::args().getFlag("--ceiling-shadow") ||
+                                 g_fogDemo.ceiling_.shadowCurved_ || g_fogDemo.ceiling_.shadowGrid_;
+    g_fogDemo.ceiling_.treatment_ =
+        IREngine::args().getFlag("--ceiling-treatment") || g_fogDemo.ceiling_.shadow_;
+    g_fogDemo.ceiling_.revealTreatment_ = IREngine::args().getFlag("--reveal-treatment");
+    g_fogDemo.misc_.fogDebugColor_ =
+        IREngine::args().getFlag("--fog-debug-color") || g_fogDemo.ceiling_.treatment_;
+    g_fogDemo.misc_.perAxisOverflow_ = IREngine::args().getFlag("--peraxis-overflow");
+    if (g_fogDemo.misc_.perAxisOverflow_) {
+        g_fogDemo.edge_.zCostCeiling_ = true;
+        g_fogDemo.misc_.fogDebugColor_ = true;
     }
     if (IREngine::args().wasProvided("--auto-profile")) {
-        g_autoProfileFrames = IREngine::args().getInt("--auto-profile");
+        g_fogDemo.capture_.profileFrames_ = IREngine::args().getInt("--auto-profile");
     }
-    g_luaFogSelftest = IREngine::args().getFlag("--lua-fog-selftest");
-    g_worldPan = IREngine::args().getFlag("--world-pan");
-    g_noSunShadows = IREngine::args().getFlag("--no-sun-shadows");
-    g_depthSlab = IREngine::args().getFlag("--depth-slab") && !g_worldPan;
-    g_exploredDecay = IREngine::args().getFlag("--explored-decay") && !g_worldPan && !g_depthSlab &&
-                      !g_luaFogSelftest;
-    g_channelProbe = IREngine::args().getFlag("--channel-probe") && !g_worldPan && !g_depthSlab &&
-                     !g_exploredDecay && !g_luaFogSelftest;
-    g_manySources = IREngine::args().getFlag("--many-sources") && !g_worldPan && !g_depthSlab &&
-                    !g_exploredDecay && !g_channelProbe && !g_luaFogSelftest;
-    if (g_channelProbe || g_worldPan || g_exploredDecay) {
-        g_fogDebugColor = true;
+    g_fogDemo.luaProbe_.selftest_ = IREngine::args().getFlag("--lua-fog-selftest");
+    g_fogDemo.worldPan_.enabled_ = IREngine::args().getFlag("--world-pan");
+    g_fogDemo.misc_.noSunShadows_ = IREngine::args().getFlag("--no-sun-shadows");
+    g_fogDemo.depthSlab_.enabled_ =
+        IREngine::args().getFlag("--depth-slab") && !g_fogDemo.worldPan_.enabled_;
+    g_fogDemo.exploredDecay_.enabled_ =
+        IREngine::args().getFlag("--explored-decay") && !g_fogDemo.worldPan_.enabled_ &&
+        !g_fogDemo.depthSlab_.enabled_ && !g_fogDemo.luaProbe_.selftest_;
+    g_fogDemo.channel_.enabled_ = IREngine::args().getFlag("--channel-probe") &&
+                                  !g_fogDemo.worldPan_.enabled_ && !g_fogDemo.depthSlab_.enabled_ &&
+                                  !g_fogDemo.exploredDecay_.enabled_ &&
+                                  !g_fogDemo.luaProbe_.selftest_;
+    g_fogDemo.manySources_.enabled_ =
+        IREngine::args().getFlag("--many-sources") && !g_fogDemo.worldPan_.enabled_ &&
+        !g_fogDemo.depthSlab_.enabled_ && !g_fogDemo.exploredDecay_.enabled_ &&
+        !g_fogDemo.channel_.enabled_ && !g_fogDemo.luaProbe_.selftest_;
+    if (g_fogDemo.channel_.enabled_ || g_fogDemo.worldPan_.enabled_ ||
+        g_fogDemo.exploredDecay_.enabled_) {
+        g_fogDemo.misc_.fogDebugColor_ = true;
     }
-    g_occlusion = parseOcclusionScene(IREngine::args().getEnum("--occlusion"));
-    g_losQueryBench = IREngine::args().getFlag("--los-query-bench") && !g_luaFogSelftest &&
-                      !g_worldPan && !g_depthSlab && !g_exploredDecay && !g_channelProbe &&
-                      !g_manySources;
-    if (g_losQueryBench) {
-        g_occlusion = OcclusionScene::GROUND;
+    g_fogDemo.occlusion_.scene_ = parseOcclusionScene(IREngine::args().getEnum("--occlusion"));
+    g_fogDemo.losBench_.enabled_ =
+        IREngine::args().getFlag("--los-query-bench") && !g_fogDemo.luaProbe_.selftest_ &&
+        !g_fogDemo.worldPan_.enabled_ && !g_fogDemo.depthSlab_.enabled_ &&
+        !g_fogDemo.exploredDecay_.enabled_ && !g_fogDemo.channel_.enabled_ &&
+        !g_fogDemo.manySources_.enabled_;
+    if (g_fogDemo.losBench_.enabled_) {
+        g_fogDemo.occlusion_.scene_ = OcclusionScene::GROUND;
     }
-    g_occlusionLosSoftness = IREngine::args().getFloat("--los-softness");
-    if (g_luaFogSelftest || g_worldPan || g_depthSlab || g_exploredDecay || g_channelProbe ||
-        g_manySources) {
-        g_occlusion = OcclusionScene::NONE;
+    g_fogDemo.occlusion_.losSoftness_ = IREngine::args().getFloat("--los-softness");
+    if (g_fogDemo.luaProbe_.selftest_ || g_fogDemo.worldPan_.enabled_ ||
+        g_fogDemo.depthSlab_.enabled_ || g_fogDemo.exploredDecay_.enabled_ ||
+        g_fogDemo.channel_.enabled_ || g_fogDemo.manySources_.enabled_) {
+        g_fogDemo.occlusion_.scene_ = OcclusionScene::NONE;
     }
-    if (g_occlusion == OcclusionScene::COLUMN_TOP) {
-        g_fogDebugColor = true;
+    if (g_fogDemo.occlusion_.scene_ == OcclusionScene::COLUMN_TOP) {
+        g_fogDemo.misc_.fogDebugColor_ = true;
     }
-    if (g_luaFogSelftest || g_worldPan || g_depthSlab || g_exploredDecay || g_channelProbe ||
-        g_manySources || g_occlusion != OcclusionScene::NONE) {
-        g_entityReveal = false;
-        g_perAxisOverflow = false;
-        g_ceilingTreatment = false;
-        g_ceilingShadow = false;
-        g_ceilingShadowCurved = false;
-        g_ceilingShadowGrid = false;
+    if (g_fogDemo.luaProbe_.selftest_ || g_fogDemo.worldPan_.enabled_ ||
+        g_fogDemo.depthSlab_.enabled_ || g_fogDemo.exploredDecay_.enabled_ ||
+        g_fogDemo.channel_.enabled_ || g_fogDemo.manySources_.enabled_ ||
+        g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE) {
+        g_fogDemo.entityReveal_.enabled_ = false;
+        g_fogDemo.misc_.perAxisOverflow_ = false;
+        g_fogDemo.ceiling_.treatment_ = false;
+        g_fogDemo.ceiling_.shadow_ = false;
+        g_fogDemo.ceiling_.shadowCurved_ = false;
+        g_fogDemo.ceiling_.shadowGrid_ = false;
     }
-    if (g_ceilingTreatment) {
-        g_entityReveal = false;
-        g_perAxisOverflow = false;
+    if (g_fogDemo.ceiling_.treatment_) {
+        g_fogDemo.entityReveal_.enabled_ = false;
+        g_fogDemo.misc_.perAxisOverflow_ = false;
     }
-    if (g_luaFogSelftest || g_worldPan || g_depthSlab || g_exploredDecay || g_channelProbe ||
-        g_manySources || g_entityReveal || g_ceilingTreatment ||
-        g_occlusion != OcclusionScene::NONE) {
-        g_movingObserver = false;
-        g_playerWalk = false;
-        g_edgeZoom = false;
-        g_edgeSdfBlocker = false;
-        g_detachedEdge = false;
-        g_edgeSmooth = false;
-        g_edgeYawSweep = false;
-        g_edgeZCost = false;
-        g_edgeZCostAsym = false;
-        g_edgeZCostCeiling = false;
+    if (g_fogDemo.luaProbe_.selftest_ || g_fogDemo.worldPan_.enabled_ ||
+        g_fogDemo.depthSlab_.enabled_ || g_fogDemo.exploredDecay_.enabled_ ||
+        g_fogDemo.channel_.enabled_ || g_fogDemo.manySources_.enabled_ ||
+        g_fogDemo.entityReveal_.enabled_ || g_fogDemo.ceiling_.treatment_ ||
+        g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE) {
+        g_fogDemo.movingObserver_.enabled_ = false;
+        g_fogDemo.playerWalk_.enabled_ = false;
+        g_fogDemo.edge_.zoom_ = false;
+        g_fogDemo.edge_.sdfBlocker_ = false;
+        g_fogDemo.detached_.edge_ = false;
+        g_fogDemo.edge_.smooth_ = false;
+        g_fogDemo.edge_.yawSweep_ = false;
+        g_fogDemo.edge_.zCost_ = false;
+        g_fogDemo.edge_.zCostAsym_ = false;
+        g_fogDemo.edge_.zCostCeiling_ = false;
     }
     // --edge-yaw-sweep owns the same scene as --edge-zoom (boundary objects +
     // origin vision circle); it only swaps the static climbing-zoom shots for a
     // yaw sweep, so turn the edge scene on.
-    if (g_edgeYawSweep) {
-        g_edgeZoom = true;
+    if (g_fogDemo.edge_.yawSweep_) {
+        g_fogDemo.edge_.zoom_ = true;
     }
     // The reveal modes are mutually exclusive; precedence: --edge-zcost-asym, then
     // --edge-zcost-ceiling, then --edge-zcost, then --detached-edge, then
     // --edge-sdf-blocker, then --edge-zoom / --edge-yaw-sweep, then --edge-smooth,
     // then --player-walk, then --moving-observer (each owns its own scene + shots).
-    if (g_edgeZCostAsym) {
-        if (g_edgeZCostCeiling || g_edgeZCost || g_detachedEdge || g_edgeSdfBlocker || g_edgeZoom ||
-            g_edgeYawSweep || g_edgeSmooth || g_playerWalk || g_movingObserver) {
+    if (g_fogDemo.edge_.zCostAsym_) {
+        if (g_fogDemo.edge_.zCostCeiling_ || g_fogDemo.edge_.zCost_ || g_fogDemo.detached_.edge_ ||
+            g_fogDemo.edge_.sdfBlocker_ || g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.yawSweep_ ||
+            g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_ ||
+            g_fogDemo.movingObserver_.enabled_) {
             IR_LOG_INFO(
                 "--edge-zcost-asym overrides --edge-zcost-ceiling / --edge-zcost / "
                 "--detached-edge / --edge-sdf-blocker / --edge-zoom / --edge-yaw-sweep / "
                 "--edge-smooth / --player-walk / --moving-observer"
             );
         }
-        g_edgeZCostCeiling = false;
-        g_edgeZCost = false;
-        g_detachedEdge = false;
-        g_edgeSdfBlocker = false;
-        g_edgeZoom = false;
-        g_edgeYawSweep = false;
-        g_edgeSmooth = false;
-        g_playerWalk = false;
-        g_movingObserver = false;
-    } else if (g_edgeZCostCeiling) {
-        if (g_edgeZCost || g_detachedEdge || g_edgeSdfBlocker || g_edgeZoom || g_edgeYawSweep ||
-            g_edgeSmooth || g_playerWalk || g_movingObserver) {
+        g_fogDemo.edge_.zCostCeiling_ = false;
+        g_fogDemo.edge_.zCost_ = false;
+        g_fogDemo.detached_.edge_ = false;
+        g_fogDemo.edge_.sdfBlocker_ = false;
+        g_fogDemo.edge_.zoom_ = false;
+        g_fogDemo.edge_.yawSweep_ = false;
+        g_fogDemo.edge_.smooth_ = false;
+        g_fogDemo.playerWalk_.enabled_ = false;
+        g_fogDemo.movingObserver_.enabled_ = false;
+    } else if (g_fogDemo.edge_.zCostCeiling_) {
+        if (g_fogDemo.edge_.zCost_ || g_fogDemo.detached_.edge_ || g_fogDemo.edge_.sdfBlocker_ ||
+            g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.yawSweep_ || g_fogDemo.edge_.smooth_ ||
+            g_fogDemo.playerWalk_.enabled_ || g_fogDemo.movingObserver_.enabled_) {
             IR_LOG_INFO(
                 "--edge-zcost-ceiling overrides --edge-zcost / --detached-edge / "
                 "--edge-sdf-blocker / --edge-zoom / --edge-yaw-sweep / --edge-smooth / "
                 "--player-walk / --moving-observer"
             );
         }
-        g_edgeZCost = false;
-        g_detachedEdge = false;
-        g_edgeSdfBlocker = false;
-        g_edgeZoom = false;
-        g_edgeYawSweep = false;
-        g_edgeSmooth = false;
-        g_playerWalk = false;
-        g_movingObserver = false;
-    } else if (g_edgeZCost) {
-        if (g_detachedEdge || g_edgeSdfBlocker || g_edgeZoom || g_edgeYawSweep || g_edgeSmooth ||
-            g_playerWalk || g_movingObserver) {
+        g_fogDemo.edge_.zCost_ = false;
+        g_fogDemo.detached_.edge_ = false;
+        g_fogDemo.edge_.sdfBlocker_ = false;
+        g_fogDemo.edge_.zoom_ = false;
+        g_fogDemo.edge_.yawSweep_ = false;
+        g_fogDemo.edge_.smooth_ = false;
+        g_fogDemo.playerWalk_.enabled_ = false;
+        g_fogDemo.movingObserver_.enabled_ = false;
+    } else if (g_fogDemo.edge_.zCost_) {
+        if (g_fogDemo.detached_.edge_ || g_fogDemo.edge_.sdfBlocker_ || g_fogDemo.edge_.zoom_ ||
+            g_fogDemo.edge_.yawSweep_ || g_fogDemo.edge_.smooth_ ||
+            g_fogDemo.playerWalk_.enabled_ || g_fogDemo.movingObserver_.enabled_) {
             IR_LOG_INFO(
                 "--edge-zcost overrides --detached-edge / --edge-sdf-blocker / --edge-zoom / "
                 "--edge-yaw-sweep / --edge-smooth / --player-walk / --moving-observer"
             );
         }
-        g_detachedEdge = false;
-        g_edgeSdfBlocker = false;
-        g_edgeZoom = false;
-        g_edgeYawSweep = false;
-        g_edgeSmooth = false;
-        g_playerWalk = false;
-        g_movingObserver = false;
-    } else if (g_detachedEdge) {
-        if (g_edgeSdfBlocker || g_edgeZoom || g_edgeYawSweep || g_edgeSmooth || g_playerWalk ||
-            g_movingObserver) {
+        g_fogDemo.detached_.edge_ = false;
+        g_fogDemo.edge_.sdfBlocker_ = false;
+        g_fogDemo.edge_.zoom_ = false;
+        g_fogDemo.edge_.yawSweep_ = false;
+        g_fogDemo.edge_.smooth_ = false;
+        g_fogDemo.playerWalk_.enabled_ = false;
+        g_fogDemo.movingObserver_.enabled_ = false;
+    } else if (g_fogDemo.detached_.edge_) {
+        if (g_fogDemo.edge_.sdfBlocker_ || g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.yawSweep_ ||
+            g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_ ||
+            g_fogDemo.movingObserver_.enabled_) {
             IR_LOG_INFO(
                 "--detached-edge overrides --edge-sdf-blocker / --edge-zoom / --edge-yaw-sweep / "
                 "--edge-smooth / --player-walk / --moving-observer"
             );
         }
-        g_edgeSdfBlocker = false;
-        g_edgeZoom = false;
-        g_edgeYawSweep = false;
-        g_edgeSmooth = false;
-        g_playerWalk = false;
-        g_movingObserver = false;
-    } else if (g_edgeSdfBlocker) {
-        if (g_edgeZoom || g_edgeYawSweep || g_edgeSmooth || g_playerWalk || g_movingObserver) {
+        g_fogDemo.edge_.sdfBlocker_ = false;
+        g_fogDemo.edge_.zoom_ = false;
+        g_fogDemo.edge_.yawSweep_ = false;
+        g_fogDemo.edge_.smooth_ = false;
+        g_fogDemo.playerWalk_.enabled_ = false;
+        g_fogDemo.movingObserver_.enabled_ = false;
+    } else if (g_fogDemo.edge_.sdfBlocker_) {
+        if (g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.yawSweep_ || g_fogDemo.edge_.smooth_ ||
+            g_fogDemo.playerWalk_.enabled_ || g_fogDemo.movingObserver_.enabled_) {
             IR_LOG_INFO(
                 "--edge-sdf-blocker overrides --edge-zoom / --edge-yaw-sweep / --edge-smooth / "
                 "--player-walk / --moving-observer"
             );
         }
-        g_edgeZoom = false;
-        g_edgeYawSweep = false;
-        g_edgeSmooth = false;
-        g_playerWalk = false;
-        g_movingObserver = false;
-    } else if (g_edgeZoom) {
-        if (g_edgeSmooth || g_playerWalk || g_movingObserver) {
+        g_fogDemo.edge_.zoom_ = false;
+        g_fogDemo.edge_.yawSweep_ = false;
+        g_fogDemo.edge_.smooth_ = false;
+        g_fogDemo.playerWalk_.enabled_ = false;
+        g_fogDemo.movingObserver_.enabled_ = false;
+    } else if (g_fogDemo.edge_.zoom_) {
+        if (g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_ ||
+            g_fogDemo.movingObserver_.enabled_) {
             IR_LOG_INFO("--edge-zoom overrides --edge-smooth / --player-walk / --moving-observer");
         }
-        g_edgeSmooth = false;
-        g_playerWalk = false;
-        g_movingObserver = false;
-    } else if (g_edgeSmooth) {
-        if (g_playerWalk || g_movingObserver) {
+        g_fogDemo.edge_.smooth_ = false;
+        g_fogDemo.playerWalk_.enabled_ = false;
+        g_fogDemo.movingObserver_.enabled_ = false;
+    } else if (g_fogDemo.edge_.smooth_) {
+        if (g_fogDemo.playerWalk_.enabled_ || g_fogDemo.movingObserver_.enabled_) {
             IR_LOG_INFO("--edge-smooth overrides --player-walk / --moving-observer");
         }
-        g_playerWalk = false;
-        g_movingObserver = false;
-    } else if (g_playerWalk && g_movingObserver) {
+        g_fogDemo.playerWalk_.enabled_ = false;
+        g_fogDemo.movingObserver_.enabled_ = false;
+    } else if (g_fogDemo.playerWalk_.enabled_ && g_fogDemo.movingObserver_.enabled_) {
         IR_LOG_INFO(
             "--player-walk and --moving-observer are mutually exclusive; ignoring --moving-observer"
         );
-        g_movingObserver = false;
+        g_fogDemo.movingObserver_.enabled_ = false;
     }
 
     IR_LOG_INFO("Starting creation: fog_demo");
-    if (g_autoProfileFrames > 0) {
+    if (g_fogDemo.capture_.profileFrames_ > 0) {
         IREngine::enableFrameTiming(true);
         IRRender::gpuStageTiming().enabled_ = true;
     }
@@ -4369,17 +4217,19 @@ int main(int argc, char **argv) {
     // route leaves to the composite, so they keep fog in compute. The curved
     // ceiling-shadow fixture compares shadow reach under the fog rim, which
     // only the sampled sun-shadow factors hold.
-    if (g_channelProbe || g_worldPan || g_exploredDecay || g_ghostPolicy || g_ceilingShadowCurved) {
+    if (g_fogDemo.channel_.enabled_ || g_fogDemo.worldPan_.enabled_ ||
+        g_fogDemo.exploredDecay_.enabled_ || g_fogDemo.ghostPolicy_.enabled_ ||
+        g_fogDemo.ceiling_.shadowCurved_) {
         IRPrefab::PerAxisSurfaceLighting::setEnabled(false);
     }
-    if (g_noSunShadows) {
+    if (g_fogDemo.misc_.noSunShadows_) {
         IRRender::setSunShadowsEnabled(false);
     }
     // The explored-decay fixture's hidden box reaches the overflow lane only
     // as faces the rotated view cannot see, and its probe requires the lane's
     // fog pass to have entries to paint, so this mode keeps every cardinal
     // loser.
-    if (g_exploredDecay) {
+    if (g_fogDemo.exploredDecay_.enabled_) {
         IRPrefab::PerAxisCanvas::setOverflowRejectionEnabled(false);
     }
     initCommands();
@@ -4408,7 +4258,7 @@ void initSystems() {
     // REBUILD_DETACHED_VOXELS fills the private pool. Must run AFTER
     // UPDATE_VOXEL_SET_CHILDREN. Added only for that scene so the other reveal
     // modes keep their committed render-verify refs byte-identical.
-    if (g_detachedEdge || g_ghostPolicy) {
+    if (g_fogDemo.detached_.edge_ || g_fogDemo.ghostPolicy_.enabled_) {
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>());
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>());
     }
@@ -4424,16 +4274,18 @@ void initSystems() {
     // BEFORE TRIXEL_TO_FRAMEBUFFER — that order is the load-bearing part of the
     // fog wiring (faithful to shape_debug's pre-removal pipeline).
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    if (g_ghostPolicy) {
+    if (g_fogDemo.ghostPolicy_.enabled_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_GhostPolicyElbow, C_LocalTransform>(
                 "FogGhostPolicyElbow",
                 [](C_GhostPolicyElbow &, C_LocalTransform &transform) {
-                    if (g_ghostPolicyFrame <= 20 || g_ghostPolicyFrame > 180) {
+                    if (g_fogDemo.ghostPolicy_.frame_ <= 20 ||
+                        g_fogDemo.ghostPolicy_.frame_ > 180) {
                         return;
                     }
                     const float angle =
-                        0.45f * IRMath::sin(static_cast<float>(g_ghostPolicyFrame) * 0.08f);
+                        0.45f *
+                        IRMath::sin(static_cast<float>(g_fogDemo.ghostPolicy_.frame_) * 0.08f);
                     transform.rotation_ = IRMath::quatAxisAngle(vec3(0.0f, 1.0f, 0.0f), angle);
                 }
             )
@@ -4442,7 +4294,8 @@ void initSystems() {
             IRSystem::createSystem<C_GhostPolicyMover, C_LocalTransform>(
                 "FogGhostPolicyMove",
                 [](C_GhostPolicyMover &, C_LocalTransform &transform) {
-                    if (g_ghostPolicyFrame > 20 && g_ghostPolicyFrame <= 180) {
+                    if (g_fogDemo.ghostPolicy_.frame_ > 20 &&
+                        g_fogDemo.ghostPolicy_.frame_ <= 180) {
                         transform.translation_.x += 0.25f;
                     }
                 }
@@ -4453,8 +4306,8 @@ void initSystems() {
                 "FogGhostPolicyClock",
                 [](C_Camera &) {},
                 []() {
-                    ++g_ghostPolicyFrame;
-                    if (g_ghostPolicyFrame == 21) {
+                    ++g_fogDemo.ghostPolicy_.frame_;
+                    if (g_fogDemo.ghostPolicy_.frame_ == 21) {
                         IRPrefab::Fog::setVisionCircle(
                             kGhostPolicyHiddenObserverX,
                             0.0f,
@@ -4478,7 +4331,7 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::FOG_LOS_BUILD>(),
         }
     );
-    if (g_ghostPolicy) {
+    if (g_fogDemo.ghostPolicy_.enabled_) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_JOINT_MATRICES>());
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>());
     }
@@ -4496,12 +4349,13 @@ void initSystems() {
     );
     // The body and surface probes' "before" snapshot reads the lit composite
     // the fog pass is about to modulate, so it sits between the two.
-    const bool occlusionSurfaceProbe = g_occlusion == OcclusionScene::HIGH_GROUND &&
-                                       g_occlusionLosSoftness > kFogLosHardGate &&
-                                       g_revealTreatment;
-    const bool columnTopProbe = g_occlusion == OcclusionScene::COLUMN_TOP;
-    if ((g_entityReveal || g_ceilingTreatment || occlusionSurfaceProbe || columnTopProbe) &&
-        g_autoWarmupFrames > 1) {
+    const bool occlusionSurfaceProbe = g_fogDemo.occlusion_.scene_ == OcclusionScene::HIGH_GROUND &&
+                                       g_fogDemo.occlusion_.losSoftness_ > kFogLosHardGate &&
+                                       g_fogDemo.ceiling_.revealTreatment_;
+    const bool columnTopProbe = g_fogDemo.occlusion_.scene_ == OcclusionScene::COLUMN_TOP;
+    if ((g_fogDemo.entityReveal_.enabled_ || g_fogDemo.ceiling_.treatment_ ||
+         occlusionSurfaceProbe || columnTopProbe) &&
+        g_fogDemo.capture_.warmupFrames_ > 1) {
         renderPipeline.push_back(
             IRSystem::createSystem<C_Name>(
                 "FogBodyProbeBeforeSnapshot",
@@ -4516,7 +4370,7 @@ void initSystems() {
         );
     }
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>());
-    if (g_luaFogSelftest) {
+    if (g_fogDemo.luaProbe_.selftest_) {
         renderPipeline.push_back(
             IRSystem::createSystem<C_Name>(
                 "FogLuaBindingProbe",
@@ -4530,19 +4384,22 @@ void initSystems() {
     // cross-sectioned voxels from STAGE_1/2) onto the main framebuffer between
     // TRIXEL_TO_FRAMEBUFFER and FRAMEBUFFER_TO_SCREEN. Added only for that
     // scene so the other reveal modes keep their committed refs byte-identical.
-    if (g_detachedEdge || g_ghostPolicy) {
+    if (g_fogDemo.detached_.edge_ || g_fogDemo.ghostPolicy_.enabled_) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>());
     }
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>());
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>());
 
-    if (g_autoProfileFrames > 0) {
+    if (g_fogDemo.capture_.profileFrames_ > 0) {
         IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_Name>(
             "FogAutoProfile",
             [](C_Name &) {},
             []() {
-                if (++g_autoProfileCount >= g_autoProfileFrames) {
-                    IR_LOG_INFO("Auto-profile: {} frames collected, exiting", g_autoProfileFrames);
+                if (++g_fogDemo.capture_.profileCount_ >= g_fogDemo.capture_.profileFrames_) {
+                    IR_LOG_INFO(
+                        "Auto-profile: {} frames collected, exiting",
+                        g_fogDemo.capture_.profileFrames_
+                    );
                     IRWindow::closeWindow();
                 }
             }
@@ -4554,7 +4411,7 @@ void initSystems() {
     // day_cycle sun hook) that re-points the analytic vision circle at the
     // advancing float center. Pushed to the front so the new fog is current
     // before VOXEL_TO_TRIXEL / FOG_TO_TRIXEL run this frame.
-    if (g_movingObserver) {
+    if (g_fogDemo.movingObserver_.enabled_) {
         IRSystem::SystemId observerTickId = IRSystem::createSystem<C_Name>(
             "FogMovingObserverTick",
             [](C_Name &) {},
@@ -4571,7 +4428,7 @@ void initSystems() {
     // render frame, in lockstep with the capture counter. The marker entity's
     // C_WorldTransform is refreshed by UPDATE's PROPAGATE_TRANSFORM at most one
     // frame later — invisible at the sub-voxel per-frame step.
-    if (g_playerWalk) {
+    if (g_fogDemo.playerWalk_.enabled_) {
         IRSystem::SystemId walkTickId = IRSystem::createSystem<C_Name>(
             "FogPlayerWalkTick",
             [](C_Name &) {},
@@ -4580,7 +4437,8 @@ void initSystems() {
         renderPipeline.push_front(walkTickId);
     }
 
-    if (g_occlusion != OcclusionScene::NONE && g_autoWarmupFrames > 0) {
+    if (g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE &&
+        g_fogDemo.capture_.warmupFrames_ > 0) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogOcclusionLineOfSightProbe",
@@ -4590,7 +4448,7 @@ void initSystems() {
         );
     }
 
-    if (g_losQueryBench) {
+    if (g_fogDemo.losBench_.enabled_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogLosQueryBench",
@@ -4600,7 +4458,8 @@ void initSystems() {
         );
     }
 
-    if (g_entityReveal && !g_ghostPolicy && g_autoWarmupFrames > 0) {
+    if (g_fogDemo.entityReveal_.enabled_ && !g_fogDemo.ghostPolicy_.enabled_ &&
+        g_fogDemo.capture_.warmupFrames_ > 0) {
         IRSystem::SystemId probeTickId = IRSystem::createSystem<C_Name>(
             "FogEntityRevealIdProbe",
             [](C_Name &) {},
@@ -4615,7 +4474,8 @@ void initSystems() {
         renderPipeline.push_front(bodyProbeTickId);
     }
 
-    if (g_ceilingTreatment && !g_ceilingShadow && g_autoWarmupFrames > 4) {
+    if (g_fogDemo.ceiling_.treatment_ && !g_fogDemo.ceiling_.shadow_ &&
+        g_fogDemo.capture_.warmupFrames_ > 4) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogCeilingSurfaceProbe",
@@ -4624,7 +4484,7 @@ void initSystems() {
             )
         );
     }
-    if (g_ceilingShadow && g_autoWarmupFrames > 0) {
+    if (g_fogDemo.ceiling_.shadow_ && g_fogDemo.capture_.warmupFrames_ > 0) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogCeilingShadowProbe",
@@ -4633,7 +4493,7 @@ void initSystems() {
             )
         );
     }
-    if (occlusionSurfaceProbe && g_autoWarmupFrames > 1) {
+    if (occlusionSurfaceProbe && g_fogDemo.capture_.warmupFrames_ > 1) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogOcclusionSurfaceProbe",
@@ -4645,7 +4505,7 @@ void initSystems() {
             )
         );
     }
-    if (columnTopProbe && g_autoWarmupFrames > 1) {
+    if (columnTopProbe && g_fogDemo.capture_.warmupFrames_ > 1) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogColumnTopProbe",
@@ -4655,7 +4515,8 @@ void initSystems() {
         );
     }
 
-    if (g_edgeZCostCeiling && g_fogDebugColor && g_autoWarmupFrames > 0) {
+    if (g_fogDemo.edge_.zCostCeiling_ && g_fogDemo.misc_.fogDebugColor_ &&
+        g_fogDemo.capture_.warmupFrames_ > 0) {
         IRSystem::SystemId probeTickId = IRSystem::createSystem<C_Name>(
             "FogPaintProbe",
             [](C_Name &) {},
@@ -4670,7 +4531,7 @@ void initSystems() {
         renderPipeline.push_front(perAxisProbeTickId);
     }
 
-    if (g_depthSlab) {
+    if (g_fogDemo.depthSlab_.enabled_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogDepthSlabTick",
@@ -4682,7 +4543,7 @@ void initSystems() {
 
     // --explored-decay advances the fog's simulation clock at the render
     // front, a serial phase ahead of the frame's gather and fog readers.
-    if (g_exploredDecay) {
+    if (g_fogDemo.exploredDecay_.enabled_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogExploredDecayClock",
@@ -4692,26 +4553,29 @@ void initSystems() {
         );
     }
 
-    if (g_autoWarmupFrames > 0) {
+    if (g_fogDemo.capture_.warmupFrames_ > 0) {
         IRVideo::AutoScreenshotConfig cfg{};
-        cfg.warmupFrames_ = g_autoWarmupFrames;
-        cfg.settleFrames_ = g_ceilingTreatment && !g_ceilingShadow ? 8 : 3;
-        g_autoSettleFrames = cfg.settleFrames_;
-        if (g_lightingDensityCheck) {
+        cfg.warmupFrames_ = g_fogDemo.capture_.warmupFrames_;
+        cfg.settleFrames_ = g_fogDemo.ceiling_.treatment_ && !g_fogDemo.ceiling_.shadow_ ? 8 : 3;
+        g_fogDemo.capture_.settleFrames_ = cfg.settleFrames_;
+        if (g_fogDemo.misc_.lightingDensityCheck_) {
             cfg.onCaptureFrame_ = &probeLightingDensity;
-        } else if (g_worldPan) {
+        } else if (g_fogDemo.worldPan_.enabled_) {
             cfg.onCaptureFrame_ = &probeWorldPan;
-        } else if (g_ghostPolicy) {
+        } else if (g_fogDemo.ghostPolicy_.enabled_) {
             cfg.onCaptureFrame_ = &probeGhostPolicy;
-        } else if (g_depthSlab) {
+        } else if (g_fogDemo.depthSlab_.enabled_) {
             cfg.onCaptureFrame_ = &probeDepthSlab;
-        } else if (g_exploredDecay) {
+        } else if (g_fogDemo.exploredDecay_.enabled_) {
             cfg.onCaptureFrame_ = &probeExploredDecay;
-        } else if (g_channelProbe) {
+        } else if (g_fogDemo.channel_.enabled_) {
             cfg.onCaptureFrame_ = &probeChannel;
-        } else if (g_manySources) {
+        } else if (g_fogDemo.manySources_.enabled_) {
             cfg.onCaptureFrame_ = &probeManySources;
-        } else if (g_detachedBody || g_detachedExempt || g_detachedFieldHidden) {
+        } else if (
+            g_fogDemo.detached_.body_ || g_fogDemo.detached_.exempt_ ||
+            g_fogDemo.detached_.fieldHidden_
+        ) {
             cfg.onCaptureFrame_ = &probeDetachedCanvas;
         } else if (occlusionSurfaceProbe) {
             cfg.onCaptureFrame_ = &probeOcclusionHoles;
@@ -4723,29 +4587,29 @@ void initSystems() {
         // --edge-smooth zoom on the GRID cross-section clip edge (hard vs smooth
         // disc); --player-walk captures the walking reveal sequence; the
         // default captures the three static fog-boundary shots.
-        if (g_ghostPolicy) {
+        if (g_fogDemo.ghostPolicy_.enabled_) {
             IRVideo::setAutoScreenshotShots(cfg, kGhostPolicyShots);
-        } else if (g_lightingDensityCheck) {
+        } else if (g_fogDemo.misc_.lightingDensityCheck_) {
             IRVideo::setAutoScreenshotShots(cfg, kLightingDensityShots);
-        } else if (g_worldPan) {
+        } else if (g_fogDemo.worldPan_.enabled_) {
             IRVideo::setAutoScreenshotShots(cfg, kWorldPanShots);
-        } else if (g_depthSlab) {
+        } else if (g_fogDemo.depthSlab_.enabled_) {
             IRVideo::setAutoScreenshotShots(cfg, kDepthSlabShots);
-        } else if (g_exploredDecay) {
+        } else if (g_fogDemo.exploredDecay_.enabled_) {
             IRVideo::setAutoScreenshotShots(cfg, kExploredDecayShots);
-        } else if (g_channelProbe) {
+        } else if (g_fogDemo.channel_.enabled_) {
             IRVideo::setAutoScreenshotShots(cfg, kChannelProbeShots);
-        } else if (g_manySources) {
+        } else if (g_fogDemo.manySources_.enabled_) {
             IRVideo::setAutoScreenshotShots(cfg, kManySourcesShots);
-        } else if (g_occlusion != OcclusionScene::NONE) {
-            switch (g_occlusion) {
+        } else if (g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE) {
+            switch (g_fogDemo.occlusion_.scene_) {
             case OcclusionScene::GROUND:
                 IRVideo::setAutoScreenshotShots(cfg, kOcclusionGroundShots);
                 break;
             case OcclusionScene::HIGH_GROUND:
                 if (occlusionSurfaceProbe) {
                     IRVideo::setAutoScreenshotShots(cfg, kOcclusionHighGroundSoftTreatedShots);
-                } else if (g_occlusionLosSoftness > kFogLosHardGate) {
+                } else if (g_fogDemo.occlusion_.losSoftness_ > kFogLosHardGate) {
                     IRVideo::setAutoScreenshotShots(cfg, kOcclusionHighGroundSoftShots);
                 } else {
                     IRVideo::setAutoScreenshotShots(cfg, kOcclusionHighGroundShots);
@@ -4772,45 +4636,45 @@ void initSystems() {
             case OcclusionScene::NONE:
                 break;
             }
-        } else if (g_ceilingShadowCurved) {
+        } else if (g_fogDemo.ceiling_.shadowCurved_) {
             IRVideo::setAutoScreenshotShots(cfg, kCeilingShadowCurvedShots);
-        } else if (g_ceilingShadow) {
+        } else if (g_fogDemo.ceiling_.shadow_) {
             IRVideo::setAutoScreenshotShots(cfg, kCeilingShadowShots);
-        } else if (g_ceilingTreatment && g_ceilingHard) {
+        } else if (g_fogDemo.ceiling_.treatment_ && g_fogDemo.ceiling_.hard_) {
             IRVideo::setAutoScreenshotShots(cfg, kCeilingHardShots);
-        } else if (g_ceilingTreatment && g_revealTreatment) {
+        } else if (g_fogDemo.ceiling_.treatment_ && g_fogDemo.ceiling_.revealTreatment_) {
             IRVideo::setAutoScreenshotShots(cfg, kCeilingTreatmentShots);
-        } else if (g_ceilingTreatment) {
+        } else if (g_fogDemo.ceiling_.treatment_) {
             IRVideo::setAutoScreenshotShots(cfg, kCeilingShots);
-        } else if (g_perAxisOverflow) {
+        } else if (g_fogDemo.misc_.perAxisOverflow_) {
             IRVideo::setAutoScreenshotShots(cfg, kPerAxisOverflowShots);
-        } else if (g_entityRevealSoftEdge && !g_detachedBody) {
+        } else if (g_fogDemo.entityReveal_.softEdge_ && !g_fogDemo.detached_.body_) {
             IRVideo::setAutoScreenshotShots(cfg, kEntityRevealSoftShots);
-        } else if (g_entityReveal) {
+        } else if (g_fogDemo.entityReveal_.enabled_) {
             IRVideo::setAutoScreenshotShots(cfg, kEntityRevealShots);
-        } else if (g_edgeZCostAsym) {
+        } else if (g_fogDemo.edge_.zCostAsym_) {
             IRVideo::setAutoScreenshotShots(cfg, kEdgeZCostAsymShots);
-        } else if (g_edgeZCostCeiling && g_fogDebugColor) {
+        } else if (g_fogDemo.edge_.zCostCeiling_ && g_fogDemo.misc_.fogDebugColor_) {
             IRVideo::setAutoScreenshotShots(cfg, kEdgeZCostCeilingPaintShots);
-        } else if (g_edgeZCostCeiling) {
+        } else if (g_fogDemo.edge_.zCostCeiling_) {
             IRVideo::setAutoScreenshotShots(cfg, kEdgeZCostCeilingShots);
-        } else if (g_edgeZCost) {
+        } else if (g_fogDemo.edge_.zCost_) {
             IRVideo::setAutoScreenshotShots(cfg, kEdgeZCostShots);
-        } else if (g_detachedExempt) {
+        } else if (g_fogDemo.detached_.exempt_) {
             IRVideo::setAutoScreenshotShots(cfg, kDetachedExemptShots);
-        } else if (g_detachedFieldHidden) {
+        } else if (g_fogDemo.detached_.fieldHidden_) {
             IRVideo::setAutoScreenshotShots(cfg, kDetachedFieldHiddenShots);
-        } else if (g_detachedBodyNoSolid) {
+        } else if (g_fogDemo.detached_.bodyNoSolid_) {
             IRVideo::setAutoScreenshotShots(cfg, kDetachedBodyNoSolidShots);
-        } else if (g_detachedBodyHidden) {
+        } else if (g_fogDemo.detached_.bodyHidden_) {
             IRVideo::setAutoScreenshotShots(cfg, kDetachedBodyHiddenShots);
-        } else if (g_detachedBody && g_entityRevealSoftEdge) {
+        } else if (g_fogDemo.detached_.body_ && g_fogDemo.entityReveal_.softEdge_) {
             IRVideo::setAutoScreenshotShots(cfg, kDetachedBodySoftShots);
-        } else if (g_detachedBody) {
+        } else if (g_fogDemo.detached_.body_) {
             IRVideo::setAutoScreenshotShots(cfg, kDetachedBodyShots);
-        } else if (g_detachedEdge) {
+        } else if (g_fogDemo.detached_.edge_) {
             IRVideo::setAutoScreenshotShots(cfg, kDetachedEdgeShots);
-        } else if (g_edgeYawSweep) {
+        } else if (g_fogDemo.edge_.yawSweep_) {
             // Fixed zoom + origin, step yaw across [0.05, 0.70] rad — one cardinal
             // quadrant (< π/4), constant visible-face triplet — so the cut-face
             // cross-section is exercised purely through the per-axis rotation route.
@@ -4819,11 +4683,11 @@ void initSystems() {
             constexpr int kEdgeSweepShots = 24;
             constexpr float kYawLo = 0.05f;
             constexpr float kYawHi = 0.70f;
-            g_edgeYawSweepShotLabels.reserve(kEdgeSweepShots);
-            g_edgeYawSweepShots.reserve(kEdgeSweepShots);
+            g_fogDemo.edge_.yawSweepShotLabels_.reserve(kEdgeSweepShots);
+            g_fogDemo.edge_.yawSweepShots_.reserve(kEdgeSweepShots);
             for (int i = 0; i < kEdgeSweepShots; ++i) {
                 const float t = static_cast<float>(i) / static_cast<float>(kEdgeSweepShots - 1);
-                auto &label = g_edgeYawSweepShotLabels.emplace_back();
+                auto &label = g_fogDemo.edge_.yawSweepShotLabels_.emplace_back();
                 std::snprintf(
                     label.data(),
                     label.size(),
@@ -4836,10 +4700,10 @@ void initSystems() {
                 shot.cameraIso_ = vec2(0.0f, 0.0f);
                 shot.yawRadians_ = kYawLo + (kYawHi - kYawLo) * t;
                 shot.label_ = label.data();
-                g_edgeYawSweepShots.push_back(shot);
+                g_fogDemo.edge_.yawSweepShots_.push_back(shot);
             }
-            cfg.shots_ = g_edgeYawSweepShots.data();
-            cfg.numShots_ = static_cast<int>(g_edgeYawSweepShots.size());
+            cfg.shots_ = g_fogDemo.edge_.yawSweepShots_.data();
+            cfg.numShots_ = static_cast<int>(g_fogDemo.edge_.yawSweepShots_.size());
             IR_LOG_INFO(
                 "Edge yaw-sweep: {} shots, yaw {}->{} rad at origin zoom={}",
                 cfg.numShots_,
@@ -4847,13 +4711,13 @@ void initSystems() {
                 kYawHi,
                 kEdgeSweepZoom
             );
-        } else if (g_edgeSdfBlocker) {
+        } else if (g_fogDemo.edge_.sdfBlocker_) {
             IRVideo::setAutoScreenshotShots(cfg, kEdgeSdfBlockerShots);
-        } else if (g_edgeZoom) {
+        } else if (g_fogDemo.edge_.zoom_) {
             IRVideo::setAutoScreenshotShots(cfg, kEdgeShots);
-        } else if (g_edgeSmooth) {
+        } else if (g_fogDemo.edge_.smooth_) {
             IRVideo::setAutoScreenshotShots(cfg, kEdgeSmoothShots);
-        } else if (g_playerWalk) {
+        } else if (g_fogDemo.playerWalk_.enabled_) {
             IRVideo::setAutoScreenshotShots(cfg, kWalkShots);
         } else {
             IRVideo::setAutoScreenshotShots(cfg, kShots);
@@ -4915,7 +4779,7 @@ int addOcclusionSource(
         IRPrefab::Fog::setVisionCircleLineOfSight(
             slot,
             kOcclusionEyeHeight,
-            g_occlusionLosSoftness
+            g_fogDemo.occlusion_.losSoftness_
         );
     }
     return slot;
@@ -4954,7 +4818,7 @@ void initWorldPanScene() {
     for (int segment = 0; segment < kWorldPanFloorSegments; ++segment) {
         const float centreX = static_cast<float>(kWorldPanFloorMinX) +
                               (static_cast<float>(segment) + 0.5f) * kWorldPanFloorSegmentLength;
-        g_worldPanFloor[static_cast<std::size_t>(segment)] = IREntity::createEntity(
+        g_fogDemo.worldPan_.floor_[static_cast<std::size_t>(segment)] = IREntity::createEntity(
             C_LocalTransform{vec3(centreX, 0.0f, kWorldPanFloorZ)},
             C_ShapeDescriptor{
                 IRRender::ShapeType::BOX,
@@ -4981,12 +4845,12 @@ void initWorldPanScene() {
 // The --depth-slab scene: the two platforms at their yaw-0 placement (the
 // render-front hook re-places them per shot).
 void initDepthSlabScene() {
-    g_depthSlabIn = IREntity::createEntity(
+    g_fogDemo.depthSlab_.in_ = IREntity::createEntity(
         C_LocalTransform{vec3(depthSlabPlacement(kDepthSlabCornerIsoOffset, kDepthSlabInZ))},
         C_VoxelSetNew{kDepthSlabSize, kDepthSlabInColor, true},
         C_FogField{}
     );
-    g_depthSlabOut = IREntity::createEntity(
+    g_fogDemo.depthSlab_.out_ = IREntity::createEntity(
         C_LocalTransform{vec3(depthSlabPlacement(
             vec2(0.0f),
             -(IRPrefab::Fog::windowEdge() / 2 + kDepthSlabOutZPastHalfEdge)
@@ -5002,12 +4866,13 @@ void initDepthSlabScene() {
 void initCeilingTreatmentScene() {
     // The offset BODY lane needs receiver cells beyond the full-height shadow;
     // clipping it at the slab edge can conceal a missing FIELD ceiling cut.
-    g_occlusionSlab =
-        createEdgeGroundSlab(g_ceilingShadowCurved ? IRMath::ivec2{60, 96} : IRMath::ivec2{60, 60});
+    g_fogDemo.occlusion_.slab_ = createEdgeGroundSlab(
+        g_fogDemo.ceiling_.shadowCurved_ ? IRMath::ivec2{60, 96} : IRMath::ivec2{60, 60}
+    );
     const int slot = IRPrefab::Fog::setVisionCircle(
         0.0f,
         0.0f,
-        g_ceilingShadow ? 30.0f : kCeilingVisionRadius,
+        g_fogDemo.ceiling_.shadow_ ? 30.0f : kCeilingVisionRadius,
         kCeilingVisionEdge,
         kCeilingObserverZ
     );
@@ -5015,13 +4880,13 @@ void initCeilingTreatmentScene() {
     IRPrefab::Fog::setVisionCircleCeiling(
         slot,
         kCeilingHeight,
-        g_ceilingHard ? 0.0f : kCeilingFade
+        g_fogDemo.ceiling_.hard_ ? 0.0f : kCeilingFade
     );
-    IRPrefab::Fog::setRevealSurfacePhase(g_ceilingPhase);
-    if (g_ceilingShadowGrid) {
+    IRPrefab::Fog::setRevealSurfacePhase(g_fogDemo.ceiling_.phase_);
+    if (g_fogDemo.ceiling_.shadowGrid_) {
         IRPrefab::Fog::revealRadius(0.0f, 0.0f, 4.0f);
     }
-    if (g_revealTreatment) {
+    if (g_fogDemo.ceiling_.revealTreatment_) {
         IRPrefab::Fog::setRevealSurfaceTreatment(kRevealTreatmentDensity, kRevealTreatmentTone);
     }
     const auto createColumn = [](vec3 position, Color color, auto... tags) {
@@ -5039,37 +4904,39 @@ void initCeilingTreatmentScene() {
             tags...
         );
     };
-    const vec3 centrePosition = g_ceilingShadow ? kCeilingShadowCentre : kCeilingCentreColumn;
-    const vec3 rimPosition = g_ceilingShadow ? kCeilingShadowRim : kCeilingRimColumn;
-    const vec3 bodyPosition = g_ceilingShadow ? kCeilingShadowBody : kCeilingBodyTwin;
+    const vec3 centrePosition =
+        g_fogDemo.ceiling_.shadow_ ? kCeilingShadowCentre : kCeilingCentreColumn;
+    const vec3 rimPosition = g_fogDemo.ceiling_.shadow_ ? kCeilingShadowRim : kCeilingRimColumn;
+    const vec3 bodyPosition = g_fogDemo.ceiling_.shadow_ ? kCeilingShadowBody : kCeilingBodyTwin;
     // Centred on the column's voxel-centre span so both stand on the slab alike.
     const vec3 cylinderLift{0.0f, 0.0f, -0.5f * (kCeilingShadowCylinder.z - 1.0f)};
     const Color centreColor{245, 155, 75, 255};
     const Color bodyColor{80, 210, 245, 255};
-    if (g_ceilingShadowCurved) {
-        g_ceilingCentreColumn = createFieldShape(
+    if (g_fogDemo.ceiling_.shadowCurved_) {
+        g_fogDemo.ceiling_.centreColumn_ = createFieldShape(
             centrePosition + cylinderLift,
             IRRender::ShapeType::CYLINDER,
             kCeilingShadowCylinder,
             centreColor
         );
     } else {
-        g_ceilingCentreColumn = createColumn(centrePosition, centreColor, C_FogField{});
+        g_fogDemo.ceiling_.centreColumn_ = createColumn(centrePosition, centreColor, C_FogField{});
     }
-    g_ceilingRimColumn = createColumn(rimPosition, Color{120, 235, 140, 255}, C_FogField{});
-    if (g_ceilingShadowCurved) {
-        g_ceilingBodyTwin = createShape(
+    g_fogDemo.ceiling_.rimColumn_ =
+        createColumn(rimPosition, Color{120, 235, 140, 255}, C_FogField{});
+    if (g_fogDemo.ceiling_.shadowCurved_) {
+        g_fogDemo.ceiling_.bodyTwin_ = createShape(
             bodyPosition + cylinderLift,
             IRRender::ShapeType::CYLINDER,
             kCeilingShadowCylinder,
             bodyColor
         );
     } else {
-        g_ceilingBodyTwin = createColumn(bodyPosition, bodyColor);
+        g_fogDemo.ceiling_.bodyTwin_ = createColumn(bodyPosition, bodyColor);
     }
-    IRPrefab::Fog::setEntityRevealGoverned(g_ceilingBodyTwin);
-    if (g_ceilingShadow) {
-        g_ceilingShadowControl = IREntity::createEntity(
+    IRPrefab::Fog::setEntityRevealGoverned(g_fogDemo.ceiling_.bodyTwin_);
+    if (g_fogDemo.ceiling_.shadow_) {
+        g_fogDemo.ceiling_.shadowControl_ = IREntity::createEntity(
             C_LocalTransform{kCeilingShadowControlPosition},
             C_VoxelSetNew{
                 IRMath::ivec3{
@@ -5086,12 +4953,12 @@ void initCeilingTreatmentScene() {
 }
 
 void initOcclusionScene() {
-    g_occlusionSlab = createEdgeGroundSlab();
+    g_fogDemo.occlusion_.slab_ = createEdgeGroundSlab();
     IRPrefab::Fog::clearVisionCircles();
-    if (g_revealTreatment) {
+    if (g_fogDemo.ceiling_.revealTreatment_) {
         IRPrefab::Fog::setRevealSurfaceTreatment(kRevealTreatmentDensity, kRevealTreatmentTone);
     }
-    switch (g_occlusion) {
+    switch (g_fogDemo.occlusion_.scene_) {
     case OcclusionScene::GROUND:
     case OcclusionScene::GROUND_LOS_OFF:
         createOcclusionWall(kOcclusionRidgeSize);
@@ -5099,7 +4966,7 @@ void initOcclusionScene() {
             kOcclusionGroundObserver,
             kOcclusionGroundZ,
             kOcclusionRadius,
-            g_occlusion == OcclusionScene::GROUND
+            g_fogDemo.occlusion_.scene_ == OcclusionScene::GROUND
         );
         break;
     case OcclusionScene::HIGH_GROUND:
@@ -5125,7 +4992,7 @@ void initOcclusionScene() {
         );
         IREntity::setComponent(
             blocker,
-            C_LightBlocker{g_occlusion == OcclusionScene::BLOCKER, false, 1.0f}
+            C_LightBlocker{g_fogDemo.occlusion_.scene_ == OcclusionScene::BLOCKER, false, 1.0f}
         );
         addOcclusionSource(kOcclusionGroundObserver, kOcclusionGroundZ, kOcclusionRadius, true);
         break;
@@ -5139,8 +5006,10 @@ void initOcclusionScene() {
         addOcclusionSource(vec2(0.0f), kOcclusionGroundZ, kOcclusionRadius, true);
         break;
     case OcclusionScene::COLUMN_TOP: {
-        g_columnTopPlateau = createColumnTopPlateau(kColumnTopPlateauMin, kColumnTopPlateauColor);
-        g_columnTopControl = createColumnTopPlateau(kColumnTopControlMin, kColumnTopControlColor);
+        g_fogDemo.occlusion_.columnTopPlateau_ =
+            createColumnTopPlateau(kColumnTopPlateauMin, kColumnTopPlateauColor);
+        g_fogDemo.occlusion_.columnTopControl_ =
+            createColumnTopPlateau(kColumnTopControlMin, kColumnTopControlColor);
         addOcclusionSource(
             kColumnTopTopObserver,
             kColumnTopTopPlaneZ,
@@ -5174,11 +5043,13 @@ void initEntities() {
     // cross it (the two-black-bands artifact) instead of capping with the toned
     // cut colour.
     constexpr float kFloorZ = 5.0f;
-    const bool occlusionScene = g_occlusion != OcclusionScene::NONE;
-    const bool windowScene = g_worldPan || g_depthSlab || g_exploredDecay || g_channelProbe;
-    if (!occlusionScene && !windowScene && !g_entityReveal && !g_ceilingTreatment && !g_edgeZoom &&
-        !g_edgeSmooth && !g_edgeSdfBlocker && !g_detachedEdge && !g_edgeZCost && !g_edgeZCostAsym &&
-        !g_edgeZCostCeiling) {
+    const bool occlusionScene = g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE;
+    const bool windowScene = g_fogDemo.worldPan_.enabled_ || g_fogDemo.depthSlab_.enabled_ ||
+                             g_fogDemo.exploredDecay_.enabled_ || g_fogDemo.channel_.enabled_;
+    if (!occlusionScene && !windowScene && !g_fogDemo.entityReveal_.enabled_ &&
+        !g_fogDemo.ceiling_.treatment_ && !g_fogDemo.edge_.zoom_ && !g_fogDemo.edge_.smooth_ &&
+        !g_fogDemo.edge_.sdfBlocker_ && !g_fogDemo.detached_.edge_ && !g_fogDemo.edge_.zCost_ &&
+        !g_fogDemo.edge_.zCostAsym_ && !g_fogDemo.edge_.zCostCeiling_) {
         createFieldShape(
             vec3(0.0f, 0.0f, kFloorZ),
             IRRender::ShapeType::BOX,
@@ -5193,9 +5064,11 @@ void initEntities() {
     // its own content (the gliding disc + marker / the boundary-straddling voxel
     // objects) reads clearly without the tall shapes' iso-projected tops poking
     // through the disc.
-    if (!occlusionScene && !windowScene && !g_manySources && !g_entityReveal &&
-        !g_ceilingTreatment && !g_playerWalk && !g_edgeZoom && !g_edgeSmooth && !g_edgeSdfBlocker &&
-        !g_detachedEdge && !g_edgeZCost && !g_edgeZCostAsym && !g_edgeZCostCeiling) {
+    if (!occlusionScene && !windowScene && !g_fogDemo.manySources_.enabled_ &&
+        !g_fogDemo.entityReveal_.enabled_ && !g_fogDemo.ceiling_.treatment_ &&
+        !g_fogDemo.playerWalk_.enabled_ && !g_fogDemo.edge_.zoom_ && !g_fogDemo.edge_.smooth_ &&
+        !g_fogDemo.edge_.sdfBlocker_ && !g_fogDemo.detached_.edge_ && !g_fogDemo.edge_.zCost_ &&
+        !g_fogDemo.edge_.zCostAsym_ && !g_fogDemo.edge_.zCostCeiling_) {
         // A few simple SDF primitives sitting on the floor inside the visible
         // circle, so the bright (visible) region has recognizable content.
         createShape(
@@ -5258,8 +5131,8 @@ void initEntities() {
     IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
     IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
     IRPrefab::Fog::attachToCanvas(mainCanvas);
-    if (g_luaFogSelftest) {
-        g_luaFogProbeEntity = IREntity::createEntity(
+    if (g_fogDemo.luaProbe_.selftest_) {
+        g_fogDemo.luaProbe_.probeEntity_ = IREntity::createEntity(
             C_LocalTransform{vec3(0.0f, 0.0f, 4.0f)},
             C_VoxelSetNew{IRMath::ivec3{1, 1, 1}, Color{255, 255, 255, 255}, true}
         );
@@ -5281,36 +5154,37 @@ void initEntities() {
     // face IS the band under test, so an angled sun's terminator across it would
     // masquerade as a cut defect. Fog x shadow composition stays covered by the
     // default grid scene's refs, which keep the angled sun.
-    if (occlusionScene || windowScene || g_manySources || g_entityReveal ||
-        (g_ceilingTreatment && !g_ceilingShadow) || g_edgeZoom || g_edgeSmooth ||
-        g_edgeSdfBlocker || g_detachedEdge || g_edgeZCost || g_edgeZCostAsym ||
-        g_edgeZCostCeiling) {
+    if (occlusionScene || windowScene || g_fogDemo.manySources_.enabled_ ||
+        g_fogDemo.entityReveal_.enabled_ ||
+        (g_fogDemo.ceiling_.treatment_ && !g_fogDemo.ceiling_.shadow_) || g_fogDemo.edge_.zoom_ ||
+        g_fogDemo.edge_.smooth_ || g_fogDemo.edge_.sdfBlocker_ || g_fogDemo.detached_.edge_ ||
+        g_fogDemo.edge_.zCost_ || g_fogDemo.edge_.zCostAsym_ || g_fogDemo.edge_.zCostCeiling_) {
         IRRender::setSunDirection(vec3(0.0f, 0.0f, -1.0f));
     }
-    if (g_fogDebugColor) {
+    if (g_fogDemo.misc_.fogDebugColor_) {
         IRPrefab::Fog::setUnexploredColor(kFogDebugUnexploredColor);
     }
 
-    if (g_luaFogSelftest) {
+    if (g_fogDemo.luaProbe_.selftest_) {
         return;
     }
-    if (g_worldPan) {
+    if (g_fogDemo.worldPan_.enabled_) {
         initWorldPanScene();
         return;
     }
-    if (g_depthSlab) {
+    if (g_fogDemo.depthSlab_.enabled_) {
         initDepthSlabScene();
         return;
     }
-    if (g_exploredDecay) {
+    if (g_fogDemo.exploredDecay_.enabled_) {
         initExploredDecayScene();
         return;
     }
-    if (g_channelProbe) {
+    if (g_fogDemo.channel_.enabled_) {
         initChannelProbeScene();
         return;
     }
-    if (g_manySources) {
+    if (g_fogDemo.manySources_.enabled_) {
         initManySourcesScene();
         return;
     }
@@ -5318,13 +5192,13 @@ void initEntities() {
         initOcclusionScene();
         return;
     }
-    if (g_ceilingTreatment) {
+    if (g_fogDemo.ceiling_.treatment_) {
         initCeilingTreatmentScene();
         return;
     }
 
-    if (g_entityReveal) {
-        if (g_ghostPolicy) {
+    if (g_fogDemo.entityReveal_.enabled_) {
+        if (g_fogDemo.ghostPolicy_.enabled_) {
             IRPrefab::Fog::setVisionCircle(
                 0.0f,
                 0.0f,
@@ -5351,7 +5225,7 @@ void initEntities() {
                     ghost ? FogHiddenPolicy::GHOST : FogHiddenPolicy::HIDE
                 );
                 IREntity::setComponent(entity, C_GhostPolicyMover{});
-                g_ghostPolicyProbeSubjects.push_back(
+                g_fogDemo.ghostPolicy_.probeSubjects_.push_back(
                     GhostPolicyProbeSubject{route, entity, carrier, ghost}
                 );
             };
@@ -5430,7 +5304,7 @@ void initEntities() {
             0.0f,
             0.0f,
             kEntityRevealRadius,
-            g_entityRevealSoftEdge ? kEntityRevealSoftEdge : kFogVisionEdgeDefault,
+            g_fogDemo.entityReveal_.softEdge_ ? kEntityRevealSoftEdge : kFogVisionEdgeDefault,
             kEdgeZCostObserverZ,
             kEdgeZCostCeilingUpCost,
             IRComponents::kFogVisionZCostMirrorUp,
@@ -5454,7 +5328,7 @@ void initEntities() {
             );
         };
         const auto probe = [](const char *label, IREntity::EntityId entity) {
-            g_bodyProbeSubjects.push_back(BodyProbeSubject{label, entity});
+            g_fogDemo.bodyProbe_.subjects_.push_back(BodyProbeSubject{label, entity});
             return entity;
         };
         // The FIELD slab spans the keep ring's outer boundary, where its
@@ -5478,9 +5352,9 @@ void initEntities() {
         };
 
         probe("untagged_pillar", createPillar(rowPos(0, 4.0f), Color{245, 155, 75, 255}));
-        g_entityRevealProbe =
+        g_fogDemo.entityReveal_.probe_ =
             probe("governed_pillar", createPillar(rowPos(1, 4.0f), Color{80, 210, 245, 255}));
-        IRPrefab::Fog::setEntityRevealGoverned(g_entityRevealProbe);
+        IRPrefab::Fog::setEntityRevealGoverned(g_fogDemo.entityReveal_.probe_);
         const IREntity::EntityId governedShape =
             probe("governed_box", createBox(rowPos(2, 4.0f), Color{120, 235, 140, 255}, 0u));
         IRPrefab::Fog::setEntityRevealGoverned(governedShape);
@@ -5566,7 +5440,7 @@ void initEntities() {
     // stays all-unexplored, so only the disc tracking the player reveals the
     // floor + the low landmarks it sweeps over — the cleanest read of a crisp
     // edge tracking a smoothly-moving entity.
-    if (g_playerWalk) {
+    if (g_fogDemo.playerWalk_.enabled_) {
         // Flat colored floor tiles in the player's FORWARD path (the walk runs
         // toward +X). The smoothly-advancing leading edge sweeps over them one by
         // one, slicing each into a growing crescent before fully revealing it: the
@@ -5598,7 +5472,7 @@ void initEntities() {
             Color{220, 180, 90, 255}
         );
 
-        g_playerEntity = IREntity::createEntity(
+        g_fogDemo.playerWalk_.entity_ = IREntity::createEntity(
             C_LocalTransform{vec3(kWalkStartX, kWalkY, kWalkGroundZ)},
             C_ShapeDescriptor{
                 IRRender::ShapeType::CYLINDER,
@@ -5620,13 +5494,13 @@ void initEntities() {
     // appear only on CAMERA-VISIBLE cut surfaces (cardinal yaw 0 sees -X/-Y/-Z), so
     // the green slab's -X cut shows its wall while the pillars' +X/+Y cuts fall on
     // back faces and read as a clean end.
-    if (g_edgeZoom || g_edgeSmooth || g_edgeSdfBlocker) {
+    if (g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.smooth_ || g_fogDemo.edge_.sdfBlocker_) {
         // --edge-zoom / --edge-sdf-blocker are the hard-disc binary cut (Mode A,
         // edgeSoftness 0); --edge-smooth uses a wide soft band (Mode B)
         // over the IDENTICAL geometry so the cut wall follows the analytic disc
         // instead of stair-stepping at the column boundary. The soft band is the
         // only difference among the voxel objects.
-        const float edge = g_edgeSmooth ? kEdgeSmoothEdge : kFogVisionEdgeDefault;
+        const float edge = g_fogDemo.edge_.smooth_ ? kEdgeSmoothEdge : kFogVisionEdgeDefault;
         IRPrefab::Fog::setVisionCircle(0.0f, 0.0f, kEdgeVisionRadius, edge);
 
         // The ground slab's cut EDGE — the vertical rim where the disc crosses
@@ -5681,7 +5555,7 @@ void initEntities() {
         // the cut (no floor shadow competing with the ROI crop). Gated to
         // --edge-sdf-blocker ONLY so the --edge-zoom / --edge-smooth refs stay
         // byte-identical (no new geometry in those scenes).
-        if (g_edgeSdfBlocker) {
+        if (g_fogDemo.edge_.sdfBlocker_) {
             const IREntity::EntityId blocker = IREntity::createEntity(
                 C_LocalTransform{kSdfBlockerCenter},
                 C_ShapeDescriptor{
@@ -5703,14 +5577,16 @@ void initEntities() {
     // detached STAGE_1/2 dispatch and each voxel's world column is recovered from
     // worldCellOffset. Mirrors the GRID green slab's headline -X cut (camera-visible
     // at yaw 0) so the two scenes read against the same floor edge.
-    if (g_detachedEdge) {
-        const float visionSoftness = g_detachedBody && g_entityRevealSoftEdge
+    if (g_fogDemo.detached_.edge_) {
+        const float visionSoftness = g_fogDemo.detached_.body_ && g_fogDemo.entityReveal_.softEdge_
                                          ? kEntityRevealSoftEdge
                                          : kFogVisionEdgeDefault;
         IRPrefab::Fog::setVisionCircle(0.0f, 0.0f, kDetachedVisionRadius, visionSoftness);
-        const float ownerX = (g_detachedBodyHidden || g_detachedExempt || g_detachedFieldHidden)
-                                 ? -10.0f
-                                 : (g_detachedBody && g_entityRevealSoftEdge ? -8.25f : -9.0f);
+        const float ownerX =
+            (g_fogDemo.detached_.bodyHidden_ || g_fogDemo.detached_.exempt_ ||
+             g_fogDemo.detached_.fieldHidden_)
+                ? -10.0f
+                : (g_fogDemo.detached_.body_ && g_fogDemo.entityReveal_.softEdge_ ? -8.25f : -9.0f);
         const float solidLocalX = -9.0f - ownerX;
 
         // The same ground slab as the GRID twin, created before the detached
@@ -5733,7 +5609,7 @@ void initEntities() {
             kDetachedCanvasSize,
             kDetachedPoolSize
         );
-        if (!g_detachedBodyNoSolid) {
+        if (!g_fogDemo.detached_.bodyNoSolid_) {
             IREntity::createEntity(
                 C_LocalTransform{vec3(solidLocalX, 0.0f, 0.0f)},
                 C_VoxelSetNew{
@@ -5748,21 +5624,21 @@ void initEntities() {
         // Identity rotation keeps the re-voxelize raster on its deterministic SOURCE
         // path (a spinning solid round-to-cell speckles); the cut-face code
         // is rotation-agnostic, so this static pose proves the world-column recovery.
-        if (g_detachedExempt) {
-            g_detachedCanvasOwner = IREntity::createEntity(
+        if (g_fogDemo.detached_.exempt_) {
+            g_fogDemo.detached_.canvasOwner_ = IREntity::createEntity(
                 C_LocalTransform{vec3(ownerX, 0.0f, 2.0f)},
                 C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
                 canvas,
                 C_FogExempt{}
             );
-        } else if (g_detachedBody) {
-            g_detachedCanvasOwner = IREntity::createEntity(
+        } else if (g_fogDemo.detached_.body_) {
+            g_fogDemo.detached_.canvasOwner_ = IREntity::createEntity(
                 C_LocalTransform{vec3(ownerX, 0.0f, 2.0f)},
                 C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
                 canvas
             );
         } else {
-            g_detachedCanvasOwner = IREntity::createEntity(
+            g_fogDemo.detached_.canvasOwner_ = IREntity::createEntity(
                 C_LocalTransform{vec3(ownerX, 0.0f, 2.0f)},
                 C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
                 canvas,
@@ -5777,7 +5653,7 @@ void initEntities() {
     // at floor level — nothing re-clears it, so it persists across
     // warmup/settle/capture — and leave the grid all-unexplored so ONLY the disc
     // reveals.
-    if (g_edgeZCostAsym) {
+    if (g_fogDemo.edge_.zCostAsym_) {
         IRPrefab::Fog::setVisionCircle(
             0.0f,
             0.0f,
@@ -5831,7 +5707,7 @@ void initEntities() {
     // zCostUp so the reveal collapses within ~1 unit past the band instead of
     // fading linearly — a hard ceiling. zCostDown is left at the mirror
     // sentinel (unused: the pillar/cube pair only exercises the up side).
-    if (g_edgeZCostCeiling) {
+    if (g_fogDemo.edge_.zCostCeiling_) {
         IRPrefab::Fog::setVisionCircle(
             0.0f,
             0.0f,
@@ -5852,7 +5728,7 @@ void initEntities() {
         // (z from ~4.5 down to ~-3.5) reads fully revealed — the band — then cuts
         // off within ~1 unit past it as kEdgeZCostCeilingUpCost drives the
         // effective distance past the disc radius almost immediately.
-        g_ceilingPillar = IREntity::createEntity(
+        g_fogDemo.ceiling_.pillar_ = IREntity::createEntity(
             C_LocalTransform{vec3(0.0f, 0.0f, -10.0f)},
             C_VoxelSetNew{IRMath::ivec3{4, 4, 28}, Color{120, 200, 240, 255}, true},
             C_FogField{}
@@ -5866,7 +5742,7 @@ void initEntities() {
             C_VoxelSetNew{IRMath::ivec3{5, 5, 4}, Color{130, 230, 150, 255}, true},
             C_FogField{}
         );
-        if (g_perAxisOverflow) {
+        if (g_fogDemo.misc_.perAxisOverflow_) {
             IREntity::createEntity(
                 C_LocalTransform{vec3(18.0f, 0.0f, 2.0f)},
                 C_VoxelSetNew{IRMath::ivec3{4, 4, 4}, Color{220, 180, 70, 255}, true},
@@ -5881,7 +5757,7 @@ void initEntities() {
     // and a positive zCost — nothing re-clears it, so it persists across
     // warmup/settle/capture — and leave the grid all-unexplored so ONLY the disc
     // (with its height penalty) reveals.
-    if (g_edgeZCost) {
+    if (g_fogDemo.edge_.zCost_) {
         IRPrefab::Fog::setVisionCircle(
             0.0f,
             0.0f,
@@ -5925,7 +5801,7 @@ void initEntities() {
     // outside the moving disc reads as black, so the smooth circle stands
     // alone against unrevealed terrain — the cleanest read of the sub-voxel
     // edge with no grid memory competing.
-    if (g_movingObserver) {
+    if (g_fogDemo.movingObserver_.enabled_) {
         return;
     }
 
