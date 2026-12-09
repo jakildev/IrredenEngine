@@ -14,7 +14,11 @@ synthetic ``profile_report.txt`` texts through the REAL parser
   * a report with no cull block (samples 0) is rejected, never read as a
     real zero;
   * each arm's run command carries the fixture, the arm's cull toggles, and
-    any ``--demo-arg`` extras, in that order.
+    any ``--demo-arg`` extras, in that order;
+  * every arm, in every mode, launches through this checkout's
+    ``scripts/fleet/fleet-run`` (or ``$FLEET_RUN``) with ``--counts-only``
+    ahead of ``IRPerfGrid`` and ``--auto-profile N`` among the program args, so
+    ``ir-run`` takes the ``gpu`` lock and raises no benchmark quiet window.
 
 No build, no demo launch: ``main`` is driven with ``_run_arm`` stubbed to
 write the synthetic reports. Import the dashed-name subject via importlib,
@@ -23,11 +27,13 @@ matching test_render_verify.py.
 Positive control: change ``marginal < min_marginal`` in ``verdict`` to
 ``<=`` and ``test_marginal_at_threshold_passes`` fails; drop the
 ``samples == 0`` guard in ``marginal_reduction`` and
-``test_report_without_cull_block_is_rejected`` fails.
+``test_report_without_cull_block_is_rejected`` fails; drop
+``"--counts-only"`` from ``arm_command`` and the ``ArmLaunch`` cases fail.
 """
 import importlib.machinery
 import importlib.util
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -150,13 +156,78 @@ class ArmArgs(unittest.TestCase):
                     "--no-per-voxel-occlusion")
 
 
+class ArmLaunch(unittest.TestCase):
+    """The argv every arm hands the wrapper, captured at ``verify_common.run``."""
+
+    def _launches(self, argv: list[str], env_fleet_run: str | None) -> list[list[str]]:
+        launches = []
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / "build" / "creations" / "demos" / "perf_grid" / "IRPerfGrid"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            report = exe.parent / _ofv.REPORT_REL
+            report.parent.mkdir()
+
+            def fake_run(cmd, cwd=None, check=True):
+                launches.append(list(cmd))
+                avg = 23816.0 if "--no-per-voxel-occlusion" in cmd else 12781.3
+                report.write_text(_report(avg))
+                return 0
+
+            env = {k: v for k, v in os.environ.items() if k != "FLEET_RUN"}
+            if env_fleet_run is not None:
+                env["FLEET_RUN"] = env_fleet_run
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(_ofv.verify_common, "run", side_effect=fake_run), \
+                    patch.object(_ofv.verify_common, "detect_worktree_root",
+                                 return_value=Path(td)), \
+                    patch.object(_ofv.verify_common, "find_exe", return_value=exe), \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(_ofv.main(["--no-build"] + argv), 0)
+        return launches
+
+    def _assert_counts_only(self, cmd: list[str], wrapper: str, frames: str) -> None:
+        self.assertEqual(cmd[0], wrapper)
+        target = cmd.index(_ofv.TARGET)
+        self.assertIn("--counts-only", cmd[1:target])
+        program = cmd[target + 1:]
+        self.assertEqual(program[program.index("--auto-profile") + 1], frames)
+
+    def test_every_arm_in_every_mode_is_counts_only_via_this_checkouts_wrapper(self):
+        wrapper = (_SCRIPTS / "fleet" / "fleet-run").as_posix()
+        launches = self._launches(["--frames", "7"], env_fleet_run=None)
+        self.assertEqual(len(launches), 6)
+        modes = []
+        for cmd in launches:
+            with self.subTest(cmd=cmd):
+                self._assert_counts_only(cmd, wrapper, "7")
+                modes.append(cmd[cmd.index("--subdivision-mode") + 1])
+        self.assertEqual(sorted(set(modes)), ["full", "none", "position_only"])
+
+    def test_fleet_run_env_overrides_the_wrapper(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = Path(td) / "fleet-run"
+            stub.write_text("#!/bin/sh\n")
+            launches = self._launches(["--subdivision-mode", "none"],
+                                      env_fleet_run=str(stub))
+        self.assertEqual(len(launches), 2)
+        for cmd in launches:
+            self._assert_counts_only(cmd, stub.as_posix(), "60")
+
+    def test_missing_wrapper_exits_before_any_launch(self):
+        with self.assertRaises(SystemExit) as caught:
+            self._launches([], env_fleet_run="/nonexistent/fleet-run")
+        self.assertIn("no fleet-run wrapper at", str(caught.exception.code))
+
+
 class MainExitCode(unittest.TestCase):
     """End-to-end through ``main`` with the demo runs replaced by canned reports."""
 
     def _run_main(self, reports: dict[str | tuple[str, str], str], argv: list[str]) -> int:
         modes_seen = set()
 
-        def fake_run_arm(*, arm, worktree, report, dest, frames, timeout, extra, mode):
+        def fake_run_arm(*, fleet_run, arm, worktree, report, dest, frames, timeout,
+                         extra, mode):
             modes_seen.add(mode)
             dest.write_text(reports.get((mode, arm), reports[arm]))
 

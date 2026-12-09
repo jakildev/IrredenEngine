@@ -126,6 +126,47 @@ assert_eq "$RC" "76" "mixed run propagates contamination"
 assert_contains "$OUT" "RESULT=CONTAMINATED" "mixed run retains contamination verdict"
 assert_absent "$OUT" "RESULT=CLEAN" "contaminated mixed run is never clean"
 
+run_counts_only() {
+    : > "$TEST_ACQUIRE_LOG"
+    OUT=$("$SHIM_DIR/fleet-run" --counts-only "$@" 2>&1)
+    RC=$?
+    VERB=$(<"$TEST_ACQUIRE_LOG")
+}
+
+for profile in "--auto-profile 5" "--auto-profile=5" "--auto-profile 5 --auto-screenshot 3" \
+               "--auto-record 2 --auto-profile 5"; do
+    # shellcheck disable=SC2086  # word-split the program args on purpose
+    run_counts_only --build-dir "$BUILD" capture-probe $profile
+    assert_eq "$RC" "0" "counts-only profile exits cleanly: $profile"
+    assert_eq "$VERB" "gpu" "counts-only profile takes gpu, not benchmark: $profile"
+    assert_contains "$OUT" "QUIET=unguarded exe=capture-probe" "counts-only run marks timing unguarded: $profile"
+    assert_contains "$OUT" "RESULT=CLEAN exe=capture-probe exit=0" "counts-only run reports its verdict: $profile"
+    assert_contains "$OUT" "window-mode=offscreen" "counts-only run keeps the capture window mode: $profile"
+    assert_absent "$OUT" "QUIET=guarded" "counts-only run never claims guarded: $profile"
+done
+
+run_counts_only --build-dir "$BUILD" --timeout 30 capture-probe --auto-profile 5
+assert_eq "$RC" "0" "counts-only watchdog run exits cleanly"
+assert_eq "$VERB" "gpu" "counts-only watchdog run takes gpu"
+assert_contains "$OUT" "QUIET=unguarded exe=capture-probe" "counts-only watchdog run marks timing unguarded"
+
+for code in 75 76; do
+    TEST_CHILD_EXIT=$code run_counts_only --build-dir "$BUILD" capture-probe --auto-profile 5
+    assert_eq "$RC" "$code" "counts-only run propagates child exit $code"
+    assert_contains "$OUT" "RESULT=CRASH exe=capture-probe exit=$code" "counts-only child exit $code is a crash"
+    assert_absent "$OUT" "HOST-NOT-QUIET" "counts-only child exit $code is never a quiet refusal"
+    assert_absent "$OUT" "CONTAMINATED" "counts-only child exit $code is never a contamination"
+done
+
+for program in "" "--auto-screenshot 3" "--auto-record=2"; do
+    # shellcheck disable=SC2086
+    run_counts_only --build-dir "$BUILD" capture-probe $program
+    assert_eq "$RC" "2" "counts-only without --auto-profile is a usage error: '${program}'"
+    assert_contains "$OUT" "--counts-only needs --auto-profile" "usage error names the missing verb: '${program}'"
+    assert_eq "$VERB" "" "usage error takes no lock: '${program}'"
+    assert_absent "$OUT" "args=" "usage error never launches the child: '${program}'"
+done
+
 "$TOOLS/bin/ir-acquire" wrong -- true
 assert_eq "$?" "2" "acquisition stub rejects unsupported verbs"
 "$TOOLS/bin/ir-acquire" benchmark --wrong true

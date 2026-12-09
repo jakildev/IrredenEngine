@@ -20,6 +20,16 @@ visible count is the on-screen population. Each mode must fire independently.
 The report parser is ``scripts/perf/compare_perf_runs.py``'s ``parse_report``
 (its ``--- Voxel cull stats ---`` scanner); this script owns no regex.
 
+Each arm launches as ``fleet-run --counts-only … IRPerfGrid --auto-profile N``:
+the gate reads counts, never timing, so the arm takes the ``gpu`` lock (it
+still serializes with other GPU users) and raises no benchmark quiet window. A
+busy host therefore cannot refuse or contaminate the gate, and the gate never
+holds the fleet's dispatches while it waits. The cost is that every timing row
+in the arms' reports is unguarded — ``ir-run`` prints ``QUIET=unguarded`` for
+each arm — so never read a frame time from them. The wrapper is this
+checkout's ``scripts/fleet/fleet-run`` (``$FLEET_RUN`` overrides it), never the
+one on PATH, which may belong to a clone whose ``ir-run`` lacks the switch.
+
 Usage:
     python3 scripts/occlusion-fire-verify.py
     python3 scripts/occlusion-fire-verify.py --no-build --frames 120
@@ -112,12 +122,20 @@ def verdict(chunk_only: float, chunk_pv: float, marginal: float,
     return True
 
 
-def _run_arm(*, arm: str, worktree: Path, report: Path, dest: Path,
-             frames: int, timeout: int, extra: list[str], mode: str) -> None:
+def arm_command(*, fleet_run: str, arm: str, frames: int, timeout: int,
+                extra: list[str], mode: str) -> list[str]:
+    """The wrapper argv for one arm: a counts-only ``--auto-profile`` launch."""
+    return [fleet_run, "--counts-only", "--timeout", str(timeout), TARGET,
+            "--auto-profile", str(frames)] + arm_args(arm, extra, mode)
+
+
+def _run_arm(*, fleet_run: str, arm: str, worktree: Path, report: Path,
+             dest: Path, frames: int, timeout: int, extra: list[str],
+             mode: str) -> None:
     if report.exists():
         report.unlink()
-    cmd = ["fleet-run", "--timeout", str(timeout), TARGET,
-           "--auto-profile", str(frames)] + arm_args(arm, extra, mode)
+    cmd = arm_command(fleet_run=fleet_run, arm=arm, frames=frames,
+                      timeout=timeout, extra=extra, mode=mode)
     rc = verify_common.run(cmd, cwd=worktree, check=False)
     if rc != 0:
         raise SystemExit(f"[occlusion-fire-verify] {arm}: fleet-run exited {rc}")
@@ -151,6 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     worktree = verify_common.detect_worktree_root(Path.cwd())
+    try:
+        fleet_run = verify_common.resolve_fleet_run()
+    except FileNotFoundError as exc:
+        raise SystemExit(f"[occlusion-fire-verify] {exc}") from exc
     build_dir = Path(args.build_dir) if args.build_dir else worktree / "build"
 
     if not args.no_build:
@@ -169,7 +191,8 @@ def main(argv: list[str] | None = None) -> int:
         for mode in modes:
             print(f"[occlusion-fire-verify] subdivision={mode}")
             for arm, dest in dests.items():
-                _run_arm(arm=arm, worktree=worktree, report=report, dest=dest,
+                _run_arm(fleet_run=fleet_run, arm=arm, worktree=worktree,
+                         report=report, dest=dest,
                          frames=args.frames, timeout=args.timeout,
                          extra=args.demo_arg, mode=mode)
             chunk_only, chunk_pv, marginal = marginal_reduction(
