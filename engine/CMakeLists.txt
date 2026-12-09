@@ -13,7 +13,6 @@ add_library(IrredenEngine STATIC
     ir_args.cpp
 )
 
-# set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 IrredenEngine_setSystemCompileDefinitions(IrredenEngine)
 if(NOT DEFINED IRREDEN_GRAPHICS_BACKEND)
     if(IR_isDarwin)
@@ -51,32 +50,13 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/script)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/world)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
 
-if(IR_isLinux)
-    message(STATUS "Linux-specific code will be compiled.")
-elseif(IR_isDarwin)
-    message(STATUS "macOS-specific code will be compiled.")
-elseif(IR_isWindows)
-    message(STATUS "Windows-specific code will be compiled.")
-endif()
-
 # ------------------ Dependencies start --------------------
-
-# Toggle release build
-# target_compile_definitions(IrredenEngine PUBLIC IRREDEN_RELEASE_BUILD)
 
 target_compile_options(
     IrredenEngine
     PUBLIC
     -O3
 )
-
-# set(IrredenEngine_STATIC_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/static)
-# set(IrredenEngine_DYNAMIC_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/dynamic)
-
-# below could be helpful if trying to pull in package and build here.
-#   target_link_libraries(IrredenEngine PUBLIC easy_profiler)
-# target_compile_definitions(IrredenEngine PUBLIC USING_EASY_PROFILER)
-#   target_link_libraries(IrredenEngine PUBLIC ${IrredenEngine_STATIC_LIB_DIR}/easy_profiler.lib)
 
 # I built this manually and link here
 target_link_libraries(
