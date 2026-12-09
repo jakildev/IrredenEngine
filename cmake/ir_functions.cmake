@@ -1,33 +1,3 @@
-# function(
-#     IR_isWindows
-# )
-#     if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-#         set(${result} TRUE PARENT_SCOPE)
-#     else()
-#         set(${result} FALSE PARENT_SCOPE)
-#     endif()
-# endfunction()
-
-# function(
-#     IR_isDarwin
-# )
-#     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-#         set(${result} TRUE PARENT_SCOPE)
-#     else()
-#         set(${result} FALSE PARENT_SCOPE)
-#     endif()
-# endfunction()
-
-# function(
-#     IR_isLinux
-# )
-#     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-#         set(${result} TRUE PARENT_SCOPE)
-#     else()
-#         set(${result} FALSE PARENT_SCOPE)
-#     endif()
-# endfunction()
-
 function(
     IrredenEngine_setSystemCompileDefinitions
     targetName
@@ -85,7 +55,7 @@ endfunction()
 #   - Adds OUTPUT_HPP's parent directory to <target>'s include path.
 #   - The custom command's DEPENDS list already includes ir_lua_codegen, so
 #     the codegen binary is built first on a clean tree without a separate
-#     add_dependencies() edge.
+#     explicit target-dependency edge.
 #
 # DEFAULT_MODE selects how systems without an explicit Lua
 # `mode = "..."` field are emitted. CODEGEN (default) emits a typed C++
@@ -313,7 +283,7 @@ endfunction()
 # On Windows it also POST_BUILD-copies $<TARGET_RUNTIME_DLLS:target> next to the
 # exe via irreden_stage_runtime_dlls (inert off-Windows). Defines a
 # `<target>Assets` custom target carrying the directory/script copies and wires
-# add_dependencies(<target> <target>Assets); the layout matches the
+# the <target> -> <target>Assets dependency; the layout matches the
 # hand-written per-demo blocks byte-for-byte.
 function(irreden_bundle_assets target)
     cmake_parse_arguments(IRBA "" "" "SCRIPTS;EXTRA_DIRS" ${ARGN})

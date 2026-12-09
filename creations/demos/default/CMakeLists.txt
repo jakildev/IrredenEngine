@@ -4,7 +4,6 @@ add_executable(IRCreationDefault
     main_lua.cpp
     lua_bindings.cpp
 )
-# add_executable(IRCreationDefault main.cpp)
 target_link_libraries(IRCreationDefault PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).

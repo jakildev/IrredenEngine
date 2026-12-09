@@ -32,7 +32,6 @@ set(
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-# set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 
 # Default FetchContent deps to static on Linux so creation executables are
 # self-contained (no LD_LIBRARY_PATH tweaks or POST_BUILD .so copying).

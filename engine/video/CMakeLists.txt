@@ -39,9 +39,6 @@ target_compile_options(
     -O3
 )
 
-# set(IR_VIDEO_STATIC_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/static)
-# set(IR_VIDEO_DYNAMIC_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/dynamic)
-
 target_link_libraries(
     IrredenEngineVideo PUBLIC
     IrredenEngineProfile
