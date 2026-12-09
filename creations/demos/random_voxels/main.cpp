@@ -17,11 +17,12 @@
 // changes: a live, self-explaining demonstration of the exclude semantics.
 //
 // The help text in the top-left is the engine's registry-driven help overlay
-// (`IRPrefab::HelpOverlay`), open from frame 0 and toggled with G. It
-// lists every registered key binding with its description, so the scene is
-// self-documenting with no bespoke HUD code. This is the growth seam: any new
-// scene-mutation command registered in `initCommands()` automatically appears
-// in that overlay — add a command, get a labelled, described hotkey for free.
+// (`IRPrefab::HelpOverlay`), open from frame 0 in an interactive run and
+// toggled with G. It lists every registered key binding with its description,
+// so the scene is self-documenting with no bespoke HUD code. This is the
+// growth seam: any new scene-mutation command registered in `initCommands()`
+// automatically appears in that overlay — add a command, get a labelled,
+// described hotkey for free.
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_system.hpp>
@@ -38,6 +39,11 @@
 #include <irreden/common/components/component_locked.hpp>
 #include <irreden/voxel/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
+#include <irreden/render/components/component_canvas_ao_texture.hpp>
+#include <irreden/render/components/component_canvas_light_volume.hpp>
+#include <irreden/render/components/component_canvas_sun_shadow.hpp>
+#include <irreden/render/components/component_triangle_canvas_textures.hpp>
+#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 
 // SYSTEMS
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -53,12 +59,10 @@
 #include <irreden/render/systems/system_compute_sun_shadow.hpp>
 #include <irreden/render/systems/system_compute_light_volume.hpp>
 #include <irreden/render/systems/system_lighting_to_trixel.hpp>
-#include <irreden/render/systems/system_fog_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
-#include <irreden/render/systems/system_sprites_to_screen.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/camera_controls.hpp>
 
@@ -152,6 +156,7 @@ void registerVoxelRecolor(
 
 void initSystems();
 void initCommands();
+void attachMainCanvasLighting();
 void initEntities();
 
 int main(int argc, char **argv) {
@@ -163,11 +168,11 @@ int main(int argc, char **argv) {
     initCommands();
     initEntities();
 
-    // Show the help overlay from the first frame so the hotkeys are
-    // discoverable without pressing anything; TOGGLE HELP (G) hides it. Safe
-    // to default-visible here because this demo has no reference-image set —
-    // never do this in a render-verify-gated creation.
-    IRPrefab::HelpOverlay::setVisible(true);
+    // Interactive runs open the help overlay from the first frame so the
+    // hotkeys are discoverable; TOGGLE HELP (G) hides it. Scripted captures
+    // keep it closed: the render-verify references gate the lit scene, not
+    // overlay text.
+    IRPrefab::HelpOverlay::setVisible(g_autoWarmupFrames == 0);
 
     IREngine::gameLoop();
     return 0;
@@ -176,8 +181,9 @@ int main(int argc, char **argv) {
 // INPUT feeds key/mouse state; UPDATE keeps the voxel sets bound to the canvas
 // pool (UPDATE_VOXEL_SET_CHILDREN sets each set's canvasEntity_ and uploads
 // positions, which RANDOMIZE_VOXELS' `editVoxels` resync writes back into);
-// RENDER mirrors scene_reset's proven full lighting stack, with TEXT_TO_TRIXEL
-// inserted before the framebuffer composite so the overlay lands on screen.
+// RENDER is the full lighting stack over the canvas attachMainCanvasLighting
+// equips, with TEXT_TO_TRIXEL inserted before the framebuffer composite so the
+// overlay lands on screen.
 void initSystems() {
     IRSystem::registerPipeline(
         IRTime::Events::INPUT,
@@ -208,7 +214,6 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
             IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
             IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>(),
             // Overlay text -> gui canvas -> composite: TEXT_TO_TRIXEL clears
             // the gui canvas and owns the shared text resources HELP_OVERLAY
             // batches into, and both must precede TRIXEL_TO_FRAMEBUFFER for
@@ -218,7 +223,6 @@ void initSystems() {
             IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
             IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
         }
     );
@@ -264,10 +268,25 @@ void initCommands() {
     IRPrefab::Camera::registerStandardKeyboardCommands();
 }
 
+// The voxel-pool canvas prefab carries none of the lighting resources, so
+// without these the lighting systems' archetype filter skips the main canvas
+// and the scene renders flat. LIGHTING_TO_TRIXEL binds all three textures.
+void attachMainCanvasLighting() {
+    const IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
+    const IRMath::ivec2 canvasSize =
+        IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
+    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
+    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
+    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
+    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
+}
+
 // A gridN x gridN carpet of gradient-colored cubes. The four corners are taller
 // pillars tagged C_Locked, so RANDOMIZE_VOXELS' `Exclude<C_Locked>` skips them
 // and they stay white while the rest of the field reshuffles.
 void initEntities() {
+    attachMainCanvasLighting();
+
     const float half = (kGridN - 1) * 0.5f;
     // Two-axis gradient so the initial field reads as intentional and the
     // recolor is an obvious shuffle away from it.

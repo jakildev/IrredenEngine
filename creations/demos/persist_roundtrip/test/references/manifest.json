@@ -1,0 +1,17 @@
+{
+  "demo": "persist_roundtrip",
+  "target": "IRPersistRoundtrip",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": [
+    "zoom2_persist_roundtrip",
+    "zoom4_persist_roundtrip"
+  ],
+  "thresholds": {
+    "per_pixel_tol": 8,
+    "match_pct": 99.9,
+    "max_delta": 64,
+    "psnr_db": 35.0
+  },
+  "notes": "Post-load scene: three voxel sets restored by loadWorld in staged mode and seeded back into the pool, rendered through the full lighting stack on the main canvas. Static scene, fixed shot table."
+}
