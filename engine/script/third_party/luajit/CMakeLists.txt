@@ -97,8 +97,7 @@ add_custom_command(
 
 add_custom_target(luajit_build DEPENDS ${LUAJIT_LIB_PATH})
 
-# Match the lua54 target name (`lua`) so dependent CMake code does not
-# need to change.
+# Dependent targets link LuaJIT through the target name `lua`.
 add_library(lua STATIC IMPORTED GLOBAL)
 add_dependencies(lua luajit_build)
 set_target_properties(lua PROPERTIES
