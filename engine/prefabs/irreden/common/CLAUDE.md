@@ -139,9 +139,6 @@ once and splice its returned systems into UPDATE order.
 - Destroying a source automatically invokes `removeBySource` before its ID can
   recycle. Call it directly when the source persists but its effect ends.
 - `applyToField` and the resolver use the same evaluator.
-- `applyVec3ModifierTo<TargetComponent, Member>` is only for an additive vec3
-  channel with one consumer and no global-modifier requirement. Other channels
-  use the structured resolver and `C_ResolvedFields`.
 
 Scalar and vec3 composition selects the latest `OVERRIDE` across globals then
 entity records, discards everything before it, applies `ADD`, `MULTIPLY`, and
