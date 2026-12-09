@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
@@ -38,6 +40,7 @@ using IRComponents::EntityAnchor;
 using IRMath::Color;
 using IRMath::ivec3;
 using IRMath::vec3;
+using IRTest::expectVec3Near;
 
 constexpr float kEps = 1e-5f;
 
@@ -58,12 +61,6 @@ class VoxelSetAnchorTest : public ::testing::Test {
         return IREntity::createEntity(C_VoxelPool{ivec3(16, 16, 16)});
     }
 
-    static void expectVec3Near(vec3 actual, vec3 expected, const char *what) {
-        EXPECT_NEAR(actual.x, expected.x, kEps) << what << " .x";
-        EXPECT_NEAR(actual.y, expected.y, kEps) << what << " .y";
-        EXPECT_NEAR(actual.z, expected.z, kEps) << what << " .z";
-    }
-
     static vec3 localPos(const C_VoxelSetNew &set, ivec3 cell) {
         return set.positions_[IRMath::index3DtoIndex1D(cell, set.size_)].pos_;
     }
@@ -76,17 +73,19 @@ class VoxelSetAnchorTest : public ::testing::Test {
 TEST_F(VoxelSetAnchorTest, AnchorOffsetMatchesTheConventionForAllThreeModes) {
     const ivec3 size(2, 2, 2);
 
-    expectVec3Near(anchorOffset(EntityAnchor::CORNER, size), vec3(0.0f), "CORNER offset");
+    expectVec3Near(anchorOffset(EntityAnchor::CORNER, size), vec3(0.0f), "CORNER offset", kEps);
     expectVec3Near(
         anchorOffset(EntityAnchor::CENTER, size),
         vec3(-0.5f, -0.5f, -0.5f),
-        "CENTER offset"
+        "CENTER offset",
+        kEps
     );
     // GROUND: center XY (same as CENTER on x/y), bottom Z at -(size.z - 0.5).
     expectVec3Near(
         anchorOffset(EntityAnchor::GROUND, size),
         vec3(-0.5f, -0.5f, -1.5f),
-        "GROUND offset"
+        "GROUND offset",
+        kEps
     );
 }
 
@@ -102,7 +101,7 @@ TEST_F(VoxelSetAnchorTest, AnchorLocalCenterIsTheOffsetPlusHalfTheCellExtent) {
         const vec3 halfCells((size.x - 1) * 0.5f, (size.y - 1) * 0.5f, (size.z - 1) * 0.5f);
         for (EntityAnchor anchor : anchors) {
             const vec3 expected = anchorOffset(anchor, size) + halfCells;
-            expectVec3Near(anchorLocalCenter(anchor, size), expected, "localCenter identity");
+            expectVec3Near(anchorLocalCenter(anchor, size), expected, "localCenter identity", kEps);
         }
     }
 
@@ -111,13 +110,20 @@ TEST_F(VoxelSetAnchorTest, AnchorLocalCenterIsTheOffsetPlusHalfTheCellExtent) {
     expectVec3Near(
         anchorLocalCenter(EntityAnchor::CORNER, size),
         vec3(2.5f, 2.5f, 5.5f),
-        "CORNER center"
+        "CORNER center",
+        kEps
     );
-    expectVec3Near(anchorLocalCenter(EntityAnchor::CENTER, size), vec3(0.0f), "CENTER center");
+    expectVec3Near(
+        anchorLocalCenter(EntityAnchor::CENTER, size),
+        vec3(0.0f),
+        "CENTER center",
+        kEps
+    );
     expectVec3Near(
         anchorLocalCenter(EntityAnchor::GROUND, size),
         vec3(0.0f, 0.0f, -6.0f),
-        "GROUND center"
+        "GROUND center",
+        kEps
     );
 }
 
@@ -135,8 +141,18 @@ TEST_F(VoxelSetAnchorTest, GroundBakesCenterXyBottomZIntoLocalPositions) {
     ASSERT_EQ(set.numVoxels_, 8);
     EXPECT_EQ(set.anchor_, EntityAnchor::GROUND);
 
-    expectVec3Near(localPos(set, ivec3(0, 0, 0)), vec3(-0.5f, -0.5f, -1.5f), "GROUND cell(0,0,0)");
-    expectVec3Near(localPos(set, ivec3(1, 1, 1)), vec3(0.5f, 0.5f, -0.5f), "GROUND cell(1,1,1)");
+    expectVec3Near(
+        localPos(set, ivec3(0, 0, 0)),
+        vec3(-0.5f, -0.5f, -1.5f),
+        "GROUND cell(0,0,0)",
+        kEps
+    );
+    expectVec3Near(
+        localPos(set, ivec3(1, 1, 1)),
+        vec3(0.5f, 0.5f, -0.5f),
+        "GROUND cell(1,1,1)",
+        kEps
+    );
 }
 
 TEST_F(VoxelSetAnchorTest, GroundContactFaceSitsExactlyAtTheTranslation) {

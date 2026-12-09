@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
@@ -19,6 +21,7 @@ namespace {
 using IRComponents::C_LocalTransform;
 using IRComponents::C_RotationTarget;
 using IRComponents::C_WorldTransform;
+using IRTest::expectSameRotation;
 
 constexpr float kEps = 1e-4f;
 
@@ -38,23 +41,6 @@ class RotationTargetLuaTest : public testing::Test {
         // registerType records the C_RotationTarget handle under it.
         m_lua.bindLuaDrivenEcs();
         m_lua.registerTypeFromTraits<C_RotationTarget>();
-    }
-
-    static void expectVec3Near(IRMath::vec3 actual, IRMath::vec3 expected, float eps = kEps) {
-        EXPECT_NEAR(actual.x, expected.x, eps);
-        EXPECT_NEAR(actual.y, expected.y, eps);
-        EXPECT_NEAR(actual.z, expected.z, eps);
-    }
-
-    // q and -q are the same rotation; compare by action on the basis vectors.
-    static void expectSameRotation(IRMath::vec4 actual, IRMath::vec4 expected) {
-        for (const auto &v :
-             {IRMath::vec3(1, 0, 0), IRMath::vec3(0, 1, 0), IRMath::vec3(0, 0, 1)}) {
-            expectVec3Near(
-                IRMath::rotateVectorByQuat(v, actual),
-                IRMath::rotateVectorByQuat(v, expected)
-            );
-        }
     }
 
     // m_lua first so its sol::state outlives any sol::function-bearing columns

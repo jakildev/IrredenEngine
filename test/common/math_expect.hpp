@@ -19,6 +19,11 @@ inline void expectVec3Near(
 }
 
 inline void
+expectVec3Near(IRMath::vec3 actual, IRMath::vec3 expected, const char *description, float epsilon) {
+    expectVec3Near(actual, expected, epsilon, description);
+}
+
+inline void
 expectSameRotation(IRMath::vec4 actual, IRMath::vec4 expected, float epsilon = 0.0001f) {
     for (const IRMath::vec3 axis :
          {IRMath::vec3(1.0f, 0.0f, 0.0f),

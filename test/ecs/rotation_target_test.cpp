@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
@@ -16,8 +18,7 @@ namespace {
 using IRComponents::C_LocalTransform;
 using IRComponents::C_RotationTarget;
 using IRComponents::C_WorldTransform;
-
-constexpr float kEps = 1e-4f;
+using IRTest::expectSameRotation;
 
 class RotationTargetTest : public testing::Test {
   protected:
@@ -34,24 +35,6 @@ class RotationTargetTest : public testing::Test {
     }
 
     void tick() { m_system_manager.executePipeline(IRTime::Events::UPDATE); }
-
-    static void expectVec3Near(IRMath::vec3 actual, IRMath::vec3 expected, float eps = kEps) {
-        EXPECT_NEAR(actual.x, expected.x, eps);
-        EXPECT_NEAR(actual.y, expected.y, eps);
-        EXPECT_NEAR(actual.z, expected.z, eps);
-    }
-
-    // Quaternion sign ambiguity: q and -q are the same rotation. Compare two
-    // quaternions by their action on the basis vectors instead of componentwise.
-    static void expectSameRotation(IRMath::vec4 actual, IRMath::vec4 expected) {
-        for (const auto &v :
-             {IRMath::vec3(1, 0, 0), IRMath::vec3(0, 1, 0), IRMath::vec3(0, 0, 1)}) {
-            expectVec3Near(
-                IRMath::rotateVectorByQuat(v, actual),
-                IRMath::rotateVectorByQuat(v, expected)
-            );
-        }
-    }
 
     // The rotation a correctly-mapped C_RotationTarget should produce.
     static IRMath::vec4 expectedRotation(IRMath::vec3 axis, float angle) {

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/lua_test_support.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/entity/entity_manager.hpp>
@@ -37,13 +39,7 @@ class LuaWidgetColorSwatch : public testing::Test {
     }
 
     std::string error(const char *script) {
-        auto result = m_lua.lua().safe_script(script, sol::script_pass_on_error);
-        EXPECT_FALSE(result.valid());
-        if (result.valid()) {
-            return {};
-        }
-        sol::error err = result;
-        return err.what();
+        return IRTest::scriptError(m_lua.lua(), script);
     }
 
     IREntity::EntityId entity(const char *global) {

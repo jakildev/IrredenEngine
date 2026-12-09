@@ -17,6 +17,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/lua_test_support.hpp"
+
 #include <stdexcept>
 #include <string>
 
@@ -51,16 +53,6 @@ class LuaViewportBindingsTest : public testing::Test {
 
     bool scriptSucceeds(const std::string &source) {
         return m_lua.lua().safe_script(source, sol::script_pass_on_error).valid();
-    }
-
-    std::string scriptError(const std::string &source) {
-        sol::protected_function_result result =
-            m_lua.lua().safe_script(source, sol::script_pass_on_error);
-        EXPECT_FALSE(result.valid());
-        if (result.valid()) {
-            return {};
-        }
-        return sol::error(result).what();
     }
 
     IREntity::EntityId createViewport(const char *options) {
@@ -192,7 +184,8 @@ TEST_F(LuaViewportBindingsTest, DestroyViewportRemovesItAndLaterCallsRaise) {
     EXPECT_FALSE(IREntity::entityExists(viewport));
     EXPECT_FALSE(IREntity::entityExists(canvas));
 
-    const std::string error = scriptError("IRRender.setViewportRect(viewport, 0, 0, 1, 1)");
+    const std::string error =
+        IRTest::scriptError(m_lua.lua(), "IRRender.setViewportRect(viewport, 0, 0, 1, 1)");
     EXPECT_NE(error.find("not a live viewport id"), std::string::npos);
 }
 
@@ -211,7 +204,10 @@ TEST_F(LuaViewportBindingsTest, InvalidIdsAndSubjectsRaiseNamedErrors) {
              "IRRender.destroyViewport(plain)",
          }) {
         SCOPED_TRACE(source);
-        EXPECT_NE(scriptError(source).find("not a live viewport id"), std::string::npos);
+        EXPECT_NE(
+            IRTest::scriptError(m_lua.lua(), source).find("not a live viewport id"),
+            std::string::npos
+        );
     }
     for (const char *source : {
              "IRRender.setViewportSubject(viewport, 999999)",
@@ -219,7 +215,10 @@ TEST_F(LuaViewportBindingsTest, InvalidIdsAndSubjectsRaiseNamedErrors) {
              "IRRender.setViewportSubject(viewport, 0)",
          }) {
         SCOPED_TRACE(source);
-        EXPECT_NE(scriptError(source).find("must be a live entity or nil"), std::string::npos);
+        EXPECT_NE(
+            IRTest::scriptError(m_lua.lua(), source).find("must be a live entity or nil"),
+            std::string::npos
+        );
     }
 }
 

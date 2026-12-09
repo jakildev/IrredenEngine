@@ -25,6 +25,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
@@ -43,6 +45,7 @@ using IRComponents::EntityAnchor;
 using IRMath::Color;
 using IRMath::ivec3;
 using IRMath::vec3;
+using IRTest::expectVec3Near;
 
 constexpr float kEps = 1e-5f;
 
@@ -74,12 +77,6 @@ class LuaEntityAnchorTest : public testing::Test {
 
     static vec3 localPos(const C_VoxelSetNew &set, ivec3 cell) {
         return set.positions_[IRMath::index3DtoIndex1D(cell, set.size_)].pos_;
-    }
-
-    static void expectVec3Near(vec3 actual, vec3 expected, const char *what) {
-        EXPECT_NEAR(actual.x, expected.x, kEps) << what << " .x";
-        EXPECT_NEAR(actual.y, expected.y, kEps) << what << " .y";
-        EXPECT_NEAR(actual.z, expected.z, kEps) << what << " .z";
     }
 };
 
@@ -167,8 +164,18 @@ TEST_F(LuaEntityAnchorTest, GroundSpawnFromLuaBakesCenterXyBottomZ) {
     EXPECT_EQ(set.anchor_, EntityAnchor::GROUND);
     // Same expected positions as test/ecs/voxel_set_anchor_test.cpp's C++ arm:
     // the ground-contact face lands at local z == 0, i.e. at the translation.
-    expectVec3Near(localPos(set, ivec3(0, 0, 0)), vec3(-0.5f, -0.5f, -1.5f), "GROUND cell(0,0,0)");
-    expectVec3Near(localPos(set, ivec3(1, 1, 1)), vec3(0.5f, 0.5f, -0.5f), "GROUND cell(1,1,1)");
+    expectVec3Near(
+        localPos(set, ivec3(0, 0, 0)),
+        vec3(-0.5f, -0.5f, -1.5f),
+        "GROUND cell(0,0,0)",
+        kEps
+    );
+    expectVec3Near(
+        localPos(set, ivec3(1, 1, 1)),
+        vec3(0.5f, 0.5f, -0.5f),
+        "GROUND cell(1,1,1)",
+        kEps
+    );
 }
 
 TEST_F(LuaEntityAnchorTest, EveryAnchorSpellingRoutesToItsOwnOffsetFromLua) {
@@ -204,7 +211,7 @@ TEST_F(LuaEntityAnchorTest, EveryAnchorSpellingRoutesToItsOwnOffsetFromLua) {
 
         const C_VoxelSetNew &set = result.get<const C_VoxelSetNew &>();
         EXPECT_EQ(set.anchor_, arm.anchor_) << arm.spelling_;
-        expectVec3Near(localPos(set, ivec3(0, 0, 0)), arm.expectedOrigin_, arm.spelling_);
+        expectVec3Near(localPos(set, ivec3(0, 0, 0)), arm.expectedOrigin_, arm.spelling_, kEps);
     }
 }
 
