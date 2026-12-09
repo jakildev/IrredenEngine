@@ -90,6 +90,13 @@ to be written cannot change the answer.
   own includes resolve in the GLSL directory), or if any token outside a
   comment is in the MSL-only reserved set below. No `.glsl` file in the tree
   uses one today, shared candidate or not.
+- *The prelude comes first, in the same file.* A `.metal` file that includes
+  any `../*.glsl` fails unless it includes `ir_glsl_dialect.metal` on an
+  earlier line of that file. A prelude reached only through another include
+  does not count: the rule is lexical, so it holds however the includer is
+  itself included, and the include guard makes the repeat free. Without it a
+  shared file meets Metal with no GLSL type names, and before slice 2 nothing
+  else compiles that program before merge.
 - *The MSL-only reserved set* is every word Metal reserves that GLSL 4.60
   does not, so a GLSL compiler accepts it as an identifier and Metal rejects
   it. It is a named constant in `scripts/shader_parity_audit.py`, built from
@@ -147,12 +154,13 @@ from the validation index; two readings have no index row and say so.
 
 | Validator | Host | Reading |
 |---|---|---|
-| Shader counterpart parity | any; CI | `python3 scripts/shader_parity_audit.py --against origin/master` is clean and reports 3 shared, 55 twins, 0 added. Its suite fails a fixture for each of: a re-twinned shared file, a shared file including a twinned one, `threadgroup` and one word from each list of the MSL-only reserved set in a shared file, a reserved-set constant missing a word, a GLSL type name in a `.metal` file, a twin with no entry, an added entry with no confirmable blocker |
+| Shader counterpart parity | any; CI | `python3 scripts/shader_parity_audit.py --against origin/master` is clean and reports 3 shared, 55 twins, 0 added. Its suite fails a fixture for each of: a re-twinned shared file, a shared file including a twinned one, a Metal includer with no prelude, a Metal includer whose prelude follows the shared include, `threadgroup` and one word from each list of the MSL-only reserved set in a shared file, a reserved-set constant missing a word, a GLSL type name in a `.metal` file, a twin with no entry, an added entry with no confirmable blocker |
 | (no index row) shader contract suites | any; CI `render-harness-tests.yml` | `bash scripts/tests/run_all.sh` prints `PASS` with a non-zero test count for `test_render_shape_surface_lighting.py`, `test_render_source_face_lighting.py`, `test_render_scatter_visibility.py` and `test_render_shape_receiver.py` |
 | Header conventions | any; CI | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake` passes; its scratch-consumer walker resolves the `../` includes |
 | Instruction size, Instruction refs | any; CI | `engine/render/CLAUDE.md` does not grow and cites only paths that exist |
 | Build, Render regression | macOS | `fleet-build --target IRShapeDebug` and `--target IRFogDemo`; then `python3 scripts/render-verify.py --all --against-control`: no row moves from its master control |
 | Lighting regression | macOS | `python3 scripts/light-verify.py --if-changed` is green (`ir_tonemap` is on this path) |
+| (no index row) Metal AOT link | macOS with full Xcode | configure with `-DIRREDEN_METAL_AOT_SHADERS=ON` and build `MetalShaders`, first on master as the control, then on the slice: the log shows `Linking Metal shader library`, `metal_aot/default.metallib` exists, and the slice adds no failure the control lacks |
 | (no index row) scatter-visibility compile run | macOS | `fleet-run IRFogDemo --auto-screenshot <frames>` with `IR_PERAXIS_VISIBILITY_PREPASS=1` and `IR_PERAXIS_VISIBILITY_STATS=1` completes with no `Metal shader compile failed` line (`engine/render/src/metal/metal_pipeline.cpp:303`) |
 | (no validator owed) OpenGL side | any | `git diff --stat origin/master -- 'engine/render/src/shaders/*.glsl'` prints nothing |
 
@@ -165,6 +173,31 @@ programs, are created only when both variables are `1`
 (`scripts/perf/surface_lighting_controls.py:66` pins it to `"0"`). Whether the
 committed manifests create the other 21 is **unverified**, so the PR's
 acceptance evidence names the run that created each of the 23.
+
+The AOT link row exists because the slice changes linkage, and runtime
+compilation cannot see it. The four functions in `ir_scatter_visibility.metal`
+and `ir_receiver_face.metal` are `inline` today; their GLSL definitions cannot
+be, since `inline` is a reserved word in GLSL. At run time each program is its
+own library, but the opt-in AOT build compiles each of the 95 top-level files
+to its own AIR file and links them into one metallib
+(`engine/render/CMakeLists.txt:163`, `:220`), so a non-`inline` function that
+reaches several programs is defined in several AIR files. Whether `metallib`
+accepts that is **unverified**. The control decides what the slice is held
+to: `ACESFilm` (`engine/render/src/shaders/metal/ir_tonemap.metal:4`) is
+already non-`inline` in 19 programs, so a duplicate-symbol failure on master
+is a pre-existing defect, filed on its own, and the slice's reading becomes
+"no new symbol named". The row is read from the build log, not the exit code:
+without the toolchain the option warns and skips the metallib
+(`engine/render/CMakeLists.txt:229`) and the build still succeeds. On the host
+this document was measured on, `xcrun --find metal` fails, so the control is
+unrecorded and the slice needs a macOS host with full Xcode.
+
+If the slice adds a duplicate-symbol failure, each Metal includer wraps the
+shared include in an unnamed namespace after the prelude, which gives every
+function in it internal linkage, as `static` would, with no GLSL change.
+That MSL accepts an unnamed namespace around an `#include` is **unverified**.
+If it does not, the three pairs stay twinned and slice 1 lands the prelude
+and ratchet alone.
 
 Expected yield, stated in the issue as it is: this PR deletes 41 Metal lines.
 With no GLSL change the mechanism reaches 14 pairs and 417 Metal lines (2.5%
@@ -449,8 +482,8 @@ compile" is new and is added to the index by slice 2.
 | S | Spike report and recorded Metal `perf_grid` capture (parallel; merges only the capture) | none | The decision table above, filled in with measured cells |
 | L | Evaluate a strict GLSL front end as a CI-only lint over the 108 top-level programs, reusing `resolve_includes` (`scripts/shader-compile-verify.py:96`) (parallel) | none | Either a new index row that is green on master, or a recorded list of what the front end rejects. Whether it accepts the engine's GLSL is **unverified** |
 | 2 | Metal shader compile: a headless run that loads all 95 top-level Metal programs through the runtime resolver and `newLibrary`, then exits. It needs a device, not a render; the loader is file-local today (`engine/render/src/metal/metal_pipeline.cpp:286`) | none | New row in `docs/agents/VALIDATION-RENDER.md` and its name on the area line of `docs/agents/VALIDATION.md` (Fleet tool tests, `--only validation_index`). Reads 95 of 95 on master; a deliberately broken include reads as a failure naming the program; zero programs found is an error |
-| 3 | Share the five closed no-GLSL-change pairs: `ir_projected_face`, `ir_surface_lighting`, `ir_source_face_lighting`, `ir_canvas_image_command`, `ir_source_face_depth` (176 lines; changes the text of 71 Metal programs) | 2 | Metal shader compile 95 of 95; Render regression and Lighting regression on macOS as in slice 1; Source-face early depth; Shader counterpart parity reports 8 shared, 50 twins |
-| 4 | Macro slices, only if the spike picks (b): `out`, `inout`, global-constant and struct-constructor spellings in a GLSL-side and a Metal-side prelude, then 12 of the 13 blocked pairs and the three behind the SDF libraries, a few files per PR. First change to GLSL text | S, 2 | Shader cold compile on native Windows, all 108 within budget; Render regression on an OpenGL host and on macOS; Metal shader compile; the withdrawn blocker now fails in the parity suite |
+| 3 | Share the five closed no-GLSL-change pairs: `ir_projected_face`, `ir_surface_lighting`, `ir_source_face_lighting`, `ir_canvas_image_command`, `ir_source_face_depth` (176 lines; changes the text of 71 Metal programs) | 2 | Metal shader compile 95 of 95; Render regression, Lighting regression and Metal AOT link on macOS as in slice 1; Source-face early depth; Shader counterpart parity reports 8 shared, 50 twins |
+| 4 | Macro slices, only if the spike picks (b): `out`, `inout`, global-constant and struct-constructor spellings in a GLSL-side and a Metal-side prelude, then 12 of the 13 blocked pairs and the three behind the SDF libraries, a few files per PR. First change to GLSL text | S, 2 | Shader cold compile on native Windows, all 108 within budget; Render regression on an OpenGL host and on macOS; Metal shader compile; Metal AOT link as in slice 1; the withdrawn blocker now fails in the parity suite |
 | 5 | `ir_iso_common`: move its two Metal-only structs out, reconcile the divergent functions, share it and the four includes behind it (`ir_glitch_common` is the 13th blocked pair) | 4, issue #1923, re-blessed OpenGL reference sets | As slice 4, plus `scripts/perf/compare_perf_runs.py` against the recorded Metal capture, and the Perf gate in CI for the GLSL side |
 | 6 | Independent of the backend question: collapse the 13 hand-padded `FrameDataVoxelToTrixel` GLSL blocks into one included declaration | none | Shader cold compile on native Windows; Render regression on an OpenGL host |
 | H | Human-cued: correct `.claude/skills/backend-parity/SKILL.md:182` | 1 | Instruction size, Instruction refs |
@@ -473,7 +506,7 @@ the one file the tree says moves SDF-edge pixels when it grows.
 |---|---|
 | Metal rejects the GLSL-spelled text, or a reference row moves (**unverified** until slice 1 runs on macOS). Unsuffixed literals already compile in `engine/render/src/shaders/metal/ir_scatter_visibility.metal:5`, and `ACESFilm` is already a non-`inline` function reaching 19 Metal programs | Slice 1 is three files and 41 lines. The fallback is the committed generator |
 | A shared file is still compiled by one compiler before merge. A macOS author's shared GLSL is checked only by the Metal compiler, whose C++ rules for implicit conversions are not GLSL's; an OpenGL-host author can use a word Metal reserves, or declare a global that collides with a name in namespace `metal` | Reserved words: the MSL-only reserved set in the ratchet, from slice 1. Namespace collisions are not lexical, so nothing catches them before slice 2's Metal shader compile; until then they are no worse than today, since making a file shared means editing a Metal includer, which an OpenGL-host author already does blind. Slice L covers the other direction; cross-host smoke stays post-merge debt |
-| Dropping `inline`. Of the function definitions in Metal includes, 332 are `inline`, 38 `static` and 3 neither. The effect on speed, and on duplicate symbols in the opt-in metallib, is **unverified** | Runtime compilation is one translation unit per program; the metallib has no consumer; slice 5 is gated on a recorded Metal capture |
+| Dropping `inline`, from slice 1 on. Of the function definitions in Metal includes, 332 are `inline`, 38 `static` and 3 neither; slice 1's three shared files define four functions that are `inline` today and reach several programs. The effect on speed, and on duplicate symbols in the opt-in AOT metallib, is **unverified** | Speed: runtime compilation is one translation unit per program, and slice 5, which drops 128, is gated on a recorded Metal capture. Linkage: the Metal AOT link row gates slices 1, 3 and 4 against a master control, with the unnamed-namespace wrap as the remedy ([§ The first slice](#the-first-slice-one-pr)) |
 | A Metal reference carries an address space. The tree spells 53 references `thread T&` and 9 `device T&`, helper parameters among them (`engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal:34`); an `inout` macro can spell only one | Such helpers stay twinned on a resource blocker, or take and return by value |
 | Test churn. 61 files under `test/` and `scripts/` name at least one of the 29 resource-free includes and 36 name `ir_iso_common`. A suite that opens `metal/ir_X.metal` breaks when the twin goes, and a parity comparison of a shared function compares a file with itself | `read_include` from slice 1; each sharing PR deletes the comparisons it makes vacuous |
 | The claim gate infers a backend-symmetric task from a body citing both a `.glsl` and a `.metal` file name (`scripts/fleet/fleet-state-scout:2141`). A defect in a shared include cites only a `.glsl` | Such issues carry `fleet:backend-symmetric` explicitly |
