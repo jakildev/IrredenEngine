@@ -300,6 +300,17 @@ TEST(CommandCatalogTest, EveryCommandNameHasANonUnknownLabel) {
     }
 }
 
+TEST_F(CommandRegistryTest, PrefabCommandsExactlyMatchBindableCommandNames) {
+    for (int i = 0; i < IRCommand::kCommandNameCount; ++i) {
+        const auto name = static_cast<IRCommand::CommandNames>(i);
+        const bool expectedBindable = IRCommand::PrefabCommands::contains(name);
+        const IRCommand::CommandId id =
+            IRCommand::bindPrefabCommand(name, IRInput::KEY_MOUSE, IRInput::PRESSED, kTestButtonA);
+        EXPECT_EQ(id != IRCommand::kInvalidCommandId, expectedBindable)
+            << "CommandNames value " << i << " disagrees with PrefabCommands";
+    }
+}
+
 // Out-of-range values (a bad integer cast in from Lua) degrade to the sentinel
 // rather than indexing past the table.
 TEST(CommandCatalogTest, OutOfRangeValueReturnsUnknownAndEmptyDescription) {

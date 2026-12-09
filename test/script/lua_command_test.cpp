@@ -273,6 +273,32 @@ TEST_F(LuaCommandTest, TogglePerfHudCommandNameIsBound) {
     EXPECT_EQ(result.get<lua_Integer>(), static_cast<lua_Integer>(IRCommand::TOGGLE_PERF_HUD));
 }
 
+TEST_F(LuaCommandTest, CommandNameTableExactlyMatchesCommandCatalog) {
+    sol::table commandNames = m_lua.lua()["IRCommand"]["CommandName"];
+    std::size_t keyCount = 0;
+    for (const auto &[key, value] : commandNames) {
+        ++keyCount;
+    }
+    EXPECT_EQ(keyCount, std::size(IRCommand::kCommandInfo));
+
+    for (const IRCommand::CommandInfo &info : IRCommand::kCommandInfo) {
+        const sol::optional<lua_Integer> value = commandNames[info.id_];
+        ASSERT_TRUE(value.has_value()) << "missing IRCommand.CommandName." << info.id_;
+        EXPECT_EQ(*value, static_cast<lua_Integer>(info.name_));
+    }
+
+    EXPECT_EQ(
+        commandNames["MOVE_CAMERA_LEFT_START"].get<lua_Integer>(),
+        static_cast<lua_Integer>(IRCommand::MOVE_CAMERA_LEFT_START)
+    );
+    EXPECT_EQ(
+        commandNames["TOGGLE_PERF_HUD"].get<lua_Integer>(),
+        static_cast<lua_Integer>(IRCommand::TOGGLE_PERF_HUD)
+    );
+    const sol::optional<lua_Integer> displayLabel = commandNames["CAMERA LEFT"];
+    EXPECT_FALSE(displayLabel.has_value());
+}
+
 // ---- Modifier mask composition via LuaJIT bit.bor -------------------------
 
 TEST_F(LuaCommandTest, BindPrefabAcceptsBitOrModifierMask) {

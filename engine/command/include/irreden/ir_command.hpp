@@ -31,13 +31,10 @@ CommandManager &getCommandManager();
 void fire(CommandId id);
 
 /// Imperatively invoke a prefab command's `Command<NAME>::create()` body
-/// without registering it against an input trigger. Hand-listed switch
-/// over @ref CommandNames mirroring the shape of @ref commandNameToString,
-/// but unlike `commandNameToString` (which returns "UNKNOWN" for omitted
-/// values), `fireByName` logs an error for any enum value that has no
-/// `Command<NAME>` specialization. Convenient for firing prefab commands
-/// from Lua or from C++ code that wants the side effect without the
-/// register-then-fire dance.
+/// without registering it against an input trigger. Commands are dispatched
+/// through @ref PrefabCommands; values outside that list log an error.
+/// Convenient for firing prefab commands from Lua or from C++ code that wants
+/// the side effect without the register-then-fire dance.
 void fireByName(CommandNames name);
 
 /// Register a prefab command's `Command<NAME>::create()` body against an
@@ -108,12 +105,49 @@ inline bool invokeAction(std::string_view id) {
 /// the unimplemented-name path.
 inline constexpr CommandId kInvalidCommandId = ~CommandId{0};
 
+template <CommandNames... commands> struct CommandList {
+    static constexpr bool contains(CommandNames name) {
+        return ((name == commands) || ...);
+    }
+};
+
+/// Commands with working `Command<NAME>::create()` specializations. Runtime
+/// prefab binding and firing both expand this list.
+using PrefabCommands = CommandList<
+    ZOOM_IN,
+    ZOOM_OUT,
+    BACKGROUND_ZOOM_IN,
+    BACKGROUND_ZOOM_OUT,
+    CLOSE_WINDOW,
+    MOVE_CAMERA_LEFT_START,
+    MOVE_CAMERA_RIGHT_START,
+    MOVE_CAMERA_UP_START,
+    MOVE_CAMERA_DOWN_START,
+    MOVE_CAMERA_LEFT_END,
+    MOVE_CAMERA_RIGHT_END,
+    MOVE_CAMERA_UP_END,
+    MOVE_CAMERA_DOWN_END,
+    SCREENSHOT,
+    SCREENSHOT_CANVAS,
+    RECORD_TOGGLE,
+    SPAWN_PARTICLE_MOUSE_POSITION,
+    TOGGLE_PERIODIC_IDLE_PAUSE,
+    GUI_ZOOM_IN,
+    GUI_ZOOM_OUT,
+    TOGGLE_CULLING_FREEZE,
+    TOGGLE_CULLING_MINIMAP,
+    TOGGLE_HELP_OVERLAY,
+    TOGGLE_SETTINGS_MENU,
+    TOGGLE_PERF_HUD,
+    RANDOMIZE_VOXELS>;
+
 /// One row of the command catalog: the display label and the help-overlay
 /// description for a `CommandNames` value. Descriptions are engine-public
 /// text rendered by the uppercase-only trixel font — keep them to one short
 /// clause (~40 chars) so a line fits the overlay column.
 struct CommandInfo {
     CommandNames name_;
+    const char *id_;
     const char *displayName_;
     const char *description_;
 };
@@ -124,44 +158,52 @@ struct CommandInfo {
 /// "UNKNOWN"; the static_asserts below turn that omission class into a
 /// compile error instead. Values with no `Command<NAME>` specialization
 /// still get a row — the label is what `fireByName`'s diagnostic prints.
+#define IR_COMMAND_INFO(name, displayName, description) {name, #name, displayName, description}
 inline constexpr CommandInfo kCommandInfo[] = {
-    {NULL_COMMAND, "NULL", ""},
-    {EXAMPLE, "EXAMPLE", ""},
-    {ZOOM_IN, "ZOOM IN", "ZOOM THE CAMERA IN ONE STEP"},
-    {ZOOM_OUT, "ZOOM OUT", "ZOOM THE CAMERA OUT ONE STEP"},
-    {BACKGROUND_ZOOM_IN, "BG ZOOM IN", "ZOOM THE BACKGROUND CANVAS IN"},
-    {BACKGROUND_ZOOM_OUT, "BG ZOOM OUT", "ZOOM THE BACKGROUND CANVAS OUT"},
-    {CLOSE_WINDOW, "CLOSE WINDOW", "CLOSE THE WINDOW AND EXIT"},
-    {MOVE_CAMERA_LEFT_START, "CAMERA LEFT", "PAN THE CAMERA LEFT WHILE HELD"},
-    {MOVE_CAMERA_RIGHT_START, "CAMERA RIGHT", "PAN THE CAMERA RIGHT WHILE HELD"},
-    {MOVE_CAMERA_UP_START, "CAMERA UP", "PAN THE CAMERA UP WHILE HELD"},
-    {MOVE_CAMERA_DOWN_START, "CAMERA DOWN", "PAN THE CAMERA DOWN WHILE HELD"},
-    {MOVE_CAMERA_LEFT_END, "CAMERA LEFT END", "STOP PANNING THE CAMERA LEFT"},
-    {MOVE_CAMERA_RIGHT_END, "CAMERA RIGHT END", "STOP PANNING THE CAMERA RIGHT"},
-    {MOVE_CAMERA_UP_END, "CAMERA UP END", "STOP PANNING THE CAMERA UP"},
-    {MOVE_CAMERA_DOWN_END, "CAMERA DOWN END", "STOP PANNING THE CAMERA DOWN"},
-    {SCREENSHOT, "SCREENSHOT", "SAVE A SCREENSHOT OF THE WINDOW"},
-    {SCREENSHOT_CANVAS, "SCREENSHOT CANVAS", "SAVE THE CANVAS WITHOUT OVERLAYS"},
-    {RECORD_START, "RECORD START", "START RECORDING VIDEO"},
-    {RECORD_STOP, "RECORD STOP", "STOP RECORDING VIDEO"},
-    {RECORD_TOGGLE, "RECORD TOGGLE", "START OR STOP RECORDING VIDEO"},
-    {STOP_VELOCITY, "STOP VELOCITY", "ZERO THE TARGET ENTITY VELOCITY"},
-    {RESHAPE_SPHERE, "RESHAPE SPHERE", "RESHAPE THE TARGET INTO A SPHERE"},
-    {RESHAPE_RECTANGULAR_PRISM, "RESHAPE PRISM", "RESHAPE THE TARGET INTO A BOX"},
-    {RANDOMIZE_VOXELS, "RANDOMIZE VOXELS", "RECOLOR EVERY UNLOCKED VOXEL SET"},
-    {LOCK_VOXEL_SCALE, "LOCK VOXEL SCALE", "PIN THE VOXEL SCALE TO ITS VALUE"},
-    {UNLOCK_VOXEL_SCALE, "UNLOCK VOXEL SCALE", "LET THE VOXEL SCALE TRACK ZOOM"},
-    {SPAWN_PARTICLE_MOUSE_POSITION, "SPAWN PARTICLE", "SPAWN A PARTICLE AT THE CURSOR"},
-    {SET_TRIXEL_COLOR, "SET TRIXEL", "SET THE TRIXEL UNDER THE CURSOR"},
-    {TOGGLE_PERIODIC_IDLE_PAUSE, "TOGGLE PAUSE", "PAUSE OR RESUME PERIODIC IDLE MOTION"},
-    {GUI_ZOOM_IN, "GUI ZOOM IN", "ENLARGE THE GUI CANVAS SCALE"},
-    {GUI_ZOOM_OUT, "GUI ZOOM OUT", "SHRINK THE GUI CANVAS SCALE"},
-    {TOGGLE_CULLING_FREEZE, "TOGGLE CULL FREEZE", "FREEZE THE CULL VIEWPORT AT THIS POSE"},
-    {TOGGLE_CULLING_MINIMAP, "TOGGLE MINIMAP", "SHOW OR HIDE THE CULLING MINIMAP"},
-    {TOGGLE_HELP_OVERLAY, "TOGGLE HELP", "SHOW OR HIDE THIS COMMAND LIST"},
-    {TOGGLE_SETTINGS_MENU, "TOGGLE SETTINGS", "OPEN OR CLOSE THE SETTINGS MENU"},
-    {TOGGLE_PERF_HUD, "TOGGLE PERF HUD", "SHOW OR HIDE THE FRAME RATE HUD"},
+    IR_COMMAND_INFO(NULL_COMMAND, "NULL", ""),
+    IR_COMMAND_INFO(EXAMPLE, "EXAMPLE", ""),
+    IR_COMMAND_INFO(ZOOM_IN, "ZOOM IN", "ZOOM THE CAMERA IN ONE STEP"),
+    IR_COMMAND_INFO(ZOOM_OUT, "ZOOM OUT", "ZOOM THE CAMERA OUT ONE STEP"),
+    IR_COMMAND_INFO(BACKGROUND_ZOOM_IN, "BG ZOOM IN", "ZOOM THE BACKGROUND CANVAS IN"),
+    IR_COMMAND_INFO(BACKGROUND_ZOOM_OUT, "BG ZOOM OUT", "ZOOM THE BACKGROUND CANVAS OUT"),
+    IR_COMMAND_INFO(CLOSE_WINDOW, "CLOSE WINDOW", "CLOSE THE WINDOW AND EXIT"),
+    IR_COMMAND_INFO(MOVE_CAMERA_LEFT_START, "CAMERA LEFT", "PAN THE CAMERA LEFT WHILE HELD"),
+    IR_COMMAND_INFO(MOVE_CAMERA_RIGHT_START, "CAMERA RIGHT", "PAN THE CAMERA RIGHT WHILE HELD"),
+    IR_COMMAND_INFO(MOVE_CAMERA_UP_START, "CAMERA UP", "PAN THE CAMERA UP WHILE HELD"),
+    IR_COMMAND_INFO(MOVE_CAMERA_DOWN_START, "CAMERA DOWN", "PAN THE CAMERA DOWN WHILE HELD"),
+    IR_COMMAND_INFO(MOVE_CAMERA_LEFT_END, "CAMERA LEFT END", "STOP PANNING THE CAMERA LEFT"),
+    IR_COMMAND_INFO(MOVE_CAMERA_RIGHT_END, "CAMERA RIGHT END", "STOP PANNING THE CAMERA RIGHT"),
+    IR_COMMAND_INFO(MOVE_CAMERA_UP_END, "CAMERA UP END", "STOP PANNING THE CAMERA UP"),
+    IR_COMMAND_INFO(MOVE_CAMERA_DOWN_END, "CAMERA DOWN END", "STOP PANNING THE CAMERA DOWN"),
+    IR_COMMAND_INFO(SCREENSHOT, "SCREENSHOT", "SAVE A SCREENSHOT OF THE WINDOW"),
+    IR_COMMAND_INFO(SCREENSHOT_CANVAS, "SCREENSHOT CANVAS", "SAVE THE CANVAS WITHOUT OVERLAYS"),
+    IR_COMMAND_INFO(RECORD_START, "RECORD START", "START RECORDING VIDEO"),
+    IR_COMMAND_INFO(RECORD_STOP, "RECORD STOP", "STOP RECORDING VIDEO"),
+    IR_COMMAND_INFO(RECORD_TOGGLE, "RECORD TOGGLE", "START OR STOP RECORDING VIDEO"),
+    IR_COMMAND_INFO(STOP_VELOCITY, "STOP VELOCITY", "ZERO THE TARGET ENTITY VELOCITY"),
+    IR_COMMAND_INFO(RESHAPE_SPHERE, "RESHAPE SPHERE", "RESHAPE THE TARGET INTO A SPHERE"),
+    IR_COMMAND_INFO(RESHAPE_RECTANGULAR_PRISM, "RESHAPE PRISM", "RESHAPE THE TARGET INTO A BOX"),
+    IR_COMMAND_INFO(RANDOMIZE_VOXELS, "RANDOMIZE VOXELS", "RECOLOR EVERY UNLOCKED VOXEL SET"),
+    IR_COMMAND_INFO(LOCK_VOXEL_SCALE, "LOCK VOXEL SCALE", "PIN THE VOXEL SCALE TO ITS VALUE"),
+    IR_COMMAND_INFO(UNLOCK_VOXEL_SCALE, "UNLOCK VOXEL SCALE", "LET THE VOXEL SCALE TRACK ZOOM"),
+    IR_COMMAND_INFO(
+        SPAWN_PARTICLE_MOUSE_POSITION, "SPAWN PARTICLE", "SPAWN A PARTICLE AT THE CURSOR"
+    ),
+    IR_COMMAND_INFO(SET_TRIXEL_COLOR, "SET TRIXEL", "SET THE TRIXEL UNDER THE CURSOR"),
+    IR_COMMAND_INFO(
+        TOGGLE_PERIODIC_IDLE_PAUSE, "TOGGLE PAUSE", "PAUSE OR RESUME PERIODIC IDLE MOTION"
+    ),
+    IR_COMMAND_INFO(GUI_ZOOM_IN, "GUI ZOOM IN", "ENLARGE THE GUI CANVAS SCALE"),
+    IR_COMMAND_INFO(GUI_ZOOM_OUT, "GUI ZOOM OUT", "SHRINK THE GUI CANVAS SCALE"),
+    IR_COMMAND_INFO(
+        TOGGLE_CULLING_FREEZE, "TOGGLE CULL FREEZE", "FREEZE THE CULL VIEWPORT AT THIS POSE"
+    ),
+    IR_COMMAND_INFO(TOGGLE_CULLING_MINIMAP, "TOGGLE MINIMAP", "SHOW OR HIDE THE CULLING MINIMAP"),
+    IR_COMMAND_INFO(TOGGLE_HELP_OVERLAY, "TOGGLE HELP", "SHOW OR HIDE THIS COMMAND LIST"),
+    IR_COMMAND_INFO(TOGGLE_SETTINGS_MENU, "TOGGLE SETTINGS", "OPEN OR CLOSE THE SETTINGS MENU"),
+    IR_COMMAND_INFO(TOGGLE_PERF_HUD, "TOGGLE PERF HUD", "SHOW OR HIDE THE FRAME RATE HUD"),
 };
+#undef IR_COMMAND_INFO
 
 static_assert(
     static_cast<int>(std::size(kCommandInfo)) == kCommandNameCount,
@@ -197,7 +239,7 @@ static_assert(
 ///
 /// A row whose command has no `Command<NAME>` specialization logs an error via
 /// `bindPrefabCommand` and asserts in debug — a manifest naming a command that
-/// is missing from that switch must fail loudly at registration rather than
+/// is missing from @ref PrefabCommands must fail loudly at registration rather than
 /// silently thinning the suite.
 void registerBindings(
     std::span<const DefaultBinding> bindings, const BindingOverrides &overrides = {}

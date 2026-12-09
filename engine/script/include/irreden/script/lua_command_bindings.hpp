@@ -11,9 +11,8 @@
 // no-op (matching the `bindIRTimeEvents` / `bindSystemNameEnum` pattern).
 //
 // The `IR_BIND_*` macros mirror `IR_BIND_SYS` / `IR_BIND_TIME` in
-// `lua_pipeline_bindings.hpp` — the C++ enum name doubles as the Lua key
-// via stringization, so a typo on either side is a clear nil-access
-// error rather than a silent miss.
+// `lua_pipeline_bindings.hpp`. Command keys come from the stringized ids in
+// `IRCommand::kCommandInfo`, so C++ and Lua identifiers cannot drift.
 
 #define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
@@ -33,13 +32,8 @@
 
 namespace IRScript::detail {
 
-// Populate `IRCommand.CommandName.X` as an integer table, hand-listed
-// against `IRCommand::CommandNames` in
-// `engine/command/include/irreden/command/ir_command_types.hpp`. Adding a
-// new prefab command requires appending an `IR_BIND_CMD` line here in
-// addition to the enum entry + `Command<NAME>::create()` specialization;
-// missing it means `IRCommand.CommandName.NEW_NAME` resolves to nil in
-// Lua and `IRCommand.bindPrefab` raises an "unknown command name" error.
+// Populate `IRCommand.CommandName.X` from the command catalog. Each catalog
+// id is stringized from its C++ enumerator at the row declaration.
 inline void bindCommandNameEnum(LuaScript &script) {
     sol::state &lua = script.lua();
     if (!lua["IRCommand"].valid()) {
@@ -49,44 +43,9 @@ inline void bindCommandNameEnum(LuaScript &script) {
         return;
     }
     sol::table t = lua.create_table();
-#define IR_BIND_CMD(name) t[#name] = static_cast<lua_Integer>(IRCommand::name)
-    IR_BIND_CMD(NULL_COMMAND);
-    IR_BIND_CMD(EXAMPLE);
-    IR_BIND_CMD(ZOOM_IN);
-    IR_BIND_CMD(ZOOM_OUT);
-    IR_BIND_CMD(BACKGROUND_ZOOM_IN);
-    IR_BIND_CMD(BACKGROUND_ZOOM_OUT);
-    IR_BIND_CMD(CLOSE_WINDOW);
-    IR_BIND_CMD(MOVE_CAMERA_LEFT_START);
-    IR_BIND_CMD(MOVE_CAMERA_RIGHT_START);
-    IR_BIND_CMD(MOVE_CAMERA_UP_START);
-    IR_BIND_CMD(MOVE_CAMERA_DOWN_START);
-    IR_BIND_CMD(MOVE_CAMERA_LEFT_END);
-    IR_BIND_CMD(MOVE_CAMERA_RIGHT_END);
-    IR_BIND_CMD(MOVE_CAMERA_UP_END);
-    IR_BIND_CMD(MOVE_CAMERA_DOWN_END);
-    IR_BIND_CMD(SCREENSHOT);
-    IR_BIND_CMD(SCREENSHOT_CANVAS);
-    IR_BIND_CMD(RECORD_START);
-    IR_BIND_CMD(RECORD_STOP);
-    IR_BIND_CMD(RECORD_TOGGLE);
-    IR_BIND_CMD(STOP_VELOCITY);
-    IR_BIND_CMD(RESHAPE_SPHERE);
-    IR_BIND_CMD(RESHAPE_RECTANGULAR_PRISM);
-    IR_BIND_CMD(RANDOMIZE_VOXELS);
-    IR_BIND_CMD(LOCK_VOXEL_SCALE);
-    IR_BIND_CMD(UNLOCK_VOXEL_SCALE);
-    IR_BIND_CMD(SPAWN_PARTICLE_MOUSE_POSITION);
-    IR_BIND_CMD(SET_TRIXEL_COLOR);
-    IR_BIND_CMD(TOGGLE_PERIODIC_IDLE_PAUSE);
-    IR_BIND_CMD(GUI_ZOOM_IN);
-    IR_BIND_CMD(GUI_ZOOM_OUT);
-    IR_BIND_CMD(TOGGLE_CULLING_FREEZE);
-    IR_BIND_CMD(TOGGLE_CULLING_MINIMAP);
-    IR_BIND_CMD(TOGGLE_HELP_OVERLAY);
-    IR_BIND_CMD(TOGGLE_SETTINGS_MENU);
-    IR_BIND_CMD(TOGGLE_PERF_HUD);
-#undef IR_BIND_CMD
+    for (const IRCommand::CommandInfo &info : IRCommand::kCommandInfo) {
+        t[info.id_] = static_cast<lua_Integer>(info.name_);
+    }
     lua["IRCommand"]["CommandName"] = t;
 
     // `IRCommand.Suite.X` — which engine-shipped default-binding manifest to
