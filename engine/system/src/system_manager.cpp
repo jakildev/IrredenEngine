@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string>
 
 namespace IRSystem {
 
@@ -631,6 +632,37 @@ void SystemManager::validateAllPipelineGroups() const {
     }
 }
 
+void SystemManager::logPipelineListing(IRTime::Events event) const {
+    const char *eventName = "UNKNOWN";
+    switch (event) {
+    case IRTime::UPDATE:
+        eventName = "UPDATE";
+        break;
+    case IRTime::RENDER:
+        eventName = "RENDER";
+        break;
+    case IRTime::INPUT:
+        eventName = "INPUT";
+        break;
+    case IRTime::START:
+        eventName = "START";
+        break;
+    case IRTime::END:
+        eventName = "END";
+        break;
+    }
+    std::string listing;
+    for (const auto &group : m_systemPipelineGroups.at(event)) {
+        for (SystemId id : group) {
+            listing += ' ';
+            listing += getSystemName(id);
+            listing += '#';
+            listing += std::to_string(id);
+        }
+    }
+    IRE_LOG_INFO("PIPELINE {}:{}", eventName, listing);
+}
+
 void SystemManager::executePipeline(IRTime::Events event) {
     IREntity::flushStructuralChanges();
     auto it = m_systemPipelineGroups.find(event);
@@ -640,6 +672,10 @@ void SystemManager::executePipeline(IRTime::Events event) {
     // Bump this event's phase-tick counter once, so every cadence
     // gate in this pass compares against the same `now`.
     const std::uint64_t now = ++m_eventTickCounts[event];
+    if (!m_pipelineListed[event]) {
+        m_pipelineListed[event] = true;
+        logPipelineListing(event);
+    }
     openRoundAtPipelineStart();
     const auto &groups = it->second;
     for (std::size_t groupIndex = 0; groupIndex < groups.size(); ++groupIndex) {
