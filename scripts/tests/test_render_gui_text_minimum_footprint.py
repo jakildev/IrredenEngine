@@ -39,8 +39,8 @@ def assert_shader_contract(source: str) -> None:
 class GuiTextMinimumFootprintTest(unittest.TestCase):
     def test_both_shader_backends_keep_the_same_cutoff_and_filter(self):
         paths = (
-            SHADERS / "f_gui_canvas_to_screen.glsl",
-            SHADERS / "metal/gui_canvas_to_screen.metal",
+            SHADERS / "ir_gui_canvas_sample.glsl",
+            SHADERS / "metal/ir_gui_canvas_sample.metal",
         )
         for path in paths:
             source = path.read_text(encoding="utf-8")
