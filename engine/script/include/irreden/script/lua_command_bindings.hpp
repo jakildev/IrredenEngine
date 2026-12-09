@@ -121,9 +121,9 @@ inline IRCommand::BindingOverrides toBindingOverrides(const sol::optional<sol::t
 }
 
 // Populate `IRInput.{InputType, ButtonStatus, Key, Modifier,
-// GamepadButton, GamepadAxis}` as integer tables, hand-listed against the
-// enums in `engine/input/include/irreden/input/ir_input_types.hpp`. The
-// modifier values are exposed as raw integers so a Lua caller can
+// GamepadButton, GamepadAxis}` as integer tables. Key names come from
+// `kKeyMouseButtonInfo`; the other tables remain hand-listed against their
+// enums. Modifier values are exposed as raw integers so a Lua caller can
 // compose masks with LuaJIT's native `bit.bor` (see the design doc's Q6).
 inline void bindInputEnums(LuaScript &script) {
     sol::state &lua = script.lua();
@@ -161,128 +161,12 @@ inline void bindInputEnums(LuaScript &script) {
     modifier["SUPER"] = static_cast<lua_Integer>(IRInput::kModifierSuper);
     lua["IRInput"]["Modifier"] = modifier;
 
-    // Keyboard + mouse. Hand-listed against `KeyMouseButtons` in
-    // `engine/input/include/irreden/input/ir_input_types.hpp`. The Lua
-    // key drops the engine-internal `kKeyButton` / `kMouseButton`
-    // prefixes so the surface reads as `IRInput.Key.A`,
-    // `IRInput.Key.SPACE`, `IRInput.Key.MOUSE_LEFT`. The set is exhaustive
-    // for the input enum's button half; adding a new key requires
-    // editing both this table and the enum (same drift cost as
-    // `commandNameToString`).
     sol::table key = lua.create_table();
-#define IR_BIND_KEY(luaName, enumName) key[#luaName] = static_cast<lua_Integer>(IRInput::enumName)
-    // Letters
-    IR_BIND_KEY(A, kKeyButtonA);
-    IR_BIND_KEY(B, kKeyButtonB);
-    IR_BIND_KEY(C, kKeyButtonC);
-    IR_BIND_KEY(D, kKeyButtonD);
-    IR_BIND_KEY(E, kKeyButtonE);
-    IR_BIND_KEY(F, kKeyButtonF);
-    IR_BIND_KEY(G, kKeyButtonG);
-    IR_BIND_KEY(H, kKeyButtonH);
-    IR_BIND_KEY(I, kKeyButtonI);
-    IR_BIND_KEY(J, kKeyButtonJ);
-    IR_BIND_KEY(K, kKeyButtonK);
-    IR_BIND_KEY(L, kKeyButtonL);
-    IR_BIND_KEY(M, kKeyButtonM);
-    IR_BIND_KEY(N, kKeyButtonN);
-    IR_BIND_KEY(O, kKeyButtonO);
-    IR_BIND_KEY(P, kKeyButtonP);
-    IR_BIND_KEY(Q, kKeyButtonQ);
-    IR_BIND_KEY(R, kKeyButtonR);
-    IR_BIND_KEY(S, kKeyButtonS);
-    IR_BIND_KEY(T, kKeyButtonT);
-    IR_BIND_KEY(U, kKeyButtonU);
-    IR_BIND_KEY(V, kKeyButtonV);
-    IR_BIND_KEY(W, kKeyButtonW);
-    IR_BIND_KEY(X, kKeyButtonX);
-    IR_BIND_KEY(Y, kKeyButtonY);
-    IR_BIND_KEY(Z, kKeyButtonZ);
-    // Top-row digits
-    IR_BIND_KEY(NUM_0, kKeyButton0);
-    IR_BIND_KEY(NUM_1, kKeyButton1);
-    IR_BIND_KEY(NUM_2, kKeyButton2);
-    IR_BIND_KEY(NUM_3, kKeyButton3);
-    IR_BIND_KEY(NUM_4, kKeyButton4);
-    IR_BIND_KEY(NUM_5, kKeyButton5);
-    IR_BIND_KEY(NUM_6, kKeyButton6);
-    IR_BIND_KEY(NUM_7, kKeyButton7);
-    IR_BIND_KEY(NUM_8, kKeyButton8);
-    IR_BIND_KEY(NUM_9, kKeyButton9);
-    // Function keys
-    IR_BIND_KEY(F1, kKeyButtonF1);
-    IR_BIND_KEY(F2, kKeyButtonF2);
-    IR_BIND_KEY(F3, kKeyButtonF3);
-    IR_BIND_KEY(F4, kKeyButtonF4);
-    IR_BIND_KEY(F5, kKeyButtonF5);
-    IR_BIND_KEY(F6, kKeyButtonF6);
-    IR_BIND_KEY(F7, kKeyButtonF7);
-    IR_BIND_KEY(F8, kKeyButtonF8);
-    IR_BIND_KEY(F9, kKeyButtonF9);
-    IR_BIND_KEY(F10, kKeyButtonF10);
-    IR_BIND_KEY(F11, kKeyButtonF11);
-    IR_BIND_KEY(F12, kKeyButtonF12);
-    // Whitespace + control
-    IR_BIND_KEY(SPACE, kKeyButtonSpace);
-    IR_BIND_KEY(ENTER, kKeyButtonEnter);
-    IR_BIND_KEY(TAB, kKeyButtonTab);
-    IR_BIND_KEY(BACKSPACE, kKeyButtonBackspace);
-    IR_BIND_KEY(ESCAPE, kKeyButtonEscape);
-    IR_BIND_KEY(INSERT, kKeyButtonInsert);
-    IR_BIND_KEY(DELETE, kKeyButtonDelete);
-    IR_BIND_KEY(HOME, kKeyButtonHome);
-    IR_BIND_KEY(END, kKeyButtonEnd);
-    IR_BIND_KEY(PAGE_UP, kKeyButtonPageUp);
-    IR_BIND_KEY(PAGE_DOWN, kKeyButtonPageDown);
-    IR_BIND_KEY(CAPS_LOCK, kKeyButtonCapsLock);
-    // Arrow keys
-    IR_BIND_KEY(UP, kKeyButtonUp);
-    IR_BIND_KEY(DOWN, kKeyButtonDown);
-    IR_BIND_KEY(LEFT, kKeyButtonLeft);
-    IR_BIND_KEY(RIGHT, kKeyButtonRight);
-    // Modifiers (as keys, not as bitmask bits)
-    IR_BIND_KEY(LEFT_SHIFT, kKeyButtonLeftShift);
-    IR_BIND_KEY(RIGHT_SHIFT, kKeyButtonRightShift);
-    IR_BIND_KEY(LEFT_CONTROL, kKeyButtonLeftControl);
-    IR_BIND_KEY(RIGHT_CONTROL, kKeyButtonRightControl);
-    IR_BIND_KEY(LEFT_ALT, kKeyButtonLeftAlt);
-    IR_BIND_KEY(RIGHT_ALT, kKeyButtonRightAlt);
-    // Punctuation
-    IR_BIND_KEY(MINUS, kKeyButtonMinus);
-    IR_BIND_KEY(EQUAL, kKeyButtonEqual);
-    IR_BIND_KEY(COMMA, kKeyButtonComma);
-    IR_BIND_KEY(PERIOD, kKeyButtonPeriod);
-    IR_BIND_KEY(SLASH, kKeyButtonSlash);
-    IR_BIND_KEY(SEMICOLON, kKeyButtonSemicolon);
-    IR_BIND_KEY(APOSTROPHE, kKeyButtonApostrophe);
-    IR_BIND_KEY(LEFT_BRACKET, kKeyButtonLeftBracket);
-    IR_BIND_KEY(RIGHT_BRACKET, kKeyButtonRightBracket);
-    IR_BIND_KEY(BACKSLASH, kKeyButtonBackslash);
-    IR_BIND_KEY(GRAVE, kKeyButtonGraveAccent);
-    // Keypad — nameable so a Lua-authored `IRCommand.registerSuite` remap can
-    // target the numpad.
-    IR_BIND_KEY(KP_0, kKeyButtonKP0);
-    IR_BIND_KEY(KP_1, kKeyButtonKP1);
-    IR_BIND_KEY(KP_2, kKeyButtonKP2);
-    IR_BIND_KEY(KP_3, kKeyButtonKP3);
-    IR_BIND_KEY(KP_4, kKeyButtonKP4);
-    IR_BIND_KEY(KP_5, kKeyButtonKP5);
-    IR_BIND_KEY(KP_6, kKeyButtonKP6);
-    IR_BIND_KEY(KP_7, kKeyButtonKP7);
-    IR_BIND_KEY(KP_8, kKeyButtonKP8);
-    IR_BIND_KEY(KP_9, kKeyButtonKP9);
-    IR_BIND_KEY(KP_DECIMAL, kKeyButtonKPDecimal);
-    IR_BIND_KEY(KP_DIVIDE, kKeyButtonKPDivide);
-    IR_BIND_KEY(KP_MULTIPLY, kKeyButtonKPMultiply);
-    IR_BIND_KEY(KP_SUBTRACT, kKeyButtonKPSubtract);
-    IR_BIND_KEY(KP_ADD, kKeyButtonKPAdd);
-    IR_BIND_KEY(KP_ENTER, kKeyButtonKPEnter);
-    IR_BIND_KEY(KP_EQUAL, kKeyButtonKPEqual);
-    // Mouse
-    IR_BIND_KEY(MOUSE_LEFT, kMouseButtonLeft);
-    IR_BIND_KEY(MOUSE_RIGHT, kMouseButtonRight);
-    IR_BIND_KEY(MOUSE_MIDDLE, kMouseButtonMiddle);
-#undef IR_BIND_KEY
+    for (const IRInput::KeyMouseButtonInfo &info : IRInput::kKeyMouseButtonInfo) {
+        if (info.luaName_ != nullptr) {
+            key[info.luaName_] = static_cast<lua_Integer>(info.button_);
+        }
+    }
     lua["IRInput"]["Key"] = key;
 
     sol::table gamepadButton = lua.create_table();

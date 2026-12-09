@@ -8,6 +8,10 @@ RENDER) so each stage sees the state relevant to its tick.
 
 ### Keyboard / mouse
 
+- `kKeyMouseButtonInfo` is the single table for each button's GLFW code,
+  display token, Lua short name, and C++ enumerator name. Add or update a
+  keyboard/mouse entry there; its compile-time checks keep the derived
+  lookup and Lua tables aligned with `KeyMouseButtons`.
 - `checkKeyMouseButton(button, status)` — is this button in this state?
 - `checkKeyMouseModifiers(requiredMods, blockedMods)` — Shift/Ctrl/Alt/Super mask check (Super is Command on macOS);
   `heldKeyModifiers()` returns the mask and `modifiersMatch` is its pure predicate.
