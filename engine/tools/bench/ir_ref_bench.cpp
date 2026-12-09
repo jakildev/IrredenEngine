@@ -106,8 +106,9 @@ int main(int argc, char** argv) {
     int iters = kDefaultIters;
     if (argc >= 2) {
         const char *arg = argv[1];
-        const auto parsed = std::from_chars(arg, arg + std::strlen(arg), iters);
-        if (parsed.ec != std::errc{} || iters <= 0) {
+        const char *argEnd = arg + std::strlen(arg);
+        const auto parsed = std::from_chars(arg, argEnd, iters);
+        if (parsed.ec != std::errc{} || parsed.ptr != argEnd || iters <= 0) {
             iters = kDefaultIters;
         }
     }
