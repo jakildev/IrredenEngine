@@ -121,30 +121,82 @@ TEST(IRArgsDeathTest, MissingValueExitsWithCode2) {
 }
 
 // ─────────────────────────────────────────────
-// Accepted-as-malformed — trailing comma / garbage tokens (value assertions,
-// NOT death tests: arity still matches, so parse() accepts and coerces to 0.0).
+// Malformed numeric values — hard exit 2 with a typed diagnostic.
 // ─────────────────────────────────────────────
 
-TEST(IRArgsFloatListTest, InlineTrailingCommaParsesEmptyTailAsZero) {
+TEST(IRArgsFloatListDeathTest, InlineTrailingCommaExitsWithCode2) {
     Parser p(nullptr, Common::NONE);
     p.numbers("--sweep-yaw", "Yaw sweep", 2);
     Argv a({"prog", "--sweep-yaw=8,"});
-    p.parse(a.argc(), a.argv());
-    const std::vector<float> &v = p.getFloats("--sweep-yaw");
-    ASSERT_EQ(v.size(), 2u);
-    EXPECT_FLOAT_EQ(v[0], 8.0f);
-    EXPECT_FLOAT_EQ(v[1], 0.0f);
+    EXPECT_EXIT(p.parse(a.argc(), a.argv()), ::testing::ExitedWithCode(2), "expects a float value");
 }
 
-TEST(IRArgsFloatListTest, SpaceSeparatedNonNumericTokenParsesAsZero) {
+TEST(IRArgsFloatListDeathTest, SpaceSeparatedNonNumericTokenExitsWithCode2) {
     Parser p(nullptr, Common::NONE);
     p.numbers("--sweep-yaw", "Yaw sweep", 2);
     Argv a({"prog", "--sweep-yaw", "8", "xyz"});
-    p.parse(a.argc(), a.argv());
-    const std::vector<float> &v = p.getFloats("--sweep-yaw");
-    ASSERT_EQ(v.size(), 2u);
-    EXPECT_FLOAT_EQ(v[0], 8.0f);
-    EXPECT_FLOAT_EQ(v[1], 0.0f);
+    EXPECT_EXIT(p.parse(a.argc(), a.argv()), ::testing::ExitedWithCode(2), "expects a float value");
+}
+
+TEST(IRArgsIntDeathTest, MalformedIntegerFormsExitWithCode2) {
+    for (const char *bad : {"abc", "12x", "", "+5", " 5", "1e3", "1.5"}) {
+        Parser p(nullptr, Common::NONE);
+        p.integer("--grid-size", "Grid edge in cells", 64);
+        Argv a({"prog", "--grid-size", bad});
+        EXPECT_EXIT(
+            p.parse(a.argc(), a.argv()),
+            ::testing::ExitedWithCode(2),
+            "expects an integer value"
+        ) << "token: '"
+          << bad << "'";
+    }
+}
+
+TEST(IRArgsIntDeathTest, InlineEmptyIntegerExitsWithCode2) {
+    Parser p(nullptr, Common::NONE);
+    p.integer("--grid-size", "Grid edge in cells", 64);
+    Argv a({"prog", "--grid-size="});
+    EXPECT_EXIT(
+        p.parse(a.argc(), a.argv()),
+        ::testing::ExitedWithCode(2),
+        "expects an integer value"
+    );
+}
+
+TEST(IRArgsIntDeathTest, WorkerThreadsAutoExitsWithCode2) {
+    Parser p(nullptr, Common::NONE);
+    p.integer("--worker-threads", "Worker pool size", kWorkerThreadsUnset);
+    Argv a({"prog", "--worker-threads", "auto"});
+    EXPECT_EXIT(
+        p.parse(a.argc(), a.argv()),
+        ::testing::ExitedWithCode(2),
+        "expects an integer value"
+    );
+}
+
+TEST(IRArgsFloatDeathTest, MalformedFloatFormsExitWithCode2) {
+    for (const char *bad : {"1.5abc", "abc", "", "+1.5", "inf", "nan", "1e999"}) {
+        Parser p(nullptr, Common::NONE);
+        p.number("--scale", "Scale factor", 1.0f);
+        Argv a({"prog", "--scale", bad});
+        EXPECT_EXIT(
+            p.parse(a.argc(), a.argv()),
+            ::testing::ExitedWithCode(2),
+            "expects a float value"
+        ) << "token: '"
+          << bad << "'";
+    }
+}
+
+TEST(IRArgsOptionalIntDeathTest, InlineNonNumericExitsWithCode2) {
+    Parser p(nullptr, Common::NONE);
+    p.optionalInt("--auto-screenshot", "Headless capture", kDefaultAutoScreenshotWarmup);
+    Argv a({"prog", "--auto-screenshot=abc"});
+    EXPECT_EXIT(
+        p.parse(a.argc(), a.argv()),
+        ::testing::ExitedWithCode(2),
+        "expects an integer value"
+    );
 }
 
 // ─────────────────────────────────────────────
