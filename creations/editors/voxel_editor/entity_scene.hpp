@@ -10,6 +10,7 @@
 #include <irreden/render/components/component_gizmo_handle.hpp>
 #include <irreden/render/components/component_lod_tier_override.hpp>
 #include <irreden/render/gizmo.hpp>
+#include <irreden/script/ir_script_utils.hpp>
 #include <irreden/script/prefab_api.hpp>
 #include <irreden/utility/path_utils.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
@@ -799,11 +800,13 @@ class EntityScene {
                     });
                 if (recipe == recipes.end())
                     continue;
-                sidecar << "  [\"" << part.id_ << "\"] = { recipe = \"" << binding.recipe_
-                        << "\", values = {";
+                sidecar << "  " << IRScript::luaTableKey(part.id_)
+                        << " = { recipe = " << IRScript::luaStringLiteral(binding.recipe_)
+                        << ", values = {";
                 for (std::size_t i = 0; i < recipe->params_.size() && i < binding.values_.size();
                      ++i)
-                    sidecar << (i == 0 ? " " : ", ") << recipe->params_[i].name_ << " = "
+                    sidecar << (i == 0 ? " " : ", ")
+                            << IRScript::luaTableKey(recipe->params_[i].name_) << " = "
                             << binding.values_[i];
                 sidecar << " }, fallback = { " << static_cast<int>(binding.fallbackColor_.red_)
                         << ", " << static_cast<int>(binding.fallbackColor_.green_) << ", "
@@ -811,7 +814,8 @@ class EntityScene {
                         << static_cast<int>(binding.fallbackColor_.alpha_) << " }, mask = {";
                 for (const RecipeClassMaskEntry &entry : binding.mask_) {
                     sidecar << " { " << entry.local_.x << ", " << entry.local_.y << ", "
-                            << entry.local_.z << ", \"" << entry.className_ << "\" },";
+                            << entry.local_.z << ", "
+                            << IRScript::luaStringLiteral(entry.className_) << " },";
                 }
                 sidecar << " } },\n";
             }
