@@ -23,14 +23,6 @@ enum PrefabTypes {
 };
 
 template <PrefabTypes type> struct Prefab;
-
-// struct Prefab {
-//     template<PrefabTypes type, typename... Args>
-//     static EntityHandle create(Args&&... args);
-// };
-
-// template<PrefabTypes type, typename... Args>
-// EntityHandle create(Args&&... args);
 } // namespace IREntity
 
 #endif /* PREFABS_H */
