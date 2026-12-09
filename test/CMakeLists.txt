@@ -57,6 +57,7 @@ add_executable(IrredenEngineTest
   ecs/joint_matrix_upload_test.cpp
   ecs/modifier_decay_gate_test.cpp
   ecs/modifier_quat_runtime_test.cpp
+  ecs/modifier_resolve_global_test.cpp
   ecs/modifier_runtime_test.cpp
   ecs/modifier_types_test.cpp
   ecs/modifier_vec3_runtime_test.cpp

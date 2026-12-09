@@ -6,10 +6,10 @@
 // (globals ++ entity_mods); composeForField handles OVERRIDE / clamp
 // ordering across the boundary.
 //
-// The singleton C_GlobalModifiers vector is captured once per pipeline
-// execution via beginTick (one entity name lookup + one component fetch
-// per frame, not per entity). The cached pointer lives in
-// `IRPrefab::Modifier::detail::currentGlobalModifiersPtr()`.
+// The singleton C_GlobalModifiers vectors are resolved once per pipeline
+// execution in beginTick (one entity name lookup + one component fetch
+// per frame, not per entity) and held on the system instance until the
+// next beginTick.
 //
 // The consumer system seeds C_ResolvedFields[field].value_ with the
 // current base value before this system runs; the resolver mutates
@@ -33,23 +33,6 @@
 
 namespace IRPrefab::Modifier::detail {
 
-// Cached pointer set at beginTick by the resolver system below; used by
-// the per-entity tick body so the singleton lookup is paid once per frame.
-inline const std::vector<IRComponents::Modifier> *&currentGlobalModifiersPtr() {
-    static const std::vector<IRComponents::Modifier> *p = nullptr;
-    return p;
-}
-
-inline const std::vector<IRComponents::ModifierVec3> *&currentGlobalModifiersVec3Ptr() {
-    static const std::vector<IRComponents::ModifierVec3> *p = nullptr;
-    return p;
-}
-
-inline const std::vector<IRComponents::ModifierQuat> *&currentGlobalModifiersQuatPtr() {
-    static const std::vector<IRComponents::ModifierQuat> *p = nullptr;
-    return p;
-}
-
 // No-create accessor for the singleton globals entity. Returns
 // `kNullEntity` if `registerResolverPipeline` has not yet wired up
 // the singleton, so `beginTick` below can no-op cleanly when the
@@ -66,70 +49,62 @@ inline IREntity::EntityId globalsEntityId() {
 namespace IRSystem {
 
 template <> struct System<MODIFIER_RESOLVE_GLOBAL> {
+    // The global vectors this pipeline execution composes under each
+    // entity's own: the singleton's, or the shared empty ones while no
+    // singleton exists.
+    const std::vector<IRComponents::Modifier> *globals_ =
+        &IRPrefab::Modifier::detail::emptyModifiers();
+    const std::vector<IRComponents::ModifierVec3> *globalsVec3_ =
+        &IRPrefab::Modifier::detail::emptyModifiersVec3();
+    const std::vector<IRComponents::ModifierQuat> *globalsQuat_ =
+        &IRPrefab::Modifier::detail::emptyModifiersQuat();
+
+    void beginTick() {
+        using IRComponents::C_GlobalModifiers;
+        const C_GlobalModifiers *gm = nullptr;
+        const auto entity = IRPrefab::Modifier::detail::globalsEntityId();
+        if (entity != IREntity::kNullEntity) {
+            gm = IREntity::getComponentOptional<C_GlobalModifiers>(entity).value_or(nullptr);
+        }
+        globals_ = gm ? &gm->modifiers_ : &IRPrefab::Modifier::detail::emptyModifiers();
+        globalsVec3_ = gm ? &gm->modifiersVec3_ : &IRPrefab::Modifier::detail::emptyModifiersVec3();
+        globalsQuat_ = gm ? &gm->modifiersQuat_ : &IRPrefab::Modifier::detail::emptyModifiersQuat();
+    }
+
+    void tick(const IRComponents::C_Modifiers &m, IRComponents::C_ResolvedFields &resolved) {
+        for (auto &rf : resolved.fields_) {
+            rf.value_ = IRPrefab::Modifier::detail::composeForField(
+                rf.value_,
+                rf.field_,
+                *globals_,
+                m.modifiers_
+            );
+        }
+        for (auto &rf : resolved.fieldsVec3_) {
+            rf.value_ = IRPrefab::Modifier::detail::composeForFieldVec3(
+                rf.value_,
+                rf.field_,
+                *globalsVec3_,
+                m.modifiersVec3_
+            );
+        }
+        for (auto &rf : resolved.fieldsQuat_) {
+            rf.value_ = IRPrefab::Modifier::detail::composeForFieldQuat(
+                rf.value_,
+                rf.field_,
+                *globalsQuat_,
+                m.modifiersQuat_
+            );
+        }
+    }
+
     static SystemId create() {
-        return createSystem<
+        return registerSystem<
+            MODIFIER_RESOLVE_GLOBAL,
             const IRComponents::C_Modifiers,
             IRComponents::C_ResolvedFields,
             Exclude<IRComponents::C_NoGlobalModifiers, IRComponents::C_Settled>>(
-            "ModifierResolveGlobal",
-            [](const IRComponents::C_Modifiers &m, IRComponents::C_ResolvedFields &resolved) {
-                const auto *globalsPtr = IRPrefab::Modifier::detail::currentGlobalModifiersPtr();
-                const auto &globals =
-                    globalsPtr ? *globalsPtr : IRPrefab::Modifier::detail::emptyModifiers();
-                for (auto &rf : resolved.fields_) {
-                    rf.value_ = IRPrefab::Modifier::detail::composeForField(
-                        rf.value_,
-                        rf.field_,
-                        globals,
-                        m.modifiers_
-                    );
-                }
-                const auto *globalsVec3Ptr =
-                    IRPrefab::Modifier::detail::currentGlobalModifiersVec3Ptr();
-                const auto &globalsVec3 = globalsVec3Ptr
-                                              ? *globalsVec3Ptr
-                                              : IRPrefab::Modifier::detail::emptyModifiersVec3();
-                for (auto &rf : resolved.fieldsVec3_) {
-                    rf.value_ = IRPrefab::Modifier::detail::composeForFieldVec3(
-                        rf.value_,
-                        rf.field_,
-                        globalsVec3,
-                        m.modifiersVec3_
-                    );
-                }
-                const auto *globalsQuatPtr =
-                    IRPrefab::Modifier::detail::currentGlobalModifiersQuatPtr();
-                const auto &globalsQuat = globalsQuatPtr
-                                              ? *globalsQuatPtr
-                                              : IRPrefab::Modifier::detail::emptyModifiersQuat();
-                for (auto &rf : resolved.fieldsQuat_) {
-                    rf.value_ = IRPrefab::Modifier::detail::composeForFieldQuat(
-                        rf.value_,
-                        rf.field_,
-                        globalsQuat,
-                        m.modifiersQuat_
-                    );
-                }
-            },
-            // beginTick: cache the singleton's modifier vector pointers.
-            []() {
-                using IRComponents::C_GlobalModifiers;
-                auto &cachedPtr = IRPrefab::Modifier::detail::currentGlobalModifiersPtr();
-                auto &cachedVec3Ptr = IRPrefab::Modifier::detail::currentGlobalModifiersVec3Ptr();
-                auto &cachedQuatPtr = IRPrefab::Modifier::detail::currentGlobalModifiersQuatPtr();
-                auto entity = IRPrefab::Modifier::detail::globalsEntityId();
-                if (entity == IREntity::kNullEntity) {
-                    cachedPtr = nullptr;
-                    cachedVec3Ptr = nullptr;
-                    cachedQuatPtr = nullptr;
-                    return;
-                }
-                auto *gm =
-                    IREntity::getComponentOptional<C_GlobalModifiers>(entity).value_or(nullptr);
-                cachedPtr = gm ? &gm->modifiers_ : nullptr;
-                cachedVec3Ptr = gm ? &gm->modifiersVec3_ : nullptr;
-                cachedQuatPtr = gm ? &gm->modifiersQuat_ : nullptr;
-            }
+            "ModifierResolveGlobal"
         );
     }
 };
