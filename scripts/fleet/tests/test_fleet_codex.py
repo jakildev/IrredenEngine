@@ -419,7 +419,8 @@ class Transport(unittest.TestCase):
         # A new driver that launches a demo through fleet-run times out on a
         # macOS Codex worker until it is named in DISPLAY_VALIDATORS.
         repo = Path(__file__).resolve().parents[3]
-        launches = {".py": (r"^if __name__ == [\"']__main__[\"']", r"[\"']fleet-run[\"']"),
+        launches = {".py": (r"^if __name__ == [\"']__main__[\"']",
+                            r"(?:[\"']fleet-run[\"']|resolve_fleet_run\(\))"),
                     ".sh": (r"^\s*fleet-run\s",)}
         drivers = set()
         for path in (repo / "scripts").rglob("*"):
