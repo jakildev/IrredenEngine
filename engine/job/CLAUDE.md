@@ -90,18 +90,12 @@ it; `0` is the arm with a single executor.
   several engines for a decade.
 
 The vendor wrapper at `engine/job/third_party/enkiTS/` pins the
-upstream revision to the v1.11 commit (`6ffccbdb…`), fetched as a
+upstream revision to the v1.12 commit (`0289cf6f…`), fetched as a
 SHA256-checked source archive so no git history lands in `_deps`.
 Set the `IR_ENKITS_GIT_REF` cache variable to a branch/tag at
-configure time to shallow-clone a mutable reference instead. The
-wrapper forces `CXX_STANDARD 17` on the enkiTS target specifically
-because v1.11's `TaskScheduler.cpp` uses `std::is_pod` (removed in
-C++23, which the rest of the engine builds at). Drop the override
-once we pin to a revision that has migrated off `is_pod`.
-
-The default revision includes the completion-ordering backport documented in
-[`third_party/enkiTS/VERSION`](third_party/enkiTS/VERSION). Configure checks
-the actual dependency sources; partial or conflicting patches are fatal.
+configure time to shallow-clone a mutable reference instead. Upstream
+supplies the public include path on its `enkiTS` target and builds under
+the engine's C++23 standard; the wrapper aliases that target as `enkits`.
 
 ## Thread-local state
 
