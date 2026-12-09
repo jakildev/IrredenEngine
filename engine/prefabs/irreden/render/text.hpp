@@ -36,6 +36,16 @@ inline IRRender::FontId addFont(IRComponents::C_FontLibrary &fonts, IRRender::Fo
     return static_cast<IRRender::FontId>(fonts.families_.size());
 }
 
+inline std::uint32_t
+firstStrikeId(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font) {
+    IR_ASSERT(
+        font != IRRender::kInvalidFontId && font <= fonts.families_.size() &&
+            !fonts.families_[font - 1].strikes_.empty(),
+        "firstStrikeId needs a registered bitmap strike"
+    );
+    return fonts.families_[font - 1].strikes_.front().atlasId_;
+}
+
 inline void replaceFont(
     IRComponents::C_FontLibrary &fonts, IRRender::FontId font, IRRender::FontFamily family
 ) {
