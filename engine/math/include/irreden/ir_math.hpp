@@ -4,7 +4,6 @@
 #include <irreden/math/ir_math_types.hpp>
 #include <irreden/math/easing_functions.hpp>
 #include <irreden/math/edt.hpp>
-#include <irreden/math/color_palettes.hpp>
 #include <irreden/math/color.hpp>
 #include <irreden/math/physics.hpp>
 #include <irreden/math/sdf.hpp>
@@ -109,14 +108,6 @@ constexpr int faceAxis(FaceId f) {
 /// Y_POS, Z_POS). The matching negative face is `bit(f) ^ 1`.
 constexpr bool faceIsPositive(FaceId f) {
     return (static_cast<int>(f) & 1) != 0;
-}
-
-/// Bit position within `IRComponents::VoxelFlags::flags_` byte for the
-/// occlusion bit of @p f. Bit set ⟺ neighbor exists ⟺ face occluded.
-/// Inverting (`& ~kFaceOccludedMask` ^ 0x3F) at the shader yields the
-/// exposed-face mask consumed by visible-triplet rasterization.
-constexpr int faceOcclusionBit(FaceId f) {
-    return 2 + static_cast<int>(f);
 }
 
 /// World-frame outward unit normal for @p f. Used by AO neighbor-step
@@ -485,11 +476,6 @@ inline float wrapAnglePi(float a) {
     return wrapToRange(a + kPi, kTwoPi) - kPi;
 }
 
-/// Fractional part of the absolute value; always in [0, 1). Ignores sign.
-template <typename T> constexpr auto fractAbs(const T &value) {
-    return glm::fract(glm::abs(value));
-}
-
 /// Sine of @p value (radians). GLM wrapper.
 constexpr float sin(float value) {
     return glm::sin(value);
@@ -754,24 +740,6 @@ inline std::array<FaceId, 3> visibleTriplet(const vec4 &rotation) {
         viewInModel.y < 0.0f ? FaceId::Y_POS : FaceId::Y_NEG,
         viewInModel.z < 0.0f ? FaceId::Z_POS : FaceId::Z_NEG,
     };
-}
-
-/// CPU mirror of `cardinalLowerCornerShift` in `shaders/ir_iso_common.glsl`.
-/// After `rotateCardinalZ`, the unit voxel's view-space AABB lower corner
-/// is offset from the rotated origin because R_z permutes/negates axes.
-/// Do not use this shift in the raster store or cull chain: it rotates the
-/// voxel mass about `position + (0.5,0.5,0.5)`, orbiting any pinned pivot
-/// focus at cardinals 1-3; the unified anchor convention stores the plain
-/// rotated position. Kept for the geometry fact and external consumers —
-/// do NOT reintroduce it into the store or its inverses.
-constexpr ivec3 cardinalLowerCornerShift(CardinalIndex cardinalIndex) {
-    if (cardinalIndex == CardinalIndex::k90)
-        return ivec3(0, -1, 0);
-    if (cardinalIndex == CardinalIndex::k180)
-        return ivec3(-1, -1, 0);
-    if (cardinalIndex == CardinalIndex::k270)
-        return ivec3(-1, 0, 0);
-    return ivec3(0, 0, 0);
 }
 
 /// CPU mirror of `rotateCardinalZInv` in `shaders/ir_iso_common.glsl`.
@@ -1677,63 +1645,6 @@ inline IsoBounds2D sunFrustumUVBounds(
     return {uvMin, uvMax};
 }
 
-/// Determines which isometric face (X, Y, Z, or NONE) a canvas triangle
-/// index belongs to for a rectangular prism of @p size dimensions.
-template <ivec3 size> constexpr FaceType calcFaceTypeFromTriangleIndexAndSize(const ivec2 index) {
-    ivec2 origin = size3DtoOriginOffset2DX1(size);
-    ivec2 offsetPosition = index - origin;
-
-    if (offsetPosition.x >= 0 && offsetPosition.x >= -offsetPosition.y &&
-        (offsetPosition.x + offsetPosition.y) < size.z * 2) {
-        return FaceType::X_FACE;
-    }
-
-    if (offsetPosition.x < 0 && offsetPosition.x < offsetPosition.y &&
-        (offsetPosition.y - offsetPosition.x) <= size.z * 2) {
-        return FaceType::Y_FACE;
-    }
-
-    if ((((index.x >= size.x) && ((offsetPosition.x + offsetPosition.y) < 0)) ||
-         ((index.x < size.x) && ((-offsetPosition.x + offsetPosition.y) <= 0))) &&
-        (((index.x >= size.y) && ((index.x - index.y) < size.y)) ||
-         ((index.x < size.y) && ((index.x + index.y) >= size.y)))) {
-        return FaceType::Z_FACE;
-    }
-
-    return FaceType::NONE_FACE;
-}
-
-/// Inverse iso projection: maps a 2D iso canvas position back to a 3D
-/// surface point on a rectangular prism of @p size dimensions.
-/// Returns (-1, -1, -1) if the position does not hit any visible face.
-template <uvec3 size> constexpr ivec3 pos2DIsoToPos3DRectSurface(const ivec2 position) {
-    ivec2 origin = size3DtoOriginOffset2DX1(size);
-    ivec2 positionFromOrigin = position - origin;
-    FaceType faceType = calcFaceTypeFromTriangleIndexAndSize<size>(position);
-
-    if (faceType == FaceType::X_FACE) {
-        return ivec3(0, positionFromOrigin.x, (positionFromOrigin.x + positionFromOrigin.y) / 2);
-    }
-
-    if (faceType == FaceType::Y_FACE) {
-        return ivec3(
-            -positionFromOrigin.x - 1,
-            0,
-            (-positionFromOrigin.x - 1 + positionFromOrigin.y) / 2
-        );
-    }
-
-    if (faceType == FaceType::Z_FACE) {
-        return ivec3(
-            -(positionFromOrigin.x + positionFromOrigin.y + 1) / 2,
-            (positionFromOrigin.x - positionFromOrigin.y) / 2,
-            0
-        );
-    }
-
-    return ivec3(-1, -1, -1);
-}
-
 /// Converts an iso 2D pixel offset to a game-resolution pixel offset.
 /// Each iso pixel spans 2 game pixels horizontally and 1 vertically.
 /// Used by the trixel-to-framebuffer stage for sub-pixel camera smoothing.
@@ -1916,22 +1827,7 @@ inline vec2 cameraRasterCorrectionFramebufferPx(
            residual * IRPlatform::kIsoToScreenSign;
 }
 
-/// Inverse iso projection selecting the 3D position at a specific Z level,
-/// reading from the bottom Z face.
-template <ivec3 size>
-constexpr ivec3 pos2DIsoToPos3DAtZLevel(const ivec2 position, const int zLevel) {
-    // Origin set to lower right Z face at correct Z level
-    ivec2 origin = size3DtoOriginOffset2DX1(size) + ivec2(-1, 0) + ivec2(0, zLevel * 2);
-    ivec2 positionFromOrigin = position - origin;
-    return ivec3(
-        glm::ceil(-(positionFromOrigin.x + positionFromOrigin.y) / 2.0),
-        (positionFromOrigin.x - positionFromOrigin.y) / 2,
-        zLevel
-    );
-}
-
-/// Variant of pos2DIsoToPos3DAtZLevel that accepts a pre-adjusted position
-/// relative to the canvas origin (no size template required).
+/// Inverse iso projection from a pre-adjusted canvas-origin position.
 constexpr ivec3 pos2DIsoToPos3DAtZLevelNew(const ivec2 positionFromOrigin, const int zLevel) {
     ivec2 positionZLevelAdjusted = positionFromOrigin - ivec2(0, zLevel * 2);
     return ivec3(
@@ -1941,9 +1837,7 @@ constexpr ivec3 pos2DIsoToPos3DAtZLevelNew(const ivec2 positionFromOrigin, const
     );
 }
 
-/// Variant assuming the caller has already adjusted @p position to the
-/// origin of the bottom Z face.  The two variants above wrap this with
-/// different origin computations.
+/// Inverse iso projection from a bottom-Z-face-origin position.
 constexpr ivec3 pos2DIsoToPos3DAtZLevelAlt(const ivec2 position, const int zLevel) {
     return ivec3(
         glm::ceil(-(position.x + position.y) / 2.0),
@@ -2468,73 +2362,6 @@ vec3 layoutPathTangentArcs(
     bool invert = false
 );
 
-/// @}
-
-// 2D
-
-/// i-hat basis vector: maps a 2D grid unit to iso screen space (half-tile offset).
-template <vec2 objSize> constexpr vec2 kIHatGridToScreenIso = vec2(1.0f, 0.5f) * (objSize / 2.0f);
-
-/// j-hat basis vector: maps a 2D grid unit to iso screen space (half-tile offset).
-template <vec2 objSize> constexpr vec2 kJHatGridToScreenIso = vec2(-1.0f, 0.5f) * (objSize / 2.0f);
-
-/// 2×2 transformation matrix from 2D grid space to iso screen space,
-/// constructed from the i-hat and j-hat basis vectors.
-template <vec2 iHat, vec2 jHat>
-constexpr mat2 k2DGridToScreenIsoTransform =
-    // TODO: is this order correct??
-    mat2(iHat.x, jHat.x, iHat.y, jHat.y);
-
-// 3D
-
-/// Ordered step sequences for isometric raymarching traversal.
-/// Each array defines the per-step axis increments for one face type and
-/// parity (lower/upper, left/right).  Used by the voxel-to-trixel pipeline
-/// to march rays across faces in iso order.
-/// @{
-constexpr ivec3 kRaymarchStepsXFaceLower[] = {
-    ivec3(0, 1, 0),
-    ivec3(1, 0, 0),
-    ivec3(0, 0, 1),
-    ivec3(0, 1, 0),
-    ivec3(1, 0, 0),
-};
-
-constexpr ivec3 kRaymarchStepXFaceUpper[] = {
-    ivec3(0, 1, 0),
-    ivec3(1, 0, 0),
-    ivec3(0, 1, 0),
-    ivec3(0, 0, 1),
-    ivec3(1, 0, 0),
-};
-
-constexpr ivec3 kRaymarchStepYFaceUpper[] = {
-    ivec3(1, 0, 0),
-    ivec3(0, 1, 0),
-    ivec3(1, 0, 0),
-    ivec3(0, 0, 1),
-    ivec3(0, 1, 0),
-};
-
-constexpr ivec3 kRaymarchStepsYFaceLower[] = {
-    ivec3(1, 0, 0), ivec3(0, 1, 0), ivec3(0, 0, 1), ivec3(1, 0, 0), ivec3(0, 1, 0)
-};
-
-constexpr ivec3 kRaymarchStepsZFaceLeft[] = {
-    ivec3(1, 0, 0),
-    ivec3(0, 1, 0),
-    ivec3(1, 0, 0),
-    ivec3(0, 1, 0),
-    ivec3(0, 0, 1),
-};
-
-constexpr ivec3 kRaymarchStepsZFaceRight[] = {
-    ivec3(0, 1, 0),
-    ivec3(1, 0, 0),
-    ivec3(0, 1, 0),
-    ivec3(1, 0, 0),
-    ivec3(0, 0, 1),
-};
 /// @}
 
 /// Converts a duration in seconds to a frame count at the given FPS.
