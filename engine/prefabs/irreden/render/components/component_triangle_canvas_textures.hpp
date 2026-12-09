@@ -55,6 +55,45 @@ inline std::pair<ResourceId, Texture2D *> makeCanvasEntityIdTexture(ivec2 size) 
     );
 }
 
+inline void readCanvasColors(const Texture2D *texture, ivec2 size, std::vector<Color> &out) {
+    out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
+    texture->getSubImage2D(
+        0,
+        0,
+        size.x,
+        size.y,
+        PixelDataFormat::RGBA,
+        PixelDataType::UNSIGNED_BYTE,
+        out.data()
+    );
+}
+
+inline void readCanvasDistances(const Texture2D *texture, ivec2 size, std::vector<int> &out) {
+    out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
+    texture->getSubImage2D(
+        0,
+        0,
+        size.x,
+        size.y,
+        PixelDataFormat::RED_INTEGER,
+        PixelDataType::INT32,
+        out.data()
+    );
+}
+
+inline void readCanvasEntityIds(const Texture2D *texture, ivec2 size, std::vector<uvec2> &out) {
+    out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
+    texture->getSubImage2D(
+        0,
+        0,
+        size.x,
+        size.y,
+        PixelDataFormat::RG_INTEGER,
+        PixelDataType::UINT32,
+        out.data()
+    );
+}
+
 // Hi-Z (hierarchical max-depth) mip chain over the distance texture, for the
 // voxel-pool occlusion cull (docs/design/voxel-occlusion-culling.md).
 // Returns the DOWNSAMPLED levels 1..N only — conceptual level 0 IS the
@@ -411,13 +450,13 @@ struct C_TriangleCanvasTextures {
     // priority / fog carrier bits still set), row-major over the whole canvas.
     // One full-texture GPU readback: for probes and tests, never per frame.
     void readEntityIdCarriers(std::vector<uvec2> &out) const {
-        readEntityIdTexture(textureTriangleEntityIds_.second, out);
+        detail::readCanvasEntityIds(textureTriangleEntityIds_.second, size_, out);
     }
 
     // RGBA8 colour texels, row-major over the whole canvas — the same
     // full-texture readback contract as readEntityIdCarriers.
     void readColors(std::vector<Color> &out) const {
-        readColorTexture(textureTriangleColors_.second, out);
+        detail::readCanvasColors(textureTriangleColors_.second, size_, out);
     }
 
     // readColors after a full GPU flush, so a read issued mid-frame (a probe
@@ -433,39 +472,30 @@ struct C_TriangleCanvasTextures {
     // the whole canvas — the same full-texture readback contract as
     // readEntityIdCarriers.
     void readDistances(std::vector<int> &out) const {
-        out.resize(static_cast<std::size_t>(size_.x) * static_cast<std::size_t>(size_.y));
-        m_textureTriangleDistances.second->getSubImage2D(
-            0,
-            0,
-            size_.x,
-            size_.y,
-            PixelDataFormat::RED_INTEGER,
-            PixelDataType::INT32,
-            out.data()
-        );
+        detail::readCanvasDistances(m_textureTriangleDistances.second, size_, out);
     }
 
     // TRIXEL_GLITCH's readbacks, same contract as readColors. Right after an
     // enabled frame's swap the scratch plane holds that frame's pre-glitch
     // colour, which is the kernel's input.
     void readGlitchInputColors(std::vector<Color> &out) const {
-        readColorTexture(glitchScratchColors_.second, out);
+        detail::readCanvasColors(glitchScratchColors_.second, size_, out);
     }
 
     void readGlitchHistoryColors(std::vector<Color> &out) const {
-        readColorTexture(glitchHistoryColors_.second, out);
+        detail::readCanvasColors(glitchHistoryColors_.second, size_, out);
     }
 
     void readGlitchHistoryEntityIdCarriers(std::vector<uvec2> &out) const {
-        readEntityIdTexture(glitchHistoryEntityIds_.second, out);
+        detail::readCanvasEntityIds(glitchHistoryEntityIds_.second, size_, out);
     }
 
     void readGlitchSourceLitColors(std::vector<Color> &out) const {
-        readColorTexture(glitchSourceLitColors_.second, out);
+        detail::readCanvasColors(glitchSourceLitColors_.second, size_, out);
     }
 
     void readGlitchPresentationOverrides(std::vector<Color> &out) const {
-        readColorTexture(glitchPresentationOverrides_.second, out);
+        detail::readCanvasColors(glitchPresentationOverrides_.second, size_, out);
     }
 
     // Row-major encoded distances over the `size` box at `origin`.
@@ -539,32 +569,6 @@ struct C_TriangleCanvasTextures {
             IRRender::destroyResource<Texture2D>(image.first);
         }
         image = {0, nullptr};
-    }
-
-    void readEntityIdTexture(const Texture2D *texture, std::vector<uvec2> &out) const {
-        out.resize(static_cast<std::size_t>(size_.x) * static_cast<std::size_t>(size_.y));
-        texture->getSubImage2D(
-            0,
-            0,
-            size_.x,
-            size_.y,
-            PixelDataFormat::RG_INTEGER,
-            PixelDataType::UINT32,
-            out.data()
-        );
-    }
-
-    void readColorTexture(const Texture2D *texture, std::vector<Color> &out) const {
-        out.resize(static_cast<std::size_t>(size_.x) * static_cast<std::size_t>(size_.y));
-        texture->getSubImage2D(
-            0,
-            0,
-            size_.x,
-            size_.y,
-            PixelDataFormat::RGBA,
-            PixelDataType::UNSIGNED_BYTE,
-            out.data()
-        );
     }
 
     // Clears to kTrixelDistanceMaxDistance - 1 (= 65534) rather than

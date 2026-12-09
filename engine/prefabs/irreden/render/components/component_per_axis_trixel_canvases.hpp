@@ -115,83 +115,29 @@ struct PerAxisCanvasStore {
         /// @p size (the component's `size_`). One full-texture GPU readback:
         /// for probes and tests, never per frame.
         void readEntityIdCarriers(ivec2 size, std::vector<uvec2> &out) const {
-            out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
-            entityIds_.second->getSubImage2D(
-                0,
-                0,
-                size.x,
-                size.y,
-                PixelDataFormat::RG_INTEGER,
-                PixelDataType::UINT32,
-                out.data()
-            );
+            detail::readCanvasEntityIds(entityIds_.second, size, out);
         }
 
         /// This axis canvas's colours, row-major over @p size; the same
         /// probe-only readback discipline as `readEntityIdCarriers`.
         void readColors(ivec2 size, std::vector<Color> &out) const {
-            out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
-            colors_.second->getSubImage2D(
-                0,
-                0,
-                size.x,
-                size.y,
-                PixelDataFormat::RGBA,
-                PixelDataType::UNSIGNED_BYTE,
-                out.data()
-            );
+            detail::readCanvasColors(colors_.second, size, out);
         }
 
         void readDistances(ivec2 size, std::vector<int> &out) const {
-            out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
-            distances_.second->getSubImage2D(
-                0,
-                0,
-                size.x,
-                size.y,
-                PixelDataFormat::RED_INTEGER,
-                PixelDataType::INT32,
-                out.data()
-            );
+            detail::readCanvasDistances(distances_.second, size, out);
         }
 
         void readGlitchInputColors(ivec2 size, std::vector<Color> &out) const {
-            out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
-            glitchScratchColors_.second->getSubImage2D(
-                0,
-                0,
-                size.x,
-                size.y,
-                PixelDataFormat::RGBA,
-                PixelDataType::UNSIGNED_BYTE,
-                out.data()
-            );
+            detail::readCanvasColors(glitchScratchColors_.second, size, out);
         }
 
         void readGlitchHistoryColors(ivec2 size, std::vector<Color> &out) const {
-            out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
-            glitchHistoryColors_.second->getSubImage2D(
-                0,
-                0,
-                size.x,
-                size.y,
-                PixelDataFormat::RGBA,
-                PixelDataType::UNSIGNED_BYTE,
-                out.data()
-            );
+            detail::readCanvasColors(glitchHistoryColors_.second, size, out);
         }
 
         void readGlitchHistoryEntityIdCarriers(ivec2 size, std::vector<uvec2> &out) const {
-            out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
-            glitchHistoryEntityIds_.second->getSubImage2D(
-                0,
-                0,
-                size.x,
-                size.y,
-                PixelDataFormat::RG_INTEGER,
-                PixelDataType::UINT32,
-                out.data()
-            );
+            detail::readCanvasEntityIds(glitchHistoryEntityIds_.second, size, out);
         }
     };
 

@@ -14,6 +14,7 @@
 #include <irreden/ir_render.hpp>
 
 #include <irreden/render/texture.hpp>
+#include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
 #include <vector>
 
@@ -50,16 +51,7 @@ struct C_CanvasSunShadow {
     void readFactorsSynced(std::vector<Color> &out) const {
         IRRender::device()->finish();
         const uvec2 size = textureShadow_.second->getSize();
-        out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
-        textureShadow_.second->getSubImage2D(
-            0,
-            0,
-            size.x,
-            size.y,
-            PixelDataFormat::RGBA,
-            PixelDataType::UNSIGNED_BYTE,
-            out.data()
-        );
+        detail::readCanvasColors(textureShadow_.second, ivec2(size), out);
     }
 };
 
