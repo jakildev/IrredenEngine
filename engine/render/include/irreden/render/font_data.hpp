@@ -5,12 +5,15 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace IRRender {
+
+struct OutlineFontData;
 
 using FontId = std::uint32_t;
 inline constexpr FontId kInvalidFontId = 0;
@@ -37,8 +40,14 @@ struct FontStrike {
     std::vector<FontGlyph> glyphs_;
     std::unordered_map<char32_t, std::size_t> glyphMap_;
     std::vector<std::uint8_t> coverage_;
+    std::shared_ptr<const OutlineFontData> outline_;
+    std::uint32_t atlasId_ = 0;
+    std::uint64_t queuedSerial_ = 0;
+    std::size_t missingGlyphIndex_ = static_cast<std::size_t>(-1);
 
+    FontGlyph *glyph(char32_t codepoint);
     const FontGlyph *glyph(char32_t codepoint) const;
+    FontGlyph &missingGlyph();
     std::span<const std::uint8_t> bitmap(const FontGlyph &glyph) const;
 };
 
@@ -46,10 +55,19 @@ struct FontFamily {
     std::string name_;
     std::vector<FontStrike> strikes_;
     std::vector<std::string> fallback_;
+    std::vector<FontId> fallbackFonts_;
+    std::shared_ptr<const OutlineFontData> outline_;
 };
 
 std::expected<FontStrike, std::string>
 loadBdf(const std::filesystem::path &path, FontWeight weight = FontWeight::REGULAR);
+std::expected<std::shared_ptr<const OutlineFontData>, std::string>
+loadOutlineFont(const std::filesystem::path &path);
+std::expected<FontStrike, std::string> rasterizeOutlineStrike(
+    std::shared_ptr<const OutlineFontData> outline,
+    int pixelSize,
+    FontWeight weight = FontWeight::REGULAR
+);
 std::expected<FontFamily, std::string> loadFontFamily(const std::filesystem::path &path);
 
 } // namespace IRRender

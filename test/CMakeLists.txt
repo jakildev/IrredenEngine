@@ -125,6 +125,8 @@ add_executable(IrredenEngineTest
   render/entity_id_carrier_test.cpp
   render/fog_carrier_policy_test.cpp
   render/font_data_test.cpp
+  render/outline_font_test.cpp
+  render/font_fallback_test.cpp
   render/native_text_test.cpp
   render/font_maker_bdf_test.cpp
   render/font_maker_source_test.cpp
@@ -409,6 +411,7 @@ target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_RENDER_SHADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/src/shaders"
     IR_TEST_GPU_SHADER_DIR="${CMAKE_SOURCE_DIR}/test/render/shaders"
     IR_TEST_FONT_DATA_DIR="${CMAKE_SOURCE_DIR}/engine/data/fonts/irreden_mono"
+    IR_TEST_OUTLINE_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/proggy_clean"
     IR_TEST_MALFORMED_BDF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/malformed"
     IR_LUA_VOXEL_ASSET_PATH="${CMAKE_SOURCE_DIR}/assets/voxel/entities/rock.vxs"
     IR_FLOWER_PREFAB_PATH="${CMAKE_SOURCE_DIR}/assets/prefabs/flower.prefab.lua"

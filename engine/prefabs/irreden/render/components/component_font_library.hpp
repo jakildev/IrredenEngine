@@ -19,6 +19,8 @@ struct C_FontLibrary {
     // Non-zero at an atlas strike id whose every glyph is in `atlas_`.
     std::vector<std::uint8_t> residentStrikes_;
     IRRender::FontId builtinFont_ = IRRender::kInvalidFontId;
+    std::uint32_t nextStrikeId_ = 1;
+    std::uint64_t queueSerial_ = 1;
 
     void onDestroy() {
         atlas_.release();

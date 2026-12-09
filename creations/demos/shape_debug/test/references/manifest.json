@@ -249,6 +249,12 @@
       }
     },
     {
+      "name": "native_text_fallback",
+      "demo_args": ["--native-text-fallback"],
+      "shots": ["native_text_fallback"],
+      "capture_offset": 0
+    },
+    {
       "name": "voxel_text",
       "demo_args": ["--voxel-text-sample"],
       "shots": ["voxel_text_sample"],
