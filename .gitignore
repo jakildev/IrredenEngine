@@ -1,10 +1,3 @@
-user.bazelrc
-MODULE.bazel.lock
-bazel-IrredenEngine/
-bazel-bin/
-bazel-out/
-bazel-testlogs/
-
 # local build and tooling output
 build/
 build-*/
