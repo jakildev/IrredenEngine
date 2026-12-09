@@ -2,7 +2,9 @@
 
 import importlib.util
 import io
+import itertools
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,9 +48,11 @@ class LightVerifyCompletionTest(unittest.TestCase):
             + domain_line("light_boundary_d070", "BOUNDARY_DISCOUNTED", 0.5),
             "hover-sweep": "",
         }
+        self.capture_ids = itertools.count()
 
     def drive(self, *, token=CLEAN, rc=0, empty=False, omit_domains=False,
-              baselines=False, update=False, compare_results=None):
+              baselines=False, update=False, compare_results=None,
+              lose_first_frame=False):
         def run_pass(command, worktree, shots_dir, timeout):
             flag = next(flag for flag in lv.PASSES if f"--{flag}" in command)
             log = self.logs[flag]
@@ -59,12 +63,14 @@ class LightVerifyCompletionTest(unittest.TestCase):
             for index, label in enumerate(labels):
                 if not empty:
                     image = shots_dir / f"screenshot_{index:06d}.png"
-                    image.write_bytes(b"synthetic capture")
+                    image.write_bytes(f"capture {next(self.capture_ids)}".encode())
                     images.append(image)
                 if baselines:
                     reference = self.baselines / flag / f"{label}.png"
                     reference.parent.mkdir(parents=True, exist_ok=True)
                     reference.write_bytes(b"reference")
+            if lose_first_frame and images:
+                images[0].unlink()
             return rc, ("" if omit_domains else log) + token, images
 
         argv = ["--no-build"] + (["--update-baselines", "--force"] if update else [])
@@ -239,6 +245,47 @@ class LightVerifyCompletionTest(unittest.TestCase):
         summary = [line.split()[1] for line in out.splitlines()
                    if line.startswith("light-domain-matrix ")]
         self.assertEqual(summary, labels)
+
+    def test_compared_frames_survive_the_shared_directory_being_wiped(self):
+        shots_dir = self.exe.parent / lv.SCREENSHOT_SUBDIR
+        seen = []
+
+        def compare(image, reference, diff_out, thresholds, classify=False):
+            shutil.rmtree(shots_dir, ignore_errors=True)
+            seen.append(image.exists())
+            return {"pass": True}
+
+        result, _, _, compared = self.drive(baselines=True, compare_results=compare)
+        self.assertEqual((result, compared), (0, 6))
+        self.assertTrue(all(seen))
+
+    def test_a_concurrent_run_cannot_replace_this_runs_staged_frames(self):
+        lock = threading.Lock()
+        observed = {}
+
+        def compare(image, reference, diff_out, thresholds, classify=False):
+            with lock:
+                first = not observed
+                observed["claimed"] = True
+            if first:
+                observed["before"] = image.read_bytes()
+                observed["nested"] = lv.main(["--no-build"])
+                observed["after"] = image.read_bytes() if image.exists() else None
+            return {"pass": True}
+
+        result, _, _, compared = self.drive(baselines=True, compare_results=compare)
+        self.assertEqual((result, compared, observed["nested"]), (0, 12, 0))
+        self.assertEqual(observed["after"], observed["before"])
+        save_files = (self.exe.parent / lv.SCREENSHOT_SUBDIR).parent
+        self.assertEqual(list(save_files.glob("light_verify_frames-*")), [])
+
+    def test_a_frame_lost_before_staging_is_a_deterministic_failure(self):
+        result, out, err, compared = self.drive(baselines=True, lose_first_frame=True)
+        self.assertEqual(result, 1)
+        self.assertEqual(compared, 0)
+        self.assertNotIn("all checks PASS", out)
+        self.assertIn("captured frame(s) lost: screenshot_000000.png", out)
+        self.assertIn("vanished", err)
 
     def test_compare_error_stops_main(self):
         error_label = self.labels_by_pass()["light-domain-matrix"][1]
