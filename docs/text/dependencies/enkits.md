@@ -4,7 +4,7 @@
 -   **Found in modules:** IRJob
 -   **Package type:** Static library
 -   **Precompiled:** No
--   **Version:** v1.11 (SHA `6ffccbdb1000253d8d513dd7a5ae9226e5023a5c`)
+-   **Version:** v1.12 (SHA `0289cf6ffce86697e1f46cb4eeca1c946bffec71`)
 -   **License:** zlib
 -   **Url:** https://github.com/dougbinks/enkiTS
 -   **Source:** https://github.com/dougbinks/enkiTS
@@ -18,9 +18,9 @@
 
 ### Build Configuration
 -   Fetched at configure time via CMake `FetchContent` from `engine/job/third_party/enkiTS/`.
--   Default is the pinned v1.11 commit `6ffccbdb…`, fetched as a SHA256-checked GitHub source archive (no git history in `_deps`).
+-   Default is the pinned v1.12 commit `0289cf6f…`, fetched as a SHA256-checked GitHub source archive (no git history in `_deps`).
 -   Override at configure time via `-DIR_ENKITS_GIT_REF=<branch-or-tag>`, which shallow-clones that ref instead.
--   The wrapper forces `CXX_STANDARD 17` on the enkiTS target to avoid `std::is_pod` removal in C++23.
+-   Upstream's `enkiTS` target builds under the engine's C++23 standard and exports its public include path; the wrapper aliases it as `enkits`.
 
 ### Runtime Notes
 -   Worker count comes from `WorldConfig::worker_thread_count`, overridable per run with `--worker-threads` (`-1` = auto: `max(1, hardware_concurrency() - 2)`, capped to P-core count on Apple Silicon).
