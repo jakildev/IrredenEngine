@@ -23,9 +23,10 @@
 #include <irreden/math/sdf.hpp>
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -104,8 +105,12 @@ volatile float g_sink = 0.0f;
 int main(int argc, char** argv) {
     int iters = kDefaultIters;
     if (argc >= 2) {
-        iters = std::atoi(argv[1]);
-        if (iters <= 0) iters = kDefaultIters;
+        const char *arg = argv[1];
+        const char *argEnd = arg + std::strlen(arg);
+        const auto parsed = std::from_chars(arg, argEnd, iters);
+        if (parsed.ec != std::errc{} || parsed.ptr != argEnd || iters <= 0) {
+            iters = kDefaultIters;
+        }
     }
 
     const auto start = std::chrono::steady_clock::now();

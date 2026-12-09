@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -48,18 +52,60 @@ std::string placeholderFor(Type type, int listCount) {
     return "";
 }
 
+// Whole-token integer parse: rejects an empty token, a leading '+' or
+// whitespace, and trailing junk. std::from_chars is the strict primitive.
+bool parseIntStrict(const char *token, int &out) {
+    const char *end = token + std::strlen(token);
+    const auto result = std::from_chars(token, end, out);
+    return result.ec == std::errc{} && result.ptr == end && token != end;
+}
+
+// Whole-token float parse. Floating-point std::from_chars is unavailable on the
+// macOS deployment target, so this wraps std::strtof and requires the end
+// pointer to land on the terminator. Leading whitespace and '+' (which strtof
+// accepts), out-of-range values, and inf/nan are rejected to match the integer
+// form.
+bool parseFloatStrict(const char *token, float &out) {
+    if (token[0] == '\0' || token[0] == '+' ||
+        std::isspace(static_cast<unsigned char>(token[0])) != 0) {
+        return false;
+    }
+    char *end = nullptr;
+    errno = 0;
+    const float value = std::strtof(token, &end);
+    if (end == token || *end != '\0' || errno == ERANGE || !std::isfinite(value)) {
+        return false;
+    }
+    out = value;
+    return true;
+}
+
 // Parse exactly `count` comma-separated floats from an inline "--name=a,b,c"
-// value into `out`. Returns false when the token count doesn't match. A
-// trailing comma (e.g. "8,") parses its empty tail as 0.0 rather than being
-// rejected — count still matches, so this is accepted as malformed input
-// (mirrors the equivalent pre-existing ambiguity in the space-separated form).
-bool splitInlineFloatList(const std::string &value, int count, std::vector<float> &out) {
+// value into `out`. Returns false when the token count doesn't match. A piece
+// that is not a strict float (including the empty tail of "8,") stops the
+// parse, sets `pieceInvalid`, and is reported through `badPiece`.
+bool splitInlineFloatList(
+    const std::string &value,
+    int count,
+    std::vector<float> &out,
+    bool &pieceInvalid,
+    std::string &badPiece
+) {
     out.clear();
+    pieceInvalid = false;
+    badPiece.clear();
     std::size_t start = 0;
     while (start <= value.size()) {
         const std::size_t comma = value.find(',', start);
         const std::size_t end = comma == std::string::npos ? value.size() : comma;
-        out.push_back(static_cast<float>(std::atof(value.substr(start, end - start).c_str())));
+        const std::string piece = value.substr(start, end - start);
+        float parsed = 0.0f;
+        if (!parseFloatStrict(piece.c_str(), parsed)) {
+            pieceInvalid = true;
+            badPiece = piece;
+            return false;
+        }
+        out.push_back(parsed);
         if (comma == std::string::npos) {
             break;
         }
@@ -334,6 +380,17 @@ void Parser::parse(int argc, char **argv) {
             exitWithUsage(2);
         };
 
+        const auto rejectValue = [&](const char *expects, const char *got) {
+            std::fprintf(
+                stderr,
+                "Argument %s expects %s, got '%s'\n\n",
+                name.c_str(),
+                expects,
+                got
+            );
+            exitWithUsage(2);
+        };
+
         e->provided_ = true;
         switch (e->type_) {
         case Type::FLAG:
@@ -343,25 +400,35 @@ void Parser::parse(int argc, char **argv) {
             }
             e->boolValue_ = true;
             break;
-        case Type::INT:
-            e->intValue_ = std::atoi(valueFor("an integer value").c_str());
+        case Type::INT: {
+            const std::string token = valueFor("an integer value");
+            if (!parseIntStrict(token.c_str(), e->intValue_)) {
+                rejectValue("an integer value", token.c_str());
+            }
             break;
-        case Type::FLOAT:
-            e->floatValue_ = static_cast<float>(std::atof(valueFor("a float value").c_str()));
+        }
+        case Type::FLOAT: {
+            const std::string token = valueFor("a float value");
+            if (!parseFloatStrict(token.c_str(), e->floatValue_)) {
+                rejectValue("a float value", token.c_str());
+            }
             break;
+        }
         case Type::STRING:
             e->stringValue_ = valueFor("a value");
             break;
         case Type::OPTIONAL_INT:
-            // An inline value is taken verbatim; otherwise consume the next
-            // token only when it reads as a positive integer, leaving it for the
-            // loop otherwise (existing command lines are byte-identical; the bare
-            // default stays in intValue_).
+            // An inline value must be a strict integer. Otherwise consume the
+            // next token only when it fully parses as a positive integer,
+            // leaving it for the loop otherwise; the bare default stays in
+            // intValue_.
             if (hasInline) {
-                e->intValue_ = std::atoi(inlineValue.c_str());
+                if (!parseIntStrict(inlineValue.c_str(), e->intValue_)) {
+                    rejectValue("an integer value", inlineValue.c_str());
+                }
             } else if (i + 1 < argc) {
-                const int parsed = std::atoi(argv[i + 1]);
-                if (parsed > 0) {
+                int parsed = 0;
+                if (parseIntStrict(argv[i + 1], parsed) && parsed > 0) {
                     e->intValue_ = parsed;
                     ++i;
                 }
@@ -373,13 +440,25 @@ void Parser::parse(int argc, char **argv) {
             // few tokens (or a wrong inline count) is a hard parse error so a
             // malformed sweep can't silently run with zeroed values.
             if (hasInline) {
-                if (!splitInlineFloatList(inlineValue, e->listCount_, e->floatValues_)) {
-                    std::fprintf(
-                        stderr,
-                        "Argument %s expects %d comma-separated float values\n\n",
-                        name.c_str(),
-                        e->listCount_
-                    );
+                bool pieceInvalid = false;
+                std::string badPiece;
+                if (!splitInlineFloatList(
+                        inlineValue,
+                        e->listCount_,
+                        e->floatValues_,
+                        pieceInvalid,
+                        badPiece
+                    )) {
+                    if (pieceInvalid) {
+                        rejectValue("a float value", badPiece.c_str());
+                    } else {
+                        std::fprintf(
+                            stderr,
+                            "Argument %s expects %d comma-separated float values\n\n",
+                            name.c_str(),
+                            e->listCount_
+                        );
+                    }
                     exitWithUsage(2);
                 }
             } else {
@@ -393,8 +472,10 @@ void Parser::parse(int argc, char **argv) {
                         );
                         exitWithUsage(2);
                     }
-                    e->floatValues_[static_cast<std::size_t>(k)] =
-                        static_cast<float>(std::atof(argv[++i]));
+                    const char *token = argv[++i];
+                    if (!parseFloatStrict(token, e->floatValues_[static_cast<std::size_t>(k)])) {
+                        rejectValue("a float value", token);
+                    }
                 }
             }
             break;
