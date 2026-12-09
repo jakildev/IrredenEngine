@@ -27,18 +27,17 @@ Every prefab command specializes `IRCommand::Command<NAME>` with a static
 
 ## Adding a prefab command
 
-Five hand-listed sites, in order:
+Three maintained sites, in order:
 
-1. the `CommandNames` enum + `kCommandNameCount` in `command/ir_command_types.hpp`;
-2. the `kCommandInfo` row in `ir_command.hpp` (display name + description);
-3. the `Command<NAME>` specialization under `engine/prefabs/irreden/<domain>/commands/`;
-4. the `bindPrefabCommand` **and** `fireByName` cases in `src/ir_command.cpp`
-   (plus the `#include` of the new header);
-5. the `IR_BIND_CMD(name)` line in `engine/script/include/irreden/script/lua_command_bindings.hpp`.
+1. the `CommandNames` enum + `kCommandNameCount` in `command/ir_command_types.hpp`
+   and its `kCommandInfo` row in `ir_command.hpp`;
+2. the `Command<NAME>` specialization under `engine/prefabs/irreden/<domain>/commands/`;
+3. the `PrefabCommands` list in `ir_command.hpp` plus the specialization header
+   include in `src/ir_command.cpp`.
 
-Sites 1–2 are a compile error (`kCommandInfo` static_asserts); a missing
-site 4 logs at firing / registration time and asserts in debug when reached
-through a manifest; a missing site 5 resolves to nil in Lua.
+The enum/catalog pair is compile-checked by the `kCommandInfo` static_asserts.
+Lua command names, runtime binding, and direct firing are derived from the
+catalog and `PrefabCommands`.
 
 ## Default-binding manifests
 
@@ -65,9 +64,9 @@ creations pass overrides through `IRPrefab::Camera::registerStandardKeyboardComm
 - **The registration map is not the manifest.** Enumerate defaults via
   `IRCommand::suiteDefaults(Suite)` (reads the constexpr tables); ask what is
   bound *now* via `isButtonBound` (scans the live command list).
-- **A manifest row needs its `bindPrefabCommand` case first.** A row whose
-  command has no case makes `registerBindings` log an error and assert in
-  debug — deliberately loud, so a missing case can't silently thin a suite.
+- **A manifest row needs its `PrefabCommands` entry first.** A row whose
+  command is absent makes `registerBindings` log an error and assert in
+  debug — deliberately loud, so a missing entry can't silently thin a suite.
 
 Lua parity is `IRCommand.{Suite, suiteDefaults, registerSuite}` —
 `engine/script/CLAUDE.md` §"Commands and input".
@@ -136,11 +135,12 @@ by keys, widgets (`IRPrefab::Widget::bindAction`), Lua and `invokeAction`
 
 ## The command catalog (`kCommandInfo`)
 
-`ir_command.hpp` carries one `CommandInfo{name_, displayName_, description_}`
+`ir_command.hpp` carries one `CommandInfo{name_, id_, displayName_, description_}`
 row per `CommandNames` value, indexed by the enum value; two `static_assert`s
-make an enum value without its row a compile error. `createCommand<NAME>`
-forwards both strings, so every prefab command appears in the overlay fully
-described with no per-creation wiring.
+make an enum value without its row a compile error. The row macro stringizes
+`name_` into the stable Lua key `id_`. `createCommand<NAME>` forwards both
+display strings, so every prefab command appears in the overlay fully described
+with no per-creation wiring.
 
 Description conventions: the trixel font is uppercase-only, so spell
 descriptions in uppercase; one short clause (~40 chars) so a line fits the
