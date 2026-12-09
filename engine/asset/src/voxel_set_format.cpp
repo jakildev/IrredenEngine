@@ -130,27 +130,10 @@ void emitVoxelSetSidecar(
 
 // ---- Shared load/validate helpers --------------------------------------
 //
-// The chunk readers below share a few mechanical patterns: forwarding a
-// sub-read's error into the surrounding Result type, capping a corrupted
-// declared-count against bytes-remaining so a bogus varuint can't
-// pre-allocate gigabytes, decoding the 12 B VoxelRecord body, and
-// dispatching VRLE-preferred / VOXR-fallback load into a DenseVoxelSet.
-
-// Mirrors Rust's `?` — rebuild the source error in a different Result type
-// so a sub-read failure surfaces with the right outer type.
-template <typename TOut, typename TIn> Result<TOut> forwardError(Result<TIn> &source) {
-    return Result<TOut>::error(source.status_.code_, std::move(source.status_.message_));
-}
-
-template <typename TOut> Result<TOut> forwardError(BinaryStatus &source) {
-    return Result<TOut>::error(source.code_, std::move(source.message_));
-}
-
-// Cap a corrupted declared count to bytes-remaining so a malformed varuint
-// claiming billions of records can't pre-allocate that much.
-constexpr std::size_t cappedReserve(std::uint64_t requested, std::uint64_t cap) {
-    return static_cast<std::size_t>(requested < cap ? requested : cap);
-}
+// The chunk readers below share two mechanical patterns: decoding the
+// 12 B VoxelRecord body, and dispatching VRLE-preferred / VOXR-fallback
+// load into a DenseVoxelSet. Error forwarding and corrupt-count capping
+// use `forwardError` / `cappedCount` from binary_io.hpp.
 
 // Write the 12 B VoxelRecord body (matches VOXR / VRLE record layout —
 // `Color` is packed RGBA, then 4 × u8 fields, then u32 reserved).
@@ -308,7 +291,7 @@ readShapeGroupChunk(std::span<const std::uint8_t> body, const NameTable &diskSha
     if (!countR.ok())
         return forwardError<ShapeGroupLoadResult>(countR);
     ShapeGroupLoadResult out;
-    out.records_.reserve(cappedReserve(countR.value_, r.remaining()));
+    out.records_.reserve(cappedCount(countR.value_, r.remaining()));
 
     NameTable currentTable(buildCurrentShapeTypeNameTable());
 
@@ -482,7 +465,7 @@ readVoxelRecordsChunk(std::span<const std::uint8_t> body, std::size_t expectedCo
     }
     VoxelRecordsLoadResult out;
     out.recordVersion_ = verR.value_;
-    out.voxels_.reserve(cappedReserve(countR.value_, r.remaining() / kRecordBytes));
+    out.voxels_.reserve(cappedCount(countR.value_, r.remaining() / kRecordBytes));
     for (std::uint64_t i = 0; i < countR.value_; ++i) {
         auto vR = readVoxelRecordBody(r);
         if (!vR.ok())
@@ -624,7 +607,7 @@ Result<std::vector<LayerInfo>> readLayersChunk(std::span<const std::uint8_t> bod
     if (!countR.ok())
         return forwardError<std::vector<LayerInfo>>(countR);
     std::vector<LayerInfo> out;
-    out.reserve(cappedReserve(countR.value_, r.remaining()));
+    out.reserve(cappedCount(countR.value_, r.remaining()));
     for (std::uint64_t i = 0; i < countR.value_; ++i) {
         LayerInfo layer;
         auto nameR = r.readString();
@@ -636,7 +619,7 @@ Result<std::vector<LayerInfo>> readLayersChunk(std::span<const std::uint8_t> bod
             return forwardError<std::vector<LayerInfo>>(wordCountR);
         // Cap u64 word count by remaining bytes / 8 to defuse a corrupted
         // count that claims billions of words.
-        layer.bitmask_.reserve(cappedReserve(wordCountR.value_, r.remaining() / 8));
+        layer.bitmask_.reserve(cappedCount(wordCountR.value_, r.remaining() / 8));
         for (std::uint64_t w_i = 0; w_i < wordCountR.value_; ++w_i) {
             auto wordR = r.readU64();
             if (!wordR.ok())
@@ -673,7 +656,7 @@ readFramesChunk(std::span<const std::uint8_t> body, std::size_t voxelCount) {
     if (!frameCountR.ok())
         return forwardError<FramesLoadResult>(frameCountR);
     FramesLoadResult out;
-    out.frames_.reserve(cappedReserve(frameCountR.value_, r.remaining()));
+    out.frames_.reserve(cappedCount(frameCountR.value_, r.remaining()));
     for (std::uint64_t i = 0; i < frameCountR.value_; ++i) {
         auto frameIdxR = r.readU32();
         if (!frameIdxR.ok())
@@ -683,7 +666,7 @@ readFramesChunk(std::span<const std::uint8_t> body, std::size_t voxelCount) {
             return forwardError<FramesLoadResult>(offCountR);
         FramePose frame;
         frame.frameIndex_ = frameIdxR.value_;
-        frame.offsets_.reserve(cappedReserve(offCountR.value_, r.remaining() / kVec3Bytes));
+        frame.offsets_.reserve(cappedCount(offCountR.value_, r.remaining() / kVec3Bytes));
         for (std::uint64_t off_i = 0; off_i < offCountR.value_; ++off_i) {
             auto vR = IRMath::BinaryIO::readVec3(r);
             if (!vR.ok())
@@ -726,7 +709,7 @@ Result<std::vector<MetaEntry>> readMetaChunk(std::span<const std::uint8_t> body)
     if (!countR.ok())
         return forwardError<std::vector<MetaEntry>>(countR);
     std::vector<MetaEntry> out;
-    out.reserve(cappedReserve(countR.value_, r.remaining()));
+    out.reserve(cappedCount(countR.value_, r.remaining()));
     for (std::uint64_t i = 0; i < countR.value_; ++i) {
         MetaEntry entry;
         auto keyR = r.readString();
@@ -779,7 +762,7 @@ BinaryStatus loadVoxelRecordsIntoDense(
     if (const LoadedChunk *vrle = findChunk(chunks, kChunkTagVoxelRecordsRle)) {
         auto vR = readVoxelRecordsRleChunk(vrle->data_, expectedCount);
         if (!vR.ok()) {
-            return BinaryStatus::error(vR.status_.code_, std::move(vR.status_.message_));
+            return std::move(vR.status_);
         }
         target.recordVersion_ = vR.value_.recordVersion_;
         target.voxels_ = std::move(vR.value_.voxels_);
@@ -788,7 +771,7 @@ BinaryStatus loadVoxelRecordsIntoDense(
     if (const LoadedChunk *voxr = findChunk(chunks, kChunkTagVoxelRecords)) {
         auto vR = readVoxelRecordsChunk(voxr->data_, expectedCount);
         if (!vR.ok()) {
-            return BinaryStatus::error(vR.status_.code_, std::move(vR.status_.message_));
+            return std::move(vR.status_);
         }
         target.recordVersion_ = vR.value_.recordVersion_;
         target.voxels_ = std::move(vR.value_.voxels_);
@@ -821,14 +804,14 @@ BinaryStatus loadOptionalDenseChunks(
     if (const LoadedChunk *layr = findChunk(chunks, kChunkTagLayers)) {
         auto lR = readLayersChunk(layr->data_);
         if (!lR.ok()) {
-            return BinaryStatus::error(lR.status_.code_, std::move(lR.status_.message_));
+            return std::move(lR.status_);
         }
         target.layers_ = std::move(lR.value_);
     }
     if (const LoadedChunk *fram = findChunk(chunks, kChunkTagFrames)) {
         auto fR = readFramesChunk(fram->data_, expectedCount);
         if (!fR.ok()) {
-            return BinaryStatus::error(fR.status_.code_, std::move(fR.status_.message_));
+            return std::move(fR.status_);
         }
         target.frames_ = std::move(fR.value_.frames_);
         skippedFrames = fR.value_.skippedFrames_;
@@ -836,7 +819,7 @@ BinaryStatus loadOptionalDenseChunks(
     if (const LoadedChunk *meta = findChunk(chunks, kChunkTagMeta)) {
         auto mR = readMetaChunk(meta->data_);
         if (!mR.ok()) {
-            return BinaryStatus::error(mR.status_.code_, std::move(mR.status_.message_));
+            return std::move(mR.status_);
         }
         target.meta_ = std::move(mR.value_);
     }

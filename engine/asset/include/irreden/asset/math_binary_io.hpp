@@ -22,26 +22,20 @@ inline void writeIVec2(IRAsset::BinaryWriter &w, const IRMath::ivec2 &v) {
 inline IRAsset::Result<IRMath::vec2> readVec2(IRAsset::BinaryReader &r) {
     auto x = r.readF32();
     if (!x.ok())
-        return IRAsset::Result<IRMath::vec2>::error(x.status_.code_, std::move(x.status_.message_));
+        return IRAsset::forwardError<IRMath::vec2>(x);
     auto y = r.readF32();
     if (!y.ok())
-        return IRAsset::Result<IRMath::vec2>::error(y.status_.code_, std::move(y.status_.message_));
+        return IRAsset::forwardError<IRMath::vec2>(y);
     return IRAsset::Result<IRMath::vec2>::success(IRMath::vec2(x.value_, y.value_));
 }
 
 inline IRAsset::Result<IRMath::ivec2> readIVec2(IRAsset::BinaryReader &r) {
     auto x = r.readI32();
     if (!x.ok())
-        return IRAsset::Result<IRMath::ivec2>::error(
-            x.status_.code_,
-            std::move(x.status_.message_)
-        );
+        return IRAsset::forwardError<IRMath::ivec2>(x);
     auto y = r.readI32();
     if (!y.ok())
-        return IRAsset::Result<IRMath::ivec2>::error(
-            y.status_.code_,
-            std::move(y.status_.message_)
-        );
+        return IRAsset::forwardError<IRMath::ivec2>(y);
     return IRAsset::Result<IRMath::ivec2>::success(IRMath::ivec2(x.value_, y.value_));
 }
 
@@ -61,29 +55,29 @@ inline void writeVec4(IRAsset::BinaryWriter &w, const IRMath::vec4 &v) {
 inline IRAsset::Result<IRMath::vec3> readVec3(IRAsset::BinaryReader &r) {
     auto x = r.readF32();
     if (!x.ok())
-        return IRAsset::Result<IRMath::vec3>::error(x.status_.code_, std::move(x.status_.message_));
+        return IRAsset::forwardError<IRMath::vec3>(x);
     auto y = r.readF32();
     if (!y.ok())
-        return IRAsset::Result<IRMath::vec3>::error(y.status_.code_, std::move(y.status_.message_));
+        return IRAsset::forwardError<IRMath::vec3>(y);
     auto z = r.readF32();
     if (!z.ok())
-        return IRAsset::Result<IRMath::vec3>::error(z.status_.code_, std::move(z.status_.message_));
+        return IRAsset::forwardError<IRMath::vec3>(z);
     return IRAsset::Result<IRMath::vec3>::success(IRMath::vec3(x.value_, y.value_, z.value_));
 }
 
 inline IRAsset::Result<IRMath::vec4> readVec4(IRAsset::BinaryReader &r) {
     auto x = r.readF32();
     if (!x.ok())
-        return IRAsset::Result<IRMath::vec4>::error(x.status_.code_, std::move(x.status_.message_));
+        return IRAsset::forwardError<IRMath::vec4>(x);
     auto y = r.readF32();
     if (!y.ok())
-        return IRAsset::Result<IRMath::vec4>::error(y.status_.code_, std::move(y.status_.message_));
+        return IRAsset::forwardError<IRMath::vec4>(y);
     auto z = r.readF32();
     if (!z.ok())
-        return IRAsset::Result<IRMath::vec4>::error(z.status_.code_, std::move(z.status_.message_));
+        return IRAsset::forwardError<IRMath::vec4>(z);
     auto w = r.readF32();
     if (!w.ok())
-        return IRAsset::Result<IRMath::vec4>::error(w.status_.code_, std::move(w.status_.message_));
+        return IRAsset::forwardError<IRMath::vec4>(w);
     return IRAsset::Result<IRMath::vec4>::success(
         IRMath::vec4(x.value_, y.value_, z.value_, w.value_)
     );

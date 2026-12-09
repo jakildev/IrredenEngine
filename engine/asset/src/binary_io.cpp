@@ -31,7 +31,7 @@ template <typename T> inline Result<T> readLE(BinaryReader &r) {
     static_assert(std::is_integral_v<T>);
     std::uint8_t bytes[sizeof(T)];
     if (auto st = r.readBytes(bytes, sizeof(T)); !st.ok()) {
-        return Result<T>::error(st.code_, std::move(st.message_));
+        return forwardError<T>(st);
     }
     std::uint64_t v = 0;
     for (std::size_t i = 0; i < sizeof(T); ++i) {
@@ -185,7 +185,7 @@ void MemoryBinaryWriter::seek(std::uint64_t pos) {
 Result<std::uint8_t> BinaryReader::readU8() {
     std::uint8_t v = 0;
     if (auto st = readBytes(&v, 1); !st.ok()) {
-        return Result<std::uint8_t>::error(st.code_, std::move(st.message_));
+        return forwardError<std::uint8_t>(st);
     }
     return Result<std::uint8_t>::success(v);
 }
@@ -201,42 +201,42 @@ Result<std::uint64_t> BinaryReader::readU64() {
 Result<std::int8_t> BinaryReader::readI8() {
     auto r = readU8();
     if (!r.ok()) {
-        return Result<std::int8_t>::error(r.status_.code_, std::move(r.status_.message_));
+        return forwardError<std::int8_t>(r);
     }
     return Result<std::int8_t>::success(static_cast<std::int8_t>(r.value_));
 }
 Result<std::int16_t> BinaryReader::readI16() {
     auto r = readU16();
     if (!r.ok()) {
-        return Result<std::int16_t>::error(r.status_.code_, std::move(r.status_.message_));
+        return forwardError<std::int16_t>(r);
     }
     return Result<std::int16_t>::success(static_cast<std::int16_t>(r.value_));
 }
 Result<std::int32_t> BinaryReader::readI32() {
     auto r = readU32();
     if (!r.ok()) {
-        return Result<std::int32_t>::error(r.status_.code_, std::move(r.status_.message_));
+        return forwardError<std::int32_t>(r);
     }
     return Result<std::int32_t>::success(static_cast<std::int32_t>(r.value_));
 }
 Result<std::int64_t> BinaryReader::readI64() {
     auto r = readU64();
     if (!r.ok()) {
-        return Result<std::int64_t>::error(r.status_.code_, std::move(r.status_.message_));
+        return forwardError<std::int64_t>(r);
     }
     return Result<std::int64_t>::success(static_cast<std::int64_t>(r.value_));
 }
 Result<float> BinaryReader::readF32() {
     auto r = readU32();
     if (!r.ok()) {
-        return Result<float>::error(r.status_.code_, std::move(r.status_.message_));
+        return forwardError<float>(r);
     }
     return Result<float>::success(std::bit_cast<float>(r.value_));
 }
 Result<double> BinaryReader::readF64() {
     auto r = readU64();
     if (!r.ok()) {
-        return Result<double>::error(r.status_.code_, std::move(r.status_.message_));
+        return forwardError<double>(r);
     }
     return Result<double>::success(std::bit_cast<double>(r.value_));
 }
@@ -244,7 +244,7 @@ Result<double> BinaryReader::readF64() {
 Result<std::array<char, 4>> BinaryReader::readTag() {
     std::array<char, 4> tag{};
     if (auto st = readBytes(tag.data(), 4); !st.ok()) {
-        return Result<std::array<char, 4>>::error(st.code_, std::move(st.message_));
+        return forwardError<std::array<char, 4>>(st);
     }
     return Result<std::array<char, 4>>::success(tag);
 }
@@ -287,7 +287,7 @@ Result<std::uint64_t> BinaryReader::readVarUInt() {
 Result<std::string> BinaryReader::readString() {
     auto lenR = readVarUInt();
     if (!lenR.ok()) {
-        return Result<std::string>::error(lenR.status_.code_, std::move(lenR.status_.message_));
+        return forwardError<std::string>(lenR);
     }
     if (lenR.value_ > remaining()) {
         return Result<std::string>::error(
@@ -299,7 +299,7 @@ Result<std::string> BinaryReader::readString() {
     std::string out(static_cast<std::size_t>(lenR.value_), '\0');
     if (lenR.value_ > 0) {
         if (auto st = readBytes(out.data(), static_cast<std::size_t>(lenR.value_)); !st.ok()) {
-            return Result<std::string>::error(st.code_, std::move(st.message_));
+            return forwardError<std::string>(st);
         }
     }
     return Result<std::string>::success(std::move(out));

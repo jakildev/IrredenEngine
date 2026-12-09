@@ -38,16 +38,13 @@ Result<Rig> decodeJntsChunk(const LoadedChunk &chunk, const std::string &sourceN
     Rig rig;
     auto countR = r.readVarUInt();
     if (!countR.ok()) {
-        return Result<Rig>::error(countR.status_.code_, std::move(countR.status_.message_));
+        return forwardError<Rig>(countR);
     }
-    // Cap the upfront reserve to the remaining bytes so a corrupted
-    // jointCount claiming billions of joints can't pre-allocate.
-    const std::uint64_t cap = r.remaining();
-    rig.joints_.reserve(static_cast<std::size_t>(countR.value_ < cap ? countR.value_ : cap));
+    rig.joints_.reserve(cappedCount(countR.value_, r.remaining()));
     for (std::uint64_t i = 0; i < countR.value_; ++i) {
         auto verR = r.readU16();
         if (!verR.ok()) {
-            return Result<Rig>::error(verR.status_.code_, std::move(verR.status_.message_));
+            return forwardError<Rig>(verR);
         }
         if (verR.value_ > kJointRecordVersion) {
             return Result<Rig>::error(
@@ -59,20 +56,20 @@ Result<Rig> decodeJntsChunk(const LoadedChunk &chunk, const std::string &sourceN
         RigJoint joint;
         auto rot = IRMath::BinaryIO::readVec4(r);
         if (!rot.ok())
-            return Result<Rig>::error(rot.status_.code_, std::move(rot.status_.message_));
+            return forwardError<Rig>(rot);
         joint.rotation_ = rot.value_;
         auto tra = IRMath::BinaryIO::readVec4(r);
         if (!tra.ok())
-            return Result<Rig>::error(tra.status_.code_, std::move(tra.status_.message_));
+            return forwardError<Rig>(tra);
         joint.translation_ = tra.value_;
         auto parent = r.readU32();
         if (!parent.ok()) {
-            return Result<Rig>::error(parent.status_.code_, std::move(parent.status_.message_));
+            return forwardError<Rig>(parent);
         }
         joint.parentIndex_ = parent.value_;
         auto nm = r.readString();
         if (!nm.ok())
-            return Result<Rig>::error(nm.status_.code_, std::move(nm.status_.message_));
+            return forwardError<Rig>(nm);
         joint.name_ = std::move(nm.value_);
         rig.joints_.push_back(std::move(joint));
     }
@@ -98,14 +95,13 @@ BinaryStatus decodeBindChunk(const LoadedChunk &chunk, const std::string &source
     MemoryBinaryReader r(chunk.data_.data(), chunk.data_.size(), sourceName + ":BIND");
     auto countR = r.readVarUInt();
     if (!countR.ok()) {
-        return BinaryStatus::error(countR.status_.code_, std::move(countR.status_.message_));
+        return std::move(countR.status_);
     }
-    const std::uint64_t cap = r.remaining();
-    outRig.bindPoints_.reserve(static_cast<std::size_t>(countR.value_ < cap ? countR.value_ : cap));
+    outRig.bindPoints_.reserve(cappedCount(countR.value_, r.remaining()));
     for (std::uint64_t i = 0; i < countR.value_; ++i) {
         auto verR = r.readU16();
         if (!verR.ok()) {
-            return BinaryStatus::error(verR.status_.code_, std::move(verR.status_.message_));
+            return std::move(verR.status_);
         }
         if (verR.value_ > RigBindPoint::kSaveVersion) {
             return BinaryStatus::error(
@@ -117,20 +113,20 @@ BinaryStatus decodeBindChunk(const LoadedChunk &chunk, const std::string &source
         RigBindPoint bp;
         auto boneR = r.readU32();
         if (!boneR.ok()) {
-            return BinaryStatus::error(boneR.status_.code_, std::move(boneR.status_.message_));
+            return std::move(boneR.status_);
         }
         bp.boneId_ = boneR.value_;
         auto off = IRMath::BinaryIO::readVec3(r);
         if (!off.ok())
-            return BinaryStatus::error(off.status_.code_, std::move(off.status_.message_));
+            return std::move(off.status_);
         bp.offset_ = off.value_;
         auto rot = IRMath::BinaryIO::readVec4(r);
         if (!rot.ok())
-            return BinaryStatus::error(rot.status_.code_, std::move(rot.status_.message_));
+            return std::move(rot.status_);
         bp.rotation_ = rot.value_;
         auto nm = r.readString();
         if (!nm.ok())
-            return BinaryStatus::error(nm.status_.code_, std::move(nm.status_.message_));
+            return std::move(nm.status_);
         bp.name_ = std::move(nm.value_);
         outRig.bindPoints_.push_back(std::move(bp));
     }
@@ -203,7 +199,7 @@ Result<Rig> readRig(BinaryReader &r) {
     AssetHeader header{};
     auto chunksR = readChunks(r, kRigMagic, kRigFormatVersion, &header);
     if (!chunksR.ok()) {
-        return Result<Rig>::error(chunksR.status_.code_, std::move(chunksR.status_.message_));
+        return forwardError<Rig>(chunksR);
     }
     const LoadedChunk *jnts = findChunk(chunksR.value_, kJntsTag);
     if (!jnts) {
@@ -219,7 +215,7 @@ Result<Rig> readRig(BinaryReader &r) {
     const LoadedChunk *bind = findChunk(chunksR.value_, kBindTag);
     if (bind) {
         if (auto st = decodeBindChunk(*bind, r.sourceName(), rigR.value_); !st.ok()) {
-            return Result<Rig>::error(st.code_, std::move(st.message_));
+            return forwardError<Rig>(st);
         }
     }
     return rigR;

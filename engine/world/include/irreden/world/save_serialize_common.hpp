@@ -216,7 +216,7 @@ template <typename Map> IRAsset::BinaryStatus readStringMap(IRAsset::BinaryReade
     do {                                                                                           \
         auto irSaveField = (readExpr);                                                             \
         if (!irSaveField.ok()) {                                                                   \
-            return Res::error(irSaveField.status_.code_, std::move(irSaveField.status_.message_)); \
+            return IRAsset::forwardError<typename Res::ValueType>(irSaveField);                    \
         }                                                                                          \
         (target) = std::move(irSaveField.value_);                                                  \
     } while (false)
@@ -227,7 +227,7 @@ template <typename Map> IRAsset::BinaryStatus readStringMap(IRAsset::BinaryReade
     do {                                                                                           \
         auto irSaveField = (readExpr);                                                             \
         if (!irSaveField.ok()) {                                                                   \
-            return Res::error(irSaveField.status_.code_, std::move(irSaveField.status_.message_)); \
+            return IRAsset::forwardError<typename Res::ValueType>(irSaveField);                    \
         }                                                                                          \
         (target) = irSaveField.value_ != 0;                                                        \
     } while (false)
@@ -239,7 +239,7 @@ template <typename Map> IRAsset::BinaryStatus readStringMap(IRAsset::BinaryReade
     do {                                                                                           \
         IRAsset::BinaryStatus irSaveStatus = (statusExpr);                                         \
         if (!irSaveStatus.ok()) {                                                                  \
-            return Res::error(irSaveStatus.code_, std::move(irSaveStatus.message_));               \
+            return IRAsset::forwardError<typename Res::ValueType>(irSaveStatus);                   \
         }                                                                                          \
     } while (false)
 

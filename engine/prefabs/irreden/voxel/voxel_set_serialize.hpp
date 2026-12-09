@@ -113,37 +113,37 @@ template <> struct SaveSerialize<IRComponents::C_VoxelSetNew> {
 
         IRAsset::Result<std::int32_t> sx = r.readI32();
         if (!sx.ok()) {
-            return Res::error(sx.status_.code_, std::move(sx.status_.message_));
+            return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(sx);
         }
         IRAsset::Result<std::int32_t> sy = r.readI32();
         if (!sy.ok()) {
-            return Res::error(sy.status_.code_, std::move(sy.status_.message_));
+            return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(sy);
         }
         IRAsset::Result<std::int32_t> sz = r.readI32();
         if (!sz.ok()) {
-            return Res::error(sz.status_.code_, std::move(sz.status_.message_));
+            return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(sz);
         }
         IRAsset::Result<std::int32_t> bx = r.readI32();
         if (!bx.ok()) {
-            return Res::error(bx.status_.code_, std::move(bx.status_.message_));
+            return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(bx);
         }
         IRAsset::Result<std::int32_t> by = r.readI32();
         if (!by.ok()) {
-            return Res::error(by.status_.code_, std::move(by.status_.message_));
+            return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(by);
         }
         IRAsset::Result<std::int32_t> bz = r.readI32();
         if (!bz.ok()) {
-            return Res::error(bz.status_.code_, std::move(bz.status_.message_));
+            return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(bz);
         }
         IRAsset::Result<std::uint64_t> canvas = r.readU64();
         if (!canvas.ok()) {
-            return Res::error(canvas.status_.code_, std::move(canvas.status_.message_));
+            return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(canvas);
         }
         IRComponents::EntityAnchor anchor = IRComponents::EntityAnchor::CORNER;
         if (version >= 2u) {
             IRAsset::Result<std::uint8_t> rawAnchor = r.readU8();
             if (!rawAnchor.ok()) {
-                return Res::error(rawAnchor.status_.code_, std::move(rawAnchor.status_.message_));
+                return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(rawAnchor);
             }
             // Range-check before the cast — a corrupt or hand-edited byte must
             // not become an out-of-range enum that `anchorOffset` then reads as
@@ -163,7 +163,7 @@ template <> struct SaveSerialize<IRComponents::C_VoxelSetNew> {
         if (version >= 3u) {
             IRAsset::Result<std::uint8_t> rawLodMin = r.readU8();
             if (!rawLodMin.ok()) {
-                return Res::error(rawLodMin.status_.code_, std::move(rawLodMin.status_.message_));
+                return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(rawLodMin);
             }
             if (rawLodMin.value_ > static_cast<std::uint8_t>(IRRender::LodLevel::LOD_4)) {
                 return Res::error(
@@ -175,7 +175,7 @@ template <> struct SaveSerialize<IRComponents::C_VoxelSetNew> {
 
             IRAsset::Result<std::uint8_t> rawLodMax = r.readU8();
             if (!rawLodMax.ok()) {
-                return Res::error(rawLodMax.status_.code_, std::move(rawLodMax.status_.message_));
+                return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(rawLodMax);
             }
             if (rawLodMax.value_ > static_cast<std::uint8_t>(IRRender::LodLevel::LOD_4)) {
                 return Res::error(
@@ -188,14 +188,14 @@ template <> struct SaveSerialize<IRComponents::C_VoxelSetNew> {
 
         IRAsset::Result<std::uint64_t> count = r.readVarUInt();
         if (!count.ok()) {
-            return Res::error(count.status_.code_, std::move(count.status_.message_));
+            return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(count);
         }
 
         std::vector<IRComponents::C_Voxel> voxels(count.value_);
         for (std::uint64_t i = 0; i < count.value_; ++i) {
             IRAsset::BinaryStatus status = r.readBytes(&voxels[i], sizeof(IRComponents::C_Voxel));
             if (!status.ok()) {
-                return Res::error(status.code_, std::move(status.message_));
+                return IRAsset::forwardError<IRComponents::C_VoxelSetNew>(status);
             }
         }
 

@@ -32,8 +32,7 @@
 ///                  // read exactly the v1 layout; default the appended field
 ///                  IRAsset::Result<float> vel = r.readF32();
 ///                  if (!vel.ok())
-///                      return IRAsset::Result<C_Foo>::error(vel.status_.code_,
-///                                                           vel.status_.message_);
+///                      return IRAsset::forwardError<C_Foo>(vel);
 ///                  return IRAsset::Result<C_Foo>::success(C_Foo{vel.value_, 0.0f});
 ///              }},
 ///         };
