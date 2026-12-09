@@ -7,7 +7,8 @@ MinGW GCC, and macOS Apple clang. Measured at `master` e94ff3913 on
 
 ## 1. Result
 
-**70 of the 115 matrix rows are usable on all three hosts; 45 are blocked.**
+**70 of the 115 matrix rows are usable on all three hosts; 43 are blocked,
+and 2 compile everywhere but are not portable as written (`CAUTION`).**
 11 of the usable rows are already proven, at least in part, by engine code
 every host builds. The other 59 rest on probes alone.
 
@@ -112,7 +113,9 @@ verdict blames Linux, because gcc 13 is the same library on both.
 Verdict `USABLE` means every toolchain above passed. `BLOCKED: <hosts>`
 names the hosts that fail; the bracket says whether GCC 14.2 (what Ubuntu
 24.04 offers as `g++-14`; the 14.2 version is from memory, not checked) or
-upstream LLVM 22 would change the answer.
+upstream LLVM 22 would change the answer. `CAUTION: <reason>` means every
+toolchain passed, but the feature is not portable as written; section 4d
+gives the reason for each of the two rows.
 
 ### C++20 language
 
@@ -168,11 +171,11 @@ upstream LLVM 22 would change the answer.
 | `std::atomic<float>::fetch_add` | yes: probed-remote (run) | yes: probed-proxy (run) | yes: probed (run) | USABLE | 0 (`std::atomic<float>` itself is in tree, load/store only) |
 | `std::osyncstream` | yes: probed-remote (run) | yes: probed-proxy (run) | NO: probed, not in the library | BLOCKED: macOS (upstream LLVM 22: NO) | 0 |
 | `std::is_layout_compatible`, `std::is_pointer_interconvertible_base_of` | yes: probed-remote (syntax) | yes: probed-proxy (syntax) | NO: probed, not in the library | BLOCKED: macOS (upstream LLVM 22: NO) | 0 |
-| `std::from_chars` for `float` / `double` | yes: probed-remote (run) | yes: probed-proxy (run) | yes: probed (run) | BLOCKED (doubtful): macOS | 0 for floats (9 integer `from_chars`/`to_chars` hits / 7 files) — creations/editors/voxel_editor/component_records.hpp:92 uses `strtof` and says libc++ ships none — passes on the macOS host only because the default deployment target is 26.5: libc++ marks it `introduced in macOS 26.0` and `-mmacosx-version-min=15.0` is a hard error (probed) |
+| `std::from_chars` for `float` / `double` | yes: probed-remote (run) | yes: probed-proxy (run) | yes: probed (run) | CAUTION: macOS deployment target (section 4d) | 0 for floats (9 integer `from_chars`/`to_chars` hits / 7 files) — creations/editors/voxel_editor/component_records.hpp:92 uses `strtof` and says libc++ ships none — passes on the macOS host only because the default deployment target is 26.5: libc++ marks it `introduced in macOS 26.0` and `-mmacosx-version-min=15.0` is a hard error (probed) |
 | `std::to_chars` for `float` / `double` | yes: probed-remote (run) | yes: probed-proxy (run) | yes: probed (run) | USABLE | 0 for floats |
 | Parallel algorithms (`<execution>`, `std::execution::par`) | yes: probed-remote (run) | yes: probed-proxy (run) | NO: probed, not in the library | BLOCKED: macOS (upstream LLVM 22: NO) | 0 |
 | `std::pmr` (`monotonic_buffer_resource`, `pmr::vector`) | yes: probed-remote (run) | yes: probed-proxy (run) | yes: probed (run) | USABLE | 0 |
-| `std::hardware_destructive_interference_size` | yes: probed-remote (syntax) | yes: probed-proxy (syntax) | yes: probed (syntax) | BLOCKED (doubtful): macOS | 0 — 7 literal `alignas(64)` sites in 4 files — compiles everywhere, but the value is 256 on the arm64 macOS host and 64 on gcc x86-64 (probed), so a type aligned with it has a different layout per host |
+| `std::hardware_destructive_interference_size` | yes: probed-remote (syntax) | yes: probed-proxy (syntax) | yes: probed (syntax) | CAUTION: value and layout differ per host (section 4d) | 0 — 7 literal `alignas(64)` sites in 4 files — compiles everywhere, but the value is 256 on the arm64 macOS host and 64 on gcc x86-64 (probed), so a type aligned with it has a different layout per host |
 
 ### C++23 language
 
@@ -325,7 +328,7 @@ trip rather than a broken host.
   with `-lstdc++_libbacktrace` on 13.3 and `-lstdc++exp` on 14.2 (both
   probed). MinGW gcc 15.2 and 16.2 do not declare the type at all.
 
-### 4d. Passes everywhere, still not safe (2 rows)
+### 4d. Passes everywhere, still not safe (2 `CAUTION` rows)
 
 - `std::from_chars` for `float` / `double`: passes on the macOS host only
   because the default deployment target is 26.5: libc++ marks it
