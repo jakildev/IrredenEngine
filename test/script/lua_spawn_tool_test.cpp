@@ -5,12 +5,12 @@
 
 #include "../common/env_var.hpp"
 #include "../common/executable_file.hpp"
+#include "../common/wait_for.hpp"
 
 #include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
-#include <thread>
 
 namespace {
 
@@ -69,13 +69,17 @@ TEST_F(LuaSpawnToolTest, ExposesHandleLifecycleAndRejectsAStaleHandle) {
     ASSERT_TRUE(result.valid()) << sol::error(result).what();
 
     std::optional<int> exit;
-    for (int attempt = 0; attempt < 100 && !exit.has_value(); ++attempt) {
+    const bool exited = IRTest::waitFor([&]() {
         result =
             m_lua.lua().safe_script("first:poll(); return first:exit()", sol::script_pass_on_error);
-        ASSERT_TRUE(result.valid()) << sol::error(result).what();
+        if (!result.valid()) {
+            return true;
+        }
         exit = result.get<std::optional<int>>();
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+        return exit.has_value();
+    });
+    ASSERT_TRUE(result.valid()) << sol::error(result).what();
+    ASSERT_TRUE(exited);
     ASSERT_EQ(exit, 0);
 
     result = m_lua.lua().safe_script(
