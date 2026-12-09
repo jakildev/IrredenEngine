@@ -49,7 +49,8 @@
 
 namespace {
 
-enum class FieldType { INT32, FLOAT, BOOL, STRING, VEC3, IVEC3 };
+using IRLuaCodegen::cppTypeForFieldType;
+using IRLuaCodegen::FieldType;
 
 struct Field {
     std::string name_;
@@ -87,30 +88,6 @@ struct Capture {
 [[noreturn]] void schemaError(sol::this_state, const std::string &message) {
     std::cerr << message << "\n";
     throw std::runtime_error(message);
-}
-
-const char *fieldTypeName(FieldType t) {
-    switch (t) {
-        case FieldType::INT32: return "int32";
-        case FieldType::FLOAT: return "float";
-        case FieldType::BOOL: return "bool";
-        case FieldType::STRING: return "string";
-        case FieldType::VEC3: return "vec3";
-        case FieldType::IVEC3: return "ivec3";
-    }
-    return "?";
-}
-
-const char *fieldCppType(FieldType t) {
-    switch (t) {
-        case FieldType::INT32: return "std::int32_t";
-        case FieldType::FLOAT: return "float";
-        case FieldType::BOOL: return "bool";
-        case FieldType::STRING: return "std::string";
-        case FieldType::VEC3: return "IRMath::vec3";
-        case FieldType::IVEC3: return "IRMath::ivec3";
-    }
-    return "?";
 }
 
 std::string escapeStringLiteral(std::string_view s) {
@@ -275,7 +252,7 @@ void emitAttachFieldRead(std::ostream &os, const Field &f, const char *indent) {
         os << indent << "}\n";
         return;
     }
-    const std::string cppType = fieldCppType(f.type_);
+    const std::string cppType = cppTypeForFieldType(f.type_);
     os << indent << "if (sol::optional<" << cppType << "> v = fields->get<sol::optional<"
        << cppType << ">>(" << key << ")) {\n";
     os << indent << "    value." << f.name_ << "_ = *v;\n";
@@ -797,17 +774,7 @@ toComponentSchemas(const std::vector<Component> &comps) {
         s.sourceFile_ = c.sourceFile_;
         s.fields_.reserve(c.fields_.size());
         for (const auto &f : c.fields_) {
-            IRLuaCodegen::ComponentField sf;
-            sf.name_ = f.name_;
-            switch (f.type_) {
-                case FieldType::INT32:  sf.type_ = IRLuaCodegen::FieldType::INT32; break;
-                case FieldType::FLOAT:  sf.type_ = IRLuaCodegen::FieldType::FLOAT; break;
-                case FieldType::BOOL:   sf.type_ = IRLuaCodegen::FieldType::BOOL; break;
-                case FieldType::STRING: sf.type_ = IRLuaCodegen::FieldType::STRING; break;
-                case FieldType::VEC3:   sf.type_ = IRLuaCodegen::FieldType::VEC3; break;
-                case FieldType::IVEC3:  sf.type_ = IRLuaCodegen::FieldType::IVEC3; break;
-            }
-            s.fields_.push_back(std::move(sf));
+            s.fields_.push_back({f.name_, f.type_});
         }
         out.push_back(std::move(s));
     }
@@ -934,7 +901,7 @@ void writeOutput(
         os << "// From " << c.sourceFile_ << "\n";
         os << "struct " << structName << " {\n";
         for (const auto &f : c.fields_) {
-            os << "    " << fieldCppType(f.type_) << " " << f.name_ << "_ = "
+            os << "    " << cppTypeForFieldType(f.type_) << " " << f.name_ << "_ = "
                << renderDefaultLiteral(f) << ";\n";
         }
         os << "\n";
@@ -945,7 +912,7 @@ void writeOutput(
             os << "    " << structName << "(";
             for (size_t i = 0; i < c.fields_.size(); ++i) {
                 if (i) os << ", ";
-                os << fieldCppType(c.fields_[i].type_) << " " << c.fields_[i].name_;
+                os << cppTypeForFieldType(c.fields_[i].type_) << " " << c.fields_[i].name_;
             }
             os << ")\n";
             for (size_t i = 0; i < c.fields_.size(); ++i) {
@@ -980,7 +947,7 @@ void writeOutput(
             os << ", " << structName << "(";
             for (size_t i = 0; i < c.fields_.size(); ++i) {
                 if (i) os << ", ";
-                os << fieldCppType(c.fields_[i].type_);
+                os << cppTypeForFieldType(c.fields_[i].type_);
             }
             os << ")";
         }

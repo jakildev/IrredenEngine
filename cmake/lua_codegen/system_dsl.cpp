@@ -906,18 +906,6 @@ ExprType fieldTypeToExprType(FieldType t) {
     return ExprType::UNKNOWN;
 }
 
-const char *cppTypeForFieldType(FieldType t) {
-    switch (t) {
-        case FieldType::INT32:  return "std::int32_t";
-        case FieldType::FLOAT:  return "float";
-        case FieldType::BOOL:   return "bool";
-        case FieldType::STRING: return "std::string";
-        case FieldType::VEC3:   return "IRMath::vec3";
-        case FieldType::IVEC3:  return "IRMath::ivec3";
-    }
-    return "/*unknown*/";
-}
-
 const char *cppTypeForExprType(ExprType t) {
     switch (t) {
         case ExprType::INT32:    return "std::int32_t";
@@ -1702,6 +1690,18 @@ struct Emitter {
 };
 
 } // namespace
+
+const char *cppTypeForFieldType(FieldType t) {
+    switch (t) {
+        case FieldType::INT32:  return "std::int32_t";
+        case FieldType::FLOAT:  return "float";
+        case FieldType::BOOL:   return "bool";
+        case FieldType::STRING: return "std::string";
+        case FieldType::VEC3:   return "IRMath::vec3";
+        case FieldType::IVEC3:  return "IRMath::ivec3";
+    }
+    return "/*unknown*/";
+}
 
 const std::vector<Intrinsic> &intrinsicRegistry() { return kIntrinsicRegistry; }
 
