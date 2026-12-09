@@ -29,23 +29,23 @@ if(IR_isDarwin)
     set(RTAUDIO_API_OSS OFF CACHE BOOL "" FORCE)
 endif()
 
-# RtAudio and RtMidi are the exception to the pin policy in the root
-# CMakeLists.txt. Both are patched in place, and UPDATE_DISCONNECTED keeps the
-# update step off the patched checkout, so a branch name cannot hit the
-# re-configure failure that policy guards against. Pinning them has the
-# opposite hazard: under UPDATE_DISCONNECTED, a GIT_TAG the existing checkout
-# does not hold is a fatal configure error in every existing build directory.
+# Upstream declares this without FORCE and adds the target unguarded, so the
+# stock name "uninstall" collides with glfw's uninstall target.
+set(RTAUDIO_TARGETNAME_UNINSTALL RtAudioUninstall CACHE STRING "" FORCE)
+
+# RtAudio and RtMidi pin full upstream commits past their latest release tags
+# (RtMidi's CoreMIDI client-init exception fix is in no tagged release), each
+# through a hash-checked archive. An archive re-extracts the source directory
+# whenever the declaration changes; a GIT_TAG pin would instead run the update
+# step on an existing, possibly dirty checkout. DOWNLOAD_EXTRACT_TIMESTAMP
+# FALSE stamps extracted sources with the extraction time, so objects built
+# from a previous revision recompile.
 FetchContent_Declare(
     rtaudio
-    GIT_REPOSITORY https://github.com/thestk/rtaudio.git
-    GIT_TAG master
-    GIT_SHALLOW TRUE
-    UPDATE_DISCONNECTED TRUE
-)
-IrredenEngine_applyPatchOnce(
-    rtaudio
-    "fix_rtaudio_target_name_clashes"
-    ${CMAKE_CURRENT_SOURCE_DIR}/patches/ir_rtaudio.patch
+    URL https://github.com/thestk/rtaudio/archive/8dff74cc3f4056f1c147aec85fc95272a1792486.tar.gz
+    URL_HASH SHA256=e5f77928e1890e7523fa771e90619079de362428550e1f145e057273c29d9baf
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+    EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(rtaudio)
 # Without UNICODE defined, RtAudio's CoreAudio backend fills DeviceInfo::name
@@ -73,26 +73,10 @@ endif()
 
 FetchContent_Declare(
     rtmidi
-    GIT_REPOSITORY https://github.com/thestk/rtmidi.git
-    GIT_TAG master
-    GIT_SHALLOW TRUE
-    UPDATE_DISCONNECTED TRUE
-)
-# rtmidi's uninstall target no longer clashes with rtaudio's: upstream renamed
-# RTMIDI_TARGETNAME_UNINSTALL to "rt_uninstall", and ir_rtaudio.patch renames
-# rtaudio's to "RtAudioUninstall".
-# ir_rtmidi.patch: MidiInCore/MidiOutCore::getCoreMidiClientSingleton is
-# declared `throw()`, which C++17+ treats as `noexcept` — but it calls
-# error() with a non-WARNING type, which throws RtMidiError when no error
-# callback is registered. Under C++23 that violates the noexcept contract
-# and calls std::terminate() before the exception ever reaches a caller's
-# try/catch, no matter how the client code is written. Dropping the
-# obsolete `throw()` spec lets the CoreMIDI client-init failure propagate
-# normally so MidiIn/MidiOut can degrade to no-MIDI instead of crashing.
-IrredenEngine_applyPatchOnce(
-    rtmidi
-    "fix_coremidi_singleton_noexcept_violation"
-    ${CMAKE_CURRENT_SOURCE_DIR}/patches/ir_rtmidi.patch
+    URL https://github.com/thestk/rtmidi/archive/00d855f31fbaeb196da2c0a3507d92f0d6051efb.tar.gz
+    URL_HASH SHA256=62f627ff79a19e1acc9717045a48f6d8f525ce5313c10cfc0896b464e4f5a17b
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+    EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(rtmidi)
 target_link_libraries(
@@ -124,7 +108,6 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/mackron/miniaudio.git
     GIT_TAG 0.11.25
     GIT_SHALLOW TRUE
-    UPDATE_DISCONNECTED TRUE
     EXCLUDE_FROM_ALL
 )
 # We consume miniaudio as a single header (MINIAUDIO_IMPLEMENTATION lives in

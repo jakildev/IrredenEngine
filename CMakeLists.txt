@@ -17,8 +17,6 @@ set(CMAKE_FIND_USE_PACKAGE_REGISTRY OFF)
 #   - A commit hash goes without GIT_SHALLOW: a shallow clone holds only the
 #     branch and tag tips, so the checkout breaks on the first upstream commit
 #     after the pin.
-# RtAudio and RtMidi are the one exception; engine/audio/CMakeLists.txt says
-# why.
 
 option(IRREDEN_BUILD_CREATIONS "Build creations present in this tree (engine-owned creations/ and nested private checkouts)" ${PROJECT_IS_TOP_LEVEL})
 option(IRREDEN_BUILD_TESTS "Build engine test targets" ${PROJECT_IS_TOP_LEVEL})
