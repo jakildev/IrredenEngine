@@ -108,6 +108,7 @@ add_executable(IrredenEngineTest
   render/camera_pan_pivot_test.cpp
   render/camera_yaw_test.cpp
   render/camera_zoom_policy_test.cpp
+  render/subdivision_mode_test.cpp
   render/canvas_part_test.cpp
   render/canvas_residency_test.cpp
   render/canvas_rotation_test.cpp
@@ -350,6 +351,7 @@ add_executable(IrredenEngineTest
   world/world_config_audio_monitor_test.cpp
   world/world_config_gui_pixelated_test.cpp
   world/world_config_window_mode_test.cpp
+  world/world_config_subdivision_test.cpp
   world/save_serializers_test.cpp
 )
 

@@ -14,6 +14,13 @@ using namespace IRMath;
 
 namespace IREngine {
 
+struct WorldConfigOverrides {
+    std::optional<int> workerThreads_;
+    std::optional<IRWindow::WindowMode> windowMode_;
+    std::optional<IRRender::SubdivisionMode> subdivisionMode_;
+    std::optional<int> baseSubdivisions_;
+};
+
 // FUTURE: drop the runtime ILuaValue interface and make WorldConfig
 // fully compile-time, with each entry typed via a constexpr key list.
 class WorldConfig {
@@ -23,17 +30,13 @@ class WorldConfig {
     /// per-run preset (`--config-preset`) can set two capture keys without
     /// restating the creation's whole config.
     ///
-    /// @p workerThreadsOverride is the `--worker-threads` value, applied on
-    /// top of both files so precedence reads defaults < config.lua < preset
-    /// < command line. `std::nullopt` (an absent flag) leaves the configured
-    /// `worker_thread_count` alone. @p windowModeOverride is the resolved
-    /// `--window-mode` / `IR_WINDOW_MODE` value on the same footing over
-    /// `window_mode`.
+    /// @p overrides are applied on top of both files so precedence reads
+    /// defaults < config.lua < preset < command line. An absent field leaves
+    /// its configured value alone.
     WorldConfig(
         const char *luaConfigFile,
         const char *presetFile = nullptr,
-        std::optional<int> workerThreadsOverride = std::nullopt,
-        std::optional<IRWindow::WindowMode> windowModeOverride = std::nullopt
+        const WorldConfigOverrides &overrides = {}
     )
         : m_lua{luaConfigFile}
         , m_config{} {
@@ -99,14 +102,13 @@ class WorldConfig {
             std::make_unique<IRScript::LuaValue<IRScript::ENUM, IRRender::SubdivisionMode>>(
                 IRRender::SubdivisionMode::FULL,
                 [](const std::string &enumString) {
-                    if (enumString == "none")
-                        return IRRender::SubdivisionMode::NONE;
-                    if (enumString == "position")
-                        return IRRender::SubdivisionMode::POSITION_ONLY;
-                    if (enumString == "full")
-                        return IRRender::SubdivisionMode::FULL;
-                    IR_ASSERT(false, "Invalid enum value for subdivision_mode");
-                    return IRRender::SubdivisionMode::FULL;
+                    const auto mode = IRRender::subdivisionModeFromString(enumString);
+                    IR_ASSERT(
+                        mode.has_value(),
+                        "Invalid enum value for subdivision_mode "
+                        "(none | position | position_only | full)"
+                    );
+                    return mode.value_or(IRRender::SubdivisionMode::FULL);
                 }
             )
         );
@@ -274,8 +276,10 @@ class WorldConfig {
                 m_config.overlay(presetTable);
             }
         }
-        applyWorkerThreadsOverride(workerThreadsOverride);
-        applyWindowModeOverride(windowModeOverride);
+        applyWorkerThreadsOverride(overrides.workerThreads_);
+        applyWindowModeOverride(overrides.windowMode_);
+        applySubdivisionModeOverride(overrides.subdivisionMode_);
+        applyBaseSubdivisionsOverride(overrides.baseSubdivisions_);
     }
 
     IRScript::ILuaValue &operator[](const std::string &key) {
@@ -323,6 +327,45 @@ class WorldConfig {
                 *windowModeOverride,
                 [mode = *windowModeOverride](const std::string &) { return mode; }
             )
+        );
+    }
+
+    void
+    applySubdivisionModeOverride(std::optional<IRRender::SubdivisionMode> subdivisionModeOverride) {
+        if (!subdivisionModeOverride.has_value()) {
+            return;
+        }
+        IRE_LOG_INFO(
+            "--subdivision-mode override: subdivision_mode = {}",
+            IRRender::subdivisionModeName(*subdivisionModeOverride)
+        );
+        m_config.addEntry(
+            "subdivision_mode",
+            std::make_unique<IRScript::LuaValue<IRScript::ENUM, IRRender::SubdivisionMode>>(
+                *subdivisionModeOverride,
+                [mode = *subdivisionModeOverride](const std::string &) { return mode; }
+            )
+        );
+    }
+
+    void applyBaseSubdivisionsOverride(std::optional<int> baseSubdivisionsOverride) {
+        if (!baseSubdivisionsOverride.has_value()) {
+            return;
+        }
+        const int requested = *baseSubdivisionsOverride;
+        if (requested < 1) {
+            IRE_LOG_WARN(
+                "Ignoring --base-subdivisions {}: below 1; keeping "
+                "voxel_render_subdivisions = {}",
+                requested,
+                m_config["voxel_render_subdivisions"].get_integer()
+            );
+            return;
+        }
+        IRE_LOG_INFO("--base-subdivisions override: voxel_render_subdivisions = {}", requested);
+        m_config.addEntry(
+            "voxel_render_subdivisions",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(requested)
         );
     }
 

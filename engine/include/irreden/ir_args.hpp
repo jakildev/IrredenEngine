@@ -17,7 +17,8 @@
 //
 // Standalone tools that don't run the engine loop construct the parser in
 // no-common-args mode (so --help doesn't advertise --auto-screenshot /
-// --auto-record / --config-preset / --worker-threads / --window-mode) and take
+// --auto-record / --config-preset / --worker-threads / --window-mode /
+// --subdivision-mode / --base-subdivisions) and take
 // positional arguments:
 //
 //     IRArgs::Parser args("img_diff — highlight PNG drift.", IRArgs::Common::NONE);
@@ -44,6 +45,7 @@ inline constexpr int kDefaultAutoRecordFrames = 180;
 // workers); this header can't name them, since standalone tools compile
 // ir_args.cpp with no engine dependency.
 inline constexpr int kWorkerThreadsUnset = std::numeric_limits<int>::min();
+inline constexpr int kBaseSubdivisionsUnset = std::numeric_limits<int>::min();
 
 // Kind of a registered argument. Drives both the parse rule and the value
 // placeholder shown in --help.
@@ -182,6 +184,8 @@ class Parser {
     //     the creation's configured `window_mode` stands. The env rung exists
     //     for launchers (ir-run) that must keep unattended demos off the
     //     screen without editing every call site.
+    //   - empty string / kBaseSubdivisionsUnset when the subdivision flags
+    //     are absent, so the configured values stand.
     int autoScreenshotWarmupFrames() const;
     int autoRecordFrames() const;
     int exitAfterFrames() const;
@@ -189,6 +193,8 @@ class Parser {
     std::string configPreset() const;
     int workerThreads() const;
     std::string windowMode() const;
+    std::string subdivisionMode() const;
+    int baseSubdivisions() const;
 
     // The auto-generated usage text (exactly what --help prints).
     std::string usage() const;

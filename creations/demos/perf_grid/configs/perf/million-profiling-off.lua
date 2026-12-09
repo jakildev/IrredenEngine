@@ -5,6 +5,8 @@ config = {
     voxel_pool_edge = 128,
     profiling_enabled = false,
     gpu_stage_timing = false,
+    subdivision_mode = "full",
+    voxel_render_subdivisions = 1,
 }
 
 perf_grid = {
@@ -15,6 +17,4 @@ perf_grid = {
     wave_amplitude = 5.0,
     wave_period_seconds = 4.0,
     zoom = 4,
-    subdivision_mode = "full",
-    base_subdivisions = 1,
 }

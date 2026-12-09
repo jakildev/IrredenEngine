@@ -150,13 +150,6 @@ struct PerfGridSettings {
     float initialYaw_ = 0.0f;
     int fogStaggerPeriod_ = 1;
     int fogWindowPeriod_ = 1;
-    // Subdivision — config/preset-settable; CLI overrides both.
-    // Only applied if explicit_ is true so the engine's built-in default
-    // is undisturbed when neither config nor CLI specifies these.
-    IRRender::SubdivisionMode subdivisionMode_ = IRRender::SubdivisionMode::FULL;
-    bool subdivisionModeExplicit_ = false;
-    int baseSubdivisions_ = 1;
-    bool baseSubdivisionsExplicit_ = false;
 };
 
 struct CliOverrides {
@@ -181,10 +174,6 @@ struct CliOverrides {
     float waveAmplitude_ = 0.0f;
     bool waveModeSet_ = false;
     WaveMode waveMode_ = WaveMode::PerCell;
-    bool subdivisionModeSet_ = false;
-    IRRender::SubdivisionMode subdivisionMode_ = IRRender::SubdivisionMode::FULL;
-    bool baseSubdivisionsSet_ = false;
-    int baseSubdivisions_ = 1;
     bool fogStaggerPeriodSet_ = false;
     int fogStaggerPeriod_ = 1;
     bool fogWindowPeriodSet_ = false;
@@ -811,30 +800,7 @@ void applyPerfGridTable(sol::table perfGrid) {
     readLuaValue(perfGrid, "wave_offscreen", g_settings.waveOffscreen_);
     readLuaValue(perfGrid, "fog_stagger_period", g_settings.fogStaggerPeriod_);
     readLuaValue(perfGrid, "fog_window_period", g_settings.fogWindowPeriod_);
-    // zoom, subdivision_mode, and base_subdivisions are also settable from
-    // config.lua and preset files (not just CLI flags).
     readLuaValue(perfGrid, "zoom", g_settings.initialZoom_);
-
-    std::string subModeStr;
-    readLuaValue(perfGrid, "subdivision_mode", subModeStr);
-    if (subModeStr == "none") {
-        g_settings.subdivisionMode_ = IRRender::SubdivisionMode::NONE;
-        g_settings.subdivisionModeExplicit_ = true;
-    } else if (subModeStr == "position_only") {
-        g_settings.subdivisionMode_ = IRRender::SubdivisionMode::POSITION_ONLY;
-        g_settings.subdivisionModeExplicit_ = true;
-    } else if (subModeStr == "full") {
-        g_settings.subdivisionMode_ = IRRender::SubdivisionMode::FULL;
-        g_settings.subdivisionModeExplicit_ = true;
-    }
-
-    int baseSub = 0;
-    readLuaValue(perfGrid, "base_subdivisions", baseSub);
-    // 0 treated as absent; valid subdivision counts are >= 1.
-    if (baseSub > 0) {
-        g_settings.baseSubdivisions_ = baseSub;
-        g_settings.baseSubdivisionsExplicit_ = true;
-    }
 }
 
 void applyConfigTable() {
@@ -878,15 +844,6 @@ void applyCliOverrides() {
     }
     if (g_cliOverrides.waveModeSet_) {
         g_settings.waveMode_ = g_cliOverrides.waveMode_;
-    }
-    // CLI subdivision flags supersede config/preset values.
-    if (g_cliOverrides.subdivisionModeSet_) {
-        g_settings.subdivisionMode_ = g_cliOverrides.subdivisionMode_;
-        g_settings.subdivisionModeExplicit_ = true;
-    }
-    if (g_cliOverrides.baseSubdivisionsSet_) {
-        g_settings.baseSubdivisions_ = g_cliOverrides.baseSubdivisions_;
-        g_settings.baseSubdivisionsExplicit_ = true;
     }
     if (g_cliOverrides.fogStaggerPeriodSet_) {
         g_settings.fogStaggerPeriod_ = g_cliOverrides.fogStaggerPeriod_;
@@ -1078,8 +1035,6 @@ void registerCliArgs() {
         "Wave motion: per_cell (traveling wave) | rigid (block glides right)",
         "per_cell"
     );
-    args.string("--subdivision-mode", "Trixel subdivision: none | position_only | full", "full");
-    args.integer("--base-subdivisions", "Base trixel subdivision count", 1);
     args.integer("--fog-stagger-period", "Fog BODY strided evaluation period", 1);
     args.integer("--fog-window-period", "Fog BODY contiguous-block window period", 1);
     args.string("--depth-probe", "Per-frame composite-depth readback at framebuffer pixel X,Y", "");
@@ -1230,28 +1185,6 @@ void readCliArgs() {
     if (args.wasProvided("--wave-mode")) {
         g_cliOverrides.waveMode_ = parseWaveMode(args.getString("--wave-mode"));
         g_cliOverrides.waveModeSet_ = true;
-    }
-    if (args.wasProvided("--subdivision-mode")) {
-        const std::string mode = args.getString("--subdivision-mode");
-        if (mode == "none") {
-            g_cliOverrides.subdivisionMode_ = IRRender::SubdivisionMode::NONE;
-            g_cliOverrides.subdivisionModeSet_ = true;
-        } else if (mode == "position_only") {
-            g_cliOverrides.subdivisionMode_ = IRRender::SubdivisionMode::POSITION_ONLY;
-            g_cliOverrides.subdivisionModeSet_ = true;
-        } else if (mode == "full") {
-            g_cliOverrides.subdivisionMode_ = IRRender::SubdivisionMode::FULL;
-            g_cliOverrides.subdivisionModeSet_ = true;
-        } else {
-            IR_LOG_WARN("Unknown --subdivision-mode '{}'; expected none|position_only|full", mode);
-        }
-    }
-    if (args.wasProvided("--base-subdivisions")) {
-        const int sub = args.getInt("--base-subdivisions");
-        if (sub > 0) {
-            g_cliOverrides.baseSubdivisions_ = sub;
-            g_cliOverrides.baseSubdivisionsSet_ = true;
-        }
     }
     if (args.wasProvided("--fog-stagger-period")) {
         const int period = args.getInt("--fog-stagger-period");
@@ -1956,13 +1889,6 @@ int main(int argc, char **argv) {
 
     if (g_autoProfileFrames > 0) {
         IREngine::enableFrameTiming(true);
-    }
-
-    if (g_settings.subdivisionModeExplicit_) {
-        IRRender::setSubdivisionMode(g_settings.subdivisionMode_);
-    }
-    if (g_settings.baseSubdivisionsExplicit_) {
-        IRRender::setVoxelRenderSubdivisions(g_settings.baseSubdivisions_);
     }
 
     initSystems();

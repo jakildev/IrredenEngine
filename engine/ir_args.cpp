@@ -140,6 +140,20 @@ Parser::Parser(const char *programDescription, Common common)
         {"normal", "background", "hidden", "offscreen"},
         "normal"
     );
+    // This standalone parser cannot depend on render; EveryAllowedNameMapsThroughTheRenderNameTable
+    // keeps this spelling list aligned with the render table.
+    enumValue(
+        "--subdivision-mode",
+        "Voxel subdivision mode, overriding config `subdivision_mode`: none | position | "
+        "position_only | full",
+        {"none", "position", "position_only", "full"},
+        "full"
+    );
+    integer(
+        "--base-subdivisions",
+        "Base voxel-render subdivision count, overriding config `voxel_render_subdivisions`",
+        kBaseSubdivisionsUnset
+    );
 }
 
 Parser::Entry &Parser::add(const char *name, const char *help, Type type, const char *shortAlias) {
@@ -548,6 +562,15 @@ std::string Parser::windowMode() const {
     }
     const char *fromEnv = std::getenv("IR_WINDOW_MODE");
     return (fromEnv != nullptr && fromEnv[0] != '\0') ? std::string(fromEnv) : std::string();
+}
+
+std::string Parser::subdivisionMode() const {
+    return wasProvided("--subdivision-mode") ? getEnum("--subdivision-mode") : std::string();
+}
+
+int Parser::baseSubdivisions() const {
+    return wasProvided("--base-subdivisions") ? getInt("--base-subdivisions")
+                                              : kBaseSubdivisionsUnset;
 }
 
 std::string Parser::usage() const {

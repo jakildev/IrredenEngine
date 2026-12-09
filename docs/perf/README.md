@@ -245,15 +245,18 @@ optimization PRs diff against, with the host conditions it was taken under.
 ## Config presets
 
 Named, version-controlled test configs live in
-`creations/demos/perf_grid/configs/perf/`. Each is a Lua file containing a
-`perf_grid` table that overrides demo defaults:
+`creations/demos/perf_grid/configs/perf/`. Each is a Lua file containing
+engine `config` and demo `perf_grid` tables as needed:
 
 ```lua
 -- configs/perf/zoom8_full_sub4.lua
+config = {
+    subdivision_mode = "full",   -- "none" | "position" | "position_only" | "full"
+    voxel_render_subdivisions = 4,
+}
+
 perf_grid = {
     zoom = 8,
-    subdivision_mode = "full",   -- "none" | "position_only" | "full"
-    base_subdivisions = 4,
     -- Any field from the demo's perf_grid config table is valid here:
     -- mode, grid_size, spacing, wave_amplitude, wave_period_seconds, wave_offscreen
 }
@@ -288,7 +291,7 @@ Relative paths for `--presets` are resolved from the engine root.
 | `million.lua` | The million control: 100³ single-voxel entities, `config.voxel_pool_edge = 128`, zoom=4, full subdivision, base=1, stage profiling on |
 | `million-profiling-off.lua` | The same scene with `profiling_enabled` and `gpu_stage_timing` off — the arm the 60 fps criterion is read from |
 
-A preset may also carry a `config` table. `World` overlays its keys on
+A preset may carry a `config` table. `World` overlays its keys on
 `config.lua`'s, and the engine's pre-init pass reads it too, so
 `voxel_pool_edge` sizes the pool from the preset.
 
@@ -297,8 +300,8 @@ A preset may also carry a `config` table. `World` overlays its keys on
 `IRPerfGrid` and `IRLuaPerfGrid` accept these flags (used by the matrix
 script). All of these can also be set inside a preset file (except
 `--auto-profile`, `--yaw` and `--config-preset` itself) — the demo-owned ones
-under the preset's `perf_grid` table, `--worker-threads` under its `config`
-table:
+under the preset's `perf_grid` table and engine-common overrides under its
+`config` table:
 
 - `--auto-profile <N>` — collect N frames of timing then exit; writes
   `save_files/profile_report.txt`.
@@ -306,7 +309,7 @@ table:
   exe directory, or absolute). Applied after `config.lua`, before CLI flags.
 - `--zoom <F>` — initial camera zoom (snapped to power of 2 in
   `[kTrixelCanvasZoomMin, kTrixelCanvasZoomMax]`).
-- `--subdivision-mode <none|position_only|full>` — overrides the
+- `--subdivision-mode <none|position|position_only|full>` — engine-common; overrides the
   world-config default for the run.
 - `--base-subdivisions <N>` — overrides `voxel_render_subdivisions`
   (clamped 1..16 by the render manager).
