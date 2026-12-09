@@ -89,13 +89,11 @@ class MidiIn {
     // client failed to init (no MIDI server available); degraded state is
     // 0 ports, every query/tick path already tolerates that.
     detail::MidiInBackendFactory m_backendFactory;
-    unsigned int m_numberPorts;
     std::vector<std::string> m_portNames;
     std::vector<std::unique_ptr<MidiInPort>> m_ports;
     MidiInputFrameBuffer m_frameBuffer;
 
     void clearPreviousMessages();
-    void refreshPortNames();
 };
 
 void onRtMidiMessage(
