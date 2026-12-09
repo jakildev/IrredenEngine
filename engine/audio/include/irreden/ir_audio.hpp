@@ -42,13 +42,9 @@ std::vector<int> midiOutOpenPorts();
 /// Returns every audio device the backend reported at startup, by name: the
 /// names a capture config (`video_capture_audio_input_device_name`) matches.
 std::vector<AudioDeviceSummary> audioDevices();
-/// Opens a MIDI input port by hardcoded interface index.
-int openPortMidiIn(MidiInInterfaces midiInInterface);
 /// Opens the first MIDI input port whose name contains @p deviceName (substring match).
 /// Returns a session-local logical handle on success, or -1 if no port matches.
 int openPortMidiIn(const std::string &deviceName);
-/// Opens a MIDI output port by hardcoded interface index.
-int openPortMidiOut(MidiOutInterfaces midiOutInterface);
 /// Opens the first MIDI output port whose name contains @p deviceName (substring match).
 /// Returns a session-local logical handle on success, or -1 if no port matches.
 int openPortMidiOut(const std::string &deviceName);

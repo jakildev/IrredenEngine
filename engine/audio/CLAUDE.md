@@ -11,7 +11,7 @@ synth — but `.wav`/`.ogg` **playback** of SFX and music is built in (#1813).
 functions:
 
 - `getAudioManager()`, `getMidiIn()`, `getMidiOut()`, `getAudio()`.
-- MIDI device enumeration: list ports, open by index or substring.
+- MIDI device enumeration: list ports, open by device-name substring.
 - Audio device listing: `audioDevices()` — the devices the backend enumerated
   at startup, sorted by name (no hot-plug refresh).
 - MIDI query: per-channel, per-frame CC/note-on/note-off queues.
@@ -114,9 +114,9 @@ Lua (`scripts/audio_demo.lua`).
   reference held across frames is UB. The
   deprecated entity route is listed in `engine/prefabs/irreden/audio/CLAUDE.md`
   under `## Deprecated`.
-- Device names are substring-matched at `openPort()` time, with hardcoded
-  fallback patterns for common devices (UMC1820, Focusrite, MPKmini2,
-  OP-1). Edit `midi_in.cpp` / `midi_out.cpp` to add a new hardware match.
+- Ports open by device-name substring at `openPort()` time; the engine
+  hardcodes no device names. Device names belong in creation config (e.g. the
+  Lua `openMidiIn` / `openMidiOut` name argument).
   Opening an already-open port is a no-op that returns the existing handle.
 - **No device = silent, never a crash** (same doctrine as `AudioPlayback`).
   If the RtMidi client can't be created (no MIDI server access), `MidiIn`/

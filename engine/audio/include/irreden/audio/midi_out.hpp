@@ -28,11 +28,10 @@ class MidiOut {
     explicit MidiOut(detail::MidiOutBackendFactory backendFactory);
     ~MidiOut();
 
-    // Opens an output port by hardcoded interface enum or device-name
-    // substring. Returns a session-local logical handle or -1 if
-    // no port matches. Opening an already-open port returns its handle. The
-    // first port opened becomes the default target for the port-less send.
-    int openPort(MidiOutInterfaces midiOutInterface);
+    // Opens an output port by device-name substring. Returns a session-local
+    // logical handle or -1 if no port matches. Opening an already-open port
+    // returns its handle. The first port opened becomes the default target for
+    // the port-less send.
     int openPort(std::string portNameSubstring);
 
     const std::vector<std::string> &getPortNames() const;

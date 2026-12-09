@@ -67,10 +67,6 @@ void MidiOut::refreshPortNames() {
     }
 }
 
-int MidiOut::openPort(MidiOutInterfaces interface) {
-    return openPort(kMidiOutInterfaceNames[midiOutInterfaceIndex(interface)]);
-}
-
 int MidiOut::openPort(std::string portNameSubstring) {
     std::lock_guard<std::mutex> lock(m_portsMutex);
     refreshPortNames();

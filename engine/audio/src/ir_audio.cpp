@@ -36,16 +36,8 @@ std::vector<AudioDeviceSummary> audioDevices() {
     return getAudioManager().getAudio().deviceSummaries();
 }
 
-int openPortMidiIn(MidiInInterfaces port) {
-    return getAudioManager().getMidiIn().openPort(port);
-}
-
 int openPortMidiIn(const std::string &deviceName) {
     return getAudioManager().getMidiIn().openPort(deviceName);
-}
-
-int openPortMidiOut(MidiOutInterfaces port) {
-    return getAudioManager().getMidiOut().openPort(port);
 }
 
 int openPortMidiOut(const std::string &deviceName) {
