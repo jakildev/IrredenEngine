@@ -4,7 +4,9 @@
 #include <irreden/common/modifier.hpp>
 #include <irreden/common/modifier_compose.hpp>
 #include <irreden/common/modifier_field_registry.hpp>
+#include <irreden/common/systems/system_modifier_resolve_lambda.hpp>
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_system.hpp>
 
 #include <vector>
 
@@ -282,26 +284,17 @@ TEST(CResolvedFields, ResetInsertsAndUpdates) {
     EXPECT_FLOAT_EQ(rf.get(kFieldB), 3.0f);
 }
 
-TEST(CResolvedFields, ApplyMutatesValue) {
+TEST(CResolvedFields, ComposeFromSeededBaseMatchesEachPrefix) {
     C_ResolvedFields rf;
     rf.reset(kFieldA, 10.0f);
-    rf.apply(mk(kFieldA, TransformKind::ADD, 5.0f));
-    EXPECT_FLOAT_EQ(rf.get(kFieldA), 15.0f);
+    const float base = rf.get(kFieldA);
+    const Modifier add = mk(kFieldA, TransformKind::ADD, 5.0f);
+    const Modifier multiply = mk(kFieldA, TransformKind::MULTIPLY, 2.0f);
+    const Modifier clampMax = mk(kFieldA, TransformKind::CLAMP_MAX, 25.0f);
 
-    rf.apply(mk(kFieldA, TransformKind::MULTIPLY, 2.0f));
-    EXPECT_FLOAT_EQ(rf.get(kFieldA), 30.0f);
-
-    rf.apply(mk(kFieldA, TransformKind::CLAMP_MAX, 25.0f));
-    EXPECT_FLOAT_EQ(rf.get(kFieldA), 25.0f);
-}
-
-TEST(CResolvedFields, ApplyLambdaUsesCurrentValue) {
-    C_ResolvedFields rf;
-    rf.reset(kFieldA, 4.0f);
-    IRComponents::LambdaModifier
-        lambda{kFieldA, [](float v) { return v * v; }, IREntity::EntityId{0}, -1};
-    rf.applyLambda(lambda);
-    EXPECT_FLOAT_EQ(rf.get(kFieldA), 16.0f);
+    EXPECT_FLOAT_EQ(composeForField(base, kFieldA, {add}), 15.0f);
+    EXPECT_FLOAT_EQ(composeForField(base, kFieldA, {add, multiply}), 30.0f);
+    EXPECT_FLOAT_EQ(composeForField(base, kFieldA, {add, multiply, clampMax}), 25.0f);
 }
 
 TEST(CResolvedFields, GetFallbackForUnknownField) {
@@ -465,6 +458,39 @@ TEST_F(IRModifierAutoSweepTest, DestroyingSourceStripsLambdaModifiers) {
 
     auto &lambdasAfter = IREntity::getComponent<IRComponents::C_LambdaModifiers>(target).modifiers_;
     EXPECT_EQ(lambdasAfter.size(), 0u);
+}
+
+// ---- Lambda resolve system ---------------------------------------------------
+
+class ModifierResolveLambdaSystem : public testing::Test {
+  protected:
+    // The global field registry is shared by every test in the binary; a
+    // uniquely named field is scalar-typed whatever registered first.
+    ModifierResolveLambdaSystem()
+        : m_scalar_field{IRPrefab::Modifier::registerField("test.modifier_resolve_lambda_scalar")} {
+    }
+
+    IREntity::EntityManager m_entity_manager;
+    IRSystem::SystemManager m_system_manager;
+    FieldBindingId m_scalar_field;
+};
+
+TEST_F(ModifierResolveLambdaSystem, LambdaTransformsTheResolvedValue) {
+    IRComponents::C_LambdaModifiers lambdas;
+    lambdas.modifiers_.push_back(
+        IRComponents::LambdaModifier{
+            m_scalar_field,
+            [](float v) { return v * v; },
+            IREntity::kNullEntity,
+            -1
+        }
+    );
+    const auto entity = IREntity::createEntity(lambdas, C_ResolvedFields{});
+    IREntity::getComponent<C_ResolvedFields>(entity).reset(m_scalar_field, 4.0f);
+
+    m_system_manager.executeSystem(IRSystem::createSystem<IRSystem::MODIFIER_RESOLVE_LAMBDA>());
+
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_ResolvedFields>(entity).get(m_scalar_field), 16.0f);
 }
 
 // ---- Lambda decay semantics (mirrors ModifierDecay above) -------------------

@@ -252,17 +252,19 @@ TEST(CResolvedFieldsVec3, ResetInsertsAndUpdates) {
     EXPECT_FLOAT_EQ(rf.getVec3(kFieldB).z, 3.0f);
 }
 
-TEST(CResolvedFieldsVec3, ApplyMutatesValuePerAxis) {
+TEST(CResolvedFieldsVec3, ComposeFromSeededBaseMatchesEachPrefixPerAxis) {
     C_ResolvedFields rf;
     rf.resetVec3(kFieldA, IRMath::vec3(10.0f));
-    rf.apply(mkV(kFieldA, TransformKind::ADD, IRMath::vec3(5.0f, 0.0f, -5.0f)));
-    auto v = rf.getVec3(kFieldA);
+    const IRMath::vec3 base = rf.getVec3(kFieldA);
+    const ModifierVec3 add = mkV(kFieldA, TransformKind::ADD, IRMath::vec3(5.0f, 0.0f, -5.0f));
+    const ModifierVec3 clampMin = mkV(kFieldA, TransformKind::CLAMP_MIN, IRMath::vec3(8.0f));
+
+    auto v = composeForFieldVec3(base, kFieldA, {add});
     EXPECT_FLOAT_EQ(v.x, 15.0f);
     EXPECT_FLOAT_EQ(v.y, 10.0f);
     EXPECT_FLOAT_EQ(v.z, 5.0f);
 
-    rf.apply(mkV(kFieldA, TransformKind::CLAMP_MIN, IRMath::vec3(8.0f)));
-    v = rf.getVec3(kFieldA);
+    v = composeForFieldVec3(base, kFieldA, {add, clampMin});
     EXPECT_FLOAT_EQ(v.x, 15.0f);
     EXPECT_FLOAT_EQ(v.y, 10.0f);
     EXPECT_FLOAT_EQ(v.z, 8.0f);

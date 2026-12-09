@@ -259,21 +259,29 @@ TEST(CResolvedFieldsQuat, ResetInsertsAndUpdates) {
     EXPECT_NEAR(rf.getQuat(kFieldB).z, rotZ(0.2f).z, kEpsilon);
 }
 
-TEST(CResolvedFieldsQuat, ApplyMultiplyComposesPostRotate) {
+TEST(CResolvedFieldsQuat, ComposeMultiplyFromSeededBasePostRotates) {
     C_ResolvedFields rf;
     rf.resetQuat(kFieldA, rotZ(0.4f));
-    rf.apply(mkQ(kFieldA, TransformKind::MULTIPLY, rotZ(0.6f)));
+    const IRMath::vec4 q = composeForFieldQuat(
+        rf.getQuat(kFieldA),
+        kFieldA,
+        {mkQ(kFieldA, TransformKind::MULTIPLY, rotZ(0.6f))}
+    );
     // mod * base = rotZ(0.6 + 0.4).
-    expectRotZApplied(rf.getQuat(kFieldA), 0.6f + 0.4f);
+    expectRotZApplied(q, 0.6f + 0.4f);
 }
 
-TEST(CResolvedFieldsQuat, ApplyAddCLAMPNoops) {
+TEST(CResolvedFieldsQuat, ComposeAddAndClampFromSeededBaseAreNoops) {
     C_ResolvedFields rf;
     rf.resetQuat(kFieldA, rotZ(0.5f));
-    rf.apply(mkQ(kFieldA, TransformKind::ADD, rotZ(99.0f)));
-    rf.apply(mkQ(kFieldA, TransformKind::CLAMP_MIN, rotZ(99.0f)));
-    rf.apply(mkQ(kFieldA, TransformKind::CLAMP_MAX, rotZ(99.0f)));
-    expectRotZApplied(rf.getQuat(kFieldA), 0.5f);
+    const IRMath::vec4 q = composeForFieldQuat(
+        rf.getQuat(kFieldA),
+        kFieldA,
+        {mkQ(kFieldA, TransformKind::ADD, rotZ(99.0f)),
+         mkQ(kFieldA, TransformKind::CLAMP_MIN, rotZ(99.0f)),
+         mkQ(kFieldA, TransformKind::CLAMP_MAX, rotZ(99.0f))}
+    );
+    expectRotZApplied(q, 0.5f);
 }
 
 TEST(CResolvedFieldsQuat, GetFallbackForUnknownFieldIsIdentity) {

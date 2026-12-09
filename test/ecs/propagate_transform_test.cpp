@@ -9,6 +9,7 @@
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/common/modifier.hpp>
+#include <irreden/common/modifier_compose.hpp>
 #include <irreden/common/transform_modifier_fields.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 
@@ -21,6 +22,7 @@ using IRComponents::C_Modifiers;
 using IRComponents::C_ResolvedFields;
 using IRComponents::C_WorldTransform;
 using IRComponents::TransformKind;
+using IRPrefab::Modifier::detail::composeForFieldVec3;
 
 constexpr float kEps = 1e-4f;
 
@@ -204,8 +206,6 @@ TEST_F(PropagateTransformTest, ModifierTranslationAppliedPostChain) {
         C_Modifiers{},
         C_ResolvedFields{}
     );
-    auto &resolved = IREntity::getComponent<C_ResolvedFields>(entity);
-    resolved.resetVec3(translationField, IRMath::vec3(0));
     auto &mods = IREntity::getComponent<C_Modifiers>(entity);
     mods.modifiersVec3_.push_back(IRComponents::ModifierVec3{
         translationField,
@@ -216,10 +216,10 @@ TEST_F(PropagateTransformTest, ModifierTranslationAppliedPostChain) {
     });
 
     // Inline-resolve since this test doesn't register the resolver pipeline.
-    resolved.resetVec3(translationField, IRMath::vec3(0));
-    for (auto &m : mods.modifiersVec3_) {
-        resolved.apply(m);
-    }
+    IREntity::getComponent<C_ResolvedFields>(entity).resetVec3(
+        translationField,
+        composeForFieldVec3(IRMath::vec3(0), translationField, mods.modifiersVec3_)
+    );
 
     tick();
 
@@ -234,8 +234,6 @@ TEST_F(PropagateTransformTest, ModifierScaleAppliedMultiplicatively) {
         C_Modifiers{},
         C_ResolvedFields{}
     );
-    auto &resolved = IREntity::getComponent<C_ResolvedFields>(entity);
-    resolved.resetVec3(scaleField, IRMath::vec3(1));
     auto &mods = IREntity::getComponent<C_Modifiers>(entity);
     mods.modifiersVec3_.push_back(IRComponents::ModifierVec3{
         scaleField,
@@ -245,10 +243,10 @@ TEST_F(PropagateTransformTest, ModifierScaleAppliedMultiplicatively) {
         -1
     });
 
-    resolved.resetVec3(scaleField, IRMath::vec3(1));
-    for (auto &m : mods.modifiersVec3_) {
-        resolved.apply(m);
-    }
+    IREntity::getComponent<C_ResolvedFields>(entity).resetVec3(
+        scaleField,
+        composeForFieldVec3(IRMath::vec3(1), scaleField, mods.modifiersVec3_)
+    );
 
     tick();
 

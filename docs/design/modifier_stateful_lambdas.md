@@ -147,8 +147,7 @@ signature change to two-arg requires updating:
 - `engine/prefabs/irreden/common/modifier.hpp` — `pushLambda`
   parameter type.
 - `engine/prefabs/irreden/common/components/component_modifiers.hpp`
-  — `LambdaModifier::fn_` field type, `C_ResolvedFields::applyLambda`
-  helper signature.
+  — `LambdaModifier::fn_` field type.
 - `engine/prefabs/irreden/common/systems/system_modifier_resolve_lambda.hpp`
   — call site invokes `fn_(rf.value_, lambda.source_)`.
 - `engine/prefabs/irreden/common/modifier_lua.hpp` — Lua binding's

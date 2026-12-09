@@ -216,8 +216,7 @@ inline IRMath::vec3 composeForFieldVec3(
 // then a") — `quatMul(parent_world, local)` is the bone-chain idiom.
 //
 // Final normalization is applied once at the end of the compose pass
-// to amortize stacked-MULTIPLY float drift; the per-step apply on
-// `C_ResolvedFields` (`apply(const ModifierQuat&)`) does not normalize.
+// to amortize stacked-MULTIPLY float drift.
 inline IRMath::vec4 composeForFieldQuat(
     IRMath::vec4 base,
     IRComponents::FieldBindingId field,
