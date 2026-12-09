@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <cmath>
 #include <limits>
 #include <string>
@@ -25,6 +27,9 @@
 #include <irreden/script/lua_script.hpp>
 
 namespace {
+
+using IRTest::expectSameRotation;
+using IRTest::expectVec3Near;
 
 using IRComponents::C_AngularVelocity;
 using IRComponents::C_AutoSpin;
@@ -80,24 +85,6 @@ class LuaSpin : public testing::Test {
 
     void tick() {
         m_system_manager.executePipeline(IRTime::Events::UPDATE);
-    }
-
-    static void expectVec3Near(IRMath::vec3 actual, IRMath::vec3 expected, float eps = kEps) {
-        EXPECT_NEAR(actual.x, expected.x, eps);
-        EXPECT_NEAR(actual.y, expected.y, eps);
-        EXPECT_NEAR(actual.z, expected.z, eps);
-    }
-
-    // q and -q are the same rotation; compare by action on the basis vectors.
-    static void expectSameRotation(IRMath::vec4 actual, IRMath::vec4 expected, float eps = kEps) {
-        for (const auto &v :
-             {IRMath::vec3(1, 0, 0), IRMath::vec3(0, 1, 0), IRMath::vec3(0, 0, 1)}) {
-            expectVec3Near(
-                IRMath::rotateVectorByQuat(v, actual),
-                IRMath::rotateVectorByQuat(v, expected),
-                eps
-            );
-        }
     }
 
     static void expectFinite(IRMath::vec4 q) {

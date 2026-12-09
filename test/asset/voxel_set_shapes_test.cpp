@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/voxel_fixtures.hpp"
+
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/asset/voxel_set_format.hpp>
@@ -14,10 +16,11 @@
 namespace {
 
 using namespace IRAsset;
+using IRTest::makeFivePrimitiveGroup;
 
 const std::string kTmpDir = "/tmp";
 
-std::vector<ShapeRecord> makeFivePrimitiveGroup() {
+std::vector<ShapeRecord> makeFivePrimitiveGroupLocal() {
     std::vector<ShapeRecord> records;
 
     ShapeRecord r1;
