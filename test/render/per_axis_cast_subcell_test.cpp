@@ -1,12 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <string>
 #include <vector>
 
 #include <irreden/ir_math.hpp>
+
+#include "common/shader_source.hpp"
 
 // Hermetic numeric harness for the per-axis sun-shadow CAST/RECEIVE seam.
 // No GL/Metal context: both recoveries are ported to the host through
@@ -450,21 +449,11 @@ TEST(PerAxisCastSubCell, EncodeDecodeRoundTripsEveryFracField) {
 // they stayed in step.
 // ---------------------------------------------------------------------------
 
-std::string readShaderSource(const std::string &relativePath) {
-    const std::filesystem::path path =
-        std::filesystem::path{IR_TEST_RENDER_SHADER_DIR} / relativePath;
-    std::ifstream file(path);
-    EXPECT_TRUE(file.is_open()) << "cannot open " << path.string();
-    std::ostringstream contents;
-    contents << file.rdbuf();
-    return contents.str();
-}
-
 TEST(PerAxisCastSubCell, BothBackendsRouteTheCastThroughTheSharedFracDecode) {
     for (const char *twin :
          {"c_resolve_per_axis_screen_depth.glsl",
           "metal/c_resolve_per_axis_screen_depth.metal"}) {
-        const std::string source = readShaderSource(twin);
+        const std::string source = IRTest::readRenderShader(twin);
         EXPECT_NE(source.find("perAxisSubCellFrac("), std::string::npos)
             << twin
             << " no longer applies the per-axis sub-cell frac to the sun-shadow"
@@ -480,7 +469,7 @@ TEST(PerAxisCastSubCell, BothBackendsRouteTheCastThroughTheSharedFracDecode) {
 TEST(PerAxisCastSubCell, BothBackendsDefineTheSharedFracDecodeOnce) {
     for (const char *twin :
          {"ir_per_axis_lighting.glsl", "metal/ir_per_axis_lighting.metal"}) {
-        const std::string source = readShaderSource(twin);
+        const std::string source = IRTest::readRenderShader(twin);
         EXPECT_NE(source.find("perAxisSubCellFrac("), std::string::npos) << twin;
         // The sub-cell recovery composes the shared decode rather than
         // re-deriving `/ 16.0 - 0.5` inline.

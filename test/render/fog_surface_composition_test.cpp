@@ -2,12 +2,11 @@
 
 #include <irreden/ir_render.hpp>
 
+#include "common/shader_source.hpp"
+
 #include <filesystem>
-#include <fstream>
 #include <map>
 #include <regex>
-#include <set>
-#include <sstream>
 #include <string>
 
 // The fog-composing surface-lit composites read the main canvas's observer
@@ -19,40 +18,6 @@
 namespace {
 
 const std::filesystem::path kShaderDir = IR_TEST_RENDER_SHADER_DIR;
-
-std::string readSource(const std::filesystem::path &path) {
-    std::ifstream file(path);
-    std::ostringstream contents;
-    contents << file.rdbuf();
-    return contents.str();
-}
-
-// The wrapper with every `#include "…"` expanded once, as both backends'
-// loaders do.
-std::string resolveIncludes(const std::filesystem::path &path, std::set<std::string> &visited) {
-    const std::string canonical = std::filesystem::weakly_canonical(path).string();
-    if (!visited.insert(canonical).second) {
-        return {};
-    }
-    std::istringstream lines(readSource(path));
-    std::ostringstream out;
-    const std::regex include(R"re(^\s*#include\s+"([^"]+)")re");
-    std::string line;
-    std::smatch match;
-    while (std::getline(lines, line)) {
-        if (std::regex_search(line, match, include)) {
-            out << resolveIncludes(path.parent_path() / match[1].str(), visited) << "\n";
-        } else {
-            out << line << "\n";
-        }
-    }
-    return out.str();
-}
-
-std::string resolveIncludes(const std::filesystem::path &path) {
-    std::set<std::string> visited;
-    return resolveIncludes(path, visited);
-}
 
 // `#define NAME <int>` in @p source, or -1.
 int definedInt(const std::string &source, const std::string &name) {
@@ -95,8 +60,7 @@ constexpr const char *kMetalFogWrappers[] = {
 
 TEST(FogSurfaceComposition, GlslFragmentsDeclareTheSnapshotAndTexturesAtTheBoundSlots) {
     for (const GlslWrapper &wrapper : kGlslFogWrappers) {
-        const std::string source = resolveIncludes(kShaderDir / wrapper.file_);
-        ASSERT_FALSE(source.empty()) << wrapper.file_;
+        const std::string source = IRTest::resolveShaderIncludes(kShaderDir / wrapper.file_);
         EXPECT_EQ(definedInt(source, wrapper.fogMacro_), 1) << wrapper.file_;
         EXPECT_EQ(
             definedInt(source, "IR_FOG_OBSERVER_BINDING"),
@@ -135,8 +99,7 @@ TEST(FogSurfaceComposition, GlslFragmentsDeclareTheSnapshotAndTexturesAtTheBound
 TEST(FogSurfaceComposition, MetalFragmentsTakeEachFogSlotOnce) {
     const int observerSlot = static_cast<int>(IRRender::kBufferIndex_FogSurfaceObservers);
     for (const char *wrapper : kMetalFogWrappers) {
-        const std::string source = resolveIncludes(kShaderDir / "metal" / wrapper);
-        ASSERT_FALSE(source.empty()) << wrapper;
+        const std::string source = IRTest::resolveShaderIncludes(kShaderDir / "metal" / wrapper);
         const std::string fragment = source.substr(source.find("\nfragment "));
         const auto buffers = metalSlots(fragment, "buffer");
         const auto textures = metalSlots(fragment, "texture");
@@ -165,7 +128,7 @@ TEST(FogSurfaceComposition, MetalFragmentsTakeEachFogSlotOnce) {
 // and never by neither: both skip predicates are the lighting kernel's.
 TEST(FogSurfaceComposition, PreservingKernelSkipsExactlyTheSamplesTheCompositeFogs) {
     for (const char *path : {"c_fog_to_trixel_body.glsl", "metal/c_fog_to_trixel_body.metal"}) {
-        const std::string kernel = readSource(kShaderDir / path);
+        const std::string kernel = IRTest::readShaderFile(kShaderDir / path);
         const std::size_t guard = kernel.find("#if IR_FOG_PRESERVE_CARDINAL_SURFACES");
         ASSERT_NE(guard, std::string::npos) << path;
         const std::size_t skip = kernel.find("isCardinalVoxelSurface(rawId)", guard);
@@ -180,7 +143,7 @@ TEST(FogSurfaceComposition, PreservingKernelSkipsExactlyTheSamplesTheCompositeFo
     }
     for (const char *path :
          {"ir_trixel_to_framebuffer_body.glsl", "metal/ir_trixel_to_framebuffer_body.metal"}) {
-        const std::string body = readSource(kShaderDir / path);
+        const std::string body = IRTest::readShaderFile(kShaderDir / path);
         const std::size_t gate = body.find("isCardinalVoxelSurface(cardinalRawId)");
         const std::size_t compose = body.find("fogComposeSurface(");
         ASSERT_NE(gate, std::string::npos) << path;
@@ -192,7 +155,7 @@ TEST(FogSurfaceComposition, PreservingKernelSkipsExactlyTheSamplesTheCompositeFo
     for (const char *path :
          {"ir_peraxis_scatter_fragment_body.glsl",
           "metal/ir_peraxis_scatter_fragment_body.metal"}) {
-        const std::string body = readSource(kShaderDir / path);
+        const std::string body = IRTest::readShaderFile(kShaderDir / path);
         const std::size_t compose = body.find("fogComposeSurface(");
         ASSERT_NE(compose, std::string::npos) << path;
         EXPECT_EQ(body.find("fogComposeSurface(", compose + 1), std::string::npos) << path;

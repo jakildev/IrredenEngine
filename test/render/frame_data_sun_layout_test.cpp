@@ -2,10 +2,11 @@
 
 #include <irreden/render/ir_render_types.hpp>
 
+#include "common/shader_source.hpp"
+
 #include <array>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -85,10 +86,7 @@ TEST(FrameDataSunLayout, EveryShaderMirrorIsAPrefixOfTheCpuMemberOrder) {
         if (extension != ".glsl" && extension != ".metal") {
             continue;
         }
-        std::ifstream file(entry.path());
-        std::stringstream buffer;
-        buffer << file.rdbuf();
-        const std::string source = buffer.str();
+        const std::string source = IRTest::readShaderFile(entry.path());
         const auto first = std::sregex_iterator(source.begin(), source.end(), blockOpen);
         for (auto it = first; it != std::sregex_iterator(); ++it) {
             SCOPED_TRACE(entry.path().string());

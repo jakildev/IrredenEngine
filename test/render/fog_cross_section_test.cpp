@@ -33,8 +33,9 @@
 #include <irreden/render/fog_line_of_sight.hpp>
 #include <irreden/render/fog_of_war.hpp>
 
+#include "common/shader_source.hpp"
+
 #include <cstddef>
-#include <fstream>
 #include <regex>
 #include <span>
 #include <sstream>
@@ -65,13 +66,6 @@ float discRevealAtDistance(float dist, float radius, float softness) {
         return dist < radius ? 1.0f : 0.0f;
     }
     return 1.0f - IRMath::smoothstep(radius - softness, radius + softness, dist);
-}
-
-std::string readShaderSource(const std::string &path) {
-    std::ifstream file(path);
-    std::ostringstream contents;
-    contents << file.rdbuf();
-    return contents.str();
 }
 
 // Mirrors of the shader-side constants declared in ir_voxel_face_select.glsl.
@@ -261,11 +255,9 @@ bool readShaderConstant(const std::string &source, const std::string &name, doub
 // on) is exactly the drift a GL-only smoke cannot see.
 TEST(FogCrossSectionShaderParity, ClipConstantsAgreeAcrossBackends) {
     const std::string glsl =
-        readShaderSource(kGlslFaceSelectPath) + readShaderSource(kGlslIsoCommonPath);
+        IRTest::readShaderFile(kGlslFaceSelectPath) + IRTest::readShaderFile(kGlslIsoCommonPath);
     const std::string metal =
-        readShaderSource(kMetalFaceSelectPath) + readShaderSource(kMetalIsoCommonPath);
-    ASSERT_FALSE(glsl.empty()) << "could not read " << kGlslFaceSelectPath;
-    ASSERT_FALSE(metal.empty()) << "could not read " << kMetalFaceSelectPath;
+        IRTest::readShaderFile(kMetalFaceSelectPath) + IRTest::readShaderFile(kMetalIsoCommonPath);
 
     const std::pair<const char *, double> expected[] = {
         {"kFogExploredThreshold", 0.25},
@@ -297,7 +289,7 @@ TEST(FogCrossSectionShaderParity, WindowTexelMappingIsIdenticalAcrossBackends) {
     const std::string kMetalCompactPath =
         std::string(IR_TEST_RENDER_SHADER_DIR) + "/metal/c_voxel_visibility_compact_body.metal";
     const std::string reference =
-        extractFunctionBody(readShaderSource(kGlslIsoCommonPath), "fogWindowTexel");
+        extractFunctionBody(IRTest::readShaderFile(kGlslIsoCommonPath), "fogWindowTexel");
     ASSERT_FALSE(reference.empty()) << "fogWindowTexel not found in ir_voxel_face_select.glsl";
     EXPECT_NE(reference.find("% fogSize"), std::string::npos)
         << "the tap must wrap through the window edge, not offset by a literal";
@@ -313,10 +305,9 @@ TEST(FogCrossSectionShaderParity, WindowTexelMappingIsIdenticalAcrossBackends) {
           kMetalFogCommonPath,
           kGlslCompactPath,
           kMetalCompactPath}) {
-        const std::string source = readShaderSource(path);
-        ASSERT_FALSE(source.empty()) << "could not read " << path;
+        const std::string source = IRTest::readShaderFile(path);
         const std::string body = extractFunctionBody(
-            readShaderSource(
+            IRTest::readShaderFile(
                 path.find("metal") != std::string::npos ? kMetalIsoCommonPath : kGlslIsoCommonPath
             ),
             "fogWindowTexel"
@@ -345,7 +336,8 @@ TEST(FogCrossSectionShaderParity, WindowTexelMappingIsIdenticalAcrossBackends) {
             << path << " never reads the origin lanes";
     }
     for (const std::string &path : {kGlslStage1BodyPath, kMetalStage1BodyPath}) {
-        const std::string body = extractFunctionBody(readShaderSource(path), "fogColumnRevealZ");
+        const std::string body =
+            extractFunctionBody(IRTest::readShaderFile(path), "fogColumnRevealZ");
         ASSERT_FALSE(body.empty()) << "fogColumnRevealZ not found in " << path;
         EXPECT_NE(body.find("fogWindowTexel("), std::string::npos)
             << path << "'s z-aware drop must tap through the window";
@@ -356,10 +348,14 @@ TEST(FogCrossSectionShaderParity, WindowTexelMappingIsIdenticalAcrossBackends) {
 // the "one formula, no CPU/GPU or GL/Metal drift" claim in code — both
 // bodies must reduce to the same expression.
 TEST(FogCrossSectionShaderParity, VisionCircleRevealCurveIsIdenticalAcrossBackends) {
-    const std::string glslBody =
-        extractFunctionBody(readShaderSource(kGlslIsoCommonPath), "float fogVisionCircleReveal");
-    const std::string metalBody =
-        extractFunctionBody(readShaderSource(kMetalIsoCommonPath), "float fogVisionCircleReveal");
+    const std::string glslBody = extractFunctionBody(
+        IRTest::readShaderFile(kGlslIsoCommonPath),
+        "float fogVisionCircleReveal"
+    );
+    const std::string metalBody = extractFunctionBody(
+        IRTest::readShaderFile(kMetalIsoCommonPath),
+        "float fogVisionCircleReveal"
+    );
     ASSERT_FALSE(glslBody.empty()) << "fogVisionCircleReveal not found in ir_iso_common.glsl";
     ASSERT_FALSE(metalBody.empty()) << "fogVisionCircleReveal not found in ir_iso_common.metal";
 
@@ -373,8 +369,8 @@ TEST(FogCrossSectionShaderParity, VisionCircleRevealCurveIsIdenticalAcrossBacken
 // own-column drop must both route through it: two spellings of the tie drop a
 // rim column with no cut wall painted behind it.
 TEST(FogCrossSectionShaderParity, DiscRevealIsOneStrictDefinitionOnBothBackends) {
-    const std::string glslFaceSelect = readShaderSource(kGlslFaceSelectPath);
-    const std::string metalFaceSelect = readShaderSource(kMetalFaceSelectPath);
+    const std::string glslFaceSelect = IRTest::readShaderFile(kGlslFaceSelectPath);
+    const std::string metalFaceSelect = IRTest::readShaderFile(kMetalFaceSelectPath);
     const std::string glslBody =
         extractFunctionBody(glslFaceSelect, "float fogDiscRevealAtDistance");
     const std::string metalBody =
@@ -394,7 +390,7 @@ TEST(FogCrossSectionShaderParity, DiscRevealIsOneStrictDefinitionOnBothBackends)
     }
     for (const std::string &path : {kGlslStage1BodyPath, kMetalStage1BodyPath}) {
         const std::string body =
-            extractFunctionBody(readShaderSource(path), "float fogColumnRevealZ");
+            extractFunctionBody(IRTest::readShaderFile(path), "float fogColumnRevealZ");
         ASSERT_FALSE(body.empty()) << "fogColumnRevealZ not found in " << path;
         EXPECT_NE(body.find("fogDiscRevealAtDistance(distEff"), std::string::npos)
             << path << "'s own-column drop must evaluate the disc through fogDiscRevealAtDistance";
@@ -406,8 +402,8 @@ TEST(FogCrossSectionShaderParity, DiscRevealIsOneStrictDefinitionOnBothBackends)
 // but the reveal maths must match; the nearest-cell clamp and the
 // keepAa + keepCells widening are where a silent one-sided edit would land.
 TEST(FogCrossSectionShaderParity, ColumnRevealAccumulationsAreIdenticalAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslFaceSelectPath);
-    const std::string metal = readShaderSource(kMetalFaceSelectPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslFaceSelectPath);
+    const std::string metal = IRTest::readShaderFile(kMetalFaceSelectPath);
 
     for (const char *functionName : {"fogColumnReveal", "fogColumnRevealNearest"}) {
         const std::string glslMath = extractRevealAccumulation(glsl, functionName);
@@ -426,10 +422,8 @@ TEST(FogCrossSectionShaderParity, ColumnRevealAccumulationsAreIdenticalAcrossBac
 // per-axis route is painted and therefore uses the same z-free nearest metric
 // as the world route.
 TEST(FogCrossSectionShaderParity, StageOneDropExpressionsAreIdenticalAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslStage1BodyPath);
-    const std::string metal = readShaderSource(kMetalStage1BodyPath);
-    ASSERT_FALSE(glsl.empty()) << "could not read " << kGlslStage1BodyPath;
-    ASSERT_FALSE(metal.empty()) << "could not read " << kMetalStage1BodyPath;
+    const std::string glsl = IRTest::readShaderFile(kGlslStage1BodyPath);
+    const std::string metal = IRTest::readShaderFile(kMetalStage1BodyPath);
 
     const std::string glslSingle = extractSpan(glsl, "ownColumnHidden =", "ownColumnHidden =", ";");
     const std::string metalSingle =
@@ -473,8 +467,8 @@ TEST(FogCrossSectionShaderParity, StageOneDropExpressionsAreIdenticalAcrossBacke
 // Test E, part 5: all fog routes call one backend-parity per-sample shading
 // body, including the state-0 unexplored-colour anchor.
 TEST(FogCrossSectionShaderParity, UnexploredColourAnchorIsIdenticalAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslFogColorPath);
-    const std::string metal = readShaderSource(kMetalFogColorPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslFogColorPath);
+    const std::string metal = IRTest::readShaderFile(kMetalFogColorPath);
     const std::string anchor = "const float t = state / kFogExploredValue;";
     const std::string glslAnchor = extractSpan(glsl, anchor, anchor, "}");
     const std::string metalAnchor = extractSpan(metal, anchor, anchor, "}");
@@ -490,9 +484,9 @@ TEST(FogCrossSectionShaderParity, UnexploredColourAnchorIsIdenticalAcrossBackend
 // (from the state lerp to the alpha-preserving return) normalize equal.
 TEST(FogCrossSectionShaderParity, CommonFogShadingIsIdenticalAcrossBackends) {
     const std::string glsl =
-        readShaderSource(kGlslFogApplyPath) + readShaderSource(kGlslFogCommonPath);
+        IRTest::readShaderFile(kGlslFogApplyPath) + IRTest::readShaderFile(kGlslFogCommonPath);
     const std::string metal =
-        readShaderSource(kMetalFogApplyPath) + readShaderSource(kMetalFogCommonPath);
+        IRTest::readShaderFile(kMetalFogApplyPath) + IRTest::readShaderFile(kMetalFogCommonPath);
     const std::string glslReveal = extractSpan(
         glsl,
         "FogReveal fogRevealSample(",
@@ -545,8 +539,8 @@ TEST(FogCrossSectionShaderParity, CommonFogShadingIsIdenticalAcrossBackends) {
 // sampled cell's mask (the window's green lane), on both backends; the old
 // literal default-channel test is gone.
 TEST(FogCrossSectionShaderParity, ChannelSourceSkipIsIdenticalAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslFogCommonPath);
-    const std::string metal = readShaderSource(kMetalFogCommonPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslFogCommonPath);
+    const std::string metal = IRTest::readShaderFile(kMetalFogCommonPath);
     const std::string glslSkip =
         extractSpan(glsl, "if ((visionCircleChannels", "if ((visionCircleChannels", "}");
     const std::string metalSkip = extractSpan(
@@ -580,8 +574,7 @@ TEST(FogCrossSectionShaderParity, IntegerFogWindowReadsAreIdenticalAcrossBackend
     const std::string kMetalCompactPathCopy = kMetalCompactPath;
 
     for (const std::string &path : {kGlslFogCommonPath, kGlslFaceSelectPath, kGlslCompactPath}) {
-        const std::string source = readShaderSource(path);
-        ASSERT_FALSE(source.empty()) << "could not read " << path;
+        const std::string source = IRTest::readShaderFile(path);
         EXPECT_TRUE(
             std::regex_search(
                 source,
@@ -601,23 +594,22 @@ TEST(FogCrossSectionShaderParity, IntegerFogWindowReadsAreIdenticalAcrossBackend
           kMetalStage2BodyPath,
           kMetalFogPassPath,
           kMetalFogOverflowPath}) {
-        const std::string source = readShaderSource(path);
-        ASSERT_FALSE(source.empty()) << "could not read " << path;
+        const std::string source = IRTest::readShaderFile(path);
         EXPECT_EQ(source.find("texture2d<float, access::read> canvasFogOfWar"), std::string::npos)
             << path << " still takes a float fog texture";
         EXPECT_NE(source.find("texture2d<uint, access::read> canvasFogOfWar"), std::string::npos)
             << path << " must take the fog window as texture2d<uint>";
     }
     {
-        const std::string source = readShaderSource(kMetalFaceSelectPath);
+        const std::string source = IRTest::readShaderFile(kMetalFaceSelectPath);
         EXPECT_EQ(source.find("texture2d<float, access::read> fog"), std::string::npos);
         EXPECT_NE(source.find("texture2d<uint, access::read> fog"), std::string::npos);
     }
 
     const std::string glslDecode =
-        extractFunctionBody(readShaderSource(kGlslIsoCommonPath), "float fogTexelState");
+        extractFunctionBody(IRTest::readShaderFile(kGlslIsoCommonPath), "float fogTexelState");
     const std::string metalDecode =
-        extractFunctionBody(readShaderSource(kMetalIsoCommonPath), "float fogTexelState");
+        extractFunctionBody(IRTest::readShaderFile(kMetalIsoCommonPath), "float fogTexelState");
     ASSERT_FALSE(glslDecode.empty()) << "fogTexelState not found in ir_iso_common.glsl";
     ASSERT_FALSE(metalDecode.empty()) << "fogTexelState not found in ir_iso_common.metal";
     EXPECT_EQ(normalizeShaderMath(glslDecode), normalizeShaderMath(metalDecode));
@@ -632,7 +624,7 @@ TEST(FogCrossSectionShaderParity, IntegerFogWindowReadsAreIdenticalAcrossBackend
           kMetalCompactPathCopy,
           kGlslStage1BodyPath,
           kMetalStage1BodyPath}) {
-        std::istringstream lines(readShaderSource(path));
+        std::istringstream lines(IRTest::readShaderFile(path));
         std::string line;
         int comparisons = 0;
         while (std::getline(lines, line)) {
@@ -652,9 +644,9 @@ TEST(FogCrossSectionShaderParity, IntegerFogWindowReadsAreIdenticalAcrossBackend
 
     // The out-of-window read and the two-lane fetch.
     const std::string glslTap =
-        extractFunctionBody(readShaderSource(kGlslFogCommonPath), "fogTapTexel");
+        extractFunctionBody(IRTest::readShaderFile(kGlslFogCommonPath), "fogTapTexel");
     const std::string metalTap =
-        extractFunctionBody(readShaderSource(kMetalFogCommonPath), "fogTapTexel");
+        extractFunctionBody(IRTest::readShaderFile(kMetalFogCommonPath), "fogTapTexel");
     ASSERT_FALSE(glslTap.empty());
     ASSERT_FALSE(metalTap.empty());
     EXPECT_NE(glslTap.find("return uvec2(0u, kFogChannelDefault);"), std::string::npos) << glslTap;
@@ -665,10 +657,10 @@ TEST(FogCrossSectionShaderParity, IntegerFogWindowReadsAreIdenticalAcrossBackend
 }
 
 TEST(FogCrossSectionShaderParity, DetachedCanvasCompositeIsIdenticalAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslCompositePath);
-    const std::string metal = readShaderSource(kMetalCompositePath);
-    const std::string glslColor = readShaderSource(kGlslFogColorPath);
-    const std::string metalColor = readShaderSource(kMetalFogColorPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslCompositePath);
+    const std::string metal = IRTest::readShaderFile(kMetalCompositePath);
+    const std::string glslColor = IRTest::readShaderFile(kGlslFogColorPath);
+    const std::string metalColor = IRTest::readShaderFile(kMetalFogColorPath);
     const std::string glslApply = extractSpan(
         glsl,
         "if (fogBodyFactorEncoded != 0u)",
@@ -715,8 +707,7 @@ TEST(FogCrossSectionShaderParity, FullyRevealedSamplesSkipTheColourWrite) {
          "if (fogClassByte != kFogOverflowFieldByte)"},
     };
     for (const auto &[path, colourRead, bodyBranch] : kernels) {
-        const std::string kernel = readShaderSource(path);
-        ASSERT_FALSE(kernel.empty()) << "could not read " << path;
+        const std::string kernel = IRTest::readShaderFile(path);
         const std::size_t bodyAt = kernel.find(bodyBranch);
         ASSERT_NE(bodyAt, std::string::npos) << path << " lost its BODY branch";
         const std::size_t bodyGuardAt = kernel.find("if (bodyState < 1.0", bodyAt);
@@ -739,8 +730,8 @@ TEST(FogCrossSectionShaderParity, FullyRevealedSamplesSkipTheColourWrite) {
 }
 
 TEST(FogCrossSectionShaderParity, OverflowFogClassEncodingIsIdenticalAcrossBackends) {
-    const std::string glslStage = readShaderSource(kGlslStage1BodyPath);
-    const std::string metalStage = readShaderSource(kMetalStage1BodyPath);
+    const std::string glslStage = IRTest::readShaderFile(kGlslStage1BodyPath);
+    const std::string metalStage = IRTest::readShaderFile(kMetalStage1BodyPath);
     const std::string glslAppend = extractSpan(
         glslStage,
         "const uint fogClassByte",
@@ -766,8 +757,8 @@ TEST(FogCrossSectionShaderParity, OverflowFogClassEncodingIsIdenticalAcrossBacke
     ) << "overflow class byte must carry the BODY bit and the reserved-word factor: "
       << glslAppendMath;
 
-    const std::string glslOverflow = readShaderSource(kGlslFogOverflowPath);
-    const std::string metalOverflow = readShaderSource(kMetalFogOverflowPath);
+    const std::string glslOverflow = IRTest::readShaderFile(kGlslFogOverflowPath);
+    const std::string metalOverflow = IRTest::readShaderFile(kMetalFogOverflowPath);
     const std::string glslDecode = extractSpan(
         glslOverflow,
         "const uint fogClassByte",
@@ -825,10 +816,8 @@ std::string normalizeGateCallSite(const std::string &source) {
 } // namespace
 
 TEST(FogCrossSectionShaderParity, LosGateIsIdenticalAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslFogLosPath);
-    const std::string metal = readShaderSource(kMetalFogLosPath);
-    ASSERT_FALSE(glsl.empty()) << "could not read " << kGlslFogLosPath;
-    ASSERT_FALSE(metal.empty()) << "could not read " << kMetalFogLosPath;
+    const std::string glsl = IRTest::readShaderFile(kGlslFogLosPath);
+    const std::string metal = IRTest::readShaderFile(kMetalFogLosPath);
 
     const std::pair<const char *, double> expected[] = {
         {"kFogLosCellsPerUnit", static_cast<double>(IRComponents::kFogLosCellsPerUnit)},
@@ -889,8 +878,7 @@ TEST(FogCrossSectionShaderParity, LosGateIsIdenticalAcrossBackends) {
         R"(fogSize\.x ?\);)"
     );
     for (const std::string &path : {kGlslFogCommonPath, kMetalFogCommonPath}) {
-        const std::string kernel = readShaderSource(path);
-        ASSERT_FALSE(kernel.empty()) << "could not read " << path;
+        const std::string kernel = IRTest::readShaderFile(path);
         EXPECT_TRUE(std::regex_search(normalizeGateCallSite(kernel), gate))
             << path << " lost its line-of-sight gate";
         EXPECT_TRUE(std::regex_search(normalizeGateCallSite(kernel), anchor))
@@ -923,8 +911,8 @@ TEST(FogCrossSectionShaderParity, LosGateIsIdenticalAcrossBackends) {
 // drawn cell; and every paint route hands the kernel its column point and
 // face axis.
 TEST(FogCrossSectionShaderParity, ColumnTopTermIsIdenticalAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslFogCommonPath);
-    const std::string metal = readShaderSource(kMetalFogCommonPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslFogCommonPath);
+    const std::string metal = IRTest::readShaderFile(kMetalFogCommonPath);
     const std::string glslTerm =
         normalizeKernelMath(extractFunctionBody(glsl, "fogColumnTopState"));
     const std::string metalTerm =
@@ -977,7 +965,7 @@ TEST(FogCrossSectionShaderParity, ColumnTopTermIsIdenticalAcrossBackends) {
           << reveal;
     }
 
-    const std::string glslLos = readShaderSource(kGlslFogLosPath);
+    const std::string glslLos = IRTest::readShaderFile(kGlslFogLosPath);
     const std::string canonical =
         normalizeLosMath(extractFunctionBody(glslLos, "fogLosCanonicalSample"));
     const std::string columnPoint =
@@ -1016,7 +1004,7 @@ TEST(FogCrossSectionShaderParity, ColumnTopTermIsIdenticalAcrossBackends) {
     };
     for (const auto &[path, columnPointCall] : routes) {
         SCOPED_TRACE(path);
-        const std::string route = normalizeKernelMath(readShaderSource(path));
+        const std::string route = normalizeKernelMath(IRTest::readShaderFile(path));
         ASSERT_FALSE(route.empty());
         EXPECT_NE(route.find(columnPointCall), std::string::npos);
         EXPECT_NE(
@@ -1033,8 +1021,8 @@ TEST(FogCrossSectionShaderParity, ColumnTopTermIsIdenticalAcrossBackends) {
 // stage-1 mirrors declare the ceilings at that same offset while the
 // compact pass stops before them.
 TEST(FogCrossSectionShaderParity, RevealSurfaceHelpersAreIdenticalAcrossBackends) {
-    const std::string glslIso = readShaderSource(kGlslIsoCommonPath);
-    const std::string metalIso = readShaderSource(kMetalIsoCommonPath);
+    const std::string glslIso = IRTest::readShaderFile(kGlslIsoCommonPath);
+    const std::string metalIso = IRTest::readShaderFile(kMetalIsoCommonPath);
     const std::string glslCeiling = extractFunctionBody(glslIso, "fogCeilingVisibility");
     const std::string metalCeiling = extractFunctionBody(metalIso, "fogCeilingVisibility");
     ASSERT_FALSE(glslCeiling.empty()) << "fogCeilingVisibility not found in GLSL";
@@ -1049,9 +1037,9 @@ TEST(FogCrossSectionShaderParity, RevealSurfaceHelpersAreIdenticalAcrossBackends
       << glslCeiling;
 
     const std::string glsl =
-        readShaderSource(kGlslFogApplyPath) + readShaderSource(kGlslFogCommonPath);
+        IRTest::readShaderFile(kGlslFogApplyPath) + IRTest::readShaderFile(kGlslFogCommonPath);
     const std::string metal =
-        readShaderSource(kMetalFogApplyPath) + readShaderSource(kMetalFogCommonPath);
+        IRTest::readShaderFile(kMetalFogApplyPath) + IRTest::readShaderFile(kMetalFogCommonPath);
     for (const char *helper : {"fogRevealSurfaceBandWeight", "fogCutCapBlend"}) {
         SCOPED_TRACE(helper);
         const std::string glslBody = extractFunctionBody(glsl, helper);
@@ -1081,7 +1069,7 @@ TEST(FogCrossSectionShaderParity, RevealSurfaceHelpersAreIdenticalAcrossBackends
         R"(\s*(//[^\n]*\s*)*(vec4|float4) revealSurfaceTreatment;\s*(#endif\s*)?\};)"
     );
     for (const std::string &path : {kGlslFogCommonPath, kMetalFogCommonPath}) {
-        EXPECT_TRUE(std::regex_search(readShaderSource(path), tail))
+        EXPECT_TRUE(std::regex_search(IRTest::readShaderFile(path), tail))
             << path << " must declare the ceilings and the treatment as the block tail";
     }
     for (const std::string &path :
@@ -1090,7 +1078,7 @@ TEST(FogCrossSectionShaderParity, RevealSurfaceHelpersAreIdenticalAcrossBackends
           std::string(IR_TEST_RENDER_SHADER_DIR) + "/c_voxel_visibility_compact_body.glsl",
           std::string(IR_TEST_RENDER_SHADER_DIR) +
               "/metal/c_voxel_visibility_compact_body.metal"}) {
-        EXPECT_TRUE(std::regex_search(readShaderSource(path), tail)) << path;
+        EXPECT_TRUE(std::regex_search(IRTest::readShaderFile(path), tail)) << path;
     }
 }
 
@@ -1103,8 +1091,10 @@ TEST(FogCrossSectionShaderParity, CeilingScalesEachSourceBeforeTheMaximumOnBothB
     for (const std::string &path : {kGlslFogCommonPath, kMetalFogCommonPath}) {
         SCOPED_TRACE(path);
         const std::string kernel =
-            readShaderSource(path == kGlslFogCommonPath ? kGlslFogApplyPath : kMetalFogApplyPath) +
-            readShaderSource(path);
+            IRTest::readShaderFile(
+                path == kGlslFogCommonPath ? kGlslFogApplyPath : kMetalFogApplyPath
+            ) +
+            IRTest::readShaderFile(path);
         const std::string loop = normalizeKernelMath(
             extractSpan(kernel, "fogRevealSample(", "float state = gridState;", "return FogReveal")
         );
@@ -1141,8 +1131,8 @@ TEST(FogCrossSectionShaderParity, CeilingScalesEachSourceBeforeTheMaximumOnBothB
         EXPECT_EQ(body.find("revealSurfaceTreatment"), std::string::npos);
     }
 
-    const std::string glslStage = readShaderSource(kGlslStage1BodyPath);
-    const std::string metalStage = readShaderSource(kMetalStage1BodyPath);
+    const std::string glslStage = IRTest::readShaderFile(kGlslStage1BodyPath);
+    const std::string metalStage = IRTest::readShaderFile(kMetalStage1BodyPath);
     const std::string glslDrop = extractRevealAccumulation(glslStage, "float fogColumnRevealZ");
     const std::string metalDrop = extractRevealAccumulation(metalStage, "float fogColumnRevealZ");
     ASSERT_FALSE(glslDrop.empty()) << "fogColumnRevealZ accumulation not found in GLSL";
@@ -1154,8 +1144,8 @@ TEST(FogCrossSectionShaderParity, CeilingScalesEachSourceBeforeTheMaximumOnBothB
 }
 
 TEST(FogCrossSectionShaderParity, CeilingRetentionAndOverflowKeysAgree) {
-    const std::string glsl = readShaderSource(kGlslIsoCommonPath);
-    const std::string metal = readShaderSource(kMetalIsoCommonPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslIsoCommonPath);
+    const std::string metal = IRTest::readShaderFile(kMetalIsoCommonPath);
     for (const char *helper :
          {"fogRevealSurfaceHash01",
           "fogCeilingPhaseHeight",
@@ -1191,7 +1181,7 @@ TEST(FogCrossSectionShaderParity, CeilingRetentionAndOverflowKeysAgree) {
           "/metal/c_light_overflow_faces.metal",
           "/c_fog_overflow_faces.glsl",
           "/metal/c_fog_overflow_faces.metal"}) {
-        const auto source = readShaderSource(std::string(IR_TEST_RENDER_SHADER_DIR) + path);
+        const auto source = IRTest::readShaderFile(std::string(IR_TEST_RENDER_SHADER_DIR) + path);
         EXPECT_NE(source.find("overflowEntryCell("), std::string::npos) << path;
     }
 }
@@ -1200,7 +1190,7 @@ TEST(FogCrossSectionShaderParity, CeilingSelectionBindingsAndCapSitesArePresentO
     for (const auto &[folder, extension] :
          {std::pair{"/", ".glsl"}, std::pair{"/metal/", ".metal"}}) {
         const auto read = [&](const char *stem) {
-            const auto source = readShaderSource(
+            const auto source = IRTest::readShaderFile(
                 std::string(IR_TEST_RENDER_SHADER_DIR) + folder + stem + extension
             );
             return std::regex_replace(
@@ -1266,7 +1256,7 @@ TEST(FogCrossSectionShaderParity, CeilingSelectionBindingsAndCapSitesArePresentO
 TEST(FogCrossSectionShaderParity, CompactObserverBlockIsAPrefixMirrorWithoutTheCeilingPass) {
     for (const auto &[folder, extension] :
          {std::pair{"/", ".glsl"}, std::pair{"/metal/", ".metal"}}) {
-        const auto compact = readShaderSource(
+        const auto compact = IRTest::readShaderFile(
             std::string(IR_TEST_RENDER_SHADER_DIR) + folder + "c_voxel_visibility_compact_body" +
             extension
         );
@@ -1299,8 +1289,8 @@ TEST(FogCrossSectionShaderParity, CompactObserverBlockIsAPrefixMirrorWithoutTheC
 }
 
 TEST(FogCrossSectionShaderParity, CeilingShadowCasterPolicyAndBakeRoutesStayBackendSymmetric) {
-    const std::string glsl = readShaderSource(kGlslFogShadowCasterPath);
-    const std::string metal = readShaderSource(kMetalFogShadowCasterPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslFogShadowCasterPath);
+    const std::string metal = IRTest::readShaderFile(kMetalFogShadowCasterPath);
     const std::string glslBody = extractFunctionBody(glsl, "fogFieldCastsSunShadow");
     const std::string metalBody = extractFunctionBody(metal, "fogFieldCastsSunShadow");
     ASSERT_FALSE(glslBody.empty());
@@ -1318,9 +1308,10 @@ TEST(FogCrossSectionShaderParity, CeilingShadowCasterPolicyAndBakeRoutesStayBack
           "c_shapes_to_trixel_body"}) {
         SCOPED_TRACE(stem);
         const std::string glslRoute =
-            readShaderSource(std::string(IR_TEST_RENDER_SHADER_DIR) + "/" + stem + ".glsl");
-        const std::string metalRoute =
-            readShaderSource(std::string(IR_TEST_RENDER_SHADER_DIR) + "/metal/" + stem + ".metal");
+            IRTest::readShaderFile(std::string(IR_TEST_RENDER_SHADER_DIR) + "/" + stem + ".glsl");
+        const std::string metalRoute = IRTest::readShaderFile(
+            std::string(IR_TEST_RENDER_SHADER_DIR) + "/metal/" + stem + ".metal"
+        );
         EXPECT_NE(glslRoute.find("fogFieldCastsSunShadow("), std::string::npos);
         EXPECT_NE(metalRoute.find("fogFieldCastsSunShadow("), std::string::npos);
     }
@@ -1330,8 +1321,8 @@ TEST(FogCrossSectionShaderParity, CeilingShadowCasterPolicyAndBakeRoutesStayBack
 // carrier factor as its state and skips the field, the height terms, the rim
 // fade and the cut cap — is identical on both backends.
 TEST(FogCrossSectionShaderParity, FogPassBodyBranchIsIdenticalAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslFogPassPath);
-    const std::string metal = readShaderSource(kMetalFogPassPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslFogPassPath);
+    const std::string metal = IRTest::readShaderFile(kMetalFogPassPath);
     // The branch closes at the first 4-space-indented brace after its start;
     // its inner early return sits deeper.
     const std::string glslBody =
@@ -1375,8 +1366,8 @@ TEST(FogCrossSectionShaderParity, FogPassBodyBranchIsIdenticalAcrossBackends) {
 // their decodes — are identical on both backends, and stage 2 folds the voxel
 // reserved word's class bit and factor field through them identically.
 TEST(FogCrossSectionShaderParity, FogBodyCarrierTwinsAreIdenticalAcrossBackends) {
-    const std::string glslIso = readShaderSource(kGlslIsoCommonPath);
-    const std::string metalIso = readShaderSource(kMetalIsoCommonPath);
+    const std::string glslIso = IRTest::readShaderFile(kGlslIsoCommonPath);
+    const std::string metalIso = IRTest::readShaderFile(kMetalIsoCommonPath);
     for (const char *function :
          {"decodeFogBody",
           "decodeFogBodyFactor",
@@ -1404,8 +1395,8 @@ TEST(FogCrossSectionShaderParity, FogBodyCarrierTwinsAreIdenticalAcrossBackends)
     EXPECT_EQ(glslFieldByte, 255.0);
     EXPECT_EQ(metalFieldByte, 255.0);
 
-    const std::string glslStage2 = readShaderSource(kGlslStage2BodyPath);
-    const std::string metalStage2 = readShaderSource(kMetalStage2BodyPath);
+    const std::string glslStage2 = IRTest::readShaderFile(kGlslStage2BodyPath);
+    const std::string metalStage2 = IRTest::readShaderFile(kMetalStage2BodyPath);
     const std::string glslFold =
         extractSpan(glslStage2, "encodeEntityIdFogBody(", "encodeEntityIdFogBody(", ";");
     const std::string metalFold =
@@ -1419,8 +1410,8 @@ TEST(FogCrossSectionShaderParity, FogBodyCarrierTwinsAreIdenticalAcrossBackends)
 }
 
 TEST(FogCrossSectionShaderParity, ShapeRasterFoldsBodyClassAndFactorAcrossBackends) {
-    const std::string glsl = readShaderSource(kGlslShapeBodyPath);
-    const std::string metal = readShaderSource(kMetalShapeBodyPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslShapeBodyPath);
+    const std::string metal = IRTest::readShaderFile(kMetalShapeBodyPath);
     const std::string glslFold =
         extractSpan(glsl, "const uvec2 packedEntityId", "const uvec2 packedEntityId", ";");
     const std::string metalFold =
@@ -1437,8 +1428,8 @@ TEST(FogCrossSectionShaderParity, ShapeRasterFoldsBodyClassAndFactorAcrossBacken
 // Test E, part 9: the cut-face widening is gated off for a BODY voxel on
 // both backends.
 TEST(FogCrossSectionShaderParity, CutFaceRuleSkipsBodyVoxelsOnBothBackends) {
-    const std::string glsl = readShaderSource(kGlslFaceSelectPath);
-    const std::string metal = readShaderSource(kMetalFaceSelectPath);
+    const std::string glsl = IRTest::readShaderFile(kGlslFaceSelectPath);
+    const std::string metal = IRTest::readShaderFile(kMetalFaceSelectPath);
     const std::string glslGate =
         extractSpan(glsl, "sel.isCutFace = false;", "if (!sel.keepFace", "{");
     const std::string metalGate =
