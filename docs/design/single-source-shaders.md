@@ -1,7 +1,9 @@
 # Single-source shaders: GLSL as the one hand-written shader language
 
-**Status:** design, awaiting the repository owner's decision. Nothing here is
-implemented.
+**Status:** direction approved by the repository owner on 2026-12-09: the
+first slice, the spike with its capture prerequisite, the parity-objective
+rewording and #5323. Which route produces the Metal side is decided from the
+spike's measurements. Nothing here is implemented.
 
 Every shader in the engine exists twice: GLSL for OpenGL in
 `engine/render/src/shaders/`, and Metal Shading Language (MSL) in its `metal/`
@@ -42,9 +44,20 @@ accepts or how fast a kernel runs is marked **unverified** where it stands.
    change no build's linkage ([§ Linkage, and why slice 1 waits on
    #5323](#linkage-and-why-slice-1-waits-on-5323)).
 
-The owner is asked to approve four things: the first slice, the spike with
-its capture prerequisite, a rewording of the parity objective, and the fate of
-the AOT build in #5323 ([§ Open questions](#open-questions)).
+6. **A kernel migrates only if it stays as fast.** No kernel leaves
+   hand-written Metal unless its `perf_grid` frame-time cells stay within
+   noise of the recorded Metal capture, read with
+   `scripts/perf/compare_perf_runs.py`. This gates each migration; the
+   spike's reading does not stand in for it.
+7. **Any kernel may opt out.** A kernel stays hand-written on Metal wherever
+   a backend-specific implementation is wanted. The cost is a `by-design`
+   entry with a one-line reason in the `twins` array of
+   `engine/render/src/shaders/parity_allowlist.json`.
+
+Items 6 and 7 are the owner's conditions on the approval. They keep
+backend-specific tuning possible: thread-group sizes and dispatch shape live
+in C++ and are untouched by every route, and a kernel that benefits from a
+Metal-only implementation keeps one.
 
 ### The first slice (one PR)
 
@@ -200,18 +213,19 @@ that reaches several programs is defined in several AIR files, and whether
 `ACESFilm` (`engine/render/src/shaders/metal/ir_tonemap.metal:4`) is already
 non-`inline` in 19 programs.
 
-Issue #5323 deletes that target. Nothing loads the metallib, and the issue
-was left unqueued because this decision owns the target's fate. This design
-recommends it proceed and land before slice 1, so that no build mode the tree
-supports links shared functions across programs, and the slice's linkage
-reading is the ordering row in the table above. Keeping the target only to
+Issue #5323 deletes that target. Nothing loads the metallib, and the owner
+approved the removal on 2026-12-09. It lands before slice 1, so that no build
+mode the tree supports links shared functions across programs, and the
+slice's linkage reading is the ordering row in the table above. Keeping the
+target only to
 test a hazard that exists only in the target would hold slices 1, 3 and 4 on a
 macOS host with full Xcode, which the fleet does not have: on the host this
 document was measured on, `xcrun --find metal` fails.
 
-If the owner keeps the target instead, #5323 is closed as superseded and
-slices 1, 3 and 4 each carry a Metal AOT link gate on a full-Xcode host.
-Configure with `-DIRREDEN_METAL_AOT_SHADERS=ON` in a new, empty build
+Had the target stayed, slices 1, 3 and 4 would each carry a Metal AOT link
+gate on a full-Xcode host. The gate is recorded here because a later offline
+metallib inherits it. Configure with `-DIRREDEN_METAL_AOT_SHADERS=ON` in a
+new, empty build
 directory for each ref, never one reused from the other ref, and build
 `MetalShaders` on master as the control, then on the slice. Each log must show
 95 `Compiling Metal shader` lines and `Linking Metal shader library`,
@@ -507,7 +521,9 @@ ratchet, and Metal text a reviewer on any host can read.
 ## Migration path
 
 Each row is one PR. A named validator is cited as indexed; "Metal shader
-compile" is new and is added to the index by slice 2.
+compile" is new and is added to the index by slice 2. A slice that changes
+what a Metal kernel compiles also carries the per-kernel reading of
+Recommendation 6 among its validators.
 
 | # | Slice | Gate | Validators and reading |
 |---|---|---|---|
@@ -539,7 +555,7 @@ the one file the tree says moves SDF-edge pixels when it grows.
 |---|---|
 | Metal rejects the GLSL-spelled text, or a reference row moves (**unverified** until slice 1 runs on macOS). Unsuffixed literals already compile in `engine/render/src/shaders/metal/ir_scatter_visibility.metal:5`, and `ACESFilm` is already a non-`inline` function reaching 19 Metal programs | Slice 1 is three files and 41 lines. The fallback is the committed generator |
 | A shared file is still compiled by one compiler before merge. A macOS author's shared GLSL is checked only by the Metal compiler, whose C++ rules for implicit conversions are not GLSL's; an OpenGL-host author can use a word Metal reserves, or declare a global that collides with a name in namespace `metal` | Reserved words: the MSL-only reserved set in the ratchet, from slice 1. Namespace collisions are not lexical, so nothing catches them before slice 2's Metal shader compile; until then they are no worse than today, since making a file shared means editing a Metal includer, which an OpenGL-host author already does blind. Slice L covers the other direction; cross-host smoke stays post-merge debt |
-| Dropping `inline`, from slice 1 on. Of the function definitions in Metal includes, 332 are `inline`, 38 `static` and 3 neither; slice 1's three shared files define four functions that are `inline` today and reach several programs. The effect on speed is **unverified**, and in the opt-in AOT metallib each becomes a duplicate definition across programs | Speed: runtime compilation is one translation unit per program, and slice 5, which drops 128, is gated on a recorded Metal capture. Linkage: #5323 deletes the AOT build before slice 1, so no supported build links programs together; if the owner keeps it, slices 1, 3 and 4 take the Metal AOT link gate and the unnamed-namespace remedy ([§ Linkage, and why slice 1 waits on #5323](#linkage-and-why-slice-1-waits-on-5323)) |
+| Dropping `inline`, from slice 1 on. Of the function definitions in Metal includes, 332 are `inline`, 38 `static` and 3 neither; slice 1's three shared files define four functions that are `inline` today and reach several programs. The effect on speed is **unverified**, and in the opt-in AOT metallib each becomes a duplicate definition across programs | Speed: runtime compilation is one translation unit per program, and slice 5, which drops 128, is gated on a recorded Metal capture. Linkage: #5323 deletes the AOT build before slice 1, so no supported build links programs together; a later offline metallib inherits the Metal AOT link gate and the unnamed-namespace remedy ([§ Linkage, and why slice 1 waits on #5323](#linkage-and-why-slice-1-waits-on-5323)) |
 | A Metal reference carries an address space. The tree spells 53 references `thread T&` and 9 `device T&`, helper parameters among them (`engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal:34`); an `inout` macro can spell only one | Such helpers stay twinned on a resource blocker, or take and return by value |
 | Test churn. 61 files under `test/` and `scripts/` name at least one of the 29 resource-free includes and 36 name `ir_iso_common`. A suite that opens `metal/ir_X.metal` breaks when the twin goes, and a parity comparison of a shared function compares a file with itself | `read_include` from slice 1; each sharing PR deletes the comparisons it makes vacuous |
 | The claim gate infers a backend-symmetric task from a body citing both a `.glsl` and a `.metal` file name (`scripts/fleet/fleet-state-scout:2141`). A defect in a shared include cites only a `.glsl` | Such issues carry `fleet:backend-symmetric` explicitly |
@@ -547,27 +563,13 @@ the one file the tree says moves SDF-edge pixels when it grows.
 
 ## Open questions
 
-- **The Metal AOT build (#5323).** The recommendation is that #5323 proceed
-  as filed and land before slice 1, removing the AOT option and its
-  `MetalShaders` target; the fragment naming convention it introduced stays.
-  The alternative is to keep the target as a linkage validator: #5323 is
-  closed as superseded, and slices 1, 3 and 4 wait on a full-Xcode macOS host
-  for the gate in
-  [§ Linkage, and why slice 1 waits on #5323](#linkage-and-why-slice-1-waits-on-5323).
-  Either way the choice is the owner's: the target is a supported build mode,
-  and #5323 waits on this decision.
-- **Objective wording.** The backend-parity objective requires that every
-  `ir_*` include "has an exact 1:1 counterpart" and that a `.glsl` without a
-  matching `.metal` fails CI (`docs/design/objectives/backend-parity.md:10`,
-  `:17`). A shared include has no counterpart, so adopting this design means
-  rewording both rows, for example to "is shared by both backends or has a
-  reasoned twin entry". The objective is the owner's to change.
 - **Metal compile settings.** The CMake build sets no macOS deployment target,
   and option (c)'s choices for image atomics depend on the MSL version. Metal
   compiles with default options; that the default enables fast math, and that
   shared text is byte-stable under it, is **unverified**.
-- **Metal perf gate.** A recorded capture is assumed to be enough for the
-  spike and slice 5. Whether option (c) needs a standing gate first is open.
+- **Metal perf gate.** Each kernel migration is read against the recorded
+  capture (Recommendation 6). Whether option (c) needs a standing CI gate
+  before its first migration is open.
 - **A resource used but not declared.** Four includes declare no resource in
   GLSL while their Metal twins thread one (`ir_per_axis_shadow`,
   `ir_shape_data`, `ir_shape_shadow_receiver`, `ir_sun_geometry_storage`).

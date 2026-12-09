@@ -9,15 +9,16 @@ fast the developer's inner loop runs.
 
 ## Done means
 - [x] Shader counterpart coverage stays complete: every `c_*` compute and
-  `ir_*` include has an exact 1:1 counterpart; raster `v_`/`f_` pairs map
-  to their bundled `.metal` equivalents; the `backend-parity` audit
-  reports zero unexplained gaps.
+  `ir_*` include is either one file both backends compile or has an exact
+  1:1 counterpart; raster `v_`/`f_` pairs map to their bundled `.metal`
+  equivalents; the `backend-parity` audit reports zero unexplained gaps.
 - [x] Detached (world-placed) rotating entities receive and cast per-axis
   lighting on both backends (#1375 receive, #1376 cast) — today they
   composite raw unlit voxel color on both.
-- [x] A CI parity guard exists: a PR adding a `.glsl` without a matching
-  `.metal` (or an acknowledged deferral + follow-up reference) fails a
-  workflow check instead of relying on reviewer memory.
+- [x] A CI parity guard exists: a PR adding a `.glsl` that Metal neither
+  compiles as a shared file nor matches with a `.metal` (or an acknowledged
+  deferral + follow-up reference) fails a workflow check instead of relying
+  on reviewer memory.
 - [ ] Cross-backend perf comparison captured: `perf_grid` numbers from an
   OpenGL host beside the committed Metal baseline
   (`docs/perf/metal_perf_grid_baseline.md` admits the GL side is
