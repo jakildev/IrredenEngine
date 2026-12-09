@@ -62,6 +62,10 @@ template <typename Component> class IComponentDataImpl : public IComponentData {
         return dataVector.size();
     }
 
+    std::vector<Component> &getDataVector() const {
+        return dataVector;
+    }
+
     virtual smart_ComponentData cloneEmpty() const override {
         return std::make_unique<IComponentDataImpl<Component>>();
     }
