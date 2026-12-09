@@ -29,6 +29,7 @@
 #include <irreden/render/voxel_frame_data.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gpu_substage_timing.hpp>
+#include <irreden/render/lit_canvas_check.hpp>
 #include <irreden/render/systems/system_compute_sun_shadow.hpp>
 #include <irreden/render/trixel_glitch_math.hpp>
 #include <irreden/ir_profile.hpp>
@@ -226,6 +227,7 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
     const C_CanvasSunShadow *mainCanvasSunShadow_ = nullptr;
     const C_CanvasLightVolume *mainCanvasLightVolume_ = nullptr;
     const C_CanvasAOTexture *mainCanvasAO_ = nullptr;
+    IRPrefab::LitCanvas::UnmatchedPassCheck litCanvasCheck_;
 
     void tick(
         IREntity::EntityId entity,
@@ -233,6 +235,7 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
         const C_TrixelCanvasRenderBehavior &behavior,
         const C_CanvasAOTexture &ao
     ) {
+        litCanvasCheck_.noteCanvas();
         if (!behavior.useCameraPositionIso_) {
             return;
         }
@@ -651,6 +654,7 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
     }
 
     void beginTick() {
+        litCanvasCheck_.beginPass();
         cardinalSurfaceLightingEligible_ = false;
         cardinalSurfaceLightingReady_ = false;
         cardinalGlitchPresentationActive_ = false;
@@ -779,6 +783,15 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
     // scenes (cullIso, the only field buildVoxelFrameData omits, is unused
     // downstream).
     void endTick() {
+        if (litCanvasCheck_.endPassShouldWarn()) {
+            IRE_LOG_WARN(
+                "LIT-CANVAS: LightingToTrixel is registered but no canvas carries "
+                "C_TriangleCanvasTextures + C_TrixelCanvasRenderBehavior + C_CanvasAOTexture, "
+                "so the world renders unlit. Attach C_CanvasAOTexture, C_CanvasSunShadow, "
+                "C_CanvasLightVolume and C_TrixelCanvasRenderBehavior to the main canvas, or "
+                "drop the lit stages."
+            );
+        }
         restoreMainCanvasVoxelFrame(
             scratchVoxelFrame_,
             voxelFrameDataBuf_,

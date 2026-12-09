@@ -30,6 +30,12 @@ A demo that joins the visual-regression harness also ships
 silently absent from every sweep (#2919). Schema + flow:
 [`.claude/skills/render-verify/SKILL.md`](../../.claude/skills/render-verify/SKILL.md).
 
+A change to a demo's pipeline registration proves itself with Pipeline
+listing ([`VALIDATION-RENDER.md`](../../docs/agents/VALIDATION-RENDER.md)).
+The shared present tail and voxel UPDATE chain are
+`IRPrefab::Pipeline::present()` / `voxelUpdate()`
+(`engine/prefabs/irreden/render/pipeline_suite_*.hpp`).
+
 ## Conventions
 
 - **Catalog manifest.** Every demo ships `creation.json` v1. Its schema is
