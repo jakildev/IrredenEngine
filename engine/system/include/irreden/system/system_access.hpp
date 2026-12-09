@@ -4,6 +4,7 @@
 #include <irreden/system/ir_system_types.hpp>
 
 #include <cstddef>
+#include <cstdlib>
 #include <tuple>
 #include <type_traits>
 
@@ -80,8 +81,8 @@ struct SystemAccess {
     /// functions in practice take 2-4 components; doubling to 16
     /// covers tagged `AlsoReads<...>`/`AlsoWrites<...>` chains
     /// without growing the struct's static footprint past 256 bytes.
-    /// `appendRead`/`appendWrite` silently drop entries beyond this
-    /// limit (unreachable in practice with the current 2–4 component cap).
+    /// Registration fails at compile time when an access set exceeds this
+    /// limit. Runtime derivation terminates instead of returning an incomplete set.
     static constexpr std::size_t kMaxAccess = 16;
 
     const void *reads_[kMaxAccess]{};
@@ -172,26 +173,30 @@ inline constexpr bool kIsTag =
 // Access-set assembly
 // ----------------------------------------------------------------------
 
+[[noreturn]] inline void systemAccessExceedsMaxAccess() {
+    std::abort();
+}
+
 constexpr void appendRead(SystemAccess &out, const void *key) {
-    if (out.readCount_ >= SystemAccess::kMaxAccess) {
-        return;
-    }
     for (std::size_t i = 0; i < out.readCount_; ++i) {
         if (out.reads_[i] == key) {
             return;
         }
     }
+    if (out.readCount_ >= SystemAccess::kMaxAccess) {
+        systemAccessExceedsMaxAccess();
+    }
     out.reads_[out.readCount_++] = key;
 }
 
 constexpr void appendWrite(SystemAccess &out, const void *key) {
-    if (out.writeCount_ >= SystemAccess::kMaxAccess) {
-        return;
-    }
     for (std::size_t i = 0; i < out.writeCount_; ++i) {
         if (out.writes_[i] == key) {
             return;
         }
+    }
+    if (out.writeCount_ >= SystemAccess::kMaxAccess) {
+        systemAccessExceedsMaxAccess();
     }
     out.writes_[out.writeCount_++] = key;
 }

@@ -21,6 +21,24 @@ struct C_ForeignW {
     int w_ = 0;
 };
 
+struct C_Access01 {};
+struct C_Access02 {};
+struct C_Access03 {};
+struct C_Access04 {};
+struct C_Access05 {};
+struct C_Access06 {};
+struct C_Access07 {};
+struct C_Access08 {};
+struct C_Access09 {};
+struct C_Access10 {};
+struct C_Access11 {};
+struct C_Access12 {};
+struct C_Access13 {};
+struct C_Access14 {};
+struct C_Access15 {};
+struct C_Access16 {};
+struct C_Access17 {};
+
 using IRSystem::AlsoReads;
 using IRSystem::AlsoWrites;
 using IRSystem::deriveAccessFromSignature;
@@ -31,6 +49,13 @@ using IRSystem::ParallelSafe;
 using IRSystem::Spawns;
 using IRSystem::SystemAccess;
 using IRSystem::typeKey;
+
+template <typename... Components>
+concept DerivesSystemAccess = requires {
+    typename std::integral_constant<
+        std::size_t,
+        deriveAccessFromSignature<void(), Components...>().writeCount_>;
+};
 
 } // namespace
 
@@ -246,6 +271,132 @@ TEST(SystemAccessTest, DeriveAccessFromSignatureIsConstexpr) {
     EXPECT_TRUE(access.writesType<C_AccessA>());
     EXPECT_TRUE(access.readsType<C_AccessB>());
 }
+
+static_assert(DerivesSystemAccess<
+              C_Access01,
+              C_Access02,
+              C_Access03,
+              C_Access04,
+              C_Access05,
+              C_Access06,
+              C_Access07,
+              C_Access08,
+              C_Access09,
+              C_Access10,
+              C_Access11,
+              C_Access12,
+              C_Access13,
+              C_Access14,
+              C_Access15,
+              C_Access16>);
+static_assert(DerivesSystemAccess<
+              const C_Access01,
+              const C_Access02,
+              const C_Access03,
+              const C_Access04,
+              const C_Access05,
+              const C_Access06,
+              const C_Access07,
+              const C_Access08,
+              const C_Access09,
+              const C_Access10,
+              const C_Access11,
+              const C_Access12,
+              const C_Access13,
+              const C_Access14,
+              const C_Access15,
+              const C_Access16>);
+static_assert(DerivesSystemAccess<
+              C_Access01,
+              C_Access02,
+              C_Access03,
+              C_Access04,
+              C_Access05,
+              C_Access06,
+              C_Access07,
+              C_Access08,
+              C_Access09,
+              C_Access10,
+              C_Access11,
+              C_Access12,
+              C_Access13,
+              C_Access14,
+              C_Access15,
+              C_Access16,
+              AlsoWrites<C_Access01>>);
+
+static_assert(!DerivesSystemAccess<
+              C_Access01,
+              C_Access02,
+              C_Access03,
+              C_Access04,
+              C_Access05,
+              C_Access06,
+              C_Access07,
+              C_Access08,
+              C_Access09,
+              C_Access10,
+              C_Access11,
+              C_Access12,
+              C_Access13,
+              C_Access14,
+              C_Access15,
+              C_Access16,
+              C_Access17>);
+static_assert(!DerivesSystemAccess<
+              const C_Access01,
+              const C_Access02,
+              const C_Access03,
+              const C_Access04,
+              const C_Access05,
+              const C_Access06,
+              const C_Access07,
+              const C_Access08,
+              const C_Access09,
+              const C_Access10,
+              const C_Access11,
+              const C_Access12,
+              const C_Access13,
+              const C_Access14,
+              const C_Access15,
+              const C_Access16,
+              const C_Access17>);
+static_assert(!DerivesSystemAccess<AlsoWrites<
+                  C_Access01,
+                  C_Access02,
+                  C_Access03,
+                  C_Access04,
+                  C_Access05,
+                  C_Access06,
+                  C_Access07,
+                  C_Access08,
+                  C_Access09,
+                  C_Access10,
+                  C_Access11,
+                  C_Access12,
+                  C_Access13,
+                  C_Access14,
+                  C_Access15,
+                  C_Access16,
+                  C_Access17>>);
+static_assert(!DerivesSystemAccess<AlsoReads<
+                  C_Access01,
+                  C_Access02,
+                  C_Access03,
+                  C_Access04,
+                  C_Access05,
+                  C_Access06,
+                  C_Access07,
+                  C_Access08,
+                  C_Access09,
+                  C_Access10,
+                  C_Access11,
+                  C_Access12,
+                  C_Access13,
+                  C_Access14,
+                  C_Access15,
+                  C_Access16,
+                  C_Access17>>);
 
 // ----------------------------------------------------------------------
 // FilterTags_t no-op proof
