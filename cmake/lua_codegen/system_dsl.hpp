@@ -42,6 +42,9 @@ struct ComponentSchema {
     std::vector<ComponentField> fields_;      // alphabetically sorted
 };
 
+// C++ spelling of a field type in generated headers, e.g. "IRMath::vec3".
+const char *cppTypeForFieldType(FieldType t);
+
 // ---- Tokens -----------------------------------------------------------------
 
 enum class TokenKind {
