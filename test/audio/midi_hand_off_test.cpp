@@ -242,6 +242,49 @@ TEST(MidiInputHandOffTest, DuplicateNamesOpenAsDistinctLogicalSlots) {
     EXPECT_EQ(input.getOpenPortIndices(), (std::vector<int>{first, second}));
 }
 
+TEST(MidiInputHandOffTest, DuplicateNamesRestoreToTheirOwnEndpoints) {
+    constexpr IRAudio::MidiChannel kChannel = 0;
+    const unsigned char noteOn = IRAudio::buildMidiStatus(IRAudio::kMidiStatus_NOTE_ON, kChannel);
+    auto state = std::make_shared<FakeMidiInState>();
+    state->names_ = {"Twin", "Twin"};
+    IRAudio::MidiIn input{inFactory(state)};
+    const int first = input.openPort("Twin");
+    const int second = input.openPort("Twin");
+    ASSERT_NE(first, second);
+
+    input.releasePorts();
+    EXPECT_TRUE(input.restorePorts().empty());
+    state->inject(0, {noteOn, 60, 100});
+    state->inject(1, {noteOn, 61, 100});
+    input.tick();
+
+    const auto &firstNotes = input.getMidiNotesOnThisFrame(first, kChannel);
+    const auto &secondNotes = input.getMidiNotesOnThisFrame(second, kChannel);
+    ASSERT_EQ(firstNotes.size(), 1u);
+    ASSERT_EQ(secondNotes.size(), 1u);
+    EXPECT_EQ(firstNotes.front().getMidiNoteNumber(), 60);
+    EXPECT_EQ(secondNotes.front().getMidiNoteNumber(), 61);
+}
+
+TEST(MidiInputHandOffTest, OpenPortReopensAReleasedSlotUnderItsHandle) {
+    constexpr IRAudio::MidiChannel kChannel = 0;
+    auto state = std::make_shared<FakeMidiInState>();
+    state->names_ = {"Other", "Input"};
+    IRAudio::MidiIn input{inFactory(state)};
+    const int handle = input.openPort("Input");
+
+    input.releasePorts();
+    EXPECT_TRUE(input.getOpenPortIndices().empty());
+    EXPECT_EQ(input.openPort("Input"), handle);
+    EXPECT_EQ(input.getOpenPortIndices(), (std::vector<int>{handle}));
+    state->inject(1, {IRAudio::buildMidiStatus(IRAudio::kMidiStatus_NOTE_ON, kChannel), 64, 100});
+    input.tick();
+
+    const auto &notes = input.getMidiNotesOnThisFrame(handle, kChannel);
+    ASSERT_EQ(notes.size(), 1u);
+    EXPECT_EQ(notes.front().getMidiNoteNumber(), 64);
+}
+
 TEST(AudioManagerMidiHandOffTest, StopsClockBeforeClosingAndKeepsItStopped) {
     std::vector<std::string> events;
     auto inputState = std::make_shared<FakeMidiInState>();

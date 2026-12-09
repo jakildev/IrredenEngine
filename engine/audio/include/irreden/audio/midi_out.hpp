@@ -33,7 +33,7 @@ class MidiOut {
     // no port matches. Opening an already-open port returns its handle. The
     // first port opened becomes the default target for the port-less send.
     int openPort(MidiOutInterfaces midiOutInterface);
-    int openPort(std::string portNameSubstring);
+    int openPort(const std::string &portNameSubstring);
 
     const std::vector<std::string> &getPortNames() const;
     std::vector<int> getOpenPortIndices() const;
@@ -53,15 +53,12 @@ class MidiOut {
     // client failed to init (no MIDI server available); degraded state is
     // 0 ports, every query/tick path already tolerates that.
     detail::MidiOutBackendFactory m_backendFactory;
-    unsigned int m_numberPorts;
     std::vector<std::string> m_portNames;
     std::vector<std::unique_ptr<MidiOutPort>> m_ports;
     int m_defaultHandle = -1;
     // One lock over the port list and every send: the MidiClock thread writes
     // its pulses to a port the main thread is sending notes and CC to.
     mutable std::mutex m_portsMutex;
-
-    void refreshPortNames();
 };
 
 } // namespace IRAudio
