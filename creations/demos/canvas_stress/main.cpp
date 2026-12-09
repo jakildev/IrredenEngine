@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_system.hpp>
@@ -272,6 +274,12 @@ struct CanvasStressSettings {
 // the CONFIGURED scene (e.g. the GRID spin row's y comes from the configured
 // main-grid size even when maingrid is filtered out) so isolated captures stay
 // positionally comparable to the default run.
+//
+// Opt-in groups (compare, interpenetrate, smallzoom, orbitswap, impulse,
+// modeswitch, sharedparts, detach, residency) never spawn in the default scene
+// — world content would break the byte-identical manifest shots. They spawn
+// only when `--only` names them (see groupRequested()), and naming any group
+// gates every unselected group off (groupEnabled()).
 enum SpawnGroup : std::uint32_t {
     kGroupMainGrid = 1u << 0,
     kGroupGridSpin = 1u << 1,
@@ -530,81 +538,52 @@ bool groupEnabled(std::uint32_t group) {
     return g_settings.onlyGroups_ == 0u || (g_settings.onlyGroups_ & group) != 0u;
 }
 
-// The comparison region is OPT-IN, unlike the demo's other spawn groups
-// (which are all-on by default). It must NOT appear in the default render-verify
-// run — the so3_* / revoxelize_solids manifest shots render the whole world, so
-// any added world content breaks their byte-identical canary. It spawns only
-// when `--only` explicitly names "compare" (e.g. `--only compare` for the
-// isolated labeled side-by-side, or `--only compare,maingrid` to mix).
-bool compareGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupCompare) != 0u;
+bool groupRequested(std::uint32_t group) {
+    return (g_settings.onlyGroups_ & group) != 0u;
 }
 
-// The per-trixel-priority interpenetration demo is OPT-IN only — like
-// `compare`, it never spawns in the default scene, so every existing manifest
-// shot stays byte-identical. `--only interpenetrate` also gates every other
-// group off (groupEnabled() is false for the unselected bits), isolating the
-// two-cube scene.
-bool interpenetrateGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupInterpenetrate) != 0u;
+struct GroupName {
+    const char *name_;
+    std::uint32_t bit_;
+};
+
+constexpr GroupName kGroupNames[]{
+    {"maingrid", kGroupMainGrid},
+    {"gridspin", kGroupGridSpin},
+    {"canary", kGroupCanary},
+    {"revox", kGroupReVox},
+    {"orbit", kGroupOrbit},
+    {"floor", kGroupFloor},
+    {"compare", kGroupCompare},
+    {"interpenetrate", kGroupInterpenetrate},
+    {"smallzoom", kGroupSmallZoom},
+    {"orbitswap", kGroupOrbitSwap},
+    {"shadowreceiver", kGroupShadowReceiver},
+    {"shadowcaster", kGroupShadowCaster},
+    {"shadowbox", kGroupShadowBox},
+    {"shadowattached", kGroupShadowAttached},
+    {"shadowocclusion", kGroupShadowOcclusion},
+    {"rigid", kGroupRigid},
+    {"modeswitch", kGroupModeSwitch},
+    {"impulse", kGroupImpulse},
+    {"sharedparts", kGroupSharedParts},
+    {"detach", kGroupDetach},
+    {"residency", kGroupResidency},
+};
+
+std::string validGroupNames() {
+    std::string names;
+    for (const auto &group : kGroupNames) {
+        if (!names.empty()) {
+            names += ", ";
+        }
+        names += group.name_;
+    }
+    return names;
 }
 
-// The small/low-zoom repro is opt-in only (like interpenetrate) — it must NOT
-// spawn in the default scene, or it would change the manifest / render-verify
-// references. Request explicitly with `--only smallzoom` (add `,floor` for the
-// depth-probe-assert variant).
-bool smallZoomGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupSmallZoom) != 0u;
-}
-
-// The per-ENTITY priority-swap orbit demo is OPT-IN only —
-// like `interpenetrate`, it never spawns in the default scene, so every existing
-// manifest shot stays byte-identical. `--only orbitswap` also gates every other
-// group off (groupEnabled() is false for the unselected bits), isolating the
-// two-unit swap scene. This is the per-ENTITY carrier (C_EntityCanvas::
-// depthPriority_) companion to `interpenetrate`'s per-trixel carrier:
-// the priority unit wins the composite depth contest at tier 1 (entity
-// foreground), interpenetrate's rotated unit at tier 2 (per-trixel override).
-bool orbitSwapGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupOrbitSwap) != 0u;
-}
-
-// The angular-impulse demo is OPT-IN only (like interpenetrate), so the default
-// scene and every existing manifest shot stay byte-identical.
-bool impulseGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupImpulse) != 0u;
-}
-
-std::uint32_t parseSpawnGroups(const char *arg) {
-    struct GroupName {
-        const char *name_;
-        std::uint32_t bit_;
-    };
-    constexpr GroupName kGroupNames[]{
-        {"maingrid", kGroupMainGrid},
-        {"gridspin", kGroupGridSpin},
-        {"canary", kGroupCanary},
-        {"revox", kGroupReVox},
-        {"orbit", kGroupOrbit},
-        {"floor", kGroupFloor},
-        {"compare", kGroupCompare},
-        {"interpenetrate", kGroupInterpenetrate},
-        {"smallzoom", kGroupSmallZoom},
-        {"orbitswap", kGroupOrbitSwap},
-        {"shadowreceiver", kGroupShadowReceiver},
-        {"shadowcaster", kGroupShadowCaster},
-        {"shadowbox", kGroupShadowBox},
-        {"shadowattached", kGroupShadowAttached},
-        {"shadowocclusion", kGroupShadowOcclusion},
-        {"rigid", kGroupRigid},
-        {"modeswitch", kGroupModeSwitch},
-        {"impulse", kGroupImpulse},
-        {"sharedparts", kGroupSharedParts},
-        {"detach", kGroupDetach},
-        {"residency", kGroupResidency},
-    };
+std::optional<std::uint32_t> parseSpawnGroups(const std::string &list) {
     std::uint32_t bits = 0u;
-    const std::string list{arg};
     std::size_t start = 0;
     while (start <= list.size()) {
         std::size_t end = list.find(',', start);
@@ -612,24 +591,25 @@ std::uint32_t parseSpawnGroups(const char *arg) {
             end = list.size();
         }
         const std::string token = list.substr(start, end - start);
-        bool matched = false;
-        for (const auto &group : kGroupNames) {
-            if (token == group.name_) {
-                bits |= group.bit_;
-                matched = true;
-                break;
+        if (!token.empty()) {
+            const auto found = std::find_if(
+                std::begin(kGroupNames),
+                std::end(kGroupNames),
+                [&token](const GroupName &group) { return token == group.name_; }
+            );
+            if (found == std::end(kGroupNames)) {
+                IR_LOG_ERROR(
+                    "canvas_stress: unknown --only group '{}'; valid groups: {}",
+                    token,
+                    validGroupNames()
+                );
+                return std::nullopt;
             }
-        }
-        if (!matched && !token.empty()) {
-            IR_LOG_WARN("canvas_stress: unknown --only group '{}'", token);
+            bits |= found->bit_;
         }
         start = end + 1;
     }
     return bits;
-}
-
-bool modeSwitchGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupModeSwitch) != 0u;
 }
 
 bool requestModeSwitch(RotationMode mode) {
@@ -648,7 +628,7 @@ bool requestModeSwitch(RotationMode mode) {
 }
 
 void advanceModeSwitchCapture(int shotIndex) {
-    if (!modeSwitchGroupRequested()) {
+    if (!groupRequested(kGroupModeSwitch)) {
         return;
     }
     if (shotIndex == 0) {
@@ -716,18 +696,6 @@ IRSystem::SystemId createModeSwitchProbeSystem() {
 
 // The composite-entity groups are OPT-IN only, like `compare`: none spawns in
 // the default scene, so every existing manifest shot stays byte-identical.
-bool sharedPartsGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupSharedParts) != 0u;
-}
-
-bool detachGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupDetach) != 0u;
-}
-
-bool residencyGroupRequested() {
-    return (g_settings.onlyGroups_ & kGroupResidency) != 0u;
-}
-
 // Combined shot table (base SO(3) suite + the re-voxelize framing shots),
 // built at runtime in initSystems because the re-voxelize shots' camera-iso
 // positions are derived from world positions. File-scope so it outlives the
@@ -2573,22 +2541,18 @@ void applyArgs() {
         // world-placed default.
         g_settings.screenLockDetached_ = true;
     }
-    // --only accepts the comma-separated group list in one token; a
-    // repeated-flag form collapses to the last value under the single parse.
-    if (args.wasProvided("--only")) {
-        g_settings.onlyGroups_ |= parseSpawnGroups(args.getString("--only").c_str());
-    }
-    g_settings.modeSwitchProbe_ = g_settings.probeAssert_ && modeSwitchGroupRequested();
+    g_settings.modeSwitchProbe_ = g_settings.probeAssert_ && groupRequested(kGroupModeSwitch);
     IR_ASSERT(
-        !g_settings.probeAssert_ || modeSwitchGroupRequested() || detachGroupRequested() ||
-            residencyGroupRequested(),
+        !g_settings.probeAssert_ || groupRequested(kGroupModeSwitch) ||
+            groupRequested(kGroupDetach) || groupRequested(kGroupResidency),
         "--probe-assert requires --only modeswitch, detach or residency"
     );
     IR_ASSERT(
-        !(detachGroupRequested() && residencyGroupRequested()),
+        !(groupRequested(kGroupDetach) && groupRequested(kGroupResidency)),
         "--only detach and --only residency each own the probe clock; run them separately"
     );
-    if (sharedPartsGroupRequested() || detachGroupRequested() || residencyGroupRequested()) {
+    if (groupRequested(kGroupSharedParts) || groupRequested(kGroupDetach) ||
+        groupRequested(kGroupResidency)) {
         // The composite fixtures are framed for a fixed camera: the shots are
         // references, the residency pan runs along the screen-horizontal.
         g_settings.autoRotate_ = false;
@@ -2737,13 +2701,22 @@ int main(int argc, char **argv) {
             }
         }
     }
+    // --only accepts the comma-separated group list in one token; a
+    // repeated-flag form collapses to the last value under the single parse.
+    if (IREngine::args().wasProvided("--only")) {
+        const auto groups = parseSpawnGroups(IREngine::args().getString("--only"));
+        if (!groups) {
+            return 2;
+        }
+        g_settings.onlyGroups_ |= *groups;
+    }
     IREngine::init(argv[0]);
     applyArgs();
     g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     g_autoRecordFrames = IREngine::args().autoRecordFrames();
     readConfig();
     std::unique_ptr<IRScript::LuaScript> modeSwitchScript;
-    if (modeSwitchGroupRequested()) {
+    if (groupRequested(kGroupModeSwitch)) {
         modeSwitchScript = std::make_unique<IRScript::LuaScript>();
         modeSwitchScript->bindLuaDrivenEcs();
         g_settings.modeSwitchScript_ = modeSwitchScript.get();
@@ -2805,10 +2778,10 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    const bool compositeGroups =
-        sharedPartsGroupRequested() || detachGroupRequested() || residencyGroupRequested();
-    const bool detachProbe = g_settings.probeAssert_ && detachGroupRequested();
-    const bool residencyProbe = g_settings.probeAssert_ && residencyGroupRequested();
+    const bool compositeGroups = groupRequested(kGroupSharedParts) ||
+                                 groupRequested(kGroupDetach) || groupRequested(kGroupResidency);
+    const bool detachProbe = g_settings.probeAssert_ && groupRequested(kGroupDetach);
+    const bool residencyProbe = g_settings.probeAssert_ && groupRequested(kGroupResidency);
     std::list<IRSystem::SystemId> updatePipeline;
     // Mode switches are structural and land at the requesting system's group
     // boundary. Requested from the head of UPDATE, the transform chain below
@@ -2819,7 +2792,7 @@ void initSystems() {
     if (residencyProbe) {
         updatePipeline.push_back(createResidencyPanDriver());
     }
-    if (residencyGroupRequested()) {
+    if (groupRequested(kGroupResidency)) {
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::CANVAS_RESIDENCY>());
     }
     // LOD_UPDATE writes the C_ActiveLodLevel singleton that SHAPES_TO_TRIXEL
@@ -2980,7 +2953,7 @@ void initSystems() {
     // compare_* shots capture them; a screen-locked overlay would paint every
     // shot and break the so3_* canary. C_Camera anchors the singleton tick; the
     // draw runs in beginTick (once per frame).
-    if (!g_settings.soloRevox_ && compareGroupRequested()) {
+    if (!g_settings.soloRevox_ && groupRequested(kGroupCompare)) {
         renderPipeline.push_back(
             IRSystem::createSystem<C_Camera>(
                 "CompareRegionLabels",
@@ -3083,7 +3056,7 @@ void initSystems() {
     }
     if (g_autoWarmupFrames > 0 && !g_settings.hoverCanarySession_) {
         int settleFrames = 60;
-        if (modeSwitchGroupRequested()) {
+        if (groupRequested(kGroupModeSwitch)) {
             constexpr IRVideo::AutoScreenshotShot kModeSwitchShots[]{
                 {2.0f, vec2(0.0f), 0.0f, "modeswitch_grid"},
                 {2.0f, vec2(0.0f), 0.0f, "modeswitch_detached"},
@@ -3146,13 +3119,13 @@ void initSystems() {
                     shot.cameraIso_ = vec2(offset[0], offset[1]);
                 }
             }
-        } else if (impulseGroupRequested()) {
+        } else if (groupRequested(kGroupImpulse)) {
             // Angular-impulse capture REPLACES the base suite: the shot spacing
             // is the measurement (see kImpulseKickTick).
             g_allShots.push_back({kImpulseZoom, vec2(0.0f), 0.0f, "impulse_midspin"});
             g_allShots.push_back({kImpulseZoom, vec2(0.0f), 0.0f, "impulse_settled"});
             settleFrames = kImpulseSettleFrames;
-        } else if (detachGroupRequested()) {
+        } else if (groupRequested(kGroupDetach)) {
             // One pose, three ways of drawing it: every part hosted, two on
             // canvases of their own, the third on GRID as well. The capture
             // callback requests each step after its shot.
@@ -3166,7 +3139,7 @@ void initSystems() {
                 kDetachShots + sizeof(kDetachShots) / sizeof(kDetachShots[0])
             );
             settleFrames = 6;
-        } else if (sharedPartsGroupRequested()) {
+        } else if (groupRequested(kGroupSharedParts)) {
             // The settle frames between the first two shots let the parts'
             // distinct spin rates pull their poses apart; the third looks at the
             // same canvas through a non-cardinal camera yaw.
@@ -3230,7 +3203,7 @@ void initSystems() {
             // detached cell's SO(3) bake reads at another pose. Appended after the
             // manifest suite (render-verify's first-N pixel-diff ignores them) AND
             // emitted only in the opt-in run, so the default capture is unchanged.
-            if (compareGroupRequested()) {
+            if (groupRequested(kGroupCompare)) {
                 g_allShots.push_back({kCompareZoom, vec2(0.0f), 0.0f, "compare_yaw0"});
                 g_allShots.push_back(
                     {kCompareZoom, vec2(0.0f), IRMath::kQuarterPi, "compare_yaw_q"}
@@ -3272,9 +3245,9 @@ void initSystems() {
         cfg.shots_ = g_allShots.data();
         cfg.numShots_ = static_cast<int>(g_allShots.size());
         cfg.onCaptureFrame_ = [](int shotIndex) {
-            if (modeSwitchGroupRequested()) {
+            if (groupRequested(kGroupModeSwitch)) {
                 advanceModeSwitchCapture(shotIndex);
-            } else if (detachGroupRequested()) {
+            } else if (groupRequested(kGroupDetach)) {
                 advanceDetachCapture(shotIndex);
             }
             if (g_probeDriftLead != IREntity::kNullEntity) {
@@ -3360,7 +3333,7 @@ void initSystems() {
             }
         };
         renderPipeline.push_back(IRVideo::createAutoScreenshotSystem(cfg));
-        if (modeSwitchGroupRequested()) {
+        if (groupRequested(kGroupModeSwitch)) {
             renderPipeline.push_back(
                 IRSystem::createSystem<C_Camera>(
                     "ModeSwitchCaptureProbe",
@@ -3473,7 +3446,7 @@ void initEntities() {
         IRPrefab::Fog::setVisionCircle(0.0f, 0.0f, fogRevealRadius);
     }
 
-    if (modeSwitchGroupRequested()) {
+    if (groupRequested(kGroupModeSwitch)) {
         g_settings.modeSwitchBaselineCanvasCount_ = IREntity::countComponents<C_DetachedCanvas>();
         g_settings.modeSwitchEntity_ = IREntity::createEntity(
             C_LocalTransform{
@@ -3487,13 +3460,13 @@ void initEntities() {
             .carve([](vec3 position) { return position.x > 0.0f && position.y > 0.0f; });
     }
 
-    if (sharedPartsGroupRequested()) {
+    if (groupRequested(kGroupSharedParts)) {
         spawnSharedParts();
     }
-    if (detachGroupRequested()) {
+    if (groupRequested(kGroupDetach)) {
         spawnDetachScene();
     }
-    if (residencyGroupRequested()) {
+    if (groupRequested(kGroupResidency)) {
         spawnResidencyScene();
     }
 
@@ -4020,12 +3993,12 @@ void initEntities() {
     // --no-spin --no-auto-rotate --depth-probe <overlap-px> to ground-truth the
     // resolved tier headlessly (the far cube holds a fixed non-identity pose under
     // --no-spin, so the readback is deterministic and still exercises MODE 1).
-    if (interpenetrateGroupRequested()) {
+    if (groupRequested(kGroupInterpenetrate)) {
         spawnPerTrixelInterpenetration();
     }
 
     // Small/low-zoom gap + size repro (opt-in via `--only smallzoom`).
-    if (smallZoomGroupRequested()) {
+    if (groupRequested(kGroupSmallZoom)) {
         spawnSmallZoomRepro();
     }
 
@@ -4037,12 +4010,12 @@ void initEntities() {
     // `--only interpenetrate`'s per-trixel demo. Run with
     // --no-spin --no-auto-rotate --depth-probe-assert <overlap>,tier=1 to gate
     // the swap headlessly (scripts/depth-tier-verify.py --only orbitswap --tier 1).
-    if (orbitSwapGroupRequested()) {
+    if (groupRequested(kGroupOrbitSwap)) {
         spawnPerEntityPrioritySwap();
     }
 
     // Angular-impulse demo — OPT-IN only (`--only impulse`).
-    if (impulseGroupRequested()) {
+    if (groupRequested(kGroupImpulse)) {
         spawnImpulseSolids();
     }
 
@@ -4471,7 +4444,7 @@ void initEntities() {
     // pixel-parity is asserted between them — GRID re-voxelize aliasing and the
     // detached SO(3) bake are intentionally different visuals. OPT-IN via
     // `--only compare`; the per-frame label tick (initSystems) draws each name.
-    if (!g_settings.soloRevox_ && compareGroupRequested()) {
+    if (!g_settings.soloRevox_ && groupRequested(kGroupCompare)) {
         // Cell 0 — GRID-attached spin: self-spins about Z; REBUILD_GRID_VOXELS
         // re-rasterizes its rotated cells into the shared world pool each frame.
         IREntity::createEntity(
