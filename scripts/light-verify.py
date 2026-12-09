@@ -69,6 +69,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -483,9 +484,7 @@ def _stage_frames(images: list[Path], stage_dir: Path) -> tuple[list[Path], list
     delete a listed frame before it is compared. Returns ``(staged, lost)``;
     ``staged`` keeps capture order and ``lost`` holds each frame that vanished.
     """
-    if stage_dir.exists():
-        shutil.rmtree(stage_dir)
-    stage_dir.mkdir(parents=True)
+    stage_dir.mkdir()
     staged: list[Path] = []
     lost: list[Path] = []
     for image in images:
@@ -615,16 +614,33 @@ def main(argv: list[str] | None = None) -> int:
     diff_root = shots_dir.parent / "light_verify_diffs"
     if diff_root.exists():
         shutil.rmtree(diff_root)
-    # Per-pass staged copies of the captured frames. shots_dir is shared and
-    # wiped by every run_pass, including a concurrent run's, so comparison reads
-    # only from here.
-    frames_root = shots_dir.parent / "light_verify_frames"
 
     if args.target == PER_LIGHT_FALLOFF_TARGET:
         return _verify_per_light_falloff_pair(
             args.target, worktree, shots_dir, args.warmup, args.timeout
         )
 
+    # shots_dir is shared and wiped by every run_pass, including a concurrent
+    # run's, so comparison reads only from per-pass copies in a directory this
+    # invocation alone owns.
+    shots_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="light_verify_frames-", dir=shots_dir.parent
+    ) as frames_root:
+        return _run_passes(
+            args, worktree, backend, demo_dir, shots_dir, diff_root, Path(frames_root)
+        )
+
+
+def _run_passes(
+    args: argparse.Namespace,
+    worktree: Path,
+    backend: str,
+    demo_dir: Path,
+    shots_dir: Path,
+    diff_root: Path,
+    frames_root: Path,
+) -> int:
     all_assertion_failures: list[str] = []
     all_image_results: list[tuple[str, str, dict[str, Any]]] = []  # (pass, label, result)
     any_run_failed = False
