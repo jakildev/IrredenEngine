@@ -3,6 +3,8 @@
 
 #include "env_var.hpp"
 
+#include <array>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -462,6 +464,57 @@ TEST(IRArgsEnumTest, InlineEqualsFormAccepted) {
     Argv a({"prog", "--mode=b"});
     p.parse(a.argc(), a.argv());
     EXPECT_EQ(p.getEnum("--mode"), "b");
+}
+
+TEST(IRArgsEnumTest, SpanMatchesInitializerListValidation) {
+    constexpr std::array<const char *, 3> allowed{"none", "ao", "shadow"};
+    for (const char *value : allowed) {
+        Parser initializerListParser(nullptr, Common::NONE);
+        initializerListParser.enumValue("--mode", "mode", {"none", "ao", "shadow"}, "none");
+        Argv initializerListArgs({"prog", "--mode", value});
+        initializerListParser.parse(initializerListArgs.argc(), initializerListArgs.argv());
+
+        Parser spanParser(nullptr, Common::NONE);
+        spanParser.enumValue(
+            "--mode",
+            "mode",
+            std::span<const char *const>(allowed.data(), allowed.size()),
+            "none"
+        );
+        Argv spanArgs({"prog", "--mode", value});
+        spanParser.parse(spanArgs.argc(), spanArgs.argv());
+
+        EXPECT_EQ(spanParser.getEnum("--mode"), initializerListParser.getEnum("--mode"));
+    }
+}
+
+TEST(IRArgsEnumDeathTest, SpanRejectsTheSameValueAsInitializerList) {
+    constexpr std::array<const char *, 3> allowed{"none", "ao", "shadow"};
+    EXPECT_EXIT(
+        {
+            Parser p(nullptr, Common::NONE);
+            p.enumValue("--mode", "mode", {"none", "ao", "shadow"}, "none");
+            Argv a({"prog", "--mode", "bogus"});
+            p.parse(a.argc(), a.argv());
+        },
+        ::testing::ExitedWithCode(2),
+        "expects one of \\{none\\|ao\\|shadow\\}, got 'bogus'"
+    );
+    EXPECT_EXIT(
+        {
+            Parser p(nullptr, Common::NONE);
+            p.enumValue(
+                "--mode",
+                "mode",
+                std::span<const char *const>(allowed.data(), allowed.size()),
+                "none"
+            );
+            Argv a({"prog", "--mode", "bogus"});
+            p.parse(a.argc(), a.argv());
+        },
+        ::testing::ExitedWithCode(2),
+        "expects one of \\{none\\|ao\\|shadow\\}, got 'bogus'"
+    );
 }
 
 } // namespace

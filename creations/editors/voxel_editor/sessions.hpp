@@ -23,7 +23,10 @@
 #include "actions_sessions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
+#include <ranges>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -155,7 +158,6 @@ namespace IRVoxelEditor::Session {
 
 enum class Id {
     NONE,
-    MODULE,
     DRAG_PROBE,
     PLACE_BELOW,
     FILL_GHOST,
@@ -211,6 +213,8 @@ enum class Id {
     COMPONENT_FIELD_PAGE,
     COMPONENT_FIELD_KEY,
     COMPOSITE_PROOF,
+    COUNT,
+    MODULE,
 };
 
 struct DocumentWorkflowCheck {
@@ -271,122 +275,98 @@ inline IRComponents::C_LocalTransform localCanvasChildTransform() {
     return transform;
 }
 
-// CLI name -> id. The accepted set is declared to IRArgs as an enum arg, so an
-// unknown name is rejected at parse time with the allowed list; this maps the
-// validated string to the typed id (the "enum, not string-match" rule at the
-// CLI edge, .claude/rules/cpp-lua-enums.md).
+struct NamedId {
+    const char *name_;
+    Id id_;
+};
+
+inline constexpr std::array kNamedIds{
+    NamedId{"none", Id::NONE},
+    NamedId{"drag_probe", Id::DRAG_PROBE},
+    NamedId{"place_below", Id::PLACE_BELOW},
+    NamedId{"fill_ghost", Id::FILL_GHOST},
+    NamedId{"face_pick", Id::FACE_PICK},
+    NamedId{"screen_alignment", Id::SCREEN_ALIGNMENT},
+    NamedId{"camera_gestures", Id::CAMERA_GESTURES},
+    NamedId{"click_orbit", Id::CLICK_ORBIT},
+    NamedId{"viewport_scroll", Id::VIEWPORT_SCROLL},
+    NamedId{"spatial_navigation", Id::SPATIAL_NAVIGATION},
+    NamedId{"palette_workflow", Id::PALETTE_WORKFLOW},
+    NamedId{"array_workflow", Id::ARRAY_WORKFLOW},
+    NamedId{"lod_workflow", Id::LOD_WORKFLOW},
+    NamedId{"region_tools", Id::REGION_TOOLS},
+    NamedId{"material_tools", Id::MATERIAL_TOOLS},
+    NamedId{"shapes_workflow", Id::SHAPES_WORKFLOW},
+    NamedId{"shapes_erase", Id::SHAPES_ERASE},
+    NamedId{"workspace_controls", Id::WORKSPACE_CONTROLS},
+    NamedId{"workspace_restore", Id::WORKSPACE_RESTORE},
+    NamedId{"shadow_rotation", Id::SHADOW_ROTATION},
+    NamedId{"rock", Id::ROCK},
+    NamedId{"mushroom", Id::MUSHROOM},
+    NamedId{"ant", Id::ANT},
+    NamedId{"bird", Id::BIRD},
+    NamedId{"tree", Id::TREE},
+    NamedId{"parts_roundtrip", Id::PARTS_ROUNDTRIP},
+    NamedId{"remove_part", Id::REMOVE_PART},
+    NamedId{"undo_history", Id::UNDO_HISTORY},
+    NamedId{"animation_boundary", Id::ANIMATION_BOUNDARY},
+    NamedId{"sculpt_workflow", Id::SCULPT_WORKFLOW},
+    NamedId{"sculpt_single_save", Id::SCULPT_SINGLE_SAVE},
+    NamedId{"document_workflow", Id::DOCUMENT_WORKFLOW},
+    NamedId{"local_canvas", Id::LOCAL_CANVAS},
+    NamedId{"motion_preview", Id::MOTION_PREVIEW},
+    NamedId{"workarea_focus", Id::WORKAREA_FOCUS},
+    NamedId{"hierarchy_workflow", Id::HIERARCHY_WORKFLOW},
+    NamedId{"tier_scrub", Id::TIER_SCRUB},
+    NamedId{"radial_array", Id::RADIAL_ARRAY},
+    NamedId{"linear_array", Id::LINEAR_ARRAY},
+    NamedId{"nway_symmetry", Id::NWAY_SYMMETRY},
+    NamedId{"mode_preview", Id::MODE_PREVIEW},
+    NamedId{"mode_preview_shots", Id::MODE_PREVIEW_SHOTS},
+    NamedId{"text_input_command_capture", Id::TEXT_INPUT_COMMAND_CAPTURE},
+    NamedId{"actions_workflow", Id::ACTIONS_WORKFLOW},
+    NamedId{"actions_restart", Id::ACTIONS_RESTART},
+    NamedId{"part_sizes", Id::PART_SIZES},
+    NamedId{"part_gizmo_reach", Id::PART_GIZMO_REACH},
+    NamedId{"part_ring_turn", Id::PART_RING_TURN},
+    NamedId{"parts_scroll", Id::PARTS_SCROLL},
+    NamedId{"part_mode_cycle", Id::PART_MODE_CYCLE},
+    NamedId{"corner_part_revox_refused", Id::CORNER_PART_REVOX_REFUSED},
+    NamedId{"module_loaded", Id::MODULE_LOADED},
+    NamedId{"component_attach", Id::COMPONENT_ATTACH},
+    NamedId{"component_field_page", Id::COMPONENT_FIELD_PAGE},
+    NamedId{"component_field_key", Id::COMPONENT_FIELD_KEY},
+    NamedId{"composite_proof", Id::COMPOSITE_PROOF},
+};
+
+static_assert(kNamedIds.size() == static_cast<std::size_t>(Id::COUNT));
+static_assert([] {
+    for (std::size_t id = 0; id < kNamedIds.size(); ++id) {
+        std::size_t matches = 0;
+        for (const NamedId &named : kNamedIds) {
+            if (named.id_ == static_cast<Id>(id))
+                ++matches;
+        }
+        if (matches != 1)
+            return false;
+    }
+    return true;
+}());
+
+inline constexpr auto kNames = [] {
+    std::array<const char *, kNamedIds.size()> names{};
+    for (std::size_t i = 0; i < kNamedIds.size(); ++i)
+        names[i] = kNamedIds[i].name_;
+    return names;
+}();
+
+inline std::span<const char *const> names() {
+    return kNames;
+}
+
 inline Id idFromName(const std::string &name) {
-    if (name == "document_workflow")
-        return Id::DOCUMENT_WORKFLOW;
-    if (name == "workarea_focus")
-        return Id::WORKAREA_FOCUS;
-    if (name == "motion_preview")
-        return Id::MOTION_PREVIEW;
-    if (name == "local_canvas")
-        return Id::LOCAL_CANVAS;
-    if (name == "hierarchy_workflow")
-        return Id::HIERARCHY_WORKFLOW;
-    if (name == "sculpt_workflow")
-        return Id::SCULPT_WORKFLOW;
-    if (name == "sculpt_single_save")
-        return Id::SCULPT_SINGLE_SAVE;
-    if (name == "drag_probe")
-        return Id::DRAG_PROBE;
-    if (name == "place_below")
-        return Id::PLACE_BELOW;
-    if (name == "fill_ghost")
-        return Id::FILL_GHOST;
-    if (name == "workspace_restore")
-        return Id::WORKSPACE_RESTORE;
-    if (name == "workspace_controls")
-        return Id::WORKSPACE_CONTROLS;
-    if (name == "shapes_workflow")
-        return Id::SHAPES_WORKFLOW;
-    if (name == "shapes_erase")
-        return Id::SHAPES_ERASE;
-    if (name == "material_tools")
-        return Id::MATERIAL_TOOLS;
-    if (name == "region_tools")
-        return Id::REGION_TOOLS;
-    if (name == "camera_gestures")
-        return Id::CAMERA_GESTURES;
-    if (name == "viewport_scroll")
-        return Id::VIEWPORT_SCROLL;
-    if (name == "spatial_navigation")
-        return Id::SPATIAL_NAVIGATION;
-    if (name == "lod_workflow")
-        return Id::LOD_WORKFLOW;
-    if (name == "array_workflow")
-        return Id::ARRAY_WORKFLOW;
-    if (name == "palette_workflow")
-        return Id::PALETTE_WORKFLOW;
-    if (name == "click_orbit")
-        return Id::CLICK_ORBIT;
-    if (name == "screen_alignment")
-        return Id::SCREEN_ALIGNMENT;
-    if (name == "shadow_rotation")
-        return Id::SHADOW_ROTATION;
-    if (name == "face_pick")
-        return Id::FACE_PICK;
-    if (name == "rock")
-        return Id::ROCK;
-    if (name == "mushroom")
-        return Id::MUSHROOM;
-    if (name == "ant")
-        return Id::ANT;
-    if (name == "bird")
-        return Id::BIRD;
-    if (name == "tree")
-        return Id::TREE;
-    if (name == "parts_roundtrip")
-        return Id::PARTS_ROUNDTRIP;
-    if (name == "remove_part")
-        return Id::REMOVE_PART;
-    if (name == "undo_history")
-        return Id::UNDO_HISTORY;
-    if (name == "animation_boundary")
-        return Id::ANIMATION_BOUNDARY;
-    if (name == "tier_scrub")
-        return Id::TIER_SCRUB;
-    if (name == "radial_array")
-        return Id::RADIAL_ARRAY;
-    if (name == "linear_array")
-        return Id::LINEAR_ARRAY;
-    if (name == "nway_symmetry")
-        return Id::NWAY_SYMMETRY;
-    if (name == "mode_preview")
-        return Id::MODE_PREVIEW;
-    if (name == "mode_preview_shots")
-        return Id::MODE_PREVIEW_SHOTS;
-    if (name == "text_input_command_capture")
-        return Id::TEXT_INPUT_COMMAND_CAPTURE;
-    if (name == "actions_workflow")
-        return Id::ACTIONS_WORKFLOW;
-    if (name == "actions_restart")
-        return Id::ACTIONS_RESTART;
-    if (name == "part_sizes")
-        return Id::PART_SIZES;
-    if (name == "part_gizmo_reach")
-        return Id::PART_GIZMO_REACH;
-    if (name == "part_ring_turn")
-        return Id::PART_RING_TURN;
-    if (name == "parts_scroll")
-        return Id::PARTS_SCROLL;
-    if (name == "part_mode_cycle")
-        return Id::PART_MODE_CYCLE;
-    if (name == "corner_part_revox_refused")
-        return Id::CORNER_PART_REVOX_REFUSED;
-    if (name == "module_loaded")
-        return Id::MODULE_LOADED;
-    if (name == "component_attach")
-        return Id::COMPONENT_ATTACH;
-    if (name == "component_field_page")
-        return Id::COMPONENT_FIELD_PAGE;
-    if (name == "component_field_key")
-        return Id::COMPONENT_FIELD_KEY;
-    if (name == "composite_proof")
-        return Id::COMPOSITE_PROOF;
-    return Id::NONE;
+    const auto it = std::ranges::find(kNamedIds, name, &NamedId::name_);
+    return it != kNamedIds.end() ? it->id_ : Id::NONE;
 }
 
 constexpr bool usesComponentSpec(Id id) {
@@ -4036,6 +4016,7 @@ inline Recipe build(
         return detail::buildComponentAttach(sceneSize, sceneOrigin, componentSpec, moduleView);
     case Id::COMPOSITE_PROOF:
         return detail::buildCompositeProof(sceneSize, sceneOrigin, proofSpec, moduleView);
+    case Id::COUNT:
     case Id::NONE:
         break;
     }
