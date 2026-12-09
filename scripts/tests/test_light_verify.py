@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -48,7 +49,8 @@ class LightVerifyCompletionTest(unittest.TestCase):
         }
 
     def drive(self, *, token=CLEAN, rc=0, empty=False, omit_domains=False,
-              baselines=False, update=False, compare_results=None):
+              baselines=False, update=False, compare_results=None,
+              lose_first_frame=False):
         def run_pass(command, worktree, shots_dir, timeout):
             flag = next(flag for flag in lv.PASSES if f"--{flag}" in command)
             log = self.logs[flag]
@@ -65,6 +67,8 @@ class LightVerifyCompletionTest(unittest.TestCase):
                     reference = self.baselines / flag / f"{label}.png"
                     reference.parent.mkdir(parents=True, exist_ok=True)
                     reference.write_bytes(b"reference")
+            if lose_first_frame and images:
+                images[0].unlink()
             return rc, ("" if omit_domains else log) + token, images
 
         argv = ["--no-build"] + (["--update-baselines", "--force"] if update else [])
@@ -239,6 +243,27 @@ class LightVerifyCompletionTest(unittest.TestCase):
         summary = [line.split()[1] for line in out.splitlines()
                    if line.startswith("light-domain-matrix ")]
         self.assertEqual(summary, labels)
+
+    def test_compared_frames_survive_the_shared_directory_being_wiped(self):
+        shots_dir = self.exe.parent / lv.SCREENSHOT_SUBDIR
+        seen = []
+
+        def compare(image, reference, diff_out, thresholds, classify=False):
+            shutil.rmtree(shots_dir, ignore_errors=True)
+            seen.append(image.exists())
+            return {"pass": True}
+
+        result, _, _, compared = self.drive(baselines=True, compare_results=compare)
+        self.assertEqual((result, compared), (0, 6))
+        self.assertTrue(all(seen))
+
+    def test_a_frame_lost_before_staging_is_a_deterministic_failure(self):
+        result, out, err, compared = self.drive(baselines=True, lose_first_frame=True)
+        self.assertEqual(result, 1)
+        self.assertEqual(compared, 0)
+        self.assertNotIn("all checks PASS", out)
+        self.assertIn("captured frame(s) lost: screenshot_000000.png", out)
+        self.assertIn("vanished", err)
 
     def test_compare_error_stops_main(self):
         error_label = self.labels_by_pass()["light-domain-matrix"][1]

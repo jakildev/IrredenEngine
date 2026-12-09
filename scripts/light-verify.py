@@ -475,6 +475,27 @@ def _if_changed_requires_run(worktree: Path, against: str) -> bool:
     return True
 
 
+def _stage_frames(images: list[Path], stage_dir: Path) -> tuple[list[Path], list[Path]]:
+    """Copy a pass's captured frames out of the shared screenshot directory.
+
+    The directory is a fixed path under the demo's build tree that every
+    harness run rmtrees on entry, so a concurrent run in the same worktree can
+    delete a listed frame before it is compared. Returns ``(staged, lost)``;
+    ``staged`` keeps capture order and ``lost`` holds each frame that vanished.
+    """
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir(parents=True)
+    staged: list[Path] = []
+    lost: list[Path] = []
+    for image in images:
+        try:
+            staged.append(Path(shutil.copy2(image, stage_dir / image.name)))
+        except FileNotFoundError:
+            lost.append(image)
+    return staged, lost
+
+
 def _compare_pass(
     flag: str, rows: list[tuple[Path, str]], baseline_dir: Path, diff_dir: Path
 ) -> list[tuple[str, str, dict[str, Any]]]:
@@ -594,6 +615,10 @@ def main(argv: list[str] | None = None) -> int:
     diff_root = shots_dir.parent / "light_verify_diffs"
     if diff_root.exists():
         shutil.rmtree(diff_root)
+    # Per-pass staged copies of the captured frames. shots_dir is shared and
+    # wiped by every run_pass, including a concurrent run's, so comparison reads
+    # only from here.
+    frames_root = shots_dir.parent / "light_verify_frames"
 
     if args.target == PER_LIGHT_FALLOFF_TARGET:
         return _verify_per_light_falloff_pair(
@@ -624,6 +649,7 @@ def main(argv: list[str] | None = None) -> int:
         rc, output, images = verify_common.run_pass(
             run_cmd, worktree, shots_dir, timeout=args.timeout + 30
         )
+        images, lost_frames = _stage_frames(images, frames_root / flag)
         domain_states = _parse_domain_state(output)
         result = verify_common.run_result(output)
         if result == verify_common.NO_DISPLAY:
@@ -636,6 +662,13 @@ def main(argv: list[str] | None = None) -> int:
                   f"RESULT={result or 'MISSING'}; clean completion required", file=sys.stderr)
 
         pass_failures = []
+        if lost_frames:
+            names = ", ".join(p.name for p in lost_frames)
+            print(f"[light-verify] --{flag}: captured frame(s) vanished from {shots_dir} "
+                  "before staging — another run is likely using this build tree",
+                  file=sys.stderr)
+            all_assertion_failures.append(f"--{flag}: captured frame(s) lost: {names}")
+            continue
         if not images:
             pass_failures.append(f"--{flag}: captured no screenshots")
         labels = [s["shot"] for s in domain_states]
