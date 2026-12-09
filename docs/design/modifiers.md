@@ -319,11 +319,9 @@ disagree. `C_ResolvedFields` lookup by `FieldBindingId` is linear over
 `std::vector` — fine for v1 (~5 fields per entity), but T-050 should pick a
 lookup strategy explicitly and note it in the runtime PR.
 
-Lua mirrors this (child 4): `ir.modifier.registerField`,
-`ir.modifier.push`, `ir.modifier.pushGlobal`, `ir.modifier.pushLambda`,
-`ir.modifier.removeBySource`, `ir.modifier.applyToField`. The
-`TransformKind` enum is exposed as
-`ir.modifier.ADD/MULTIPLY/SET/CLAMP_MIN/CLAMP_MAX/OVERRIDE`.
+Lua uses the standard `IRModifier` table: `registerField`, `add`,
+`addGlobal`, `addLambda`, `removeBySource`, and `applyToField`. The
+`TransformKind` enum is exposed under `IRModifier.Transform`.
 
 ### Named one-frame wrappers: `pushFrameLocal` / `pushOneFrame`
 
@@ -348,9 +346,9 @@ input handler, command). The entry must survive the next frame's DECAY
 removes it. The extra tick is headroom so `DECAY` doesn't sweep the entry
 before its first compose.
 
-Both expose scalar (float) and vec3 overloads; the Lua surface adds
-`ir.modifier.pushFrameLocal`, `ir.modifier.pushOneFrame`,
-`ir.modifier.pushFrameLocalVec3`, `ir.modifier.pushOneFrameVec3`.
+Both expose scalar (float) and vec3 overloads. Lua callers use
+`IRModifier.add` / `IRModifier.addVec3` with `ticks = 1` when ordered after
+`MODIFIER_DECAY`, or `ticks = 2` when writing outside the pipeline.
 
 Reserve raw `push(..., ticksRemaining)` for callers that genuinely need
 custom multi-frame decay (buffs, timed debuffs, cooldowns). For

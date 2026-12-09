@@ -84,8 +84,8 @@ class LuaSystemRegisterTest : public testing::Test {
         m_lua.registerTypeFromTraits<TestVel>();
     }
 
-    // m_lua first so its sol::state outlives sol::function-bearing
-    // columns held by the EntityManager (matches modifier_lua_test.cpp).
+    // m_lua first so its sol::state outlives sol::function-bearing columns
+    // held by the EntityManager. See test/CLAUDE.md §"Lua seam tests".
     IRScript::LuaScript m_lua;
     IREntity::EntityManager m_entity_manager;
     IRSystem::SystemManager m_system_manager;

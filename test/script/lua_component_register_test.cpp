@@ -14,8 +14,8 @@
 
 namespace {
 
-// LuaScript first so its sol::state outlives sol::function-bearing
-// columns held by the EntityManager (mirrors modifier_lua_test.cpp).
+// LuaScript first so its sol::state outlives sol::function-bearing columns
+// held by the EntityManager. See test/CLAUDE.md §"Lua seam tests".
 class LuaComponentTest : public testing::Test {
   protected:
     LuaComponentTest()

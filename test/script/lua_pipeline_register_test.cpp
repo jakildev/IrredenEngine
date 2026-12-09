@@ -3,12 +3,14 @@
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
+#include <irreden/common/components/component_modifiers_lua.hpp>
 #include <irreden/common/modifier.hpp>
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/script/lua_script.hpp>
+#include <irreden/system/system_manager.hpp>
 #include <irreden/time/time_manager.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
 
@@ -16,6 +18,7 @@
 
 namespace {
 
+using IRComponents::C_LambdaModifiers;
 using IRComponents::C_Modifiers;
 using IRComponents::C_ResolvedFields;
 using IRComponents::FieldBindingId;
@@ -23,12 +26,8 @@ using IRComponents::kInvalidFieldId;
 using IRComponents::TransformKind;
 using IREntity::EntityId;
 
-// Owns the EntityManager + SystemManager + LuaScript needed to exercise
-// the Lua bindings end-to-end. Order matters — Lua state must be
-// destroyed last so any captured sol::function references in the
-// SystemManager's dynamic-system bodies finish lua_unref while the
-// lua_State is still open. See modifier_lua_test.cpp for the same
-// ordering rationale.
+// The Lua state must outlive managers that may own captured sol::function
+// references. See test/CLAUDE.md §"Lua seam tests".
 class LuaPipelineRegisterTest : public testing::Test {
   protected:
     LuaPipelineRegisterTest()
@@ -481,6 +480,262 @@ TEST_F(LuaPipelineRegisterTest, AddRejectsUnknownFieldName) {
         sol::script_pass_on_error
     );
     EXPECT_FALSE(result.valid());
+}
+
+TEST_F(LuaPipelineRegisterTest, ModifierScalarTransformsComposeFromLua) {
+    auto &lua = m_lua.lua();
+    const FieldBindingId field =
+        IRPrefab::Modifier::registerField("lua.pipeline.scalar.transforms");
+    lua["g_field"] = static_cast<lua_Integer>(field);
+
+    const auto compose = [&](TransformKind transform, float value, float base) {
+        const EntityId entity = IREntity::createEntity(C_Modifiers{});
+        lua["g_entity"] = static_cast<lua_Integer>(entity);
+        lua["g_transform"] = static_cast<lua_Integer>(transform);
+        lua["g_value"] = value;
+        lua["g_base"] = base;
+        auto result = lua.safe_script(
+            R"(
+            IRModifier.add(g_entity, g_field, {
+                transform = g_transform,
+                value = g_value,
+                source = g_entity,
+            })
+            return IRModifier.applyToField(g_entity, g_field, g_base)
+        )",
+            sol::script_pass_on_error
+        );
+        EXPECT_TRUE(result.valid()) << (result.valid() ? "" : sol::error{result}.what());
+        return result.valid() ? result.get<float>() : 0.0f;
+    };
+
+    EXPECT_FLOAT_EQ(compose(TransformKind::ADD, 5.0f, 10.0f), 15.0f);
+    EXPECT_FLOAT_EQ(compose(TransformKind::SET, 99.0f, 1.0f), 99.0f);
+    EXPECT_FLOAT_EQ(compose(TransformKind::CLAMP_MIN, 20.0f, 5.0f), 20.0f);
+    EXPECT_FLOAT_EQ(compose(TransformKind::CLAMP_MAX, 8.0f, 100.0f), 8.0f);
+    EXPECT_FLOAT_EQ(compose(TransformKind::OVERRIDE, 42.0f, 1.0f), 42.0f);
+}
+
+TEST_F(LuaPipelineRegisterTest, ModifierRemoveBySourceRestoresBaseValue) {
+    auto &lua = m_lua.lua();
+    const FieldBindingId field = IRPrefab::Modifier::registerField("lua.pipeline.remove.source");
+    const EntityId target = IREntity::createEntity(C_Modifiers{});
+    const EntityId source = IREntity::createEntity();
+    lua["g_field"] = static_cast<lua_Integer>(field);
+    lua["g_target"] = static_cast<lua_Integer>(target);
+    lua["g_source"] = static_cast<lua_Integer>(source);
+
+    auto result = lua.safe_script(
+        R"(
+        IRModifier.add(g_target, g_field, {
+            transform = IRModifier.Transform.ADD,
+            value = 100.0,
+            source = g_source,
+        })
+        local before = IRModifier.applyToField(g_target, g_field, 3.0)
+        IRModifier.removeBySource(g_source)
+        local after = IRModifier.applyToField(g_target, g_field, 3.0)
+        return before, after
+    )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_FLOAT_EQ(result.get<float>(0), 103.0f);
+    EXPECT_FLOAT_EQ(result.get<float>(1), 3.0f);
+}
+
+TEST_F(LuaPipelineRegisterTest, ModifierLambdaIsStoredAndCallable) {
+    auto &lua = m_lua.lua();
+    const FieldBindingId field = IRPrefab::Modifier::registerField("lua.pipeline.lambda");
+    const EntityId entity = IREntity::createEntity(C_Modifiers{}, C_LambdaModifiers{});
+    lua["g_field"] = static_cast<lua_Integer>(field);
+    lua["g_entity"] = static_cast<lua_Integer>(entity);
+
+    auto result = lua.safe_script(
+        R"(
+        IRModifier.addLambda(g_entity, g_field, function(base)
+            return base * 2.0
+        end, { source = g_entity })
+    )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto &modifiers = IREntity::getComponent<C_LambdaModifiers>(entity).modifiers_;
+    ASSERT_EQ(modifiers.size(), 1u);
+    EXPECT_EQ(modifiers[0].field_, field);
+    EXPECT_EQ(modifiers[0].source_, entity);
+    EXPECT_FLOAT_EQ(modifiers[0].fn_(5.0f), 10.0f);
+}
+
+TEST_F(LuaPipelineRegisterTest, ModifierGlobalAddCreatesExpectedRecord) {
+    auto &lua = m_lua.lua();
+    const FieldBindingId field = IRPrefab::Modifier::registerField("lua.pipeline.global");
+    const EntityId globals = IREntity::singletonEntity<IRComponents::C_GlobalModifiers>();
+    lua["g_field"] = static_cast<lua_Integer>(field);
+
+    auto result = lua.safe_script(
+        R"(
+        IRModifier.addGlobal(g_field, {
+            transform = IRModifier.Transform.ADD,
+            value = 5.0,
+        })
+    )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto &modifiers =
+        IREntity::getComponent<IRComponents::C_GlobalModifiers>(globals).modifiers_;
+    ASSERT_EQ(modifiers.size(), 1u);
+    EXPECT_EQ(modifiers[0].field_, field);
+    EXPECT_FLOAT_EQ(modifiers[0].param_, 5.0f);
+    EXPECT_EQ(modifiers[0].kind_, TransformKind::ADD);
+}
+
+class ModifierLuaReflectionDecayTest : public testing::Test {
+  protected:
+    ModifierLuaReflectionDecayTest() {
+        m_lua.bindLuaDrivenEcs();
+        m_lua.registerTypeFromTraits<IRComponents::Modifier>();
+        m_lua.registerTypeFromTraits<C_Modifiers>();
+        m_field_id = IRPrefab::Modifier::registerField("lua.reflection.decay");
+        m_entity = IREntity::createEntity(C_Modifiers{});
+        m_lua.lua()["testField"] = static_cast<lua_Integer>(m_field_id);
+        m_system_manager.registerPipeline(
+            IRTime::Events::UPDATE,
+            {IRSystem::createSystem<IRSystem::MODIFIER_DECAY>()}
+        );
+    }
+
+    void pass() {
+        m_system_manager.executePipeline(IRTime::Events::UPDATE);
+    }
+
+    static bool decayArmed() {
+        return IRPrefab::Modifier::detail::globalFieldRegistry().decayArmed();
+    }
+
+    C_Modifiers &mods() {
+        return IREntity::getComponent<C_Modifiers>(m_entity);
+    }
+
+    IRScript::LuaScript m_lua;
+    IRTime::TimeManager m_time_manager;
+    IREntity::EntityManager m_entity_manager;
+    IRSystem::SystemManager m_system_manager;
+    FieldBindingId m_field_id = 0;
+    EntityId m_entity = 0;
+};
+
+TEST_F(ModifierLuaReflectionDecayTest, ModifierAddedThroughVectorExpires) {
+    pass();
+    ASSERT_FALSE(decayArmed());
+
+    m_lua.lua()["mods"] = &mods();
+    m_lua.lua()["stray"] =
+        IRComponents::Modifier{m_field_id, TransformKind::ADD, 1.0f, IREntity::kNullEntity, 3};
+    auto result = m_lua.lua().safe_script("mods.modifiers:add(stray)");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    ASSERT_EQ(mods().modifiers_.size(), 1u);
+    EXPECT_EQ(mods().modifiers_[0].ticksRemaining_, 3);
+    EXPECT_TRUE(decayArmed());
+
+    pass();
+    pass();
+    EXPECT_EQ(mods().modifiers_.size(), 1u);
+    pass();
+    EXPECT_TRUE(mods().modifiers_.empty());
+    EXPECT_FALSE(decayArmed());
+}
+
+TEST_F(ModifierLuaReflectionDecayTest, ModifierWrittenThroughRetainedVectorExpires) {
+    const char *const writes[] = {
+        "held:add(stray)",
+        "held[#held + 1] = stray",
+        "held:insert(1, stray)",
+    };
+    m_lua.lua()["mods"] = &mods();
+    m_lua.lua()["stray"] =
+        IRComponents::Modifier{m_field_id, TransformKind::ADD, 1.0f, IREntity::kNullEntity, 2};
+    for (const char *write : writes) {
+        SCOPED_TRACE(write);
+        auto held = m_lua.lua().safe_script("held = mods.modifiers");
+        ASSERT_TRUE(held.valid()) << sol::error{held}.what();
+        pass();
+        ASSERT_FALSE(decayArmed());
+
+        auto result = m_lua.lua().safe_script(write);
+        ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+        ASSERT_EQ(mods().modifiers_.size(), 1u);
+        EXPECT_TRUE(decayArmed());
+
+        pass();
+        EXPECT_EQ(mods().modifiers_.size(), 1u);
+        pass();
+        EXPECT_TRUE(mods().modifiers_.empty());
+        EXPECT_FALSE(decayArmed());
+    }
+}
+
+TEST_F(ModifierLuaReflectionDecayTest, ReadingTheVectorDoesNotArm) {
+    IRPrefab::Modifier::upsertBySource(
+        m_entity,
+        m_field_id,
+        TransformKind::ADD,
+        1.0f,
+        IREntity::kNullEntity
+    );
+    pass();
+    ASSERT_FALSE(decayArmed());
+
+    m_lua.lua()["mods"] = &mods();
+    auto result =
+        m_lua.lua().safe_script("local v = mods.modifiers; return #v + v[1].ticksRemaining");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_EQ(result.get<int>(), 0);
+    EXPECT_FALSE(decayArmed());
+}
+
+TEST_F(ModifierLuaReflectionDecayTest, LifetimeWrittenOnHeldEntryExpires) {
+    IRPrefab::Modifier::upsertBySource(
+        m_entity,
+        m_field_id,
+        TransformKind::ADD,
+        1.0f,
+        IREntity::kNullEntity
+    );
+    pass();
+    ASSERT_FALSE(decayArmed());
+
+    m_lua.lua()["entry"] = &mods().modifiers_[0];
+    auto result = m_lua.lua().safe_script("entry.ticksRemaining = 2");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_TRUE(decayArmed());
+
+    pass();
+    EXPECT_EQ(mods().modifiers_.size(), 1u);
+    pass();
+    EXPECT_TRUE(mods().modifiers_.empty());
+    EXPECT_FALSE(decayArmed());
+}
+
+TEST_F(ModifierLuaReflectionDecayTest, SteadyLifetimeWriteDoesNotArm) {
+    IRPrefab::Modifier::upsertBySource(
+        m_entity,
+        m_field_id,
+        TransformKind::ADD,
+        1.0f,
+        IREntity::kNullEntity
+    );
+    pass();
+    ASSERT_FALSE(decayArmed());
+
+    m_lua.lua()["entry"] = &mods().modifiers_[0];
+    auto result = m_lua.lua().safe_script("entry.ticksRemaining = -1; return entry.ticksRemaining");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_EQ(result.get<int>(), -1);
+    EXPECT_FALSE(decayArmed());
 }
 
 // ---- IRSystem.appendSystem / insertSystemBefore/After ----------------
