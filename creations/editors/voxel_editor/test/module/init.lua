@@ -807,7 +807,8 @@ IREditor.registerSession("test_recipe_reapply", function(session)
 
     session:segment("manual_color")
     session:selectPaletteSwatch(3)
-    session:clickGui({177, 37})
+    -- The RECOLOR toolbar button's centre.
+    session:clickGui({147.5, 69})
     -- PAINT hits the anchor face; the occupancy-only click model is unused below.
     session:clickFace(cell(4), {0, 0, -1})
     session:expectVoxelColor(cell(4), 3, "manual_color_applied")
