@@ -54,10 +54,6 @@ MidiOut::~MidiOut() {
     sendAllNotesOff();
 }
 
-int MidiOut::openPort(MidiOutInterfaces interface) {
-    return openPort(kMidiOutInterfaceNames[midiOutInterfaceIndex(interface)]);
-}
-
 int MidiOut::openPort(const std::string &portNameSubstring) {
     std::lock_guard<std::mutex> lock(m_portsMutex);
     const int handle = detail::openMidiPort(

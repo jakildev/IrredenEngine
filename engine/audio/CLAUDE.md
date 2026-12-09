@@ -11,7 +11,7 @@ synth — but `.wav`/`.ogg` **playback** of SFX and music is built in (#1813).
 functions:
 
 - `getAudioManager()`, `getMidiIn()`, `getMidiOut()`, `getAudio()`.
-- MIDI device enumeration: list ports, open by index or substring.
+- MIDI device enumeration: list ports, open by device-name substring.
 - Audio device listing: `audioDevices()` — the devices the backend enumerated
   at startup, sorted by name (no hot-plug refresh).
 - MIDI query: per-channel, per-frame CC/note-on/note-off queues.
@@ -113,8 +113,9 @@ Lua (`scripts/audio_demo.lua`).
   Systems must read during their tick or miss the event; a reference held
   across frames is UB. The deprecated entity route is listed in
   `engine/prefabs/irreden/audio/CLAUDE.md` under `## Deprecated`.
-- Device names are substring-matched at `openPort()` time; the named-device
-  fallbacks (UMC1820, Focusrite, MPKmini2, OP-1) live in `ir_audio_types.hpp`.
+- Ports open by device-name substring at `openPort()` time; the engine
+  hardcodes no device names. Device names belong in creation config (e.g. the
+  Lua `openMidiIn` / `openMidiOut` name argument).
   Opening an already-open port returns the existing handle. Open / reopen /
   restore is one set of `detail::` templates in `midi_backend.hpp`: `MidiIn`
   passes a hook attaching the driver callback to the port's ring; `MidiOut`

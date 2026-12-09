@@ -78,10 +78,6 @@ int MidiIn::openPort(const std::string &portNameSubstring) {
     );
 }
 
-int MidiIn::openPort(MidiInInterfaces interface) {
-    return openPort(kMidiInInterfaceNames[midiInInterfaceIndex(interface)]);
-}
-
 const std::vector<std::string> &MidiIn::getPortNames() const {
     return m_portNames;
 }

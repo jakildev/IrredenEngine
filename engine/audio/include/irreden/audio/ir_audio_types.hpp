@@ -97,36 +97,6 @@ enum class AudioBus : int { CREATURE, ENVIRONMENT, ABILITY, UI, MUSIC, COUNT };
 /// Number of category buses (excludes the `COUNT` sentinel).
 constexpr int kNumAudioBuses = static_cast<int>(AudioBus::COUNT);
 
-/// Indices into the hardcoded MIDI-input device list.
-/// Pass to `openPortMidiIn(MidiInInterfaces)` to open by index, or use
-/// @ref kMidiInInterfaceNames to open by substring match.
-enum MidiInInterfaces {
-    MIDI_IN_UMC,
-    MIDI_IN_FOCUSRITE,
-    MIDI_IN_MPK,
-    MIDI_IN_OP1,
-    NUM_MIDI_IN_INTERFACES
-};
-
-/// Indices into the hardcoded MIDI-output device list.
-enum MidiOutInterfaces {
-    MIDI_OUT_UMC,
-    MIDI_OUT_FOCUSRITE,
-    MIDI_OUT_MPK,
-    MIDI_OUT_OP1,
-    NUM_MIDI_OUT_INTERFACES
-};
-
-/// Casts a @ref MidiInInterfaces value to its array index.
-constexpr std::size_t midiInInterfaceIndex(MidiInInterfaces midiInInterface) {
-    return static_cast<std::size_t>(midiInInterface);
-}
-
-/// Casts a @ref MidiOutInterfaces value to its array index.
-constexpr std::size_t midiOutInterfaceIndex(MidiOutInterfaces midiOutInterface) {
-    return static_cast<std::size_t>(midiOutInterface);
-}
-
 /// Discriminant for whether a MIDI device handle is input or output.
 enum MidiDeviceType { MIDI_DEVICE_TYPE_IN, MIDI_DEVICE_TYPE_OUT };
 
@@ -152,35 +122,6 @@ enum MidiChannels {
     kMidiChannel16 = 15,
     kMidiChannelAll = 16
 
-};
-
-/// @name Hardcoded MIDI device port name substrings (used for substring-match port opening)
-/// @{
-const char *const kMidiInInterfaceName_UMC = "UMC1820 MIDI In";
-const char *const kMidiInInterfaceName_FOCUSRITE = "Focusrite USB MIDI";
-const char *const kMidiInInterfaceName_MPK = "MPKmini2";
-const char *const kMidiInInterfaceName_OP1 = "OP-1 Midi Device";
-
-const char *const kMidiOutInterfaceName_UMC = "UMC1820 MIDI Out";
-const char *const kMidiOutInterfaceName_FOCUSRITE = "Focusrite USB MIDI";
-const char *const kMidiOutInterfaceName_MPK = "MPKmini2";
-const char *const kMidiOutInterfaceName_OP1 = "OP-1 Midi Device";
-/// @}
-
-/// Maps @ref MidiInInterfaces index to its device name substring.
-inline const std::array<const char *, NUM_MIDI_IN_INTERFACES> kMidiInInterfaceNames = {
-    kMidiInInterfaceName_UMC,
-    kMidiInInterfaceName_FOCUSRITE,
-    kMidiInInterfaceName_MPK,
-    kMidiInInterfaceName_OP1
-};
-
-/// Maps @ref MidiOutInterfaces index to its device name substring.
-inline const std::array<const char *, NUM_MIDI_OUT_INTERFACES> kMidiOutInterfaceNames = {
-    kMidiOutInterfaceName_UMC,
-    kMidiOutInterfaceName_FOCUSRITE,
-    kMidiOutInterfaceName_MPK,
-    kMidiOutInterfaceName_OP1
 };
 
 /// High-nibble mask for the status byte (message type bits).
