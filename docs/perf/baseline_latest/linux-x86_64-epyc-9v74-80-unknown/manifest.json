@@ -2,10 +2,10 @@
   "target": "both",
   "matrix": "quick",
   "frames": 60,
-  "git_sha": "6dc1d4bd1",
+  "git_sha": "e94ff3913",
   "git_dirty": false,
-  "run_name": "6dc1d4bd1-ci",
-  "started_at": "2026-12-09T05:20:53Z",
+  "run_name": "e94ff3913-ci",
+  "started_at": "2026-12-09T05:25:00Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -17,13 +17,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 90.153,
+        "before": 115.535,
         "before_samples": [
-          90.176,
-          89.938,
-          90.153
+          115.606,
+          115.497,
+          115.535
         ],
-        "after": 90.003
+        "after": 115.521
       }
     },
     {
@@ -36,13 +36,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 89.919,
+        "before": 115.571,
         "before_samples": [
-          89.919,
-          89.956,
-          89.897
+          115.367,
+          115.722,
+          115.571
         ],
-        "after": 89.71
+        "after": 115.881
       }
     },
     {
@@ -55,13 +55,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 89.872,
+        "before": 115.478,
         "before_samples": [
-          89.872,
-          89.794,
-          90.27
+          115.483,
+          115.478,
+          115.393
         ],
-        "after": 89.955
+        "after": 115.575
       }
     },
     {
@@ -74,25 +74,25 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 89.948,
+        "before": 115.5,
         "before_samples": [
-          89.925,
-          89.983,
-          89.948
+          116.342,
+          115.457,
+          115.5
         ],
-        "after": 90.024
+        "after": 115.594
       }
     }
   ],
-  "finished_at": "2026-12-09T05:23:47Z",
+  "finished_at": "2026-12-09T05:28:52Z",
   "calibration": {
-    "ref_ms": 90.166,
+    "ref_ms": 115.56,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-epyc-9v74-80-unknown",
     "host_fingerprint": {
       "cpu": {
         "cores": 2,
-        "mhz": 3702,
+        "mhz": 2894,
         "model": "AMD EPYC 9V74 80-Core Processor",
         "threads": 4
       },
