@@ -42,11 +42,9 @@ class MidiIn {
 
     void tick();
 
-    // Opens an input port by hardcoded interface enum or by device-name
-    // substring. Returns a session-local logical handle / source-port id or
-    // -1 if no port matches. Opening an
+    // Opens an input port by device-name substring. Returns a session-local
+    // logical handle / source-port id or -1 if no port matches. Opening an
     // already-open port is a no-op that returns the existing handle.
-    int openPort(MidiInInterfaces midiInInterface);
     int openPort(const std::string &deviceName);
 
     const std::vector<std::string> &getPortNames() const;

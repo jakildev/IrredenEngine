@@ -30,13 +30,6 @@ AudioManager::AudioManager()
     , m_midiOut{}
     , m_midiClock{midiClockWrite(*this), midiClockObserveTransport(*this)}
     , m_audioPlayback{} {
-    // for(auto& midiInInterface : midiInInterfaces) {
-    //     m_midiIn.openPort(midiInInterface);
-    // }
-
-    // for(auto& midiOutInterface : midiOutInterfaces) {
-    //     m_midiOut.openPort(kMidiOutInterfaceNames[midiOutInterface]);
-    // }
     g_audioManager = this;
     IRE_LOG_INFO("Created AudioManager");
 }
