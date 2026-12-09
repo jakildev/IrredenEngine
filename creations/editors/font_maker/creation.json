@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Font maker",
-  "description": "Edits the trixel-font glyph headers on their lattice and saves them in place.",
+  "description": "Edits the trixel-font glyph headers on their lattice and the BDF text strikes on square pixels, and saves them in place.",
   "group": "editors",
   "tags": [
     "editors",
@@ -17,7 +17,7 @@
     {
       "name": "IRFontMaker",
       "display": "Font maker",
-      "description": "Runs the font maker on the shipped LARGE and SMALL glyph sets.",
+      "description": "Runs the font maker on the shipped LARGE and SMALL glyph sets and the Irreden Mono strikes.",
       "presets": [
         {
           "name": "Interactive",

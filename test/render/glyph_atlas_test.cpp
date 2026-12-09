@@ -51,4 +51,41 @@ TEST(GlyphAtlas, ExistingKeyIsWriteOnce) {
     EXPECT_EQ(second.height_, 8);
 }
 
+TEST(GlyphAtlas, EvictedStrikeIsReinsertedIntoItsOwnSlots) {
+    IRRender::GlyphAtlas atlas(32);
+    const auto kept = atlas.insert({1, U'A'}, 5, 5);
+    const auto first = atlas.insert({2, U'A'}, 7, 8);
+    const auto second = atlas.insert({2, U'B'}, 3, 4);
+    for (int round = 0; round < 100; ++round) {
+        atlas.evict(2);
+        EXPECT_EQ(atlas.find({2, U'A'}), nullptr);
+        ASSERT_NE(atlas.find({1, U'A'}), nullptr);
+        const auto again = atlas.insert({2, U'A'}, 7, 8);
+        const auto againSecond = atlas.insert({2, U'B'}, 3, 4);
+        EXPECT_EQ(again.x_, first.x_);
+        EXPECT_EQ(again.y_, first.y_);
+        EXPECT_EQ(againSecond.x_, second.x_);
+        EXPECT_EQ(againSecond.y_, second.y_);
+        EXPECT_FALSE(overlaps(again, kept));
+    }
+    EXPECT_EQ(atlas.pageCount(), 1u);
+}
+
+TEST(GlyphAtlas, EvictedSlotHoldsOnlyGlyphsThatFit) {
+    IRRender::GlyphAtlas atlas(32);
+    const auto large = atlas.insert({1, U'A'}, 8, 8);
+    atlas.evict(1);
+    const auto wider = atlas.insert({1, U'B'}, 9, 8);
+    EXPECT_FALSE(wider.x_ == large.x_ && wider.y_ == large.y_);
+    const auto smaller = atlas.insert({1, U'C'}, 4, 6);
+    EXPECT_EQ(smaller.x_, large.x_);
+    EXPECT_EQ(smaller.y_, large.y_);
+    EXPECT_EQ(smaller.width_, 4);
+    EXPECT_EQ(smaller.height_, 6);
+    atlas.evict(1);
+    const auto refill = atlas.insert({1, U'D'}, 8, 8);
+    EXPECT_FALSE(overlaps(refill, wider));
+    EXPECT_TRUE(refill.x_ == large.x_ && refill.y_ == large.y_);
+}
+
 } // namespace

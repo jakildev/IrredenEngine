@@ -208,6 +208,37 @@ inline std::string replaceFile(
     return {};
 }
 
+// Writes `text` to a temporary file beside `path` with `path`'s permissions,
+// then moves it over `path` through `replaceFile`. Returns an empty string on
+// success, else the refusal; a refusal leaves `path` as it was.
+inline std::string
+writeReplacing(const std::filesystem::path &path, const std::string &text, RenameFile rename) {
+    std::error_code error;
+    const std::filesystem::perms perms = std::filesystem::status(path, error).permissions();
+    std::filesystem::path temporary = path;
+    temporary += kSaveSuffix;
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        if (!file) {
+            return "cannot write " + temporary.string();
+        }
+        file << text;
+        if (!file.flush()) {
+            file.close();
+            std::filesystem::remove(temporary, error);
+            return "cannot write " + temporary.string();
+        }
+    }
+    if (perms != std::filesystem::perms::unknown) {
+        std::filesystem::permissions(temporary, perms, error);
+    }
+    const std::string refusal = replaceFile(temporary, path, rename);
+    if (!refusal.empty()) {
+        std::filesystem::remove(temporary, error);
+    }
+    return refusal;
+}
+
 } // namespace detail
 
 inline int findGlyph(const FontSource &source, std::string_view name) {
@@ -419,29 +450,8 @@ inline std::string saveGlyph(
         return source.path_.filename().string() + " changed on disk since it was loaded; reload it";
     }
     const std::string text = withGlyphRows(source, glyph, rows);
-
-    std::error_code error;
-    const std::filesystem::perms perms = std::filesystem::status(source.path_, error).permissions();
-    std::filesystem::path temporary = source.path_;
-    temporary += kSaveSuffix;
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        if (!file) {
-            return "cannot write " + temporary.string();
-        }
-        file << text;
-        if (!file.flush()) {
-            file.close();
-            std::filesystem::remove(temporary, error);
-            return "cannot write " + temporary.string();
-        }
-    }
-    if (perms != std::filesystem::perms::unknown) {
-        std::filesystem::permissions(temporary, perms, error);
-    }
-    const std::string refusal = detail::replaceFile(temporary, source.path_, rename);
+    const std::string refusal = detail::writeReplacing(source.path_, text, rename);
     if (!refusal.empty()) {
-        std::filesystem::remove(temporary, error);
         return refusal;
     }
     return parseFontSource(text, source);

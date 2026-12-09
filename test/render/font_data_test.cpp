@@ -54,6 +54,22 @@ TEST_F(FontDataPrefabTest, LoadsAndResolvesStrikeThroughPrefabApi) {
     EXPECT_EQ(IRPrefab::Text::strike(font, 12, IRRender::FontWeight::BOLD), nullptr);
 }
 
+TEST_F(FontDataPrefabTest, AddFontRegistersEachFamilyUnderANewId) {
+    const auto strike = IRRender::loadBdf(kFontRoot / "irreden_mono_6x12.bdf");
+    ASSERT_TRUE(strike.has_value()) << strike.error();
+    IRRender::FontFamily family{.name_ = "edited", .strikes_ = {*strike}};
+
+    const IRRender::FontId first = IRPrefab::Text::addFont(family);
+    const IRRender::FontId second = IRPrefab::Text::addFont(family);
+    ASSERT_NE(first, IRRender::kInvalidFontId);
+    EXPECT_NE(second, first);
+
+    const IRRender::FontStrike *resolved =
+        IRPrefab::Text::strike(second, 12, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(resolved, nullptr);
+    EXPECT_EQ(resolved->glyphs_.size(), strike->glyphs_.size());
+}
+
 void expectMalformed(const char *name) {
     const auto result = IRRender::loadBdf(kMalformedRoot / name);
     EXPECT_FALSE(result.has_value());

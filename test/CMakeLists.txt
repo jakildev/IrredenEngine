@@ -122,6 +122,7 @@ add_executable(IrredenEngineTest
   render/fog_carrier_policy_test.cpp
   render/font_data_test.cpp
   render/native_text_test.cpp
+  render/font_maker_bdf_test.cpp
   render/font_maker_source_test.cpp
   render/fog_cross_section_test.cpp
   render/fog_ghost_policy_test.cpp
@@ -473,7 +474,9 @@ target_include_directories(IrredenEngineTest PRIVATE
 )
 
 # render/font_maker_source_test.cpp drives the font maker's header source
-# model on copies of the shipped font headers, then compiles the saved copies.
+# model on copies of the shipped font headers, then compiles the saved copies;
+# render/font_maker_bdf_test.cpp drives its BDF source model on copies of the
+# committed strikes (IR_TEST_FONT_DATA_DIR).
 target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creations/editors)
 target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_FONT_HEADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/include/irreden/render"
