@@ -140,6 +140,8 @@ Parser::Parser(const char *programDescription, Common common)
         {"normal", "background", "hidden", "offscreen"},
         "normal"
     );
+    // This standalone parser cannot depend on render; EveryAllowedNameMapsThroughTheRenderNameTable
+    // keeps this spelling list aligned with the render table.
     enumValue(
         "--subdivision-mode",
         "Voxel subdivision mode, overriding config `subdivision_mode`: none | position | "

@@ -42,7 +42,8 @@ working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realti
   value stands; `--window-mode` falls back to the `IR_WINDOW_MODE` env var that
   `ir-run` exports for unattended runs — `engine/window/CLAUDE.md` "Window
   modes"; subdivision names are `none|position|position_only|full`, with both middle spellings
-  mapping to `POSITION_ONLY`; `--base-subdivisions` below 1 is ignored).
+  mapping to `POSITION_ONLY`; `--base-subdivisions` below 1 is ignored; a target setter after
+  `init` wins).
 - **Custom flags?** Register them on `IREngine::args()` (`.flag` / `.integer` /
   `.number` / `.string` / `.optionalInt` / `.numbers` for a fixed-count float
   list like `--sweep-yaw <from> <to> <n>` / `.enumValue` for a value validated
