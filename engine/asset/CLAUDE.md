@@ -36,9 +36,9 @@ rationale for forward-compatible formats lives in
 
 ## Binary-format contracts
 
-- New binary formats use `FileBinaryWriter` / `FileBinaryReader`, or their
-  memory-backed equivalents. Do not add raw `fopen` + `fwrite` / `fread`
-  format paths.
+- Chunked file-mode saves route through `saveChunkedFile`; buffer-mode format
+  code uses `BinaryWriter` and its memory-backed implementation. Readers use
+  `FileBinaryReader`. Do not add raw `fopen` + `fwrite` / `fread` format paths.
 - Reads return `Result<T>` with a recoverable diagnostic carrying source and
   byte offset. Unknown chunks are skipped; unknown record contents that cannot
   be length-skipped fail the containing load.

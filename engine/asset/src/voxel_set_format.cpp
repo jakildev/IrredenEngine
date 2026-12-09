@@ -848,20 +848,13 @@ BinaryStatus loadOptionalDenseChunks(
 // ---- High-level save/load ---------------------------------------------
 
 BinaryStatus saveShapeGroup(const std::string &path, std::span<const ShapeRecord> records) {
-    FileBinaryWriter fw(path);
-    if (!fw.ok()) {
-        return BinaryStatus::error(
-            BinaryIOError::OpenFailed,
-            "saveShapeGroup: could not open '" + path + "' for write"
-        );
-    }
     const auto shapeTypeEntries = buildCurrentShapeTypeNameTable();
     std::array<ChunkPayload, 3> chunks = {
         makeModeChunk(VoxelSetMode::SHAPES),
         makeShapeRefsChunk(shapeTypeEntries),
         makeShapeGroupChunk(records),
     };
-    const auto status = writeChunked(fw, kVoxelSetMagic, kVoxelSetVersion, chunks);
+    const auto status = saveChunkedFile(path, kVoxelSetMagic, kVoxelSetVersion, chunks);
     if (status.ok()) {
         emitVoxelSetSidecar(path, VoxelSetMode::SHAPES, nullptr, records);
     }
@@ -901,24 +894,13 @@ Result<VoxelSetFile> loadShapeGroup(const std::string &path) {
 }
 
 BinaryStatus saveDenseVoxelSet(const std::string &path, const DenseVoxelSet &dense) {
-    FileBinaryWriter fw(path);
-    if (!fw.ok()) {
-        return BinaryStatus::error(
-            BinaryIOError::OpenFailed,
-            "saveDenseVoxelSet: could not open '" + path + "' for write"
-        );
-    }
     std::vector<ChunkPayload> chunks;
     chunks.reserve(7);
     chunks.push_back(makeModeChunk(VoxelSetMode::DENSE));
     appendDenseChunks(chunks, dense);
-    const auto status = writeChunked(fw, kVoxelSetMagic, kVoxelSetVersion, chunks);
-    const bool closed = fw.close();
+    const auto status = saveChunkedFile(path, kVoxelSetMagic, kVoxelSetVersion, chunks);
     if (!status.ok()) {
         return status;
-    }
-    if (!closed) {
-        return BinaryStatus::error(BinaryIOError::WriteFailed, fw.failureMessage());
     }
     emitVoxelSetSidecar(path, VoxelSetMode::DENSE, &dense, {});
     return status;
@@ -973,13 +955,6 @@ Result<DenseVoxelSetFile> loadDenseVoxelSet(const std::string &path) {
 BinaryStatus saveVoxelSet(
     const std::string &path, std::span<const ShapeRecord> shapes, const DenseVoxelSet &dense
 ) {
-    FileBinaryWriter fw(path);
-    if (!fw.ok()) {
-        return BinaryStatus::error(
-            BinaryIOError::OpenFailed,
-            "saveVoxelSet: could not open '" + path + "' for write"
-        );
-    }
     const auto shapeTypeEntries = buildCurrentShapeTypeNameTable();
     std::vector<ChunkPayload> chunks;
     chunks.reserve(9);
@@ -987,7 +962,7 @@ BinaryStatus saveVoxelSet(
     chunks.push_back(makeShapeRefsChunk(shapeTypeEntries));
     chunks.push_back(makeShapeGroupChunk(shapes));
     appendDenseChunks(chunks, dense);
-    const auto status = writeChunked(fw, kVoxelSetMagic, kVoxelSetVersion, chunks);
+    const auto status = saveChunkedFile(path, kVoxelSetMagic, kVoxelSetVersion, chunks);
     if (status.ok()) {
         emitVoxelSetSidecar(path, VoxelSetMode::HYBRID, &dense, shapes);
     }

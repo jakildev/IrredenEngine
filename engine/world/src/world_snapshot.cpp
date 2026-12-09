@@ -396,15 +396,8 @@ IRAsset::BinaryStatus saveWorld(const SaveRegistry &registry, const std::string 
     chunks.push_back(detail::makeRelationChunk(em, servedIds));
     chunks.push_back({kTagMeta, metaW.takeBuffer()});
 
-    IRAsset::FileBinaryWriter fileW(path);
-    if (!fileW.ok()) {
-        return IRAsset::BinaryStatus::error(
-            IRAsset::BinaryIOError::OpenFailed,
-            "world snapshot: could not open " + path
-        );
-    }
     IRAsset::BinaryStatus status =
-        IRAsset::writeChunked(fileW, kWorldSnapshotMagic, kWorldSnapshotVersion, chunks);
+        IRAsset::saveChunkedFile(path, kWorldSnapshotMagic, kWorldSnapshotVersion, chunks);
     if (!status.ok()) {
         return status;
     }

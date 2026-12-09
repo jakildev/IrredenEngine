@@ -66,21 +66,21 @@ std::string readFileBytes(const std::string &path) {
 
 // ---- Buffer round-trips --------------------------------------------------
 
-TEST(RigFormat, SaveReportsBufferedWriteFailureBeforeEmittingSummary) {
-    if (!std::filesystem::exists("/dev/full"))
-        GTEST_SKIP() << "This host has no /dev/full failure device";
+TEST(RigFormat, SaveFailureBeforeEmittingSummary) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto directory =
-        std::filesystem::temp_directory_path() / ("ir_rig_flush_" + std::to_string(stamp));
+        std::filesystem::temp_directory_path() / ("ir_rig_failure_" + std::to_string(stamp));
     ASSERT_TRUE(std::filesystem::create_directory(directory));
-    std::error_code error;
-    std::filesystem::create_symlink("/dev/full", directory / "rig.rig", error);
-    EXPECT_FALSE(error) << error.message();
-    if (!error) {
-        const auto saved = saveRig("rig", directory.string(), Rig{});
-        EXPECT_FALSE(saved.ok());
-        EXPECT_FALSE(std::filesystem::exists(directory / "rig.rig.json"));
+    const std::filesystem::path blocker = directory / "blocker";
+    {
+        std::ofstream file(blocker);
+        file << "regular file blocks the rig directory";
     }
+    std::error_code error;
+    const std::filesystem::path rigDirectory = blocker / "nested";
+    const auto saved = saveRig("rig", rigDirectory.string(), Rig{});
+    EXPECT_EQ(saved.code_, BinaryIOError::OpenFailed);
+    EXPECT_FALSE(std::filesystem::exists(rigDirectory / "rig.rig.json"));
     std::filesystem::remove_all(directory, error);
     EXPECT_FALSE(error);
 }

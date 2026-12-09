@@ -1,9 +1,57 @@
 #include <irreden/asset/chunk_header.hpp>
 
 #include <cstring>
+#include <filesystem>
 #include <utility>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace IRAsset {
+
+namespace {
+
+bool replaceFile(
+    const std::filesystem::path &temporary,
+    const std::filesystem::path &target,
+    std::string &diagnostic
+) {
+#ifdef _WIN32
+    if (MoveFileExW(
+            temporary.c_str(),
+            target.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        ) != 0) {
+        return true;
+    }
+    const DWORD error = GetLastError();
+    diagnostic = "atomic replace failed for " + target.string() + " (Windows error " +
+                 std::to_string(error) + ")";
+    return false;
+#else
+    std::error_code error;
+    std::filesystem::rename(temporary, target, error);
+    if (!error) {
+        return true;
+    }
+    diagnostic = "atomic replace failed for " + target.string() + ": " + error.message();
+    return false;
+#endif
+}
+
+void removeTemporary(const std::filesystem::path &path) {
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+} // namespace
 
 BinaryStatus writeChunked(
     BinaryWriter &w,
@@ -35,6 +83,52 @@ BinaryStatus writeChunked(
 
     if (w.failed()) {
         return BinaryStatus::error(BinaryIOError::WriteFailed, w.failureMessage());
+    }
+    return BinaryStatus::success();
+}
+
+BinaryStatus saveChunkedFile(
+    const std::string &path,
+    const std::array<char, 4> &magic,
+    std::uint32_t version,
+    std::span<const ChunkPayload> chunks
+) {
+    MemoryBinaryWriter image;
+    if (BinaryStatus status = writeChunked(image, magic, version, chunks); !status.ok()) {
+        return status;
+    }
+
+    const std::filesystem::path target{path};
+    const std::filesystem::path parent = target.parent_path();
+    if (!parent.empty()) {
+        std::error_code error;
+        std::filesystem::create_directories(parent, error);
+        if (error) {
+            return BinaryStatus::error(
+                BinaryIOError::OpenFailed,
+                "could not create parent directory for " + path + ": " + error.message()
+            );
+        }
+    }
+
+    std::filesystem::path temporary = target;
+    temporary += ".tmp";
+    FileBinaryWriter file(temporary.string());
+    if (!file.ok()) {
+        return BinaryStatus::error(BinaryIOError::OpenFailed, file.failureMessage());
+    }
+    const std::vector<std::uint8_t> &bytes = image.buffer();
+    file.writeBytes(bytes.data(), bytes.size());
+    if (!file.close()) {
+        const std::string diagnostic = file.failureMessage();
+        removeTemporary(temporary);
+        return BinaryStatus::error(BinaryIOError::WriteFailed, diagnostic);
+    }
+
+    std::string diagnostic;
+    if (!replaceFile(temporary, target, diagnostic)) {
+        removeTemporary(temporary);
+        return BinaryStatus::error(BinaryIOError::WriteFailed, std::move(diagnostic));
     }
     return BinaryStatus::success();
 }

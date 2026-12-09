@@ -180,21 +180,28 @@ std::string emitSidecarJson(const Rig &rig) {
     return j.str();
 }
 
-} // namespace
-
-BinaryStatus writeRig(BinaryWriter &w, const Rig &rig) {
+BinaryStatus buildRigChunks(const Rig &rig, std::vector<ChunkPayload> &chunks) {
     MemoryBinaryWriter jntsBody;
-    if (auto st = encodeJntsChunk(jntsBody, rig); !st.ok()) {
-        return st;
+    if (auto status = encodeJntsChunk(jntsBody, rig); !status.ok()) {
+        return status;
     }
-    std::vector<ChunkPayload> chunks;
     chunks.push_back(ChunkPayload{kJntsTag, jntsBody.takeBuffer()});
     if (!rig.bindPoints_.empty()) {
         MemoryBinaryWriter bindBody;
-        if (auto st = encodeBindChunk(bindBody, rig); !st.ok()) {
-            return st;
+        if (auto status = encodeBindChunk(bindBody, rig); !status.ok()) {
+            return status;
         }
         chunks.push_back(ChunkPayload{kBindTag, bindBody.takeBuffer()});
+    }
+    return BinaryStatus::success();
+}
+
+} // namespace
+
+BinaryStatus writeRig(BinaryWriter &w, const Rig &rig) {
+    std::vector<ChunkPayload> chunks;
+    if (auto status = buildRigChunks(rig, chunks); !status.ok()) {
+        return status;
     }
     return writeChunked(w, kRigMagic, kRigFormatVersion, chunks);
 }
@@ -227,18 +234,15 @@ Result<Rig> readRig(BinaryReader &r) {
 
 BinaryStatus saveRig(const std::string &name, const std::string &path, const Rig &rig) {
     const std::string filename = IRUtility::joinPath(path, name, kRigExtension);
-    FileBinaryWriter w(filename);
-    if (!w.ok()) {
-        IRE_LOG_ERROR("Failed to open rig file for writing: {}", filename);
-        return BinaryStatus::error(BinaryIOError::OpenFailed, "failed to open " + filename);
+    std::vector<ChunkPayload> chunks;
+    if (auto status = buildRigChunks(rig, chunks); !status.ok()) {
+        IRE_LOG_ERROR("Failed to encode rig {}: {}", filename, status.message_);
+        return status;
     }
-    if (auto st = writeRig(w, rig); !st.ok()) {
-        IRE_LOG_ERROR("Failed to write rig {}: {}", filename, st.message_);
-        return st;
-    }
-
-    if (!w.close()) {
-        return BinaryStatus::error(BinaryIOError::WriteFailed, w.failureMessage());
+    if (auto status = saveChunkedFile(filename, kRigMagic, kRigFormatVersion, chunks);
+        !status.ok()) {
+        IRE_LOG_ERROR("Failed to save rig {}: {}", filename, status.message_);
+        return status;
     }
 
     const std::string sidecarPath = IRUtility::joinPath(path, name, kRigSidecarExtension);
