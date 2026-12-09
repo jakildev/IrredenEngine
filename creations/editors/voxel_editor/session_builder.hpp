@@ -30,7 +30,7 @@
 #include "symmetry.hpp"
 
 #include <algorithm>
-#include <deque>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -737,51 +737,12 @@ struct Recipe {
     std::string name_;
     std::vector<Segment> segments_;
     std::vector<IRVideo::GuiTestShot> shots_;
-    // Stable storage for the assertion predicates' context. std::deque, not
-    // vector: assertions hold pointers into it and it grows as ops are added.
-    std::deque<OccupancyCheck> checks_;
-    std::deque<PartTransformCheck> partTransformChecks_;
-    std::deque<PartCountCheck> partCountChecks_;
-    std::deque<PartIdCheck> partIdChecks_;
-    std::deque<PartAuthoredCountCheck> partAuthoredCountChecks_;
-    std::deque<PartClassMaskCheck> partClassMaskChecks_;
-    std::deque<PartEditableCheck> partEditableChecks_;
-    std::deque<CanvasCountCheck> canvasCountChecks_;
-    std::deque<RotationModeCheck> rotationModeChecks_;
-    std::deque<PartAnchorCheck> partAnchorChecks_;
-    std::deque<PartYawCheck> partYawChecks_;
-    std::deque<PartTurnAxisCheck> partTurnAxisChecks_;
-    std::deque<GizmoDragCheck> gizmoDragChecks_;
-    std::deque<GizmoTexelCheck> gizmoTexelChecks_;
-    std::deque<RecipeValueCheck> recipeValueChecks_;
-    std::deque<PartRecipeMatchCheck> partRecipeMatchChecks_;
-    std::deque<RecipeHandleTexelCheck> recipeHandleTexelChecks_;
-    std::deque<PartSpinCheck> partSpinChecks_;
-    std::deque<PartModeDropdownCheck> partModeDropdownChecks_;
-    std::deque<EditorInputCheck> editorInputChecks_;
-    std::deque<PartsListCheck> partsListChecks_;
-    std::deque<CameraZoomCheck> cameraZoomChecks_;
-    // Same stable-storage contract as checks_, for expectSliderValue.
-    std::deque<SliderCheck> sliderChecks_;
-    // Same stable-storage contract as checks_, for expectPick.
-    std::deque<PickCheck> pickChecks_;
-    std::deque<PickMatchesRenderCheck> pickMatchesRenderChecks_;
-    // Same contract, for expectFillGhost and expectNoFillGhost.
-    std::deque<FillGhostCheck> fillGhostChecks_;
-    // Same contract, for the module checks.
-    std::deque<ComponentCheck> componentChecks_;
-    std::deque<PanelLabelCheck> panelLabelChecks_;
-    std::deque<RecipePagerCheck> recipePagerChecks_;
-    std::deque<ComponentValueCheck> componentValueChecks_;
-    // Same contract, for the entity-scene LOD checks.
-    std::deque<PartGateCheck> partGateChecks_;
-    std::deque<ManifestCheck> manifestChecks_;
-    // Same contract, for the part-size, mirror and loft checks.
-    std::deque<PartExtentCheck> partExtentChecks_;
-    std::deque<MirrorCheck> mirrorChecks_;
-    std::deque<LoftMaskCheck> loftMaskChecks_;
-    std::deque<ActionCheck> actionChecks_;
-    std::deque<SceneUiPressCheck> sceneUiPressChecks_;
+    // Owns the context of every assertion predicate, each check its own heap
+    // object so a pointer into it survives this vector growing and the Recipe
+    // moving. Holders: each assertion's predicate context,
+    // Segment::sceneUiPressCheck_ (written during replay) and a
+    // GizmoTexelCheck's baseline_.
+    std::vector<std::shared_ptr<void>> checkStorage_;
     // Build the editor's reference furniture (floor slab, axis bars, centre
     // cube, perimeter gizmos, starter rig, satellite sets) around the editable
     // set instead of the bare stage entity recipes author on.
@@ -1107,7 +1068,6 @@ class Builder {
         ActionCheckKind kind, std::string actionId, std::string text, int expected, std::string name
     ) {
         addPredicateCheck(
-            m_recipe.actionChecks_,
             ActionCheck{kind, std::move(actionId), std::move(text), expected, std::move(name)},
             &evaluateActionCheck
         );
@@ -2090,7 +2050,6 @@ class Builder {
         int partIndex, IRMath::ivec3 local, std::optional<std::string> expected, std::string name
     ) {
         addPredicateCheck(
-            m_recipe.partClassMaskChecks_,
             PartClassMaskCheck{partIndex, local, std::move(expected), std::move(name)},
             &evaluatePartClassMaskCheck
         );
@@ -2100,7 +2059,6 @@ class Builder {
         int partIndex, IRMath::vec3 expected, float tolerance, bool expectEqual, std::string name
     ) {
         addPredicateCheck(
-            m_recipe.partTransformChecks_,
             PartTransformCheck{partIndex, expected, tolerance, expectEqual, std::move(name)},
             &evaluatePartTransformCheck
         );
@@ -2108,7 +2066,6 @@ class Builder {
 
     void expectPartCount(int expected, std::string name) {
         addPredicateCheck(
-            m_recipe.partCountChecks_,
             PartCountCheck{expected, std::move(name)},
             &evaluatePartCountCheck
         );
@@ -2116,7 +2073,6 @@ class Builder {
 
     void expectPartId(int partIndex, std::string expected, std::string name) {
         addPredicateCheck(
-            m_recipe.partIdChecks_,
             PartIdCheck{partIndex, std::move(expected), std::move(name)},
             &evaluatePartIdCheck
         );
@@ -2124,7 +2080,6 @@ class Builder {
 
     void expectPartAuthoredCount(int partIndex, int expected, std::string name) {
         addPredicateCheck(
-            m_recipe.partAuthoredCountChecks_,
             PartAuthoredCountCheck{partIndex, expected, std::move(name)},
             &evaluatePartAuthoredCountCheck
         );
@@ -2132,7 +2087,6 @@ class Builder {
 
     void expectPartEditable(int partIndex, bool expected, std::string name) {
         addPredicateCheck(
-            m_recipe.partEditableChecks_,
             PartEditableCheck{partIndex, expected, std::move(name)},
             &evaluatePartEditableCheck
         );
@@ -2142,7 +2096,6 @@ class Builder {
     // @p partIndex and the list paints that row.
     void expectSelectedPartVisible(int partIndex, std::string name) {
         addPredicateCheck(
-            m_recipe.partsListChecks_,
             PartsListCheck{partIndex, -1, std::move(name)},
             &evaluatePartsListCheck
         );
@@ -2151,7 +2104,6 @@ class Builder {
     // Assert part @p partIndex is the PARTS list's first visible item.
     void expectPartsListTop(int partIndex, std::string name) {
         addPredicateCheck(
-            m_recipe.partsListChecks_,
             PartsListCheck{-1, partIndex, std::move(name)},
             &evaluatePartsListCheck
         );
@@ -2161,7 +2113,6 @@ class Builder {
     // or with @p expectEqual false, that it does not.
     void expectCameraZoom(float zoom, bool expectEqual, std::string name) {
         addPredicateCheck(
-            m_recipe.cameraZoomChecks_,
             CameraZoomCheck{zoom, expectEqual, std::move(name)},
             &evaluateCameraZoomCheck
         );
@@ -2251,7 +2202,6 @@ class Builder {
 
     void expectCanvasCount(int expectedOffset, std::string name) {
         addPredicateCheck(
-            m_recipe.canvasCountChecks_,
             CanvasCountCheck{expectedOffset, std::move(name)},
             &evaluateCanvasCountCheck
         );
@@ -2259,7 +2209,6 @@ class Builder {
 
     void expectRotationMode(int partIndex, IRComponents::RotationMode expected, std::string name) {
         addPredicateCheck(
-            m_recipe.rotationModeChecks_,
             RotationModeCheck{partIndex, expected, std::move(name)},
             &evaluateRotationModeCheck
         );
@@ -2268,7 +2217,6 @@ class Builder {
     // Assert part @p partIndex's voxel anchor when this segment settles.
     void expectPartAnchor(int partIndex, IRComponents::EntityAnchor expected, std::string name) {
         addPredicateCheck(
-            m_recipe.partAnchorChecks_,
             PartAnchorCheck{partIndex, expected, std::move(name)},
             &evaluatePartAnchorCheck
         );
@@ -2278,7 +2226,6 @@ class Builder {
     // @p toleranceDegrees on the circle, when this segment settles.
     void expectPartYaw(int partIndex, float degrees, float toleranceDegrees, std::string name) {
         addPredicateCheck(
-            m_recipe.partYawChecks_,
             PartYawCheck{partIndex, degrees, toleranceDegrees, std::move(name)},
             &evaluatePartYawCheck
         );
@@ -2290,7 +2237,6 @@ class Builder {
     // start the gesture on an unturned part.
     void expectPartTurnAxis(int partIndex, IRMath::vec3 axis, float minDegrees, std::string name) {
         addPredicateCheck(
-            m_recipe.partTurnAxisChecks_,
             PartTurnAxisCheck{partIndex, axis, minDegrees, std::move(name)},
             &evaluatePartTurnAxisCheck
         );
@@ -2301,7 +2247,6 @@ class Builder {
     // for a gesture that must end one.
     void expectGizmoDragActive(bool expectActive, std::string name) {
         addPredicateCheck(
-            m_recipe.gizmoDragChecks_,
             GizmoDragCheck{expectActive, std::move(name)},
             &evaluateGizmoDragCheck
         );
@@ -2311,12 +2256,10 @@ class Builder {
     // segment settles; fails when there are none.
     // expectGizmoHandleTexelsUnchanged compares a later segment against it.
     void expectGizmoHandleTexels(std::string name) {
-        addPredicateCheck(
-            m_recipe.gizmoTexelChecks_,
+        m_lastGizmoTexels = &addPredicateCheck(
             GizmoTexelCheck{nullptr, {}, std::move(name)},
             &evaluateGizmoTexelCheck
         );
-        m_lastGizmoTexels = &m_recipe.gizmoTexelChecks_.back();
     }
 
     // Assert gizmo handles are drawn on exactly the texels the last
@@ -2331,7 +2274,6 @@ class Builder {
             return;
         }
         addPredicateCheck(
-            m_recipe.gizmoTexelChecks_,
             GizmoTexelCheck{m_lastGizmoTexels, {}, std::move(name)},
             &evaluateGizmoTexelCheck
         );
@@ -2340,7 +2282,6 @@ class Builder {
     // Assert part @p partIndex's live binding holds @p value for @p param.
     void expectRecipeValue(int partIndex, std::string param, float value, std::string name) {
         addPredicateCheck(
-            m_recipe.recipeValueChecks_,
             RecipeValueCheck{partIndex, std::move(param), value, std::move(name)},
             &evaluateRecipeValueCheck
         );
@@ -2350,7 +2291,6 @@ class Builder {
     // cells at its bound values; a failure names the first differing cell.
     void expectPartMatchesRecipe(int partIndex, std::string name) {
         addPredicateCheck(
-            m_recipe.partRecipeMatchChecks_,
             PartRecipeMatchCheck{partIndex, std::move(name)},
             &evaluatePartRecipeMatchCheck
         );
@@ -2360,7 +2300,6 @@ class Builder {
     // main-canvas texel, or with @p drawn false, none.
     void expectRecipeHandleTexels(std::string handle, bool drawn, std::string name) {
         addPredicateCheck(
-            m_recipe.recipeHandleTexelChecks_,
             RecipeHandleTexelCheck{std::move(handle), drawn, std::move(name)},
             &evaluateRecipeHandleTexelCheck
         );
@@ -2372,7 +2311,6 @@ class Builder {
     void
     expectPartSpinRate(int partIndex, float radiansPerFrame, bool expectEqual, std::string name) {
         addPredicateCheck(
-            m_recipe.partSpinChecks_,
             PartSpinCheck{partIndex, radiansPerFrame, expectEqual, std::move(name)},
             &evaluatePartSpinCheck
         );
@@ -2382,7 +2320,6 @@ class Builder {
     // this segment settles.
     void expectPartModeDropdown(IRComponents::RotationMode expected, std::string name) {
         addPredicateCheck(
-            m_recipe.partModeDropdownChecks_,
             PartModeDropdownCheck{expected, std::move(name)},
             &evaluatePartModeDropdownCheck
         );
@@ -2390,7 +2327,6 @@ class Builder {
 
     void expectEditorInput(EditorInputCheckKind kind, int expectedPart, std::string name) {
         addPredicateCheck(
-            m_recipe.editorInputChecks_,
             EditorInputCheck{kind, expectedPart, std::move(name)},
             &evaluateEditorInputCheck
         );
@@ -2442,22 +2378,21 @@ class Builder {
     }
 
     template <typename Check>
-    void addPredicateCheck(
-        std::deque<Check> &checks,
-        Check check,
-        bool (*evaluate)(const void *context, std::string &actual)
-    ) {
-        checks.push_back(std::move(check));
-        const Check &stored = checks.back();
+    Check &
+    addPredicateCheck(Check check, bool (*evaluate)(const void *context, std::string &actual)) {
+        auto owned = std::make_shared<Check>(std::move(check));
+        Check &stored = *owned;
+        m_recipe.checkStorage_.push_back(std::move(owned));
         m_current.assertions_.push_back(
             IRPrefab::GuiTest::predicate(evaluate, &stored, stored.name_.c_str())
         );
+        return stored;
     }
 
     void addOccupancyExpectation(
         int partIndex, IRMath::ivec3 local, bool expectOccupied, std::string name
     ) {
-        m_recipe.checks_.push_back(
+        addPredicateCheck(
             OccupancyCheck{
                 local,
                 partIndex,
@@ -2465,11 +2400,8 @@ class Builder {
                 CheckSource::VOXEL_ALPHA,
                 std::nullopt,
                 std::move(name)
-            }
-        );
-        const OccupancyCheck &check = m_recipe.checks_.back();
-        m_current.assertions_.push_back(
-            IRPrefab::GuiTest::predicate(&evaluateOccupancyCheck, &check, check.name_.c_str())
+            },
+            &evaluateOccupancyCheck
         );
     }
 
@@ -2481,7 +2413,7 @@ class Builder {
     // expectOccupancy on the same cell: alpha alone passes on a set that would
     // render the wrong pose, because the compact shader never reads alpha.
     void expectPoolActive(IRMath::ivec3 local, bool expectActive, std::string name) {
-        m_recipe.checks_.push_back(
+        addPredicateCheck(
             OccupancyCheck{
                 local,
                 -1,
@@ -2489,11 +2421,8 @@ class Builder {
                 CheckSource::POOL_ACTIVE_MASK,
                 std::nullopt,
                 std::move(name)
-            }
-        );
-        const OccupancyCheck &check = m_recipe.checks_.back();
-        m_current.assertions_.push_back(
-            IRPrefab::GuiTest::predicate(&evaluateOccupancyCheck, &check, check.name_.c_str())
+            },
+            &evaluateOccupancyCheck
         );
     }
 
@@ -2508,7 +2437,7 @@ class Builder {
             );
             return;
         }
-        m_recipe.checks_.push_back(
+        addPredicateCheck(
             OccupancyCheck{
                 local,
                 -1,
@@ -2516,11 +2445,8 @@ class Builder {
                 CheckSource::VOXEL_ALPHA,
                 kPaletteColors[paletteIndex],
                 std::move(name)
-            }
-        );
-        const OccupancyCheck &check = m_recipe.checks_.back();
-        m_current.assertions_.push_back(
-            IRPrefab::GuiTest::predicate(&evaluateOccupancyCheck, &check, check.name_.c_str())
+            },
+            &evaluateOccupancyCheck
         );
     }
 
@@ -2530,12 +2456,9 @@ class Builder {
     // check ahead of a click, put hover+expectPick in their own segment before
     // the click's segment (see segment()).
     void expectPick(IRMath::ivec3 local, std::string name) {
-        m_recipe.pickChecks_.push_back(
-            PickCheck{IRMath::roundVec3HalfUp(m_model.worldCenter(local)), std::move(name)}
-        );
-        const PickCheck &check = m_recipe.pickChecks_.back();
-        m_current.assertions_.push_back(
-            IRPrefab::GuiTest::predicate(&evaluatePickCheck, &check, check.name_.c_str())
+        addPredicateCheck(
+            PickCheck{IRMath::roundVec3HalfUp(m_model.worldCenter(local)), std::move(name)},
+            &evaluatePickCheck
         );
     }
 
@@ -2546,13 +2469,10 @@ class Builder {
     void expectPickMatchesRender(
         std::string name, IRMath::vec2 spatialRayOffsetPx = IRMath::vec2(0.0f)
     ) {
-        m_recipe.pickMatchesRenderChecks_.push_back(
-            PickMatchesRenderCheck{spatialRayOffsetPx, std::move(name)}
-        );
-        const PickMatchesRenderCheck &check = m_recipe.pickMatchesRenderChecks_.back();
         m_current.capturesDepthTestedOwners_ = true;
-        m_current.assertions_.push_back(
-            IRPrefab::GuiTest::predicate(&evaluatePickMatchesRender, &check, check.name_.c_str())
+        addPredicateCheck(
+            PickMatchesRenderCheck{spatialRayOffsetPx, std::move(name)},
+            &evaluatePickMatchesRender
         );
     }
 
@@ -2562,7 +2482,6 @@ class Builder {
     // would carve; an erase drag has no place for it.
     void expectFillGhost(IRMath::ivec3 a, IRMath::ivec3 b, std::string name) {
         addPredicateCheck(
-            m_recipe.fillGhostChecks_,
             FillGhostCheck{
                 true,
                 IRMath::roundVec3HalfUp(m_model.worldCenter(IRMath::min(a, b))),
@@ -2576,7 +2495,6 @@ class Builder {
     // Assert no fill preview is drawn when this segment settles.
     void expectNoFillGhost(std::string name) {
         addPredicateCheck(
-            m_recipe.fillGhostChecks_,
             FillGhostCheck{false, IRMath::ivec3(0), IRMath::ivec3(0), std::move(name)},
             &evaluateFillGhostCheck
         );
@@ -2588,7 +2506,6 @@ class Builder {
     // it started and this fails instead of quietly passing.
     void expectSliderValue(SliderTarget target, float expected, float tolerance, std::string name) {
         addPredicateCheck(
-            m_recipe.sliderChecks_,
             SliderCheck{target, expected, tolerance, std::move(name)},
             &evaluateSliderCheck
         );
@@ -2598,7 +2515,6 @@ class Builder {
     // settles. @p pinnedTier -1 asserts the part carries no override.
     void expectPartGated(int partIndex, bool expectGated, int pinnedTier, std::string name) {
         addPredicateCheck(
-            m_recipe.partGateChecks_,
             PartGateCheck{partIndex, expectGated, pinnedTier, std::move(name)},
             &evaluatePartGateCheck
         );
@@ -2606,7 +2522,6 @@ class Builder {
 
     void expectPreviewGated(bool expectGated, int pinnedTier, std::string name) {
         addPredicateCheck(
-            m_recipe.partGateChecks_,
             PartGateCheck{-1, expectGated, pinnedTier, std::move(name)},
             &evaluatePartGateCheck
         );
@@ -2615,7 +2530,6 @@ class Builder {
     // Assert part @p partIndex's voxel extent when this segment settles.
     void expectPartExtent(int partIndex, IRMath::ivec3 expected, std::string name) {
         addPredicateCheck(
-            m_recipe.partExtentChecks_,
             PartExtentCheck{partIndex, expected, std::move(name)},
             &evaluatePartExtentCheck
         );
@@ -2635,7 +2549,6 @@ class Builder {
             return;
         }
         addPredicateCheck(
-            m_recipe.mirrorChecks_,
             MirrorCheck{expected, std::move(name)},
             &evaluateMirrorCheck
         );
@@ -2645,7 +2558,6 @@ class Builder {
     // settles: the positive fire for clickLoftCell.
     void expectLoftMask(LoftMask mask, IRMath::ivec2 cell, bool expectOn, std::string name) {
         addPredicateCheck(
-            m_recipe.loftMaskChecks_,
             LoftMaskCheck{mask, cell, expectOn, std::move(name)},
             &evaluateLoftMaskCheck
         );
@@ -2662,30 +2574,23 @@ class Builder {
     // Assert the loaded module registered `componentName` with `fieldCount`
     // fields, read through the registry enumeration.
     void expectComponentRegistered(std::string componentName, int fieldCount, std::string name) {
-        m_recipe.componentChecks_.push_back(
-            ComponentCheck{std::move(componentName), fieldCount, std::move(name)}
-        );
-        const ComponentCheck &check = m_recipe.componentChecks_.back();
-        m_current.assertions_.push_back(
-            IRPrefab::GuiTest::predicate(&evaluateComponentCheck, &check, check.name_.c_str())
+        addPredicateCheck(
+            ComponentCheck{std::move(componentName), fieldCount, std::move(name)},
+            &evaluateComponentCheck
         );
     }
 
     // Assert the docked module panel `panelName` draws a label
     // reading `label`.
     void expectPanelLabel(std::string panelName, std::string label, std::string name) {
-        m_recipe.panelLabelChecks_.push_back(
-            PanelLabelCheck{std::move(panelName), std::move(label), std::move(name)}
-        );
-        const PanelLabelCheck &check = m_recipe.panelLabelChecks_.back();
-        m_current.assertions_.push_back(
-            IRPrefab::GuiTest::predicate(&evaluatePanelLabelCheck, &check, check.name_.c_str())
+        addPredicateCheck(
+            PanelLabelCheck{std::move(panelName), std::move(label), std::move(name)},
+            &evaluatePanelLabelCheck
         );
     }
 
     void expectRecipePager(bool present, std::string name) {
         addPredicateCheck(
-            m_recipe.recipePagerChecks_,
             RecipePagerCheck{present, std::move(name)},
             &evaluateRecipePagerCheck
         );
@@ -2702,7 +2607,7 @@ class Builder {
         bool expectEqual,
         std::string name
     ) {
-        m_recipe.componentValueChecks_.push_back(
+        addPredicateCheck(
             ComponentValueCheck{
                 target,
                 std::move(component),
@@ -2710,11 +2615,8 @@ class Builder {
                 std::move(expected),
                 expectEqual,
                 std::move(name)
-            }
-        );
-        const ComponentValueCheck &check = m_recipe.componentValueChecks_.back();
-        m_current.assertions_.push_back(
-            IRPrefab::GuiTest::predicate(&evaluateComponentValueCheck, &check, check.name_.c_str())
+            },
+            &evaluateComponentValueCheck
         );
     }
 
@@ -2742,7 +2644,6 @@ class Builder {
   private:
     void expectManifest(std::string text, bool expectContains, std::string name) {
         addPredicateCheck(
-            m_recipe.manifestChecks_,
             ManifestCheck{std::move(text), expectContains, std::move(name)},
             &evaluateManifestCheck
         );
@@ -3082,16 +2983,8 @@ class Builder {
         }
         if (!check.presses_.empty()) {
             check.name_ = m_current.label_ + "_scene_press_clear_of_ui";
-            m_recipe.sceneUiPressChecks_.push_back(std::move(check));
-            SceneUiPressCheck &stored = m_recipe.sceneUiPressChecks_.back();
-            m_current.sceneUiPressCheck_ = &stored;
-            m_current.assertions_.push_back(
-                IRPrefab::GuiTest::predicate(
-                    &evaluateSceneUiPressCheck,
-                    &stored,
-                    stored.name_.c_str()
-                )
-            );
+            m_current.sceneUiPressCheck_ =
+                &addPredicateCheck(std::move(check), &evaluateSceneUiPressCheck);
         }
         m_recipe.segments_.push_back(std::move(m_current));
         m_current = Segment{};

@@ -9200,10 +9200,10 @@ int main(int argc, char **argv) {
                     IRVoxelEditor::shadowRotationYawDegrees(shot) * IRMath::kPi / 180.0f;
         }
         IR_LOG_INFO(
-            "Authoring session '{}': {} segments, {} occupancy checks",
+            "Authoring session '{}': {} segments, {} checks",
             IRVoxelEditor::g_session.name_,
             IRVoxelEditor::g_session.segments_.size(),
-            IRVoxelEditor::g_session.checks_.size()
+            IRVoxelEditor::g_session.checkStorage_.size()
         );
     }
     IRVoxelEditor::g_editor.documentsEnabled_ =
