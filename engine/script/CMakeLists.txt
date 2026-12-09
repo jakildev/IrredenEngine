@@ -8,12 +8,6 @@ add_library(IrredenEngineScripting STATIC
 
 add_subdirectory(third_party/luajit)
 
-target_compile_options(
-    IrredenEngineProfile
-    PUBLIC
-    -O3
-)
-
 # Use sol2 library for C++ binding. Sol2's main branch supports both
 # Lua 5.x and LuaJIT 2.x; it detects LuaJIT via LUAJIT_VERSION in
 # lua.h and adapts its bindings automatically.

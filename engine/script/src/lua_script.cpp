@@ -553,10 +553,6 @@ void LuaScript::scriptFile(const char *filename) {
     try {
         // Execute the Lua script file in a protected way.
         sol::protected_function_result result = m_lua.script_file(filename);
-        // sol::protected_function_result result = m_lua.safe_script(
-        //     filename,
-        //     &sol::script_pass_on_error
-        // );
 
         if (!result.valid()) {
             sol::error err = result;
