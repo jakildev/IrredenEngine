@@ -80,9 +80,9 @@ Two sweeps — a single `\bstatic\b` pattern is drowned by `static SystemId
 create()` / `static constexpr`, and the indent-anchored form misses the
 `static const T *p` class inside namespace-scope `inline` accessors. The
 pattern is Python `re`, not POSIX (`[[:alnum:]]` degrades to a 0-match false
-clean). Positive controls: `system_gravity.hpp:17` and
-`system_modifier_resolve_global.hpp:35` must appear in the output while they
-remain in the register below — if either is absent, the pattern is broken.
+clean). Positive control: `system_gravity.hpp:17` must appear in the first
+sweep's output while it remains in the register below — if it is absent, the
+pattern is broken. The second sweep has no site left in the tree and exits 1.
 
 ```
 fleet-rules-sweep --pattern '^\s{8,}static\s+(?!constexpr\b|const\b|void\b|auto\b)' \
@@ -94,18 +94,11 @@ fleet-rules-sweep --pattern 'static\s+const\s+.*\*\s*\w+\s*=' \
 
 ## Live deviations
 
-Don't add new violations; migrate when already touching one of these files.
-Paths relative to `engine/prefabs/irreden/`.
+Don't add new violations. Path relative to `engine/prefabs/irreden/`.
 
 | Site | Shape |
 |---|---|
-| `common/systems/system_modifier_resolve_global.hpp:35,40,45` | 3 `static const T *p = nullptr;` frame caches reassigned from `beginTick` (mutable despite the `const`). Keeps `MODIFIER_RESOLVE_GLOBAL` pinned `SERIAL`. |
-| `render/systems/system_debug_overlay.hpp` (`triangleVertices`, `lineVertices`) | 2 static vertex vectors inside the tick body. |
-| `update/systems/system_action_animation.hpp:24` | `static std::unordered_map<...> clipCache` in `create()`. |
-| `update/systems/system_gravity.hpp:17` | `static C_Gravity3D instance{};` — keeps `GRAVITY_3D` pinned `SERIAL`; migrate with `MODIFIER_RESOLVE_GLOBAL`. |
-| `update/systems/system_rhythmic_launch.hpp:29` | `static std::unordered_map<...> platformCache`. |
-
-Each moves to the member-on-`System<N>` form (preferred) or `SystemParams`.
+| `update/systems/system_gravity.hpp:17` | `static C_Gravity3D instance{};` behind the public `System<GRAVITY_3D>::gravity()` accessor — keeps `GRAVITY_3D` pinned `SERIAL`. Moving it changes that accessor and decides where world gravity lives (#5289). |
 
 Not deviations (allowed scratch, listed so a sweep doesn't re-flag them):
 `render/systems/system_shapes_to_trixel.hpp` (`buildAndUploadTileDescriptors`) and
