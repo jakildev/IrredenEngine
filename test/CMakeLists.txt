@@ -313,6 +313,7 @@ add_executable(IrredenEngineTest
   time/lua_sim_test.cpp
   time/time_manager_hand_off_test.cpp
   input/file_drop_test.cpp
+  input/unmapped_button_test.cpp
   job/ir_job_test.cpp
   job/worker_block_queue_test.cpp
   utility/contained_path_test.cpp
