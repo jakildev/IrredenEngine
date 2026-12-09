@@ -13,13 +13,13 @@
 #include <irreden/render/fog_line_of_sight.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 
+#include "common/shader_source.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
 #include <limits>
 #include <regex>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -480,15 +480,12 @@ TEST(FogLineOfSightTest, EightSourcesUseIndependentParams) {
 // both shared fog reveals and both gate helpers carry.
 TEST(FogLineOfSightTest, ReachCoversTheShaderRimFade) {
     for (const char *kernel :
-         {"/ir_fog_apply.glsl",
-          "/metal/ir_fog_apply.metal",
-          "/ir_fog_los.glsl",
-          "/metal/ir_fog_los.metal"}) {
-        std::ifstream file(std::string(IR_TEST_RENDER_SHADER_DIR) + kernel);
-        std::ostringstream source;
-        source << file.rdbuf();
+         {"ir_fog_apply.glsl",
+          "metal/ir_fog_apply.metal",
+          "ir_fog_los.glsl",
+          "metal/ir_fog_los.metal"}) {
         std::smatch match;
-        const std::string text = source.str();
+        const std::string text = IRTest::readRenderShader(kernel);
         ASSERT_TRUE(
             std::regex_search(
                 text,

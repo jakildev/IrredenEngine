@@ -6,7 +6,8 @@
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
-#include <irreden/utility/file_utils.hpp>
+
+#include "common/shader_source.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,11 +29,6 @@ SpriteRenderEntry makeEntry(ResourceId tex, int isoDepth) {
     return e;
 }
 
-std::string readShaderSource(const std::string &relativePath) {
-    const std::string path = std::string(IR_TEST_RENDER_SHADER_DIR) + "/" + relativePath;
-    return IRUtility::readFileAsString(path);
-}
-
 TEST(SpritesToScreenBinding, FrameDataAvoidsMetalVertexStreamSlot) {
     EXPECT_EQ(IRRender::kBufferIndex_SpritesFrameData, 27u);
     EXPECT_EQ(
@@ -41,8 +37,8 @@ TEST(SpritesToScreenBinding, FrameDataAvoidsMetalVertexStreamSlot) {
     );
     EXPECT_NE(IRRender::kBufferIndex_SpritesFrameData, 0u);
 
-    const std::string glsl = readShaderSource("v_sprites_to_screen.glsl");
-    const std::string metal = readShaderSource("metal/sprites_to_screen.metal");
+    const std::string glsl = IRTest::readRenderShader("v_sprites_to_screen.glsl");
+    const std::string metal = IRTest::readRenderShader("metal/sprites_to_screen.metal");
     EXPECT_NE(glsl.find("layout (std140, binding = 27) uniform FrameData"), std::string::npos);
     EXPECT_NE(
         metal.find("constant FrameDataSpritesToScreen &frame [[buffer(27)]]"),

@@ -14,12 +14,12 @@
 #include <irreden/render/systems/system_framebuffer_post_effects.hpp>
 #include <irreden/time/time_manager.hpp>
 
+#include "common/shader_source.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
 #include <limits>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -456,13 +456,6 @@ TEST_F(PostEffectsStateTest, PublicationReadsFalseWhenTheSystemIsAbsent) {
 
 // ---- shader twin constants ----------------------------------------------------
 
-std::string readShader(const std::string &relative) {
-    std::ifstream file(std::string(IR_TEST_RENDER_SHADER_DIR) + "/" + relative);
-    std::stringstream contents;
-    contents << file.rdbuf();
-    return contents.str();
-}
-
 TEST(PostEffectsMathTest, ShaderTwinsCarryTheCpuConstantsAndTheBlockOrder) {
     const std::string constants[] = {
         "kPostEffectsMaxBlurTaps = " + std::to_string(PostEffects::kMaxBlurTaps) + ";",
@@ -496,8 +489,7 @@ TEST(PostEffectsMathTest, ShaderTwinsCarryTheCpuConstantsAndTheBlockOrder) {
         " blurWeights[" + std::to_string(PostEffects::kBlurWeightVectors) + "];",
     };
     for (const char *twin : {"ir_post_effects_common.glsl", "metal/ir_post_effects_common.metal"}) {
-        const std::string source = readShader(twin);
-        ASSERT_FALSE(source.empty()) << twin << " not found";
+        const std::string source = IRTest::readRenderShader(twin);
         for (const std::string &line : constants) {
             EXPECT_NE(source.find(line), std::string::npos) << twin << " lacks `" << line << "`";
         }

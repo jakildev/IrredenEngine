@@ -10,13 +10,13 @@
 #include <irreden/render/glitch_subject.hpp>
 #include <irreden/render/trixel_glitch_math.hpp>
 
+#include "common/shader_source.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
-#include <fstream>
 #include <map>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -917,13 +917,6 @@ TEST(TrixelGlitchMathTest, OverlappingBandsInterfereAndSeparatedBandsDoNot) {
 
 // ---- shader twin constants ---------------------------------------------------
 
-std::string readShader(const std::string &relative) {
-    std::ifstream file(std::string(IR_TEST_RENDER_SHADER_DIR) + "/" + relative);
-    std::stringstream contents;
-    contents << file.rdbuf();
-    return contents.str();
-}
-
 TEST(TrixelGlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
     const std::string expected[] = {
         "kGlitchEffectSubjectTear = " + std::to_string(Glitch::kEffectSubjectTear) + "u;",
@@ -940,12 +933,13 @@ TEST(TrixelGlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
         "kGlitchSubjectTintPaletteSize = " + std::to_string(Glitch::kSubjectTintPaletteSize) + ";",
     };
     static_assert(Glitch::kSubjectTableTag == 0x2C1B3C6Du);
-    for (const char *twin : {"ir_glitch_common.glsl", "metal/ir_glitch_common.metal"}) {
-        const std::string source = readShader(twin);
-        ASSERT_FALSE(source.empty()) << twin << " not found";
-        for (const std::string &line : expected) {
-            EXPECT_NE(source.find(line), std::string::npos) << twin << " lacks `" << line << "`";
-        }
+    const std::vector<std::string> twins = {
+        "ir_glitch_common.glsl",
+        "metal/ir_glitch_common.metal"
+    };
+    IRTest::expectTwinsContain(twins, expected);
+    for (const std::string &twin : twins) {
+        const std::string source = IRTest::readRenderShader(twin);
         for (int tint = 0; tint < Glitch::kSubjectTintPaletteSize; ++tint) {
             const uvec4 rgba = Glitch::subjectTint(tint);
             const std::string literal = std::to_string(rgba.r) + "u, " + std::to_string(rgba.g) +
@@ -958,8 +952,7 @@ TEST(TrixelGlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
           "metal/c_trixel_glitch.metal",
           "c_trixel_glitch_per_axis.glsl",
           "metal/c_trixel_glitch_per_axis.metal"}) {
-        const std::string source = readShader(kernel);
-        ASSERT_FALSE(source.empty()) << kernel << " not found";
+        const std::string source = IRTest::readRenderShader(kernel);
         EXPECT_NE(
             source.find(
                 kernel[0] == 'c'
@@ -973,7 +966,7 @@ TEST(TrixelGlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
           << " binds the subject buffer elsewhere";
     }
     EXPECT_NE(
-        readShader("c_trixel_glitch.glsl")
+        IRTest::readRenderShader("c_trixel_glitch.glsl")
             .find(
                 "local_size_x = " + std::to_string(Glitch::kTrixelGlitchGroupSize) +
                 ", local_size_y = " + std::to_string(Glitch::kTrixelGlitchGroupSize)
@@ -981,7 +974,7 @@ TEST(TrixelGlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
         std::string::npos
     );
     EXPECT_NE(
-        readShader("c_trixel_glitch_per_axis.glsl")
+        IRTest::readRenderShader("c_trixel_glitch_per_axis.glsl")
             .find(
                 "local_size_x = " + std::to_string(Glitch::kTrixelGlitchGroupSize) +
                 ", local_size_y = " + std::to_string(Glitch::kTrixelGlitchGroupSize)
@@ -996,15 +989,14 @@ TEST(TrixelGlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
              "metal/c_trixel_glitch_per_axis.metal",
              "metal/c_trixel_glitch_per_axis_writeback.metal",
          }) {
-        const std::string source = readShader(kernel);
-        ASSERT_FALSE(source.empty()) << kernel << " not found";
+        const std::string source = IRTest::readRenderShader(kernel);
         EXPECT_NE(source.find("16"), std::string::npos) << kernel << " lacks the tile size";
     }
     for (const char *kernel : {
              "c_trixel_glitch_per_axis.glsl",
              "metal/c_trixel_glitch_per_axis.metal",
          }) {
-        const std::string source = readShader(kernel);
+        const std::string source = IRTest::readRenderShader(kernel);
         EXPECT_NE(source.find("TileHalo = 10"), std::string::npos)
             << kernel << " lacks the staged halo";
         EXPECT_NE(source.find("TileSize + 2 *"), std::string::npos)

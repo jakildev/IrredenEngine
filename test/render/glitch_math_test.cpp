@@ -10,11 +10,11 @@
 #include <irreden/render/glitch_math.hpp>
 #include <irreden/render/systems/system_framebuffer_glitch.hpp>
 
+#include "common/shader_source.hpp"
+
 #include <cmath>
 #include <cstdint>
-#include <fstream>
 #include <limits>
-#include <sstream>
 #include <string>
 
 namespace {
@@ -433,13 +433,6 @@ TEST(GlitchMathTest, FramePlanNeverCopiesHistoryNoEffectReads) {
 
 // ---- shader twin constants ---------------------------------------------------
 
-std::string readShader(const std::string &relative) {
-    std::ifstream file(std::string(IR_TEST_RENDER_SHADER_DIR) + "/" + relative);
-    std::stringstream contents;
-    contents << file.rdbuf();
-    return contents.str();
-}
-
 TEST(GlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
     const std::string expected[] = {
         "kGlitchEffectTear = " + std::to_string(Glitch::kEffectTear) + "u;",
@@ -469,17 +462,11 @@ TEST(GlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
         "kGlitchCellHashY = 0xD8163841u;",
     };
     static_assert(Glitch::kCellHashX == 0x8DA6B343u && Glitch::kCellHashY == 0xD8163841u);
-    for (const char *twin : {"ir_glitch_common.glsl", "metal/ir_glitch_common.metal"}) {
-        const std::string source = readShader(twin);
-        ASSERT_FALSE(source.empty()) << twin << " not found";
-        for (const std::string &line : expected) {
-            EXPECT_NE(source.find(line), std::string::npos) << twin << " lacks `" << line << "`";
-        }
-    }
+    IRTest::expectTwinsContain({"ir_glitch_common.glsl", "metal/ir_glitch_common.metal"}, expected);
     // Both twins hash through ir_iso_common's hash3, whose multipliers the
     // CPU mirror shares.
     for (const char *common : {"ir_iso_common.glsl", "metal/ir_iso_common.metal"}) {
-        const std::string source = readShader(common);
+        const std::string source = IRTest::readRenderShader(common);
         EXPECT_NE(source.find("0x9E3779B1u"), std::string::npos) << common;
         EXPECT_NE(source.find("0x85EBCA77u"), std::string::npos) << common;
         EXPECT_NE(source.find("0xC2B2AE3Du"), std::string::npos) << common;
