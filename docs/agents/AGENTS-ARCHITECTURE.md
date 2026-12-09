@@ -202,9 +202,8 @@ through the modifier fields `TRANSFORM_TRANSLATION` and `TRANSFORM_SCALE`;
   layout helpers (`layoutGridCentered`, `layoutCircle`, …) place into: `XY`
   is the ground plane (depth along Z), `XZ` depth along Y, `YZ` depth along
   X. `enum class CoordinateAxis { XAxis = 0, YAxis = 1, ZAxis = 2 }`.
-- 2D isometric tile basis (`kIHatGridToScreenIso` / `kJHatGridToScreenIso`):
-  `iHat = (1.0, 0.5) * objectSize/2`, `jHat = (-1.0, 0.5) * objectSize/2` —
-  the standard 2:1 diamond.
+- 2D isometric tiles use the standard 2:1 diamond basis: `iHat = (1.0, 0.5)
+  * objectSize/2`, `jHat = (-1.0, 0.5) * objectSize/2`.
 - `C_Velocity3D` is blocks per second; integrators use
   `IRTime::deltaTime(IRTime::UPDATE)`.
 

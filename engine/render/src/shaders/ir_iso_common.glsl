@@ -804,21 +804,6 @@ ivec3 rotateCardinalZ(ivec3 v, int cardinalIndex) {
 //   cardinal 1: (0,-1, 0)  (world x in [0,1] -> view y in [-1, 0])
 //   cardinal 2: (-1,-1, 0)
 //   cardinal 3: (-1, 0, 0)
-// The raster store, cull, and resolve chain do NOT apply this shift: they store
-// the plain rotated position (the cardinal-0 raster of the rotated scene; the
-// half cell projects to zero iso offset, so the mass footprint is unchanged).
-// Adding the shift rotates the voxel MASS rigidly about
-// `position + (0.5,0.5,0.5)` after the pivot cancel, orbiting any pinned focus
-// by the half cell at cardinals 1-3, while the SDF path and the CPU picking
-// math rotate about the exact position. Do not introduce it into the store or
-// its inverses.
-ivec3 cardinalLowerCornerShift(int cardinalIndex) {
-    if (cardinalIndex == 1) return ivec3(0, -1, 0);
-    if (cardinalIndex == 2) return ivec3(-1, -1, 0);
-    if (cardinalIndex == 3) return ivec3(-1, 0, 0);
-    return ivec3(0, 0, 0);
-}
-
 // Image of a six-face FaceId's outward normal under rotateCardinalZ (world ->
 // view). Lets the subdivided cardinal raster compute face micro-positions
 // NATIVELY IN VIEW SPACE — faceMicroPositionFixed6(viewFace, viewCell, ...)

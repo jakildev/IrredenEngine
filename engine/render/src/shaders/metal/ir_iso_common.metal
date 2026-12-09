@@ -748,18 +748,6 @@ inline int3 rotateCardinalZ(int3 v, int cardinalIndex) {
     return v;
 }
 
-// Mirror of `cardinalLowerCornerShift` in shaders/ir_iso_common.glsl: the
-// view-space lower-corner displacement of the rotated unit voxel. The raster
-// store and its inverses do NOT apply it — they use the plain rotated position;
-// adding the shift rotates the voxel mass about `position + (0.5,0.5,0.5)`
-// instead of the exact position the SDF path and CPU picking rotate about.
-inline int3 cardinalLowerCornerShift(int cardinalIndex) {
-    if (cardinalIndex == 1) return int3(0, -1, 0);
-    if (cardinalIndex == 2) return int3(-1, -1, 0);
-    if (cardinalIndex == 3) return int3(-1, 0, 0);
-    return int3(0, 0, 0);
-}
-
 // Image of a six-face FaceId's outward normal under rotateCardinalZ (world ->
 // view) — mirror of rotateFaceIdCardinalZ in ir_iso_common.glsl. Face
 // micro-positions are computed natively in view space on the rotated cell: a

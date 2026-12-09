@@ -68,11 +68,6 @@ vec2 symmetricRound(const vec2 &input) {
     return floor(input);
 }
 
-int rgbDifference(const Color &color1, const Color &color2) {
-    return abs(color1.red_ - color2.red_) + abs(color1.green_ - color2.green_) +
-           abs(color1.blue_ - color2.blue_);
-}
-
 const vec3 randomVec(const vec3 min, const vec3 max) {
     return vec3(randomFloat(min.x, max.x), randomFloat(min.y, max.y), randomFloat(min.z, max.z));
 }
