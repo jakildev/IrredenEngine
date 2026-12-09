@@ -2,11 +2,13 @@
 
 #include <irreden/video/video_recorder.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <future>
+#include <utility>
 #include <vector>
 
 // The encoder queue's two policies against the real encoder. The encoder is
@@ -35,8 +37,10 @@ bool startRecorder(VideoRecorder &recorder, const char *fileName, bool blockWhen
 }
 
 bool submitFrame(VideoRecorder &recorder) {
-    const std::vector<std::uint8_t> frame(static_cast<std::size_t>(kWidth) * kHeight * 4, 0x80);
-    return recorder.submitVideoFrame(frame.data(), kWidth * 4);
+    std::vector<std::uint8_t> frame =
+        recorder.acquireFrameBuffer(static_cast<std::size_t>(kWidth) * kHeight * 4);
+    std::fill(frame.begin(), frame.end(), std::uint8_t{0x80});
+    return recorder.submitVideoFrame(std::move(frame));
 }
 
 TEST(VideoRecorderQueueTest, BlockingQueueWaitsForTheEncoderAndKeepsEveryFrame) {

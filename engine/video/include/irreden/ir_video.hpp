@@ -13,23 +13,9 @@ extern VideoManager *g_videoManager;
 VideoManager &getVideoManager();
 /// @endcond
 
-/// @{
-/// @name Recording control
-/// Start a new recording session with the supplied @p config. Creates or overwrites
-/// the output MP4. Returns @c false on FFmpeg initialisation failure; call
-/// @c getLastError() for details.
-bool startRecording(const VideoRecorderConfig &config);
-/// Flush the encoder pipeline and close the output file. Safe to call when not recording.
-void stopRecording();
-/// Convenience toggle: calls @c startRecording / @c stopRecording based on current state.
-/// Requires a previously configured @c VideoRecorderConfig (stored by @c VideoManager).
+/// Start a recording when idle, stop it (async finalize) when recording. Uses the
+/// capture settings stored by @c VideoManager::configureCapture.
 void toggleRecording();
-/// @}
-
-/// Submit a raw RGBA8 frame to the encoder. Must be called once per render frame while
-/// recording is active. @p strideBytes is typically @c width * 4 for packed RGBA.
-/// Returns @c false on encode failure.
-bool recordFrame(const std::uint8_t *rgbaData, int strideBytes);
 
 /// @{
 /// @name Screenshot
@@ -69,8 +55,6 @@ bool isRecording();
 RecordingState recordingState();
 bool isAudioInputArmed();
 std::int64_t capturedUpdateTicks();
-/// Total number of video frames submitted in the current recording session.
-std::uint64_t getFrameCount();
 /// Last error string set by FFmpeg.
 const std::string &getLastError();
 /// @}

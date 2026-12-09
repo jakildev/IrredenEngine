@@ -227,11 +227,6 @@ void VideoManager::stopRecording() {
     releaseReadbackPbos();
 }
 
-bool VideoManager::recordFrame(const std::uint8_t *rgbaData, int strideBytes) {
-    std::lock_guard<std::mutex> lock(m_recorderMutex);
-    return m_videoRecorder.submitVideoFrame(rgbaData, strideBytes);
-}
-
 bool VideoManager::isRecording() const {
     return m_videoRecorder.isRecording();
 }
@@ -258,10 +253,6 @@ int VideoManager::recordingAudioChannels() const {
 
 std::int64_t VideoManager::capturedUpdateTicks() const {
     return m_totalFixedUpdates;
-}
-
-std::uint64_t VideoManager::getFrameCount() const {
-    return m_videoRecorder.getVideoFrameCount();
 }
 
 const std::string &VideoManager::getLastError() const {

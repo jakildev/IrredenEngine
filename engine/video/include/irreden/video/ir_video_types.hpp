@@ -17,14 +17,6 @@ captureSource(bool postEffects, const Image *presented, const Image *composite) 
 
 class VideoManager;
 
-/// Byte width of a single row in an RGBA frame buffer passed to @c recordFrame /
-/// @c VideoRecorder::submitVideoFrame. Usually @c width * 4 for tightly-packed RGBA8.
-using VideoStrideBytes = int;
-
-/// Default capture frame rate used when no @c target_fps_ is specified in
-/// @c VideoRecorderConfig.
-constexpr int kDefaultCaptureFps = 60;
-
 /// Receives each frame a recording hands to its encoder, in encode order, on
 /// the main thread: @p width x @p height tightly packed RGBA8, rows in the
 /// order the active backend reads its textures. @p rgbaData is valid for the

@@ -15,10 +15,12 @@ functions:
 
 - `requestScreenshot()` — next frame, dump the framebuffer to a numbered
   PNG in the configured output dir.
-- `requestCanvasScreenshot(canvasName)` — same, but from a named canvas.
-- `startRecording()` / `stopRecording()` / `toggleRecording()`.
-- `recordFrame()` — called every render frame by the
-  `RECORD_FRAME` system; no-op if recording isn't armed.
+- `requestCanvasScreenshot()` — same, but the voxel canvas only (no UI or
+  overlay layers).
+- `toggleRecording()` — start or stop a recording; the engine's per-render
+  `VideoManager::render()` submits each frame, so there is no per-frame call.
+  `VideoManager::stopRecording()` is the synchronous stop the shutdown path
+  and tests use.
 - `configureScreenshotOutputDir(path)`; `setEncodedFrameObserver(fn)` (each frame handed to the encoder).
 - `notifyFixedUpdate()` — called by the UPDATE pipeline to keep
   audio/video sync.
@@ -190,7 +192,7 @@ per run with `--config-preset <file>` (its `config = { … }` overlays
 ## Gotchas
 
 - **FFmpeg missing → silent.** `IR_VIDEO_HAS_FFMPEG=0` makes
-  `startRecording()` a no-op. Check build logs if recording "doesn't work".
+  `toggleRecording()` a no-op. Check build logs if recording "doesn't work".
 - **PBO ring (OpenGL).** A frame is encoded two captures after it is read;
   a stop drains the ring on the main thread (GL context) before the finalize.
 - **Finalize-thread races.** Don't call `toggleRecording()` while the

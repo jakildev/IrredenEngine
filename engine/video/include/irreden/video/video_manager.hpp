@@ -73,7 +73,6 @@ class VideoManager {
 
     bool startRecording(const VideoRecorderConfig &config);
     void stopRecording();
-    bool recordFrame(const std::uint8_t *rgbaData, int strideBytes);
 
     [[nodiscard]] bool isRecording() const;
     [[nodiscard]] RecordingState recordingState() const;
@@ -84,7 +83,6 @@ class VideoManager {
     /// the configured count.
     [[nodiscard]] int recordingAudioChannels() const;
     [[nodiscard]] std::int64_t capturedUpdateTicks() const;
-    [[nodiscard]] std::uint64_t getFrameCount() const;
     [[nodiscard]] const std::string &getLastError() const;
 
   private:

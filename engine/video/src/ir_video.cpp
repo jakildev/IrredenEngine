@@ -13,18 +13,6 @@ VideoManager &getVideoManager() {
     return *g_videoManager;
 }
 
-bool startRecording(const VideoRecorderConfig &config) {
-    return getVideoManager().startRecording(config);
-}
-
-void stopRecording() {
-    getVideoManager().stopRecording();
-}
-
-bool recordFrame(const std::uint8_t *rgbaData, int strideBytes) {
-    return getVideoManager().recordFrame(rgbaData, strideBytes);
-}
-
 void configureScreenshotOutputDir(const std::string &outputDirPath) {
     getVideoManager().configureScreenshotOutputDir(outputDirPath);
 }
@@ -71,10 +59,6 @@ void setEncodedFrameObserver(EncodedFrameObserver observer) {
 
 std::int64_t capturedUpdateTicks() {
     return getVideoManager().capturedUpdateTicks();
-}
-
-std::uint64_t getFrameCount() {
-    return getVideoManager().getFrameCount();
 }
 
 const std::string &getLastError() {
