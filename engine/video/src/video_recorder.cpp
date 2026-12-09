@@ -9,7 +9,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
-#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -308,13 +307,12 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
 
     if (state->audioCaptureRequested && config.audio_mux_enabled_) {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_AUDIO);
-        const AVCodecID audioCodecId = config.audio_lossless_
-            ? AV_CODEC_ID_FLAC
-            : AV_CODEC_ID_AAC;
-        const AVCodec *audioCodec = avcodec_find_encoder(audioCodecId);
+        const AVCodec *audioCodec = avcodec_find_encoder(AV_CODEC_ID_AAC);
         if (audioCodec == nullptr) {
-            IRE_LOG_WARN("Could not find audio encoder (id={}). Audio muxing disabled.",
-                         static_cast<int>(audioCodecId));
+            IRE_LOG_WARN(
+                "Could not find audio encoder (id={}). Audio muxing disabled.",
+                static_cast<int>(AV_CODEC_ID_AAC)
+            );
         } else {
             state->audioStream = avformat_new_stream(state->formatContext, audioCodec);
             if (state->audioStream == nullptr) {
@@ -333,11 +331,8 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
                         state->audioCodecContext->ch_layout = AV_CHANNEL_LAYOUT_STEREO;
                     }
                     state->audioCodecContext->time_base = AVRational{1, state->audioSampleRate};
-                    if (!config.audio_lossless_) {
-                        state->audioCodecContext->bit_rate =
-                            IRMath::max(config.audio_bitrate_, 64'000);
-                        state->audioCodecContext->profile = AV_PROFILE_AAC_LOW;
-                    }
+                    state->audioCodecContext->bit_rate = IRMath::max(config.audio_bitrate_, 64'000);
+                    state->audioCodecContext->profile = AV_PROFILE_AAC_LOW;
                     if ((state->formatContext->oformat->flags & AVFMT_GLOBALHEADER) != 0) {
                         state->audioCodecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
                     }
@@ -385,7 +380,7 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
                                         audioCodec->name,
                                         state->audioSampleRate,
                                         state->audioChannels,
-                                        config.audio_lossless_ ? 0 : config.audio_bitrate_,
+                                        config.audio_bitrate_,
                                         syncOffsetMs,
                                         state->audioSyncOffsetSamples
                                     );
@@ -851,43 +846,6 @@ bool VideoRecorder::enqueueFrame(std::vector<std::uint8_t> &&frame) {
 
     ++m_videoFrameCount;
     return true;
-#endif
-}
-
-bool VideoRecorder::submitVideoFrame(const std::uint8_t *rgbaData, int strideBytes) {
-    IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_VIDEO);
-    if (!m_isRecording) {
-        m_lastError = "Recorder is not running.";
-        return false;
-    }
-
-    if (rgbaData == nullptr || strideBytes <= 0) {
-        m_lastError = "Invalid frame data. Null pointer or non-positive stride.";
-        return false;
-    }
-
-#if !IR_VIDEO_HAS_FFMPEG
-    m_lastError = "FFmpeg support is disabled.";
-    return false;
-#else
-    FFmpegState *state = m_state;
-    if (state == nullptr || state->videoCodecContext == nullptr || state->videoFrame == nullptr ||
-        state->packet == nullptr) {
-        m_lastError = "Recorder FFmpeg state is not initialized.";
-        return false;
-    }
-
-    if (strideBytes != state->sourceStrideBytes) {
-        m_lastError = "Unexpected frame stride. Expected tightly packed RGBA.";
-        return false;
-    }
-
-    const std::size_t frameBytes = static_cast<std::size_t>(state->sourceStrideBytes) *
-                                   static_cast<std::size_t>(state->sourceHeight);
-    std::vector<std::uint8_t> frame(frameBytes);
-    std::memcpy(frame.data(), rgbaData, frameBytes);
-
-    return enqueueFrame(std::move(frame));
 #endif
 }
 

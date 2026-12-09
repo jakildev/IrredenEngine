@@ -27,8 +27,8 @@ class AudioLevelLog {
     double m_lastLogStreamTime = -1.0;
 };
 
-/// Configuration for a single recording session. Pass to @c VideoRecorder::start or
-/// @c IRVideo::startRecording. All fields have sane defaults; at minimum set
+/// Configuration for a single recording session. Pass to @c VideoRecorder::start. All fields have
+/// sane defaults; at minimum set
 /// @c width_, @c height_, and @c source_width_, @c source_height_ for the output.
 struct VideoRecorderConfig {
     /// Output file path (MP4 container). Created or overwritten on @c start.
@@ -64,10 +64,8 @@ struct VideoRecorderConfig {
     std::string audio_input_device_name_ = "";
     int audio_sample_rate_ = 48'000;
     int audio_channels_ = 2;
-    /// Audio bitrate in bits/s. Ignored when @c audio_lossless_ is true.
+    /// Audio bitrate in bits/s.
     int audio_bitrate_ = 320'000;
-    /// Use a lossless audio codec (e.g. FLAC) instead of AAC.
-    bool audio_lossless_ = false;
     /// Mux the captured audio into the MP4 container alongside the video stream.
     bool audio_mux_enabled_ = true;
     /// Also write a sidecar @c .wav file next to @c output_file_path_. Useful for
@@ -80,7 +78,7 @@ struct VideoRecorderConfig {
 };
 
 /// FFmpeg-backed video encoder. Wraps the full encode pipeline: RGBA → libx264/libx265
-/// video, optional AAC/FLAC audio, muxed into an MP4 container.
+/// video, optional AAC audio, muxed into an MP4 container.
 ///
 /// Typical frame-submission loop:
 /// @code
@@ -110,15 +108,11 @@ class VideoRecorder {
 
     /// @{
     /// @name Frame submission
-    /// Submit a raw RGBA8 frame. Encoding happens on an internal FFmpeg thread; the
-    /// call returns at once unless @c VideoRecorderConfig::block_when_queue_full_ is set
+    /// Submit a raw RGBA8 frame, taking ownership of the buffer; take one from
+    /// @c acquireFrameBuffer. Encoding happens on an internal FFmpeg thread; the call
+    /// returns at once unless @c VideoRecorderConfig::block_when_queue_full_ is set
     /// and the encoder's queue is full.
-    /// @param rgbaData    Pointer to RGBA pixel data; must remain valid until the call returns.
-    /// @param strideBytes Byte width of one row (typically @c width * 4).
     /// @return @c false if encoding failed; check @c getLastError().
-    bool submitVideoFrame(const std::uint8_t *rgbaData, int strideBytes);
-    /// Move-in variant — takes ownership of the buffer, avoiding a copy. Prefer this
-    /// with @c acquireFrameBuffer for zero-copy submission.
     bool submitVideoFrame(std::vector<std::uint8_t> &&frameData);
     /// Feed interleaved float PCM samples from an RtAudio callback into the audio encoder.
     /// Call this from the @c AudioInputCallback to keep A/V in sync.
