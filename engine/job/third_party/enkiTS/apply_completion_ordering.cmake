@@ -20,6 +20,20 @@ if(_reverse_result EQUAL 0)
     return()
 endif()
 
+# Upstream revisions may contain the same ordering fix with shifted context,
+# which makes the historical patch fail both forward and reverse checks.
+file(STRINGS "${ENKITS_SOURCE_DIR}/src/TaskScheduler.cpp"
+    _completion_cpp_sites REGEX
+    "(m_RunningCount\\.fetch_sub|m_WaitingForTaskCount\\.fetch_|m_NumThreadsWaitingForTaskCompletion\\.fetch_).*memory_order_acq_rel")
+file(STRINGS "${ENKITS_SOURCE_DIR}/src/TaskScheduler.h"
+    _completion_header_sites REGEX
+    "m_RunningCount\\.fetch_sub.*memory_order_acq_rel")
+list(LENGTH _completion_cpp_sites _completion_cpp_count)
+list(LENGTH _completion_header_sites _completion_header_count)
+if(_completion_cpp_count EQUAL 9 AND _completion_header_count EQUAL 1)
+    return()
+endif()
+
 execute_process(
     COMMAND ${_completion_git} apply --check "${_completion_patch}"
     WORKING_DIRECTORY "${ENKITS_SOURCE_DIR}"
