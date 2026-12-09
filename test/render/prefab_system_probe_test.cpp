@@ -47,6 +47,8 @@
 #include <string>
 #include <vector>
 
+#include "../common/null_render_device.hpp"
+
 namespace IRRender {
 extern RenderDevice *g_renderDevice;
 } // namespace IRRender
@@ -323,20 +325,17 @@ class ScreenBlitRecordingEncoder final : public IRSystem::ScreenBlitEncoder {
     RenderOpLog &m_log;
 };
 
-class RecordingRenderDevice final : public IRRender::RenderDevice {
+class RecordingRenderDevice final : public IRTest::NullRenderDevice {
   public:
     explicit RecordingRenderDevice(RenderOpLog &log)
         : m_log{log} {}
 
-    void beginFrame() override {}
-    void present() override {}
     void dispatchCompute(std::uint32_t, std::uint32_t, std::uint32_t) override {
         m_log.push_back("device:dispatchCompute");
     }
     void dispatchComputeIndirect(const IRRender::Buffer *, std::ptrdiff_t) override {
         m_log.push_back("device:dispatchComputeIndirect");
     }
-    void memoryBarrier(IRRender::BarrierType) override {}
     void unbindBufferBase(IRRender::BufferTarget target, std::uint32_t index) override {
         EXPECT_EQ(target, IRRender::BufferTarget::SHADER_STORAGE);
         m_log.push_back("device:unbindBufferBase:" + std::to_string(index));
@@ -366,38 +365,15 @@ class RecordingRenderDevice final : public IRRender::RenderDevice {
     void copyTexture2D(const IRRender::Texture2D &, IRRender::Texture2D &) override {
         m_log.push_back("device:copyTexture2D");
     }
-    void setPolygonMode(IRRender::PolygonMode) override {}
     void bindDefaultFramebuffer() override {
         m_log.push_back("device:bindDefaultFramebuffer");
     }
     void clearDefaultFramebuffer() override {
         m_log.push_back("device:clearDefaultFramebuffer");
     }
-    bool readDefaultFramebuffer(int, int, int, int, void *) override {
-        return false;
-    }
-    void enableBlending() override {}
-    void disableBlending() override {}
-    void setDepthTest(bool) override {}
-    void setDepthWrite(bool) override {}
     void clearTexImage(const IRRender::Texture2D *, int, const void *) override {
         m_log.push_back("device:clearTexImage");
     }
-    void fillBuffer(const IRRender::Buffer *, std::size_t, std::size_t, std::uint8_t) override {}
-    void copyBufferSubData(
-        const IRRender::Buffer *,
-        std::ptrdiff_t,
-        const IRRender::Buffer *,
-        std::ptrdiff_t,
-        std::size_t
-    ) override {}
-    std::uint64_t submissionSerial() const override {
-        return 0;
-    }
-    std::uint64_t completedSubmissionSerial() override {
-        return 0;
-    }
-    void finish() override {}
 
   private:
     RenderOpLog &m_log;
