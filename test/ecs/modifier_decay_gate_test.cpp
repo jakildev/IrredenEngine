@@ -16,11 +16,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <list>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 // MODIFIER_DECAY skips its rows while the framework's decay flag is clear.
@@ -263,10 +265,21 @@ TEST_F(ModifierDecayGateParallelTest, InPlacePushFromWorkerTickArms) {
     std::atomic<int> offMainPushes{0};
     const FieldBindingId field = m_scalar;
     const EntityId source = m_source;
+    std::chrono::steady_clock::time_point pushDeadline;
     auto pusher = IRSystem::createSystem<C_Modifiers>(
         "TestDecayGateWorkerPush",
-        [&pushNow, &offMainPushes, field, source](C_Modifiers &m) {
-            if (!pushNow.load(std::memory_order_relaxed) || IRJob::isMainThread()) {
+        [&pushNow, &offMainPushes, &pushDeadline, field, source](C_Modifiers &m) {
+            if (!pushNow.load(std::memory_order_relaxed)) {
+                return;
+            }
+            if (IRJob::isMainThread()) {
+                // The dispatching thread pumps queued partitions itself, so hold its
+                // first row long enough for a worker to steal one. The deadline makes
+                // a dead worker pool fail the assertion instead of hanging the test.
+                while (offMainPushes.load(std::memory_order_relaxed) == 0 &&
+                       std::chrono::steady_clock::now() < pushDeadline) {
+                    std::this_thread::yield();
+                }
                 return;
             }
             IRPrefab::Modifier::pushOneFrame(m, field, TransformKind::ADD, 1.0f, source);
@@ -287,6 +300,7 @@ TEST_F(ModifierDecayGateParallelTest, InPlacePushFromWorkerTickArms) {
     }
     settle();
 
+    pushDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     pushNow = true;
     pass();
     pushNow = false;
