@@ -23,7 +23,8 @@ accepts or how fast a kernel runs is marked **unverified** where it stands.
    resource-touching includes, which together are 86.9% of Metal churn since
    June: Metal compiling the GLSL text through a shared dialect (option b), or
    MSL generated from GLSL (option c). Neither is proven against the Metal
-   runtime contract. See
+   runtime contract, so the spike tests both on compute kernels and on a
+   raster bundle, and a route decides only the program classes it passed. See
    [§ The decision the spike must answer](#the-decision-the-spike-must-answer).
 3. **In parallel, one small PR lands the shared-include mechanism and its
    ratchet** (option e). It is a mechanism, not a single source: carried to
@@ -86,9 +87,41 @@ to be written cannot change the answer.
 - *Shared is the default.* An `ir_X.glsl` with no Metal twin passes when a
   Metal file includes `../ir_X.glsl`, and is reported `shared`. A shared file
   fails if its twin reappears, if it includes a file that is not shared (its
-  own includes resolve in the GLSL directory), or if it uses an MSL keyword
-  as an identifier (`kernel`, `vertex`, `fragment`, `device`, `constant`,
-  `thread`, `access`). No shareable candidate does today.
+  own includes resolve in the GLSL directory), or if any token outside a
+  comment is in the MSL-only reserved set below. No `.glsl` file in the tree
+  uses one today, shared candidate or not.
+- *The MSL-only reserved set* is every word Metal reserves that GLSL 4.60
+  does not, so a GLSL compiler accepts it as an identifier and Metal rejects
+  it. It is a named constant in `scripts/shader_parity_audit.py`, built from
+  two lists:
+  - MSL address-space and function qualifiers: `device`, `constant`,
+    `thread`, `threadgroup`, `threadgroup_imageblock`, `ray_data`,
+    `object_data`, `kernel`, `vertex`, `fragment`. The list is the union
+    across MSL versions, so it needs no version switch: a word a given
+    version does not reserve costs only a rename. Which version introduced
+    the last three is **unverified**.
+  - C++14 keywords and alternative tokens (MSL is based on C++14) that GLSL
+    4.60 neither uses nor reserves, 45 words: `alignas`, `alignof`, `and`,
+    `and_eq`, `auto`, `bitand`, `bitor`, `catch`, `char`, `char16_t`,
+    `char32_t`, `compl`, `constexpr`, `const_cast`, `decltype`, `delete`,
+    `dynamic_cast`, `explicit`, `export`, `friend`, `mutable`, `new`,
+    `noexcept`, `not`, `not_eq`, `nullptr`, `operator`, `or`, `or_eq`,
+    `private`, `protected`, `register`, `reinterpret_cast`, `signed`,
+    `static_assert`, `static_cast`, `thread_local`, `throw`, `try`, `typeid`,
+    `typename`, `virtual`, `wchar_t`, `xor`, `xor_eq`. C++ keywords GLSL
+    does reserve (`class`, `inline`, `namespace` and the rest of
+    `glsl_reserved_words`, `cmake/run_glsl_reserved_word_check.cmake:26`)
+    fail the GLSL compile first and are not repeated.
+
+  The suite holds a failing fixture for `threadgroup` and one word from each
+  list, and asserts the constant contains both lists in full, so a word
+  dropped from it fails. Names `metal_stdlib` declares in namespace `metal`
+  (`access`, `coord`, `float3`, `texture2d`) are not in the set: they are
+  not reserved, and a local or parameter of that name compiles, as
+  `int2 coord` does today under `using namespace metal`
+  (`engine/render/src/shaders/metal/c_chunk_occlusion_cull.metal:2`, `:29`).
+  A global declaration that collides with one is caught only by compiling;
+  see [§ Risks](#risks).
 - *A twin needs a reasoned entry.* A new `twins` array in
   `parity_allowlist.json` reuses the file's schema: `stem`, `kind`, `reason`,
   and `follow_up` for a deferral. It is seeded with the 55 `ir_*` pairs still
@@ -114,7 +147,7 @@ from the validation index; two readings have no index row and say so.
 
 | Validator | Host | Reading |
 |---|---|---|
-| Shader counterpart parity | any; CI | `python3 scripts/shader_parity_audit.py --against origin/master` is clean and reports 3 shared, 55 twins, 0 added. Its suite fails a fixture for each of: a re-twinned shared file, a shared file including a twinned one, an MSL keyword in a shared file, a GLSL type name in a `.metal` file, a twin with no entry, an added entry with no confirmable blocker |
+| Shader counterpart parity | any; CI | `python3 scripts/shader_parity_audit.py --against origin/master` is clean and reports 3 shared, 55 twins, 0 added. Its suite fails a fixture for each of: a re-twinned shared file, a shared file including a twinned one, `threadgroup` and one word from each list of the MSL-only reserved set in a shared file, a reserved-set constant missing a word, a GLSL type name in a `.metal` file, a twin with no entry, an added entry with no confirmable blocker |
 | (no index row) shader contract suites | any; CI `render-harness-tests.yml` | `bash scripts/tests/run_all.sh` prints `PASS` with a non-zero test count for `test_render_shape_surface_lighting.py`, `test_render_source_face_lighting.py`, `test_render_scatter_visibility.py` and `test_render_shape_receiver.py` |
 | Header conventions | any; CI | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake` passes; its scratch-consumer walker resolves the `../` includes |
 | Instruction size, Instruction refs | any; CI | `engine/render/CLAUDE.md` does not grow and cites only paths that exist |
@@ -159,23 +192,42 @@ The spike runs on macOS, time-boxed, and merges nothing but its capture.
    on the spike host with `scripts/perf/perf_grid_matrix.sh`. No macOS
    baseline exists for a head to be compared against
    (`docs/agents/FLEET.md:218`). The capture later gates slice 5.
-2. Two kernels: one that uses no scratch (for example
-   `c_per_axis_cell_compact`) and one image-atomic kernel on the hot path
-   (for example `c_voxel_to_trixel_stage_1`).
+2. Four programs, one per runtime contract a route must reproduce. Each
+   contract below is one the Metal twin spells by hand today:
+
+   | Program | Contract it exercises |
+   |---|---|
+   | a kernel with no scratch (for example `c_per_axis_cell_compact`) | entry point named after the file stem; buffer indices; thread-group size from the C++ table |
+   | an image-atomic kernel on the hot path (for example `c_voxel_to_trixel_stage_1`) | the scratch-and-resolve store path of the 16 scratch kernels |
+   | `c_light_overflow_faces` | the sampler/image slot remap: OpenGL sampler unit 5 and image unit 5 are both bound (`engine/render/src/shaders/c_light_overflow_faces.glsl:88`, `:92`), while Metal reads the images at textures 10 to 12 (`engine/render/src/shaders/metal/c_light_overflow_faces.metal:32`) as the bind site chooses (`engine/prefabs/irreden/render/systems/system_lighting_to_trixel.hpp:608`); an in-shader `constexpr sampler` (`engine/render/src/shaders/metal/c_light_overflow_faces.metal:154`) |
+   | the raster bundle `v_framebuffer_to_screen` and `f_framebuffer_to_screen` | the vertex stage's `[[stage_in]]` layout against the C++ vertex descriptor; the clip-`y` negation and texture-coordinate flip (`engine/render/src/shaders/metal/framebuffer_to_screen.metal:27`, `:28`); an in-shader `constexpr sampler` in the fragment stage (`:37`); one file holding both entry points |
+
 3. Each by both routes. Route (c): glslang and SPIRV-Cross, driven through the
    SPIRV-Cross C++ API from a scratch tool. Route (b): the Metal entry
    declaration kept and its body compiled from the GLSL body through the
    prelude, with resources reaching helpers through a context struct or macros.
+   Under (b) the raster adapters stay in the hand-kept entry declaration, so
+   the reading there is whether the shared body compiles under it.
 4. Readings for each: whether Metal compiles it; whether
    `python3 scripts/render-verify.py --target IRPerfGrid` stays on its
-   references; whether `scripts/perf/compare_perf_runs.py` shows the
-   frame-time cells within noise of the recorded capture; cold compile time.
+   references (it presents through `framebuffer_to_screen`,
+   `creations/demos/perf_grid/main.cpp:2142`; whether its manifests dispatch
+   `c_light_overflow_faces` is **unverified**, so the report names the run
+   that created each of the four); whether `scripts/perf/compare_perf_runs.py`
+   shows the frame-time cells within noise of the recorded capture; cold
+   compile time.
+
+A route's verdict is per contract, so the table below is read per row of the
+program table. A route that holds on the compute programs and fails the raster
+bundle decides compute only.
 
 | Spike result | What follows |
 |---|---|
-| (c) holds on both kernels | Generated MSL for entry points. The macro slices are cancelled; the prelude retires as programs migrate |
+| (c) holds on all four | Generated MSL for entry points, compute and raster. The macro slices are cancelled; the prelude retires as programs migrate |
 | (c) fails on atomics or speed, (b) holds | The shared dialect widens to bodies and kernels; the macro slices proceed |
-| Only the kernel without scratch holds | The route that passed is used everywhere except the 16 scratch kernels, which stay hand-written on Metal |
+| Only the kernel without scratch and the slot-remap kernel hold | The route that passed is used everywhere except the 16 scratch kernels, which stay hand-written on Metal |
+| A route holds on compute and fails the raster bundle | That route covers compute only. The 29 raster bundles stay twinned, each with a `deferred` entry, and their removal waits on a separate raster decision with its own spike |
+| A route fails the slot-remap kernel | Every kernel that binds a sampler and an image to the same OpenGL unit stays hand-written on Metal until the generator learns the remap; the spike report lists them |
 | Neither holds | Stop at the shared includes. What stays twinned gets a content check (option a) |
 
 ## What the second copy costs today
@@ -420,7 +472,7 @@ the one file the tree says moves SDF-edge pixels when it grows.
 | Risk | What limits it |
 |---|---|
 | Metal rejects the GLSL-spelled text, or a reference row moves (**unverified** until slice 1 runs on macOS). Unsuffixed literals already compile in `engine/render/src/shaders/metal/ir_scatter_visibility.metal:5`, and `ACESFilm` is already a non-`inline` function reaching 19 Metal programs | Slice 1 is three files and 41 lines. The fallback is the committed generator |
-| A shared file is still compiled by one compiler before merge. A macOS author's shared GLSL is checked only by the Metal compiler, whose C++ rules for implicit conversions are not GLSL's; an OpenGL-host author can use an MSL keyword | The keyword rule in the ratchet; slice L for the other direction; cross-host smoke stays post-merge debt |
+| A shared file is still compiled by one compiler before merge. A macOS author's shared GLSL is checked only by the Metal compiler, whose C++ rules for implicit conversions are not GLSL's; an OpenGL-host author can use a word Metal reserves, or declare a global that collides with a name in namespace `metal` | Reserved words: the MSL-only reserved set in the ratchet, from slice 1. Namespace collisions are not lexical, so nothing catches them before slice 2's Metal shader compile; until then they are no worse than today, since making a file shared means editing a Metal includer, which an OpenGL-host author already does blind. Slice L covers the other direction; cross-host smoke stays post-merge debt |
 | Dropping `inline`. Of the function definitions in Metal includes, 332 are `inline`, 38 `static` and 3 neither. The effect on speed, and on duplicate symbols in the opt-in metallib, is **unverified** | Runtime compilation is one translation unit per program; the metallib has no consumer; slice 5 is gated on a recorded Metal capture |
 | A Metal reference carries an address space. The tree spells 53 references `thread T&` and 9 `device T&`, helper parameters among them (`engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal:34`); an `inout` macro can spell only one | Such helpers stay twinned on a resource blocker, or take and return by value |
 | Test churn. 61 files under `test/` and `scripts/` name at least one of the 29 resource-free includes and 36 name `ir_iso_common`. A suite that opens `metal/ir_X.metal` breaks when the twin goes, and a parity comparison of a shared function compares a file with itself | `read_include` from slice 1; each sharing PR deletes the comparisons it makes vacuous |
