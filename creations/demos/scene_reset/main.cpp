@@ -33,6 +33,11 @@
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
+#include <irreden/render/components/component_canvas_ao_texture.hpp>
+#include <irreden/render/components/component_canvas_light_volume.hpp>
+#include <irreden/render/components/component_canvas_sun_shadow.hpp>
+#include <irreden/render/components/component_triangle_canvas_textures.hpp>
+#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 
 // SYSTEMS
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -49,12 +54,9 @@
 #include <irreden/render/systems/system_compute_sun_shadow.hpp>
 #include <irreden/render/systems/system_compute_light_volume.hpp>
 #include <irreden/render/systems/system_lighting_to_trixel.hpp>
-#include <irreden/render/systems/system_fog_to_trixel.hpp>
-#include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
-#include <irreden/render/systems/system_sprites_to_screen.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 
@@ -103,6 +105,7 @@ SceneSystems g_systems;
 } // namespace
 
 void setupSystemsOnce();
+void attachMainCanvasLighting();
 void initCommands();
 int buildScene(SceneId scene);
 void registerSceneUpdatePipeline(SceneId scene);
@@ -117,6 +120,7 @@ int main(int argc, char **argv) {
 
     setupSystemsOnce();
     initCommands();
+    attachMainCanvasLighting();
 
     // The reset/rebuild idempotency cycles run BEFORE gameLoop() against the
     // live RenderManager + real voxel pool (the chunk_streaming_smoke
@@ -173,10 +177,8 @@ void setupSystemsOnce() {
             IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
             IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
             IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>(),
             IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
         }
     );
@@ -184,6 +186,19 @@ void setupSystemsOnce() {
     IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
+}
+
+// The voxel-pool canvas prefab carries none of the lighting resources, so
+// without these the lighting systems' archetype filter skips the main canvas
+// and the scene renders flat. LIGHTING_TO_TRIXEL binds all three textures.
+void attachMainCanvasLighting() {
+    g_mainCanvas = IRRender::getCanvas("main");
+    const IRMath::ivec2 canvasSize =
+        IREntity::getComponent<C_TriangleCanvasTextures>(g_mainCanvas).size_;
+    IREntity::setComponent(g_mainCanvas, C_CanvasAOTexture{canvasSize});
+    IREntity::setComponent(g_mainCanvas, C_CanvasSunShadow{canvasSize});
+    IREntity::setComponent(g_mainCanvas, C_CanvasLightVolume{});
+    IREntity::setComponent(g_mainCanvas, C_TrixelCanvasRenderBehavior{});
 }
 
 void initCommands() {
@@ -232,8 +247,6 @@ int poolLiveVoxelCount() {
 }
 
 void captureBaselines() {
-    g_mainCanvas = IRRender::getCanvas("main");
-
     // Clear any startup gameplay entities so the baseline reflects only the
     // preserve set (singletons + the C_Persistent render context + the
     // component-type backing entities).

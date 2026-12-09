@@ -1,0 +1,17 @@
+{
+  "demo": "random_voxels",
+  "target": "IRRandomVoxels",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": [
+    "zoom2_random_voxels",
+    "zoom4_random_voxels"
+  ],
+  "thresholds": {
+    "per_pixel_tol": 8,
+    "match_pct": 99.9,
+    "max_delta": 64,
+    "psnr_db": 35.0
+  },
+  "notes": "Initial authored gradient field and locked white pillars, lit through the full lighting stack. The help overlay is open only in interactive runs, so --auto-screenshot captures the scene alone."
+}
