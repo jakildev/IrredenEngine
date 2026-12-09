@@ -1,14 +1,12 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/common/array_transforms.hpp>
 
 namespace {
 
-void expectVec3Near(IRMath::vec3 actual, IRMath::vec3 expected) {
-    EXPECT_NEAR(actual.x, expected.x, 0.0001f);
-    EXPECT_NEAR(actual.y, expected.y, 0.0001f);
-    EXPECT_NEAR(actual.z, expected.z, 0.0001f);
-}
+using IRTest::expectVec3Near;
 
 TEST(ArrayTransforms, RadialOffsets) {
     const auto transforms = IRPrefab::Arrays::radial(6, IRMath::vec3(0.0f, 0.0f, 1.0f), 4.0f);

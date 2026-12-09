@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/lua_test_support.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
@@ -35,15 +37,6 @@ class LuaHierarchy : public testing::Test {
     void run(const std::string &src) {
         auto result = m_lua.lua().safe_script(src, sol::script_pass_on_error);
         ASSERT_TRUE(result.valid()) << sol::error{result}.what();
-    }
-
-    std::string runExpectingError(const std::string &src) {
-        auto result = m_lua.lua().safe_script(src, sol::script_pass_on_error);
-        EXPECT_FALSE(result.valid());
-        if (result.valid()) {
-            return {};
-        }
-        return sol::error{result}.what();
     }
 
     void bind(const char *name, EntityId entity) {
@@ -99,8 +92,14 @@ TEST_F(LuaHierarchy, SetParentRejectsCycles) {
     bind("root", root);
     bind("leaf", leaf);
 
-    EXPECT_NE(runExpectingError("IREntity.setParent(root, leaf)").find("cycle"), std::string::npos);
-    EXPECT_NE(runExpectingError("IREntity.setParent(root, root)").find("cycle"), std::string::npos);
+    EXPECT_NE(
+        IRTest::scriptError(m_lua.lua(), "IREntity.setParent(root, leaf)").find("cycle"),
+        std::string::npos
+    );
+    EXPECT_NE(
+        IRTest::scriptError(m_lua.lua(), "IREntity.setParent(root, root)").find("cycle"),
+        std::string::npos
+    );
     EXPECT_EQ(m_entity_manager.getParent(root), IREntity::kNullEntity);
     EXPECT_EQ(m_entity_manager.getParent(leaf), mid);
 }
@@ -110,18 +109,23 @@ TEST_F(LuaHierarchy, RejectsDeadAndMalformedIds) {
     m_entity_manager.destroyEntity(dead);
     bind("dead", dead);
 
-    EXPECT_NE(runExpectingError("IREntity.getParent(dead)").find("not a live"), std::string::npos);
     EXPECT_NE(
-        runExpectingError("IREntity.getParent('root')").find("entity id or LuaEntity"),
+        IRTest::scriptError(m_lua.lua(), "IREntity.getParent(dead)").find("not a live"),
         std::string::npos
     );
     EXPECT_NE(
-        runExpectingError("IREntity.getParent(1.5)").find("integer entity id"),
+        IRTest::scriptError(m_lua.lua(), "IREntity.getParent('root')")
+            .find("entity id or LuaEntity"),
+        std::string::npos
+    );
+    EXPECT_NE(
+        IRTest::scriptError(m_lua.lua(), "IREntity.getParent(1.5)").find("integer entity id"),
         std::string::npos
     );
     // A deferred create is not placed until the flush.
     EXPECT_NE(
-        runExpectingError("IREntity.getParent(IREntity.deferredCreate())").find("not a live"),
+        IRTest::scriptError(m_lua.lua(), "IREntity.getParent(IREntity.deferredCreate())")
+            .find("not a live"),
         std::string::npos
     );
 }
@@ -153,7 +157,10 @@ TEST_F(LuaHierarchy, ForEachChildSeesEveryChild) {
     EXPECT_EQ(sorted(visited), sorted(children));
 
     EXPECT_NE(
-        runExpectingError("IREntity.forEachChild(root, function(id) error('boom') end)")
+        IRTest::scriptError(
+            m_lua.lua(),
+            "IREntity.forEachChild(root, function(id) error('boom') end)"
+        )
             .find("boom"),
         std::string::npos
     );

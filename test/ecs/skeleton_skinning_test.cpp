@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/ir_math.hpp>
@@ -19,6 +21,8 @@
 
 namespace {
 
+using IRTest::expectVec3Near;
+
 constexpr float kTolerance = 1e-4f;
 
 IRAsset::Rig makeChainRig() {
@@ -32,12 +36,6 @@ IRAsset::Rig makeChainRig() {
     rig.joints_[2].parentIndex_ = 1;
     rig.joints_[2].translation_ = IRMath::vec4(3.0f, 0.0f, 0.0f, 0.0f);
     return rig;
-}
-
-void expectVec3Near(const IRMath::vec3 &actual, const IRMath::vec3 &expected) {
-    EXPECT_NEAR(actual.x, expected.x, kTolerance);
-    EXPECT_NEAR(actual.y, expected.y, kTolerance);
-    EXPECT_NEAR(actual.z, expected.z, kTolerance);
 }
 
 // Applies a 4×4 affine transform to a point (w == 1, no perspective divide).

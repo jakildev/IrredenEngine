@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
@@ -16,6 +18,7 @@ namespace {
 
 using IRComponents::C_LocalTransform;
 using IRComponents::C_WorldTransform;
+using IRTest::expectVec3Near;
 
 constexpr float kEps = 1e-4f;
 
@@ -33,12 +36,6 @@ class WorldTransformLuaTest : public testing::Test {
         // registerType records the C_WorldTransform handle under it.
         m_lua.bindLuaDrivenEcs();
         m_lua.registerTypeFromTraits<C_WorldTransform>();
-    }
-
-    static void expectVec3Near(IRMath::vec3 actual, IRMath::vec3 expected, float eps = kEps) {
-        EXPECT_NEAR(actual.x, expected.x, eps);
-        EXPECT_NEAR(actual.y, expected.y, eps);
-        EXPECT_NEAR(actual.z, expected.z, eps);
     }
 
     IRSystem::SystemId registerLuaSystem(const char *src) {

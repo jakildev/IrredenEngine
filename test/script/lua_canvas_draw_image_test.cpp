@@ -12,6 +12,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/lua_test_support.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -112,16 +114,6 @@ class LuaCanvasDrawImageTest : public testing::Test {
         return result.valid();
     }
 
-    std::string scriptError(const std::string &source) {
-        sol::protected_function_result result =
-            m_lua.lua().safe_script(source, sol::script_pass_on_error);
-        EXPECT_FALSE(result.valid());
-        if (result.valid()) {
-            return {};
-        }
-        return sol::error(result).what();
-    }
-
     const C_CanvasDrawQueue::Batch *batch() {
         for (const C_CanvasDrawQueue::Batch &queued : Draw::queue().batches_) {
             if (queued.canvas_ == m_canvas) {
@@ -176,10 +168,14 @@ TEST_F(LuaCanvasDrawImageTest, TheSamePathLoadsOnceAndSharesItsHandle) {
         IRCanvas.releaseImage(first)
     )lua"));
     EXPECT_NE(
-        scriptError("IRCanvas.image('layer', first, 0, 0, 10, 10)").find("loaded image"),
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.image('layer', first, 0, 0, 10, 10)")
+            .find("loaded image"),
         std::string::npos
     );
-    EXPECT_NE(scriptError("IRCanvas.imageSize(first)").find("loaded image"), std::string::npos);
+    EXPECT_NE(
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.imageSize(first)").find("loaded image"),
+        std::string::npos
+    );
     // A released handle is retired: a reload gets a new one, and releasing
     // the old one again is harmless.
     EXPECT_TRUE(scriptSucceeds(R"lua(
@@ -369,7 +365,7 @@ TEST_F(LuaCanvasDrawImageTest, ImagesJoinThePainterOrderOfTheOtherDraws) {
 TEST_F(LuaCanvasDrawImageTest, RejectsBadHandlesCanvasesKeysAndRanges) {
     EXPECT_TRUE(scriptSucceeds("handle = IRCanvas.loadImage('probe.png')"));
     const auto rejects = [this](const std::string &call, const char *reason) {
-        EXPECT_NE(scriptError(call).find(reason), std::string::npos) << call;
+        EXPECT_NE(IRTest::scriptError(m_lua.lua(), call).find(reason), std::string::npos) << call;
     };
     rejects("IRCanvas.image('nope', handle, 0, 0, 8, 8)", "no canvas named nope");
     rejects("IRCanvas.image('layer', nil, 0, 0, 8, 8)", "loaded image");

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
@@ -23,6 +25,7 @@ using IRComponents::C_ResolvedFields;
 using IRComponents::C_WorldTransform;
 using IRComponents::TransformKind;
 using IRPrefab::Modifier::detail::composeForFieldVec3;
+using IRTest::expectVec3Near;
 
 constexpr float kEps = 1e-4f;
 
@@ -37,12 +40,6 @@ class PropagateTransformTest : public testing::Test {
 
     void tick() {
         m_system_manager.executePipeline(IRTime::Events::UPDATE);
-    }
-
-    static void expectVec3Near(IRMath::vec3 actual, IRMath::vec3 expected, float eps = kEps) {
-        EXPECT_NEAR(actual.x, expected.x, eps);
-        EXPECT_NEAR(actual.y, expected.y, eps);
-        EXPECT_NEAR(actual.z, expected.z, eps);
     }
 
     static void expectVec4Near(IRMath::vec4 actual, IRMath::vec4 expected, float eps = kEps) {

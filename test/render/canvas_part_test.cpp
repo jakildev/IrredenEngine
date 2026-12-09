@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include "common/allocation_counter.hpp"
 
 #include <irreden/ir_entity.hpp>
@@ -52,6 +54,7 @@ using IRMath::ivec2;
 using IRMath::ivec3;
 using IRMath::vec3;
 using IRMath::vec4;
+using IRTest::expectVec3Near;
 
 constexpr float kEps = 1e-4f;
 constexpr Color kColor{200, 80, 40, 255};
@@ -132,12 +135,6 @@ class CanvasPart : public testing::Test {
             );
         }
         return rows;
-    }
-
-    static void expectVec3Near(vec3 actual, vec3 expected) {
-        EXPECT_NEAR(actual.x, expected.x, kEps);
-        EXPECT_NEAR(actual.y, expected.y, kEps);
-        EXPECT_NEAR(actual.z, expected.z, kEps);
     }
 
     static void expectQuatNear(vec4 actual, vec4 expected) {

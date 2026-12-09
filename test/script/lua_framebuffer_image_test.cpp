@@ -12,6 +12,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/lua_test_support.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -108,16 +110,6 @@ class LuaFramebufferImageTest : public testing::Test {
             ADD_FAILURE() << sol::error(result).what();
         }
         return result.valid();
-    }
-
-    std::string scriptError(const std::string &source) {
-        sol::protected_function_result result =
-            m_lua.lua().safe_script(source, sol::script_pass_on_error);
-        EXPECT_FALSE(result.valid());
-        if (result.valid()) {
-            return {};
-        }
-        return sol::error(result).what();
     }
 
     const std::vector<C_FramebufferImageQueue::Draw> &draws() {
@@ -247,7 +239,8 @@ TEST_F(LuaFramebufferImageTest, AReleasedHandleIsRejected) {
         IRCanvas.releaseImage(handle)
     )lua"));
     EXPECT_NE(
-        scriptError("IRCanvas.framebufferImage(handle, 0, 0, 8, 8)").find("loaded image"),
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.framebufferImage(handle, 0, 0, 8, 8)")
+            .find("loaded image"),
         std::string::npos
     );
     EXPECT_TRUE(draws().empty());
@@ -256,7 +249,7 @@ TEST_F(LuaFramebufferImageTest, AReleasedHandleIsRejected) {
 TEST_F(LuaFramebufferImageTest, RejectsBadHandlesKeysAndRanges) {
     EXPECT_TRUE(scriptSucceeds("handle = IRCanvas.loadImage('probe.png')"));
     const auto rejects = [this](const std::string &call, const char *reason) {
-        EXPECT_NE(scriptError(call).find(reason), std::string::npos) << call;
+        EXPECT_NE(IRTest::scriptError(m_lua.lua(), call).find(reason), std::string::npos) << call;
     };
     rejects("IRCanvas.framebufferImage(nil, 0, 0, 8, 8)", "loaded image");
     rejects("IRCanvas.framebufferImage(handle + 100, 0, 0, 8, 8)", "loaded image");

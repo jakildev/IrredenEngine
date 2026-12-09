@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/math_expect.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
@@ -16,8 +18,8 @@ namespace {
 
 using IRComponents::C_LocalTransform;
 using IRComponents::C_WorldTransform;
-
-constexpr float kEps = 1e-4f;
+using IRTest::expectSameRotation;
+using IRTest::expectVec3Near;
 
 // End-to-end coverage for the C_LocalTransform Lua binding: a
 // Lua-defined system writes the math-typed SQT fields (rotation/translation/
@@ -35,23 +37,6 @@ class LocalTransformLuaTest : public testing::Test {
         // registerType records the C_LocalTransform handle under it.
         m_lua.bindLuaDrivenEcs();
         m_lua.registerTypeFromTraits<C_LocalTransform>();
-    }
-
-    static void expectVec3Near(IRMath::vec3 actual, IRMath::vec3 expected, float eps = kEps) {
-        EXPECT_NEAR(actual.x, expected.x, eps);
-        EXPECT_NEAR(actual.y, expected.y, eps);
-        EXPECT_NEAR(actual.z, expected.z, eps);
-    }
-
-    // q and -q are the same rotation; compare by action on the basis vectors.
-    static void expectSameRotation(IRMath::vec4 actual, IRMath::vec4 expected) {
-        for (const auto &v :
-             {IRMath::vec3(1, 0, 0), IRMath::vec3(0, 1, 0), IRMath::vec3(0, 0, 1)}) {
-            expectVec3Near(
-                IRMath::rotateVectorByQuat(v, actual),
-                IRMath::rotateVectorByQuat(v, expected)
-            );
-        }
     }
 
     // Push a quaternion's components into Lua globals so the EVAL tick can

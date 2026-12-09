@@ -12,6 +12,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/lua_test_support.hpp"
+
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -51,16 +53,6 @@ class LuaCanvasDrawBindingsTest : public testing::Test {
 
     bool scriptSucceeds(const std::string &source) {
         return m_lua.lua().safe_script(source, sol::script_pass_on_error).valid();
-    }
-
-    std::string scriptError(const std::string &source) {
-        sol::protected_function_result result =
-            m_lua.lua().safe_script(source, sol::script_pass_on_error);
-        EXPECT_FALSE(result.valid());
-        if (result.valid()) {
-            return {};
-        }
-        return sol::error(result).what();
     }
 
     const C_CanvasDrawQueue::Batch *batchFor(const std::string &name) {
@@ -267,7 +259,8 @@ TEST_F(LuaCanvasDrawBindingsTest, DiagonalVoxelRunsAreBoundedByTheirFootprint) {
         const std::string shape =
             std::string("{ count = 126, voxelSize = 16, axis = IRCanvas.Axis.") + axis + " }";
         EXPECT_NE(
-            scriptError("IRCanvas.voxelRun('gui', 0, 0, " + shape + ")").find("larger than"),
+            IRTest::scriptError(m_lua.lua(), "IRCanvas.voxelRun('gui', 0, 0, " + shape + ")")
+                .find("larger than"),
             std::string::npos
         );
         EXPECT_FALSE(scriptSucceeds("IRCanvas.measureVoxelRun(" + shape + ")"));
@@ -310,38 +303,53 @@ TEST_F(LuaCanvasDrawBindingsTest, LayersAreCreatedOnceAndSized) {
         IRCanvas.text('readout', 'HI', 0, 0)
     )lua"));
     EXPECT_NE(batchFor("readout"), nullptr);
-    EXPECT_NE(scriptError("IRCanvas.createLayer('readout')").find("exists"), std::string::npos);
-    EXPECT_NE(scriptError("IRCanvas.createLayer('')").find("empty"), std::string::npos);
+    EXPECT_NE(
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.createLayer('readout')").find("exists"),
+        std::string::npos
+    );
+    EXPECT_NE(
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.createLayer('')").find("empty"),
+        std::string::npos
+    );
 }
 
 TEST_F(LuaCanvasDrawBindingsTest, RejectsUnknownCanvasesKeysAndRanges) {
     EXPECT_NE(
-        scriptError("IRCanvas.text('nope', 'X', 0, 0)").find("no canvas named nope"),
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.text('nope', 'X', 0, 0)")
+            .find("no canvas named nope"),
         std::string::npos
     );
     EXPECT_NE(
-        scriptError("IRCanvas.text('gui', 'X', 0, 0, { colour = { 1, 1, 1 } })")
+        IRTest::scriptError(
+            m_lua.lua(),
+            "IRCanvas.text('gui', 'X', 0, 0, { colour = { 1, 1, 1 } })"
+        )
             .find("unknown option"),
         std::string::npos
     );
     EXPECT_NE(
-        scriptError("IRCanvas.text('gui', 'X', 0, 0, { fontSize = 0 })").find("fontSize"),
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.text('gui', 'X', 0, 0, { fontSize = 0 })")
+            .find("fontSize"),
         std::string::npos
     );
     EXPECT_NE(
-        scriptError("IRCanvas.text('gui', 'X', 0, 0, { size = 7 })").find("size must be"),
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.text('gui', 'X', 0, 0, { size = 7 })")
+            .find("size must be"),
         std::string::npos
     );
     EXPECT_NE(
-        scriptError("IRCanvas.voxelText('gui', 'X', 0, 0, { voxelSize = 17 })").find("voxelSize"),
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.voxelText('gui', 'X', 0, 0, { voxelSize = 17 })")
+            .find("voxelSize"),
         std::string::npos
     );
     EXPECT_NE(
-        scriptError("IRCanvas.voxelText('gui', 'X', 0, 0, { facing = 9 })").find("facing"),
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.voxelText('gui', 'X', 0, 0, { facing = 9 })")
+            .find("facing"),
         std::string::npos
     );
     EXPECT_NE(
-        scriptError("IRCanvas.text('gui', 'X', 0, 0, 5)").find("options must be a table"),
+        IRTest::scriptError(m_lua.lua(), "IRCanvas.text('gui', 'X', 0, 0, 5)")
+            .find("options must be a table"),
         std::string::npos
     );
     EXPECT_EQ(batchFor("gui"), nullptr);

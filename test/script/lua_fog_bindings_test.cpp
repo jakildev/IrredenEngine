@@ -13,6 +13,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/lua_test_support.hpp"
+
 #include <memory>
 #include <string>
 #include <tuple>
@@ -30,25 +32,15 @@ class LuaFogBindingsTest : public testing::Test {
         return m_lua.lua().safe_script(source, sol::script_pass_on_error).valid();
     }
 
-    std::string scriptError(const char *source) {
-        sol::protected_function_result result =
-            m_lua.lua().safe_script(source, sol::script_pass_on_error);
-        EXPECT_FALSE(result.valid());
-        if (result.valid()) {
-            return {};
-        }
-        return sol::error(result).what();
-    }
-
     template <std::size_t N> void expectScriptsFail(const char *const (&sources)[N]) {
         for (const char *source : sources) {
             SCOPED_TRACE(source);
-            EXPECT_FALSE(scriptError(source).empty());
+            EXPECT_FALSE(IRTest::scriptError(m_lua.lua(), source).empty());
         }
     }
 
     void expectScriptFailsWith(const char *source, const char *expected) {
-        const std::string error = scriptError(source);
+        const std::string error = IRTest::scriptError(m_lua.lua(), source);
         EXPECT_NE(error.find(expected), std::string::npos);
     }
 
@@ -394,13 +386,6 @@ class LuaFogVisionSlotsTest : public testing::Test {
         });
     }
 
-    std::string scriptError(const char *source) {
-        sol::protected_function_result result =
-            m_lua.lua().safe_script(source, sol::script_pass_on_error);
-        EXPECT_FALSE(result.valid()) << source;
-        return result.valid() ? std::string{} : std::string(sol::error(result).what());
-    }
-
     IRScript::LuaScript m_lua;
     IREntity::EntityManager m_entityManager;
     IRComponents::FrameDataFogObservers m_observers{};
@@ -538,16 +523,18 @@ TEST_F(LuaFogVisionSlotsTest, LineOfSightEntryRejectsUnregisteredSlotsWithANamed
          {"IRFog.setVisionLineOfSight(1, 1.5)",
           "IRFog.setVisionLineOfSight(-1, 1.5)",
           "IRFog.setVisionLineOfSight(8, 1.5)"}) {
-        const std::string error = scriptError(source);
+        const std::string error = IRTest::scriptError(m_lua.lua(), source);
         EXPECT_NE(error.find("IRFog.setVisionLineOfSight argument 1"), std::string::npos)
             << source << ": " << error;
     }
     EXPECT_NE(
-        scriptError("IRFog.setVisionLineOfSight(0, 'high')").find("argument 2 must be a number"),
+        IRTest::scriptError(m_lua.lua(), "IRFog.setVisionLineOfSight(0, 'high')")
+            .find("argument 2 must be a number"),
         std::string::npos
     );
     EXPECT_NE(
-        scriptError("IRFog.setVisionLineOfSight(0, 1, {})").find("argument 3 must be a number"),
+        IRTest::scriptError(m_lua.lua(), "IRFog.setVisionLineOfSight(0, 1, {})")
+            .find("argument 3 must be a number"),
         std::string::npos
     );
     EXPECT_EQ(m_observers.losSourceMask_, 0) << "a rejected call must leave the gates untouched";
@@ -596,7 +583,7 @@ TEST_F(LuaFogVisionSlotsTest, CeilingEntryRejectsInvalidArgumentsWithoutMutating
           std::pair{"IRFog.setVisionCeiling(0)", "expects 2 to 3 arguments"},
           std::pair{"IRFog.getVisionCeiling(3)", "IRFog.getVisionCeiling argument 1"},
           std::pair{"IRFog.getVisionCeiling()", "expects 1 arguments"}}) {
-        const std::string error = scriptError(source);
+        const std::string error = IRTest::scriptError(m_lua.lua(), source);
         EXPECT_NE(error.find(expected), std::string::npos) << source << ": " << error;
     }
     EXPECT_EQ(m_observers.visionCircleCeilings_[0], IRMath::vec4(3.0f, 1.0f, 0.0f, 0.0f))
@@ -636,7 +623,7 @@ TEST_F(LuaFogVisionSlotsTest, TreatmentEntriesRoundTripClearAndReject) {
           std::pair{"IRFog.setRevealSurfaceTreatment()", "expects 1 to 2 arguments"},
           std::pair{"IRFog.getRevealSurfaceTreatment(1)", "expects 0 arguments"},
           std::pair{"IRFog.clearRevealSurfaceTreatment(1)", "expects 0 arguments"}}) {
-        const std::string error = scriptError(source);
+        const std::string error = IRTest::scriptError(m_lua.lua(), source);
         EXPECT_NE(error.find(expected), std::string::npos) << source << ": " << error;
     }
     EXPECT_EQ(
@@ -662,7 +649,7 @@ TEST_F(LuaFogVisionSlotsTest, PhaseRoundTripsAndRejectsWithoutChangingStoredValu
           "IRFog.setRevealSurfacePhase('bad')",
           "IRFog.setRevealSurfacePhase()",
           "IRFog.getRevealSurfacePhase(1)"}) {
-        EXPECT_NE(scriptError(source).find("IRFog."), std::string::npos);
+        EXPECT_NE(IRTest::scriptError(m_lua.lua(), source).find("IRFog."), std::string::npos);
         EXPECT_FLOAT_EQ(m_observers.revealSurfaceTreatment_.w, -0.375f);
     }
 }
