@@ -73,9 +73,9 @@ new demo that exposes Lua adds another copy.
   `IRScript::vec3FromLua(sol::object)` covers the userdata-or-table
   parse direction. The opposite direction (registering `vec3` etc. with
   sol2) is not shared anywhere.
-- `engine/prefabs/irreden/common/modifier_lua.hpp` — central
-  `bindModifierNamespace(luaScript)` for the `ir.modifier.*` surface.
-  Pattern matches what (b) needs for math + enums.
+- `engine/script/include/irreden/script/lua_modifier_bindings.hpp` — central
+  `IRModifier` behavior surface installed by `bindLuaDrivenEcs()`.
+  Its table construction matches what (b) needs for math + enums.
 
 ### What the codegen tool emits today
 

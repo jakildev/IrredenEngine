@@ -1,9 +1,8 @@
 #ifndef COMPONENT_MODIFIERS_LUA_H
 #define COMPONENT_MODIFIERS_LUA_H
 
-// Reflection-only Lua bindings for the modifier framework. Exposes
-// the value types and the TransformKind enum; the `ir.modifier.*`
-// behavior API ships separately. See docs/design/modifiers.md.
+// Reflection-only Lua bindings for modifier value types and TransformKind.
+// Behavior goes through the standard IRModifier surface.
 
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/modifier_field_registry.hpp>
@@ -110,8 +109,8 @@ template <> inline void bindLuaType<IRComponents::Modifier>(LuaScript &luaScript
 template <> inline void bindLuaType<IRComponents::LambdaModifier>(LuaScript &luaScript) {
     using IRComponents::LambdaModifier;
 
-    // fn_ deliberately not exposed — lambda push goes through the
-    // dedicated behavior API surface (`ir.modifier.pushLambda`).
+    // fn_ deliberately is not exposed; lambda insertion goes through
+    // IRModifier.addLambda.
     luaScript.registerType<LambdaModifier, LambdaModifier()>(
         "LambdaModifier",
         "field",           &LambdaModifier::field_,

@@ -151,9 +151,9 @@ signature change to two-arg requires updating:
   helper signature.
 - `engine/prefabs/irreden/common/systems/system_modifier_resolve_lambda.hpp`
   — call site invokes `fn_(rf.value_, lambda.source_)`.
-- `engine/prefabs/irreden/common/modifier_lua.hpp` — Lua binding's
-  thunk wrapping `sol::function`.
-- `test/script/modifier_lua_test.cpp`, `test/ecs/modifier_runtime_test.cpp`
+- `engine/script/include/irreden/script/lua_modifier_bindings.hpp` — Lua
+  binding's thunk wrapping `sol::function`.
+- `test/script/lua_pipeline_register_test.cpp`, `test/ecs/modifier_runtime_test.cpp`
   — fixtures that construct `LambdaModifier` directly need the
   two-arg lambda.
 
@@ -181,7 +181,7 @@ auto fn = [callable = std::move(callable)](float baseValue,
 };
 ```
 
-Lua-side: `ir.modifier.pushLambda(target, { ..., fn = function(base, source) ... end })`.
+Lua-side: `IRModifier.addLambda(target, field, function(base, source) ... end, opts)`.
 The `source` is the entity id the Lua script can use to query
 companion components (assuming a Lua getter like
 `ir.entity.getComponent(source, ir.components.VelocityDragState)`).
