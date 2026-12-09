@@ -18,7 +18,7 @@ A cleanup without a ratchet regrows; this objective is the ratchets.
   three registers hold entries: `cpp-systems.md` five, `cpp-ecs.md` one,
   `cpp-lua-enums.md` two.
 - [ ] Every header under `engine/prefabs/` compiles on its own in CI, so a
-  header no creation includes cannot rot. Today ten prefab headers include
+  header no creation includes cannot rot. Today eight prefab headers include
   `irreden/ir_ecs.hpp`, which no longer exists, and nothing reports it.
 - [ ] A committed check holds the module include graph to the documented
   layering. Today the graph is one 20-module cycle: seven engine-core
