@@ -1,0 +1,450 @@
+# Single-source shaders: GLSL as the one hand-written shader language
+
+**Status:** design, awaiting the repository owner's decision. Nothing here is
+implemented.
+
+Every shader in the engine exists twice: GLSL for OpenGL in
+`engine/render/src/shaders/`, and Metal Shading Language (MSL) in its `metal/`
+child. This document measures what the second copy costs, compares the ways to
+stop writing it, and orders the work so the decision that carries most of the
+benefit is made first.
+
+Basis for every number: master `e94ff3913`, measured 2026-12-08. History
+figures cover commits to the shader directory from 2026-06-01 to that commit.
+Nothing was built or run for this document, so a claim about what a compiler
+accepts or how fast a kernel runs is marked **unverified** where it stands.
+
+## Recommendation
+
+1. **GLSL becomes the only hand-written shader language.** Metal source is
+   written by hand only where the backends differ on purpose.
+2. **A spike, started now, decides how the Metal side is produced.** Two
+   routes can remove the twin from kernels, kernel bodies, raster stages and
+   resource-touching includes, which together are 86.9% of Metal churn since
+   June: Metal compiling the GLSL text through a shared dialect (option b), or
+   MSL generated from GLSL (option c). Neither is proven against the Metal
+   runtime contract. See
+   [§ The decision the spike must answer](#the-decision-the-spike-must-answer).
+3. **In parallel, one small PR lands the shared-include mechanism and its
+   ratchet** (option e). It is a mechanism, not a single source: carried to
+   its limit it reaches 13.1% of Metal churn, and 10 of the 265 commits that
+   edited both dialects since June would have needed no Metal edit. It earns
+   its place by putting a ratchet on new resource-free twins, by being the
+   first proof that Metal accepts GLSL-spelled text, and as phase one of
+   option (b). Under (c) its shared files are already the generator's input.
+4. **No slice that changes GLSL text lands before the spike reports**, nor
+   before a validator compiles every Metal program. Under option (c) the
+   dialect macros those slices add would be unnecessary.
+
+The owner is asked to approve three things: the first slice, the spike with
+its capture prerequisite, and a rewording of the parity objective
+([§ Open questions](#open-questions)).
+
+### The first slice (one PR)
+
+No `.glsl` file changes, so the OpenGL side is byte-identical by construction.
+That property is worth protecting: the tree records that growing a shared
+include shifts floating-point scheduling enough to move SDF-edge pixels
+(`engine/render/src/shaders/ir_per_axis_lighting.glsl:2`).
+
+1. Add `engine/render/src/shaders/metal/ir_glsl_dialect.metal`: include
+   guard, `metal_stdlib`, typedefs for `vec2..4`, `ivec2..4`, `uvec2..4`,
+   `bvec2..4` and `mat2..4`, and inline scalar shims `floatBitsToUint` and
+   `uintBitsToFloat` over `as_type` (the tree's 43 bit-cast sites differ in
+   name only). No macros. It has an `ir_` prefix and no GLSL counterpart, so
+   it takes a `by-design` entry in
+   `engine/render/src/shaders/parity_allowlist.json`; without one the parity
+   audit reports it (`scripts/shader_parity_audit.py:131`).
+2. Delete the Metal twins of `ir_tonemap`, `ir_scatter_visibility` and
+   `ir_receiver_face` (41 lines). Their `.glsl` files become the shared
+   source, unchanged. Each matches its twin statement for statement once type
+   names, `inline` and literal suffixes are folded.
+3. In their seven Metal includers (one, four and two files), replace the
+   include with the prelude followed by `../ir_<name>.glsl`. No loader
+   changes: both runtime resolvers and the CMake closure walker resolve
+   against the including file's directory
+   (`engine/render/src/metal/metal_pipeline.cpp:264`,
+   `engine/render/src/opengl/opengl_shader.cpp:37`,
+   `cmake/run_metal_scratch_consumer_check.cmake:107`).
+4. Extend `scripts/shader_parity_audit.py` with the ratchet below, and
+   `scripts/tests/test_shader_parity_audit.py` with a failing fixture per rule.
+5. Add `read_include(name, backend)` to
+   `scripts/tests/shader_contract_helpers.py` and use it in the four suites
+   that open these files, so each reads what its backend compiles.
+6. Documentation: reword the shader bullets of `engine/render/CLAUDE.md` in
+   place (201 lines against a class cap of 200,
+   `scripts/lint_instruction_size.py:67`, so it must not grow) and the Shader
+   counterpart parity row of `docs/agents/VALIDATION-RENDER.md`. The line in
+   `.claude/skills/backend-parity/SKILL.md:182` that says to create a missing
+   `ir_*.metal` is a human-cued follow-up: that path is gated self-config
+   (`scripts/fleet/fleet-state-scout:2833`).
+
+**The ratchet.** All of it lives in the Shader counterpart parity audit, and
+none of it reads the Metal twin to classify a file, so the way a port happens
+to be written cannot change the answer.
+
+- *Shared is the default.* An `ir_X.glsl` with no Metal twin passes when a
+  Metal file includes `../ir_X.glsl`, and is reported `shared`. A shared file
+  fails if its twin reappears, if it includes a file that is not shared (its
+  own includes resolve in the GLSL directory), or if it uses an MSL keyword
+  as an identifier (`kernel`, `vertex`, `fragment`, `device`, `constant`,
+  `thread`, `access`). No shareable candidate does today.
+- *A twin needs a reasoned entry.* A new `twins` array in
+  `parity_allowlist.json` reuses the file's schema: `stem`, `kind`, `reason`,
+  and `follow_up` for a deferral. It is seeded with the 55 `ir_*` pairs still
+  twinned after this slice: 2 `by-design` (`ir_constants`,
+  `ir_voxel_dispatch`) and 53 `deferred` (29 that touch a resource on either
+  side, 24 resource-free). A twin with no entry fails, as does a stale entry.
+- *Growth is measured against the merge base.* A new `--against <ref>` mode,
+  run by `shader-parity.yml` the way Comment refs and Instruction size run,
+  reads the base tree's `twins`. An entry the base lacks fails unless it
+  names a blocker the parity audit confirms in the GLSL text: a resource
+  identifier the file uses, or a construct the prelude cannot spell yet (an
+  `out` or `inout` parameter, a global `const`, a struct constructor). A
+  confirmed addition is printed as a `twin added:` line for the PR's
+  acceptance evidence. Each blocker is withdrawn by the slice that teaches
+  the prelude its construct, so the admitted set only narrows.
+- *No third spelling.* No `.metal` file other than the prelude may use a GLSL
+  type name. None does today, so the baseline is zero.
+- *Stated limit.* The ratchet governs files, not functions. A helper appended
+  to an include that is already twinned is not caught.
+
+**Validators and the reading each must show.** Names are first-column names
+from the validation index; two readings have no index row and say so.
+
+| Validator | Host | Reading |
+|---|---|---|
+| Shader counterpart parity | any; CI | `python3 scripts/shader_parity_audit.py --against origin/master` is clean and reports 3 shared, 55 twins, 0 added. Its suite fails a fixture for each of: a re-twinned shared file, a shared file including a twinned one, an MSL keyword in a shared file, a GLSL type name in a `.metal` file, a twin with no entry, an added entry with no confirmable blocker |
+| (no index row) shader contract suites | any; CI `render-harness-tests.yml` | `bash scripts/tests/run_all.sh` prints `PASS` with a non-zero test count for `test_render_shape_surface_lighting.py`, `test_render_source_face_lighting.py`, `test_render_scatter_visibility.py` and `test_render_shape_receiver.py` |
+| Header conventions | any; CI | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake` passes; its scratch-consumer walker resolves the `../` includes |
+| Instruction size, Instruction refs | any; CI | `engine/render/CLAUDE.md` does not grow and cites only paths that exist |
+| Build, Render regression | macOS | `fleet-build --target IRShapeDebug` and `--target IRFogDemo`; then `python3 scripts/render-verify.py --all --against-control`: no row moves from its master control |
+| Lighting regression | macOS | `python3 scripts/light-verify.py --if-changed` is green (`ir_tonemap` is on this path) |
+| (no index row) scatter-visibility compile run | macOS | `fleet-run IRFogDemo --auto-screenshot <frames>` with `IR_PERAXIS_VISIBILITY_PREPASS=1` and `IR_PERAXIS_VISIBILITY_STATS=1` completes with no `Metal shader compile failed` line (`engine/render/src/metal/metal_pipeline.cpp:303`) |
+| (no validator owed) OpenGL side | any | `git diff --stat origin/master -- 'engine/render/src/shaders/*.glsl'` prints nothing |
+
+The extra run exists because Metal compiles a program only when its pipeline
+is created, and the loader logs nothing on success. The slice changes the text
+of 23 of the 95 top-level Metal programs. Two, the per-axis query-stats
+programs, are created only when both variables are `1`
+(`engine/prefabs/irreden/render/systems/system_trixel_to_framebuffer.hpp:1143`,
+`:853`), and no committed harness sets the second
+(`scripts/perf/surface_lighting_controls.py:66` pins it to `"0"`). Whether the
+committed manifests create the other 21 is **unverified**, so the PR's
+acceptance evidence names the run that created each of the 23.
+
+Expected yield, stated in the issue as it is: this PR deletes 41 Metal lines.
+With no GLSL change the mechanism reaches 14 pairs and 417 Metal lines (2.5%
+of the Metal tree), 8 pairs and 217 lines of them with include chains already
+closed. With GLSL edits it reaches 27 pairs, 1,786 lines and 4 of 265 commits.
+
+### The decision the spike must answer
+
+**Can a Metal kernel that is no longer written by hand keep the engine's Metal
+runtime contract at hand-written speed, and by which route?**
+
+The contract is the part no tool knows. GLSL `imageAtomicMin` (five sites) is
+a scratch buffer and an explicit resolve on Metal, bound for the 16 kernels in
+`functionUsesImageAtomicScratch`
+(`engine/render/src/metal/metal_pipeline.cpp:197`). Thread-group sizes come
+from a C++ table (`metal_pipeline.cpp:35`), with five voxel-stage kernels
+tuned apart on purpose: `(2,3,8)` on OpenGL, `(2,3,32)` on Metal
+(`metal_pipeline.cpp:56`, `engine/render/src/shaders/ir_constants.glsl:6`).
+Metal buffer indices 0 to 30 are all occupied, and samplers and images share
+one texture table (`engine/render/CLAUDE.md:95`, `:114`).
+
+The spike runs on macOS, time-boxed, and merges nothing but its capture.
+
+1. Prerequisite, filed with it: a Metal `perf_grid` capture of master recorded
+   on the spike host with `scripts/perf/perf_grid_matrix.sh`. No macOS
+   baseline exists for a head to be compared against
+   (`docs/agents/FLEET.md:218`). The capture later gates slice 5.
+2. Two kernels: one that uses no scratch (for example
+   `c_per_axis_cell_compact`) and one image-atomic kernel on the hot path
+   (for example `c_voxel_to_trixel_stage_1`).
+3. Each by both routes. Route (c): glslang and SPIRV-Cross, driven through the
+   SPIRV-Cross C++ API from a scratch tool. Route (b): the Metal entry
+   declaration kept and its body compiled from the GLSL body through the
+   prelude, with resources reaching helpers through a context struct or macros.
+4. Readings for each: whether Metal compiles it; whether
+   `python3 scripts/render-verify.py --target IRPerfGrid` stays on its
+   references; whether `scripts/perf/compare_perf_runs.py` shows the
+   frame-time cells within noise of the recorded capture; cold compile time.
+
+| Spike result | What follows |
+|---|---|
+| (c) holds on both kernels | Generated MSL for entry points. The macro slices are cancelled; the prelude retires as programs migrate |
+| (c) fails on atomics or speed, (b) holds | The shared dialect widens to bodies and kernels; the macro slices proceed |
+| Only the kernel without scratch holds | The route that passed is used everywhere except the 16 scratch kernels, which stay hand-written on Metal |
+| Neither holds | Stop at the shared includes. What stays twinned gets a content check (option a) |
+
+## What the second copy costs today
+
+| Measure | Value |
+|---|---|
+| GLSL files / lines | 178 / 17,257 |
+| Metal files / lines | 164 / 16,671 |
+| Pairs | 162: 58 `ir_*` includes, 9 `c_*_body`, 66 `c_*` kernels (32 of them Metal wrappers of twelve code lines or fewer), 29 raster bundles |
+| Code lines in the pairs, comments and blanks removed | 11,577 GLSL; 12,574 Metal |
+| Shader commits since 2026-06-01 | 283: 265 (94%) edit both dialects, 9 GLSL only, 8 Metal only, 1 only `parity_allowlist.json` |
+| Lines written in those commits | GLSL +25,252 / -12,477; Metal +22,871 / -10,520 |
+
+Three structural facts make the second copy expensive and not merely large.
+
+1. **The twin an author cannot compile merges uncompiled.** Every CI job runs
+   on Ubuntu, and cross-host smoke is "post-merge debt, never a merge gate"
+   (`docs/agents/FLEET.md:207`). Shader cold compile covers all 108 top-level
+   GLSL programs but runs on native Windows only
+   (`scripts/shader-compile-verify.py:247`); in CI the Perf gate compiles,
+   under Mesa, only the programs `IRPerfGrid` and `IRLuaPerfGrid` create.
+   Metal compiles at run time on macOS. Commit 5ec6316f5 ("fix stage-2
+   cardinal entity-id arg — uint→uvec2 breaks Windows GL compile") is that
+   failure, repaired after merge.
+2. **The drift detector is presence-only.** "It pairs files, it never compares
+   their contents" (`scripts/shader_parity_audit.py:6`).
+3. **Content drift is policed by hand-built comparators.**
+   `normalizeShaderMath` folds MSL spellings onto GLSL with regexes and
+   compares function bodies as strings
+   (`test/render/fog_cross_section_test.cpp:146`); its own comment records a
+   false pass in which both sides resolved to the same function (`:187`).
+   34 C++ test names contain "parity", and 72 of the 140 Python suites under
+   `scripts/tests/` (20.5k of 36.0k lines) name the `metal` side, folding the
+   dialect inline (`scripts/tests/test_render_cardinal_voxel_receiver.py:374`).
+
+Hidden state drifts too. Commit d9b6865ca changed two in-shader Metal samplers
+to interpolate "to match GL parity" and re-blessed 23 `macos-debug` reference
+images. `faceMicroPositionFixed` takes five parameters in GLSL and four in
+Metal (`engine/render/src/shaders/ir_iso_common.glsl:481`,
+`engine/render/src/shaders/metal/ir_iso_common.metal:437`).
+
+### What differs between the twins
+
+Each Metal statement is placed in the first tier it fits, after comments are
+stripped and code is split into statements. The near-match threshold (0.72
+token similarity) is a heuristic, so read the last two columns as estimates.
+
+| Class | Pairs | Metal code lines | Token renames | + resource plumbing | + near match | Unmatched |
+|---|---|---|---|---|---|---|
+| `ir_*` include | 58 | 5,169 | 74.7% | 84.5% | 90.6% | 9.4% |
+| `c_*_body` | 9 | 3,385 | 44.8% | 74.3% | 86.5% | 13.5% |
+| `c_*` kernel | 66 | 3,188 | 53.7% | 69.5% | 86.9% | 13.1% |
+| raster `v_` / `f_` | 29 | 832 | 40.1% | 49.1% | 60.1% | 39.9% |
+| All | 162 | 12,574 | 59.7% | 75.6% | 86.5% | 13.5% |
+
+"Token renames" folds type names, `const` against `constant`, `inline`,
+literal suffixes, `out T x` against `T& x` and the include extension.
+"Resource plumbing" adds uniform instance prefixes, resources threaded through
+helper calls, and the spelling of image, atomic and built-in calls. Of the
+8,224 Metal statements, 321 (3.9%) are logic written differently; the rest of
+the unmatched 13.5% is declarations, entry points, resource access,
+preprocessor lines and boilerplate.
+
+What survives any tool is structural. GLSL resources are globals any helper
+can name, while MSL resources are entry-point parameters that each helper
+touching one takes as an argument: 158 Metal lines declare a `constant T&` and
+232 mention `device`. `FrameDataVoxelToTrixel` is declared, hand-padded, in 13
+GLSL files and once in Metal
+(`engine/render/src/shaders/metal/ir_iso_common.metal:1090`). Metal negates
+clip `y` in its quad stages (`engine/render/CLAUDE.md:63`) and samples through
+six in-shader `constexpr sampler` declarations; raster stages match worst and
+are the smallest class, 6.6% of Metal code.
+
+### What sharing the includes reaches
+
+| Metal churn since June (added + deleted lines) | Lines | Share |
+|---|---|---|
+| `c_*` kernels | 13,673 | 40.9% |
+| `c_*_body` | 6,535 | 19.6% |
+| `ir_*` includes that touch a resource | 5,709 | 17.1% |
+| raster bundles | 3,112 | 9.3% |
+| the 29 resource-free `ir_*` pairs | 2,224 | 6.7% |
+| `ir_iso_common` | 2,138 | 6.4% |
+
+| If these had been shared | Metal lines | Dual-dialect commits needing no Metal edit |
+|---|---|---|
+| The 14 pairs that need no GLSL change | 417 | 0 of 265 |
+| All 27 shareable resource-free pairs | 1,786 | 4 of 265 |
+| Those plus `ir_iso_common` | 3,200 | 10 of 265 |
+| Every `ir_*` pair, beyond what option (e) can reach | 6,875 | 25 of 265 |
+
+So option (e), carried through its hardest step, moves "94% of shader commits
+edit both dialects" to about 90%. The 29 resource-free pairs (1,839 Metal
+lines) divide by what blocks them:
+
+| Group | Pairs | Metal lines |
+|---|---|---|
+| Shared in the first slice | 3 | 41 |
+| No GLSL change, include chain closed | 5 | 176 |
+| No GLSL change, but includes `ir_iso_common` | 3 | 148 |
+| No GLSL change, but includes the SDF libraries | 3 | 52 |
+| Needs an `out` parameter, a global constant or a struct constructor spelled for both compilers | 13 | 1,369 |
+| Deliberate divergence (`ir_constants`, `ir_voxel_dispatch`) | 2 | 53 |
+
+Ten of the 14 are identical once type names, `inline`, literal suffixes and
+the include extension are folded. Three more differ only in an include guard,
+line wrapping or the form of a local declaration, and `ir_source_face_depth`
+needs the bit-cast shims. Under that narrow fold 75.2% of the 29 pairs' Metal
+statements match their GLSL (779 of 1,036). "Closed" refers to a file's own
+`#include` lines: `ir_receiver_face` and `ir_source_face_lighting` also use
+names their includers bring in first from each backend's own `ir_iso_common`
+(`faceOutwardNormal6`, `kSourceLightingHDR`), so neither is self-contained.
+
+## How a shader reaches each compiler
+
+Both backends compile source text at run time from `<exe>/shaders/`, a copy of
+the source tree (`cmake/ir_functions.cmake:365`). Line numbers below are in
+`engine/render/src/metal/metal_pipeline.cpp` and
+`engine/render/src/opengl/opengl_shader.cpp`.
+
+| Step | OpenGL | Metal |
+|---|---|---|
+| File | the path constant in `engine/render/include/irreden/render/shader_names.hpp`, as written | derived from it: `metal/`, the file name with a `v_` or `f_` prefix dropped, `.metal` (`metal_pipeline.cpp:18`) |
+| Entry point | `void main()` | the function named after the GLSL file stem (`metal_pipeline.cpp:31`) |
+| `#include` | engine resolver; relative to the including file; each path once (`opengl_shader.cpp:19`) | a second resolver with the same rule (`metal_pipeline.cpp:220`) |
+| Compile | `glShaderSource`, compile and link when the program is created (`opengl_shader.cpp:89`) | `newLibrary(source, nullptr)` with default options when the pipeline is created (`metal_pipeline.cpp:297`); a failure logs and throws |
+| Thread-group size | `layout(local_size_*)` in the shader | the C++ table `threadgroupSizeForFunctionName` (`metal_pipeline.cpp:35`), checked by Header conventions |
+| Offline compile | none | opt-in `IRREDEN_METAL_AOT_SHADERS`, default off (`engine/render/CMakeLists.txt:156`); the metallib has no runtime consumer (`engine/render/CLAUDE.md:61`) |
+| Compiled before merge | the perf demos' programs, under Mesa | only what the author's macOS run creates |
+
+The textual `#include` rule is implemented at least eight times: the two
+resolvers above, `scripts/shader-compile-verify.py:76`,
+`cmake/run_metal_scratch_consumer_check.cmake:91`,
+`test/render/fog_surface_composition_test.cpp:32`,
+`scripts/tests/test_render_cardinal_surface_lighting.py:17`,
+`scripts/tests/test_render_shape_receiver.py:446` and
+`scripts/perf/sun_hierarchy_build_probe.py:243`, whose pattern (`:251`) cannot
+match a `../` path. Collapsing them is adjacent work that no slice here needs.
+The tree uses no SPIR-V (`engine/window/CLAUDE.md:27`), and no build file
+names glslang, SPIRV-Cross or Slang.
+
+## Options compared
+
+| | (a) Status quo + content check | (b) Shared dialect, all files | (c) Generated MSL | (e) Shared includes |
+|---|---|---|---|---|
+| Hand-written Metal removed | none | not measured; 75.6% of Metal statements already match once renames and resource plumbing are folded | nearly all 16,671 lines | 417 lines with no GLSL change; 1,786 with GLSL edits; 3,200 with `ir_iso_common` |
+| Dual-dialect commits spared, of 265 | 0 | all but entry-declaration changes (not measured) | all but deliberate per-backend code (not measured) | 0; 4; 10 |
+| New dependencies | none | none | glslang, SPIRV-Cross, an in-repo generator | none |
+| What Metal compiles | hand-written MSL | GLSL text through a prelude | generated MSL | GLSL includes through a prelude; hand-written MSL elsewhere |
+| GLSL text | unchanged | gains dialect macros | gains backend-conditional blocks | unchanged until the macro slices |
+| Errors and GPU captures | native, on hand-written code | native, through a house dialect | on generated code | native; shared files are plain GLSL |
+| Compute speed risk | none | restructured kernels may inline differently (**unverified**) | the store path of the 16 scratch kernels changes; no Metal perf gate | none for identical statements; losing `inline` is **unverified** |
+| Provable today | yes | no | no | the first slice, yes |
+
+**(a) Status quo plus a content check.** A tree-wide statement comparator with
+a per-pair count of unmatched statements that may only fall. It needs no new
+tool and would have caught the signature drift above. It removes nothing, and
+its heuristic normaliser invites false failures that get baselined away. It
+is the right guard for whatever stays twinned, and not an answer.
+
+**(b) Shared dialect for everything.** Feasible for pure code, as the tiers
+show. The cost is the resource model: every resource-touching helper needs
+macro-carried parameter lists, or a Metal context struct whose members see
+resources as bare names. The tree already keeps textures and device pointers
+in a struct (`engine/render/src/shaders/metal/c_trixel_glitch.metal:33`), but
+no Metal struct in it has a member function, so that half is **unverified**.
+It adds no tool and keeps both sides readable, at the price of a house
+dialect every author must write correctly and a reshaped Metal kernel.
+
+**(c) GLSL to SPIR-V to MSL.** The cleanest end state: authors write GLSL, a
+tool writes MSL, and "regenerate and diff" is an exact ratchet. Its costs
+(SPIRV-Cross facts are from `spirv_msl.hpp` on its main branch, read on the
+measurement date):
+
+- Two dependencies pinned by tag or hash (`CMakeLists.txt:11`), built on gcc,
+  MinGW and AppleClang (**unverified**), plus a generator of our own. The
+  engine needs entry points named after file stems, slot remaps where OpenGL's
+  separate sampler and image units meet Metal's one table (units 4 to 6
+  against textures 10 to 12,
+  `engine/prefabs/irreden/render/systems/system_lighting_to_trixel.hpp:608`),
+  and in-shader samplers (`remap_constexpr_sampler_by_binding` in the C++ API).
+- Image atomics. The header describes emulating 2D image atomics through an
+  auxiliary buffer. That is not the engine's scratch-and-resolve contract, so
+  the store path of 16 kernels changes or the GLSL grows a Metal-only path.
+  Which is cheaper is **unverified**.
+- GLSL reads `sunDepthBuf.length()` at six sites where Metal reads a header
+  word. Generated code needs a buffer-size buffer whose default index is 25,
+  in a table with no free index.
+- Every Metal program's code changes, so Metal references may move and need
+  re-blessing, which weakens the validator that would prove the migration,
+  and every suite that extracts a function from `.metal` text loses that half.
+
+**(d) Slang.** Rejected. Its README, read the same day, lists Metal as
+experimental and no OpenGL target; GLSL output is for Vulkan. The engine's
+OpenGL path consumes GLSL 4.5 text, so the route misses one of two backends.
+
+**(e) Shared `ir_*` includes.** The first slice. Its reach is limited by
+constructs with no spelling valid in both compilers: global `const` against
+`constant` (52 global constants in `ir_sun_face_query_layout.glsl`, 37 in
+`ir_glitch_common.glsl`), `out` and `inout` parameters, and struct
+construction, `T(a, b)` in GLSL and `T{a, b}` in MSL
+(`engine/render/src/shaders/ir_sun_hierarchy_bounds.glsl:11`). Each needs a
+macro in the GLSL text, which is why those slices wait for the spike.
+
+**Fallback for (e).** If the macOS run shows that Metal rejects the shared
+text, or a reference row moves, pure includes use a small in-repo generator
+that writes the Metal twin from the GLSL file. Its output is committed and CI
+checks that regeneration is byte-equal: two files, one author, an exact
+ratchet, and Metal text a reviewer on any host can read.
+
+## Migration path
+
+Each row is one PR. A named validator is cited as indexed; "Metal shader
+compile" is new and is added to the index by slice 2.
+
+| # | Slice | Gate | Validators and reading |
+|---|---|---|---|
+| 1 | Prelude, three shared includes, ratchet | none | [§ The first slice](#the-first-slice-one-pr) |
+| S | Spike report and recorded Metal `perf_grid` capture (parallel; merges only the capture) | none | The decision table above, filled in with measured cells |
+| L | Evaluate a strict GLSL front end as a CI-only lint over the 108 top-level programs, reusing `resolve_includes` (`scripts/shader-compile-verify.py:96`) (parallel) | none | Either a new index row that is green on master, or a recorded list of what the front end rejects. Whether it accepts the engine's GLSL is **unverified** |
+| 2 | Metal shader compile: a headless run that loads all 95 top-level Metal programs through the runtime resolver and `newLibrary`, then exits. It needs a device, not a render; the loader is file-local today (`engine/render/src/metal/metal_pipeline.cpp:286`) | none | New row in `docs/agents/VALIDATION-RENDER.md` and its name on the area line of `docs/agents/VALIDATION.md` (Fleet tool tests, `--only validation_index`). Reads 95 of 95 on master; a deliberately broken include reads as a failure naming the program; zero programs found is an error |
+| 3 | Share the five closed no-GLSL-change pairs: `ir_projected_face`, `ir_surface_lighting`, `ir_source_face_lighting`, `ir_canvas_image_command`, `ir_source_face_depth` (176 lines; changes the text of 71 Metal programs) | 2 | Metal shader compile 95 of 95; Render regression and Lighting regression on macOS as in slice 1; Source-face early depth; Shader counterpart parity reports 8 shared, 50 twins |
+| 4 | Macro slices, only if the spike picks (b): `out`, `inout`, global-constant and struct-constructor spellings in a GLSL-side and a Metal-side prelude, then 12 of the 13 blocked pairs and the three behind the SDF libraries, a few files per PR. First change to GLSL text | S, 2 | Shader cold compile on native Windows, all 108 within budget; Render regression on an OpenGL host and on macOS; Metal shader compile; the withdrawn blocker now fails in the parity suite |
+| 5 | `ir_iso_common`: move its two Metal-only structs out, reconcile the divergent functions, share it and the four includes behind it (`ir_glitch_common` is the 13th blocked pair) | 4, issue #1923, re-blessed OpenGL reference sets | As slice 4, plus `scripts/perf/compare_perf_runs.py` against the recorded Metal capture, and the Perf gate in CI for the GLSL side |
+| 6 | Independent of the backend question: collapse the 13 hand-padded `FrameDataVoxelToTrixel` GLSL blocks into one included declaration | none | Shader cold compile on native Windows; Render regression on an OpenGL host |
+| H | Human-cued: correct `.claude/skills/backend-parity/SKILL.md:182` | 1 | Instruction size, Instruction refs |
+
+If the spike picks (c), slices 4 and 5 give way to a sequence designed after
+it: the generator and one migrated program behind a loader that prefers the
+generated file, then programs in batches, with includes deleted last because
+generation is whole-program and `ir_iso_common.metal` has 43 direct includers.
+
+Slice 5 is the least provable step and is held to the standard applied to
+option (c). Sharing `ir_iso_common` changes the text of 68 of the 95 Metal
+programs and drops `inline` from 128 functions on their hot path, because
+`inline` is a reserved word in GLSL
+(`cmake/run_glsl_reserved_word_check.cmake:28`). It also changes GLSL text in
+the one file the tree says moves SDF-edge pixels when it grows.
+
+## Risks
+
+| Risk | What limits it |
+|---|---|
+| Metal rejects the GLSL-spelled text, or a reference row moves (**unverified** until slice 1 runs on macOS). Unsuffixed literals already compile in `engine/render/src/shaders/metal/ir_scatter_visibility.metal:5`, and `ACESFilm` is already a non-`inline` function reaching 19 Metal programs | Slice 1 is three files and 41 lines. The fallback is the committed generator |
+| A shared file is still compiled by one compiler before merge. A macOS author's shared GLSL is checked only by the Metal compiler, whose C++ rules for implicit conversions are not GLSL's; an OpenGL-host author can use an MSL keyword | The keyword rule in the ratchet; slice L for the other direction; cross-host smoke stays post-merge debt |
+| Dropping `inline`. Of the function definitions in Metal includes, 332 are `inline`, 38 `static` and 3 neither. The effect on speed, and on duplicate symbols in the opt-in metallib, is **unverified** | Runtime compilation is one translation unit per program; the metallib has no consumer; slice 5 is gated on a recorded Metal capture |
+| A Metal reference carries an address space. The tree spells 53 references `thread T&` and 9 `device T&`, helper parameters among them (`engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal:34`); an `inout` macro can spell only one | Such helpers stay twinned on a resource blocker, or take and return by value |
+| Test churn. 61 files under `test/` and `scripts/` name at least one of the 29 resource-free includes and 36 name `ir_iso_common`. A suite that opens `metal/ir_X.metal` breaks when the twin goes, and a parity comparison of a shared function compares a file with itself | `read_include` from slice 1; each sharing PR deletes the comparisons it makes vacuous |
+| The claim gate infers a backend-symmetric task from a body citing both a `.glsl` and a `.metal` file name (`scripts/fleet/fleet-state-scout:2141`). A defect in a shared include cites only a `.glsl` | Such issues carry `fleet:backend-symmetric` explicitly |
+| Open work as of the measurement date. The proof of slice 1 is a full macOS Render regression and Lighting regression run, on a GPU queue that issue #5267 reports as starving leases. The lighting epic #4961 makes edits near the first-slice files likely; PR #5135 edits `engine/render/CLAUDE.md`; issue #1923 consolidates the rounding and iso math that slice 5 reconciles; issues #5238, #3544 and #1969 are OpenGL reference sets awaiting re-bless | Slice 1 is small enough to rebase; slice 2 replaces most of the proof's cost for later slices; slice 5 is sequenced after #1923 and the re-blesses |
+
+## Open questions
+
+- **Objective wording.** The backend-parity objective requires that every
+  `ir_*` include "has an exact 1:1 counterpart" and that a `.glsl` without a
+  matching `.metal` fails CI (`docs/design/objectives/backend-parity.md:10`,
+  `:17`). A shared include has no counterpart, so adopting this design means
+  rewording both rows, for example to "is shared by both backends or has a
+  reasoned twin entry". The objective is the owner's to change.
+- **Metal compile settings.** The CMake build sets no macOS deployment target,
+  and option (c)'s choices for image atomics depend on the MSL version. Metal
+  compiles with default options; that the default enables fast math, and that
+  shared text is byte-stable under it, is **unverified**.
+- **Metal perf gate.** A recorded capture is assumed to be enough for the
+  spike and slice 5. Whether option (c) needs a standing gate first is open.
+- **A resource used but not declared.** Four includes declare no resource in
+  GLSL while their Metal twins thread one (`ir_per_axis_shadow`,
+  `ir_shape_data`, `ir_shape_shadow_receiver`, `ir_sun_geometry_storage`).
+  Their seeded entries are legal by the merge-base rule. Whether a new include
+  of that shape can always name a blocker the GLSL text confirms is open.
+- **Function growth in `ir_iso_common`.** The ratchet does not stop it. A cap
+  on its function count would, at the cost of constraining #1923.
