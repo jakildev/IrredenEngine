@@ -18,7 +18,6 @@
 #include <fstream>
 #include <optional>
 #include <string_view>
-#include <thread>
 #include <type_traits>
 #ifndef _WIN32
 #include <sys/wait.h>
@@ -121,6 +120,11 @@ class ToolSpawnTest : public testing::Test {
         std::filesystem::remove_all(m_root, error);
     }
 
+    static void drainInto(std::vector<std::string> &lines, IREngine::ToolHandle &handle) {
+        std::vector<std::string> next = handle.poll();
+        lines.insert(lines.end(), next.begin(), next.end());
+    }
+
     static std::optional<int>
     processId(const std::vector<std::string> &lines, std::string_view key) {
         for (const std::string &line : lines) {
@@ -139,11 +143,10 @@ class ToolSpawnTest : public testing::Test {
 
     static std::vector<std::string> pollUntilStubStarted(IREngine::ToolHandle &handle) {
         std::vector<std::string> lines;
-        for (int attempt = 0; attempt < 500 && !processId(lines, "child:").has_value(); ++attempt) {
-            std::vector<std::string> next = handle.poll();
-            lines.insert(lines.end(), next.begin(), next.end());
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        EXPECT_TRUE(IRTest::waitFor([&]() {
+            drainInto(lines, handle);
+            return processId(lines, "child:").has_value();
+        }));
         return lines;
     }
 
@@ -159,9 +162,7 @@ class ToolSpawnTest : public testing::Test {
     }
 
     template <typename Handle> static std::vector<std::string> runToExit(Handle &spawned) {
-        for (int attempt = 0; attempt < 100 && !spawned->exitCode().has_value(); ++attempt) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        EXPECT_TRUE(IRTest::waitFor([&]() { return spawned->exitCode().has_value(); }));
         return spawned->poll();
     }
 
@@ -215,13 +216,11 @@ TEST_F(ToolSpawnTest, PollAcrossChunks) {
     auto spawned = m_service->spawn({IREngine::ToolName::IR_BUILD, "Lines", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
     std::vector<std::string> lines;
-    for (int attempt = 0; attempt < 100 && !spawned->exitCode().has_value(); ++attempt) {
-        std::vector<std::string> next = spawned->poll();
-        lines.insert(lines.end(), next.begin(), next.end());
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    std::vector<std::string> next = spawned->poll();
-    lines.insert(lines.end(), next.begin(), next.end());
+    EXPECT_TRUE(IRTest::waitFor([&]() {
+        drainInto(lines, *spawned);
+        return spawned->exitCode().has_value();
+    }));
+    drainInto(lines, *spawned);
     EXPECT_EQ(lines, (std::vector<std::string>{"one", "two", "three"}));
     ASSERT_TRUE(spawned->exitCode().has_value());
     EXPECT_EQ(*spawned->exitCode(), 0);
@@ -231,11 +230,10 @@ TEST_F(ToolSpawnTest, KillReaps) {
     auto spawned = m_service->spawn({IREngine::ToolName::IR_BUILD, "Sleep", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
     std::vector<std::string> lines;
-    for (int attempt = 0; attempt < 100 && lines.size() < 2; ++attempt) {
-        std::vector<std::string> next = spawned->poll();
-        lines.insert(lines.end(), next.begin(), next.end());
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    EXPECT_TRUE(IRTest::waitFor([&]() {
+        drainInto(lines, *spawned);
+        return lines.size() >= 2;
+    }));
     const auto start = std::chrono::steady_clock::now();
     spawned->kill();
     EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(3));
@@ -256,12 +254,10 @@ TEST_F(ToolSpawnTest, KillReachesAGroupMemberThatIgnoresSigterm) {
     auto spawned = m_service->spawn({IREngine::ToolName::IR_BUILD, "IgnoreTerm", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
     std::vector<std::string> lines;
-    for (int attempt = 0; attempt < 500 && !processId(lines, "grandchild:").has_value();
-         ++attempt) {
-        std::vector<std::string> next = spawned->poll();
-        lines.insert(lines.end(), next.begin(), next.end());
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    EXPECT_TRUE(IRTest::waitFor([&]() {
+        drainInto(lines, *spawned);
+        return processId(lines, "grandchild:").has_value();
+    }));
     const std::optional<int> grandchild = processId(lines, "grandchild:");
     ASSERT_TRUE(grandchild.has_value());
 
@@ -283,13 +279,11 @@ TEST_F(ToolSpawnTest, TreeChildReadsEofOnStdin) {
     auto spawned = m_service->spawn({IREngine::ToolName::IR_BUILD, "Stdin", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
     std::vector<std::string> lines;
-    for (int attempt = 0; attempt < 300 && !spawned->exitCode().has_value(); ++attempt) {
-        std::vector<std::string> next = spawned->poll();
-        lines.insert(lines.end(), next.begin(), next.end());
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    std::vector<std::string> next = spawned->poll();
-    lines.insert(lines.end(), next.begin(), next.end());
+    EXPECT_TRUE(IRTest::waitFor([&]() {
+        drainInto(lines, *spawned);
+        return spawned->exitCode().has_value();
+    }));
+    drainInto(lines, *spawned);
     ASSERT_TRUE(spawned->exitCode().has_value());
     EXPECT_EQ(*spawned->exitCode(), 0);
     EXPECT_EQ(lines, (std::vector<std::string>{"eof"}));
@@ -329,10 +323,10 @@ TEST_F(ToolSpawnTest, LiveToolRefusesHandOffBeforeDrainOrLaunch) {
 TEST_F(ToolSpawnTest, BoundsOutputAndRejectsStaleHandles) {
     auto first = m_service->spawn({IREngine::ToolName::IR_BUILD, "Flood", ""});
     ASSERT_TRUE(first.has_value()) << first.error();
-    for (int attempt = 0; attempt < 200 && !first->exitCode().has_value(); ++attempt) {
+    EXPECT_TRUE(IRTest::waitFor([&]() {
         m_service->tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+        return first->exitCode().has_value();
+    }));
     ASSERT_TRUE(first->exitCode().has_value());
     EXPECT_EQ(first->poll().size(), 2048);
     EXPECT_EQ(first->droppedLines(), 10);
@@ -348,12 +342,12 @@ TEST_F(ToolSpawnTest, BoundsOutputAndRejectsStaleHandles) {
 TEST_F(ToolSpawnTest, BoundsAnUnterminatedLineAndDrainWork) {
     auto spawned = m_service->spawn({IREngine::ToolName::IR_BUILD, "LongLine", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
-    for (int attempt = 0; attempt < 200 && !spawned->exitCode().has_value(); ++attempt) {
+    EXPECT_TRUE(IRTest::waitFor([&]() {
         const auto start = std::chrono::steady_clock::now();
         m_service->tick();
         EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+        return spawned->exitCode().has_value();
+    }));
     ASSERT_TRUE(spawned->exitCode().has_value());
     EXPECT_TRUE(spawned->poll().empty());
     EXPECT_EQ(spawned->droppedLines(), 1);
@@ -362,28 +356,19 @@ TEST_F(ToolSpawnTest, BoundsAnUnterminatedLineAndDrainWork) {
 TEST_F(ToolSpawnTest, LiveRefreshesACompletedChild) {
     auto spawned = m_service->spawn({IREngine::ToolName::IR_BUILD, "Lines", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
-    for (int attempt = 0; attempt < 100 && m_service->live(); ++attempt) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    EXPECT_FALSE(m_service->live());
+    EXPECT_TRUE(IRTest::waitFor([&]() { return !m_service->live(); }));
 }
 
 TEST_F(ToolSpawnTest, PassesExactBuildArguments) {
     auto spawned = m_service->spawn({IREngine::ToolName::IR_BUILD, "Args", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
-    for (int attempt = 0; attempt < 100 && !spawned->exitCode().has_value(); ++attempt) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    EXPECT_EQ(spawned->poll(), (std::vector<std::string>{"--target", "Args"}));
+    EXPECT_EQ(runToExit(spawned), (std::vector<std::string>{"--target", "Args"}));
 }
 
 TEST_F(ToolSpawnTest, UsesRootAsCwdAndSuppliesBuildDirectory) {
     auto spawned = m_service->spawn({IREngine::ToolName::IR_BUILD, "Env", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
-    for (int attempt = 0; attempt < 100 && !spawned->exitCode().has_value(); ++attempt) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    const std::vector<std::string> lines = spawned->poll();
+    const std::vector<std::string> lines = runToExit(spawned);
     ASSERT_EQ(lines.size(), 2);
     EXPECT_EQ(
         std::filesystem::weakly_canonical(lines[0]),
@@ -410,10 +395,7 @@ TEST_F(ToolSpawnTest, ResolvesInRootSymlinksAndRemovesBuildDirectoryForEditor) {
     }
     auto spawned = m_service->spawn({IREngine::ToolName::EDITOR, "", "creations/link"});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
-    for (int attempt = 0; attempt < 100 && !spawned->exitCode().has_value(); ++attempt) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    const std::vector<std::string> lines = spawned->poll();
+    const std::vector<std::string> lines = runToExit(spawned);
     ASSERT_EQ(lines.size(), 2);
     EXPECT_EQ(
         std::filesystem::weakly_canonical(lines[0]),
@@ -437,10 +419,7 @@ TEST_F(ToolSpawnTest, RunsTheNamedEditorAndRefusesNamesOutsideTheTable) {
     EXPECT_TRUE(IREngine::editorAvailable("cursor"));
     auto spawned = m_service->spawn({IREngine::ToolName::EDITOR, "", "creations/inside", "cursor"});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
-    for (int attempt = 0; attempt < 100 && !spawned->exitCode().has_value(); ++attempt) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    const std::vector<std::string> lines = spawned->poll();
+    const std::vector<std::string> lines = runToExit(spawned);
     ASSERT_EQ(lines.size(), 2);
     EXPECT_EQ(
         std::filesystem::weakly_canonical(lines[0]),
@@ -455,10 +434,7 @@ TEST_F(ToolSpawnTest, RemovesBuildDirectoryForFolderOpener) {
 #else
     auto spawned = m_service->spawn({IREngine::ToolName::OPEN_FOLDER, "", "creations/inside"});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
-    for (int attempt = 0; attempt < 100 && !spawned->exitCode().has_value(); ++attempt) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    const std::vector<std::string> lines = spawned->poll();
+    const std::vector<std::string> lines = runToExit(spawned);
     ASSERT_EQ(lines.size(), 2);
     EXPECT_EQ(
         std::filesystem::weakly_canonical(lines[0]),
@@ -473,11 +449,10 @@ TEST_F(ToolSpawnTest, ServiceDestructionKillsTheChildTree) {
     auto spawned = service->spawn({IREngine::ToolName::IR_BUILD, "Sleep", ""});
     ASSERT_TRUE(spawned.has_value()) << spawned.error();
     std::vector<std::string> lines;
-    for (int attempt = 0; attempt < 100 && lines.size() < 2; ++attempt) {
-        std::vector<std::string> next = spawned->poll();
-        lines.insert(lines.end(), next.begin(), next.end());
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    EXPECT_TRUE(IRTest::waitFor([&]() {
+        drainInto(lines, *spawned);
+        return lines.size() >= 2;
+    }));
     const auto start = std::chrono::steady_clock::now();
     service.reset();
     EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(3));
