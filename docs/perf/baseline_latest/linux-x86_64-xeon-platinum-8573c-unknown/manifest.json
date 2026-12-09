@@ -2,10 +2,10 @@
   "target": "both",
   "matrix": "quick",
   "frames": 60,
-  "git_sha": "fa65f0004",
+  "git_sha": "1b9ae069f",
   "git_dirty": false,
-  "run_name": "fa65f0004-ci",
-  "started_at": "2026-11-23T04:11:41Z",
+  "run_name": "1b9ae069f-ci",
+  "started_at": "2026-12-09T21:41:37Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -17,13 +17,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 75.344,
+        "before": 88.041,
         "before_samples": [
-          75.713,
-          75.344,
-          75.147
+          86.912,
+          88.041,
+          90.853
         ],
-        "after": 75.147
+        "after": 88.299
       }
     },
     {
@@ -36,13 +36,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 75.183,
+        "before": 87.534,
         "before_samples": [
-          77.439,
-          75.183,
-          75.09
+          88.242,
+          87.534,
+          87.258
         ],
-        "after": 75.165
+        "after": 86.918
       }
     },
     {
@@ -55,13 +55,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 75.148,
+        "before": 88.076,
         "before_samples": [
-          75.148,
-          75.068,
-          75.699
+          87.084,
+          88.076,
+          89.302
         ],
-        "after": 76.078
+        "after": 87.509
       }
     },
     {
@@ -74,25 +74,25 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 75.155,
+        "before": 86.2,
         "before_samples": [
-          75.066,
-          75.397,
-          75.155
+          85.993,
+          87.722,
+          86.2
         ],
-        "after": 75.74
+        "after": 85.974
       }
     }
   ],
-  "finished_at": "2026-11-23T04:15:47Z",
+  "finished_at": "2026-12-09T21:45:18Z",
   "calibration": {
-    "ref_ms": 75.837,
+    "ref_ms": 88.974,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-xeon-platinum-8573c-unknown",
     "host_fingerprint": {
       "cpu": {
         "cores": 2,
-        "mhz": 3527,
+        "mhz": 3155,
         "model": "INTEL(R) XEON(R) PLATINUM 8573C",
         "threads": 4
       },
@@ -101,13 +101,13 @@
       },
       "os": {
         "distro": "Ubuntu 24.04.5 LTS",
-        "kernel": "Linux 7.0.0-1017-azure"
+        "kernel": "Linux 7.0.0-1020-azure"
       },
       "ram": {
         "gb": 15
       },
       "slug": "linux-x86_64-xeon-platinum-8573c-unknown"
     },
-    "math_sha": "90456524079e977c043353e05c2168d0511f8b69"
+    "math_sha": "d14ebefe305ea61bf0521545d1afa26c89a48d1d"
   }
 }
