@@ -11,6 +11,7 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
 #include <irreden/ir_math.hpp>
+#include "canvas_stress_state.hpp"
 #include <irreden/render/camera.hpp>
 
 // Components
@@ -130,145 +131,9 @@
 using namespace IRComponents;
 using namespace IREntity;
 using namespace IRMath;
+using namespace CanvasStress;
 
 namespace {
-
-struct CanvasStressSettings {
-    int mainGridSize_ = 5;
-    int detachedCount_ = 5;
-    float initialZoom_ = 1.0f;
-    // Base voxel-render subdivision factor (m_vrs). 0 = leave the engine default
-    // (1) untouched; > 0 forces IRRender::setVoxelRenderSubdivisions at init. The
-    // detached small/low-zoom gap class only reproduces at baseSub > 1
-    // (at baseSub == 1 effSub floors at 1 below zoom 1, so the detached canvas
-    // already rasters at sub 1 — nothing to coarsen and no gaps). Set --subdivisions 8
-    // to reproduce the gap class on the orbit-ring re-voxelize shapes.
-    int subdivisions_ = 0;
-    float cameraYaw_ = 0.0f;
-    bool spatialView_ = false;
-    float cameraElevation_ = IRMath::OrbitAngles{}.elevation_;
-    float cameraRoll_ = 0.0f;
-    bool autoRotate_ = true;
-    bool hoverCanarySession_ = false;
-    bool fullRotate_ = false;
-    bool noSpin_ = false;
-    // Diagnostic (gridspin gap isolation): freeze the GRID spin cubes at a fixed
-    // rotation (frozenPoseRad_ about each cube's own kGridSpinAxes axis) with zero
-    // self-spin, so a camera-yaw sweep varies ONLY the camera direction against a
-    // constant cube pose — the clean isolation for "which camera directions gap
-    // worst" (round-to-cell-pit vs per-axis-scatter). Off unless --frozen-pose is
-    // given (frozenPose_ stays false, frozenPoseRad_ unused); a flagless run is
-    // byte-identical.
-    bool frozenPose_ = false;
-    float frozenPoseRad_ = 0.0f;
-    bool noLighting_ = false;
-    // Solo isolation harness. Spawns exactly ONE
-    // rotated DETACHED_REVOXELIZE solid — the multi-color L-prism at its
-    // off-cardinal initialRotation — and nothing else (no floor, no main grid,
-    // no GRID spin cubes, no canary cubes, no second proof solid, no orbit
-    // ring). Discriminates cross-canvas clobber (renders alone, breaks with
-    // neighbours) from a single-canvas mode-1 chain defect (breaks alone too).
-    bool soloRevox_ = false;
-    // OFF by default: every detached canvas in the demo rides the
-    // world-placed engine default and depth-sorts against the SDF floor.
-    // Pass --screen-lock-detached (alias --screen-lock-revox) to opt
-    // them ALL into C_EntityCanvas::screenLocked_ AND keep the canaries at
-    // z = 0 — the fixed-depth overlay scene, the regression canary for the
-    // screen-locked opt-out path.
-    bool screenLockDetached_ = false;
-    // Diagnosis harness. `--only <group>[,<group>...]` spawns only the
-    // named entity groups (maingrid, gridspin, canary, revox, orbit, floor);
-    // 0 means no filter (default run, byte-identical). Several OPT-IN groups never
-    // appear in the default run: "compare" (the unified-rotation labeled
-    // side-by-side); "interpenetrate" (the per-trixel-priority depth
-    // override — `--only interpenetrate` isolates two detached units, the far one
-    // ROTATED and tagged a per-trixel tier so it renders in front of the near one,
-    // proving the carrier survives the re-voxelize MODE 1 fill);
-    // "smallzoom" (the small/low-zoom gap repro); and "orbitswap" (the
-    // per-ENTITY priority-swap companion — the far unit's C_EntityCanvas::
-    // depthPriority_ lifts it in front at tier 1).
-    //
-    // The sweep flags replace the base auto-screenshot suite with a focused capture run and force
-    // --no-auto-rotate so the swept variable is the only one moving:
-    // `--sweep-yaw <from> <to> <n>` interpolates camera yaw (radians) across n
-    // shots (brackets a rebracket threshold, e.g. 0.6→0.95 across π/4);
-    // `--sweep-frames <n> <settle>` captures n identical-camera shots `settle`
-    // frames apart so entity self-spin phase is the swept variable (octahedral
-    // corner-threshold capture).
-    std::uint32_t onlyGroups_ = 0;
-    float sweepYawFrom_ = 0.0f;
-    float sweepYawTo_ = 0.0f;
-    int sweepYawCount_ = 0;
-    vec2 sweepPanFrom_{};
-    vec2 sweepPanTo_{};
-    int sweepPanCount_ = 0;
-    int sweepFramesCount_ = 0;
-    int sweepFramesSettle_ = 0;
-    bool autoProfile_ = false;
-    int profileFrames_ = 0;
-    int profileFrameCount_ = 0;
-    // `--debug-overlay <mode>` forces a render debug overlay for the whole run
-    // (none|ao|light_level|shadow|peraxis_id|peraxis_origin|peraxis_margin|unlit|normals|receiver_position).
-    // This captures with `--debug-overlay shadow` so cast shadows read magenta
-    // and render-shadow-metric.py can classify the swiss-cheese / dithering
-    // signature. The run-global form keeps the shared
-    // AutoScreenshotShot table backend-agnostic — a per-shot overlay field is
-    // deferred to future structural-gate work. NONE leaves the live
-    // pipeline untouched, so a flagless run is byte-identical.
-    IRRender::DebugOverlayMode debugOverlay_ = IRRender::DebugOverlayMode::NONE;
-    // `--depth-probe X,Y`: each frame, read back and log the real
-    // composite depth-test value at main-framebuffer texture pixel (X,Y) —
-    // top-left origin, in framebuffer-texture space (the size logged at canvas
-    // creation), not window/screenshot pixels. Off by default; when off no probe
-    // system is registered, so a flagless run is byte-identical. Used to
-    // root-cause a detached-vs-floor depth crossing in this demo (the
-    // floating canary cube clips behind the SDF floor at high zoom).
-    bool depthProbeSet_ = false;
-    ivec2 depthProbePixel_{0, 0};
-    // `--depth-probe-assert X,Y[,tier=N]`: the composite
-    // regression guard. Two forms, both emitting a single
-    // `[depth-probe-assert] … result=PASS|FAIL` verdict line:
-    //   - `X,Y` — DEPTH-WRITE guard: PASS iff the composite stored a
-    //     non-background depth at (X,Y), i.e. the detached-canvas composite WROTE
-    //     the depth attachment there. Aim it at a texel inside a world-placed
-    //     detached solid (canonical:
-    //     `--only canary --no-spin --no-auto-rotate --depth-probe-assert 321,511`,
-    //     which the canary covers on both backends). FAILs if a future pass
-    //     disables the composite depth-write.
-    //   - `X,Y,tier=N` — per-trixel-priority TIER guard: PASS iff the
-    //     composite winner at (X,Y) decodes to tier N. This is the
-    //     positive ENABLED-path gate the per-trixel carrier needs (the
-    //     deterministic headless tier gate — byte-identity at default priority 0
-    //     cannot prove the carrier works). Canonical:
-    //     `--only interpenetrate --no-spin --no-auto-rotate --depth-probe-assert <overlap>,tier=2`,
-    //     where the far priority unit holds a fixed non-cardinal pose (MODE 1) so
-    //     the overlap reads a deterministic `tier=2`; without the tier carrier it
-    //     decodes `tier=0` and FAILs.
-    // `depthProbeAssertTier_` is -1 for the depth-write form, >= 0 for the tier
-    // form. Off by default; registers no system when unset, so a flagless run is
-    // byte-identical.
-    bool depthProbeAssertSet_ = false;
-    ivec2 depthProbeAssertPixel_{0, 0};
-    int depthProbeAssertTier_ = -1;
-    // readConfig() runs AFTER applyArgs() (it needs IREngine::init), so config
-    // values would otherwise clobber explicit CLI flags. Latch CLI intent so
-    // config only supplies defaults when the corresponding flag is absent.
-    bool initialZoomSetByCli_ = false;
-    bool autoRotateSetByCli_ = false;
-    // `--probe-assert`: run the requested opt-in group's scripted probe and exit
-    // nonzero on failure. Each of modeswitch, detach and residency owns one.
-    bool probeAssert_ = false;
-    // Set by the detach and residency probes on any failed frame.
-    bool compositeProbeFailed_ = false;
-    bool modeSwitchProbe_ = false;
-    bool modeSwitchProbeFailed_ = false;
-    bool modeSwitchCaptureProbePending_ = false;
-    IRScript::LuaScript *modeSwitchScript_ = nullptr;
-    EntityId modeSwitchEntity_ = kNullEntity;
-    // The focused GRID orbit set the --grid-capacity-probe line reports.
-    EntityId gridCapacitySet_ = kNullEntity;
-    int modeSwitchBaselineCanvasCount_ = 0;
-};
 
 // Spawn groups for --only isolation. Group placement stays derived from
 // the CONFIGURED scene (e.g. the GRID spin row's y comes from the configured
@@ -472,50 +337,27 @@ static_assert(
     "Rotated probes plus lattice rounding must clear the floor top"
 );
 
-CanvasStressSettings g_settings{};
-int g_autoWarmupFrames = 0;
-// Record-pool filler deferred to a render frame, so one running scene crosses
-// the pool's capacity after its sufficient-capacity frames were captured.
-std::function<void()> g_spawnRecordPoolFiller;
-int g_recordPoolFillerFrame = 0;
-int g_recordPoolFillerFramesSeen = 0;
-int g_autoRecordFrames = 0; // 0 = --auto-record not requested
-EntityId g_hoverCanary = IREntity::kNullEntity;
-// First moving overlapping-source caster and its undisplaced spawn point; capture
-// frames log its offset in --probe-overlapping-source-offset units.
-EntityId g_probeDriftLead = IREntity::kNullEntity;
-vec3 g_probeDriftOrigin{};
-// Raster-only sun-depth fixture: the shadowbox ray the primary probe reads and
-// the GRID casters whose canvas pixels the capture census counts.
-vec3 g_sunPrimaryProbeWorld{};
-EntityId g_lowerRayCaster = IREntity::kNullEntity;
-std::vector<EntityId> g_rayCasters;
+CanvasStressState g_state;
+
 // One static stateless emitter beside the floor; registering the particle pass
 // is what selects the raster-only sun bake.
 constexpr vec3 kParticleRasterOrigin{-40.0f, 40.0f, 0.0f};
 constexpr std::uint32_t kParticleRasterCount = 16u;
 constexpr vec3 kHoverCanaryWorldPos{0.0f, 0.0f, -48.0f};
-IRSystem::SystemId g_hoverDetectSystem = IRSystem::kNullSystemId;
-IRVideo::GuiInputEvent g_hoverCanaryMove{0, IRVideo::GuiInputEvent::Type::MOVE, ivec2(0)};
-IRVideo::GuiTestShot g_hoverCanaryShot{
-    {1.0f, vec2(0.0f), 0.0f, "hover_canary"}, &g_hoverCanaryMove, 1
-};
-IRPrefab::GuiTest::LatchState g_hoverCanaryLatch;
-std::vector<IRPrefab::GuiTest::Assertion> g_hoverCanaryAssertions;
 
 bool hoverCanaryResolved(const void *, std::string &actual) {
     const auto *hover = IRSystem::getSystemParams<IRSystem::System<IRSystem::ENTITY_HOVER_DETECT>>(
-        g_hoverDetectSystem
+        g_state.hoverDetectSystem_
     );
     actual = "hovered=" + std::to_string(hover->hoveredEntity()) +
-             " expected=" + std::to_string(g_hoverCanary);
-    return hover->hoveredEntity() == g_hoverCanary;
+             " expected=" + std::to_string(g_state.hoverCanary_);
+    return hover->hoveredEntity() == g_state.hoverCanary_;
 }
 
 void onHoverCanaryAssertFrame(int shotIndex, bool isCaptureFrame) {
-    if (g_hoverCanary != IREntity::kNullEntity) {
-        const C_HitBox2D &hitbox = IREntity::getComponent<C_HitBox2D>(g_hoverCanary);
-        g_hoverCanaryMove.screenPx_ =
+    if (g_state.hoverCanary_ != IREntity::kNullEntity) {
+        const C_HitBox2D &hitbox = IREntity::getComponent<C_HitBox2D>(g_state.hoverCanary_);
+        g_state.hoverCanaryMove_.screenPx_ =
             IRRender::worldPos3DToMouseScreenPx(kHoverCanaryWorldPos) +
             ivec2(
                 static_cast<int>(
@@ -525,21 +367,21 @@ void onHoverCanaryAssertFrame(int shotIndex, bool isCaptureFrame) {
             );
     }
     IRPrefab::GuiTest::onFrame(
-        g_hoverCanaryLatch,
+        g_state.hoverCanaryLatch_,
         shotIndex,
         isCaptureFrame,
-        g_hoverCanaryShot.render_.label_,
-        g_hoverCanaryAssertions.data(),
-        static_cast<int>(g_hoverCanaryAssertions.size())
+        g_state.hoverCanaryShot_.render_.label_,
+        g_state.hoverCanaryAssertions_.data(),
+        static_cast<int>(g_state.hoverCanaryAssertions_.size())
     );
 }
 
 bool groupEnabled(std::uint32_t group) {
-    return g_settings.onlyGroups_ == 0u || (g_settings.onlyGroups_ & group) != 0u;
+    return g_state.settings_.onlyGroups_ == 0u || (g_state.settings_.onlyGroups_ & group) != 0u;
 }
 
 bool groupRequested(std::uint32_t group) {
-    return (g_settings.onlyGroups_ & group) != 0u;
+    return (g_state.settings_.onlyGroups_ & group) != 0u;
 }
 
 struct GroupName {
@@ -613,17 +455,22 @@ std::optional<std::uint32_t> parseSpawnGroups(const std::string &list) {
 }
 
 bool requestModeSwitch(RotationMode mode) {
-    IR_ASSERT(g_settings.modeSwitchScript_ != nullptr, "Mode-switch Lua state is not initialized");
+    IR_ASSERT(
+        g_state.settings_.modeSwitchScript_ != nullptr,
+        "Mode-switch Lua state is not initialized"
+    );
     sol::protected_function function =
-        g_settings.modeSwitchScript_->lua()["IRPrefab"]["setRotationMode"];
-    sol::protected_function_result result =
-        function(IRScript::LuaEntity{g_settings.modeSwitchEntity_}, static_cast<lua_Integer>(mode));
+        g_state.settings_.modeSwitchScript_->lua()["IRPrefab"]["setRotationMode"];
+    sol::protected_function_result result = function(
+        IRScript::LuaEntity{g_state.settings_.modeSwitchEntity_},
+        static_cast<lua_Integer>(mode)
+    );
     if (result.valid()) {
         return true;
     }
     sol::error error = result;
     IR_LOG_ERROR("[modeswitch] Lua switch failed: {}", error.what());
-    g_settings.modeSwitchProbeFailed_ = true;
+    g_state.settings_.modeSwitchProbeFailed_ = true;
     return false;
 }
 
@@ -638,12 +485,13 @@ void advanceModeSwitchCapture(int shotIndex) {
     } else if (shotIndex == 2) {
         requestModeSwitch(RotationMode::GRID);
     } else if (shotIndex == 3) {
-        g_settings.modeSwitchCaptureProbePending_ = true;
+        g_state.settings_.modeSwitchCaptureProbePending_ = true;
     }
 }
 
 bool modeSwitchSetIsResidentOnMainCanvas() {
-    auto voxelSet = IREntity::getComponentOptional<C_VoxelSetNew>(g_settings.modeSwitchEntity_);
+    auto voxelSet =
+        IREntity::getComponentOptional<C_VoxelSetNew>(g_state.settings_.modeSwitchEntity_);
     return voxelSet && voxelSet.value()->numVoxels_ > 0 &&
            voxelSet.value()->canvasEntity_ == IRRender::getCanvas("main");
 }
@@ -661,29 +509,30 @@ IRSystem::SystemId createModeSwitchProbeSystem() {
         [statePtr]() {
             const int liveCanvases = IREntity::countComponents<C_DetachedCanvas>();
             if (statePtr->phase_ == 0) {
-                g_settings.modeSwitchBaselineCanvasCount_ = liveCanvases;
+                g_state.settings_.modeSwitchBaselineCanvasCount_ = liveCanvases;
                 IR_LOG_INFO("[modeswitch] canvases={}", liveCanvases);
                 requestModeSwitch(RotationMode::DETACHED);
             } else if (statePtr->phase_ == 1) {
-                g_settings.modeSwitchProbeFailed_ |=
-                    liveCanvases != g_settings.modeSwitchBaselineCanvasCount_ + 1;
+                g_state.settings_.modeSwitchProbeFailed_ |=
+                    liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ + 1;
                 requestModeSwitch(RotationMode::DETACHED_REVOXELIZE);
             } else if (statePtr->phase_ == 2) {
-                g_settings.modeSwitchProbeFailed_ |=
-                    liveCanvases != g_settings.modeSwitchBaselineCanvasCount_ + 1;
+                g_state.settings_.modeSwitchProbeFailed_ |=
+                    liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ + 1;
                 requestModeSwitch(RotationMode::GRID);
             } else if (statePtr->phase_ == 3) {
-                const bool hasOneVoxelSet =
-                    IREntity::countComponents<C_VoxelSetNew>() == 1 &&
-                    IREntity::getComponentOptional<C_VoxelSetNew>(g_settings.modeSwitchEntity_)
-                        .has_value();
-                g_settings.modeSwitchProbeFailed_ |=
-                    liveCanvases != g_settings.modeSwitchBaselineCanvasCount_ || !hasOneVoxelSet ||
-                    !modeSwitchSetIsResidentOnMainCanvas();
+                const bool hasOneVoxelSet = IREntity::countComponents<C_VoxelSetNew>() == 1 &&
+                                            IREntity::getComponentOptional<C_VoxelSetNew>(
+                                                g_state.settings_.modeSwitchEntity_
+                                            )
+                                                .has_value();
+                g_state.settings_.modeSwitchProbeFailed_ |=
+                    liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ ||
+                    !hasOneVoxelSet || !modeSwitchSetIsResidentOnMainCanvas();
                 IR_LOG_INFO(
                     "[modeswitch] canvases={} result={}",
                     liveCanvases,
-                    g_settings.modeSwitchProbeFailed_ ? "FAIL" : "PASS"
+                    g_state.settings_.modeSwitchProbeFailed_ ? "FAIL" : "PASS"
                 );
                 IRWindow::closeWindow();
             }
@@ -696,17 +545,6 @@ IRSystem::SystemId createModeSwitchProbeSystem() {
 
 // The composite-entity groups are OPT-IN only, like `compare`: none spawns in
 // the default scene, so every existing manifest shot stays byte-identical.
-// Combined shot table (base SO(3) suite + the re-voxelize framing shots),
-// built at runtime in initSystems because the re-voxelize shots' camera-iso
-// positions are derived from world positions. File-scope so it outlives the
-// game loop, per the AutoScreenshotConfig lifetime contract.
-std::vector<IRVideo::AutoScreenshotShot> g_allShots;
-
-// Generated sweep-shot labels need stable storage for the
-// AutoScreenshotShot `const char *label_` lifetime contract. Reserved to its
-// final size before any push so c_str() pointers never move.
-std::vector<std::string> g_sweepShotLabels;
-
 // SO(3) detached-canvas regression suite.
 //
 // Five shots at varying camera yaw and zoom cover the five regression checks:
@@ -759,7 +597,7 @@ spawnDetachedVoxelObject(int index, vec3 worldPos, vec3 spinAxis, float spinRate
         "detached_canvas_" + std::to_string(index),
         kCanvasSize,
         kPoolSize,
-        g_settings.screenLockDetached_
+        g_state.settings_.screenLockDetached_
     );
     // Foreground-depth acceptance: the floating canary cubes carry FOREGROUND depth
     // priority so they render fully in front of the SDF floor at every zoom and
@@ -1006,7 +844,7 @@ void spawnOrbitShape(
             carveOrbitShape(IREntity::getComponent<C_VoxelSetNew>(e), shape);
         }
         if (focused) {
-            g_settings.gridCapacitySet_ = e;
+            g_state.settings_.gridCapacitySet_ = e;
         }
         return;
     }
@@ -1027,7 +865,7 @@ void spawnOrbitShape(
         "orbit_canvas_" + std::to_string(index),
         canvasSize,
         poolSize,
-        g_settings.screenLockDetached_
+        g_state.settings_.screenLockDetached_
     );
     const EntityId solid = IREntity::createEntity(
         C_LocalTransform{vec3(0.0f)},
@@ -1102,7 +940,7 @@ void spawnPerTrixelDetachedUnit(
         IREntity::createEntity(
             C_LocalTransform{worldPos, fixedPose},
             C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
-            C_AutoSpin{kSpinAxis, g_settings.noSpin_ ? 0.0f : kDetachedSpinBaseRadPerFrame},
+            C_AutoSpin{kSpinAxis, g_state.settings_.noSpin_ ? 0.0f : kDetachedSpinBaseRadPerFrame},
             canvas
         );
         return;
@@ -1142,7 +980,7 @@ void spawnSmallZoomRepro() {
         "smallzoom_canvas",
         kCanvasSize,
         kPoolSize,
-        g_settings.screenLockDetached_
+        g_state.settings_.screenLockDetached_
     );
     IREntity::createEntity(
         C_LocalTransform{vec3(0.0f)},
@@ -1245,7 +1083,7 @@ void spawnPerEntityPriorityUnit(
         IREntity::createEntity(
             C_LocalTransform{worldPos, fixedPose},
             C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
-            C_AutoSpin{kSpinAxis, g_settings.noSpin_ ? 0.0f : kDetachedSpinBaseRadPerFrame},
+            C_AutoSpin{kSpinAxis, g_state.settings_.noSpin_ ? 0.0f : kDetachedSpinBaseRadPerFrame},
             canvas
         );
         return;
@@ -1394,18 +1232,13 @@ constexpr SharedPartFixture kSharedParts[kSharedPartCount]{
      false},
 };
 
-struct CompositeHost {
-    EntityId entity_ = kNullEntity;
-    EntityId canvas_ = kNullEntity;
-};
-
 CompositeHost
 spawnCompositeHost(const std::string &name, const C_LocalTransform &local, float yawRate) {
     C_EntityCanvas canvas = IRPrefab::EntityCanvas::createWithVoxelPool(
         name,
         kSharedCanvasSize,
         kSharedPoolSize,
-        g_settings.screenLockDetached_
+        g_state.settings_.screenLockDetached_
     );
     const EntityId host = IREntity::createEntity(
         local,
@@ -1473,7 +1306,7 @@ void spawnPartsBench(int count, bool separateCanvases, float spin) {
             "parts_bench_" + std::to_string(i),
             ivec2(64, 64),
             ivec3(14, 14, 14),
-            g_settings.screenLockDetached_
+            g_state.settings_.screenLockDetached_
         );
         IREntity::createEntity(
             C_LocalTransform{vec3(0.0f)},
@@ -1499,7 +1332,7 @@ void spawnPartsBench(int count, bool separateCanvases, float spin) {
 // `--focus-part <i>` centres part i alone on screen for the revox-face metric.
 void spawnSharedParts() {
     const IRArgs::Parser &args = IREngine::args();
-    const float spin = g_settings.noSpin_ ? 0.0f : kReVoxSpinPerFrame;
+    const float spin = g_state.settings_.noSpin_ ? 0.0f : kReVoxSpinPerFrame;
     const int benchCount = args.getInt("--parts-count");
     if (benchCount > 0) {
         spawnPartsBench(IRMath::min(benchCount, 48), args.getFlag("--separate-canvases"), spin);
@@ -1553,7 +1386,6 @@ void spawnSharedParts() {
 // transform. The probe counts, on every rendered frame, how many times each
 // leaving part is drawn; exactly once is the only passing answer.
 
-constexpr int kDetachPartCount = 3;
 // UPDATE tick each part leaves on. The middle one is requested AFTER
 // PROPAGATE_CANVAS_PARTS has posted the frame's cell groups, so the host pool
 // still lists the part when it leaves: the arm that draws it twice unless the
@@ -1568,41 +1400,14 @@ constexpr RotationMode kDetachTargets[kDetachPartCount]{
     RotationMode::GRID,
 };
 
-struct DetachPart {
-    EntityId entity_ = kNullEntity;
-    // Last span the part held in the host pool. A host still resampling it
-    // after the part left is the double draw.
-    std::size_t hostedStart_ = 0;
-    std::size_t hostedCount_ = 0;
-    int hostedFrames_ = 0;
-    int freeFrames_ = 0;
-};
-
-struct CompositeProbeState {
-    CompositeHost detachHost_{};
-    DetachPart detachParts_[kDetachPartCount]{};
-    int updateTick_ = 0;
-    int renderFrames_ = 0;
-    bool finished_ = false;
-
-    std::vector<EntityId> residents_;
-    int liveMin_ = std::numeric_limits<int>::max();
-    int liveMax_ = 0;
-    int onScreenChecks_ = 0;
-    int onScreenResidentChecks_ = 0;
-    int onScreenGridChecks_ = 0;
-};
-
-CompositeProbeState g_composite{};
-
 void spawnDetachScene() {
-    const float spin = g_settings.noSpin_ ? 0.0f : kReVoxSpinPerFrame;
-    g_composite.detachHost_ = spawnCompositeHost(
+    const float spin = g_state.settings_.noSpin_ ? 0.0f : kReVoxSpinPerFrame;
+    g_state.composite_.detachHost_ = spawnCompositeHost(
         "detach_host",
         C_LocalTransform{vec3(0.0f), IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), 0.5f)},
         spin * 0.5f
     );
-    const EntityId host = g_composite.detachHost_.entity_;
+    const EntityId host = g_state.composite_.detachHost_.entity_;
     // The body stays hosted throughout: the host canvas keeps drawing while
     // its other parts come and go.
     const EntityId body = spawnCanvasPart(
@@ -1642,13 +1447,13 @@ void spawnDetachScene() {
             spin * (1.0f + 0.5f * static_cast<float>(i))
         );
         IREntity::setParent(part, host);
-        g_composite.detachParts_[i].entity_ = part;
+        g_state.composite_.detachParts_[i].entity_ = part;
     }
 }
 
 // Structural, so staged: it lands at the requesting system's group boundary.
 void requestDetach(int partIndex) {
-    const EntityId part = g_composite.detachParts_[partIndex].entity_;
+    const EntityId part = g_state.composite_.detachParts_[partIndex].entity_;
     const RotationMode target = kDetachTargets[partIndex];
     IREntity::getEntityManager().stageStructuralChange([part, target]() {
         IRPrefab::RotationMode::setMode(part, target);
@@ -1736,7 +1541,7 @@ IRSystem::SystemId createGridCapacityProbe(IRSystem::SystemId rebuild, const std
         [statePtr]() {
             ++statePtr->tick_;
             auto voxelSet =
-                IREntity::getComponentOptional<C_VoxelSetNew>(g_settings.gridCapacitySet_);
+                IREntity::getComponentOptional<C_VoxelSetNew>(g_state.settings_.gridCapacitySet_);
             if (!voxelSet.has_value()) {
                 return;
             }
@@ -1792,10 +1597,10 @@ IRSystem::SystemId createDetachEarlyDriver() {
         "DetachProbeEarly",
         [](C_Camera &) {},
         []() {
-            ++g_composite.updateTick_;
-            if (g_composite.updateTick_ == kDetachEarlyOwnCanvasTick) {
+            ++g_state.composite_.updateTick_;
+            if (g_state.composite_.updateTick_ == kDetachEarlyOwnCanvasTick) {
                 requestDetach(0);
-            } else if (g_composite.updateTick_ == kDetachEarlyGridTick) {
+            } else if (g_state.composite_.updateTick_ == kDetachEarlyGridTick) {
                 requestDetach(2);
             }
         }
@@ -1807,7 +1612,7 @@ IRSystem::SystemId createDetachLateDriver() {
         "DetachProbeLate",
         [](C_Camera &) {},
         []() {
-            if (g_composite.updateTick_ == kDetachLateOwnCanvasTick) {
+            if (g_state.composite_.updateTick_ == kDetachLateOwnCanvasTick) {
                 requestDetach(1);
             }
         }
@@ -1820,13 +1625,13 @@ IRSystem::SystemId createDetachCensus() {
         "DetachProbeCensus",
         [](C_Camera &) {},
         []() {
-            if (g_composite.finished_) {
+            if (g_state.composite_.finished_) {
                 return;
             }
-            ++g_composite.renderFrames_;
-            const EntityId hostCanvas = g_composite.detachHost_.canvas_;
+            ++g_state.composite_.renderFrames_;
+            const EntityId hostCanvas = g_state.composite_.detachHost_.canvas_;
             for (int i = 0; i < kDetachPartCount; ++i) {
-                DetachPart &part = g_composite.detachParts_[i];
+                DetachPart &part = g_state.composite_.detachParts_[i];
                 const bool member = IRPrefab::CanvasPart::isHosted(part.entity_);
                 if (member) {
                     const C_VoxelSetNew &voxelSet =
@@ -1842,11 +1647,11 @@ IRSystem::SystemId createDetachCensus() {
                 part.freeFrames_ += standalone ? 1 : 0;
                 const int draws = (hosted ? 1 : 0) + (standalone ? 1 : 0);
                 if (draws != 1) {
-                    g_settings.compositeProbeFailed_ = true;
+                    g_state.settings_.compositeProbeFailed_ = true;
                     IR_LOG_ERROR(
                         "[detach] frame={} tick={} part={} hosted={} standalone={} draws={}",
-                        g_composite.renderFrames_,
-                        g_composite.updateTick_,
+                        g_state.composite_.renderFrames_,
+                        g_state.composite_.updateTick_,
                         i,
                         hosted,
                         standalone,
@@ -1854,20 +1659,20 @@ IRSystem::SystemId createDetachCensus() {
                     );
                 }
             }
-            if (g_composite.updateTick_ < kDetachProbeEndTick) {
+            if (g_state.composite_.updateTick_ < kDetachProbeEndTick) {
                 return;
             }
-            g_composite.finished_ = true;
+            g_state.composite_.finished_ = true;
             // Not vacuous: every part was seen hosted, then free, and ended in the
             // mode it was sent to.
             for (int i = 0; i < kDetachPartCount; ++i) {
-                const DetachPart &part = g_composite.detachParts_[i];
+                const DetachPart &part = g_state.composite_.detachParts_[i];
                 const bool landed =
                     IREntity::getComponent<C_RotationMode>(part.entity_).mode_ ==
                         kDetachTargets[i] &&
                     !IREntity::getComponentOptional<C_CanvasPart>(part.entity_).has_value();
                 if (part.hostedFrames_ == 0 || part.freeFrames_ == 0 || !landed) {
-                    g_settings.compositeProbeFailed_ = true;
+                    g_state.settings_.compositeProbeFailed_ = true;
                     IR_LOG_ERROR(
                         "[detach] part={} hosted_frames={} free_frames={} landed={}",
                         i,
@@ -1879,9 +1684,9 @@ IRSystem::SystemId createDetachCensus() {
             }
             IR_LOG_INFO(
                 "[detach] frames={} parts={} result={}",
-                g_composite.renderFrames_,
+                g_state.composite_.renderFrames_,
                 kDetachPartCount,
-                g_settings.compositeProbeFailed_ ? "FAIL" : "PASS"
+                g_state.settings_.compositeProbeFailed_ ? "FAIL" : "PASS"
             );
             IRWindow::closeWindow();
         }
@@ -1912,18 +1717,18 @@ void spawnResidencyScene() {
     IRComponents::C_CanvasResidencySettings &settings = IRPrefab::CanvasResidency::settings();
     settings.liveCanvasBudget_ = kResidencyBudget;
     settings.promotionsPerFrame_ = 2;
-    const float spin = g_settings.noSpin_ ? 0.0f : kReVoxSpinPerFrame;
+    const float spin = g_state.settings_.noSpin_ ? 0.0f : kReVoxSpinPerFrame;
     constexpr vec3 kAxes[]{
         {0.0f, 0.0f, 1.0f},
         {1.0f, 0.0f, 0.0f},
         {0.0f, 1.0f, 0.0f},
         {1.0f, 1.0f, 1.0f},
     };
-    g_composite.residents_.reserve(kResidencyEntityCount);
+    g_state.composite_.residents_.reserve(kResidencyEntityCount);
     for (int i = 0; i < kResidencyEntityCount; ++i) {
         const float along = 0.5f * residencyRowIso(i);
         const vec3 axis = kAxes[i % 4];
-        g_composite.residents_.push_back(
+        g_state.composite_.residents_.push_back(
             IREntity::createEntity(
                 C_LocalTransform{
                     vec3(-along, along, 0.0f),
@@ -1944,9 +1749,9 @@ IRSystem::SystemId createResidencyPanDriver() {
         "ResidencyProbePan",
         [](C_Camera &) {},
         []() {
-            ++g_composite.updateTick_;
+            ++g_state.composite_.updateTick_;
             const float t = IRMath::clamp(
-                static_cast<float>(g_composite.updateTick_) /
+                static_cast<float>(g_state.composite_.updateTick_) /
                     static_cast<float>(kResidencyPanTicks),
                 0.0f,
                 1.0f
@@ -1964,18 +1769,18 @@ IRSystem::SystemId createResidencyCensus() {
         "ResidencyProbeCensus",
         [](C_Camera &) {},
         []() {
-            if (g_composite.finished_) {
+            if (g_state.composite_.finished_) {
                 return;
             }
-            ++g_composite.renderFrames_;
+            ++g_state.composite_.renderFrames_;
             const int live = IRPrefab::EntityCanvas::count();
-            g_composite.liveMin_ = IRMath::min(g_composite.liveMin_, live);
-            g_composite.liveMax_ = IRMath::max(g_composite.liveMax_, live);
+            g_state.composite_.liveMin_ = IRMath::min(g_state.composite_.liveMin_, live);
+            g_state.composite_.liveMax_ = IRMath::max(g_state.composite_.liveMax_, live);
             if (live > kResidencyBudget) {
-                g_settings.compositeProbeFailed_ = true;
+                g_state.settings_.compositeProbeFailed_ = true;
                 IR_LOG_ERROR(
                     "[residency] frame={} live_canvases={} budget={}",
-                    g_composite.renderFrames_,
+                    g_state.composite_.renderFrames_,
                     live,
                     kResidencyBudget
                 );
@@ -1984,61 +1789,62 @@ IRSystem::SystemId createResidencyCensus() {
                 ivec2(IRRender::getMainCanvasSizeTrixels())
             );
             const float yaw = IRPrefab::Camera::getYaw();
-            for (const EntityId entity : g_composite.residents_) {
+            for (const EntityId entity : g_state.composite_.residents_) {
                 const vec3 world = IREntity::getComponent<C_WorldTransform>(entity).translation_;
                 if (!view.contains(IRMath::pos3DtoPos2DIsoYawed(world, yaw))) {
                     continue;
                 }
                 const bool onCanvas = ownCanvasDrew(entity);
                 const bool onGrid = mainCanvasDraws(entity);
-                ++g_composite.onScreenChecks_;
-                g_composite.onScreenResidentChecks_ += onCanvas ? 1 : 0;
-                g_composite.onScreenGridChecks_ += onGrid ? 1 : 0;
+                ++g_state.composite_.onScreenChecks_;
+                g_state.composite_.onScreenResidentChecks_ += onCanvas ? 1 : 0;
+                g_state.composite_.onScreenGridChecks_ += onGrid ? 1 : 0;
                 if ((onCanvas ? 1 : 0) + (onGrid ? 1 : 0) != 1) {
-                    g_settings.compositeProbeFailed_ = true;
+                    g_state.settings_.compositeProbeFailed_ = true;
                     IR_LOG_ERROR(
                         "[residency] frame={} entity={} on_screen canvas={} grid={}",
-                        g_composite.renderFrames_,
+                        g_state.composite_.renderFrames_,
                         entity,
                         onCanvas,
                         onGrid
                     );
                 }
             }
-            if (g_composite.updateTick_ < kResidencyPanTicks + kResidencySettleTicks) {
+            if (g_state.composite_.updateTick_ < kResidencyPanTicks + kResidencySettleTicks) {
                 return;
             }
-            g_composite.finished_ = true;
+            g_state.composite_.finished_ = true;
             // Guards against a vacuous pass: the pan must have run the policy in
             // both directions (the live count moved), reached the budget's
             // neighbourhood, and the drawn check must have had entities to check
             // in both states.
-            const bool engaged = g_composite.liveMin_ < g_composite.liveMax_ &&
-                                 g_composite.liveMax_ > 0 && g_composite.onScreenChecks_ > 0 &&
-                                 g_composite.onScreenResidentChecks_ > 0;
+            const bool engaged = g_state.composite_.liveMin_ < g_state.composite_.liveMax_ &&
+                                 g_state.composite_.liveMax_ > 0 &&
+                                 g_state.composite_.onScreenChecks_ > 0 &&
+                                 g_state.composite_.onScreenResidentChecks_ > 0;
             if (!engaged) {
-                g_settings.compositeProbeFailed_ = true;
+                g_state.settings_.compositeProbeFailed_ = true;
                 IR_LOG_ERROR(
                     "[residency] probe not engaged: live_min={} live_max={} on_screen_checks={} "
                     "on_screen_resident={}",
-                    g_composite.liveMin_,
-                    g_composite.liveMax_,
-                    g_composite.onScreenChecks_,
-                    g_composite.onScreenResidentChecks_
+                    g_state.composite_.liveMin_,
+                    g_state.composite_.liveMax_,
+                    g_state.composite_.onScreenChecks_,
+                    g_state.composite_.onScreenResidentChecks_
                 );
             }
             IR_LOG_INFO(
                 "[residency] frames={} entities={} budget={} live_min={} live_max={} "
                 "on_screen_checks={} on_screen_resident={} on_screen_grid={} result={}",
-                g_composite.renderFrames_,
+                g_state.composite_.renderFrames_,
                 kResidencyEntityCount,
                 kResidencyBudget,
-                g_composite.liveMin_,
-                g_composite.liveMax_,
-                g_composite.onScreenChecks_,
-                g_composite.onScreenResidentChecks_,
-                g_composite.onScreenGridChecks_,
-                g_settings.compositeProbeFailed_ ? "FAIL" : "PASS"
+                g_state.composite_.liveMin_,
+                g_state.composite_.liveMax_,
+                g_state.composite_.onScreenChecks_,
+                g_state.composite_.onScreenResidentChecks_,
+                g_state.composite_.onScreenGridChecks_,
+                g_state.settings_.compositeProbeFailed_ ? "FAIL" : "PASS"
             );
             IRWindow::closeWindow();
         }
@@ -2063,16 +1869,16 @@ void readConfig() {
     }
     sol::object gridSize = table["main_grid_size"];
     if (gridSize.is<int>())
-        g_settings.mainGridSize_ = gridSize.as<int>();
+        g_state.settings_.mainGridSize_ = gridSize.as<int>();
     sol::object detachedCount = table["detached_count"];
     if (detachedCount.is<int>())
-        g_settings.detachedCount_ = detachedCount.as<int>();
+        g_state.settings_.detachedCount_ = detachedCount.as<int>();
     sol::object zoom = table["initial_zoom"];
-    if (zoom.is<float>() && !g_settings.initialZoomSetByCli_)
-        g_settings.initialZoom_ = zoom.as<float>();
+    if (zoom.is<float>() && !g_state.settings_.initialZoomSetByCli_)
+        g_state.settings_.initialZoom_ = zoom.as<float>();
     sol::object autoRotate = table["auto_rotate"];
-    if (autoRotate.is<bool>() && !g_settings.autoRotateSetByCli_)
-        g_settings.autoRotate_ = autoRotate.as<bool>();
+    if (autoRotate.is<bool>() && !g_state.settings_.autoRotateSetByCli_)
+        g_state.settings_.autoRotate_ = autoRotate.as<bool>();
 }
 
 // Parse "--depth-probe-assert X,Y" (depth-write guard, tier -1) or
@@ -2083,13 +1889,13 @@ void applyDepthProbeAssert(const std::string &value) {
     int py = 0;
     int tier = -1;
     if (std::sscanf(value.c_str(), "%d,%d,tier=%d", &px, &py, &tier) == 3) {
-        g_settings.depthProbeAssertSet_ = true;
-        g_settings.depthProbeAssertPixel_ = ivec2(px, py);
-        g_settings.depthProbeAssertTier_ = tier;
+        g_state.settings_.depthProbeAssertSet_ = true;
+        g_state.settings_.depthProbeAssertPixel_ = ivec2(px, py);
+        g_state.settings_.depthProbeAssertTier_ = tier;
     } else if (std::sscanf(value.c_str(), "%d,%d", &px, &py) == 2) {
-        g_settings.depthProbeAssertSet_ = true;
-        g_settings.depthProbeAssertPixel_ = ivec2(px, py);
-        g_settings.depthProbeAssertTier_ = -1;
+        g_state.settings_.depthProbeAssertSet_ = true;
+        g_state.settings_.depthProbeAssertPixel_ = ivec2(px, py);
+        g_state.settings_.depthProbeAssertTier_ = -1;
     } else {
         IR_LOG_WARN(
             "--depth-probe-assert: expected X,Y or X,Y,tier=N (e.g. 321,511 or "
@@ -2174,16 +1980,20 @@ void registerArgs() {
         "--pivot-origin",
         "Fix camera rotation pivot at the world origin; interactive orbit switches to camera center"
     );
-    args.number("--yaw", "Initial camera yaw, radians", g_settings.cameraYaw_);
+    args.number("--yaw", "Initial camera yaw, radians", g_state.settings_.cameraYaw_);
     args.flag("--spatial-view", "Use full orthographic engine view rotation");
-    args.number("--elevation", "Spatial view elevation in radians", g_settings.cameraElevation_);
+    args.number(
+        "--elevation",
+        "Spatial view elevation in radians",
+        g_state.settings_.cameraElevation_
+    );
     args.number("--roll", "Spatial view roll in radians", 0.0f);
     args.integer(
         "--subdivisions",
         "Force base voxel-render subdivision factor (#2043 repro; needs > 1)",
-        g_settings.subdivisions_
+        g_state.settings_.subdivisions_
     );
-    args.number("--zoom", "Override the interactive initial zoom", g_settings.initialZoom_);
+    args.number("--zoom", "Override the interactive initial zoom", g_state.settings_.initialZoom_);
     args.flag("--auto-rotate", "Force camera auto-yaw on (overrides config.lua)");
     args.flag("--no-auto-rotate", "Force camera auto-yaw off (overrides config.lua)");
     args.flag(
@@ -2196,7 +2006,7 @@ void registerArgs() {
         "Freeze GRID spin cubes, detached shadowbox and rigid probes at this angle (radians) about "
         "their own axes, "
         "zero self-spin — isolates camera direction for the gap sweep",
-        g_settings.frozenPoseRad_
+        g_state.settings_.frozenPoseRad_
     );
     args.flag("--no-lighting", "Disable world lighting");
     args.flag("--no-shadows", "Disable sun shadows while retaining directional shading");
@@ -2499,51 +2309,52 @@ void registerArgs() {
     );
 }
 
-// Read the parsed flags back into g_settings after IREngine::init. The
+// Read the parsed flags back into g_state.settings_ after IREngine::init. The
 // trailing sweep latch (disable auto-yaw) must run before readConfig() so
 // config.lua can't re-enable it.
 void applyArgs() {
     IRArgs::Parser &args = IREngine::args();
-    g_settings.hoverCanarySession_ = args.getEnum("--gui-session") == "hover_canary";
-    g_settings.cameraYaw_ = args.getFloat("--yaw");
-    g_settings.spatialView_ = args.getFlag("--spatial-view");
-    g_settings.cameraElevation_ = args.getFloat("--elevation");
-    g_settings.cameraRoll_ = args.getFloat("--roll");
+    g_state.settings_.hoverCanarySession_ = args.getEnum("--gui-session") == "hover_canary";
+    g_state.settings_.cameraYaw_ = args.getFloat("--yaw");
+    g_state.settings_.spatialView_ = args.getFlag("--spatial-view");
+    g_state.settings_.cameraElevation_ = args.getFloat("--elevation");
+    g_state.settings_.cameraRoll_ = args.getFloat("--roll");
     // Force base subdivisions when requested. 0 leaves the engine
     // default (1) untouched, so a flagless run stays byte-identical.
-    g_settings.subdivisions_ = args.getInt("--subdivisions");
-    g_settings.probeAssert_ = args.getFlag("--probe-assert");
-    g_settings.initialZoom_ = args.getFloat("--zoom");
-    g_settings.initialZoomSetByCli_ = args.wasProvided("--zoom");
+    g_state.settings_.subdivisions_ = args.getInt("--subdivisions");
+    g_state.settings_.probeAssert_ = args.getFlag("--probe-assert");
+    g_state.settings_.initialZoom_ = args.getFloat("--zoom");
+    g_state.settings_.initialZoomSetByCli_ = args.wasProvided("--zoom");
     if (args.wasProvided("--auto-rotate")) {
-        g_settings.autoRotate_ = true;
-        g_settings.autoRotateSetByCli_ = true;
+        g_state.settings_.autoRotate_ = true;
+        g_state.settings_.autoRotateSetByCli_ = true;
     }
     if (args.wasProvided("--no-auto-rotate")) {
-        g_settings.autoRotate_ = false;
-        g_settings.autoRotateSetByCli_ = true;
+        g_state.settings_.autoRotate_ = false;
+        g_state.settings_.autoRotateSetByCli_ = true;
     }
-    g_settings.fullRotate_ = args.getFlag("--full-rotate");
-    g_settings.noSpin_ = args.getFlag("--no-spin");
+    g_state.settings_.fullRotate_ = args.getFlag("--full-rotate");
+    g_state.settings_.noSpin_ = args.getFlag("--no-spin");
     if (args.wasProvided("--frozen-pose")) {
-        g_settings.frozenPose_ = true;
-        g_settings.frozenPoseRad_ = args.getFloat("--frozen-pose");
+        g_state.settings_.frozenPose_ = true;
+        g_state.settings_.frozenPoseRad_ = args.getFloat("--frozen-pose");
     }
-    g_settings.noLighting_ = args.getFlag("--no-lighting");
+    g_state.settings_.noLighting_ = args.getFlag("--no-lighting");
     if (args.getFlag("--screen-lock-detached") || args.getFlag("--screen-lock-revox")) {
-        g_settings.screenLockDetached_ = true;
+        g_state.settings_.screenLockDetached_ = true;
     }
     if (args.getFlag("--solo-revox")) {
-        g_settings.soloRevox_ = true;
+        g_state.settings_.soloRevox_ = true;
         // The solo harness spawns no floor to depth-sort against, and its
         // committed reference crops are of the screen-locked overlay path —
         // keep the lone L-prism screen-locked rather than inheriting the
         // world-placed default.
-        g_settings.screenLockDetached_ = true;
+        g_state.settings_.screenLockDetached_ = true;
     }
-    g_settings.modeSwitchProbe_ = g_settings.probeAssert_ && groupRequested(kGroupModeSwitch);
+    g_state.settings_.modeSwitchProbe_ =
+        g_state.settings_.probeAssert_ && groupRequested(kGroupModeSwitch);
     IR_ASSERT(
-        !g_settings.probeAssert_ || groupRequested(kGroupModeSwitch) ||
+        !g_state.settings_.probeAssert_ || groupRequested(kGroupModeSwitch) ||
             groupRequested(kGroupDetach) || groupRequested(kGroupResidency),
         "--probe-assert requires --only modeswitch, detach or residency"
     );
@@ -2555,13 +2366,14 @@ void applyArgs() {
         groupRequested(kGroupResidency)) {
         // The composite fixtures are framed for a fixed camera: the shots are
         // references, the residency pan runs along the screen-horizontal.
-        g_settings.autoRotate_ = false;
-        g_settings.autoRotateSetByCli_ = true;
+        g_state.settings_.autoRotate_ = false;
+        g_state.settings_.autoRotateSetByCli_ = true;
     }
-    g_settings.profileFrames_ = args.getInt("--profile-frames");
-    g_settings.autoProfile_ = args.getFlag("--auto-profile") || g_settings.profileFrames_ > 0;
+    g_state.settings_.profileFrames_ = args.getInt("--profile-frames");
+    g_state.settings_.autoProfile_ =
+        args.getFlag("--auto-profile") || g_state.settings_.profileFrames_ > 0;
     if (args.wasProvided("--debug-overlay")) {
-        g_settings.debugOverlay_ =
+        g_state.settings_.debugOverlay_ =
             IRRender::debugOverlayModeFromString(args.getEnum("--debug-overlay").c_str());
     }
     if (args.wasProvided("--depth-probe")) {
@@ -2571,8 +2383,8 @@ void applyArgs() {
                 pixel,
                 "--depth-probe"
             )) {
-            g_settings.depthProbeSet_ = true;
-            g_settings.depthProbePixel_ = pixel;
+            g_state.settings_.depthProbeSet_ = true;
+            g_state.settings_.depthProbePixel_ = pixel;
         }
     }
     if (args.wasProvided("--depth-probe-assert")) {
@@ -2580,28 +2392,28 @@ void applyArgs() {
     }
     if (args.wasProvided("--sweep-yaw")) {
         const std::vector<float> &v = args.getFloats("--sweep-yaw");
-        g_settings.sweepYawFrom_ = v[0];
-        g_settings.sweepYawTo_ = v[1];
-        g_settings.sweepYawCount_ = static_cast<int>(v[2]);
+        g_state.settings_.sweepYawFrom_ = v[0];
+        g_state.settings_.sweepYawTo_ = v[1];
+        g_state.settings_.sweepYawCount_ = static_cast<int>(v[2]);
     }
     if (args.wasProvided("--sweep-pan")) {
         const auto &v = args.getFloats("--sweep-pan");
-        g_settings.sweepPanFrom_ = vec2(v[0], v[1]);
-        g_settings.sweepPanTo_ = vec2(v[2], v[3]);
-        g_settings.sweepPanCount_ = static_cast<int>(v[4]);
+        g_state.settings_.sweepPanFrom_ = vec2(v[0], v[1]);
+        g_state.settings_.sweepPanTo_ = vec2(v[2], v[3]);
+        g_state.settings_.sweepPanCount_ = static_cast<int>(v[4]);
     }
     if (args.wasProvided("--sweep-frames")) {
         const std::vector<float> &v = args.getFloats("--sweep-frames");
-        g_settings.sweepFramesCount_ = static_cast<int>(v[0]);
-        g_settings.sweepFramesSettle_ = static_cast<int>(v[1]);
+        g_state.settings_.sweepFramesCount_ = static_cast<int>(v[0]);
+        g_state.settings_.sweepFramesSettle_ = static_cast<int>(v[1]);
     }
-    if (g_settings.sweepYawCount_ > 0 || g_settings.sweepFramesCount_ > 0 ||
-        g_settings.sweepPanCount_ > 0) {
+    if (g_state.settings_.sweepYawCount_ > 0 || g_state.settings_.sweepFramesCount_ > 0 ||
+        g_state.settings_.sweepPanCount_ > 0) {
         // Sweep captures isolate one moving variable; continuous camera auto-yaw
         // would otherwise drift the pose during the settle frames and confound
         // the sweep.
-        g_settings.autoRotate_ = false;
-        g_settings.autoRotateSetByCli_ = true;
+        g_state.settings_.autoRotate_ = false;
+        g_state.settings_.autoRotateSetByCli_ = true;
     }
 }
 
@@ -2611,13 +2423,13 @@ void applyArgs() {
 // main-canvas pixels each fixture caster rasterized, so a lost depth is
 // attributed to the sun map rather than to a culled caster. Stalls the GPU.
 void logSunPrimaryProbe(int shotIndex) {
-    const auto probe = IRPrefab::SunShadow::readPrimaryDepthProbe(g_sunPrimaryProbeWorld);
+    const auto probe = IRPrefab::SunShadow::readPrimaryDepthProbe(g_state.sunPrimaryProbeWorld_);
     // The floor receiver on the probe ray selects its cascade by iso depth
     // against the split; log both so a capture witnesses which cascade it read.
     const vec3 toSun = IRRender::getSunDirection();
     const float floorTop = kFloorZ - kFloorThickness * 0.5f;
-    const vec3 floorReceiver =
-        g_sunPrimaryProbeWorld - toSun * ((floorTop - g_sunPrimaryProbeWorld.z) / -toSun.z);
+    const vec3 floorReceiver = g_state.sunPrimaryProbeWorld_ -
+                               toSun * ((floorTop - g_state.sunPrimaryProbeWorld_.z) / -toSun.z);
     IR_LOG_INFO(
         "SUN-PRIMARY-PROBE shot={} active={} route={} face_records={} second_depth={} "
         "world=({},{},{}) sun_uvz=({:.6g},{:.6g},{:.6g}) receiver=({:.6g},{:.6g},{:.6g}) "
@@ -2627,9 +2439,9 @@ void logSunPrimaryProbe(int shotIndex) {
         probe.finiteCoverage_ ? "finite" : "raster",
         probe.faceRecords_,
         probe.secondDepth_,
-        g_sunPrimaryProbeWorld.x,
-        g_sunPrimaryProbeWorld.y,
-        g_sunPrimaryProbeWorld.z,
+        g_state.sunPrimaryProbeWorld_.x,
+        g_state.sunPrimaryProbeWorld_.y,
+        g_state.sunPrimaryProbeWorld_.z,
         probe.sunUVZ_.x,
         probe.sunUVZ_.y,
         probe.sunUVZ_.z,
@@ -2658,8 +2470,8 @@ void logSunPrimaryProbe(int shotIndex) {
             depth(texel.second_)
         );
     }
-    std::vector<EntityId> tracked{g_lowerRayCaster};
-    tracked.insert(tracked.end(), g_rayCasters.begin(), g_rayCasters.end());
+    std::vector<EntityId> tracked{g_state.lowerRayCaster_};
+    tracked.insert(tracked.end(), g_state.rayCasters_.begin(), g_state.rayCasters_.end());
     const auto census = IRPrefab::SunShadow::readCasterPixelCensus(tracked);
     std::string rayCounts;
     for (std::size_t caster = 1; caster < census.counts_.size(); ++caster) {
@@ -2708,28 +2520,28 @@ int main(int argc, char **argv) {
         if (!groups) {
             return 2;
         }
-        g_settings.onlyGroups_ |= *groups;
+        g_state.settings_.onlyGroups_ |= *groups;
     }
     IREngine::init(argv[0]);
     applyArgs();
-    g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
-    g_autoRecordFrames = IREngine::args().autoRecordFrames();
+    g_state.autoWarmupFrames_ = IREngine::args().autoScreenshotWarmupFrames();
+    g_state.autoRecordFrames_ = IREngine::args().autoRecordFrames();
     readConfig();
     std::unique_ptr<IRScript::LuaScript> modeSwitchScript;
     if (groupRequested(kGroupModeSwitch)) {
         modeSwitchScript = std::make_unique<IRScript::LuaScript>();
         modeSwitchScript->bindLuaDrivenEcs();
-        g_settings.modeSwitchScript_ = modeSwitchScript.get();
+        g_state.settings_.modeSwitchScript_ = modeSwitchScript.get();
     }
-    if (g_settings.hoverCanarySession_) {
-        g_settings.onlyGroups_ = kGroupCanary;
-        g_settings.detachedCount_ = 1;
-        g_settings.autoRotate_ = false;
-        g_settings.autoRotateSetByCli_ = true;
-        g_settings.noSpin_ = true;
-        g_settings.initialZoom_ = 1.0f;
+    if (g_state.settings_.hoverCanarySession_) {
+        g_state.settings_.onlyGroups_ = kGroupCanary;
+        g_state.settings_.detachedCount_ = 1;
+        g_state.settings_.autoRotate_ = false;
+        g_state.settings_.autoRotateSetByCli_ = true;
+        g_state.settings_.noSpin_ = true;
+        g_state.settings_.initialZoom_ = 1.0f;
     }
-    if (g_settings.autoProfile_) {
+    if (g_state.settings_.autoProfile_) {
         IREngine::enableFrameTiming(true);
         IRRender::gpuStageTiming().enabled_ = !IREngine::args().getFlag("--no-stage-timing");
     }
@@ -2744,17 +2556,17 @@ int main(int argc, char **argv) {
     }
 
     IRRender::setCameraPosition2DIso(vec2(0.0f, 0.0f));
-    if (g_settings.spatialView_) {
+    if (g_state.settings_.spatialView_) {
         IRPrefab::Camera::setZoomContinuous(true);
     }
-    IRRender::setCameraZoom(g_settings.initialZoom_);
-    IRPrefab::Camera::setYaw(g_settings.cameraYaw_);
-    if (g_settings.spatialView_) {
+    IRRender::setCameraZoom(g_state.settings_.initialZoom_);
+    IRPrefab::Camera::setYaw(g_state.settings_.cameraYaw_);
+    if (g_state.settings_.spatialView_) {
         IRPrefab::Camera::setSpatialViewEnabled(true);
         IRPrefab::Camera::setOrbitAngles(
-            g_settings.cameraYaw_,
-            g_settings.cameraElevation_,
-            g_settings.cameraRoll_
+            g_state.settings_.cameraYaw_,
+            g_state.settings_.cameraElevation_,
+            g_state.settings_.cameraRoll_
         );
     }
     if (IREngine::args().getFlag("--pivot-origin")) {
@@ -2763,25 +2575,27 @@ int main(int argc, char **argv) {
 
     // Force base subdivisions when requested (--subdivisions N). 0
     // leaves the engine default (1) so a flagless run stays byte-identical.
-    if (g_settings.subdivisions_ > 0) {
-        IRRender::setVoxelRenderSubdivisions(g_settings.subdivisions_);
+    if (g_state.settings_.subdivisions_ > 0) {
+        IRRender::setVoxelRenderSubdivisions(g_state.settings_.subdivisions_);
     }
 
     // Force the requested debug overlay for the whole run.
     // NONE (the default) is a no-op so a flagless run stays byte-identical.
-    if (g_settings.debugOverlay_ != IRRender::DebugOverlayMode::NONE) {
-        IRRender::setDebugOverlay(g_settings.debugOverlay_);
+    if (g_state.settings_.debugOverlay_ != IRRender::DebugOverlayMode::NONE) {
+        IRRender::setDebugOverlay(g_state.settings_.debugOverlay_);
     }
 
     IREngine::gameLoop();
-    return (g_settings.modeSwitchProbeFailed_ || g_settings.compositeProbeFailed_) ? 1 : 0;
+    return (g_state.settings_.modeSwitchProbeFailed_ || g_state.settings_.compositeProbeFailed_)
+               ? 1
+               : 0;
 }
 
 void initSystems() {
     const bool compositeGroups = groupRequested(kGroupSharedParts) ||
                                  groupRequested(kGroupDetach) || groupRequested(kGroupResidency);
-    const bool detachProbe = g_settings.probeAssert_ && groupRequested(kGroupDetach);
-    const bool residencyProbe = g_settings.probeAssert_ && groupRequested(kGroupResidency);
+    const bool detachProbe = g_state.settings_.probeAssert_ && groupRequested(kGroupDetach);
+    const bool residencyProbe = g_state.settings_.probeAssert_ && groupRequested(kGroupResidency);
     std::list<IRSystem::SystemId> updatePipeline;
     // Mode switches are structural and land at the requesting system's group
     // boundary. Requested from the head of UPDATE, the transform chain below
@@ -2848,28 +2662,28 @@ void initSystems() {
         updatePipeline.push_back(createDetachLateDriver());
     }
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
-    if (g_settings.modeSwitchProbe_) {
+    if (g_state.settings_.modeSwitchProbe_) {
         IRSystem::appendToPipeline(IRTime::Events::UPDATE, createModeSwitchProbeSystem());
     }
     const IRSystem::SystemId hitboxMouse = IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST>();
-    g_hoverDetectSystem = IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>();
+    g_state.hoverDetectSystem_ = IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>();
     IRSystem::registerPipeline(
         IRTime::Events::INPUT,
         {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
          IRSystem::System<IRSystem::CAMERA_SCROLL_ZOOM>::create(),
          hitboxMouse,
-         g_hoverDetectSystem}
+         g_state.hoverDetectSystem_}
     );
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
 
-    if (g_settings.autoRotate_) {
+    if (g_state.settings_.autoRotate_) {
         renderPipeline.push_back(
             IRSystem::createSystem<IRSystem::AUTO_YAW_ROTATE>(kYawDeltaPerFrame)
         );
     }
 
-    if (g_settings.fullRotate_) {
+    if (g_state.settings_.fullRotate_) {
         // SO(3) camera driver — composes per-frame X/Y/Z spins into the
         // camera's C_LocalTransform.rotation_ via setRotationQuat. C_Camera
         // anchors the singleton tick; GRID canvases see only the Z-component
@@ -2898,7 +2712,7 @@ void initSystems() {
         );
     }
 
-    if (!g_settings.noLighting_) {
+    if (!g_state.settings_.noLighting_) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>());
     }
     const auto voxelStage = IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>();
@@ -2915,7 +2729,7 @@ void initSystems() {
     } else {
         renderPipeline.push_back(voxelStage);
     }
-    if (!g_settings.noLighting_) {
+    if (!g_state.settings_.noLighting_) {
         // SDF floor pass — runs after the voxel raster and before the lighting/
         // shadow passes so the floor is in `trixelDistances` when BAKE_SUN_SHADOW_MAP
         // projects the GRID casters' shadows onto it.
@@ -2953,7 +2767,7 @@ void initSystems() {
     // compare_* shots capture them; a screen-locked overlay would paint every
     // shot and break the so3_* canary. C_Camera anchors the singleton tick; the
     // draw runs in beginTick (once per frame).
-    if (!g_settings.soloRevox_ && groupRequested(kGroupCompare)) {
+    if (!g_state.settings_.soloRevox_ && groupRequested(kGroupCompare)) {
         renderPipeline.push_back(
             IRSystem::createSystem<C_Camera>(
                 "CompareRegionLabels",
@@ -2973,7 +2787,7 @@ void initSystems() {
                         ivec2(IRMath::floor(IRRender::getEffectiveCameraIso() * subF));
                     for (int i = 0; i < 3; ++i) {
                         const vec2 iso = IRRender::projectWorldToView(
-                            compareCellWorld(i, g_settings.spatialView_)
+                            compareCellWorld(i, g_state.settings_.spatialView_)
                         );
                         const ivec2 cellTrixel =
                             originOffset + cameraTerm + IRMath::roundVec(iso * subF);
@@ -3010,8 +2824,8 @@ void initSystems() {
     // Composite-depth probe — registered only with --depth-probe so a
     // flagless run adds no system. Runs last (after the framebuffer composite is
     // complete) and logs the depth-test winner at the requested pixel each frame.
-    if (g_settings.depthProbeSet_) {
-        const ivec2 probePixel = g_settings.depthProbePixel_;
+    if (g_state.settings_.depthProbeSet_) {
+        const ivec2 probePixel = g_state.settings_.depthProbePixel_;
         renderPipeline.push_back(
             IRSystem::createSystem<C_Camera>(
                 "DepthProbe",
@@ -3027,9 +2841,9 @@ void initSystems() {
     // future pass that disables the detached-canvas composite depth-write);
     // tier >= 0 is the per-trixel-priority tier guard (catches a future pass
     // that drops the carrier so the priority solid loses the depth contest).
-    if (g_settings.depthProbeAssertSet_) {
-        const ivec2 assertPixel = g_settings.depthProbeAssertPixel_;
-        const int assertTier = g_settings.depthProbeAssertTier_;
+    if (g_state.settings_.depthProbeAssertSet_) {
+        const ivec2 assertPixel = g_state.settings_.depthProbeAssertPixel_;
+        const int assertTier = g_state.settings_.depthProbeAssertTier_;
         renderPipeline.push_back(
             IRSystem::createSystem<C_Camera>(
                 "DepthProbeAssert",
@@ -3045,16 +2859,16 @@ void initSystems() {
         );
     }
 
-    if (g_autoWarmupFrames > 0 && g_settings.hoverCanarySession_) {
+    if (g_state.autoWarmupFrames_ > 0 && g_state.settings_.hoverCanarySession_) {
         IRVideo::GuiTestConfig cfg{};
-        cfg.warmupFrames_ = g_autoWarmupFrames;
+        cfg.warmupFrames_ = g_state.autoWarmupFrames_;
         cfg.settleFrames_ = 4;
-        cfg.shots_ = &g_hoverCanaryShot;
+        cfg.shots_ = &g_state.hoverCanaryShot_;
         cfg.numShots_ = 1;
         cfg.onAssertFrame_ = &onHoverCanaryAssertFrame;
         renderPipeline.push_back(IRVideo::createGuiTestSystem(cfg));
     }
-    if (g_autoWarmupFrames > 0 && !g_settings.hoverCanarySession_) {
+    if (g_state.autoWarmupFrames_ > 0 && !g_state.settings_.hoverCanarySession_) {
         int settleFrames = 60;
         if (groupRequested(kGroupModeSwitch)) {
             constexpr IRVideo::AutoScreenshotShot kModeSwitchShots[]{
@@ -3063,58 +2877,68 @@ void initSystems() {
                 {2.0f, vec2(0.0f), 0.0f, "modeswitch_revox"},
                 {2.0f, vec2(0.0f), 0.0f, "modeswitch_grid_return"},
             };
-            g_allShots.assign(
+            g_state.allShots_.assign(
                 kModeSwitchShots,
                 kModeSwitchShots + sizeof(kModeSwitchShots) / sizeof(kModeSwitchShots[0])
             );
             settleFrames = 60;
         } else if (
-            g_settings.sweepYawCount_ > 0 || g_settings.sweepFramesCount_ > 0 ||
-            g_settings.sweepPanCount_ > 0
+            g_state.settings_.sweepYawCount_ > 0 || g_state.settings_.sweepFramesCount_ > 0 ||
+            g_state.settings_.sweepPanCount_ > 0
         ) {
             // Sweep mode: a focused diagnostic capture REPLACES the base
             // suite — the swept variable (camera yaw, or entity spin phase via
             // inter-shot settle frames) should be the only thing changing.
-            const int totalSweepShots = IRMath::max(g_settings.sweepYawCount_, 0) +
-                                        IRMath::max(g_settings.sweepFramesCount_, 0) +
-                                        IRMath::max(g_settings.sweepPanCount_, 0);
-            g_sweepShotLabels.reserve(totalSweepShots);
-            for (int i = 0; i < g_settings.sweepYawCount_; ++i) {
-                const float t =
-                    g_settings.sweepYawCount_ > 1
-                        ? static_cast<float>(i) / static_cast<float>(g_settings.sweepYawCount_ - 1)
-                        : 0.0f;
-                const float yaw = g_settings.sweepYawFrom_ +
-                                  t * (g_settings.sweepYawTo_ - g_settings.sweepYawFrom_);
-                g_sweepShotLabels.push_back("sweep_yaw_" + std::to_string(i));
-                g_allShots.push_back({1.0f, vec2(0.0f), yaw, g_sweepShotLabels.back().c_str()});
-            }
-            for (int i = 0; i < g_settings.sweepPanCount_; ++i) {
-                const float t = g_settings.sweepPanCount_ > 1
-                                    ? static_cast<float>(i) / (g_settings.sweepPanCount_ - 1)
+            const int totalSweepShots = IRMath::max(g_state.settings_.sweepYawCount_, 0) +
+                                        IRMath::max(g_state.settings_.sweepFramesCount_, 0) +
+                                        IRMath::max(g_state.settings_.sweepPanCount_, 0);
+            g_state.sweepShotLabels_.reserve(totalSweepShots);
+            for (int i = 0; i < g_state.settings_.sweepYawCount_; ++i) {
+                const float t = g_state.settings_.sweepYawCount_ > 1
+                                    ? static_cast<float>(i) /
+                                          static_cast<float>(g_state.settings_.sweepYawCount_ - 1)
                                     : 0.0f;
-                const vec2 cameraIso = g_settings.sweepPanFrom_ +
-                                       t * (g_settings.sweepPanTo_ - g_settings.sweepPanFrom_);
-                g_sweepShotLabels.push_back("sweep_pan_" + std::to_string(i));
-                g_allShots.push_back(
-                    {1.0f, cameraIso, g_settings.cameraYaw_, g_sweepShotLabels.back().c_str()}
+                const float yaw =
+                    g_state.settings_.sweepYawFrom_ +
+                    t * (g_state.settings_.sweepYawTo_ - g_state.settings_.sweepYawFrom_);
+                g_state.sweepShotLabels_.push_back("sweep_yaw_" + std::to_string(i));
+                g_state.allShots_.push_back(
+                    {1.0f, vec2(0.0f), yaw, g_state.sweepShotLabels_.back().c_str()}
                 );
             }
-            for (int i = 0; i < g_settings.sweepFramesCount_; ++i) {
-                g_sweepShotLabels.push_back("sweep_frame_" + std::to_string(i));
-                g_allShots.push_back(
-                    {1.0f, vec2(0.0f), g_settings.cameraYaw_, g_sweepShotLabels.back().c_str()}
+            for (int i = 0; i < g_state.settings_.sweepPanCount_; ++i) {
+                const float t = g_state.settings_.sweepPanCount_ > 1
+                                    ? static_cast<float>(i) / (g_state.settings_.sweepPanCount_ - 1)
+                                    : 0.0f;
+                const vec2 cameraIso =
+                    g_state.settings_.sweepPanFrom_ +
+                    t * (g_state.settings_.sweepPanTo_ - g_state.settings_.sweepPanFrom_);
+                g_state.sweepShotLabels_.push_back("sweep_pan_" + std::to_string(i));
+                g_state.allShots_.push_back(
+                    {1.0f,
+                     cameraIso,
+                     g_state.settings_.cameraYaw_,
+                     g_state.sweepShotLabels_.back().c_str()}
                 );
             }
-            if (g_settings.sweepFramesSettle_ > 0) {
-                settleFrames = g_settings.sweepFramesSettle_;
+            for (int i = 0; i < g_state.settings_.sweepFramesCount_; ++i) {
+                g_state.sweepShotLabels_.push_back("sweep_frame_" + std::to_string(i));
+                g_state.allShots_.push_back(
+                    {1.0f,
+                     vec2(0.0f),
+                     g_state.settings_.cameraYaw_,
+                     g_state.sweepShotLabels_.back().c_str()}
+                );
             }
-            for (auto &shot : g_allShots) {
-                if (g_settings.initialZoomSetByCli_) {
-                    shot.zoom_ = g_settings.initialZoom_;
+            if (g_state.settings_.sweepFramesSettle_ > 0) {
+                settleFrames = g_state.settings_.sweepFramesSettle_;
+            }
+            for (auto &shot : g_state.allShots_) {
+                if (g_state.settings_.initialZoomSetByCli_) {
+                    shot.zoom_ = g_state.settings_.initialZoom_;
                 }
                 if (IREngine::args().wasProvided("--camera-iso") &&
-                    g_settings.sweepPanCount_ == 0) {
+                    g_state.settings_.sweepPanCount_ == 0) {
                     const auto &offset = IREngine::args().getFloats("--camera-iso");
                     shot.cameraIso_ = vec2(offset[0], offset[1]);
                 }
@@ -3122,8 +2946,8 @@ void initSystems() {
         } else if (groupRequested(kGroupImpulse)) {
             // Angular-impulse capture REPLACES the base suite: the shot spacing
             // is the measurement (see kImpulseKickTick).
-            g_allShots.push_back({kImpulseZoom, vec2(0.0f), 0.0f, "impulse_midspin"});
-            g_allShots.push_back({kImpulseZoom, vec2(0.0f), 0.0f, "impulse_settled"});
+            g_state.allShots_.push_back({kImpulseZoom, vec2(0.0f), 0.0f, "impulse_midspin"});
+            g_state.allShots_.push_back({kImpulseZoom, vec2(0.0f), 0.0f, "impulse_settled"});
             settleFrames = kImpulseSettleFrames;
         } else if (groupRequested(kGroupDetach)) {
             // One pose, three ways of drawing it: every part hosted, two on
@@ -3134,7 +2958,7 @@ void initSystems() {
                 {3.0f, vec2(0.0f), 0.0f, "detach_own_canvas"},
                 {3.0f, vec2(0.0f), 0.0f, "detach_grid"},
             };
-            g_allShots.assign(
+            g_state.allShots_.assign(
                 kDetachShots,
                 kDetachShots + sizeof(kDetachShots) / sizeof(kDetachShots[0])
             );
@@ -3148,7 +2972,7 @@ void initSystems() {
                 {2.5f, vec2(0.0f), 0.0f, "sharedparts_spin_b"},
                 {2.5f, vec2(0.0f), IRMath::kPi / 6.0f, "sharedparts_yaw"},
             };
-            g_allShots.assign(
+            g_state.allShots_.assign(
                 kSharedPartsShots,
                 kSharedPartsShots + sizeof(kSharedPartsShots) / sizeof(kSharedPartsShots[0])
             );
@@ -3160,15 +2984,15 @@ void initSystems() {
             // camera (0,0). The re-voxelize solids sit on the screen-center column
             // (z-separated) and read large there; the solids' own auto-spin supplies
             // the rotation. Zoom 1 frames both; the wide shot gives full context.
-            g_allShots.assign(kShots, kShots + sizeof(kShots) / sizeof(kShots[0]));
-            g_allShots.push_back({1.0f, vec2(0.0f), 0.0f, "revoxelize_solids"});
+            g_state.allShots_.assign(kShots, kShots + sizeof(kShots) / sizeof(kShots[0]));
+            g_state.allShots_.push_back({1.0f, vec2(0.0f), 0.0f, "revoxelize_solids"});
             // Zoomed in on the screen-center column so the re-voxelized cube + L read
             // clearly as true-3D solids (voxel centers reorganized), the headline
             // criterion. Round-to-cell speckle is the expected aliasing.
-            g_allShots.push_back({2.2f, vec2(0.0f), 0.0f, "revoxelize_solids_zoom"});
+            g_state.allShots_.push_back({2.2f, vec2(0.0f), 0.0f, "revoxelize_solids_zoom"});
             // Wide pull-back framing the full orbit ring (radius 200) around the
             // center cluster, so the added shape variety reads as one tumbling orbit.
-            g_allShots.push_back({0.32f, vec2(0.0f), 0.0f, "orbit_overview"});
+            g_state.allShots_.push_back({0.32f, vec2(0.0f), 0.0f, "orbit_overview"});
             // Structural-validation framing shots.
             // Appended AFTER the manifest suite so render-verify (which reads the
             // first N=manifest shots) ignores them — they feed the structural
@@ -3180,20 +3004,20 @@ void initSystems() {
             //     Capture with `--debug-overlay shadow` so cast shadows
             //     read magenta and render-shadow-metric.py measures
             //     hole_ratio / components (the swiss-cheese signature).
-            g_allShots.push_back({0.55f, vec2(0.0f), 0.0f, "shadow_overlay_floor"});
+            g_state.allShots_.push_back({0.55f, vec2(0.0f), 0.0f, "shadow_overlay_floor"});
             // (b) Re-voxelize surface coverage: the screen-center solid column
             //     zoomed for per-voxel surface readout, captured in normal render
             //     so a coverage metric can count interior background holes inside
             //     the solid silhouette (a missing-face defect class).
-            g_allShots.push_back({2.4f, vec2(0.0f), 0.0f, "revox_coverage"});
+            g_state.allShots_.push_back({2.4f, vec2(0.0f), 0.0f, "revox_coverage"});
             // Small/low-zoom repro framing (OPT-IN via `--only smallzoom`). The bug pose is
             // --subdivisions 8 (forces cubeSub > 1); zoom 0.5 is requested but
             // clamped to 1.0 by kTrixelCanvasZoomMin, so smallzoom_low actually
             // renders at zoom 1.0. The name is a historical artifact. smallzoom_high
             // (zoom 2.0) is the byte-identity guard. Both at camera (0,0) so the
             // detached-canvas cull keeps the subject on-screen.
-            g_allShots.push_back({0.5f, vec2(0.0f), 0.0f, "smallzoom_low"});
-            g_allShots.push_back({2.0f, vec2(0.0f), 0.0f, "smallzoom_high"});
+            g_state.allShots_.push_back({0.5f, vec2(0.0f), 0.0f, "smallzoom_low"});
+            g_state.allShots_.push_back({2.0f, vec2(0.0f), 0.0f, "smallzoom_high"});
             // Unified-rotation comparison region, OPT-IN via
             // `--only compare`. A tight zoom frames the labeled row (GRID-attached
             // spin / world-Z-yaw GRID / DETACHED SO(3)) at camera (0,0). Two
@@ -3204,56 +3028,56 @@ void initSystems() {
             // manifest suite (render-verify's first-N pixel-diff ignores them) AND
             // emitted only in the opt-in run, so the default capture is unchanged.
             if (groupRequested(kGroupCompare)) {
-                g_allShots.push_back({kCompareZoom, vec2(0.0f), 0.0f, "compare_yaw0"});
-                g_allShots.push_back(
+                g_state.allShots_.push_back({kCompareZoom, vec2(0.0f), 0.0f, "compare_yaw0"});
+                g_state.allShots_.push_back(
                     {kCompareZoom, vec2(0.0f), IRMath::kQuarterPi, "compare_yaw_q"}
                 );
-                g_allShots.push_back(
+                g_state.allShots_.push_back(
                     {kCompareZoom, vec2(0.0f), IRMath::kHalfPi, "compare_detached"}
                 );
             }
         }
 
-        // Stays on the explicit-config path: g_allShots is a runtime-sized
+        // Stays on the explicit-config path: g_state.allShots_ is a runtime-sized
         // vector assembled above (fixed tables plus opt-in appends), not a
         // fixed-size array appendAutoScreenshotIfRequested / setAutoScreenshotShots
         // could deduce N from, and settleFrames_ is itself runtime-variable
         // (engine/video/CLAUDE.md "Auto-screenshot helper"). numShots_ is
         // already derived from the vector's own size, so there is no
         // shots_/numShots_ pairing seam here to close.
-        if (g_settings.spatialView_) {
-            for (auto &shot : g_allShots) {
+        if (g_state.settings_.spatialView_) {
+            for (auto &shot : g_state.allShots_) {
                 shot.hasViewRotation_ = true;
                 shot.viewRotation_ = IRMath::uprightOrbitRotation(
                     shot.yawRadians_,
                     IRMath::clamp(
-                        g_settings.cameraElevation_,
+                        g_state.settings_.cameraElevation_,
                         -IRMath::kHalfPi + .01f,
                         IRMath::kHalfPi - .01f
                     ),
-                    g_settings.cameraRoll_
+                    g_state.settings_.cameraRoll_
                 );
             }
         }
         IRVideo::AutoScreenshotConfig cfg{};
-        cfg.warmupFrames_ = g_autoWarmupFrames;
+        cfg.warmupFrames_ = g_state.autoWarmupFrames_;
         // Base suite: 60 settle frames between shots — entities advance ~24° at
         // base spin rate, giving clearly distinct rotation states per shot.
         // Sweep mode: --sweep-frames' settle overrides so spin phase advances
         // by a controlled amount between captures.
         cfg.settleFrames_ = settleFrames;
-        cfg.shots_ = g_allShots.data();
-        cfg.numShots_ = static_cast<int>(g_allShots.size());
+        cfg.shots_ = g_state.allShots_.data();
+        cfg.numShots_ = static_cast<int>(g_state.allShots_.size());
         cfg.onCaptureFrame_ = [](int shotIndex) {
             if (groupRequested(kGroupModeSwitch)) {
                 advanceModeSwitchCapture(shotIndex);
             } else if (groupRequested(kGroupDetach)) {
                 advanceDetachCapture(shotIndex);
             }
-            if (g_probeDriftLead != IREntity::kNullEntity) {
+            if (g_state.probeDriftLead_ != IREntity::kNullEntity) {
                 const vec3 offset =
-                    IREntity::getComponent<C_LocalTransform>(g_probeDriftLead).translation_ -
-                    g_probeDriftOrigin;
+                    IREntity::getComponent<C_LocalTransform>(g_state.probeDriftLead_).translation_ -
+                    g_state.probeDriftOrigin_;
                 IR_LOG_INFO(
                     "PROBE-DRIFT shot={} offset=({:.9g},{:.9g},{:.9g})",
                     shotIndex,
@@ -3339,13 +3163,13 @@ void initSystems() {
                     "ModeSwitchCaptureProbe",
                     [](C_Camera &) {},
                     []() {
-                        if (!g_settings.modeSwitchCaptureProbePending_) {
+                        if (!g_state.settings_.modeSwitchCaptureProbePending_) {
                             return;
                         }
-                        g_settings.modeSwitchCaptureProbePending_ = false;
+                        g_state.settings_.modeSwitchCaptureProbePending_ = false;
                         const int liveCanvases = IREntity::countComponents<C_DetachedCanvas>();
-                        g_settings.modeSwitchProbeFailed_ |=
-                            liveCanvases != g_settings.modeSwitchBaselineCanvasCount_ ||
+                        g_state.settings_.modeSwitchProbeFailed_ |=
+                            liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ ||
                             !modeSwitchSetIsResidentOnMainCanvas();
                         IR_LOG_INFO("[modeswitch] canvases={}", liveCanvases);
                     }
@@ -3353,16 +3177,17 @@ void initSystems() {
             );
         }
     }
-    if (g_settings.profileFrames_ > 0) {
+    if (g_state.settings_.profileFrames_ > 0) {
         renderPipeline.push_back(
             IRSystem::createSystem<C_Camera>(
                 "AutoProfile",
                 [](C_Camera &) {},
                 []() {
-                    if (++g_settings.profileFrameCount_ >= g_settings.profileFrames_) {
+                    if (++g_state.settings_.profileFrameCount_ >=
+                        g_state.settings_.profileFrames_) {
                         IR_LOG_INFO(
                             "Auto-profile: {} frames collected, exiting",
-                            g_settings.profileFrames_
+                            g_state.settings_.profileFrames_
                         );
                         IRWindow::closeWindow();
                     }
@@ -3370,21 +3195,21 @@ void initSystems() {
             )
         );
     }
-    IRVideo::appendAutoRecordIfRequested(renderPipeline, g_autoRecordFrames);
+    IRVideo::appendAutoRecordIfRequested(renderPipeline, g_state.autoRecordFrames_);
 
-    g_recordPoolFillerFrame = IREngine::args().getInt("--probe-record-pool-filler-frame");
-    if (g_recordPoolFillerFrame > 0) {
+    g_state.recordPoolFillerFrame_ = IREngine::args().getInt("--probe-record-pool-filler-frame");
+    if (g_state.recordPoolFillerFrame_ > 0) {
         renderPipeline.push_back(
             IRSystem::createSystem<C_Camera>(
                 "RecordPoolFillerSpawn",
                 [](C_Camera &) {},
                 []() {
-                    if (++g_recordPoolFillerFramesSeen == g_recordPoolFillerFrame &&
-                        g_spawnRecordPoolFiller) {
-                        g_spawnRecordPoolFiller();
+                    if (++g_state.recordPoolFillerFramesSeen_ == g_state.recordPoolFillerFrame_ &&
+                        g_state.spawnRecordPoolFiller_) {
+                        g_state.spawnRecordPoolFiller_();
                         IR_LOG_INFO(
                             "RECORD-POOL-FILLER spawned at frame {}",
-                            g_recordPoolFillerFrame
+                            g_state.recordPoolFillerFrame_
                         );
                     }
                 }
@@ -3447,8 +3272,9 @@ void initEntities() {
     }
 
     if (groupRequested(kGroupModeSwitch)) {
-        g_settings.modeSwitchBaselineCanvasCount_ = IREntity::countComponents<C_DetachedCanvas>();
-        g_settings.modeSwitchEntity_ = IREntity::createEntity(
+        g_state.settings_.modeSwitchBaselineCanvasCount_ =
+            IREntity::countComponents<C_DetachedCanvas>();
+        g_state.settings_.modeSwitchEntity_ = IREntity::createEntity(
             C_LocalTransform{
                 vec3(0.0f),
                 IRMath::quatAxisAngle(IRMath::normalize(vec3(1.0f, 0.6f, 0.3f)), IRMath::kPi / 5.0f)
@@ -3456,7 +3282,7 @@ void initEntities() {
             C_RotationMode{RotationMode::GRID},
             C_VoxelSetNew{ivec3(10, 8, 6), Color{235, 145, 70, 255}, true}
         );
-        IREntity::getComponent<C_VoxelSetNew>(g_settings.modeSwitchEntity_)
+        IREntity::getComponent<C_VoxelSetNew>(g_state.settings_.modeSwitchEntity_)
             .carve([](vec3 position) { return position.x > 0.0f && position.y > 0.0f; });
     }
 
@@ -3474,7 +3300,7 @@ void initEntities() {
     // shadow / AO / light-volume textures sized to the main canvas;
     // they're allocated once at startup. Sun direction / intensity /
     // ambient are global render state set below.
-    if (!g_settings.noLighting_) {
+    if (!g_state.settings_.noLighting_) {
         const ivec2 mainCanvasSize =
             IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
         IREntity::setComponent(mainCanvas, C_CanvasAOTexture{mainCanvasSize});
@@ -3546,7 +3372,7 @@ void initEntities() {
         // screen-locked DETACHED entities (orbit ring, canary cubes) do NOT —
         // they composite as overlays after the shadow bake and never write
         // world depth.
-        if (!g_settings.soloRevox_ && groupEnabled(kGroupFloor)) {
+        if (!g_state.settings_.soloRevox_ && groupEnabled(kGroupFloor)) {
             const auto floorMode = IREngine::args().getEnum("--probe-floor-mode");
             const int requestedSpan = IREngine::args().getInt("--probe-floor-span");
             const float floorSpan = IREngine::args().getFlag("--probe-single-voxel") ? 12.0f
@@ -3617,7 +3443,7 @@ void initEntities() {
         );
     }
 
-    if ((g_settings.onlyGroups_ & kGroupShadowOcclusion) != 0u) {
+    if ((g_state.settings_.onlyGroups_ & kGroupShadowOcclusion) != 0u) {
         const bool blocked = !IREngine::args().getFlag("--probe-unblocked");
         const bool external = IREngine::args().getFlag("--probe-external-blocker");
         const bool staircase = IREngine::args().getFlag("--probe-staircase");
@@ -3677,10 +3503,10 @@ void initEntities() {
         }
     }
 
-    if ((g_settings.onlyGroups_ & kGroupShadowReceiver) != 0u) {
+    if ((g_state.settings_.onlyGroups_ & kGroupShadowReceiver) != 0u) {
         spawnPerTrixelDetachedUnit(100, vec3(0.0f), Color{80, 120, 240, 255}, 0, false);
     }
-    if ((g_settings.onlyGroups_ & kGroupShadowCaster) != 0u) {
+    if ((g_state.settings_.onlyGroups_ & kGroupShadowCaster) != 0u) {
         IREntity::createEntity(
             C_LocalTransform{vec3(-8.0f, -10.0f, -15.0f)},
             C_VoxelSetNew{ivec3(5, 5, 5), Color{240, 160, 70, 255}, true, mainCanvas}
@@ -3705,7 +3531,7 @@ void initEntities() {
         );
     }
 
-    if ((g_settings.onlyGroups_ & kGroupShadowBox) != 0u) {
+    if ((g_state.settings_.onlyGroups_ & kGroupShadowBox) != 0u) {
         const bool singleVoxel = IREngine::args().getFlag("--probe-single-voxel");
         const ivec3 size = singleVoxel ? ivec3(1) : ivec3(18, 6, 8);
         const auto boxOffset = IREngine::args().getFloats("--probe-box-offset");
@@ -3713,7 +3539,7 @@ void initEntities() {
             vec3(0.0f, 0.0f, singleVoxel ? -2.0f : -12.0f) +
             (boxOffset.empty() ? vec3(0.0f) : vec3(boxOffset[0], boxOffset[1], boxOffset[2]));
         const Color color{80, 120, 240, 255};
-        g_sunPrimaryProbeWorld = position;
+        g_state.sunPrimaryProbeWorld_ = position;
         const auto rayCasterValues = IREngine::args().getFloats("--probe-ray-casters");
         const bool rayCastersFirst = IREngine::args().getFlag("--probe-ray-casters-first");
         const auto spawnRayCasters = [&]() {
@@ -3721,7 +3547,7 @@ void initEntities() {
                 return;
             }
             const int count = IRMath::clamp(static_cast<int>(rayCasterValues[0]), 1, 8);
-            g_rayCasters.reserve(static_cast<std::size_t>(count));
+            g_state.rayCasters_.reserve(static_cast<std::size_t>(count));
             const bool moving = IREngine::args().wasProvided("--probe-ray-casters-velocity");
             const auto velocity = IREngine::args().getFloats("--probe-ray-casters-velocity");
             const vec3 toSun = IRRender::getSunDirection();
@@ -3738,11 +3564,11 @@ void initEntities() {
                         C_Velocity3D{velocity[0], velocity[1], velocity[2]}
                     );
                     if (index == 0) {
-                        g_probeDriftLead = caster;
-                        g_probeDriftOrigin = casterPosition;
+                        g_state.probeDriftLead_ = caster;
+                        g_state.probeDriftOrigin_ = casterPosition;
                     }
                 }
-                g_rayCasters.push_back(caster);
+                g_state.rayCasters_.push_back(caster);
                 IR_LOG_INFO(
                     "RAY-CASTER index={} distance={} position=({},{},{})",
                     index,
@@ -3796,8 +3622,8 @@ void initEntities() {
                 offset.z
             );
         };
-        if (fillerSide > 0 && g_recordPoolFillerFrame > 0) {
-            g_spawnRecordPoolFiller = spawnRecordPoolFiller;
+        if (fillerSide > 0 && g_state.recordPoolFillerFrame_ > 0) {
+            g_state.spawnRecordPoolFiller_ = spawnRecordPoolFiller;
         } else if (fillerSide > 0 && !fillerLast) {
             spawnRecordPoolFiller();
         }
@@ -3871,8 +3697,8 @@ void initEntities() {
                         C_Velocity3D{velocityValues[0], velocityValues[1], velocityValues[2]}
                     );
                     if (index == 0) {
-                        g_probeDriftLead = caster;
-                        g_probeDriftOrigin = sourceOrigin;
+                        g_state.probeDriftLead_ = caster;
+                        g_state.probeDriftOrigin_ = sourceOrigin;
                     }
                 }
             }
@@ -3939,7 +3765,7 @@ void initEntities() {
             }
         } else if (IREngine::args().getFlag("--probe-grid")) {
             if (!IREngine::args().getFlag("--probe-hidden-box")) {
-                g_lowerRayCaster = IREntity::createEntity(
+                g_state.lowerRayCaster_ = IREntity::createEntity(
                     C_LocalTransform{position},
                     C_VoxelSetNew{size, color, true, mainCanvas}
                 );
@@ -3951,7 +3777,7 @@ void initEntities() {
                 "shadow_box",
                 ivec2(canvasSize),
                 ivec3(32),
-                g_settings.screenLockDetached_
+                g_state.settings_.screenLockDetached_
             );
             canvas.visible_ = !IREngine::args().getFlag("--probe-hidden-box");
             IREntity::createEntity(
@@ -3963,7 +3789,7 @@ void initEntities() {
                     position,
                     IRMath::quatAxisAngle(
                         IRMath::normalize(vec3(1.0f)),
-                        g_settings.frozenPose_ ? g_settings.frozenPoseRad_ : 0.0f
+                        g_state.settings_.frozenPose_ ? g_state.settings_.frozenPoseRad_ : 0.0f
                     )
                 },
                 C_RotationMode{
@@ -3974,7 +3800,7 @@ void initEntities() {
                 canvas
             );
         }
-        if (fillerSide > 0 && fillerLast && g_recordPoolFillerFrame == 0) {
+        if (fillerSide > 0 && fillerLast && g_state.recordPoolFillerFrame_ == 0) {
             spawnRecordPoolFiller();
         }
         if (!rayCastersFirst) {
@@ -4023,8 +3849,8 @@ void initEntities() {
     // inter-trixel deformation on the world canvas under camera yaw.
     // nConfigured keeps dependent placement (the GRID spin row's y) stable
     // when the group is filtered out by --only.
-    const int nConfigured = IRMath::max(0, g_settings.mainGridSize_);
-    const int n = (g_settings.soloRevox_ || !groupEnabled(kGroupMainGrid)) ? 0 : nConfigured;
+    const int nConfigured = IRMath::max(0, g_state.settings_.mainGridSize_);
+    const int n = (g_state.settings_.soloRevox_ || !groupEnabled(kGroupMainGrid)) ? 0 : nConfigured;
     constexpr float kGridSpacing = 7.0f;
     const float gridCenter = (static_cast<float>(IRMath::max(n, 1)) - 1.0f) * 0.5f;
     for (int y = 0; y < n; ++y) {
@@ -4066,7 +3892,7 @@ void initEntities() {
     const float gridSpinCenter = (static_cast<float>(kGridSpinCount) - 1.0f) * 0.5f;
     const float gridSpinY = (static_cast<float>(nConfigured) * 0.5f + 1.5f) * kGridSpacing;
     const int gridSpinCount =
-        (g_settings.soloRevox_ || !groupEnabled(kGroupGridSpin)) ? 0 : kGridSpinCount;
+        (g_state.settings_.soloRevox_ || !groupEnabled(kGroupGridSpin)) ? 0 : kGridSpinCount;
     for (int i = 0; i < gridSpinCount; ++i) {
         const vec3 pos{
             (static_cast<float>(i) - gridSpinCenter) * kGridSpinSpacing,
@@ -4077,13 +3903,15 @@ void initEntities() {
         // cube's own axis) with zero self-spin, so a camera sweep isolates
         // direction. Absent the flag this is the identity quat + normal spin rate,
         // byte-identical to the default path.
-        const vec4 gridSpinRot = g_settings.frozenPose_ ? IRMath::quatAxisAngle(
-                                                              IRMath::normalize(kGridSpinAxes[i]),
-                                                              g_settings.frozenPoseRad_
-                                                          )
-                                                        : vec4(0.0f, 0.0f, 0.0f, 1.0f);
-        const float gridSpinRate =
-            (g_settings.noSpin_ || g_settings.frozenPose_) ? 0.0f : kGridSpinRadPerFrame;
+        const vec4 gridSpinRot = g_state.settings_.frozenPose_
+                                     ? IRMath::quatAxisAngle(
+                                           IRMath::normalize(kGridSpinAxes[i]),
+                                           g_state.settings_.frozenPoseRad_
+                                       )
+                                     : vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        const float gridSpinRate = (g_state.settings_.noSpin_ || g_state.settings_.frozenPose_)
+                                       ? 0.0f
+                                       : kGridSpinRadPerFrame;
         IREntity::createEntity(
             C_LocalTransform{pos, gridSpinRot},
             C_RotationMode{RotationMode::GRID},
@@ -4096,9 +3924,9 @@ void initEntities() {
     // distinct SO(3) rotation. The world spacing must exceed the detached canvas
     // footprint (composited at canvasSize / mainCanvasSize of the framebuffer)
     // or the canvases overlap — kDetachedSpacing is sized for the 128-px canvas.
-    const int detached = (g_settings.soloRevox_ || !groupEnabled(kGroupCanary))
+    const int detached = (g_state.settings_.soloRevox_ || !groupEnabled(kGroupCanary))
                              ? 0
-                             : IRMath::max(0, g_settings.detachedCount_);
+                             : IRMath::max(0, g_state.settings_.detachedCount_);
     constexpr float kDetachedSpacing = 160.0f;
     const int cols = IRMath::max(
         1,
@@ -4130,7 +3958,7 @@ void initEntities() {
     // sweep above the floor top (max extent z ≈ 0.66 < 2). Screen-locked
     // canaries never depth-sort against the floor, so --screen-lock-detached
     // keeps z = 0 and its reference scene stays byte-identical.
-    const float canaryZ = g_settings.screenLockDetached_ ? 0.0f : -8.0f;
+    const float canaryZ = g_state.settings_.screenLockDetached_ ? 0.0f : -8.0f;
     const int focusCanary = IREngine::args().getInt("--focus-canary");
     for (int i = 0; i < detached; ++i) {
         if (focusCanary >= 0 && i != focusCanary)
@@ -4146,22 +3974,23 @@ void initEntities() {
         // de-sync within the auto-screenshot capture window. Spin
         // axis cycles independently of rate so axis/rate pairs cover the
         // full SO(3) bake matrix.
-        const float spinRate =
-            g_settings.noSpin_ ? 0.0f : kDetachedSpinBaseRadPerFrame * static_cast<float>(i + 1);
+        const float spinRate = g_state.settings_.noSpin_
+                                   ? 0.0f
+                                   : kDetachedSpinBaseRadPerFrame * static_cast<float>(i + 1);
         const EntityId canary = spawnDetachedVoxelObject(
             i,
-            g_settings.hoverCanarySession_ ? kHoverCanaryWorldPos
-                                           : (focusCanary >= 0 ? vec3(0.0f) : worldPos),
+            g_state.settings_.hoverCanarySession_ ? kHoverCanaryWorldPos
+                                                  : (focusCanary >= 0 ? vec3(0.0f) : worldPos),
             kAxes[i % 4],
             spinRate,
             kDetachedColors[i % 6]
         );
-        if (g_settings.hoverCanarySession_) {
-            g_hoverCanary = canary;
+        if (g_state.settings_.hoverCanarySession_) {
+            g_state.hoverCanary_ = canary;
         }
     }
-    if (g_settings.hoverCanarySession_) {
-        g_hoverCanaryAssertions = {IRPrefab::GuiTest::predicate(
+    if (g_state.settings_.hoverCanarySession_) {
+        g_state.hoverCanaryAssertions_ = {IRPrefab::GuiTest::predicate(
             &hoverCanaryResolved,
             nullptr,
             "detached_owner_from_padding_band"
@@ -4176,20 +4005,21 @@ void initEntities() {
     // hides on). Seeded at a clear off-cardinal tilt so the first shot already
     // reads as a true 3D-rotated solid; a slow auto-spin then sweeps the full
     // SO(3) range to prove smoothness (no pop) and parade every residual pose.
-    const float reVoxSpin = (g_settings.noSpin_ || IREngine::args().getFlag("--probe-upright"))
-                                ? 0.0f
-                                : kReVoxSpinPerFrame;
+    const float reVoxSpin =
+        (g_state.settings_.noSpin_ || IREngine::args().getFlag("--probe-upright"))
+            ? 0.0f
+            : kReVoxSpinPerFrame;
     const int focusRevox = IREngine::args().getInt("--focus-revox");
     const std::vector<float> &focusOffset = IREngine::args().getFloats("--focus-offset");
     const vec3 focusWorld{focusOffset[0], focusOffset[1], focusOffset[2]};
     const auto revoxWorld = [focusRevox, focusWorld](vec3 worldPos) {
         return focusRevox >= 0 ? focusWorld : worldPos;
     };
-    if (g_settings.soloRevox_ ||
+    if (g_state.settings_.soloRevox_ ||
         (groupEnabled(kGroupReVox) && (focusRevox < 0 || focusRevox == 0))) {
         spawnDetachedReVoxelizeSolid(
             0,
-            g_settings.soloRevox_ ? vec3(0.0f, 0.0f, 42.0f) : revoxWorld(kReVoxAsymWorld),
+            g_state.settings_.soloRevox_ ? vec3(0.0f, 0.0f, 42.0f) : revoxWorld(kReVoxAsymWorld),
             (IREngine::args().getFlag("--probe-upright")
                  ? vec4(0.0f, 0.0f, 0.0f, 1.0f)
                  : IRMath::quatAxisAngle(
@@ -4201,10 +4031,10 @@ void initEntities() {
             Color{255, 150, 60, 255},
             /*carveAsymmetric=*/true,
             /*multiColor=*/true,
-            /*screenLocked=*/g_settings.screenLockDetached_
+            /*screenLocked=*/g_state.settings_.screenLockDetached_
         );
     }
-    if (!g_settings.soloRevox_ && groupEnabled(kGroupReVox) &&
+    if (!g_state.settings_.soloRevox_ && groupEnabled(kGroupReVox) &&
         (focusRevox < 0 || focusRevox == 1)) {
         spawnDetachedReVoxelizeSolid(
             1,
@@ -4220,12 +4050,12 @@ void initEntities() {
             Color{70, 210, 210, 255},
             /*carveAsymmetric=*/false,
             /*multiColor=*/false,
-            /*screenLocked=*/g_settings.screenLockDetached_
+            /*screenLocked=*/g_state.settings_.screenLockDetached_
         );
     }
 
     // Solo isolation: the L-prism above is the entire scene.
-    if (g_settings.soloRevox_) {
+    if (g_state.settings_.soloRevox_) {
         IR_LOG_INFO("canvas_stress: --solo-revox — single rotated DETACHED_REVOXELIZE L-prism");
         return;
     }
@@ -4257,7 +4087,7 @@ void initEntities() {
             Color{90, 200, 120, 255},
             /*carveAsymmetric=*/false,
             /*multiColor=*/false,
-            /*screenLocked=*/g_settings.screenLockDetached_,
+            /*screenLocked=*/g_state.settings_.screenLockDetached_,
             parityExtent
         );
     }
@@ -4276,11 +4106,11 @@ void initEntities() {
             Color{210, 120, 255, 255},
             /*carveAsymmetric=*/false,
             /*multiColor=*/false,
-            /*screenLocked=*/g_settings.screenLockDetached_
+            /*screenLocked=*/g_state.settings_.screenLockDetached_
         );
     }
 
-    if ((g_settings.onlyGroups_ & kGroupShadowAttached) != 0u) {
+    if ((g_state.settings_.onlyGroups_ & kGroupShadowAttached) != 0u) {
         const vec4 rotation = IREngine::args().getFlag("--probe-upright")
                                   ? vec4(0.0f, 0.0f, 0.0f, 1.0f)
                                   : IRMath::quatAxisAngle(
@@ -4295,13 +4125,15 @@ void initEntities() {
         );
     }
 
-    if ((g_settings.onlyGroups_ & kGroupRigid) != 0u) {
+    if ((g_state.settings_.onlyGroups_ & kGroupRigid) != 0u) {
         constexpr vec3 axes[]{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
         constexpr Color colors[]{{70, 190, 225, 255}, {235, 155, 65, 255}, {170, 115, 230, 255}};
         const int focus = IREngine::args().getInt("--focus-rigid");
-        const float angle = g_settings.frozenPose_ ? g_settings.frozenPoseRad_ : IRMath::kQuarterPi;
-        const float rate =
-            g_settings.noSpin_ || g_settings.frozenPose_ ? 0.0f : kDetachedSpinBaseRadPerFrame;
+        const float angle =
+            g_state.settings_.frozenPose_ ? g_state.settings_.frozenPoseRad_ : IRMath::kQuarterPi;
+        const float rate = g_state.settings_.noSpin_ || g_state.settings_.frozenPose_
+                               ? 0.0f
+                               : kDetachedSpinBaseRadPerFrame;
         for (int index = 0; index < 3; ++index) {
             if (focus >= 0 && focus != index)
                 continue;
@@ -4422,9 +4254,10 @@ void initEntities() {
             focusOrbit >= 0 && IREngine::args().getFlag("--focus-identity")
                 ? vec4(0.0f, 0.0f, 0.0f, 1.0f)
                 : IRMath::quatAxisAngle(IRMath::normalize(axis), IRMath::kQuarterPi);
-        const float spinRate = g_settings.noSpin_ ? 0.0f
-                                                  : kDetachedSpinBaseRadPerFrame *
-                                                        (1.0f + 0.25f * static_cast<float>(i % 4));
+        const float spinRate =
+            g_state.settings_.noSpin_
+                ? 0.0f
+                : kDetachedSpinBaseRadPerFrame * (1.0f + 0.25f * static_cast<float>(i % 4));
         spawnOrbitShape(
             i,
             focusOrbit >= 0 ? vec3(0.0f) : worldPos,
@@ -4444,19 +4277,22 @@ void initEntities() {
     // pixel-parity is asserted between them — GRID re-voxelize aliasing and the
     // detached SO(3) bake are intentionally different visuals. OPT-IN via
     // `--only compare`; the per-frame label tick (initSystems) draws each name.
-    if (!g_settings.soloRevox_ && groupRequested(kGroupCompare)) {
+    if (!g_state.settings_.soloRevox_ && groupRequested(kGroupCompare)) {
         // Cell 0 — GRID-attached spin: self-spins about Z; REBUILD_GRID_VOXELS
         // re-rasterizes its rotated cells into the shared world pool each frame.
         IREntity::createEntity(
-            C_LocalTransform{compareCellWorld(0, g_settings.spatialView_)},
+            C_LocalTransform{compareCellWorld(0, g_state.settings_.spatialView_)},
             C_RotationMode{RotationMode::GRID},
-            C_AutoSpin{vec3(0.0f, 0.0f, 1.0f), g_settings.noSpin_ ? 0.0f : kGridSpinRadPerFrame},
+            C_AutoSpin{
+                vec3(0.0f, 0.0f, 1.0f),
+                g_state.settings_.noSpin_ ? 0.0f : kGridSpinRadPerFrame
+            },
             C_VoxelSetNew{kCompareCubeSize, kCompareColors[0], true}
         );
         // Cell 1 — world-Z-yaw GRID: static voxels (no C_AutoSpin); its only
         // motion is the camera Z-yaw via the main canvas per-axis world deform.
         IREntity::createEntity(
-            C_LocalTransform{compareCellWorld(1, g_settings.spatialView_)},
+            C_LocalTransform{compareCellWorld(1, g_state.settings_.spatialView_)},
             C_RotationMode{RotationMode::GRID},
             C_VoxelSetNew{kCompareCubeSize, kCompareColors[1], true}
         );
@@ -4464,12 +4300,12 @@ void initEntities() {
         // about an off-cardinal axis (the sole shipped detached SO(3) renderer).
         const EntityId comparisonCanvas = spawnDetachedVoxelObject(
             100,
-            compareCellWorld(2, g_settings.spatialView_),
+            compareCellWorld(2, g_state.settings_.spatialView_),
             IRMath::normalize(vec3(1.0f, 0.6f, 0.4f)),
-            g_settings.noSpin_ ? 0.0f : kReVoxSpinPerFrame,
+            g_state.settings_.noSpin_ ? 0.0f : kReVoxSpinPerFrame,
             kCompareColors[2]
         );
-        if (g_settings.spatialView_) {
+        if (g_state.settings_.spatialView_) {
             IREntity::getComponent<C_EntityCanvas>(comparisonCanvas).depthPriority_ = 0;
         }
     }
