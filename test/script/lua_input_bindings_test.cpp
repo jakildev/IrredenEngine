@@ -16,9 +16,121 @@
 
 #include <sol/sol.hpp>
 
+#include <array>
 #include <optional>
+#include <string_view>
 
 namespace {
+
+struct LegacyLuaKey {
+    std::string_view name_;
+    IRInput::KeyMouseButtons button_;
+};
+
+constexpr auto kLegacyLuaKeys = std::to_array<LegacyLuaKey>({
+    {"A", IRInput::kKeyButtonA},
+    {"B", IRInput::kKeyButtonB},
+    {"C", IRInput::kKeyButtonC},
+    {"D", IRInput::kKeyButtonD},
+    {"E", IRInput::kKeyButtonE},
+    {"F", IRInput::kKeyButtonF},
+    {"G", IRInput::kKeyButtonG},
+    {"H", IRInput::kKeyButtonH},
+    {"I", IRInput::kKeyButtonI},
+    {"J", IRInput::kKeyButtonJ},
+    {"K", IRInput::kKeyButtonK},
+    {"L", IRInput::kKeyButtonL},
+    {"M", IRInput::kKeyButtonM},
+    {"N", IRInput::kKeyButtonN},
+    {"O", IRInput::kKeyButtonO},
+    {"P", IRInput::kKeyButtonP},
+    {"Q", IRInput::kKeyButtonQ},
+    {"R", IRInput::kKeyButtonR},
+    {"S", IRInput::kKeyButtonS},
+    {"T", IRInput::kKeyButtonT},
+    {"U", IRInput::kKeyButtonU},
+    {"V", IRInput::kKeyButtonV},
+    {"W", IRInput::kKeyButtonW},
+    {"X", IRInput::kKeyButtonX},
+    {"Y", IRInput::kKeyButtonY},
+    {"Z", IRInput::kKeyButtonZ},
+    {"NUM_0", IRInput::kKeyButton0},
+    {"NUM_1", IRInput::kKeyButton1},
+    {"NUM_2", IRInput::kKeyButton2},
+    {"NUM_3", IRInput::kKeyButton3},
+    {"NUM_4", IRInput::kKeyButton4},
+    {"NUM_5", IRInput::kKeyButton5},
+    {"NUM_6", IRInput::kKeyButton6},
+    {"NUM_7", IRInput::kKeyButton7},
+    {"NUM_8", IRInput::kKeyButton8},
+    {"NUM_9", IRInput::kKeyButton9},
+    {"F1", IRInput::kKeyButtonF1},
+    {"F2", IRInput::kKeyButtonF2},
+    {"F3", IRInput::kKeyButtonF3},
+    {"F4", IRInput::kKeyButtonF4},
+    {"F5", IRInput::kKeyButtonF5},
+    {"F6", IRInput::kKeyButtonF6},
+    {"F7", IRInput::kKeyButtonF7},
+    {"F8", IRInput::kKeyButtonF8},
+    {"F9", IRInput::kKeyButtonF9},
+    {"F10", IRInput::kKeyButtonF10},
+    {"F11", IRInput::kKeyButtonF11},
+    {"F12", IRInput::kKeyButtonF12},
+    {"SPACE", IRInput::kKeyButtonSpace},
+    {"ENTER", IRInput::kKeyButtonEnter},
+    {"TAB", IRInput::kKeyButtonTab},
+    {"BACKSPACE", IRInput::kKeyButtonBackspace},
+    {"ESCAPE", IRInput::kKeyButtonEscape},
+    {"INSERT", IRInput::kKeyButtonInsert},
+    {"DELETE", IRInput::kKeyButtonDelete},
+    {"HOME", IRInput::kKeyButtonHome},
+    {"END", IRInput::kKeyButtonEnd},
+    {"PAGE_UP", IRInput::kKeyButtonPageUp},
+    {"PAGE_DOWN", IRInput::kKeyButtonPageDown},
+    {"CAPS_LOCK", IRInput::kKeyButtonCapsLock},
+    {"UP", IRInput::kKeyButtonUp},
+    {"DOWN", IRInput::kKeyButtonDown},
+    {"LEFT", IRInput::kKeyButtonLeft},
+    {"RIGHT", IRInput::kKeyButtonRight},
+    {"LEFT_SHIFT", IRInput::kKeyButtonLeftShift},
+    {"RIGHT_SHIFT", IRInput::kKeyButtonRightShift},
+    {"LEFT_CONTROL", IRInput::kKeyButtonLeftControl},
+    {"RIGHT_CONTROL", IRInput::kKeyButtonRightControl},
+    {"LEFT_ALT", IRInput::kKeyButtonLeftAlt},
+    {"RIGHT_ALT", IRInput::kKeyButtonRightAlt},
+    {"MINUS", IRInput::kKeyButtonMinus},
+    {"EQUAL", IRInput::kKeyButtonEqual},
+    {"COMMA", IRInput::kKeyButtonComma},
+    {"PERIOD", IRInput::kKeyButtonPeriod},
+    {"SLASH", IRInput::kKeyButtonSlash},
+    {"SEMICOLON", IRInput::kKeyButtonSemicolon},
+    {"APOSTROPHE", IRInput::kKeyButtonApostrophe},
+    {"LEFT_BRACKET", IRInput::kKeyButtonLeftBracket},
+    {"RIGHT_BRACKET", IRInput::kKeyButtonRightBracket},
+    {"BACKSLASH", IRInput::kKeyButtonBackslash},
+    {"GRAVE", IRInput::kKeyButtonGraveAccent},
+    {"KP_0", IRInput::kKeyButtonKP0},
+    {"KP_1", IRInput::kKeyButtonKP1},
+    {"KP_2", IRInput::kKeyButtonKP2},
+    {"KP_3", IRInput::kKeyButtonKP3},
+    {"KP_4", IRInput::kKeyButtonKP4},
+    {"KP_5", IRInput::kKeyButtonKP5},
+    {"KP_6", IRInput::kKeyButtonKP6},
+    {"KP_7", IRInput::kKeyButtonKP7},
+    {"KP_8", IRInput::kKeyButtonKP8},
+    {"KP_9", IRInput::kKeyButtonKP9},
+    {"KP_DECIMAL", IRInput::kKeyButtonKPDecimal},
+    {"KP_DIVIDE", IRInput::kKeyButtonKPDivide},
+    {"KP_MULTIPLY", IRInput::kKeyButtonKPMultiply},
+    {"KP_SUBTRACT", IRInput::kKeyButtonKPSubtract},
+    {"KP_ADD", IRInput::kKeyButtonKPAdd},
+    {"KP_ENTER", IRInput::kKeyButtonKPEnter},
+    {"KP_EQUAL", IRInput::kKeyButtonKPEqual},
+    {"MOUSE_LEFT", IRInput::kMouseButtonLeft},
+    {"MOUSE_RIGHT", IRInput::kMouseButtonRight},
+    {"MOUSE_MIDDLE", IRInput::kMouseButtonMiddle},
+});
+static_assert(kLegacyLuaKeys.size() == 101);
 
 // ---- Tier 1: binding-presence tests (no display required) ------------------
 //
@@ -87,6 +199,25 @@ TEST_F(LuaInputBindingsTest, KeyMouseButtonsValuesMatchCpp) {
         static_cast<lua_Integer>(IRInput::kMouseButtonLeft)
     );
     EXPECT_EQ(evalInt("IRInput.KeyMouseButtons.kNullButton"), 0);
+}
+
+TEST_F(LuaInputBindingsTest, EveryShortKeyHasADisplayLabel) {
+    sol::table keys = m_lua.lua()["IRInput"]["Key"];
+    int count = 0;
+    for (const auto &entry : keys) {
+        const std::string name = entry.first.as<std::string>();
+        const int button = entry.second.as<int>();
+        EXPECT_NE(IRCommand::keyButtonToString(button), "?") << name;
+        ++count;
+    }
+    EXPECT_EQ(count, IRInput::kNumKeyMouseButtons - 2);
+}
+
+TEST_F(LuaInputBindingsTest, ExistingShortKeyNamesKeepTheirValues) {
+    sol::table keys = m_lua.lua()["IRInput"]["Key"];
+    for (const LegacyLuaKey &entry : kLegacyLuaKeys) {
+        EXPECT_EQ(keys[entry.name_.data()].get<lua_Integer>(), entry.button_) << entry.name_;
+    }
 }
 
 // ---- ButtonStatuses enum table --------------------------------------------

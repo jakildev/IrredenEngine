@@ -37,8 +37,7 @@ class UnmappedButtonTest : public testing::Test {
 };
 
 TEST_F(UnmappedButtonTest, AnUnmappedMouseButtonIsDroppedAndTheMappedOnesStillLand) {
-    // GLFW mouse button 4 (a side button) has no row in the table.
-    ASSERT_EQ(IRInput::kMapGLFWtoIRKeyMouseButtons.count(GLFW_MOUSE_BUTTON_4), 0u);
+    ASSERT_EQ(IRInput::keyMouseButtonFromGlfw(GLFW_MOUSE_BUTTON_4), IRInput::kNullButton);
 
     IRWindow::IRGLFWWindow &window = m_window.window();
     window.getMouseButtonsPressedToProcess().push(GLFW_MOUSE_BUTTON_4);
@@ -57,7 +56,7 @@ TEST_F(UnmappedButtonTest, AnUnmappedMouseButtonIsDroppedAndTheMappedOnesStillLa
 
 TEST_F(UnmappedButtonTest, AnUnmappedKeyIsDroppedWithoutThrowing) {
     constexpr int kUnlistedKey = GLFW_KEY_LAST + 1;
-    ASSERT_EQ(IRInput::kMapGLFWtoIRKeyMouseButtons.count(kUnlistedKey), 0u);
+    ASSERT_EQ(IRInput::keyMouseButtonFromGlfw(kUnlistedKey), IRInput::kNullButton);
 
     IRWindow::IRGLFWWindow &window = m_window.window();
     window.getKeysPressedToProcess().push(kUnlistedKey);

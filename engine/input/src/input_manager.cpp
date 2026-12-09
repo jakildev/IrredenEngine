@@ -224,10 +224,8 @@ void InputManager::processKeyMouseButtons(std::queue<int> &queueOfButtons, Butto
         const int button = queueOfButtons.front();
         queueOfButtons.pop();
 
-        // The table is hand-kept and incomplete (e.g. side mouse buttons): an
-        // unmapped code is dropped, never thrown out of the input pass.
-        const auto mapped = kMapGLFWtoIRKeyMouseButtons.find(button);
-        if (mapped == kMapGLFWtoIRKeyMouseButtons.end()) {
+        const KeyMouseButtons irButton = keyMouseButtonFromGlfw(button);
+        if (irButton == kNullButton) {
             IRE_LOG_DEBUG(
                 "Dropped unmapped button={}, status={}",
                 button,
@@ -235,7 +233,7 @@ void InputManager::processKeyMouseButtons(std::queue<int> &queueOfButtons, Butto
             );
             continue;
         }
-        applyButtonEvent(mapped->second, status);
+        applyButtonEvent(irButton, status);
 
         IRE_LOG_DEBUG("Processed button={}, status={}", button, static_cast<int>(status));
     }
