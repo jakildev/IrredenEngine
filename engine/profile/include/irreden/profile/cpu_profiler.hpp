@@ -3,6 +3,9 @@
 
 #include <easy/profiler.h>
 
+#include <cstdint>
+#include <optional>
+
 namespace IRProfile {
 class CPUProfiler {
   public:
@@ -12,18 +15,12 @@ class CPUProfiler {
     bool isEnabled() const;
     void mainThread();
     void shutdown();
-    // inline void profileFunction(unsigned int color) {
-    //     EASY_FUNCTION(color);
-    // }
-    // inline void profileBlock(
-    //     const std::string name,
-    //     unsigned int color
-    // )
-    // {
-    //     EASY_BLOCK(name.c_str(), color);
-    // }
   private:
     CPUProfiler();
+    // Stops the profiler and dumps its blocks once; nullopt when already
+    // stopped or disabled. Never logs, so the destructor can call it during
+    // static destruction.
+    std::optional<std::uint32_t> stopAndDump();
     bool m_enabled = true;
     bool m_shutdown = false;
 };

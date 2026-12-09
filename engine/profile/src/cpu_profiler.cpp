@@ -14,16 +14,19 @@ CPUProfiler::CPUProfiler() {
 }
 
 CPUProfiler::~CPUProfiler() {
+    stopAndDump();
+}
+
+std::optional<std::uint32_t> CPUProfiler::stopAndDump() {
     if (m_shutdown) {
-        return;
+        return std::nullopt;
     }
+    m_shutdown = true;
     EASY_PROFILER_DISABLE;
     if (!m_enabled) {
-        m_shutdown = true;
-        return;
+        return std::nullopt;
     }
-    profiler::dumpBlocksToFile("profiler_dump.prof");
-    m_shutdown = true;
+    return profiler::dumpBlocksToFile("profiler_dump.prof");
 }
 
 void CPUProfiler::setEnabled(bool enabled) {
@@ -40,17 +43,9 @@ bool CPUProfiler::isEnabled() const {
 }
 
 void CPUProfiler::shutdown() {
-    if (m_shutdown) {
-        return;
+    if (const auto res = stopAndDump()) {
+        IRE_LOG_INFO("Dumped profiling blocks, result={}", *res);
     }
-    EASY_PROFILER_DISABLE;
-    if (!m_enabled) {
-        m_shutdown = true;
-        return;
-    }
-    const uint32_t res = profiler::dumpBlocksToFile("profiler_dump.prof");
-    m_shutdown = true;
-    IRE_LOG_INFO("Dumped profiling blocks, result={}", res);
 }
 
 void CPUProfiler::mainThread() {
@@ -59,17 +54,5 @@ void CPUProfiler::mainThread() {
     }
     EASY_MAIN_THREAD;
 }
-
-// inline void CPUProfiler::profileFunction(unsigned int color) {
-//     EASY_FUNCTION(color);
-// }
-
-// inline void CPUProfiler::profileBlock(
-//     const std::string name,
-//     unsigned int color
-// )
-// {
-//     EASY_BLOCK(name.c_str(), color);
-// }
 
 } // namespace IRProfile
