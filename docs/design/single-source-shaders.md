@@ -160,7 +160,7 @@ from the validation index; two readings have no index row and say so.
 | Instruction size, Instruction refs | any; CI | `engine/render/CLAUDE.md` does not grow and cites only paths that exist |
 | Build, Render regression | macOS | `fleet-build --target IRShapeDebug` and `--target IRFogDemo`; then `python3 scripts/render-verify.py --all --against-control`: no row moves from its master control |
 | Lighting regression | macOS | `python3 scripts/light-verify.py --if-changed` is green (`ir_tonemap` is on this path) |
-| (no index row) Metal AOT link | macOS with full Xcode | configure with `-DIRREDEN_METAL_AOT_SHADERS=ON` and build `MetalShaders`, first on master as the control, then on the slice: the log shows `Linking Metal shader library`, `metal_aot/default.metallib` exists, and the slice adds no failure the control lacks |
+| (no index row) Metal AOT link | macOS with full Xcode | configure with `-DIRREDEN_METAL_AOT_SHADERS=ON` in a new, empty build directory for each ref, never one reused from the other ref, and build `MetalShaders`, first on master as the control, then on the slice: each log shows 95 `Compiling Metal shader` lines and `Linking Metal shader library`, `metal_aot/default.metallib` exists, and the slice adds no failure the control lacks |
 | (no index row) scatter-visibility compile run | macOS | `fleet-run IRFogDemo --auto-screenshot <frames>` with `IR_PERAXIS_VISIBILITY_PREPASS=1` and `IR_PERAXIS_VISIBILITY_STATS=1` completes with no `Metal shader compile failed` line (`engine/render/src/metal/metal_pipeline.cpp:303`) |
 | (no validator owed) OpenGL side | any | `git diff --stat origin/master -- 'engine/render/src/shaders/*.glsl'` prints nothing |
 
@@ -188,7 +188,18 @@ already non-`inline` in 19 programs, so a duplicate-symbol failure on master
 is a pre-existing defect, filed on its own, and the slice's reading becomes
 "no new symbol named". The row is read from the build log, not the exit code:
 without the toolchain the option warns and skips the metallib
-(`engine/render/CMakeLists.txt:229`) and the build still succeeds. On the host
+(`engine/render/CMakeLists.txt:229`) and the build still succeeds. Each build
+needs its own new build directory because an AIR file depends only on its
+top-level source (`engine/render/CMakeLists.txt:212`). The slice edits only
+files that reach those sources through includes: `ir_receiver_face.metal`
+through `c_compute_sun_shadow_body.metal` and
+`c_lighting_to_trixel_body.metal`, `ir_tonemap.metal` through
+`ir_surface_lighting.metal`, and the shared `../*.glsl` files. A build tree
+reused from master would keep master's AIR files and relink them, and the
+slice would read as clean without being compiled. The 95-line count shows
+that every AIR file was compiled in that build. Making the AOT target track
+the resolved include closure would fix this in the build itself; that is a
+build-system change outside this design. On the host
 this document was measured on, `xcrun --find metal` fails, so the control is
 unrecorded and the slice needs a macOS host with full Xcode.
 
