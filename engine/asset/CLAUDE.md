@@ -90,10 +90,11 @@ human-chosen version and migration; do not auto-fix them.
 
 ## Deprecated
 
-The `.vxs` SHAPES/HYBRID writers `saveShapeGroup`, the shape-record overload of
-`saveVoxelSet`, and the prefab `C_ShapeDescriptor` adapter are legacy write
-surfaces. New assets use `saveDenseVoxelSet`; readers remain for existing
-assets. See
+The `.vxs` SHAPES/HYBRID writers `saveShapeGroup` and the shape-record overload
+of `saveVoxelSet` are legacy write surfaces. New assets use
+`saveDenseVoxelSet`; readers remain for existing assets — load legacy SHAPES
+files with `loadShapeGroup` and rebuild entities from the returned
+`ShapeRecord`s. See
 [`docs/design/sdf-migration-plan.md`](../../docs/design/sdf-migration-plan.md).
 
 ## Pitfalls

@@ -3,7 +3,6 @@
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/asset/voxel_set_format.hpp>
-#include <irreden/asset/voxel_set_io.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -174,24 +173,6 @@ TEST(VoxelSetFormat, FivePrimitiveGroupRoundTrip) {
     for (std::size_t i = 0; i < records.size(); ++i) {
         expectRecordEq(records[i], loaded.value_.shapeRecords_[i]);
     }
-    std::remove(path.c_str());
-    std::remove((path + ".json").c_str());
-}
-
-TEST(VoxelSetFormat, ShapeDescriptorAdapterClearsTransientFogHiddenVerdict) {
-    IRComponents::C_ShapeDescriptor shape{};
-    shape.flags_ |= IRMath::SDF::SHAPE_FLAG_FOG_BODY | IRMath::SDF::SHAPE_FLAG_FOG_HIDDEN;
-    const std::string path = kTmpDir + "/vxs_shape_descriptor_fog_hidden.vxs";
-
-    ASSERT_TRUE(
-        saveVoxelSet(path, std::span<const IRComponents::C_ShapeDescriptor>{&shape, 1}).ok()
-    );
-    const auto loaded = loadShapeGroup(path);
-
-    ASSERT_TRUE(loaded.ok());
-    ASSERT_EQ(loaded.value_.shapeRecords_.size(), 1u);
-    EXPECT_NE(loaded.value_.shapeRecords_.front().flags_ & IRMath::SDF::SHAPE_FLAG_FOG_BODY, 0u);
-    EXPECT_EQ(loaded.value_.shapeRecords_.front().flags_ & IRMath::SDF::SHAPE_FLAG_FOG_HIDDEN, 0u);
     std::remove(path.c_str());
     std::remove((path + ".json").c_str());
 }
