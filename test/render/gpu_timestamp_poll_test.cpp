@@ -2,6 +2,8 @@
 #include <irreden/render/gpu_stage_timing_observer.hpp>
 #include <irreden/render/gpu_substage_timing.hpp>
 
+#include "../common/null_render_device.hpp"
+
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -17,45 +19,8 @@ extern RenderDevice *g_renderDevice;
 namespace {
 using namespace IRRender;
 
-class TimestampDevice : public RenderDevice {
+class TimestampDevice : public IRTest::NullRenderDevice {
   public:
-    void beginFrame() override {}
-    void present() override {}
-    void dispatchCompute(std::uint32_t, std::uint32_t, std::uint32_t) override {}
-    void dispatchComputeIndirect(const Buffer *, std::ptrdiff_t) override {}
-    void memoryBarrier(BarrierType) override {}
-    void unbindBufferBase(BufferTarget, std::uint32_t) override {}
-    void drawElements(DrawMode, int, IndexType) override {}
-    void drawElementsInstanced(DrawMode, int, IndexType, int) override {}
-    void
-    drawElementsInstancedIndirect(DrawMode, IndexType, const Buffer *, std::ptrdiff_t) override {}
-    void drawArrays(DrawMode, int, int) override {}
-    void drawArraysInstanced(DrawMode, int, int, int) override {}
-    void copyImageSubData(
-        std::uint32_t, int, int, int, int, std::uint32_t, int, int, int, int, int, int, int
-    ) override {}
-    void copyTexture2D(const Texture2D &, Texture2D &) override {}
-    void setPolygonMode(PolygonMode) override {}
-    void bindDefaultFramebuffer() override {}
-    void clearDefaultFramebuffer() override {}
-    bool readDefaultFramebuffer(int, int, int, int, void *) override {
-        return false;
-    }
-    void enableBlending() override {}
-    void disableBlending() override {}
-    void setDepthTest(bool) override {}
-    void setDepthWrite(bool) override {}
-    void clearTexImage(const Texture2D *, int, const void *) override {}
-    void fillBuffer(const Buffer *, std::size_t, std::size_t, std::uint8_t) override {}
-    void copyBufferSubData(
-        const Buffer *, std::ptrdiff_t, const Buffer *, std::ptrdiff_t, std::size_t
-    ) override {}
-    std::uint64_t submissionSerial() const override {
-        return 0;
-    }
-    std::uint64_t completedSubmissionSerial() override {
-        return 0;
-    }
     void finish() override {
         ++finishes_;
     }
