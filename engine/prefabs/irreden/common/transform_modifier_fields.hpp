@@ -14,9 +14,8 @@
 // multiplicatively against a base of vec3(1). Both are vec3 fields —
 // scalar pushes silently no-op per the modifier framework rule.
 //
-// The matching ROTATION quat field is registered by T-198 once the
-// quat modifier kind ships; until then, the propagation system reads
-// modifier rotation as identity.
+// Propagation applies modifier-driven translation and scale only; rotation
+// remains the local transform composed with the parent rotation.
 //
 // Lazy-registered on first call so the engine does not pay the
 // registry slot in creations that do not use these channels.
