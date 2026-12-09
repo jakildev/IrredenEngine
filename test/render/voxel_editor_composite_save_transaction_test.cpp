@@ -293,4 +293,63 @@ TEST_F(VoxelEditorCompositeSave, EntitySceneRoundTripKeepsHierarchyVoxelsAndReci
     EXPECT_EQ(color.alpha_, 255);
 }
 
+TEST_F(VoxelEditorCompositeSave, RecipeSidecarEscapesRecipeAndParamNames) {
+    IRScript::LuaScript script;
+    IREntity::EntityManager entityManager;
+    IRSystem::SystemManager systemManager;
+    script.bindLuaDrivenEcs();
+    IRVoxelEditor::EntityScene scene;
+    scene.begin();
+
+    const std::string recipeName = "shape \"q\" \\ tail";
+    const auto rootPart = scene.addShapePart(
+        {IRMath::SDF::ShapeType::BOX, IRMath::vec4(1.0f), IRMath::Color{120, 130, 140, 255}, 0},
+        IRComponents::C_LocalTransform{IRMath::vec3(0.0f)}
+    );
+    const auto child = IREntity::createEntity(
+        IRComponents::C_LocalTransform{IRMath::vec3(0.0f, 3.0f, 0.0f)},
+        IRComponents::C_RotationMode{IRComponents::RotationMode::GRID},
+        IRComponents::C_VoxelSetNew{
+            IRComponents::C_VoxelSetNew::StagedInit{},
+            IRMath::ivec3(1),
+            IRMath::ivec3(0),
+            {IRComponents::C_Voxel{IRMath::Color{20, 40, 60, 255}}},
+            IREntity::kNullEntity,
+            IRComponents::EntityAnchor::CENTER
+        }
+    );
+    IREntity::setParent(child, rootPart);
+    IRVoxelEditor::EditorPart part;
+    part.entity_ = child;
+    part.id_ = "child";
+    part.parentId_ = "part_0";
+    part.recipeBinding_ = IRVoxelEditor::PartRecipeBinding{
+        recipeName,
+        {7.5f, 3.25f},
+        IRMath::Color{20, 40, 60, 255},
+        {{IRMath::ivec3(0), "bo\"dy"}}
+    };
+    scene.parts().push_back(std::move(part));
+    const std::vector<IRVoxelEditor::ModuleRecipe> recipes{
+        {recipeName,
+         {{"min-height", IRVoxelEditor::RecipeParamType::INT, 1.0f, 1.0f, 9.0f},
+          {"end", IRVoxelEditor::RecipeParamType::INT, 1.0f, 1.0f, 9.0f}},
+         {"bo\"dy"},
+         {}}
+    };
+
+    const auto relativeDirectory = std::filesystem::relative(m_directory);
+    const auto saved = scene.save(relativeDirectory.string(), "scene", recipes);
+    ASSERT_TRUE(saved.ok_) << saved.error_;
+    const auto loaded = scene.load(script, relativeDirectory.string(), "scene", recipes);
+    ASSERT_TRUE(loaded.ok_) << loaded.error_;
+    const auto *loadedChild = scene.findPart("child");
+    ASSERT_NE(loadedChild, nullptr);
+    ASSERT_TRUE(loadedChild->recipeBinding_);
+    EXPECT_EQ(loadedChild->recipeBinding_->recipe_, recipeName);
+    EXPECT_EQ(loadedChild->recipeBinding_->values_, (std::vector<float>{7.5f, 3.25f}));
+    ASSERT_EQ(loadedChild->recipeBinding_->mask_.size(), 1u);
+    EXPECT_EQ(loadedChild->recipeBinding_->mask_[0].className_, "bo\"dy");
+}
+
 } // namespace
