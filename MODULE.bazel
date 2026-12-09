@@ -97,7 +97,5 @@ bazel_dep(name = "spdlog", version = "1.14.1")
 # Glad 
 # OpenGL/glsl
 # StbImage
-# MeshOptimizer
-# Assimp
 # Lua
 # FFMpeg

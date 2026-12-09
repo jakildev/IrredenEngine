@@ -79,37 +79,6 @@ target_compile_options(
     -O3
 )
 
-# Assimp
-# FetchContent_Declare(
-#     assimp
-#     GIT_REPOSITORY https://github.com/assimp/assimp
-#     GIT_TAG v5.3.1
-# )
-# FetchContent_GetProperties(assimp)
-# if(NOT assimp_POPULATED)
-#     FetchContent_Populate(assimp)
-#     set(ASSIMP_BUILD_TESTS OFF)
-#     set(ASSIMP_INSTALL OFF)
-# endif()
-# add_subdirectory(
-#     ${assimp_SOURCE_DIR}
-#     ${assimp_BINARY_DIR}
-# )
-
-
-# MeshOptimizer
-FetchContent_Declare(
-    meshoptimizer
-    GIT_REPOSITORY https://github.com/zeux/meshoptimizer
-    GIT_TAG 8547fc321b782a2235dfc14c65a346a640544cd8
-)
-FetchContent_MakeAvailable(
-    meshoptimizer
-)
-target_include_directories(
-    IrredenEngineRendering PUBLIC
-    ${meshoptimizer_SOURCE_DIR}/src/
-)
 # StbImage
 include(${PROJECT_SOURCE_DIR}/cmake/ir_fetch_stb.cmake)
 target_include_directories(
@@ -127,8 +96,6 @@ target_link_libraries(
     IrredenEngineSystem
     IrredenEngineAsset
     IrredenEngineWindow
-    # assimp
-    meshoptimizer
     # stbimage
     ${PLATFORM_LIBS}
 )
@@ -136,14 +103,6 @@ target_include_directories(
     IrredenEngineRendering PUBLIC
     third_party/metal-cpp
 )
-
-# add_custom_command(
-#     TARGET IrredenEngineRendering
-#     POST_BUILD
-#     COMMAND ${CMAKE_COMMAND} -E copy
-#     ${assimp_BINARY_DIR}/bin/libassimp-5d.dlBl
-#     ${PROJECT_BINARY_DIR}/libassimp-5d.dll
-# )
 
 target_include_directories(
     IrredenEngineRendering
