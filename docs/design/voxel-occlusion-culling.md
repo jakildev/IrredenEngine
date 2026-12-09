@@ -27,8 +27,8 @@ No prior-frame visibility state participates in rejection. Camera pan, zoom,
 backing resize, density change, cardinal snap, changed transforms and changed
 exposure all reach stage 1 before the Hi-Z query. The first frame after a jump
 therefore uses the same proof as a stationary frame; there is no lag exception
-or disable-on-jump approximation. `LagSource` remains available for existing
-consumers but the raster no longer uses it.
+or disable-on-jump approximation. `LagSource` is kept with its tests, but no
+engine or creation code outside `test/` calls it and the raster does not use it.
 
 ## Conservative rejection proof
 
@@ -264,12 +264,13 @@ lost savings.
   the cull for one frame** after any discontinuous camera move
   (`C_RenderCamera` already tracks per-frame iso position; a delta threshold
   gates it).
-- The chain is built only on frames with the cull enabled
-  (`IRPrefab::OcclusionCull::buildsDistanceHiZ`, read by `COMPUTE_DISTANCE_HIZ`
-  in `beginTick`): the cull is its only reader, and with the cull off (the
-  default) the per-level dispatches would be pure overhead. A cull-off frame
-  therefore leaves the chain from before the gap in place, so the frame after a
-  re-enable is stale too and culls nothing. `IRPrefab::OcclusionCull::LagSource`
+- `COMPUTE_DISTANCE_HIZ` builds nothing while
+  `IRPrefab::OcclusionCull::buildsDistanceHiZ` (read in `beginTick`) returns
+  `false`, which it does today. The cardinal raster no longer reads a prior-frame
+  chain, so no cull consumes this system's output; it stays registered to
+  preserve the public system surface. If a future pass re-enables it, a cull-off
+  frame leaves the chain from before the gap in place, so the frame after a
+  re-enable is stale too. `IRPrefab::OcclusionCull::LagSource`
   (`occlusion_lag_source.hpp`) owns every staleness trigger — the camera-iso
   cut threshold, a zoom, density or backing change, and the gap — and
   `test/render/occlusion_lag_source_test.cpp` pins each one.

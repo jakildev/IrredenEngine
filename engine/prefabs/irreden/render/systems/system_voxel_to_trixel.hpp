@@ -1804,6 +1804,10 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         chunkOcclusionScratch_[0].pixelMin_ = ivec2(chunkCount, mipCount);
 
         constexpr float kNoDepth = std::numeric_limits<float>::max();
+        // Stage 1 rounds each source axis before projection and its face hull
+        // reaches two pixels below the rounded origin. Include both reaches
+        // before selecting and sampling the Hi-Z level.
+        constexpr ivec2 kRasterMaxPad{1, 4};
         for (int c = 0; c < chunkCount; ++c) {
             const ChunkBounds &cb = bounds[c];
             ChunkOcclusionQuery &q = chunkOcclusionScratch_[c + 1];
@@ -1817,10 +1821,6 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 cb.isoMax_.x <= visibleVp.max_.x && cb.isoMax_.y <= visibleVp.max_.y;
             if (fullyVisible) {
                 q.pixelMin_ = frameOffset + ivec2(IRMath::floor(cb.isoMin_));
-                // Stage 1 rounds each source axis before projection and its face
-                // hull reaches two pixels below the rounded origin. Include both
-                // reaches before selecting and sampling the Hi-Z level.
-                const ivec2 kRasterMaxPad{1, 4};
                 q.pixelMax_ = frameOffset + ivec2(IRMath::ceil(cb.isoMax_)) + kRasterMaxPad;
                 // Encode the chunk's nearest depth like trixelDistances at NONE
                 // mode (encodeDepthWithFace: rawDepth * kDepthEncodeShift,
@@ -2748,11 +2748,10 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 // that writes the distance TEXTURE — stage 2's winner tap — skips
                 // feeders (the depth-only skip). So ring texels stay at the
                 // 65535 clear sentinel in the texture, and every texture-reading
-                // consumer (BAKE_SUN_SHADOW_MAP, COMPUTE_VOXEL_AO,
-                // COMPUTE_DISTANCE_HIZ, and through it the per-voxel
-                // occlusion cull) loses the feeder ring that GL's imageAtomicMin
-                // writes straight to the texture. Materialize the scratch here to
-                // restore that parity. No-op on GL (defaulted virtual).
+                // consumer (BAKE_SUN_SHADOW_MAP, COMPUTE_VOXEL_AO) loses the
+                // feeder ring that GL's imageAtomicMin writes straight to the
+                // texture. Materialize the scratch here to restore that parity.
+                // No-op on GL (defaulted virtual).
                 //
                 // Whole-canvas, not ring-only rects: at this point the scratch IS
                 // the distance state GL's texture holds, so visible-domain texels
@@ -2877,7 +2876,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 IRRender::device()->fillBuffer(winnerSeenBuf_, seenBytes, 0);
                 winnerSeenBuf_->bindBase(
                     BufferTarget::SHADER_STORAGE,
-                    kBufferIndex_ChunkVisibility
+                    kBufferIndex_VoxelWinnerSeen
                 );
                 winnerCountProgram_->use();
                 triangleCanvasTextures.getTextureDistances()

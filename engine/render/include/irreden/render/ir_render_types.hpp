@@ -1527,6 +1527,9 @@ constexpr std::uint32_t kBufferIndex_LightVolumeParams = kBufferIndex_ShapesFram
 // Finite fragment lighting borrows the voxel frame slot and restores it after drawing.
 constexpr std::uint32_t kBufferIndex_SurfaceLightVolumeParams = kBufferIndex_FrameDataVoxelToCanvas;
 constexpr std::uint32_t kBufferIndex_ChunkVisibility = 24;
+// The winner census (--count-voxel-winners) borrows the chunk-visibility slot
+// for its seen-bit buffer and restores ChunkVisibility after its dispatch.
+constexpr std::uint32_t kBufferIndex_VoxelWinnerSeen = kBufferIndex_ChunkVisibility;
 constexpr std::uint32_t kBufferIndex_CompactedVoxelIndices = 25;
 constexpr std::uint32_t kBufferIndex_IndirectDispatchParams = 26;
 // The voxel sun-face count/scan/bake sequence borrows the indirect-params slot
