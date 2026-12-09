@@ -18,8 +18,8 @@ the D1 audit's tri-mode recommendation. The restriction shape is recorded in
 
 - **SHAPES / HYBRID writer path deprecated.** The editor never exposes SDF
   authoring; the parametric-shape bake (Epic A A3) always emits DENSE.
-  `saveShapeGroup` and the `C_ShapeDescriptor`-shaped `saveVoxelSet` wrapper in
-  `engine/prefabs/irreden/asset/voxel_set_io.hpp` are deprecated for new callers.
+  `saveShapeGroup` and the shape-record `saveVoxelSet` overload are deprecated
+  for new callers.
   No new `.vxs` assets should be authored in SHAPES or HYBRID mode.
 - **SDF runtime retained** for three roles: editor chrome (gizmos, axis
   indicators, selection highlight, debug culling minimap), forward-looking
@@ -100,7 +100,6 @@ assets continue to load via backward-compat.
 |---|---|---|
 | `saveShapeGroup(path, span<ShapeRecord>)` | `engine/asset/include/irreden/asset/voxel_set_format.hpp` | SHAPES write path; no new callers |
 | `saveVoxelSet(path, span<ShapeRecord>, DenseVoxelSet)` | `engine/asset/include/irreden/asset/voxel_set_format.hpp` | HYBRID write path; no new callers |
-| `IRAsset::saveVoxelSet(path, span<C_ShapeDescriptor>, ...)` | `engine/prefabs/irreden/asset/voxel_set_io.hpp` | `C_ShapeDescriptor`-shaped SHAPES write adapter; no new callers |
 
 Tests in `test/asset/voxel_set_shapes_test.cpp` and `voxel_set_hybrid_test.cpp`
 are retained as regression coverage for the reader path. They call the deprecated
