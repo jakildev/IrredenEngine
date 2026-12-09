@@ -113,9 +113,8 @@ Lua (`scripts/audio_demo.lua`).
   Systems must read during their tick or miss the event; a reference held
   across frames is UB. The deprecated entity route is listed in
   `engine/prefabs/irreden/audio/CLAUDE.md` under `## Deprecated`.
-- Ports open by device-name substring at `openPort()` time; the engine
-  hardcodes no device names. Device names belong in creation config (e.g. the
-  Lua `openMidiIn` / `openMidiOut` name argument).
+- Ports open by device-name substring at `openPort()`; device names belong in
+  creation config (Lua `openMidiIn` / `openMidiOut`), never in the engine.
   Opening an already-open port returns the existing handle. Open / reopen /
   restore is one set of `detail::` templates in `midi_backend.hpp`: `MidiIn`
   passes a hook attaching the driver callback to the port's ring; `MidiOut`
