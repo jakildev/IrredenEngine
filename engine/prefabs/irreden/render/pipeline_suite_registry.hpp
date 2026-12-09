@@ -102,9 +102,8 @@ constexpr std::size_t rowIndex(std::span<const StageRow> table, IRSystem::System
 
 /// True when every create edge's provider is a row of @p table ahead of its
 /// consumer's row.
-constexpr bool createEdgesRunForward(
-    std::span<const StageRow> table, std::span<const CreateEdge> edges
-) {
+constexpr bool
+createEdgesRunForward(std::span<const StageRow> table, std::span<const CreateEdge> edges) {
     for (const CreateEdge &edge : edges) {
         const std::size_t provider = rowIndex(table, edge.provider_);
         const std::size_t consumer = rowIndex(table, edge.consumer_);

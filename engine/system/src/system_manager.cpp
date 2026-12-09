@@ -19,6 +19,22 @@ struct WalkReport {
 };
 thread_local WalkReport *t_walkReport = nullptr;
 
+const char *pipelineEventName(IRTime::Events event) {
+    switch (event) {
+    case IRTime::UPDATE:
+        return "UPDATE";
+    case IRTime::RENDER:
+        return "RENDER";
+    case IRTime::INPUT:
+        return "INPUT";
+    case IRTime::START:
+        return "START";
+    case IRTime::END:
+        return "END";
+    }
+    return "UNKNOWN";
+}
+
 // Installs a report for the dispatch running on this thread and restores the
 // outer one on every exit, a throwing tick included.
 struct WalkReportScope {
@@ -633,24 +649,6 @@ void SystemManager::validateAllPipelineGroups() const {
 }
 
 void SystemManager::logPipelineListing(IRTime::Events event) const {
-    const char *eventName = "UNKNOWN";
-    switch (event) {
-    case IRTime::UPDATE:
-        eventName = "UPDATE";
-        break;
-    case IRTime::RENDER:
-        eventName = "RENDER";
-        break;
-    case IRTime::INPUT:
-        eventName = "INPUT";
-        break;
-    case IRTime::START:
-        eventName = "START";
-        break;
-    case IRTime::END:
-        eventName = "END";
-        break;
-    }
     std::string listing;
     for (const auto &group : m_systemPipelineGroups.at(event)) {
         for (SystemId id : group) {
@@ -660,7 +658,7 @@ void SystemManager::logPipelineListing(IRTime::Events event) const {
             listing += std::to_string(id);
         }
     }
-    IRE_LOG_INFO("PIPELINE {}:{}", eventName, listing);
+    IRE_LOG_INFO("PIPELINE {}:{}", pipelineEventName(event), listing);
 }
 
 void SystemManager::executePipeline(IRTime::Events event) {
