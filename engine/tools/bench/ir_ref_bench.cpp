@@ -107,7 +107,9 @@ int main(int argc, char** argv) {
     if (argc >= 2) {
         const char *arg = argv[1];
         const auto parsed = std::from_chars(arg, arg + std::strlen(arg), iters);
-        if (parsed.ec != std::errc{} || iters <= 0) iters = kDefaultIters;
+        if (parsed.ec != std::errc{} || iters <= 0) {
+            iters = kDefaultIters;
+        }
     }
 
     const auto start = std::chrono::steady_clock::now();
