@@ -109,25 +109,21 @@ Lua (`scripts/audio_demo.lua`).
   no prefab system is required and no inbound entities are minted. **Merged
   CC collapses same-channel+cc traffic (last write wins)** — use the per-port
   query when two devices share a channel.
-- The buffer is cleared at the start of every `MidiIn::tick()` — there is no
-  history. Systems must read during their tick or they miss the event, and a
-  reference held across frames is UB. The
-  deprecated entity route is listed in `engine/prefabs/irreden/audio/CLAUDE.md`
-  under `## Deprecated`.
-- Device names are substring-matched at `openPort()` time, with hardcoded
-  fallback patterns for common devices (UMC1820, Focusrite, MPKmini2,
-  OP-1). Edit `midi_in.cpp` / `midi_out.cpp` to add a new hardware match.
-  Opening an already-open port is a no-op that returns the existing handle.
-- The open / reopen / restore algorithm is one set of `detail::` templates in
-  `midi_backend.hpp` that both directions call. `MidiIn` passes an attach
-  hook that sets the driver callback onto the port's ring. `MidiOut` holds its
-  lock around each call and sets the default handle itself.
+- The buffer is cleared at the start of every `MidiIn::tick()` — no history.
+  Systems must read during their tick or miss the event; a reference held
+  across frames is UB. The deprecated entity route is listed in
+  `engine/prefabs/irreden/audio/CLAUDE.md` under `## Deprecated`.
+- Device names are substring-matched at `openPort()` time; the named-device
+  fallbacks (UMC1820, Focusrite, MPKmini2, OP-1) live in `ir_audio_types.hpp`.
+  Opening an already-open port returns the existing handle. Open / reopen /
+  restore is one set of `detail::` templates in `midi_backend.hpp`: `MidiIn`
+  passes a hook attaching the driver callback to the port's ring; `MidiOut`
+  locks around each call and sets the default handle itself.
 - **No device = silent, never a crash** (same doctrine as `AudioPlayback`).
   If the RtMidi client can't be created (no MIDI server access), `MidiIn`/
-  `MidiOut` degrade to a no-MIDI state instead of throwing out of the
+  `MidiOut` degrade to a no-MIDI state instead of throwing from the
   constructor: 0 ports, `openPort` warns and returns -1, `tick()`/queries/
-  `sendMidiMessage` no-op. One `IRE_LOG_WARN` names the RtMidi error at
-  degrade time.
+  `sendMidiMessage` no-op, and one `IRE_LOG_WARN` names the RtMidi error.
 
 ## Outbound MIDI observer (#1869)
 
