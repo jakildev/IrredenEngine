@@ -16,7 +16,7 @@ inline constexpr float kFrameTimeBudgetMs = 1000.0f / 60.0f;
 
 // Number of named GPU stages in `gpuStageRegistry()`. Single source of truth
 // for both the registry array and the parallel per-stage accumulator array.
-inline constexpr std::size_t kGpuStageCount = 49;
+inline constexpr std::size_t kGpuStageCount = 50;
 
 struct GpuStageTiming {
     float canvasClearMs_ = 0.0f;
@@ -52,6 +52,7 @@ struct GpuStageTiming {
     float shapeCastResolveMs_ = 0.0f;
     float shapeCastBakeMs_ = 0.0f;
     float textToTrixelMs_ = 0.0f;
+    float screenTextMs_ = 0.0f;
     float buildLightOcclusionGridMs_ = 0.0f;
     float computeVoxelAoMs_ = 0.0f;
     float bakeSunShadowMapMs_ = 0.0f;
@@ -708,6 +709,7 @@ inline const std::array<GpuStageInfo, kGpuStageCount> &gpuStageRegistry() {
         {"shapeCastResolve", &GpuStageTiming::shapeCastResolveMs_, 0.0f},
         {"shapeCastBake", &GpuStageTiming::shapeCastBakeMs_, 0.0f},
         {"textToTrixel", &GpuStageTiming::textToTrixelMs_, 0.05f},
+        {"screenText", &GpuStageTiming::screenTextMs_, 0.05f},
         {"buildLightOcclusionGrid", &GpuStageTiming::buildLightOcclusionGridMs_, 0.10f},
         {"computeVoxelAO", &GpuStageTiming::computeVoxelAoMs_, 0.10f},
         {"bakeSunShadowMap", &GpuStageTiming::bakeSunShadowMapMs_, 0.10f},

@@ -48,6 +48,8 @@ const char *const kFileFragSpritesToScreen = "shaders/f_sprites_to_screen.glsl";
 // (Metal mirror in metal/gui_canvas_to_screen.metal).
 const char *const kFileVertGuiCanvasToScreen = "shaders/v_gui_canvas_to_screen.glsl";
 const char *const kFileFragGuiCanvasToScreen = "shaders/f_gui_canvas_to_screen.glsl";
+const char *const kFileVertScreenText = "shaders/v_screen_text.glsl";
+const char *const kFileFragScreenText = "shaders/f_screen_text.glsl";
 
 const char *const kFileVertTrixelToFramebuffer = "shaders/v_trixel_to_framebuffer.glsl";
 const char *const kFileFragTrixelToFramebuffer = "shaders/f_trixel_to_framebuffer.glsl";

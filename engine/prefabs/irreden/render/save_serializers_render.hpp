@@ -411,9 +411,30 @@ template <> struct SaveSerialize<IRComponents::C_TextStyle> {
         w.writeU32(value.faceColors_.x_.toPackedRGBA());
         w.writeU32(value.faceColors_.y_.toPackedRGBA());
         w.writeU32(value.faceColors_.z_.toPackedRGBA());
+        w.writeU32(value.font_);
+        IR_ASSERT(value.sizePx_ > 0, "C_TextStyle native pixel size must be positive");
+        w.writeI32(value.sizePx_);
     }
 
     static IRAsset::Result<IRComponents::C_TextStyle> read(IRAsset::BinaryReader &r) {
+        using Res = IRAsset::Result<IRComponents::C_TextStyle>;
+        auto result = readVersionThree(r);
+        if (!result.ok()) {
+            return result;
+        }
+        auto &value = result.value_;
+        IR_SAVE_READ(value.font_, r.readU32());
+        IR_SAVE_READ(value.sizePx_, r.readI32());
+        if (value.sizePx_ <= 0) {
+            return Res::error(
+                IRAsset::BinaryIOError::UnknownTag,
+                "C_TextStyle native pixel size must be positive"
+            );
+        }
+        return result;
+    }
+
+    static IRAsset::Result<IRComponents::C_TextStyle> readVersionThree(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_TextStyle>;
         IRAsset::Result<IRComponents::C_TextStyle> flat = readFlatFields(r);
         if (!flat.ok()) {
@@ -520,6 +541,7 @@ template <> struct SaveMigration<IRComponents::C_TextStyle> {
                  );
              }},
             {2u, &SaveSerialize<IRComponents::C_TextStyle>::readFlatFields},
+            {3u, &SaveSerialize<IRComponents::C_TextStyle>::readVersionThree},
         };
     }
 };

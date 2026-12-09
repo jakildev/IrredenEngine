@@ -9,6 +9,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/render/trixel_font.hpp>
+#include <irreden/render/font_data.hpp>
 
 #include <cstddef>
 #include <string_view>
@@ -21,6 +22,8 @@ struct TextSpec {
     int fontSize_ = 1;
     // A line breaks before it would pass this many texels; <= 0 never wraps.
     int wrapWidth_ = 0;
+    IRRender::FontId font_ = IRRender::kInvalidFontId;
+    int sizePx_ = 12;
 };
 
 struct TextExtent {

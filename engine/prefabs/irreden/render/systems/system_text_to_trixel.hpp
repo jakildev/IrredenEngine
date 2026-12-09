@@ -9,6 +9,8 @@
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_text.hpp>
 #include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text.hpp>
+#include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_text_segment.hpp>
@@ -47,6 +49,9 @@ template <> struct System<TEXT_TO_TRIXEL> {
     // the pointer remains valid through endTick without re-resolving.
     EntityId guiCanvas_ = IREntity::kNullEntity;
     C_TriangleCanvasTextures *canvasTextures_ = nullptr;
+    C_ScreenTextQueue *screenQueue_ = nullptr;
+    C_FontLibrary *fontLibrary_ = nullptr;
+    bool warnedNativeFallback_ = false;
 
     void tick(
         const C_TextSegment &text,
@@ -54,6 +59,41 @@ template <> struct System<TEXT_TO_TRIXEL> {
         const C_GuiElement &,
         const C_TextStyle &style
     ) {
+        if (style.font_ != IRRender::kInvalidFontId && !IRRender::isVoxelTextStyle(style.voxel_)) {
+            const IRPrefab::Text::TextSpec spec{
+                style.textSize_,
+                style.fontSize_,
+                style.wrapWidth_,
+                style.font_,
+                style.sizePx_
+            };
+            if (screenQueue_ != nullptr && fontLibrary_ != nullptr &&
+                IRPrefab::Text::detail::queueNative(
+                    *screenQueue_,
+                    *fontLibrary_,
+                    text.text_,
+                    guiPos.pos_,
+                    spec,
+                    style.color_,
+                    style.alignH_,
+                    style.alignV_,
+                    {style.boxWidth_, style.boxHeight_}
+                )) {
+                return;
+            }
+            IRPrefab::Text::detail::warnFallback(warnedNativeFallback_);
+            C_TextStyle fallback = style;
+            fallback.textSize_ = TextSize::LARGE;
+            IRPrefab::WidgetText::queueStyledText(
+                drawCommands_,
+                text.text_,
+                guiPos.pos_,
+                canvasTextures_->size_,
+                fallback,
+                styledScratch_
+            );
+            return;
+        }
         IRPrefab::WidgetText::queueStyledText(
             drawCommands_,
             text.text_,
@@ -76,6 +116,23 @@ template <> struct System<TEXT_TO_TRIXEL> {
         guiCanvas_ = IRRender::getCanvas("gui");
         canvasTextures_ = &IREntity::getComponent<C_TriangleCanvasTextures>(guiCanvas_);
         canvasTextures_->clear();
+
+        screenQueue_ = IREntity::singletonOrNull<C_ScreenTextQueue>();
+        fontLibrary_ = IREntity::singletonOrNull<C_FontLibrary>();
+        if (screenQueue_ != nullptr) {
+            screenQueue_->instances_.clear();
+            screenQueue_->runBounds_.clear();
+            screenQueue_->canvasSize_ = canvasTextures_->size_;
+            screenQueue_->nativeEnabled_ = IRPrefab::GuiCanvas::compositesOnScreen() &&
+                                           findSystem(GUI_CANVAS_TO_SCREEN) != kNullSystemId &&
+                                           findSystem(SCREEN_TEXT) != kNullSystemId;
+            const auto &framebuffer =
+                IREntity::getComponent<C_TrixelCanvasFramebuffer>("mainFramebuffer");
+            const vec2 quadPixels = vec2(framebuffer.getResolutionPlusBuffer()) *
+                                    vec2(IRRender::getOutputScaleFactor());
+            screenQueue_->canvasOriginPx_ = (vec2(IRRender::getViewport()) - quadPixels) * 0.5f;
+            screenQueue_->texelScreenPx_ = quadPixels / vec2(canvasTextures_->size_);
+        }
 
         drawCommands_.clear();
     }
@@ -120,6 +177,7 @@ template <> struct System<TEXT_TO_TRIXEL> {
             C_GuiPosition,
             C_GuiElement,
             C_TextStyle,
+            AlsoWrites<C_ScreenTextQueue, C_FontLibrary>,
             AlsoWrites<IRComponents::C_TriangleCanvasTextures>>("TextToTrixel");
         auto *p = getSystemParams<System<TEXT_TO_TRIXEL>>(systemId);
         p->textProgram_ = IRRender::getNamedResource<ShaderProgram>("TextToTrixelProgram");
