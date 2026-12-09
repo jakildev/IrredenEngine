@@ -179,6 +179,25 @@ TEST_F(MetalRenderPassTest, TextureUploadBetweenDrawsSplitsThePass) {
     );
 }
 
+TEST_F(MetalRenderPassTest, VolumeUploadBetweenDrawsSplitsThePass) {
+    Texture3D
+        volume{TextureKind::TEXTURE_3D, kTargetDim, kTargetDim, kTargetDim, TextureFormat::RGBA8};
+    const std::vector<std::uint8_t> texels(kTargetDim * kTargetDim * kTargetDim * 4, 90);
+    EXPECT_EQ(
+        passesAround([&] {
+            volume.subImage3D(
+                kTargetDim,
+                kTargetDim,
+                kTargetDim,
+                PixelDataFormat::RGBA,
+                PixelDataType::UNSIGNED_BYTE,
+                texels.data()
+            );
+        }),
+        2u
+    );
+}
+
 TEST_F(MetalRenderPassTest, TextureClearBetweenDrawsSplitsThePass) {
     const std::uint8_t texel[4] = {1, 2, 3, 255};
     EXPECT_EQ(

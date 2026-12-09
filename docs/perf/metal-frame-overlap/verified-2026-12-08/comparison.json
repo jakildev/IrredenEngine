@@ -1,0 +1,72 @@
+{
+  "source_head_before_amendment": "93a185a1172289eff3403f4a6ac0bdc3e44068d1",
+  "binary_sha256": "d082e8d917c51fe750bec91465e55d82eabd9014977d44caa87428ec9a560d75",
+  "runs_per_arm": 5,
+  "frames_per_run": 300,
+  "all_clean": true,
+  "all_quiet": "guarded",
+  "invalid_gpu_frames": 0,
+  "command_buffer_errors": 0,
+  "skipped_frames": 0,
+  "mid_frame_drains": 0,
+  "scenes": {
+    "million0": {
+      "blocking": {
+        "frame_mean_ms": 11.700,
+        "cpu_mean_ms": 0.412,
+        "gpu_mean_ms": 11.080,
+        "input_mean_ms": 15.037,
+        "input_p99_ms": 23.544,
+        "ratio_range": [1.052, 1.059],
+        "inflight_steady_frames": [0, 0, 0, 0, 0]
+      },
+      "overlap": {
+        "frame_mean_ms": 11.520,
+        "cpu_mean_ms": 0.490,
+        "gpu_mean_ms": 11.057,
+        "input_mean_ms": 15.095,
+        "input_p99_ms": 23.312,
+        "ratio_range": [1.039, 1.049],
+        "inflight_steady_frames": [208, 214, 204, 209, 214]
+      }
+    },
+    "million45": {
+      "blocking": {
+        "frame_mean_ms": 9.942,
+        "cpu_mean_ms": 0.696,
+        "gpu_mean_ms": 9.017,
+        "input_mean_ms": 13.795,
+        "input_p99_ms": 20.875,
+        "ratio_range": [1.098, 1.106],
+        "inflight_steady_frames": [0, 0, 0, 0, 0]
+      },
+      "overlap": {
+        "frame_mean_ms": 9.756,
+        "cpu_mean_ms": 1.305,
+        "gpu_mean_ms": 9.061,
+        "input_mean_ms": 14.468,
+        "input_p99_ms": 21.353,
+        "ratio_range": [1.074, 1.081],
+        "inflight_steady_frames": [224, 221, 222, 223, 218]
+      }
+    },
+    "cpu": {
+      "blocking": {
+        "frame_mean_ms": 14.398,
+        "cpu_mean_ms": 10.459,
+        "gpu_mean_ms": 3.040,
+        "input_mean_ms": 16.108,
+        "input_p99_ms": 22.597,
+        "inflight_steady_frames": [0, 0, 0, 0, 0]
+      },
+      "overlap_switch_on": {
+        "frame_mean_ms": 13.954,
+        "cpu_mean_ms": 10.256,
+        "gpu_mean_ms": 2.890,
+        "input_mean_ms": 15.949,
+        "input_p99_ms": 22.511,
+        "inflight_steady_frames": [0, 0, 0, 0, 0]
+      }
+    }
+  }
+}

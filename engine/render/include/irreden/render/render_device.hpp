@@ -58,6 +58,7 @@ struct RenderDeviceStats {
     BufferWriteStats bufferWrites_;
     DeviceErrorStats errors_;
     RenderPassStats renderPasses_;
+    std::uint64_t midFrameDrains_ = 0;
 };
 
 using GpuTimestampHandle = std::uint32_t;
@@ -139,6 +140,11 @@ class RenderDevice {
         return {};
     }
 
+    // Before frame work begins; a backend may delay CPU admission while the
+    // previous GPU frame is still executing. prepareInput() may then preserve
+    // late input sampling independently of that admission point.
+    virtual void prepareCpuFrame(bool) {}
+    virtual void prepareInput() {}
     virtual void beginFrame() = 0;
     virtual void present() = 0;
 
@@ -222,6 +228,11 @@ class RenderDevice {
         std::size_t sizeBytes
     ) = 0;
     virtual void finish() = 0;
+    // Wait for work that has already been submitted without committing the
+    // recording frame when the backend can keep the two separate.
+    virtual void waitForSubmittedWork() {
+        finish();
+    }
     // GPU completion without a CPU wait. Work encoded now belongs to
     // submissionSerial(); it has finished on the GPU once
     // completedSubmissionSerial() reaches that value, so a CPU read of what
