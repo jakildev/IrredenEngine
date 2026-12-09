@@ -53,13 +53,15 @@ inline bool validName(const std::string &name) {
 }
 
 inline int integerArg(const sol::object &value, const char *method, const char *argument) {
-    const float parsed = numberArg(value, method, argument);
-    if (static_cast<double>(parsed) < static_cast<double>(std::numeric_limits<int>::min()) ||
-        static_cast<double>(parsed) > static_cast<double>(std::numeric_limits<int>::max())) {
+    const sol::optional<double> parsed = value.as<sol::optional<double>>();
+    if (!parsed || !IRMath::isFinite(*parsed))
+        throw argumentError(method, argument, "a finite number");
+    if (*parsed < static_cast<double>(std::numeric_limits<int>::min()) ||
+        *parsed > static_cast<double>(std::numeric_limits<int>::max())) {
         throw argumentError(method, argument, "an integer");
     }
-    const int integer = static_cast<int>(parsed);
-    if (static_cast<float>(integer) != parsed)
+    const int integer = static_cast<int>(*parsed);
+    if (static_cast<double>(integer) != *parsed)
         throw argumentError(method, argument, "an integer");
     return integer;
 }

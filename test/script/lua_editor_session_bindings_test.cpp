@@ -624,6 +624,23 @@ TEST_F(LuaEditorSessionBindingsTest, RejectsEveryArgumentFamilyAndNonComparableF
     }
 }
 
+TEST_F(LuaEditorSessionBindingsTest, IntegerArgKeepsIntegersAboveFloatPrecision) {
+    constexpr int kAboveFloatPrecision = (1 << 24) + 1;
+    m_lua.lua()["exact"] = kAboveFloatPrecision;
+    const sol::object exact = m_lua.lua()["exact"];
+    EXPECT_EQ(
+        IRVoxelEditor::LuaSession::integerArg(exact, "method", "argument"),
+        kAboveFloatPrecision
+    );
+
+    m_lua.lua()["fractional"] = static_cast<double>(kAboveFloatPrecision) + 0.5;
+    const sol::object fractional = m_lua.lua()["fractional"];
+    EXPECT_THROW(
+        IRVoxelEditor::LuaSession::integerArg(fractional, "method", "argument"),
+        sol::error
+    );
+}
+
 TEST_F(LuaEditorSessionBindingsTest, RadialArrayRejectsOutOfRangeRadiusBeforeEvents) {
     Builder radial("radial_radius", IRMath::ivec3(16), IRMath::vec3(-8.0f));
     radial.applyRadialArray(2, 13);
