@@ -308,16 +308,6 @@ bool FieldChunkDiskPersistence::saveRegion(IRMath::ivec2 region, const FieldRegi
         return false;
     }
 
-    std::filesystem::create_directories(target.parent_path(), ec);
-    if (ec) {
-        IRE_LOG_ERROR(
-            "FieldChunkDiskPersistence::saveRegion: create_directories({}) failed: {}",
-            target.parent_path().string(),
-            ec.message()
-        );
-        return false;
-    }
-
     if (data.aux_.size() > m_auxiliary.size()) {
         IRE_LOG_ERROR(
             "FieldChunkDiskPersistence::saveRegion: {} auxiliary payloads for {} schemas",
@@ -355,40 +345,14 @@ bool FieldChunkDiskPersistence::saveRegion(IRMath::ivec2 region, const FieldRegi
         bytes.insert(bytes.end(), aux.cells_.begin(), aux.cells_.end());
         payloads.push_back(IRAsset::ChunkPayload{m_auxiliary[i].tag_, std::move(bytes)});
     }
-    IRAsset::MemoryBinaryWriter fileWriter;
     IRAsset::BinaryStatus status =
-        IRAsset::writeChunked(fileWriter, kMagicTag, version(), payloads);
+        IRAsset::saveChunkedFile(target.string(), kMagicTag, version(), payloads);
     if (!status.ok()) {
-        IRE_LOG_ERROR("FieldChunkDiskPersistence::saveRegion: encode failed: {}", status.message_);
-        return false;
-    }
-
-    std::filesystem::path temporary = target;
-    temporary += ".tmp";
-    std::FILE *file = std::fopen(temporary.string().c_str(), "wb");
-    if (file == nullptr) {
-        IRE_LOG_ERROR("FieldChunkDiskPersistence::saveRegion: cannot open {}", temporary.string());
-        return false;
-    }
-    const std::vector<std::uint8_t> &bytes = fileWriter.buffer();
-    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
-    const bool closed = std::fclose(file) == 0;
-    if (!written || !closed) {
         IRE_LOG_ERROR(
-            "FieldChunkDiskPersistence::saveRegion: write to {} failed",
-            temporary.string()
-        );
-        std::filesystem::remove(temporary, ec);
-        return false;
-    }
-    std::filesystem::rename(temporary, target, ec);
-    if (ec) {
-        IRE_LOG_ERROR(
-            "FieldChunkDiskPersistence::saveRegion: rename to {} failed: {}",
+            "FieldChunkDiskPersistence::saveRegion: save to {} failed: {}",
             target.string(),
-            ec.message()
+            status.message_
         );
-        std::filesystem::remove(temporary, ec);
         return false;
     }
     return true;

@@ -92,6 +92,16 @@ BinaryStatus writeChunked(
     std::span<const ChunkPayload> chunks
 );
 
+/// Encode a chunked file, close its sibling `<path>.tmp`, then atomically
+/// replace @p path. Creates a non-empty parent directory when needed and
+/// removes the temporary file after any failed write, close, or replacement.
+BinaryStatus saveChunkedFile(
+    const std::string &path,
+    const std::array<char, 4> &magic,
+    std::uint32_t version,
+    std::span<const ChunkPayload> chunks
+);
+
 /// Read just the 12-byte header. Does NOT validate `magic_` — callers
 /// pass an expected magic to `readChunks` for that check.
 Result<AssetHeader> readHeader(BinaryReader &r);

@@ -192,6 +192,15 @@ Result<KeyValueStore> decodeKvprChunk(const LoadedChunk &chunk, const std::strin
     return Result<KeyValueStore>::success(std::move(store));
 }
 
+BinaryStatus buildKeyValueChunks(const KeyValueStore &store, std::vector<ChunkPayload> &chunks) {
+    MemoryBinaryWriter body;
+    if (auto status = encodeKvprChunk(body, store); !status.ok()) {
+        return status;
+    }
+    chunks.push_back(ChunkPayload{kKvprTag, body.takeBuffer()});
+    return BinaryStatus::success();
+}
+
 } // namespace
 
 // ---- KeyValueStore typed reads -------------------------------------------
@@ -238,12 +247,10 @@ std::vector<std::string> KeyValueStore::keys() const {
 // ---- Buffer-mode format --------------------------------------------------
 
 BinaryStatus writeKeyValueStore(BinaryWriter &w, const KeyValueStore &store) {
-    MemoryBinaryWriter kvprBody;
-    if (auto st = encodeKvprChunk(kvprBody, store); !st.ok()) {
-        return st;
-    }
     std::vector<ChunkPayload> chunks;
-    chunks.push_back(ChunkPayload{kKvprTag, kvprBody.takeBuffer()});
+    if (auto status = buildKeyValueChunks(store, chunks); !status.ok()) {
+        return status;
+    }
     return writeChunked(w, kKeyValueMagic, kKeyValueFormatVersion, chunks);
 }
 
@@ -265,33 +272,15 @@ Result<KeyValueStore> readKeyValueStore(BinaryReader &r) {
 // ---- File-mode format ----------------------------------------------------
 
 BinaryStatus saveKeyValueStore(const std::string &path, const KeyValueStore &store) {
-    // userDataDir / joinPath do not create directories — make the parent
-    // exist before opening the file for write.
-    const std::filesystem::path parent = std::filesystem::path(path).parent_path();
-    if (!parent.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(parent, ec);
-        if (ec) {
-            IRE_LOG_ERROR(
-                "Failed to create directory {} for key-value store: {}",
-                parent.string(),
-                ec.message()
-            );
-            return BinaryStatus::error(
-                BinaryIOError::OpenFailed,
-                "failed to create directory " + parent.string()
-            );
-        }
+    std::vector<ChunkPayload> chunks;
+    if (auto status = buildKeyValueChunks(store, chunks); !status.ok()) {
+        IRE_LOG_ERROR("Failed to encode key-value store {}: {}", path, status.message_);
+        return status;
     }
-
-    FileBinaryWriter w(path);
-    if (!w.ok()) {
-        IRE_LOG_ERROR("Failed to open key-value store for writing: {}", path);
-        return BinaryStatus::error(BinaryIOError::OpenFailed, "failed to open " + path);
-    }
-    if (auto st = writeKeyValueStore(w, store); !st.ok()) {
-        IRE_LOG_ERROR("Failed to write key-value store {}: {}", path, st.message_);
-        return st;
+    if (auto status = saveChunkedFile(path, kKeyValueMagic, kKeyValueFormatVersion, chunks);
+        !status.ok()) {
+        IRE_LOG_ERROR("Failed to save key-value store {}: {}", path, status.message_);
+        return status;
     }
     IRE_LOG_INFO("Saved key-value store with {} entr(ies) to {}", store.size(), path);
     return BinaryStatus::success();

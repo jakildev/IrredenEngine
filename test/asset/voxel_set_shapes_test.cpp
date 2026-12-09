@@ -4,8 +4,10 @@
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/asset/voxel_set_format.hpp>
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -112,6 +114,91 @@ std::vector<std::uint8_t> readFileBytes(const std::string &path) {
     }
     std::fclose(fp);
     return bytes;
+}
+
+std::filesystem::path uniqueTestRoot(const std::string &name) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    return std::filesystem::temp_directory_path() / (name + "_" + std::to_string(stamp));
+}
+
+TEST(VoxelSetFormat, AtomicChunkSaveCreatesParentsAndReplacesExistingFile) {
+    const std::filesystem::path root = uniqueTestRoot("ir_chunk_atomic_success");
+    const std::filesystem::path target = root / "missing" / "asset.bin";
+    std::vector<ChunkPayload> chunks = {{makeTag("DATA"), {1, 2, 3}}};
+
+    ASSERT_TRUE(saveChunkedFile(target.string(), makeTag("TEST"), 1, chunks).ok());
+    const std::vector<std::uint8_t> first = readFileBytes(target.string());
+    ASSERT_FALSE(first.empty());
+
+    chunks[0].data_ = {4, 5, 6, 7};
+    ASSERT_TRUE(saveChunkedFile(target.string(), makeTag("TEST"), 1, chunks).ok());
+    EXPECT_NE(readFileBytes(target.string()), first);
+    EXPECT_FALSE(std::filesystem::exists(target.string() + ".tmp"));
+
+    FileBinaryReader reader(target.string());
+    ASSERT_TRUE(reader.ok());
+    auto loaded = readChunks(reader, makeTag("TEST"), 1);
+    ASSERT_TRUE(loaded.ok()) << loaded.status_.message_;
+    ASSERT_EQ(loaded.value_.size(), 1u);
+    EXPECT_EQ(loaded.value_[0].data_, chunks[0].data_);
+
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    EXPECT_FALSE(error) << error.message();
+}
+
+TEST(VoxelSetFormat, AtomicChunkSaveReportsRegularFileParentAsOpenFailure) {
+    const std::filesystem::path root = uniqueTestRoot("ir_chunk_parent_file");
+    ASSERT_TRUE(std::filesystem::create_directories(root));
+    const std::filesystem::path blocker = root / "blocker";
+    FileBinaryWriter blockerWriter(blocker.string());
+    ASSERT_TRUE(blockerWriter.ok());
+    blockerWriter.writeU8(1);
+    ASSERT_TRUE(blockerWriter.close());
+
+    const std::filesystem::path target = blocker / "asset.bin";
+    const std::vector<ChunkPayload> chunks = {{makeTag("DATA"), {1}}};
+    const BinaryStatus status = saveChunkedFile(target.string(), makeTag("TEST"), 1, chunks);
+    EXPECT_EQ(status.code_, BinaryIOError::OpenFailed);
+    EXPECT_FALSE(std::filesystem::exists(target.string() + ".tmp"));
+
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    EXPECT_FALSE(error) << error.message();
+}
+
+TEST(VoxelSetFormat, FailedAtomicSaveKeepsOldFileAndSuppressesSidecar) {
+#if defined(_WIN32)
+    GTEST_SKIP() << "directory write permissions do not block file creation on Windows";
+#else
+    const std::filesystem::path root = uniqueTestRoot("ir_chunk_atomic_failure");
+    ASSERT_TRUE(std::filesystem::create_directories(root));
+    const std::filesystem::path target = root / "asset.vxs";
+    const std::vector<ShapeRecord> initial = makeFivePrimitiveGroup();
+    ASSERT_TRUE(saveShapeGroup(target.string(), initial).ok());
+    const std::vector<std::uint8_t> oldBytes = readFileBytes(target.string());
+    ASSERT_FALSE(oldBytes.empty());
+    ASSERT_TRUE(std::filesystem::remove(target.string() + ".json"));
+
+    std::error_code error;
+    std::filesystem::permissions(
+        root,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec,
+        error
+    );
+    ASSERT_FALSE(error) << error.message();
+    const BinaryStatus status = saveShapeGroup(target.string(), {});
+    std::filesystem::permissions(root, std::filesystem::perms::owner_all, error);
+    ASSERT_FALSE(error) << error.message();
+
+    EXPECT_FALSE(status.ok());
+    EXPECT_EQ(readFileBytes(target.string()), oldBytes);
+    EXPECT_FALSE(std::filesystem::exists(target.string() + ".tmp"));
+    EXPECT_FALSE(std::filesystem::exists(target.string() + ".json"));
+
+    std::filesystem::remove_all(root, error);
+    EXPECT_FALSE(error) << error.message();
+#endif
 }
 
 // ---- MODE chunk --------------------------------------------------------
