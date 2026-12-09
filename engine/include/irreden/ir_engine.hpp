@@ -102,9 +102,9 @@ inline IRArgs::Parser &args() {
 // it through the scripts dir here would size the pool from a different file
 // than World and the creation read when the path is a bare filename.
 //
-// `--worker-threads` rides the same read-back and lands last, so the worker
-// pool resolves defaults < config.lua < preset < command line. A target that
-// never parsed argv reads back the absent sentinel — no override.
+// The engine-common WorldConfig overrides ride the same read-back and land
+// last, so they resolve defaults < config.lua < preset < command line. A
+// target that never parsed argv reads back absent sentinels — no override.
 //
 // `--window-mode` resolves the same way, with the IR_WINDOW_MODE env var as the
 // rung between the config files and the flag (fleet launchers set the env so
@@ -121,16 +121,29 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
             ? std::nullopt
             : std::optional<int>{requestedWorkerThreads};
     const std::string requestedWindowMode = args().windowMode();
-    std::optional<IRWindow::WindowMode> windowModeOverride;
+    WorldConfigOverrides overrides;
+    overrides.workerThreads_ = workerThreadsOverride;
     if (!requestedWindowMode.empty()) {
-        windowModeOverride = IRWindow::parseWindowMode(requestedWindowMode);
-        if (!windowModeOverride.has_value()) {
+        overrides.windowMode_ = IRWindow::parseWindowMode(requestedWindowMode);
+        if (!overrides.windowMode_.has_value()) {
             IRE_LOG_WARN(
                 "Ignoring window mode '{}' (valid: normal | background | hidden | offscreen); "
                 "keeping the configured window_mode",
                 requestedWindowMode
             );
         }
+    }
+    const std::string requestedSubdivisionMode = args().subdivisionMode();
+    if (!requestedSubdivisionMode.empty()) {
+        overrides.subdivisionMode_ = IRRender::subdivisionModeFromString(requestedSubdivisionMode);
+        IR_ASSERT(
+            overrides.subdivisionMode_.has_value(),
+            "IRArgs accepted an unknown --subdivision-mode value"
+        );
+    }
+    const int requestedBaseSubdivisions = args().baseSubdivisions();
+    if (requestedBaseSubdivisions != IRArgs::kBaseSubdivisionsUnset) {
+        overrides.baseSubdivisions_ = requestedBaseSubdivisions;
     }
     auto exePath = std::filesystem::weakly_canonical(std::filesystem::path(argv0));
     auto exeDir = exePath.parent_path();
@@ -143,8 +156,7 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
     g_world = std::make_unique<World>(
         resolveScriptPath(configFileName).c_str(),
         configPreset.c_str(),
-        workerThreadsOverride,
-        windowModeOverride
+        overrides
     );
     g_world->setHandOffPlatform(detail::makeProcessHandOffPlatform());
     // A capture run must never block on a modal panel, including one whose
@@ -162,7 +174,7 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
 // exe-dir setup as the argv0 overload. This is the entry point a no-custom-arg
 // target uses: IREngine::init(argc, argv) gives it --help / --auto-screenshot
 // / --auto-record / --exit-after-frames / --config-preset / --worker-threads /
-// --window-mode with no parser code.
+// --window-mode / --subdivision-mode / --base-subdivisions with no parser code.
 inline void init(int argc, char **argv, const char *configFileName = "config.lua") {
     IR_ASSERT(argc > 0, "init(argc, argv) needs argv[0] for exe-dir resolution");
     args().parse(argc, argv);

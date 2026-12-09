@@ -35,15 +35,12 @@ class World {
     using LuaBindingRegistration = std::function<void(IRScript::LuaScript &)>;
     /// @p configPresetFile: optional Lua file overlaying config.lua's
     /// `config` table (empty = none); see @c WorldConfig.
-    /// @p workerThreadsOverride: the `--worker-threads` value, applied on top
-    /// of both config files; `std::nullopt` = flag absent.
-    /// @p windowModeOverride: the resolved `--window-mode` / `IR_WINDOW_MODE`
-    /// value over config `window_mode`; `std::nullopt` = neither given.
+    /// @p overrides: engine-common command-line values applied after both
+    /// config files; absent fields leave their configured values unchanged.
     World(
         const char *configFileName,
         const char *configPresetFile = "",
-        std::optional<int> workerThreadsOverride = std::nullopt,
-        std::optional<IRWindow::WindowMode> windowModeOverride = std::nullopt
+        const WorldConfigOverrides &overrides = {}
     );
     virtual ~World();
     void gameLoop(std::uint32_t exitAfterRenderFrames = 0);

@@ -6,8 +6,11 @@
 #include <irreden/math/sdf.hpp>
 #include <irreden/render/lod_level.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 
 using namespace IRMath;
 
@@ -972,6 +975,41 @@ enum class FitMode { FIT, STRETCH, UNKNOWN };
 ///   SMOOTH mode. Changing mode or subdivisions mid-frame stalls the pipeline.
 /// @note Currently global (per-frame). Per-entity subdivision modes are future work.
 enum class SubdivisionMode { NONE = 0, POSITION_ONLY = 1, FULL = 2 };
+
+namespace detail {
+
+struct SubdivisionModeName {
+    std::string_view name_;
+    SubdivisionMode mode_;
+    bool canonical_;
+};
+
+inline constexpr std::array kSubdivisionModeNames{
+    SubdivisionModeName{"none", SubdivisionMode::NONE, true},
+    SubdivisionModeName{"position_only", SubdivisionMode::POSITION_ONLY, true},
+    SubdivisionModeName{"position", SubdivisionMode::POSITION_ONLY, false},
+    SubdivisionModeName{"full", SubdivisionMode::FULL, true},
+};
+
+} // namespace detail
+
+inline std::optional<SubdivisionMode> subdivisionModeFromString(std::string_view name) {
+    for (const auto &entry : detail::kSubdivisionModeNames) {
+        if (entry.name_ == name) {
+            return entry.mode_;
+        }
+    }
+    return std::nullopt;
+}
+
+inline const char *subdivisionModeName(SubdivisionMode mode) {
+    for (const auto &entry : detail::kSubdivisionModeNames) {
+        if (entry.mode_ == mode && entry.canonical_) {
+            return entry.name_.data();
+        }
+    }
+    return "unknown";
+}
 
 /// How FULL mode turns a display zoom into its whole-number density factor.
 /// - @c NEAREST — the snapped-zoom rule: a zoom is a power of two, and a

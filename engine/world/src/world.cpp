@@ -105,10 +105,9 @@ void appendCounterEntries(
 World::World(
     const char *configFileName,
     const char *configPresetFile,
-    std::optional<int> workerThreadsOverride,
-    std::optional<IRWindow::WindowMode> windowModeOverride
+    const WorldConfigOverrides &overrides
 )
-    : m_worldConfig{configFileName, configPresetFile, workerThreadsOverride, windowModeOverride}
+    : m_worldConfig{configFileName, configPresetFile, overrides}
     , m_IRGLFWWindow{
           ivec2(
               m_worldConfig["init_window_width"].get_integer(),
@@ -152,6 +151,11 @@ World::World(
         static_cast<IRRender::SubdivisionMode>(m_worldConfig["subdivision_mode"].get_enum())
     );
     IRRender::setVoxelRenderSubdivisions(m_worldConfig["voxel_render_subdivisions"].get_integer());
+    IRE_LOG_INFO(
+        "Resolved voxel subdivision: mode = {}, base_subdivisions = {}",
+        IRRender::subdivisionModeName(IRRender::getSubdivisionMode()),
+        IRRender::getVoxelRenderSubdivisions()
+    );
     IRRender::setGuiScale(m_worldConfig["gui_scale"].get_integer());
     IRPrefab::GuiCanvas::setPixelated(m_worldConfig["gui_pixelated"].get_boolean());
     IRRender::setHoveredTrixelVisible(m_worldConfig["hovered_trixel_visible"].get_boolean());

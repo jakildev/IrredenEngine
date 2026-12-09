@@ -50,15 +50,13 @@ TEST_F(WorldConfigWindowModeTest, OverrideReplacesTheConfigValue) {
     IREngine::WorldConfig config{
         writeConfig("window_mode = \"hidden\","),
         nullptr,
-        std::nullopt,
-        WindowMode::BACKGROUND
+        IREngine::WorldConfigOverrides{.windowMode_ = WindowMode::BACKGROUND}
     };
     EXPECT_EQ(static_cast<WindowMode>(config["window_mode"].get_enum()), WindowMode::BACKGROUND);
 }
 
 TEST_F(WorldConfigWindowModeTest, AbsentOverrideKeepsTheConfigValue) {
-    IREngine::WorldConfig
-        config{writeConfig("window_mode = \"background\","), nullptr, std::nullopt, std::nullopt};
+    IREngine::WorldConfig config{writeConfig("window_mode = \"background\",")};
     EXPECT_EQ(static_cast<WindowMode>(config["window_mode"].get_enum()), WindowMode::BACKGROUND);
 }
 

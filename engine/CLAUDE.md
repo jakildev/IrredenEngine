@@ -24,22 +24,25 @@ Before editing code here, read [`docs/agents/CODE-CONVENTIONS.md`](../docs/agent
 the engine **owns the parse**: `IREngine::args()` is a process-global
 `IRArgs::Parser` pre-loaded with the engine-common args (`--auto-screenshot`,
 `--auto-record`, `--auto-record-realtime`, `--exit-after-frames`,
-`--config-preset`, `--worker-threads`, `--window-mode`) plus a free `--help` /
+`--config-preset`, `--worker-threads`, `--window-mode`, `--subdivision-mode`,
+`--base-subdivisions`) plus a free `--help` /
 `-h`. `IREngine::init(argc, argv)`
 calls `args().parse(argc, argv)` as its **first action**, before any window /
 GL / Metal init, so `--help` is instant and headless-safe.
 
 - **No custom flags?** Just call `IREngine::init(argc, argv)` — the target gets
 working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realtime` / `--config-preset` /
-  `--exit-after-frames` / `--worker-threads` / `--window-mode` with no parser code at all, read back via
+  `--exit-after-frames` / `--worker-threads` / `--window-mode` / `--subdivision-mode` /
+  `--base-subdivisions` with no parser code at all, read back via
   `IREngine::args().autoScreenshotWarmupFrames()` / `.autoRecordFrames()` / `.autoRecordRealTime()` /
-  `.exitAfterFrames()` / `.configPreset()` / `.workerThreads()` / `.windowMode()`. `--worker-threads`
-  and `--window-mode` need no read-back in the target: `init` applies them to
-  `WorldConfig::worker_thread_count` / `window_mode` itself (`-1` auto, `0`
+  `.exitAfterFrames()` / `.configPreset()` / `.workerThreads()` / `.windowMode()` /
+  `.subdivisionMode()` / `.baseSubdivisions()`. The four config overrides need no read-back in
+  the target: `init` applies them to `WorldConfig` itself (`--worker-threads`: `-1` auto, `0`
   inline-serial, `N` workers; absent = `IRArgs::kWorkerThreadsUnset`, config
   value stands; `--window-mode` falls back to the `IR_WINDOW_MODE` env var that
   `ir-run` exports for unattended runs — `engine/window/CLAUDE.md` "Window
-  modes").
+  modes"; subdivision names are `none|position|position_only|full`, with both middle spellings
+  mapping to `POSITION_ONLY`; `--base-subdivisions` below 1 is ignored).
 - **Custom flags?** Register them on `IREngine::args()` (`.flag` / `.integer` /
   `.number` / `.string` / `.optionalInt` / `.numbers` for a fixed-count float
   list like `--sweep-yaw <from> <to> <n>` / `.enumValue` for a value validated

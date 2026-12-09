@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <irreden/ir_args.hpp>
+#include <irreden/render/ir_render_types.hpp>
 
 #include "env_var.hpp"
 
@@ -589,6 +590,52 @@ TEST(IRArgsWindowModeDeathTest, StandaloneParserRejectsTheFlag) {
 
 TEST(IRArgsWorkerThreadsDeathTest, StandaloneParserRejectsTheFlag) {
     expectStandaloneParserRejects("--worker-threads", "2");
+}
+
+TEST(IRArgsSubdivisionTest, SpaceAndInlineFormsReadBack) {
+    Parser p(nullptr, Common::ENGINE);
+    Argv a({"prog", "--subdivision-mode", "position", "--base-subdivisions=3"});
+    p.parse(a.argc(), a.argv());
+    EXPECT_EQ(p.subdivisionMode(), "position");
+    EXPECT_EQ(p.baseSubdivisions(), 3);
+
+    Parser q(nullptr, Common::ENGINE);
+    Argv b({"prog", "--subdivision-mode=position_only", "--base-subdivisions", "4"});
+    q.parse(b.argc(), b.argv());
+    EXPECT_EQ(q.subdivisionMode(), "position_only");
+    EXPECT_EQ(q.baseSubdivisions(), 4);
+}
+
+TEST(IRArgsSubdivisionTest, AbsentReadsBackNoOverride) {
+    Parser p(nullptr, Common::ENGINE);
+    Argv a({"prog"});
+    p.parse(a.argc(), a.argv());
+    EXPECT_EQ(p.subdivisionMode(), "");
+    EXPECT_EQ(p.baseSubdivisions(), kBaseSubdivisionsUnset);
+}
+
+TEST(IRArgsSubdivisionTest, EveryAllowedNameMapsThroughTheRenderNameTable) {
+    for (const char *name : {"none", "position", "position_only", "full"}) {
+        Parser p(nullptr, Common::ENGINE);
+        Argv a({"prog", "--subdivision-mode", name});
+        p.parse(a.argc(), a.argv());
+        EXPECT_TRUE(IRRender::subdivisionModeFromString(p.subdivisionMode()).has_value());
+    }
+}
+
+TEST(IRArgsSubdivisionDeathTest, RejectsAValueOutsideTheSet) {
+    Parser p(nullptr, Common::ENGINE);
+    Argv a({"prog", "--subdivision-mode", "smooth"});
+    EXPECT_EXIT(
+        p.parse(a.argc(), a.argv()),
+        ::testing::ExitedWithCode(2),
+        "expects one of \\{none\\|position\\|position_only\\|full\\}, got 'smooth'"
+    );
+}
+
+TEST(IRArgsSubdivisionDeathTest, StandaloneParserRejectsTheFlags) {
+    expectStandaloneParserRejects("--subdivision-mode", "full");
+    expectStandaloneParserRejects("--base-subdivisions", "2");
 }
 
 TEST(IRArgsExitAfterFramesDeathTest, StandaloneParserRejectsTheFlag) {
