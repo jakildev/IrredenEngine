@@ -1,8 +1,7 @@
 # engine/script/ — LuaJIT 2.1 via sol2
 
 Rationale: [`script-lua-binding-surface.md`](../../docs/design/script-lua-binding-surface.md)
-and [`lua-driven-ecs.md`](../../docs/design/lua-driven-ecs.md). Signatures live
-in `lua_*_bindings.hpp`.
+and [`lua-driven-ecs.md`](../../docs/design/lua-driven-ecs.md).
 
 ## Lua runtime: LuaJIT 2.1
 
