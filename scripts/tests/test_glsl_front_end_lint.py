@@ -1,7 +1,7 @@
 """Hermetic tests for glsl_front_end_lint.py. A stub `glslangValidator` on PATH
 stands in for the real front end: it rejects any source naming
-`planted_undeclared`, and records the argv and stdin it was given so the tests
-can check the stage flag and the flattened source.
+`planted_undeclared`, and records the file it was given and that file's text
+so the tests can check the stage extension and the flattened source.
 """
 import importlib.util
 import io
@@ -26,12 +26,14 @@ import json, os, sys
 if sys.argv[1:] == ["--version"]:
     print("Glslang Version: 11:99.0.0-stub")
     sys.exit(0)
-source = sys.stdin.read()
+path = sys.argv[1]
+with open(path) as handle:
+    source = handle.read()
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps({{"argv": sys.argv[1:], "source": source}}) + "\\n")
 if "planted_undeclared" in source:
-    print("stdin")
-    print("ERROR: 0:4: 'planted_undeclared' : undeclared identifier")
+    print(os.path.basename(path))
+    print(f"ERROR: {{path}}:4: 'planted_undeclared' : undeclared identifier")
     print("ERROR: 1 compilation errors.  No code generated.")
     sys.exit(2)
 sys.exit(0)
@@ -90,10 +92,12 @@ class LintTest(unittest.TestCase):
         code, out, _ = self.run_lint()
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL c_planted.glsl", out)
-        self.assertIn("'planted_undeclared' : undeclared identifier", out)
+        self.assertIn("  ERROR: c_planted.comp:4: 'planted_undeclared' : undeclared identifier",
+                      out)
         self.assertIn("GLSL front end: 1/2; rejected: c_planted.glsl", out)
         self.assertNotIn("FAIL c_kernel.glsl", out)
-        self.assertNotIn("  stdin\n", out)
+        self.assertNotIn("  c_planted.comp\n", out)
+        self.assertNotIn(tempfile.gettempdir(), out)
 
     def test_every_program_is_checked_after_a_rejection(self):
         self.write("c_a_planted.glsl", PLANTED)
@@ -116,11 +120,10 @@ class LintTest(unittest.TestCase):
         for name in ("c_k.glsl", "v_k.glsl", "f_k.glsl", "g_k.glsl"):
             self.write(name, "#version 460 core\nvoid main() {}\n")
         self.run_lint()
-        stages = {call["argv"][1] for call in self.calls()}
-        self.assertEqual(stages, {"comp", "vert", "frag", "geom"})
+        files = {Path(call["argv"][0]).name for call in self.calls()}
+        self.assertEqual(files, {"c_k.comp", "v_k.vert", "f_k.frag", "g_k.geom"})
         for call in self.calls():
-            self.assertEqual(call["argv"][0], "-S")
-            self.assertEqual(call["argv"][2:], ["--stdin"])
+            self.assertEqual(len(call["argv"]), 1)
 
     def test_includes_and_fragments_are_not_programs(self):
         self.write("c_kernel.glsl", GOOD)
