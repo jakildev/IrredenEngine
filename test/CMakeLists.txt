@@ -229,6 +229,7 @@ add_executable(IrredenEngineTest
   render/widget_tab_focus_test.cpp
   render/widget_actions_test.cpp
   render/widget_keyboard_test.cpp
+  render/widget_typed_keys_test.cpp
   render/widget_visibility_test.cpp
   render/gui_layout_audit_test.cpp
   script/lua_audio_midi_clock_test.cpp

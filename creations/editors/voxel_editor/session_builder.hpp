@@ -10,6 +10,7 @@
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/picking.hpp>
+#include <irreden/render/widget_typed_keys.hpp>
 #include <irreden/voxel/sdf_fill.hpp>
 #include <irreden/common/array_transforms.hpp>
 
@@ -1238,17 +1239,17 @@ class Builder {
     void typeText(IRMath::vec2 guiTrixel, std::string_view text) {
         clickGui(guiTrixel);
         for (char c : text) {
-            const std::optional<TypedKey> key = typedKey(c);
+            const auto key = IRPrefab::Widget::keyForCharacter(c);
             if (!key) {
                 recordError(
                     std::string("typeText cannot type '") + c + "' in segment " + m_current.label_
                 );
                 return;
             }
-            if (key->shift_)
-                chordKey(IRInput::kKeyButtonLeftShift, key->key_);
+            if (key->second)
+                chordKey(IRInput::kKeyButtonLeftShift, key->first);
             else
-                tapKey(key->key_);
+                tapKey(key->first);
         }
         tapKey(IRInput::kKeyButtonEnter);
     }
@@ -2717,51 +2718,6 @@ class Builder {
         }
         m_activePart = IRMath::min(m_activePart, static_cast<int>(m_partModels.size()) - 1);
         m_model = m_partModels[static_cast<std::size_t>(m_activePart)];
-    }
-
-    struct TypedKey {
-        IRInput::KeyMouseButtons key_;
-        bool shift_ = false;
-    };
-
-    static std::optional<TypedKey> typedKey(char c) {
-        const auto offset = [](IRInput::KeyMouseButtons first, int index) {
-            return static_cast<IRInput::KeyMouseButtons>(static_cast<int>(first) + index);
-        };
-        if (c >= 'a' && c <= 'z')
-            return TypedKey{offset(IRInput::kKeyButtonA, c - 'a')};
-        if (c >= 'A' && c <= 'Z')
-            return TypedKey{offset(IRInput::kKeyButtonA, c - 'A'), true};
-        if (c >= '0' && c <= '9')
-            return TypedKey{offset(IRInput::kKeyButton0, c - '0')};
-        switch (c) {
-        case ' ':
-            return TypedKey{IRInput::kKeyButtonSpace};
-        case '.':
-            return TypedKey{IRInput::kKeyButtonPeriod};
-        case ',':
-            return TypedKey{IRInput::kKeyButtonComma};
-        case '-':
-            return TypedKey{IRInput::kKeyButtonMinus};
-        case '/':
-            return TypedKey{IRInput::kKeyButtonSlash};
-        case '=':
-            return TypedKey{IRInput::kKeyButtonEqual};
-        case '[':
-            return TypedKey{IRInput::kKeyButtonLeftBracket};
-        case ']':
-            return TypedKey{IRInput::kKeyButtonRightBracket};
-        case '{':
-            return TypedKey{IRInput::kKeyButtonLeftBracket, true};
-        case '}':
-            return TypedKey{IRInput::kKeyButtonRightBracket, true};
-        case '\'':
-            return TypedKey{IRInput::kKeyButtonApostrophe};
-        case '"':
-            return TypedKey{IRInput::kKeyButtonApostrophe, true};
-        default:
-            return std::nullopt;
-        }
     }
 
     std::optional<IRMath::vec3> aimFor(IRMath::ivec3 target) const {
