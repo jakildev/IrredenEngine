@@ -438,10 +438,14 @@ template <> struct System<COMPUTE_LIGHT_VOLUME> {
     // buffers.
     int processedLightVolumeCanvases_ = 0;
     bool anyCanvasSeededSpot_ = false;
+    // The cull viewport singleton, resolved in beginTick for the per-canvas
+    // tick.
+    IRComponents::C_CullViewport *cullViewport_ = nullptr;
 
     void beginTick() {
         processedLightVolumeCanvases_ = 0;
         anyCanvasSeededSpot_ = false;
+        cullViewport_ = &IRRender::cullViewportSingleton();
     }
 
     // The shared LightSourceBuffer / LightVolumeParamsBuffer this tick
@@ -495,7 +499,8 @@ template <> struct System<COMPUTE_LIGHT_VOLUME> {
             // so F10 / shot-table FREEZE keeps lighting from the
             // pinned window instead of tracking a free-flying
             // camera.
-            const ivec3 volumeOrigin = IRRender::detail::frozenAwareCameraAnchorVoxel();
+            const ivec3 volumeOrigin =
+                IRRender::detail::frozenAwareCameraAnchorVoxel(*cullViewport_);
             volume.setWorldOriginVoxel(volumeOrigin);
             int maxRadius = 0;
             std::uint32_t eligible = 0;
@@ -655,6 +660,7 @@ template <> struct System<COMPUTE_LIGHT_VOLUME> {
     }
 
     static SystemId create() {
+        IRRender::ensureCullViewportSingleton();
         IRRender::createNamedResource<ShaderProgram>(
             "ClearLightVolumeProgram",
             std::vector{ShaderStage{IRRender::kFileCompClearLightVolume, ShaderType::COMPUTE}}

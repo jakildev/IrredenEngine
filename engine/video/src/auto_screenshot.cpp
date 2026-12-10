@@ -174,6 +174,9 @@ void requestAutoRecordRealTime() {
 IRSystem::SystemId createAutoScreenshotSystem(const AutoScreenshotConfig &config) {
     g_autoCaptureActive = true;
     g_deterministicCaptureActive = true;
+    // The shot table's FREEZE / UNFREEZE writes the cull singleton from the
+    // system's endTick; create it here, on the main thread.
+    IRRender::ensureCullViewportSingleton();
     auto state = std::make_shared<CyclingState>();
     state->config_ = config;
     state->warmupRemaining_ = config.warmupFrames_;
@@ -353,6 +356,7 @@ IRSystem::SystemId createGuiTestSystem(const GuiTestConfig &config) {
         bool screenshotRequested_ = false;
     };
 
+    IRRender::ensureCullViewportSingleton();
     auto state = std::make_shared<GuiTestState>();
     state->config_ = config;
     state->warmupRemaining_ = config.warmupFrames_;

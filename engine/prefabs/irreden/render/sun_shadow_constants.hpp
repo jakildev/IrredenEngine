@@ -122,17 +122,13 @@ inline IRMath::IsoBounds2D sunFaceMaskViewport(
     return IRMath::shadowFeederIsoBounds(visible, sunDir, params.sweepDistance_);
 }
 
-// The shared frozen-or-live cull viewport at @p margin, widened to the
+// The shared frozen-or-live cull viewport @p cull at @p margin, widened to the
 // shadow-feeder AABB so off-screen casters within shadow range still feed the
 // sun-depth bake (see IRMath::shadowFeederIsoBounds). Pass the once-per-frame
 // @p params from frameShadowFeederParams(); a caller needing several margins
 // (the voxel rasterizer's chunk + GPU bounds) reuses a single params resolve.
 // Centralizes the cull-viewport → shadow-feeder derivation shared by
 // VOXEL_TO_TRIXEL_STAGE_1, SHAPES_TO_TRIXEL, and REBUILD_GRID_VOXELS.
-inline IRMath::IsoBounds2D shadowFeederCullViewport(int margin, const ShadowFeederParams &params) {
-    return shadowFeederViewport(IRRender::getCullViewport().isoViewport(margin), params);
-}
-
 inline IRMath::IsoBounds2D shadowFeederCullViewport(
     int margin, const ShadowFeederParams &params, const IRRender::CullViewportState &cull
 ) {
@@ -311,9 +307,14 @@ inline int feederSubCapForTexelSize(float texelSize, int cappedEffSub) {
 // effSub ≫ cap; at low zoom cap == effSub
 // (byte-identical). @p sunDir is the cached frame sun direction (zero when
 // shadows are off ⇒ no feeders are appended, so the returned effSub is moot but
-// safe). Call once per canvas in VOXEL_TO_TRIXEL_STAGE_1's per-canvas tick.
-inline int
-feederSubCap(const IRMath::vec3 &sunDir, IRMath::CardinalIndex cardinalIndex, int effSub) {
+// safe). Call once per canvas in VOXEL_TO_TRIXEL_STAGE_1's per-canvas tick,
+// with the cull viewport that tick resolved.
+inline int feederSubCap(
+    const IRMath::vec3 &sunDir,
+    IRMath::CardinalIndex cardinalIndex,
+    int effSub,
+    const IRRender::CullViewportState &cull
+) {
     const int cappedEffSub = IRMath::max(effSub, 1);
     const float sunLen = IRMath::length(sunDir);
     if (sunLen <= 0.0f) {
@@ -324,7 +325,6 @@ feederSubCap(const IRMath::vec3 &sunDir, IRMath::CardinalIndex cardinalIndex, in
     IRMath::buildOrthonormalBasis(dir, uHat, vHat);
 
     // Same iso viewport + sweep the bake fits its depth map to (margin 0).
-    const auto &cull = IRRender::getCullViewport();
     const IRMath::IsoBounds2D isoBounds = cull.isoViewportForCanvas(cull.canvasSize_, 0);
     const IRMath::vec3 sweep = -dir * kSunShadowMaxDistance;
     const auto viewRotation = IRRender::getViewRotation();

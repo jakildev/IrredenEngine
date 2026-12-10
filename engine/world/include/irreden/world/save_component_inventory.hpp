@@ -81,6 +81,7 @@
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_canvas_target.hpp>
 #include <irreden/render/components/component_color_hsva.hpp>
+#include <irreden/render/components/component_cull_viewport.hpp>
 #include <irreden/render/components/component_detached_canvas.hpp>
 #include <irreden/render/components/component_detached_revoxelize_buffer.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
@@ -495,6 +496,10 @@ IR_SAVE_OPT_OUT(IRComponents::C_WidgetAction)
 // C_PerfHudState: OPT-OUT — same reasoning as C_HelpOverlayState: the HUD's
 // visibility and corner are a momentary view, not authored state.
 IR_SAVE_OPT_OUT(IRComponents::C_PerfHudState)
+// C_CullViewport: OPT-OUT — the cull freeze, the culling minimap toggle and
+// the pinned viewport are debug view state the renderer re-derives every
+// frame, not authored world state.
+IR_SAVE_OPT_OUT(IRComponents::C_CullViewport)
 // C_PerAxisSurfaceLighting: OPT-OUT — a presentation switch the environment
 // flag or the creation sets every run, not world state; a snapshot taken with
 // it on must not turn it on in a session that left it off.
@@ -753,6 +758,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ActionsWindowState,
     IRComponents::C_WidgetAction,
     IRComponents::C_PerfHudState,
+    IRComponents::C_CullViewport,
     IRComponents::C_PerAxisSurfaceLighting,
     IRComponents::C_GlitchState,
     IRComponents::C_PostEffectsState,

@@ -1027,7 +1027,8 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
             timing.worldPlacedCasterCount_ = static_cast<std::uint32_t>(worldPlacedCasters_.size());
             const IsoBounds2D feederVp = IRPrefab::SunShadow::shadowFeederCullViewport(
                 0,
-                IRPrefab::SunShadow::frameShadowFeederParams()
+                IRPrefab::SunShadow::frameShadowFeederParams(),
+                IRRender::getCullViewport()
             );
             timing.shadowFeederMin_ = feederVp.min_;
             timing.shadowFeederMax_ = feederVp.max_;
@@ -1309,6 +1310,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
     }
 
     static SystemId create() {
+        IRRender::ensureCullViewportSingleton();
         IRRender::createNamedResource<ShaderProgram>(
             "ClearSunShadowMapProgram",
             std::vector{ShaderStage{IRRender::kFileCompClearSunShadowMap, ShaderType::COMPUTE}}

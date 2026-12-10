@@ -317,6 +317,9 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
     /// `LightOcclusionGridView::populated_`; see that field for why a
     /// pointer-only validity test is not enough.
     bool gridLiveThisFrame_ = false;
+    // The cull viewport singleton, resolved in beginTick for the per-canvas
+    // tick.
+    IRComponents::C_CullViewport *cullViewport_ = nullptr;
 
     /// Read-side occupancy query for the later-pipeline-group consumer
     /// `COMPUTE_LIGHT_VOLUME`.
@@ -368,7 +371,7 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
         // volume's anchor while frozen (engine/render/CLAUDE.md invariant
         // 1: this system reads the pinned ANCHOR only, never the cull
         // viewport).
-        origin_ = IRRender::detail::frozenAwareCameraAnchorVoxel();
+        origin_ = IRRender::detail::frozenAwareCameraAnchorVoxel(*cullViewport_);
         auto &phaseTiming = IRRender::buildLightOcclusionGridTiming();
         const detail::LightOcclusionDomain domain =
             detail::lightOcclusionDomain(canvasEntity, origin_);
@@ -417,6 +420,7 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
         // this guards — a scene that stops matching BUILD's filter leaves the
         // flag false instead of pinning it true at the last frame it ran.
         gridLiveThisFrame_ = false;
+        cullViewport_ = &IRRender::cullViewportSingleton();
         ssbo_->bindBase(BufferTarget::SHADER_STORAGE, kBufferIndex_LightOcclusionGrid);
     }
 
@@ -465,6 +469,7 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
     }
 
     static SystemId create() {
+        IRRender::ensureCullViewportSingleton();
         IRRender::createNamedResource<Buffer>(
             "LightOcclusionGridBuffer",
             nullptr,

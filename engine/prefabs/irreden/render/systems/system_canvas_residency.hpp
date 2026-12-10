@@ -155,6 +155,7 @@ template <> struct System<CANVAS_RESIDENCY> {
         // The lazy singleton create is a structural change; do it during
         // pipeline wiring rather than inside the first frame's beginTick.
         IRPrefab::CanvasResidency::settings();
+        IRRender::ensureCullViewportSingleton();
         return registerSystem<
             CANVAS_RESIDENCY,
             IRComponents::C_CanvasResidency,

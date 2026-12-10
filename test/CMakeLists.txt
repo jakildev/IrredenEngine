@@ -112,6 +112,7 @@ add_executable(IrredenEngineTest
   render/canvas_part_test.cpp
   render/canvas_residency_test.cpp
   render/canvas_rotation_test.cpp
+  render/cull_viewport_singleton_test.cpp
   render/default_pivot_latch_test.cpp
   render/composite_depth_row_test.cpp
   render/debug_overlay_world_to_screen_test.cpp

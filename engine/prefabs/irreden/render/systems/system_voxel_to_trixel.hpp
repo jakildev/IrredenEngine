@@ -738,6 +738,9 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
     // Re-resolved every frame in beginTick — never held across frames. (.claude/rules/cpp-ecs.md)
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
     C_PerAxisTrixelCanvases *perAxisCanvases_ = nullptr;
+    // The cull viewport singleton, resolved in beginTick for the per-canvas
+    // updater and every cull read in the tick.
+    C_CullViewport *cullViewport_ = nullptr;
 
     // Fog-of-war column cull: a shared 1×1 all-visible texture bound at
     // image slot 0 of the compact dispatch for every canvas that has no
@@ -2051,6 +2054,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         const C_CanvasCamera *canvasCamera = canvasCameraOrNull(entity);
         if (canvasCamera == nullptr) {
             IRRender::updateCullViewport(
+                *cullViewport_,
                 IRRender::getEffectiveCameraIso(),
                 IRRender::getCameraZoom(),
                 IRPrefab::CanvasCoverage::logicalSize(entity, triangleCanvasTextures.size_)
@@ -2209,8 +2213,12 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         // Both raster and finite-face shadow-feeder params are resolved once
         // per frame in beginTick, so no C_LightSource archetype scan runs per
         // entity; shadowFeederCullViewport reuses them at both margins.
-        const IsoBounds2D chunkVp =
-            IRPrefab::SunShadow::shadowFeederCullViewport(kCullChunkMargin, shadowFeederParams_);
+        const IRRender::CullViewportState &cull = cullViewport_->viewport_;
+        const IsoBounds2D chunkVp = IRPrefab::SunShadow::shadowFeederCullViewport(
+            kCullChunkMargin,
+            shadowFeederParams_,
+            cull
+        );
         const CardinalIndex chunkCardinal = IRMath::rasterYawCardinalIndex(frameData_.rasterYaw_);
         // Smooth camera Z-yaw: while rotating (residual yaw != 0,
         // i.e. the per-axis canvases are active), project the chunk-visibility
@@ -2223,7 +2231,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         // while this path still reads them.
         const bool rotating = IRRender::isSpatialViewEnabled() || frameData_.residualYaw_ != 0.0f;
         const IsoBounds2D sunFaceChunkVp = IRPrefab::SunShadow::sunFaceMaskViewport(
-            IRRender::getCullViewport().isoViewport(kCullChunkMargin),
+            cull.isoViewport(kCullChunkMargin),
             sunFaceFeederParams_,
             chunkCardinal,
             rotating,
@@ -2295,7 +2303,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         constexpr int kGpuMargin = 4;
         // Read once up front: the world path uploads it as visibleIsoBounds_
         // and the (world-only) occlusion pre-pass below reuses it.
-        const IsoBounds2D visibleVp = IRRender::getCullViewport().isoViewport(kGpuMargin);
+        const IsoBounds2D visibleVp = cull.isoViewport(kGpuMargin);
         // Whether this canvas has an off-screen shadow-feeder ring this frame —
         // the condition for the Metal scratch resolve after the feeder dispatch
         // below. Resolved here because both boxes are in scope only here.
@@ -2314,8 +2322,11 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
             frameData_.cullIsoMax_ = canvasSpan;
             frameData_.visibleIsoBounds_ = ivec4(-canvasSpan, canvasSpan);
         } else {
-            const IsoBounds2D gpuVp =
-                IRPrefab::SunShadow::shadowFeederCullViewport(kGpuMargin, shadowFeederParams_);
+            const IsoBounds2D gpuVp = IRPrefab::SunShadow::shadowFeederCullViewport(
+                kGpuMargin,
+                shadowFeederParams_,
+                cull
+            );
             frameData_.cullIsoMin_ = ivec2(IRMath::floor(gpuVp.min_));
             frameData_.cullIsoMax_ = ivec2(IRMath::ceil(gpuVp.max_));
             // Depth-only shadow-feeder path: the SAME viewport at the same
@@ -2323,7 +2334,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
             // voxel inside gpuVp (it passed the compact cull) but outside this is an
             // off-screen shadow feeder — stage 2 skips its colour/entity-id taps.
             // When sun shadows are off the sweep is zero, so gpuVp == this and stage
-            // 2 skips nothing (byte-identical). Same getCullViewport() the widened
+            // 2 skips nothing (byte-identical). Same cull viewport the widened
             // form reads above, so the two boxes are derived consistently.
             frameData_.visibleIsoBounds_ =
                 ivec4(ivec2(IRMath::floor(visibleVp.min_)), ivec2(IRMath::ceil(visibleVp.max_)));
@@ -2368,7 +2379,8 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         frameData_.feederSubCap_ = IRPrefab::SunShadow::feederSubCap(
             shadowFeederParams_.sunDir_,
             IRMath::rasterYawCardinalIndex(frameData_.rasterYaw_),
-            frameData_.voxelRenderOptions_.y
+            frameData_.voxelRenderOptions_.y,
+            cull
         );
         frameData_.feederPassTailBase_ = effectiveVoxelCount;
 
@@ -3021,6 +3033,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         frameRecordUploadBytes_ = 0;
         frameMaskUploadBytes_ = 0;
         ++uploadAuditFrame_;
+        cullViewport_ = &IRRender::cullViewportSingleton();
         IRPrefab::CanvasCoverage::syncMainBacking();
         renderRunWitness().openPoolFrame();
         renderRunWitness().recordPose(
@@ -3108,6 +3121,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
     }
 
     static SystemId create() {
+        IRRender::ensureCullViewportSingleton();
         IRRender::createNamedResource<ShaderProgram>(
             "VoxelCompactProgram",
             std::vector{ShaderStage{IRRender::kFileCompVoxelVisibilityCompact, ShaderType::COMPUTE}}

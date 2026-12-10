@@ -733,6 +733,7 @@ template <> struct System<REBUILD_GRID_VOXELS> {
     }
 
     static SystemId create() {
+        IRRender::ensureCullViewportSingleton();
         return registerSystem<
             REBUILD_GRID_VOXELS,
             C_VoxelSetNew,
@@ -809,6 +810,7 @@ template <> struct System<REBUILD_GRID_VOXELS_IMPLICIT> {
     }
 
     static SystemId create() {
+        IRRender::ensureCullViewportSingleton();
         return registerSystem<
             REBUILD_GRID_VOXELS_IMPLICIT,
             C_VoxelSetNew,
