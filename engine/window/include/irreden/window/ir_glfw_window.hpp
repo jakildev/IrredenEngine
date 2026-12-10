@@ -21,18 +21,6 @@ using namespace IRMath;
 
 namespace IRWindow {
 
-/// Describes a connected GLFW joystick / gamepad device.
-struct IRGLFWJoystickInfo {
-    int joystickId_;
-    std::string joystickName_;
-    bool isGamepad_;
-
-    IRGLFWJoystickInfo(int joystickId, std::string joystickName, bool isGamepad)
-        : joystickId_{joystickId}
-        , joystickName_{joystickName}
-        , isGamepad_{isGamepad} {}
-};
-
 /// How the engine window is presented at creation. `NORMAL` is the human
 /// default: shown, focused, placed on the preferred monitor. The other modes
 /// exist for unattended (fleet / agent) launches, so a demo never takes the
@@ -149,10 +137,6 @@ class IRGLFWWindow {
     void setWindowSize(ivec2 sizePoints);
     /// Raw GLFW cursor position in window-space pixels.
     void getCursorPosition(double &posX, double &posY);
-    /// Raw GLFW key status (`GLFW_PRESS`, `GLFW_RELEASE`, `GLFW_REPEAT`).
-    int getKeyStatus(int key);
-    /// Raw GLFW mouse-button status.
-    int getMouseButtonStatus(int button);
     /// Full GLFW gamepad state snapshot for @p gamepad (axes + buttons).
     GLFWgamepadstate getGamepadState(int gamepad);
 
@@ -233,6 +217,8 @@ class IRGLFWWindow {
     /// @}
 
   private:
+    /// Raw GLFW key status (`GLFW_PRESS`, `GLFW_RELEASE`, `GLFW_REPEAT`).
+    int getKeyStatus(int key);
     // Records the framebuffer scale and reports an OS clamp of the request.
     // Runs once, after creation and monitor placement.
     void measureSurface();

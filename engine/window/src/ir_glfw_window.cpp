@@ -2,7 +2,6 @@
 
 #include <irreden/ir_platform.hpp>
 #include <irreden/ir_profile.hpp>
-// #include <irreden/ir_window_types.hpp>
 #include <irreden/window/ir_glfw_window.hpp>
 #include <irreden/window/ir_window_platform.hpp>
 
@@ -184,7 +183,6 @@ IRGLFWWindow::IRGLFWWindow(
         windowSize.y,
         "IRREDEN GAME ENGINE",
         m_isFullscreen ? selectedMonitor : NULL, // Cant do this in debug mode with breakpoints
-        // NULL,
         NULL
     );
 
@@ -201,14 +199,7 @@ IRGLFWWindow::IRGLFWWindow(
         glfwSwapInterval(0); // Remove for vsync?
     }
 
-    // This needs to get put back somewhere for openGL impl
-    // status = gladLoadGLLoader((GLADloadproc)glfwGetProcAddress);
-    // IR_ASSERT(status, "Failed to initalize GLAD");
-
     setWindowUserPointer(this);
-    // setWindowIcon();
-
-    // setCallbackFramebufferSize(openGLCallback_framebuffer_size);
     setCallbackKey(irglfwCallback_key);
     setCallbackMouseButton(irglfwCallback_mouseButton);
     setCallbackScroll(irglfwCallback_scroll);
@@ -432,10 +423,6 @@ void IRGLFWWindow::addMouseButtonPressedToProcess(int button) {
 }
 void IRGLFWWindow::addMouseButtonReleasedToProcess(int button) {
     m_mouseButtonsReleasedToProcess.push(button);
-}
-
-int IRGLFWWindow::getMouseButtonStatus(int button) {
-    return glfwGetMouseButton(m_window, button);
 }
 
 int IRGLFWWindow::joystickPresent(int joystick) {
