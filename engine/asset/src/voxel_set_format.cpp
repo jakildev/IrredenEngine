@@ -4,6 +4,8 @@
 
 #include <irreden/ir_profile.hpp>
 
+#include <algorithm>
+#include <string>
 #include <utility>
 
 namespace IRAsset {
@@ -933,6 +935,89 @@ Result<DenseVoxelSetFile> loadDenseVoxelSet(const std::string &path) {
         return forwardError<DenseVoxelSetFile>(optStat);
 
     return Result<DenseVoxelSetFile>::success(std::move(out));
+}
+
+Result<VoxelSetSummary> readVoxelSetSummary(const std::string &path) {
+    FileBinaryReader fr(path);
+    if (!fr.ok()) {
+        return Result<VoxelSetSummary>::error(
+            BinaryIOError::OpenFailed,
+            "readVoxelSetSummary: could not open '" + path + "' for read"
+        );
+    }
+    auto headerR = readHeader(fr);
+    if (!headerR.ok())
+        return forwardError<VoxelSetSummary>(headerR);
+    if (!tagsEqual(headerR.value_.magic_, kVoxelSetMagic)) {
+        return Result<VoxelSetSummary>::error(
+            BinaryIOError::BadMagic,
+            "bad magic '" + tagToString(headerR.value_.magic_) + "' (expected 'VXS1') in " + path
+        );
+    }
+    if (headerR.value_.version_ > kVoxelSetVersion) {
+        return Result<VoxelSetSummary>::error(
+            BinaryIOError::VersionTooNew,
+            "version " + std::to_string(headerR.value_.version_) + " above max known " +
+                std::to_string(kVoxelSetVersion) + " in " + path
+        );
+    }
+    auto tableR = readChunkTable(fr, headerR.value_);
+    if (!tableR.ok())
+        return forwardError<VoxelSetSummary>(tableR);
+
+    // MODE and BNDS bodies have fixed sizes; reading at most that many bytes
+    // keeps the read bounded and hands the existing decoders the same prefix.
+    constexpr std::uint64_t kModeBodyBytes = 4;
+    constexpr std::uint64_t kBoundsBodyBytes = 24;
+    auto readBody = [&](const ChunkTableEntry &entry, std::uint64_t cap) -> Result<LoadedChunk> {
+        if (auto st = fr.seek(entry.offset_); !st.ok())
+            return forwardError<LoadedChunk>(st);
+        LoadedChunk body;
+        body.tag_ = entry.tag_;
+        body.data_.resize(static_cast<std::size_t>(std::min(entry.size_, cap)));
+        if (!body.data_.empty()) {
+            if (auto st = fr.readBytes(body.data_.data(), body.data_.size()); !st.ok())
+                return forwardError<LoadedChunk>(st);
+        }
+        return Result<LoadedChunk>::success(std::move(body));
+    };
+
+    VoxelSetSummary out;
+    std::vector<LoadedChunk> modeChunk;
+    for (const auto &entry : tableR.value_) {
+        if (tagsEqual(entry.tag_, kChunkTagMode)) {
+            auto bodyR = readBody(entry, kModeBodyBytes);
+            if (!bodyR.ok())
+                return forwardError<VoxelSetSummary>(bodyR);
+            modeChunk.clear();
+            modeChunk.push_back(std::move(bodyR.value_));
+        } else if (tagsEqual(entry.tag_, kChunkTagBounds)) {
+            auto bodyR = readBody(entry, kBoundsBodyBytes);
+            if (!bodyR.ok())
+                return forwardError<VoxelSetSummary>(bodyR);
+            auto boundsR = readBoundsChunk(bodyR.value_.data_);
+            if (!boundsR.ok())
+                return forwardError<VoxelSetSummary>(boundsR);
+            out.hasBounds_ = true;
+            out.boundsMin_ = boundsR.value_.boundsMin_;
+            out.boundsMax_ = boundsR.value_.boundsMax_;
+        } else if (tagsEqual(entry.tag_, kChunkTagFrames)) {
+            if (entry.size_ == 0) {
+                return Result<VoxelSetSummary>::error(
+                    BinaryIOError::Truncated,
+                    "FRAM chunk is empty in " + path
+                );
+            }
+            if (auto st = fr.seek(entry.offset_); !st.ok())
+                return forwardError<VoxelSetSummary>(st);
+            auto countR = fr.readVarUInt();
+            if (!countR.ok())
+                return forwardError<VoxelSetSummary>(countR);
+            out.frameCount_ = countR.value_;
+        }
+    }
+    out.mode_ = readModeChunk(modeChunk);
+    return Result<VoxelSetSummary>::success(std::move(out));
 }
 
 BinaryStatus saveVoxelSet(
