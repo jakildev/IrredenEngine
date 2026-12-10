@@ -60,10 +60,7 @@ template <> struct System<COMPUTE_VOXEL_AO> {
     Buffer *animationParamsBuf_ = nullptr;
     Buffer *shapeProducerFrameBuf_ = nullptr;
 
-    // Smooth camera Z-yaw: the main canvas + its per-axis voxel
-    // canvases, re-resolved every frame in beginTick (never held across frames,
-    // per .claude/rules/cpp-ecs.md). Null unless the main canvas owns the
-    // component AND it is currently allocated (camera at a non-cardinal yaw).
+    // Smooth camera Z-yaw state, re-resolved every frame.
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
     C_PerAxisTrixelCanvases *perAxisCanvases_ = nullptr;
 
@@ -257,18 +254,9 @@ template <> struct System<COMPUTE_VOXEL_AO> {
         int aoEnabledFlag = IRRender::getAOEnabled() ? 1 : 0;
         sunFrameDataBuf_->subData(offsetof(FrameDataSun, aoEnabled_), sizeof(int), &aoEnabledFlag);
 
-        // Resolve the main canvas + its per-axis voxel canvases for the smooth-
-        // yaw lighting path. Re-resolved every frame; never held across
-        // frames. Null unless the component exists AND is currently allocated.
-        perAxisCanvasEntity_ = IRRender::getCanvas("main");
-        perAxisCanvases_ = nullptr;
-        if (perAxisCanvasEntity_ != IREntity::kNullEntity) {
-            auto perAxis =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (perAxis.has_value()) {
-                perAxisCanvases_ = perAxis.value();
-            }
-        }
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        perAxisCanvasEntity_ = main.entity_;
+        perAxisCanvases_ = main.perAxis_;
         // Cache the main canvas's voxel-frame inputs for the endTick restore.
         resolveMainCanvasVoxelFrameInputs(
             perAxisCanvasEntity_,

@@ -3072,20 +3072,11 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         // canvas — the list comes back empty.
         IRPrefab::DetachedRevoxelize::syncResidentBuffers(&detachedRevoxelizeBuffers_);
 
-        // Resolve the main canvas's per-axis trixel canvases once per frame for
-        // the per-entity tick to consume without a getComponent on its own
-        // iterating canvas. Re-resolved every frame; never held across
-        // frames. Null unless the main canvas has the component AND it is
-        // currently allocated (camera rotating).
-        perAxisCanvasEntity_ = IRRender::getCanvas("main");
-        perAxisCanvases_ = nullptr;
-        if (perAxisCanvasEntity_ != IREntity::kNullEntity) {
-            auto perAxis =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (perAxis.has_value()) {
-                perAxisCanvases_ = perAxis.value();
-            }
-        }
+        // The per-entity tick consumes this per-frame snapshot without a
+        // component lookup on its own iterating canvas.
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        perAxisCanvasEntity_ = main.entity_;
+        perAxisCanvases_ = main.perAxis_;
         resolveOverflowRejection();
 
         // Resolve the MAIN canvas's fog once per frame for a world-placed detached

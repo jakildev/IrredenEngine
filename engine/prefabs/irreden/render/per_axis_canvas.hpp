@@ -44,6 +44,28 @@ inline constexpr float kMaxHeightHeadroom = 256.0f;
 // so a suite that alternates cardinal and rotated poses exercises the unpark.
 inline constexpr int kParkedCardinalFrames = 120;
 
+// Per-frame main-canvas resolution. perAxis_ is present for live and parked
+// sets; allocatedPerAxis() requires live GPU storage.
+struct MainCanvas {
+    IREntity::EntityId entity_ = IREntity::kNullEntity;
+    IRComponents::C_PerAxisTrixelCanvases *perAxis_ = nullptr;
+
+    IRComponents::C_PerAxisTrixelCanvases *allocatedPerAxis() const {
+        return perAxis_ != nullptr && perAxis_->isAllocated() ? perAxis_ : nullptr;
+    }
+};
+
+inline MainCanvas resolveMainCanvas() {
+    MainCanvas main{.entity_ = IRRender::getCanvas("main")};
+    if (main.entity_ == IREntity::kNullEntity) {
+        return main;
+    }
+    const auto perAxis =
+        IREntity::getComponentOptional<IRComponents::C_PerAxisTrixelCanvases>(main.entity_);
+    main.perAxis_ = perAxis.has_value() ? perAxis.value() : nullptr;
+    return main;
+}
+
 // Diagnostic readback blocks until queued GPU work completes. Requires a live
 // allocated set; the overflow control block begins with indexed draw arguments.
 inline std::uint32_t readOverflowInstanceCount(const IRComponents::C_PerAxisTrixelCanvases &axes) {
@@ -84,14 +106,9 @@ inline IRMath::ivec2 storeSize(float heightHeadroom = IRMath::kPerAxisStoreHeigh
 }
 
 inline IRMath::ivec2 liveStoreSizeOrDefault() {
-    const IREntity::EntityId mainCanvas = IRRender::getCanvas("main");
-    if (mainCanvas == IREntity::kNullEntity) {
-        return storeSize();
-    }
-    auto perAxis =
-        IREntity::getComponentOptional<IRComponents::C_PerAxisTrixelCanvases>(mainCanvas);
-    return perAxis.has_value() && (*perAxis.value()).isAllocated() ? (*perAxis.value()).size_
-                                                                   : storeSize();
+    const auto main = resolveMainCanvas();
+    const auto *perAxis = main.allocatedPerAxis();
+    return perAxis != nullptr ? perAxis->size_ : storeSize();
 }
 
 inline float contentHeightHeadroom(IRComponents::C_VoxelPool &pool, float referenceHeight) {
@@ -350,16 +367,11 @@ constexpr LifecycleStep lifecycleStep(LifecycleState state) {
 // main canvas has no C_PerAxisTrixelCanvases (e.g. before the renderer is
 // wired). Called once per frame from VOXEL_TO_TRIXEL_STAGE_1::beginTick.
 inline void syncAllocationToCameraYaw() {
-    const IREntity::EntityId mainCanvas = IRRender::getCanvas("main");
-    if (mainCanvas == IREntity::kNullEntity) {
+    const auto main = resolveMainCanvas();
+    if (main.perAxis_ == nullptr) {
         return;
     }
-    auto perAxis =
-        IREntity::getComponentOptional<IRComponents::C_PerAxisTrixelCanvases>(mainCanvas);
-    if (!perAxis.has_value()) {
-        return;
-    }
-    IRComponents::C_PerAxisTrixelCanvases &axes = *perAxis.value();
+    IRComponents::C_PerAxisTrixelCanvases &axes = *main.perAxis_;
 
     const float residualYaw = IRPrefab::Camera::computeYawSplit(IRPrefab::Camera::getYaw()).second;
     // computeYawSplit deadbands the residual to exactly 0 at a settled cardinal
@@ -375,12 +387,12 @@ inline void syncAllocationToCameraYaw() {
     float heightHeadroom = IRMath::kPerAxisStoreHeightHeadroom;
     if (rotating) {
         auto cardinal =
-            IREntity::getComponentOptional<IRComponents::C_TriangleCanvasTextures>(mainCanvas);
+            IREntity::getComponentOptional<IRComponents::C_TriangleCanvasTextures>(main.entity_);
         if (!cardinal.has_value()) {
             return;
         }
         mainSize = (*cardinal.value()).size_;
-        auto pool = IREntity::getComponentOptional<IRComponents::C_VoxelPool>(mainCanvas);
+        auto pool = IREntity::getComponentOptional<IRComponents::C_VoxelPool>(main.entity_);
         if (pool.has_value()) {
             heightHeadroom =
                 contentHeightHeadroom(*pool.value(), IRRender::getViewReferenceHeight());
