@@ -16,6 +16,10 @@
 #   - a clean fixture tree                          → exit 0, and both Metal
 #     checks ran (1 kernel scanned, _body fragment excluded as an entry point
 #     but still read through the wrapper's include chain)
+#   - unresolved <irreden/...> includes             → exit 1, file + line named
+#   - a baselined unresolved include                → exit 0
+#   - a stale include-resolution baseline entry     → exit 1, entry named
+#   - an include-resolution scan with no files      → exit 1 (scope guard)
 #   - GLSL reserved declarations and parameters     → exit 1, word + line named
 #   - a reserved declaration with a Metal twin      → exit 1, twin path named
 #   - GLSL comment/member/qualifier/superstring uses → exit 0
@@ -187,16 +191,24 @@ make_fixture() {
        "$SCRIPT_DIR/cmake/run_metal_scratch_consumer_check.cmake" \
        "$SCRIPT_DIR/cmake/run_save_inventory_population_check.cmake" \
        "$SCRIPT_DIR/cmake/run_glsl_reserved_word_check.cmake" \
+       "$SCRIPT_DIR/cmake/run_include_resolution_check.cmake" \
        "$CHECKER" "$root/cmake/"
+    : > "$root/cmake/include_resolution_baseline.txt"
     cat > "$root/engine/include/irreden/clean.hpp" <<'EOF'
 #pragma once
+#include <irreden/clean.tpp>
+// #include <irreden/commented_out.hpp>
 namespace IRFixture {
 constexpr int kCleanConstant = 1;
 const char *const kCleanName = "clean";
 }
 EOF
+    cat > "$root/engine/include/irreden/clean.tpp" <<'EOF'
+#pragma once
+EOF
     cat > "$root/engine/include/irreden/components_fixture.hpp" <<'EOF'
 #pragma once
+#include <irreden/clean.hpp>
 namespace IRComponents {
 struct C_FixtureSaved {};
 struct C_FixtureSkipped {};
@@ -242,6 +254,11 @@ run_checker() {
     cmake -DPROJECT_ROOT="$root" -P "$root/cmake/run_header_checks_standalone.cmake" 2>&1
 }
 
+run_include_checker() {
+    local root="$1"
+    cmake -DPROJECT_ROOT="$root" -P "$root/cmake/run_include_resolution_check.cmake" 2>&1
+}
+
 # --- clean tree passes ------------------------------------------------------
 CLEAN="$TMPROOT/clean"
 make_fixture "$CLEAN"
@@ -250,6 +267,10 @@ clean_rc=$?
 assert_eq "0" "$clean_rc" "clean fixture exits 0"
 assert_contains "$clean_out" "Header convention checks scanned" \
     "clean run reports what it scanned"
+assert_contains "$clean_out" "Include resolution check scanned" \
+    "clean run reports include-resolution coverage"
+assert_contains "$clean_out" "2 irreden include(s), resolved 2" \
+    "clean run resolves tracked tpp files and ignores commented includes"
 
 # A run that scans nothing would also exit 0 — pin that it saw the fixture.
 assert_absent "$clean_out" "scanned 0 header file(s)" \
@@ -275,6 +296,55 @@ assert_contains "$clean_out" "Save inventory population check scanned 2 componen
     "save inventory check scans live declarations and ignores comments"
 assert_contains "$clean_out" "GLSL reserved-word check scanned 1 shader file(s)" \
     "GLSL reserved-word check runs and accepts a superstring near-miss"
+
+# --- unresolved irreden includes are ratcheted -----------------------------
+INCLUDE_UNRESOLVED="$TMPROOT/include-unresolved"
+make_fixture "$INCLUDE_UNRESOLVED"
+echo '#include <irreden/nonexistent.hpp>' \
+    >> "$INCLUDE_UNRESOLVED/engine/include/irreden/components_fixture.hpp"
+include_unresolved_out=$(run_checker "$INCLUDE_UNRESOLVED")
+include_unresolved_rc=$?
+assert_eq "1" "$include_unresolved_rc" "new unresolved include exits 1"
+assert_contains "$include_unresolved_out" "components_fixture.hpp:" \
+    "unresolved include failure names its file and line"
+assert_contains "$include_unresolved_out" "irreden/nonexistent.hpp" \
+    "unresolved include failure names the include"
+
+INCLUDE_BASELINED="$TMPROOT/include-baselined"
+make_fixture "$INCLUDE_BASELINED"
+echo '#include <irreden/nonexistent.hpp>' \
+    >> "$INCLUDE_BASELINED/engine/include/irreden/components_fixture.hpp"
+echo 'engine/include/irreden/components_fixture.hpp:irreden/nonexistent.hpp' \
+    > "$INCLUDE_BASELINED/cmake/include_resolution_baseline.txt"
+include_baselined_out=$(run_checker "$INCLUDE_BASELINED")
+include_baselined_rc=$?
+assert_eq "0" "$include_baselined_rc" "baselined unresolved include exits 0"
+assert_contains "$include_baselined_out" "1 unresolved include(s) baselined" \
+    "baselined run reports its ratchet population"
+
+INCLUDE_STALE="$TMPROOT/include-stale"
+make_fixture "$INCLUDE_STALE"
+echo 'engine/include/irreden/components_fixture.hpp:irreden/nonexistent.hpp' \
+    > "$INCLUDE_STALE/cmake/include_resolution_baseline.txt"
+include_stale_out=$(run_checker "$INCLUDE_STALE")
+include_stale_rc=$?
+assert_eq "1" "$include_stale_rc" "stale include baseline exits 1"
+assert_contains "$include_stale_out" "Stale include-resolution baseline" \
+    "stale include baseline explains the failure"
+assert_contains "$include_stale_out" \
+    "engine/include/irreden/components_fixture.hpp:irreden/nonexistent.hpp" \
+    "stale include baseline names the line to delete"
+
+INCLUDE_EMPTY="$TMPROOT/include-empty"
+mkdir -p "$INCLUDE_EMPTY/cmake"
+cp "$SCRIPT_DIR/cmake/ir_quality_tools.cmake" \
+   "$SCRIPT_DIR/cmake/run_include_resolution_check.cmake" \
+   "$INCLUDE_EMPTY/cmake/"
+include_empty_out=$(run_include_checker "$INCLUDE_EMPTY")
+include_empty_rc=$?
+assert_eq "1" "$include_empty_rc" "zero-file include scan exits 1"
+assert_contains "$include_empty_out" "scanned 0 files" \
+    "zero-file include scan reports its empty scope"
 
 # --- an undeclared component needs an explicit save decision ----------------
 SAVE_MISSING_DECISION="$TMPROOT/save-missing-decision"

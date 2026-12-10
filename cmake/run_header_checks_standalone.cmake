@@ -60,6 +60,7 @@ include("${PROJECT_ROOT}/cmake/run_header_convention_checks.cmake")
 
 file(REMOVE "${quality_file_list}")
 
+include("${PROJECT_ROOT}/cmake/run_include_resolution_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_metal_kernel_registry_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_metal_scratch_consumer_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_save_inventory_population_check.cmake")

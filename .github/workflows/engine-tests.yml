@@ -30,6 +30,30 @@ permissions:
   contents: read
 
 jobs:
+  prefab-header-compile:
+    # Keep this expensive ratchet parallel to linux-build.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-13 g++-13 cmake ninja-build pkg-config \
+            libgl1-mesa-dev libglu1-mesa-dev xorg-dev xvfb xauth \
+            libwayland-dev libxkbcommon-dev wayland-protocols \
+            libasound2-dev libpulse-dev libjack-jackd2-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+            libavdevice-dev libavfilter-dev
+
+      - name: Configure
+        run: cmake --preset linux-debug
+
+      - name: Compile prefab headers standalone
+        run: time cmake --build build --target prefab-header-compile -j $(nproc)
+
   linux-build:
     # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
     runs-on: ubuntu-24.04
