@@ -158,9 +158,12 @@ def _find_close(text, i, terminator):
     return None if end < 0 else end + len(terminator)
 
 
-def _mask_slash(text):
+def _mask_slash(text, keep_code=False):
     """C-family: `//` to end of line, `/* ... */` blocks; steps over string,
-    character, and raw-string literals."""
+    character, and raw-string literals. Keeps the comments and blanks the
+    rest, or with `keep_code` keeps the code and blanks comments and
+    literals alike."""
+    keep_comment = _blank if keep_code else str
     out, i, n = [], 0, len(text)
     while i < n:
         ch = text[i]
@@ -168,11 +171,11 @@ def _mask_slash(text):
         if two == "//":
             end = text.find("\n", i)
             end = n if end < 0 else end
-            out.append(text[i:end])
+            out.append(keep_comment(text[i:end]))
             i = end
         elif two == "/*":
             end = _skip_to(text, i, "*/")
-            out.append(text[i:end])
+            out.append(keep_comment(text[i:end]))
             i = end
         elif ch in "RuUL" and (i == 0 or not _ident(text[i - 1])) \
                 and RAW_STRING_RE.match(text, i):
@@ -184,14 +187,33 @@ def _mask_slash(text):
             end = _skip_quoted(text, i, '"')
             out.append(_blank(text[i:end]))
             i = end
-        elif ch == "'":
+        elif ch == "'" and not _digit_separator(text, i):
             end = _skip_quoted(text, i, "'")
             out.append(_blank(text[i:end]))
             i = end
         else:
-            out.append(" " if ch != "\n" else "\n")
+            out.append(ch if keep_code or ch == "\n" else " ")
             i += 1
     return "".join(out)
+
+
+def _digit_separator(text, i):
+    """Whether the `'` at text[i] separates digits (`1'000`, `0xFF'FF`)
+    rather than opening a character literal. A pp-number starts with a digit
+    and an encoding prefix (`u8'a'`, `L'a'`) with a letter, so the run of
+    number characters before the quote decides."""
+    if i + 1 >= len(text) or not text[i + 1].isalnum():
+        return False
+    j = i
+    while j > 0 and (_ident(text[j - 1]) or text[j - 1] in "'."):
+        j -= 1
+    return j < i and text[j].isdigit()
+
+
+def slash_code(text):
+    """C-family `text` with comments and string, character and raw-string
+    literals blanked; line and column structure is preserved."""
+    return _mask_slash(text, keep_code=True)
 
 
 def _mask_python(text):

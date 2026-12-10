@@ -27,6 +27,7 @@ on:
     workflows:
       - Auto re-review on push to approved PR
       - Comment Refs
+      - C++ Portability
       - Engine Tests
       - Fleet Tests
       - Format Check

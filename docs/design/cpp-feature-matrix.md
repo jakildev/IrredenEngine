@@ -22,8 +22,9 @@ Three facts decide almost every cell:
    `std::move_only_function`, `constexpr` `<cmath>`, time zones or parallel
    algorithms.
 3. **Only Linux has CI.** 25 blocked rows compile on gcc 13 and fail on
-   Apple clang, so a pull request that uses one is green on every check it
-   sees and breaks macOS. Section 4 lists them.
+   Apple clang, so no build check catches a pull request that uses one; it
+   breaks macOS after merge. Section 4 lists them, and a lint fails a pull
+   request that uses a section 4a row.
 
 The features most often reached for, by verdict:
 
@@ -256,8 +257,12 @@ gives the reason for each of the two rows.
 
 ### 4a. gcc 13 accepts it, Apple clang rejects it (25 rows)
 
-Authored on Linux or Windows, green in CI, red on macOS. Nothing before
-merge catches these today.
+Authored on Linux or Windows, green in CI, red on macOS. The `C++
+Portability` check (`scripts/lint_cpp_portability.py`) catches them before
+merge. The list it enforces is `scripts/cpp_portability_traps.json`, one
+entry per row below with the row's name and its detection patterns; its
+suite fails when this list and that file disagree, so a row added or renamed
+here is added or renamed there in the same change.
 
 - `std::chrono::clock_cast`
 - `<chrono>` time zones (`current_zone`, `zoned_time`, `utc_clock`)
@@ -400,5 +405,7 @@ and the macOS Apple clang, and record `yes` or `NO` with how far it went
 (`syntax`, `link` or `run`). The deployment-target and compiler-bug rows
 (`std::from_chars` for floats, `constexpr` `<cmath>`, the gcc 13 destructor
 bug) are only caught by compiling; a name-based search of the tree does not
-find them. A compiler or SDK upgrade changes this page only where a row's
+find them. The portability lint approximates the `constexpr` `<cmath>` rows
+by the context instead of the name: a math call inside a `constexpr` or
+`constinit` initializer or a `static_assert`. A compiler or SDK upgrade changes this page only where a row's
 result changes.

@@ -1,0 +1,97 @@
+name: C++ Portability
+
+# The C++ features gcc 13 accepts and Apple clang rejects
+# (docs/design/cpp-feature-matrix.md section 4a). Only Linux has CI, so a pull
+# request using one is green on every build check it sees and breaks macOS
+# after merge. scripts/lint_cpp_portability.py bans them; its list is
+# scripts/cpp_portability_traps.json and its suite runs in fleet-tests.yml.
+#
+# Path-filtered to every C/C++ extension the lint scans (its data file's
+# `scope.extensions`; the suite fails when a block misses one) plus the lint,
+# its data, the shared C-family lexer and ratchet helpers, and this file. The
+# two `paths:` blocks are duplicated because GitHub Actions has no YAML
+# anchors; scripts/fleet/tests/test_workflow_paths_sync.sh ratchets that they
+# agree.
+#
+# Every run is measured against the tree it was built on: a pull request
+# against its merge commit's first parent, a push against the previous tip.
+# The flat tree reading is `workflow_dispatch`, or the script run with no flag.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - '**.h'
+      - '**.hh'
+      - '**.hpp'
+      - '**.hxx'
+      - '**.c'
+      - '**.cc'
+      - '**.cpp'
+      - '**.cxx'
+      - '**.tpp'
+      - '**.ipp'
+      - '**.inl'
+      - '**.mm'
+      - 'scripts/cpp_portability_traps.json'
+      - 'scripts/lint_cpp_portability.py'
+      - 'scripts/lint_comment_refs.py'
+      - 'scripts/ratchet_against.py'
+      - '.github/workflows/cpp-portability.yml'
+  pull_request:
+    paths:
+      - '**.h'
+      - '**.hh'
+      - '**.hpp'
+      - '**.hxx'
+      - '**.c'
+      - '**.cc'
+      - '**.cpp'
+      - '**.cxx'
+      - '**.tpp'
+      - '**.ipp'
+      - '**.inl'
+      - '**.mm'
+      - 'scripts/cpp_portability_traps.json'
+      - 'scripts/lint_cpp_portability.py'
+      - 'scripts/lint_comment_refs.py'
+      - 'scripts/ratchet_against.py'
+      - '.github/workflows/cpp-portability.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpp-portability:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # A push of several commits reaches back further than fetch-depth 2, so
+      # the previous tip is fetched by sha. A branch's first push has no
+      # previous tip (the zero sha) and is measured flat.
+      - name: Resolve the tree to measure against
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          against=""
+          if [ "$EVENT" = pull_request ]; then
+            against="HEAD^1"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
+            if git fetch --no-tags --depth=1 origin "$BEFORE"; then
+              against="$BEFORE"
+            else
+              echo "previous tip $BEFORE is unreachable; measuring the tree flat"
+            fi
+          fi
+          if [ -n "$against" ]; then
+            echo "RATCHET_ARGS=--against $against" >> "$GITHUB_ENV"
+          fi
+
+      - name: C++ portability lint
+        run: python3 scripts/lint_cpp_portability.py $RATCHET_ARGS

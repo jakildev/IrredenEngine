@@ -40,6 +40,20 @@ class Tokenizer(unittest.TestCase):
         self.assertEqual(lines('auto s = "a\\"#1234"; int z;\n', "slash"), [])
         self.assertEqual(lines("char c = '\"'; // #999\n", "slash"), [1])
         self.assertEqual(lines("int a = 1'000'000; // #1234\n", "slash"), [1])
+        self.assertEqual(lines("int n = 1'000; // #1234\n", "slash"), [1])
+        self.assertEqual(lines("auto h = 0xFF'FF; char c = u8'x'; // #1234\n", "slash"), [1])
+        self.assertEqual(lines("char c = L'/'; char d = '1'; // #1234\n", "slash"), [1])
+
+    def test_slash_code_blanks_comments_and_literals(self):
+        text = ("int n = 1'000; // views::chunk\n"
+                "auto s = R\"(x)\" \"y\" 'z'; /* a\n b */ f();\n")
+        code = lint.slash_code(text)
+        self.assertEqual(len(code), len(text))
+        rows = code.split("\n")
+        self.assertEqual(rows[0].rstrip(), "int n = 1'000;")
+        self.assertEqual(rows[1].split(), ["auto", "s", "=", ";"])
+        self.assertEqual(rows[2].strip(), "f();")
+        self.assertEqual(code.index("f();"), text.index("f();"))
 
     def test_slash_raw_strings(self):
         self.assertEqual(lines('auto s = R"lua(-- #1234 // #4321)lua";\n', "slash"), [])
