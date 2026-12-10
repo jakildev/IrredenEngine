@@ -397,9 +397,9 @@ the owner as a recommendation.
   cold compile on this kernel; (b) holds here if the owner counts either as
   a failure.
 - **Slot remap** (`c_light_overflow_faces`): both routes hold, route (c) with
-  three image arguments and two sampler arguments on its command line. The
-  row "A route fails the slot-remap kernel" is not selected, so no list of
-  same-unit kernels is owed.
+  three image arguments and two sampler arguments on its command line.
+  Selects **"(c) holds on all four"**. The row "A route fails the slot-remap
+  kernel" is not selected, so no list of same-unit kernels is owed.
 - **Raster bundle**: both routes hold 63 of 63, route (c) with one Metal
   conditional in the vertex GLSL for the texture-coordinate flip. Read
   literally, the frame-time rule puts route (c) outside the bound in both
