@@ -3,12 +3,6 @@ add_library(IrredenEngineCatalog STATIC
     src/asset_index.cpp
 )
 
-target_compile_options(
-    IrredenEngineCatalog
-    PUBLIC
-    -O3
-)
-
 target_link_libraries(
     IrredenEngineCatalog
     PUBLIC

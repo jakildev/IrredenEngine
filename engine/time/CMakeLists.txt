@@ -3,12 +3,6 @@ add_library(IrredenEngineTime STATIC
     src/ir_time.cpp
 )
 
-target_compile_options(
-    IrredenEngineTime
-    PUBLIC
-    -O3
-)
-
 target_include_directories(
     IrredenEngineTime PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

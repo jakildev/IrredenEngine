@@ -3,12 +3,6 @@ add_library(IrredenEngineSystem STATIC
     src/ir_system.cpp
 )
 
-target_compile_options(
-    IrredenEngineSystem
-    PUBLIC
-    -O3
-)
-
 target_include_directories(
     IrredenEngineSystem
     PUBLIC

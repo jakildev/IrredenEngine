@@ -73,12 +73,6 @@ add_library(IrredenEngineRendering STATIC
 )
 IrredenEngine_setGraphicsBackendCompileDefinitions(IrredenEngineRendering)
 
-target_compile_options(
-    IrredenEngineRendering
-    PUBLIC
-    -O3
-)
-
 # StbImage
 include(${PROJECT_SOURCE_DIR}/cmake/ir_fetch_stb.cmake)
 target_include_directories(

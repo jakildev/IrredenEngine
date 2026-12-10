@@ -52,12 +52,6 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
 
 # ------------------ Dependencies start --------------------
 
-target_compile_options(
-    IrredenEngine
-    PUBLIC
-    -O3
-)
-
 # I built this manually and link here
 target_link_libraries(
     IrredenEngine PUBLIC

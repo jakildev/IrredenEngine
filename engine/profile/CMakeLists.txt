@@ -12,12 +12,6 @@ option(
     ON
 )
 
-target_compile_options(
-    IrredenEngineProfile
-    PUBLIC
-    -O3
-)
-
 # fmt (dependency of spdlog). Pinned to 11.2.0: fmt <=10.2.1 uses a consteval
 # FMT_STRING form that Apple clang 21 (clang-2100.x) rejects at C++23, breaking
 # every fresh macOS build in the fmt lib itself. 11.2.0 compiles clean

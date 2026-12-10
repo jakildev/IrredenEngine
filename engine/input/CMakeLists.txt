@@ -3,12 +3,6 @@ add_library(IrredenEngineInput STATIC
     src/input_manager.cpp
 )
 
-target_compile_options(
-    IrredenEngineInput
-    PUBLIC
-    -O3
-)
-
 
 target_include_directories(
     IrredenEngineInput
