@@ -192,6 +192,23 @@ inline void enableFrameTiming(bool enabled) {
     getWorld().enableFrameTiming(enabled);
 }
 
+namespace detail {
+// The appenders are parameters so a test can observe the active branches:
+// the IRVideo creators latch the process-lifetime auto-capture flag.
+template <typename Pipeline, std::size_t N, typename AppendScreenshot, typename AppendRecord>
+void appendCaptureSystems(
+    Pipeline &pipeline,
+    const IRArgs::Parser &parsed,
+    const IRVideo::AutoScreenshotShot (&shots)[N],
+    int settleFrames,
+    AppendScreenshot &&appendScreenshot,
+    AppendRecord &&appendRecord
+) {
+    appendScreenshot(pipeline, parsed.autoScreenshotWarmupFrames(), shots, settleFrames);
+    appendRecord(pipeline, parsed.autoRecordFrames());
+}
+} // namespace detail
+
 // Appends every capture system the engine-common args request to a RENDER
 // pipeline that has not been registered yet: the `--auto-screenshot` cycler
 // over `shots` and the `--auto-record` clip. Each is a no-op when its arg is
@@ -202,13 +219,16 @@ template <typename Pipeline, std::size_t N>
 void appendCaptureSystems(
     Pipeline &pipeline, const IRVideo::AutoScreenshotShot (&shots)[N], int settleFrames = 3
 ) {
-    IRVideo::appendAutoScreenshotIfRequested(
+    detail::appendCaptureSystems(
         pipeline,
-        args().autoScreenshotWarmupFrames(),
+        args(),
         shots,
-        settleFrames
+        settleFrames,
+        [](Pipeline &target, int warmupFrames, const auto &table, int settle) {
+            IRVideo::appendAutoScreenshotIfRequested(target, warmupFrames, table, settle);
+        },
+        [](Pipeline &target, int frames) { IRVideo::appendAutoRecordIfRequested(target, frames); }
     );
-    IRVideo::appendAutoRecordIfRequested(pipeline, args().autoRecordFrames());
 }
 
 inline int entityCountOverride() {

@@ -478,6 +478,75 @@ TEST(IRArgsAutoProfileTest, AppendCaptureSystemsIsANoOpWithoutCaptureArgs) {
     EXPECT_TRUE(pipeline.empty());
 }
 
+// The active branches, observed through recording appenders in place of the
+// IRVideo creators, which would latch the process-lifetime auto-capture flag
+// for every later test in this binary.
+struct CaptureAppendRecord {
+    int warmupFrames_ = -1;
+    int settleFrames_ = -1;
+    const IRVideo::AutoScreenshotShot *shots_ = nullptr;
+    std::size_t numShots_ = 0;
+    int recordFrames_ = -1;
+};
+
+constexpr IRSystem::SystemId kScreenshotSystem = 71;
+constexpr IRSystem::SystemId kRecordSystem = 72;
+constexpr IRVideo::AutoScreenshotShot kCaptureShots[] = {{}, {}};
+
+std::vector<IRSystem::SystemId> appendCaptureSystemsFrom(
+    std::vector<std::string> tokens, int settleFrames, CaptureAppendRecord &record
+) {
+    Parser p(nullptr, Common::ENGINE);
+    Argv a(std::move(tokens));
+    p.parse(a.argc(), a.argv());
+    std::vector<IRSystem::SystemId> pipeline;
+    IREngine::detail::appendCaptureSystems(
+        pipeline,
+        p,
+        kCaptureShots,
+        settleFrames,
+        [&record](auto &target, int warmupFrames, const auto &shots, int settle) {
+            record.warmupFrames_ = warmupFrames;
+            record.settleFrames_ = settle;
+            record.shots_ = shots;
+            record.numShots_ = std::size(shots);
+            target.push_back(kScreenshotSystem);
+        },
+        [&record](auto &target, int frames) {
+            record.recordFrames_ = frames;
+            target.push_back(kRecordSystem);
+        }
+    );
+    return pipeline;
+}
+
+TEST(IRArgsAutoProfileTest, AppendCaptureSystemsForwardsBothParsedCountsAndTheSettleCount) {
+    CaptureAppendRecord record;
+    const auto pipeline = appendCaptureSystemsFrom(
+        {"prog", "--auto-screenshot", "7", "--auto-record", "90"},
+        5,
+        record
+    );
+    EXPECT_EQ(pipeline, (std::vector<IRSystem::SystemId>{kScreenshotSystem, kRecordSystem}));
+    EXPECT_EQ(record.warmupFrames_, 7);
+    EXPECT_EQ(record.settleFrames_, 5);
+    EXPECT_EQ(record.shots_, kCaptureShots);
+    EXPECT_EQ(record.numShots_, std::size(kCaptureShots));
+    EXPECT_EQ(record.recordFrames_, 90);
+}
+
+TEST(IRArgsAutoProfileTest, AppendCaptureSystemsPassesZeroForTheAbsentCapture) {
+    CaptureAppendRecord screenshotOnly;
+    appendCaptureSystemsFrom({"prog", "--auto-screenshot", "12"}, 3, screenshotOnly);
+    EXPECT_EQ(screenshotOnly.warmupFrames_, 12);
+    EXPECT_EQ(screenshotOnly.recordFrames_, 0);
+
+    CaptureAppendRecord recordOnly;
+    appendCaptureSystemsFrom({"prog", "--auto-record", "40"}, 3, recordOnly);
+    EXPECT_EQ(recordOnly.warmupFrames_, 0);
+    EXPECT_EQ(recordOnly.recordFrames_, 40);
+}
+
 // ─────────────────────────────────────────────
 // Positionals / standalone path
 // ─────────────────────────────────────────────
