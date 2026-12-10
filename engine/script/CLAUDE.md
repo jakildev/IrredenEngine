@@ -139,6 +139,7 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
   only replace their lists. `apply` never replaces its executing pipeline; direct tick calls raise, and reset
   transitions preserve singletons plus `C_Persistent` entities. Hook errors are logged and the transition continues;
   hooks may request the next state but cannot apply it. Full surface: `lua_scene_bindings.hpp`.
+- `bindLuaSettings()`: opt-in `IRSettings`.
 
 ### IRAsset and voxel authoring
 
