@@ -509,3 +509,12 @@ the subject's expected X/Y/Z face cells, and report mismatches, changed
 subject cells, odd displacements, foreign reads, history, depth, pair,
 dispatch/copy and overflow evidence. The yaw `off` row is the visual control;
 the cardinal rows and labels are unchanged.
+
+Subject salts (`subjectSalt`) and the pair hash read raw entity ids, so the
+subject rows depend on how many entities exist before the fixture spawns its
+subjects. A change that registers a new component type or creates a singleton
+during wiring shifts those ids, reseeds every row with an active subject, and
+re-blesses those rows in the same PR with the id shift named as the cause. The
+rows with no active subject (the `off` and `spill_*_off` rows, `yaw22_off`,
+`choreo_tick_n1`) do not move, and the `split` rows read one salt bit per
+subject, so a given shift may or may not move them.
