@@ -10,9 +10,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <span>
-#include <optional>
 #include <map>
+#include <optional>
+#include <set>
+#include <span>
 #include <limits>
 #include <type_traits>
 
@@ -139,38 +140,19 @@ struct C_VoxelPool {
         , m_entityIdsDirty{true}
         , m_chunkBoundsDirty{true} {
 
-        m_voxelPositions.resize(m_voxelPoolSize);
-        std::fill(
-            m_voxelPositions.begin(),
-            m_voxelPositions.end(),
+        m_voxelPositions.assign(m_voxelPoolSize, IRRender::VoxelGpuPosition{vec3(0, 0, 0), 0.0f});
+        m_voxelPositionsOffset.assign(m_voxelPoolSize, vec3(0, 0, 0));
+        m_voxelPositionsGlobal.assign(
+            m_voxelPoolSize,
             IRRender::VoxelGpuPosition{vec3(0, 0, 0), 0.0f}
         );
-
-        m_voxelPositionsOffset.resize(m_voxelPoolSize);
-        std::fill(m_voxelPositionsOffset.begin(), m_voxelPositionsOffset.end(), vec3(0, 0, 0));
-
-        m_voxelPositionsGlobal.resize(m_voxelPoolSize);
-        std::fill(
-            m_voxelPositionsGlobal.begin(),
-            m_voxelPositionsGlobal.end(),
-            IRRender::VoxelGpuPosition{vec3(0, 0, 0), 0.0f}
-        );
-
-        m_voxelColors.resize(m_voxelPoolSize);
-        std::fill(m_voxelColors.begin(), m_voxelColors.end(), C_Voxel{Color{0, 0, 0, 0}});
-
-        m_voxelEntities.resize(m_voxelPoolSize);
-        std::fill(m_voxelEntities.begin(), m_voxelEntities.end(), IREntity::kNullEntity);
+        m_voxelColors.assign(m_voxelPoolSize, C_Voxel{Color{0, 0, 0, 0}});
+        m_voxelEntities.assign(m_voxelPoolSize, IREntity::kNullEntity);
 
         // Every voxel starts CPU-direct (static); a voxel set opts into GPU
         // transform indirection by pointing its range at an EntityTransformBuffer
         // slot via `setTransformIndexForRange`.
-        m_voxelTransformIndices.resize(m_voxelPoolSize);
-        std::fill(
-            m_voxelTransformIndices.begin(),
-            m_voxelTransformIndices.end(),
-            IRRender::kVoxelTransformStatic
-        );
+        m_voxelTransformIndices.assign(m_voxelPoolSize, IRRender::kVoxelTransformStatic);
         m_gpuTransformCounts.assign(
             static_cast<std::size_t>(IRMath::divCeil(m_voxelPoolSize, IRRender::kVoxelChunkSize)),
             0u
@@ -193,46 +175,14 @@ struct C_VoxelPool {
             if (m_freeSpanLookup[size].empty()) {
                 m_freeSpanLookup.erase(size);
             }
-            ++m_allocatedSpanCount;
-            noteResidentSlotsAllocated(size);
-            ++m_contentGeneration;
-            markCullBoundsDirty(startIndex, size);
-            IRRender::VoxelPoolAllocation allocation{
-                startIndex,
-                std::span<IRRender::VoxelGpuPosition>{m_voxelPositions.data() + startIndex, size},
-                std::span<vec3>{m_voxelPositionsOffset.data() + startIndex, size},
-                std::span<IRRender::VoxelGpuPosition>{
-                    m_voxelPositionsGlobal.data() + startIndex,
-                    size
-                },
-                std::span<C_Voxel>{m_voxelColors.data() + startIndex, size}
-            };
-            applyFogCarrierPolicy(allocation.voxels_);
-            queueAllocatedSpanUpload(startIndex, size);
-            return allocation;
+            return commitAllocation(startIndex, size);
         }
 
         if (size <= static_cast<unsigned int>(m_voxelPoolSize - m_voxelPoolIndex)) {
             size_t startIndex = static_cast<size_t>(m_voxelPoolIndex);
             m_voxelPoolIndex += size;
-            ++m_allocatedSpanCount;
-            noteResidentSlotsAllocated(size);
-            ++m_contentGeneration;
-            markCullBoundsDirty(startIndex, size);
             IRE_LOG_DEBUG("Allocated voxels from {} to {}", startIndex, m_voxelPoolIndex - 1);
-            IRRender::VoxelPoolAllocation allocation{
-                startIndex,
-                std::span<IRRender::VoxelGpuPosition>{m_voxelPositions.data() + startIndex, size},
-                std::span<vec3>{m_voxelPositionsOffset.data() + startIndex, size},
-                std::span<IRRender::VoxelGpuPosition>{
-                    m_voxelPositionsGlobal.data() + startIndex,
-                    size
-                },
-                std::span<C_Voxel>{m_voxelColors.data() + startIndex, size}
-            };
-            applyFogCarrierPolicy(allocation.voxels_);
-            queueAllocatedSpanUpload(startIndex, size);
-            return allocation;
+            return commitAllocation(startIndex, size);
         }
 
         IR_ASSERT(false, "Ran out of voxels");
@@ -295,7 +245,6 @@ struct C_VoxelPool {
             return group.start_ == startIndex;
         });
 
-        m_freeVoxelSpans.push_back({startIndex, size});
         updateFreeSpanLookup(startIndex, size);
         if (m_allocatedSpanCount > 0) {
             --m_allocatedSpanCount;
@@ -1246,7 +1195,6 @@ struct C_VoxelPool {
     // consume-once — the sanctioned pattern per .claude/rules/cpp-ecs.md, not a
     // per-frame CPU→GPU sync gate.
     bool m_activeMaskChangedThisFrame = false;
-    std::vector<std::pair<size_t, size_t>> m_freeVoxelSpans;
     std::map<size_t, std::set<std::pair<size_t, size_t>>> m_freeSpanLookup;
     std::vector<ChunkBounds> m_chunkBounds;
     // Cached static (camera-independent) world-AABB per chunk, projected under
@@ -1340,6 +1288,23 @@ struct C_VoxelPool {
 
     void updateFreeSpanLookup(size_t startIndex, size_t size) {
         m_freeSpanLookup[size].insert({startIndex, size});
+    }
+
+    IRRender::VoxelPoolAllocation commitAllocation(std::size_t startIndex, std::size_t size) {
+        ++m_allocatedSpanCount;
+        noteResidentSlotsAllocated(size);
+        ++m_contentGeneration;
+        markCullBoundsDirty(startIndex, size);
+        IRRender::VoxelPoolAllocation allocation{
+            startIndex,
+            std::span<IRRender::VoxelGpuPosition>{m_voxelPositions.data() + startIndex, size},
+            std::span<vec3>{m_voxelPositionsOffset.data() + startIndex, size},
+            std::span<IRRender::VoxelGpuPosition>{m_voxelPositionsGlobal.data() + startIndex, size},
+            std::span<C_Voxel>{m_voxelColors.data() + startIndex, size}
+        };
+        applyFogCarrierPolicy(allocation.voxels_);
+        queueAllocatedSpanUpload(startIndex, size);
+        return allocation;
     }
 
     // Mark one chunk pending for BOTH caches. Both read the same two inputs
@@ -1569,15 +1534,11 @@ struct C_VoxelPool {
     }
 
     std::optional<std::pair<size_t, size_t>> findFreeSpan(size_t requestedSize) const {
-        auto it = m_freeSpanLookup.lower_bound(requestedSize);
+        auto it = m_freeSpanLookup.find(requestedSize);
         if (it != m_freeSpanLookup.end()) {
-            std::pair<size_t, size_t> span = *it->second.begin();
-            // Return the span if it's not larger than needed
-            if (span.second <= requestedSize) {
-                return span;
-            }
+            return *it->second.begin();
         }
-        return std::nullopt; // No suitable free span found
+        return std::nullopt;
     }
 };
 
