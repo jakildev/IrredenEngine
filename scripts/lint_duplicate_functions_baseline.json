@@ -1,0 +1,219 @@
+[
+  {
+    "kind": "blind",
+    "count": 5,
+    "members": [
+      "creations/demos/day_cycle/main.cpp:end",
+      "creations/demos/ir_voxel_yaw/main.cpp:end",
+      "creations/demos/scene_reset/main.cpp:end",
+      "creations/demos/stateless_particles/main.cpp:end",
+      "creations/demos/z_yaw_rotation/main_mouse.cpp:end"
+    ]
+  },
+  {
+    "kind": "blind",
+    "count": 3,
+    "members": [
+      "creations/demos/lua_perf_grid/main_lua.cpp:end",
+      "creations/demos/persist_roundtrip/main.cpp:end",
+      "creations/demos/ui_dockspace/main.cpp:end"
+    ]
+  },
+  {
+    "kind": "blind",
+    "count": 2,
+    "members": [
+      "creations/editors/font_maker/bdf_source.hpp:hexValue",
+      "engine/render/src/font_data.cpp:hexNibble"
+    ]
+  },
+  {
+    "kind": "blind",
+    "count": 2,
+    "members": [
+      "engine/prefabs/irreden/render/systems/system_camera_key_drag_rotate.hpp:endTick",
+      "engine/prefabs/irreden/render/systems/system_camera_mouse_rotate.hpp:endTick"
+    ]
+  },
+  {
+    "kind": "blind",
+    "count": 2,
+    "members": [
+      "engine/prefabs/irreden/render/systems/system_widget_render_checkbox.hpp:tick",
+      "engine/prefabs/irreden/render/systems/system_widget_render_radio.hpp:tick"
+    ]
+  },
+  {
+    "kind": "blind",
+    "count": 3,
+    "members": [
+      "engine/render/include/irreden/render/trixel_font.hpp:getGlyph",
+      "engine/render/include/irreden/render/trixel_font_small.hpp:getSmallGlyph",
+      "engine/render/include/irreden/render/voxel_font.hpp:getVoxelGlyph"
+    ]
+  },
+  {
+    "kind": "blind",
+    "count": 2,
+    "members": [
+      "test/render/camera_mouse_rotate_reset_test.cpp:TEST_F.CameraMouseRotateResetTest.UnrelatedEntityDestructionLeavesPivotIndicatorIntact",
+      "test/render/perf_stats_overlay_reset_test.cpp:TEST_F.PerfStatsOverlayResetTest.UnrelatedEntityDestructionLeavesTextEntityIntact"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 3,
+    "members": [
+      "creations/demos/chunk_streaming_smoke/main.cpp:end",
+      "creations/demos/reposition_stress/main.cpp:end",
+      "creations/demos/z_yaw_rotation/main_static.cpp:end"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 3,
+    "members": [
+      "creations/demos/day_cycle/main.cpp:end",
+      "creations/demos/scene_reset/main.cpp:end",
+      "creations/demos/z_yaw_rotation/main_mouse.cpp:end"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "creations/demos/lua_perf_grid/main_lua.cpp:colorForCell",
+      "creations/demos/perf_grid/main.cpp:colorForCell"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "creations/demos/persist_roundtrip/main.cpp:attachMainCanvasLighting",
+      "creations/demos/scene_reset/main.cpp:attachMainCanvasLighting"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 3,
+    "members": [
+      "creations/demos/shape_debug/glitch_fixture.hpp:info",
+      "creations/demos/shape_debug/glitch_subject_fixture.hpp:info",
+      "creations/demos/shape_debug/post_effects_fixture.hpp:info"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "creations/demos/shape_debug/glitch_fixture.hpp:shot",
+      "creations/demos/shape_debug/post_effects_fixture.hpp:shot"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "creations/editors/font_maker/bdf_source.hpp:find",
+      "creations/editors/font_maker/font_editor.hpp:find"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "engine/prefabs/irreden/render/components/component_canvas_ao_texture.hpp:C_CanvasAOTexture",
+      "engine/prefabs/irreden/render/components/component_canvas_sun_shadow.hpp:C_CanvasSunShadow"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "engine/render/src/shaders/c_trixel_glitch.glsl:loadRecord",
+      "engine/render/src/shaders/c_trixel_glitch_per_axis.glsl:loadRecord"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "engine/render/src/shaders/metal/c_trixel_glitch_per_axis.metal:trixelGlitchSubjectSlot",
+      "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal:trixelGlitchSubjectSlot"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "test/asset/voxel_set_dense_test.cpp:expectVoxelEq",
+      "test/asset/voxel_set_rle_test.cpp:expectVoxelEq"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "test/asset/voxel_set_dense_test.cpp:readFileBytes",
+      "test/asset/voxel_set_shapes_test.cpp:readFileBytes"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "test/command/action_registry_test.cpp:advance",
+      "test/command/keyboard_dispatch_test.cpp:advance"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "test/command/action_registry_test.cpp:checkButton",
+      "test/command/keyboard_dispatch_test.cpp:checkButton"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 3,
+    "members": [
+      "test/ecs/joint_matrix_upload_test.cpp:makeChainRig",
+      "test/ecs/skeleton_skinning_test.cpp:makeChainRig",
+      "test/ecs/skinning_pipeline_consistency_test.cpp:makeChainRig"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "test/render/widget_keyboard_test.cpp:SetUp",
+      "test/render/widget_visibility_test.cpp:SetUp"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "test/script/lua_canvas_draw_image_test.cpp:scriptSucceeds",
+      "test/script/lua_framebuffer_image_test.cpp:scriptSucceeds"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "test/script/lua_standard_bindings_test.cpp:runLua",
+      "test/script/lua_usertype_registration_test.cpp:runLua"
+    ]
+  },
+  {
+    "kind": "exact",
+    "count": 2,
+    "members": [
+      "test/world/fog_explored_decay_test.cpp:discCellCount",
+      "test/world/fog_world_field_test.cpp:discCellCount"
+    ]
+  }
+]
