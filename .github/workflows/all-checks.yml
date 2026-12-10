@@ -41,6 +41,7 @@ on:
       - PR Closes Lint
       - Python Lint
       - Render Harness Tests
+      - Rules Sweep
       - Shader Parity
       - Whitespace
     types: [completed]

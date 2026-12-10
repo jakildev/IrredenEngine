@@ -71,6 +71,12 @@ issue numbers belong). Register it in the canonical-home map in
 Fenced `fleet-*` commands in these files must resolve to a tracked script
 (`scripts/fleet/lint_rules_commands.py` gates it).
 
+`scripts/fleet/lint_rules_sweeps.py` runs every fenced `fleet-rules-sweep`
+command against the rule's Live deviations register. An unmarked fence reports
+violations; mark judgment-only output with `<!-- rules-sweep: candidates --
+<reason> -->`, or a fence the harness cannot execute with `<!-- rules-sweep:
+manual -- <reason> -->`, immediately above the fence.
+
 Both obligations above are **executed**: `scripts/fleet/lint_rules_registry.py`
 (suite `scripts/fleet/tests/test_lint_rules_registry.py`, run by
 `fleet-tests.yml` on every PR touching this directory or `docs/agents/`) fails
