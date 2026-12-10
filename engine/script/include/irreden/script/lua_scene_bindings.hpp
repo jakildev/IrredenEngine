@@ -239,7 +239,9 @@ template <> struct System<SCENE_APPLY> {
     }
 
     static SystemId create() {
-        return registerSystem<SCENE_APPLY, IRComponents::C_SceneApplyNever>("SceneApply");
+        return registerSystem<SCENE_APPLY, IRComponents::C_SceneApplyNever, MainThread>(
+            "SceneApply"
+        );
     }
 
     void define(IRScript::detail::SceneMachineDefinition definition) {
@@ -272,6 +274,12 @@ template <> struct System<SCENE_APPLY> {
 
     bool applyFromLua() {
         requireDefined("IRScene.apply");
+        if (m_applyingTarget) {
+            throw sol::error{
+                "IRScene.apply cannot run from a transition hook; request instead, and "
+                "SCENE_APPLY applies it next INPUT"
+            };
+        }
         const auto event = getSystemManager().executingEvent();
         if (event) {
             if (*event == IRTime::INPUT) {
@@ -304,6 +312,21 @@ template <> struct System<SCENE_APPLY> {
     }
 
   private:
+    class ApplyingTargetScope {
+      public:
+        ApplyingTargetScope(std::optional<int> &target, int value)
+            : m_target(target) {
+            m_target = value;
+        }
+
+        ~ApplyingTargetScope() {
+            m_target.reset();
+        }
+
+      private:
+        std::optional<int> &m_target;
+    };
+
     void requireDefined(const char *caller) const {
         if (!m_defined) {
             throw sol::error{std::string(caller) + ": call IRScene.define first"};
@@ -335,7 +358,7 @@ template <> struct System<SCENE_APPLY> {
         }
         const int target = *m_pending;
         m_pending.reset();
-        m_applyingTarget = target;
+        ApplyingTargetScope applyingTarget{m_applyingTarget, target};
         const std::optional<int> from = m_current;
         if (from) {
             callHook(m_definition.states_.at(*from).exit_, "exit", *from, target);
@@ -361,7 +384,6 @@ template <> struct System<SCENE_APPLY> {
                 IRE_LOG_ERROR("IRScene onTransition hook error: {}", error.what());
             }
         }
-        m_applyingTarget.reset();
         return true;
     }
 

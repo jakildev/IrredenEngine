@@ -135,7 +135,8 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
 - `bindLuaScene()` installs opt-in `IRScene`; `define` fixes each enum state's UPDATE/RENDER lists and hooks,
   `request` only records a target, and `SCENE_APPLY` in INPUT applies it. Systems are created once: transitions
   only replace their lists. `apply` never replaces its executing pipeline; direct tick calls raise, and reset
-  transitions preserve singletons plus `C_Persistent` entities. Full surface: `lua_scene_bindings.hpp`.
+  transitions preserve singletons plus `C_Persistent` entities. Hook errors are logged and the transition continues;
+  hooks may request the next state but cannot apply it. Full surface: `lua_scene_bindings.hpp`.
 
 ### IRAsset and voxel authoring
 

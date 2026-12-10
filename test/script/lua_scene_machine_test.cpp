@@ -7,6 +7,7 @@
 #include <irreden/common/components/component_persistent.hpp>
 
 #include <array>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -103,6 +104,48 @@ TEST_F(LuaSceneMachineTest, RequestInUpdateSwapsOnlyFutureUpdateAndRenderPasses)
     )lua");
 }
 
+TEST_F(LuaSceneMachineTest, SceneApplyCannotShareAParallelGroup) {
+    int peerTicks = 0;
+    const auto peer = makePassSystem(peerTicks);
+    m_systemManager.registerPipelineGroups(IRTime::INPUT, {{m_sceneApply, peer}});
+
+    EXPECT_THROW(m_systemManager.validateAllPipelineGroups(), std::runtime_error);
+}
+
+TEST_F(LuaSceneMachineTest, DefineRejectsInvalidDefinitionsAndASecondCall) {
+    int ticks = 0;
+    const auto peer = makePassSystem(ticks);
+    setId("peerId", peer);
+    setId("sceneApplyId", m_sceneApply);
+    setId("unregisteredId", m_systemManager.getSystemCount());
+    runScript(R"lua(
+        Scene = IREnum.register("SceneValidation", { "ONLY" })
+
+        local function rejects(update, render, expected)
+            local ok, message = pcall(IRScene.define, {
+                states = Scene,
+                defs = { [Scene.ONLY] = { update = update, render = render } },
+            })
+            assert(not ok and string.find(message, expected, 1, true), message)
+        end
+
+        rejects({ peerId, peerId }, {}, "appears more than once")
+        rejects({ [2] = peerId }, {}, "dense array")
+        rejects({ unregisteredId }, {}, "not registered")
+        rejects({ sceneApplyId }, {}, "SCENE_APPLY")
+
+        IRScene.define {
+            states = Scene,
+            defs = { [Scene.ONLY] = { update = { peerId }, render = {} } },
+        }
+        local ok, message = pcall(IRScene.define, {
+            states = Scene,
+            defs = { [Scene.ONLY] = { update = {}, render = {} } },
+        })
+        assert(not ok and string.find(message, "only be called once", 1, true), message)
+    )lua");
+}
+
 TEST_F(LuaSceneMachineTest, ResetHooksRunInOrderAndEnterRequestSurvivesForNextPass) {
     int titleTicks = 0;
     int playTicks = 0;
@@ -177,6 +220,52 @@ TEST_F(LuaSceneMachineTest, ResetHooksRunInOrderAndEnterRequestSurvivesForNextPa
 
     m_systemManager.executePipeline(IRTime::INPUT);
     runScript("assert(IRScene.current() == Scene.PAUSE)");
+}
+
+TEST_F(LuaSceneMachineTest, ApplyFromHookRaisesAndLeavesTheOuterTransitionConsistent) {
+    std::array<int, 2> ticks{};
+    const auto stateB = makePassSystem(ticks[0]);
+    const auto stateC = makePassSystem(ticks[1]);
+    setId("stateBId", stateB);
+    setId("stateCId", stateC);
+    runScript(R"lua(
+        Scene = IREnum.register("SceneHookApply", { "A", "B", "C" })
+        transitions = {}
+        IRScene.define {
+            states = Scene,
+            defs = {
+                [Scene.A] = { update = {}, render = {} },
+                [Scene.B] = {
+                    update = { stateBId }, render = {},
+                    enter = function()
+                        IRScene.request(Scene.C)
+                        hookApplyOk, hookApplyError = pcall(IRScene.apply)
+                    end,
+                },
+                [Scene.C] = { update = { stateCId }, render = {} },
+            },
+            onTransition = function(from, to)
+                table.insert(transitions, { from = from, to = to })
+            end,
+        }
+        IRScene.request(Scene.B)
+        assert(IRScene.apply())
+        assert(not hookApplyOk and string.find(hookApplyError, "transition hook", 1, true))
+        assert(IRScene.current() == Scene.B)
+        assert(#transitions == 1 and transitions[1].from == nil and transitions[1].to == Scene.B)
+    )lua");
+
+    m_systemManager.executePipeline(IRTime::UPDATE);
+    EXPECT_EQ(ticks, (std::array<int, 2>{1, 0}));
+
+    runScript(R"lua(
+        assert(IRScene.apply())
+        assert(IRScene.current() == Scene.C)
+        assert(#transitions == 2)
+        assert(transitions[2].from == Scene.B and transitions[2].to == Scene.C)
+    )lua");
+    m_systemManager.executePipeline(IRTime::UPDATE);
+    EXPECT_EQ(ticks, (std::array<int, 2>{1, 1}));
 }
 
 TEST_F(LuaSceneMachineTest, UndeclaredRequestIsRefusedAndLastRequestBeforeApplyWins) {
