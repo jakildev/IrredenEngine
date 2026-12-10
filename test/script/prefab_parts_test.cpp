@@ -667,6 +667,11 @@ TEST_F(PrefabParts, RejectsMalformedParts) {
         "not found"
     );
     rejects("bad_shape", "{ id = 'a', shape = { type = 99 } }", "IRShape");
+    rejects(
+        "fractional_shape",
+        "{ id = 'a', shape = { type = IRShape.SPHERE + 0.5 } }",
+        "shape.type must be an IRShape value"
+    );
     rejects("string_tier", "{ id = 'a', lod = { fine = 'LOD_0' } }", "lod.fine");
     rejects("tier_range", "{ id = 'a', lod = { coarse = 5 } }", "lod.coarse=5");
     rejects("fractional_fine", "{ id = 'a', lod = { fine = 0.5 } }", "lod.fine must be");
@@ -698,6 +703,7 @@ TEST_F(PrefabParts, RejectsMalformedAnchors) {
         const IRPrefab::Prefab::SpawnResult result = spawnResult(tag, body);
         EXPECT_EQ(result.entity_, IREntity::kNullEntity) << tag;
         EXPECT_NE(result.error_.find(needle), std::string::npos) << tag << ": " << result.error_;
+        return result;
     };
     const auto withPart = [](const std::string &part) {
         return "return { prefab_version = 2, parts = { " + part + " } }\n";
@@ -719,6 +725,13 @@ TEST_F(PrefabParts, RejectsMalformedAnchors) {
     rejects("anchor_fraction", voxelPart("1.5"), "anchor=1.5 not recognized");
     rejects("anchor_bool", voxelPart("true"), "IRComponent.EntityAnchor");
     rejects("anchor_table", voxelPart("{}"), "IRComponent.EntityAnchor");
+
+    const auto boolResult = spawnResult("anchor_bool_message", voxelPart("true"));
+    EXPECT_NE(boolResult.error_.find("string names are not accepted"), std::string::npos);
+    EXPECT_EQ(boolResult.error_.find("anchor=0"), std::string::npos);
+    const auto tableResult = spawnResult("anchor_table_message", voxelPart("{}"));
+    EXPECT_NE(tableResult.error_.find("string names are not accepted"), std::string::npos);
+    EXPECT_EQ(tableResult.error_.find("anchor=0"), std::string::npos);
 
     rejects(
         "anchor_on_shape",

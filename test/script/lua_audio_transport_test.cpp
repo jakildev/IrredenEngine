@@ -90,4 +90,20 @@ TEST_F(LuaAudioTransportTest, NonFiniteSeekRaises) {
     );
 }
 
+TEST_F(LuaAudioTransportTest, BusRejectsFractionalAndStringValues) {
+    for (const char *bus : {"1.5", "'1'"}) {
+        auto result = m_lua.lua().safe_script(
+            std::string("IRAudio.setBusVolume(") + bus + ", 0.5)",
+            sol::script_pass_on_error
+        );
+        EXPECT_FALSE(result.valid()) << bus;
+    }
+
+    EXPECT_TRUE(
+        m_lua.lua()
+            .safe_script("IRAudio.setBusVolume(IRAudio.Bus.UI, 0.5)", sol::script_pass_on_error)
+            .valid()
+    );
+}
+
 } // namespace

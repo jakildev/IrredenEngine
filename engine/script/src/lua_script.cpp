@@ -1315,16 +1315,21 @@ void LuaScript::bindLuaDrivenSystems() {
                     "value (e.g. IRSystem.Concurrency.MAIN_THREAD), not a string"
                 };
             }
-            if (!concObj.is<lua_Integer>()) {
+            const auto concurrencyResult = IRScript::enumFromLua<IRSystem::Concurrency>(
+                concObj,
+                IRSystem::Concurrency::SERIAL,
+                IRSystem::Concurrency::MAIN_THREAD
+            );
+            if (!concurrencyResult &&
+                concurrencyResult.error().kind_ != IRScript::LuaEnumFailure::OUT_OF_RANGE) {
                 throw sol::error{
                     "IRSystem.registerSystem: '" + systemName +
                     "' field 'concurrency' must be an integer-typed "
                     "IRSystem.Concurrency.* value"
                 };
             }
-            const lua_Integer raw = concObj.as<lua_Integer>();
-            if (raw < static_cast<lua_Integer>(IRSystem::Concurrency::SERIAL) ||
-                raw > static_cast<lua_Integer>(IRSystem::Concurrency::MAIN_THREAD)) {
+            if (!concurrencyResult) {
+                const auto raw = static_cast<lua_Integer>(concurrencyResult.error().number_);
                 throw sol::error{
                     "IRSystem.registerSystem: '" + systemName +
                     "' field 'concurrency' = " + std::to_string(raw) +
@@ -1332,7 +1337,7 @@ void LuaScript::bindLuaDrivenSystems() {
                     "PARALLEL_FOR,MAIN_THREAD}"
                 };
             }
-            concurrency = static_cast<IRSystem::Concurrency>(raw);
+            concurrency = *concurrencyResult;
             if (concurrency == IRSystem::Concurrency::PARALLEL_FOR) {
                 if (m_warnedParallelForEvalSystems.insert(systemName).second) {
                     IRE_LOG_WARN(

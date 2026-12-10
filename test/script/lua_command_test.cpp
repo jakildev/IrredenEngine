@@ -4,6 +4,8 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/script/lua_script.hpp>
 
+#include "../common/engine_log_capture.hpp"
+
 #include <string>
 
 namespace {
@@ -399,6 +401,32 @@ TEST_F(LuaCommandTest, RegisterSuiteHonorsOmit) {
     for (const auto &reg : regs) {
         EXPECT_NE(reg.button, IRInput::kKeyButtonEscape);
     }
+}
+
+TEST_F(LuaCommandTest, RegisterSuiteSkipsMalformedOmitEntries) {
+    IRTest::EngineLogCapture log;
+    auto result = m_lua.lua().safe_script(
+        R"(
+        IRCommand.registerSuite(IRCommand.Suite.CAMERA, {
+            omit = {IRCommand.CommandName.CLOSE_WINDOW, 1.5, 9999}
+        })
+        return true
+        )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
+
+    const auto &registrations = IRCommand::getCommandManager().getCommandRegistrations();
+    ASSERT_EQ(registrations.size(), 6u);
+    for (const auto &registration : registrations) {
+        EXPECT_NE(registration.button, IRInput::kKeyButtonEscape);
+    }
+    const std::string text = log.text();
+    const std::string message =
+        "IRCommand.registerSuite: omit entries must be IRCommand.CommandName integers";
+    const std::size_t first = text.find(message);
+    ASSERT_NE(first, std::string::npos) << text;
+    EXPECT_NE(text.find(message, first + message.size()), std::string::npos) << text;
 }
 
 TEST_F(LuaCommandTest, RegisterSuiteHonorsRemapOntoKeypad) {

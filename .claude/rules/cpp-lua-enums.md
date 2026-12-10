@@ -41,14 +41,14 @@ deep in a spawn path, and it matches the existing `IRSystem.SystemName.X` /
    lua["IRComponent"]["RotationMode"] = rotationMode;
    ```
 
-2. Read the value as `lua_Integer`, reject a string with a message that
-   names the table (`use IRComponent.RotationMode.GRID`), range-check, cast.
-   Most enums here have no `kFirst`/`kLast` sentinels, so range-check by
-   switching over the enumerators and rejecting on fallthrough (`toSuite` in
-   `lua_command_bindings.hpp`; `-Wswitch` then flags a new enumerator).
-   Switch on the `lua_Integer` *before* the cast when the enum is unscoped
-   with no fixed underlying type — converting an out-of-range value is
-   unspecified.
+2. Read the value through `IRScript::enumFromLua` (or `enumFieldFromLua` for an
+   optional table key), reject a string with a message that names the table
+   (`use IRComponent.RotationMode.GRID`), then map its structured failure to
+   the binding's error channel. Use the contiguous-range overload when the
+   enum has reliable bounds. Otherwise pass a map callback that switches on
+   `lua_Integer` before casting; converting an out-of-range unscoped enum with
+   no fixed underlying type is unspecified. A callback that instead switches
+   on the enum retains `-Wswitch` coverage when that cast is defined.
 3. Update every Lua caller, fixture, and prefab `.lua` in the same PR; one
    string-typed caller left behind defeats the rule.
 

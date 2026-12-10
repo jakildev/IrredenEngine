@@ -86,16 +86,19 @@ inline IRCommand::BindingOverrides toBindingOverrides(const sol::optional<sol::t
     }
     if (sol::optional<sol::table> omit = (*table)["omit"]) {
         for (const auto &[key, value] : *omit) {
-            if (!value.is<lua_Integer>()) {
+            const auto command = enumFromLua<IRCommand::CommandNames>(
+                value,
+                static_cast<IRCommand::CommandNames>(0),
+                static_cast<IRCommand::CommandNames>(IRCommand::kCommandNameCount - 1)
+            );
+            if (!command) {
                 IRE_LOG_ERROR(
                     "IRCommand.registerSuite: omit entries must be IRCommand.CommandName "
                     "integers"
                 );
                 continue;
             }
-            overrides.omit_.push_back(
-                static_cast<IRCommand::CommandNames>(value.as<lua_Integer>())
-            );
+            overrides.omit_.push_back(*command);
         }
     }
     if (sol::optional<sol::table> remap = (*table)["remap"]) {

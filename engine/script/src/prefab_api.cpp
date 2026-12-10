@@ -123,23 +123,6 @@ constexpr const char *kRootAnchorError =
     "root-level anchor is not supported; the root's voxel_ref is CORNER, and a part states its "
     "anchor in its own table";
 
-/// Largest magnitude below which every integer is exactly representable as a double.
-constexpr double kExactIntegerLimit = 9007199254740992.0;
-
-/// The whole value of a Lua number, or nullopt for any other type or a
-/// fraction. LuaJIT numbers are doubles and `sol::object::is<lua_Integer>()`
-/// accepts `1.5`, so an integer-enum field is read here instead.
-std::optional<lua_Integer> wholeNumber(const sol::object &object) {
-    if (object.get_type() != sol::type::number) {
-        return std::nullopt;
-    }
-    const double value = object.as<double>();
-    if (value != IRMath::floor(value) || IRMath::abs(value) >= kExactIntegerLimit) {
-        return std::nullopt;
-    }
-    return static_cast<lua_Integer>(value);
-}
-
 /// Reads `rotation_mode` and, for a canvas-owning mode, `canvas_size` from
 /// `table` (the prefab root or one part). Returns an error message on a bad
 /// value. The schema takes the `IRComponent.RotationMode.*` integer, never a
@@ -147,28 +130,31 @@ std::optional<lua_Integer> wholeNumber(const sol::object &object) {
 std::optional<std::string> parseRotationMode(
     const sol::table &table, IRComponents::RotationMode &mode, IRMath::ivec2 &canvasSize
 ) {
-    sol::object modeObj = table["rotation_mode"];
-    if (modeObj.valid() && modeObj.get_type() != sol::type::lua_nil) {
-        if (modeObj.get_type() == sol::type::string) {
+    const auto modeResult = IRScript::enumFieldFromLua<IRComponents::RotationMode>(
+        table,
+        "rotation_mode",
+        IRComponents::RotationMode::kFirst,
+        IRComponents::RotationMode::kLast
+    );
+    if (modeResult) {
+        if (!*modeResult && modeResult->error().kind_ == IRScript::LuaEnumFailure::STRING) {
             return std::string{"rotation_mode must be an "
                                "IRComponent.RotationMode.{GRID,DETACHED,DETACHED_REVOXELIZE} "
                                "value; string names are not accepted"};
         }
-        const std::optional<lua_Integer> wholeMode = wholeNumber(modeObj);
-        if (!wholeMode) {
+        if (!*modeResult && modeResult->error().kind_ == IRScript::LuaEnumFailure::OUT_OF_RANGE) {
+            const auto raw = static_cast<lua_Integer>(modeResult->error().number_);
+            return "rotation_mode=" + std::to_string(raw) +
+                   " not recognized (expected IRComponent.RotationMode.GRID, .DETACHED, or "
+                   ".DETACHED_REVOXELIZE)";
+        }
+        if (!*modeResult) {
             return std::string{
                 "rotation_mode must be an "
                 "IRComponent.RotationMode.{GRID,DETACHED,DETACHED_REVOXELIZE} value"
             };
         }
-        const lua_Integer raw = *wholeMode;
-        if (raw < static_cast<lua_Integer>(IRComponents::RotationMode::kFirst) ||
-            raw > static_cast<lua_Integer>(IRComponents::RotationMode::kLast)) {
-            return "rotation_mode=" + std::to_string(raw) +
-                   " not recognized (expected IRComponent.RotationMode.GRID, .DETACHED, or "
-                   ".DETACHED_REVOXELIZE)";
-        }
-        mode = static_cast<IRComponents::RotationMode>(raw);
+        mode = **modeResult;
     }
 
     if (!IRPrefab::RotationMode::ownsEntityCanvas(mode)) {
@@ -226,21 +212,24 @@ parseComponents(const sol::table &table, std::vector<ComponentSpec> &components)
 
 std::optional<std::string>
 parseLodTier(const sol::table &lod, const char *key, IRRender::LodLevel &tier) {
-    sol::object tierObj = lod[key];
-    if (!tierObj.valid() || tierObj.get_type() == sol::type::lua_nil) {
+    const auto result = IRScript::enumFieldFromLua<IRRender::LodLevel>(
+        lod,
+        key,
+        IRRender::LodLevel::LOD_0,
+        IRRender::LodLevel::LOD_4
+    );
+    if (!result) {
         return std::nullopt;
     }
-    const std::optional<lua_Integer> wholeTier = wholeNumber(tierObj);
-    if (!wholeTier) {
+    if (!*result && result->error().kind_ != IRScript::LuaEnumFailure::OUT_OF_RANGE) {
         return std::string{"lod."} + key + " must be an IRRender.LodLevel value";
     }
-    const lua_Integer raw = *wholeTier;
-    if (raw < static_cast<lua_Integer>(IRRender::LodLevel::LOD_0) ||
-        raw > static_cast<lua_Integer>(IRRender::LodLevel::LOD_4)) {
+    if (!*result) {
+        const auto raw = static_cast<lua_Integer>(result->error().number_);
         return std::string{"lod."} + key + "=" + std::to_string(raw) +
                " is outside IRRender.LodLevel.LOD_0 .. LOD_4";
     }
-    tier = static_cast<IRRender::LodLevel>(raw);
+    tier = **result;
     return std::nullopt;
 }
 
@@ -253,37 +242,65 @@ parseAnchor(const sol::table &partTable, IRComponents::EntityAnchor &anchor) {
     if (!anchorObj.valid() || anchorObj.get_type() == sol::type::lua_nil) {
         return std::nullopt;
     }
-    if (anchorObj.get_type() != sol::type::number) {
+    const auto result = IRScript::enumFromLua<IRComponents::EntityAnchor>(
+        anchorObj,
+        IRComponents::EntityAnchor::kFirst,
+        IRComponents::EntityAnchor::kLast
+    );
+    if (!result && anchorObj.get_type() != sol::type::number) {
         return std::string{
             "anchor must be an IRComponent.EntityAnchor.{CORNER,CENTER,GROUND} value; string "
             "names are not accepted"
         };
     }
-    const double raw = anchorObj.as<double>();
-    if (!(raw >= static_cast<double>(IRComponents::EntityAnchor::kFirst) &&
-          raw <= static_cast<double>(IRComponents::EntityAnchor::kLast)) ||
-        raw != IRMath::floor(raw)) {
+    if (!result) {
         std::ostringstream message;
-        message << "anchor=" << raw
+        message << "anchor=" << result.error().number_
                 << " not recognized (expected IRComponent.EntityAnchor.CORNER, .CENTER, or "
                    ".GROUND)";
         return message.str();
     }
-    anchor = static_cast<IRComponents::EntityAnchor>(static_cast<int>(raw));
+    anchor = *result;
     return std::nullopt;
 }
 
 std::optional<std::string>
 parsePartShape(const sol::table &shapeTable, PrefabShapeDescription &shape) {
     sol::object typeObj = shapeTable["type"];
-    if (!typeObj.is<lua_Integer>() || typeObj.get_type() == sol::type::string) {
+    using IRMath::SDF::ShapeType;
+    const auto shapeResult = IRScript::enumFromLua<ShapeType>(
+        typeObj,
+        [](lua_Integer value) -> std::optional<ShapeType> {
+            switch (value) {
+            case static_cast<lua_Integer>(ShapeType::BOX):
+            case static_cast<lua_Integer>(ShapeType::SPHERE):
+            case static_cast<lua_Integer>(ShapeType::CYLINDER):
+            case static_cast<lua_Integer>(ShapeType::ELLIPSOID):
+            case static_cast<lua_Integer>(ShapeType::CURVED_PANEL):
+            case static_cast<lua_Integer>(ShapeType::WEDGE):
+            case static_cast<lua_Integer>(ShapeType::TAPERED_BOX):
+            case static_cast<lua_Integer>(ShapeType::CONE):
+            case static_cast<lua_Integer>(ShapeType::TORUS):
+                return static_cast<ShapeType>(value);
+            default:
+                return std::nullopt;
+            }
+        }
+    );
+    if (!shapeResult && shapeResult.error().kind_ != IRScript::LuaEnumFailure::OUT_OF_RANGE) {
         return std::string{"shape.type must be an IRShape value"};
     }
-    try {
-        shape.type_ = IRScript::detail::shapeTypeFromLua(typeObj.as<lua_Integer>(), "shape.type");
-    } catch (const sol::error &e) {
-        return std::string{e.what()};
+    if (!shapeResult) {
+        try {
+            IRScript::detail::shapeTypeFromLua(
+                static_cast<lua_Integer>(shapeResult.error().number_),
+                "shape.type"
+            );
+        } catch (const sol::error &e) {
+            return std::string{e.what()};
+        }
     }
+    shape.type_ = *shapeResult;
     sol::object paramsObj = shapeTable["params"];
     if (paramsObj.valid() && paramsObj.get_type() != sol::type::lua_nil) {
         shape.params_ = IRScript::vec4FromLua(paramsObj);
@@ -602,7 +619,7 @@ std::optional<std::string> writeLuaNumber(std::ostream &out, double value) {
     if (!(IRMath::abs(value) <= std::numeric_limits<double>::max())) {
         return std::string{"holds a non-finite number"};
     }
-    if (value == IRMath::floor(value) && IRMath::abs(value) < kExactIntegerLimit) {
+    if (value == IRMath::floor(value) && IRMath::abs(value) < IRScript::kLuaExactIntegerLimit) {
         out << static_cast<long long>(value);
     } else {
         out << value;

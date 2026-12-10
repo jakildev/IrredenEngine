@@ -2,6 +2,7 @@
 #define COMPONENT_FOG_REVEALED_LUA_H
 
 #include <irreden/render/components/component_fog_revealed.hpp>
+#include <irreden/script/ir_script_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 
 namespace IRScript {
@@ -24,19 +25,15 @@ template <> inline void bindLuaType<IRComponents::C_FogRevealed>(LuaScript &luaS
     type["override"] = sol::property(
         [](const C_FogRevealed &value) { return static_cast<lua_Integer>(value.override_); },
         [](C_FogRevealed &value, sol::object overrideValue) {
-            if (!overrideValue.is<lua_Integer>()) {
+            const auto result = enumFromLua<FogOverride>(
+                overrideValue,
+                FogOverride::NONE,
+                FogOverride::FORCE_REVEALED
+            );
+            if (!result) {
                 throw sol::error{"C_FogRevealed.override must be an IRComponent.FogOverride value"};
             }
-            const lua_Integer raw = overrideValue.as<lua_Integer>();
-            switch (raw) {
-            case static_cast<lua_Integer>(FogOverride::NONE):
-            case static_cast<lua_Integer>(FogOverride::FORCE_HIDDEN):
-            case static_cast<lua_Integer>(FogOverride::FORCE_REVEALED):
-                value.override_ = static_cast<FogOverride>(raw);
-                return;
-            default:
-                throw sol::error{"C_FogRevealed.override must be an IRComponent.FogOverride value"};
-            }
+            value.override_ = *result;
         }
     );
     type["ghostHeld"] = sol::readonly(&C_FogRevealed::ghostHeld_);
