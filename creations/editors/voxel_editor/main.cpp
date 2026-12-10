@@ -7592,15 +7592,20 @@ bool evaluateSceneUiPressCheck(const void *context, std::string &actual) {
     return pass;
 }
 
+const EditorPart *sessionPart(int index, std::string &actual) {
+    if (index < 0 || index >= static_cast<int>(g_editor.entityScene_.parts().size())) {
+        actual = "part index out of range";
+        return nullptr;
+    }
+    return &g_editor.entityScene_.parts()[static_cast<std::size_t>(index)];
+}
+
 bool evaluatePartTransformCheck(const void *context, std::string &actual) {
     const PartTransformCheck &check = *static_cast<const PartTransformCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const IREntity::EntityId entity =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+    const IREntity::EntityId entity = part->entity_;
     const vec3 translation = IREntity::getComponent<C_LocalTransform>(entity).translation_;
     const vec3 delta = translation - check.expected_;
     const bool equal = IRMath::abs(delta.x) <= check.tolerance_ &&
@@ -7620,26 +7625,20 @@ bool evaluatePartCountCheck(const void *context, std::string &actual) {
 
 bool evaluatePartIdCheck(const void *context, std::string &actual) {
     const PartIdCheck &check = *static_cast<const PartIdCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const std::string &id =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].id_;
+    const std::string &id = part->id_;
     actual = "id=" + id + " want=" + check.expected_;
     return id == check.expected_;
 }
 
 bool evaluatePartAuthoredCountCheck(const void *context, std::string &actual) {
     const PartAuthoredCountCheck &check = *static_cast<const PartAuthoredCountCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const IREntity::EntityId entity =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+    const IREntity::EntityId entity = part->entity_;
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(entity);
     int count = 0;
     for (const C_Voxel &voxel : set.authoredRecords()) {
@@ -7653,21 +7652,17 @@ bool evaluatePartAuthoredCountCheck(const void *context, std::string &actual) {
 
 bool evaluatePartClassMaskCheck(const void *context, std::string &actual) {
     const PartClassMaskCheck &check = *static_cast<const PartClassMaskCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const EditorPart &part =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)];
     const RecipeClassMaskEntry *entry = nullptr;
-    if (part.recipeBinding_) {
+    if (part->recipeBinding_) {
         const auto found = std::find_if(
-            part.recipeBinding_->mask_.begin(),
-            part.recipeBinding_->mask_.end(),
+            part->recipeBinding_->mask_.begin(),
+            part->recipeBinding_->mask_.end(),
             [&](const auto &candidate) { return candidate.local_ == check.local_; }
         );
-        if (found != part.recipeBinding_->mask_.end())
+        if (found != part->recipeBinding_->mask_.end())
             entry = &*found;
     }
     const std::optional<std::string> observed =
@@ -7678,13 +7673,10 @@ bool evaluatePartClassMaskCheck(const void *context, std::string &actual) {
 
 bool evaluatePartEditableCheck(const void *context, std::string &actual) {
     const PartEditableCheck &check = *static_cast<const PartEditableCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const IREntity::EntityId entity =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+    const IREntity::EntityId entity = part->entity_;
     const bool editable = isEditable(entity);
     actual = "editable=" + std::string(editable ? "yes" : "no") +
              " want=" + (check.expected_ ? "yes" : "no");
@@ -7701,42 +7693,34 @@ bool evaluateCanvasCountCheck(const void *context, std::string &actual) {
 
 bool evaluateRotationModeCheck(const void *context, std::string &actual) {
     const RotationModeCheck &check = *static_cast<const RotationModeCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const EditorPart &part =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)];
-    const IREntity::EntityId entity = part.entity_;
+    const IREntity::EntityId entity = part->entity_;
     const RotationMode mode = IREntity::getComponent<C_RotationMode>(entity).mode_;
-    bool canvasSizeMatches = part.canvasSize_ == IRMath::ivec2{0};
+    bool canvasSizeMatches = part->canvasSize_ == IRMath::ivec2{0};
     if (IRPrefab::RotationMode::ownsEntityCanvas(mode)) {
         const auto canvas = IREntity::getComponentOptional<C_EntityCanvas>(entity);
-        canvasSizeMatches = canvas && part.canvasSize_.x > 0 && part.canvasSize_.y > 0 &&
-                            part.canvasSize_ == canvas.value()->canvasSize_;
+        canvasSizeMatches = canvas && part->canvasSize_.x > 0 && part->canvasSize_.y > 0 &&
+                            part->canvasSize_ == canvas.value()->canvasSize_;
     }
     actual = "mode=" + std::to_string(partModeRow(mode)) +
              " want=" + std::to_string(partModeRow(check.expected_)) +
-             " stored_canvas=" + std::to_string(part.canvasSize_.x) + "x" +
-             std::to_string(part.canvasSize_.y);
+             " stored_canvas=" + std::to_string(part->canvasSize_.x) + "x" +
+             std::to_string(part->canvasSize_.y);
     return mode == check.expected_ && canvasSizeMatches;
 }
 
 bool evaluatePartAnchorCheck(const void *context, std::string &actual) {
     const PartAnchorCheck &check = *static_cast<const PartAnchorCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const EditorPart &part =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)];
-    if (part.kind_ != EditorPartKind::VOXEL_SET) {
+    if (part->kind_ != EditorPartKind::VOXEL_SET) {
         actual = "part is not a voxel set";
         return false;
     }
-    const EntityAnchor anchor = IREntity::getComponent<C_VoxelSetNew>(part.entity_).anchor_;
+    const EntityAnchor anchor = IREntity::getComponent<C_VoxelSetNew>(part->entity_).anchor_;
     actual = "anchor=" + std::to_string(static_cast<int>(anchor)) +
              " want=" + std::to_string(static_cast<int>(check.expected_));
     return anchor == check.expected_;
@@ -7744,13 +7728,10 @@ bool evaluatePartAnchorCheck(const void *context, std::string &actual) {
 
 bool evaluatePartYawCheck(const void *context, std::string &actual) {
     const PartYawCheck &check = *static_cast<const PartYawCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const IREntity::EntityId entity =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+    const IREntity::EntityId entity = part->entity_;
     const vec4 rotation = IREntity::getComponent<C_LocalTransform>(entity).rotation_;
     constexpr float kTiltTolerance = 1e-4f;
     if (IRMath::abs(rotation.x) > kTiltTolerance || IRMath::abs(rotation.y) > kTiltTolerance) {
@@ -7810,20 +7791,18 @@ bool evaluateGizmoTexelCheck(const void *context, std::string &actual) {
 // @p actual saying why.
 const PartRecipeBinding *
 partBindingFor(int partIndex, std::size_t &recipeIndex, std::string &actual) {
-    if (partIndex < 0 || partIndex >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(partIndex, actual);
+    if (part == nullptr)
         return nullptr;
-    }
-    const EditorPart &part = g_editor.entityScene_.parts()[static_cast<std::size_t>(partIndex)];
-    if (!part.recipeBinding_) {
+    if (!part->recipeBinding_) {
         actual = "part has no recipe binding";
         return nullptr;
     }
-    if (boundRecipe(part, recipeIndex) == nullptr) {
-        actual = "bound recipe '" + part.recipeBinding_->recipe_ + "' is not registered";
+    if (boundRecipe(*part, recipeIndex) == nullptr) {
+        actual = "bound recipe '" + part->recipeBinding_->recipe_ + "' is not registered";
         return nullptr;
     }
-    return &*part.recipeBinding_;
+    return &*part->recipeBinding_;
 }
 
 bool evaluateRecipeValueCheck(const void *context, std::string &actual) {
@@ -7915,13 +7894,10 @@ bool evaluateRecipeHandleTexelCheck(const void *context, std::string &actual) {
 
 bool evaluatePartTurnAxisCheck(const void *context, std::string &actual) {
     const PartTurnAxisCheck &check = *static_cast<const PartTurnAxisCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const IREntity::EntityId entity =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+    const IREntity::EntityId entity = part->entity_;
     const vec4 rotation = IREntity::getComponent<C_LocalTransform>(entity).rotation_;
     const vec3 imaginary(rotation.x, rotation.y, rotation.z);
     const float sinHalf = IRMath::length(imaginary);
@@ -7942,13 +7918,10 @@ bool evaluatePartTurnAxisCheck(const void *context, std::string &actual) {
 
 bool evaluatePartSpinCheck(const void *context, std::string &actual) {
     const PartSpinCheck &check = *static_cast<const PartSpinCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const IREntity::EntityId entity =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+    const IREntity::EntityId entity = part->entity_;
     const auto spin = IREntity::getComponentOptional<C_AutoSpin>(entity);
     if (!spin) {
         actual = "no C_AutoSpin";
@@ -8091,12 +8064,11 @@ bool evaluateSliderCheck(const void *context, std::string &actual) {
 bool evaluatePartGateCheck(const void *context, std::string &actual) {
     const PartGateCheck &check = *static_cast<const PartGateCheck *>(context);
     IREntity::EntityId entity = g_editor.entityScene_.previewEntity();
-    if (check.partIndex_ >= 0 &&
-        check.partIndex_ < static_cast<int>(g_editor.entityScene_.parts().size())) {
-        entity = g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
-    } else if (check.partIndex_ != -1) {
-        actual = "part index out of range";
-        return false;
+    if (check.partIndex_ != -1) {
+        const EditorPart *part = sessionPart(check.partIndex_, actual);
+        if (part == nullptr)
+            return false;
+        entity = part->entity_;
     }
     if (entity == IREntity::kNullEntity || !IREntity::entityExists(entity)) {
         actual = "target entity does not exist";
@@ -8119,14 +8091,10 @@ bool evaluatePartGateCheck(const void *context, std::string &actual) {
 
 bool evaluatePartExtentCheck(const void *context, std::string &actual) {
     const PartExtentCheck &check = *static_cast<const PartExtentCheck *>(context);
-    if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
-        actual = "part index out of range";
+    const EditorPart *part = sessionPart(check.partIndex_, actual);
+    if (part == nullptr)
         return false;
-    }
-    const EditorPart &part =
-        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)];
-    const auto set = IREntity::getComponentOptional<C_VoxelSetNew>(part.entity_);
+    const auto set = IREntity::getComponentOptional<C_VoxelSetNew>(part->entity_);
     if (!set) {
         actual = "part has no voxel set";
         return false;
