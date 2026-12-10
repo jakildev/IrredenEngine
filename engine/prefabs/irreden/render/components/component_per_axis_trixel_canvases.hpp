@@ -118,6 +118,12 @@ struct PerAxisCanvasStore {
             detail::readCanvasEntityIds(entityIds_.second, size, out);
         }
 
+        /// Decoded entity ids of this axis canvas, in `readEntityIdCarriers`'
+        /// row-major order and from the same single probe-only readback.
+        void readEntityIds(ivec2 size, std::vector<IREntity::EntityId> &out) const {
+            detail::readCanvasDecodedEntityIds(entityIds_.second, size, out);
+        }
+
         /// This axis canvas's colours, row-major over @p size; the same
         /// probe-only readback discipline as `readEntityIdCarriers`.
         void readColors(ivec2 size, std::vector<Color> &out) const {

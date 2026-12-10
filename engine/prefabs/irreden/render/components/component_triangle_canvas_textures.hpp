@@ -94,6 +94,19 @@ inline void readCanvasEntityIds(const Texture2D *texture, ivec2 size, std::vecto
     );
 }
 
+// Full entity ids, row-major: one raw carrier readback decoded on the CPU
+// through IRRender::decodeCarrierEntityId, which strips every carrier field.
+inline void readCanvasDecodedEntityIds(
+    const Texture2D *texture, ivec2 size, std::vector<IREntity::EntityId> &out
+) {
+    std::vector<uvec2> carriers;
+    readCanvasEntityIds(texture, size, carriers);
+    out.resize(carriers.size());
+    for (std::size_t i = 0; i < carriers.size(); ++i) {
+        out[i] = static_cast<IREntity::EntityId>(IRRender::decodeCarrierEntityId(carriers[i]));
+    }
+}
+
 // Hi-Z (hierarchical max-depth) mip chain over the distance texture, for the
 // voxel-pool occlusion cull (docs/design/voxel-occlusion-culling.md).
 // Returns the DOWNSAMPLED levels 1..N only — conceptual level 0 IS the
@@ -451,6 +464,13 @@ struct C_TriangleCanvasTextures {
     // One full-texture GPU readback: for probes and tests, never per frame.
     void readEntityIdCarriers(std::vector<uvec2> &out) const {
         detail::readCanvasEntityIds(textureTriangleEntityIds_.second, size_, out);
+    }
+
+    // Decoded entity ids — readEntityIdAt for every texel, in readEntityIdCarriers'
+    // row-major order, from that same single readback. Match identity here;
+    // read the raw carriers only for their carrier fields.
+    void readEntityIds(std::vector<IREntity::EntityId> &out) const {
+        detail::readCanvasDecodedEntityIds(textureTriangleEntityIds_.second, size_, out);
     }
 
     // RGBA8 colour texels, row-major over the whole canvas — the same
