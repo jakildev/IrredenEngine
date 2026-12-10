@@ -57,6 +57,8 @@ jobs:
               - 'cmake/run_clang_format_changed.cmake'
               - 'cmake/run_clang_format_changed_standalone.cmake'
               - 'cmake/ir_quality_tools.cmake'
+              - 'cmake/include_resolution_baseline.txt'
+              - 'cmake/run_include_resolution_check.cmake'
               - 'cmake/write_quality_file_lists.cmake'
               - 'engine/script/third_party/luajit/resolve_git_ref.cmake'
               - 'cmake/ir_functions.cmake'

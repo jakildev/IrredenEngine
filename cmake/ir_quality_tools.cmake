@@ -289,15 +289,12 @@ function(irreden_add_quality_targets)
     _irreden_list_source_files(prefab_headers
         "${PROJECT_SOURCE_DIR}/engine/prefabs" "*.hpp")
     list(SORT prefab_headers)
-    if(NOT prefab_headers)
-        message(FATAL_ERROR "No tracked prefab headers found to compile.")
-    endif()
     set(prefab_baseline_file
         "${PROJECT_SOURCE_DIR}/cmake/prefab_header_compile_baseline.txt")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${prefab_baseline_file}")
     set(prefab_baseline_entries "")
-    if(EXISTS "${prefab_baseline_file}")
+    if(prefab_headers AND EXISTS "${prefab_baseline_file}")
         file(STRINGS "${prefab_baseline_file}" prefab_baseline_lines)
         foreach(baseline_line IN LISTS prefab_baseline_lines)
             string(STRIP "${baseline_line}" baseline_line)
@@ -373,11 +370,20 @@ function(irreden_add_quality_targets)
     list(LENGTH prefab_baseline_entries prefab_baseline_count)
     math(EXPR prefab_passing_count
         "${prefab_header_count} - ${prefab_baseline_count}")
-    add_custom_target(prefab-header-compile
-        COMMAND ${CMAKE_COMMAND} -E echo
-            "Prefab header compile checked ${prefab_header_count} header(s): ${prefab_passing_count} compiled, ${prefab_baseline_count} GNU-baselined."
-        VERBATIM
-    )
+    if(prefab_headers)
+        add_custom_target(prefab-header-compile
+            COMMAND ${CMAKE_COMMAND} -E echo
+                "Prefab header compile checked ${prefab_header_count} header(s): ${prefab_passing_count} compiled, ${prefab_baseline_count} GNU-baselined."
+            VERBATIM
+        )
+    else()
+        add_custom_target(prefab-header-compile
+            COMMAND ${CMAKE_COMMAND} -E echo
+                "No tracked prefab headers found to compile."
+            COMMAND ${CMAKE_COMMAND} -E false
+            VERBATIM
+        )
+    endif()
     if(TARGET irreden_prefab_headers_passing)
         add_dependencies(prefab-header-compile irreden_prefab_headers_passing)
     endif()
