@@ -228,7 +228,9 @@ and (non-head) `**Blocked by:**` lines and an optional valid
 
 Children filed this way are file-with-plan: the human's approval of the
 umbrella plan is the approach sign-off, so a child queues as soon as the
-human stamps `human:approved` on it — per child, never auto. A child whose
+human stamps `human:approved` on it — per child, never auto (an owner-cued
+session may apply it on the owner's instruction:
+[`TASK-FILING.md`](../TASK-FILING.md)). A child whose
 approach the human wants reworked gets the `human:revise-plan` label plus
 a comment and the fleet re-plans it
 ([`PLANNING-PROTOCOL.md § Human: requesting plan changes`](../PLANNING-PROTOCOL.md#human-requesting-plan-changes-humanrevise-plan));
