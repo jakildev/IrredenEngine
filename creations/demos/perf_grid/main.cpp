@@ -69,6 +69,8 @@
 // Command suites
 #include <irreden/common/command_suite_capture.hpp>
 
+#include "perf_grid_state.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -88,105 +90,11 @@
 using namespace IRComponents;
 using namespace IREntity;
 using namespace IRMath;
+using namespace PerfGridDemo;
 
 namespace {
 
-enum class PerfGridMode {
-    VoxelSet,
-    Sdf,
-    // Verification modes: allocate ONE `C_VoxelSetNew` of
-    // size `grid_size`³ instead of per-cell entities, then drive the
-    // active-slot mask either dense (all on) or hollow (sphere shell only).
-    // Use these together to measure the visibility-compaction cost as a
-    // function of active-voxel count while pool-occupancy stays constant.
-    DenseSet,
-    HollowSet,
-    // Rotated-solidity validation gallery: a static scene of ISOLATED
-    // multi-voxel entities (varied dimensions + an L-shape), one row at
-    // integer positions and one at fractional offsets, plus minimal
-    // touching / staircase-contact pairs. Nothing stacks, so every face
-    // misdraw under yaw is attributable to a single entity or a single
-    // two-entity contact — the reduction harness for the per-axis
-    // face-alignment class.
-    Gallery,
-};
-
-// Wave motion shape for the per-entity modes (voxel_set / sdf).
-//   PerCell — the default: phase advances with (x+y+z), so a z-axis
-//             oscillation travels through the volume as a visible wave.
-//             Neighboring cells shear apart by up to 2·a·sin(π/λ) ≈
-//             0.196·a (λ = 32 at grid_size 64), so amplitudes at or below
-//             λ/(2π) ≈ 5.09 keep every adjacent rounded-cell step ≤ 1 and
-//             the block stays watertight — the wave reads on the surface
-//             without opening see-through slits. Larger amplitudes tear
-//             transient gaps open (a deliberate scatter stress, not a bug).
-//   Rigid   — every cell shares phase 0, so the grid glides as one block
-//             along the screen-right iso axis (world (1,-1,0)). The
-//             always-touching lattice is the solidity / occupancy-cull
-//             reference. Per-entity update cost matches PerCell exactly
-//             (each entity still ticks its own C_PeriodicIdle and
-//             re-uploads its position every frame).
-enum class WaveMode {
-    Rigid,
-    PerCell,
-};
-
-struct PerfGridSettings {
-    PerfGridMode mode_ = PerfGridMode::VoxelSet;
-    int gridSize_ = 64;
-    // 1.0 = contiguous 1³ voxels → a solid grid_size³ block. Values > 1
-    // open (spacing - 1) units of air between cells: at 2.0 the scene is a
-    // 1/8-density lattice that reads as hollow under yaw and striped at
-    // cardinals (configs/perf/sparse_lattice.lua keeps that scene).
-    float spacing_ = 1.0f;
-    WaveMode waveMode_ = WaveMode::PerCell;
-    // 5.0 sits just under the per-cell tear threshold λ/(2π) ≈ 5.09 (see the
-    // WaveMode note): the traveling wave stays fully visible while every
-    // voxel remains on screen at every frame.
-    float waveAmplitude_ = 5.0f;
-    float wavePeriodSeconds_ = 4.0f;
-    bool waveOffscreen_ = false;
-    float initialZoom_ = 0.5f;
-    float initialYaw_ = 0.0f;
-    int fogStaggerPeriod_ = 1;
-    int fogWindowPeriod_ = 1;
-};
-
-struct CliOverrides {
-    bool modeSet_ = false;
-    PerfGridMode mode_ = PerfGridMode::VoxelSet;
-    bool gridSizeSet_ = false;
-    int gridSize_ = 64;
-    bool zoomSet_ = false;
-    float zoom_ = 0.5f;
-    bool yawSet_ = false;
-    float yaw_ = 0.0f;
-    float yawStep_ = 0.0f;
-    bool pivotOrigin_ = false;
-    bool defaultPivot_ = false;
-    bool yawFirstFrameSet_ = false;
-    float yawFirstFrame_ = 0.0f;
-    int captureFrame_ = 0;
-    bool yawRamp_ = false;
-    bool yawRampCrops_ = false;
-    bool yawRampWave_ = false;
-    bool waveAmplitudeSet_ = false;
-    float waveAmplitude_ = 0.0f;
-    bool waveModeSet_ = false;
-    WaveMode waveMode_ = WaveMode::PerCell;
-    bool fogStaggerPeriodSet_ = false;
-    int fogStaggerPeriod_ = 1;
-    bool fogWindowPeriodSet_ = false;
-    int fogWindowPeriod_ = 1;
-    std::string configPreset_; // path from --config-preset, empty if absent
-    // `--depth-probe X,Y`: per-frame composite-depth readback + log at
-    // main-framebuffer texture pixel (X,Y), top-left origin (framebuffer-texture
-    // space, not window/screenshot pixels). Off by default → no probe system
-    // registered → flagless run byte-identical. Used to root-cause the
-    // per-axis Y-over-X face-stripe depth crossing this demo exercises.
-    bool depthProbeSet_ = false;
-    ivec2 depthProbePixel_{0, 0};
-};
+PerfGridState g_state;
 
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {0.5f, vec2(0, 0), 0.0f, "fit_grid"},
@@ -262,14 +170,7 @@ constexpr IRVideo::AutoScreenshotShot kGalleryShots[] = {
 // Each capture's render path (single-canvas vs per-axis) is MEASURED at the
 // settled frame via the onCaptureFrame_ hook (logRampPose below) so a sweep row
 // labelled "cardinal" is unambiguous. The vectors must outlive the game loop,
-// so they are file-scope globals; g_yawRampLabels backs the shots' label_
-// pointers (filled once, never grown, so the c_str() pointers stay valid).
-std::vector<IRVideo::AutoScreenshotShot> g_yawRampShots;
-std::vector<std::string> g_yawRampLabels;
-IRVideo::RoiCrop g_yawRampCenterCrop{};
-
-PerfGridSettings g_settings{};
-CliOverrides g_cliOverrides{};
+// so they live in g_state.yawRamp_.
 
 struct RampPose {
     float yawRadians_;
@@ -347,10 +248,10 @@ void buildYawRampShots() {
     // Every pose uses the run's camera zoom — the sweep drives a wide
     // whole-cube coverage pass (default 0.8) and a tight small-cube zoom pass
     // (high --zoom + small --grid-size) through the same shot table.
-    const float zoom = g_settings.initialZoom_;
+    const float zoom = g_state.settings_.initialZoom_;
 
     std::vector<RampPose> poses =
-        g_cliOverrides.yawRampWave_ ? buildWaveSweepPoses() : buildNearCardinalPoses();
+        g_state.cliOverrides_.yawRampWave_ ? buildWaveSweepPoses() : buildNearCardinalPoses();
 
     // Order by yaw so consecutive shots are a small step apart, keeping the
     // iterative lighting (light volume / AO / sun-shadow) converged frame to
@@ -361,36 +262,36 @@ void buildYawRampShots() {
         return a.yawRadians_ < b.yawRadians_;
     });
 
-    const bool useCrops = g_cliOverrides.yawRampCrops_;
+    const bool useCrops = g_state.cliOverrides_.yawRampCrops_;
     if (useCrops) {
         ivec2 fb{0, 0};
         IRWindow::getFramebufferSize(fb);
         const int cw = IRMath::max(1, fb.x / 2);
         const int ch = IRMath::max(1, fb.y / 2);
-        g_yawRampCenterCrop = {(fb.x - cw) / 2, (fb.y - ch) / 2, cw, ch, "center"};
+        g_state.yawRamp_.centerCrop_ = {(fb.x - cw) / 2, (fb.y - ch) / 2, cw, ch, "center"};
     }
 
-    g_yawRampLabels.clear();
-    g_yawRampLabels.reserve(poses.size());
+    g_state.yawRamp_.labels_.clear();
+    g_state.yawRamp_.labels_.reserve(poses.size());
     for (const RampPose &p : poses) {
-        g_yawRampLabels.push_back(p.label_);
+        g_state.yawRamp_.labels_.push_back(p.label_);
     }
 
-    g_yawRampShots.clear();
-    g_yawRampShots.reserve(poses.size());
+    g_state.yawRamp_.shots_.clear();
+    g_state.yawRamp_.shots_.reserve(poses.size());
     for (std::size_t i = 0; i < poses.size(); ++i) {
         IRVideo::AutoScreenshotShot shot{};
         shot.zoom_ = zoom;
         shot.cameraIso_ = vec2(0, 0);
         shot.yawRadians_ = poses[i].yawRadians_;
-        shot.label_ = g_yawRampLabels[i].c_str();
+        shot.label_ = g_state.yawRamp_.labels_[i].c_str();
         // Crops only on the residual-band poses (where the seams live) and only
         // when the zoom pass asked for them.
         if (useCrops && !poses[i].cardinal_) {
-            shot.crops_ = &g_yawRampCenterCrop;
+            shot.crops_ = &g_state.yawRamp_.centerCrop_;
             shot.numCrops_ = 1;
         }
-        g_yawRampShots.push_back(shot);
+        g_state.yawRamp_.shots_.push_back(shot);
     }
 }
 
@@ -412,12 +313,14 @@ void logRampPose(int shotIndex) {
         }
     }
     const float residualDeg = IRPrefab::Camera::getResidualYaw() * 180.0f / IRMath::kPi;
-    const float nominalDeg = (shotIndex >= 0 && shotIndex < static_cast<int>(g_yawRampShots.size()))
-                                 ? g_yawRampShots[shotIndex].yawRadians_ * 180.0f / IRMath::kPi
-                                 : 0.0f;
-    const char *label = (shotIndex >= 0 && shotIndex < static_cast<int>(g_yawRampLabels.size()))
-                            ? g_yawRampLabels[shotIndex].c_str()
-                            : "?";
+    const float nominalDeg =
+        (shotIndex >= 0 && shotIndex < static_cast<int>(g_state.yawRamp_.shots_.size()))
+            ? g_state.yawRamp_.shots_[shotIndex].yawRadians_ * 180.0f / IRMath::kPi
+            : 0.0f;
+    const char *label =
+        (shotIndex >= 0 && shotIndex < static_cast<int>(g_state.yawRamp_.labels_.size()))
+            ? g_state.yawRamp_.labels_[shotIndex].c_str()
+            : "?";
     IR_LOG_INFO(
         "RAMP-POSE idx={} label={} yaw_deg={:.3f} path={} residual_deg={:.4f}",
         shotIndex,
@@ -450,86 +353,6 @@ void logFeederClassify(int shotIndex) {
     );
 }
 
-int g_autoProfileFrames = 0;
-int g_yawSweepFrames = 0;
-int g_autoProfileCount = 0;
-int g_autoWarmupFrames = 0;
-
-// Profile every frame in the window: update ticks and chunk-bound rebuilds
-// make CPU costs bimodal, so the last inter-frame delta is not a useful mean.
-struct AutoProfileStat {
-    double sum_ = 0.0;
-    double sumSquares_ = 0.0;
-    unsigned int count_ = 0;
-
-    void add(double ms) {
-        sum_ += ms;
-        sumSquares_ += ms * ms;
-        ++count_;
-    }
-
-    double mean() const {
-        return count_ == 0 ? 0.0 : sum_ / count_;
-    }
-
-    double stddev() const {
-        if (count_ < 2) {
-            return 0.0;
-        }
-        const double meanMs = mean();
-        const double variance = (sumSquares_ / count_) - (meanMs * meanMs);
-        return variance <= 0.0 ? 0.0 : IRMath::sqrt(static_cast<float>(variance));
-    }
-};
-
-// The scopes the mean table reports, in the order the single-frame CPU line
-// prints them.
-constexpr const char *const kAutoProfileCpuScopes[] = {
-    "voxelStage1", "voxelStage2", "voxelCompact", "input", "update", "render"
-};
-constexpr std::size_t kAutoProfileCpuScopeCount =
-    sizeof(kAutoProfileCpuScopes) / sizeof(kAutoProfileCpuScopes[0]);
-
-AutoProfileStat g_autoProfileFrameTime;
-AutoProfileStat g_autoProfileCpu[kAutoProfileCpuScopeCount];
-// Explicit enable pairs with --no-occlusion-cull for verification.
-bool g_occlusionCull = false;
-// --no-overlay: drop PERF_STATS_OVERLAY from the render
-// pipeline. The overlay bakes live CPU/GPU timing text into every frame, which
-// is run-variant and defeats a bit-identical screenshot compare. Off (overlay
-// present) by default; pass it to capture a deterministic frame, e.g. to prove
-// cull-on renders pixel-identical to cull-off on the heavily-occluded voxel_set
-// scene. The --auto-profile path enables frame timing explicitly, so timing
-// still works under --no-overlay.
-bool g_noOverlay = false;
-// --no-sun-shadows: disable sun shadows globally so the render cull
-// collapses from the shadow-feeder-widened extent back to the visible viewport
-// (`IRMath::shadowFeederIsoBounds` only widens when `getSunShadowsEnabled()`;
-// render/CLAUDE.md "Lighting culling invariants"). Pairs with --occlusion-cull
-// --auto-profile to measure the per-voxel cull's capture in the regime where the
-// WHOLE frustum is legally cullable — with shadows on, visibleVoxelCount is
-// dominated by off-screen shadow feeders the cull must not drop, so the ratio
-// understates the mechanism.
-bool g_noSunShadows = false;
-IRRender::DebugOverlayMode g_debugOverlay = IRRender::DebugOverlayMode::NONE;
-// Isolate the chunk cull for the per-voxel positive-fire gate.
-bool g_noPerVoxelOcclusion = false;
-// --feeder-classify-pad: a DIAGNOSTIC iso-texel pad on the shadow-feeder
-// classify box (`frameData_.visibleIsoBounds_`) and nothing else. It is the only
-// way to positive-fire stage 2's depth-only-feeder skip: at the shipped
-// +4-iso-px margin no on-screen pixel resolves from a feeder, so the skip is
-// invisible in every capture and a "byte-identical" result proves nothing.
-// A POSITIVE pad promotes off-screen feeders in the widened band to visibles
-// (the adequacy arm — must change no pixel); a NEGATIVE pad demotes on-screen
-// winners to feeders (the liveness arm — must change pixels, else the
-// instrument is vacuous). Shadow-neutral by construction at
-// `--subdivision-mode none`, where `feederSubCap == subdivisions == 1` makes a
-// voxel's stage-1 depth identical on either side of the classification, so only
-// stage 2's colour / entity-id tap can move. 0 (the default, and the flagless
-// path) is byte-identical to master. Driven by scripts/feeder-margin-verify.py.
-int g_feederClassifyPad = 0;
-bool g_feederClassifyPadSet = false;
-
 void logSunBakeFootprint(int shotIndex) {
     const std::string path = "sun-footprint-" + std::to_string(shotIndex) + ".csv";
     const bool written = IRPrefab::SunShadow::writeSunBakeFootprintProbe(path);
@@ -539,59 +362,21 @@ void logSunBakeFootprint(int shotIndex) {
 // Default-shot capture hook: each diagnostic reports only for a run that asked
 // for it, so a flagless run keeps the empty hook it has always had.
 void logDefaultShotDiagnostics(int shotIndex) {
-    if (g_feederClassifyPadSet) {
+    if (g_state.render_.feederClassifyPadSet_) {
         logFeederClassify(shotIndex);
     }
     if (IREngine::args().getFlag("--sun-bake-footprint-probe")) {
         logSunBakeFootprint(shotIndex);
     }
 }
-// --wave-freeze: bake each per-cell wave's phase-0 offset into the
-// cell's spawn position instead of attaching C_PeriodicIdle. The wave-scene
-// geometry (WaveMode::PerCell's per-cell (x+y+z) phase gradient) is the only
-// content shape that produces (1,1,1)-coset voxel pairs the defect
-// needs; a live C_PeriodicIdle wave is not byte-identical run-to-run, so a
-// render-verify regression tier needs the frozen static twin instead. Off by
-// default -> flagless spawn path is untouched (byte-identical to master).
-bool g_waveFreeze = false;
 
-// Static-resident fixtures (docs/design/static-residents.md, "Fixtures").
-// A frozen cell (--wave-freeze, and not one of the moving cells) is created
-// with C_Static unless --no-static asks for the all-dynamic twin of the same
-// scene.
-bool g_noStatic = false;
-// --moving-fraction F: every round(1/F)-th cell by index stays dynamic and
-// carries the per-cell wave; zero keeps every cell frozen.
-int g_movingStride = 0;
-// --static-cycle: every kStaticCycleStride-th cell is thawed, raised two
-// cells and frozen again, keyed on the fixed-update count.
-bool g_staticCycle = false;
 constexpr int kStaticCycleStride = 100;
 constexpr int kStaticCycleThawUpdate = 4;
 constexpr int kStaticCycleMoveUpdate = 6;
-// --recolor-every-update: every voxel set is recolored to its own color on
-// every fixed update, which bounds what the mutator route costs an entity
-// that is not static.
-bool g_recolorEveryUpdate = false;
-bool g_staticCells = false;
-bool g_staticFixture = false;
-bool g_staticBudgetLifted = false;
-bool g_staticWindowOpen = false;
-// Set when the fixture is ready; the next frame's first system opens the
-// profile window, so the window holds whole frames only.
-bool g_staticWindowOpening = false;
-int g_staticFixtureUpdates = 0;
-int g_staticFixtureFrames = 0;
-int g_staticFixtureExitCode = 0;
 // A fixture that has not settled this many frames in has a script or a hold
 // that never finishes.
 constexpr int kStaticFixtureMaxWarmupFrames = 4000;
-std::vector<EntityId> g_staticCycleCells;
 
-bool g_fogReveal = false;
-bool g_fogGhostHeavy = false;
-bool g_fogGhostSighting = false;
-bool g_fogGhostHeavyHide = false;
 // --fog-los / --fog-los-disabled: the line-of-sight perf fixture. Both move the
 // eight --fog-reveal circles onto a ring of radius kFogLosRingRadius inside the
 // fog footprint (radius 32, observers standing on a FIELD SDF terrain slab
@@ -604,9 +389,6 @@ bool g_fogGhostHeavyHide = false;
 // fog pass's gate is output-invariant there: it measures the pass's skip, not
 // the march. --fog-los-unexplored drops that pre-reveal, leaving every in-disc
 // march live — the arm that measures the march itself.
-enum class FogLosFixture { NONE, ENABLED, DISABLED };
-FogLosFixture g_fogLos = FogLosFixture::NONE;
-bool g_fogLosUnexplored = false;
 constexpr float kFogLosRingRadius = 24.0f;
 constexpr float kFogLosRadius = 32.0f;
 constexpr float kFogLosEyeHeight = 1.5f;
@@ -616,7 +398,6 @@ constexpr vec4 kFogLosTerrainSize{128.0f, 128.0f, 2.0f, 0.0f};
 constexpr float kFogLosObserverZ = 33.5f;
 constexpr vec3 kFogLosWallCenter{0.5f, 0.5f, 27.5f};
 constexpr vec4 kFogLosWallSize{2.0f, 120.0f, 12.0f, 0.0f};
-int g_fogLosProbeFrame = 0;
 // --fog-world-pan: the camera pans +X at kFogWorldPanCellsPerFrame cells per
 // rendered frame, one field-chunk crossing every 8 frames and one region
 // column entry every 128, so the window gather's strip path is measured.
@@ -628,9 +409,6 @@ int g_fogLosProbeFrame = 0;
 // jumps between the poses every kFogTeleportPeriodFrames frames: each jump is
 // a whole-window re-expansion over a dense save. The gather's cost lands in
 // the `fogWindowGather` CPU phase row.
-bool g_fogWorldPan = false;
-bool g_fogWorldPanPersist = false;
-bool g_fogTeleport = false;
 constexpr int kFogWorldPanCellsPerFrame = 4;
 constexpr int kFogWorldPanBandStep = 64;
 constexpr int kFogWorldPanBandRadius = 24;
@@ -639,10 +417,6 @@ constexpr int kFogTeleportPeriodFrames = 30;
 constexpr int kFogTeleportRadius = IRPrefab::Fog::kFogRevealRadiusMax;
 constexpr ivec2 kFogTeleportPoseB{8192, 0};
 constexpr const char *kFogWorldPanSaveRoot = "save_files/fog_world_pan_perf";
-int g_fogWorldPanFrame = 0;
-int g_fogTeleportJumps = 0;
-IRPrefab::Fog::WorldFieldStats g_fogWorldPanTotals{};
-IRPrefab::Fog::WorldFieldStats g_fogTeleportSinceJump{};
 
 // --fog-tier: the vision-source tier's budget fixture. Every frame clears the
 // vision set, re-adds the eight --fog-reveal analytic circles to fill the cap,
@@ -651,14 +425,12 @@ IRPrefab::Fog::WorldFieldStats g_fogTeleportSinceJump{};
 // kFogTierCellsPerFrame cells along its ring, so every frame re-stamps the
 // transient layer and the gather re-expands the chunks the discs left and
 // entered (the `fogWindowGather` phase row).
-bool g_fogTier = false;
 constexpr int kFogTierSources = 64;
 constexpr float kFogTierRadius = 16.0f;
 constexpr int kFogTierRings = 8;
 constexpr float kFogTierInnerRing = 24.0f;
 constexpr float kFogTierRingStep = 12.0f;
 constexpr float kFogTierCellsPerFrame = 1.5f;
-int g_fogTierFrame = 0;
 
 void accumulateFogStats(
     IRPrefab::Fog::WorldFieldStats &into, const IRPrefab::Fog::WorldFieldStats &stats
@@ -673,21 +445,18 @@ void accumulateFogStats(
 // of arc per frame, so cells cross a rim every frame and the BODY carrier
 // re-stamp path runs at its worst; the grid stays unexplored so only the
 // circles reveal. FOG-RESTAMP reports the per-frame re-stamped voxel count.
-bool g_fogRevealSweep = false;
 constexpr float kFogSweepRingRadius = 20.0f;
 constexpr float kFogSweepCircleRadius = 8.0f;
 constexpr float kFogSweepCircleEdge = 1.0f;
-int g_fogSweepFrame = 0;
 // --fog-reveal-surface: every analytic source of the fixture gets a soft
 // ceiling and the canvas treatment is on, so the fog pass runs its treated
 // paint path; applied after each fixture authors its sources.
-bool g_fogRevealSurface = false;
 constexpr float kFogRevealSurfaceCeiling = 4.0f;
 constexpr float kFogRevealSurfaceFade = 4.0f;
 constexpr float kFogRevealSurfaceDensity = 0.5f;
 
 void applyFogRevealSurface() {
-    if (!g_fogRevealSurface) {
+    if (!g_state.fog_.fogRevealSurface_) {
         return;
     }
     const auto &fog =
@@ -701,14 +470,9 @@ void applyFogRevealSurface() {
     }
     IRPrefab::Fog::setRevealSurfaceTreatment(kFogRevealSurfaceDensity);
 }
-IRSystem::SystemId g_fogRevealEvalId = IRSystem::kNullSystemId;
-AutoProfileStat g_autoProfileRestamp;
-std::uint32_t g_autoProfileRestampMax = 0;
-AutoProfileStat g_autoProfileFogEvaluated;
-std::uint32_t g_autoProfileFogEvaluatedMax = 0;
 
 void driveFogRevealSweep() {
-    const float turn = static_cast<float>(g_fogSweepFrame++) / kFogSweepRingRadius;
+    const float turn = static_cast<float>(g_state.fog_.fogSweepFrame_++) / kFogSweepRingRadius;
     IRPrefab::Fog::clearVisionCircles();
     for (int i = 0; i < IRComponents::kMaxFogVisionCircles; ++i) {
         const float angle = turn + IRMath::kTwoPi * static_cast<float>(i) /
@@ -787,20 +551,20 @@ template <typename T> void readLuaValue(sol::table table, const char *key, T &ou
 }
 
 void applyPerfGridTable(sol::table perfGrid) {
-    std::string mode = modeName(g_settings.mode_);
+    std::string mode = modeName(g_state.settings_.mode_);
     readLuaValue(perfGrid, "mode", mode);
-    g_settings.mode_ = parseMode(mode);
-    readLuaValue(perfGrid, "grid_size", g_settings.gridSize_);
-    readLuaValue(perfGrid, "spacing", g_settings.spacing_);
-    std::string waveMode = waveModeName(g_settings.waveMode_);
+    g_state.settings_.mode_ = parseMode(mode);
+    readLuaValue(perfGrid, "grid_size", g_state.settings_.gridSize_);
+    readLuaValue(perfGrid, "spacing", g_state.settings_.spacing_);
+    std::string waveMode = waveModeName(g_state.settings_.waveMode_);
     readLuaValue(perfGrid, "wave_mode", waveMode);
-    g_settings.waveMode_ = parseWaveMode(waveMode);
-    readLuaValue(perfGrid, "wave_amplitude", g_settings.waveAmplitude_);
-    readLuaValue(perfGrid, "wave_period_seconds", g_settings.wavePeriodSeconds_);
-    readLuaValue(perfGrid, "wave_offscreen", g_settings.waveOffscreen_);
-    readLuaValue(perfGrid, "fog_stagger_period", g_settings.fogStaggerPeriod_);
-    readLuaValue(perfGrid, "fog_window_period", g_settings.fogWindowPeriod_);
-    readLuaValue(perfGrid, "zoom", g_settings.initialZoom_);
+    g_state.settings_.waveMode_ = parseWaveMode(waveMode);
+    readLuaValue(perfGrid, "wave_amplitude", g_state.settings_.waveAmplitude_);
+    readLuaValue(perfGrid, "wave_period_seconds", g_state.settings_.wavePeriodSeconds_);
+    readLuaValue(perfGrid, "wave_offscreen", g_state.settings_.waveOffscreen_);
+    readLuaValue(perfGrid, "fog_stagger_period", g_state.settings_.fogStaggerPeriod_);
+    readLuaValue(perfGrid, "fog_window_period", g_state.settings_.fogWindowPeriod_);
+    readLuaValue(perfGrid, "zoom", g_state.settings_.initialZoom_);
 }
 
 void applyConfigTable() {
@@ -827,29 +591,29 @@ void applyConfigPreset(const std::string &presetPath) {
 }
 
 void applyCliOverrides() {
-    if (g_cliOverrides.modeSet_) {
-        g_settings.mode_ = g_cliOverrides.mode_;
+    if (g_state.cliOverrides_.modeSet_) {
+        g_state.settings_.mode_ = g_state.cliOverrides_.mode_;
     }
-    if (g_cliOverrides.gridSizeSet_) {
-        g_settings.gridSize_ = g_cliOverrides.gridSize_;
+    if (g_state.cliOverrides_.gridSizeSet_) {
+        g_state.settings_.gridSize_ = g_state.cliOverrides_.gridSize_;
     }
-    if (g_cliOverrides.zoomSet_) {
-        g_settings.initialZoom_ = g_cliOverrides.zoom_;
+    if (g_state.cliOverrides_.zoomSet_) {
+        g_state.settings_.initialZoom_ = g_state.cliOverrides_.zoom_;
     }
-    if (g_cliOverrides.yawSet_) {
-        g_settings.initialYaw_ = g_cliOverrides.yaw_;
+    if (g_state.cliOverrides_.yawSet_) {
+        g_state.settings_.initialYaw_ = g_state.cliOverrides_.yaw_;
     }
-    if (g_cliOverrides.waveAmplitudeSet_) {
-        g_settings.waveAmplitude_ = g_cliOverrides.waveAmplitude_;
+    if (g_state.cliOverrides_.waveAmplitudeSet_) {
+        g_state.settings_.waveAmplitude_ = g_state.cliOverrides_.waveAmplitude_;
     }
-    if (g_cliOverrides.waveModeSet_) {
-        g_settings.waveMode_ = g_cliOverrides.waveMode_;
+    if (g_state.cliOverrides_.waveModeSet_) {
+        g_state.settings_.waveMode_ = g_state.cliOverrides_.waveMode_;
     }
-    if (g_cliOverrides.fogStaggerPeriodSet_) {
-        g_settings.fogStaggerPeriod_ = g_cliOverrides.fogStaggerPeriod_;
+    if (g_state.cliOverrides_.fogStaggerPeriodSet_) {
+        g_state.settings_.fogStaggerPeriod_ = g_state.cliOverrides_.fogStaggerPeriod_;
     }
-    if (g_cliOverrides.fogWindowPeriodSet_) {
-        g_settings.fogWindowPeriod_ = g_cliOverrides.fogWindowPeriod_;
+    if (g_state.cliOverrides_.fogWindowPeriodSet_) {
+        g_state.settings_.fogWindowPeriod_ = g_state.cliOverrides_.fogWindowPeriod_;
     }
 }
 
@@ -1076,128 +840,133 @@ void readCliArgs() {
     const IRArgs::Parser &args = IREngine::args();
 
     // Engine-common args now own these.
-    g_autoWarmupFrames = args.autoScreenshotWarmupFrames();
-    g_cliOverrides.configPreset_ = args.configPreset();
+    g_state.autoProfile_.warmupFrames_ = args.autoScreenshotWarmupFrames();
+    g_state.cliOverrides_.configPreset_ = args.configPreset();
 
     // --auto-profile: 0 when absent, else the frame count (300 if bare).
     if (args.wasProvided("--auto-profile")) {
-        g_autoProfileFrames = args.getInt("--auto-profile");
+        g_state.autoProfile_.frames_ = args.getInt("--auto-profile");
     }
-    g_occlusionCull = args.getFlag("--occlusion-cull");
-    g_noOverlay = args.getFlag("--no-overlay");
-    g_noSunShadows = args.getFlag("--no-sun-shadows");
-    g_debugOverlay = IRRender::debugOverlayModeFromString(args.getEnum("--debug-overlay").c_str());
-    g_noPerVoxelOcclusion = args.getFlag("--no-per-voxel-occlusion");
-    g_waveFreeze = args.getFlag("--wave-freeze");
-    g_noStatic = args.getFlag("--no-static");
-    g_staticCycle = args.getFlag("--static-cycle");
-    g_recolorEveryUpdate = args.getFlag("--recolor-every-update");
+    g_state.render_.occlusionCull_ = args.getFlag("--occlusion-cull");
+    g_state.render_.noOverlay_ = args.getFlag("--no-overlay");
+    g_state.render_.noSunShadows_ = args.getFlag("--no-sun-shadows");
+    g_state.render_.debugOverlay_ =
+        IRRender::debugOverlayModeFromString(args.getEnum("--debug-overlay").c_str());
+    g_state.render_.noPerVoxelOcclusion_ = args.getFlag("--no-per-voxel-occlusion");
+    g_state.staticFixture_.waveFreeze_ = args.getFlag("--wave-freeze");
+    g_state.staticFixture_.noStatic_ = args.getFlag("--no-static");
+    g_state.staticFixture_.staticCycle_ = args.getFlag("--static-cycle");
+    g_state.staticFixture_.recolorEveryUpdate_ = args.getFlag("--recolor-every-update");
     const float movingFraction = args.getFloat("--moving-fraction");
-    g_movingStride =
+    g_state.staticFixture_.movingStride_ =
         movingFraction > 0.0f ? IRMath::max(1, IRMath::roundHalfUp(1.0f / movingFraction)) : 0;
-    g_fogReveal = args.getFlag("--fog-reveal");
-    g_fogGhostSighting = args.getFlag("--fog-ghost-sighting");
-    g_fogGhostHeavy = args.getFlag("--fog-ghost-heavy") || g_fogGhostSighting;
-    g_fogGhostHeavyHide = args.getFlag("--fog-ghost-heavy-hide");
-    g_fogReveal = g_fogReveal || g_fogGhostHeavy || g_fogGhostHeavyHide;
+    g_state.fog_.fogReveal_ = args.getFlag("--fog-reveal");
+    g_state.fog_.fogGhostSighting_ = args.getFlag("--fog-ghost-sighting");
+    g_state.fog_.fogGhostHeavy_ =
+        args.getFlag("--fog-ghost-heavy") || g_state.fog_.fogGhostSighting_;
+    g_state.fog_.fogGhostHeavyHide_ = args.getFlag("--fog-ghost-heavy-hide");
+    g_state.fog_.fogReveal_ =
+        g_state.fog_.fogReveal_ || g_state.fog_.fogGhostHeavy_ || g_state.fog_.fogGhostHeavyHide_;
     if (args.getFlag("--fog-los")) {
-        g_fogLos = FogLosFixture::ENABLED;
+        g_state.fog_.fogLos_ = FogLosFixture::ENABLED;
     } else if (args.getFlag("--fog-los-disabled")) {
-        g_fogLos = FogLosFixture::DISABLED;
+        g_state.fog_.fogLos_ = FogLosFixture::DISABLED;
     }
-    if (g_fogLos != FogLosFixture::NONE) {
-        g_fogReveal = true;
-        g_fogLosUnexplored = args.getFlag("--fog-los-unexplored");
+    if (g_state.fog_.fogLos_ != FogLosFixture::NONE) {
+        g_state.fog_.fogReveal_ = true;
+        g_state.fog_.fogLosUnexplored_ = args.getFlag("--fog-los-unexplored");
     }
-    g_fogWorldPanPersist = args.getFlag("--fog-world-pan-persist");
-    g_fogTeleport = args.getFlag("--fog-teleport") && g_fogWorldPanPersist;
-    g_fogWorldPan = args.getFlag("--fog-world-pan") && !g_fogTeleport;
-    if (args.getFlag("--fog-teleport") && !g_fogWorldPanPersist) {
+    g_state.fog_.fogWorldPanPersist_ = args.getFlag("--fog-world-pan-persist");
+    g_state.fog_.fogTeleport_ = args.getFlag("--fog-teleport") && g_state.fog_.fogWorldPanPersist_;
+    g_state.fog_.fogWorldPan_ = args.getFlag("--fog-world-pan") && !g_state.fog_.fogTeleport_;
+    if (args.getFlag("--fog-teleport") && !g_state.fog_.fogWorldPanPersist_) {
         IR_LOG_WARN("--fog-teleport needs --fog-world-pan-persist; ignoring");
     }
-    g_fogTier = args.getFlag("--fog-tier");
-    g_fogRevealSweep = args.getFlag("--fog-reveal-sweep");
-    g_fogRevealSurface = args.getFlag("--fog-reveal-surface");
-    g_feederClassifyPadSet = args.wasProvided("--feeder-classify-pad");
-    g_feederClassifyPad = args.getInt("--feeder-classify-pad");
+    g_state.fog_.fogTier_ = args.getFlag("--fog-tier");
+    g_state.fog_.fogRevealSweep_ = args.getFlag("--fog-reveal-sweep");
+    g_state.fog_.fogRevealSurface_ = args.getFlag("--fog-reveal-surface");
+    g_state.render_.feederClassifyPadSet_ = args.wasProvided("--feeder-classify-pad");
+    g_state.render_.feederClassifyPad_ = args.getInt("--feeder-classify-pad");
 
     if (args.wasProvided("--mode")) {
-        g_cliOverrides.mode_ = parseMode(args.getString("--mode"));
-        g_cliOverrides.modeSet_ = true;
+        g_state.cliOverrides_.mode_ = parseMode(args.getString("--mode"));
+        g_state.cliOverrides_.modeSet_ = true;
     }
     if (args.wasProvided("--grid-size")) {
         const int gridSize = args.getInt("--grid-size");
         if (gridSize > 0) {
-            g_cliOverrides.gridSize_ = gridSize;
-            g_cliOverrides.gridSizeSet_ = true;
+            g_state.cliOverrides_.gridSize_ = gridSize;
+            g_state.cliOverrides_.gridSizeSet_ = true;
         }
     }
     if (args.wasProvided("--zoom")) {
         const float zoom = args.getFloat("--zoom");
         if (zoom > 0.0f) {
-            g_cliOverrides.zoom_ = zoom;
-            g_cliOverrides.zoomSet_ = true;
+            g_state.cliOverrides_.zoom_ = zoom;
+            g_state.cliOverrides_.zoomSet_ = true;
         }
     }
     if (args.wasProvided("--yaw")) {
-        g_cliOverrides.yaw_ = args.getFloat("--yaw");
-        g_cliOverrides.yawSet_ = true;
+        g_state.cliOverrides_.yaw_ = args.getFloat("--yaw");
+        g_state.cliOverrides_.yawSet_ = true;
     }
     if (args.wasProvided("--yaw-step")) {
-        g_cliOverrides.yawStep_ = args.getFloat("--yaw-step");
+        g_state.cliOverrides_.yawStep_ = args.getFloat("--yaw-step");
     }
-    g_cliOverrides.pivotOrigin_ = args.getFlag("--pivot-origin");
-    g_cliOverrides.defaultPivot_ = args.getFlag("--default-pivot");
+    g_state.cliOverrides_.pivotOrigin_ = args.getFlag("--pivot-origin");
+    g_state.cliOverrides_.defaultPivot_ = args.getFlag("--default-pivot");
     if (args.wasProvided("--yaw-first-frame")) {
-        g_cliOverrides.yawFirstFrame_ = args.getFloat("--yaw-first-frame");
-        g_cliOverrides.yawFirstFrameSet_ = true;
+        g_state.cliOverrides_.yawFirstFrame_ = args.getFloat("--yaw-first-frame");
+        g_state.cliOverrides_.yawFirstFrameSet_ = true;
     }
     if (args.wasProvided("--capture-frame")) {
-        g_cliOverrides.captureFrame_ = args.getInt("--capture-frame");
+        g_state.cliOverrides_.captureFrame_ = args.getInt("--capture-frame");
     }
-    const bool drivenYaw = g_cliOverrides.yawStep_ != 0.0f || g_cliOverrides.yawFirstFrameSet_;
+    const bool drivenYaw =
+        g_state.cliOverrides_.yawStep_ != 0.0f || g_state.cliOverrides_.yawFirstFrameSet_;
     // An auto-screenshot shot table sets the camera yaw of every shot, so with a
     // driven yaw two writers would fight over it each frame; and the two pivot
     // flags name opposite pivots, one of which is only the default's control.
     const char *conflict = nullptr;
-    if ((g_movingStride > 0 || g_staticCycle) && !g_waveFreeze) {
+    if ((g_state.staticFixture_.movingStride_ > 0 || g_state.staticFixture_.staticCycle_) &&
+        !g_state.staticFixture_.waveFreeze_) {
         conflict = "--moving-fraction and --static-cycle need --wave-freeze";
     } else if (drivenYaw && args.autoScreenshotWarmupFrames() > 0) {
         conflict = "--yaw-step and --yaw-first-frame cannot be combined with --auto-screenshot";
-    } else if (g_cliOverrides.pivotOrigin_ && g_cliOverrides.defaultPivot_) {
+    } else if (g_state.cliOverrides_.pivotOrigin_ && g_state.cliOverrides_.defaultPivot_) {
         conflict = "--pivot-origin and --default-pivot name opposite pivots";
-    } else if (g_cliOverrides.defaultPivot_ && !drivenYaw) {
+    } else if (g_state.cliOverrides_.defaultPivot_ && !drivenYaw) {
         conflict = "--default-pivot only applies to a driven yaw (--yaw-step, --yaw-first-frame)";
     }
     if (conflict != nullptr) {
         std::fprintf(stderr, "IRPerfGrid: %s\n", conflict);
         std::exit(2);
     }
-    g_cliOverrides.yawRamp_ = args.getFlag("--yaw-ramp");
-    g_cliOverrides.yawRampCrops_ = args.getFlag("--yaw-ramp-crops");
-    g_cliOverrides.yawRampWave_ = args.getFlag("--yaw-ramp-wave");
+    g_state.cliOverrides_.yawRamp_ = args.getFlag("--yaw-ramp");
+    g_state.cliOverrides_.yawRampCrops_ = args.getFlag("--yaw-ramp-crops");
+    g_state.cliOverrides_.yawRampWave_ = args.getFlag("--yaw-ramp-wave");
     if (args.wasProvided("--wave-amplitude")) {
         // 0.0 = static scene (no per-frame voxel motion). Useful for isolating
         // per-frame upload cost in profiler runs.
-        g_cliOverrides.waveAmplitude_ = args.getFloat("--wave-amplitude");
-        g_cliOverrides.waveAmplitudeSet_ = true;
+        g_state.cliOverrides_.waveAmplitude_ = args.getFloat("--wave-amplitude");
+        g_state.cliOverrides_.waveAmplitudeSet_ = true;
     }
     if (args.wasProvided("--wave-mode")) {
-        g_cliOverrides.waveMode_ = parseWaveMode(args.getString("--wave-mode"));
-        g_cliOverrides.waveModeSet_ = true;
+        g_state.cliOverrides_.waveMode_ = parseWaveMode(args.getString("--wave-mode"));
+        g_state.cliOverrides_.waveModeSet_ = true;
     }
     if (args.wasProvided("--fog-stagger-period")) {
         const int period = args.getInt("--fog-stagger-period");
         if (period > 0) {
-            g_cliOverrides.fogStaggerPeriod_ = period;
-            g_cliOverrides.fogStaggerPeriodSet_ = true;
+            g_state.cliOverrides_.fogStaggerPeriod_ = period;
+            g_state.cliOverrides_.fogStaggerPeriodSet_ = true;
         }
     }
     if (args.wasProvided("--fog-window-period")) {
         const int period = args.getInt("--fog-window-period");
         if (period > 0) {
-            g_cliOverrides.fogWindowPeriod_ = period;
-            g_cliOverrides.fogWindowPeriodSet_ = true;
+            g_state.cliOverrides_.fogWindowPeriod_ = period;
+            g_state.cliOverrides_.fogWindowPeriodSet_ = true;
         }
     }
     if (args.wasProvided("--depth-probe")) {
@@ -1209,33 +978,35 @@ void readCliArgs() {
                 pixel,
                 "--depth-probe"
             )) {
-            g_cliOverrides.depthProbeSet_ = true;
-            g_cliOverrides.depthProbePixel_ = pixel;
+            g_state.cliOverrides_.depthProbeSet_ = true;
+            g_state.cliOverrides_.depthProbePixel_ = pixel;
         }
     }
 }
 
 void validateSettings() {
-    g_settings.gridSize_ = IRMath::max(1, g_settings.gridSize_);
-    g_settings.spacing_ = IRMath::max(0.25f, g_settings.spacing_);
-    g_settings.wavePeriodSeconds_ = IRMath::max(0.1f, g_settings.wavePeriodSeconds_);
-    g_settings.fogStaggerPeriod_ = IRMath::max(1, g_settings.fogStaggerPeriod_);
-    g_settings.fogWindowPeriod_ = IRMath::max(1, g_settings.fogWindowPeriod_);
+    g_state.settings_.gridSize_ = IRMath::max(1, g_state.settings_.gridSize_);
+    g_state.settings_.spacing_ = IRMath::max(0.25f, g_state.settings_.spacing_);
+    g_state.settings_.wavePeriodSeconds_ = IRMath::max(0.1f, g_state.settings_.wavePeriodSeconds_);
+    g_state.settings_.fogStaggerPeriod_ = IRMath::max(1, g_state.settings_.fogStaggerPeriod_);
+    g_state.settings_.fogWindowPeriod_ = IRMath::max(1, g_state.settings_.fogWindowPeriod_);
 
     const int poolEdge = IRRender::VoxelPoolConfig::getEdge();
-    if (g_settings.mode_ == PerfGridMode::VoxelSet && g_settings.gridSize_ > poolEdge) {
+    if (g_state.settings_.mode_ == PerfGridMode::VoxelSet &&
+        g_state.settings_.gridSize_ > poolEdge) {
         IR_LOG_WARN(
             "voxel_set mode requested grid_size={}, but the global voxel pool holds only {}^3 "
             "single-voxel entities. Clamping grid_size to {}.",
-            g_settings.gridSize_,
+            g_state.settings_.gridSize_,
             poolEdge,
             poolEdge
         );
-        g_settings.gridSize_ = poolEdge;
+        g_state.settings_.gridSize_ = poolEdge;
     }
 
-    const int entityCount = g_settings.gridSize_ * g_settings.gridSize_ * g_settings.gridSize_;
-    if (g_settings.mode_ == PerfGridMode::VoxelSet &&
+    const int entityCount =
+        g_state.settings_.gridSize_ * g_state.settings_.gridSize_ * g_state.settings_.gridSize_;
+    if (g_state.settings_.mode_ == PerfGridMode::VoxelSet &&
         entityCount == IRRender::VoxelPoolConfig::getTotalSize()) {
         IR_LOG_WARN(
             "perf_grid voxel_set mode will allocate all {} voxels in the global pool; "
@@ -1256,8 +1027,9 @@ Color colorForCell(int x, int y, int z, int gridSize) {
 }
 
 C_PeriodicIdle makeWaveIdle(int x, int y, int z) {
-    const float amplitude =
-        g_settings.waveOffscreen_ ? g_settings.waveAmplitude_ * 6.0f : g_settings.waveAmplitude_;
+    const float amplitude = g_state.settings_.waveOffscreen_
+                                ? g_state.settings_.waveAmplitude_ * 6.0f
+                                : g_state.settings_.waveAmplitude_;
 
     // Rigid: whole block glides along the screen-right iso axis, every
     // cell in phase. World (1,-1,0) -> iso.x=-2, iso.y=0 (screen-Y flat
@@ -1267,25 +1039,26 @@ C_PeriodicIdle makeWaveIdle(int x, int y, int z) {
     // z-axis wave travel through the volume.
     vec3 amplitudeVec;
     float phase = 0.0f;
-    if (g_settings.waveMode_ == WaveMode::Rigid) {
+    if (g_state.settings_.waveMode_ == WaveMode::Rigid) {
         amplitudeVec = IRMath::normalize(vec3(1.0f, -1.0f, 0.0f)) * amplitude;
     } else {
-        const float wavelength = IRMath::max(8.0f, static_cast<float>(g_settings.gridSize_) * 0.5f);
+        const float wavelength =
+            IRMath::max(8.0f, static_cast<float>(g_state.settings_.gridSize_) * 0.5f);
         phase = IRMath::kTwoPi * static_cast<float>(x + y + z) / wavelength;
         amplitudeVec = vec3(0.0f, 0.0f, amplitude);
     }
 
-    C_PeriodicIdle idle{amplitudeVec, g_settings.wavePeriodSeconds_, phase};
+    C_PeriodicIdle idle{amplitudeVec, g_state.settings_.wavePeriodSeconds_, phase};
     idle.addStageDurationSeconds(
         0.0f,
-        g_settings.wavePeriodSeconds_ * 0.5f,
+        g_state.settings_.wavePeriodSeconds_ * 0.5f,
         -1.0f,
         1.0f,
         IREasingFunctions::kSineEaseInOut
     );
     idle.addStageDurationSeconds(
-        g_settings.wavePeriodSeconds_ * 0.5f,
-        g_settings.wavePeriodSeconds_ * 0.5f,
+        g_state.settings_.wavePeriodSeconds_ * 0.5f,
+        g_state.settings_.wavePeriodSeconds_ * 0.5f,
         1.0f,
         -1.0f,
         IREasingFunctions::kSineEaseInOut
@@ -1303,8 +1076,8 @@ vec3 waveFreezeOffset(int x, int y, int z) {
 }
 
 vec3 positionForCell(int x, int y, int z) {
-    const float center = (static_cast<float>(g_settings.gridSize_) - 1.0f) * 0.5f;
-    return (vec3(x, y, z) - vec3(center)) * g_settings.spacing_;
+    const float center = (static_cast<float>(g_state.settings_.gridSize_) - 1.0f) * 0.5f;
+    return (vec3(x, y, z) - vec3(center)) * g_state.settings_.spacing_;
 }
 
 C_ShapeDescriptor makeFogGovernedBox(Color color) {
@@ -1395,25 +1168,25 @@ void createGalleryEntities() {
 }
 
 void createGridEntities() {
-    if (g_settings.mode_ == PerfGridMode::Gallery) {
+    if (g_state.settings_.mode_ == PerfGridMode::Gallery) {
         IR_LOG_INFO("Creating perf_grid gallery scene (rotated-solidity validation, #2411)");
         createGalleryEntities();
         return;
     }
-    const int n = g_settings.gridSize_;
+    const int n = g_state.settings_.gridSize_;
     const int expectedEntities = n * n * n;
     IR_LOG_INFO(
         "Creating perf_grid mode={} grid_size={} entity_count={} spacing={} wave_mode={} "
         "wave_amplitude={} wave_period={}",
-        modeName(g_settings.mode_),
+        modeName(g_state.settings_.mode_),
         n,
         expectedEntities,
-        g_settings.spacing_,
-        waveModeName(g_settings.waveMode_),
-        g_settings.waveAmplitude_,
-        g_settings.wavePeriodSeconds_
+        g_state.settings_.spacing_,
+        waveModeName(g_state.settings_.waveMode_),
+        g_state.settings_.waveAmplitude_,
+        g_state.settings_.wavePeriodSeconds_
     );
-    if (g_settings.mode_ == PerfGridMode::Sdf) {
+    if (g_state.settings_.mode_ == PerfGridMode::Sdf) {
         IR_LOG_INFO(
             "perf_grid sdf: geometry is SDF-only — voxel pool stays empty, so occupancy-driven AO "
             "and light-volume LOS do not see these boxes. Visuals differ from voxel_set; see "
@@ -1421,7 +1194,8 @@ void createGridEntities() {
         );
     }
 
-    if (g_settings.mode_ == PerfGridMode::DenseSet || g_settings.mode_ == PerfGridMode::HollowSet) {
+    if (g_state.settings_.mode_ == PerfGridMode::DenseSet ||
+        g_state.settings_.mode_ == PerfGridMode::HollowSet) {
         // Single big `C_VoxelSetNew` of size n³ centered at the origin — same
         // pool occupancy as voxel_set mode, but every voxel shares the entity
         // so the only thing varying is the active-mask bit pattern. Dense
@@ -1430,13 +1204,13 @@ void createGridEntities() {
         // exercising the compaction path on the same voxel buffer.
         const Color color = colorForCell(n / 2, n / 2, n / 2, n);
         const ivec3 size{n, n, n};
-        const vec3 originOffset{-(n - 1) * 0.5f * g_settings.spacing_};
+        const vec3 originOffset{-(n - 1) * 0.5f * g_state.settings_.spacing_};
         EntityId rootEntity = IREntity::createEntity(
             C_LocalTransform{originOffset},
             C_VoxelSetNew{size, color, true},
             C_Modifiers{}
         );
-        if (g_settings.mode_ == PerfGridMode::HollowSet) {
+        if (g_state.settings_.mode_ == PerfGridMode::HollowSet) {
             auto setOpt = IREntity::getComponentOptional<C_VoxelSetNew>(rootEntity);
             if (setOpt.has_value()) {
                 C_VoxelSetNew &voxelSet = *setOpt.value();
@@ -1462,19 +1236,20 @@ void createGridEntities() {
                 // --wave-freeze: bake the phase-0 offset into the spawn
                 // position and skip attaching C_PeriodicIdle, so the cell
                 // never moves. A --moving-fraction cell keeps the live wave.
-                const bool frozenCell =
-                    g_waveFreeze && !(g_movingStride > 0 && cellIndex % g_movingStride == 0);
+                const bool frozenCell = g_state.staticFixture_.waveFreeze_ &&
+                                        !(g_state.staticFixture_.movingStride_ > 0 &&
+                                          cellIndex % g_state.staticFixture_.movingStride_ == 0);
                 if (frozenCell) {
                     pos += waveFreezeOffset(x, y, z);
                 }
                 const vec3 ghostPose = pos;
-                if (g_fogGhostHeavy || g_fogGhostHeavyHide) {
+                if (g_state.fog_.fogGhostHeavy_ || g_state.fog_.fogGhostHeavyHide_) {
                     pos.x += 4096.0f;
                 }
 
-                if (g_settings.mode_ == PerfGridMode::VoxelSet) {
+                if (g_state.settings_.mode_ == PerfGridMode::VoxelSet) {
                     EntityId cellEntity;
-                    if (frozenCell && g_staticCells) {
+                    if (frozenCell && g_state.staticFixture_.staticCells_) {
                         cellEntity = IREntity::createEntity(
                             C_LocalTransform{pos},
                             C_VoxelSetNew{ivec3(1, 1, 1), color, false},
@@ -1513,9 +1288,9 @@ void createGridEntities() {
                     // frozen) per-cell wave shears neighbors apart, where a
                     // stale mask would carve holes — those configurations
                     // stay unstamped.
-                    const bool alwaysTouching = g_settings.waveMode_ == WaveMode::Rigid ||
-                                                g_settings.waveAmplitude_ == 0.0f;
-                    if (alwaysTouching && IRMath::abs(g_settings.spacing_ - 1.0f) < 1e-4f) {
+                    const bool alwaysTouching = g_state.settings_.waveMode_ == WaveMode::Rigid ||
+                                                g_state.settings_.waveAmplitude_ == 0.0f;
+                    if (alwaysTouching && IRMath::abs(g_state.settings_.spacing_ - 1.0f) < 1e-4f) {
                         std::uint8_t occluded = 0;
                         if (x > 0)
                             occluded |= VoxelFlags::kFaceOccludedNegX;
@@ -1535,12 +1310,13 @@ void createGridEntities() {
                             cellSet.value()->markPoolRecordsChanged(0, 1);
                         }
                     }
-                    if (g_staticCycle && cellIndex % kStaticCycleStride == 0) {
-                        g_staticCycleCells.push_back(cellEntity);
+                    if (g_state.staticFixture_.staticCycle_ &&
+                        cellIndex % kStaticCycleStride == 0) {
+                        g_state.staticFixture_.staticCycleCells_.push_back(cellEntity);
                     }
-                    if (g_fogReveal) {
+                    if (g_state.fog_.fogReveal_) {
                         IRPrefab::Fog::setEntityRevealGoverned(cellEntity);
-                        if (g_fogGhostHeavy) {
+                        if (g_state.fog_.fogGhostHeavy_) {
                             IRPrefab::Fog::setHiddenPolicy(cellEntity, FogHiddenPolicy::GHOST);
                             auto &fog = IREntity::getComponent<C_FogRevealed>(cellEntity);
                             fog.ghostHeld_ = true;
@@ -1551,7 +1327,7 @@ void createGridEntities() {
                         }
                     }
                 } else {
-                    if (frozenCell && g_staticCells) {
+                    if (frozenCell && g_state.staticFixture_.staticCells_) {
                         IREntity::createEntity(
                             C_LocalTransform{pos},
                             makeFogGovernedBox(color),
@@ -1605,7 +1381,7 @@ void configureFogLosFixture() {
             kFogLosObserverZ,
             0.5f
         );
-        if (g_fogLos == FogLosFixture::ENABLED) {
+        if (g_state.fog_.fogLos_ == FogLosFixture::ENABLED) {
             IRPrefab::Fog::setVisionCircleLineOfSight(slot, kFogLosEyeHeight);
         }
     }
@@ -1615,7 +1391,7 @@ void configureFogLosFixture() {
 // published build, count each gated source's in-disc terrain-top cells the
 // field hides and shows.
 void logFogLosWitness() {
-    if (g_fogLos != FogLosFixture::ENABLED || ++g_fogLosProbeFrame != 30) {
+    if (g_state.fog_.fogLos_ != FogLosFixture::ENABLED || ++g_state.fog_.fogLosProbeFrame_ != 30) {
         return;
     }
     auto fog = IREntity::getComponentOptional<IRComponents::C_CanvasFogOfWar>(
@@ -1653,7 +1429,8 @@ void logFogLosWitness() {
 // half-diagonal of the grid's XY extent plus one, never below 128, so a large
 // grid keeps rendering every voxel now that unexplored columns cull.
 int gridRevealRadius() {
-    const float extent = static_cast<float>(g_settings.gridSize_) * g_settings.spacing_;
+    const float extent =
+        static_cast<float>(g_state.settings_.gridSize_) * g_state.settings_.spacing_;
     const float halfDiagonal = IRMath::kSqrt2 * extent * 0.5f;
     return IRMath::max(128, static_cast<int>(IRMath::ceil(halfDiagonal)) + 1);
 }
@@ -1679,7 +1456,7 @@ void evictAllFogRegions() {
 // Populates the --fog-world-pan-persist save: the band along the pan path,
 // or the two teleport discs, saved and evicted so measurement starts cold.
 void populateFogWorldPanSave() {
-    if (g_fogTeleport) {
+    if (g_state.fog_.fogTeleport_) {
         IRPrefab::Fog::revealRadius(0, 0, kFogTeleportRadius);
         IRPrefab::Fog::revealRadius(kFogTeleportPoseB.x, kFogTeleportPoseB.y, kFogTeleportRadius);
     } else {
@@ -1703,43 +1480,43 @@ void populateFogWorldPanSave() {
 // the previous jump triggered) and accumulating the run's totals.
 void driveFogWorldPan() {
     const IRPrefab::Fog::WorldFieldStats stats = IRPrefab::Fog::fieldStats();
-    accumulateFogStats(g_fogWorldPanTotals, stats);
-    accumulateFogStats(g_fogTeleportSinceJump, stats);
-    if (g_fogTeleport) {
-        if (g_fogWorldPanFrame % kFogTeleportPeriodFrames == 0) {
-            if (g_fogTeleportJumps > 0) {
+    accumulateFogStats(g_state.fog_.fogWorldPanTotals_, stats);
+    accumulateFogStats(g_state.fog_.fogTeleportSinceJump_, stats);
+    if (g_state.fog_.fogTeleport_) {
+        if (g_state.fog_.fogWorldPanFrame_ % kFogTeleportPeriodFrames == 0) {
+            if (g_state.fog_.fogTeleportJumps_ > 0) {
                 IR_LOG_INFO(
                     "FOG-TELEPORT jump={} probes={} loads={} evictions={}",
-                    g_fogTeleportJumps,
-                    g_fogTeleportSinceJump.probes_,
-                    g_fogTeleportSinceJump.loads_,
-                    g_fogTeleportSinceJump.evictions_
+                    g_state.fog_.fogTeleportJumps_,
+                    g_state.fog_.fogTeleportSinceJump_.probes_,
+                    g_state.fog_.fogTeleportSinceJump_.loads_,
+                    g_state.fog_.fogTeleportSinceJump_.evictions_
                 );
             }
-            g_fogTeleportSinceJump = {};
-            const bool poseB = (g_fogWorldPanFrame / kFogTeleportPeriodFrames) % 2 == 1;
+            g_state.fog_.fogTeleportSinceJump_ = {};
+            const bool poseB = (g_state.fog_.fogWorldPanFrame_ / kFogTeleportPeriodFrames) % 2 == 1;
             IRRender::setCameraPosition2DIso(
                 cameraIsoCentredOn(poseB ? kFogTeleportPoseB : ivec2(0))
             );
-            ++g_fogTeleportJumps;
+            ++g_state.fog_.fogTeleportJumps_;
         }
     } else {
         IRRender::setCameraPosition2DIso(
-            cameraIsoCentredOn(ivec2(g_fogWorldPanFrame * kFogWorldPanCellsPerFrame, 0))
+            cameraIsoCentredOn(ivec2(g_state.fog_.fogWorldPanFrame_ * kFogWorldPanCellsPerFrame, 0))
         );
     }
-    ++g_fogWorldPanFrame;
+    ++g_state.fog_.fogWorldPanFrame_;
 }
 
 void logFogWorldPanTotals() {
     IR_LOG_INFO(
         "FOG-WORLD-PAN-STATS frames={} jumps={} probes={} loads={} saves={} evictions={}",
-        g_fogWorldPanFrame,
-        g_fogTeleportJumps,
-        g_fogWorldPanTotals.probes_,
-        g_fogWorldPanTotals.loads_,
-        g_fogWorldPanTotals.saves_,
-        g_fogWorldPanTotals.evictions_
+        g_state.fog_.fogWorldPanFrame_,
+        g_state.fog_.fogTeleportJumps_,
+        g_state.fog_.fogWorldPanTotals_.probes_,
+        g_state.fog_.fogWorldPanTotals_.loads_,
+        g_state.fog_.fogWorldPanTotals_.saves_,
+        g_state.fog_.fogWorldPanTotals_.evictions_
     );
 }
 
@@ -1764,14 +1541,15 @@ void driveFogTier() {
     for (int i = 0; i < kFogTierSources; ++i) {
         const float ring =
             kFogTierInnerRing + kFogTierRingStep * static_cast<float>(i % kFogTierRings);
-        const float angle = static_cast<float>(i) * IRMath::kTwoPi / kFogTierSources +
-                            static_cast<float>(g_fogTierFrame) * kFogTierCellsPerFrame / ring;
+        const float angle =
+            static_cast<float>(i) * IRMath::kTwoPi / kFogTierSources +
+            static_cast<float>(g_state.fog_.fogTierFrame_) * kFogTierCellsPerFrame / ring;
         const vec2 centre = vec2(IRMath::cos(angle), IRMath::sin(angle)) * ring;
         if (IRPrefab::Fog::addVisionCircle(centre.x, centre.y, kFogTierRadius) < 0) {
             ++fieldTier;
         }
     }
-    if (g_fogTierFrame == 0) {
+    if (g_state.fog_.fogTierFrame_ == 0) {
         IR_LOG_INFO(
             "FOG-TIER-PERF analytic={} field={} radius={}",
             IREntity::getComponent<IRComponents::C_CanvasFogOfWar>(
@@ -1782,7 +1560,7 @@ void driveFogTier() {
             kFogTierRadius
         );
     }
-    ++g_fogTierFrame;
+    ++g_state.fog_.fogTierFrame_;
 }
 
 void configureLightingAndCanvas() {
@@ -1796,31 +1574,31 @@ void configureLightingAndCanvas() {
     // (system_bake_sun_shadow_map reads getSunShadowsEnabled()) and the render
     // cull collapses from the shadow-feeder-widened extent to the visible viewport
     // (shadowFeederIsoBounds only widens when enabled), isolating the occlusion
-    // cull's capture in the fully-cullable regime (see g_noSunShadows).
+    // cull's capture in the fully-cullable regime (see g_state.render_.noSunShadows_).
     IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    if (g_noSunShadows) {
+    if (g_state.render_.noSunShadows_) {
         IRRender::setSunShadowsEnabled(false);
     }
-    if (g_debugOverlay != IRRender::DebugOverlayMode::NONE) {
-        IRRender::setDebugOverlay(g_debugOverlay);
+    if (g_state.render_.debugOverlay_ != IRRender::DebugOverlayMode::NONE) {
+        IRRender::setDebugOverlay(g_state.render_.debugOverlay_);
     }
     IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
     IRPrefab::Fog::attachToCanvas(mainCanvas);
-    if (g_fogWorldPanPersist) {
+    if (g_state.fog_.fogWorldPanPersist_) {
         IR_ASSERT(
             IRPrefab::Fog::setPersistenceRoot(kFogWorldPanSaveRoot),
             "the fog world-pan persistence root was refused"
         );
         IRPrefab::Fog::clear();
     }
-    if (g_fogLos != FogLosFixture::NONE) {
+    if (g_state.fog_.fogLos_ != FogLosFixture::NONE) {
         configureFogLosFixture();
-    } else if (g_fogRevealSweep) {
+    } else if (g_state.fog_.fogRevealSweep_) {
         driveFogRevealSweep();
-    } else if (g_fogGhostSighting) {
+    } else if (g_state.fog_.fogGhostSighting_) {
         IRPrefab::Fog::clearVisionCircles();
         IRPrefab::Fog::addVisionCircle(0.0f, 0.0f, 8.0f);
-    } else if (g_fogReveal) {
+    } else if (g_state.fog_.fogReveal_) {
         IRPrefab::Fog::clearVisionCircles();
         addFogRevealCircles();
     }
@@ -1842,10 +1620,10 @@ void configureLightingAndCanvas() {
             static_cast<uint8_t>(24)
         }
     );
-    if (!g_fogLosUnexplored && !g_fogRevealSweep) {
+    if (!g_state.fog_.fogLosUnexplored_ && !g_state.fog_.fogRevealSweep_) {
         IRPrefab::Fog::revealRadius(0, 0, gridRevealRadius());
     }
-    if (g_fogWorldPanPersist) {
+    if (g_state.fog_.fogWorldPanPersist_) {
         populateFogWorldPanSave();
     }
 }
@@ -1869,17 +1647,17 @@ int main(int argc, char **argv) {
 
     IR_LOG_INFO("Starting creation: perf_grid");
     applyConfigTable();
-    applyConfigPreset(g_cliOverrides.configPreset_);
+    applyConfigPreset(g_state.cliOverrides_.configPreset_);
     applyCliOverrides();
 
     // entity_count_override in config.lua overrides grid_size when nonzero
     // and the caller hasn't already set --grid-size explicitly.
-    if (!g_cliOverrides.gridSizeSet_) {
+    if (!g_state.cliOverrides_.gridSizeSet_) {
         const int eco = IREngine::entityCountOverride();
         if (eco > 0) {
             const int cbrtCount = static_cast<int>(IRMath::cbrt(static_cast<double>(eco)) + 0.5);
             if (cbrtCount > 0) {
-                g_settings.gridSize_ = cbrtCount;
+                g_state.settings_.gridSize_ = cbrtCount;
                 IR_LOG_INFO("entity_count_override={} → grid_size={}", eco, cbrtCount);
             }
         }
@@ -1887,7 +1665,7 @@ int main(int argc, char **argv) {
 
     validateSettings();
 
-    if (g_autoProfileFrames > 0) {
+    if (g_state.autoProfile_.frames_ > 0) {
         IREngine::enableFrameTiming(true);
     }
 
@@ -1896,8 +1674,10 @@ int main(int argc, char **argv) {
     initEntities();
 
     auto &fogRevealSettings = IREntity::singleton<IRComponents::C_FogRevealSettings>();
-    fogRevealSettings.staggerPeriod_ = static_cast<std::uint32_t>(g_settings.fogStaggerPeriod_);
-    fogRevealSettings.windowPeriod_ = static_cast<std::uint32_t>(g_settings.fogWindowPeriod_);
+    fogRevealSettings.staggerPeriod_ =
+        static_cast<std::uint32_t>(g_state.settings_.fogStaggerPeriod_);
+    fogRevealSettings.windowPeriod_ =
+        static_cast<std::uint32_t>(g_state.settings_.fogWindowPeriod_);
 
     if (IREngine::args().getFlag("--count-voxel-winners")) {
         const auto raster = IRSystem::findSystem(IRSystem::VOXEL_TO_TRIXEL_STAGE_1);
@@ -1908,10 +1688,10 @@ int main(int argc, char **argv) {
     if (IREngine::args().getFlag("--no-occlusion-cull")) {
         IRRender::setVoxelOcclusionCullEnabled(false);
     }
-    if (g_occlusionCull) {
+    if (g_state.render_.occlusionCull_) {
         IRRender::setVoxelOcclusionCullEnabled(true);
     }
-    if (g_noPerVoxelOcclusion) {
+    if (g_state.render_.noPerVoxelOcclusion_) {
         IRRender::setVoxelPerVoxelOcclusionEnabled(false);
     }
 
@@ -1933,19 +1713,19 @@ int main(int argc, char **argv) {
     // Called after initSystems(), so VOXEL_TO_TRIXEL_STAGE_1 exists for the
     // setter's IRSystem::findSystem resolution (before that there is nothing to
     // bind to and the call is a silent no-op).
-    if (g_feederClassifyPad != 0) {
-        IRPrefab::SunShadow::setFeederClassifyPadIso(g_feederClassifyPad);
+    if (g_state.render_.feederClassifyPad_ != 0) {
+        IRPrefab::SunShadow::setFeederClassifyPadIso(g_state.render_.feederClassifyPad_);
         IR_LOG_WARN(
             "Shadow-feeder CLASSIFY pad set to {} iso texels (--feeder-classify-pad, "
             "#3010). DIAGNOSTIC ONLY: this moves band voxels between the feeder and "
             "visible classifications so the #1740 depth-only skip can be positive-fired. "
             "Captures from this run are NOT comparable to a reference set.",
-            g_feederClassifyPad
+            g_state.render_.feederClassifyPad_
         );
     }
 
     IRRender::setCameraPosition2DIso(vec2(0.0f, 0.0f));
-    IRRender::setCameraZoom(g_settings.initialZoom_);
+    IRRender::setCameraZoom(g_state.settings_.initialZoom_);
     // The default pivot is latched from the surface under the viewport centre
     // on settled frames and falls back to the iso-depth-0 point before the first
     // derive, so an unpinned yaw frames a different part of the world depending
@@ -1954,27 +1734,30 @@ int main(int argc, char **argv) {
     // centred at every yaw and makes the view a function of the yaw alone. A
     // driven yaw pins unless --default-pivot asks for the default's behaviour;
     // a static --yaw pins on request.
-    const bool drivenYaw = g_cliOverrides.yawStep_ != 0.0f || g_cliOverrides.yawFirstFrameSet_;
-    if (g_cliOverrides.pivotOrigin_ || (drivenYaw && !g_cliOverrides.defaultPivot_)) {
+    const bool drivenYaw =
+        g_state.cliOverrides_.yawStep_ != 0.0f || g_state.cliOverrides_.yawFirstFrameSet_;
+    if (g_state.cliOverrides_.pivotOrigin_ || (drivenYaw && !g_state.cliOverrides_.defaultPivot_)) {
         IRRender::setRotationPivotFocus(vec3(0.0f));
     }
     IRPrefab::Camera::setYaw(
-        g_cliOverrides.yawFirstFrameSet_ ? g_cliOverrides.yawFirstFrame_ : g_settings.initialYaw_
+        g_state.cliOverrides_.yawFirstFrameSet_ ? g_state.cliOverrides_.yawFirstFrame_
+                                                : g_state.settings_.initialYaw_
     );
     IR_LOG_INFO(
         "Initial camera zoom: requested={}, actual={}",
-        g_settings.initialZoom_,
+        g_state.settings_.initialZoom_,
         IRRender::getCameraZoom().x
     );
     IR_LOG_INFO(
         "Initial camera yaw: requested_rad={:.6f} yaw_deg={:.3f} residual_deg={:.4f}",
-        g_cliOverrides.yawFirstFrameSet_ ? g_cliOverrides.yawFirstFrame_ : g_settings.initialYaw_,
+        g_state.cliOverrides_.yawFirstFrameSet_ ? g_state.cliOverrides_.yawFirstFrame_
+                                                : g_state.settings_.initialYaw_,
         IRPrefab::Camera::getYaw() * 180.0f / IRMath::kPi,
         IRPrefab::Camera::getResidualYaw() * 180.0f / IRMath::kPi
     );
 
     IREngine::gameLoop();
-    return g_staticFixtureExitCode;
+    return g_state.staticFixture_.staticFixtureExitCode_;
 }
 
 void initSystems() {
@@ -1992,7 +1775,7 @@ void initSystems() {
     // systems read. UPDATE_VOXEL_SET_CHILDREN copies that transform into the pool in RENDER, so
     // it runs once per rendered frame however many fixed updates the frame ran.
     std::vector<std::vector<IRSystem::SystemId>> updateGroups;
-    if (g_staticCycle || g_recolorEveryUpdate) {
+    if (g_state.staticFixture_.staticCycle_ || g_state.staticFixture_.recolorEveryUpdate_) {
         updateGroups.push_back({IRSystem::createSystem<C_Name>(
             "StaticFixtureScript",
             [](C_Name &) {},
@@ -2009,7 +1792,7 @@ void initSystems() {
     for (IRSystem::SystemId id : IRPrefab::Fog::revealSystems()) {
         updateGroups.push_back({id});
     }
-    g_fogRevealEvalId = IRSystem::findSystem(IRSystem::FOG_REVEAL_EVAL);
+    g_state.fog_.fogRevealEvalId_ = IRSystem::findSystem(IRSystem::FOG_REVEAL_EVAL);
     IRSystem::registerPipelineGroups(IRTime::Events::UPDATE, updateGroups);
     IRSystem::registerPipeline(
         IRTime::Events::INPUT,
@@ -2057,7 +1840,7 @@ void initSystems() {
     // screen — matches the lighting demo wiring. --no-overlay drops it so a
     // captured frame is deterministic (the HUD's live timing text is otherwise
     // run-variant, defeating a bit-identical cull-on vs cull-off compare).
-    if (!g_noOverlay) {
+    if (!g_state.render_.noOverlay_) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>());
     }
     renderPipeline.insert(
@@ -2073,8 +1856,8 @@ void initSystems() {
     // Composite-depth probe — registered only with --depth-probe so a
     // flagless run adds no system. Runs after the framebuffer composite and logs
     // the depth-test winner at the requested pixel each frame.
-    if (g_cliOverrides.depthProbeSet_) {
-        const ivec2 probePixel = g_cliOverrides.depthProbePixel_;
+    if (g_state.cliOverrides_.depthProbeSet_) {
+        const ivec2 probePixel = g_state.cliOverrides_.depthProbePixel_;
         renderPipeline.push_back(
             IRSystem::createSystem<C_Camera>(
                 "DepthProbe",
@@ -2086,7 +1869,7 @@ void initSystems() {
 
     // The orbit advances once per rendered frame at the render front, so the
     // circles are current before the frame's UPDATE verdicts and raster.
-    if (g_fogRevealSweep) {
+    if (g_state.fog_.fogRevealSweep_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Camera>(
                 "FogRevealSweepTick",
@@ -2101,21 +1884,23 @@ void initSystems() {
     // the pose of frame N carries no accumulated rounding. It runs after the
     // frame's render systems: the yaw it sets is the next frame's, which is also
     // how --yaw-first-frame gives frame 1 a pose of its own.
-    if (g_cliOverrides.yawStep_ != 0.0f || g_cliOverrides.yawFirstFrameSet_ ||
-        g_cliOverrides.captureFrame_ > 0) {
+    if (g_state.cliOverrides_.yawStep_ != 0.0f || g_state.cliOverrides_.yawFirstFrameSet_ ||
+        g_state.cliOverrides_.captureFrame_ > 0) {
         renderPipeline.push_back(
             IRSystem::createSystem<C_Camera>(
                 "YawSweep",
                 [](C_Camera &) {},
                 []() {
-                    ++g_yawSweepFrames;
-                    if (g_yawSweepFrames == g_cliOverrides.captureFrame_) {
+                    ++g_state.yawRamp_.sweepFrames_;
+                    if (g_state.yawRamp_.sweepFrames_ == g_state.cliOverrides_.captureFrame_) {
                         IRVideo::requestScreenshot();
                     }
-                    if (g_cliOverrides.yawStep_ != 0.0f || g_cliOverrides.yawFirstFrameSet_) {
+                    if (g_state.cliOverrides_.yawStep_ != 0.0f ||
+                        g_state.cliOverrides_.yawFirstFrameSet_) {
                         IRPrefab::Camera::setYaw(
-                            g_settings.initialYaw_ +
-                            static_cast<float>(g_yawSweepFrames) * g_cliOverrides.yawStep_
+                            g_state.settings_.initialYaw_ +
+                            static_cast<float>(g_state.yawRamp_.sweepFrames_) *
+                                g_state.cliOverrides_.yawStep_
                         );
                     }
                 }
@@ -2123,7 +1908,7 @@ void initSystems() {
         );
     }
 
-    if (g_autoProfileFrames > 0) {
+    if (g_state.autoProfile_.frames_ > 0) {
         IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_Name>(
             "AutoProfile",
             [](C_Name &) {},
@@ -2131,58 +1916,69 @@ void initSystems() {
                 // A static-resident fixture's profile window opens once the
                 // usual warm-up has passed and the fixture is ready, so every
                 // frame the report covers is a settled frame.
-                if (g_staticFixture && !g_staticWindowOpen) {
-                    if (g_staticFixtureFrames < g_autoProfileFrames / 4 || !staticFixtureReady()) {
-                        if (g_staticFixtureFrames > kStaticFixtureMaxWarmupFrames) {
+                if (g_state.staticFixture_.staticFixture_ &&
+                    !g_state.staticFixture_.staticWindowOpen_) {
+                    if (g_state.staticFixture_.staticFixtureFrames_ <
+                            g_state.autoProfile_.frames_ / 4 ||
+                        !staticFixtureReady()) {
+                        if (g_state.staticFixture_.staticFixtureFrames_ >
+                            kStaticFixtureMaxWarmupFrames) {
                             failStaticFixture("the profile window");
                         }
                         return;
                     }
-                    g_staticWindowOpen = true;
-                    g_staticWindowOpening = true;
-                    g_autoProfileCount = 0;
+                    g_state.staticFixture_.staticWindowOpen_ = true;
+                    g_state.staticFixture_.staticWindowOpening_ = true;
+                    g_state.autoProfile_.count_ = 0;
                     // The window replays the sweep from its first pose, so
                     // it covers the poses the same command covers when no
                     // fixture delays it.
-                    g_yawSweepFrames = 0;
-                    if (g_cliOverrides.yawStep_ != 0.0f || g_cliOverrides.yawFirstFrameSet_) {
-                        IRPrefab::Camera::setYaw(g_settings.initialYaw_);
+                    g_state.yawRamp_.sweepFrames_ = 0;
+                    if (g_state.cliOverrides_.yawStep_ != 0.0f ||
+                        g_state.cliOverrides_.yawFirstFrameSet_) {
+                        IRPrefab::Camera::setYaw(g_state.settings_.initialYaw_);
                     }
                     return;
                 }
-                ++g_autoProfileCount;
+                ++g_state.autoProfile_.count_;
                 // Discard the first quarter of the window as warmup — shader
                 // compile, first-touch allocation and the GPU timer-query ramp
                 // all land there. The single-frame dump below was implicitly
                 // post-warmup by reading only the final frame; the mean has to
                 // exclude the cold prefix explicitly to match it.
-                if (g_autoProfileCount > g_autoProfileFrames / 4) {
+                if (g_state.autoProfile_.count_ > g_state.autoProfile_.frames_ / 4) {
                     const auto &cpuThisFrame = IRProfile::cpuFrameHistogram();
-                    g_autoProfileFrameTime.add(IRTime::renderFrameTimeMs());
+                    g_state.autoProfile_.frameTime_.add(IRTime::renderFrameTimeMs());
                     for (std::size_t i = 0; i < kAutoProfileCpuScopeCount; ++i) {
-                        g_autoProfileCpu[i].add(cpuThisFrame.lastFrameMs(kAutoProfileCpuScopes[i]));
+                        g_state.autoProfile_.cpu_[i].add(
+                            cpuThisFrame.lastFrameMs(kAutoProfileCpuScopes[i])
+                        );
                     }
                     const auto *reveal =
                         IRSystem::getSystemParams<IRSystem::System<IRSystem::FOG_REVEAL_EVAL>>(
-                            g_fogRevealEvalId
+                            g_state.fog_.fogRevealEvalId_
                         );
                     const std::uint32_t restamped = reveal->restampedVoxelsLastFrame_;
-                    g_autoProfileRestamp.add(static_cast<double>(restamped));
-                    g_autoProfileRestampMax = IRMath::max(g_autoProfileRestampMax, restamped);
+                    g_state.autoProfile_.restamp_.add(static_cast<double>(restamped));
+                    g_state.autoProfile_.restampMax_ =
+                        IRMath::max(g_state.autoProfile_.restampMax_, restamped);
                     const std::uint32_t evaluated = reveal->evaluatedSubjectsLastUpdate_;
-                    g_autoProfileFogEvaluated.add(static_cast<double>(evaluated));
-                    g_autoProfileFogEvaluatedMax =
-                        IRMath::max(g_autoProfileFogEvaluatedMax, evaluated);
+                    g_state.autoProfile_.fogEvaluated_.add(static_cast<double>(evaluated));
+                    g_state.autoProfile_.fogEvaluatedMax_ =
+                        IRMath::max(g_state.autoProfile_.fogEvaluatedMax_, evaluated);
                 }
-                if (g_autoProfileCount >= g_autoProfileFrames) {
-                    IR_LOG_INFO("Auto-profile: {} frames collected, exiting", g_autoProfileFrames);
+                if (g_state.autoProfile_.count_ >= g_state.autoProfile_.frames_) {
+                    IR_LOG_INFO(
+                        "Auto-profile: {} frames collected, exiting",
+                        g_state.autoProfile_.frames_
+                    );
                     if (IREngine::args().getFlag("--sun-face-index-probe")) {
                         const std::string path = "sun-face-index-profile.csv";
                         // IR_LOG_INFO compiles out in Release; the write must stay outside it.
                         const bool written = IRPrefab::SunShadow::writeSourceFaceIndexProbe(path);
                         IR_LOG_INFO("sun-face-index-probe: path={} written={}", path, written);
                     }
-                    if (g_fogWorldPan || g_fogTeleport) {
+                    if (g_state.fog_.fogWorldPan_ || g_state.fog_.fogTeleport_) {
                         logFogWorldPanTotals();
                     }
                     // Dump the last completed frame's CPU + GPU per-stage
@@ -2203,31 +1999,31 @@ void initSystems() {
                     // not.
                     IR_LOG_INFO(
                         "Auto-profile mean — frame:{:.3f}ms sd:{:.3f} n:{}",
-                        g_autoProfileFrameTime.mean(),
-                        g_autoProfileFrameTime.stddev(),
-                        g_autoProfileFrameTime.count_
+                        g_state.autoProfile_.frameTime_.mean(),
+                        g_state.autoProfile_.frameTime_.stddev(),
+                        g_state.autoProfile_.frameTime_.count_
                     );
                     IR_LOG_INFO(
                         "FOG-RESTAMP voxels={:.1f} sd={:.1f} max={} n={}",
-                        g_autoProfileRestamp.mean(),
-                        g_autoProfileRestamp.stddev(),
-                        g_autoProfileRestampMax,
-                        g_autoProfileRestamp.count_
+                        g_state.autoProfile_.restamp_.mean(),
+                        g_state.autoProfile_.restamp_.stddev(),
+                        g_state.autoProfile_.restampMax_,
+                        g_state.autoProfile_.restamp_.count_
                     );
                     std::printf(
                         "FOG-EVALUATED subjects=%.1f sd=%.1f max=%u n=%u\n",
-                        g_autoProfileFogEvaluated.mean(),
-                        g_autoProfileFogEvaluated.stddev(),
-                        g_autoProfileFogEvaluatedMax,
-                        g_autoProfileFogEvaluated.count_
+                        g_state.autoProfile_.fogEvaluated_.mean(),
+                        g_state.autoProfile_.fogEvaluated_.stddev(),
+                        g_state.autoProfile_.fogEvaluatedMax_,
+                        g_state.autoProfile_.fogEvaluated_.count_
                     );
                     for (std::size_t i = 0; i < kAutoProfileCpuScopeCount; ++i) {
                         IR_LOG_INFO(
                             "Auto-profile mean CPU — {}:{:.3f}ms sd:{:.3f} n:{}",
                             kAutoProfileCpuScopes[i],
-                            g_autoProfileCpu[i].mean(),
-                            g_autoProfileCpu[i].stddev(),
-                            g_autoProfileCpu[i].count_
+                            g_state.autoProfile_.cpu_[i].mean(),
+                            g_state.autoProfile_.cpu_[i].stddev(),
+                            g_state.autoProfile_.cpu_[i].count_
                         );
                     }
                     IR_LOG_INFO(
@@ -2275,17 +2071,17 @@ void initSystems() {
         renderPipeline.push_back(autoProfileId);
     }
 
-    if (g_autoWarmupFrames > 0) {
+    if (g_state.autoProfile_.warmupFrames_ > 0) {
         IRVideo::AutoScreenshotConfig cfg{};
-        cfg.warmupFrames_ = g_autoWarmupFrames;
+        cfg.warmupFrames_ = g_state.autoProfile_.warmupFrames_;
         cfg.settleFrames_ = 3;
         if (IREngine::args().getFlag("--occlusion-motion")) {
             IRVideo::setAutoScreenshotShots(cfg, kOcclusionMotionShots);
             cfg.settleFrames_ = 1;
-        } else if (g_cliOverrides.yawRamp_) {
+        } else if (g_state.cliOverrides_.yawRamp_) {
             buildYawRampShots();
-            cfg.shots_ = g_yawRampShots.data();
-            cfg.numShots_ = static_cast<int>(g_yawRampShots.size());
+            cfg.shots_ = g_state.yawRamp_.shots_.data();
+            cfg.numShots_ = static_cast<int>(g_state.yawRamp_.shots_.size());
             // The tiered set steps a few degrees within each cardinal region but
             // jumps ~70° between regions; a generous settle keeps the iterative
             // lighting (light volume / AO / sun-shadow) converged across those
@@ -2294,21 +2090,22 @@ void initSystems() {
             cfg.settleFrames_ = 16;
             // Measure each pose's actual render path at the settled frame.
             cfg.onCaptureFrame_ = &logRampPose;
-        } else if (g_settings.mode_ == PerfGridMode::Gallery) {
+        } else if (g_state.settings_.mode_ == PerfGridMode::Gallery) {
             IRVideo::setAutoScreenshotShots(cfg, kGalleryShots);
             // Same rationale as the yaw ramp: consecutive shots step yaw, so
             // give the iterative lighting time to converge before capture.
             cfg.settleFrames_ = 12;
         } else {
             IRVideo::setAutoScreenshotShots(cfg, kShots);
-            if (g_feederClassifyPadSet || IREngine::args().getFlag("--sun-bake-footprint-probe")) {
+            if (g_state.render_.feederClassifyPadSet_ ||
+                IREngine::args().getFlag("--sun-bake-footprint-probe")) {
                 cfg.onCaptureFrame_ = &logDefaultShotDiagnostics;
             }
         }
         renderPipeline.push_back(IRVideo::createAutoScreenshotSystem(cfg));
     }
 
-    if (g_waveFreeze || g_recolorEveryUpdate) {
+    if (g_state.staticFixture_.waveFreeze_ || g_state.staticFixture_.recolorEveryUpdate_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "StaticFixtureWatch",
@@ -2318,7 +2115,7 @@ void initSystems() {
         );
     }
 
-    if (g_fogLos == FogLosFixture::ENABLED) {
+    if (g_state.fog_.fogLos_ == FogLosFixture::ENABLED) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogLosWitness",
@@ -2327,7 +2124,7 @@ void initSystems() {
             )
         );
     }
-    if (g_fogWorldPan || g_fogTeleport) {
+    if (g_state.fog_.fogWorldPan_ || g_state.fog_.fogTeleport_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogWorldPanDrive",
@@ -2336,7 +2133,7 @@ void initSystems() {
             )
         );
     }
-    if (g_fogTier) {
+    if (g_state.fog_.fogTier_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogTierDrive",
@@ -2355,26 +2152,26 @@ void initCommands() {
 
 // Once per fixed update, ahead of every other UPDATE system.
 void driveStaticFixtureScript() {
-    ++g_staticFixtureUpdates;
-    if (g_recolorEveryUpdate) {
+    ++g_state.staticFixture_.staticFixtureUpdates_;
+    if (g_state.staticFixture_.recolorEveryUpdate_) {
         IREntity::forEachComponent<C_VoxelSetNew>([](C_VoxelSetNew &set) {
             if (set.numVoxels_ > 0) {
                 set.changeVoxelColorAll(set.voxels_[0].color_);
             }
         });
     }
-    if (!g_staticCycle) {
+    if (!g_state.staticFixture_.staticCycle_) {
         return;
     }
-    if (g_staticFixtureUpdates == kStaticCycleThawUpdate) {
-        for (EntityId cell : g_staticCycleCells) {
+    if (g_state.staticFixture_.staticFixtureUpdates_ == kStaticCycleThawUpdate) {
+        for (EntityId cell : g_state.staticFixture_.staticCycleCells_) {
             IRPrefab::Static::thaw(cell);
         }
-    } else if (g_staticFixtureUpdates == kStaticCycleMoveUpdate) {
-        for (EntityId cell : g_staticCycleCells) {
+    } else if (g_state.staticFixture_.staticFixtureUpdates_ == kStaticCycleMoveUpdate) {
+        for (EntityId cell : g_state.staticFixture_.staticCycleCells_) {
             IREntity::getComponent<C_LocalTransform>(cell).translation_.z +=
-                2.0f * g_settings.spacing_;
-            if (g_staticCells) {
+                2.0f * g_state.settings_.spacing_;
+            if (g_state.staticFixture_.staticCells_) {
                 IRPrefab::Static::freeze(cell);
             }
         }
@@ -2382,7 +2179,8 @@ void driveStaticFixtureScript() {
 }
 
 bool staticFixtureScriptFinished() {
-    return !g_staticCycle || g_staticFixtureUpdates >= kStaticCycleMoveUpdate;
+    return !g_state.staticFixture_.staticCycle_ ||
+           g_state.staticFixture_.staticFixtureUpdates_ >= kStaticCycleMoveUpdate;
 }
 
 // The cache debt gate 3 reads, from each pool that owns it: queued position
@@ -2421,7 +2219,8 @@ bool staticFixtureSettled() {
 // their writes on every frame, so its light occlusion grid always has stale
 // world boxes.
 bool staticFixtureReady() {
-    return staticFixtureSettled() && (!g_staticCells || staticCacheDebt().paid());
+    return staticFixtureSettled() &&
+           (!g_state.staticFixture_.staticCells_ || staticCacheDebt().paid());
 }
 
 void failStaticFixture(const char *what) {
@@ -2433,12 +2232,12 @@ void failStaticFixture(const char *what) {
         "queued_position_ranges=%zu pending_cardinal_chunks=%zu stale_world_chunks=%zu\n",
         what,
         static_cast<unsigned long long>(stats.settling_),
-        g_staticFixtureUpdates,
+        g_state.staticFixture_.staticFixtureUpdates_,
         debt.positionRanges_,
         debt.cardinalChunks_,
         debt.worldChunks_
     );
-    g_staticFixtureExitCode = 3;
+    g_state.staticFixture_.staticFixtureExitCode_ = 3;
     IRWindow::closeWindow();
 }
 
@@ -2447,30 +2246,34 @@ void failStaticFixture(const char *what) {
 // settlement when its first capture begins; the static cycle, the render
 // fixture, is held to its full start condition.
 void watchStaticFixture() {
-    if (g_staticWindowOpening) {
-        g_staticWindowOpening = false;
+    if (g_state.staticFixture_.staticWindowOpening_) {
+        g_state.staticFixture_.staticWindowOpening_ = false;
         IREngine::enableFrameTiming(true);
     }
-    ++g_staticFixtureFrames;
-    if (g_staticBudgetLifted && staticFixtureSettled()) {
+    ++g_state.staticFixture_.staticFixtureFrames_;
+    if (g_state.staticFixture_.staticBudgetLifted_ && staticFixtureSettled()) {
         IREntity::singleton<C_StaticSettings>() = C_StaticSettings{};
-        g_staticBudgetLifted = false;
+        g_state.staticFixture_.staticBudgetLifted_ = false;
     }
-    if (g_autoWarmupFrames > 0 && g_staticFixtureFrames == g_autoWarmupFrames &&
-        !(g_staticCycle ? staticFixtureReady() : staticFixtureSettled())) {
+    if (g_state.autoProfile_.warmupFrames_ > 0 &&
+        g_state.staticFixture_.staticFixtureFrames_ == g_state.autoProfile_.warmupFrames_ &&
+        !(g_state.staticFixture_.staticCycle_ ? staticFixtureReady() : staticFixtureSettled())) {
         failStaticFixture("the first capture");
     }
 }
 
 void initEntities() {
-    g_staticCells = g_waveFreeze && !g_noStatic && !g_fogGhostHeavy && !g_fogGhostHeavyHide;
-    g_staticFixture = g_waveFreeze || g_recolorEveryUpdate;
-    if (g_staticCells && g_movingStride == 0) {
+    g_state.staticFixture_.staticCells_ =
+        g_state.staticFixture_.waveFreeze_ && !g_state.staticFixture_.noStatic_ &&
+        !g_state.fog_.fogGhostHeavy_ && !g_state.fog_.fogGhostHeavyHide_;
+    g_state.staticFixture_.staticFixture_ =
+        g_state.staticFixture_.waveFreeze_ || g_state.staticFixture_.recolorEveryUpdate_;
+    if (g_state.staticFixture_.staticCells_ && g_state.staticFixture_.movingStride_ == 0) {
         // The control and the capture fixture promote their whole population
         // at once and accept one long frame; the mostly-static fixture keeps
         // the default cap.
         IREntity::singleton<C_StaticSettings>().promotionsPerRound_ = 0;
-        g_staticBudgetLifted = true;
+        g_state.staticFixture_.staticBudgetLifted_ = true;
     }
     createGridEntities();
     configureLightingAndCanvas();
