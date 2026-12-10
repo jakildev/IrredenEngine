@@ -12,7 +12,7 @@
 #include <irreden/render/detached_revoxelize.hpp>
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/systems/system_fog_subject_adopt.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
+#include <irreden/render/voxel_pool_upload.hpp>
 #include <irreden/voxel/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>

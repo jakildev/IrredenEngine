@@ -306,11 +306,13 @@ class HierarchyProbeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("c++"), "C++ compiler required")
     def test_probe_merge_schedule_matches_production(self):
         folder = probe.ROOT / "engine/prefabs/irreden/render"
-        system = (folder / "systems/system_voxel_to_trixel.hpp").read_text()
+        system = (folder / "overflow_sort_plan.hpp").read_text()
         component = (folder / "components/component_per_axis_trixel_canvases.hpp").read_text()
         bits = re.search(r"kOverflowSortBlockBits = (\d+);", component).group(1)
         production = extract_block(system, "inline void forEachOverflowSortMergeStep")
-        production = production.replace("C_PerAxisTrixelCanvases::kOverflowSortBlockBits", bits)
+        production = production.replace(
+            "IRComponents::C_PerAxisTrixelCanvases::kOverflowSortBlockBits", bits
+        )
         production = production.replace("IRMath::min", "std::min")
         schedule = extract_block(probe.LAUNCHER, "for(uint32_t stage=11;")
         shader = (probe.ROOT / "engine/render/src/shaders/metal/"

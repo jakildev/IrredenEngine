@@ -859,7 +859,7 @@ struct C_VoxelPool {
     // when the bounds aren't available yet (pre-first-render) or the range
     // runs past the computed chunk set, so geometry is never silently
     // culled before bounds exist. The intersection test mirrors
-    // `buildChunkVisibilityMask` in `system_voxel_to_trixel.hpp`.
+    // `buildChunkVisibilityMask` in `voxel_pool_upload.hpp`.
     bool
     isRangeVisible(std::size_t startIdx, std::size_t count, const IsoBounds2D &viewport) const {
         if (count == 0) {
