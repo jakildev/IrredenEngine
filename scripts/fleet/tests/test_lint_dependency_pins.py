@@ -141,6 +141,9 @@ class LintCase(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
+    def stage(self):
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+
     def build(
         self, deps, *, cmake=None, versions=None, readme_pages=None, vendored=False, git=True
     ):
@@ -167,6 +170,7 @@ class LintCase(unittest.TestCase):
             self.write(rel, text)
         if git:
             subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
+            self.stage()
         self.page_map = {name: FIXTURE_DEPS[name][1] for name in deps}
         self.overrides = {name: FIXTURE_DEPS[name][3] for name in deps if FIXTURE_DEPS[name][3]}
         self.vendored = dict(VENDORED_FIXTURE) if vendored else {}
@@ -439,6 +443,17 @@ class Documentation(LintCase):
 
 
 class Setup(LintCase):
+    def test_pass_untracked_cmake_draft_is_not_linted(self):
+        self.build(["dep_tag"])
+        self.write(
+            "drafts/CMakeLists.txt",
+            "FetchContent_Declare(\n  draft\n  GIT_REPOSITORY https://example.com/d.git\n"
+            "  GIT_TAG master\n)\n",
+        )
+        self.write("cmake/draft.cmake", "FetchContent_Declare(draft2 GIT_TAG main)\n")
+        out = self.assert_clean()
+        self.assertIn("1 declaration(s)", out)
+
     def test_not_a_git_checkout_is_a_setup_error(self):
         self.build(["dep_tag"], git=False)
         rc, _, err = self.run_lint()
@@ -448,6 +463,7 @@ class Setup(LintCase):
     def test_no_declarations_is_a_setup_error(self):
         self.build([])
         self.write("CMakeLists.txt", "project(x)\n")
+        self.stage()
         rc, _, err = self.run_lint()
         self.assertEqual(rc, 2)
         self.assertIn("no FetchContent_Declare", err)

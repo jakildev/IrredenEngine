@@ -418,7 +418,7 @@ def check_readme(root: Path, problems: list[str]) -> int:
 def cmake_sources(root: Path) -> dict[str, str] | None:
     try:
         listed = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "-co", "--exclude-standard"],
+            ["git", "-C", str(root), "ls-files", "-z"],
             capture_output=True,
             check=True,
             text=True,
