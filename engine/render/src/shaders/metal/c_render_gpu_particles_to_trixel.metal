@@ -1,7 +1,5 @@
 #include "ir_iso_common.metal"
-
-// MSL image atomics use the slot-16 scratch buffer; color writes use the
-// post-min value, and same-pixel ties may smear color for one frame.
+#include "ir_particle_splat.metal"
 
 struct FrameDataGpuParticles {
     float _updateDeltaTime;
@@ -11,8 +9,7 @@ struct FrameDataGpuParticles {
     float2 cameraTrixelOffset;
     int2 trixelCanvasOffsetZ1;
     int2 canvasSizePixels;
-    int _renderPad0;
-    int _renderPad1;
+    int2 voxelRenderOptions;
 };
 
 struct Particle {
@@ -35,29 +32,15 @@ kernel void c_render_gpu_particles_to_trixel(
     Particle p = particles[gid];
     if (p.lifetime <= 0.0) return;
 
-    const int3 posI = roundHalfUp(float3(p.position));
-    const int2 frameOffset = frameData.trixelCanvasOffsetZ1 + int2(floor(frameData.cameraTrixelOffset));
-    const float4 baseColor = unpackColor(p.color);
-
-    for (int face = 0; face < 3; face++) {
-        const int3 microPos = faceMicroPositionFixed(face, posI, 0, 0);
-        const int faceDepth = encodeDepthWithFace(pos3DtoDistance(microPos), face);
-        const int2 microIsoBase = frameOffset + pos3DtoPos2DIso(microPos);
-        for (int subPixel = 0; subPixel < 2; subPixel++) {
-            const int2 canvasPixel = microIsoBase + faceOffset_2x3(face, subPixel);
-            if (!isInsideCanvas(canvasPixel, frameData.canvasSizePixels)) continue;
-            const uint linearIndex =
-                uint(canvasPixel.y) * uint(frameData.canvasSizePixels.x) + uint(canvasPixel.x);
-            const int prevDistance = atomic_fetch_min_explicit(
-                &distanceScratch[linearIndex],
-                faceDepth,
-                memory_order_relaxed
-            );
-            if (faceDepth <= prevDistance) {
-                const uint2 pixel = uint2(canvasPixel);
-                triangleCanvasColors.write(baseColor, pixel);
-                triangleCanvasDistances.write(int4(faceDepth, 0, 0, 0), pixel);
-            }
-        }
-    }
+    splatParticleCube(
+        float3(p.position),
+        unpackColor(p.color),
+        frameData.cameraTrixelOffset,
+        frameData.trixelCanvasOffsetZ1,
+        frameData.canvasSizePixels,
+        frameData.voxelRenderOptions,
+        distanceScratch,
+        triangleCanvasColors,
+        triangleCanvasDistances
+    );
 }

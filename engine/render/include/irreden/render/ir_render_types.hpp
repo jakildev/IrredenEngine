@@ -1855,8 +1855,8 @@ struct FrameDataGpuParticles {
     vec2 cameraTrixelOffset_ = vec2(0.0f);
     ivec2 trixelCanvasOffsetZ1_ = ivec2(0);
     ivec2 canvasSizePixels_ = ivec2(0);
-    int _renderPad0_ = 0;
-    int _renderPad1_ = 0;
+    // (SubdivisionMode, effective subdivisions), as the voxel passes take it.
+    ivec2 voxelRenderOptions_ = ivec2(0);
 };
 static_assert(
     sizeof(FrameDataGpuParticles) == 48, "FrameDataGpuParticles must match std140 layout"

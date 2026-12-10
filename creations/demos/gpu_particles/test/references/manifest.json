@@ -10,5 +10,18 @@
     "match_pct": 99.9,
     "max_delta": 64,
     "psnr_db": 35.0
-  }
+  },
+  "extra_runs": [
+    {
+      "name": "full",
+      "demo_args": [
+        "--reference-fixture",
+        "--subdivision-mode",
+        "full",
+        "--base-subdivisions",
+        "2"
+      ],
+      "shots": ["full_fit_field", "full_zoom1_origin", "full_zoom2_origin"]
+    }
+  ]
 }

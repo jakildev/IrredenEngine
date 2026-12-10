@@ -22,11 +22,11 @@ namespace IRSystem {
 ///
 /// Per matched canvas (must own both `C_GPUParticlePool` and
 /// `C_TriangleCanvasTextures`):
-///   1. Refresh per-frame data (camera offset, canvas size).
+///   1. Refresh per-frame data (camera offset, canvas size, subdivisions).
 ///   2. Bind particle SSBO + UBO + canvas color/distance images.
-///   3. Dispatch the render kernel; one thread per particle slot writes a
-///      single trixel via `imageAtomicMin` on the distance texture and a
-///      conditional color write.
+///   3. Dispatch the render kernel; one thread per particle slot splats a
+///      voxel cube at the canvas's effective subdivisions through the
+///      shared `ir_particle_splat` helper.
 ///
 /// Pipeline placement: belongs in the RENDER pipeline AFTER the voxel and
 /// shape passes have established their depth taps, and AFTER lighting (so
@@ -69,6 +69,10 @@ template <> struct System<RENDER_GPU_PARTICLES_TO_TRIXEL> {
                 p->frameData_.cameraTrixelOffset_ = IRRender::getEffectiveCameraIso();
                 p->frameData_.trixelCanvasOffsetZ1_ = IRMath::trixelOriginOffsetZ1(canvas.size_);
                 p->frameData_.canvasSizePixels_ = canvas.size_;
+                p->frameData_.voxelRenderOptions_ = ivec2(
+                    static_cast<int>(IRRender::getSubdivisionMode()),
+                    IRRender::getVoxelRenderEffectiveSubdivisions()
+                );
                 p->frameData_.particleCount_ = pool.capacity_;
                 p->frameDataBuf_->subData(0, sizeof(FrameDataGpuParticles), &p->frameData_);
 
