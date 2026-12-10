@@ -44,7 +44,6 @@
 #include <cstdint>
 #include <list>
 #include <string>
-#include <unordered_map>
 
 namespace IRScript::detail {
 
@@ -262,12 +261,10 @@ inline void bindConcurrencyEnum(LuaScript &script) {
 }
 
 // Bind `IRSystem.systemId(name)` and `IRSystem.registerPipeline(event, ids)`.
-// `prefabSystemIds` is the per-LuaScript map populated by C++-side
-// `registerPrefabSystem<N>()` calls; passed by pointer so the closure
-// reads the live map rather than a snapshot.
-inline void bindRegisterPipelineAndSystemId(
-    LuaScript &script, const std::unordered_map<int, IRSystem::SystemId> *prefabSystemIds
-) {
+// `IRSystem.systemId` reads the `SystemManager` registry through
+// `IRSystem::findSystem`, so any system created by `createSystem<N>` /
+// `registerSystem<N,...>` resolves with no mirror call.
+inline void bindRegisterPipelineAndSystemId(LuaScript &script) {
     sol::state &lua = script.lua();
     if (!lua["IRSystem"].valid()) {
         lua["IRSystem"] = lua.create_table();
@@ -276,17 +273,18 @@ inline void bindRegisterPipelineAndSystemId(
         return; // idempotent
     }
 
-    lua["IRSystem"]["systemId"] = [prefabSystemIds](lua_Integer name) -> lua_Integer {
-        auto it = prefabSystemIds->find(static_cast<int>(name));
-        if (it == prefabSystemIds->end()) {
+    lua["IRSystem"]["systemId"] = [](lua_Integer name) -> lua_Integer {
+        const IRSystem::SystemId id =
+            IRSystem::findSystem(static_cast<IRSystem::SystemName>(static_cast<int>(name)));
+        if (id == IRSystem::kNullSystemId) {
             throw sol::error{
                 "IRSystem.systemId: unknown SystemName " + std::to_string(name) +
                 " — the C++ creation must call "
-                "LuaScript::registerPrefabSystem<...>() for this prefab system "
-                "before main.lua references it"
+                "LuaScript::registerPrefabSystem<...>() (or IRSystem::createSystem<...>()) "
+                "for this system before main.lua references it"
             };
         }
-        return static_cast<lua_Integer>(it->second);
+        return static_cast<lua_Integer>(id);
     };
 
     // The argument is a `sol::object` because a `lua_Integer` parameter

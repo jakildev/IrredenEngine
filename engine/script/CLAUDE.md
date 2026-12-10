@@ -121,8 +121,9 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
 
 ## Pipeline composition (`IRSystem.registerPipeline`, `IRSystem.SystemName`)
 
-`IRSystem.systemId(IRSystem.SystemName.X)` reads the C++ `registerPrefabSystems` / `registerPrefabSystemId` map and raises on a miss. `IRSystem.findSystem` reads the
-`SystemManager` registry, so it finds any `createSystem<X>` stage: nil on a miss, raises on a typo.
+`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the
+`SystemManager` registry, so either finds any `createSystem<X>` stage with no mirror call.
+`systemId` raises on a miss; `findSystem` returns nil on a miss and raises on a typo.
 
 - `registerPipeline` / `registerPipelineGroups` **replace** the event's list;
   extend a C++ list with `appendSystem` / `insertSystemBefore/After`

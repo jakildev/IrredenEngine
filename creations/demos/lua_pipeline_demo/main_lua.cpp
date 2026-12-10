@@ -67,35 +67,12 @@ void registerLuaBindings() {
             IRSystem::FRAMEBUFFER_TO_SCREEN,
             IRSystem::GUI_CANVAS_TO_SCREEN>();
 
-        // Modifier resolver pipeline. `registerResolverPipeline()` does
-        // three things in one call: creates the singleton globals
-        // entity, registers the pre-destroy hook that sweeps modifiers
-        // attributed to a destroyed source, and creates the six
-        // resolver SystemIds. Caching those SystemIds under their enum
-        // names lets Lua spell them via `SystemName.MODIFIER_*` without
-        // re-creating duplicates.
-        const auto resolver = IRPrefab::Modifier::registerResolverPipeline();
-        script.registerPrefabSystemId(IRSystem::MODIFIER_DECAY, resolver.modifierDecay_);
-        script.registerPrefabSystemId(
-            IRSystem::GLOBAL_MODIFIER_DECAY,
-            resolver.globalModifierDecay_
-        );
-        script.registerPrefabSystemId(
-            IRSystem::LAMBDA_MODIFIER_DECAY,
-            resolver.lambdaModifierDecay_
-        );
-        script.registerPrefabSystemId(
-            IRSystem::MODIFIER_RESOLVE_GLOBAL,
-            resolver.modifierResolveGlobal_
-        );
-        script.registerPrefabSystemId(
-            IRSystem::MODIFIER_RESOLVE_EXEMPT,
-            resolver.modifierResolveExempt_
-        );
-        script.registerPrefabSystemId(
-            IRSystem::MODIFIER_RESOLVE_LAMBDA,
-            resolver.modifierResolveLambda_
-        );
+        // Modifier resolver pipeline. `registerResolverPipeline()` creates
+        // the singleton globals entity, registers the pre-destroy hook that
+        // sweeps modifiers attributed to a destroyed source, and creates the
+        // six resolver systems, which `IRSystem.systemId` reads back from the
+        // SystemManager registry via `SystemName.MODIFIER_*`.
+        IRPrefab::Modifier::registerResolverPipeline();
     });
 }
 
