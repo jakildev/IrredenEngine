@@ -81,6 +81,11 @@
 #     a paren in it                                 → exit 1 (the comment's
 #     `(` must not read as a function-declaration guard hit)
 #
+#   - a file-scope `using namespace IR...` / `using IR...::name` in a header
+#     → exit 1, names the file; the same inside a function or namespace body,
+#     or in a comment → exit 0; one more in a baselined file, or a baseline
+#     entry above the count or for a missing file → exit 1
+#
 # Plus one section that asserts what the shim RUNS rather than what it finds:
 # every cmake/run_*check*.cmake other than the shim itself must be
 # directly include()d by it, since the shim is the only path CI executes. The
@@ -174,6 +179,20 @@ write_pipeline_cpp() {
 # registry check's count pins) yet must still be read through the wrapper's
 # include chain (which the scratch check's consumer count pins), and only
 # splitting them across the two files tests both properties at once.
+# write_using_baseline <root> [entry...] — the fixture's own using-directive
+# baseline; the real one names engine headers the fixture does not contain.
+write_using_baseline() {
+    local root="$1" entry
+    shift
+    {
+        echo 'set(header_using_directive_baseline'
+        for entry in "$@"; do
+            echo "    \"$entry\""
+        done
+        echo ')'
+    } > "$root/cmake/header_using_directive_baseline.cmake"
+}
+
 make_fixture() {
     local root="$1"
     mkdir -p "$root/cmake" "$root/engine/include/irreden" \
@@ -187,7 +206,9 @@ make_fixture() {
        "$SCRIPT_DIR/cmake/run_metal_scratch_consumer_check.cmake" \
        "$SCRIPT_DIR/cmake/run_save_inventory_population_check.cmake" \
        "$SCRIPT_DIR/cmake/run_glsl_reserved_word_check.cmake" \
+       "$SCRIPT_DIR/cmake/run_header_using_directive_check.cmake" \
        "$CHECKER" "$root/cmake/"
+    write_using_baseline "$root"
     cat > "$root/engine/include/irreden/clean.hpp" <<'EOF'
 #pragma once
 namespace IRFixture {
@@ -275,6 +296,104 @@ assert_contains "$clean_out" "Save inventory population check scanned 2 componen
     "save inventory check scans live declarations and ignores comments"
 assert_contains "$clean_out" "GLSL reserved-word check scanned 1 shader file(s)" \
     "GLSL reserved-word check runs and accepts a superstring near-miss"
+
+assert_contains "$clean_out" "Header using-directive check scanned" \
+    "using-directive check runs on the CI path and reports its coverage"
+assert_absent "$clean_out" "scanned 0 engine header(s)" \
+    "using-directive check actually scanned the fixture headers"
+
+# --- file-scope using directives ratchet ------------------------------------
+# A file-scope directive is depth 0; a function body or a namespace body is
+# not. Each arm that expects exit 0 also pins the header into the scan via the
+# baselined-file count so a skipped file cannot read as a pass.
+USING_JOIN="$TMPROOT/using-join"
+make_fixture "$USING_JOIN"
+printf '#pragma once\nusing namespace IRMath;\n' \
+    > "$USING_JOIN/engine/include/irreden/using_leak.hpp"
+using_join_out=$(run_checker "$USING_JOIN")
+using_join_rc=$?
+assert_eq "1" "$using_join_rc" "a new file-scope using namespace IR... makes the checker exit 1"
+assert_contains "$using_join_out" "using_leak.hpp" "using-directive failure names the file"
+assert_contains "$using_join_out" "not baselined" "using-directive failure says the file may not join"
+
+USING_NAME="$TMPROOT/using-name"
+make_fixture "$USING_NAME"
+printf '#pragma once\nusing IRMath::vec2;\n' \
+    > "$USING_NAME/engine/include/irreden/using_name.hpp"
+using_name_out=$(run_checker "$USING_NAME")
+using_name_rc=$?
+assert_eq "1" "$using_name_rc" "a file-scope using IR...::name makes the checker exit 1"
+assert_contains "$using_name_out" "using_name.hpp" "using IR...::name failure names the file"
+
+USING_FUNC="$TMPROOT/using-function"
+make_fixture "$USING_FUNC"
+printf '#pragma once\ninline void f() {\n    using namespace IRMath;\n}\n' \
+    > "$USING_FUNC/engine/include/irreden/using_func.hpp"
+using_func_out=$(run_checker "$USING_FUNC")
+using_func_rc=$?
+assert_eq "0" "$using_func_rc" "a using namespace IR... inside a function body exits 0"
+assert_contains "$using_func_out" "0 baselined file(s), 0 directive(s)" \
+    "function-body directive is not counted"
+assert_absent "$using_func_out" "scanned 0 engine header(s)" \
+    "function-body arm scanned the header"
+
+USING_NS="$TMPROOT/using-namespace-body"
+make_fixture "$USING_NS"
+printf '#pragma once\nnamespace IRFixture {\nusing namespace IRMath;\n}\n' \
+    > "$USING_NS/engine/include/irreden/using_ns.hpp"
+using_ns_out=$(run_checker "$USING_NS")
+using_ns_rc=$?
+assert_eq "0" "$using_ns_rc" "a using namespace IR... inside a namespace body exits 0"
+assert_contains "$using_ns_out" "0 baselined file(s), 0 directive(s)" \
+    "namespace-body directive is not counted"
+
+USING_COMMENT="$TMPROOT/using-commented"
+make_fixture "$USING_COMMENT"
+printf '#pragma once\n// using namespace IRMath;\n/* using IRMath::vec2;\n*/\n' \
+    > "$USING_COMMENT/engine/include/irreden/using_comment.hpp"
+using_comment_out=$(run_checker "$USING_COMMENT")
+using_comment_rc=$?
+assert_eq "0" "$using_comment_rc" "a commented-out using directive exits 0"
+
+USING_BASELINED="$TMPROOT/using-baselined"
+make_fixture "$USING_BASELINED"
+printf '#pragma once\nusing namespace IRMath;\n' \
+    > "$USING_BASELINED/engine/include/irreden/using_old.hpp"
+write_using_baseline "$USING_BASELINED" "engine/include/irreden/using_old.hpp=1"
+using_baselined_out=$(run_checker "$USING_BASELINED")
+using_baselined_rc=$?
+assert_eq "0" "$using_baselined_rc" "a baselined file at its recorded count exits 0"
+assert_contains "$using_baselined_out" "1 baselined file(s), 1 directive(s)" \
+    "baselined arm counted the directive"
+
+USING_RAISED="$TMPROOT/using-raised"
+make_fixture "$USING_RAISED"
+printf '#pragma once\nusing namespace IRMath;\nusing namespace IRRender;\n' \
+    > "$USING_RAISED/engine/include/irreden/using_old.hpp"
+write_using_baseline "$USING_RAISED" "engine/include/irreden/using_old.hpp=1"
+using_raised_out=$(run_checker "$USING_RAISED")
+using_raised_rc=$?
+assert_eq "1" "$using_raised_rc" "one more directive in a baselined file exits 1"
+assert_contains "$using_raised_out" "using_old.hpp" "raised-count failure names the file"
+assert_contains "$using_raised_out" "baseline allows 1" "raised-count failure names the baseline count"
+
+USING_STALE_COUNT="$TMPROOT/using-stale-count"
+make_fixture "$USING_STALE_COUNT"
+printf '#pragma once\nusing namespace IRMath;\n' \
+    > "$USING_STALE_COUNT/engine/include/irreden/using_old.hpp"
+write_using_baseline "$USING_STALE_COUNT" "engine/include/irreden/using_old.hpp=2"
+using_stale_count_out=$(run_checker "$USING_STALE_COUNT")
+using_stale_count_rc=$?
+assert_eq "1" "$using_stale_count_rc" "a baseline entry above the file's count exits 1"
+assert_contains "$using_stale_count_out" "stale baseline entry" "stale-count failure says stale"
+
+USING_STALE_FILE="$TMPROOT/using-stale-file"
+make_fixture "$USING_STALE_FILE"
+write_using_baseline "$USING_STALE_FILE" "engine/include/irreden/using_gone.hpp=1"
+using_stale_file_out=$(run_checker "$USING_STALE_FILE")
+using_stale_file_rc=$?
+assert_eq "1" "$using_stale_file_rc" "a baseline entry for a missing file exits 1"
+assert_contains "$using_stale_file_out" "using_gone.hpp" "stale-file failure names the entry"
 
 # --- an undeclared component needs an explicit save decision ----------------
 SAVE_MISSING_DECISION="$TMPROOT/save-missing-decision"
