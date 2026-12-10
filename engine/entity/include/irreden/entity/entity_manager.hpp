@@ -795,12 +795,6 @@ class EntityManager {
     // TODO: Remove when entity is destroyed
     std::unordered_map<std::string, EntityId> m_namedEntities;
     EntityId m_liveEntityCount;
-    // Every public deferred-write path uses m_workerStaging, so these queues
-    // remain empty. The drains read them before the per-worker staging slots as
-    // a safety net for future internal paths.
-    std::vector<EntityId> m_entitiesMarkedForDeletion;
-    std::vector<PendingComponentRemoval> m_pendingComponentRemovals;
-    std::vector<std::function<void()>> m_pendingStructuralChanges;
     // Per-worker staging buffers for deferred mutations from
     // worker threads. Sized to `IRJob::workerCount() + 1` by
     // `resizeWorkerStaging` after `JobManager` is constructed. Until
