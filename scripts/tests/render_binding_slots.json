@@ -1,0 +1,2366 @@
+[
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_box_sun_shadow.glsl",
+    "name": "FrameDataSun",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_box_sun_shadow.glsl",
+    "name": "ShapeBuffer",
+    "constant": "kBufferIndex_ShapeDescriptors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_box_sun_shadow.glsl",
+    "name": "ShapeProjectionFrame",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_box_sun_shadow.glsl",
+    "name": "ShapeSunFrame",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_box_sun_shadow.glsl",
+    "name": "SunShadowDepthMap",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_sun_shadow_map_body.glsl",
+    "name": "FrameDataSun",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_sun_shadow_map_body.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_sun_shadow_map_body.glsl",
+    "name": "SunShadowDepthMap",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
+    "name": "ChunkVisibility",
+    "constant": "kBufferIndex_ChunkVisibility"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
+    "name": "ColorBuffer",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
+    "name": "FrameDataSun",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
+    "name": "PositionBuffer",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
+    "name": "SunFaceAdmissionScratch",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
+    "name": "SunShadowDepthMap",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
+    "name": "VoxelActiveMask",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
+    "name": "VoxelSunFaceFrame",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_build_sun_hierarchy.glsl",
+    "name": "SunHierarchyFrame",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_build_sun_hierarchy.glsl",
+    "name": "SunShadowDepthMap",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_canvas_image_to_trixel.glsl",
+    "name": "CommandBuffer",
+    "constant": "kBufferIndex_GlyphDrawCommands"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_chunk_occlusion_cull.glsl",
+    "name": "ChunkOcclusionQueryBuffer",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_chunk_occlusion_cull.glsl",
+    "name": "ChunkVisibility",
+    "constant": "kBufferIndex_ChunkVisibility"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_clear_sun_shadow_map.glsl",
+    "name": "SunShadowDepthMap",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_sun_shadow_body.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_sun_shadow_body.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_sun_shadow_body.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
+    "name": "AOShapeOwners",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
+    "name": "AOShapeReceiverFrame",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
+    "name": "AOShapeTiles",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
+    "name": "FrameDataSun",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_fog_overflow_faces.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_fog_overflow_faces.glsl",
+    "name": "OverflowFogScratch",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_fog_to_trixel_body.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_fog_to_trixel_body.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_fog_to_trixel_body.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_light_overflow_faces.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_light_overflow_faces.glsl",
+    "name": "LightVolumeParams",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_light_overflow_faces.glsl",
+    "name": "OverflowLightingScratch",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
+    "name": "LightVolumeParams",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
+    "name": "LightingShapeOwners",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
+    "name": "LightingShapeTiles",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
+    "name": "SourceVoxelFaces",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_cell_clear.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_cell_clear.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_cell_compact.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_cell_compact.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_cell_finalize.glsl",
+    "name": "OverflowControl",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_cell_finalize.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_overflow_census.glsl",
+    "name": "OverflowCensus",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_overflow_census.glsl",
+    "name": "OverflowLane",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_overflow_sort.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_overflow_sort.glsl",
+    "name": "OverflowSortArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_per_axis_overflow_sort.glsl",
+    "name": "PerAxisResolveScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_peraxis_hover_resolve.glsl",
+    "name": "FrameDataIsoTriangles",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_peraxis_hover_resolve.glsl",
+    "name": "HoveredEntityIdBuffer",
+    "constant": "kBufferIndex_HoveredEntityId"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_propagate_light_volume.glsl",
+    "name": "LightOcclusionGrid",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_propagate_light_volume.glsl",
+    "name": "LightVolumeParams",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_render_gpu_particles_to_trixel.glsl",
+    "name": "FrameDataGpuParticles",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_render_gpu_particles_to_trixel.glsl",
+    "name": "ParticleBuffer",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_render_stateless_particles_to_trixel.glsl",
+    "name": "FrameDataStatelessParticles",
+    "constant": "kBufferIndex_FrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_render_stateless_particles_to_trixel.glsl",
+    "name": "StatelessEmitterBuffer",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_resolve_per_axis_blit.glsl",
+    "name": "PerAxisResolveScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_resolve_per_axis_screen_depth.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_resolve_per_axis_screen_depth.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_resolve_per_axis_screen_depth.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_resolve_per_axis_screen_depth.glsl",
+    "name": "PerAxisResolveScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_resolve_world_placed_depth.glsl",
+    "name": "DetachedShadowFrame",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_resolve_world_placed_depth.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_resolve_world_placed_depth.glsl",
+    "name": "PerAxisResolveScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_revoxelize_detached.glsl",
+    "name": "GlobalPositionBuffer",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_revoxelize_detached.glsl",
+    "name": "ResidentLocalsBuffer",
+    "constant": "kBufferIndex_LocalVoxelPositions"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_revoxelize_detached.glsl",
+    "name": "RevoxelizeParams",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_revoxelize_detached.glsl",
+    "name": "RevoxelizeSourceGrid",
+    "constant": "kBufferIndex_VoxelSetUnlockedColors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_revoxelize_detached.glsl",
+    "name": "VoxelActiveMaskBuffer",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_revoxelize_detached.glsl",
+    "name": "VoxelColorBuffer",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_seed_light_volume.glsl",
+    "name": "LightVolumeParams",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_shapes_to_trixel_body.glsl",
+    "name": "JointBuffer",
+    "constant": "kBufferIndex_JointTransforms"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_shapes_to_trixel_body.glsl",
+    "name": "ShapeBuffer",
+    "constant": "kBufferIndex_ShapeDescriptors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_shapes_to_trixel_body.glsl",
+    "name": "ShapeOwnerBuffer",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_shapes_to_trixel_body.glsl",
+    "name": "ShapeTileBuffer",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_shapes_to_trixel_body.glsl",
+    "name": "ShapesFrameData",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_text_to_trixel.glsl",
+    "name": "CommandBuffer",
+    "constant": "kBufferIndex_GlyphDrawCommands"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_text_to_trixel.glsl",
+    "name": "FontBuffer",
+    "constant": "kBufferIndex_FontData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch.glsl",
+    "name": "TrixelGlitchSubjects",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis.glsl",
+    "name": "TrixelGlitchSubjects",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis.glsl",
+    "name": "TrixelGlitchTileList",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis_mark.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis_mark.glsl",
+    "name": "PerAxisCellIndirect",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis_mark.glsl",
+    "name": "TrixelGlitchSubjects",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis_mark.glsl",
+    "name": "TrixelGlitchTileArgs",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis_mark.glsl",
+    "name": "TrixelGlitchTileFlags",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis_mark.glsl",
+    "name": "TrixelGlitchTileList",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis_writeback.glsl",
+    "name": "TrixelGlitchTileFlags",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_glitch_per_axis_writeback.glsl",
+    "name": "TrixelGlitchTileList",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_trixel_to_trixel.glsl",
+    "name": "FrameDataTrixelToTrixel",
+    "constant": "kBufferIndex_FrameDataTrixelToTrixel"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_update_gpu_particles.glsl",
+    "name": "FrameDataGpuParticles",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_update_gpu_particles.glsl",
+    "name": "ParticleBuffer",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_update_voxel_positions.glsl",
+    "name": "EntityTransformBuffer",
+    "constant": "kBufferIndex_EntityTransforms"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_update_voxel_positions.glsl",
+    "name": "GlobalPositionBuffer",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_update_voxel_positions.glsl",
+    "name": "LocalPositionBuffer",
+    "constant": "kBufferIndex_LocalVoxelPositions"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_update_voxel_positions.glsl",
+    "name": "UpdateParams",
+    "constant": "kBufferIndex_UpdateParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_1_body.glsl",
+    "name": "ColorBuffer",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_1_body.glsl",
+    "name": "CompactedIndices",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_1_body.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_1_body.glsl",
+    "name": "IndirectDispatchParams",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_1_body.glsl",
+    "name": "PerAxisWinnerScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_1_body.glsl",
+    "name": "PositionBuffer",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
+    "name": "ColorBuffer",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
+    "name": "CompactedIndices",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
+    "name": "EntityIdBuffer",
+    "constant": "kBufferIndex_VoxelEntityIds"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
+    "name": "IndirectDispatchParams",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
+    "name": "PerAxisWinnerScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
+    "name": "PositionBuffer",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
+    "name": "SourceVoxelFaces",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
+    "name": "ChunkVisibility",
+    "constant": "kBufferIndex_ChunkVisibility"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
+    "name": "ColorBuffer",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
+    "name": "CompactedIndices",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
+    "name": "FogObserverData",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
+    "name": "IndirectDispatchParamsBuf",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
+    "name": "PositionBuffer",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
+    "name": "VoxelActiveMaskBuffer",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_winner_count.glsl",
+    "name": "Counts",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_winner_count.glsl",
+    "name": "Seen",
+    "constant": "kBufferIndex_ChunkVisibility"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_voxel_winner_count.glsl",
+    "name": "Winners",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_framebuffer_glitch.glsl",
+    "name": "FrameDataFramebufferGlitch",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_gui_canvas_to_screen.glsl",
+    "name": "FrameDataGuiCanvasToScreen",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_image_to_framebuffer.glsl",
+    "name": "FrameDataImageToFramebuffer",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_image_to_framebuffer.glsl",
+    "name": "GlobalConstants",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_peraxis_query_stats.glsl",
+    "name": "ScatterVisibility",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_peraxis_query_stats_fog.glsl",
+    "name": "ScatterVisibility",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_peraxis_visible_lighting.glsl",
+    "name": "ScatterVisibility",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_peraxis_visible_lighting_fog.glsl",
+    "name": "ScatterVisibility",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_screen_text.glsl",
+    "name": "ScreenTextFrameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_fog_shadow_caster.glsl",
+    "name": "FogShadowObserverData",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_lighting_frame_data.glsl",
+    "name": "FrameDataLightingToTrixel",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_per_axis_face_footprint.glsl",
+    "name": "FrameDataIsoTriangles",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_per_axis_face_footprint.glsl",
+    "name": "GlobalConstants",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_post_effects_common.glsl",
+    "name": "FrameDataPostEffects",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_selected_shape_receiver.glsl",
+    "name": "ReceiverOwners",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_selected_shape_receiver.glsl",
+    "name": "ReceiverShapes",
+    "constant": "kBufferIndex_ShapeDescriptors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_selected_shape_receiver.glsl",
+    "name": "ReceiverTiles",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_selected_shape_receiver.glsl",
+    "name": "ShapeReceiverFrame",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_source_face_scatter_fragment.glsl",
+    "name": "FrameDataIsoTriangles",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_source_face_scatter_fragment.glsl",
+    "name": "GlobalConstants",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_source_face_scatter_vertex.glsl",
+    "name": "FrameDataIsoTriangles",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_source_face_scatter_vertex.glsl",
+    "name": "GlobalConstants",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_source_face_scatter_vertex.glsl",
+    "name": "SourceFaceOrder",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_source_face_scatter_vertex.glsl",
+    "name": "SourceVoxelFaces",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_sun_shadow_sample.glsl",
+    "name": "FrameDataSun",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_sun_shadow_sample.glsl",
+    "name": "SunShadowDepthMap",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_trixel_to_framebuffer_body.glsl",
+    "name": "FrameDataIsoTriangles",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_trixel_to_framebuffer_body.glsl",
+    "name": "GlobalConstants",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_trixel_to_framebuffer_body.glsl",
+    "name": "HoveredEntityIdBuffer",
+    "constant": "kBufferIndex_HoveredEntityId"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_voxel_face_select.glsl",
+    "name": "FogObserverData",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_world_lighting.glsl",
+    "name": "LightSourceBuffer",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_world_surface_lighting.glsl",
+    "name": "SurfaceLightVolumeParams",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_debug_overlay.glsl",
+    "name": "DebugOverlayData",
+    "constant": "kBufferIndex_DebugOverlayData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_framebuffer_glitch.glsl",
+    "name": "FrameDataFramebufferGlitch",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_framebuffer_to_screen.glsl",
+    "name": "FrameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_gui_canvas_to_screen.glsl",
+    "name": "FrameDataGuiCanvasToScreen",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_image_to_framebuffer.glsl",
+    "name": "FrameDataImageToFramebuffer",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_peraxis_scatter.glsl",
+    "name": "EntityIdBuffer",
+    "constant": "kBufferIndex_VoxelEntityIds"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_peraxis_scatter.glsl",
+    "name": "FrameDataIsoTriangles",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_peraxis_scatter.glsl",
+    "name": "GlobalConstants",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_peraxis_scatter.glsl",
+    "name": "PerAxisCellCompacted",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_screen_text.glsl",
+    "name": "ScreenTextFrameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_screen_text.glsl",
+    "name": "ScreenTextInstances",
+    "constant": "kBufferIndex_GlyphDrawCommands"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_sprites_to_screen.glsl",
+    "name": "FrameData",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_sprites_to_screen.glsl",
+    "name": "SpriteInstancesBuffer",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/v_trixel_to_framebuffer.glsl",
+    "name": "FrameDataIsoTriangles",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_box_sun_shadow.metal",
+    "name": "dispatch",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_box_sun_shadow.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_box_sun_shadow.metal",
+    "name": "shapeProjection",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_box_sun_shadow.metal",
+    "name": "shapes",
+    "constant": "kBufferIndex_ShapeDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_box_sun_shadow.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_box_sun_shadow.metal",
+    "name": "sunFrame",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_sun_shadow_map_body.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_sun_shadow_map_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_sun_shadow_map_body.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_sun_shadow_map_body.metal",
+    "name": "sunFrameData",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "activeMask",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "admissionScratch",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "chunkVisible",
+    "constant": "kBufferIndex_ChunkVisibility"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "faceFrame",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "positions",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "sunFrame",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
+    "name": "voxels",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_build_sun_hierarchy.metal",
+    "name": "params",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_build_sun_hierarchy.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_canvas_image_to_trixel.metal",
+    "name": "commands",
+    "constant": "kBufferIndex_GlyphDrawCommands"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_chunk_occlusion_cull.metal",
+    "name": "chunkVisible",
+    "constant": "kBufferIndex_ChunkVisibility"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_chunk_occlusion_cull.metal",
+    "name": "records",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_clear_sun_shadow_map.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "cellDrawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "receiverFrame",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "receiverOwners",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "receiverShapes",
+    "constant": "kBufferIndex_ShapeDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "receiverTiles",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_sun_shadow_body.metal",
+    "name": "sunFrameData",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
+    "name": "cellDrawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
+    "name": "receiverFrame",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
+    "name": "receiverOwners",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
+    "name": "receiverTiles",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
+    "name": "sunFrameData",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_fog_overflow_faces.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_fog_overflow_faces.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_fog_overflow_faces.metal",
+    "name": "overflowScratch",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_fog_to_trixel_body.metal",
+    "name": "cellDrawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_fog_to_trixel_body.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_fog_to_trixel_body.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_fog_to_trixel_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
+    "name": "lightVolumeParams",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
+    "name": "lights",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
+    "name": "overflowScratch",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
+    "name": "sunFrameData",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
+    "name": "voxelFrameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "cellDrawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "lightVolumeParams",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "lights",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "receiverOwners",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "receiverTiles",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "sourceFaces",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "sunFrameData",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "voxelFrameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_cell_clear.metal",
+    "name": "cellDrawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_cell_clear.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_cell_clear.metal",
+    "name": "distanceScratch",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_cell_compact.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_cell_compact.metal",
+    "name": "drawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_cell_finalize.metal",
+    "name": "drawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_cell_finalize.metal",
+    "name": "overflowControl",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
+    "name": "censusCounters",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
+    "name": "frame",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
+    "name": "globals",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
+    "name": "overflowLane",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_sort.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_sort.metal",
+    "name": "scratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_sort.metal",
+    "name": "sortArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_peraxis_hover_resolve.metal",
+    "name": "frame",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_peraxis_hover_resolve.metal",
+    "name": "hover",
+    "constant": "kBufferIndex_HoveredEntityId"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_propagate_light_volume.metal",
+    "name": "occlusion",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_propagate_light_volume.metal",
+    "name": "params",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_render_gpu_particles_to_trixel.metal",
+    "name": "distanceScratch",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_render_gpu_particles_to_trixel.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_render_gpu_particles_to_trixel.metal",
+    "name": "particles",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_render_stateless_particles_to_trixel.metal",
+    "name": "distanceScratch",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_render_stateless_particles_to_trixel.metal",
+    "name": "emitters",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_render_stateless_particles_to_trixel.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_blit.metal",
+    "name": "resolveScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_screen_depth.metal",
+    "name": "cellDrawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_screen_depth.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_screen_depth.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_screen_depth.metal",
+    "name": "resolveScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_world_placed_depth.metal",
+    "name": "casterFrame",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_world_placed_depth.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_world_placed_depth.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_resolve_world_placed_depth.metal",
+    "name": "resolveScratch",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
+    "name": "activeMask",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
+    "name": "destColors",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
+    "name": "globalPositions",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
+    "name": "params",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
+    "name": "residentLocals",
+    "constant": "kBufferIndex_LocalVoxelPositions"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
+    "name": "sourceGrid",
+    "constant": "kBufferIndex_VoxelSetUnlockedColors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_seed_light_volume.metal",
+    "name": "lights",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_seed_light_volume.metal",
+    "name": "params",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_shapes_to_trixel_body.metal",
+    "name": "distanceScratch",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_shapes_to_trixel_body.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_shapes_to_trixel_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_shapes_to_trixel_body.metal",
+    "name": "sampleOwners",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_shapes_to_trixel_body.metal",
+    "name": "shapes",
+    "constant": "kBufferIndex_ShapeDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_shapes_to_trixel_body.metal",
+    "name": "tiles",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_text_to_trixel.metal",
+    "name": "commands",
+    "constant": "kBufferIndex_GlyphDrawCommands"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_text_to_trixel.metal",
+    "name": "fontRows",
+    "constant": "kBufferIndex_FontData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch.metal",
+    "name": "subjectWords",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis.metal",
+    "name": "subjectWords",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis.metal",
+    "name": "tileList",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
+    "name": "cellDrawArgs",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
+    "name": "subjectWords",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
+    "name": "tileArgs",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
+    "name": "tileFlags",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
+    "name": "tileList",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_writeback.metal",
+    "name": "tileFlags",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_writeback.metal",
+    "name": "tileList",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_trixel_to_trixel.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataTrixelToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_update_gpu_particles.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_update_gpu_particles.metal",
+    "name": "particles",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_update_voxel_positions.metal",
+    "name": "globalPositions",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_update_voxel_positions.metal",
+    "name": "localPositions",
+    "constant": "kBufferIndex_LocalVoxelPositions"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_update_voxel_positions.metal",
+    "name": "params",
+    "constant": "kBufferIndex_UpdateParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_update_voxel_positions.metal",
+    "name": "transforms",
+    "constant": "kBufferIndex_EntityTransforms"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "compactedVoxelIndices",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "distanceScratch",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "indirectParams",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "perAxisWinnerIds",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "positions",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "scatterFrame",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "scatterGlobals",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1_body.metal",
+    "name": "voxels",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "compactedVoxelIndices",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "distanceScratch",
+    "constant": "kBufferIndex_RevoxelizeDetachedParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "entityIds",
+    "constant": "kBufferIndex_VoxelEntityIds"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "indirectParams",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "perAxisWinnerIds",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "positions",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "sourceFaces",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_to_trixel_stage_2_body.metal",
+    "name": "voxels",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
+    "name": "activeMask",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
+    "name": "chunkVisible",
+    "constant": "kBufferIndex_ChunkVisibility"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
+    "name": "compactedVoxelIndices",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
+    "name": "indirectParams",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
+    "name": "positions",
+    "constant": "kBufferIndex_SingleVoxelPositions"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
+    "name": "voxels",
+    "constant": "kBufferIndex_SingleVoxelColors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_winner_count.metal",
+    "name": "counts",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_winner_count.metal",
+    "name": "seenWords",
+    "constant": "kBufferIndex_ChunkVisibility"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_voxel_winner_count.metal",
+    "name": "winnerIds",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/debug_overlay.metal",
+    "name": "ubo",
+    "constant": "kBufferIndex_DebugOverlayData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/framebuffer_glitch.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/framebuffer_glitch.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/framebuffer_to_screen.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/gui_canvas_to_screen.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/gui_canvas_to_screen.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/image_to_framebuffer.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/image_to_framebuffer.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/image_to_framebuffer.metal",
+    "name": "globals",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_peraxis_scatter_fragment_body.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataTrixelToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_peraxis_scatter_fragment_body.metal",
+    "name": "lighting",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_peraxis_scatter_fragment_body.metal",
+    "name": "lights",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_peraxis_scatter_fragment_body.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_peraxis_scatter_fragment_body.metal",
+    "name": "sunFrameData",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_peraxis_scatter_fragment_body.metal",
+    "name": "visibilityCodes",
+    "constant": "kBufferIndex_IndirectDispatchParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_peraxis_scatter_fragment_body.metal",
+    "name": "volumeParams",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_post_effects_blur_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
+    "name": "globals",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
+    "name": "globals",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
+    "name": "sourceFaces",
+    "constant": "kBufferIndex_VoxelActiveMask"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
+    "name": "sourceOrder",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
+    "name": "sunFrameData",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "fogObservers",
+    "constant": "kBufferIndex_FrameDataTrixelToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "globals",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "hovered",
+    "constant": "kBufferIndex_HoveredEntityId"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "lighting",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "lights",
+    "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "receiverFrame",
+    "constant": "kBufferIndex_ShapesFrameData"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "receiverOwners",
+    "constant": "kBufferIndex_AnimationParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "receiverShapes",
+    "constant": "kBufferIndex_ShapeDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "receiverTiles",
+    "constant": "kBufferIndex_ShapeTileDescriptors"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "sunDepthBuf",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "sunFrameData",
+    "constant": "kBufferIndex_FrameDataSun"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "volumeParams",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/peraxis_scatter.metal",
+    "name": "compactedCells",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/peraxis_scatter.metal",
+    "name": "entityIds",
+    "constant": "kBufferIndex_VoxelEntityIds"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/peraxis_scatter.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/peraxis_scatter.metal",
+    "name": "globals",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/post_effects.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/post_effects.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/post_effects_bloom_downsample.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/post_effects_bloom_prefilter.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/post_effects_bloom_upsample.metal",
+    "name": "frameData",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/screen_text.metal",
+    "name": "frame",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/screen_text.metal",
+    "name": "frame",
+    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/screen_text.metal",
+    "name": "instances",
+    "constant": "kBufferIndex_GlyphDrawCommands"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/sprites_to_screen.metal",
+    "name": "frame",
+    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/sprites_to_screen.metal",
+    "name": "instances",
+    "constant": "kBufferIndex_CompactedVoxelIndices"
+  }
+]
