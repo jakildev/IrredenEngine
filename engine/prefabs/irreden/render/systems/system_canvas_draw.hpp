@@ -11,6 +11,7 @@
 #include <irreden/render/components/component_canvas_draw_queue.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
+#include <irreden/render/gpu_stage_timing_observer.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/shader.hpp>
