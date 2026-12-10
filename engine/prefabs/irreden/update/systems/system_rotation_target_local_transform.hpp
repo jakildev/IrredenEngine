@@ -13,8 +13,7 @@
 //
 // Writes only the iterating entity's own C_LocalTransform and reads only its own
 // (const) C_RotationTarget — same shape as AUTO_SPIN_LOCAL_TRANSFORM, so
-// PARALLEL_FOR is safe. kEasingFunctions holds stateless lambdas, safe to call
-// from multiple threads at once.
+// Easing dispatch is immutable and safe to call concurrently.
 
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/update/components/component_rotation_target.hpp>
@@ -40,8 +39,8 @@ template <> struct System<ROTATION_TARGET_LOCAL_TRANSFORM> {
         const float t = range != 0.0f
             ? IRMath::clamp((target.input_ - target.inputMin_) / range, 0.0f, 1.0f)
             : 0.0f;
-        const float angle = target.minAngle_ + (target.maxAngle_ - target.minAngle_) *
-                                                   kEasingFunctions.at(target.easingFunction_)(t);
+        const float angle = target.minAngle_ +
+                            (target.maxAngle_ - target.minAngle_) * ease(target.easingFunction_, t);
         localXform.rotation_ = IRMath::quatAxisAngle(target.axis_, angle);
     }
 

@@ -10,8 +10,7 @@ using namespace IRComponents;
 namespace IRSystem {
 
 template <> struct System<GOTO_3D> {
-    // kEasingFunctions is a const global map of stateless lambdas — safe to
-    // call from multiple threads simultaneously.
+    // Easing dispatch is immutable and safe to call concurrently.
     static constexpr Concurrency kConcurrency = Concurrency::PARALLEL_FOR;
 
     void tick(C_LocalTransform &localXform, C_GotoEasing3D &gotoComp) {
@@ -21,9 +20,10 @@ template <> struct System<GOTO_3D> {
         localXform.translation_ = IRMath::mix(
             gotoComp.startPos_,
             gotoComp.endPos_,
-            kEasingFunctions.at(gotoComp.easingFunction_)(
+            ease(
+                gotoComp.easingFunction_,
                 static_cast<float>(gotoComp.currentFrame_) /
-                static_cast<float>(gotoComp.durationFrames_)
+                    static_cast<float>(gotoComp.durationFrames_)
             )
         );
         if (gotoComp.currentFrame_ >= gotoComp.durationFrames_) {

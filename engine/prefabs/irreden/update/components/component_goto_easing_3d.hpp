@@ -13,8 +13,8 @@ struct C_GotoEasing3D {
     IRMath::vec3 endPos_;
     int durationFrames_;
     int currentFrame_;
-    // Authored curve identity, resolved per tick by GOTO_3D via
-    // kEasingFunctions. Stored as the enum so the component stays
+    // Authored curve identity, resolved per tick by GOTO_3D via IRMath::ease.
+    // Stored as the enum so the component stays
     // trivially copyable and the curve survives a save/load round trip.
     IREasingFunctions easingFunction_ = IREasingFunctions::kLinearInterpolation;
     bool done_ = false;

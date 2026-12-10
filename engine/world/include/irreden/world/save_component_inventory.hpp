@@ -349,7 +349,7 @@ IR_SAVE_OPT_IN(IRComponents::C_Direction3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Magnitude, 1)
 IR_SAVE_OPT_IN(IRComponents::C_RotationMode, 1)
 // C_RotationTarget and C_GotoEasing3D store their easing as the
-// IREasingFunctions enum rather than a resolved GLMEasingFunction, so both
+// IREasingFunctions enum rather than a resolved callable, so both
 // are trivially copyable and take the raw-image arm — neither gets an
 // explicit SaveSerialize<C>.
 IR_SAVE_OPT_IN(IRComponents::C_RotationTarget, 1)

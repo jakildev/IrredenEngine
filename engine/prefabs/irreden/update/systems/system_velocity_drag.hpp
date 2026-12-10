@@ -37,7 +37,7 @@ template <> struct System<VELOCITY_DRAG> {
             drag.hoverElapsedSec_ += dt;
             const float blendDur = IRMath::max(drag.hoverBlendSeconds_, 0.001f);
             const float rawT = IRMath::clamp(drag.hoverElapsedSec_ / blendDur, 0.0f, 1.0f);
-            const float blend = kEasingFunctions.at(drag.hoverBlendEasing_)(rawT);
+            const float blend = ease(drag.hoverBlendEasing_, rawT);
 
             const float hoverVel = IRMath::sin(drag.hoverElapsedSec_ * drag.hoverOscSpeed_) *
                                    drag.hoverOscAmplitude_ * blend;

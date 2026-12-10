@@ -141,7 +141,7 @@ template <> struct System<ACTION_ANIMATION> {
             startDisp = anim.phaseStartOverride_;
         }
 
-        float eased = kEasingFunctions.at(phase.easingFunction_)(static_cast<float>(t));
+        float eased = ease(phase.easingFunction_, static_cast<float>(t));
         float displacement = IRMath::mix(startDisp, phase.endDisplacement_, eased);
 
         anim.currentDisplacement_ = displacement;

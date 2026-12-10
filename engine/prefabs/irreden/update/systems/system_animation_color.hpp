@@ -64,7 +64,7 @@ template <> struct System<ANIMATION_COLOR> {
                 if (track->mode_ == ANIM_COLOR_TRACK_HSV_OFFSET &&
                     anim.currentPhase_ < track->phaseCount_) {
                     const auto &pm = track->phaseMods_[anim.currentPhase_];
-                    float eased = kEasingFunctions.at(pm.easingFunction_)(static_cast<float>(t));
+                    float eased = ease(pm.easingFunction_, static_cast<float>(t));
                     ColorHSV offset = IRMath::lerpHSV(pm.startMod_, pm.endMod_, eased);
                     resultColor = IRMath::applyHSVOffset(colorState.baseColor_, offset);
                 } else if (track->mode_ == ANIM_COLOR_TRACK_HSV_OFFSET_STATE_BLEND) {
@@ -105,9 +105,7 @@ template <> struct System<ANIMATION_COLOR> {
                                 0.0,
                                 1.0
                             );
-                            float eased = kEasingFunctions.at(segment.easingFunction_)(
-                                static_cast<float>(localT)
-                            );
+                            float eased = ease(segment.easingFunction_, static_cast<float>(localT));
                             offset = IRMath::lerpHSV(segment.startMod_, segment.endMod_, eased);
                             activeSegmentFound = true;
                             break;
@@ -135,8 +133,7 @@ template <> struct System<ANIMATION_COLOR> {
                 } else {
                     if (anim.currentPhase_ < track->phaseCount_) {
                         const auto &pc = track->phaseColors_[anim.currentPhase_];
-                        float eased =
-                            kEasingFunctions.at(pc.easingFunction_)(static_cast<float>(t));
+                        float eased = ease(pc.easingFunction_, static_cast<float>(t));
                         Color trackColor = IRMath::lerpColor(pc.startColor_, pc.endColor_, eased);
 
                         switch (colorState.blendMode_) {

@@ -995,7 +995,7 @@ TEST_F(LuaWorldSnapshotTest, RoundTripsHeapOwningComponents) {
 }
 
 // C_GotoEasing3D and C_RotationTarget store the IREasingFunctions enum
-// instead of a resolved GLMEasingFunction, so the authored curve survives a
+// instead of a resolved callable, so the authored curve survives a
 // save/load. Both use non-default curves — kLinearInterpolation is the
 // constructor default, so a reader that substituted it would fail here.
 //
@@ -1059,7 +1059,8 @@ TEST_F(LuaWorldSnapshotTest, RoundTripsEasingComponentsAndKeepsTheCurveLive) {
     const IRMath::vec3 expectedTranslation = IRMath::mix(
         start,
         end,
-        IRMath::kEasingFunctions.at(IRMath::kBounceEaseOut)(
+        IRMath::ease(
+            IRMath::kBounceEaseOut,
             static_cast<float>(tickedFrame) / static_cast<float>(durationFrames)
         )
     );
