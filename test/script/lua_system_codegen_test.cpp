@@ -72,6 +72,19 @@ TEST_F(LuaSystemCodegenTest, MovePositionByVelocityRoundTrip) {
     EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(e).y_, 22.0f);
 }
 
+TEST_F(LuaSystemCodegenTest, EmptyComponentsUsesReadsAsMatchedSet) {
+    using IRComponents::C_CodegenSysPos;
+
+    IREntity::createEntity(C_CodegenSysPos(3.0f, 4.0f));
+    const IRSystem::SystemId sys = IRScript::CodegenRegistry::createSystem_CodegenReadsOnly();
+    const IRSystem::SystemAccess &access = m_system_manager.getSystemAccess(sys);
+    EXPECT_TRUE(access.readsType<C_CodegenSysPos>());
+    EXPECT_FALSE(access.writesType<C_CodegenSysPos>());
+
+    m_system_manager.executeSystem(sys);
+    EXPECT_STREQ(m_system_manager.getSystemName(sys).c_str(), "CodegenReadsOnly");
+}
+
 // ---- Math intrinsic via the whitelist ------------------------------------
 //
 // Asserts that `math.sin(...)` is routed through `IRMath::sin` (i.e. the
@@ -198,6 +211,7 @@ TEST_F(LuaSystemCodegenTest, RegistryReturnsAllCodegenSystemIds) {
     EXPECT_NE(ids.CodegenParallelInc, ids.CodegenReadAfterWrite);
     EXPECT_NE(ids.CodegenReadAfterWrite, ids.CodegenForNumericBackEdge);
     EXPECT_NE(ids.CodegenForNumericBackEdge, ids.CodegenRenderGlue);
+    EXPECT_NE(ids.CodegenRenderGlue, ids.CodegenReadsOnly);
 }
 
 // ---- `reads` lowers to a const pack entry --------------------------------

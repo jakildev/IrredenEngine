@@ -9,7 +9,7 @@
 -- fixtures can coexist in the same test binary without colliding on Lua
 -- name registration.
 
-IRComponent.register('CodegenSysPos', {
+local CodegenSysPosHandle = IRComponent.register('CodegenSysPos', {
     x = { type = 'float', default = 0 },
     y = { type = 'float', default = 0 },
 })
@@ -37,7 +37,7 @@ IRComponent.register('CodegenSysBody', {
 -- a per-archetype tick body that walks the column vectors directly.
 IRSystem.registerSystem({
     name = 'CodegenMove',
-    components = { 'CodegenSysPos', 'CodegenSysVel' },
+    components = { CodegenSysPosHandle, 'CodegenSysVel' },
     tick = function(arch)
         for i = 0, arch.length - 1 do
             local pos = arch.CodegenSysPos:at(i)
@@ -208,6 +208,20 @@ IRSystem.registerSystem({
             local vel = arch.CodegenSysVel:at(i)
             arch.CodegenSysPos:setAt(i,
                 CodegenSysPos.new(pos.x + vel.x, pos.y))
+        end
+    end,
+})
+
+-- An empty write set is valid: reads may supply the entire matched archetype.
+IRSystem.registerSystem({
+    name = 'CodegenReadsOnly',
+    components = {},
+    reads = { CodegenSysPosHandle },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local pos = arch.CodegenSysPos:at(i)
+            local observed = pos.x
+            observed = observed + 1
         end
     end,
 })

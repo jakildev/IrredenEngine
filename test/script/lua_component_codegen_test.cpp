@@ -60,6 +60,37 @@ class LuaComponentCodegenTest : public testing::Test {
     IREntity::EntityManager m_entity_manager;
 };
 
+struct CodegenRunResult {
+    int status_;
+    std::string output_;
+    std::filesystem::path outputPath_;
+};
+
+CodegenRunResult runCodegenSource(const std::string &stem, const std::string &source) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path();
+    const std::filesystem::path sourcePath = dir / (stem + ".lua");
+    const std::filesystem::path outputPath = dir / (stem + ".hpp");
+    std::filesystem::remove(outputPath);
+    {
+        std::ofstream sourceFile{sourcePath};
+        sourceFile << source;
+    }
+    const std::string command = std::string{IR_LUA_CODEGEN_BINARY} + " --out " +
+                                outputPath.string() + " " + sourcePath.string() + " 2>&1";
+    FILE *pipe = ir_popen(command.c_str(), "r");
+    if (pipe == nullptr) {
+        return {-1, "failed to spawn ir_lua_codegen", outputPath};
+    }
+    std::string output;
+    char buffer[256];
+    while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+        output += buffer;
+    }
+    const int status = ir_pclose(pipe);
+    std::filesystem::remove(sourcePath);
+    return {status, output, outputPath};
+}
+
 // ---- Type inference (compile-time + default value checks) ------------------
 
 TEST_F(LuaComponentCodegenTest, IntegerDefaultsInferAsInt32) {
@@ -96,6 +127,14 @@ TEST_F(LuaComponentCodegenTest, ExplicitTypeFormForcesFloatOverIntegerDefault) {
     static_assert(std::is_same_v<decltype(IRComponents::C_CodegenHpForced::current_), float>);
     IRComponents::C_CodegenHpForced f;
     EXPECT_FLOAT_EQ(f.current_, 100.0f);
+}
+
+TEST_F(LuaComponentCodegenTest, IntegerAndBooleanAliasesEmitNativeFields) {
+    static_assert(std::is_same_v<decltype(IRComponents::C_CodegenAliases::count_), std::int32_t>);
+    static_assert(std::is_same_v<decltype(IRComponents::C_CodegenAliases::enabled_), bool>);
+    const IRComponents::C_CodegenAliases aliases;
+    EXPECT_EQ(aliases.count_, 17);
+    EXPECT_TRUE(aliases.enabled_);
 }
 
 // ---- Packed vec3 / ivec3 field kinds ----------------------------------
@@ -495,6 +534,44 @@ TEST(LuaComponentCodegenSchemaError, ExplicitInt32OverflowRaisesError) {
         << "expected 'out of int32 range' diagnostic; got: " << output;
     EXPECT_FALSE(std::filesystem::exists(outPath))
         << "codegen tool should not write output on schema error";
+}
+
+TEST(LuaComponentCodegenSchemaError, ShortFormInt32OverflowRaisesError) {
+    const CodegenRunResult result = runCodegenSource(
+        "ir_lua_codegen_short_overflow",
+        "IRComponent.register('Overflow', { value = 2147483648 })\n"
+    );
+    EXPECT_NE(result.status_, 0) << result.output_;
+    EXPECT_NE(result.output_.find("out of int32 range"), std::string::npos) << result.output_;
+    EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
+}
+
+TEST(LuaComponentCodegenSchemaError, RecognizedRuntimeOnlyTagsReportEvalOnly) {
+    for (const std::string &tag : {"vec4", "quat", "table", "function"}) {
+        const CodegenRunResult result = runCodegenSource(
+            "ir_lua_codegen_eval_only_" + tag,
+            "IRComponent.register('EvalOnly', { payload = { type = '" + tag + "' } })\n"
+        );
+        EXPECT_NE(result.status_, 0) << tag << ": " << result.output_;
+        EXPECT_NE(result.output_.find("payload"), std::string::npos)
+            << tag << ": " << result.output_;
+        EXPECT_NE(result.output_.find("EVAL-only"), std::string::npos)
+            << tag << ": " << result.output_;
+        EXPECT_EQ(result.output_.find("unknown type"), std::string::npos)
+            << tag << ": " << result.output_;
+        EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
+    }
+}
+
+TEST(LuaComponentCodegenSchemaError, UnknownTagStillReportsUnknown) {
+    const CodegenRunResult result = runCodegenSource(
+        "ir_lua_codegen_unknown_tag",
+        "IRComponent.register('Unknown', { payload = { type = 'matrix' } })\n"
+    );
+    EXPECT_NE(result.status_, 0) << result.output_;
+    EXPECT_NE(result.output_.find("payload"), std::string::npos) << result.output_;
+    EXPECT_NE(result.output_.find("unknown type tag"), std::string::npos) << result.output_;
+    EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
 }
 
 // The codegen IREnum shim validates member lists at build time. A

@@ -108,6 +108,57 @@ TEST_F(LuaComponentTest, ExplicitTypeFormForcesFloatOverIntegerDefault) {
     EXPECT_EQ(result.get<std::string>(), "float");
 }
 
+TEST_F(LuaComponentTest, IntegerAndBooleanAliasesMatchCanonicalTags) {
+    auto result = m_lua.lua().safe_script(
+        "local C = IRComponent.register('Aliases', {\n"
+        "    count = { type = 'integer', default = 17 },\n"
+        "    enabled = { type = 'boolean', default = true },\n"
+        "})\n"
+        "return C.fields.count.type, C.fields.enabled.type"
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    auto [count, enabled] = result.get<std::tuple<std::string, std::string>>();
+    EXPECT_EQ(count, "int32");
+    EXPECT_EQ(enabled, "bool");
+}
+
+TEST_F(LuaComponentTest, IntegerOverflowFailsInShortAndExplicitForms) {
+    for (const char *schema :
+         {"{ value = 2147483648 }", "{ value = { type = 'integer', default = 2147483648 } }"}) {
+        auto result = m_lua.lua().safe_script(
+            std::string{"IRComponent.register('Overflow', "} + schema + ")",
+            sol::script_pass_on_error
+        );
+        ASSERT_FALSE(result.valid());
+        EXPECT_NE(
+            std::string{sol::error{result}.what()}.find("out of int32 range"),
+            std::string::npos
+        );
+    }
+}
+
+TEST_F(LuaComponentTest, WrongTypedExplicitDefaultsKeepTypeSpecificFallbacks) {
+    auto result = m_lua.lua().safe_script(
+        "local C = IRComponent.register('Fallbacks', {\n"
+        "    count = { type = 'integer', default = 'wrong' },\n"
+        "    enabled = { type = 'boolean', default = 9 },\n"
+        "})\n"
+        "return C.componentId"
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    const auto componentId = result.get<IREntity::ComponentId>();
+    const auto entity = IREntity::createEntity();
+    m_entity_manager.addComponentDynamic(entity, componentId);
+    auto [data, row] = m_entity_manager.getComponentDataAndRow(entity, componentId);
+    const auto *typed = static_cast<const IRScript::IComponentDataLuaTyped *>(data);
+    const int countIndex = typed->findFieldIndex("count");
+    const int enabledIndex = typed->findFieldIndex("enabled");
+    ASSERT_GE(countIndex, 0);
+    ASSERT_GE(enabledIndex, 0);
+    EXPECT_EQ(std::get<std::vector<std::int32_t>>(typed->columnAt(countIndex))[row], 0);
+    EXPECT_EQ(std::get<std::vector<std::uint8_t>>(typed->columnAt(enabledIndex))[row], 0);
+}
+
 TEST_F(LuaComponentTest, ExplicitTableFormAcceptsOpaqueTablePayload) {
     auto &lua = m_lua.lua();
     auto result = lua.safe_script(
@@ -141,16 +192,14 @@ TEST_F(LuaComponentTest, UnknownExplicitTypeTagFailsWithFieldName) {
     sol::error err = result;
     const std::string msg = err.what();
     EXPECT_NE(msg.find("weirdField"), std::string::npos);
-    // 'quat'/'quaternion'/'vec4' are now valid tags — 'mat4' keeps this
-    // exercising the unknown-tag error path.
+    // 'quat'/'quaternion'/'vec4' are valid aliases; 'mat4' exercises the
+    // unknown-tag error path.
     EXPECT_NE(msg.find("mat4"), std::string::npos);
 }
 
-// Short-form default is a vec3 USERDATA, not a table — `buildFieldSchema`
-// must route it through `inferTypeFromDefault` (the documented short-form
-// path for a registered vec3/ivec3/vec4 usertype), not mistake it for the
-// explicit `{ type = ..., default = ... }` table form. `raw.is<sol::table>()`
-// reads TRUE for userdata, so the guard must discriminate with `get_type()`.
+// A registered math userdata in short form must remain distinct from the
+// explicit `{ type = ..., default = ... }` table form. Sol can report userdata
+// as table-compatible, so schema parsing must discriminate with `get_type()`.
 //
 TEST_F(LuaComponentTest, Vec3ShortFormUserdataDefaultInfersVec3Type) {
     auto &lua = m_lua.lua();
@@ -171,6 +220,27 @@ TEST_F(LuaComponentTest, Vec3ShortFormUserdataDefaultInfersVec3Type) {
     );
     ASSERT_TRUE(result.valid()) << sol::error{result}.what();
     EXPECT_EQ(result.get<std::string>(), "vec3");
+}
+
+TEST_F(LuaComponentTest, Ivec3AndVec4ShortFormUserdataDefaultsInferPackedTypes) {
+    auto &lua = m_lua.lua();
+    lua.new_usertype<IRMath::ivec3>("ivec3", sol::constructors<IRMath::ivec3(int, int, int)>());
+    lua.new_usertype<IRMath::vec4>(
+        "vec4",
+        sol::constructors<IRMath::vec4(float, float, float, float)>()
+    );
+    auto result = lua.safe_script(
+        "local C = IRComponent.register('PackedShortForm', {\n"
+        "    cell = ivec3.new(1, 2, 3),\n"
+        "    rotation = vec4.new(0, 0, 0, 1),\n"
+        "})\n"
+        "return C.fields.cell.type, C.fields.rotation.type",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    auto [cell, rotation] = result.get<std::tuple<std::string, std::string>>();
+    EXPECT_EQ(cell, "ivec3");
+    EXPECT_EQ(rotation, "vec4");
 }
 
 // ---- Identity rule ---------------------------------------------------------

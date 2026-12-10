@@ -28,6 +28,7 @@
 #include "system_dsl.hpp"
 
 #include <irreden/ir_args.hpp>
+#include <irreden/script/lua_ecs_schema.hpp>
 #include <irreden/script/lua_enum_def.hpp>
 
 #include <algorithm>
@@ -37,7 +38,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
-#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -59,8 +59,13 @@ struct Field {
     // codegen tool links only sol2 + Lua (no engine math); the generated
     // header — which DOES include <irreden/ir_math.hpp> — spells the value as
     // an `IRMath::vec3{...}` / `IRMath::ivec3{...}` literal (renderDefaultLiteral).
-    std::variant<std::int32_t, float, bool, std::string, std::array<float, 3>,
-                 std::array<std::int32_t, 3>>
+    std::variant<
+        std::int32_t,
+        float,
+        bool,
+        std::string,
+        std::array<float, 3>,
+        std::array<std::int32_t, 3>>
         default_;
 };
 
@@ -96,19 +101,29 @@ std::string escapeStringLiteral(std::string_view s) {
     out.push_back('"');
     for (char c : s) {
         switch (c) {
-            case '\\': out += "\\\\"; break;
-            case '"': out += "\\\""; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof(buf), "\\x%02x", c);
-                    out += buf;
-                } else {
-                    out.push_back(c);
-                }
+        case '\\':
+            out += "\\\\";
+            break;
+        case '"':
+            out += "\\\"";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\x%02x", c);
+                out += buf;
+            } else {
+                out.push_back(c);
+            }
         }
     }
     out.push_back('"');
@@ -150,8 +165,8 @@ std::string deriveRunId(std::string_view outPath) {
     std::string id;
     id.reserve(stem.size() + 4);
     for (char c : stem) {
-        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                        || (c >= '0' && c <= '9') || c == '_';
+        const bool ok =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
         id.push_back(ok ? c : '_');
     }
     if (id.empty()) {
@@ -183,14 +198,16 @@ std::string deriveClaimsCppPath(std::string_view outPath) {
 // qualified or punctuated value would surface as a syntax error in generated
 // code rather than as a diagnostic naming the flag.
 bool isIdentifier(std::string_view s) {
-    if (s.empty()) return false;
+    if (s.empty())
+        return false;
     if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z') || s[0] == '_')) {
         return false;
     }
     for (char c : s.substr(1)) {
-        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                        || (c >= '0' && c <= '9') || c == '_';
-        if (!ok) return false;
+        const bool ok =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        if (!ok)
+            return false;
     }
     return true;
 }
@@ -212,23 +229,41 @@ bool isReservedKeyword(std::string_view s) {
     // special meaning (`final`, `override`, `import`, `module`) are contextual,
     // not reserved, so they are legal here and deliberately absent.
     static constexpr std::string_view kKeywords[] = {
-        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor",
-        "bool", "break", "case", "catch", "char", "char16_t", "char32_t",
-        "char8_t", "class", "co_await", "co_return", "co_yield", "compl",
-        "concept", "const", "const_cast", "consteval", "constexpr", "constinit",
-        "continue", "decltype", "default", "delete", "do", "double",
-        "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false",
-        "float", "for", "friend", "goto", "if", "inline", "int", "long",
-        "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr",
-        "operator", "or", "or_eq", "private", "protected", "public",
-        "register", "reinterpret_cast", "requires", "return", "short", "signed",
-        "sizeof", "static", "static_assert", "static_cast", "struct", "switch",
-        "template", "this", "thread_local", "throw", "true", "try", "typedef",
-        "typeid", "typename", "union", "unsigned", "using", "virtual", "void",
-        "volatile", "wchar_t", "while", "xor", "xor_eq",
+        "alignas",       "alignof",     "and",
+        "and_eq",        "asm",         "auto",
+        "bitand",        "bitor",       "bool",
+        "break",         "case",        "catch",
+        "char",          "char16_t",    "char32_t",
+        "char8_t",       "class",       "co_await",
+        "co_return",     "co_yield",    "compl",
+        "concept",       "const",       "const_cast",
+        "consteval",     "constexpr",   "constinit",
+        "continue",      "decltype",    "default",
+        "delete",        "do",          "double",
+        "dynamic_cast",  "else",        "enum",
+        "explicit",      "export",      "extern",
+        "false",         "float",       "for",
+        "friend",        "goto",        "if",
+        "inline",        "int",         "long",
+        "mutable",       "namespace",   "new",
+        "noexcept",      "not",         "not_eq",
+        "nullptr",       "operator",    "or",
+        "or_eq",         "private",     "protected",
+        "public",        "register",    "reinterpret_cast",
+        "requires",      "return",      "short",
+        "signed",        "sizeof",      "static",
+        "static_assert", "static_cast", "struct",
+        "switch",        "template",    "this",
+        "thread_local",  "throw",       "true",
+        "try",           "typedef",     "typeid",
+        "typename",      "union",       "unsigned",
+        "using",         "virtual",     "void",
+        "volatile",      "wchar_t",     "while",
+        "xor",           "xor_eq",
     };
     for (std::string_view kw : kKeywords) {
-        if (kw == s) return true;
+        if (kw == s)
+            return true;
     }
     return false;
 }
@@ -253,8 +288,8 @@ void emitAttachFieldRead(std::ostream &os, const Field &f, const char *indent) {
         return;
     }
     const std::string cppType = cppTypeForFieldType(f.type_);
-    os << indent << "if (sol::optional<" << cppType << "> v = fields->get<sol::optional<"
-       << cppType << ">>(" << key << ")) {\n";
+    os << indent << "if (sol::optional<" << cppType << "> v = fields->get<sol::optional<" << cppType
+       << ">>(" << key << ")) {\n";
     os << indent << "    value." << f.name_ << "_ = *v;\n";
     os << indent << "}\n";
 }
@@ -276,110 +311,26 @@ std::string renderFloatLiteral(float v) {
 
 std::string renderDefaultLiteral(const Field &f) {
     switch (f.type_) {
-        case FieldType::INT32: return std::to_string(std::get<std::int32_t>(f.default_));
-        case FieldType::FLOAT: return renderFloatLiteral(std::get<float>(f.default_));
-        case FieldType::BOOL: return std::get<bool>(f.default_) ? "true" : "false";
-        case FieldType::STRING: return escapeStringLiteral(std::get<std::string>(f.default_));
-        case FieldType::VEC3: {
-            const auto &v = std::get<std::array<float, 3>>(f.default_);
-            return "IRMath::vec3{" + renderFloatLiteral(v[0]) + ", " + renderFloatLiteral(v[1]) +
-                   ", " + renderFloatLiteral(v[2]) + "}";
-        }
-        case FieldType::IVEC3: {
-            const auto &v = std::get<std::array<std::int32_t, 3>>(f.default_);
-            return "IRMath::ivec3{" + std::to_string(v[0]) + ", " + std::to_string(v[1]) + ", " +
-                   std::to_string(v[2]) + "}";
-        }
+    case FieldType::INT32:
+        return std::to_string(std::get<std::int32_t>(f.default_));
+    case FieldType::FLOAT:
+        return renderFloatLiteral(std::get<float>(f.default_));
+    case FieldType::BOOL:
+        return std::get<bool>(f.default_) ? "true" : "false";
+    case FieldType::STRING:
+        return escapeStringLiteral(std::get<std::string>(f.default_));
+    case FieldType::VEC3: {
+        const auto &v = std::get<std::array<float, 3>>(f.default_);
+        return "IRMath::vec3{" + renderFloatLiteral(v[0]) + ", " + renderFloatLiteral(v[1]) + ", " +
+               renderFloatLiteral(v[2]) + "}";
+    }
+    case FieldType::IVEC3: {
+        const auto &v = std::get<std::array<std::int32_t, 3>>(f.default_);
+        return "IRMath::ivec3{" + std::to_string(v[0]) + ", " + std::to_string(v[1]) + ", " +
+               std::to_string(v[2]) + "}";
+    }
     }
     return "/*unknown*/";
-}
-
-// Map a Lua value to a (FieldType, default) pair via the same inference
-// rules as IComponentDataLuaTyped: integer literals → int32, float
-// literals → float, string → std::string, bool → bool. Anything else
-// triggers a clear schema error pointing at component/field.
-Field inferFromShortValue(
-    sol::this_state ts,
-    const std::string &componentName,
-    const std::string &fieldName,
-    const sol::object &value
-) {
-    Field f;
-    f.name_ = fieldName;
-    if (value.is<sol::nil_t>()) {
-        schemaError(
-            ts,
-            "lua_codegen: field '" + componentName + "." + fieldName + "' has nil default"
-        );
-    }
-    if (value.is<bool>() && value.get_type() == sol::type::boolean) {
-        f.type_ = FieldType::BOOL;
-        f.default_ = value.as<bool>();
-        return f;
-    }
-    if (value.get_type() == sol::type::number) {
-        // Lua 5.4 distinguishes integer/float subtypes; sol2's typed get
-        // collapses them. Push the value back onto the stack so we can
-        // call lua_isinteger, which is the authoritative subtype check.
-        // (A C++-side round-trip can't distinguish `0` from `0.0` because
-        // both round-trip cleanly through int64.)
-        //
-        // LuaJIT compat caveat: sol2's compat-5.3 shim implements
-        // lua_isinteger as `lua_tointeger(x) == lua_tonumber(x)`, which
-        // returns true for ANY whole-number float (e.g. `0.0`, `1.0`).
-        // This means a float default like `0.0` is misidentified as int32.
-        // Workaround: use a non-whole-number float literal (e.g. `0.5`) for
-        // fields that must be inferred as float, or use the explicit
-        // `{ type = "float", default = 0 }` form for zero/whole-number
-        // float defaults.
-        lua_State *L = ts;
-        sol::stack::push(L, value);
-        const bool isInt = lua_isinteger(L, -1) != 0;
-        lua_pop(L, 1);
-        if (isInt) {
-            const std::int64_t asInt = value.as<std::int64_t>();
-            if (asInt < std::numeric_limits<std::int32_t>::min() ||
-                asInt > std::numeric_limits<std::int32_t>::max()) {
-                schemaError(
-                    ts,
-                    "lua_codegen: field '" + componentName + "." + fieldName +
-                        "' integer default is out of int32 range"
-                );
-            }
-            f.type_ = FieldType::INT32;
-            f.default_ = static_cast<std::int32_t>(asInt);
-        } else {
-            f.type_ = FieldType::FLOAT;
-            f.default_ = static_cast<float>(value.as<double>());
-        }
-        return f;
-    }
-    if (value.get_type() == sol::type::string) {
-        f.type_ = FieldType::STRING;
-        f.default_ = value.as<std::string>();
-        return f;
-    }
-    if (value.get_type() == sol::type::table) {
-        schemaError(
-            ts,
-            "lua_codegen: field '" + componentName + "." + fieldName +
-                "' uses nested-table short form. Use the explicit "
-                "{ type = '...', default = ... } form, or move this "
-                "component to EVAL mode (table fields are EVAL-only)."
-        );
-    }
-    if (value.get_type() == sol::type::function) {
-        schemaError(
-            ts,
-            "lua_codegen: field '" + componentName + "." + fieldName +
-                "' is a function. Function fields are EVAL-only."
-        );
-    }
-    schemaError(
-        ts,
-        "lua_codegen: field '" + componentName + "." + fieldName +
-            "' has unsupported default type."
-    );
 }
 
 // Read a vec3 / ivec3 `{ x, y, z }` (or positional `{1, 2, 3}`) default table
@@ -387,23 +338,9 @@ Field inferFromShortValue(
 // keys, matching vec3FromLua / ivec3FromLua on the EVAL side. `T` is `float`
 // for vec3 and `std::int32_t` for ivec3 (the int cast truncates toward zero,
 // same as a C++ `static_cast<int>`).
-template <typename T>
-std::array<T, 3> readVec3Default(
-    sol::this_state ts,
-    const std::string &componentName,
-    const std::string &fieldName,
-    const sol::object &def,
-    const char *typeName
-) {
-    if (def.is<sol::nil_t>()) {
-        return {T{}, T{}, T{}};
-    }
+template <typename T> std::array<T, 3> readVec3Default(const sol::object &def) {
     if (def.get_type() != sol::type::table) {
-        schemaError(
-            ts,
-            "lua_codegen: field '" + componentName + "." + fieldName + "' " + typeName +
-                " default must be an { x, y, z } table"
-        );
+        return {T{}, T{}, T{}};
     }
     sol::table t = def.as<sol::table>();
     auto pick = [&](const char *key, int idx) -> T {
@@ -419,94 +356,50 @@ std::array<T, 3> readVec3Default(
     return {pick("x", 1), pick("y", 2), pick("z", 3)};
 }
 
-Field inferFromExplicitTable(
+Field convertParsedField(
     sol::this_state ts,
     const std::string &componentName,
-    const std::string &fieldName,
-    const sol::table &spec
+    const IRScript::LuaEcsSchema::Field &parsed
 ) {
     Field f;
-    f.name_ = fieldName;
-    sol::optional<std::string> typeOpt = spec["type"];
-    if (!typeOpt) {
-        schemaError(
-            ts,
-            "lua_codegen: field '" + componentName + "." + fieldName +
-                "' uses table form but no 'type' key"
-        );
-    }
-    const std::string typeStr = *typeOpt;
-    sol::object defaultVal = spec["default"];
-
-    if (typeStr == "int32") {
+    f.name_ = parsed.name_;
+    const sol::object &defaultVal = parsed.default_;
+    if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::INT32) {
         f.type_ = FieldType::INT32;
-        if (defaultVal.is<sol::nil_t>()) {
-            f.default_ = std::int32_t{0};
-        } else {
-            // Mirror inferFromShortValue's int32 overflow guard so the explicit
-            // form errors at codegen time instead of silently wrapping —
-            // `{ type = 'int32', default = 2147483648 }` should fail the same
-            // way `current = 2147483648` does in the short form.
-            const std::int64_t asInt = defaultVal.as<std::int64_t>();
-            if (asInt < std::numeric_limits<std::int32_t>::min() ||
-                asInt > std::numeric_limits<std::int32_t>::max()) {
-                schemaError(
-                    ts,
-                    "lua_codegen: field '" + componentName + "." + fieldName +
-                        "' integer default is out of int32 range"
-                );
-            }
-            f.default_ = static_cast<std::int32_t>(asInt);
-        }
-    } else if (typeStr == "float") {
+        f.default_ = defaultVal.get_type() == sol::type::number
+                         ? static_cast<std::int32_t>(defaultVal.as<std::int64_t>())
+                         : std::int32_t{0};
+    } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::FLOAT) {
         f.type_ = FieldType::FLOAT;
-        if (defaultVal.is<sol::nil_t>()) {
-            f.default_ = 0.0f;
-        } else {
-            f.default_ = static_cast<float>(defaultVal.as<double>());
-        }
-    } else if (typeStr == "bool") {
+        f.default_ = defaultVal.get_type() == sol::type::number
+                         ? static_cast<float>(defaultVal.as<double>())
+                         : 0.0f;
+    } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::BOOL) {
         f.type_ = FieldType::BOOL;
-        if (defaultVal.is<sol::nil_t>()) {
-            f.default_ = false;
-        } else {
-            f.default_ = defaultVal.as<bool>();
-        }
-    } else if (typeStr == "string") {
+        f.default_ = defaultVal.get_type() == sol::type::boolean && defaultVal.as<bool>();
+    } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::STRING) {
         f.type_ = FieldType::STRING;
-        if (defaultVal.is<sol::nil_t>()) {
-            f.default_ = std::string{};
-        } else {
-            f.default_ = defaultVal.as<std::string>();
-        }
-    } else if (typeStr == "vec3") {
+        f.default_ = defaultVal.get_type() == sol::type::string ? defaultVal.as<std::string>()
+                                                                : std::string{};
+    } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::VEC3) {
         f.type_ = FieldType::VEC3;
-        f.default_ = readVec3Default<float>(ts, componentName, fieldName, defaultVal, "vec3");
-    } else if (typeStr == "ivec3") {
+        f.default_ = readVec3Default<float>(defaultVal);
+    } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::IVEC3) {
         f.type_ = FieldType::IVEC3;
-        f.default_ =
-            readVec3Default<std::int32_t>(ts, componentName, fieldName, defaultVal, "ivec3");
-    } else if (typeStr == "table" || typeStr == "function") {
-        schemaError(
-            ts,
-            "lua_codegen: field '" + componentName + "." + fieldName + "' has type '" +
-                typeStr + "' which is EVAL-only (not supported in CODEGEN)"
-        );
+        f.default_ = readVec3Default<std::int32_t>(defaultVal);
     } else {
         schemaError(
             ts,
-            "lua_codegen: field '" + componentName + "." + fieldName + "' has unknown type '" +
-                typeStr + "'. Allowed: int32, float, bool, string, vec3, ivec3."
+            "lua_codegen: field '" + componentName + "." + parsed.name_ + "' has type '" +
+                IRScript::LuaEcsSchema::fieldKindName(parsed.kind_) +
+                "' which is EVAL-only (not supported in CODEGEN)"
         );
     }
     return f;
 }
 
 void registerComponentCb(
-    sol::this_state ts,
-    Capture &cap,
-    const std::string &name,
-    const sol::table &schema
+    sol::this_state ts, Capture &cap, const std::string &name, const sol::table &schema
 ) {
     for (const auto &existing : cap.components_) {
         if (existing.name_ == name) {
@@ -517,76 +410,28 @@ void registerComponentCb(
             );
         }
     }
+    const auto parsedFields = IRScript::LuaEcsSchema::parseComponentFields(
+        name,
+        schema,
+        [](const sol::object &) -> std::optional<IRScript::LuaEcsSchema::FieldKind> {
+            return std::nullopt;
+        },
+        [ts](const std::string &message) { schemaError(ts, "lua_codegen: " + message); }
+    );
     Component comp;
     comp.name_ = name;
     comp.sourceFile_ = cap.currentSource_;
-    schema.for_each([&](const sol::object &key, const sol::object &value) {
-        if (!key.is<std::string>()) {
-            schemaError(
-                ts,
-                "lua_codegen: component '" + name + "' has a non-string field key"
-            );
-        }
-        const std::string fieldName = key.as<std::string>();
-        if (value.get_type() == sol::type::table) {
-            const sol::table tbl = value.as<sol::table>();
-            sol::object typeKey = tbl["type"];
-            if (typeKey.is<std::string>()) {
-                comp.fields_.push_back(
-                    inferFromExplicitTable(ts, name, fieldName, tbl)
-                );
-                return;
-            }
-            // Bare nested table → schema error.
-            comp.fields_.push_back(inferFromShortValue(ts, name, fieldName, value));
-            return;
-        }
-        comp.fields_.push_back(inferFromShortValue(ts, name, fieldName, value));
-    });
+    comp.fields_.reserve(parsedFields.size());
+    for (const IRScript::LuaEcsSchema::Field &field : parsedFields) {
+        comp.fields_.push_back(convertParsedField(ts, name, field));
+    }
     // Lua hash-table iteration order is implementation-defined and not
     // stable across runs. Sort fields alphabetically by name so the
     // generated struct has a deterministic field/constructor order.
-    std::sort(
-        comp.fields_.begin(),
-        comp.fields_.end(),
-        [](const Field &a, const Field &b) { return a.name_ < b.name_; }
-    );
+    std::sort(comp.fields_.begin(), comp.fields_.end(), [](const Field &a, const Field &b) {
+        return a.name_ < b.name_;
+    });
     cap.components_.push_back(std::move(comp));
-}
-
-// Read a Lua array (`{ "A", "B", ... }`) of strings into a std::vector. Raises
-// a Lua error if any entry is not a string. Returns an empty vector if the
-// table is missing or not a table.
-std::vector<std::string> readStringArray(
-    sol::this_state ts,
-    const sol::object &val,
-    const std::string &systemName,
-    const std::string &fieldName
-) {
-    std::vector<std::string> out;
-    if (val.is<sol::nil_t>()) return out;
-    if (val.get_type() != sol::type::table) {
-        schemaError(
-            ts,
-            "lua_codegen: system '" + systemName + "' field '" + fieldName +
-                "' must be a table of component names"
-        );
-    }
-    sol::table tbl = val.as<sol::table>();
-    const std::size_t n = tbl.size();
-    out.reserve(n);
-    for (std::size_t i = 1; i <= n; ++i) {
-        sol::object entry = tbl[i];
-        if (entry.get_type() != sol::type::string) {
-            schemaError(
-                ts,
-                "lua_codegen: system '" + systemName + "' field '" + fieldName +
-                    "' entry #" + std::to_string(i) + " is not a string"
-            );
-        }
-        out.push_back(entry.as<std::string>());
-    }
-    return out;
 }
 
 // Push the tick function onto the Lua stack and ask `lua_getinfo` for the
@@ -619,131 +464,58 @@ void captureTickSource(
 // to writeOutput so the full component registry is available when the
 // systems emitter validates `components = {...}` entries.
 void registerSystemCb(
-    sol::this_state ts,
-    Capture &cap,
-    IRLuaCodegen::SystemMode defaultMode,
-    const sol::table &schema
+    sol::this_state ts, Capture &cap, IRLuaCodegen::SystemMode defaultMode, const sol::table &schema
 ) {
-    sol::optional<std::string> nameOpt = schema["name"];
-    if (!nameOpt) {
-        schemaError(ts, "lua_codegen: IRSystem.registerSystem requires 'name' field");
-    }
-    const std::string name = *nameOpt;
+    const IRScript::LuaEcsSchema::SystemSpec spec =
+        IRScript::LuaEcsSchema::parseSystemSpec(schema, [ts](const std::string &message) {
+            schemaError(ts, "lua_codegen: " + message);
+        });
+    const std::string &name = spec.name_;
 
-    // Per-system mode override. Absent → use codegen-tool's default mode
-    // (set via --default-mode flag, threaded from the creation's
-    // IR_LUA_ECS_DEFAULT_MODE CMake cache variable). Unknown values are
-    // codegen-time errors ("mode = 'potato'" must surface, not silently
-    // fall back).
     IRLuaCodegen::SystemMode resolvedMode = defaultMode;
-    sol::object modeVal = schema["mode"];
-    if (!modeVal.is<sol::nil_t>()) {
-        if (modeVal.get_type() != sol::type::string) {
-            schemaError(
-                ts,
-                "lua_codegen: system '" + name + "' field 'mode' must be a string "
-                "(\"codegen\" or \"eval\")"
-            );
-        }
-        const std::string modeStr = modeVal.as<std::string>();
-        if (modeStr == "codegen") {
-            resolvedMode = IRLuaCodegen::SystemMode::CODEGEN;
-        } else if (modeStr == "eval") {
-            resolvedMode = IRLuaCodegen::SystemMode::EVAL;
-        } else {
-            schemaError(
-                ts,
-                "lua_codegen: system '" + name + "' has unknown mode '" + modeStr +
-                    "'. Allowed: \"codegen\" (default), \"eval\"."
-            );
-        }
+    if (spec.mode_ == IRScript::LuaEcsSchema::SystemMode::CODEGEN) {
+        resolvedMode = IRLuaCodegen::SystemMode::CODEGEN;
+    } else if (spec.mode_ == IRScript::LuaEcsSchema::SystemMode::EVAL) {
+        resolvedMode = IRLuaCodegen::SystemMode::EVAL;
     }
 
-    sol::object compsVal = schema["components"];
-    if (compsVal.is<sol::nil_t>()) {
-        schemaError(
-            ts, "lua_codegen: system '" + name + "' missing required 'components' field"
-        );
+    std::vector<std::string> components;
+    components.reserve(spec.components_.size() + spec.reads_.size());
+    for (const IRScript::LuaEcsSchema::ComponentReference &reference : spec.components_) {
+        components.push_back(reference.typeName_);
     }
-    std::vector<std::string> components = readStringArray(ts, compsVal, name, "components");
-    if (components.empty()) {
-        schemaError(
-            ts, "lua_codegen: system '" + name + "' has empty 'components' list"
-        );
+    std::vector<std::string> excludes;
+    excludes.reserve(spec.excludes_.size());
+    for (const IRScript::LuaEcsSchema::ComponentReference &reference : spec.excludes_) {
+        excludes.push_back(reference.typeName_);
     }
-
-    std::vector<std::string> excludes = readStringArray(ts, schema["excludes"], name, "excludes");
-    std::vector<std::string> reads = readStringArray(ts, schema["reads"], name, "reads");
+    std::vector<std::string> reads;
+    reads.reserve(spec.reads_.size());
+    for (const IRScript::LuaEcsSchema::ComponentReference &reference : spec.reads_) {
+        reads.push_back(reference.typeName_);
+    }
     for (const std::string &read : reads) {
         if (std::find(components.begin(), components.end(), read) == components.end()) {
             components.push_back(read);
         }
     }
 
-    // Optional `concurrency` field. Accepts integer-typed
-    // IRSystem.Concurrency.{SERIAL,PARALLEL_FOR,MAIN_THREAD}; strings
-    // are rejected per the cpp-lua-enums rule. The value is threaded
-    // into the emitted `IRSystem::createSystem<...>(...)` call's
-    // trailing concurrency arg — the engine-side
-    // `detail::validateConcurrencyForAccess` runs at template
-    // instantiation time and fires (IR_ASSERT in debug builds) when the
-    // requested policy conflicts with the tick signature. CODEGEN tick
-    // bodies today emit the per-archetype batch form, so PARALLEL_FOR
-    // would fail that assert — surfaced as a registration-time FATAL
-    // pointing at the schema, exactly matching the hand-written C++
-    // path's behavior.
-    IRLuaCodegen::Concurrency concurrency = IRLuaCodegen::Concurrency::SERIAL;
-    sol::object concVal = schema["concurrency"];
-    if (!concVal.is<sol::nil_t>()) {
-        if (concVal.get_type() == sol::type::string) {
-            schemaError(
-                ts,
-                "lua_codegen: system '" + name +
-                    "' field 'concurrency' must be an IRSystem.Concurrency.* "
-                    "value (e.g. IRSystem.Concurrency.PARALLEL_FOR), not a string"
-            );
-        }
-        if (concVal.get_type() != sol::type::number) {
-            schemaError(
-                ts,
-                "lua_codegen: system '" + name +
-                    "' field 'concurrency' must be an integer-typed "
-                    "IRSystem.Concurrency.* value"
-            );
-        }
-        const lua_Integer raw = concVal.as<lua_Integer>();
-        if (raw < static_cast<lua_Integer>(IRLuaCodegen::Concurrency::SERIAL) ||
-            raw > static_cast<lua_Integer>(IRLuaCodegen::Concurrency::MAIN_THREAD)) {
-            schemaError(
-                ts,
-                "lua_codegen: system '" + name + "' field 'concurrency' = " +
-                    std::to_string(raw) + " is out of range; use "
-                    "IRSystem.Concurrency.{SERIAL,PARALLEL_FOR,MAIN_THREAD}"
-            );
-        }
-        concurrency = static_cast<IRLuaCodegen::Concurrency>(raw);
-    }
-
-    sol::object tickVal = schema["tick"];
-    if (tickVal.get_type() != sol::type::function) {
-        schemaError(
-            ts, "lua_codegen: system '" + name + "' missing or non-function 'tick' field"
-        );
-    }
-    sol::function tickFn = tickVal.as<sol::function>();
+    const IRLuaCodegen::Concurrency concurrency =
+        static_cast<IRLuaCodegen::Concurrency>(spec.concurrency_);
 
     std::string source;
     int linedefined = 0;
     int lastlinedefined = 0;
-    captureTickSource(ts.lua_state(), tickFn, name, source, linedefined, lastlinedefined);
+    captureTickSource(ts.lua_state(), spec.tick_, name, source, linedefined, lastlinedefined);
 
     // Lua's `source` for files starts with '@'; strip it. For inline strings
     // (`load("...")`) the source starts with '=' and we reject those — codegen
     // requires a real on-disk file for source extraction.
     if (source.empty() || source[0] != '@') {
         schemaError(
-            ts, "lua_codegen: system '" + name +
-                    "' tick must be defined in an on-disk Lua file (got source='" + source + "')"
+            ts,
+            "lua_codegen: system '" + name +
+                "' tick must be defined in an on-disk Lua file (got source='" + source + "')"
         );
     }
     std::string file = source.substr(1);
@@ -764,8 +536,7 @@ void registerSystemCb(
 // Convert main.cpp's `Component` registry into the `ComponentSchema` shape
 // that system_dsl.hpp consumes. Fields keep their alphabetical order from
 // the component registration sort.
-std::vector<IRLuaCodegen::ComponentSchema>
-toComponentSchemas(const std::vector<Component> &comps) {
+std::vector<IRLuaCodegen::ComponentSchema> toComponentSchemas(const std::vector<Component> &comps) {
     std::vector<IRLuaCodegen::ComponentSchema> out;
     out.reserve(comps.size());
     for (const auto &c : comps) {
@@ -847,7 +618,8 @@ void writeOutput(
     std::string systemsBuf;
     std::set<std::string> extraIncludes;
     const bool hasCodegenSystems = std::any_of(
-        cap.systems_.begin(), cap.systems_.end(),
+        cap.systems_.begin(),
+        cap.systems_.end(),
         [](const IRLuaCodegen::SystemRecord &r) {
             return r.mode_ == IRLuaCodegen::SystemMode::CODEGEN;
         }
@@ -861,16 +633,21 @@ void writeOutput(
             int bodyStartLine = 0;
             try {
                 rec.bodySource_ = IRLuaCodegen::sliceFunctionBody(
-                    rec.sourceFile_, rec.linedefined_, rec.lastlinedefined_, bodyStartLine
+                    rec.sourceFile_,
+                    rec.linedefined_,
+                    rec.lastlinedefined_,
+                    bodyStartLine
                 );
                 rec.bodyStartLine_ = bodyStartLine;
                 IRLuaCodegen::ParsedBody body = IRLuaCodegen::parseSystemBody(
-                    rec.sourceFile_, rec.bodyStartLine_, rec.bodySource_
+                    rec.sourceFile_,
+                    rec.bodyStartLine_,
+                    rec.bodySource_
                 );
                 IRLuaCodegen::emitSystem(systemsBuf, rec, body, componentRegistry, extraIncludes);
             } catch (const IRLuaCodegen::ParseError &err) {
-                std::cerr << "lua_codegen: error in system '" << rec.name_ << "' at "
-                          << err.file_ << ":" << err.line_ << ": " << err.message_ << "\n";
+                std::cerr << "lua_codegen: error in system '" << rec.name_ << "' at " << err.file_
+                          << ":" << err.line_ << ": " << err.message_ << "\n";
                 std::exit(1);
             }
         }
@@ -901,8 +678,8 @@ void writeOutput(
         os << "// From " << c.sourceFile_ << "\n";
         os << "struct " << structName << " {\n";
         for (const auto &f : c.fields_) {
-            os << "    " << cppTypeForFieldType(f.type_) << " " << f.name_ << "_ = "
-               << renderDefaultLiteral(f) << ";\n";
+            os << "    " << cppTypeForFieldType(f.type_) << " " << f.name_
+               << "_ = " << renderDefaultLiteral(f) << ";\n";
         }
         os << "\n";
         os << "    " << structName << "() = default;\n";
@@ -911,7 +688,8 @@ void writeOutput(
         if (!c.fields_.empty()) {
             os << "    " << structName << "(";
             for (size_t i = 0; i < c.fields_.size(); ++i) {
-                if (i) os << ", ";
+                if (i)
+                    os << ", ";
                 os << cppTypeForFieldType(c.fields_[i].type_) << " " << c.fields_[i].name_;
             }
             os << ")\n";
@@ -946,7 +724,8 @@ void writeOutput(
         } else {
             os << ", " << structName << "(";
             for (size_t i = 0; i < c.fields_.size(); ++i) {
-                if (i) os << ", ";
+                if (i)
+                    os << ", ";
                 os << cppTypeForFieldType(c.fields_[i].type_);
             }
             os << ")";
@@ -1109,14 +888,16 @@ void writeOutput(
     // the ids are actually consumed.
     os << "struct CodegenSystemIds {\n";
     for (const auto &s : cap.systems_) {
-        if (s.mode_ != IRLuaCodegen::SystemMode::CODEGEN) continue;
+        if (s.mode_ != IRLuaCodegen::SystemMode::CODEGEN)
+            continue;
         os << "    IRSystem::SystemId " << s.name_ << ";\n";
     }
     os << "};\n\n";
     os << "inline CodegenSystemIds registerCodegenSystems() {\n";
     os << "    CodegenSystemIds ids{};\n";
     for (const auto &s : cap.systems_) {
-        if (s.mode_ != IRLuaCodegen::SystemMode::CODEGEN) continue;
+        if (s.mode_ != IRLuaCodegen::SystemMode::CODEGEN)
+            continue;
         os << "    ids." << s.name_ << " = createSystem_" << s.name_ << "();\n";
     }
     os << "    return ids;\n";
@@ -1128,8 +909,7 @@ void writeOutput(
     // `IRSystem.registerSystem` calls without an explicit `mode` field
     // match the build-time decision.
     os << "inline constexpr IRScript::EcsMode kDefaultEcsMode = IRScript::EcsMode::"
-       << (defaultMode == IRLuaCodegen::SystemMode::CODEGEN ? "CODEGEN" : "EVAL")
-       << ";\n\n";
+       << (defaultMode == IRLuaCodegen::SystemMode::CODEGEN ? "CODEGEN" : "EVAL") << ";\n\n";
 
     // EVAL system names captured from this codegen run. Emitted as a
     // hook for a future runtime-side verification loop (will iterate the
@@ -1138,7 +918,8 @@ void writeOutput(
     // when a pipeline reaches a missing SystemId). Not yet consumed.
     os << "inline constexpr const char *kEvalSystemNames[] = {\n";
     for (const auto &s : cap.systems_) {
-        if (s.mode_ != IRLuaCodegen::SystemMode::EVAL) continue;
+        if (s.mode_ != IRLuaCodegen::SystemMode::EVAL)
+            continue;
         os << "    \"" << s.name_ << "\",\n";
     }
     os << "    nullptr\n";
@@ -1190,7 +971,8 @@ int main(int argc, char **argv) {
         ""
     );
     parser.string(
-        "--default-mode", "Default mode for schemas without an explicit mode: codegen | eval",
+        "--default-mode",
+        "Default mode for schemas without an explicit mode: codegen | eval",
         "codegen"
     );
     // Per-run namespace id. Defaults to the --out stem, which is unique
@@ -1199,7 +981,8 @@ int main(int argc, char **argv) {
     // that sanitizes to a C++ keyword).
     parser.string(
         "--registry-namespace",
-        "Identifier for this run's registry namespace (default: the --out stem)", ""
+        "Identifier for this run's registry namespace (default: the --out stem)",
+        ""
     );
     parser.variadic("inputs", "Lua schema files (.lua)", 1);
     parser.parse(argc, argv);
@@ -1254,8 +1037,13 @@ int main(int argc, char **argv) {
 
     Capture cap;
     sol::state lua;
-    lua.open_libraries(sol::lib::base, sol::lib::package, sol::lib::string,
-                       sol::lib::table, sol::lib::math);
+    lua.open_libraries(
+        sol::lib::base,
+        sol::lib::package,
+        sol::lib::string,
+        sol::lib::table,
+        sol::lib::math
+    );
 
     sol::table irComponent = lua.create_named_table("IRComponent");
     irComponent.set_function(
@@ -1273,14 +1061,14 @@ int main(int argc, char **argv) {
         }
     );
 
-    // IREnum.register shim — shared detail::registerLuaEnum guarantees identical ordinals at build time and runtime.
+    // IREnum.register shim — shared detail::registerLuaEnum guarantees identical ordinals at build
+    // time and runtime.
     std::unordered_set<std::string> enumNames;
     sol::table irEnum = lua.create_named_table("IREnum");
     irEnum.set_function(
         "register",
-        [&lua, &enumNames](
-            sol::this_state, const std::string &name, const sol::table &members
-        ) -> sol::table {
+        [&lua, &enumNames](sol::this_state, const std::string &name, const sol::table &members)
+            -> sol::table {
             try {
                 return IRScript::detail::registerLuaEnum(lua, enumNames, name, members);
             } catch (const std::exception &e) {
@@ -1320,8 +1108,7 @@ int main(int argc, char **argv) {
     // the registerSystem spec. Values mirror IRLuaCodegen::Concurrency
     // (which in turn mirrors IRSystem::Concurrency on the engine side).
     sol::table concurrencyTbl = lua.create_table();
-    concurrencyTbl["SERIAL"] =
-        static_cast<lua_Integer>(IRLuaCodegen::Concurrency::SERIAL);
+    concurrencyTbl["SERIAL"] = static_cast<lua_Integer>(IRLuaCodegen::Concurrency::SERIAL);
     concurrencyTbl["PARALLEL_FOR"] =
         static_cast<lua_Integer>(IRLuaCodegen::Concurrency::PARALLEL_FOR);
     concurrencyTbl["MAIN_THREAD"] =
@@ -1359,18 +1146,16 @@ int main(int argc, char **argv) {
     for (const auto &input : inputs) {
         cap.currentSource_ = input;
         try {
-            sol::protected_function_result result = lua.safe_script_file(
-                input, sol::script_pass_on_error
-            );
+            sol::protected_function_result result =
+                lua.safe_script_file(input, sol::script_pass_on_error);
             if (!result.valid()) {
                 sol::error err = result;
-                std::cerr << "lua_codegen: error executing '" << input << "':\n  "
-                          << err.what() << "\n";
+                std::cerr << "lua_codegen: error executing '" << input << "':\n  " << err.what()
+                          << "\n";
                 return 1;
             }
         } catch (const std::runtime_error &e) {
-            std::cerr << "lua_codegen: error executing '" << input << "':\n  "
-                      << e.what() << "\n";
+            std::cerr << "lua_codegen: error executing '" << input << "':\n  " << e.what() << "\n";
             return 1;
         }
     }

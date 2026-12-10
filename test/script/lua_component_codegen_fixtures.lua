@@ -34,6 +34,11 @@ IRComponent.register("CodegenHpForced", {
     current = { type = "float", default = 100 },
 })
 
+IRComponent.register("CodegenAliases", {
+    enabled = { type = "boolean", default = true },
+    count = { type = "integer", default = 17 },
+})
+
 IRComponent.register("CodegenScore", {
     value = 0,
 })
