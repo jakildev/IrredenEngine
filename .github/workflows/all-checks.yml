@@ -26,8 +26,8 @@ on:
   workflow_run:
     workflows:
       - Auto re-review on push to approved PR
-      - Comment Refs
       - C++ Portability
+      - Comment Refs
       - Engine Tests
       - Fleet Tests
       - Format Check
