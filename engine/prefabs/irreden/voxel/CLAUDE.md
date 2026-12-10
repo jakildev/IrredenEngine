@@ -6,7 +6,9 @@ API contracts; this file owns cross-header and pipeline constraints.
 
 - A `C_VoxelPool` belongs only on a canvas entity, one pool per canvas; each `C_VoxelSetNew` owns one
   contiguous span and captures its target canvas at construction. Detached entity canvases, absent
-  from the named-canvas map, use the entity-keyed `IRPrefab::VoxelPool` facade.
+  from the named-canvas map, use the entity-keyed `IRPrefab::VoxelPool` facade. Set mutators reach
+  the pool only through that facade keyed by `canvasEntity_`: the "span handle into an owner
+  resource" exception in [`../../CLAUDE.md`](../../CLAUDE.md) § "Documented exceptions".
 - `canAllocateVoxels` is a non-mutating query following the exact freed-span-or-tail policy (a larger
   freed span does not satisfy a smaller request); Lua sizes user data via `IRRender.canAllocateVoxels`.
 - `C_Voxel` is a 12-byte std430 GPU record. Its alpha defines activity, and
