@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <optional>
+#include <utility>
 
 namespace IRPrefab::CursorPivot {
 
@@ -251,6 +252,22 @@ struct OrbitAnchor {
         }
     }
 };
+
+// A value-captured lifetime handle keeps its anchor reachable by the hook;
+// raw-pointer owners must remain stable for the entity manager's lifetime.
+template <typename Owner, typename AnchorFor, typename Cancel>
+inline void installOrbitAnchorPreDestroyHook(Owner owner, AnchorFor anchorFor, Cancel cancel) {
+    IREntity::getEntityManager().registerPreDestroyHook(
+        [owner = std::move(owner),
+         anchorFor = std::move(anchorFor),
+         cancel = std::move(cancel)](IREntity::EntityId destroyed) mutable {
+            auto &anchor = anchorFor(owner);
+            if (anchor.pivotIndicator_ == destroyed)
+                cancel(owner);
+            anchor.onEntityDestroyed(destroyed);
+        }
+    );
+}
 
 } // namespace IRPrefab::CursorPivot
 

@@ -4,7 +4,70 @@
 #include <irreden/ir_input.hpp>
 #include <irreden/ir_system.hpp>
 
+#include <array>
+
 namespace IRPrefab::Camera {
+
+enum class DragKind { ORBIT, PAN };
+enum class DragButton { LEFT, MIDDLE };
+enum class DragModifier { NONE, ALT, CONTROL, SPACE };
+
+struct DragBinding {
+    IRSystem::SystemName system_;
+    DragKind kind_;
+    DragButton button_;
+    DragModifier requiredModifier_;
+    DragModifier excludedModifier_;
+    const char *registeredName_;
+};
+
+inline constexpr std::array kDragBindings{
+    DragBinding{
+        IRSystem::CAMERA_MOUSE_PAN,
+        DragKind::PAN,
+        DragButton::MIDDLE,
+        DragModifier::NONE,
+        DragModifier::CONTROL,
+        "CameraMousePan"
+    },
+    DragBinding{
+        IRSystem::CAMERA_MOUSE_ROTATE,
+        DragKind::ORBIT,
+        DragButton::MIDDLE,
+        DragModifier::CONTROL,
+        DragModifier::NONE,
+        "CameraMouseRotate"
+    },
+    DragBinding{
+        IRSystem::CAMERA_KEY_DRAG_PAN,
+        DragKind::PAN,
+        DragButton::LEFT,
+        DragModifier::SPACE,
+        DragModifier::ALT,
+        "CameraKeyDragPan"
+    },
+    DragBinding{
+        IRSystem::CAMERA_KEY_DRAG_ROTATE,
+        DragKind::ORBIT,
+        DragButton::LEFT,
+        DragModifier::ALT,
+        DragModifier::NONE,
+        "CameraKeyDragRotate"
+    },
+};
+
+template <IRSystem::SystemName Name> constexpr const DragBinding &dragBinding() {
+    if constexpr (Name == IRSystem::CAMERA_MOUSE_PAN)
+        return kDragBindings[0];
+    else if constexpr (Name == IRSystem::CAMERA_MOUSE_ROTATE)
+        return kDragBindings[1];
+    else if constexpr (Name == IRSystem::CAMERA_KEY_DRAG_PAN)
+        return kDragBindings[2];
+    else if constexpr (Name == IRSystem::CAMERA_KEY_DRAG_ROTATE)
+        return kDragBindings[3];
+    else
+        static_assert(Name != Name, "camera drag system has no binding");
+}
 
 struct ButtonActivity {
     bool pressed_ = false;
@@ -56,15 +119,20 @@ inline GestureInput gestureInput() {
 }
 
 inline GestureControls registeredGestureControls() {
-    const auto registered = [](IRSystem::SystemName name) {
-        return IRSystem::findSystem(name) != IRSystem::kNullSystemId;
-    };
-    return {
-        registered(IRSystem::CAMERA_KEY_DRAG_ROTATE),
-        registered(IRSystem::CAMERA_KEY_DRAG_PAN),
-        registered(IRSystem::CAMERA_MOUSE_ROTATE),
-        registered(IRSystem::CAMERA_MOUSE_PAN)
-    };
+    GestureControls controls;
+    for (const auto &binding : kDragBindings) {
+        if (IRSystem::findSystem(binding.system_) == IRSystem::kNullSystemId)
+            continue;
+        const bool orbit = binding.kind_ == DragKind::ORBIT;
+        if (binding.button_ == DragButton::LEFT) {
+            controls.leftRotate_ |= orbit;
+            controls.leftPan_ |= !orbit;
+        } else {
+            controls.middleRotate_ |= orbit;
+            controls.middlePan_ |= !orbit;
+        }
+    }
+    return controls;
 }
 
 // Owned by each raw-input tool/system and sampled every INPUT tick, including

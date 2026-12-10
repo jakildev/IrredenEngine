@@ -41,6 +41,39 @@
 
 namespace IRPrefab::Camera {
 
+namespace detail {
+
+template <typename Visitor>
+inline void visitDragSystem(const DragBinding &binding, IRSystem::SystemId id, Visitor visitor) {
+    switch (binding.system_) {
+    case IRSystem::CAMERA_MOUSE_PAN:
+        visitor(IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_PAN>>(id));
+        return;
+    case IRSystem::CAMERA_MOUSE_ROTATE:
+        visitor(IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_ROTATE>>(id));
+        return;
+    case IRSystem::CAMERA_KEY_DRAG_PAN:
+        visitor(IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_KEY_DRAG_PAN>>(id));
+        return;
+    case IRSystem::CAMERA_KEY_DRAG_ROTATE:
+        visitor(IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_KEY_DRAG_ROTATE>>(id));
+        return;
+    default:
+        return;
+    }
+}
+
+template <typename Visitor>
+inline void visitOrbitSystem(const DragBinding &binding, IRSystem::SystemId id, Visitor visitor) {
+    if (binding.system_ == IRSystem::CAMERA_MOUSE_ROTATE) {
+        visitor(IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_ROTATE>>(id));
+        return;
+    }
+    visitor(IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_KEY_DRAG_ROTATE>>(id));
+}
+
+} // namespace detail
+
 /// Mouse + trackpad drag systems for the RENDER pipeline.
 /// Bundles the modifier+left-drag systems (Space=pan, Alt=rotate) and
 /// the middle-drag systems (middle-drag=pan, Ctrl+middle=rotate).
@@ -72,60 +105,58 @@ inline void registerStandardKeyboardCommands() {
 /// their release cleanup. A null predicate restores unrestricted starts.
 /// Configure after standardControlSystems(); absent systems are ignored.
 inline void setGestureStartPredicate(bool (*predicate)()) {
-    if (const auto id = IRSystem::findSystem(IRSystem::CAMERA_MOUSE_PAN);
-        id != IRSystem::kNullSystemId)
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_PAN>>(id)
-            ->canStartGesture_ = predicate;
-    if (const auto id = IRSystem::findSystem(IRSystem::CAMERA_MOUSE_ROTATE);
-        id != IRSystem::kNullSystemId)
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_ROTATE>>(id)
-            ->canStartGesture_ = predicate;
-    if (const auto id = IRSystem::findSystem(IRSystem::CAMERA_KEY_DRAG_PAN);
-        id != IRSystem::kNullSystemId)
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_KEY_DRAG_PAN>>(id)
-            ->canStartGesture_ = predicate;
-    if (const auto id = IRSystem::findSystem(IRSystem::CAMERA_KEY_DRAG_ROTATE);
-        id != IRSystem::kNullSystemId)
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_KEY_DRAG_ROTATE>>(id)
-            ->canStartGesture_ = predicate;
+    for (const auto &binding : kDragBindings) {
+        const auto id = IRSystem::findSystem(binding.system_);
+        if (id != IRSystem::kNullSystemId)
+            detail::visitDragSystem(binding, id, [predicate](auto *system) {
+                system->canStartGesture_ = predicate;
+            });
+    }
 }
 
 /// Cursor anchoring defaults on for both orbit gestures. Shift reverses the
 /// policy for one drag. Changes apply at the next press; no view is moved here.
 /// Absent systems are ignored; the query returns false if neither exists.
 inline void setCursorPivotByDefault(bool enabled) {
-    const auto mouse = IRSystem::findSystem(IRSystem::CAMERA_MOUSE_ROTATE);
-    if (mouse != IRSystem::kNullSystemId)
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_ROTATE>>(mouse)
-            ->latchByDefault_ = enabled;
-    const auto key = IRSystem::findSystem(IRSystem::CAMERA_KEY_DRAG_ROTATE);
-    if (key != IRSystem::kNullSystemId)
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_KEY_DRAG_ROTATE>>(key)
-            ->latchByDefault_ = enabled;
+    for (const auto &binding : kDragBindings) {
+        if (binding.kind_ != DragKind::ORBIT)
+            continue;
+        const auto id = IRSystem::findSystem(binding.system_);
+        if (id != IRSystem::kNullSystemId)
+            detail::visitOrbitSystem(binding, id, [enabled](auto *system) {
+                system->latchByDefault_ = enabled;
+            });
+    }
 }
 
 inline bool cursorPivotByDefault() {
-    const auto mouse = IRSystem::findSystem(IRSystem::CAMERA_MOUSE_ROTATE);
-    if (mouse != IRSystem::kNullSystemId)
-        return IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_ROTATE>>(mouse)
-            ->latchByDefault_;
-    const auto key = IRSystem::findSystem(IRSystem::CAMERA_KEY_DRAG_ROTATE);
-    return key != IRSystem::kNullSystemId &&
-           IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_KEY_DRAG_ROTATE>>(key)
-               ->latchByDefault_;
+    for (const auto &binding : kDragBindings) {
+        if (binding.kind_ != DragKind::ORBIT)
+            continue;
+        const auto id = IRSystem::findSystem(binding.system_);
+        if (id == IRSystem::kNullSystemId)
+            continue;
+        bool enabled = false;
+        detail::visitOrbitSystem(binding, id, [&enabled](auto *system) {
+            enabled = system->latchByDefault_;
+        });
+        return enabled;
+    }
+    return false;
 }
 
 /// Configure both registered orbit gestures. A creation with custom rendered
 /// geometry supplies a surface resolver matching its authoring/picking contract.
 inline void setCursorPivotOptions(const CursorPivot::FocusOptions &options) {
-    const auto mouse = IRSystem::findSystem(IRSystem::CAMERA_MOUSE_ROTATE);
-    if (mouse != IRSystem::kNullSystemId)
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_ROTATE>>(mouse)
-            ->pivotOptions_ = options;
-    const auto key = IRSystem::findSystem(IRSystem::CAMERA_KEY_DRAG_ROTATE);
-    if (key != IRSystem::kNullSystemId)
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_KEY_DRAG_ROTATE>>(key)
-            ->pivotOptions_ = options;
+    for (const auto &binding : kDragBindings) {
+        if (binding.kind_ != DragKind::ORBIT)
+            continue;
+        const auto id = IRSystem::findSystem(binding.system_);
+        if (id != IRSystem::kNullSystemId)
+            detail::visitOrbitSystem(binding, id, [&options](auto *system) {
+                system->pivotOptions_ = options;
+            });
+    }
 }
 
 } // namespace IRPrefab::Camera
