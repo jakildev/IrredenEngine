@@ -185,6 +185,22 @@ TEST_F(CollisionSweptTest, StaticCollidersKeepTheOverlapTest) {
     EXPECT_EQ(contact(resting).otherEntity_, platform);
 }
 
+TEST_F(CollisionSweptTest, StaticFractionalDepthOverlaps) {
+    const auto platform = makePlatform(vec3(0.9f, 0.0f, 0.0f), vec3(1.25f, 0.0f, 0.0f));
+    const auto block = IREntity::createEntity(
+        C_LocalTransform{vec3(3.3f, 0.0f, 0.0f)},
+        C_ColliderIso3DAABB{vec3(1.25f, 0.0f, 0.0f)},
+        C_CollisionLayer{kBlock, kPlatform, true},
+        C_ContactEvent{}
+    );
+
+    tick();
+
+    EXPECT_TRUE(contact(block).touching_);
+    EXPECT_EQ(contact(block).otherEntity_, platform);
+    EXPECT_TRUE(contact(platform).touching_);
+}
+
 TEST_F(CollisionSweptTest, SweepFollowsTheWorldMotionUnderARotatedScaledParent) {
     // The parent turns local +X onto world +Y and doubles distances, so the
     // child's local velocity of 300 along X moves it 2 * 300 * dt along world
