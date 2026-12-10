@@ -1,7 +1,8 @@
 # Module layering: a layer order the include graph can be held to
 
-**Status:** design, awaiting the repository owner's decision. Nothing here is
-implemented.
+**Status:** design. The repository owner decided its main questions on
+2026-12-09 ([§ Decisions taken](#decisions-taken)); one question is still
+open. Nothing here is implemented.
 
 The engine's instructions name a low end and a high end for its modules
 (`engine/CLAUDE.md:16-19`) and describe the prefabs as headers "compiled when
@@ -13,88 +14,75 @@ for a prefab include, assigns every include that breaks the rule a remedy, and
 orders the work as one-PR slices with the reading that proves each.
 
 Basis for every number: master `8b80fec18`, measured 2026-12-09, over the
-1,500 tracked `.hpp`, `.h`, `.cpp`, `.cc`, `.mm`, `.inl`, `.ipp` and `.tpp`
-files under `engine/`, `creations/`, `test/` and `tools/` (`git ls-files`).
-Comments are stripped before includes are read. An *edge line* is one
-`#include` line whose target resolves to a tracked first-party file in a
-different module. A quoted include resolves beside the including file first;
-both forms then resolve against the include roots the build declares:
-`engine/<module>/include`, `engine/prefabs`, `engine/include`, `engine/`
-(`engine/world/CMakeLists.txt:35-37`) and `creations/editors`
-(`test/CMakeLists.txt:484`). 8,130 lines resolve, none of them to two files,
-and nine name a header that does not exist. 443 of the 8,130 are in 101
-vendored files (the `metal-cpp` tree, `glad` and `gl_wrap`), which are not
-counted as including files, leaving 7,687. A *module* is `engine/<dir>`, the
-engine root (files directly in `engine/` and `engine/include`), each
+tracked `.hpp`, `.h`, `.cpp`, `.cc`, `.mm`, `.inl`, `.ipp` and `.tpp` files
+under `engine/`, `creations/`, `test/` and `tools/`. Master has since moved to
+`9a2d420d2` (two design documents, and #5470, which adds one creation header);
+the file total, the resolved-line totals and two includer counts are restated
+for that commit from the two files it changed, and no other figure moves.
+There are 1,501 files. Comments are stripped before includes are read. An
+*edge line* is one `#include` line whose target resolves to a tracked
+first-party file in a different module; a quoted include resolves beside the
+including file first, then both forms against the include roots the build
+declares: `engine/<module>/include`, `engine/prefabs`, `engine/include`,
+`engine/` (`engine/world/CMakeLists.txt:35-37`) and `creations/editors`
+(`test/CMakeLists.txt:484`). 8,137 lines resolve, none to two files, and nine
+name a header that does not exist; 443 come from 96 vendored or generated
+files (`metal-cpp`, `glad`, `gl_wrap`), which are not counted as including
+files, leaving 7,694. A *module* is `engine/<dir>`, the engine root, each
 `engine/prefabs/irreden/<domain>`, each creation directory, `test` and
-`tools`: 67 in all. Nothing was built or run, so every statement that an
-include can be deleted, that a moved header stays visible to its includers,
-or about compile and link behaviour is **unverified** where it stands. Slice
-sizes are read from the code, not from doing the work.
+`tools`: 67 in all. "Open pull request" means the 15 open at the time of
+writing. Nothing was built or run, so every statement that an include or a
+`using` line can be deleted, that a moved header stays visible to its
+includers, or about compile and link behaviour is **unverified** where it
+stands. Slice sizes are read from the code, not from doing the work.
 
 ## Recommendation
 
 ### The layer order
 
-Six layers. An include may target the same layer or a lower one, never a
-higher one. In the three layers marked ordered, the list order is also the
-include order: a module includes only modules listed before it.
-
-| # | Layer | Modules | Ordered |
-|---|---|---|---|
-| 0 | foundation | `engine/platform`, `engine/profile`, `engine/utility`, `engine/math`, `engine/common` | yes |
-| 1 | kernel | `engine/time`, `engine/job`, `engine/asset`, `engine/catalog`, `engine/entity`, `engine/system` | yes |
-| 2 | service | `engine/window`, `engine/input`, `engine/audio`, `engine/render`, `engine/video`, `engine/command`, the chunk services of `engine/world` | yes |
-| 3 | prefab | every `engine/prefabs/irreden/<domain>` | no |
-| 4 | composition | `engine/script`, `engine/world`, the engine root, the glue headers | no |
-| 5 | app | `creations/**`, `test`, `tools`, `engine/tools` | no |
-
-The file the lint reads, proposed at `engine/layers.json`. An override gives
-the files its globs name a module of their own. `engine/platform` holds no
-file until slice 18 creates it; it is listed from the first slice so that the
-moved `ir_platform.hpp` resolves to it, not to the `engine` entry of the
-composition layer, and slice 18 edits only the baseline:
+Six layers, lowest first: foundation, kernel, service, prefab, composition,
+app. An include may target the same layer or a lower one, never a higher one.
+In the three layers marked ordered, the list order is also the include order:
+a module includes only modules listed before it. The file the lint reads,
+proposed at `engine/layers.json`, in which an override gives the files its
+globs name a module of their own. `engine/platform` holds no file until slice
+20 creates it; it is listed from the first slice so that the moved
+`ir_platform.hpp` resolves to it, not to the `engine` entry of the
+composition layer:
 
 ```json
-{
-  "layers": [
-    {"name": "foundation", "ordered": true,
-     "modules": ["engine/platform", "engine/profile", "engine/utility",
-                 "engine/math", "engine/common"]},
-    {"name": "kernel", "ordered": true,
-     "modules": ["engine/time", "engine/job", "engine/asset", "engine/catalog",
-                 "engine/entity", "engine/system"]},
-    {"name": "service", "ordered": true,
-     "modules": ["engine/window", "engine/input", "engine/audio", "engine/render",
-                 "engine/video", "engine/command", "engine/world:chunks"]},
-    {"name": "prefab", "ordered": false, "modules": ["engine/prefabs/irreden/*"]},
-    {"name": "composition", "ordered": false,
-     "modules": ["engine/script", "engine/world", "engine", "glue"]},
-    {"name": "app", "ordered": false,
-     "modules": ["creations/**", "test", "tools", "engine/tools"]}
-  ],
-  "overrides": [
-    {"module": "glue", "globs": [
-      "engine/prefabs/irreden/**/*_lua.hpp",
-      "engine/prefabs/irreden/*/save_serializers_*.hpp",
-      "engine/prefabs/irreden/voxel/voxel_set_serialize.hpp",
-      "engine/prefabs/irreden/render/lua_sprite_namespace.hpp"]},
-    {"module": "engine/world:chunks", "globs": [
-      "engine/world/**/chunk_*", "engine/world/**/field_chunk_persistence.*"]}
-  ]
-}
+{"layers": [
+  {"name": "foundation", "ordered": true, "modules": ["engine/platform", "engine/profile", "engine/utility", "engine/math", "engine/common"]},
+  {"name": "kernel", "ordered": true, "modules": ["engine/time", "engine/job", "engine/asset", "engine/catalog", "engine/entity", "engine/system"]},
+  {"name": "service", "ordered": true, "modules": ["engine/window", "engine/input", "engine/audio", "engine/render", "engine/video", "engine/command", "engine/world:chunks"]},
+  {"name": "prefab", "ordered": false, "modules": ["engine/prefabs/irreden/*"]},
+  {"name": "composition", "ordered": false, "modules": ["engine/script", "engine/world", "engine", "glue"]},
+  {"name": "app", "ordered": false, "modules": ["creations/**", "test", "tools", "engine/tools"]}],
+ "overrides": [
+  {"module": "glue", "contains": "kHasLuaBinding", "globs": ["engine/prefabs/irreden/*/components/component_*_lua.hpp"]},
+  {"module": "glue", "contains": "SaveSerialize", "globs": ["engine/prefabs/irreden/*/save_serializers_*.hpp", "engine/prefabs/irreden/voxel/voxel_set_serialize.hpp"]},
+  {"module": "glue", "globs": ["engine/prefabs/irreden/render/lua_sprite_namespace.hpp"]},
+  {"module": "engine/world:chunks", "globs": ["engine/world/**/chunk_*", "engine/world/**/field_chunk_persistence.*"]}]}
 ```
 
 **Glue headers** sit in the prefab tree and adapt a prefab type to a framework
-above it. 52 `*_lua.hpp` headers specialize the Lua binding trait
-(`engine/prefabs/CLAUDE.md:65-67`); seven `save_serializers_<domain>.hpp`
-headers and `voxel_set_serialize.hpp` specialize the save trait;
-`lua_sprite_namespace.hpp` defines a Lua binding function (`:23`) that one
-creation includes (`creations/demos/sprite_demo/lua_bindings.cpp:7`). No other
-prefab header and no lower file includes one. **Chunk services** are the
-three chunk headers of `engine/world` and their three sources. They include
-no composition file, and two prefab headers include them, which
-`engine/prefabs/irreden/world/CLAUDE.md:3-6` sanctions.
+above it: 52 `component_*_lua.hpp` headers specialize the Lua binding trait
+(`engine/prefabs/CLAUDE.md:65-67`), seven `save_serializers_<domain>.hpp`
+headers and `voxel_set_serialize.hpp` specialize the save trait, and
+`lua_sprite_namespace.hpp` defines a Lua binding function (`:23`) for one
+creation (`creations/demos/sprite_demo/lua_bindings.cpp:7`). The first two
+overrides are pinned by location and content: all 52 and all 8 contain the
+token today, and a file that matches the glob without it is not glue. No
+other prefab header and no lower file includes a glue header. **Chunk
+services** are the three chunk headers of `engine/world` and their sources;
+they include no composition file. Two prefab headers include them:
+`system_propagate_chunk_membership.hpp:47`, which
+`engine/prefabs/irreden/world/CLAUDE.md:3-6` sanctions, and
+`fog_world_field.hpp:41`, which no instruction names. The **composition**
+layer is unordered because its members reference each other by design
+(`engine/script/src/lua_script.cpp:10-33` includes all 23 binding headers;
+the two libraries link each other, `engine/script/CMakeLists.txt:65-68`,
+`engine/world/CMakeLists.txt:22`).
 
 Against this file master has **73 violating lines in 22 module pairs**: 5
 kernel to prefab, 65 service to prefab (61 from the six service modules, 4
@@ -110,10 +98,8 @@ for a `.cpp`. Every include that breaks the rule takes one of five remedies:
 
 - **Move the type down.** A component or entity builder that a kernel or
   service module creates unconditionally, or that its own API is defined in
-  terms of, is that module's type. The file moves under the include root of
-  the lowest such module at the same relative path, so its include spelling
-  does not change, no includer is edited and no forwarding header is left.
-  The approved `chunk_coord.hpp` move (#5536) is written this way.
+  terms of, is that module's type; its file moves under the include root of
+  the lowest such module, and its include path names that module.
 - **Move the code up.** Code that names opt-in prefab types on the engine's
   behalf is composition and is compiled there; its declaration may stay where
   callers include it.
@@ -122,18 +108,26 @@ for a `.cpp`. Every include that breaks the rule takes one of five remedies:
 - **Split the header**, so the part a lower layer needs has no upward include.
 - **Drop** an include that names nothing the file uses.
 
+### Decisions taken
+
+| Question | Decision, 2026-12-09 | Where it lands |
+|---|---|---|
+| Is the ownership rule right? | Yes. A module owns the components it creates unconditionally or defines its API in terms of; 25 headers move down | slices 5, 6, 8, 10, 12 |
+| Same spelling or new spelling? | New. A moved header's include path changes to match the module that now owns it | Eight of the 25 have a path that names another domain and change; forwarding headers keep the old paths working for a window. The other 17 already name their module |
+| Which route for the six pool forwarders? | They move to `IRPrefab::VoxelPool`; the old `IRRender::` names stay for a deprecation period | slice 16 |
+| Where does compiled code above the prefabs live? | `engine/world` for now. No new module. The part-spawn runtime bodies stay in `engine/script` until a second case forces the question | slices 7, 16, 18 |
+| Scroll entities; chunk services; prefab domain order | `InputManager` destroys its own scroll entities; the chunk services are an entry in the layer file; the prefab domains are not ordered now | slice 8; the layer file |
+
 ### Where the hard cases go
 
-| Case | Destination |
-|---|---|
-| Render manager's entity builders | Split three ways: [§ The render manager](#the-render-manager) |
-| Command table | The runtime dispatch and its 18 command includes move to `engine/world/src/`. The three declarations stay in `ir_command.hpp`, so no caller changes |
-| Save inventory | Stays in `engine/world`, already composition. Its trait specializations are glue headers |
-| Lua binding traits | Glue headers. `engine/script` stays one module above the prefabs |
-| Capture and recording (`engine/video`) | Three of its four lines become includes of `engine/render` once the camera and framebuffer types move down. The fourth is inverted: the screen passes publish the presented image through `engine/render` |
-| Input manager's device entities | The button and scroll components and their builders move down into `engine/input`. The gamepad half leaves with #5522 |
-| Chunk services a prefab uses | A service-layer entry in the layer file from the first slice |
-| Prefab part-spawn runtime (`script-08`) | Next paragraph |
+The render manager is split three ways ([§ The render manager](#the-render-manager)).
+The command table's runtime dispatch and its 18 command includes move to
+`engine/world/src/`, with the three declarations left in `ir_command.hpp` so
+that no caller changes. The save inventory stays in `engine/world` and
+`engine/script` stays whole; the trait specializations in the prefab tree are
+glue headers. Three of `engine/video`'s four lines become includes of
+`engine/render` once the camera and framebuffer types move down, and the
+fourth is inverted: the screen passes publish the presented image.
 
 **A prefab system may not include `engine/script`.** It may hold and call a
 Lua callable handed to it, as three prefab headers do through `<sol/sol.hpp>`
@@ -141,44 +135,33 @@ Lua callable handed to it, as three prefab headers do through `<sol/sol.hpp>`
 `engine/prefabs/irreden/render/systems/system_widget_lua_dispatch.hpp:47`,
 `engine/prefabs/irreden/update/systems/system_dispatch_lua_overlap.hpp:31`);
 that is a hook and crosses no layer. `PREFAB_LOD_PARTS` is the one prefab
-system that includes `engine/script`
-(`engine/prefabs/irreden/update/systems/system_prefab_lod_parts.hpp:10`). The
-three functions it calls (`:58`, `:69`, `:74`) are declared in namespace
-`IRPrefab::Prefab` (`engine/script/include/irreden/script/prefab_api.hpp:31`,
-`:125-133`) and defined in `engine/script/src/prefab_api.cpp`, because a
-prefab service has no compiled home. The include is removed by splitting the
-header: the three declarations move to a prefab header that `prefab_api.hpp`
-includes. Where the bodies live is a separate question, and it is open.
+system that includes it
+(`engine/prefabs/irreden/update/systems/system_prefab_lod_parts.hpp:10`), for
+three functions (`:58`, `:69`, `:74`) declared in namespace `IRPrefab::Prefab`
+(`engine/script/include/irreden/script/prefab_api.hpp:31`, `:125-133`). Those
+declarations move to a prefab header that `prefab_api.hpp` includes. By
+decision the bodies stay in `engine/script`, a link-level reference the
+include lint cannot see.
 
 ### When the baseline reaches zero
 
-- **The 66 kernel and service lines** reach zero when slices 3 to 9 and 11 to
-  14 have merged, with slice 10 ahead of slice 11 so that the moves meet
-  #5513. That needs the approved #5522 to land, which itself removes three of
-  the lines, and four open pull requests to merge first, because they hold
-  files those slices edit: #5542 (slice 4), #5135 and #5290 (slices 5, 12,
-  13, 14), #5280 (slice 12). Slice 14 needs the owner to pick one of two
-  routes; either reaches zero.
-- **All 73** reach zero with #5536 (three chunk lines) and slices 15 to 18.
-- **It reaches zero without an answer to where compiled code above the
-  prefabs lives.** What that leaves is link-level and the include lint cannot
-  see it: after slice 16, `PREFAB_LOD_PARTS` includes only prefab headers but
-  still links three functions whose bodies are in `engine/script`.
-- Slice 19 then turns the rule into a compile error. Two cycles remain, each
-  inside one layer: six prefab domains (`common`, `input`, `render`,
-  `spatial`, `update`, `voxel`), which this design leaves alone, and the
-  composition group, which is cyclic by design.
-
-### First slice
-
-The first slice is the approved ratchet #5501 with four additions: the layer
-file as its "documented layering", the two overrides, the starting baseline,
-and a check that no include spelling resolves to two tracked files (none does
-today; every move in this design depends on it). The additions widen an
-approved issue, so #5501's acceptance criteria need an amendment before it is
-planned; it carries `fleet:needs-plan` and has no plan yet. The slice changes
-no source. If nothing after it is approved, the order is still written down
-and held.
+- **The 66 kernel and service lines** reach zero when slices 3 to 8, 10, 12,
+  13, 15 and 16 have merged, with slice 9 ahead of the render moves and
+  slices 10 and 11 ahead of slices 4 and 13. That needs the approved #5522 to
+  land, which itself removes three of the lines, and three open pull requests
+  to merge first, because they hold files those slices edit: #5542 (slice 4),
+  #5135 and #5290 (slices 13 and 16).
+- **They reach zero at slice 16, not when the deprecation window closes.**
+  The deprecated pool functions keep their declarations in `engine/render`
+  and their bodies move to `engine/world/src/`. A forwarding header does not
+  hold the baseline up either: it is a prefab file including downward, and
+  every lower-layer includer of an old path is repointed in slices 5, 10, 12
+  and 13 or dropped in slice 4.
+- **All 73** reach zero with #5536 (three chunk lines) and slices 17 to 20,
+  which also wait for #5546 (slice 17) and #5548 (slice 20).
+- Slice 21 turns the rule into a compile error and slice 22 closes the
+  window. Two cycles remain, each inside one layer: six prefab domains, left
+  alone by decision, and the composition group, cyclic by design.
 
 ## Evidence
 
@@ -187,20 +170,12 @@ and held.
 The module graph has two strongly connected components: `engine/common` with
 `engine/math`, and one of 20 modules (the engine root, `audio`, `command`,
 `entity`, `input`, `render`, `script`, `system`, `video`, `world`, and ten
-prefab domains; `wip` is outside it).
-
-| Direction | Edge lines | Notes |
-|---|---:|---|
-| Seven kernel and service modules to prefabs | 66 | `entity` 3, `system` 2, `input` 7, `audio` 5, `video` 4, `render` 24, `command` 21; 23 including files, 49 distinct prefab headers; 19 lines in `include/`, 47 in `src/` |
-| `engine/script` to prefabs | 66 | Lua bindings of prefab services, and the part-spawn runtime (15 in `prefab_api.cpp`) |
-| `engine/world` to prefabs | 195 | 177 in `save_component_inventory.hpp` |
-| Prefabs to engine modules | 1,240 | 66 to `engine/script` (65 from glue headers), 21 to `engine/world` (19 from glue headers), 1 to the engine root |
-| Prefab domain to prefab domain | 306 | 24 ordered domain pairs; 30 lines leave `common` |
-| Engine module to engine module | 355 | acyclic except `common` and `math`, `script` and `world`, `world` and the root |
-
-Nothing in the build stops an upward include: `engine/CMakeLists.txt:3-8` and
-`CMakeLists.txt:98` put `engine/prefabs` and `engine/common/include` on every
-target's include path by directory scope.
+prefab domains; `wip` is outside it). Seven kernel and service modules
+include prefab headers 66 times: in 23 files, naming 49 prefab headers, 19
+lines in `include/` and 47 in `src/`. Nothing in the build stops an upward
+include: `engine/CMakeLists.txt:3-8` and `CMakeLists.txt:98` put
+`engine/prefabs` and `engine/common/include` on every target's include path
+by directory scope.
 
 ### The 66 lines, what each is for, and its remedy
 
@@ -221,61 +196,65 @@ Paths in this table are under `engine/<module>/include/irreden/` or
 | `render` | 13 | `render_manager.cpp:10-11`, `:13`, `:15-17`, `:26`; `ir_render.cpp:9-11`; `render/trixel_text.hpp:5`; `render/trixel_rect.hpp:4`; `render/mask_grid_painter.hpp:4` | the framebuffer, canvases and camera the manager creates and reads | Move the type down |
 | `render` | 5 | `render_manager.cpp:21-25` | data those entities carry (`:68`, `:93`, `:96`, `:137-141`, `:167`) | Move the type down (`C_Persistent` into `engine/entity`, the rest into `engine/render`) |
 | `render` | 2 | `render/render_manager.hpp:16`; `render/voxel_pool_allocation.hpp:5` | the allocation record holds a span of `C_Voxel` (`voxel_pool_allocation.hpp:60`) | Move the type down |
-| `render` | 1 | `render_manager.cpp:9` | voxel-pool canvases and pool forwarding | Invert |
+| `render` | 1 | `render_manager.cpp:9` | voxel-pool canvases and pool forwarding | Invert the builder; move the forwarding up |
 | `command` | 18 | `ir_command.cpp:10-29` | runtime dispatch from a `CommandNames` value to `Command<NAME>::create()` (`:38-65`, `:107`, `:136`) | Move the code up |
 | `command` | 2 | `command/command_manager.hpp:11`; `command_manager.cpp:6` | no tag is named in the module; #5430 says `:6` serves only the MIDI path it deletes | Drop (**unverified**) |
 | `command` | 1 | `command_manager.cpp:5` | the `INPUT_GAMEPAD` system header | Removed by #5522 |
 
 By remedy: 34 lines move a type down, 18 move code up, 2 invert, 9 drop and 3
-leave with #5522.
+leave with #5522; `render_manager.cpp:9` is counted under the inversion.
 
 ### The render manager
 
 `engine/render` holds a device half and a scene half. 19 of the module's 24
 lines are in two sources, `render_manager.cpp` (16) and `ir_render.cpp` (3);
-23 of its 30 translation units reach no prefab header. The manager creates
+24 of its 31 translation units reach no prefab header. The manager creates
 five entities in its constructor (`render_manager.cpp:49`, `:56`, `:66`,
-`:73`, `:90-102`) and reads them through `IRPrefab::Camera` for the life of
-the process (`:370-499`). The split has three parts.
+`:73`, `:90-102`) and reads them through `IRPrefab::Camera` (`:370-499`).
 
-1. **Primitives every creation gets move down** (slices 10 to 12). 17 files,
+1. **Primitives every creation gets move down** (slices 9 to 13). 17 files,
    1,915 lines: 11 render-domain headers (1,508 lines: the camera service and
    its three components, the canvas-texture and framebuffer components with
-   their two helpers, the render-behaviour component and the framebuffer and
-   trixel-canvas builders), `cull_viewport_state.hpp` (151), and five small
-   headers from other domains: `C_Position2DIso`, `C_SizeTriangles`, `C_Name`,
-   `C_Velocity2DIso` and `C_Voxel`. `C_Name` goes here, not to
-   `engine/entity`, because the two builders create it
+   their two helpers, the render-behaviour component and the two builders),
+   `cull_viewport_state.hpp` (151), and five small headers from other
+   domains. `C_Name` is one of the five, and not `engine/entity`'s, because
+   the builders create it
    (`engine/prefabs/irreden/render/entities/entity_framebuffer.hpp:24`,
-   `entity_trixel_canvas.hpp:18`) and `engine/entity` names entities by
+   `entity_trixel_canvas.hpp:18`) while `engine/entity` names entities by
    string (`engine/entity/include/irreden/entity/entity_manager.hpp:201`).
-   `C_Voxel` is the 12-byte GPU voxel record
-   (`engine/prefabs/irreden/voxel/components/component_voxel.hpp:146-153`);
-   it includes only `ir_math.hpp` (`:7`), and with it in `engine/render` the
-   allocation header stays where the chunk services include it
+   `C_Voxel` is another: the 12-byte GPU voxel record
+   (`engine/prefabs/irreden/voxel/components/component_voxel.hpp:146-153`),
+   which in `engine/render` keeps the allocation header where the chunk
+   services include it
    (`engine/world/include/irreden/world/chunk_residency.hpp:36`). The camera
-   service keeps its namespace, `IRPrefab::Camera`
-   (`engine/prefabs/irreden/render/camera.hpp:33`); renaming it would be an
-   API change this design does not ask for. `C_GuiCanvas` is one line of a
-   13-tag file (`engine/prefabs/irreden/common/components/component_tags_all.hpp:18`)
-   and gets a header of its own.
-2. **The voxel pool stays a prefab.** `engine/render` reaches 38 prefab
-   headers (6,606 lines) once the dead includes at `:14` and `:19` are gone;
-   the 11 that arrive only through the voxel-pool builder are 3,781 lines and
-   include `component_voxel_pool.hpp` (1,591) and `component_voxel_set.hpp`
-   (1,163).
-3. **Voxel-pool canvases reach the manager through a stored factory** (slice
-   14). Two entry points build one: the constructor (`:56`) and
-   `RenderManager::createCanvas` (`:661-671`), behind `IRRender::createCanvas`
-   (`engine/render/include/irreden/ir_render.hpp:138-145`). `World` passes
-   the factory to the constructor (`engine/world/src/world.cpp:128-135`), the
-   manager keeps it, and `createCanvas` keeps its signature. The manager also
-   forwards six pool operations that read `C_VoxelPool` (`:332`, `:595`,
-   `:606-613`) behind `ir_render.hpp:87-120`. They leave by one of two
-   routes: they move to `IRPrefab::VoxelPool`, which already wraps each
-   (`engine/prefabs/irreden/voxel/voxel_pool_api.hpp:48-90`), or they stay
-   and call six more stored hooks. The first is recommended and is the
-   owner's call, because it moves public functions.
+   service keeps its namespace `IRPrefab::Camera`
+   (`engine/prefabs/irreden/render/camera.hpp:33`). `C_GuiCanvas`, one line
+   of a 13-tag file
+   (`engine/prefabs/irreden/common/components/component_tags_all.hpp:18`),
+   gets a header of its own.
+2. **The voxel pool stays a prefab.** Without the dead includes at `:14` and
+   `:19`, `engine/render` reaches 38 prefab headers (6,606 lines); the 11 that
+   arrive only through the voxel-pool builder are 3,781 lines and include
+   `component_voxel_pool.hpp` (1,591) and `component_voxel_set.hpp` (1,163).
+3. **Voxel-pool work leaves the manager's source** (slice 16), with no hook
+   table. Two entry points build a voxel-pool canvas, the constructor (`:56`)
+   and `RenderManager::createCanvas` (`:661-671`, behind
+   `engine/render/include/irreden/ir_render.hpp:138-145`); `World` passes a
+   canvas factory as a constructor argument
+   (`engine/world/src/world.cpp:128-135`), so it exists before the first
+   canvas does. Six `RenderManager` members read `C_VoxelPool` (`:329-335`,
+   `:587-655`) behind six inline `IRRender::` forwarders
+   (`ir_render.hpp:87-120`). By decision the work moves to
+   `IRPrefab::VoxelPool`, whose by-name functions
+   (`engine/prefabs/irreden/voxel/voxel_pool_api.hpp:48-90`) take the bodies:
+   they look the canvas up with `IRRender::hasCanvas`, a find (`:673-675`),
+   not with `getCanvas`, which inserts an entry for an unknown name
+   (`:657-659`), and `allocate` keeps both of today's asserts (`:331`,
+   `:333`). The six members keep their declarations
+   (`engine/render/include/irreden/render/render_manager.hpp:176-186`) and
+   are defined in `engine/world/src/` as calls to those functions, the shape
+   slice 7 uses for the command table. The `IRRender::` forwarders change
+   only by their deprecation markers, so a deprecated name behaves as today.
 
 ### The other violating lines
 
@@ -285,198 +264,268 @@ the process (`:370-499`). The split has three parts.
 | `engine/prefabs/irreden/render/actions_window.hpp:27` | reads `IREngine::args()` (`:93-94`), an inline accessor at `engine/include/irreden/ir_engine.hpp:87` | Split the header: the accessor joins `ir_args.hpp`, which includes only the standard library |
 | `chunk_residency.hpp:37`, `chunk_persistence.hpp:30`, `chunk_persistence.cpp:6` in `engine/world` | `chunk_coord.hpp`, a prefab file today | Move the type down: #5536 |
 | `engine/world/include/irreden/world/field_chunk_persistence.hpp:22` | two constants (`engine/prefabs/irreden/spatial/chunked_field.hpp:23`, `:26`) | Move the type down |
-| `engine/math/include/irreden/ir_math.hpp:11` | `IRPlatform::kGfx` (`:1096`, `:1365`, `:1543`, `:1549`) and `kIsoToScreenSign` (`:1687`, `:1773`) | Split the header (slice 18) |
-
-### Two modules hold a framework and the list that names its users
-
-`engine/script/include/irreden/script/lua_script.hpp` includes no prefab
-header (`:5-27`) and 53 glue headers include it;
-`engine/script/src/lua_script.cpp:10-33` then includes all 23
-`lua_*_bindings.hpp`. Under `engine/world/include/irreden/world/`,
-`save_serialize.hpp`, `save_serialize_common.hpp` and `save_migration.hpp`
-reach no prefab header, and `save_component_inventory.hpp` includes 177. With
-the glue headers classed as composition, both modules stay whole and the
-layer is left unordered, because framework, specialization and list reference
-each other by design. The two libraries already link each other
-(`engine/script/CMakeLists.txt:65-68`, `engine/world/CMakeLists.txt:22`).
+| `engine/math/include/irreden/ir_math.hpp:11` | `IRPlatform::kGfx` (`:1096`, `:1365`, `:1543`, `:1549`) and `kIsoToScreenSign` (`:1687`, `:1773`) | Split the header (slice 20) |
 
 ### What the documentation says today
 
-| Statement | Where | On master |
-|---|---|---|
-| "low-level modules (`common/`, `math/`, `profile/`) do not depend on high-level ones (`render/`, `world/`)"; modules "may freely include each other's internal headers" | `engine/CLAUDE.md:16-19` | Holds for the three named. Names five modules, gives the rest no order and does not mention prefabs |
-| `asset` "must remain below `world/`, `entity/`, and `prefabs/`"; `catalog` "depends only on `asset/`, `utility/`, and `common/`" | `engine/asset/CLAUDE.md:5-6`, `engine/catalog/CLAUDE.md:3-5` | Both hold, and agree with the kernel order |
-| `math` is "dependency-free beyond GLM" | `engine/math/CLAUDE.md:5` | `ir_math.hpp:11` includes `ir_platform.hpp` of `engine/common` |
-| `World` owns managers "in dependency order (`EntityManager`, `SystemManager`, `InputManager`, `CommandManager`, `RenderManager`, `RenderingResourceManager`, ..., `IRGLFWWindow`, `LuaScript`)" | `docs/agents/AGENTS-ARCHITECTURE.md:32-36` | `engine/world/include/irreden/world.hpp:76-98` declares the window, `LuaScript`, entity, system, job, input, command, rendering resources, render, audio, time, video. `engine/world/CLAUDE.md:19` has it right |
-| Prefabs are "compiled by whoever includes it"; "heavy logic belongs in `engine/<module>/src/`"; "compiled when a creation includes them" | `engine/prefabs/CLAUDE.md:4-6`, `docs/agents/AGENTS-ARCHITECTURE.md:89` | 23 kernel and service translation units, and 13 of the 14 in `engine/script` and `engine/world`, compile prefab headers |
-| Components live at `engine/prefabs/irreden/<domain>/components/` | `docs/agents/AGENTS-ARCHITECTURE.md:40-42` | True of every component today. The rule above makes module-owned components the exception |
-| No "cross-domain includes inside a prefab header" | `engine/prefabs/CLAUDE.md:148` | 306 lines. The approved ratchet #5512 holds `common/` only |
-| `engine/render` owns "device and pipeline primitives every creation needs"; opt-in feature state is prefab | `engine/render/CLAUDE.md:5-7` | The manager's own canvases and camera are in every creation, and their types are prefab headers |
-| "Never add a feature setter/getter to `IRRender::` or a field to `RenderManager`" | `engine/prefabs/irreden/render/CLAUDE.md:111` | Six `IRRender::` pool functions forward to the manager (`ir_render.hpp:87-120`) |
-| "`engine/world` does not depend on the voxel/render prefabs" | `engine/world/CLAUDE.md:118` | `engine/world` includes 84 prefab-render and 13 prefab-voxel lines; outside the inventory, `engine/world/src/world.cpp:9-10` includes two prefab-render services |
-| The inventory is included only by "snapshot TUs and `test/world/save_trait_test.cpp`" | `engine/world/CLAUDE.md:140-142` | Also `creations/demos/persist_roundtrip/main.cpp:55` and three more tests |
-| "so the low-level entity module stays free of the prefab-layer `C_Persistent` dependency" | `engine/entity/src/ir_entity.cpp:24-25` | `engine/entity/include/irreden/ir_entity.hpp:12` includes it |
+Slice 2 corrects these statements, each contradicted or left incomplete by
+the counts here: `engine/CLAUDE.md:16-19` (five modules named, the rest
+unordered), `engine/math/CLAUDE.md:5`, `engine/prefabs/CLAUDE.md:4-6`,
+`engine/world/CLAUDE.md:118`, `docs/agents/AGENTS-ARCHITECTURE.md:32-36`
+(the manager order, which `engine/world/include/irreden/world.hpp:76-98` and
+`engine/world/CLAUDE.md:19` state differently), `:40-42` and `:89`, and the
+comment at `engine/entity/src/ir_entity.cpp:24-25`.
+
+## Moved headers and their spellings
+
+**Seventeen of the 25 already name the module that will own them** and keep
+their spelling, as the approved `chunk_coord.hpp` move does (#5536): four
+under `irreden/input/` (17 tracked include lines), one under `irreden/audio/`
+(13) and twelve under `irreden/render/` (291). Of those 321 lines one is
+edited, a quoted relative include
+(`engine/prefabs/irreden/render/components/component_triangle_canvas_background.hpp:8`).
+**Eight name another domain and get a new spelling**, under
+`irreden/entity/components/` or `irreden/render/components/` with the file
+name kept. Old paths are under `irreden/common/components/` except the last
+two; the columns after "Lines" say where each include line is repointed.
+
+| Type | Old include path | New home | Lines | In the move PR | In slices 12, 13 | In the sweep (slice 14) |
+|---|---|---|---:|---|---|---:|
+| `C_LocalTransform` | `component_local_transform.hpp` | `entity` | 94 | 1 (`ir_entity.hpp:10`) | 1 (`camera.hpp:25`, which moves in 12) | 92 |
+| `C_WorldTransform` | `component_world_transform.hpp` | `entity` | 91 | 1 (`ir_entity.hpp:11`) | 0 | 90 |
+| `C_Persistent` | `component_persistent.hpp` | `entity` | 8 | 1 (`ir_entity.hpp:12`) | 1 (`render_manager.cpp:23`) | 6 |
+| `C_Position2DIso` | `component_position_2d_iso.hpp` | `render` | 6 | 0 | 1 (`render_manager.cpp:21`) | 5 |
+| `C_SizeTriangles` | `component_size_triangles.hpp` | `render` | 16 | 0 | 2 (`entity_trixel_canvas.hpp:6`, `render_manager.cpp:22`) | 14 |
+| `C_Name` | `component_name.hpp` | `render` | 23 | 0 | 2 (`entity_trixel_canvas.hpp:5`, `entity_framebuffer.hpp:4`); 2 more are dropped by slice 4 | 19 |
+| `C_Velocity2DIso` | `irreden/update/components/component_velocity_2d_iso.hpp` | `render` | 4 | 0 | 1 (`render_manager.cpp:25`) | 3 |
+| `C_Voxel` | `irreden/voxel/components/component_voxel.hpp` | `render` | 30 | 1 (`voxel_pool_allocation.hpp:5`) | 1 (`render_manager.hpp:16`) | 28 |
+| **Total** | | | **272** | **4** | **9**, and 2 dropped | **257** |
+
+The move PR repoints only the lower-layer includers it can reach, which is
+what lowers the baseline. The other 257 lines are in 185 files, 13 of them
+held by an open pull request (27 lines); they follow in slice 14. The six
+includes slice 4 adds use the new `C_Name` path, so slice 4 follows slice 10.
+
+### Forwarding headers
+
+A forwarding header stays at each of the eight old paths, in the prefab tree
+where the file was. It holds the two markers the conventions ask for
+(`docs/agents/CODE-CONVENTIONS.md:140-155`) and one include, and nothing
+else: no namespace, no `using` line, no include guard.
+
+```cpp
+// DEPRECATED — use <irreden/entity/components/component_local_transform.hpp> instead.
+// Remove once the module-layering forwarding window closes (epic #N).
+#include <irreden/entity/components/component_local_transform.hpp>
+```
+
+- **No guard, on purpose.** The conventional guard is the file's basename
+  (`docs/agents/CODE-CONVENTIONS.md:24`), which is the moved file's own macro:
+  a forwarding header that defined it would make the include it forwards to
+  expand to nothing. Slice 2 records the exception beside the marker rule.
+- **Instruction rows.** A `## Deprecated` entry names old path, new path and
+  the epic in the `CLAUDE.md` of the `common` (six paths), `update` and
+  `voxel` prefab domains (`engine/prefabs/irreden/voxel/CLAUDE.md:182` has
+  the section), and `engine/render/CLAUDE.md` gets one for the six
+  `IRRender::` pool functions and the six manager members, which carry the
+  same markers.
+- **A skill teaches an old path.** `.claude/skills/create-creation/SKILL.md:72`
+  includes `C_LocalTransform` by its old path, and a dispatched role may not
+  edit a skill. Slice 5's PR names a human-cued edit of that line; until it
+  lands, a scaffolded creation fails the amended #5501.
+- **`C_GuiCanvas`** has no file of its own to forward from. For the window
+  `component_tags_all.hpp` includes the new
+  `<irreden/render/components/component_gui_canvas.hpp>` under the same two
+  markers.
+- **Removal.** Slice 22 deletes the eight files, the marked include, the
+  twelve functions and the entries. What ends the window is the open question.
+- **Code outside this tree** replaces the eight old include paths with the
+  new ones, calls `IRPrefab::VoxelPool::` where it called the six
+  `IRRender::` pool functions, and includes the `C_GuiCanvas` header where it
+  names the tag.
 
 ## Options compared
 
-| Option | What it permits | Of today's 66 | Verdict |
-|---|---|---|---|
-| A. Data components as a layer under the service modules | a kernel or service module includes `components/*.hpp` | 34 lines target a component header; 32 do not | Not a layer. 35 of the 179 prefab component headers include a service module directly (59 lines, 50 of them into `engine/render`). 16 of the 34 lines target one of seven component headers that include the service module including them, such as `component_midi_message.hpp:4` and `component_triangle_canvas_textures.hpp:5`; with the transform pair, which includes `engine/entity`, 18 lines and nine headers. Those headers are in their module or above it; they cannot be below it |
-| B. No prefab include below the prefab layer (recommended) | nothing | 0 remain | Two-way pairs become one module. Code that composes prefabs is named composition |
-| C. Public headers only | `src/` may include prefabs, `include/` may not | 47 stay for good | Keeps the module cycle: `RenderManager` and `InputManager` still cannot be built without prefab code |
-| D. The ratchet alone | today's graph, frozen | 66 stay | Holds the count. The "documented layering" it holds would be the cycle |
+The owner accepted the rule. A layer of data components under the service
+modules is not there to be drawn: 35 of the 179 prefab component headers
+include a service module directly (59 lines), and 16 of the 34 lines that
+target a component header target one of seven that include the very module
+including them, such as `component_midi_message.hpp:4` and
+`component_triangle_canvas_textures.hpp:5`. Allowing prefab includes from
+`src/` alone would keep 47 of the 66 for good. The ratchet alone would hold a
+layering that is the cycle.
 
 ## The layer file and the approved ratchets
 
-What #5501 needs from this design:
+Four approved issues meet this design. Two need an amendment before they are
+planned; two need none. #5501, the first slice, carries `fleet:needs-plan` and
+has no plan yet, so its criteria can be amended before it is planned. It
+changes no source and holds the order even if nothing after it lands.
 
-1. **The file.** A file's module is its longest matching directory entry,
-   unless an override's glob names it. The lint fails an include whose target
-   layer is higher, and, between modules of an ordered layer, one whose
-   target is listed later. A listed module that matches no file yet is not
-   an error: `engine/platform` is empty until slice 18.
-2. **The overrides.** Without the glue entry the lint must either record 84
-   more prefab-to-composition lines (65 into `engine/script`, 19 into
-   `engine/world`) or exempt those pairs whole, which would hide the two real
-   ones. Without the chunk entry, #5536 would add a prefab-to-composition
-   line (`system_propagate_chunk_membership.hpp:46`) to a baseline that may
-   only shrink.
-3. **The starting baseline**, keyed by module pair with a count:
+**#5501** (module edges and orphan headers). Its acceptance criteria gain:
 
-| Pair | Lines | | Pair | Lines |
-|---|---:|---|---|---:|
-| `entity` to prefab `common` | 3 | | `command` to prefab `render` | 11 |
-| `system` to prefab `common` | 2 | | `command` to prefab `video` | 3 |
-| `input` to prefab `input` | 7 | | `command` to prefab `input`, `voxel` | 2 each |
-| `audio` to prefab `audio` | 5 | | `command` to prefab `audio`, `common`, `update` | 1 each |
-| `video` to prefab `render` | 4 | | chunk services to prefab `world` | 3 |
-| `render` to prefab `render` | 16 | | chunk services to prefab `spatial` | 1 |
-| `render` to prefab `common` | 4 | | prefab `update` to `engine/script` | 1 |
-| `render` to prefab `voxel` | 2 | | prefab `render` to the engine root | 1 |
-| `render` to prefab `input`, `update` | 1 each | | `math` to `common` (order) | 1 |
-| | | | **Total, 22 pairs** | **73** |
+1. **The layering is `engine/layers.json`.** A file's module is its longest
+   matching directory entry, unless an override names it by glob and, where
+   the override has one, by content token. The lint fails an include whose
+   target layer is higher and, in an ordered layer, one whose target module
+   is listed later. A listed module that matches no file yet is not an
+   error: `engine/platform` is empty until slice 20. This replaces the
+   issue's sentence that `engine/script`,
+   `engine/world` and the inventory are composition points: without the glue
+   entries the lint records 84 more prefab-to-composition lines, and without
+   the chunk entry #5536 adds a line
+   (`system_propagate_chunk_membership.hpp:46`) to a baseline that may only
+   shrink.
+2. **One spelling, one file.** Every first-party include spelling resolves to
+   exactly one tracked file; two is exit 1 naming both. It holds today and
+   through the window, when an old path resolves only to its forwarding
+   header and a new path only to the moved file. None of the eight new paths,
+   nor `component_gui_canvas.hpp`, exists today.
+3. **Forwarding headers are a recognised shape:** after comments and blank
+   lines, exactly one `#include <irreden/...>` and no guard, under a first
+   line `// DEPRECATED — use <that path> instead.`
+   - Its include must resolve to a tracked file in a lower layer. A prefab
+     file including a kernel or service header is a downward include, which
+     the layer rule already allows.
+   - The orphan half lists forwarding headers apart and does not count them,
+     and the issue's criterion "a new header nothing includes (exit 1)" says
+     so; otherwise each becomes an orphan when its last includer is repointed.
+   - Their use only shrinks. Per file, the lint counts include lines whose
+     spelling is a forwarding path *at the head*, on the head and on the
+     `--against` base alike. Untouched lines are then inherited and new ones
+     introduced in every change, the one that creates the header included,
+     and `scripts/ratchet_against.py:24-37` needs no change.
+4. **The baseline** is keyed by module pair: 22 pairs, 73 lines on this
+   master. Into prefab domains: `entity` 3 and `system` 2 (`common`); `input`
+   7; `audio` 5; `video` 4; `render` 16, 4, 2, 1 and 1 (`render`, `common`,
+   `voxel`, `input`, `update`); `command` 11, 3, 2, 2, 1, 1 and 1 (`render`,
+   `video`, `input`, `voxel`, `audio`, `common`, `update`); the chunk
+   services 3 and 1 (`world`, `spatial`). Then prefab `update` to
+   `engine/script` 1, prefab `render` to the engine root 1, and `math` to
+   `common` 1 for order. If #5536 merges first: 70 lines in 21 pairs. A
+   lower-layer file still on an old path includes a prefab file, so its pair
+   keeps its count until the line is repointed. Orphans today: 49 engine
+   headers (45 under `engine/prefabs`, 3,113 lines), none of the 25 moved.
 
-   If #5536 merges before #5501, the chunk-to-`world` pair is already gone:
-   70 lines in 21 pairs.
-4. **Its second half.** 49 engine headers (45 under `engine/prefabs`, 3,113
-   lines) are reached by no tracked translation unit; the issue's own count
-   at the earlier master was 52. None of the 25 headers this design moves is
-   among them.
+**#5512** (`common/` may not gain an include of another prefab domain)
+matches by spelling: any
+`<irreden/(render|voxel|video|audio|input|update|spatial|world|asset)/...>`
+from a file under `common/`. Three forwarding headers there and the marked
+include in `component_tags_all.hpp` name `<irreden/render/components/...>`,
+lines it forbids as written. The amendment: an include counts only when its
+path exists under `engine/prefabs/irreden/` in another domain, a
+path-existence test that needs no marker. That gives 30 lines in 5 files, not
+the 34 in 7 the issue records: `command_suite_registry.hpp` and
+`save_serializers_common.hpp` include four engine-module headers
+(`irreden/input/`, `irreden/world/`, `irreden/asset/`). Slice 12 lowers
+`rotation_mode.hpp` from 10 to 9, when `<irreden/render/camera.hpp>` (`:25`)
+stops naming a prefab header. A path outside `engine/prefabs` reaches another
+prefab domain only through a lower-layer header that includes a prefab
+header, which #5501 fails, or through a composition header, which #5501 fails
+unless the `common/` file is glue; `save_serializers_common.hpp` is, and that
+is accepted. Its fixtures gain a `common/` header including a render path
+that exists only under `engine/render/include` (exit 0), and its regex sweep
+criterion is restated as a superset of the pass.
 
-How the moves meet the two other approved ratchets:
+**#5513** (a header may not join the file-scope `using` baseline) needs no
+amendment. A moved file is a new path and must carry no such line; a
+forwarding header carries none. 17 lines sit in 14 of the 25 moved headers:
+one in slice 6 (`component_midi_message.hpp:8`), three in slice 8
+(`component_keyboard_key_status.hpp:6`, `entity_key_mouse_button.hpp:14-15`)
+and 13 in the render set, which slice 9 removes in place first.
 
-- **#5512** (`common/` may not gain an include of another prefab domain,
-  matched by spelling). No move leaves a forwarding header in `common/`, and
-  `component_tags_all.hpp` does not include the new `C_GuiCanvas` header: its
-  four other users include it directly. #5512 sees no new line.
-- **#5513** (a header may not join the file-scope `using` baseline). A moved
-  file is a new path, so it must carry no file-scope `using` line when it
-  moves. 17 such lines sit in 14 of the 25 moved headers: one in slice 7
-  (`component_midi_message.hpp:8`), three in slice 9
-  (`component_keyboard_key_status.hpp:6`, `entity_key_mouse_button.hpp:14-15`)
-  and 13 in the render set, which slice 10 removes in place before slice 11
-  moves anything. Removing one can break an includer that leaned on it; the
-  widest, `component_triangle_canvas_textures.hpp:14-15`, has 92 includers.
+**#5502** (unresolved includes; every prefab header compiles alone) needs no
+amendment, and loses coverage: its per-header target reads
+`engine/prefabs/**/*.hpp`, so the 17 same-spelling headers leave standalone
+compilation when they move and the other eight when slice 22 deletes their
+forwarding headers. The loss is accepted here: each of the 25 is reached by a
+kernel or service translation unit and so cannot rot unseen, which is what
+the target exists to catch. Until slice 22 a forwarding header compiles alone
+if its target does (**unverified** until that target exists).
 
 ## Migration order
 
-Every slice is one PR. "Mechanical" means a file move or an include edit with
-no changed statement. Each slice also runs Format, Whitespace and Open-PR
-overlap; a slice that moves a header runs Header conventions and Instruction
-refs. Pixel readings are cited from `macos-debug`, the one fully blessed
-preset (`docs/design/creation-harness.md:381-382`). "Build, both hosts" means
+Every slice is one PR unless it says otherwise. "Mechanical" means a file
+move or an include edit with no changed statement. Each slice also runs
+Format, Whitespace and Open-PR overlap; a slice that moves a header runs
+Header conventions and Instruction refs. Pixel readings are from
+`macos-debug`, the one fully blessed preset
+(`docs/design/creation-harness.md:381-382`). "Build, both hosts" means
 `fleet-build --target IrredenEngineTest` and every creation target green on
 `macos-debug`, and `engine-tests.yml` green on Linux.
 
 | # | Slice | Kind, size | Waits for | Proof (validator: reading) |
 |---|---|---|---|---|
-| 1 | [First slice](#first-slice): #5501 with the layer file, both overrides, the baseline and the spelling check | mechanical, M | this decision; the amendment to #5501; #5542, which also adds a row to `docs/agents/VALIDATION.md` | Include layering (the row #5501 adds): `python3 scripts/lint_include_layering.py` exits 0 and prints the baselined pairs and lines. Fleet tool tests: `bash scripts/fleet/tests/run_all.sh --only include_layering` passes with fixtures that plant a kernel-to-prefab include, an out-of-order include inside a layer and one spelling with two files |
-| 2 | Instructions state the layer file: `engine/CLAUDE.md:16-19` points at it, and the rows of [§ What the documentation says today](#what-the-documentation-says-today) are corrected, in a human-cued session | mechanical, S | 1; #5290, which holds `engine/world/CLAUDE.md` | Instruction refs and Instruction size pass |
+| 1 | #5501 as amended | mechanical, M | the amendment to #5501; #5542 and #5548, which also add rows to `docs/agents/VALIDATION.md` | Include layering (the row #5501 adds): `python3 scripts/lint_include_layering.py` exits 0 and prints the baselined pairs and lines. Fleet tool tests: `bash scripts/fleet/tests/run_all.sh --only include_layering` passes with fixtures that plant a kernel-to-prefab include, an out-of-order include inside a layer, one spelling with two files, a glue-named file without its token, a well-formed forwarding header, one that includes upward, and a new include of a forwarding header in the change that creates it |
+| 2 | Instructions, in a human-cued session: `engine/CLAUDE.md:16-19` points at the layer file, the statements of [§ What the documentation says today](#what-the-documentation-says-today) are corrected, and the conventions record that a forwarding header has no guard | mechanical, S | 1; #5546 (`engine/CLAUDE.md`), #5290 (`engine/world/CLAUDE.md`) | Instruction refs and Instruction size pass |
 | 3 | Drop includes in `input` and `command`: `input_manager.hpp:9`, `ir_input.cpp:8`, `command_manager.hpp:11`, `command_manager.cpp:6` | mechanical, S (4 lines) | 1; ordered with #5430, which edits `command_manager.cpp` and removes `:6` itself if it lands first | Build, both hosts. Unit tests: unchanged test count. Include layering: baseline lowered by 4 |
-| 4 | `system` stores names as `std::string` (six sites). Six files that reach `C_Name` only through `ir_system.hpp` gain the include: four systems under `engine/prefabs/irreden/render/systems/` (`system_framebuffer_glitch.hpp`, `system_framebuffer_post_effects.hpp`, `system_framebuffer_to_screen.hpp`, `system_perf_stats_overlay.hpp`), `test/render/prefab_system_probe_test.cpp` and `test/script/lua_pipeline_register_test.cpp` | mechanical, S (about 20 lines in 8 files) | 1; #5542, which edits both `system_manager` files | Build, both hosts. Unit tests unchanged. Include layering: lowered by 2 |
-| 5 | Drop includes in `render_manager.cpp`: `:14`, `:18`, `:19` (to `ir_input.hpp`) | mechanical, S | 1; #5135, #5290, which edit the file | Build, both hosts. Render regression: `python3 scripts/render-verify.py --target IRShapeDebug` with no moved row. Include layering: lowered by 3 |
-| 6 | Kernel components: `C_LocalTransform`, `C_WorldTransform`, `C_Persistent` (3 files, 122 lines, no file-scope `using` line) move under `engine/entity/include`, spelling unchanged; 193 include lines untouched | mechanical, S | 1 | Build, both hosts. Unit tests unchanged. Include layering: lowered by 4 (`entity` 3, `render_manager.cpp:23`) |
-| 7 | `component_midi_message.hpp` (128 lines) moves under `engine/audio/include`, spelling unchanged, without its `using namespace IRAudio;` (`:8`); 13 includers | mechanical plus one dropped directive, S | 1 | Build, both hosts. Unit tests unchanged. Include layering: lowered by 5 |
-| 8 | Command dispatch moves to `engine/world/src/`: the two dispatch templates, `registerBindings`, `bindPrefabCommand`, `fireByName` and the 18 includes; the private links `engine/command/CMakeLists.txt:28-42` keeps for the dispatch go | low risk, M (about 115 of the file's 147 lines move) | 1 | Unit tests: `ctest -R 'CommandRegistry\|DefaultBindingManifest\|CommandRandomizeVoxels\|LuaCommand\|CommandCatalog'` passes with the same 58 tests. Build: `engine-tests.yml` green proves the static link order on Linux. Include layering: lowered by 18 |
-| 9 | Input device entities: `C_KeyStatus`, `C_KeyMouseButton`, `C_MouseScroll` and the builders (4 files, 108 lines) move under `engine/input/include`, spelling unchanged. Three file-scope `using` lines go; so do the unused tags include (`entity_key_mouse_button.hpp:8`) and `C_Lifetime` (`:12`): `InputManager` destroys the scroll entities it created | carries risk (when a scroll entity dies), M | 1; #5522 | Unit tests: `ctest -R 'LuaInputInjection\|LuaInputBindings'` passes its 23 tests, and a new case shows a scroll entity gone one frame later with no `LIFETIME` system registered. GUI behaviour: `IRUIWidgetsDemo` and `IRVoxelEditor` unchanged. Include layering: lowered by 3 |
-| 10 | The render primitives lose their 13 file-scope `using` lines, in place (11 of the 17 files slice 11 moves) | carries risk (includers that leaned on a line), M | nothing | Build, both hosts. Unit tests unchanged. Header conventions: the 11 files have left #5513's baseline, once that ratchet exists |
-| 11 | The 17 render primitives of [§ The render manager](#the-render-manager) move under `engine/render/include`, spelling unchanged (1,915 lines; 370 include lines untouched). Path comments in five shader sources and `voxel_set_format.hpp:244` follow `component_voxel.hpp` | mechanical, L by lines moved | 4 (or `system` would include a service header), 6, 10 | Build, both hosts. Unit tests unchanged. Render regression: `--target IRShapeDebug` with no moved row. Include layering: lowered by 21 (`render` 18, `video` 3) |
-| 12 | `C_GuiCanvas` moves to a header of its own in `engine/render`; its four other users include it (`system_gui_canvas_to_screen.hpp`, `save_component_inventory.hpp`, `creations/demos/shape_debug/main.cpp`, `test/render/gui_canvas_routing_test.cpp`) | mechanical, S | 11; #5135, #5280, #5290 | Build, both hosts. Header conventions: the save inventory population check still finds `C_GuiCanvas`. Unit tests: `ctest -R GuiCanvasRouting` passes its 4 tests. Include layering: lowered by 1 |
-| 13 | Presented image published through `engine/render`; `IRPrefab::PresentedFrame::mainColor()` keeps its signature | carries risk (which pass presents), S | 11; #5135, #5290 if the slot is a `RenderManager` member | Unit tests: the presented-source cases of `test/render/prefab_system_probe_test.cpp` (`:467`, `:757`, `:921`, `:928`) pass unmodified. Render regression: `--target IRShapeDebug` with its 10 `--glitch-test` and 6 `--post-effects-test` runs unmoved (`creations/demos/shape_debug/test/references/manifest.json:277-361`, `:528-584`); the recorder probe (`creations/demos/shape_debug/recorder_frame_fixture.hpp:17`) reports as on master. Include layering: lowered by 1 |
-| 14 | Voxel-pool canvases through a stored factory, and the six pool forwarders by the route the owner picks | carries risk (construction order; a public API moves on the recommended route), M | 11; #5135, #5290; the owner's choice | Unit tests: `ctest -R 'VoxelPool\|ChunkResidency'` passes its 56 tests. Render regression: `IRShapeDebug` and `IRPerfGrid` with no moved row. Perf gate green. Include layering: lowered by 1; kernel and service to prefab reads 0 |
-| 15 | `IREngine::args()` declared from `ir_args.hpp`, with an override placing that header and `engine/ir_args.cpp` in foundation | mechanical, S | 1 | Build, both hosts. Include layering: lowered by 1 |
-| 16 | The three part-runtime declarations move to a header in the prefab `update` domain that `prefab_api.hpp` includes; `system_prefab_lod_parts.hpp:10` includes it instead. The bodies stay where they are | mechanical, S | 1 | Unit tests: `ctest -R 'PrefabParts\|PrefabApi'` passes its 81 tests unmodified. Include layering: lowered by 1 |
-| 17 | The two field-chunk constants move under `engine/world/include` | mechanical, S | 1 | Unit tests: `ctest -R 'FieldChunk'` passes its 14 tests. Include layering: lowered by 1 |
-| 18 | Platform split: `kIsoToScreenSign` (`engine/common/include/irreden/ir_platform.hpp:97`), the header's one use of a math type, moves into `ir_math.hpp` with its namespace; `ir_platform.hpp:4` goes; the header moves, spelling unchanged, to a new module `engine/platform`, which the layer file has listed first in foundation since slice 1, and whose INTERFACE target carries the graphics-backend definition that four targets set one by one today (`engine/CMakeLists.txt:27`, `engine/render/CMakeLists.txt:74`, `engine/video/CMakeLists.txt:34`, `engine/window/CMakeLists.txt:50`) | carries risk (every target sees the Metal definition), M | 1 | Build, both hosts. Unit tests: the suites in the three test files that name `kIsoToScreenSign` pass unmodified. Render regression: `IRShapeDebug` unchanged on `macos-debug`. Include layering: the moved header resolves to `engine/platform`, not to the composition entry `engine`; the `math` to `common` order pair leaves the baseline (lowered by 1) and no new pair enters, with `engine/layers.json` itself unedited |
-| 19 | The directory-scoped prefab include path (`engine/CMakeLists.txt:3-5`, `CMakeLists.txt:98`) becomes an `IrredenEnginePrefabs` INTERFACE target that only composition targets and `IrredenEngine` link. The `engine/common/include` path (`engine/CMakeLists.txt:6-8`) stays | carries risk (three hosts), S | 3 to 14 | Build on all three presets. A planted prefab include in an `engine/render` source fails to compile |
+| 4 | `system` stores names as `std::string` (six sites). Six files that reach `C_Name` only through `ir_system.hpp` gain an include of its new path: four systems under `engine/prefabs/irreden/render/systems/` (`system_framebuffer_glitch.hpp`, `system_framebuffer_post_effects.hpp`, `system_framebuffer_to_screen.hpp`, `system_perf_stats_overlay.hpp`), `test/render/prefab_system_probe_test.cpp` and `test/script/lua_pipeline_register_test.cpp` | mechanical, S (about 20 lines in 8 files) | 1, 10; #5542, which edits both `system_manager` files | Build, both hosts. Unit tests unchanged. Include layering: lowered by 2 |
+| 5 | Kernel components: `C_LocalTransform`, `C_WorldTransform`, `C_Persistent` (3 files, 122 lines, no file-scope `using` line) move to `engine/entity/include/irreden/entity/components/`. Three forwarding headers; `ir_entity.hpp:10-12` repointed; 190 include lines left on the old paths. The PR names the human-cued skill edit | mechanical, S | 1 | Build, both hosts. Unit tests unchanged. Include layering: lowered by 3, three forwarding headers listed |
+| 6 | `component_midi_message.hpp` (128 lines) moves under `engine/audio/include`, spelling kept, without its `using namespace IRAudio;` (`:8`); 13 includers | mechanical plus one dropped directive, S | 1 | Build, both hosts. Unit tests unchanged. Include layering: lowered by 5 |
+| 7 | Command dispatch moves to `engine/world/src/`: the two dispatch templates, `registerBindings`, `bindPrefabCommand`, `fireByName` and the 18 includes; the private links `engine/command/CMakeLists.txt:28-42` keeps for the dispatch go | low risk, M (about 115 of the file's 147 lines move) | 1 | Unit tests: `ctest -R 'CommandRegistry\|DefaultBindingManifest\|CommandRandomizeVoxels\|LuaCommand\|CommandCatalog'` passes with the same 58 tests. Build: `engine-tests.yml` green proves the static link order on Linux. Include layering: lowered by 18 |
+| 8 | Input device entities: `C_KeyStatus`, `C_KeyMouseButton`, `C_MouseScroll` and the builders (4 files, 108 lines) move under `engine/input/include`, spelling kept. Three file-scope `using` lines go; so do the unused tags include (`entity_key_mouse_button.hpp:8`) and `C_Lifetime` (`:12`): `InputManager` destroys the scroll entities it created | carries risk (when a scroll entity dies), M | 1; #5522 | Unit tests: `ctest -R 'LuaInputInjection\|LuaInputBindings'` passes its 23 tests, and a new case shows a scroll entity gone one frame later with no `LIFETIME` system registered. GUI behaviour: `IRUIWidgetsDemo` and `IRVoxelEditor` unchanged. Include layering: lowered by 3 |
+| 9 | The render primitives lose their 13 file-scope `using` lines, in place (11 of the 17 files slices 10 and 12 move) | carries risk; 13 lines removed, size unknown until built: `component_triangle_canvas_textures.hpp:14-15` has 93 direct and 310 transitive includers, `component_voxel.hpp:9` 30 and 540 | nothing | Build, both hosts. Unit tests unchanged. Header conventions: the 11 files have left #5513's baseline, once that ratchet exists |
+| 10 | Five small headers (256 lines) move to `engine/render/include/irreden/render/components/`: `C_Position2DIso`, `C_SizeTriangles`, `C_Name`, `C_Velocity2DIso`, `C_Voxel`. Five forwarding headers; `voxel_pool_allocation.hpp:5` repointed; 78 include lines left on the old paths. Path comments in four shader sources and `voxel_set_format.hpp:244` follow `component_voxel.hpp` | mechanical, S | 1, 9; the amended #5512, if that ratchet has landed | Build, both hosts. Unit tests unchanged. Include layering: lowered by 1, five forwarding headers listed |
+| 11 | `C_GuiCanvas` moves to `irreden/render/components/component_gui_canvas.hpp`; `component_tags_all.hpp` includes it for the window | mechanical, S | 1; the amended #5512, if that ratchet has landed | Build, both hosts. Header conventions: the save inventory population check still finds `C_GuiCanvas`. Unit tests: `ctest -R GuiCanvasRouting` passes its 4 tests |
+| 12 | Twelve render-domain headers (1,659 lines) move under `engine/render/include`, spelling kept; 290 of 291 include lines untouched. Five lines are respelled: the moved files' own four old paths and the relative include at `component_triangle_canvas_background.hpp:8`. `engine/math/CLAUDE.md:115` and `engine/prefabs/CLAUDE.md:92`, `:124-125` stop citing the moved files as prefabs, and #5512's entry for `rotation_mode.hpp` is lowered | mechanical, L by lines moved | 5, 9, 10 | Build, both hosts. Unit tests unchanged. Render regression: `python3 scripts/render-verify.py --target IRShapeDebug` with no moved row. Include layering: lowered by 16 (`render` 13, `video` 3) |
+| 13 | `render_manager` include edits: `:14`, `:18`, `:19` dropped (`:19` to `ir_input.hpp`); `:21` to `:25` and `render_manager.hpp:16` repointed to the new paths | mechanical, S (9 lines) | 5, 10, 11; #5135, #5290 | Build, both hosts. Render regression as slice 12. Include layering: lowered by 9 |
+| 14 | Repoint the eight old paths in the rest of the tree, three PRs: prefabs and composition (121 lines, 90 files), creations (55 lines, 40 files), tests (81 lines, 55 files) | mechanical, M each | 5, 10; the 27 lines in 13 held files wait for #5135, #5280, #5290, #5541 to #5544 and #5553 | Build, both hosts. Rules sweep, scoped to sources so that the deprecation entries, the skill and this document do not match: `fleet-rules-sweep --pattern '<the eight old paths>' --glob '*.{hpp,h,cpp,cc,mm,inl}' .` exits 1 with non-zero coverage once the last PR lands |
+| 15 | Presented image published through `engine/render`; `IRPrefab::PresentedFrame::mainColor()` keeps its signature | carries risk (which pass presents), S | 12; #5135, #5290 if the slot is a `RenderManager` member | Unit tests: the presented-source cases of `test/render/prefab_system_probe_test.cpp` (`:467`, `:757`, `:921`, `:928`) pass unmodified. Render regression: `--target IRShapeDebug` with its 10 `--glitch-test` and 6 `--post-effects-test` runs unmoved (`creations/demos/shape_debug/test/references/manifest.json:277-361`, `:528-584`); the recorder probe (`creations/demos/shape_debug/recorder_frame_fixture.hpp:17`) reports as on master. Include layering: lowered by 1 |
+| 16 | Voxel-pool work leaves `render_manager.cpp`: the canvas factory as a constructor argument; the six pool bodies in `IRPrefab::VoxelPool`; the six manager members defined in `engine/world/src/`; the `IRRender::` names deprecated; `creations/demos/chunk_streaming_smoke/main.cpp:124`, `:127` repointed | carries risk (construction order; a public API is deprecated), M | 12, 13; #5135, #5290 | Unit tests: `ctest -R 'VoxelPool\|ChunkResidency'` passes its 56 tests. Rules sweep: `fleet-rules-sweep --pattern 'IR_ASSERT' --glob 'engine/prefabs/irreden/voxel/voxel_pool_api.hpp' .` shows the two asserts the by-name `allocate` carries over (the file has none today). Render regression: `IRShapeDebug` and `IRPerfGrid` with no moved row. Perf gate green. Include layering: lowered by 1; kernel and service to prefab reads 0 |
+| 17 | `IREngine::args()` declared from `ir_args.hpp`, with an override placing that header and `engine/ir_args.cpp` in foundation | mechanical, S | 1; #5546 | Build, both hosts. Include layering: lowered by 1 |
+| 18 | The three part-runtime declarations move to a header in the prefab `update` domain that `prefab_api.hpp` includes; `system_prefab_lod_parts.hpp:10` includes it instead. The bodies stay where they are | mechanical, S | 1 | Unit tests: `ctest -R 'PrefabParts\|PrefabApi'` passes its 81 tests unmodified. Include layering: lowered by 1 |
+| 19 | The two field-chunk constants move under `engine/world/include` | mechanical, S | 1 | Unit tests: `ctest -R 'FieldChunk'` passes its 14 tests. Include layering: lowered by 1 |
+| 20 | Platform split: `kIsoToScreenSign` (`engine/common/include/irreden/ir_platform.hpp:97`), the header's one use of a math type, moves into `ir_math.hpp` with its namespace; `ir_platform.hpp:4` goes; the header moves, spelling kept, to a new module `engine/platform`, which the layer file has listed first in foundation since slice 1, and whose INTERFACE target carries the graphics-backend definition that four targets set one by one today (`engine/CMakeLists.txt:27`, `engine/render/CMakeLists.txt:74`, `engine/video/CMakeLists.txt:34`, `engine/window/CMakeLists.txt:50`) | carries risk (every target sees the Metal definition), M | 1; #5548 | Build, both hosts. Unit tests: the suites in the three test files that name `kIsoToScreenSign` pass unmodified. Render regression: `IRShapeDebug` unchanged on `macos-debug`. Include layering: the order violation is gone |
+| 21 | The directory-scoped prefab include path (`engine/CMakeLists.txt:3-5`, `CMakeLists.txt:98`) becomes an `IrredenEnginePrefabs` INTERFACE target that only composition targets and `IrredenEngine` link. The `engine/common/include` path (`engine/CMakeLists.txt:6-8`) stays | carries risk (three hosts), S | 3 to 16 | Build on all three presets. A planted prefab include in an `engine/render` source fails to compile |
+| 22 | The window closes: the eight forwarding headers, the marked include in `component_tags_all.hpp`, the six `IRRender::` pool functions with the six manager members, and the `## Deprecated` entries are deleted | mechanical, S | 14 reading zero; 16; the owner's cue | Build, both hosts. Rules sweep as slice 14. Include layering: no forwarding header listed |
 
-Slices 3, 6, 7, 8, 15, 16 and 17 touch no file that one of the ten open pull
-requests changes, and need only slice 1. Slice 10 needs nothing, but what its
-dropped lines break in includers is unknown until it is built, so its overlap
-is too. The part-runtime bodies move in a later change that waits for the
-answer on a compiled home; no slice here depends on it.
+Slices 3, 5 to 12, 18 and 19 touch no file that an open pull request changes.
 
 ## Build-time effect
 
-Reasoning from the include graph, **unverified**:
-
-- **Clean build: about nothing.** 23 of the 91 tracked translation units in
-  the foundation, kernel and service modules reach a prefab header (`entity`
-  4 of 5, `system` 2 of 2, `input` 2 of 2, `audio` 3 of 8, `render` 7 of 30,
-  `video` 2 of 6, `command` 3 of 4). Together they reach 87 of the 561 prefab
-  files (11,265 of 84,941 lines). Most of those headers move down with their
-  includers and are parsed as before; the dispatch unit is compiled elsewhere.
-- **Incremental build: narrower.** Today an edit to any of those 87 headers
-  rebuilds part of a library below the prefabs. Afterwards a prefab edit
-  rebuilds only composition units (5 in `engine/script` reaching 169 prefab
-  headers, 9 in `engine/world` reaching 220), creations and tests.
-- **The larger levers are decided elsewhere:** `ir_math.hpp` has 479 direct
-  includers (#5539) and `ir_render.hpp` 207 (#5537). `ir_entity.hpp` has 413
-  and keeps including the transform pair.
+Reasoning from the include graph, **unverified**. A clean build changes
+little: 23 of the 92 translation units in the foundation, kernel and service
+modules reach a prefab header (`entity` 4 of 5, `system` 2 of 2, `input` 2 of
+2, `audio` 3 of 8, `render` 7 of 31, `video` 2 of 6, `command` 3 of 4), 87 of
+the 561 prefab files and 11,265 of 84,941 lines, and most of those headers
+move down with their includers and are parsed as before. An incremental build
+narrows: today an edit to any of the 87 rebuilds part of a library below the
+prefabs; afterwards a prefab edit rebuilds only composition units (5 in
+`engine/script` reaching 169 prefab headers, 9 in `engine/world` reaching
+220), creations and tests. The larger levers are decided elsewhere:
+`ir_math.hpp` has 480 direct includers (#5539), `ir_render.hpp` 208 (#5537).
 
 The measurement that would replace the reasoning, on one host with the fleet
-quiet, before slice 3 and after slice 14:
-
-1. **Dependency census.** From the compiler dependency files of a built
-   tree, count the objects of the 16 lower libraries that list a path under
-   `engine/prefabs/`. The include graph predicts 23 on an OpenGL host and 22
-   on Metal (one of the 23 is `opengl_render_impl.cpp`), then 0.
-2. **Touch probe.** Touch `component_voxel_pool.hpp`, which stays a prefab,
-   and rebuild `IrredenEngine`; record which library archives are rewritten
-   and the wall time, median of three. Today the graph says two lower
-   objects recompile (`ir_command.cpp`, `render_manager.cpp`); afterwards none.
-3. **Control.** A clean build of `IrredenEngine`, median of three, expected
-   unchanged within noise.
+quiet, before slice 3 and after slice 16. First, from the compiler dependency
+files of a built tree, count the objects of the 16 lower libraries that list
+a path under `engine/prefabs/`: the graph predicts 23 on an OpenGL host and 22
+on Metal (one of the 23 is `opengl_render_impl.cpp`), then 0. Second, touch
+`component_voxel_pool.hpp`, which stays a prefab, rebuild `IrredenEngine`,
+and record which library archives are rewritten and the wall time, median of
+three: the graph says two lower objects recompile today (`ir_command.cpp`,
+`render_manager.cpp`) and none after. A clean build is the control.
 
 ## What is not worth doing
 
 | Not done | Reason |
 |---|---|
 | Splitting `engine/script` and `engine/world` into framework and binding modules | It would order the composition layer and move more than a dozen headers, to forbid includes that only composition and app files make |
-| Moving `C_VoxelPool` into `engine/render` | 3,781 lines arrive with it, including `C_VoxelSetNew`; the stored factory costs one constructor parameter and one member |
-| A registration table for command dispatch | Three fixtures build a `CommandManager` with no `World` (`test/common/command_registry_test.cpp:36`, `test/command/default_binding_manifest_test.cpp:52`, `test/script/lua_command_test.cpp:34`); defining the same three functions one layer up needs no install step |
-| Forwarding headers at the old paths | A same-spelling move needs none, and one in `common/` that includes a render header is a line #5512 forbids |
-| Ordering the prefab domains here | `render` and `voxel` include each other 66 and 7 times. #5512 starts with `common`; the rest is its own question |
-| Renaming include prefixes so a path tells a module from a prefab domain | Five names are shared (`audio`, `input`, `render`, `video`, `world`). The lint resolves files, and the same-spelling moves use the sharing |
+| Moving `C_VoxelPool` into `engine/render` | 3,781 lines arrive with it, including `C_VoxelSetNew` |
+| A registration table for command dispatch, or a hook table for the pool functions | Three fixtures build a `CommandManager` with no `World` (`test/common/command_registry_test.cpp:36`, `test/command/default_binding_manifest_test.cpp:52`, `test/script/lua_command_test.cpp:34`), and a hook has an install point to get wrong; defining the same functions one layer up needs neither |
+| Renaming include prefixes so a path tells a module from a prefab domain | Five names are shared (`audio`, `input`, `render`, `video`, `world`); the lint resolves files |
 | The 29 `test` to creation lines | Both ends are in the app layer; #5534 regroups them |
 
-## Risks and open questions
+## Risks and the open question
 
 | Risk | Mitigation or cost |
 |---|---|
-| A moved header is not on an includer's include path | Every tracked includer of the 25 moved headers is in the owning module, a higher engine module, a prefab, a creation or a test, apart from `system`'s two lines, which slice 4 removes first. Whether each target's include path agrees is what the Build rows prove |
-| Out-of-tree code calls a function that moves | Only slice 14's recommended route moves functions; that route is the owner's choice. No include spelling changes anywhere |
-| A dropped `using` line breaks an includer on one host only, and Linux is the only host with CI (`docs/design/objectives/one-home-per-concept.md:80`) | Slices 7, 9 and 10 build on both hosts; slice 10 is separate from the moves so that a break is one line to restore |
-| A same-spelling move puts a header where its spelling does not point: `irreden/common/components/...` under `engine/entity` or `engine/render` | One line in each module's `CLAUDE.md`; the spelling check in slice 1 keeps the spelling unique. The alternative is the second question below |
+| A repoint or a dropped `using` line breaks one host only, and Linux is the only host with CI (`docs/design/objectives/one-home-per-concept.md:80`) | The repoint is a text substitution over tracked files, the same on every host, and the sweep reading covers sources only one host compiles. What can differ by host is compilation, so every moving slice builds on `macos-debug` as well, and slice 9 is separate from the moves so that a break is one line to restore. Windows is not in any Build row |
+| An open pull request green before a forwarding header existed merges a new include of an old path | Once merged the line is inherited, so #5501 no longer flags it. Slice 14's sweep reading does, and slice 22 cannot open until that reads zero; until then the line compiles through the forwarding header |
+| Code outside this tree is still on a forwarding header when slice 22 deletes it | The failure is a missing include, never a silent change. The `## Deprecated` entries and the slice's PR body give the substitution; the owner's cue is the only signal this repository has about such code |
+| A moved header is not on an includer's include path, or a definition moved one layer up changes static link order | Every tracked includer of the 25 is in the owning module, a higher engine module, a prefab, a creation or a test, apart from `system`'s two lines, which slice 4 drops; slices 7 and 16 move every definition of a set together, so the lower library keeps no upward reference. The Build rows prove both |
+| The `## Deprecated` entries do not fit | Instruction files are capped at 200 lines (`scripts/lint_instruction_size.py:66-67`), and `engine/prefabs/irreden/update/CLAUDE.md` (202) and `engine/render/CLAUDE.md` (201) are over it today. Slices 10 and 16 trim as they add |
 | "Module-owned" is stretched to pull opt-in types down | The test is narrow: created unconditionally by the module's manager, or the module's own API is defined in terms of it. The lint cannot check it; a reviewer does |
-| A definition moved one layer up changes static link order | Slice 8 moves all three definitions together, so `engine/command` keeps no upward reference; Linux CI links it |
 
 | Open question for the owner | What bears on it |
 |---|---|
-| Is the rule right: a module owns the components it creates unconditionally or defines its API in terms of? | It adds an exception to `docs/agents/AGENTS-ARCHITECTURE.md:40-42` and moves 25 headers (slices 6, 7, 9 and 11). `engine/render/CLAUDE.md:5-7` already states it for render. Option A is the alternative and fails for the headers that matter most |
-| Same spelling for every moved header, or a new spelling for the eight whose first directory is not their new module? | Same spelling edits no includer and leaves nothing for #5512 to see, at the price of the fourth risk above. A new spelling repoints 272 tracked include lines (193 of them for the transform pair and `C_Persistent`) and needs forwarding headers for out-of-tree includers; those in `common/` that include a render header need an allowance in #5512 |
-| Which route for the six pool forwarders: move them to `IRPrefab::VoxelPool`, or keep them on `IRRender::` behind stored hooks? | The seven entry points are `IRRender::allocateVoxels`, `deallocateVoxels`, `markVoxelPoolRangeActive`, `markVoxelPoolRangeInactive`, `markVoxelPoolVoxelActive`, `resyncVoxelPoolRangeFromColors` and `createCanvas`; `createCanvas` stays on either route. Moving the six follows `engine/prefabs/irreden/render/CLAUDE.md:111`; the one tracked caller outside the engine is `creations/demos/chunk_streaming_smoke/main.cpp:124`, `:127`. The engine API removal rule (`docs/agents/CLAUDE-BASELINE.md:179-185`) names systems, components and entities, not functions. Keeping them changes no API and adds six function pointers |
-| Where does compiled code above the prefabs live: `engine/world`, or a module of its own? | Slice 8 uses `engine/world`, which `engine/world/CLAUDE.md:27` describes as owning managers, not game state. The part-runtime bodies need such a home, or they become a header whose voxel cache the header-global ban does not allow as a static. No design for it exists yet |
-| May `InputManager` destroy its own scroll entities (slice 9)? | Today the scroll entity carries `C_Lifetime{1}` and a creation's `LIFETIME` system destroys it (`engine/input/CLAUDE.md:153-158`). The alternative is to move `C_Lifetime` down as a fourth kernel component |
-| Chunk services: an entry in the layer file, or a module of their own? | An entry costs nothing to move; a module would be the first split of `engine/world` |
-| Should the prefab domains be ordered next? | Six of them form a cycle that this design leaves alone; 306 lines cross domains against the rule at `engine/prefabs/CLAUDE.md:148` |
+| What ends the deprecation window? | #5536 and #5537 say "one release", and the tree has one tag and no release cadence, so that has no reading here. The choices are a date, a tag cut for the purpose, or the owner's cue once slice 14 reads zero. The window costs eight three-line files, one include line and twelve one-line functions; nothing else waits on it |
