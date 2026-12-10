@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+GENERATOR = ROOT / "scripts/lua_api_definitions.py"
+
+
+def load_generator():
+    if not GENERATOR.exists():
+        return None
+    spec = importlib.util.spec_from_file_location("lua_api_definitions", GENERATOR)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def node(kind: str, **values):
+    return {"kind": kind, **values}
+
+
+def dump(globals_members: dict) -> dict:
+    return {"schema": 1, "globals": node("table", members=globals_members)}
+
+
+class LuaApiDefinitionsTest(unittest.TestCase):
+    def setUp(self):
+        self.generator = load_generator()
+        self.assertIsNotNone(self.generator, "scripts/lua_api_definitions.py is missing")
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_json(self, name: str, value: dict) -> Path:
+        path = self.root / name
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    def sample_dump(self) -> dict:
+        return dump(
+            {
+                "IRAudio": node(
+                    "table",
+                    members={
+                        "playSound": node("function"),
+                        "MAX_VOICES": node("integer"),
+                        "bad-key": node("string"),
+                    },
+                ),
+                "IREasingFunction": node(
+                    "enum", members={"LINEAR_INTERPOLATION": 0, "BOUNCE_EASE_IN_OUT": 30}
+                ),
+                "vec3": node("usertype", members=["new", "x", "y", "z"]),
+            }
+        )
+
+    def test_renders_table_enum_usertype_and_non_identifier(self):
+        rendered = self.generator.render_definitions(self.sample_dump())
+        self.assertIn("function IRAudio.playSound(...) end", rendered["IRAudio.lua"])
+        self.assertIn('IRAudio["bad-key"]', rendered["IRAudio.lua"])
+        self.assertIn("---@enum IREasingFunction", rendered["IREasingFunction.lua"])
+        self.assertIn("---@field x any", rendered["vec3.lua"])
+        self.assertIn("function vec3.new(...) end", rendered["vec3.lua"])
+
+    def test_baseline_emits_only_added_names(self):
+        current = self.sample_dump()
+        baseline = self.sample_dump()
+        current["globals"]["members"]["IRAudio"]["members"]["stopSound"] = node("function")
+        rendered = self.generator.render_definitions(current, baseline)
+        self.assertEqual(set(rendered), {"IRAudio.lua"})
+        self.assertIn("stopSound", rendered["IRAudio.lua"])
+        self.assertNotIn("playSound", rendered["IRAudio.lua"])
+
+    def test_generate_then_check_passes(self):
+        dump_path = self.write_json("dump.json", self.sample_dump())
+        out = self.root / "defs"
+        luarc = self.write_json(
+            "luarc.json", {"workspace": {"library": [out.as_posix()]}, "diagnostics": {}}
+        )
+        self.assertEqual(
+            subprocess.run(
+                [sys.executable, GENERATOR, dump_path, "--out", out], check=False
+            ).returncode,
+            0,
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                GENERATOR,
+                dump_path,
+                "--out",
+                out,
+                "--check",
+                "--luarc",
+                luarc,
+            ],
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0)
+
+    def test_check_fails_after_binding_is_added(self):
+        original = self.sample_dump()
+        changed = self.sample_dump()
+        changed["globals"]["members"]["IRAudio"]["members"]["probeName"] = node("function")
+        original_path = self.write_json("original.json", original)
+        changed_path = self.write_json("changed.json", changed)
+        out = self.root / "defs"
+        luarc = self.write_json(
+            "luarc.json", {"workspace": {"library": [out.as_posix()]}, "diagnostics": {}}
+        )
+        subprocess.run(
+            [sys.executable, GENERATOR, original_path, "--out", out], check=True
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                GENERATOR,
+                changed_path,
+                "--out",
+                out,
+                "--check",
+                "--luarc",
+                luarc,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("IRAudio.lua", result.stderr)
+
+    def test_check_fails_on_extra_output(self):
+        dump_path = self.write_json("dump.json", self.sample_dump())
+        out = self.root / "defs"
+        out.mkdir()
+        (out / "stale.lua").write_text("stale", encoding="utf-8")
+        luarc = self.write_json(
+            "luarc.json", {"workspace": {"library": [out.as_posix()]}, "diagnostics": {}}
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                GENERATOR,
+                dump_path,
+                "--out",
+                out,
+                "--check",
+                "--luarc",
+                luarc,
+            ],
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+
+    def test_check_rejects_diagnostics_globals(self):
+        dump_path = self.write_json("dump.json", dump({}))
+        out = self.root / "defs"
+        out.mkdir()
+        luarc = self.write_json(
+            "luarc.json",
+            {
+                "workspace": {"library": [out.as_posix()]},
+                "diagnostics": {"globals": ["IRAudio"]},
+            },
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                GENERATOR,
+                dump_path,
+                "--out",
+                out,
+                "--check",
+                "--luarc",
+                luarc,
+            ],
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+
+    def test_invalid_schema_is_rejected(self):
+        path = self.write_json("dump.json", {"schema": 9, "globals": {}})
+        result = subprocess.run(
+            [sys.executable, GENERATOR, path, "--out", self.root / "defs"],
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+
+    def test_binder_ratchet_reports_unnamed_function_and_header(self):
+        repo = self.root / "repo"
+        include = repo / "engine/script/include/irreden/script"
+        prefabs = repo / "engine/prefabs/irreden/test/components"
+        include.mkdir(parents=True)
+        prefabs.mkdir(parents=True)
+        (include / "bind.hpp").write_text(
+            "inline void bindSplit(\n    LuaScript &script\n) {}\n", encoding="utf-8"
+        )
+        header = prefabs / "component_probe_lua.hpp"
+        header.write_text("probe", encoding="utf-8")
+        source = repo / "dump.cpp"
+        source.write_text("bindOther", encoding="utf-8")
+        missing = self.generator.missing_binders(repo, source)
+        self.assertTrue(any("bindSplit" in item for item in missing))
+        self.assertTrue(any("component_probe_lua.hpp" in item for item in missing))
+
+    def test_real_dump_target_covers_binder_inventory(self):
+        source = ROOT / "engine/script/src/lua_api_dump_main.cpp"
+        self.assertEqual(self.generator.missing_binders(ROOT, source), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

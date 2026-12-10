@@ -49,6 +49,7 @@ class World {
     virtual ~World();
     int gameLoop(std::uint32_t exitAfterRenderFrames = 0);
     void setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings);
+    void writeLuaApiDump(const std::filesystem::path &path);
     void runScript(const char *fileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::LOG);
     void enableFrameTiming(bool enabled);
     void setProfileWorkload(std::string workload);

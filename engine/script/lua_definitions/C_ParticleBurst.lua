@@ -1,0 +1,47 @@
+---@meta
+
+---@class C_ParticleBurst
+---@field count any
+---@field directionOverride any
+---@field directionScatter any
+---@field directionStrength any
+---@field downward any
+---@field dragScaleX any
+---@field dragScaleY any
+---@field dragScaleZ any
+---@field faceSpawnBias any
+---@field glowColor any
+---@field glowEasing any
+---@field glowEnabled any
+---@field glowFadeSeconds any
+---@field glowHoldSeconds any
+---@field gravityEnabled any
+---@field hoverAmplitudeVariance any
+---@field hoverDurationVariance any
+---@field hoverSpeedVariance any
+---@field hoverStartVariance any
+---@field isoDepthOffset any
+---@field lifetime any
+---@field pDragMinSpeed any
+---@field pDragPerSecond any
+---@field pDriftDelaySeconds any
+---@field pDriftUpAccelPerSec any
+---@field pHoverBlendEasing any
+---@field pHoverBlendSec any
+---@field pHoverDurationSec any
+---@field pHoverOscAmplitude any
+---@field pHoverOscSpeed any
+---@field pPostHoverVelocityZ any
+---@field pPostHoverVelocityZVariance any
+---@field pUsePostHoverVelocityReset any
+---@field spawnOffsetZ any
+---@field speed any
+---@field upwardAcceleration any
+---@field useDirectionOverride any
+---@field useFaceSpawnBias any
+---@field xySpeedRatio any
+---@field zSpeedRatio any
+---@field zVarianceRatio any
+C_ParticleBurst = {}
+---@return C_ParticleBurst
+function C_ParticleBurst.new(...) end
