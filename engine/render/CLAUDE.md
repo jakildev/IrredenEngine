@@ -35,15 +35,14 @@ Changes without a visual effect need no captures.
 
 ## Shaders and backend parity
 
-- GLSL lives in `engine/render/src/shaders/`; Metal sources live in its
-  `metal/` child. Register added or renamed shader paths in
-  `render/shader_names.hpp`. Naming follows the
-  [code conventions](../../docs/agents/CODE-CONVENTIONS.md#naming).
+- GLSL is in `engine/render/src/shaders/`, Metal in `metal/`. A shared `ir_*.glsl` has
+  no twin: Metal includes `../ir_X.glsl` after `ir_glsl_dialect.metal`. Register
+  paths in `render/shader_names.hpp`; [naming](../../docs/agents/CODE-CONVENTIONS.md#naming).
 - A shader fragment may self-include only a macro-free prerequisite.
   Macro-parameterized fragments remain in each wrapper's explicit ordered
   include list after the wrapper's `#define`s.
 - `cmake/run_glsl_reserved_word_check.cmake` rejects GLSL reserved words as
-  `.glsl` identifiers (NVIDIA GL fails, Metal doesn't); rename the `.metal` twin.
+  `.glsl` identifiers (NVIDIA GL fails); rename the `.metal` twin.
 - Derive large SSBO word indices at runtime; constant ones cost NVIDIA minutes per cold link.
 - The sun record pool (slot 28) is capacity-parametric: GLSL derives the capacity from the bound length, Metal reads the header word at `kSourceFaceCapacityOffset`, and every word from the spill counter on is addressed through the `sourceFace*Index` helpers. The `kSourceFace*Offset` constants describe the default allocation only; a CPU reader takes the bake system's `recordLayout_` ([capacity design](../../docs/design/sun-face-index-capacity.md#record-pool-exhaustion)).
 - NVIDIA GL defers a self-fed indirect dispatch; what releases it: `detail::forEachOverflowSortStep`.

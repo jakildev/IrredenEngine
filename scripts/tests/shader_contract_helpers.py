@@ -1,6 +1,29 @@
 """Extract shader bodies and apply checked mutations for executable controls."""
 
 import re
+from pathlib import Path
+
+SHADERS = Path(__file__).resolve().parents[2] / "engine/render/src/shaders"
+
+
+def read_include(name, backend):
+    """The text `backend` (`glsl` or `metal`) compiles for include `name`
+    (a stem like `ir_tonemap`): the Metal twin when one exists, else the
+    shared `.glsl` file both backends compile."""
+    twin = SHADERS / "metal" / f"{name}.metal"
+    if backend == "metal" and twin.exists():
+        return twin.read_text()
+    return (SHADERS / f"{name}.glsl").read_text()
+
+
+def include_directive(name, backend):
+    """The exact include text a `backend` file uses for include `name`: a
+    shared include on Metal is the dialect prelude, then `../<name>.glsl`."""
+    if backend == "glsl":
+        return f'#include "{name}.glsl"\n'
+    if (SHADERS / "metal" / f"{name}.metal").exists():
+        return f'#include "{name}.metal"\n'
+    return f'#include "ir_glsl_dialect.metal"\n#include "../{name}.glsl"\n'
 
 
 def compact(source):

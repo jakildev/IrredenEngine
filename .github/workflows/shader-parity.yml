@@ -1,11 +1,13 @@
 name: Shader Parity
 
 # Every GLSL shader needs a Metal counterpart and every Metal one a GLSL
-# counterpart, or a reasoned entry in parity_allowlist.json
-# (docs/design/objectives/backend-parity.md, done-means row 3).
-# scripts/shader_parity_audit.py is a presence audit over the whole shader
-# tree, so it reads the same on a PR and on master and needs no base
-# comparison. The rules live in that script's docstring; its suite runs in
+# counterpart, a Metal file that includes it as a shared include, or a
+# reasoned entry in parity_allowlist.json
+# (docs/design/objectives/backend-parity.md, done-means row 3). An include
+# still written twice needs a `twins` entry, and one the measured-against
+# tree does not hold also needs a blocker the audit confirms in the GLSL
+# text (docs/design/single-source-shaders.md). The rules live in
+# scripts/shader_parity_audit.py's docstring; its suite runs in
 # render-harness-tests.yml.
 
 on:
@@ -14,11 +16,13 @@ on:
     paths:
       - "engine/render/src/shaders/**"
       - "scripts/shader_parity_audit.py"
+      - "scripts/ratchet_against.py"
       - ".github/workflows/shader-parity.yml"
   pull_request:
     paths:
       - "engine/render/src/shaders/**"
       - "scripts/shader_parity_audit.py"
+      - "scripts/ratchet_against.py"
       - ".github/workflows/shader-parity.yml"
   workflow_dispatch:
 
@@ -31,6 +35,30 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # A push of several commits reaches back further than fetch-depth 2, so
+      # the previous tip is fetched by sha. A branch's first push has no
+      # previous tip (the zero sha) and is measured flat.
+      - name: Resolve the tree to measure against
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          against=""
+          if [ "$EVENT" = pull_request ]; then
+            against="HEAD^1"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
+            if git fetch --no-tags --depth=1 origin "$BEFORE"; then
+              against="$BEFORE"
+            else
+              echo "previous tip $BEFORE is unreachable; measuring the tree flat"
+            fi
+          fi
+          if [ -n "$against" ]; then
+            echo "RATCHET_ARGS=--against $against" >> "$GITHUB_ENV"
+          fi
 
       - name: Shader counterpart audit
-        run: python3 scripts/shader_parity_audit.py
+        run: python3 scripts/shader_parity_audit.py $RATCHET_ARGS

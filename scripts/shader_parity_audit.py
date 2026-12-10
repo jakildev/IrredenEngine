@@ -3,13 +3,14 @@
 
 The render backends are meant to stay interchangeable
 (`docs/design/objectives/backend-parity.md`), so a shader added to one backend
-has to arrive on the other or say why not. This audit is presence only: it
-pairs files, it never compares their contents.
+has to arrive on the other or say why not. Pairing is presence only: it pairs
+files, it never compares their contents.
 
 The tree keeps a prefix on one side of the pairing and drops it on the other:
 
     c_X.glsl            <-> metal/c_X.metal      compute stage
-    ir_X.glsl           <-> metal/ir_X.metal     shared include
+    ir_X.glsl           <-> metal/ir_X.metal     include, written twice (a twin)
+    ir_X.glsl           <-  metal/*.metal        include, shared (see below)
     v_X.glsl, f_X.glsl  <-> metal/X.metal        raster pair, bundled in MSL
     g_X.glsl            <-> metal/X.metal        geometry stage, same form
 
@@ -17,17 +18,37 @@ A raster `.metal` file bundles the vertex and fragment stage, so it needs at
 least one of `v_X` / `f_X` / `g_X`; a lone `f_X` is legitimate.
 
 A file with no counterpart is either a gap or a deliberate asymmetry.
-`parity_allowlist.json` records the deliberate ones, one entry per unpaired
-file: `stem` (the file's own stem), `side` (`glsl` or `metal`, the side that
-holds the file), `kind`, and `reason`. `kind` is `by-design` when the
-counterpart is bundled or co-located, or `deferred` when the port is still
+`parity_allowlist.json` records the deliberate ones in `entries`, one per
+unpaired file: `stem` (the file's own stem), `side` (`glsl` or `metal`, the
+side that holds the file), `kind`, and `reason`. `kind` is `by-design` when
+the counterpart is bundled or co-located, or `deferred` when the port is still
 owed; a deferred entry also carries `follow_up`, the issue that owes it. An
 entry that no longer matches an unpaired file is itself a failure, so the list
 cannot outlive the asymmetry it excuses.
 
-Exit 0: every shader is paired or allowlisted. Exit 1: at least one is not,
-the allowlist is malformed, or an entry is stale. Exit 2: the shader tree
-cannot be read.
+Shared includes (`docs/design/single-source-shaders.md`). A GLSL file that a
+Metal file includes as `../X.glsl`, or that such a file includes in turn, is
+compiled by both backends and is *shared*; it is paired by that include. No
+rule reads a Metal twin's text to classify a file. The ratchet:
+
+- A shared file fails when its Metal twin reappears, when it includes a
+  twinned file, or when it uses a word in `MSL_ONLY_RESERVED` outside a
+  comment.
+- A `.metal` file that includes any `../*.glsl` includes `PRELUDE` on an
+  earlier line of the same file, never inside a preprocessor conditional: the
+  runtime include resolver expands a file once per program and does not
+  evaluate `#if`, so a prelude dropped by a false branch is never expanded.
+- No `.metal` file other than the prelude uses a name in `GLSL_TYPE_NAMES`
+  outside a comment.
+- Every `ir_X` pair still written twice needs a `twins` entry (`stem`, `kind`,
+  `reason`, `follow_up` for a deferral, optional `blocker`); a stale entry
+  fails. With `--against <ref>`, a twin the ref's tree does not hold fails
+  unless its `blocker` is confirmed in the GLSL text (`BLOCKER_FORMS`); each
+  confirmed one prints a `twin added:` line. The ratchet governs files, not
+  functions: a helper appended to a twinned include is not caught.
+
+Exit 0: clean. Exit 1: at least one failure. Exit 2: the shader tree or the
+`--against` ref cannot be read.
 """
 
 import argparse
@@ -35,6 +56,8 @@ import json
 import re
 import sys
 from pathlib import Path
+
+import ratchet_against
 
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_ROOT = REPO / "engine/render/src/shaders"
@@ -45,6 +68,45 @@ RASTER_PREFIXES = ("v_", "f_", "g_")
 KINDS = ("by-design", "deferred")
 SIDES = ("glsl", "metal")
 FOLLOW_UP = re.compile(r"^(?:[\w.-]+/[\w.-]+)?#[0-9]+$")
+PRELUDE = "ir_glsl_dialect"
+
+# Words Metal reserves and GLSL 4.60 does not, so a GLSL compiler accepts them
+# as identifiers and Metal rejects them. The union across MSL versions: a word
+# one version does not reserve costs only a rename.
+MSL_QUALIFIERS = (
+    "device", "constant", "thread", "threadgroup", "threadgroup_imageblock",
+    "ray_data", "object_data", "kernel", "vertex", "fragment",
+)
+# C++14 keywords and alternative tokens GLSL 4.60 neither uses nor reserves.
+# The ones GLSL reserves (`class`, `inline`, ...) fail the GLSL compile first;
+# cmake/run_glsl_reserved_word_check.cmake owns them.
+CPP14_WORDS_GLSL_LACKS = (
+    "alignas", "alignof", "and", "and_eq", "auto", "bitand", "bitor", "catch",
+    "char", "char16_t", "char32_t", "compl", "constexpr", "const_cast",
+    "decltype", "delete", "dynamic_cast", "explicit", "export", "friend",
+    "mutable", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or",
+    "or_eq", "private", "protected", "register", "reinterpret_cast", "signed",
+    "static_assert", "static_cast", "thread_local", "throw", "try", "typeid",
+    "typename", "virtual", "wchar_t", "xor", "xor_eq",
+)
+MSL_ONLY_RESERVED = frozenset(MSL_QUALIFIERS + CPP14_WORDS_GLSL_LACKS)
+
+GLSL_TYPE_NAMES = frozenset(
+    [f"{p}vec{n}" for p in ("", "i", "u", "b") for n in (2, 3, 4)]
+    + [f"mat{n}" for n in (2, 3, 4)]
+)
+
+# What a new twin may name as the reason it cannot be shared yet: a resource
+# identifier the file uses, or a construct the prelude cannot spell.
+BLOCKER_FORMS = (
+    "resource:<identifier>", "construct:out", "construct:inout",
+    "construct:global-const", "construct:struct-constructor",
+)
+
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+WORD = re.compile(r"[A-Za-z_]\w*")
+QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.MULTILINE)
+SHARED_INCLUDE = re.compile(r"^\.\./([^/]+)\.glsl$")
 
 
 def glsl_expected_metal(stem):
@@ -64,28 +126,54 @@ def metal_expected_glsl(stem):
     return [prefix + stem for prefix in RASTER_PREFIXES]
 
 
-def load_allowlist(path):
-    """Return ({(side, stem): entry}, [problem, ...])."""
-    problems = []
-    entries = {}
-    try:
-        raw = json.loads(Path(path).read_text())
-    except (OSError, ValueError) as err:
-        return entries, [f"allowlist {path}: unreadable ({err})"]
-    rows = raw.get("entries") if isinstance(raw, dict) else None
-    if not isinstance(rows, list):
-        return entries, [f"allowlist {path}: top level must be {{\"entries\": [...]}}"]
+def strip_comments(text):
+    """`text` with each comment blanked, newlines kept so line numbers hold."""
+    return COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+
+
+def words(text):
+    return set(WORD.findall(strip_comments(text)))
+
+
+def include_lines(text):
+    """`[(line, name, conditional)]` for each quoted include. `conditional` is
+    True inside an `#if`/`#ifdef`/`#ifndef` block other than an include guard
+    (an `#ifndef X` whose next directive is `#define X`)."""
+    lines = strip_comments(text).split("\n")
+    directives = [(i, line.strip()) for i, line in enumerate(lines)
+                  if line.strip().startswith("#")]
+    stack, found = [], []
+    for k, (i, line) in enumerate(directives):
+        body = re.sub(r"^#\s*", "", line)
+        if body.startswith("if"):
+            guard = re.match(r"ifndef\s+(\w+)$", body)
+            following = directives[k + 1][1] if k + 1 < len(directives) else ""
+            is_guard = bool(guard) and re.match(
+                r"#\s*define\s+" + re.escape(guard.group(1)) + r"\b", following) is not None
+            stack.append(not is_guard)
+        elif body.startswith("endif") and stack:
+            stack.pop()
+        include = re.match(r'include\s*"([^"]+)"', body)
+        if include:
+            found.append((i + 1, include.group(1), any(stack)))
+    return found
+
+
+def load_rows(rows, where_prefix, keyed_by_side):
+    """Validate allowlist rows; return ({key: row}, [problem, ...])."""
+    problems, entries = [], {}
     for index, row in enumerate(rows):
-        where = f"allowlist entry {index}"
+        where = f"{where_prefix} {index}"
         if not isinstance(row, dict):
             problems.append(f"{where}: not an object")
             continue
         stem, side = row.get("stem"), row.get("side")
-        where = f"allowlist entry {index} ({side}:{stem})"
+        where = (f"{where_prefix} {index} ({side}:{stem})" if keyed_by_side
+                 else f"{where_prefix} {index} ({stem})")
         if not isinstance(stem, str) or not stem:
             problems.append(f"{where}: missing stem")
             continue
-        if side not in SIDES:
+        if keyed_by_side and side not in SIDES:
             problems.append(f"{where}: side must be one of {SIDES}")
             continue
         if row.get("kind") not in KINDS:
@@ -99,30 +187,152 @@ def load_allowlist(path):
                 problems.append(
                     f"{where}: a deferral needs follow_up, an issue reference like #123"
                 )
-        if (side, stem) in entries:
+        key = (side, stem) if keyed_by_side else stem
+        if key in entries:
             problems.append(f"{where}: duplicate entry")
-        entries[(side, stem)] = row
+        entries[key] = row
     return entries, problems
 
 
-def audit(root, allowlist_path):
-    """Return the list of failure lines; empty means the tree is clean."""
+def load_allowlist(path):
+    """Return ({(side, stem): entry}, {stem: twin entry}, [problem, ...])."""
+    try:
+        raw = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as err:
+        return {}, {}, [f"allowlist {path}: unreadable ({err})"]
+    rows = raw.get("entries") if isinstance(raw, dict) else None
+    twin_rows = raw.get("twins", []) if isinstance(raw, dict) else None
+    if not isinstance(rows, list) or not isinstance(twin_rows, list):
+        return {}, {}, [
+            f"allowlist {path}: top level must be {{\"entries\": [...], \"twins\": [...]}}"
+        ]
+    entries, problems = load_rows(rows, "allowlist entry", keyed_by_side=True)
+    twins, twin_problems = load_rows(twin_rows, "twins entry", keyed_by_side=False)
+    return entries, twins, problems + twin_problems
+
+
+def resource_names(glsl_texts):
+    """Identifiers the GLSL tree declares as a GPU resource: opaque uniforms,
+    uniform and buffer blocks (name, instance, and the members of a block with
+    no instance name), and `shared` variables."""
+    names = set()
+    for text in glsl_texts:
+        code = strip_comments(text)
+        names.update(re.findall(
+            r"\buniform\s+(?:\w+\s+)*?(?:[iu]?sampler\w*|[iu]?image\w*|atomic_uint)\s+(\w+)",
+            code))
+        names.update(re.findall(r"\bshared\s+\w+\s+(\w+)", code))
+        for block, members, instance in re.findall(
+                r"\b(?:uniform|buffer)\s+(\w+)\s*\{([^}]*)\}\s*(\w*)", code):
+            names.add(block)
+            if instance:
+                names.add(instance)
+            else:
+                names.update(re.findall(r"(\w+)\s*(?:\[[^\]]*\]\s*)*;", members))
+    return names
+
+
+def blocker_confirmed(blocker, text, resources, structs):
+    """True when `blocker` names something the GLSL `text` really contains."""
+    code = strip_comments(text)
+    if not isinstance(blocker, str):
+        return False
+    if blocker.startswith("resource:"):
+        name = blocker[len("resource:"):]
+        return name in resources and name in set(WORD.findall(code))
+    params = " ".join(re.findall(r"\b\w+\s+\w+\s*\(([^()]*)\)\s*\{", code))
+    if blocker == "construct:out":
+        return re.search(r"(?<!in)\bout\s+\w", params) is not None
+    if blocker == "construct:inout":
+        return re.search(r"\binout\s+\w", params) is not None
+    if blocker == "construct:global-const":
+        depth = 0
+        for line in code.split("\n"):
+            if depth == 0 and re.match(r"\s*const\b", line):
+                return True
+            depth += line.count("{") - line.count("}")
+        return False
+    if blocker == "construct:struct-constructor":
+        return any(re.search(r"(?<![\w.])" + re.escape(s) + r"\s*\(", code) for s in structs)
+    return False
+
+
+def audit(root, allowlist_path, base_twins=None):
+    """Return `(failures, counts)`. `counts` holds glsl, metal, allowlisted,
+    shared, twins and `added` (the confirmed `twin added:` lines). With
+    `base_twins` (the set of `ir_` stems the base tree writes twice), a twin
+    outside it needs a confirmed blocker."""
     root = Path(root)
     metal_dir = root / "metal"
     if not root.is_dir() or not metal_dir.is_dir():
         raise FileNotFoundError(f"no shader tree at {root} (expected metal/ below it)")
-    glsl = {p.stem for p in root.glob("*.glsl")}
-    metal = {p.stem for p in metal_dir.glob("*.metal")}
-    allow, failures = load_allowlist(allowlist_path)
-    unpaired = set()
+    glsl_text = {p.stem: p.read_text(errors="replace") for p in root.glob("*.glsl")}
+    metal_text = {p.stem: p.read_text(errors="replace") for p in metal_dir.glob("*.metal")}
+    glsl, metal = set(glsl_text), set(metal_text)
+    allow, twin_entries, failures = load_allowlist(allowlist_path)
 
+    roots = set()
+    for stem, text in sorted(metal_text.items()):
+        includes = include_lines(text)
+        prelude_at = [line for line, name, _ in includes if name == f"{PRELUDE}.metal"]
+        for line, name, conditional in includes:
+            if name == f"{PRELUDE}.metal" and conditional:
+                failures.append(
+                    f"metal/{stem}.metal:{line}: the prelude include is inside a "
+                    "preprocessor conditional; include it unconditionally"
+                )
+            shared = SHARED_INCLUDE.match(name)
+            if not shared:
+                continue
+            if shared.group(1) not in glsl:
+                failures.append(f"metal/{stem}.metal:{line}: includes {name}, which does not exist")
+                continue
+            roots.add(shared.group(1))
+            if not any(at < line for at in prelude_at):
+                failures.append(
+                    f"metal/{stem}.metal:{line}: includes {name} without "
+                    f'#include "{PRELUDE}.metal" on an earlier line'
+                )
+        if stem != PRELUDE:
+            for name in sorted(words(text) & GLSL_TYPE_NAMES):
+                failures.append(
+                    f"metal/{stem}.metal: uses the GLSL type name {name}; only "
+                    f"metal/{PRELUDE}.metal spells it"
+                )
+
+    for stem in sorted(roots & metal):
+        failures.append(
+            f"re-twinned shared include: metal/{stem}.metal exists while a Metal file "
+            f"includes ../{stem}.glsl; delete the twin"
+        )
+    shared, pending = set(), sorted(roots - metal)
+    while pending:
+        stem = pending.pop()
+        if stem in shared:
+            continue
+        shared.add(stem)
+        for line, name, _ in include_lines(glsl_text[stem]):
+            child = name[:-len(".glsl")] if name.endswith(".glsl") else None
+            if child is None or child not in glsl:
+                failures.append(f"shared include {stem}.glsl:{line}: includes {name}, "
+                                "which is not a GLSL file beside it")
+            elif child in metal:
+                failures.append(f"shared include {stem}.glsl:{line}: includes {name}, "
+                                f"which is twinned as metal/{child}.metal")
+            else:
+                pending.append(child)
+    for stem in sorted(shared):
+        for word in sorted(words(glsl_text[stem]) & MSL_ONLY_RESERVED):
+            failures.append(f"shared include {stem}.glsl: uses {word}, which Metal reserves")
+
+    unpaired = set()
     for stem in sorted(glsl):
         expected = glsl_expected_metal(stem)
         if expected is None:
             failures.append(
                 f"unrecognised shader name {stem}.glsl: expected a c_, ir_, v_, f_ or g_ prefix"
             )
-        elif expected not in metal:
+        elif expected not in metal and stem not in shared:
             unpaired.add(("glsl", stem))
             if ("glsl", stem) not in allow:
                 failures.append(
@@ -141,32 +351,80 @@ def audit(root, allowlist_path):
         failures.append(
             f"stale allowlist entry {side}:{stem}: the file is paired or gone, remove the entry"
         )
-    return failures, len(glsl), len(metal), len(unpaired & set(allow))
+
+    twins = {s for s in glsl & metal if s.startswith("ir_")}
+    for stem in sorted(twins - set(twin_entries)):
+        failures.append(
+            f"twin without an entry: {stem} is written in GLSL and Metal; share it, or add a "
+            "twins entry (by-design, or deferred with follow_up)"
+        )
+    for stem in sorted(set(twin_entries) - twins):
+        failures.append(
+            f"stale twins entry {stem}: it is no longer written twice, remove the entry")
+
+    added = []
+    if base_twins is not None:
+        resources = resource_names(glsl_text.values())
+        structs = set(re.findall(r"\bstruct\s+(\w+)",
+                                 strip_comments("\n".join(glsl_text.values()))))
+        for stem in sorted((twins & set(twin_entries)) - set(base_twins)):
+            blocker = twin_entries[stem].get("blocker")
+            if blocker_confirmed(blocker, glsl_text[stem], resources, structs):
+                added.append(f"twin added: {stem} ({blocker})")
+            else:
+                failures.append(
+                    f"twin {stem} is new against the base and names no blocker the GLSL text "
+                    f"confirms (blocker {blocker!r}; forms: {', '.join(BLOCKER_FORMS)})"
+                )
+
+    counts = {"glsl": len(glsl), "metal": len(metal), "allowlisted": len(unpaired & set(allow)),
+              "shared": len(shared), "twins": len(twins), "added": added}
+    return failures, counts
+
+
+def twins_at_ref(root, ref):
+    """The `ir_` stems the tree at `ref` holds in both GLSL and Metal."""
+    root = Path(root).resolve()
+    top = Path(ratchet_against._git(root, "rev-parse", "--show-toplevel").decode().strip())
+    rel = root.relative_to(top.resolve()).as_posix()
+    prefix = "" if rel == "." else re.escape(rel) + "/"
+    stems = {}
+    for path in ratchet_against.ref_files(top, ref):
+        match = re.fullmatch(prefix + r"(metal/)?(ir_[^/]+)\.(glsl|metal)", path)
+        if match and bool(match.group(1)) == (match.group(3) == "metal"):
+            stems.setdefault(match.group(2), set()).add(match.group(3))
+    return {stem for stem, sides in stems.items() if len(sides) == 2}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--shader-root", default=str(DEFAULT_ROOT))
     parser.add_argument("--allowlist", default=str(DEFAULT_ALLOWLIST))
+    parser.add_argument("--against", metavar="REF",
+                        help="fail a twin the ref's tree does not hold unless its blocker "
+                             "is confirmed")
     args = parser.parse_args(argv)
     try:
-        failures, n_glsl, n_metal, n_allowed = audit(args.shader_root, args.allowlist)
-    except FileNotFoundError as err:
+        base = twins_at_ref(args.shader_root, args.against) if args.against else None
+        failures, counts = audit(args.shader_root, args.allowlist, base)
+    except (FileNotFoundError, ratchet_against.RefError, ValueError) as err:
         print(f"shader_parity_audit: {err}", file=sys.stderr)
         return 2
-    for line in failures:
+    for line in failures + counts["added"]:
         print(line)
     if failures:
         print(
-            f"shader_parity_audit: {len(failures)} problem(s). Port the missing side, "
-            "or add an allowlist entry (kind by-design, or deferred with follow_up) "
-            "to engine/render/src/shaders/parity_allowlist.json."
+            f"shader_parity_audit: {len(failures)} problem(s). Port or share the missing side, "
+            "or add an entry (kind by-design, or deferred with follow_up) to "
+            "engine/render/src/shaders/parity_allowlist.json."
         )
         return 1
-    print(
-        f"shader_parity_audit: clean, {n_glsl} glsl and {n_metal} metal files, "
-        f"{n_allowed} allowlisted"
-    )
+    summary = (f"shader_parity_audit: clean, {counts['glsl']} glsl and {counts['metal']} metal "
+               f"files, {counts['allowlisted']} allowlisted, {counts['shared']} shared, "
+               f"{counts['twins']} twins")
+    if base is not None:
+        summary += f", {len(counts['added'])} added against {args.against}"
+    print(summary)
     return 0
 
 

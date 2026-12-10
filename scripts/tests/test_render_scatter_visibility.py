@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from shader_contract_helpers import read_include
 from test_render_per_axis_caster_position import COMPILER, PREAMBLE, ROOT, functions
 from test_render_per_axis_receiver import host
 from test_render_shape_surface_lighting import function_body
@@ -432,7 +433,7 @@ struct vec4 {
 };
 """)
     return adapter + ADAPTER + host(constants + depth + anchor + axes + closest) \
-        + visibility_helpers(root, suffix) \
+        + visibility_helpers(suffix) \
         + "\n" + generated + ROUTING
 
 
@@ -469,8 +470,8 @@ def early_depth_helpers(root, suffix):
                 + functions(source, "scatterEarlyDepth"))
 
 
-def visibility_helpers(root, suffix):
-    source = (root / f"ir_scatter_visibility.{suffix}").read_text()
+def visibility_helpers(suffix):
+    source = read_include("ir_scatter_visibility", suffix)
     return host("\n".join(functions(source, name) for name in (
         "scatterVisibilityCode", "scatterVisibilityReject")))
 
@@ -515,20 +516,19 @@ class ScatterVisibilityTest(unittest.TestCase):
                         self.assertEqual(run.returncode, expected, run.stderr)
 
     def test_depth_format_winners_and_rejection(self):
-        for suffix, folder in (("glsl", ""), ("metal", "metal/")):
-            root = ROOT / "engine/render/src/shaders" / folder
-            helpers = visibility_helpers(root, suffix)
-            variants = {
-                "production": helpers,
-                "no-rejection": re.sub(r"return\s+code\s*>[^;]+;", "return false;", helpers),
-                "too-tight": re.sub(r"code\s*-\s*winner\s*>\s*2u", "code - winner > 0u", helpers),
-                "unsigned-wrap": re.sub(r"code\s*>\s*winner\s*&&", "", helpers),
-            }
-            self.check_variants(suffix, variants, "visibility", lambda candidate: (
-                "#include <algorithm>\n#include <cmath>\n#include <cstdio>\n"
-                "#include <limits>\nusing uint=unsigned;\n"
-                "float clamp(float d,float a,float b){return std::clamp(d,a,b);}\n"
-                + candidate + NUMERIC + "\nint main(){return numericControls();}\n"))
+        # Both backends compile the shared .glsl text, so one run covers them.
+        helpers = visibility_helpers("glsl")
+        variants = {
+            "production": helpers,
+            "no-rejection": re.sub(r"return\s+code\s*>[^;]+;", "return false;", helpers),
+            "too-tight": re.sub(r"code\s*-\s*winner\s*>\s*2u", "code - winner > 0u", helpers),
+            "unsigned-wrap": re.sub(r"code\s*>\s*winner\s*&&", "", helpers),
+        }
+        self.check_variants("glsl", variants, "visibility", lambda candidate: (
+            "#include <algorithm>\n#include <cmath>\n#include <cstdio>\n"
+            "#include <limits>\nusing uint=unsigned;\n"
+            "float clamp(float d,float a,float b){return std::clamp(d,a,b);}\n"
+            + candidate + NUMERIC + "\nint main(){return numericControls();}\n"))
 
     def test_edge_tie_yields_receding_face(self):
         for suffix, folder in (("glsl", ""), ("metal", "metal/")):
