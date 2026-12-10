@@ -51,4 +51,17 @@ TEST_F(LuaIntrinsicParityTest, EveryCodegenIntrinsicIsBoundInEval) {
     EXPECT_TRUE(missing.empty()) << "codegen intrinsics with no EVAL binding: " << missing;
 }
 
+TEST_F(LuaIntrinsicParityTest, IRMathClampMatchesCodegenLowering) {
+    auto result = m_lua.lua().safe_script(
+        R"lua(
+        return IRMath.clamp(5, 0, 3), IRMath.clamp(-1, 0, 3), IRMath.clamp(1.5, 0, 3)
+    )lua",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid());
+    EXPECT_FLOAT_EQ(result.get<float>(0), 3.0f);
+    EXPECT_FLOAT_EQ(result.get<float>(1), 0.0f);
+    EXPECT_FLOAT_EQ(result.get<float>(2), 1.5f);
+}
+
 } // namespace

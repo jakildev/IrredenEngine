@@ -309,6 +309,9 @@ LuaScript::LuaScript()
     // Engine-provided utility functions that are available to all Lua creations.
     m_lua["IRMath"] = m_lua.create_table();
     m_lua["IRMath"]["fract"] = [](float value) { return IRMath::fract(value); };
+    m_lua["IRMath"]["clamp"] = [](float value, float lo, float hi) {
+        return IRMath::clamp(value, lo, hi);
+    };
     m_lua["IRMath"]["clamp01"] = [](float value) { return IRMath::clamp(value, 0.0f, 1.0f); };
     m_lua["IRMath"]["lerp"] = [](float a, float b, float t) {
         return IRMath::mix(a, b, IRMath::clamp(t, 0.0f, 1.0f));

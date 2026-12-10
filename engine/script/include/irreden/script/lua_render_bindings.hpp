@@ -470,6 +470,7 @@ inline void bindRenderGlue(LuaScript &script) {
     lua["IRRender"]["setSkyIntensity"] = [](float intensity) {
         IRRender::setSkyIntensity(intensity);
     };
+    lua["IRRender"]["setExposure"] = [](float exposure) { IRRender::setExposure(exposure); };
     lua["IRRender"]["entityCanvasCount"] = []() { return IRPrefab::EntityCanvas::count(); };
     lua["IRRender"]["canAllocateVoxels"] = [](unsigned int size) {
         return IRPrefab::VoxelPool::canAllocate(size, IRRender::getActiveCanvasEntityOrNull());
