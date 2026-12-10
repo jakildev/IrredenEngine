@@ -75,7 +75,7 @@ formulas. The convention is world→view = R\_z(−yaw), so view→world = R\_z(
 - `IRMath::cardinalYawCosSin(cardinalIndex)` — returns `(cos, sin)` for the
   snapped angle. GPU mirror: `cardinalYawCosSin` in `ir_iso_common.glsl`.
 - `IRMath::rotateCardinalZ(v, cardinalIndex)` — world→view rotation R\_z(−rasterYaw)
-  at a cardinal snap. Integer and float overloads. GPU mirror: `rotateCardinalZ`.
+  at a cardinal snap. Templated over `vec3`/`ivec3`. GPU mirror: `rotateCardinalZ`.
 - `IRMath::rotateCardinalZInv(v, cardinalIndex)` — view→world R\_z(+rasterYaw).
   GPU mirror: `rotateCardinalZInv`.
 

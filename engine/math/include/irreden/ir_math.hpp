@@ -388,23 +388,42 @@ inline float quatExtractZAngle(const vec4 &q) {
     return glm::atan(numer, denom);
 }
 
+/// Projects a 3D world position to a 2D isometric canvas position.
+///
+/// The isometric equations are:
+/// @code
+///   iso.x = -x + y
+///   iso.y = -x - y + 2z
+/// @endcode
+///
+/// The result is a canvas pixel offset from the canvas origin.  To obtain the
+/// final canvas pixel, add the canvas origin offset and floor(cameraIso):
+/// @code
+///   canvasPixel = canvasOriginOffset + floor(cameraIso) + pos3DtoPos2DIso(world)
+/// @endcode
+///
+/// Iso Y increases upward, and the canvas-to-screen mapping NEGATES iso X
+/// (`screen.x = -iso.x`, see pos3DtoPos2DScreen) — increasing iso.x is
+/// screen-LEFT, so never derive on-screen X direction from these equations
+/// alone.  Both screen adjustments are applied outside this helper.
+/// **Never inline these equations** — always use this helper so there is
+/// one place to fix coordinate-system bugs.
+constexpr ivec2 pos3DtoPos2DIso(const ivec3 position) {
+    return ivec2(-position.x + position.y, -position.x - position.y + (2 * position.z));
+}
+
+/// @overload vec3 variant returning a floating-point iso position.
+constexpr vec2 pos3DtoPos2DIso(const vec3 position) {
+    return vec2(-position.x + position.y, -position.x - position.y + (2 * position.z));
+}
+
 /// Inverse of @ref pos3DtoPos2DIso: reconstructs the unique world position
 /// at iso (x, y) on the depth plane @p depth (= x+y+z). The iso depth axis
 /// is (1,1,1), so a 2D iso point and a depth value pin a single 3D point.
 /// CPU mirror of `isoPixelToPos3D` in `shaders/ir_iso_common.glsl`.
-constexpr vec3 isoPixelToPos3D(int isoX, int isoY, float depth) {
-    const float fx = static_cast<float>(isoX);
-    const float fy = static_cast<float>(isoY);
-    const float wx = (2.0f * depth - 3.0f * fx - fy) / 6.0f;
-    const float wy = wx + fx;
-    const float wz = (fy + 2.0f * wx + fx) / 2.0f;
-    return vec3(wx, wy, wz);
-}
-
-/// Float-precise overload of @ref isoPixelToPos3D taking a fractional iso
-/// point (e.g. a sub-trixel camera pan). The int overload requires integer iso
-/// coordinates; this overload accepts fractional values and preserves sub-pixel
-/// precision, so the round-trip
+///
+/// Takes a fractional iso point (e.g. a sub-trixel camera pan) and preserves
+/// sub-pixel precision, so the round-trip
 /// `pos3DtoPos2DIso(isoPixelToPos3D(iso, depth))` is the exact identity for any
 /// real @p iso — required when re-projecting a fractional offset under yaw must
 /// collapse back to the original offset at `yaw == 0`.
@@ -413,6 +432,11 @@ constexpr vec3 isoPixelToPos3D(vec2 iso, float depth) {
     const float wy = wx + iso.x;
     const float wz = (iso.y + 2.0f * wx + iso.x) / 2.0f;
     return vec3(wx, wy, wz);
+}
+
+/// @overload Integer iso point.
+constexpr vec3 isoPixelToPos3D(int isoX, int isoY, float depth) {
+    return isoPixelToPos3D(vec2(isoX, isoY), depth);
 }
 
 /// Component-wise less-than comparison. GLM wrapper.
@@ -607,29 +631,35 @@ constexpr vec2 cardinalYawCosSin(CardinalIndex cardinalIndex) {
 /// rasterizer applies this to world positions before iso projection, so
 /// any screen↔world picking inverse must compose its inverse on the
 /// recovered 3D position.
-constexpr ivec3 rotateCardinalZ(const ivec3 v, CardinalIndex cardinalIndex) {
+///
+/// Templated over `ivec3` (voxel positions) and `vec3` (non-integer world
+/// positions such as `C_WorldTransform.translation_` with the modifier-driven
+/// offset already folded in); deduces from nothing else.
+template <typename T, glm::qualifier Q>
+constexpr glm::vec<3, T, Q> rotateCardinalZ(glm::vec<3, T, Q> v, CardinalIndex cardinalIndex) {
+    using V = glm::vec<3, T, Q>;
     if (cardinalIndex == CardinalIndex::k90)
-        return ivec3(v.y, -v.x, v.z);
+        return V(v.y, -v.x, v.z);
     if (cardinalIndex == CardinalIndex::k180)
-        return ivec3(-v.x, -v.y, v.z);
+        return V(-v.x, -v.y, v.z);
     if (cardinalIndex == CardinalIndex::k270)
-        return ivec3(-v.y, v.x, v.z);
+        return V(-v.y, v.x, v.z);
     return v;
 }
 
-/// @overload Float variant for forward-projecting non-integer world
-/// positions (`C_WorldTransform.translation_` with the modifier-driven
-/// offset already folded in) into the rasterYaw-rotated canvas frame. Same
-/// R_z(-rasterYaw) sign convention as the integer overload.
-constexpr vec3 rotateCardinalZ(const vec3 v, CardinalIndex cardinalIndex) {
+namespace detail {
+
+/// The cardinal that undoes @p cardinalIndex: k90 and k270 swap, k0 and k180
+/// are their own inverses.
+constexpr CardinalIndex inverseCardinal(CardinalIndex cardinalIndex) {
     if (cardinalIndex == CardinalIndex::k90)
-        return vec3(v.y, -v.x, v.z);
-    if (cardinalIndex == CardinalIndex::k180)
-        return vec3(-v.x, -v.y, v.z);
+        return CardinalIndex::k270;
     if (cardinalIndex == CardinalIndex::k270)
-        return vec3(-v.y, v.x, v.z);
-    return v;
+        return CardinalIndex::k90;
+    return cardinalIndex;
 }
+
+} // namespace detail
 
 /// Visible-face triplet (`docs/design/voxel-face-rasterization.md`) for a
 /// Z-yaw-only camera (`GRID` mode) snapped to @p cardinalIndex. Returns
@@ -746,24 +776,12 @@ inline std::array<FaceId, 3> visibleTriplet(const vec4 &rotation) {
 /// View→world = R_z(+rasterYaw). Use after `isoPixelToPos3D` to lift a
 /// reconstructed 3D position back to true world coordinates.
 constexpr vec3 rotateCardinalZInv(const vec3 v, CardinalIndex cardinalIndex) {
-    if (cardinalIndex == CardinalIndex::k90)
-        return vec3(-v.y, v.x, v.z);
-    if (cardinalIndex == CardinalIndex::k180)
-        return vec3(-v.x, -v.y, v.z);
-    if (cardinalIndex == CardinalIndex::k270)
-        return vec3(v.y, -v.x, v.z);
-    return v;
+    return rotateCardinalZ(v, detail::inverseCardinal(cardinalIndex));
 }
 
 /// Integer view→world variant matching GLSL `rotateCardinalZInvI`.
 constexpr ivec3 rotateCardinalZInvI(const ivec3 v, CardinalIndex cardinalIndex) {
-    if (cardinalIndex == CardinalIndex::k90)
-        return ivec3(-v.y, v.x, v.z);
-    if (cardinalIndex == CardinalIndex::k180)
-        return ivec3(-v.x, -v.y, v.z);
-    if (cardinalIndex == CardinalIndex::k270)
-        return ivec3(v.y, -v.x, v.z);
-    return v;
+    return rotateCardinalZ(v, detail::inverseCardinal(cardinalIndex));
 }
 
 /// Iso projection of a world point under a continuous Z-yaw camera.
@@ -785,7 +803,7 @@ constexpr vec2 pos3DtoPos2DIsoYawed(const vec3 worldPos, float visualYaw) {
     const float s = glm::sin(visualYaw);
     const float vx = worldPos.x * c + worldPos.y * s;
     const float vy = -worldPos.x * s + worldPos.y * c;
-    return vec2(-vx + vy, -vx - vy + 2.0f * worldPos.z);
+    return pos3DtoPos2DIso(vec3(vx, vy, worldPos.z));
 }
 
 /// Inverse of the continuous-yaw projection pair @ref pos3DtoPos2DIsoYawed /
@@ -818,10 +836,11 @@ struct OrthographicViewBasis {
 
 /// @p viewToWorld is a unit quaternion; geometry remains in authored world units.
 inline OrthographicViewBasis orthographicViewBasis(vec4 viewToWorld) {
+    const OrthographicViewBasis unrotated{};
     return {
-        rotateVectorByQuat(vec3(-1.0f, 1.0f, 0.0f), viewToWorld),
-        rotateVectorByQuat(vec3(-1.0f, -1.0f, 2.0f), viewToWorld),
-        rotateVectorByQuat(vec3(1.0f), viewToWorld)
+        rotateVectorByQuat(unrotated.isoX_, viewToWorld),
+        rotateVectorByQuat(unrotated.isoY_, viewToWorld),
+        rotateVectorByQuat(unrotated.depth_, viewToWorld)
     };
 }
 
@@ -999,10 +1018,7 @@ inline mat2 faceDeformationMatrixSO3(int face, const vec4 &rotationQuat) {
     }
     const vec3 ru = rotateVectorByQuat(u, rotationQuat);
     const vec3 rv = rotateVectorByQuat(v, rotationQuat);
-    // iso() linear part: (-x + y, -x - y + 2z) — see engine/math/CLAUDE.md.
-    const vec2 colU = vec2(-ru.x + ru.y, -ru.x - ru.y + 2.0f * ru.z);
-    const vec2 colV = vec2(-rv.x + rv.y, -rv.x - rv.y + 2.0f * rv.z);
-    return mat2(colU, colV) * m0Inv;
+    return mat2(pos3DtoPos2DIso(ru), pos3DtoPos2DIso(rv)) * m0Inv;
 }
 
 /// Snap a rotation to the nearest of the 24 cube (chiral octahedral)
@@ -1244,35 +1260,6 @@ constexpr ivec2 size3DtoOriginOffset2DY1(const uvec3 size) {
 /// Canvas origin offset for the primary Z face (parity 1).
 constexpr ivec2 size3DtoOriginOffset2DZ1(const uvec3 size) {
     return size3DtoOriginOffset2DX1(size) - ivec2(1, 1);
-}
-
-/// Projects a 3D world position to a 2D isometric canvas position.
-///
-/// The isometric equations are:
-/// @code
-///   iso.x = -x + y
-///   iso.y = -x - y + 2z
-/// @endcode
-///
-/// The result is a canvas pixel offset from the canvas origin.  To obtain the
-/// final canvas pixel, add the canvas origin offset and floor(cameraIso):
-/// @code
-///   canvasPixel = canvasOriginOffset + floor(cameraIso) + pos3DtoPos2DIso(world)
-/// @endcode
-///
-/// Iso Y increases upward, and the canvas-to-screen mapping NEGATES iso X
-/// (`screen.x = -iso.x`, see pos3DtoPos2DScreen) — increasing iso.x is
-/// screen-LEFT, so never derive on-screen X direction from these equations
-/// alone.  Both screen adjustments are applied outside this helper.
-/// **Never inline these equations** — always use this helper so there is
-/// one place to fix coordinate-system bugs.
-constexpr ivec2 pos3DtoPos2DIso(const ivec3 position) {
-    return ivec2(-position.x + position.y, -position.x - position.y + (2 * position.z));
-}
-
-/// @overload vec3 variant returning a floating-point iso position.
-constexpr vec2 pos3DtoPos2DIso(const vec3 position) {
-    return vec2(-position.x + position.y, -position.x - position.y + (2 * position.z));
 }
 
 /// Camera iso offset that pins a world @p focusWorld at a constant on-screen
