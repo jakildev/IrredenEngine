@@ -20,7 +20,7 @@ A cleanup without a ratchet regrows; this objective is the ratchets.
 - [ ] Every header under `engine/prefabs/` compiles on its own in CI, so a
   header no creation includes cannot rot. Today eight prefab headers include
   `irreden/ir_ecs.hpp`, which no longer exists, and nothing reports it.
-- [ ] A committed check holds the module include graph to the documented
+- [x] A committed check holds the module include graph to the documented
   layering. Today the graph is one 20-module cycle: seven engine-core
   modules include prefab headers 66 times.
 - [ ] No tracked creation source grows past a recorded line budget, budgets

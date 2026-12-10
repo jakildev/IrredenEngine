@@ -85,6 +85,7 @@ OUT_OF_TREE_SUBJECTS=(
     '.github/workflows/engine-tests.yml'
     '.github/workflows/format-check.yml'
     '.github/workflows/header-checks.yml'
+    '.github/workflows/include-layering.yml'
     '.github/workflows/perf-gate.yml'
     '.github/workflows/pr-closes-lint.yml'
     '.github/workflows/comment-refs.yml'
