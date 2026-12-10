@@ -527,11 +527,14 @@ struct VoxelSetSummary {
 
 /// Read the mode, bounds and frame count of the `.vxs` at @p path. Reads the
 /// header and chunk table, then seeks to the MODE, BNDS and FRAM chunks only;
-/// VOXR, VRLE, SHPG, LAYR and META bodies are never read. Returns:
+/// VOXR, VRLE, SHPG, LAYR and META bodies are never read. A repeated tag
+/// resolves to its first table entry, as `findChunk` does for the loaders.
+/// Returns:
 /// - `OpenFailed` if the file cannot be opened
 /// - `BadMagic` if magic isn't `VXS1`
 /// - `VersionTooNew` if file version > `kVoxelSetVersion`
 /// - `Truncated` / `ChunkOutOfBounds` for a malformed table or summary chunk
+/// - `InvalidVarUInt` if the FRAM count does not terminate inside its chunk
 /// - `VoxelSetSummary` otherwise; a missing MODE reads as `SHAPES` and a
 ///   missing FRAM as zero frames, matching `loadVoxelSet`.
 Result<VoxelSetSummary> readVoxelSetSummary(const std::string &path);

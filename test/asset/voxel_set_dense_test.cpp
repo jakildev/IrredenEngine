@@ -640,4 +640,55 @@ TEST(VoxelSetDense, SummaryErrorsMatchTheLoader) {
     std::remove(path.c_str());
 }
 
+TEST(VoxelSetDense, SummaryFrameCountStaysInsideTheFramChunk) {
+    // FRAM holds one continuation byte; the next chunk's leading 0x00 would
+    // terminate the varint as zero frames if the read crossed the boundary.
+    ChunkPayload fram;
+    fram.tag_ = kChunkTagFrames;
+    fram.data_ = {0x80u};
+    ChunkPayload next;
+    next.tag_ = {'N', 'E', 'X', 'T'};
+    next.data_ = {0x00u, 0x00u};
+    const std::vector<ChunkPayload> chunks = {
+        makeModeChunk(VoxelSetMode::DENSE),
+        makeBoundsChunk(ivec3(0), ivec3(1)),
+        fram,
+        next,
+    };
+    const std::string path = kTmpDir + "/vxs_dense_summary_fram_boundary.vxs";
+    ASSERT_TRUE(saveChunkedFile(path, kVoxelSetMagic, kVoxelSetVersion, chunks).ok());
+
+    const auto summary = readVoxelSetSummary(path);
+    EXPECT_FALSE(summary.ok());
+    EXPECT_EQ(summary.status_.code_, BinaryIOError::InvalidVarUInt);
+    std::remove(path.c_str());
+}
+
+TEST(VoxelSetDense, SummaryReadsTheFirstOfRepeatedChunks) {
+    ChunkPayload firstFrames;
+    firstFrames.tag_ = kChunkTagFrames;
+    firstFrames.data_ = {0x02u};
+    ChunkPayload laterFrames;
+    laterFrames.tag_ = kChunkTagFrames;
+    laterFrames.data_ = {0x05u};
+    const std::vector<ChunkPayload> chunks = {
+        makeModeChunk(VoxelSetMode::DENSE),
+        makeBoundsChunk(ivec3(-1, 0, 2), ivec3(3, 4, 5)),
+        firstFrames,
+        makeModeChunk(VoxelSetMode::SHAPES),
+        makeBoundsChunk(ivec3(7), ivec3(9)),
+        laterFrames,
+    };
+    const std::string path = kTmpDir + "/vxs_dense_summary_repeated.vxs";
+    ASSERT_TRUE(saveChunkedFile(path, kVoxelSetMagic, kVoxelSetVersion, chunks).ok());
+
+    const auto summary = readVoxelSetSummary(path);
+    ASSERT_TRUE(summary.ok());
+    EXPECT_EQ(summary.value_.mode_, VoxelSetMode::DENSE);
+    EXPECT_EQ(summary.value_.boundsMin_, ivec3(-1, 0, 2));
+    EXPECT_EQ(summary.value_.boundsMax_, ivec3(3, 4, 5));
+    EXPECT_EQ(summary.value_.frameCount_, 2u);
+    std::remove(path.c_str());
+}
+
 } // namespace
