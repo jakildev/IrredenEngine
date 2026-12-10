@@ -15,6 +15,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <random>
@@ -634,10 +635,11 @@ constexpr vec2 cardinalYawCosSin(CardinalIndex cardinalIndex) {
 ///
 /// Templated over `ivec3` (voxel positions) and `vec3` (non-integer world
 /// positions such as `C_WorldTransform.translation_` with the modifier-driven
-/// offset already folded in); deduces from nothing else.
-template <typename T, glm::qualifier Q>
-constexpr glm::vec<3, T, Q> rotateCardinalZ(glm::vec<3, T, Q> v, CardinalIndex cardinalIndex) {
-    using V = glm::vec<3, T, Q>;
+/// offset already folded in); constrained to those two, because negating an
+/// unsigned component wraps.
+template <typename V>
+    requires std::same_as<V, vec3> || std::same_as<V, ivec3>
+constexpr V rotateCardinalZ(V v, CardinalIndex cardinalIndex) {
     if (cardinalIndex == CardinalIndex::k90)
         return V(v.y, -v.x, v.z);
     if (cardinalIndex == CardinalIndex::k180)

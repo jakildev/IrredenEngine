@@ -761,6 +761,19 @@ TEST(PickingInverseTest, RoundTripsAcrossAllCardinals) {
     }
 }
 
+// Negating an unsigned component wraps, and a double variant has no GPU
+// mirror, so only vec3 and ivec3 may enter the rotation.
+template <typename V>
+concept RotatesCardinalZ =
+    requires(V v) { IRMath::rotateCardinalZ(v, IRMath::CardinalIndex::k90); };
+
+static_assert(RotatesCardinalZ<IRMath::vec3>);
+static_assert(RotatesCardinalZ<IRMath::ivec3>);
+static_assert(!RotatesCardinalZ<IRMath::uvec3>);
+static_assert(!RotatesCardinalZ<IRMath::u8vec3>);
+static_assert(!RotatesCardinalZ<IRMath::dvec3>);
+static_assert(!RotatesCardinalZ<IRMath::vec2>);
+
 // ---------------------------------------------------------------------------
 // rotateCardinalZ vec3 overload — float world positions cardinally
 // rotated into the rasterYaw-rotated canvas frame, paralleling the
