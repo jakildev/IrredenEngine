@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the checked-in creation catalog manifests."""
+"""Validate the checked-in creation catalog manifests and the fleet-run-targets roster."""
 
 import argparse
 import json
@@ -13,8 +13,17 @@ WINDOWS_DEVICE_PATTERN = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$")
 # The editors .gitignore tracks; every other creations/editors/* is private.
 TRACKED_EDITORS = ("font_maker", "voxel_editor")
 # Prefixes of the build targets a manifest may name.
-TARGET_PREFIXES = ("IR",)
+TARGET_PREFIXES = ("IR", "Irreden")
 TARGET_NAME_PATTERN = re.compile(r"^IR[A-Z][A-Za-z0-9]*$")
+# scripts/fleet/fleet-run-targets keeps a hand-written roster of the targets it plans to run.
+RUN_TARGETS_SCRIPT = "scripts/fleet/fleet-run-targets"
+ROSTER_PATTERN = re.compile(r"grep -E '\^\(((?:IR|Irreden)\w*(?:\|(?:IR|Irreden)\w*)*)\)\$'")
+# The roster also names targets that only exist outside this tree; each needs a reason.
+ROSTER_OUTSIDE_TREE = {
+    "IRGame": "defined in the private game repo",
+    "IRGameAll": "defined in the private game repo",
+}
+CMAKE_FILE_PATTERN = re.compile(r"(?:^|/)(?:CMakeLists\.txt|[^/]+\.cmake)$")
 
 
 def creation_dirs(root: Path) -> list[Path]:
@@ -183,6 +192,50 @@ def build_targets(build_dir: Path) -> set[str]:
     return names
 
 
+def roster_names(root: Path) -> list[str] | None:
+    try:
+        text = (root / RUN_TARGETS_SCRIPT).read_text()
+    except OSError as error:
+        fail(root / RUN_TARGETS_SCRIPT, str(error))
+        return None
+    names: list[str] = []
+    for match in ROSTER_PATTERN.finditer(text):
+        names.extend(match.group(1).split("|"))
+    if not names:
+        fail(root / RUN_TARGETS_SCRIPT, "no curated target roster found")
+        return None
+    return names
+
+
+def cmake_text(root: Path, tracked_files: set[str]) -> str:
+    chunks = []
+    for relative in sorted(tracked_files):
+        if CMAKE_FILE_PATTERN.search(relative) and (root / relative).is_file():
+            chunks.append((root / relative).read_text(errors="replace"))
+    return "\n".join(chunks)
+
+
+def check_roster(root: Path, tracked_files: set[str], target_names: set[str] | None) -> bool:
+    names = roster_names(root)
+    if names is None:
+        return False
+    text = cmake_text(root, tracked_files)
+    valid = True
+    for name in names:
+        if name in ROSTER_OUTSIDE_TREE:
+            continue
+        if not re.search(rf"\b{re.escape(name)}\b", text):
+            fail(root / RUN_TARGETS_SCRIPT, f"roster name {name} is defined by no CMakeLists.txt")
+            valid = False
+        elif target_names is not None and name not in target_names:
+            fail(
+                root / RUN_TARGETS_SCRIPT,
+                f"roster name {name} is no target in the configured build",
+            )
+            valid = False
+    return valid
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
@@ -216,6 +269,7 @@ def main() -> int:
                 elif not package and package_target in target_names:
                     fail(manifest, f"build target {package_target} needs package: true on {name}")
                     valid = False
+    valid = check_roster(args.root, tracked_files, target_names) and valid
     print(f"creation manifests: {manifests}/{len(creation_dirs(args.root))}")
     return 0 if valid else 1
 
