@@ -17,6 +17,7 @@ Cross-cutting validators, which most tasks run:
 | Positive control | a new fleet suite would have failed before its fix | `fleet-positive-control <test-file> <pre-fix-ref>` | none (authoring-time) |
 | Fleet-test subjects | every out-of-tree file a fleet suite tests is registered in `OUT_OF_TREE_SUBJECTS` and in both `fleet-tests.yml` `paths:` blocks | `python3 scripts/fleet/fleet_test_subjects.py` | fleet-tests.yml |
 | Header conventions | globals/namespaces, Metal/GLSL registries, resolved `<irreden/...>` includes, standalone prefab headers | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake`; `fleet-build --target prefab-header-compile` | header-checks.yml; engine-tests.yml |
+| Include layering | module edges, orphan engine headers, private includes | `python3 scripts/lint_include_layering.py [--against <ref>]` | include-layering.yml |
 | Python lint | ruff rules over `scripts/` | `ruff check scripts/` | python-lint.yml |
 | C++ portability | no gcc-13-only C++ feature (matrix §4a) | `python3 scripts/lint_cpp_portability.py [--against <ref>]` | cpp-portability.yml |
 | Creation manifests | `creation.json` files; roster names in `fleet-run-targets` are CMake targets | `python3 scripts/lint_creation_manifests.py [--build-dir build]` | engine-tests.yml |
