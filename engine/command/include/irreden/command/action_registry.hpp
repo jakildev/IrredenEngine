@@ -174,7 +174,6 @@ class ActionRegistry {
     BindResult removeChord(std::string_view id, KeyChord chord);
     BindResult clearChords(std::string_view id);
     BindResult restoreDefaults(std::string_view id);
-    void restoreAllDefaults();
 
     /// Who already holds @p chord in a context overlapping @p context, other
     /// than @p excludeId. Plain command rows are reported with an empty id.

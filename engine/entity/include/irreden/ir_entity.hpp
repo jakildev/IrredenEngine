@@ -23,7 +23,6 @@ extern EntityManager *g_entityManager;
 EntityManager &getEntityManager();
 
 smart_ComponentData createComponentData(ComponentId type);
-std::string makeComponentString(const Archetype &type);
 EntityId getRelatedEntityFromArchetype(Archetype type, Relation relation);
 EntityId getParentEntityFromArchetype(Archetype type);
 // Setup-time only: at most ~3 named entities ("camera", "mainFramebuffer",

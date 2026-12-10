@@ -52,10 +52,6 @@ template <> class EventProfiler<UPDATE> {
         m_lag += lag;
     }
 
-    NanoDuration getLag() const {
-        return m_lag;
-    }
-
     void beginEvent() {
         auto timePointPrevious = m_timePointBeginEvent;
         m_timePointBeginEvent = Clock::now();
@@ -172,10 +168,6 @@ template <> class EventProfiler<RENDER> {
 
     double frameTimeMs() const {
         return std::chrono::duration<double, std::milli>(m_deltaTimeActual).count();
-    }
-
-    double deltaTimeSinceFixedUpdateStart(const EventProfiler<UPDATE> &updateProfiler) const {
-        return (m_timePointBeginEvent - updateProfiler.getTimePointBeginEvent()).count();
     }
 
     void endEvent() {

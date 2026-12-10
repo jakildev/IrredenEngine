@@ -34,10 +34,6 @@ smart_ComponentData createComponentData(ComponentId type) {
     return getEntityManager().createComponentDataVector(type);
 }
 
-std::string makeComponentString(const Archetype &type) {
-    return makeComponentStringInternal(type);
-}
-
 std::vector<ArchetypeNode *>
 queryArchetypeNodesSimple(const Archetype &includeComponents, const Archetype &excludeComponents) {
     return getEntityManager().getArchetypeGraph()->queryArchetypeNodesSimple(

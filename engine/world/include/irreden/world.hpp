@@ -133,12 +133,6 @@ class World {
 
     void recordDeviceCounters();
     void takeFrameCompletions();
-    void initEngineSystems();
-    void initIROutputSystems();
-    void initIRInputSystems();
-    void initIRUpdateSystems();
-    void initIRRenderSystems();
-    void initEngineCommands();
 
     void input();
     void update();

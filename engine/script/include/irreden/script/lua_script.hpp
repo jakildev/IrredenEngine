@@ -61,8 +61,6 @@ class LuaScript {
     sol::table getTable(const char *name);
     std::expected<void, std::string> scriptFile(const char *filename);
 
-    void bindCreateEntityBatchFunction();
-
     // Bind the Lua-driven ECS surface — IRComponent.{register,bindField},
     // IREntity.{addLuaComponent,getLuaComponent,removeLuaComponent,
     // hasLuaComponent}, and IRSystem.registerSystem with archetype-batched
@@ -372,17 +370,6 @@ class LuaScript {
         }
         m_lua["IREntity"][funcName] = [](Components... components) {
             IREntity::EntityId entity = IREntity::createEntity(components...);
-            return IRScript::LuaEntity{entity};
-        };
-    }
-
-    template <typename... UserComponents, typename... TagComponents>
-    void registerCreateEntityFunctionWithTags(const char *funcName, TagComponents... tags) {
-        if (!m_lua["IREntity"].valid()) {
-            m_lua["IREntity"] = m_lua.create_table();
-        }
-        m_lua["IREntity"][funcName] = [tags...](UserComponents... components) {
-            IREntity::EntityId entity = IREntity::createEntity(components..., tags...);
             return IRScript::LuaEntity{entity};
         };
     }

@@ -138,13 +138,6 @@ class SystemManager {
         return record(system).concurrency_;
     }
 
-    /// Per-system chunk size for `Concurrency::PARALLEL_FOR`. Tunable
-    /// per-system via the trailing `grainSize` parameter to
-    /// `createSystem`; defaults to `kDefaultGrainSize` (512).
-    int getGrainSize(SystemId system) const {
-        return record(system).grainSize_;
-    }
-
     /// Constexpr access descriptor recorded at registration time.
     /// `Concurrency::PARALLEL_FOR` only validates well if this is
     /// populated (the entry-point wrapper in `ir_system.hpp` derives it

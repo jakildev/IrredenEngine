@@ -787,8 +787,6 @@ struct C_VoxelSetNew {
         return safeCount;
     }
 
-    void freeInvisableVoxels(bool withAnimation = false) {}
-
     // Re-derive the pool's per-slot active mask from this set's color
     // alphas while the set renders. Hidden or LOD-culled sets retain their authored
     // colors while their mask stays clear until their visibility owner shows
