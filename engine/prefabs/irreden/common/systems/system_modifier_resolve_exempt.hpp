@@ -26,24 +26,11 @@ template <> struct System<MODIFIER_RESOLVE_EXEMPT> {
         IRComponents::C_ResolvedFields &resolved,
         [[maybe_unused]] IRComponents::C_NoGlobalModifiers &
     ) {
-        for (auto &rf : resolved.fields_) {
-            rf.value_ =
-                IRPrefab::Modifier::detail::composeForField(rf.value_, rf.field_, m.modifiers_);
-        }
-        for (auto &rf : resolved.fieldsVec3_) {
-            rf.value_ = IRPrefab::Modifier::detail::composeForFieldVec3(
-                rf.value_,
-                rf.field_,
-                m.modifiersVec3_
-            );
-        }
-        for (auto &rf : resolved.fieldsQuat_) {
-            rf.value_ = IRPrefab::Modifier::detail::composeForFieldQuat(
-                rf.value_,
-                rf.field_,
-                m.modifiersQuat_
-            );
-        }
+        using IRPrefab::Modifier::detail::emptyModifiersOf;
+        using IRPrefab::Modifier::detail::resolveFields;
+        resolveFields<float>(resolved, emptyModifiersOf<float>(), m.modifiers_);
+        resolveFields<IRMath::vec3>(resolved, emptyModifiersOf<IRMath::vec3>(), m.modifiersVec3_);
+        resolveFields<IRMath::vec4>(resolved, emptyModifiersOf<IRMath::vec4>(), m.modifiersQuat_);
     }
 
     static SystemId create() {

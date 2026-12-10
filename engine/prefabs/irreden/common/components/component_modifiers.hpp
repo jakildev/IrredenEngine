@@ -127,11 +127,13 @@ struct ResolvedFieldQuat {
 
 namespace detail {
 
-// Linear scan over the resolved-field vector. v1 fields-per-entity
-// counts are small (~5); a hash map would cost more than it saves. If a
-// future entity carries dozens of fields, swap this for a sorted-binary
-// or small-flat-map lookup — the API stays unchanged.
-inline ResolvedField *findResolvedField(std::vector<ResolvedField> &fields, FieldBindingId field) {
+// Linear scan over a resolved-field vector (`ResolvedField`,
+// `ResolvedFieldVec3` or `ResolvedFieldQuat`, const or not). v1
+// fields-per-entity counts are small (~5); a hash map would cost more than
+// it saves. If a future entity carries dozens of fields, swap this for a
+// sorted-binary or small-flat-map lookup — the API stays unchanged.
+template <typename Fields>
+inline auto findResolvedField(Fields &fields, FieldBindingId field) -> decltype(fields.data()) {
     for (auto &rf : fields) {
         if (rf.field_ == field)
             return &rf;
@@ -139,22 +141,19 @@ inline ResolvedField *findResolvedField(std::vector<ResolvedField> &fields, Fiel
     return nullptr;
 }
 
-inline ResolvedFieldVec3 *
-findResolvedFieldVec3(std::vector<ResolvedFieldVec3> &fields, FieldBindingId field) {
-    for (auto &rf : fields) {
-        if (rf.field_ == field)
-            return &rf;
+template <typename Resolved, typename V>
+inline void resetResolvedField(std::vector<Resolved> &fields, FieldBindingId field, V base) {
+    if (auto *rf = findResolvedField(fields, field)) {
+        rf->value_ = base;
+        return;
     }
-    return nullptr;
+    fields.push_back(Resolved{field, base});
 }
 
-inline ResolvedFieldQuat *
-findResolvedFieldQuat(std::vector<ResolvedFieldQuat> &fields, FieldBindingId field) {
-    for (auto &rf : fields) {
-        if (rf.field_ == field)
-            return &rf;
-    }
-    return nullptr;
+template <typename Resolved, typename V>
+inline V getResolvedField(const std::vector<Resolved> &fields, FieldBindingId field, V fallback) {
+    const auto *rf = findResolvedField(fields, field);
+    return rf ? rf->value_ : fallback;
 }
 
 // Shared decay predicate for the three modifier-decay systems
@@ -210,44 +209,24 @@ struct C_ResolvedFields {
     // starts from `base`. Consumer systems call this in a pre-resolver
     // tick to seed the field for this frame's compose pass.
     void reset(FieldBindingId field, float base) {
-        if (auto *rf = detail::findResolvedField(fields_, field)) {
-            rf->value_ = base;
-            return;
-        }
-        fields_.push_back(ResolvedField{field, base});
+        detail::resetResolvedField(fields_, field, base);
     }
 
     void resetVec3(FieldBindingId field, IRMath::vec3 base) {
-        if (auto *rf = detail::findResolvedFieldVec3(fieldsVec3_, field)) {
-            rf->value_ = base;
-            return;
-        }
-        fieldsVec3_.push_back(ResolvedFieldVec3{field, base});
+        detail::resetResolvedField(fieldsVec3_, field, base);
     }
 
     void resetQuat(FieldBindingId field, IRMath::vec4 base) {
-        if (auto *rf = detail::findResolvedFieldQuat(fieldsQuat_, field)) {
-            rf->value_ = base;
-            return;
-        }
-        fieldsQuat_.push_back(ResolvedFieldQuat{field, base});
+        detail::resetResolvedField(fieldsQuat_, field, base);
     }
 
     // Read with a fallback when the field hasn't been registered.
     float get(FieldBindingId field, float fallback = 0.0f) const {
-        for (const auto &rf : fields_) {
-            if (rf.field_ == field)
-                return rf.value_;
-        }
-        return fallback;
+        return detail::getResolvedField(fields_, field, fallback);
     }
 
     IRMath::vec3 getVec3(FieldBindingId field, IRMath::vec3 fallback = IRMath::vec3(0.0f)) const {
-        for (const auto &rf : fieldsVec3_) {
-            if (rf.field_ == field)
-                return rf.value_;
-        }
-        return fallback;
+        return detail::getResolvedField(fieldsVec3_, field, fallback);
     }
 
     // Identity (`vec4(0, 0, 0, 1)`) is the canonical fallback for a missing
@@ -256,13 +235,44 @@ struct C_ResolvedFields {
     IRMath::vec4 getQuat(
         FieldBindingId field, IRMath::vec4 fallback = IRMath::vec4(0.0f, 0.0f, 0.0f, 1.0f)
     ) const {
-        for (const auto &rf : fieldsQuat_) {
-            if (rf.field_ == field)
-                return rf.value_;
-        }
-        return fallback;
+        return detail::getResolvedField(fieldsQuat_, field, fallback);
     }
 };
+
+namespace detail {
+
+// Maps a modifier value type (`float`, `IRMath::vec3`, `IRMath::vec4` for
+// quaternions) to its record type, its registered `FieldValueType`, and
+// the matching member vectors.
+template <typename V> struct ModifierTraits;
+
+template <> struct ModifierTraits<float> {
+    using Record = Modifier;
+    static constexpr FieldValueType kType = FieldValueType::SCALAR;
+    static constexpr auto kEntity = &C_Modifiers::modifiers_;
+    static constexpr auto kGlobal = &C_GlobalModifiers::modifiers_;
+    static constexpr auto kResolved = &C_ResolvedFields::fields_;
+};
+
+template <> struct ModifierTraits<IRMath::vec3> {
+    using Record = ModifierVec3;
+    static constexpr FieldValueType kType = FieldValueType::VEC3;
+    static constexpr auto kEntity = &C_Modifiers::modifiersVec3_;
+    static constexpr auto kGlobal = &C_GlobalModifiers::modifiersVec3_;
+    static constexpr auto kResolved = &C_ResolvedFields::fieldsVec3_;
+};
+
+template <> struct ModifierTraits<IRMath::vec4> {
+    using Record = ModifierQuat;
+    static constexpr FieldValueType kType = FieldValueType::QUAT;
+    static constexpr auto kEntity = &C_Modifiers::modifiersQuat_;
+    static constexpr auto kGlobal = &C_GlobalModifiers::modifiersQuat_;
+    static constexpr auto kResolved = &C_ResolvedFields::fieldsQuat_;
+};
+
+template <typename V> using ModifierRecord = typename ModifierTraits<V>::Record;
+
+} // namespace detail
 
 } // namespace IRComponents
 

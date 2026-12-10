@@ -3,7 +3,7 @@
 
 // Composes structured modifiers for entities carrying both C_Modifiers
 // and C_ResolvedFields. The combined sequence is
-// (globals ++ entity_mods); composeForField handles OVERRIDE / clamp
+// (globals ++ entity_mods); composeFor handles OVERRIDE / clamp
 // ordering across the boundary.
 //
 // The singleton C_GlobalModifiers vectors are resolved once per pipeline
@@ -44,6 +44,25 @@ inline IREntity::EntityId globalsEntityId() {
     return IREntity::singletonEntityOrNull<C_GlobalModifiers>();
 }
 
+// The singleton's `C_GlobalModifiers`, or null while no singleton exists.
+// One entity lookup and one component fetch per call.
+inline IRComponents::C_GlobalModifiers *findGlobalModifiers() {
+    const auto entity = globalsEntityId();
+    if (entity == IREntity::kNullEntity)
+        return nullptr;
+    return IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(
+        nullptr
+    );
+}
+
+// The global vector of value type `V`, or the shared empty one for a null
+// singleton. The pointer is valid until the next structural change.
+template <typename V>
+inline const std::vector<ModifierRecord<V>> *
+globalModifiersOf(const IRComponents::C_GlobalModifiers *gm) {
+    return gm ? &(gm->*IRComponents::detail::ModifierTraits<V>::kGlobal) : &emptyModifiersOf<V>();
+}
+
 } // namespace IRPrefab::Modifier::detail
 
 namespace IRSystem {
@@ -53,49 +72,26 @@ template <> struct System<MODIFIER_RESOLVE_GLOBAL> {
     // entity's own: the singleton's, or the shared empty ones while no
     // singleton exists.
     const std::vector<IRComponents::Modifier> *globals_ =
-        &IRPrefab::Modifier::detail::emptyModifiers();
+        IRPrefab::Modifier::detail::globalModifiersOf<float>(nullptr);
     const std::vector<IRComponents::ModifierVec3> *globalsVec3_ =
-        &IRPrefab::Modifier::detail::emptyModifiersVec3();
+        IRPrefab::Modifier::detail::globalModifiersOf<IRMath::vec3>(nullptr);
     const std::vector<IRComponents::ModifierQuat> *globalsQuat_ =
-        &IRPrefab::Modifier::detail::emptyModifiersQuat();
+        IRPrefab::Modifier::detail::globalModifiersOf<IRMath::vec4>(nullptr);
 
     void beginTick() {
-        using IRComponents::C_GlobalModifiers;
-        const C_GlobalModifiers *gm = nullptr;
-        const auto entity = IRPrefab::Modifier::detail::globalsEntityId();
-        if (entity != IREntity::kNullEntity) {
-            gm = IREntity::getComponentOptional<C_GlobalModifiers>(entity).value_or(nullptr);
-        }
-        globals_ = gm ? &gm->modifiers_ : &IRPrefab::Modifier::detail::emptyModifiers();
-        globalsVec3_ = gm ? &gm->modifiersVec3_ : &IRPrefab::Modifier::detail::emptyModifiersVec3();
-        globalsQuat_ = gm ? &gm->modifiersQuat_ : &IRPrefab::Modifier::detail::emptyModifiersQuat();
+        using IRPrefab::Modifier::detail::globalModifiersOf;
+        const IRComponents::C_GlobalModifiers *gm =
+            IRPrefab::Modifier::detail::findGlobalModifiers();
+        globals_ = globalModifiersOf<float>(gm);
+        globalsVec3_ = globalModifiersOf<IRMath::vec3>(gm);
+        globalsQuat_ = globalModifiersOf<IRMath::vec4>(gm);
     }
 
     void tick(const IRComponents::C_Modifiers &m, IRComponents::C_ResolvedFields &resolved) {
-        for (auto &rf : resolved.fields_) {
-            rf.value_ = IRPrefab::Modifier::detail::composeForField(
-                rf.value_,
-                rf.field_,
-                *globals_,
-                m.modifiers_
-            );
-        }
-        for (auto &rf : resolved.fieldsVec3_) {
-            rf.value_ = IRPrefab::Modifier::detail::composeForFieldVec3(
-                rf.value_,
-                rf.field_,
-                *globalsVec3_,
-                m.modifiersVec3_
-            );
-        }
-        for (auto &rf : resolved.fieldsQuat_) {
-            rf.value_ = IRPrefab::Modifier::detail::composeForFieldQuat(
-                rf.value_,
-                rf.field_,
-                *globalsQuat_,
-                m.modifiersQuat_
-            );
-        }
+        using IRPrefab::Modifier::detail::resolveFields;
+        resolveFields<float>(resolved, *globals_, m.modifiers_);
+        resolveFields<IRMath::vec3>(resolved, *globalsVec3_, m.modifiersVec3_);
+        resolveFields<IRMath::vec4>(resolved, *globalsQuat_, m.modifiersQuat_);
     }
 
     static SystemId create() {

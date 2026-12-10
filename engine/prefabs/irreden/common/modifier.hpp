@@ -31,7 +31,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace IRPrefab::Modifier {
 
@@ -68,6 +70,146 @@ inline std::size_t fieldCount() {
     return detail::globalFieldRegistry().fieldCount();
 }
 
+namespace detail {
+
+template <typename V> using Traits = IRComponents::detail::ModifierTraits<V>;
+
+// ADD / CLAMP_MIN / CLAMP_MAX are not meaningful on a unit quaternion, so
+// every quat insertion path fires `IR_ASSERT` in debug and drops the record
+// in release. Scalar and vec3 records accept every kind.
+template <typename V> inline bool acceptsKind(IRComponents::TransformKind kind) {
+    if constexpr (std::is_same_v<V, IRMath::vec4>) {
+        const bool unitQuatIncompatible = kind == IRComponents::TransformKind::ADD ||
+                                          kind == IRComponents::TransformKind::CLAMP_MIN ||
+                                          kind == IRComponents::TransformKind::CLAMP_MAX;
+        IR_ASSERT(
+            !unitQuatIncompatible,
+            "Quat modifier kind: ADD/CLAMP_MIN/CLAMP_MAX are not meaningful on unit "
+            "quaternions; use MULTIPLY for compose, OVERRIDE/SET for replacement."
+        );
+        return !unitQuatIncompatible;
+    } else {
+        (void)kind;
+        return true;
+    }
+}
+
+// Rejects kInvalidFieldId (so a default-constructed record can't slip into
+// the pipeline) and a field registered with another value type (so the
+// resolver sees one type per field) before the kind check.
+template <typename V>
+inline bool accepts(IRComponents::FieldBindingId field, IRComponents::TransformKind kind) {
+    return field != IRComponents::kInvalidFieldId && fieldType(field) == Traits<V>::kType &&
+           acceptsKind<V>(kind);
+}
+
+// The target's typed modifier vector after thawing it; null when the record
+// is rejected or the target carries no `C_Modifiers`.
+template <typename V>
+inline std::vector<ModifierRecord<V>> *entityModifiersFor(
+    IREntity::EntityId target, IRComponents::FieldBindingId field, IRComponents::TransformKind kind
+) {
+    if (!accepts<V>(field, kind))
+        return nullptr;
+    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
+    if (!c)
+        return nullptr;
+    IRPrefab::Static::thaw(target);
+    return &(c->*Traits<V>::kEntity);
+}
+
+// The singleton's typed global vector after advancing its revision (an
+// upsert hit counts as a change); null when the record is rejected or no
+// singleton exists.
+template <typename V>
+inline std::vector<ModifierRecord<V>> *
+globalModifiersFor(IRComponents::FieldBindingId field, IRComponents::TransformKind kind) {
+    if (!accepts<V>(field, kind))
+        return nullptr;
+    auto *c = findGlobalModifiers();
+    if (!c)
+        return nullptr;
+    ++c->revision_;
+    IRPrefab::Static::detail::warnGlobalChangeMissesSettled(field);
+    return &(c->*Traits<V>::kGlobal);
+}
+
+template <typename V>
+inline void appendRecord(
+    std::vector<ModifierRecord<V>> *mods,
+    IRComponents::FieldBindingId field,
+    IRComponents::TransformKind kind,
+    V param,
+    IREntity::EntityId source,
+    std::int32_t ticksRemaining
+) {
+    if (mods)
+        mods->push_back(ModifierRecord<V>{field, kind, param, source, ticksRemaining});
+}
+
+// Slot key is (source, field, kind). A hit overwrites `param_` and clears
+// any decay; a miss appends a persistent record.
+template <typename V>
+inline void upsertRecord(
+    std::vector<ModifierRecord<V>> *mods,
+    IRComponents::FieldBindingId field,
+    IRComponents::TransformKind kind,
+    V param,
+    IREntity::EntityId source
+) {
+    if (!mods)
+        return;
+    for (auto &m : *mods) {
+        if (m.source_ == source && m.field_ == field && m.kind_ == kind) {
+            m.param_ = param;
+            m.ticksRemaining_ = -1;
+            return;
+        }
+    }
+    mods->push_back(ModifierRecord<V>{field, kind, param, source, -1});
+}
+
+template <typename V>
+inline void pushTo(
+    IREntity::EntityId target,
+    IRComponents::FieldBindingId field,
+    IRComponents::TransformKind kind,
+    V param,
+    IREntity::EntityId source,
+    std::int32_t ticksRemaining
+) {
+    if (auto *mods = entityModifiersFor<V>(target, field, kind)) {
+        appendRecord<V>(mods, field, kind, param, source, ticksRemaining);
+        armDecayFor(ticksRemaining);
+    }
+}
+
+// Direct-reference append: no entity lookup, field-type check, or thaw.
+template <typename V>
+inline void pushInPlace(
+    IRComponents::C_Modifiers &mods,
+    IRComponents::FieldBindingId field,
+    IRComponents::TransformKind kind,
+    V param,
+    IREntity::EntityId source,
+    std::int32_t ticksRemaining
+) {
+    if (!acceptsKind<V>(kind))
+        return;
+    appendRecord<V>(&(mods.*Traits<V>::kEntity), field, kind, param, source, ticksRemaining);
+    globalFieldRegistry().armDecay();
+}
+
+template <typename V>
+inline V applyTo(IREntity::EntityId target, IRComponents::FieldBindingId field, V baseValue) {
+    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
+    const auto &entityMods = c ? (c->*Traits<V>::kEntity) : emptyModifiersOf<V>();
+    const auto &globals = *globalModifiersOf<V>(findGlobalModifiers());
+    return composeFor<V>(baseValue, field, globals, entityMods);
+}
+
+} // namespace detail
+
 // A modifier needs resolving and decaying every update, so a push or an
 // upsert that names a static target (docs/design/static-residents.md) thaws
 // it. The overloads that take `C_Modifiers &` carry no entity id and thaw
@@ -87,16 +229,7 @@ inline void push(
     IREntity::EntityId source,
     std::int32_t ticksRemaining = -1
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::SCALAR)
-        return;
-    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
-    if (!c)
-        return;
-    IRPrefab::Static::thaw(target);
-    c->modifiers_.push_back(IRComponents::Modifier{field, kind, param, source, ticksRemaining});
-    detail::armDecayFor(ticksRemaining);
+    detail::pushTo(target, field, kind, param, source, ticksRemaining);
 }
 
 inline void push(
@@ -107,18 +240,7 @@ inline void push(
     IREntity::EntityId source,
     std::int32_t ticksRemaining = -1
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::VEC3)
-        return;
-    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
-    if (!c)
-        return;
-    IRPrefab::Static::thaw(target);
-    c->modifiersVec3_.push_back(
-        IRComponents::ModifierVec3{field, kind, param, source, ticksRemaining}
-    );
-    detail::armDecayFor(ticksRemaining);
+    detail::pushTo(target, field, kind, param, source, ticksRemaining);
 }
 
 // Quat push. `param` is the engine's canonical quaternion layout
@@ -134,28 +256,7 @@ inline void push(
     IREntity::EntityId source,
     std::int32_t ticksRemaining = -1
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::QUAT)
-        return;
-    const bool unitQuatIncompatible = kind == IRComponents::TransformKind::ADD ||
-                                      kind == IRComponents::TransformKind::CLAMP_MIN ||
-                                      kind == IRComponents::TransformKind::CLAMP_MAX;
-    IR_ASSERT(
-        !unitQuatIncompatible,
-        "Quat modifier kind: ADD/CLAMP_MIN/CLAMP_MAX are not meaningful on unit "
-        "quaternions; use MULTIPLY for compose, OVERRIDE/SET for replacement."
-    );
-    if (unitQuatIncompatible)
-        return;
-    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
-    if (!c)
-        return;
-    IRPrefab::Static::thaw(target);
-    c->modifiersQuat_.push_back(
-        IRComponents::ModifierQuat{field, kind, param, source, ticksRemaining}
-    );
-    detail::armDecayFor(ticksRemaining);
+    detail::pushTo(target, field, kind, param, source, ticksRemaining);
 }
 
 // Caller runs INSIDE the resolver pipeline, after MODIFIER_DECAY in the same
@@ -191,8 +292,7 @@ inline void pushFrameLocal(
     float param,
     IREntity::EntityId source
 ) {
-    mods.modifiers_.push_back(IRComponents::Modifier{field, kind, param, source, 1});
-    detail::globalFieldRegistry().armDecay();
+    detail::pushInPlace(mods, field, kind, param, source, 1);
 }
 
 inline void pushFrameLocal(
@@ -202,8 +302,7 @@ inline void pushFrameLocal(
     IRMath::vec3 param,
     IREntity::EntityId source
 ) {
-    mods.modifiersVec3_.push_back(IRComponents::ModifierVec3{field, kind, param, source, 1});
-    detail::globalFieldRegistry().armDecay();
+    detail::pushInPlace(mods, field, kind, param, source, 1);
 }
 
 inline void pushFrameLocal(
@@ -213,18 +312,7 @@ inline void pushFrameLocal(
     IRMath::vec4 param,
     IREntity::EntityId source
 ) {
-    const bool unitQuatIncompatible = kind == IRComponents::TransformKind::ADD ||
-                                      kind == IRComponents::TransformKind::CLAMP_MIN ||
-                                      kind == IRComponents::TransformKind::CLAMP_MAX;
-    IR_ASSERT(
-        !unitQuatIncompatible,
-        "Quat modifier kind: ADD/CLAMP_MIN/CLAMP_MAX are not meaningful on unit "
-        "quaternions; use MULTIPLY for compose, OVERRIDE/SET for replacement."
-    );
-    if (unitQuatIncompatible)
-        return;
-    mods.modifiersQuat_.push_back(IRComponents::ModifierQuat{field, kind, param, source, 1});
-    detail::globalFieldRegistry().armDecay();
+    detail::pushInPlace(mods, field, kind, param, source, 1);
 }
 
 // Caller runs OUTSIDE the resolver pipeline (Lua, input handler, command).
@@ -260,8 +348,7 @@ inline void pushOneFrame(
     float param,
     IREntity::EntityId source
 ) {
-    mods.modifiers_.push_back(IRComponents::Modifier{field, kind, param, source, 2});
-    detail::globalFieldRegistry().armDecay();
+    detail::pushInPlace(mods, field, kind, param, source, 2);
 }
 
 inline void pushOneFrame(
@@ -271,8 +358,7 @@ inline void pushOneFrame(
     IRMath::vec3 param,
     IREntity::EntityId source
 ) {
-    mods.modifiersVec3_.push_back(IRComponents::ModifierVec3{field, kind, param, source, 2});
-    detail::globalFieldRegistry().armDecay();
+    detail::pushInPlace(mods, field, kind, param, source, 2);
 }
 
 inline void pushOneFrame(
@@ -282,18 +368,7 @@ inline void pushOneFrame(
     IRMath::vec4 param,
     IREntity::EntityId source
 ) {
-    const bool unitQuatIncompatible = kind == IRComponents::TransformKind::ADD ||
-                                      kind == IRComponents::TransformKind::CLAMP_MIN ||
-                                      kind == IRComponents::TransformKind::CLAMP_MAX;
-    IR_ASSERT(
-        !unitQuatIncompatible,
-        "Quat modifier kind: ADD/CLAMP_MIN/CLAMP_MAX are not meaningful on unit "
-        "quaternions; use MULTIPLY for compose, OVERRIDE/SET for replacement."
-    );
-    if (unitQuatIncompatible)
-        return;
-    mods.modifiersQuat_.push_back(IRComponents::ModifierQuat{field, kind, param, source, 2});
-    detail::globalFieldRegistry().armDecay();
+    detail::pushInPlace(mods, field, kind, param, source, 2);
 }
 
 inline void pushGlobal(
@@ -303,20 +378,8 @@ inline void pushGlobal(
     IREntity::EntityId source,
     std::int32_t ticksRemaining = -1
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::SCALAR)
-        return;
-    auto entity = detail::globalsEntityId();
-    if (entity == IREntity::kNullEntity)
-        return;
-    auto *c =
-        IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(nullptr);
-    if (!c)
-        return;
-    ++c->revision_;
-    IRPrefab::Static::detail::warnGlobalChangeMissesSettled(field);
-    c->modifiers_.push_back(IRComponents::Modifier{field, kind, param, source, ticksRemaining});
+    auto *mods = detail::globalModifiersFor<float>(field, kind);
+    detail::appendRecord(mods, field, kind, param, source, ticksRemaining);
 }
 
 inline void pushGlobal(
@@ -326,22 +389,8 @@ inline void pushGlobal(
     IREntity::EntityId source,
     std::int32_t ticksRemaining = -1
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::VEC3)
-        return;
-    auto entity = detail::globalsEntityId();
-    if (entity == IREntity::kNullEntity)
-        return;
-    auto *c =
-        IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(nullptr);
-    if (!c)
-        return;
-    ++c->revision_;
-    IRPrefab::Static::detail::warnGlobalChangeMissesSettled(field);
-    c->modifiersVec3_.push_back(
-        IRComponents::ModifierVec3{field, kind, param, source, ticksRemaining}
-    );
+    auto *mods = detail::globalModifiersFor<IRMath::vec3>(field, kind);
+    detail::appendRecord(mods, field, kind, param, source, ticksRemaining);
 }
 
 inline void pushGlobal(
@@ -351,32 +400,8 @@ inline void pushGlobal(
     IREntity::EntityId source,
     std::int32_t ticksRemaining = -1
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::QUAT)
-        return;
-    const bool unitQuatIncompatible = kind == IRComponents::TransformKind::ADD ||
-                                      kind == IRComponents::TransformKind::CLAMP_MIN ||
-                                      kind == IRComponents::TransformKind::CLAMP_MAX;
-    IR_ASSERT(
-        !unitQuatIncompatible,
-        "Quat global modifier kind: ADD/CLAMP_MIN/CLAMP_MAX are not meaningful on unit "
-        "quaternions; use MULTIPLY for compose, OVERRIDE/SET for replacement."
-    );
-    if (unitQuatIncompatible)
-        return;
-    auto entity = detail::globalsEntityId();
-    if (entity == IREntity::kNullEntity)
-        return;
-    auto *c =
-        IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(nullptr);
-    if (!c)
-        return;
-    ++c->revision_;
-    IRPrefab::Static::detail::warnGlobalChangeMissesSettled(field);
-    c->modifiersQuat_.push_back(
-        IRComponents::ModifierQuat{field, kind, param, source, ticksRemaining}
-    );
+    auto *mods = detail::globalModifiersFor<IRMath::vec4>(field, kind);
+    detail::appendRecord(mods, field, kind, param, source, ticksRemaining);
 }
 
 // `ticksRemaining` is honored by `LAMBDA_MODIFIER_DECAY`, registered alongside
@@ -470,81 +495,35 @@ inline void removeBySource(IREntity::EntityId source) {
 // Direct query — composes the entity's structured modifiers (and the
 // global vector) on top of `baseValue` and returns the resolved value
 // without touching C_ResolvedFields. The resolver pipeline and
-// applyToField share `composeForField`, so the two read paths give
-// the same answer for the same input.
+// applyToField share `composeFor`, so the two read paths give the same
+// answer for the same input.
 inline float
 applyToField(IREntity::EntityId target, IRComponents::FieldBindingId field, float baseValue) {
-    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
-    const auto &entityMods = c ? c->modifiers_ : detail::emptyModifiers();
-
-    const std::vector<IRComponents::Modifier> *globalsPtr = nullptr;
-    auto entity = detail::globalsEntityId();
-    if (entity != IREntity::kNullEntity) {
-        auto *g = IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(
-            nullptr
-        );
-        if (g)
-            globalsPtr = &g->modifiers_;
-    }
-    const auto &globals = globalsPtr ? *globalsPtr : detail::emptyModifiers();
-
-    return detail::composeForField(baseValue, field, globals, entityMods);
+    return detail::applyTo(target, field, baseValue);
 }
 
-// vec3 counterpart of `applyToField`. Same direct-query semantics; reads
-// from the vec3 modifier vectors on C_Modifiers and C_GlobalModifiers.
 inline IRMath::vec3 applyToFieldVec3(
     IREntity::EntityId target, IRComponents::FieldBindingId field, IRMath::vec3 baseValue
 ) {
-    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
-    const auto &entityMods = c ? c->modifiersVec3_ : detail::emptyModifiersVec3();
-
-    const std::vector<IRComponents::ModifierVec3> *globalsPtr = nullptr;
-    auto entity = detail::globalsEntityId();
-    if (entity != IREntity::kNullEntity) {
-        auto *g = IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(
-            nullptr
-        );
-        if (g)
-            globalsPtr = &g->modifiersVec3_;
-    }
-    const auto &globals = globalsPtr ? *globalsPtr : detail::emptyModifiersVec3();
-
-    return detail::composeForFieldVec3(baseValue, field, globals, entityMods);
+    return detail::applyTo(target, field, baseValue);
 }
 
-// Quat counterpart of `applyToField`. Reads from `modifiersQuat_` on
-// `C_Modifiers` and the singleton's `C_GlobalModifiers`; returns the
-// composed (and normalized, when any modifier touched the value)
-// rotation. `baseValue` defaults to identity at the caller site — pass
-// `vec4(0, 0, 0, 1)` if you have no other base rotation in mind.
+// Returns the composed rotation, normalized when any modifier touched it.
+// Pass `vec4(0, 0, 0, 1)` as `baseValue` if you have no other base rotation
+// in mind.
 inline IRMath::vec4 applyToFieldQuat(
     IREntity::EntityId target, IRComponents::FieldBindingId field, IRMath::vec4 baseValue
 ) {
-    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
-    const auto &entityMods = c ? c->modifiersQuat_ : detail::emptyModifiersQuat();
-
-    const std::vector<IRComponents::ModifierQuat> *globalsPtr = nullptr;
-    auto entity = detail::globalsEntityId();
-    if (entity != IREntity::kNullEntity) {
-        auto *g = IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(
-            nullptr
-        );
-        if (g)
-            globalsPtr = &g->modifiersQuat_;
-    }
-    const auto &globals = globalsPtr ? *globalsPtr : detail::emptyModifiersQuat();
-
-    return detail::composeForFieldQuat(baseValue, field, globals, entityMods);
+    return detail::applyTo(target, field, baseValue);
 }
 
-// Upsert a steady-state scalar modifier keyed on the triple
-// (source, field, kind). On hit: overwrite param_ and reset ticksRemaining_
-// to -1 (no decay). On miss: push_back with ticksRemaining_ = -1.
-// Performs the same defensive field-type and kInvalidFieldId checks as push().
-// Use when one source writes the same slot every tick forever (e.g. an idle
-// bob driven by a tick), so the vector holds exactly one entry per slot
-// instead of growing without bound.
+// Upsert a steady-state modifier keyed on the triple (source, field, kind).
+// On hit: overwrite param_ and reset ticksRemaining_ to -1 (no decay). On
+// miss: push_back with ticksRemaining_ = -1. Performs the same defensive
+// field-type and kInvalidFieldId checks as push(). Use when one source
+// writes the same slot every tick forever (e.g. an idle bob driven by a
+// tick), so the vector holds exactly one entry per slot instead of growing
+// without bound.
 inline void upsertBySource(
     IREntity::EntityId target,
     IRComponents::FieldBindingId field,
@@ -552,25 +531,10 @@ inline void upsertBySource(
     float param,
     IREntity::EntityId source
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::SCALAR)
-        return;
-    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
-    if (!c)
-        return;
-    IRPrefab::Static::thaw(target);
-    for (auto &m : c->modifiers_) {
-        if (m.source_ == source && m.field_ == field && m.kind_ == kind) {
-            m.param_ = param;
-            m.ticksRemaining_ = -1;
-            return;
-        }
-    }
-    c->modifiers_.push_back(IRComponents::Modifier{field, kind, param, source, -1});
+    auto *mods = detail::entityModifiersFor<float>(target, field, kind);
+    detail::upsertRecord(mods, field, kind, param, source);
 }
 
-// vec3 counterpart of upsertBySource. Slot key is (source, field, kind).
 inline void upsertBySource(
     IREntity::EntityId target,
     IRComponents::FieldBindingId field,
@@ -578,85 +542,32 @@ inline void upsertBySource(
     IRMath::vec3 param,
     IREntity::EntityId source
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::VEC3)
-        return;
-    auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
-    if (!c)
-        return;
-    IRPrefab::Static::thaw(target);
-    for (auto &m : c->modifiersVec3_) {
-        if (m.source_ == source && m.field_ == field && m.kind_ == kind) {
-            m.param_ = param;
-            m.ticksRemaining_ = -1;
-            return;
-        }
-    }
-    c->modifiersVec3_.push_back(IRComponents::ModifierVec3{field, kind, param, source, -1});
+    auto *mods = detail::entityModifiersFor<IRMath::vec3>(target, field, kind);
+    detail::upsertRecord(mods, field, kind, param, source);
 }
 
-// upsertBySource targeting the singleton globals entity (scalar).
+// upsertBySource targeting the singleton globals entity.
 inline void upsertBySourceGlobal(
     IRComponents::FieldBindingId field,
     IRComponents::TransformKind kind,
     float param,
     IREntity::EntityId source
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::SCALAR)
-        return;
-    auto entity = detail::globalsEntityId();
-    if (entity == IREntity::kNullEntity)
-        return;
-    auto *c =
-        IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(nullptr);
-    if (!c)
-        return;
-    ++c->revision_;
-    IRPrefab::Static::detail::warnGlobalChangeMissesSettled(field);
-    for (auto &m : c->modifiers_) {
-        if (m.source_ == source && m.field_ == field && m.kind_ == kind) {
-            m.param_ = param;
-            m.ticksRemaining_ = -1;
-            return;
-        }
-    }
-    c->modifiers_.push_back(IRComponents::Modifier{field, kind, param, source, -1});
+    auto *mods = detail::globalModifiersFor<float>(field, kind);
+    detail::upsertRecord(mods, field, kind, param, source);
 }
 
-// upsertBySource targeting the singleton globals entity (vec3).
 inline void upsertBySourceGlobal(
     IRComponents::FieldBindingId field,
     IRComponents::TransformKind kind,
     IRMath::vec3 param,
     IREntity::EntityId source
 ) {
-    if (field == IRComponents::kInvalidFieldId)
-        return;
-    if (fieldType(field) != IRComponents::FieldValueType::VEC3)
-        return;
-    auto entity = detail::globalsEntityId();
-    if (entity == IREntity::kNullEntity)
-        return;
-    auto *c =
-        IREntity::getComponentOptional<IRComponents::C_GlobalModifiers>(entity).value_or(nullptr);
-    if (!c)
-        return;
-    ++c->revision_;
-    IRPrefab::Static::detail::warnGlobalChangeMissesSettled(field);
-    for (auto &m : c->modifiersVec3_) {
-        if (m.source_ == source && m.field_ == field && m.kind_ == kind) {
-            m.param_ = param;
-            m.ticksRemaining_ = -1;
-            return;
-        }
-    }
-    c->modifiersVec3_.push_back(IRComponents::ModifierVec3{field, kind, param, source, -1});
+    auto *mods = detail::globalModifiersFor<IRMath::vec3>(field, kind);
+    detail::upsertRecord(mods, field, kind, param, source);
 }
 
-// In-place scalar upsert for system ticks that already hold C_Modifiers& from
+// In-place upsert for system ticks that already hold C_Modifiers& from
 // archetype iteration. Skips the getComponentOptional probe and the field-type
 // check — caller (a system) already knows the field id from init-time
 // registration. Same slot key and overwrite semantics as upsertBySource.
@@ -667,17 +578,9 @@ inline void upsertBySourceInPlace(
     float param,
     IREntity::EntityId source
 ) {
-    for (auto &m : mods.modifiers_) {
-        if (m.source_ == source && m.field_ == field && m.kind_ == kind) {
-            m.param_ = param;
-            m.ticksRemaining_ = -1;
-            return;
-        }
-    }
-    mods.modifiers_.push_back(IRComponents::Modifier{field, kind, param, source, -1});
+    detail::upsertRecord(&mods.modifiers_, field, kind, param, source);
 }
 
-// In-place vec3 upsert for system ticks that already hold C_Modifiers&.
 inline void upsertBySourceInPlace(
     IRComponents::C_Modifiers &mods,
     IRComponents::FieldBindingId field,
@@ -685,14 +588,7 @@ inline void upsertBySourceInPlace(
     IRMath::vec3 param,
     IREntity::EntityId source
 ) {
-    for (auto &m : mods.modifiersVec3_) {
-        if (m.source_ == source && m.field_ == field && m.kind_ == kind) {
-            m.param_ = param;
-            m.ticksRemaining_ = -1;
-            return;
-        }
-    }
-    mods.modifiersVec3_.push_back(IRComponents::ModifierVec3{field, kind, param, source, -1});
+    detail::upsertRecord(&mods.modifiersVec3_, field, kind, param, source);
 }
 
 // Wires up the singleton globals entity and registers the six resolver
