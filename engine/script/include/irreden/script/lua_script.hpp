@@ -16,6 +16,7 @@
 #include <irreden/script/path_grants.hpp>
 
 #include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -58,7 +59,7 @@ class LuaScript {
     }
 
     sol::table getTable(const char *name);
-    void scriptFile(const char *filename);
+    std::expected<void, std::string> scriptFile(const char *filename);
 
     void bindCreateEntityBatchFunction();
 

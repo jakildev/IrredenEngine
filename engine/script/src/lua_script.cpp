@@ -470,7 +470,7 @@ LuaScript::~LuaScript() {
     }
 }
 
-void LuaScript::scriptFile(const char *filename) {
+std::expected<void, std::string> LuaScript::scriptFile(const char *filename) {
     // Ensure filename is not NULL.
     IR_ASSERT(filename != nullptr, "Attempted to create LuaScript object with null file");
 
@@ -481,14 +481,17 @@ void LuaScript::scriptFile(const char *filename) {
         if (!result.valid()) {
             sol::error err = result;
             IRE_LOG_ERROR("Lua script failed to load: {}. Error: {}", filename, err.what());
-            return;
+            return std::unexpected{std::string{err.what()}};
         }
 
         IRE_LOG_INFO("Lua script loaded successfully: {}", filename);
+        return {};
     } catch (const sol::error &e) {
         IRE_LOG_ERROR("Exception during Lua script loading ({}): {}", filename, e.what());
+        return std::unexpected{std::string{e.what()}};
     } catch (const std::exception &e) {
         IRE_LOG_ERROR("Standard exception during Lua script loading ({}): {}", filename, e.what());
+        return std::unexpected{std::string{e.what()}};
     }
 }
 

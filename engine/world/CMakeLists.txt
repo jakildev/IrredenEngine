@@ -1,5 +1,7 @@
 add_library(IrredenEngineWorld STATIC
     src/world.cpp
+    src/run_verdict.cpp
+    src/run_verdict_lua.cpp
     src/chunk_residency.cpp
     src/chunk_persistence.cpp
     src/field_chunk_persistence.cpp

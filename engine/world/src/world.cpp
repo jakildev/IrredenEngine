@@ -17,6 +17,7 @@
 
 #include <irreden/world.hpp>
 #include <irreden/world/main_loop_frame.hpp>
+#include <irreden/world/run_verdict_lua.hpp>
 
 #include <array>
 #include <chrono>
@@ -332,6 +333,12 @@ void World::setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings
         [this](const HandOffRequest &request) { return handOff(request); },
         []() { return IRJob::isMainThread(); }
     );
+    bindRunVerdictLua(
+        m_lua,
+        m_runVerdict,
+        []() { IRWindow::closeWindow(); },
+        []() { return IRJob::isMainThread(); }
+    );
     bindToolSpawnLua(m_lua, m_toolService, []() { return IRJob::isMainThread(); });
     m_lua.setFileDialogInvoker([this](const IRWindow::FileDialogRequest &request) {
         return openFileDialog(request);
@@ -474,16 +481,22 @@ struct World::FrameStages {
     }
 };
 
-void World::runScript(const char *fileName) {
-    m_lua.scriptFile(fileName);
+void World::runScript(const char *fileName, ScriptErrorPolicy errorPolicy) {
+    const auto result = m_lua.scriptFile(fileName);
+    if (result.has_value() || errorPolicy == ScriptErrorPolicy::LOG) {
+        return;
+    }
+    m_runVerdict.fail("script '" + std::string{fileName} + "' failed: " + result.error());
+    IRWindow::closeWindow();
 }
 
-void World::gameLoop(std::uint32_t exitAfterRenderFrames) {
+int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
     using Clock = std::chrono::steady_clock;
     std::uint32_t renderFramesRun = 0;
     try {
         start();
-        if (IRVideo::isAutoCaptureActive()) {
+        const bool failedBeforeFirstFrame = m_runVerdict.failed();
+        if (!failedBeforeFirstFrame && IRVideo::isAutoCaptureActive()) {
             // Deterministic captures advance exactly one UPDATE tick per
             // render pass. Real-time auto-record keeps the wall-clock
             // accumulator so its tick window stays aligned with live audio.
@@ -514,11 +527,11 @@ void World::gameLoop(std::uint32_t exitAfterRenderFrames) {
                 );
             }
         }
-        if (m_waitForFirstUpdateInput) {
+        if (!failedBeforeFirstFrame && m_waitForFirstUpdateInput) {
             // Prime render-facing state so paused mode shows initialized voxels.
             update();
         }
-        while (!m_IRGLFWWindow.shouldClose()) {
+        while (!failedBeforeFirstFrame && !m_IRGLFWWindow.shouldClose()) {
             const auto iterationStart = Clock::now();
             IRRender::device()->prepareCpuFrame(m_worldConfig["metal_frame_overlap"].get_boolean());
             m_toolService.tick();
@@ -565,7 +578,9 @@ void World::gameLoop(std::uint32_t exitAfterRenderFrames) {
         end();
         throw;
     }
+    const int exitStatus = m_runVerdict.finalize();
     end();
+    return exitStatus;
 }
 
 void World::input() {

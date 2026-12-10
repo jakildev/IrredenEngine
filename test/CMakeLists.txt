@@ -269,6 +269,7 @@ add_executable(IrredenEngineTest
   script/lua_enum_register_test.cpp
   script/lua_persistence_test.cpp
   script/lua_print_sink_test.cpp
+  script/lua_run_verdict_test.cpp
   script/lua_world_snapshot_test.cpp
   script/lua_pipeline_register_test.cpp
   script/lua_scene_machine_test.cpp
@@ -353,6 +354,7 @@ add_executable(IrredenEngineTest
   world/world_snapshot_test.cpp
   world/world_snapshot_relations_test.cpp
   world/persist_round_trip_test.cpp
+  world/run_verdict_test.cpp
   world/component_migration_test.cpp
   world/voxel_set_serialize_test.cpp
   world/world_config_missing_table_test.cpp

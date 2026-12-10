@@ -133,6 +133,8 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
 ## Engine service bindings
 
 - `bindLuaUndo()` installs opt-in `IRUndo`; its singleton owns the Lua closures and dies before the VM.
+- **`IRRun`** (main thread): `fail` keeps the first reason; `finish` closes cleanly;
+  `expect`/`pass` track checks; `failed` reads it. Unresolved checks fail at loop end. A guard veto consumes the close, so an in-loop failure waits for a later close; pre-loop failures skip the loop.
 - `bindLuaScene()` installs opt-in `IRScene`; `define` fixes each enum state's UPDATE/RENDER lists and hooks,
   `request` only records a target, and `SCENE_APPLY` in INPUT applies it. Systems are created once: transitions
   only replace their lists. `apply` never replaces its executing pipeline; direct tick calls raise, and reset

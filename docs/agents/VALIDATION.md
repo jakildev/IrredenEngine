@@ -12,6 +12,7 @@ Cross-cutting validators, which most tasks run:
 |---|---|---|---|
 | Build | the touched target compiles on this host's preset | `fleet-build --target <target>` (`ir-build` canonical; see BUILD.md) | perf-gate.yml builds the perf demos |
 | Unit tests | engine behaviour under `test/` | `ctest --test-dir build -R <pattern>` after building `IrredenEngineTest` | engine-tests.yml (`ctest --preset linux-default-tests`) on engine, creations, test, tools and cmake changes |
+| Lua run verdict | a Lua check can close a run cleanly or fail it, including before the first frame and on a caught entry-script error | `fleet-run --timeout 120 IRRunVerdict --verdict-case <pass\|fail\|fail-at-load\|unresolved\|script-error>` | engine-tests.yml builds the surface; end-to-end runs are authoring-time |
 | Whitespace | no whitespace error on a line the PR adds | `git diff --check origin/<base>...HEAD` | whitespace.yml on every pull request; a required check |
 | No plan files | no committed plan files or PR screenshot files | none local | no-plan-files.yml on every pull request; a required check |
 | Fleet tool tests | fleet scripts and workflows, hermetically | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` | fleet-tests.yml on `scripts/**` |

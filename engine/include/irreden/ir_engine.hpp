@@ -184,8 +184,9 @@ inline void init(int argc, char **argv, const char *configFileName = "config.lua
     init(argc > 0 ? argv[0] : "", configFileName);
 }
 
-inline void runScript(const char *scriptFileName) {
-    getWorld().runScript(resolveScriptPath(scriptFileName).c_str());
+inline void
+runScript(const char *scriptFileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::LOG) {
+    getWorld().runScript(resolveScriptPath(scriptFileName).c_str(), errorPolicy);
 }
 
 inline void enableFrameTiming(bool enabled) {
@@ -285,7 +286,7 @@ inline std::expected<ToolHandle, std::string> spawnTool(const ToolSpawnRequest &
 // destroyAllEntities() drops during gameLoop(), and World declares m_lua
 // before the manager block so column teardown always unrefs
 // against a live lua_State.
-inline void gameLoop() {
+inline int gameLoop() {
     const int requestedExitAfterFrames = args().exitAfterFrames();
     const bool exitAfterFramesProvided = args().wasProvided("--exit-after-frames");
     if (exitAfterFramesProvided && requestedExitAfterFrames < 1) {
@@ -315,8 +316,9 @@ inline void gameLoop() {
         }
     }
     detail::warnIfAutoCaptureNeverArmed();
-    getWorld().gameLoop(exitAfterRenderFrames);
+    const int exitStatus = getWorld().gameLoop(exitAfterRenderFrames);
     g_world.reset();
+    return exitStatus;
 }
 
 } // namespace IREngine
