@@ -8,25 +8,45 @@ constexpr int kUpdateTimeWarningThresholdMs = 10;
 constexpr unsigned int kUpdateWarningCooldownTicks = 60;
 
 namespace IRTime {
+namespace detail {
+class FpsWindow {
+  public:
+    void recordFrame(TimePoint tp) {
+        m_timestamps[m_head] = tp;
+        m_head = (m_head + 1) % kFpsWindowCapacity;
+        if (m_count < kFpsWindowCapacity)
+            m_count++;
+    }
+    double fps() const {
+        if (m_count == 0)
+            return 0.0;
+        auto cutoff = Clock::now() - std::chrono::seconds(1);
+        size_t count = 0;
+        for (size_t i = 0; i < m_count; ++i) {
+            size_t idx = (m_head + kFpsWindowCapacity - 1 - i) % kFpsWindowCapacity;
+            if (m_timestamps[idx] >= cutoff)
+                ++count;
+            else
+                break;
+        }
+        return static_cast<double>(count);
+    }
+
+  private:
+    TimePoint m_timestamps[kFpsWindowCapacity];
+    size_t m_head = 0;
+    size_t m_count = 0;
+};
+} // namespace detail
 
 template <> class EventProfiler<UPDATE> {
   public:
     EventProfiler()
-        : m_start{}
-        , m_timePointBeginEvent{}
+        : m_timePointBeginEvent{}
         , m_lag{kFPSNanoDuration}
-        , m_tickCount(0)
-        , m_sum{0}
         , m_deltaTimeActual{0}
         , m_deltaTimeFixed{1.0 / static_cast<double>(IRConstants::kFPS)}
-        , m_fixedStepCount(0)
-        , m_fpsHead(0)
-        , m_fpsCount(0) {}
-
-    void start() {
-        auto current = Clock::now();
-        m_start = current;
-    }
+        , m_fixedStepCount(0) {}
 
     void addLag(NanoSeconds lag) {
         m_lag += lag;
@@ -59,14 +79,10 @@ template <> class EventProfiler<UPDATE> {
         if (m_warningLogCooldownTicks > 0) {
             --m_warningLogCooldownTicks;
         }
-        m_sum -= m_tickList[m_tickCount % kProfileHistoryBufferSize];
-        m_sum += newTick;
-        m_tickList[m_tickCount % kProfileHistoryBufferSize] = newTick;
         m_lag -= kFPSNanoDuration;
         ++m_fixedStepCount;
 
-        recordFrame(current);
-        m_tickCount++;
+        m_fpsWindow.recordFrame(current);
     }
 
     void resetLag() {
@@ -114,60 +130,28 @@ template <> class EventProfiler<UPDATE> {
     }
 
     double fps() const {
-        if (m_fpsCount == 0)
-            return 0.0;
-        auto now = Clock::now();
-        auto cutoff = now - std::chrono::seconds(1);
-        size_t count = 0;
-        for (size_t i = 0; i < m_fpsCount; ++i) {
-            size_t idx = (m_fpsHead + kFpsWindowCapacity - 1 - i) % kFpsWindowCapacity;
-            if (m_fpsTimestamps[idx] >= cutoff)
-                ++count;
-            else
-                break;
-        }
-        return static_cast<double>(count);
+        return m_fpsWindow.fps();
     }
 
   private:
-    void recordFrame(TimePoint tp) {
-        m_fpsTimestamps[m_fpsHead] = tp;
-        m_fpsHead = (m_fpsHead + 1) % kFpsWindowCapacity;
-        if (m_fpsCount < kFpsWindowCapacity)
-            m_fpsCount++;
-    }
-
-    TimePoint m_start;
     TimePoint m_timePointBeginEvent;
     NanoDuration m_lag;
-    MilliDuration m_tickList[kProfileHistoryBufferSize];
-    MilliDuration m_sum;
     SecondsDuration m_deltaTimeActual;
     const double m_deltaTimeFixed;
     unsigned int m_warningLogCooldownTicks = 0;
-    unsigned int m_tickCount;
     unsigned int m_fixedStepCount;
-
-    TimePoint m_fpsTimestamps[kFpsWindowCapacity];
-    size_t m_fpsHead;
-    size_t m_fpsCount;
+    detail::FpsWindow m_fpsWindow;
 };
 
 template <> class EventProfiler<RENDER> {
   public:
     EventProfiler()
-        : m_start{}
-        , m_timePointBeginEvent{}
-        , m_tickCount(0)
-        , m_sum{0}
+        : m_timePointBeginEvent{}
         , m_deltaTimeActual{0}
-        , m_fpsHead(0)
-        , m_fpsCount(0)
         , m_droppedFrameCount(0) {}
 
     void start() {
         auto current = Clock::now();
-        m_start = current;
         m_timePointBeginEvent = current;
     }
 
@@ -196,18 +180,13 @@ template <> class EventProfiler<RENDER> {
 
     void endEvent() {
         TimePoint current = Clock::now();
-        auto newTick = current - m_timePointBeginEvent;
-        m_sum -= m_tickList[m_tickCount % kProfileHistoryBufferSize];
-        m_sum += newTick;
-        m_tickList[m_tickCount % kProfileHistoryBufferSize] = newTick;
 
         constexpr double kDropThresholdSeconds = 2.0 / static_cast<double>(IRConstants::kFPS);
         if (m_deltaTimeActual.count() > kDropThresholdSeconds) {
             ++m_droppedFrameCount;
         }
 
-        recordFrame(current);
-        m_tickCount++;
+        m_fpsWindow.recordFrame(current);
     }
 
     TimePoint getTimePointBeginEvent() const {
@@ -215,19 +194,7 @@ template <> class EventProfiler<RENDER> {
     }
 
     double fps() const {
-        if (m_fpsCount == 0)
-            return 0.0;
-        auto now = Clock::now();
-        auto cutoff = now - std::chrono::seconds(1);
-        size_t count = 0;
-        for (size_t i = 0; i < m_fpsCount; ++i) {
-            size_t idx = (m_fpsHead + kFpsWindowCapacity - 1 - i) % kFpsWindowCapacity;
-            if (m_fpsTimestamps[idx] >= cutoff)
-                ++count;
-            else
-                break;
-        }
-        return static_cast<double>(count);
+        return m_fpsWindow.fps();
     }
 
     unsigned int droppedFrames() const {
@@ -239,23 +206,9 @@ template <> class EventProfiler<RENDER> {
     }
 
   private:
-    void recordFrame(TimePoint tp) {
-        m_fpsTimestamps[m_fpsHead] = tp;
-        m_fpsHead = (m_fpsHead + 1) % kFpsWindowCapacity;
-        if (m_fpsCount < kFpsWindowCapacity)
-            m_fpsCount++;
-    }
-
-    TimePoint m_start;
     TimePoint m_timePointBeginEvent;
-    MilliDuration m_tickList[kProfileHistoryBufferSize];
-    MilliDuration m_sum;
     SecondsDuration m_deltaTimeActual;
-    unsigned int m_tickCount;
-
-    TimePoint m_fpsTimestamps[kFpsWindowCapacity];
-    size_t m_fpsHead;
-    size_t m_fpsCount;
+    detail::FpsWindow m_fpsWindow;
     unsigned int m_droppedFrameCount;
 };
 

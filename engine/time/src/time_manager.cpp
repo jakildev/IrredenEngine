@@ -8,7 +8,6 @@ namespace IRTime {
 TimeManager::TimeManager()
     : m_profilerUpdate{}
     , m_profilerRender{}
-    , m_start{}
     , m_mainLoopPrevious{}
     , m_mainLoopElapsed{0} {
     g_timeManager = this;

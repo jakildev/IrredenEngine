@@ -37,7 +37,6 @@ Owns two `EventProfiler` instances (one for UPDATE, one for RENDER). Each
 tracks:
 
 - Fixed-step accumulator (UPDATE only) — lag from wall-clock vs. target.
-- 100-frame rolling history of per-tick durations.
 - 1024-frame FPS window (for the `*Fps()` readouts).
 - Dropped-frame counter (RENDER only; threshold ≥ 2 frames behind).
 - Slow-tick warning cooldown (UPDATE logs a warning if a tick exceeds
