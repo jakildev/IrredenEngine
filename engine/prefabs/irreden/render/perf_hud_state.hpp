@@ -12,8 +12,7 @@
 // an include cycle.
 namespace IRPrefab::PerfHud {
 
-using State = Overlay::State<IRComponents::C_PerfHudState,
-                             &IRComponents::C_PerfHudState::visible_>;
+using State = Overlay::State<IRComponents::C_PerfHudState, &IRComponents::C_PerfHudState::visible_>;
 
 inline IRComponents::C_PerfHudState &state() {
     return State::state();

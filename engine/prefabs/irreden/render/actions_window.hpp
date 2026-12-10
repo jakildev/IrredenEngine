@@ -51,8 +51,8 @@ inline constexpr IRCommand::KeyChord kDefaultToggleChord{
     IRInput::kKeyButtonSlash, IRInput::kModifierShift
 };
 
-using State = Overlay::State<IRComponents::C_ActionsWindowState,
-                             &IRComponents::C_ActionsWindowState::open_>;
+using State =
+    Overlay::State<IRComponents::C_ActionsWindowState, &IRComponents::C_ActionsWindowState::open_>;
 
 inline IRComponents::C_ActionsWindowState &state() {
     return State::state();

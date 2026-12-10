@@ -14,8 +14,8 @@
 // adoption surface include this header instead.
 namespace IRPrefab::HelpOverlay {
 
-using State = Overlay::State<IRComponents::C_HelpOverlayState,
-                             &IRComponents::C_HelpOverlayState::visible_>;
+using State =
+    Overlay::State<IRComponents::C_HelpOverlayState, &IRComponents::C_HelpOverlayState::visible_>;
 
 inline IRComponents::C_HelpOverlayState &state() {
     return State::state();

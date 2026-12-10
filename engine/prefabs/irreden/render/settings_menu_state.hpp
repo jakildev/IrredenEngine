@@ -6,8 +6,8 @@
 
 namespace IRPrefab::SettingsMenu {
 
-using State = Overlay::State<IRComponents::C_SettingsMenuState,
-                             &IRComponents::C_SettingsMenuState::open_>;
+using State =
+    Overlay::State<IRComponents::C_SettingsMenuState, &IRComponents::C_SettingsMenuState::open_>;
 
 inline IRComponents::C_SettingsMenuState &state() {
     return State::state();
