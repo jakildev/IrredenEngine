@@ -10,6 +10,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "lint_creation_manifests.py"
 CORPUS = Path(__file__).resolve().parents[2] / "test/asset/fixtures/creation_manifest"
+ROSTER = "scripts/fleet/fleet-run-targets"
 TRACKED_DOC = "/".join(("docs", "design", "voxel-and-sdf-rendering.md"))
 FIXTURE_CREATION_DIRS = (
     "creations/demos/valid",
@@ -47,8 +48,15 @@ class CreationManifestLintTest(unittest.TestCase):
         (root / TRACKED_DOC).write_text("tracked\n")
         thumbnail = root / "creations/demos/valid/thumbnail.png"
         thumbnail.write_bytes(b"fixture")
+        (root / "CMakeLists.txt").write_text("add_executable(IRValid main.cpp)\n")
+        self.write_roster(root, "IRValid")
         subprocess.run(["git", "init", "--quiet", str(root)], check=True)
         subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+
+    def write_roster(self, root: Path, *names: str) -> None:
+        roster = root / ROSTER
+        roster.parent.mkdir(parents=True, exist_ok=True)
+        roster.write_text(f"echo \"$help_lines\" | grep -E '^({'|'.join(names)})$' || true\n")
 
     def run_lint(self, root: Path) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -93,6 +101,56 @@ class CreationManifestLintTest(unittest.TestCase):
             result = self.run_lint_with_targets(temporary, root, "IROther")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unknown build target: IRValid", result.stderr)
+
+    def test_roster_names_must_be_defined_by_a_cmake_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "root"
+            root.mkdir()
+            self.fixture(root)
+            self.assertEqual(self.run_lint(root).returncode, 0)
+
+            self.write_roster(root, "IRValid", "IRGhostTarget")
+            undefined = self.run_lint(root)
+            self.assertEqual(undefined.returncode, 1)
+            self.assertIn(
+                "roster name IRGhostTarget is defined by no CMakeLists.txt", undefined.stderr
+            )
+            self.assertNotIn("IRValid is", undefined.stderr)
+
+            self.write_roster(root, "IRValid", "IRGame")
+            self.assertEqual(self.run_lint(root).returncode, 0)
+
+            self.write_roster(root, "IRValid")
+            defined = self.run_lint_with_targets(temporary, root, "IRValid")
+            self.assertEqual(defined.returncode, 0, defined.stderr)
+
+    def test_roster_name_missing_from_the_configured_build_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "root"
+            root.mkdir()
+            self.fixture(root)
+            (root / "CMakeLists.txt").write_text(
+                "add_executable(IRValid main.cpp)\nadd_executable(IRSkipped x.cpp)\n"
+            )
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            self.write_roster(root, "IRValid", "IRSkipped")
+            result = self.run_lint_with_targets(temporary, root, "IRValid")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(
+                "roster name IRSkipped is no target in the configured build", result.stderr
+            )
+
+    def test_missing_roster_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "root"
+            root.mkdir()
+            self.fixture(root)
+            (root / ROSTER).write_text("# no curated roster here\n")
+            result = self.run_lint(root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("no curated target roster found", result.stderr)
+            (root / ROSTER).unlink()
+            self.assertEqual(self.run_lint(root).returncode, 1)
 
     def test_tracked_editor_without_a_manifest_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
