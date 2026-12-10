@@ -38,7 +38,7 @@ Cross-cutting validators, which most tasks run:
 | Label state machine | a label transition is a declared edge | `fleet-transition <edge> <N>` | fleet-tests.yml |
 | macOS Dock smoke | unattended launches never become Dock apps | `python3 scripts/macos_dock_smoke.py`; needs a macOS GUI session | host-only |
 | Dependency pins | FetchContent pins are immutable and match their dependency pages | `python3 scripts/lint_dependency_pins.py` | dependency-pins.yml, unfiltered |
-| Rules sweep | a `.claude/rules/` detector over the tree without the `creations/` walker trap | `fleet-rules-sweep --pattern '<regex>' [--glob '<glob>'] [<scope>]` | none |
+| Rules sweep | a `.claude/rules/` detector over the tree without the `creations/` walker trap | `fleet-rules-sweep --pattern '<regex>' [--glob '<glob>'] [<scope>]` | rules-sweep.yml |
 
 ## Area pages
 

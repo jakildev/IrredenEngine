@@ -98,6 +98,7 @@ tree-wide `**/*_lua.hpp` / `**/lua_*_bindings.hpp` spellings verbatim (a
 prefix such as `engine/**/` would silently drop `test/` and `tools/`). Check
 it whenever either glob set changes:
 
+<!-- rules-sweep: manual -- compares the detected and injected file sets -->
 ```
 fleet-rules-sweep --files-only --pattern '.' --glob 'engine/script/**' \
   --glob '**/*_lua.hpp' --glob '**/lua_*_bindings.hpp' \
@@ -125,6 +126,7 @@ this surface still follows the rule; don't migrate these in an unrelated PR.
   table is exposed.
 
 Not a violation (listed so a clean run is interpretable):
-`engine/script/include/irreden/script/lua_enum_def.hpp`, `enumName ==
-"register"` — a single reserved-name guard (`engine/script/CLAUDE.md`
-§"Lua-defined enums").
+
+- `engine/script/include/irreden/script/lua_enum_def.hpp`, `enumName ==
+  "register"` — a single reserved-name guard (`engine/script/CLAUDE.md`
+  §"Lua-defined enums").
