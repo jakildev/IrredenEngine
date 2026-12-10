@@ -82,6 +82,8 @@ OUT_OF_TREE_SUBJECTS=(
     '.claude/skills/commit-and-push/procedures/native-stack-link.md'
     '.claude/skills/review-pr/procedures/stacked-pr-review.md'
     'docs/agents/**'
+    'engine/layers.json'
+    'scripts/lint_include_layering_baseline.json'
     '.github/workflows/engine-tests.yml'
     '.github/workflows/format-check.yml'
     '.github/workflows/header-checks.yml'
