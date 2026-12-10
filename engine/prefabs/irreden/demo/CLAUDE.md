@@ -10,8 +10,8 @@ these in production creations.**
   `std::string exampleSentence_` member. Used only as a template to
   show the `C_` component struct layout.
 - `entities/entity_example.hpp` — `Prefab<PrefabTypes::kExample>`.
-  Creates an entity with `C_Example{}`. Shows the `template<> struct
-  Prefab<T>` pattern and how to call `entity.set(...)`.
+  Creates an entity with `C_Example{}` through `IREntity::createEntity`.
+  Shows the `template<> struct Prefab<T>` pattern.
 
 ## Rules
 
