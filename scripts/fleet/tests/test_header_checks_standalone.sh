@@ -17,6 +17,7 @@
 #     checks ran (1 kernel scanned, _body fragment excluded as an entry point
 #     but still read through the wrapper's include chain)
 #   - unresolved <irreden/...> includes             → exit 1, file + line named
+#   - an unbalanced [ before an unresolved include  → exit 1 (not skipped)
 #   - a baselined unresolved include                → exit 0
 #   - a stale include-resolution baseline entry     → exit 1, entry named
 #   - an include-resolution scan with no files      → exit 1 (scope guard)
@@ -309,6 +310,22 @@ assert_contains "$include_unresolved_out" "components_fixture.hpp:" \
     "unresolved include failure names its file and line"
 assert_contains "$include_unresolved_out" "irreden/nonexistent.hpp" \
     "unresolved include failure names the include"
+
+INCLUDE_AFTER_UNBALANCED_BRACKET="$TMPROOT/include-after-unbalanced-bracket"
+make_fixture "$INCLUDE_AFTER_UNBALANCED_BRACKET"
+cat > "$INCLUDE_AFTER_UNBALANCED_BRACKET/engine/include/irreden/blind_spot.hpp" <<'EOF'
+int values[
+#include <irreden/nonexistent.hpp>
+int tail[2];
+EOF
+include_after_bracket_out=$(run_checker "$INCLUDE_AFTER_UNBALANCED_BRACKET")
+include_after_bracket_rc=$?
+assert_eq "1" "$include_after_bracket_rc" \
+    "unresolved include after an unbalanced bracket exits 1"
+assert_contains "$include_after_bracket_out" "blind_spot.hpp:2" \
+    "unbalanced bracket does not hide the unresolved include"
+assert_contains "$include_after_bracket_out" "irreden/nonexistent.hpp" \
+    "unbalanced-bracket failure names the include"
 
 INCLUDE_BASELINED="$TMPROOT/include-baselined"
 make_fixture "$INCLUDE_BASELINED"
