@@ -1,7 +1,6 @@
-if(NOT DEFINED CLANG_FORMAT_BIN OR CLANG_FORMAT_BIN STREQUAL "")
-    message(FATAL_ERROR "CLANG_FORMAT_BIN is required.")
-endif()
-string(REPLACE "\"" "" CLANG_FORMAT_BIN "${CLANG_FORMAT_BIN}")
+include("${CMAKE_CURRENT_LIST_DIR}/ir_clang_format_pin.cmake")
+irreden_select_pinned_clang_format(CLANG_FORMAT_BIN "${CLANG_FORMAT_BIN}"
+    "${CMAKE_CURRENT_LIST_DIR}/../requirements-dev.txt")
 
 if(NOT DEFINED QUALITY_FILE_LIST OR QUALITY_FILE_LIST STREQUAL "")
     message(FATAL_ERROR "QUALITY_FILE_LIST is required.")

@@ -22,6 +22,15 @@
 #   - an unresolvable FORMAT_DIFF_BASE is fatal, not a silent "nothing to
 #     format" pass, which would be a gate that goes green by looking at
 #     nothing
+#   - a clang-format whose version differs from requirements-dev.txt is
+#     refused before anything is formatted or written, even when nothing
+#     changed, and the CLANG_FORMAT_BIN environment override outranks the -D
+#     path in both directions; a formatter other than CI's disagrees with the
+#     gate while looking green
+#
+# The version arms drive stub binaries against a fixture-local pin, so they
+# need only CMake and Git and run on every host. The arms that check real
+# formatting skip, named, unless the selected clang-format matches the pin.
 #
 # Fixture-based like test_header_checks_standalone.sh, so the suite stays
 # hermetic and never formats anything in engine/.
@@ -41,20 +50,15 @@ if [[ ! -f "$SHIM" ]]; then
     echo "SKIP: shim under test not found at $SHIM" >&2
     exit 3  # skip status — run_all.sh must not count this as a pass
 fi
-# CI pins an exact clang-format and exports CLANG_FORMAT_BIN; locally the
-# agent's own binary is fine — the arms below assert scoping, not a version's
-# opinions.
-CF_BIN="${CLANG_FORMAT_BIN:-clang-format}"
-if ! command -v "$CF_BIN" >/dev/null 2>&1; then
-    echo "SKIP: clang-format not available ($CF_BIN)" >&2
-    exit 0
-fi
 for tool in cmake git; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "SKIP: $tool not available" >&2
         exit 0
     fi
 done
+
+# shellcheck source=lib_clang_format_pin.sh
+source "$(dirname "$0")/lib_clang_format_pin.sh"
 
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
@@ -64,16 +68,22 @@ BAD_B='int  b( int x ){return x   +2;}'
 BAD_C='int  c( int x ){return x   +3;}'
 
 # The shim identifies a tree as the repo root by cmake/ir_quality_tools.cmake,
-# then globs the same four search roots the real collector does. Nothing else
-# from the repo is needed.
+# then globs the same four search roots the real collector does. All of cmake/
+# is copied so the fixture carries whatever the shim includes.
+#
+# make_fixture <root> [<pin line>] — the pin defaults to the real
+# requirements-dev.txt; the version arms pass a fixture-local one.
 make_fixture() {
-    local root="$1"
+    local root="$1" pin="${2:-}"
     mkdir -p "$root/cmake" "$root/engine/include/irreden" \
              "$root/engine/render/include/irreden/render/gl_wrap"
-    cp "$SCRIPT_DIR/cmake/ir_quality_tools.cmake" \
-       "$SCRIPT_DIR/cmake/run_clang_format_changed.cmake" \
-       "$SHIM" "$root/cmake/"
+    cp "$SCRIPT_DIR"/cmake/*.cmake "$root/cmake/"
     cp "$STYLE_FILE" "$root/.clang-format"
+    if [[ -n "$pin" ]]; then
+        printf '%s\n' "$pin" > "$root/requirements-dev.txt"
+    elif [[ -f "$SCRIPT_DIR/requirements-dev.txt" ]]; then
+        cp "$SCRIPT_DIR/requirements-dev.txt" "$root/requirements-dev.txt"
+    fi
     printf '#pragma once\nint a(int x) { return x + 1; }\n// MARKER\n' \
         > "$root/engine/include/irreden/plain.hpp"
     printf '#pragma once\nint a(int x) { return x + 1; }\n// MARKER\n' \
@@ -86,11 +96,126 @@ make_fixture() {
     git -C "$root" update-ref refs/remotes/origin/master HEAD
 }
 
+# A clang-format stand-in: answers --version with <version> and logs any
+# other invocation to <log>, so "nothing was formatted" is an empty log.
+make_stub() {
+    local path="$1" version="$2" log="$3"
+    {
+        echo '#!/usr/bin/env bash'
+        echo 'if [[ "$1" == --version ]]; then'
+        echo "    echo 'Fixture clang-format version $version (stub)'"
+        echo '    exit 0'
+        echo 'fi'
+        echo "printf '%s\\n' \"\$*\" >> '$log'"
+    } > "$path"
+    chmod +x "$path"
+}
+
+# run_stub_shim <root> <env CLANG_FORMAT_BIN> <-DCLANG_FORMAT_BIN>. An empty
+# environment value is no override as far as the checker is concerned.
+run_stub_shim() {
+    local root="$1" env_bin="$2" d_bin="$3"
+    CLANG_FORMAT_BIN="$env_bin" cmake -DPROJECT_ROOT="$root" \
+          -DCLANG_FORMAT_BIN="$d_bin" \
+          -P "$root/cmake/run_clang_format_changed_standalone.cmake" 2>&1
+}
+
+# assert_never_ran <log> <msg>
+assert_never_ran() {
+    if [[ ! -s "$1" ]]; then
+        ok "$2"
+    else
+        bad "$2 (it ran: $(tr '\n' ' ' < "$1"))"
+    fi
+}
+
+# assert_failed <rc> <msg>
+assert_failed() {
+    if [[ "$1" -ne 0 ]]; then
+        ok "$2"
+    else
+        bad "$2 (exited 0)"
+    fi
+}
+
+edit_plain() {
+    printf '#pragma once\nint a(int x) { return x + 1; }\n%s\n' "$BAD_B" \
+        > "$1/engine/include/irreden/plain.hpp"
+}
+
+FIXTURE_PIN_VERSION=99.0.0
+WRONG_VERSION=98.7.6
+
+echo "T0: a clang-format that does not match requirements-dev.txt is refused"
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        # CMake launches the formatter through CreateProcess, which cannot run
+        # an extensionless bash stub.
+        echo "SKIP: T0 version arms — CMake cannot launch a bash stub on native Windows" >&2
+        ;;
+    *)
+        STUBS="$TMPROOT/stubs"; mkdir -p "$STUBS"
+        RIGHT="$STUBS/clang-format-right"; RIGHT_LOG="$STUBS/right.log"
+        WRONG="$STUBS/clang-format-wrong"; WRONG_LOG="$STUBS/wrong.log"
+        make_stub "$RIGHT" "$FIXTURE_PIN_VERSION" "$RIGHT_LOG"
+        make_stub "$WRONG" "$WRONG_VERSION" "$WRONG_LOG"
+        PIN="clang-format==$FIXTURE_PIN_VERSION"
+
+        echo " T0a: wrong version, with a changed line to format"
+        REPO="$TMPROOT/t0a"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$RIGHT_LOG" "$WRONG_LOG"
+        OUT=$(run_stub_shim "$REPO" "" "$WRONG")
+        assert_failed "$?" "exits non-zero on a formatter the pin does not name"
+        assert_contains "$OUT" "pins $FIXTURE_PIN_VERSION" "names the pinned version"
+        assert_contains "$OUT" "reports $WRONG_VERSION" "names the reported version"
+        assert_contains "$OUT" "$WRONG" "names the selected executable"
+        assert_never_ran "$WRONG_LOG" "the refused formatter is never asked to format"
+        assert_eq "$(git -C "$REPO" status --porcelain)" \
+            " M engine/include/irreden/plain.hpp" \
+            "the tree is left as it was (no file list written into it)"
+
+        echo " T0b: wrong version with nothing changed — the no-op exit is not a pass"
+        REPO="$TMPROOT/t0b"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        OUT=$(run_stub_shim "$REPO" "" "$WRONG")
+        assert_failed "$?" "an empty diff still fails on the wrong formatter"
+        assert_contains "$OUT" "reports $WRONG_VERSION" "and names the version it refused"
+
+        echo " T0c: the environment override outranks a wrong -D path"
+        REPO="$TMPROOT/t0c"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$RIGHT_LOG" "$WRONG_LOG"
+        OUT=$(run_stub_shim "$REPO" "$RIGHT" "$WRONG")
+        assert_eq "$?" "0" "a matching CLANG_FORMAT_BIN passes over a mismatching -D path"
+        assert_contains "$(cat "$RIGHT_LOG" 2>/dev/null)" "plain.hpp" \
+            "the environment's formatter is the one that formats"
+        assert_never_ran "$WRONG_LOG" "the -D formatter is not used"
+
+        echo " T0d: a wrong environment override fails rather than falling back"
+        REPO="$TMPROOT/t0d"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$RIGHT_LOG" "$WRONG_LOG"
+        OUT=$(run_stub_shim "$REPO" "$WRONG" "$RIGHT")
+        assert_failed "$?" "a mismatching CLANG_FORMAT_BIN fails over a matching -D path"
+        assert_contains "$OUT" "CLANG_FORMAT_BIN environment variable" \
+            "the diagnostic names the override as the source"
+        assert_never_ran "$RIGHT_LOG" "the -D formatter is not a fallback"
+        assert_never_ran "$WRONG_LOG" "the refused override never formats"
+        ;;
+esac
+
+echo ""
+if ! resolve_pinned_clang_format "$SCRIPT_DIR"; then
+    echo "SKIP: T1-T4 need the pinned clang-format — $CF_SKIP_REASON" >&2
+    summarize "changed-lines clang-format standalone entry point"
+    exit
+fi
+
 # run_shim <root> [extra -D args...]
 run_shim() {
     local root="$1"; shift
     cmake -DPROJECT_ROOT="$root" \
-          -DCLANG_FORMAT_BIN="$(command -v "$CF_BIN")" \
+          -DCLANG_FORMAT_BIN="$CF_BIN" \
           "$@" \
           -P "$root/cmake/run_clang_format_changed_standalone.cmake" 2>&1
 }
@@ -190,4 +315,4 @@ else
 fi
 assert_contains "$(cat "$TARGET")" "$BAD_B" "and formats nothing on the way out"
 
-summarize "changed-lines clang-format standalone entry point (#3187)"
+summarize "changed-lines clang-format standalone entry point"

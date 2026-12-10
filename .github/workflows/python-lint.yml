@@ -23,8 +23,8 @@ name: Python Lint
 # toolchain.
 #
 # Path-filtered to this gate's subjects: all of scripts/ (ruff's scope, and
-# lint_state_mtime.py's) plus ruff.toml, which pins both the rule set and the
-# extension-less file set. The two `paths:` blocks are duplicated because
+# lint_state_mtime.py's), ruff.toml, which pins both the rule set and the
+# extension-less file set, and requirements-dev.txt, which pins ruff itself. The two `paths:` blocks are duplicated because
 # GitHub Actions has no YAML anchors — keep them in sync;
 # scripts/fleet/tests/test_workflow_paths_sync.sh ratchets that they do, and
 # its T4 ratchets that fleet-tests.yml triggers on this file.
@@ -35,11 +35,13 @@ on:
     paths:
       - 'scripts/**'
       - 'ruff.toml'
+      - 'requirements-dev.txt'
       - '.github/workflows/python-lint.yml'
   pull_request:
     paths:
       - 'scripts/**'
       - 'ruff.toml'
+      - 'requirements-dev.txt'
       - '.github/workflows/python-lint.yml'
   workflow_dispatch:
 
@@ -55,25 +57,26 @@ jobs:
 
       # Python analogue of clang-format/clang-tidy for the repo's Python
       # surface (all of scripts/: fleet automation + render/perf/gui
-      # harnesses). Pinned so the gate is stable across ruff releases;
-      # ruff.toml at the repo root pins the rules + the extension-less file
-      # set. Bumping the pin is its own change — a ruff release that adds a
-      # rule must not red an unrelated PR.
-      #
-      # The scope lives in `src:`, NOT in `args:`. The action runs
-      # `ruff <args> <src>` and `src` defaults to the whole workspace, so the
-      # `args: "check scripts/"` form quality.yml carried expands to
-      # `ruff check scripts/ .` — it lints the entire repo, including
-      # engine/render/third_party/metal-cpp/ and engine/tools/py/, neither of
-      # which ruff.toml scopes. That step was red by construction and nobody
-      # could know: quality.yml never ran. This spelling is the canonical
-      # `ruff check scripts/` invocation ruff.toml documents.
+      # harnesses). ruff's version comes from requirements-dev.txt, the one
+      # file an author installs to reproduce this gate; ruff.toml at the repo
+      # root pins the rules + the extension-less file set. Bumping the pin is
+      # its own change — a ruff release that adds a rule must not red an
+      # unrelated PR. A venv, because the runner's Python is externally
+      # managed (PEP 668).
+      - name: Install pinned ruff
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dev"
+          "$RUNNER_TEMP/dev/bin/pip" install --quiet -r requirements-dev.txt
+          echo "$RUNNER_TEMP/dev/bin" >> "$GITHUB_PATH"
+
+      # `ruff check scripts/` is the canonical invocation ruff.toml documents;
+      # the scope is scripts/ alone, never the whole workspace (which would
+      # reach engine/render/third_party/metal-cpp/ and engine/tools/py/,
+      # neither of which ruff.toml scopes).
       - name: Python lint (ruff)
-        uses: astral-sh/ruff-action@v4.1.0
-        with:
-          version: "0.15.20"
-          args: "check"
-          src: "scripts/"
+        run: |
+          ruff --version
+          ruff check scripts/
 
       # Cross-line pattern ruff has no native rule for: an st_mtime freshness
       # read on the scout cache (must derive from generated_at instead;
