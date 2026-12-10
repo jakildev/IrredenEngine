@@ -137,17 +137,33 @@ class FleetPrBodyLintTests(unittest.TestCase):
         )
         empty = snapshot(body="**Acceptance criteria**:", comments=[])
         self.assertEqual(self.run_lint(evidence_body(0), issue=empty).returncode, 2)
+
+    def test_trailing_plan_note_is_ignored_but_prose_between_items_is_rejected(self):
+        trailing_note = snapshot(
+            comments=[
+                {
+                    "body": (
+                        "## Plan\n\n### Acceptance criteria\n"
+                        "- first\n- second\n\nExecutor note for post-merge verification."
+                    )
+                }
+            ]
+        )
+        result = self.run_lint(evidence_body(2), issue=trailing_note)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("required=2, present=2", result.stdout)
+
         mixed = snapshot(
             comments=[
                 {
                     "body": (
                         "## Plan\n\n### Acceptance criteria\n"
-                        "- first\n\nunsupported second paragraph"
+                        "- first\n\nunsupported second paragraph\n\n- second"
                     )
                 }
             ]
         )
-        self.assertEqual(self.run_lint(evidence_body(1), issue=mixed).returncode, 2)
+        self.assertEqual(self.run_lint(evidence_body(2), issue=mixed).returncode, 2)
 
     def test_suffixed_acceptance_heading_is_matched_and_review_heading_is_not(self):
         suffixed = snapshot(
