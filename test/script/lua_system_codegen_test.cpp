@@ -81,7 +81,9 @@ TEST_F(LuaSystemCodegenTest, EmptyComponentsUsesReadsAsMatchedSet) {
     EXPECT_TRUE(access.readsType<C_CodegenSysPos>());
     EXPECT_FALSE(access.writesType<C_CodegenSysPos>());
 
+    m_system_manager.setTimingEnabled(true);
     m_system_manager.executeSystem(sys);
+    EXPECT_EQ(m_system_manager.getTimingAccum(sys).totalEntityCount_, 1u);
     EXPECT_STREQ(m_system_manager.getSystemName(sys).c_str(), "CodegenReadsOnly");
 }
 

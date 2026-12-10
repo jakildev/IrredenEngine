@@ -1156,6 +1156,7 @@ void LuaScript::bindLuaDrivenSystems() {
         // surfaces in the log. MAIN_THREAD is the explicit "do not pull
         // me onto a worker" tag for pipeline groups; SERIAL is
         // the legacy default.
+        static_assert(static_cast<int>(IRSystem::Concurrency::MAIN_THREAD) == 2);
         IRSystem::Concurrency concurrency = static_cast<IRSystem::Concurrency>(spec.concurrency_);
         if (concurrency == IRSystem::Concurrency::PARALLEL_FOR) {
             if (m_warnedParallelForEvalSystems.insert(systemName).second) {

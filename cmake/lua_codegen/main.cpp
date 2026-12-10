@@ -500,6 +500,7 @@ void registerSystemCb(
         }
     }
 
+    static_assert(static_cast<int>(IRLuaCodegen::Concurrency::MAIN_THREAD) == 2);
     const IRLuaCodegen::Concurrency concurrency =
         static_cast<IRLuaCodegen::Concurrency>(spec.concurrency_);
 
