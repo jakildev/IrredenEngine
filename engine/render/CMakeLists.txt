@@ -47,11 +47,6 @@ if(IR_isDarwin)
     find_library(APPKIT_LIB AppKit REQUIRED)
 
     set(PLATFORM_LIBS ${METAL_LIB} ${FOUNDATION_LIB} ${QUARTZ_LIB} ${APPKIT_LIB})
-    set(PLATFORM_SRC ${METAL_SRC})
-endif()
-
-if(IR_isWindows OR IR_isLinux)
-    set(PLATFORM_SRC ${OPENGL_SRC})
 endif()
 
 if(IRREDEN_GRAPHICS_BACKEND STREQUAL "OPENGL")
