@@ -15,7 +15,8 @@ REVIEW_ROLES = ("sonnet-reviewer", "opus-reviewer", "smoke-worker")
 DISPLAY_VALIDATORS = (
     "scripts/author-entity.py", "scripts/cull-verify.py", "scripts/depth-tier-verify.py",
     "scripts/feeder-margin-verify.py", "scripts/gui-verify.py", "scripts/light-verify.py",
-    "scripts/occlusion-fire-verify.py", "scripts/package-smoke.py",
+    "scripts/metal-shader-compile.py", "scripts/occlusion-fire-verify.py",
+    "scripts/package-smoke.py",
     "scripts/pipeline-verify.py", "scripts/pivot-verify.py",
     "scripts/render-continuous-zoom-metric.py", "scripts/render-verify.py",
     "scripts/render-yaw-crossing-metric.py",
