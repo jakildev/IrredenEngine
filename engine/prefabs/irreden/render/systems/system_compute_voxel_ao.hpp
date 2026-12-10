@@ -28,7 +28,6 @@
 #include <irreden/render/gpu_substage_timing.hpp>
 
 #include <cstddef>
-#include <cstdlib>
 
 using namespace IRComponents;
 using namespace IRMath;
@@ -72,9 +71,6 @@ template <> struct System<COMPUTE_VOXEL_AO> {
     // cell list. See IRPrefab::PerAxisCanvas::restoreVoxelCompactionSlots.
     Buffer *voxelCompactedBuf_ = nullptr;
     Buffer *voxelIndirectBuf_ = nullptr;
-    // Diagnostic control used by the retained contact fixture. Bit 1 of the
-    // per-axis route selector suppresses only the new four reads.
-    bool crossAxisContactDisabled_ = false;
 
     // Per-pass voxel-frame author/restore for multi-lit-canvas scenes
     // for re-voxelized canvases. The shared voxel UBO (binding 7) is authored
@@ -191,14 +187,6 @@ template <> struct System<COMPUTE_VOXEL_AO> {
                 axes.size_,
                 mainTextures.size_
             );
-            if (crossAxisContactDisabled_) {
-                const int diagnosticPerAxisRoute = 3;
-                voxelFrameDataBuf_->subData(
-                    offsetof(FrameDataVoxelToCanvas, perAxisRoute_),
-                    sizeof(diagnosticPerAxisRoute),
-                    &diagnosticPerAxisRoute
-                );
-            }
             IRPrefab::PerAxisCanvas::dispatchPerAxisCells(axes, [&](int axis) {
                 auto &tex = axes.axes_[axis];
                 tex.distances_.second
@@ -328,7 +316,6 @@ template <> struct System<COMPUTE_VOXEL_AO> {
         p->shapeSmoothYawProgram_ =
             IRRender::getNamedResource<ShaderProgram>("ComputeVoxelAOShapesSmoothYawProgram");
         p->voxelFrameDataBuf_ = IRRender::getNamedResource<Buffer>("SingleVoxelFrameData");
-        p->crossAxisContactDisabled_ = std::getenv("IR_CROSS_AXIS_CONTACT_AO_DISABLE") != nullptr;
         // NOT observer-tagged: the tick owns GpuSubStageScopes, which
         // reuse the observer's timestamp attachment slot.
         return systemId;

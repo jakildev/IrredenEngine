@@ -11,8 +11,7 @@
 // recovered WORLD position — sun-shadow cascade + light-volume + Lambert plus
 // bounded cross-axis contact AO — and rewrites the entry's stored colorPacked
 // in place, so the scatter composites LIT slivers while rotating. The surface
-// route uses perAxisStoreFrame.w bit 0 to request AO-carrier-only output;
-// perAxisRoute bit 1 is the diagnostic cross-axis disable.
+// route uses perAxisStoreFrame.w bit 0 to request AO-carrier-only output.
 //
 // Overflow faces own no canvas cell, so contact AO is recovered directly from
 // the three per-axis distance stores. The world sample path mirrors
@@ -187,12 +186,10 @@ void main() {
     vec3 tangentU, tangentV;
     faceInPlaneUnitAxes(faceId >> 1, tangentU, tangentV);
     float occlusion = 0.0;
-    if ((perAxisRoute & 2) == 0) {
-        occlusion += overflowContactOcclusion(pos3D, faceId, ivec3(tangentU));
-        occlusion += overflowContactOcclusion(pos3D, faceId, -ivec3(tangentU));
-        occlusion += overflowContactOcclusion(pos3D, faceId, ivec3(tangentV));
-        occlusion += overflowContactOcclusion(pos3D, faceId, -ivec3(tangentV));
-    }
+    occlusion += overflowContactOcclusion(pos3D, faceId, ivec3(tangentU));
+    occlusion += overflowContactOcclusion(pos3D, faceId, -ivec3(tangentU));
+    occlusion += overflowContactOcclusion(pos3D, faceId, ivec3(tangentV));
+    occlusion += overflowContactOcclusion(pos3D, faceId, -ivec3(tangentV));
     const float ao = 1.0 - occlusion * 0.25;
     overflowScratch[entryBase + 3u] = packOverflowVoxelAO(overflowVoxelIndex(voxelAO), ao);
     if (debugOverlayMode == 1) {

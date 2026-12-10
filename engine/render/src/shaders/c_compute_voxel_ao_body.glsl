@@ -311,7 +311,7 @@ void main() {
     }
 
     float occlusion = 0.0;
-    if (perAxis && (perAxisRoute & 2) == 0) {
+    if (perAxis) {
         occlusion += crossAxisContactOcclusion(pos3D, faceId, t1, size);
         occlusion += crossAxisContactOcclusion(pos3D, faceId, -t1, size);
         occlusion += crossAxisContactOcclusion(pos3D, faceId, t2, size);

@@ -218,7 +218,7 @@ kernel void IR_AO_KERNEL_NAME(
     }
 
     float occlusion = 0.0;
-    if (perAxis && (frameData.perAxisRoute & 2) == 0) {
+    if (perAxis) {
         const float3 receiverCenter = perAxisFaceCenter(pos3D, faceId);
         const int3 tangents[4] = {t1, -t1, t2, -t2};
         for (int contact = 0; contact < 4; ++contact) {

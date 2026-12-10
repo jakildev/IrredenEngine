@@ -112,7 +112,6 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
     // (entries stay albedo-only) — the A/B kill switch for the lit-vs-albedo
     // screenshot pair and GPU-delta diagnostics.
     bool overflowLightingDisabled_ = false;
-    bool crossAxisContactDisabled_ = false;
     // Readiness requires an executed main-canvas tick preserving voxel albedo.
     bool cardinalSurfaceLightingEligible_ = false;
     bool cardinalSurfaceLightingReady_ = false;
@@ -594,14 +593,6 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
                 &overflowAoOnly
             );
         }
-        if (crossAxisContactDisabled_) {
-            const int diagnosticPerAxisRoute = 3;
-            voxelFrameDataBuf_->subData(
-                offsetof(FrameDataVoxelToCanvas, perAxisRoute_),
-                sizeof(diagnosticPerAxisRoute),
-                &diagnosticPerAxisRoute
-            );
-        }
         // Whole-buffer bind; the kernel offsets into it via overflowScratchLayout.
         axes.winnerIds_.second->bindBase(
             BufferTarget::SHADER_STORAGE,
@@ -626,14 +617,6 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
                 offsetof(FrameDataVoxelToCanvas, perAxisStoreFrame_) + 3 * sizeof(int),
                 sizeof(restoreOverflowAoOnly),
                 &restoreOverflowAoOnly
-            );
-        }
-        if (crossAxisContactDisabled_) {
-            const int restoreOverflowRoute = aoOnly ? 0 : 1;
-            voxelFrameDataBuf_->subData(
-                offsetof(FrameDataVoxelToCanvas, perAxisRoute_),
-                sizeof(restoreOverflowRoute),
-                &restoreOverflowRoute
             );
         }
         if (IRPlatform::kIsOpenGL) {
@@ -897,7 +880,6 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
             IRRender::getNamedResource<ShaderProgram>("LightOverflowFacesProgram");
         // A/B kill switch for the lit-vs-albedo overflow screenshots + GPU delta.
         p->overflowLightingDisabled_ = std::getenv("IR_OVERFLOW_LIGHTING_DISABLE") != nullptr;
-        p->crossAxisContactDisabled_ = std::getenv("IR_CROSS_AXIS_CONTACT_AO_DISABLE") != nullptr;
         const char *surfaceLighting = std::getenv("IR_PERAXIS_SURFACE_LIGHTING");
         // Creates the switch singleton here, on the main thread. `0` forces the
         // per-face sampled receiver and compute fog lighting, `1` the surface

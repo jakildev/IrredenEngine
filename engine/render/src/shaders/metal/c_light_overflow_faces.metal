@@ -12,8 +12,7 @@
 // — the cardinal path never dispatches this kernel. The relight is the same
 // world sample as c_lighting_to_trixel plus bounded cross-axis contact AO, and
 // it rewrites the entry's colorPacked in place. The surface route sets
-// perAxisStoreFrame.w bit 0 to request AO-carrier-only output;
-// perAxisRoute bit 1 is the diagnostic cross-axis disable.
+// perAxisStoreFrame.w bit 0 to request AO-carrier-only output.
 
 kernel void c_light_overflow_faces(
     constant FrameDataLightingToTrixel& frameData [[buffer(27)]],
@@ -88,9 +87,7 @@ kernel void c_light_overflow_faces(
     const int2 storeSize = int2(
         int(perAxisDistancesX.get_width()), int(perAxisDistancesX.get_height())
     );
-    for (int contact = 0;
-         contact < ((voxelFrameData.perAxisRoute & 2) == 0 ? 4 : 0);
-         ++contact) {
+    for (int contact = 0; contact < 4; ++contact) {
         const int3 tangent = tangents[contact];
         const int candidateFaceId = perAxisContactFaceId(tangent);
         const float3 candidateOrigin =
