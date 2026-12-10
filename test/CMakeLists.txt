@@ -246,6 +246,7 @@ add_executable(IrredenEngineTest
   script/lua_cursor_position_test.cpp
   script/lua_input_bindings_test.cpp
   script/lua_input_enums_test.cpp
+  script/lua_intrinsic_parity_test.cpp
   script/lua_editor_session_bindings_test.cpp
   script/lua_hitbox_2d_test.cpp
   script/lua_component_codegen_test.cpp
@@ -386,6 +387,7 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 target_link_libraries(IrredenEngineTest PUBLIC
     IrredenEngine
+    ir_lua_system_dsl
     gtest_main
 )
 
