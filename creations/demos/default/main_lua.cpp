@@ -24,7 +24,6 @@
 #include <irreden/audio/systems/system_audio_midi_message_out.hpp>
 
 #include <irreden/input/systems/system_input_key_mouse.hpp>
-#include <irreden/input/systems/system_input_gamepad.hpp>
 
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
@@ -88,8 +87,7 @@ void initSystems() {
 
     IRSystem::registerPipeline(
         IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-         IRSystem::createSystem<IRSystem::INPUT_GAMEPAD>()}
+        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
     );
 
     auto renderPipeline = IRPrefab::Camera::standardControlSystems();

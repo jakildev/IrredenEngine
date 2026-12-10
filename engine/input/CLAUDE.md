@@ -36,9 +36,12 @@ RENDER) so each stage sees the state relevant to its tick.
   `IRVideo::isAutoCaptureActive()`'s fixed-step flip); inactive path stays
   byte-identical to GLFW-only. `isSyntheticInputActive()` reports the flag.
 - `injectMouseMove(screenPx)` (window points) / `injectButton(button, status)` /
-  `injectScroll(dx, dy)` / `injectFileDrop(event)` — feed the same snapshot the GLFW path writes;
+  `injectGamepadButton(button, status, id)` /
+  `injectGamepadAxis(axis, value, id)` / `injectScroll(dx, dy)` /
+  `injectFileDrop(event)` — feed the same snapshot the GLFW path writes;
   applied at the next frame boundary (one batch per `tick()`). The inject
-  calls assert if `beginSyntheticInput()` was not called first. Design:
+  calls assert if `beginSyntheticInput()` was not called first. Gamepad
+  injection is C++-only. Design:
   [`docs/design/gui-mouse-harness.md`](../../docs/design/gui-mouse-harness.md) §"Phase 1".
 
 #### Lua surface for synthetic input (#1981)
@@ -78,27 +81,27 @@ Acceptance tests: `test/script/lua_input_bindings_test.cpp`,
 
 - `checkGamepadButton(button, status, irGamepadId = 0)` — is this gamepad button in
   this state? Uses `GamepadButtons` enum (A/B/X/Y, bumpers, triggers-as-buttons,
-  D-pad, thumbsticks, Back/Start/Guide). Asserts if no gamepad was connected at startup.
+  D-pad, thumbsticks, Back/Start/Guide). Asserts if the gamepad is not connected.
 - `getGamepadAxis(axis, irGamepadId = 0)` — analogue axis value. Uses `GamepadAxes`
   enum: `kGamepadAxisLeftX/Y`, `kGamepadAxisRightX/Y` report [-1, 1]; triggers
   (`kGamepadAxisLeftTrigger`, `kGamepadAxisRightTrigger`) report -1.0 unpressed,
-  +1.0 fully pressed. Asserts if no gamepad was connected at startup.
+  +1.0 fully pressed. Asserts if the gamepad is not connected.
 
-Both functions query the snapshot from the INPUT pipeline tick via the ECS
-`C_GLFWGamepadState` component. The `INPUT_GAMEPAD` system must be registered
-in the creation's pipeline (all current demos do this).
+Both functions query `InputManager`'s snapshot for the current pipeline event.
+The manager polls every mapped gamepad once per frame; `INPUT_GAMEPAD` is no
+longer required.
 
 **Controller compatibility.** GLFW uses the SDL gamepad mapping database to
 normalise button/axis layout. Any controller with a `gamecontrollerdb.txt`
 entry (covers Xbox, PlayStation, most generic HID gamepads) reports through
 the above enums without per-type special-casing. Unmapped HID devices are
-treated as joysticks with no `C_GLFWGamepadState`.
+ignored.
 
 ## `InputManager`
 
-Creates one entity per physical button and one per gamepad. Input state is
-snapshotted per pipeline event (INPUT, UPDATE, RENDER) so each stage gets
-the cursor position and button states that were current at its tick.
+Creates one entity per physical keyboard/mouse button. Keyboard, mouse and
+gamepad input is snapshotted per pipeline event (INPUT, UPDATE, RENDER) so each
+stage gets the cursor, axis and button states that were current at its tick.
 
 ### Button state machine
 
@@ -134,13 +137,11 @@ Callbacks are `sol::protected_function` (Lua) or plain `std::function`
 - **Must `advanceInputState(event)` per frame.** If a pipeline forgets
   the advance, `PRESSED` lingers and fires the same handler every tick.
   Engine prefabs already do this; custom pipelines need to as well.
-- **Gamepads are detected at startup only.** `InputManager` discovers
-  connected joysticks once in its constructor via `initJoystickEntities()`.
-  Hot-plugging a controller mid-session will not create a new entity; a
-  restart is required. (`glfwSetJoystickCallback` is not registered.)
-- **Only gamepad 0 is queried.** Gamepad axis reads are hardcoded to
-  `irGamepadId = 0`. Supporting multiple pads requires edits to the
-  gamepad system, not just additional entities.
+- **Gamepads are detected at startup only.** `InputManager` indexes mapped
+  gamepads in GLFW joystick-id order. Hot-plugging requires a restart. A pad
+  whose poll fails is released to rest and stays disconnected.
+- **Synthetic gamepads connect densely.** Injection into id N connects ids
+  0..N at the next `tick()` and suppresses GLFW polling for the run.
 - **Hover needs hitbox + transform.** No fallback — an entity with only
   a `C_LocalTransform` / `C_WorldTransform` will never register a hover.
 - **No window-focus tracking.** Input fires regardless of whether the

@@ -22,19 +22,11 @@ template <> struct System<INPUT_KEY_MOUSE> {
                     IRInput::getNumButtonPressesThisFrame(mouseButton.button_);
                 int mouseButtonReleaseCount =
                     IRInput::getNumButtonReleasesThisFrame(mouseButton.button_);
-                if (keyStatus.status_ == PRESSED) {
-                    keyStatus.status_ = HELD;
-                } else if (keyStatus.status_ == RELEASED) {
-                    keyStatus.status_ = NOT_HELD;
-                }
-
-                if (mouseButtonPressCount > 0 && mouseButtonReleaseCount <= 0) {
-                    keyStatus.status_ = PRESSED;
-                } else if (mouseButtonPressCount <= 0 && mouseButtonReleaseCount > 0) {
-                    keyStatus.status_ = RELEASED;
-                } else if (mouseButtonPressCount > 0 && mouseButtonReleaseCount > 0) {
-                    keyStatus.status_ = PRESSED_AND_RELEASED;
-                }
+                keyStatus.status_ = IRInput::nextButtonStatus(
+                    keyStatus.status_,
+                    mouseButtonPressCount > 0,
+                    mouseButtonReleaseCount > 0
+                );
                 keyStatus.pressedThisFrameCount_ = mouseButtonPressCount;
                 keyStatus.releasedThisFrameCount_ = mouseButtonReleaseCount;
             }

@@ -75,6 +75,7 @@ enum SystemName {
     INPUT_KEY_MOUSE,
     INPUT_MIDI_MESSAGE_IN,
     OUTPUT_MIDI_MESSAGE_OUT,
+    // DEPRECATED — InputManager polls gamepads; drop the registration.
     INPUT_GAMEPAD,
     ENTITY_HOVER_DETECT,
     HITBOX_MOUSE_TEST,

@@ -155,6 +155,8 @@ class IRGLFWWindow {
     int getMouseButtonStatus(int button);
     /// Full GLFW gamepad state snapshot for @p gamepad (axes + buttons).
     GLFWgamepadstate getGamepadState(int gamepad);
+    /// Writes the current mapped state and returns false if @p gamepad is unavailable.
+    bool tryGetGamepadState(int gamepad, GLFWgamepadstate &state);
 
     /// Returns `GLFW_TRUE` if @p joystick is connected.
     int joystickPresent(int joystick);

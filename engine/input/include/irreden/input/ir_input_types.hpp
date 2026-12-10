@@ -8,7 +8,6 @@
 #include <array>
 #include <cstdint>
 #include <string_view>
-#include <unordered_map>
 
 namespace IRInput {
 /// Physical device categories that can produce input events.
@@ -24,6 +23,25 @@ enum InputDevices { kKeyboard, kGamepad, kMouse, kMidi };
 /// PRESSED  → (release in same frame)→ PRESSED_AND_RELEASED
 /// ```
 enum ButtonStatuses { NOT_HELD, PRESSED, HELD, RELEASED, PRESSED_AND_RELEASED };
+
+constexpr ButtonStatuses nextButtonStatus(ButtonStatuses current, bool pressed, bool released) {
+    if (pressed && released) {
+        return ButtonStatuses::PRESSED_AND_RELEASED;
+    }
+    if (pressed) {
+        return ButtonStatuses::PRESSED;
+    }
+    if (released) {
+        return ButtonStatuses::RELEASED;
+    }
+    if (current == ButtonStatuses::PRESSED) {
+        return ButtonStatuses::HELD;
+    }
+    if (current == ButtonStatuses::RELEASED || current == ButtonStatuses::PRESSED_AND_RELEASED) {
+        return ButtonStatuses::NOT_HELD;
+    }
+    return current;
+}
 
 /// Categories of input source used when registering commands.
 enum InputTypes { KEY_MOUSE, GAMEPAD, MIDI_NOTE, MIDI_CC };
@@ -448,8 +466,6 @@ constexpr std::string_view keyMouseButtonLabel(int button) noexcept {
 }
 
 /// Gamepad button identifiers (Xbox-style layout).
-/// Mapped from GLFW gamepad button codes via @ref kGLFWtoGamepadButtons.
-/// Only gamepad 0 is polled; multi-gamepad support requires engine changes.
 enum GamepadButtons {
     kGamepadButtonA,
     kGamepadButtonB,
@@ -471,7 +487,6 @@ enum GamepadButtons {
 };
 
 /// Gamepad analogue axis identifiers (left/right stick + triggers).
-/// Mapped from GLFW gamepad axis codes via @ref kGLFWtoGamepadAxes.
 enum GamepadAxes {
     kGamepadAxisLeftX,
     kGamepadAxisLeftY,
@@ -483,34 +498,16 @@ enum GamepadAxes {
     kNumGamepadAxes
 };
 
-/// Translates raw GLFW gamepad button indices to engine @ref GamepadButtons values.
-const std::unordered_map<int, GamepadButtons> kGLFWtoGamepadButtons = {
-    {GLFW_GAMEPAD_BUTTON_A, kGamepadButtonA},
-    {GLFW_GAMEPAD_BUTTON_B, kGamepadButtonB},
-    {GLFW_GAMEPAD_BUTTON_X, kGamepadButtonX},
-    {GLFW_GAMEPAD_BUTTON_Y, kGamepadButtonY},
-    {GLFW_GAMEPAD_BUTTON_LEFT_BUMPER, kGamepadButtonLeftBumper},
-    {GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER, kGamepadButtonRightBumper},
-    {GLFW_GAMEPAD_BUTTON_BACK, kGamepadButtonBack},
-    {GLFW_GAMEPAD_BUTTON_START, kGamepadButtonStart},
-    {GLFW_GAMEPAD_BUTTON_GUIDE, kGamepadButtonGuide},
-    {GLFW_GAMEPAD_BUTTON_LEFT_THUMB, kGamepadButtonLeftThumb},
-    {GLFW_GAMEPAD_BUTTON_RIGHT_THUMB, kGamepadButtonRightThumb},
-    {GLFW_GAMEPAD_BUTTON_DPAD_UP, kGamepadButtonDPadUp},
-    {GLFW_GAMEPAD_BUTTON_DPAD_RIGHT, kGamepadButtonDPadRight},
-    {GLFW_GAMEPAD_BUTTON_DPAD_DOWN, kGamepadButtonDPadDown},
-    {GLFW_GAMEPAD_BUTTON_DPAD_LEFT, kGamepadButtonDPadLeft}
-};
+static_assert(kGamepadButtonA == GLFW_GAMEPAD_BUTTON_A);
+static_assert(kGamepadButtonDPadLeft == GLFW_GAMEPAD_BUTTON_DPAD_LEFT);
+static_assert(kNumGamepadButtons == GLFW_GAMEPAD_BUTTON_LAST + 1);
+static_assert(kGamepadAxisLeftX == GLFW_GAMEPAD_AXIS_LEFT_X);
+static_assert(kGamepadAxisRightTrigger == GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER);
+static_assert(kNumGamepadAxes == GLFW_GAMEPAD_AXIS_LAST + 1);
 
-/// Translates raw GLFW gamepad axis indices to engine @ref GamepadAxes values.
-const std::unordered_map<int, GamepadAxes> kGLFWtoGamepadAxes = {
-    {GLFW_GAMEPAD_AXIS_LEFT_X, kGamepadAxisLeftX},
-    {GLFW_GAMEPAD_AXIS_LEFT_Y, kGamepadAxisLeftY},
-    {GLFW_GAMEPAD_AXIS_RIGHT_X, kGamepadAxisRightX},
-    {GLFW_GAMEPAD_AXIS_RIGHT_Y, kGamepadAxisRightY},
-    {GLFW_GAMEPAD_AXIS_LEFT_TRIGGER, kGamepadAxisLeftTrigger},
-    {GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER, kGamepadAxisRightTrigger}
-};
+constexpr float gamepadAxisRestValue(GamepadAxes axis) {
+    return axis == kGamepadAxisLeftTrigger || axis == kGamepadAxisRightTrigger ? -1.0f : 0.0f;
+}
 
 } // namespace IRInput
 

@@ -52,8 +52,6 @@
 #include <irreden/demo/components/component_example.hpp>
 #include <irreden/input/components/component_cursor_position.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
-#include <irreden/input/components/component_glfw_gamepad_state.hpp>
-#include <irreden/input/components/component_glfw_joystick.hpp>
 #include <irreden/input/components/component_hitbox_2d.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/input/components/component_key_mouse_button.hpp>
@@ -273,8 +271,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_KeyStatus)
 IR_SAVE_OPT_OUT(IRComponents::C_KeyPressed)
 IR_SAVE_OPT_OUT(IRComponents::C_KeyReleased)
 IR_SAVE_OPT_OUT(IRComponents::C_KeyMouseButton)
-IR_SAVE_OPT_OUT(IRComponents::C_GLFWGamepadState)
-IR_SAVE_OPT_OUT(IRComponents::C_GLFWJoystick)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessage)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessageData)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessageStatus)
@@ -614,8 +610,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_KeyPressed,
     IRComponents::C_KeyReleased,
     IRComponents::C_KeyMouseButton,
-    IRComponents::C_GLFWGamepadState,
-    IRComponents::C_GLFWJoystick,
     IRComponents::C_MidiMessage,
     IRComponents::C_MidiMessageData,
     IRComponents::C_MidiMessageStatus,

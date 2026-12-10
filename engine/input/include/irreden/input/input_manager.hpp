@@ -18,6 +18,7 @@
 #include <queue>
 #include <utility>
 #include <span>
+#include <vector>
 
 using namespace IRComponents;
 using namespace IREntity;
@@ -36,13 +37,37 @@ constexpr std::array<IRTime::Events, kNumTrackedEvents> kTrackedEvents = {
     IRTime::Events::INPUT, IRTime::Events::UPDATE, IRTime::Events::RENDER
 };
 
+using GamepadButtonState = std::array<bool, kNumGamepadButtons>;
+using GamepadButtonStatuses = std::array<ButtonStatuses, kNumGamepadButtons>;
+using GamepadAxesState = std::array<float, kNumGamepadAxes>;
+
+namespace detail {
+
+struct GamepadPollDiff {
+    GamepadButtonState down_{};
+    GamepadButtonState pressed_{};
+    GamepadButtonState released_{};
+    GamepadAxesState axes_{};
+};
+
+GamepadPollDiff diffGamepadPoll(
+    const GamepadButtonState &previous, const GLFWgamepadstate &current, bool succeeded
+);
+
+} // namespace detail
+
 struct EventInputState {
     std::vector<ButtonStatuses> buttonStates_;
     std::vector<bool> pressAccumulator_;
     std::vector<bool> releaseAccumulator_;
+    std::vector<GamepadButtonStatuses> gamepadButtonStates_;
+    std::vector<GamepadButtonState> gamepadPressAccumulators_;
+    std::vector<GamepadButtonState> gamepadReleaseAccumulators_;
+    std::vector<GamepadAxesState> gamepadAxes_;
     IRMath::dvec2 mousePosition_;
 
     void resize(int numButtons);
+    void resizeGamepads(int numGamepads);
 };
 
 class InputManager {
@@ -89,6 +114,7 @@ class InputManager {
     }
     bool
     checkGamepadButton(GamepadButtons button, ButtonStatuses status, int irGamepadId = 0) const;
+    ButtonStatuses getGamepadButtonStatus(GamepadButtons button, int irGamepadId = 0) const;
     float getGamepadAxis(GamepadAxes axis, int irGamepadId = 0) const;
 
     // Synthetic input: deterministic injection so a headless run can
@@ -105,6 +131,8 @@ class InputManager {
     void injectMouseMove(IRMath::ivec2 screenPx);
     // Enqueue a button press/release, applied at the next frame boundary.
     void injectButton(KeyMouseButtons button, ButtonStatuses status);
+    void injectGamepadButton(GamepadButtons button, ButtonStatuses status, int irGamepadId = 0);
+    void injectGamepadAxis(GamepadAxes axis, float value, int irGamepadId = 0);
     // Enqueue a scroll delta, applied at the next frame boundary.
     void injectScroll(double xOffset, double yOffset);
     void injectPointerGesture(const PointerGestureEvent &event);
@@ -114,7 +142,9 @@ class InputManager {
 
   private:
     std::unordered_map<KeyMouseButtons, EntityId> m_keyMouseButtonEntities;
-    std::vector<EntityId> m_gamepadEntities;
+    std::vector<int> m_gamepadJoystickIds;
+    std::vector<bool> m_gamepadsConnected;
+    std::vector<GamepadButtonState> m_polledGamepadButtons;
 
     std::vector<EntityId> m_scrollEntitiesThisFrame;
     int m_scrollStepsThisFrame = 0;
@@ -137,6 +167,18 @@ class InputManager {
     IRMath::dvec2 m_syntheticCursorScreen{0.0, 0.0};
     IRMath::dvec2 m_syntheticCursorPending{0.0, 0.0};
     std::queue<std::pair<KeyMouseButtons, ButtonStatuses>> m_injectedButtons;
+    struct InjectedGamepadButton {
+        GamepadButtons button_;
+        ButtonStatuses status_;
+        int gamepadId_;
+    };
+    struct InjectedGamepadAxis {
+        GamepadAxes axis_;
+        float value_;
+        int gamepadId_;
+    };
+    std::queue<InjectedGamepadButton> m_injectedGamepadButtons;
+    std::queue<InjectedGamepadAxis> m_injectedGamepadAxes;
     std::queue<std::pair<double, double>> m_injectedScrolls;
     std::queue<PointerGestureEvent> m_injectedPointerGestures;
     std::queue<FileDropEvent> m_injectedFileDrops;
@@ -152,13 +194,17 @@ class InputManager {
     // Records one button event into the per-event accumulators + frame counters.
     // Shared by the GLFW drain (`processKeyMouseButtons`) and synthetic injection.
     void applyButtonEvent(KeyMouseButtons button, ButtonStatuses status);
+    void applyGamepadButtonEvent(int gamepadId, GamepadButtons button, ButtonStatuses status);
+    void setGamepadAxis(int gamepadId, GamepadAxes axis, float value);
+    void resizeGamepadStorage(int numGamepads);
+    void pollGamepads();
 
     // Drains the injected queues into the same per-event state the GLFW path
     // writes; the synthetic counterpart of the `tick()` GLFW drain.
     void drainInjectedInput();
 
     void initKeyMouseButtonEntities();
-    void initJoystickEntities();
+    void initGamepads();
 
     EventInputState &currentEventState();
     const EventInputState &currentEventState() const;

@@ -385,9 +385,12 @@ int IRGLFWWindow::getKeyStatus(int key) {
 
 GLFWgamepadstate IRGLFWWindow::getGamepadState(int gamepad) {
     GLFWgamepadstate state;
-    int res = glfwGetGamepadState(gamepad, &state);
-    IR_ASSERT(res == GLFW_TRUE, "Error getting gamepad state!");
+    IR_ASSERT(tryGetGamepadState(gamepad, state), "Error getting gamepad state!");
     return state;
+}
+
+bool IRGLFWWindow::tryGetGamepadState(int gamepad, GLFWgamepadstate &state) {
+    return glfwGetGamepadState(gamepad, &state) == GLFW_TRUE;
 }
 
 void IRGLFWWindow::addKeyPressedToProcess(int key) {
