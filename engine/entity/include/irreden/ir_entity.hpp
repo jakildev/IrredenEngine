@@ -131,7 +131,7 @@ template <typename Component, typename Function> void forEachComponent(Function 
         ) {
             function(node->type_, node->entities_, components);
         } else {
-            IR_ASSERT(
+            static_assert(
                 false,
                 "Unsupported forEachComponent signature. Use (Component&), "
                 "(EntityId&, Component&), or "
