@@ -143,6 +143,7 @@
 #include <irreden/render/components/component_widget_theme.hpp>
 #include <irreden/render/components/component_zoom_level.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
+#include <irreden/script/component_scene_apply_never.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/system/components/component_system_event.hpp>
@@ -560,6 +561,7 @@ IR_SAVE_OPT_IN(IRSystem::C_PerfStatsOverlayTag, 1)
 // excludes system-registration entities entirely (Class D), so the other
 // three specializations are never queried by the walker and do not need
 // their own tuple entries.
+IR_SAVE_OPT_OUT(IRComponents::C_SceneApplyNever)
 IR_SAVE_OPT_OUT(IRComponents::C_SystemEvent<IRSystem::TICK>)
 
 namespace IRWorld {
@@ -782,6 +784,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_SpatialQueryable,
     IRSystem::C_EntityHoverDetectTag,
     IRSystem::C_PerfStatsOverlayTag,
+    IRComponents::C_SceneApplyNever,
     IRComponents::C_SystemEvent<IRSystem::TICK>>;
 
 static_assert(

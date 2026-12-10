@@ -141,6 +141,7 @@ event, because its cadence state is bound to one event clock.
 `clearPipeline(event)` is equivalent to registering an empty pipeline. Pair a
 scene-transition clear with the entity-side gameplay reset at a frame boundary;
 removing a system from a pipeline makes it inert but does not destroy it.
+`executingEvent()` names the active pass, restores nested outer passes, and guards pipeline-replacing services.
 
 ## Concurrency and access policy
 

@@ -79,6 +79,7 @@ enum SystemName {
     ENTITY_HOVER_DETECT,
     HITBOX_MOUSE_TEST,
     HITBOX_MOUSE_TEST_GUI,
+    SCENE_APPLY,
 
     // Update systems
     SCREEN_VIEW,

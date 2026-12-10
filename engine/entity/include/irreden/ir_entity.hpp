@@ -192,8 +192,8 @@ void destroyAllEntities();
 /// render context survives. Pre-destroy hooks may explicitly mark preserved
 /// peers; those marks override preservation and are drained before reset
 /// returns. Call at a frame boundary (eager + snapshot-based, like
-/// `destroyAllEntities`); the scene machine then re-registers pipelines and
-/// spawns the next scene. Lua: `IRWorld.resetGameplay()`.
+/// `destroyAllEntities`); `IRScene` then re-registers pipelines and enters the
+/// next state. Lua: `IRWorld.resetGameplay()`.
 void resetGameplay();
 
 // Returns the first EntityId of the batch

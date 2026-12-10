@@ -24,6 +24,7 @@
 #include <irreden/script/lua_persistence_bindings.hpp>
 #include <irreden/script/lua_pipeline_bindings.hpp>
 #include <irreden/script/lua_render_bindings.hpp>
+#include <irreden/script/lua_scene_bindings.hpp>
 #include <irreden/script/lua_sim_bindings.hpp>
 #include <irreden/script/lua_spatial_bindings.hpp>
 #include <irreden/script/lua_text_bindings.hpp>
@@ -1037,6 +1038,10 @@ void LuaScript::bindLuaFog() {
 
 void LuaScript::bindLuaUndo() {
     detail::bindUndo(*this);
+}
+
+void LuaScript::bindLuaScene() {
+    detail::bindScene(*this);
 }
 
 void LuaScript::bindLuaViewport() {

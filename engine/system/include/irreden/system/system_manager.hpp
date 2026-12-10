@@ -20,6 +20,7 @@
 #include <vector>
 #include <unordered_map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <list>
 #include <type_traits>
@@ -193,6 +194,12 @@ class SystemManager {
     /// advances.
     std::uint64_t getEventTickCount(IRTime::Events event) const {
         return m_eventTickCounts[event];
+    }
+
+    /// Event whose pipeline is currently executing. Empty between passes.
+    /// Nested passes restore the outer event when they return.
+    std::optional<IRTime::Events> executingEvent() const {
+        return m_executingEvent;
     }
 
     template <typename Tag> void addSystemTag(SystemId system) {
@@ -578,6 +585,8 @@ class SystemManager {
     // isolation. IRTime::Events is a C-style enum ending at END; size the
     // array END + 1.
     std::array<std::uint64_t, IRTime::END + 1> m_eventTickCounts{};
+
+    std::optional<IRTime::Events> m_executingEvent;
 
     // Set once an event's pipeline listing has been logged; see
     // `logPipelineListing`.

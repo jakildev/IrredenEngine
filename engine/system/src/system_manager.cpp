@@ -50,6 +50,22 @@ struct WalkReportScope {
     WalkReportScope(const WalkReportScope &) = delete;
     WalkReportScope &operator=(const WalkReportScope &) = delete;
 };
+
+struct ExecutingEventScope {
+    std::optional<IRTime::Events> &slot_;
+    const std::optional<IRTime::Events> outer_;
+
+    ExecutingEventScope(std::optional<IRTime::Events> &slot, IRTime::Events event)
+        : slot_(slot)
+        , outer_(slot) {
+        slot_ = event;
+    }
+    ~ExecutingEventScope() {
+        slot_ = outer_;
+    }
+    ExecutingEventScope(const ExecutingEventScope &) = delete;
+    ExecutingEventScope &operator=(const ExecutingEventScope &) = delete;
+};
 } // namespace
 
 void SystemManager::reportRowsWalked(std::uint64_t rows) {
@@ -662,6 +678,7 @@ void SystemManager::logPipelineListing(IRTime::Events event) const {
 }
 
 void SystemManager::executePipeline(IRTime::Events event) {
+    const ExecutingEventScope executingEventScope{m_executingEvent, event};
     IREntity::flushStructuralChanges();
     auto it = m_systemPipelineGroups.find(event);
     if (it == m_systemPipelineGroups.end()) {
