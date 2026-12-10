@@ -1,0 +1,109 @@
+// Route (b) entry file for c_light_overflow_faces. The entry declaration, the uniform-block
+// structs and the context struct are written by hand; the kernel body and every include that
+// touches a resource are the GLSL files, compiled inside the struct. Includes that name no
+// resource stay the Metal twins.
+#include "ir_glsl_dialect.metal"
+#include "ir_iso_common.metal"
+#include "ir_sun_projection.metal"
+#include "ir_sun_face_query_layout.metal"
+#include "ir_sun_shape_query.metal"
+#include "ir_sun_hierarchy_bounds.metal"
+#include "ir_per_axis_lighting.metal"
+#include "ir_surface_lighting.metal"
+// The GLSL files the Metal twins above stand in for: none of them names a resource. Both
+// loaders expand an include once per path and ignore preprocessor conditionals, so naming
+// them here keeps the GLSL includes below from pulling them into the context struct.
+#if 0
+#include "../ir_iso_common.glsl"
+#include "../ir_projected_face.glsl"
+#include "../ir_sun_projection.glsl"
+#include "../ir_sun_face_query_layout.glsl"
+#include "../ir_sun_shape_query.glsl"
+#include "../ir_sdf_sun_ray.glsl"
+#include "../ir_sun_hierarchy_bounds.glsl"
+#include "../ir_per_axis_lighting.glsl"
+#include "../ir_surface_lighting.glsl"
+#include "../ir_tonemap.glsl"
+#endif
+
+#define IR_METAL_CONTEXT 1
+
+// The GLSL query-layout file derives the record capacity from the bound length of the sun
+// buffer; a Metal buffer pointer has no length, so the length is rebuilt from the capacity
+// header word, and the two GLSL-only layout helpers the shared code calls are spelled here.
+#define IR_SUN_DEPTH_BOUND_WORDS \
+    (kSourceFaceRecordOffset + kSourceFaceTailFixedWords + \
+     sunDepthBuf[kSourceFaceCapacityOffset] * kSourceFaceWordsPerRecord)
+inline uint sourceFaceCapacity(uint boundWords) {
+    return (boundWords - kSourceFaceRecordOffset - kSourceFaceTailFixedWords) / kSourceFaceWordsPerRecord;
+}
+inline uint sourceFaceHeaderIndex(uint boundWords) {
+    return boundWords - (kSourceFaceRecordOffset - kSourceFaceHeaderOffset) - kSourceFaceTailFixedWords
+        - sourceFaceCapacity(boundWords) * kSourceFaceWordsPerRecord;
+}
+
+@STRUCTS@
+
+struct LightOverflowFacesContext {
+@SUN_MEMBERS@
+    device const uint *sunDepthBuf;
+    device const GPULightSource *lights;
+    texture3d<float, access::read> lightVolumeId;
+@LIGHTING_MEMBERS@
+@VOXEL_MEMBERS@
+@VOLUME_MEMBERS@
+    sampler2D paletteLUT;
+    sampler3D lightVolume;
+    texture2d<int, access::read> perAxisDistancesX;
+    texture2d<int, access::read> perAxisDistancesY;
+    texture2d<int, access::read> perAxisDistancesZ;
+    device uint *overflowScratch;
+    uint3 gl_WorkGroupID;
+    uint3 gl_NumWorkGroups;
+    uint3 gl_LocalInvocationID;
+    // The C++ thread-group table's size for this kernel.
+    const uint3 gl_WorkGroupSize = uint3(64u, 1u, 1u);
+
+#include "../c_light_overflow_faces_body.glsl"
+};
+
+kernel void c_light_overflow_faces(
+    constant FrameDataLightingToTrixel& frameData [[buffer(27)]],
+    constant FrameDataVoxelToTrixel& voxelFrameData [[buffer(7)]],
+    constant FrameDataSun& sunFrameData [[buffer(29)]],
+    constant LightVolumeParams& lightVolumeParams [[buffer(23)]],
+    device const uint* sunDepthBuf [[buffer(28)]],
+    device const GPULightSource* lights [[buffer(4)]],
+    device uint* overflowScratch [[buffer(8)]],
+    texture2d<float, access::sample> paletteLUT [[texture(3)]],
+    texture3d<float, access::sample> lightVolume [[texture(5)]],
+    texture3d<float, access::read> lightVolumeId [[texture(7)]],
+    texture2d<int, access::read> perAxisDistancesX [[texture(10)]],
+    texture2d<int, access::read> perAxisDistancesY [[texture(11)]],
+    texture2d<int, access::read> perAxisDistancesZ [[texture(12)]],
+    uint3 groupId [[threadgroup_position_in_grid]],
+    uint3 groupCount [[threadgroups_per_grid]],
+    uint3 localId [[thread_position_in_threadgroup]]
+) {
+    constexpr sampler paletteSampler(filter::nearest, address::clamp_to_edge);
+    constexpr sampler volumeSampler(filter::linear, address::clamp_to_edge);
+    LightOverflowFacesContext context{
+@SUN_INIT@,
+        sunDepthBuf,
+        lights,
+        lightVolumeId,
+@LIGHTING_INIT@,
+@VOXEL_INIT@,
+@VOLUME_INIT@,
+        sampler2D{paletteLUT, paletteSampler},
+        sampler3D{lightVolume, volumeSampler},
+        perAxisDistancesX,
+        perAxisDistancesY,
+        perAxisDistancesZ,
+        overflowScratch,
+        groupId,
+        groupCount,
+        localId
+    };
+    context.main();
+}

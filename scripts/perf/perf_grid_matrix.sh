@@ -71,6 +71,9 @@ MATRIX="default"
 PRESETS_DIR=""
 THREADING_BASELINE=false
 CELL_REF_EXE="${IR_PERF_CELL_REF_EXE:-}"
+# Spike addition: --demo-arg <arg> (repeatable) is appended to every matrix-mode cell's
+# demo arguments and recorded in the manifest as "demo_args".
+EXTRA_DEMO_ARGS=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -90,6 +93,7 @@ while [[ $# -gt 0 ]]; do
         --default) MATRIX="default"; shift ;;
         --presets) PRESETS_DIR="$2"; shift 2 ;;
         --threading-baseline) THREADING_BASELINE=true; shift ;;
+        --demo-arg) EXTRA_DEMO_ARGS+=("$2"); shift 2 ;;
         -h|--help)
             awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0"
             exit 0
@@ -195,6 +199,7 @@ FAILED_CELLS=0
     echo "  \"target\": \"$TARGET_LABEL\","
     echo "  \"matrix\": \"$_MATRIX_KEY\","
     echo "  \"frames\": $FRAMES,"
+    echo "  \"demo_args\": \"${EXTRA_DEMO_ARGS[*]+${EXTRA_DEMO_ARGS[*]}}\","
     echo "  \"git_sha\": \"$SHA\","
     echo "  \"git_dirty\": $([[ -n "$DIRTY" ]] && echo true || echo false),"
     echo "  \"run_name\": \"$RUN_NAME\","
@@ -344,6 +349,7 @@ else
                     if [[ -n "$GRID_SIZE" ]]; then
                         CELL_ARGS+=(--grid-size "$GRID_SIZE")
                     fi
+                    CELL_ARGS+=(${EXTRA_DEMO_ARGS[@]+"${EXTRA_DEMO_ARGS[@]}"})
                     run_cell "$RUN_TARGET" "$CELL_ID" \
                         "\"zoom\": $ZOOM, \"sub_mode\": \"$SUB_MODE\", \"sub_base\": $SUB_BASE" \
                         "${CELL_ARGS[@]}"
