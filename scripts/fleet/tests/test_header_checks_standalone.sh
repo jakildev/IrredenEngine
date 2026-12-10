@@ -81,6 +81,15 @@
 #     a paren in it                                 → exit 1 (the comment's
 #     `(` must not read as a function-declaration guard hit)
 #
+#   - more than 10 `//`-only lines in a .hpp        → exit 1, names the path
+#   - more than 10 `#`-only lines in a CMakeLists   → exit 1, names the path
+#   - exactly 10 comment-only lines                 → exit 0 (threshold)
+#   - a baselined comment-only file                 → exit 0
+#   - a baseline entry whose file is deleted        → exit 1 (stale)
+#   - a baseline entry whose file is live again     → exit 1 (stale)
+#   - a missing baseline file                       → exit 1 (fails closed)
+#   - comment lines beside one live line, or a block comment → exit 0
+#
 # Plus one section that asserts what the shim RUNS rather than what it finds:
 # every cmake/run_*check*.cmake other than the shim itself must be
 # directly include()d by it, since the shim is the only path CI executes. The
@@ -187,7 +196,9 @@ make_fixture() {
        "$SCRIPT_DIR/cmake/run_metal_scratch_consumer_check.cmake" \
        "$SCRIPT_DIR/cmake/run_save_inventory_population_check.cmake" \
        "$SCRIPT_DIR/cmake/run_glsl_reserved_word_check.cmake" \
+       "$SCRIPT_DIR/cmake/run_commented_file_check.cmake" \
        "$CHECKER" "$root/cmake/"
+    printf '# fixture baseline\n' > "$root/cmake/commented_file_baseline.txt"
     cat > "$root/engine/include/irreden/clean.hpp" <<'EOF'
 #pragma once
 namespace IRFixture {
@@ -275,6 +286,104 @@ assert_contains "$clean_out" "Save inventory population check scanned 2 componen
     "save inventory check scans live declarations and ignores comments"
 assert_contains "$clean_out" "GLSL reserved-word check scanned 1 shader file(s)" \
     "GLSL reserved-word check runs and accepts a superstring near-miss"
+
+assert_contains "$clean_out" "Commented-out-file check scanned" \
+    "commented-out-file check runs on the CI path"
+assert_contains "$clean_out" "0 fully commented, 0 baselined" \
+    "clean fixture has no fully commented file"
+
+# --- whole-file commented-out source ----------------------------------------
+write_comment_lines() {
+    local file="$1" marker="$2" count="$3" i
+    mkdir -p "$(dirname "$file")"
+    : > "$file"
+    for ((i = 1; i <= count; i++)); do
+        echo "$marker commented line $i" >> "$file"
+    done
+}
+
+COMMENTED_CPP="$TMPROOT/commented-cpp"
+make_fixture "$COMMENTED_CPP"
+write_comment_lines "$COMMENTED_CPP/engine/include/irreden/dead.hpp" "//" 11
+commented_cpp_out=$(run_checker "$COMMENTED_CPP")
+commented_cpp_rc=$?
+assert_eq "1" "$commented_cpp_rc" "11 //-only lines make the checker exit 1"
+assert_contains "$commented_cpp_out" "engine/include/irreden/dead.hpp" \
+    "commented-out C++ failure names the path"
+
+COMMENTED_CMAKE="$TMPROOT/commented-cmake"
+make_fixture "$COMMENTED_CMAKE"
+write_comment_lines "$COMMENTED_CMAKE/fixture_tree/CMakeLists.txt" "#" 11
+commented_cmake_out=$(run_checker "$COMMENTED_CMAKE")
+commented_cmake_rc=$?
+assert_eq "1" "$commented_cmake_rc" "11 #-only CMake lines make the checker exit 1"
+assert_contains "$commented_cmake_out" "fixture_tree/CMakeLists.txt" \
+    "commented-out CMake failure names the path"
+
+COMMENTED_TEN="$TMPROOT/commented-ten"
+make_fixture "$COMMENTED_TEN"
+write_comment_lines "$COMMENTED_TEN/engine/include/irreden/ten.hpp" "//" 10
+commented_ten_out=$(run_checker "$COMMENTED_TEN")
+commented_ten_rc=$?
+assert_eq "0" "$commented_ten_rc" "10 comment-only lines stay under the threshold"
+assert_contains "$commented_ten_out" "0 fully commented" \
+    "a 10-line comment file is not counted as an offender"
+
+COMMENTED_LIVE="$TMPROOT/commented-live"
+make_fixture "$COMMENTED_LIVE"
+write_comment_lines "$COMMENTED_LIVE/engine/include/irreden/one_live.hpp" "//" 12
+echo '#pragma once' >> "$COMMENTED_LIVE/engine/include/irreden/one_live.hpp"
+{
+    echo '/* block'
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "// line $i"; done
+    echo '*/'
+} > "$COMMENTED_LIVE/engine/include/irreden/block.hpp"
+commented_live_out=$(run_checker "$COMMENTED_LIVE")
+commented_live_rc=$?
+assert_eq "0" "$commented_live_rc" \
+    "a live line or a block comment keeps a file out of the check"
+
+COMMENTED_BASELINED="$TMPROOT/commented-baselined"
+make_fixture "$COMMENTED_BASELINED"
+write_comment_lines "$COMMENTED_BASELINED/engine/include/irreden/dead.hpp" "//" 11
+echo 'engine/include/irreden/dead.hpp' \
+    >> "$COMMENTED_BASELINED/cmake/commented_file_baseline.txt"
+commented_baselined_out=$(run_checker "$COMMENTED_BASELINED")
+commented_baselined_rc=$?
+assert_eq "0" "$commented_baselined_rc" "a baselined offender exits 0"
+assert_contains "$commented_baselined_out" "1 fully commented, 1 baselined" \
+    "baselined offender is counted"
+
+COMMENTED_STALE_GONE="$TMPROOT/commented-stale-gone"
+make_fixture "$COMMENTED_STALE_GONE"
+echo 'engine/include/irreden/gone.hpp' \
+    >> "$COMMENTED_STALE_GONE/cmake/commented_file_baseline.txt"
+commented_stale_gone_out=$(run_checker "$COMMENTED_STALE_GONE")
+commented_stale_gone_rc=$?
+assert_eq "1" "$commented_stale_gone_rc" "a baseline entry for a deleted file exits 1"
+assert_contains "$commented_stale_gone_out" "engine/include/irreden/gone.hpp" \
+    "stale deleted entry is named"
+assert_contains "$commented_stale_gone_out" "stale baseline entry" \
+    "stale deleted entry is called stale"
+
+COMMENTED_STALE_LIVE="$TMPROOT/commented-stale-live"
+make_fixture "$COMMENTED_STALE_LIVE"
+echo 'engine/include/irreden/clean.hpp' \
+    >> "$COMMENTED_STALE_LIVE/cmake/commented_file_baseline.txt"
+commented_stale_live_out=$(run_checker "$COMMENTED_STALE_LIVE")
+commented_stale_live_rc=$?
+assert_eq "1" "$commented_stale_live_rc" "a baseline entry for a live file exits 1"
+assert_contains "$commented_stale_live_out" "entirely comments" \
+    "stale live entry explains itself"
+
+COMMENTED_NO_BASELINE="$TMPROOT/commented-no-baseline"
+make_fixture "$COMMENTED_NO_BASELINE"
+rm "$COMMENTED_NO_BASELINE/cmake/commented_file_baseline.txt"
+commented_no_baseline_out=$(run_checker "$COMMENTED_NO_BASELINE")
+commented_no_baseline_rc=$?
+assert_eq "1" "$commented_no_baseline_rc" "a missing baseline file exits 1"
+assert_contains "$commented_no_baseline_out" "baseline not found" \
+    "missing baseline explains itself"
 
 # --- an undeclared component needs an explicit save decision ----------------
 SAVE_MISSING_DECISION="$TMPROOT/save-missing-decision"
