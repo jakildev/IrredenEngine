@@ -2,7 +2,9 @@
 
 Foundation prefab types for transforms, identity, tags, simulation time, and
 generic modifiers. Simulation writers live in `../update/`; this directory
-owns data types and header-only service APIs.
+owns data types and header-only service APIs. It must not include another
+prefab domain; `cmake/common_cross_domain_include_baseline.txt` ratchets the
+existing offenders down, never up.
 
 ## SQT transform pair + propagation
 

@@ -65,6 +65,9 @@
 #   - no slot-attributed declaration anywhere       → exit 1 (the matcher broke;
 #     the slot is aliased and always has consumers)
 #   - an unreadable scratch-slot constant           → exit 1 (anchor guard)
+#   - a new cross-domain include under prefabs common/ → exit 1, names file and
+#     include; a raised baselined count or a stale entry → exit 1; a lowered
+#     count or a same-domain include → exit 0; an empty scope → exit 1
 #   - a missing PROJECT_ROOT                        → exit 1 (usage guard)
 #   - `inline void *g_x = ...;`                     → exit 1 (the old
 #     undocumented `void` reject exempted this mutable pointer)
@@ -187,7 +190,24 @@ make_fixture() {
        "$SCRIPT_DIR/cmake/run_metal_scratch_consumer_check.cmake" \
        "$SCRIPT_DIR/cmake/run_save_inventory_population_check.cmake" \
        "$SCRIPT_DIR/cmake/run_glsl_reserved_word_check.cmake" \
+       "$SCRIPT_DIR/cmake/run_common_cross_domain_include_check.cmake" \
        "$CHECKER" "$root/cmake/"
+    mkdir -p "$root/engine/prefabs/irreden/common"
+    cat > "$root/cmake/common_cross_domain_include_baseline.txt" <<'EOF'
+# fixture baseline
+engine/prefabs/irreden/common/baselined.hpp 2
+EOF
+    cat > "$root/engine/prefabs/irreden/common/baselined.hpp" <<'EOF'
+#pragma once
+#include <irreden/render/fixture_a.hpp>
+#include <irreden/voxel/fixture_b.hpp>
+#include <irreden/common/components/fixture_c.hpp>
+EOF
+    cat > "$root/engine/prefabs/irreden/common/same_domain.hpp" <<'EOF'
+#pragma once
+#include <irreden/common/components/fixture_c.hpp>
+// #include <irreden/render/commented_out.hpp>
+EOF
     cat > "$root/engine/include/irreden/clean.hpp" <<'EOF'
 #pragma once
 namespace IRFixture {
@@ -275,6 +295,62 @@ assert_contains "$clean_out" "Save inventory population check scanned 2 componen
     "save inventory check scans live declarations and ignores comments"
 assert_contains "$clean_out" "GLSL reserved-word check scanned 1 shader file(s)" \
     "GLSL reserved-word check runs and accepts a superstring near-miss"
+
+assert_contains "$clean_out" "Common cross-domain include check scanned 2 file(s)" \
+    "common cross-domain include check runs on the CI path and reports coverage"
+assert_contains "$clean_out" "2 cross-domain include(s) in 1 baselined file(s)" \
+    "common check counts only real cross-domain includes, not common/ or commented ones"
+
+# --- common/ must not gain a cross-domain include ---------------------------
+COMMON_NEW="$TMPROOT/common-new-offender"
+make_fixture "$COMMON_NEW"
+cat > "$COMMON_NEW/engine/prefabs/irreden/common/newcomer.hpp" <<'EOF'
+#pragma once
+#include <irreden/render/fixture_d.hpp>
+EOF
+common_new_out=$(run_checker "$COMMON_NEW")
+common_new_rc=$?
+assert_eq "1" "$common_new_rc" "a new cross-domain include in common/ makes the checker exit 1"
+assert_contains "$common_new_out" "newcomer.hpp" "new-offender failure names the file"
+assert_contains "$common_new_out" "irreden/render/fixture_d.hpp" "new-offender failure names the include"
+
+COMMON_RAISED="$TMPROOT/common-raised-count"
+make_fixture "$COMMON_RAISED"
+echo '#include <irreden/audio/fixture_e.hpp>' \
+    >> "$COMMON_RAISED/engine/prefabs/irreden/common/baselined.hpp"
+common_raised_out=$(run_checker "$COMMON_RAISED")
+common_raised_rc=$?
+assert_eq "1" "$common_raised_rc" "a raised count in a baselined file makes the checker exit 1"
+assert_contains "$common_raised_out" "baselined.hpp" "raised-count failure names the file"
+assert_contains "$common_raised_out" "baseline allows 2" "raised-count failure names the baseline"
+
+COMMON_LOWERED="$TMPROOT/common-lowered-count"
+make_fixture "$COMMON_LOWERED"
+sed -i.bak '/fixture_b.hpp/d' "$COMMON_LOWERED/engine/prefabs/irreden/common/baselined.hpp"
+rm -f "$COMMON_LOWERED/engine/prefabs/irreden/common/baselined.hpp.bak"
+common_lowered_out=$(run_checker "$COMMON_LOWERED")
+common_lowered_rc=$?
+assert_eq "0" "$common_lowered_rc" "a lowered count in a baselined file still exits 0"
+
+COMMON_STALE="$TMPROOT/common-stale-entry"
+make_fixture "$COMMON_STALE"
+cat > "$COMMON_STALE/engine/prefabs/irreden/common/baselined.hpp" <<'EOF'
+#pragma once
+#include <irreden/common/components/fixture_c.hpp>
+EOF
+common_stale_out=$(run_checker "$COMMON_STALE")
+common_stale_rc=$?
+assert_eq "1" "$common_stale_rc" "a baseline entry whose file no longer offends exits 1"
+assert_contains "$common_stale_out" "stale baseline entry" "stale failure says stale"
+assert_contains "$common_stale_out" "baselined.hpp" "stale failure names the entry"
+
+COMMON_EMPTY="$TMPROOT/common-empty-scope"
+make_fixture "$COMMON_EMPTY"
+rm -f "$COMMON_EMPTY"/engine/prefabs/irreden/common/*.hpp
+common_empty_out=$(run_checker "$COMMON_EMPTY")
+common_empty_rc=$?
+assert_eq "1" "$common_empty_rc" "a common/ scope with 0 files exits 1 (scope guard)"
+assert_contains "$common_empty_out" "scanned 0 files" "empty-scope failure says it scanned nothing"
 
 # --- an undeclared component needs an explicit save decision ----------------
 SAVE_MISSING_DECISION="$TMPROOT/save-missing-decision"
@@ -1110,7 +1186,7 @@ assert_eq "0" "$realconst_rc" "both-ends-const pointer stays exempt"
 # metal_runtime.hpp), so this fixture must scan 5. Both numbers are measured
 # against make_fixture — re-measure them if it grows a header, rather than
 # assuming the delta.
-assert_contains "$realconst_out" "scanned 5 header file(s)" \
+assert_contains "$realconst_out" "scanned 7 header file(s)" \
     "the exempt header entered the scan rather than skipping the candidate gate"
 
 # --- single-sided const on a pointer is still a banned global ---------------

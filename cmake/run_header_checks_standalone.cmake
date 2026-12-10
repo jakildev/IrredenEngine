@@ -11,8 +11,9 @@
 # Deliberately a thin shim. It delegates every actual rule to
 # run_header_convention_checks.cmake, run_metal_kernel_registry_check.cmake,
 # run_metal_scratch_consumer_check.cmake,
-# run_save_inventory_population_check.cmake, and
-# run_glsl_reserved_word_check.cmake, AND collects the same
+# run_save_inventory_population_check.cmake,
+# run_glsl_reserved_word_check.cmake, and
+# run_common_cross_domain_include_check.cmake, AND collects the same
 # file set the `header-checks` / `lint` targets collect —
 # irreden_collect_quality_files with INCLUDE_RENDER_BACKENDS, the sibling call
 # site being irreden_add_quality_targets in cmake/ir_quality_tools.cmake — so
@@ -64,3 +65,4 @@ include("${PROJECT_ROOT}/cmake/run_metal_kernel_registry_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_metal_scratch_consumer_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_save_inventory_population_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_glsl_reserved_word_check.cmake")
+include("${PROJECT_ROOT}/cmake/run_common_cross_domain_include_check.cmake")

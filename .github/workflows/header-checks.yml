@@ -39,6 +39,7 @@ on:
       - 'tools/**'
       - 'cmake/ir_quality_tools.cmake'
       - 'cmake/run_*check*.cmake'
+      - 'cmake/common_cross_domain_include_baseline.txt'
       - 'scripts/fleet/tests/test_header_checks_standalone.sh'
       - '.github/workflows/header-checks.yml'
   pull_request:
@@ -49,6 +50,7 @@ on:
       - 'tools/**'
       - 'cmake/ir_quality_tools.cmake'
       - 'cmake/run_*check*.cmake'
+      - 'cmake/common_cross_domain_include_baseline.txt'
       - 'scripts/fleet/tests/test_header_checks_standalone.sh'
       - '.github/workflows/header-checks.yml'
   workflow_dispatch:

@@ -1,0 +1,10 @@
+# Shrink-only baseline for run_common_cross_domain_include_check.cmake:
+# <repo-relative path> <count of cross-domain #include <irreden/<domain>/...> lines>.
+# A file may leave this list or lower its count, never join it or raise it.
+engine/prefabs/irreden/common/command_suite_camera.hpp 4
+engine/prefabs/irreden/common/command_suite_capture.hpp 3
+engine/prefabs/irreden/common/command_suite_registry.hpp 1
+engine/prefabs/irreden/common/rotation_mode.hpp 10
+engine/prefabs/irreden/common/save_serializers_common.hpp 3
+engine/prefabs/irreden/common/static_audit.hpp 7
+engine/prefabs/irreden/common/static_residents.hpp 6
