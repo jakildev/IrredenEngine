@@ -42,7 +42,7 @@ include order: a module includes only modules listed before it.
 
 | # | Layer | Modules | Ordered |
 |---|---|---|---|
-| 0 | foundation | `engine/profile`, `engine/utility`, `engine/math`, `engine/common` | yes |
+| 0 | foundation | `engine/platform`, `engine/profile`, `engine/utility`, `engine/math`, `engine/common` | yes |
 | 1 | kernel | `engine/time`, `engine/job`, `engine/asset`, `engine/catalog`, `engine/entity`, `engine/system` | yes |
 | 2 | service | `engine/window`, `engine/input`, `engine/audio`, `engine/render`, `engine/video`, `engine/command`, the chunk services of `engine/world` | yes |
 | 3 | prefab | every `engine/prefabs/irreden/<domain>` | no |
@@ -50,13 +50,17 @@ include order: a module includes only modules listed before it.
 | 5 | app | `creations/**`, `test`, `tools`, `engine/tools` | no |
 
 The file the lint reads, proposed at `engine/layers.json`. An override gives
-the files its globs name a module of their own:
+the files its globs name a module of their own. `engine/platform` holds no
+file until slice 18 creates it; it is listed from the first slice so that the
+moved `ir_platform.hpp` resolves to it, not to the `engine` entry of the
+composition layer, and slice 18 edits only the baseline:
 
 ```json
 {
   "layers": [
     {"name": "foundation", "ordered": true,
-     "modules": ["engine/profile", "engine/utility", "engine/math", "engine/common"]},
+     "modules": ["engine/platform", "engine/profile", "engine/utility",
+                 "engine/math", "engine/common"]},
     {"name": "kernel", "ordered": true,
      "modules": ["engine/time", "engine/job", "engine/asset", "engine/catalog",
                  "engine/entity", "engine/system"]},
@@ -329,7 +333,8 @@ What #5501 needs from this design:
 1. **The file.** A file's module is its longest matching directory entry,
    unless an override's glob names it. The lint fails an include whose target
    layer is higher, and, between modules of an ordered layer, one whose
-   target is listed later.
+   target is listed later. A listed module that matches no file yet is not
+   an error: `engine/platform` is empty until slice 18.
 2. **The overrides.** Without the glue entry the lint must either record 84
    more prefab-to-composition lines (65 into `engine/script`, 19 into
    `engine/world`) or exempt those pairs whole, which would hide the two real
@@ -402,7 +407,7 @@ preset (`docs/design/creation-harness.md:381-382`). "Build, both hosts" means
 | 15 | `IREngine::args()` declared from `ir_args.hpp`, with an override placing that header and `engine/ir_args.cpp` in foundation | mechanical, S | 1 | Build, both hosts. Include layering: lowered by 1 |
 | 16 | The three part-runtime declarations move to a header in the prefab `update` domain that `prefab_api.hpp` includes; `system_prefab_lod_parts.hpp:10` includes it instead. The bodies stay where they are | mechanical, S | 1 | Unit tests: `ctest -R 'PrefabParts\|PrefabApi'` passes its 81 tests unmodified. Include layering: lowered by 1 |
 | 17 | The two field-chunk constants move under `engine/world/include` | mechanical, S | 1 | Unit tests: `ctest -R 'FieldChunk'` passes its 14 tests. Include layering: lowered by 1 |
-| 18 | Platform split: `kIsoToScreenSign` (`engine/common/include/irreden/ir_platform.hpp:97`), the header's one use of a math type, moves into `ir_math.hpp` with its namespace; `ir_platform.hpp:4` goes; the header moves, spelling unchanged, to a new first foundation module `engine/platform` whose INTERFACE target carries the graphics-backend definition that four targets set one by one today (`engine/CMakeLists.txt:27`, `engine/render/CMakeLists.txt:74`, `engine/video/CMakeLists.txt:34`, `engine/window/CMakeLists.txt:50`) | carries risk (every target sees the Metal definition), M | 1 | Build, both hosts. Unit tests: the suites in the three test files that name `kIsoToScreenSign` pass unmodified. Render regression: `IRShapeDebug` unchanged on `macos-debug`. Include layering: the order violation is gone |
+| 18 | Platform split: `kIsoToScreenSign` (`engine/common/include/irreden/ir_platform.hpp:97`), the header's one use of a math type, moves into `ir_math.hpp` with its namespace; `ir_platform.hpp:4` goes; the header moves, spelling unchanged, to a new module `engine/platform`, which the layer file has listed first in foundation since slice 1, and whose INTERFACE target carries the graphics-backend definition that four targets set one by one today (`engine/CMakeLists.txt:27`, `engine/render/CMakeLists.txt:74`, `engine/video/CMakeLists.txt:34`, `engine/window/CMakeLists.txt:50`) | carries risk (every target sees the Metal definition), M | 1 | Build, both hosts. Unit tests: the suites in the three test files that name `kIsoToScreenSign` pass unmodified. Render regression: `IRShapeDebug` unchanged on `macos-debug`. Include layering: the moved header resolves to `engine/platform`, not to the composition entry `engine`; the `math` to `common` order pair leaves the baseline (lowered by 1) and no new pair enters, with `engine/layers.json` itself unedited |
 | 19 | The directory-scoped prefab include path (`engine/CMakeLists.txt:3-5`, `CMakeLists.txt:98`) becomes an `IrredenEnginePrefabs` INTERFACE target that only composition targets and `IrredenEngine` link. The `engine/common/include` path (`engine/CMakeLists.txt:6-8`) stays | carries risk (three hosts), S | 3 to 14 | Build on all three presets. A planted prefab include in an `engine/render` source fails to compile |
 
 Slices 3, 6, 7, 8, 15, 16 and 17 touch no file that one of the ten open pull
