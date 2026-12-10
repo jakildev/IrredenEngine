@@ -579,6 +579,18 @@ class SystemManager {
     // array END + 1.
     std::array<std::uint64_t, IRTime::END + 1> m_eventTickCounts{};
 
+    // Set once an event's pipeline listing has been logged; see
+    // `logPipelineListing`.
+    std::array<bool, IRTime::END + 1> m_pipelineListed{};
+
+    // Logs `PIPELINE <EVENT>: NAME#id NAME#id ...` in pipeline order. Called
+    // on an event's first pass, not at registration, so the
+    // `insertIntoPipeline*` / `appendToPipeline` edits a creation makes after
+    // `registerPipeline` are in the line. Ids are handed out by
+    // `m_nextSystemId++`, so they order the systems by creation.
+    // `scripts/pipeline-verify.py` parses this line.
+    void logPipelineListing(IRTime::Events event) const;
+
     // Reused scratch for filtering the due members of a multi-
     // system group on the main thread before fan-out; reserved lazily,
     // never reallocated per frame in steady state.

@@ -50,16 +50,14 @@
 #include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
 #include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_compute_light_volume.hpp>
 #include <irreden/render/systems/system_compute_sun_shadow.hpp>
 #include <irreden/render/systems/system_compute_voxel_ao.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
 #include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
@@ -446,11 +444,9 @@ void registerLuaBindings() {
                 IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
                 IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
                 IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>(),
-                IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-                IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-                IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
             }
         );
+        renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
         if (g_autoProfileFrames > 0) {
             IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_Name>(

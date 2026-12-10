@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string>
 
 namespace IRSystem {
 
@@ -17,6 +18,22 @@ struct WalkReport {
     bool reported_ = false;
 };
 thread_local WalkReport *t_walkReport = nullptr;
+
+const char *pipelineEventName(IRTime::Events event) {
+    switch (event) {
+    case IRTime::UPDATE:
+        return "UPDATE";
+    case IRTime::RENDER:
+        return "RENDER";
+    case IRTime::INPUT:
+        return "INPUT";
+    case IRTime::START:
+        return "START";
+    case IRTime::END:
+        return "END";
+    }
+    return "UNKNOWN";
+}
 
 // Installs a report for the dispatch running on this thread and restores the
 // outer one on every exit, a throwing tick included.
@@ -631,6 +648,19 @@ void SystemManager::validateAllPipelineGroups() const {
     }
 }
 
+void SystemManager::logPipelineListing(IRTime::Events event) const {
+    std::string listing;
+    for (const auto &group : m_systemPipelineGroups.at(event)) {
+        for (SystemId id : group) {
+            listing += ' ';
+            listing += getSystemName(id);
+            listing += '#';
+            listing += std::to_string(id);
+        }
+    }
+    IRE_LOG_INFO("PIPELINE {}:{}", pipelineEventName(event), listing);
+}
+
 void SystemManager::executePipeline(IRTime::Events event) {
     IREntity::flushStructuralChanges();
     auto it = m_systemPipelineGroups.find(event);
@@ -640,6 +670,10 @@ void SystemManager::executePipeline(IRTime::Events event) {
     // Bump this event's phase-tick counter once, so every cadence
     // gate in this pass compares against the same `now`.
     const std::uint64_t now = ++m_eventTickCounts[event];
+    if (!m_pipelineListed[event]) {
+        m_pipelineListed[event] = true;
+        logPipelineListing(event);
+    }
     openRoundAtPipelineStart();
     const auto &groups = it->second;
     for (std::size_t groupIndex = 0; groupIndex < groups.size(); ++groupIndex) {
