@@ -1,8 +1,7 @@
 # engine/math/ — IRMath
 
-GLM aliases, isometric projection, layout helpers, easing, color, ballistic
-physics, and random utilities. Everything here is namespace `IRMath::` and
-dependency-free beyond GLM.
+GLM aliases, isometric projection, layout, easing, color, ballistic physics, and random
+utilities, all in `IRMath::`. Depends on GLM and, via `ir_platform.hpp`, `IRPlatform::kGfx`.
 
 ## GLM alias rule
 
@@ -121,6 +120,10 @@ formulas. The convention is world→view = R\_z(−yaw), so view→world = R\_z(
 
 **Invariant.** At `visualYaw == 0` every helper collapses to its un-yawed
 equivalent and produces byte-identical results to the pre-yaw path.
+
+## Render-policy CPU mirrors
+
+`ir_math.hpp` holds CPU mirrors of render GLSL/MSL policy: `kSunDepthScale`/`unpackSunDepth` (sun-depth packing), `CameraRasterPhase` and the `cameraRaster*` functions (raster phase and snapping), `trixelCanvasBackingSize`, and per-axis store sizing and anchor (`perAxisStoreAnchor`). They live here so one implementation is shared with the tests in `test/math` (`camera_subpixel_test.cpp`, `ir_math_viewport_helpers_test.cpp`) and is named as `IRMath::` by `docs/design/per-axis-trixel-canvas-rotation.md` and `docs/design/continuous-camera-zoom.md`. New render policy belongs in `engine/render` unless it needs such a CPU mirror.
 
 ## Layout helpers
 
