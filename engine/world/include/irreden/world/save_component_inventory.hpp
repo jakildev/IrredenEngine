@@ -146,8 +146,6 @@
 #include <irreden/script/component_scene_apply_never.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
 #include <irreden/system/components/component_static.hpp>
-#include <irreden/system/components/component_system_event.hpp>
-#include <irreden/system/components/component_system_relation.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_action_animation.hpp>
 #include <irreden/update/components/component_angular_velocity.hpp>
@@ -285,7 +283,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_MidiIn)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiOut)
 
 // Class D — engine/ECS-internal plumbing (archetype walk excludes these entities)
-IR_SAVE_OPT_OUT(IRComponents::C_SystemRelation)
 IR_SAVE_OPT_OUT(IRComponents::C_IsNotPure)
 IR_SAVE_OPT_OUT(IRComponents::C_MarkedForDeletion)
 IR_SAVE_OPT_OUT(IRComponents::C_NoGlobalModifiers)
@@ -559,13 +556,9 @@ IR_SAVE_OPT_IN(IRComponents::C_SpatialQueryable, 1)
 IR_SAVE_OPT_IN(IRSystem::C_EntityHoverDetectTag, 1)
 IR_SAVE_OPT_IN(IRSystem::C_PerfStatsOverlayTag, 1)
 
-// Class D (cont.) — C_SystemEvent<TICK> represents the C_SystemEvent<…>
-// family (BEGIN_TICK/TICK/END_TICK/RELATION_TICK); the archetype walk
-// excludes system-registration entities entirely (Class D), so the other
-// three specializations are never queried by the walker and do not need
-// their own tuple entries.
+// No entity carries this tag: the scene-apply system filters on it so only
+// its begin hook runs.
 IR_SAVE_OPT_OUT(IRComponents::C_SceneApplyNever)
-IR_SAVE_OPT_OUT(IRComponents::C_SystemEvent<IRSystem::TICK>)
 
 namespace IRWorld {
 
@@ -625,7 +618,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_MidiNoteSpacing,
     IRComponents::C_MidiIn,
     IRComponents::C_MidiOut,
-    IRComponents::C_SystemRelation,
     IRComponents::C_IsNotPure,
     IRComponents::C_MarkedForDeletion,
     IRComponents::C_NoGlobalModifiers,
@@ -787,8 +779,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_SpatialQueryable,
     IRSystem::C_EntityHoverDetectTag,
     IRSystem::C_PerfStatsOverlayTag,
-    IRComponents::C_SceneApplyNever,
-    IRComponents::C_SystemEvent<IRSystem::TICK>>;
+    IRComponents::C_SceneApplyNever>;
 
 static_assert(
     detail::allExplicit<AllEngineComponents>(),

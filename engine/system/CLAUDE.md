@@ -1,8 +1,9 @@
 # engine/system/ — pipeline scheduler
 
-Systems are entities whose tick handlers run against matching archetypes. The
-built-in pipelines execute `INPUT` → `UPDATE` → `RENDER`; system order inside a
-singleton-group pipeline is declaration order.
+A system is a `SystemManager` record, indexed by its `SystemId`, whose tick
+handlers run against matching archetypes. The built-in pipelines execute
+`INPUT` → `UPDATE` → `RENDER`; system order inside a singleton-group pipeline
+is declaration order.
 
 Cross-cutting ECS rules live in
 [`CLAUDE-BASELINE.md`](../../docs/agents/CLAUDE-BASELINE.md). System-state rules
@@ -21,7 +22,7 @@ The validation index is [`VALIDATION.md`](../../docs/agents/VALIDATION.md).
 ## Registration and tick forms
 
 Prefer `registerSystem<N, Components...>` for named C++ systems. It owns one
-`System<N>` instance in the system entity's params slot and detects the required
+`System<N>` instance in the system's params slot and detects the required
 `tick` plus optional `beginTick`, `endTick`, and `relationTick` members.
 `Components...` may contain `Exclude<...>` and access-policy tags.
 
@@ -97,7 +98,7 @@ a debug assertion failure.
 
 ## Per-system parameters
 
-State belongs to the system entity and has the system's lifetime:
+State belongs to the system and has the system's lifetime:
 
 - Preferred: fields on `System<N>`, registered with
   `registerSystem<N, Components...>` and retrieved with

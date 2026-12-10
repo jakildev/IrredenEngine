@@ -135,7 +135,7 @@ forbidden.** Adding an engine component means:
   `cmake/run_save_inventory_population_check.cmake` (part of `header-checks`)
   catches a type omitted from the table entirely.
 - a templated component with several instantiations gets ONE representative
-  entry (see the comment beside `C_SystemEvent<IRSystem::TICK>` there).
+  entry (see the comment beside `C_GeometricShape<…SPHERE>` there).
 - `kSaveVersion` lives on the trait, not the struct: the snapshot serializes
   the schema `SaveSerialize<C>` defines, not the in-memory layout.
 

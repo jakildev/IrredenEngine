@@ -10,13 +10,14 @@
 #include <irreden/system/static_exclusion.hpp>
 #include <irreden/system/ir_assert_main_thread.hpp>
 
+// Not used here: system headers across the engine and its creations name
+// `C_Name` through this include.
 #include <irreden/common/components/component_name.hpp>
-#include <irreden/system/components/component_system_event.hpp>
-#include <irreden/system/components/component_system_relation.hpp>
 
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <unordered_map>
 #include <memory>
@@ -24,6 +25,7 @@
 #include <string>
 #include <list>
 #include <type_traits>
+#include <utility>
 
 using namespace IRComponents;
 
@@ -111,37 +113,36 @@ class SystemManager {
         SystemAccess accessDescriptor = {},
         IREntity::StaticGuard writeGuard = IREntity::StaticGuard::NONE
     ) {
-        m_systemNames.emplace_back(C_Name{name});
-        SystemId newSystemId = m_nextSystemId++;
-
-        insertBeginTickFunction(functionBeginTick);
-        insertTickFunction<Components...>(functionTick, extraParams, std::move(excludeArchetype));
-        insertEndTickFunction(functionEndTick);
-        insertRelationTickFunction<RelationComponents...>(functionRelationTick);
-
-        m_relations.emplace_back(C_SystemRelation{extraParams.relation_});
-        m_systemParams.emplace_back(nullptr);
-        m_timingAccum.emplace_back();
-        m_concurrency.emplace_back(concurrency);
-        m_grainSize.emplace_back(grainSize > 0 ? grainSize : 1);
-        m_systemAccess.emplace_back(accessDescriptor);
-        emplaceCadenceState(cadence, offset);
-        emplaceStaticPolicy(newSystemId, writeGuard, accessDescriptor.gatesSettled_);
-        return newSystemId;
+        SystemRecord newRecord;
+        newRecord.name_ = std::move(name);
+        newRecord.beginTick_ = wrapHook(functionBeginTick);
+        bindTick<Components...>(newRecord, functionTick, extraParams);
+        newRecord.includeArchetype_ = getArchetype<Components...>();
+        newRecord.declaredExcludeArchetype_ = std::move(excludeArchetype);
+        newRecord.endTick_ = wrapHook(functionEndTick);
+        newRecord.relationTick_ = bindRelationTick<RelationComponents...>(functionRelationTick);
+        newRecord.relation_ = extraParams.relation_;
+        newRecord.concurrency_ = concurrency;
+        newRecord.grainSize_ = grainSize;
+        newRecord.access_ = accessDescriptor;
+        newRecord.writeGuard_ = writeGuard;
+        newRecord.gatesSettled_ = accessDescriptor.gatesSettled_;
+        newRecord.cadence_ = cadence;
+        newRecord.cadenceOffset_ = offset;
+        return addSystem(std::move(newRecord));
     }
 
-    /// Per-system concurrency policy, parallel to `m_ticks`. Read by
-    /// `executeSystem` to branch between serial dispatch and the
+    /// Read by `executeSystem` to branch between serial dispatch and the
     /// `IRJob::parallelFor` worker fan-out.
     Concurrency getConcurrency(SystemId system) const {
-        return system < m_concurrency.size() ? m_concurrency[system] : Concurrency::SERIAL;
+        return record(system).concurrency_;
     }
 
     /// Per-system chunk size for `Concurrency::PARALLEL_FOR`. Tunable
     /// per-system via the trailing `grainSize` parameter to
     /// `createSystem`; defaults to `kDefaultGrainSize` (512).
     int getGrainSize(SystemId system) const {
-        return system < m_grainSize.size() ? m_grainSize[system] : kDefaultGrainSize;
+        return record(system).grainSize_;
     }
 
     /// Constexpr access descriptor recorded at registration time.
@@ -149,8 +150,7 @@ class SystemManager {
     /// populated (the entry-point wrapper in `ir_system.hpp` derives it
     /// from the tick function's signature). Empty for dynamic systems.
     const SystemAccess &getSystemAccess(SystemId system) const {
-        static const SystemAccess kEmpty{};
-        return system < m_systemAccess.size() ? m_systemAccess[system] : kEmpty;
+        return record(system).access_;
     }
 
     /// Per-system update cadence — run the system on 1-in-N phase
@@ -163,7 +163,7 @@ class SystemManager {
     /// saving is real, not an in-body early return.
     void setSystemCadence(SystemId system, std::uint32_t cadence);
     std::uint32_t getSystemCadence(SystemId system) const {
-        return system < m_cadence.size() ? m_cadence[system] : 1u;
+        return record(system).cadence_;
     }
 
     /// Initial phase stagger, `0..cadence-1`. Sibling
@@ -173,7 +173,7 @@ class SystemManager {
     /// effect as a fresh stagger from the current phase tick.
     void setSystemCadenceOffset(SystemId system, std::uint32_t offset);
     std::uint32_t getSystemCadenceOffset(SystemId system) const {
-        return system < m_cadenceOffset.size() ? m_cadenceOffset[system] : 0u;
+        return record(system).cadenceOffset_;
     }
 
     /// Phase ticks covered by the system's current / most-recent
@@ -183,7 +183,7 @@ class SystemManager {
     /// phase systems the accumulated fixed-step delta is this value times
     /// `IRTime::deltaTime(UPDATE)` (see `IRSystem::accumulatedDeltaTime`).
     std::uint64_t getAccumulatedTicks(SystemId system) const {
-        return system < m_accumulatedTicks.size() ? m_accumulatedTicks[system] : 0u;
+        return record(system).accumulatedTicks_;
     }
 
     /// Number of `executePipeline(event)` passes started so far — the clock
@@ -203,8 +203,9 @@ class SystemManager {
     }
 
     template <typename Tag> void addSystemTag(SystemId system) {
-        m_ticks[system].archetype_.insert(IREntity::getComponentType<Tag>());
-        rebuildEffectiveExclude(system);
+        SystemRecord &tagged = record(system);
+        tagged.includeArchetype_.insert(IREntity::getComponentType<Tag>());
+        rebuildEffectiveExclude(tagged);
     }
 
     /// Adds to the system's declared exclusions and rebuilds the effective
@@ -212,34 +213,18 @@ class SystemManager {
     /// into a deriving system, which then matches settling rows and joins
     /// the round; an exclusion the author declared is never dropped.
     template <typename Tag> void addSystemExcludeTag(SystemId system) {
-        m_ticks[system].declaredExcludeArchetype_.insert(IREntity::getComponentType<Tag>());
-        rebuildEffectiveExclude(system);
+        SystemRecord &tagged = record(system);
+        tagged.declaredExcludeArchetype_.insert(IREntity::getComponentType<Tag>());
+        rebuildEffectiveExclude(tagged);
     }
 
-    /// Asserts on out-of-range SystemId (debug), same as `replaceSystemBody`
-    /// — this is the guard that turns an accidental index by
-    /// `kNullSystemId` into a diagnosed failure instead of an unchecked
-    /// `std::vector::operator[]` past the end.
     template <typename Params>
     void setSystemParams(SystemId system, std::unique_ptr<Params> params) {
-        IR_ASSERT(
-            system < m_nextSystemId,
-            "setSystemParams: SystemId {} out of range (have {} systems)",
-            system,
-            m_nextSystemId
-        );
-        m_systemParams[system] = std::make_unique<ISystemParamsImpl<Params>>(std::move(params));
+        record(system).params_ = std::make_unique<ISystemParamsImpl<Params>>(std::move(params));
     }
 
-    /// Asserts on out-of-range SystemId (debug); see `setSystemParams`.
     template <typename Params> Params *getSystemParams(SystemId system) {
-        IR_ASSERT(
-            system < m_nextSystemId,
-            "getSystemParams: SystemId {} out of range (have {} systems)",
-            system,
-            m_nextSystemId
-        );
-        auto *paramsImpl = static_cast<ISystemParamsImpl<Params> *>(m_systemParams[system].get());
+        auto *paramsImpl = static_cast<ISystemParamsImpl<Params> *>(record(system).params_.get());
         return paramsImpl == nullptr ? nullptr : paramsImpl->params_.get();
     }
 
@@ -274,7 +259,7 @@ class SystemManager {
     );
 
     bool isFrameSystem(SystemId system) const {
-        return system < m_ticks.size() && m_ticks[system].frame_;
+        return record(system).frame_;
     }
 
     /// Replace the per-archetype tick body of an existing system in place.
@@ -282,9 +267,8 @@ class SystemManager {
     /// `SystemParams`, and any pipeline registrations are unchanged —
     /// only the function invoked per matched `ArchetypeNode` is swapped.
     /// In-flight entities continue using the new body on the next
-    /// pipeline tick with no special handling. Asserts on out-of-range
-    /// SystemId; the body must be non-empty (an empty `std::function`
-    /// would crash on the next dispatch).
+    /// pipeline tick with no special handling. The body must be non-empty
+    /// (an empty `std::function` would crash on the next dispatch).
     void replaceSystemBody(SystemId system, std::function<void(ArchetypeNode *)> body);
 
     void registerPipeline(IRTime::Events event, std::list<SystemId> pipeline);
@@ -372,10 +356,10 @@ class SystemManager {
     }
 
     const std::string &getSystemName(SystemId id) const {
-        return m_systemNames[id].name_;
+        return record(id).name_;
     }
     SystemId getSystemCount() const {
-        return m_nextSystemId;
+        return static_cast<SystemId>(m_records.size());
     }
 
     /// Record `name -> id` in the engine-system registry. Called by
@@ -389,7 +373,7 @@ class SystemManager {
     /// enum-aware entry points nest (`createSystem<N>` calls
     /// `System<N>::create()`, whose body often calls `registerSystem<N,
     /// ...>`), so a single registration legitimately reports itself from
-    /// both. `m_nextSystemId` is monotonic, so a genuinely duplicate
+    /// both. Ids are handed out in creation order, so a genuinely duplicate
     /// registration always carries a *different* id — which is what the
     /// assert catches. In release (assert stripped) the newest id wins, so a
     /// duplicate degrades to last-call-wins rather than to a stale mapping.
@@ -417,7 +401,7 @@ class SystemManager {
         return it == m_engineSystemIds.end() ? kNullSystemId : it->second;
     }
     const TimingAccum &getTimingAccum(SystemId id) const {
-        return m_timingAccum[id];
+        return record(id).timing_;
     }
     /// Flattened, declaration-order view of every pipeline's systems —
     /// preserved for callers that iterate pipelines for timing /
@@ -449,7 +433,7 @@ class SystemManager {
 
     /// What the author declared for `system`, without the policy's entry.
     const Archetype &getDeclaredExcludeArchetype(SystemId system) const {
-        return m_ticks[system].declaredExcludeArchetype_;
+        return record(system).declaredExcludeArchetype_;
     }
 
     /// Round counters for static residents. A round is one completed
@@ -481,14 +465,108 @@ class SystemManager {
     static void reportRowsWalked(std::uint64_t rows);
 
   private:
-    SystemId m_nextSystemId = 0;
-    std::vector<C_Name> m_systemNames;
-    std::vector<C_SystemEvent<BEGIN_TICK>> m_beginTicks;
-    std::vector<C_SystemEvent<TICK>> m_ticks;
-    std::vector<C_SystemEvent<END_TICK>> m_endTicks;
-    std::vector<C_SystemEvent<RELATION_TICK>> m_relationTicks;
-    std::vector<C_SystemRelation> m_relations;
-    std::vector<ErasedParamsPtr> m_systemParams;
+    /// Whole-node dispatch — body iterates `[0, node->length_)` internally.
+    using TickFn = std::function<void(ArchetypeNode *)>;
+    /// Main-thread binder — invoked once per dispatched archetype node to
+    /// resolve component vectors and return a worker closure that covers
+    /// `[rangeBegin, rangeEnd)` of the resolved rows.
+    using PrepareRangedTickFn = std::function<std::function<void(int, int)>(ArchetypeNode *)>;
+
+    /// Everything the manager holds for one system. A `SystemId` is the
+    /// record's index in `m_records`; `addSystem` is the only writer of a
+    /// new record and normalises it.
+    struct SystemRecord {
+        std::string name_;
+
+        /// Run once per dispatch, before / after the matched nodes. Never
+        /// empty: a system without the hook stores a no-op.
+        std::function<void()> beginTick_;
+        std::function<void()> endTick_;
+
+        /// Exactly one of the two is populated. `tick_` serves the
+        /// per-archetype batch form and dynamic systems; `prepareRangedTick_`
+        /// serves every row-iterating form, SERIAL / MAIN_THREAD and
+        /// PARALLEL_FOR alike. `executeSystem` calls the binder once per node
+        /// on the main thread: it resolves the component vectors through
+        /// `EntityManager::getComponentType<>` (a hash lookup that is not safe
+        /// under concurrent reads), and the closure it returns iterates only
+        /// captured references, so workers can run it. The registration
+        /// validator rejects PARALLEL_FOR when the binder is empty.
+        TickFn tick_;
+        PrepareRangedTickFn prepareRangedTick_;
+
+        Archetype includeArchetype_;
+        /// The filter `executeSystem` matches against: the declared
+        /// exclusions plus what the static-resident matching policy adds.
+        /// Written only by `applyStaticPolicy`.
+        Archetype excludeArchetype_;
+        /// What the author declared: the `Exclude<...>` pack or the lane's
+        /// exclude list, plus every later `addSystemExcludeTag`.
+        Archetype declaredExcludeArchetype_;
+
+        /// Runs once per related entity before the tick on its children.
+        /// Never empty.
+        std::function<void(EntityRecord)> relationTick_;
+        Relation relation_ = Relation::NONE;
+        /// A frame system matches no archetype node: only its begin and end
+        /// hooks run, once per dispatch.
+        bool frame_ = false;
+
+        ErasedParamsPtr params_;
+        TimingAccum timing_;
+
+        Concurrency concurrency_ = Concurrency::SERIAL;
+        int grainSize_ = kDefaultGrainSize;
+        /// Empty for dynamic systems.
+        SystemAccess access_;
+
+        // Static-resident matching policy inputs: the highest guard over the
+        // lane's write set, and whether the system carries GatesSettled.
+        IREntity::StaticGuard writeGuard_ = IREntity::StaticGuard::NONE;
+        bool gatesSettled_ = false;
+
+        /// Run 1-in-N phase ticks (1 = every tick).
+        std::uint32_t cadence_ = 1;
+        /// Initial phase stagger, `0..cadence_-1`.
+        std::uint32_t cadenceOffset_ = 0;
+        /// Event tick counter at the last run, seeded at pipeline-join by
+        /// `stampCadenceJoin` so the first accumulated delta measures from
+        /// the join point, not counter zero. A system never listed in a
+        /// pipeline is unreachable by `executePipeline`, so the 0 seed is
+        /// inert.
+        std::uint64_t lastRunTick_ = 0;
+        /// Phase ticks covered by the current / most-recent execution.
+        std::uint64_t accumulatedTicks_ = 0;
+        /// The event whose tick counter `lastRunTick_` is measured against,
+        /// bound at pipeline-join. A runtime re-phase
+        /// (`setSystemCadenceOffset`) must seed from this clock, not another
+        /// event's: the events advance at different rates (RENDER is
+        /// uncapped, UPDATE is fixed-step), so mixing clocks seeds
+        /// `lastRunTick_` far ahead of `now`. UPDATE is a placeholder until
+        /// the first join.
+        IRTime::Events cadenceEvent_ = IRTime::UPDATE;
+    };
+
+    std::vector<SystemRecord> m_records;
+
+    const SystemRecord &record(SystemId id) const {
+        IR_ASSERT(
+            id < m_records.size(),
+            "SystemId {} out of range (have {} systems)",
+            id,
+            m_records.size()
+        );
+        return m_records[id];
+    }
+    SystemRecord &record(SystemId id) {
+        return const_cast<SystemRecord &>(std::as_const(*this).record(id));
+    }
+
+    /// Normalises `newRecord` (grain size >= 1, cadence 0 -> 1, offset into
+    /// `0..cadence-1`), appends it, and applies the static-resident matching
+    /// policy to its declared exclusions. Both creation paths end here.
+    SystemId addSystem(SystemRecord newRecord);
+
     /// `SystemName -> SystemId` for enum-registered engine systems.
     /// Written by `recordEngineSystemId`, read by `findEngineSystem`.
     /// Owned by the manager, so it dies with the World — never cleared by
@@ -518,24 +596,9 @@ class SystemManager {
     );
 
     bool m_timingEnabled = false;
-    std::vector<TimingAccum> m_timingAccum;
 
     std::uint32_t m_nextObserverId = 1;
     std::vector<std::pair<TickObserverId, std::unique_ptr<TickObserver>>> m_observers;
-
-    // Per-system concurrency policy + grain size + access
-    // descriptor. Parallel to m_ticks; emplaced in createSystem,
-    // defaulted (SERIAL / kDefaultGrainSize / empty) for
-    // createSystemDynamic.
-    std::vector<Concurrency> m_concurrency;
-    std::vector<int> m_grainSize;
-    std::vector<SystemAccess> m_systemAccess;
-
-    // Static-resident matching policy inputs, parallel to m_ticks and
-    // recorded once at creation: the highest guard over the lane's write
-    // set, and whether the system carries GatesSettled.
-    std::vector<IREntity::StaticGuard> m_writeGuard;
-    std::vector<std::uint8_t> m_gatesSettled;
 
     // Round tracking. Main-thread state: written at pipeline start and once
     // per group after its dispatch has joined, never from a tick.
@@ -554,10 +617,12 @@ class SystemManager {
     std::size_t m_roundCursor{0};
     std::vector<SystemId> m_roundPending;
 
-    void emplaceStaticPolicy(SystemId system, IREntity::StaticGuard writeGuard, bool gatesSettled);
     // Rebuilds excludeArchetype_ from the declared set and the recorded
-    // inputs; every mutation of a system's filters goes through it.
-    void rebuildEffectiveExclude(SystemId system);
+    // inputs. A new record takes the policy alone; every later mutation of a
+    // system's filters goes through rebuildEffectiveExclude, which also
+    // abandons the open round.
+    static void applyStaticPolicy(SystemRecord &system);
+    void rebuildEffectiveExclude(SystemRecord &system);
     // A change to which systems a round covers abandons the open round.
     void abandonRound();
     void rebuildDerivingGroups();
@@ -566,30 +631,6 @@ class SystemManager {
     void advanceRoundAfterGroup(
         IRTime::Events event, std::size_t groupIndex, const SystemId *dispatched, std::size_t count
     );
-
-    // Per-system update cadence. Parallel to m_ticks; emplaced in
-    // both system-creation paths via emplaceCadenceState.
-    //   m_cadence         run 1-in-N phase ticks (1 = every tick).
-    //   m_cadenceOffset   initial phase stagger, 0..cadence-1.
-    //   m_lastRunTick     per-event tick counter at this system's last run,
-    //                     seeded at pipeline-join (stampCadenceJoin) so the
-    //                     first accumulated delta measures from the join
-    //                     point, not counter zero.
-    //   m_accumulatedTicks  phase ticks covered by the current/most-recent
-    //                     execution (getAccumulatedTicks).
-    //   m_cadenceEvent    the event whose tick counter `m_lastRunTick` is
-    //                     measured against, bound at pipeline-join
-    //                     (stampCadenceJoin). A runtime re-phase
-    //                     (setSystemCadenceOffset) must seed from this
-    //                     system's own event clock, not some other event's
-    //                     counter — the events advance at different rates
-    //                     (RENDER is uncapped, UPDATE is fixed-step), so
-    //                     mixing clocks seeds `lastRun` far ahead of `now`.
-    std::vector<std::uint32_t> m_cadence;
-    std::vector<std::uint32_t> m_cadenceOffset;
-    std::vector<std::uint64_t> m_lastRunTick;
-    std::vector<std::uint64_t> m_accumulatedTicks;
-    std::vector<IRTime::Events> m_cadenceEvent;
 
     // SystemManager-owned per-event execution counter, bumped once
     // at the top of executePipeline so every cadence gate in a pass sees
@@ -608,8 +649,8 @@ class SystemManager {
     // Logs `PIPELINE <EVENT>: NAME#id NAME#id ...` in pipeline order. Called
     // on an event's first pass, not at registration, so the
     // `insertIntoPipeline*` / `appendToPipeline` edits a creation makes after
-    // `registerPipeline` are in the line. Ids are handed out by
-    // `m_nextSystemId++`, so they order the systems by creation.
+    // `registerPipeline` are in the line. An id is the system's index in
+    // `m_records`, so ids order the systems by creation.
     // `scripts/pipeline-verify.py` parses this line.
     void logPipelineListing(IRTime::Events event) const;
 
@@ -618,21 +659,15 @@ class SystemManager {
     // never reallocated per frame in steady state.
     std::vector<SystemId> m_dueScratch;
 
-    // Emplace the four cadence vectors for a newly-created system.
-    // Called by both createSystem and createSystemDynamic to keep the
-    // parallel vectors in lockstep with m_ticks. cadence 0 -> 1; offset is
-    // clamped into [0, cadence-1].
-    void emplaceCadenceState(std::uint32_t cadence, std::uint32_t offset);
-
     // Main-thread cadence gate. Returns true and advances the
     // bookkeeping (accumulated ticks + last-run tick) when `system` is due
     // to run at phase tick `now`; returns false to skip the whole dispatch.
-    bool pollCadenceDue(SystemId system, std::uint64_t now);
+    bool pollCadenceDue(SystemRecord &system, std::uint64_t now);
 
     // Seed a system's phase when it joins `event`'s pipeline, so its
     // first accumulated delta measures from the join tick (plus its offset
-    // stagger), not from counter zero. Also records `event` into
-    // m_cadenceEvent so a later runtime re-phase (setSystemCadenceOffset)
+    // stagger), not from counter zero. Also records `event` as the
+    // system's cadenceEvent_ so a later runtime re-phase (setSystemCadenceOffset)
     // binds to the same clock.
     void stampCadenceJoin(IRTime::Events event, SystemId system);
 
@@ -643,47 +678,24 @@ class SystemManager {
     // cadence clock between two counters that advance at different rates.
     bool isStillLiveInPriorPipeline(IRTime::Events priorEvent, SystemId system) const;
 
-    // Begin tick functions happen once per system before tick function(s)
-    template <typename FunctionBeginTick>
-    void insertBeginTickFunction(FunctionBeginTick functionBeginTick) {
-        if constexpr (std::is_invocable_v<FunctionBeginTick>) {
-            m_beginTicks.emplace_back(C_SystemEvent<BEGIN_TICK>{[functionBeginTick]() {
-                functionBeginTick();
-            }});
+    // Begin / end hooks: a callable, or `nullptr` for none.
+    template <typename FunctionHook>
+    static std::function<void()> wrapHook(FunctionHook functionHook) {
+        if constexpr (std::is_invocable_v<FunctionHook>) {
+            return [functionHook]() { functionHook(); };
         } else {
-            m_beginTicks.emplace_back(C_SystemEvent<BEGIN_TICK>{[]() { return; }});
+            return []() {};
         }
     }
 
-    // Tick functions are operated on each entity in the system
-    // matching the archetype. The runtime stores one dispatch slot per
-    // system using one of two binder forms:
-    //
-    //   - `prepareRangedTick(node)` — main-thread binder. Resolves
-    //     the per-component vector refs from `node` once via
-    //     `getComponentData<>` (which touches the EntityManager's
-    //     hash map — unsafe under concurrent reads from workers),
-    //     and returns a `void(rangeBegin, rangeEnd)` worker closure
-    //     that captures those refs by value. Populated for every
-    //     signature that iterates entities row-by-row (per-component,
-    //     per-entity-id, optional-relations). `executeSystem` calls
-    //     the binder once and invokes the returned closure with
-    //     `[0, length)` for SERIAL/MAIN_THREAD, or fans the closure
-    //     out to worker chunks via `IRJob::parallelFor` for
-    //     PARALLEL_FOR. No per-node heap allocation.
-    //   - `functionTick(node)` — used ONLY by the per-archetype batch
-    //     form (`InvocableWithNodeVectors`) and dynamic systems
-    //     (`createSystemDynamic` / Lua hot-reload). Row-iterating forms
-    //     leave this empty and dispatch entirely through the binder.
-    //
-    // `Concurrency::PARALLEL_FOR` requires `prepareRangedTick` to be
-    // populated; the entry-point validator in `ir_system.hpp` rejects
-    // batch-form + PARALLEL_FOR.
+    // Fills `tick_` for the per-archetype batch form and `prepareRangedTick_`
+    // for every row-iterating form. The ranged closure captures the resolved
+    // vector refs by value, so a node dispatch allocates nothing per row.
     template <typename... Components, typename... RelationComponents, typename FunctionTick>
-    void insertTickFunction(
+    static void bindTick(
+        SystemRecord &system,
         FunctionTick functionTick,
-        RelationParams<RelationComponents...> extraParams,
-        Archetype excludeArchetype
+        RelationParams<RelationComponents...> extraParams
     ) {
         if constexpr (InvocableWithNodeVectors<FunctionTick, Components...>) {
             // Per-archetype batch form: the body sees the whole column,
@@ -703,14 +715,7 @@ class SystemManager {
                     paramTuple
                 );
             };
-            m_ticks.emplace_back(
-                C_SystemEvent<TICK>{
-                    std::function<void(ArchetypeNode *)>{std::move(perNodeFn)},
-                    std::function<std::function<void(int, int)>(ArchetypeNode *)>{},
-                    getArchetype<Components...>(),
-                    std::move(excludeArchetype)
-                }
-            );
+            system.tick_ = std::move(perNodeFn);
             return;
         } else {
 
@@ -796,62 +801,38 @@ class SystemManager {
                     static_assert(false, "Unsupported tick function signature.");
                 }
             };
-            m_ticks.emplace_back(
-                C_SystemEvent<TICK>{
-                    std::function<void(ArchetypeNode *)>{},
-                    C_SystemEvent<TICK>::PrepareRangedTickFn{std::move(prepareRangedTick)},
-                    getArchetype<Components...>(),
-                    std::move(excludeArchetype)
-                }
-            );
+            system.prepareRangedTick_ = std::move(prepareRangedTick);
         }
     }
 
-    // End tick functions happen once per system after tick function(s)
-    template <typename FunctionEndTick>
-    void insertEndTickFunction(FunctionEndTick functionEndTick) {
-        if constexpr (std::is_invocable_v<FunctionEndTick>) {
-            m_endTicks.emplace_back(C_SystemEvent<END_TICK>{[functionEndTick]() {
-                functionEndTick();
-            }});
-        } else {
-            m_endTicks.emplace_back(C_SystemEvent<END_TICK>{[]() { return; }});
-        }
-    }
-
-    // Relation tick functions execute once per related entity
-    // before the tick function on its children entities.
     template <typename... RelationComponents, typename FunctionRelationTick>
-    void insertRelationTickFunction(FunctionRelationTick functionRelationTick) {
+    static std::function<void(EntityRecord)>
+    bindRelationTick(FunctionRelationTick functionRelationTick) {
         if constexpr (std::is_invocable_v<FunctionRelationTick, RelationComponents &...>) {
-            m_relationTicks.emplace_back(
-                C_SystemEvent<RELATION_TICK>{[functionRelationTick](EntityRecord entityRecord) {
-                    auto componentsTuple = std::make_tuple(
-                        std::ref(
-                            getComponentData<RelationComponents>(
-                                entityRecord.archetypeNode
-                            )[entityRecord.row]
-                        )...
-                    );
-                    std::apply(
-                        [functionRelationTick](auto &&...components) {
-                            functionRelationTick(components...);
-                        },
-                        componentsTuple
-                    );
-                }}
-            );
+            return [functionRelationTick](EntityRecord entityRecord) {
+                auto componentsTuple = std::make_tuple(
+                    std::ref(
+                        getComponentData<RelationComponents>(
+                            entityRecord.archetypeNode
+                        )[entityRecord.row]
+                    )...
+                );
+                std::apply(
+                    [functionRelationTick](auto &&...components) {
+                        functionRelationTick(components...);
+                    },
+                    componentsTuple
+                );
+            };
         } else if constexpr (std::is_same_v<FunctionRelationTick, std::nullptr_t>) {
-            m_relationTicks.emplace_back(C_SystemEvent<RELATION_TICK>{[](EntityRecord record) {
-                return;
-            }});
+            return [](EntityRecord) {};
         } else {
             static_assert(false, "Unsupported relation tick function signature.");
         }
     }
 
-    EntityId handleRelationTick(
-        ArchetypeNode *currentNode, SystemId currentSystem, EntityId previousRelatedEntity
+    static EntityId handleRelationTick(
+        ArchetypeNode *currentNode, const SystemRecord &system, EntityId previousRelatedEntity
     );
 };
 
