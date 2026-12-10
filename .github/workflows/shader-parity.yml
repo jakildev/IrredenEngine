@@ -35,20 +35,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
 
-      # A push of several commits reaches back further than fetch-depth 2, so
-      # the previous tip is fetched by sha. A branch's first push has no
-      # previous tip (the zero sha) and is measured flat.
+      # The checkout is one commit deep, so the tree to measure against is
+      # fetched: a pull request's base branch tip, or a push's previous tip.
+      # A branch's first push has no previous tip (the zero sha) and is
+      # measured flat.
       - name: Resolve the tree to measure against
         env:
           EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
         run: |
           against=""
           if [ "$EVENT" = pull_request ]; then
-            against="HEAD^1"
+            git fetch --no-tags --depth=1 origin "$BASE_REF"
+            against="$(git rev-parse FETCH_HEAD)"
           elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
             if git fetch --no-tags --depth=1 origin "$BEFORE"; then
               against="$BEFORE"
