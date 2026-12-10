@@ -46,7 +46,7 @@ class ChunkVoxelDiskPersistence {
     /// and for editor tooling that wants to surface "where on disk
     /// does this chunk live"; callers that just want to save/load
     /// should not need it.
-    std::string chunkPath(IRPrefab::Chunk::ChunkKey key) const;
+    std::string chunkPath(Chunk::ChunkKey key) const;
 
     /// Serialize @p voxels into the chunk file under @p key. The
     /// per-chunk voxel volume is `IRConstants::kChunkSize` (cubic,
@@ -54,7 +54,7 @@ class ChunkVoxelDiskPersistence {
     /// returns `WriteFailed` with a diagnostic, leaves disk untouched).
     /// Creates any missing parent directories before writing.
     IRAsset::BinaryStatus
-    saveChunk(IRPrefab::Chunk::ChunkKey key, std::span<const IRAsset::VoxelRecord> voxels);
+    saveChunk(Chunk::ChunkKey key, std::span<const IRAsset::VoxelRecord> voxels);
 
     /// Load the chunk file under @p key. Returns `std::nullopt` when:
     /// - the file does not exist (chunk has never been saved — caller
@@ -66,12 +66,12 @@ class ChunkVoxelDiskPersistence {
     ///
     /// Save Format Extensibility Rule #5: unknown is recoverable,
     /// never fatal. The caller proceeds with an empty chunk either way.
-    std::optional<std::vector<IRAsset::VoxelRecord>> loadChunk(IRPrefab::Chunk::ChunkKey key) const;
+    std::optional<std::vector<IRAsset::VoxelRecord>> loadChunk(Chunk::ChunkKey key) const;
 
     /// True when the chunk file under @p key exists on disk. Cheap —
     /// a single `stat`-equivalent call; safe to use as a "should I
     /// load or seed?" gate.
-    bool chunkExists(IRPrefab::Chunk::ChunkKey key) const;
+    bool chunkExists(Chunk::ChunkKey key) const;
 
     const std::string &saveRoot() const {
         return m_saveRoot;

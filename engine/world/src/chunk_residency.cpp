@@ -74,7 +74,7 @@ void ChunkResidencyManager::beginFrame(IRMath::vec3 cameraWorldVoxel) {
     // Floor before cast — truncation toward zero misclassifies negative fractional
     // positions (e.g. -0.5 → 0 instead of -1). worldToChunk's floor-divide handles
     // integer voxels correctly; this seam owns the float→int step.
-    m_cameraChunk = IRPrefab::Chunk::worldToChunk(IRMath::ivec3(IRMath::floor(cameraWorldVoxel)));
+    m_cameraChunk = Chunk::worldToChunk(IRMath::ivec3(IRMath::floor(cameraWorldVoxel)));
     m_frameStats = {};
 
     const float evictThreshold = m_config.prefetchRadiusVoxels_ + m_config.hysteresisVoxels_;
@@ -85,7 +85,7 @@ void ChunkResidencyManager::beginFrame(IRMath::vec3 cameraWorldVoxel) {
             continue;
         }
 
-        auto center = IRPrefab::Chunk::chunkCenterWorld(IRPrefab::Chunk::unpack(kv.first));
+        auto center = Chunk::chunkCenterWorld(Chunk::unpack(kv.first));
         s.distanceVoxels_ = IRMath::length(cameraWorldVoxel - center);
 
         if (s.distanceVoxels_ <= m_config.viewRadiusVoxels_) {
@@ -113,7 +113,7 @@ void ChunkResidencyManager::tickPrefetch() {
                     m_cameraChunk.y + dy,
                     m_cameraChunk.z + dz
                 };
-                const auto key = IRPrefab::Chunk::pack(coord);
+                const auto key = Chunk::pack(coord);
                 const RequestPriority prio = (dx == 0 && dy == 0 && dz == 0)
                                                  ? RequestPriority::VISIBLE_RENDER
                                                  : RequestPriority::PREFETCH_RING;
@@ -121,7 +121,7 @@ void ChunkResidencyManager::tickPrefetch() {
 
                 if (auto *s = slot(key)) {
                     s->distanceVoxels_ =
-                        IRMath::length(IRPrefab::Chunk::chunkCenterWorld(coord) - m_cameraWorldVoxel);
+                        IRMath::length(Chunk::chunkCenterWorld(coord) - m_cameraWorldVoxel);
                 }
             }
         }
@@ -237,7 +237,7 @@ void ChunkResidencyManager::endFrame() {
     //    furthest-from-camera slots with LRU tie-breaking.
     if (m_slots.size() > m_config.maxResidentChunks_) {
         struct EvictCandidate {
-            IRPrefab::Chunk::ChunkKey key_;
+            Chunk::ChunkKey key_;
             float distance_;
             std::uint64_t lastTouched_;
         };
@@ -267,7 +267,7 @@ void ChunkResidencyManager::endFrame() {
     m_frameStats.residentCount_ = static_cast<unsigned int>(m_slots.size());
 }
 
-bool ChunkResidencyManager::isResident(IRPrefab::Chunk::ChunkKey key) const {
+bool ChunkResidencyManager::isResident(Chunk::ChunkKey key) const {
     auto it = m_slots.find(key);
     if (it == m_slots.end()) {
         return false;
@@ -275,7 +275,7 @@ bool ChunkResidencyManager::isResident(IRPrefab::Chunk::ChunkKey key) const {
     return it->second.state_ == ChunkResidencyState::RESIDENT;
 }
 
-const ChunkResidencySlot *ChunkResidencyManager::slot(IRPrefab::Chunk::ChunkKey key) const {
+const ChunkResidencySlot *ChunkResidencyManager::slot(Chunk::ChunkKey key) const {
     auto it = m_slots.find(key);
     if (it == m_slots.end()) {
         return nullptr;
@@ -283,7 +283,7 @@ const ChunkResidencySlot *ChunkResidencyManager::slot(IRPrefab::Chunk::ChunkKey 
     return &it->second;
 }
 
-ChunkResidencySlot *ChunkResidencyManager::slot(IRPrefab::Chunk::ChunkKey key) {
+ChunkResidencySlot *ChunkResidencyManager::slot(Chunk::ChunkKey key) {
     auto it = m_slots.find(key);
     if (it == m_slots.end()) {
         return nullptr;
@@ -291,9 +291,7 @@ ChunkResidencySlot *ChunkResidencyManager::slot(IRPrefab::Chunk::ChunkKey key) {
     return &it->second;
 }
 
-void ChunkResidencyManager::requestResident(
-    IRPrefab::Chunk::ChunkKey key, RequestPriority priority
-) {
+void ChunkResidencyManager::requestResident(Chunk::ChunkKey key, RequestPriority priority) {
     auto [it, inserted] = m_slots.try_emplace(key);
     ChunkResidencySlot &s = it->second;
     s.lastTouchedFrame_ = m_frameIndex;
@@ -362,7 +360,7 @@ void ChunkResidencyManager::completeUploadForSlot(ChunkResidencySlot &s) {
 }
 
 void ChunkResidencyManager::evictSlot(
-    std::unordered_map<IRPrefab::Chunk::ChunkKey, ChunkResidencySlot>::iterator it
+    std::unordered_map<Chunk::ChunkKey, ChunkResidencySlot>::iterator it
 ) {
     ChunkResidencySlot &s = it->second;
 
@@ -383,9 +381,7 @@ void ChunkResidencyManager::evictSlot(
     }
 }
 
-void ChunkResidencyManager::bumpPendingUploadPriority(
-    IRPrefab::Chunk::ChunkKey key, RequestPriority p
-) {
+void ChunkResidencyManager::bumpPendingUploadPriority(Chunk::ChunkKey key, RequestPriority p) {
     for (auto &pending : m_pendingUploads) {
         if (pending.key_ != key) {
             continue;
@@ -397,7 +393,7 @@ void ChunkResidencyManager::bumpPendingUploadPriority(
     }
 }
 
-void ChunkResidencyManager::requestEvict(IRPrefab::Chunk::ChunkKey key) {
+void ChunkResidencyManager::requestEvict(Chunk::ChunkKey key) {
     auto it = m_slots.find(key);
     if (it == m_slots.end()) {
         return;
@@ -444,7 +440,7 @@ void ChunkResidencyManager::flushPendingSaves() {
     }
 }
 
-void ChunkResidencyManager::markChunkDirty(IRPrefab::Chunk::ChunkKey key) {
+void ChunkResidencyManager::markChunkDirty(Chunk::ChunkKey key) {
     auto it = m_slots.find(key);
     if (it == m_slots.end()) {
         return;
@@ -452,7 +448,7 @@ void ChunkResidencyManager::markChunkDirty(IRPrefab::Chunk::ChunkKey key) {
     it->second.m_dirty = true;
 }
 
-void ChunkResidencyManager::attachEntity(IREntity::EntityId id, IRPrefab::Chunk::ChunkKey key) {
+void ChunkResidencyManager::attachEntity(IREntity::EntityId id, Chunk::ChunkKey key) {
     auto it = m_slots.find(key);
     if (it == m_slots.end()) {
         return;
@@ -468,7 +464,7 @@ void ChunkResidencyManager::attachEntity(IREntity::EntityId id, IRPrefab::Chunk:
 }
 
 void ChunkResidencyManager::migrateEntity(
-    IREntity::EntityId id, IRPrefab::Chunk::ChunkKey oldKey, IRPrefab::Chunk::ChunkKey newKey
+    IREntity::EntityId id, Chunk::ChunkKey oldKey, Chunk::ChunkKey newKey
 ) {
     if (oldKey == newKey) {
         return;

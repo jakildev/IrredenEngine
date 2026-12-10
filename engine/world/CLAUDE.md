@@ -81,7 +81,7 @@ is the resident set + per-chunk voxel sub-pool + entity manifest. **Not owned
 by `World`** — a creation that opts into streaming constructs one; a
 single-chunk creation never sees it. Config knobs, the eviction / prefetch /
 deferred-upload behavior, and `FrameStats` are documented on the header.
-Chunk-coordinate utilities: [`engine/prefabs/irreden/world/`](../prefabs/irreden/world/).
+Chunk-coordinate utilities: [`include/irreden/world/chunk_coord.hpp`](include/irreden/world/chunk_coord.hpp).
 `IRWorld::ChunkVoxelDiskPersistence` (`chunk_persistence.hpp`) saves `.vxs`
 voxel slices only; `FieldChunkDiskPersistence` stores 2D field regions
 ([`fog-of-war-world-field.md`](../../docs/design/fog-of-war-world-field.md) D4).

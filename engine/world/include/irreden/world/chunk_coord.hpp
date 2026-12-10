@@ -1,5 +1,5 @@
-#ifndef IRREDEN_PREFAB_WORLD_CHUNK_COORD_H
-#define IRREDEN_PREFAB_WORLD_CHUNK_COORD_H
+#ifndef IRREDEN_WORLD_CHUNK_COORD_H
+#define IRREDEN_WORLD_CHUNK_COORD_H
 
 // Chunk identity + addressing for the streamed world (Epic E, design at
 // docs/design/world-streaming.md §"Topic 1 — Chunk identity + addressing").
@@ -18,7 +18,7 @@
 
 #include <cstdint>
 
-namespace IRPrefab::Chunk {
+namespace IRWorld::Chunk {
 
 /// 64-bit packed chunk identifier — used as the map key for the residency
 /// set and as the on-disk filename suffix. Three int16 axes laid out as
@@ -95,6 +95,14 @@ constexpr IRMath::ivec3 unpack(ChunkKey key) {
     };
 }
 
-} // namespace IRPrefab::Chunk
+} // namespace IRWorld::Chunk
 
-#endif /* IRREDEN_PREFAB_WORLD_CHUNK_COORD_H */
+namespace IRPrefab {
+
+// DEPRECATED — use IRWorld::Chunk instead. Remove after the one-release
+// transition period.
+namespace Chunk = IRWorld::Chunk;
+
+} // namespace IRPrefab
+
+#endif /* IRREDEN_WORLD_CHUNK_COORD_H */

@@ -155,7 +155,7 @@ Before editing any of them:
   non-negative remainder, so cell `(-1, -1)` is chunk `(-1, -1)` local
   `(31, 31)`. `cell / 32` would say chunk `0` local `-1` and index a dense array
   out of bounds. Same rule the voxel-side residency helper documents at
-  `engine/prefabs/irreden/world/chunk_coord.hpp:38` (doc §D2).
+  `engine/world/include/irreden/world/chunk_coord.hpp` (doc §D2).
 - **Presence is map membership, not allocation.** `clear()` makes a field chunk
   logically *absent* (D4 then reads its cells as **occupied**) while its node
   and buffer go to a free list for reuse — that is how Pattern B and D4 coexist.

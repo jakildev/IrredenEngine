@@ -53,12 +53,12 @@ ChunkVoxelDiskPersistence::ChunkVoxelDiskPersistence(std::string saveRoot)
     : m_saveRoot{std::move(saveRoot)}
     , m_chunksDir{(std::filesystem::path{m_saveRoot} / "chunks").string()} {}
 
-std::string ChunkVoxelDiskPersistence::chunkPath(IRPrefab::Chunk::ChunkKey key) const {
-    return buildChunkPath(m_chunksDir, IRPrefab::Chunk::unpack(key));
+std::string ChunkVoxelDiskPersistence::chunkPath(Chunk::ChunkKey key) const {
+    return buildChunkPath(m_chunksDir, Chunk::unpack(key));
 }
 
 IRAsset::BinaryStatus ChunkVoxelDiskPersistence::saveChunk(
-    IRPrefab::Chunk::ChunkKey key, std::span<const IRAsset::VoxelRecord> voxels
+    Chunk::ChunkKey key, std::span<const IRAsset::VoxelRecord> voxels
 ) {
     if (static_cast<int>(voxels.size()) != kChunkVolume) {
         std::ostringstream oss;
@@ -68,7 +68,7 @@ IRAsset::BinaryStatus ChunkVoxelDiskPersistence::saveChunk(
         return IRAsset::BinaryStatus::error(IRAsset::BinaryIOError::WriteFailed, oss.str());
     }
 
-    auto chunkCoord = IRPrefab::Chunk::unpack(key);
+    auto chunkCoord = Chunk::unpack(key);
     const auto chunkFilePath = buildChunkPath(m_chunksDir, chunkCoord);
     const auto leafDir = std::filesystem::path{chunkFilePath}.parent_path().string();
     std::error_code ec;
@@ -81,7 +81,7 @@ IRAsset::BinaryStatus ChunkVoxelDiskPersistence::saveChunk(
         return IRAsset::BinaryStatus::error(IRAsset::BinaryIOError::OpenFailed, msg);
     }
 
-    auto origin = IRPrefab::Chunk::chunkOriginVoxel(chunkCoord);
+    auto origin = Chunk::chunkOriginVoxel(chunkCoord);
 
     IRAsset::DenseVoxelSet dense;
     dense.boundsMin_ = origin;
@@ -92,7 +92,7 @@ IRAsset::BinaryStatus ChunkVoxelDiskPersistence::saveChunk(
 }
 
 std::optional<std::vector<IRAsset::VoxelRecord>>
-ChunkVoxelDiskPersistence::loadChunk(IRPrefab::Chunk::ChunkKey key) const {
+ChunkVoxelDiskPersistence::loadChunk(Chunk::ChunkKey key) const {
     const std::string path = chunkPath(key);
 
     std::error_code ec;
@@ -125,7 +125,7 @@ ChunkVoxelDiskPersistence::loadChunk(IRPrefab::Chunk::ChunkKey key) const {
     return std::move(dense.voxels_);
 }
 
-bool ChunkVoxelDiskPersistence::chunkExists(IRPrefab::Chunk::ChunkKey key) const {
+bool ChunkVoxelDiskPersistence::chunkExists(Chunk::ChunkKey key) const {
     std::error_code ec;
     return std::filesystem::exists(chunkPath(key), ec) && !ec;
 }

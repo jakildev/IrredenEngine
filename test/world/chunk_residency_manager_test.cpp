@@ -7,12 +7,12 @@
 
 namespace {
 
-using IRPrefab::Chunk::ChunkKey;
-using IRPrefab::Chunk::pack;
 using IRWorld::ChunkResidencyManager;
 using IRWorld::ChunkResidencySlot;
 using IRWorld::ChunkResidencyState;
 using IRWorld::RequestPriority;
+using IRWorld::Chunk::ChunkKey;
+using IRWorld::Chunk::pack;
 
 TEST(ChunkResidencyManagerTest, EmptyManagerHasNoChunksOrEntities) {
     ChunkResidencyManager mgr;
@@ -774,7 +774,7 @@ TEST(ChunkUploadBudgetTest, BudgetGateLimitsChunksPerFlush) {
 
 TEST(ChunkUploadBudgetTest, VisibleRenderDrainedBeforePrefetchRing) {
     int callCount = 0;
-    std::vector<IRPrefab::Chunk::ChunkKey> processOrder;
+    std::vector<IRWorld::Chunk::ChunkKey> processOrder;
     ChunkResidencyManager::Config cfg;
     cfg.deferredUpload_ = true;
     cfg.voxelsPerChunk_ = 4096;
@@ -968,8 +968,8 @@ TEST(ChunkUploadBudgetTest, LowLodIterationCoversOnlyNonResidentSlots) {
     EXPECT_TRUE(mgr.isResident(residentKey));
     EXPECT_FALSE(mgr.isResident(pendingKey));
 
-    std::vector<IRPrefab::Chunk::ChunkKey> visited;
-    mgr.forEachLowLodSlot([&](IRPrefab::Chunk::ChunkKey k, const ChunkResidencySlot &) {
+    std::vector<IRWorld::Chunk::ChunkKey> visited;
+    mgr.forEachLowLodSlot([&](IRWorld::Chunk::ChunkKey k, const ChunkResidencySlot &) {
         visited.push_back(k);
     });
     ASSERT_EQ(visited.size(), 1u);
@@ -991,7 +991,7 @@ TEST(ChunkUploadBudgetTest, TickPrefetchUnderBudgetEnqueuesAllStaysLoading) {
     EXPECT_EQ(mgr.pendingUploadCount(), 27u);
     // None are RESIDENT yet — all are LOADING (low-LOD billboards).
     std::size_t lowLodCount = 0;
-    mgr.forEachLowLodSlot([&](IRPrefab::Chunk::ChunkKey, const ChunkResidencySlot &) {
+    mgr.forEachLowLodSlot([&](IRWorld::Chunk::ChunkKey, const ChunkResidencySlot &) {
         ++lowLodCount;
     });
     EXPECT_EQ(lowLodCount, 27u);

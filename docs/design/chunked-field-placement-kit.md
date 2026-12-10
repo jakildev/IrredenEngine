@@ -61,7 +61,7 @@ swept, with a live positive control) at 2026-09-10:
   primitive* over a grid; it takes no occupancy input and computes no distance
   transform. Its shape (plain types, free function, caller-owned output span) is
   nonetheless the API precedent this kit follows (D8).
-- **`IRPrefab::Chunk`** (`engine/prefabs/irreden/world/chunk_coord.hpp`) and
+- **`IRWorld::Chunk`** (`engine/world/include/irreden/world/chunk_coord.hpp`) and
   **`IRWorld::ChunkResidencyManager`** (`engine/world/include/irreden/world/chunk_residency.hpp`)
   — voxel-space chunk identity and the streaming resident-set. See
   "Relationship to residency chunks".
@@ -137,7 +137,7 @@ negative one, which is why C2 asserts the truncating form *differs* rather than
 only asserting the shift form's results.
 
 The voxel-side residency helper documents this same requirement —
-`engine/prefabs/irreden/world/chunk_coord.hpp:38`, "for negative numerators we
+`engine/world/include/irreden/world/chunk_coord.hpp`, "for negative numerators we
 need floor (toward -infinity) so a world voxel at -1 lands in chunk -1, not
 chunk 0" — and reaches it with an explicit correcting divide. The rule is
 identical; only the spelling differs. Both must agree, because a caller
@@ -232,7 +232,7 @@ The three existing packings, for the reader who wonders why not one of them:
 
 | Packing | Layout | Why not reusable here |
 |---|---|---|
-| `IRPrefab::Chunk::pack` (`chunk_coord.hpp:82`) | three int16 axes, 16-bit strides | 3D; bakes the 32-voxel lattice into chunk identity; wraps past ±32768 |
+| `IRWorld::Chunk::pack` (`chunk_coord.hpp`) | three int16 axes, 16-bit strides | 3D; bakes the 32-voxel lattice into chunk identity; wraps past ±32768 |
 | `SpatialGrid::cellKey` (`spatial_grid.hpp:153`) | three raw 21-bit axes | 3D; folds (wraps) out of range — safe there only because a geometric filter re-rejects, which a field lookup has no equivalent of |
 | `IRPrefab::Voxel::detail::packCellKey` (`face_occupancy.hpp:24`) | three biased 21-bit axes | 3D; file-private detail of the face-occupancy pass |
 
@@ -938,7 +938,7 @@ has to reverse-engineer it:
 | Symbol | `IRConstants::kChunkSize` (`ir_constants.hpp:20`) | `kFieldChunkEdge` | `IRRender::kVoxelChunkSize` (`ir_render_types.hpp:1690`) |
 | Value | `32³` | `32²` | `256` |
 | Tiles | **voxel** space (3D) | **cell** space (2D) | nothing spatial — a GPU dispatch/pool bucket |
-| Key | `IRPrefab::Chunk::ChunkKey` (3× int16) | `FieldChunkKey` (2× int32) | n/a |
+| Key | `IRWorld::Chunk::ChunkKey` (3× int16) | `FieldChunkKey` (2× int32) | n/a |
 | Owner | `ChunkResidencyManager` | the `PlacementField` itself | the voxel pool |
 
 - **Field chunks and residency chunks coincide only** when a creation defines
@@ -1158,7 +1158,7 @@ Cross-cutting, for any reviewer of C2–C5:
 - O'Neill, *PCG: A Family of Better Random Number Generators* (2014) — D7.
 - In-tree: `engine/prefabs/irreden/spatial/spatial_grid.hpp` (allocation Pattern
   B, the composing sibling), `engine/math/include/irreden/math/sdf.hpp:182`
-  (API-shape precedent), `engine/prefabs/irreden/world/chunk_coord.hpp`,
+  (API-shape precedent), `engine/world/include/irreden/world/chunk_coord.hpp`,
   `engine/world/include/irreden/world/chunk_residency.hpp`,
   `engine/prefabs/irreden/voxel/components/component_voxel_pool.hpp:28`
   (per-chunk-summary-behind-a-dirty-flag precedent).

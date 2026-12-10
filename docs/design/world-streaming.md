@@ -83,10 +83,10 @@ A chunk is identified by its **chunk-coord** `ivec3 c`. The chunk
 occupies the world-space half-open cube
 `[c * kChunkSize, (c + 1) * kChunkSize)`. Conversion utilities live
 in a new free-function header at
-`engine/prefabs/irreden/world/chunk_coord.hpp`:
+`engine/world/include/irreden/world/chunk_coord.hpp`:
 
 ```cpp
-namespace IRPrefab::Chunk {
+namespace IRWorld::Chunk {
 
 // Floor toward -infinity so negative coords (e.g. -1.5) land in
 // chunk -1, not 0. ivec3 conversion truncates toward zero, which
@@ -101,7 +101,7 @@ using ChunkKey = std::uint64_t;
 constexpr ChunkKey pack(ivec3 chunkCoord);
 constexpr ivec3 unpack(ChunkKey key);
 
-} // namespace IRPrefab::Chunk
+} // namespace IRWorld::Chunk
 ```
 
 Three concrete reasons for the `int16`-per-axis pack:
@@ -942,7 +942,7 @@ Maps the issue's acceptance criteria to sections above:
 ## Follow-up tasks this design unblocks
 
 E1 — chunk identity + residency manager skeleton (`engine/world/
-chunk_residency.{hpp,cpp}` + `engine/prefabs/irreden/world/
+chunk_residency.{hpp,cpp}` + `engine/world/include/irreden/world/
 chunk_coord.hpp` + `C_ChunkMembership` component). Opus.
 
 E2 — prefetch policy + camera-anchored radius + visibility priority

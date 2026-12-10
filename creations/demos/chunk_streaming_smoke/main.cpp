@@ -131,7 +131,7 @@ void runChunkSmokeTest() {
     IRWorld::ChunkResidencyManager mgr(std::move(cfg));
 
     // --- Test 1: color round-trip ---
-    auto originKey = IRPrefab::Chunk::pack(IRMath::ivec3{0, 0, 0});
+    auto originKey = IRWorld::Chunk::pack(IRMath::ivec3{0, 0, 0});
     mgr.requestResident(originKey, IRWorld::RequestPriority::FORCED);
 
     auto *slot = mgr.slot(originKey);
@@ -194,7 +194,7 @@ void runChunkSmokeTest() {
     }
 
     // --- Test 2: clean (non-dirty) chunk must not produce a file ---
-    auto cleanKey = IRPrefab::Chunk::pack(IRMath::ivec3{99, 99, 99});
+    auto cleanKey = IRWorld::Chunk::pack(IRMath::ivec3{99, 99, 99});
     IR_ASSERT(
         !persistence.chunkExists(cleanKey),
         "Pre-condition: clean chunk coord should have no file"

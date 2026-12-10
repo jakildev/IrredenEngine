@@ -17,11 +17,11 @@ namespace {
 
 using IRComponents::C_ChunkMembership;
 using IRComponents::C_WorldTransform;
-using IRPrefab::Chunk::ChunkKey;
-using IRPrefab::Chunk::chunkOriginVoxel;
-using IRPrefab::Chunk::pack;
 using IRWorld::ChunkResidencyManager;
 using IRWorld::RequestPriority;
+using IRWorld::Chunk::ChunkKey;
+using IRWorld::Chunk::chunkOriginVoxel;
+using IRWorld::Chunk::pack;
 
 class ChunkMembershipMigrationTest : public testing::Test {
   protected:
