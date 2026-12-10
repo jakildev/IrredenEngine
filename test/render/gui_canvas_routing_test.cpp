@@ -21,6 +21,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/gui_canvas.hpp>
+#include <irreden/render/layout.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 
 namespace {
@@ -54,6 +55,16 @@ TEST_F(GuiCanvasRoutingTest, GatherKeepsTheCanvasWhenTheScreenPassIsNotRegistere
 
     IRPrefab::GuiCanvas::setPixelated(true);
     EXPECT_FALSE(IRPrefab::GuiCanvas::compositesOnScreen());
+}
+
+TEST_F(GuiCanvasRoutingTest, HeadlessGuiLookupReturnsZero) {
+    ASSERT_EQ(IRRender::g_renderManager, nullptr)
+        << "fixture precondition: no render manager owns a GUI canvas";
+
+    EXPECT_EQ(IRPrefab::GuiCanvas::texturesOrNull(), nullptr);
+    EXPECT_EQ(IRPrefab::GuiCanvas::size(), IRMath::ivec2(0));
+    EXPECT_EQ(IRPrefab::Layout::guiCanvasSize(), IRMath::ivec2(0));
+    EXPECT_EQ(IRPrefab::Layout::mousePositionInGuiTrixels(), IRMath::vec2(0.0f));
 }
 
 TEST_F(GuiCanvasRoutingTest, RegisteredScreenPassTakesTheCanvasOffTheGather) {

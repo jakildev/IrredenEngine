@@ -38,6 +38,7 @@
 #include <irreden/render/commands/command_toggle_settings_menu.hpp>
 #include <irreden/render/components/component_settings_menu.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
+#include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/text_metrics.hpp>
@@ -199,12 +200,10 @@ inline GuiRect rowLabelRect(int index) {
     if (label == IREntity::kNullEntity) {
         return {};
     }
-    const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-    if (guiCanvas == IREntity::kNullEntity) {
+    const IRMath::ivec2 canvasSize = IRPrefab::GuiCanvas::size();
+    if (canvasSize == IRMath::ivec2(0)) {
         return {};
     }
-    const IRMath::ivec2 canvasSize =
-        IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas).size_;
     const IRMath::ivec2 pos = IREntity::getComponent<IRComponents::C_GuiPosition>(label).pos_;
     const std::string &text = IREntity::getComponent<IRComponents::C_WidgetLabel>(label).text_;
     return {

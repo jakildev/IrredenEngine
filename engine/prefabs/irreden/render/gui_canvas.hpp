@@ -2,9 +2,12 @@
 #define GUI_CANVAS_H
 
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_math.hpp>
+#include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
 
 #include <irreden/render/components/component_gui_canvas_display.hpp>
+#include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
 namespace IRPrefab::GuiCanvas {
 
@@ -43,6 +46,24 @@ inline bool isPixelated() {
 inline bool compositesOnScreen() {
     return !isPixelated() &&
            IRSystem::findSystem(IRSystem::GUI_CANVAS_TO_SCREEN) != IRSystem::kNullSystemId;
+}
+
+inline IRComponents::C_TriangleCanvasTextures *texturesOrNull() {
+    if (IRRender::g_renderManager == nullptr) {
+        return nullptr;
+    }
+    const IREntity::EntityId canvas = IRRender::getCanvas("gui");
+    if (canvas == IREntity::kNullEntity) {
+        return nullptr;
+    }
+    const auto textures =
+        IREntity::getComponentOptional<IRComponents::C_TriangleCanvasTextures>(canvas);
+    return textures.has_value() ? *textures : nullptr;
+}
+
+inline IRMath::ivec2 size() {
+    const auto *textures = texturesOrNull();
+    return textures == nullptr ? IRMath::ivec2(0) : textures->size_;
 }
 
 } // namespace IRPrefab::GuiCanvas
