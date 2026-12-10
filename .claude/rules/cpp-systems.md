@@ -102,5 +102,5 @@ Don't add new violations. Path relative to `engine/prefabs/irreden/`.
 
 Not deviations (allowed scratch, listed so a sweep doesn't re-flag them):
 `render/systems/system_shapes_to_trixel.hpp` (`buildAndUploadTileDescriptors`) and
-`render/voxel_pool_upload.hpp` (`buildChunkVisibilityMask`) — `static thread_local`
+`render/systems/system_voxel_to_trixel.hpp` (`buildChunkVisibilityMask`) — `static thread_local`
 buffers reset on entry.
