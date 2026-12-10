@@ -39,6 +39,7 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -750,6 +751,7 @@ constexpr IRVideo::AutoScreenshotShot kImageRotationSampleShots[] = {
 // Lua state, which the binding registration in main() hands over at init.
 std::string g_loadPrefabPath;
 IRScript::LuaScript *g_prefabLua = nullptr;
+IRScript::LuaScript *g_settingsLua = nullptr;
 std::vector<IRVideo::AutoScreenshotShot> g_loadPrefabShots;
 std::vector<std::array<char, 40>> g_loadPrefabShotLabels;
 // cursor-latch runs the same poses through the GUI-test cycler; its shots wrap
@@ -2301,6 +2303,8 @@ int main(int argc, char **argv) {
     }
 
     IREngine::registerLuaBindings([](IRScript::LuaScript &lua) {
+        lua.bindLuaSettings();
+        g_settingsLua = &lua;
         if (IREngine::args().wasProvided("--load-prefab") || g_lodScene) {
             lua.bindLuaDrivenEcs();
             // The engine components a manifest's `components` may name.
@@ -2495,6 +2499,7 @@ constexpr int kRotationPivotSettingIndex = 0;
 constexpr int kDebugOverlaySettingIndex = 1;
 constexpr int kCheckerboardSettingIndex = 3;
 constexpr int kPauseSettingIndex = 4;
+constexpr int kLuaSettingIndex = 5;
 
 // Enum-row values the two dropdown shots drive to. Both start at the engine
 // default and move off it, so each assertion is a positive fire rather than a
@@ -2538,6 +2543,7 @@ ClickTriple g_pauseOffClick;
 // the scene behind the open menu, so the frame pairs against settings_menu_open
 // at identical framing.
 ClickTriple g_checkerboardOnClick;
+ClickTriple g_luaSettingOnClick;
 // An ENUM row takes two clicks — one on the header to expand, one on the item.
 ClickTriple g_pivotExpandClick;
 ClickTriple g_pivotItemClick;
@@ -2587,6 +2593,7 @@ void fillClickTargets() {
     g_checkerboardOnClick.aimAt(
         IRPrefab::SettingsMenu::rowWidgetScreenPx(kCheckerboardSettingIndex)
     );
+    g_luaSettingOnClick.aimAt(IRPrefab::SettingsMenu::rowWidgetScreenPx(kLuaSettingIndex));
     g_pivotExpandClick.aimAt(IRPrefab::SettingsMenu::rowWidgetScreenPx(kRotationPivotSettingIndex));
     g_overlayExpandClick.aimAt(
         IRPrefab::SettingsMenu::rowWidgetScreenPx(kDebugOverlaySettingIndex)
@@ -3390,6 +3397,7 @@ constexpr IRVideo::GuiTestShot kHelpOverlayGuiShots[] = {
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_pause_on"}, g_pauseOnClick.events_, 3},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_pause_off"}, g_pauseOffClick.events_, 3},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_checkerboard_on"}, g_checkerboardOnClick.events_, 3},
+    {{4.0f, vec2(0.0f), 0.0f, "settings_menu_lua_setting_on"}, g_luaSettingOnClick.events_, 3},
     // Pivot A/B: `_before` is the CAMERA_CENTER reference at the pose the
     // `_origin` capture repeats, both with the dropdown collapsed, so the only
     // difference between the two frames is the mode the click wrote.
@@ -3858,6 +3866,18 @@ const IRPrefab::GuiTest::Assertion kMenuCheckerboardOnAssertions[] = {
     ),
 };
 
+bool luaSettingPredicate(const void *context, std::string &actual) {
+    const bool expected = *static_cast<const bool *>(context);
+    const bool value =
+        g_settingsLua != nullptr && g_settingsLua->lua()["shapeDebugLuaSetting"].get_or(false);
+    actual = value ? "enabled" : "disabled";
+    return value == expected;
+}
+
+const IRPrefab::GuiTest::Assertion kMenuLuaSettingOnAssertions[] = {
+    IRPrefab::GuiTest::predicate(&luaSettingPredicate, &kExpectVisible, "lua_setting_toggled"),
+};
+
 const IRPrefab::GuiTest::Assertion kMenuClosedAssertions[] = {
     IRPrefab::GuiTest::predicate(&settingsMenuOpenPredicate, &kExpectHidden, "menu_closed"),
     IRPrefab::GuiTest::predicate(&settingsMenuRowsPredicate, &kExpectHidden, "rows_destroyed"),
@@ -4035,6 +4055,7 @@ const ShotAssertions kShotAssertions[] = {
     shotAssertions(kMenuPauseOnAssertions),
     shotAssertions(kMenuPauseOffAssertions),
     shotAssertions(kMenuCheckerboardOnAssertions),
+    shotAssertions(kMenuLuaSettingOnAssertions),
     shotAssertions(kMenuPivotBeforeAssertions),
     shotAssertions(kMenuPivotExpandAssertions),
     shotAssertions(kMenuPivotOriginAssertions),
@@ -4082,7 +4103,7 @@ static_assert(
 // instead, through the same `GuiTest::evaluate` emitter the capture path uses —
 // gui-verify.py parses one format, and a second emitter is one drift away from
 // being unparseable.
-constexpr int kMenuQuitShotIndex = kMenuOpenShotIndex + 14;
+constexpr int kMenuQuitShotIndex = kMenuOpenShotIndex + 15;
 static_assert(
     kMenuQuitShotIndex == kNumHelpOverlayGuiShots - 1,
     "the QUIT shot ends the run — a shot appended after it would never execute"
@@ -5735,6 +5756,26 @@ void registerDemoSettings() {
             IRSim::pause();
         }
     );
+    if (g_settingsLua == nullptr) {
+        throw std::logic_error("IRShapeDebug Lua settings binding was not installed");
+    }
+    auto luaSetting = g_settingsLua->lua().safe_script(
+        R"lua(
+        shapeDebugLuaSetting = false
+        IRSettings.registerBool(
+            'LUA SETTING',
+            function() return shapeDebugLuaSetting end,
+            function(value) shapeDebugLuaSetting = value end
+        )
+    )lua",
+        sol::script_pass_on_error
+    );
+    if (!luaSetting.valid()) {
+        throw std::runtime_error(
+            std::string{"IRShapeDebug Lua setting registration failed: "} +
+            sol::error{luaSetting}.what()
+        );
+    }
 }
 
 void applyCheckerboard(C_VoxelSetNew &voxelSet, Color baseColor) {

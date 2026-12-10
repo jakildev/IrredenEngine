@@ -134,6 +134,10 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
 ## Engine service bindings
 
 - `bindLuaUndo()` installs opt-in `IRUndo`; its singleton owns the Lua closures and dies before the VM.
+- `bindLuaSettings()` installs opt-in `IRSettings` over the world-scoped settings
+  registry. BOOL values are booleans, ENUM values are zero-based indices, and
+  FLOAT values are numbers. Lua callbacks live in the registry entries, so the
+  registry must be destroyed before the owning `LuaScript` closes.
 
 ### IRAsset and voxel authoring
 

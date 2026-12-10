@@ -29,7 +29,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -74,6 +76,90 @@ struct SettingEntry {
 // together.
 struct C_SettingsRegistry {
     std::vector<SettingEntry> settings_;
+
+    void registerSetting(SettingEntry entry) {
+        if (callbackDepth_ != 0) {
+            throw std::logic_error("settings cannot be registered from a getter or setter");
+        }
+        if (entry.name_.empty()) {
+            throw std::invalid_argument("setting name cannot be empty");
+        }
+        if (find(entry.name_) != nullptr) {
+            throw std::invalid_argument("duplicate setting name: " + entry.name_);
+        }
+        settings_.push_back(std::move(entry));
+    }
+
+    const SettingEntry *find(std::string_view name) const {
+        for (const SettingEntry &entry : settings_) {
+            if (entry.name_ == name) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    SettingEntry *find(std::string_view name) {
+        for (SettingEntry &entry : settings_) {
+            if (entry.name_ == name) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    float get(std::size_t index) {
+        SettingEntry &entry = settings_.at(index);
+        if (!entry.get_) {
+            return 0.0f;
+        }
+        CallbackScope scope{*this};
+        return entry.get_();
+    }
+
+    float get(std::string_view name) {
+        const std::size_t index = requireIndex(name);
+        return get(index);
+    }
+
+    void set(std::size_t index, float value) {
+        SettingEntry &entry = settings_.at(index);
+        if (!entry.set_) {
+            return;
+        }
+        CallbackScope scope{*this};
+        entry.set_(value);
+    }
+
+    void set(std::string_view name, float value) {
+        const std::size_t index = requireIndex(name);
+        set(index, value);
+    }
+
+  private:
+    struct CallbackScope {
+        explicit CallbackScope(C_SettingsRegistry &registry)
+            : registry_{registry} {
+            ++registry_.callbackDepth_;
+        }
+
+        ~CallbackScope() {
+            --registry_.callbackDepth_;
+        }
+
+        C_SettingsRegistry &registry_;
+    };
+
+    std::size_t requireIndex(std::string_view name) const {
+        for (std::size_t i = 0; i < settings_.size(); ++i) {
+            if (settings_[i].name_ == name) {
+                return i;
+            }
+        }
+        throw std::out_of_range("unknown setting: " + std::string{name});
+    }
+
+    int callbackDepth_ = 0;
 };
 
 } // namespace IRComponents
@@ -100,7 +186,7 @@ registerBool(std::string name, std::function<bool()> get, std::function<void(boo
     entry.kind_ = IRComponents::SettingEntry::Kind::BOOL;
     entry.get_ = [get = std::move(get)] { return get() ? 1.0f : 0.0f; };
     entry.set_ = [set = std::move(set)](float value) { set(value != 0.0f); };
-    registry().settings_.push_back(std::move(entry));
+    registry().registerSetting(std::move(entry));
 }
 
 /// Registers a dropdown-backed enumerated setting. @p labels is indexed by the
@@ -119,7 +205,7 @@ inline void registerEnum(
     entry.enumLabels_ = std::move(labels);
     entry.get_ = [get = std::move(get)] { return static_cast<float>(get()); };
     entry.set_ = [set = std::move(set)](float value) { set(static_cast<int>(value)); };
-    registry().settings_.push_back(std::move(entry));
+    registry().registerSetting(std::move(entry));
 }
 
 /// Registers a slider-backed continuous setting over [@p min, @p max].
@@ -137,7 +223,7 @@ inline void registerFloat(
     entry.max_ = max;
     entry.get_ = std::move(get);
     entry.set_ = std::move(set);
-    registry().settings_.push_back(std::move(entry));
+    registry().registerSetting(std::move(entry));
 }
 
 } // namespace IRPrefab::Settings
