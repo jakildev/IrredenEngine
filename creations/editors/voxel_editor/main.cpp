@@ -1,3 +1,4 @@
+#include "editor_state.hpp"
 #include "editor_widget_geometry.hpp"
 #include <irreden/ir_platform.hpp>
 #include <irreden/ir_engine.hpp>
@@ -218,14 +219,6 @@ using namespace IRMath;
 
 namespace IRVoxelEditor {
 
-// Scene + palette config, kept as named constants so the editor never
-// inlines a hardcoded dimension: the size is configurable per scene.
-//
-// Scripted scenes use a 16³ fixture. In interactive sessions the initial canvas
-// has a wider floor. Loaded voxel documents and explicit sizes keep their extents.
-constexpr ivec3 kDefaultEditableSceneSize{16, 16, 16};
-ivec3 g_editableSceneSize = kDefaultEditableSceneSize;
-vec3 g_editableSceneOrigin = deriveSceneOrigin(kDefaultEditableSceneSize);
 // Per-bone display colors for the bone selector panel.
 // Index 0 = identity / unrigged (neutral gray). Indices 1..7 cycle through
 // distinct hues so painted bone assignments read clearly against each other.
@@ -241,146 +234,11 @@ constexpr Color kBoneColors[kBoneSwatchCount] = {
     Color{60, 200, 220, 255},
 };
 
-// Per-stroke undo record. One record per click — each single-voxel
-// place/erase event commits one record — but the unit is a stroke so
-// drag-paint can fold many edits into one record without rewiring undo
-// replay.
-struct UndoEdit {
-    IREntity::EntityId voxelSet_;
-    ivec3 localIdx_;
-    C_Voxel before_;
-    C_Voxel after_;
-};
-
 // Reserve capacity for the per-stroke edits vector at stroke-begin so
 // the per-voxel write hot path doesn't allocate. The brush is
 // single-voxel; the reserve is a high-water-mark sized for a drag-paint
 // stroke.
 constexpr std::size_t kUndoStrokeReserve = 1024;
-
-// Module-level state captured into systems via SystemParams. Holds the
-// palette swatch entity ids (built at init), the active swatch index
-// (driven by swatch clicks), the editable voxel set's entity id, the
-// frame-local undo contexts and the in-flight stroke buffer.
-enum class Workspace { SCULPT, ASSEMBLE, GENERATE, ANIMATE, ALL };
-
-struct WorkspaceMember {
-    unsigned mask_ = 0;
-    bool hidden_ = false;
-    bool visibleBeforeHide_ = true;
-};
-
-struct EditorState {
-    NavigationPreferences navigation_;
-    float homeZoom_ = 4.0f;
-    float scrollZoomRate_ = 0.125f;
-    int profileFrames_ = 0;
-    int profileFramesSeen_ = 0;
-    float profileYawDegrees_ = 30.0f;
-    float profileZoom_ = 4.0f;
-    bool profileFailed_ = false;
-    bool shadowRotationSeeded_ = false;
-    AuthoredVoxelFingerprint shadowRotationFingerprint_;
-    ScreenAlignmentProbe alignmentProbe_;
-    ClickOrbitProbe clickOrbit_;
-    int cameraGestureShot_ = -1;
-    AuthoredVoxelFingerprint cameraGestureBaseline_;
-    AuthoredVoxelFingerprint cameraGestureHeld_;
-    AuthoredVoxelFingerprint cameraGestureExpected_;
-    int spatialShot_ = -1;
-    AuthoredVoxelFingerprint spatialFingerprint_;
-    vec3 spatialAnchor_{0};
-    vec2 spatialAnchorWindow_{0};
-    vec2 spatialAnchorRasterCorrection_{0};
-    int spatialPrepareFrames_ = 0;
-    vec2 spatialCamera_{0};
-    bool cameraGestureHistory_ = false;
-    IREntity::EntityId regionForeign_ = IREntity::kNullEntity;
-    AuthoredVoxelFingerprint regionForeignFingerprint_;
-    int alignmentShot_ = -1;
-    unsigned alignmentSamplesSeen_ = 0;
-    bool alignmentSamplesMatch_ = true;
-    std::vector<std::uint8_t> alignmentPixels_;
-    IRPrefab::DepthTestedPrimitives authoringPrimitives_;
-    std::vector<IRPrefab::WorldPrimitiveVertex> authoringLines_;
-    std::vector<IRPrefab::WorldPrimitiveVertex> authoringTriangles_;
-    DocumentLifecycle document_;
-    DocumentPanel documentPanel_;
-    EditorShortcutHints shortcutHints_;
-    EditorHelpGuard helpGuard_;
-    EditorActionsGuard actionsGuard_;
-    bool documentsEnabled_ = false;
-    bool documentCloseApproved_ = false;
-    bool documentEscapeHandled_ = false;
-    std::optional<DocumentLocation> overwriteTarget_;
-    std::unordered_map<IREntity::EntityId, bool> documentDisabledWidgets_;
-    MotionPreview motionPreview_;
-    MotionPreviewPanel motionPanel_;
-    EditorStageView motionView_;
-    IREntity::EntityId motionButton_ = IREntity::kNullEntity;
-    bool motionPlaying_ = false;
-    int motionFocusDelay_ = 0;
-    float motionElapsed_ = 0.0f;
-    std::unordered_map<IREntity::EntityId, bool> motionWidgetVisibility_;
-    LocalPartEditSession localEdit_;
-    EditorStageView localEditView_;
-    Workspace workspaceBeforeLocalEdit_ = Workspace::ASSEMBLE;
-    IREntity::EntityId localEditButton_ = IREntity::kNullEntity;
-    IREntity::EntityId focusButton_ = IREntity::kNullEntity;
-    IREntity::EntityId resetViewButton_ = IREntity::kNullEntity;
-    IREntity::EntityId resetLayoutButton_ = IREntity::kNullEntity;
-    int initialFocusDelay_ = 0;
-    std::string documentStatus_;
-    std::unordered_map<IREntity::EntityId, bool> documentWidgetVisibility_;
-    IREntity::EntityId helpPanel_ = IREntity::kNullEntity;
-    IREntity::EntityId documentStatusLabel_ = IREntity::kNullEntity;
-    Workspace workspace_ = Workspace::ALL;
-    std::vector<IREntity::EntityId> workspaceButtons_;
-    std::unordered_map<IREntity::EntityId, WorkspaceMember> workspaceMembers_;
-    HierarchyPanel hierarchy_;
-    PartTransformGesture transformGesture_;
-    PartLodBandGesture lodGesture_;
-    bool suppressPartGesture_ = false;
-    std::vector<IREntity::EntityId> paletteSwatches_;
-    IREntity::EntityId palettePanel_ = IREntity::kNullEntity;
-    int activeSwatchIdx_ = 0;
-    EditorPalette palette_;
-    PalettePanel paletteUi_;
-    EditorDocks docks_;
-    ShapesPanel shapesPanel_;
-    ShapePlacement shapePlacement_;
-    Session::ShapeEraseWorkflowState shapeEraseWorkflow_;
-    IREntity::EntityId shapeEraseTarget_ = IREntity::kNullEntity;
-    float shapeEraseFootprintPlaneOffset_ = 0.0f;
-    LodWorkflowProbe lodWorkflow_;
-    bool lodWorkflowPrepared_ = false;
-    LodPreviewSession lodPreview_;
-    LodCapturePlan lodCapture_;
-    LodComparisonPanel lodPreviewPanel_;
-    EditorStageView lodView_;
-    EditorStageView lodStageView_;
-    IREntity::EntityId lodCompareButton_ = IREntity::kNullEntity;
-    std::unordered_map<IREntity::EntityId, bool> lodWidgetVisibility_;
-    int lodCaptureSettle_ = 0;
-    vec3 lodStageCenter_{};
-    ArrayPreview arrayPreview_;
-    IREntity::EntityId arrayPreviewToggle_ = IREntity::kNullEntity;
-    IREntity::EntityId arrayPreviewStatus_ = IREntity::kNullEntity;
-    IREntity::EntityId arrayPreviewSource_ = IREntity::kNullEntity;
-    Session::ArrayWorkflowProbe arrayWorkflow_;
-    int arrayWorkflowShot_ = -1;
-    bool arrayPreviewEnabled_ = false;
-    bool arrayPreviewRefresh_ = false;
-    // Saved at scene creation for the future save-load / serialization
-    // pass; runtime place/erase resolves the target set via the picker
-    // hit rather than reading this field, so it has no per-frame use.
-    IREntity::EntityId editableVoxelSet_ = IREntity::kNullEntity;
-    std::vector<UndoEdit> pendingStroke_;
-    std::vector<IRPrefab::Undo::ContextId> frameUndoContexts_;
-    IREntity::EntityId animationPanel_ = IREntity::kNullEntity;
-    IREntity::EntityId addFrameButton_ = IREntity::kNullEntity;
-    IREntity::EntityId duplicateFrameButton_ = IREntity::kNullEntity;
-};
 
 EditorState g_editor;
 
@@ -422,90 +280,6 @@ void replayDocumentUndo(bool redo) {
         markDocumentEdited();
 }
 
-// Bone-paint mode state. N toggles the mode; while active,
-// left-click writes activeBoneIdx_ to C_Voxel.bone_id_ and tints the voxel
-// with kBoneColors[activeBoneIdx_] so the assignment is immediately visible.
-// boneSwatches_ / bonePanel_ are created in initEntities once per session.
-struct BonePaintState {
-    bool active_ = false;
-    int activeBoneIdx_ = 0;
-    std::vector<IREntity::EntityId> boneSwatches_;
-    IREntity::EntityId bonePanel_ = IREntity::kNullEntity;
-};
-BonePaintState g_bonePaint;
-
-// Frame-based animation state. Each VoxelFrame snapshots
-// the editable target's voxel pool span; switchToFrame swaps the live
-// voxels in and out. Lives at module scope (not in EditorState) because
-// the playback system reads it from a stateless lambda — keeping it as
-// a free global avoids threading a pointer through SystemParams just to
-// reach the same address every frame.
-AnimationState g_anim;
-
-// Authoring session selected by --gui-session. When one is
-// active it replaces the standing GUI-test shot table with the recipe's
-// segments, and the scene is built without the demo furniture (see
-// initEntities). Both live at module scope because main() resolves them right
-// after the arg parse, initSystems hands the shots to the harness, and the
-// per-frame assert callback reads them back.
-Session::Id g_sessionId = Session::Id::NONE;
-Session::Recipe g_session;
-
-// The creation module --module loaded, and the editor UI built for it: the
-// RECIPES panel and one docked panel per IREditor.registerPanel. All empty
-// without --module.
-ModuleHost g_moduleHost;
-IRSystem::SystemId g_widgetLuaDispatchId = IRSystem::kNullSystemId;
-
-struct DockedModulePanel {
-    IREntity::EntityId panel_ = IREntity::kNullEntity;
-    ivec2 pos_ = ivec2(0);
-};
-std::vector<DockedModulePanel> g_dockedModulePanels;
-
-IREntity::EntityId g_recipesPanel = IREntity::kNullEntity;
-IREntity::EntityId g_recipeList = IREntity::kNullEntity;
-IREntity::EntityId g_recipeApplyBtn = IREntity::kNullEntity;
-std::array<IREntity::EntityId, kRecipeParamRowsPerPage> g_recipeSliders{};
-IREntity::EntityId g_recipePagePrevBtn = IREntity::kNullEntity;
-IREntity::EntityId g_recipePageNextBtn = IREntity::kNullEntity;
-IREntity::EntityId g_recipePageLabel = IREntity::kNullEntity;
-// Recipe the parameter sliders currently describe; -1 before the first sync.
-int g_slidersRecipe = -1;
-int g_recipeParamPage = 0;
-std::vector<float> g_recipeParamValues;
-
-// The COMPONENTS panel (initComponentsUi). Not built when the process has no
-// component to offer: no module component and no engine prefab factory.
-IREntity::EntityId g_componentsPanel = IREntity::kNullEntity;
-IREntity::EntityId g_componentList = IREntity::kNullEntity;
-IREntity::EntityId g_componentRootToggle = IREntity::kNullEntity;
-IREntity::EntityId g_componentAttachBtn = IREntity::kNullEntity;
-IREntity::EntityId g_componentDetachBtn = IREntity::kNullEntity;
-IREntity::EntityId g_componentStatusLabel = IREntity::kNullEntity;
-// Component list row r attaches g_componentNames[r].
-std::vector<std::string> g_componentNames;
-
-// One row of the field area. `input_` is a text input, a checkbox
-// (`checkbox_`), or null for a read-only field; `field_` indexes the record's
-// fields, or is -1 for an ENGINE record's overrides.
-struct ComponentFieldRow {
-    IREntity::EntityId label_ = IREntity::kNullEntity;
-    IREntity::EntityId input_ = IREntity::kNullEntity;
-    bool checkbox_ = false;
-    int field_ = -1;
-    bool wasFocused_ = false;
-};
-std::vector<ComponentFieldRow> g_componentFieldRows;
-// The record and entity the field rows were built for; a change rebuilds them.
-std::string g_componentFieldRowsKey;
-// The page of that record's fields the rows show, and the pager that turns it;
-// the pager exists only while the record has more than one page.
-int g_componentFieldPage = 0;
-IREntity::EntityId g_componentPagePrevBtn = IREntity::kNullEntity;
-IREntity::EntityId g_componentPageNextBtn = IREntity::kNullEntity;
-IREntity::EntityId g_componentPageLabel = IREntity::kNullEntity;
-
 vec3 editorPlaneCenter();
 
 namespace {
@@ -521,8 +295,6 @@ void refreshLocalPartEdit();
 void finishPartEdits();
 bool cancelPartEdits();
 
-SymmetryState g_symmetry;
-
 // Erase-fill mode. When ON, the left-click place / box / line /
 // face-fill gestures ERASE instead of place — each fill path passes
 // `place = false` and aims at the hit voxel itself (not the empty cell adjacent
@@ -531,25 +303,20 @@ SymmetryState g_symmetry;
 // (clearing the seeded ground slab by hand is ~one right-click per cell) and is
 // the carve primitive the session-authoring recipes (Part 2c) need. Right-click
 // single-voxel erase is unchanged (always erases regardless of this mode).
-bool g_eraseMode = false;
-
 // Transform mode. Gizmo handles take clicks only while it is ON. Outside it
 // GIZMO_HOVER and GIZMO_DRAG are gated off, the handles draw dimmed, and a click
 // on a handle's pixels edits the scene beneath it. The gate covers every handle:
 // a part's move and rotate gizmo and the starter rig's joint gizmos, so J-mode
 // joint placement and FK posing need it too. Toggled with G; starts OFF.
-bool g_transformMode = false;
-bool g_classPaintMode = false;
-IRSystem::SystemId g_gizmoHoverSystem = IRSystem::kNullSystemId;
-IRSystem::SystemId g_gizmoDragSystem = IRSystem::kNullSystemId;
-
 void setTransformMode(bool on) {
     if (on)
         closeLocalPartEdit();
     using IRSystem::System;
-    g_transformMode = on;
-    IRSystem::getSystemParams<System<IRSystem::GIZMO_HOVER>>(g_gizmoHoverSystem)->enabled_ = on;
-    IRSystem::getSystemParams<System<IRSystem::GIZMO_DRAG>>(g_gizmoDragSystem)->enabled_ = on;
+    g_editor.transformMode_ = on;
+    IRSystem::getSystemParams<System<IRSystem::GIZMO_HOVER>>(g_editor.gizmoHoverSystem_)->enabled_ =
+        on;
+    IRSystem::getSystemParams<System<IRSystem::GIZMO_DRAG>>(g_editor.gizmoDragSystem_)->enabled_ =
+        on;
     refreshRecipeHandles();
 }
 
@@ -568,61 +335,6 @@ struct RotateParams {
     std::array<bool, 2> pointerStream_{};
     std::array<bool, 2> pointerOwned_{};
 };
-
-struct FillToolState {
-    bool dragging_ = false;
-    ivec3 dragStartWorld_ = {};
-    IREntity::EntityId dragStartEntity_ = IREntity::kNullEntity;
-    bool ghostVisible_ = false;
-    FillGhostBox ghostBox_{};
-    ivec3 lastEndWorld_ = {};
-    // Far-side placement is latched at PRESS, so letting
-    // the modifier go mid-drag cannot resolve the stroke's start and end cells
-    // in two different frames — see editTargetCell.
-    bool dragInverted_ = false;
-    bool floorPlane_ = false;
-    bool verticalLine_ = false;
-    vec2 startPointer_{0};
-    int planeAxis_ = 2;
-    int planeSlice_ = 0;
-    float planeOffset_ = 0.0f;
-};
-FillToolState g_fillTool;
-
-struct SculptState {
-    SculptTool tool_ = SculptTool::BOX;
-    bool referenceScene_ = false;
-    IRPrefab::Camera::GestureOwnership cameraGesture_;
-    bool cameraInputBlocked_ = false;
-    bool viewportScrolled_ = false;
-    bool showGrid_ = false;
-    bool dragging_ = false;
-    bool erase_ = false;
-    bool paint_ = false;
-    int planeAxis_ = 2;
-    int planeSlice_ = 0;
-    float planeOffset_ = 0.0f;
-    ivec3 lastCell_{};
-    IREntity::EntityId target_ = IREntity::kNullEntity;
-    Color color_{};
-    std::uint8_t bone_ = 0;
-    std::vector<bool> visited_;
-    std::vector<IREntity::EntityId> buttons_;
-    std::string feedback_;
-    int highlightedButton_ = -1;
-};
-SculptState g_sculpt;
-
-// Loft-from-profiles tool (A2). Two 2D boolean masks — XZ (front) and YZ
-// (side) — rendered as pixel grids on the GUI canvas (loft_panel.hpp). Voxels
-// land only where both mask projections overlap (CSG of two extrusions). The
-// masks are allocated, drawn and painted at g_editableSceneSize.
-struct LoftToolState {
-    bool active_ = false;
-    std::vector<bool> maskXZ_; // [x + z * sizeX] — front (XZ) projection
-    std::vector<bool> maskYZ_; // [y + z * sizeY] — side (YZ) projection
-};
-LoftToolState g_loftTool;
 
 // Scripted palette-click: move cursor to a palette swatch, press, release.
 // frameOffset_ = 0: move; 1: press; 2: release — settle then captures.
@@ -804,8 +516,7 @@ constexpr IRVideo::GuiInputEvent kHelpOverlayCloseEvents[] = {
 // then a PICKS_VOXEL assertion checks the ray hit that world voxel. Cells stay
 // near the plane centre so all project on-screen at zoom 1.0. The move pixel is
 // filled at shot-run time in onGuiAssertFrame (needs the shot's live camera
-// state), so g_probeMapMoves is mutable, not constexpr.
-constexpr int kProbeMapCount = 8;
+// state), so g_editor.probeMapMoves_ is mutable, not constexpr.
 constexpr IRMath::ivec3 kProbeMapLocalCells[kProbeMapCount] = {
     {4, 4, 15},
     {11, 11, 15},
@@ -816,17 +527,6 @@ constexpr IRMath::ivec3 kProbeMapLocalCells[kProbeMapCount] = {
     {5, 9, 15},
     {9, 5, 15},
 };
-IRVideo::GuiInputEvent g_probeMapMoves[kProbeMapCount] = {
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-};
-
 // The i-th probe-map cell snapped into the live scene bounds so the probe
 // stays valid under --scene-size: z rides the ground plane (local z ==
 // size.z-1), and x/y clamp into the live footprint. The stored cells target a
@@ -839,18 +539,18 @@ IRVideo::GuiInputEvent g_probeMapMoves[kProbeMapCount] = {
 // helper, so they stay consistent for whatever cell it returns.
 inline IRMath::ivec3 probeGroundCell(int i) {
     return IRMath::ivec3(
-        IRMath::min(kProbeMapLocalCells[i].x, g_editableSceneSize.x - 1),
-        IRMath::min(kProbeMapLocalCells[i].y, g_editableSceneSize.y - 1),
-        g_editableSceneSize.z - 1
+        IRMath::min(kProbeMapLocalCells[i].x, g_editor.editableSceneSize_.x - 1),
+        IRMath::min(kProbeMapLocalCells[i].y, g_editor.editableSceneSize_.y - 1),
+        g_editor.editableSceneSize_.z - 1
     );
 }
 
 // --- Erase-fill mode probe ---------------------------------
 // Verifies the erase-fill toggle through the live UI, occlusion-free: synthetic
-// V flips g_eraseMode ON, and a capture-frame PREDICATE assertion
+// V flips g_editor.eraseMode_ ON, and a capture-frame PREDICATE assertion
 // (evaluateEraseModeLabel) checks the fill-mode status label the place/erase
 // system repaints each frame now reads "ERASE BOX". This exercises the whole
-// control path — synthetic key → command dispatch → g_eraseMode → status label —
+// control path — synthetic key → command dispatch → g_editor.eraseMode_ → status label —
 // without a scene click, so it is immune to the seed scene's occlusion.
 //
 // Why not a scripted-erase-removes-a-voxel check here: the standing shot table
@@ -895,14 +595,14 @@ constexpr IRVideo::GuiTestShot kGuiTestShots[] = {
     // Mechanism probes, appended after the stable shots so their indices
     // stay fixed. The eight mapping-accuracy shots come first (clean read-only
     // picks), then the Ctrl+S dispatch and camera-shortcut shots.
-    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_0"}, &g_probeMapMoves[0], 1},
-    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_1"}, &g_probeMapMoves[1], 1},
-    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_2"}, &g_probeMapMoves[2], 1},
-    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_3"}, &g_probeMapMoves[3], 1},
-    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_4"}, &g_probeMapMoves[4], 1},
-    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_5"}, &g_probeMapMoves[5], 1},
-    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_6"}, &g_probeMapMoves[6], 1},
-    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_7"}, &g_probeMapMoves[7], 1},
+    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_0"}, &g_editor.probeMapMoves_[0], 1},
+    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_1"}, &g_editor.probeMapMoves_[1], 1},
+    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_2"}, &g_editor.probeMapMoves_[2], 1},
+    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_3"}, &g_editor.probeMapMoves_[3], 1},
+    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_4"}, &g_editor.probeMapMoves_[4], 1},
+    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_5"}, &g_editor.probeMapMoves_[5], 1},
+    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_6"}, &g_editor.probeMapMoves_[6], 1},
+    {{2.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_map_7"}, &g_editor.probeMapMoves_[7], 1},
     // Erase-fill probe — placed after the read-only map shots
     // (which leave the seed scene intact) and before the state-mutating save /
     // A-D probes, so it erases from the still-seeded editable set.
@@ -919,6 +619,7 @@ constexpr IRVideo::GuiTestShot kGuiTestShots[] = {
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "editor_probe_pan_then_ctrl"}, kProbePanThenCtrlEvents, 4},
 };
 constexpr int kNumGuiTestShots = static_cast<int>(sizeof(kGuiTestShots) / sizeof(kGuiTestShots[0]));
+static_assert(kNumGuiTestShots == kGuiTestShotCount);
 constexpr int kGuiAssertShotIndex = 4;
 constexpr int kPickVoxelShotIndex = 5;
 // The help-overlay pair. Its assertions read state only an OPEN overlay has
@@ -945,23 +646,18 @@ static_assert(
 // GUI-test assertion tables. Filled in initEntities once the widget
 // entities exist — assertions reference runtime EntityIds, so unlike the shot
 // table they can't be constexpr. Index-aligned with kGuiTestShots.
-// g_guiAssertLatch is the caller-owned latch the harness's onAssertFrame_
+// g_editor.guiAssertLatch_ is the caller-owned latch the harness's onAssertFrame_
 // callback threads through onFrame (CLICK_FIRES latches the one-frame pulse).
-IRPrefab::GuiTest::LatchState g_guiAssertLatch;
-int g_sessionAssertShotIndex = -1;
-int g_sessionAssertFrame = 0;
-std::vector<IRPrefab::GuiTest::Assertion> g_shotAssertions[kNumGuiTestShots];
-
 // Erase-fill probe check: after synthetic V toggled erase mode
 // ON, the fill-mode status label the place/erase system repaints each frame
 // must read "ERASE BOX". Exercises the whole control path — synthetic key →
-// command dispatch → g_eraseMode → status label — with no scene click, so it is
+// command dispatch → g_editor.eraseMode_ → status label — with no scene click, so it is
 // immune to the seed scene's occlusion.
 bool evaluateEraseModeLabel(const void *, std::string &actual) {
     const std::string labelText = fillModeLabelText();
-    actual =
-        "eraseMode=" + std::string(g_eraseMode ? "ON" : "OFF") + " label=\"" + labelText + "\"";
-    return g_eraseMode && labelText == "ERASE BOX";
+    actual = "eraseMode=" + std::string(g_editor.eraseMode_ ? "ON" : "OFF") + " label=\"" +
+             labelText + "\"";
+    return g_editor.eraseMode_ && labelText == "ERASE BOX";
 }
 
 // The key column the help overlay is expected to render for each
@@ -1046,8 +742,6 @@ constexpr bool kOverlayExpectHidden = false;
 // `onGuiAssertFrame` on that shot's non-capture frames. The capture frame reads
 // the camera's velocity long after both halves have drained, so "the pan
 // stopped" is only meaningful next to proof that it ever started.
-float g_probePanPeakSpeed = 0.0f;
-
 // Shared body of the three balance predicates: the S pan pair accumulates into
 // `C_Velocity2DIso` with `-=` on press and `+=` on release, so a leftover half
 // reads as a stuck +/-20 here.
@@ -1074,8 +768,8 @@ bool evaluateCtrlFirstReleaseBalanced(const void *, std::string &actual) {
 // pan ran (peak > 0 while S was down) and then stopped (velocity 0 after).
 bool evaluatePanThenCtrlBalanced(const void *, std::string &actual) {
     const bool stopped = cameraVelocityIsZero(actual);
-    actual = "peak pan speed = " + std::to_string(g_probePanPeakSpeed) + ", " + actual;
-    return g_probePanPeakSpeed > 0.001f && stopped;
+    actual = "peak pan speed = " + std::to_string(g_editor.probePanPeakSpeed_) + ", " + actual;
+    return g_editor.probePanPeakSpeed_ > 0.001f && stopped;
 }
 
 // Per-frame driver for an authoring session. Resolves this
@@ -1096,33 +790,33 @@ void prepareShapesErase();
 bool cursorOverEditorUi();
 
 void onSessionAssertFrame(int shotIndex, bool isCaptureFrame) {
-    if (shotIndex < 0 || shotIndex >= static_cast<int>(g_session.segments_.size()))
+    if (shotIndex < 0 || shotIndex >= static_cast<int>(g_editor.session_.segments_.size()))
         return;
-    if (g_sessionId == Session::Id::ARRAY_WORKFLOW)
+    if (g_editor.sessionId_ == Session::Id::ARRAY_WORKFLOW)
         prepareArrayWorkflow(shotIndex);
-    if (g_sessionId == Session::Id::SHAPES_ERASE)
+    if (g_editor.sessionId_ == Session::Id::SHAPES_ERASE)
         prepareShapesErase();
-    if (g_sessionId == Session::Id::LOD_WORKFLOW)
+    if (g_editor.sessionId_ == Session::Id::LOD_WORKFLOW)
         prepareLodWorkflowShot();
-    if (g_sessionId == Session::Id::REGION_TOOLS)
+    if (g_editor.sessionId_ == Session::Id::REGION_TOOLS)
         prepareRegionTools(shotIndex);
-    if (g_sessionId == Session::Id::CAMERA_GESTURES)
+    if (g_editor.sessionId_ == Session::Id::CAMERA_GESTURES)
         prepareCameraGestures(shotIndex);
-    if (g_sessionId == Session::Id::CLICK_ORBIT)
+    if (g_editor.sessionId_ == Session::Id::CLICK_ORBIT)
         prepareClickOrbit(shotIndex);
-    if (g_sessionId == Session::Id::SCREEN_ALIGNMENT)
+    if (g_editor.sessionId_ == Session::Id::SCREEN_ALIGNMENT)
         prepareScreenAlignment(shotIndex);
-    if (g_sessionId == Session::Id::SHADOW_ROTATION)
+    if (g_editor.sessionId_ == Session::Id::SHADOW_ROTATION)
         prepareShadowRotation(shotIndex);
-    if (g_sessionId == Session::Id::SPATIAL_NAVIGATION)
+    if (g_editor.sessionId_ == Session::Id::SPATIAL_NAVIGATION)
         Session::prepareSpatialNavigation(shotIndex);
-    if (shotIndex != g_sessionAssertShotIndex) {
-        g_sessionAssertShotIndex = shotIndex;
-        g_sessionAssertFrame = 0;
+    if (shotIndex != g_editor.sessionAssertShotIndex_) {
+        g_editor.sessionAssertShotIndex_ = shotIndex;
+        g_editor.sessionAssertFrame_ = 0;
     } else {
-        ++g_sessionAssertFrame;
+        ++g_editor.sessionAssertFrame_;
     }
-    Session::Segment &segment = g_session.segments_[shotIndex];
+    Session::Segment &segment = g_editor.session_.segments_[shotIndex];
     IRPrefab::DepthTestedOwner::setArmed(
         segment.capturesDepthTestedOwners_ && IRRender::isSpatialViewEnabled()
     );
@@ -1135,18 +829,18 @@ void onSessionAssertFrame(int shotIndex, bool isCaptureFrame) {
     // bakeable at recipe-build time than a scene voxel's is.
     for (const Session::GuiAimFixup &aim : segment.guiAims_) {
         IRMath::vec2 guiPoint = aim.guiTrixel_;
-        if (g_sessionId == Session::Id::ACTIONS_WORKFLOW ||
-            g_sessionId == Session::Id::ACTIONS_RESTART)
+        if (g_editor.sessionId_ == Session::Id::ACTIONS_WORKFLOW ||
+            g_editor.sessionId_ == Session::Id::ACTIONS_RESTART)
             guiPoint += IRMath::vec2(actionsWindowOrigin());
         segment.events_[static_cast<std::size_t>(aim.eventIndex_)].screenPx_ =
             IRRender::guiTrixelToScreenPx(
-                (g_sessionId == Session::Id::WORKSPACE_CONTROLS ||
-                 g_sessionId == Session::Id::WORKSPACE_RESTORE)
+                (g_editor.sessionId_ == Session::Id::WORKSPACE_CONTROLS ||
+                 g_editor.sessionId_ == Session::Id::WORKSPACE_RESTORE)
                     ? Session::resolveWorkspaceAim(guiPoint)
                     : guiPoint
             );
     }
-    if (g_sessionId == Session::Id::SPATIAL_NAVIGATION)
+    if (g_editor.sessionId_ == Session::Id::SPATIAL_NAVIGATION)
         Session::resolveSpatialNavigationDragAims(segment, shotIndex);
     for (auto &event : segment.events_) {
         if (event.type_ == IRVideo::GuiInputEvent::Type::POINTER_GESTURE)
@@ -1154,7 +848,7 @@ void onSessionAssertFrame(int shotIndex, bool isCaptureFrame) {
     }
     if (segment.sceneUiPressCheck_ != nullptr) {
         for (Session::SceneUiPress &press : segment.sceneUiPressCheck_->presses_) {
-            if (press.sampled_ || press.sampleFrame_ != g_sessionAssertFrame)
+            if (press.sampled_ || press.sampleFrame_ != g_editor.sessionAssertFrame_)
                 continue;
             press.sampled_ = true;
             press.landedOnUi_ = cursorOverEditorUi();
@@ -1162,7 +856,7 @@ void onSessionAssertFrame(int shotIndex, bool isCaptureFrame) {
         }
     }
     IRPrefab::GuiTest::onFrame(
-        g_guiAssertLatch,
+        g_editor.guiAssertLatch_,
         shotIndex,
         isCaptureFrame,
         segment.label_.c_str(),
@@ -1175,7 +869,7 @@ void onSessionAssertFrame(int shotIndex, bool isCaptureFrame) {
 // input + capture timing in engine/video; this hands each frame to the prefab
 // evaluator with the shot's assertion table (engine/video can't see widgets).
 void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
-    if (g_sessionId != Session::Id::NONE) {
+    if (g_editor.sessionId_ != Session::Id::NONE) {
         onSessionAssertFrame(shotIndex, isCaptureFrame);
         return;
     }
@@ -1192,22 +886,23 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         // valid under --scene-size (the seed plane is always local z==size.z-1);
         // at the default 16³ this is the cell's stored z==15.
         const IRMath::ivec3 cell = probeGroundCell(cellIndex);
-        const IRMath::vec3 worldCenter = g_editableSceneOrigin + IRMath::vec3(cell);
-        g_probeMapMoves[cellIndex].screenPx_ = IRRender::worldPos3DToMouseScreenPx(worldCenter);
+        const IRMath::vec3 worldCenter = g_editor.editableSceneOrigin_ + IRMath::vec3(cell);
+        g_editor.probeMapMoves_[cellIndex].screenPx_ =
+            IRRender::worldPos3DToMouseScreenPx(worldCenter);
     }
     // Sample the live pan speed while S is down, before the capture frame
     // reads the settled velocity — `evaluatePanThenCtrlBalanced` asserts both.
     if (shotIndex == kProbePanThenCtrlShotIndex && !isCaptureFrame) {
         const IRMath::vec2 velocity =
             IREntity::getComponent<IRComponents::C_Velocity2DIso>("camera").velocity_;
-        g_probePanPeakSpeed = IRMath::max(
-            g_probePanPeakSpeed,
+        g_editor.probePanPeakSpeed_ = IRMath::max(
+            g_editor.probePanPeakSpeed_,
             IRMath::max(IRMath::abs(velocity.x), IRMath::abs(velocity.y))
         );
     }
-    const auto &assertions = g_shotAssertions[shotIndex];
+    const auto &assertions = g_editor.shotAssertions_[shotIndex];
     IRPrefab::GuiTest::onFrame(
-        g_guiAssertLatch,
+        g_editor.guiAssertLatch_,
         shotIndex,
         isCaptureFrame,
         kGuiTestShots[shotIndex].render_.label_,
@@ -1217,52 +912,23 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
 }
 
 // Named-layer state for new placements. Commands below let the user create,
-// select, rename, and hide layers. Set g_sceneVoxelSetEntity after
+// select, rename, and hide layers. Set g_editor.sceneVoxelSetEntity_ after
 // allocating the scene's C_VoxelSetNew so visibility toggles can iterate
 // voxels and update their alpha accordingly.
-EditorLayerManager g_layerManager;
-IREntity::EntityId g_sceneVoxelSetEntity = IREntity::kNullEntity;
 
 // Animation scrubber and FPS slider entity IDs. Initialized in
 // initEntities; accessed by initSystems lambdas and switchToFrame.
-IREntity::EntityId g_scrubberSlider = IREntity::kNullEntity;
-IREntity::EntityId g_fpsSlider = IREntity::kNullEntity;
 
 // Layer panel widget entity IDs. Initialized in initEntities.
-IREntity::EntityId g_layerPanel = IREntity::kNullEntity;
-IREntity::EntityId g_layerList = IREntity::kNullEntity;
-IREntity::EntityId g_layerVisCheckbox = IREntity::kNullEntity;
-IREntity::EntityId g_layerAddBtn = IREntity::kNullEntity;
-IREntity::EntityId g_layerDelBtn = IREntity::kNullEntity;
 
-EntityScene g_entityScene;
 // Process start on the filesystem clock: a session's manifest check accepts
 // only a file written after it.
 const std::filesystem::file_time_type g_runStartFileTime =
     std::filesystem::file_time_type::clock::now();
-bool g_entitySceneMode = false;
-IREntity::EntityId g_partsPanel = IREntity::kNullEntity;
-IREntity::EntityId g_partsList = IREntity::kNullEntity;
-IREntity::EntityId g_partRemoveButton = IREntity::kNullEntity;
-std::vector<const EditorPart *> g_rotationGroupScratch;
-std::vector<C_VoxelSetNew *> g_rotationSetScratch;
-IREntity::EntityId g_arrayPanel = IREntity::kNullEntity;
-IREntity::EntityId g_arrayTypeList = IREntity::kNullEntity;
-IREntity::EntityId g_arrayCountSlider = IREntity::kNullEntity;
-IREntity::EntityId g_arrayDistanceSlider = IREntity::kNullEntity;
-IREntity::EntityId g_arrayStepYSlider = IREntity::kNullEntity;
-IREntity::EntityId g_arrayStepZSlider = IREntity::kNullEntity;
-IREntity::EntityId g_arrayYawSlider = IREntity::kNullEntity;
-IREntity::EntityId g_arrayApplyButton = IREntity::kNullEntity;
 
 // LOD panel widgets (lod_panel.hpp). The band sliders edit the selected part;
 // the tier slider and FOLLOW ZOOM drive EntityScene::setTierOverride and never
 // the camera zoom.
-IREntity::EntityId g_lodPanel = IREntity::kNullEntity;
-IREntity::EntityId g_lodFineSlider = IREntity::kNullEntity;
-IREntity::EntityId g_lodCoarseSlider = IREntity::kNullEntity;
-IREntity::EntityId g_lodTierSlider = IREntity::kNullEntity;
-IREntity::EntityId g_lodFollowCheckbox = IREntity::kNullEntity;
 
 IRRender::LodLevel lodLevelFromSlider(IREntity::EntityId slider) {
     const float value =
@@ -1271,31 +937,31 @@ IRRender::LodLevel lodLevelFromSlider(IREntity::EntityId slider) {
 }
 
 void syncLodBandSliders() {
-    if (g_lodFineSlider == IREntity::kNullEntity) {
+    if (g_editor.lodFineSlider_ == IREntity::kNullEntity) {
         return;
     }
-    const int selected = g_entityScene.selectedIndex();
+    const int selected = g_editor.entityScene_.selectedIndex();
     const bool hasPart = selected >= 0;
-    IRPrefab::Widget::setDisabled(g_lodFineSlider, !hasPart);
-    IRPrefab::Widget::setDisabled(g_lodCoarseSlider, !hasPart);
+    IRPrefab::Widget::setDisabled(g_editor.lodFineSlider_, !hasPart);
+    IRPrefab::Widget::setDisabled(g_editor.lodCoarseSlider_, !hasPart);
     if (!hasPart) {
         return;
     }
-    const EditorPart &part = g_entityScene.parts()[static_cast<std::size_t>(selected)];
-    IRPrefab::Widget::setSliderValue(g_lodFineSlider, static_cast<float>(part.lodMax_));
-    IRPrefab::Widget::setSliderValue(g_lodCoarseSlider, static_cast<float>(part.lodMin_));
+    const EditorPart &part = g_editor.entityScene_.parts()[static_cast<std::size_t>(selected)];
+    IRPrefab::Widget::setSliderValue(g_editor.lodFineSlider_, static_cast<float>(part.lodMax_));
+    IRPrefab::Widget::setSliderValue(g_editor.lodCoarseSlider_, static_cast<float>(part.lodMin_));
 }
 
 // nullopt follows the camera-zoom tier. The panel mirrors the state so a
 // hotkey and the widgets never disagree.
 void setLodTierPin(std::optional<IRRender::LodLevel> tier) {
-    g_entityScene.setTierOverride(tier);
-    if (g_lodFollowCheckbox == IREntity::kNullEntity) {
+    g_editor.entityScene_.setTierOverride(tier);
+    if (g_editor.lodFollowCheckbox_ == IREntity::kNullEntity) {
         return;
     }
-    IRPrefab::Widget::setCheckboxState(g_lodFollowCheckbox, !tier.has_value());
+    IRPrefab::Widget::setCheckboxState(g_editor.lodFollowCheckbox_, !tier.has_value());
     if (tier) {
-        IRPrefab::Widget::setSliderValue(g_lodTierSlider, static_cast<float>(*tier));
+        IRPrefab::Widget::setSliderValue(g_editor.lodTierSlider_, static_cast<float>(*tier));
     }
 }
 
@@ -1303,7 +969,7 @@ void setLodTierPin(std::optional<IRRender::LodLevel> tier) {
 // step starts at the live zoom tier.
 void stepLodTierPin(int delta) {
     const IRRender::LodLevel from =
-        g_entityScene.tierOverride().value_or(IRRender::getActiveLodLevel());
+        g_editor.entityScene_.tierOverride().value_or(IRRender::getActiveLodLevel());
     const int stepped = IRMath::clamp(
         static_cast<int>(from) + delta,
         static_cast<int>(kLodTierSliderMin),
@@ -1312,8 +978,6 @@ void stepLodTierPin(int delta) {
     setLodTierPin(static_cast<IRRender::LodLevel>(stepped));
 }
 
-IREntity::EntityId g_partModeDropdown = IREntity::kNullEntity;
-int g_modePreviewBaseCanvasCount = 0;
 
 // Whether @p part may enter DETACHED_REVOXELIZE: the resample rotates about
 // the set's local origin, so the set's box has to be centred on it.
@@ -1338,12 +1002,12 @@ IRComponents::RotationMode nextRotationMode(const EditorPart &part) {
 }
 
 void syncPartModeDropdown() {
-    if (g_partModeDropdown == IREntity::kNullEntity) {
+    if (g_editor.partModeDropdown_ == IREntity::kNullEntity) {
         return;
     }
-    const EditorPart *part = g_entityScene.selectedPart();
+    const EditorPart *part = g_editor.entityScene_.selectedPart();
     IRPrefab::Widget::setDropdownSelectedIndex(
-        g_partModeDropdown,
+        g_editor.partModeDropdown_,
         part != nullptr ? partModeRow(part->mode_) : 0
     );
 }
@@ -1359,14 +1023,14 @@ void stageRotationMode(
                 if (auto canvas = IREntity::getComponentOptional<C_EntityCanvas>(entity)) {
                     canvasSize = canvas.value()->canvasSize_;
                 }
-                g_entityScene.setPartRenderState(entity, mode, canvasSize);
+                g_editor.entityScene_.setPartRenderState(entity, mode, canvasSize);
             }
         }
     });
 }
 
 void createModePreviewTwin() {
-    const EditorPart *part = g_entityScene.selectedPart();
+    const EditorPart *part = g_editor.entityScene_.selectedPart();
     if (part == nullptr || part->kind_ != EditorPartKind::VOXEL_SET) {
         return;
     }
@@ -1380,8 +1044,8 @@ void createModePreviewTwin() {
         C_RotationMode{RotationMode::GRID},
         C_EditorReference{}
     );
-    IREntity::setParent(preview, g_entityScene.root());
-    g_entityScene.setPreviewEntity(preview);
+    IREntity::setParent(preview, g_editor.entityScene_.root());
+    g_editor.entityScene_.setPreviewEntity(preview);
     stageRotationMode(preview, nextRotationMode(*part));
 }
 
@@ -1390,14 +1054,14 @@ void createModePreviewTwin() {
 void setSelectedPartRotationMode(IRComponents::RotationMode mode) {
     markDocumentEdited();
     closeLocalPartEdit();
-    EditorPart *part = g_entityScene.selectedPart();
+    EditorPart *part = g_editor.entityScene_.selectedPart();
     if (part == nullptr || part->kind_ != EditorPartKind::VOXEL_SET || part->mode_ == mode ||
         (mode == IRComponents::RotationMode::DETACHED_REVOXELIZE && !partCanRevoxelize(*part))) {
         syncPartModeDropdown();
         return;
     }
-    const bool refreshPreview = g_entityScene.previewEntity() != IREntity::kNullEntity;
-    g_entityScene.destroyPreview();
+    const bool refreshPreview = g_editor.entityScene_.previewEntity() != IREntity::kNullEntity;
+    g_editor.entityScene_.destroyPreview();
     part->mode_ = mode;
     if (!IRPrefab::RotationMode::ownsEntityCanvas(mode)) {
         part->canvasSize_ = IRMath::ivec2{0};
@@ -1410,35 +1074,31 @@ void setSelectedPartRotationMode(IRComponents::RotationMode mode) {
 }
 
 void cycleSelectedPartRotationMode() {
-    const EditorPart *part = g_entityScene.selectedPart();
+    const EditorPart *part = g_editor.entityScene_.selectedPart();
     if (part != nullptr) {
         setSelectedPartRotationMode(nextRotationMode(*part));
     }
 }
 
 void toggleModePreviewTwin() {
-    if (g_entityScene.previewEntity() != IREntity::kNullEntity) {
-        g_entityScene.destroyPreview();
+    if (g_editor.entityScene_.previewEntity() != IREntity::kNullEntity) {
+        g_editor.entityScene_.destroyPreview();
         return;
     }
     createModePreviewTwin();
 }
 
 // PART SIZE panel widgets (part_size_panel.hpp), indexed x / y / z.
-IREntity::EntityId g_partSizePanel = IREntity::kNullEntity;
-std::array<IntegerStepper, kPartSizeAxisCount> g_partDimensions;
-IREntity::EntityId g_createSizedPart = IREntity::kNullEntity;
-IREntity::EntityId g_partSizeReadout = IREntity::kNullEntity;
 
 // Extent the next Ctrl+P voxel part is created at.
 ivec3 nextPartSize() {
-    if (g_partSizePanel == IREntity::kNullEntity) {
-        return g_editableSceneSize;
+    if (g_editor.partSizePanel_ == IREntity::kNullEntity) {
+        return g_editor.editableSceneSize_;
     }
     return ivec3(
-        g_partDimensions[0].value(),
-        g_partDimensions[1].value(),
-        g_partDimensions[2].value()
+        g_editor.partDimensions_[0].value(),
+        g_editor.partDimensions_[1].value(),
+        g_editor.partDimensions_[2].value()
     );
 }
 
@@ -1451,7 +1111,7 @@ std::optional<ivec3> editableSetSize() {
 }
 
 void syncPartSizeReadout() {
-    if (g_partSizeReadout == IREntity::kNullEntity) {
+    if (g_editor.partSizeReadout_ == IREntity::kNullEntity) {
         return;
     }
     std::string text = "Selected: none";
@@ -1459,7 +1119,7 @@ void syncPartSizeReadout() {
         text = "Selected: " + std::to_string(size->x) + "x" + std::to_string(size->y) + "x" +
                std::to_string(size->z);
     }
-    IRPrefab::Widget::setLabelText(g_partSizeReadout, std::move(text));
+    IRPrefab::Widget::setLabelText(g_editor.partSizeReadout_, std::move(text));
 }
 
 // Mirror planes are seated on the editable set's own extent, so the reflection
@@ -1467,13 +1127,13 @@ void syncPartSizeReadout() {
 // planes stay put until a voxel set is selected again.
 void seatEditorMirrorAxis(int axis) {
     if (const std::optional<ivec3> size = editableSetSize()) {
-        seatMirrorAxis(g_symmetry, axis, *size);
+        seatMirrorAxis(g_editor.symmetry_, axis, *size);
     }
 }
 
 void reseatEditorMirrorAxes() {
     if (const std::optional<ivec3> size = editableSetSize()) {
-        seatEnabledMirrorAxes(g_symmetry, *size);
+        seatEnabledMirrorAxes(g_editor.symmetry_, *size);
     }
 }
 
@@ -1484,13 +1144,13 @@ void clearUndoHistory() {
     g_editor.pendingStroke_.clear();
     g_editor.pendingStroke_.reserve(kUndoStrokeReserve);
     g_editor.frameUndoContexts_.clear();
-    const int contextCount = g_entitySceneMode ? 1 : g_anim.frameCount();
+    const int contextCount = g_editor.entitySceneMode_ ? 1 : g_editor.anim_.frameCount();
     for (int i = 0; i < contextCount; ++i) {
         g_editor.frameUndoContexts_.push_back(IRPrefab::Undo::createContext());
     }
     if (!g_editor.frameUndoContexts_.empty()) {
         IRPrefab::Undo::selectContext(
-            g_editor.frameUndoContexts_[g_entitySceneMode ? 0 : g_anim.activeFrame_]
+            g_editor.frameUndoContexts_[g_editor.entitySceneMode_ ? 0 : g_editor.anim_.activeFrame_]
         );
     }
 }
@@ -1499,25 +1159,25 @@ void syncAnimationControls() {
     if (g_editor.animationPanel_ == IREntity::kNullEntity)
         return;
     IREntity::getComponent<C_WidgetPanel>(g_editor.animationPanel_).title_ =
-        g_entitySceneMode ? "STATIC PARTS" : "ANIM";
+        g_editor.entitySceneMode_ ? "STATIC PARTS" : "ANIM";
     for (const auto widget :
-         {g_scrubberSlider,
-          g_fpsSlider,
+         {g_editor.scrubberSlider_,
+          g_editor.fpsSlider_,
           g_editor.addFrameButton_,
           g_editor.duplicateFrameButton_}) {
-        IRPrefab::Widget::setDisabled(widget, g_entitySceneMode);
+        IRPrefab::Widget::setDisabled(widget, g_editor.entitySceneMode_);
     }
 }
 
 void enterEntitySceneMode() {
-    g_entitySceneMode = true;
-    g_anim.playing_ = false;
-    g_anim.elapsed_ = 0.0f;
+    g_editor.entitySceneMode_ = true;
+    g_editor.anim_.playing_ = false;
+    g_editor.anim_.elapsed_ = 0.0f;
     syncAnimationControls();
 }
 
 bool canEditAnimationFrames() {
-    if (!g_entitySceneMode)
+    if (!g_editor.entitySceneMode_)
         return true;
     IR_LOG_INFO("Frame animation is available for single voxel assets; entity parts are static.");
     return false;
@@ -1527,12 +1187,12 @@ void selectEditorPart(int index, bool createGizmos = true) {
     finishPartEdits();
     cancelSculptStroke();
     closeLocalPartEdit();
-    const IREntity::EntityId selected = g_entityScene.select(index, createGizmos);
-    if (g_entityScene.previewSourceEntity() != IREntity::kNullEntity &&
-        selected != g_entityScene.previewSourceEntity()) {
-        g_entityScene.destroyPreview();
+    const IREntity::EntityId selected = g_editor.entityScene_.select(index, createGizmos);
+    if (g_editor.entityScene_.previewSourceEntity() != IREntity::kNullEntity &&
+        selected != g_editor.entityScene_.previewSourceEntity()) {
+        g_editor.entityScene_.destroyPreview();
     }
-    for (const EditorPart &part : g_entityScene.parts()) {
+    for (const EditorPart &part : g_editor.entityScene_.parts()) {
         if (part.entity_ == selected) {
             if (IREntity::getComponentOptional<C_EditorReference>(part.entity_)) {
                 IREntity::removeComponent<C_EditorReference>(part.entity_);
@@ -1544,17 +1204,23 @@ void selectEditorPart(int index, bool createGizmos = true) {
     const bool voxelPart = selected != IREntity::kNullEntity &&
                            IREntity::getComponentOptional<C_VoxelSetNew>(selected).has_value();
     g_editor.editableVoxelSet_ = voxelPart ? selected : IREntity::kNullEntity;
-    g_sceneVoxelSetEntity = voxelPart ? selected : IREntity::kNullEntity;
-    if (g_partsList != IREntity::kNullEntity) {
-        auto &list = IREntity::getComponent<C_WidgetList>(g_partsList);
+    g_editor.sceneVoxelSetEntity_ = voxelPart ? selected : IREntity::kNullEntity;
+    if (g_editor.partsList_ != IREntity::kNullEntity) {
+        auto &list = IREntity::getComponent<C_WidgetList>(g_editor.partsList_);
         list.items_.clear();
-        for (const EditorPart &part : g_entityScene.parts()) {
+        for (const EditorPart &part : g_editor.entityScene_.parts()) {
             list.items_.push_back(part.id_);
         }
-        IRPrefab::Widget::setListSelectedIndex(g_partsList, g_entityScene.selectedIndex());
+        IRPrefab::Widget::setListSelectedIndex(
+            g_editor.partsList_,
+            g_editor.entityScene_.selectedIndex()
+        );
     }
-    if (g_partRemoveButton != IREntity::kNullEntity) {
-        IRPrefab::Widget::setDisabled(g_partRemoveButton, selected == IREntity::kNullEntity);
+    if (g_editor.partRemoveButton_ != IREntity::kNullEntity) {
+        IRPrefab::Widget::setDisabled(
+            g_editor.partRemoveButton_,
+            selected == IREntity::kNullEntity
+        );
     }
     syncLodBandSliders();
     syncPartModeDropdown();
@@ -1567,19 +1233,19 @@ void closeLocalPartEdit() {
     if (!g_editor.localEdit_.active())
         return;
     finishSculptStroke();
-    const auto source = g_editor.localEdit_.source(g_entityScene);
+    const auto source = g_editor.localEdit_.source(g_editor.entityScene_);
     g_editor.localEdit_.close();
     g_editor.localEditView_.restore();
     g_editor.workspace_ = g_editor.workspaceBeforeLocalEdit_;
     g_editor.editableVoxelSet_ = source;
-    g_sceneVoxelSetEntity = source;
+    g_editor.sceneVoxelSetEntity_ = source;
     g_editor.documentStatus_ = "Returned to assembly; local edits kept.";
     reseatEditorMirrorAxes();
     refreshRecipeHandles();
 }
 
 void refreshLocalPartEdit() {
-    if (g_editor.localEdit_.active() && !g_editor.localEdit_.refresh(g_entityScene)) {
+    if (g_editor.localEdit_.active() && !g_editor.localEdit_.refresh(g_editor.entityScene_)) {
         closeLocalPartEdit();
         g_editor.documentStatus_ = "Local edit closed: source part changed or was removed.";
     }
@@ -1598,7 +1264,7 @@ void toggleLocalPartEdit() {
         closeLocalPartEdit();
         return;
     }
-    const auto *part = g_entityScene.selectedPart();
+    const auto *part = g_editor.entityScene_.selectedPart();
     if (!part || part->kind_ != EditorPartKind::VOXEL_SET) {
         g_editor.documentStatus_ = "Select a voxel part to edit its local canvas.";
         return;
@@ -1608,22 +1274,22 @@ void toggleLocalPartEdit() {
     setTransformMode(false);
     const std::string partId = part->id_;
     const auto size = IREntity::getComponent<C_VoxelSetNew>(part->entity_).size_;
-    const vec3 origin = localEditStageOrigin(g_entityScene, size);
+    const vec3 origin = localEditStageOrigin(g_editor.entityScene_, size);
     g_editor.localEditView_.capture();
-    if (!g_editor.localEdit_.begin(g_entityScene, partId, origin)) {
+    if (!g_editor.localEdit_.begin(g_editor.entityScene_, partId, origin)) {
         g_editor.documentStatus_ = "Cannot open local canvas for this part.";
         return;
     }
     g_editor.workspaceBeforeLocalEdit_ = g_editor.workspace_;
     g_editor.workspace_ = Workspace::SCULPT;
     g_editor.editableVoxelSet_ = g_editor.localEdit_.proxy();
-    g_sceneVoxelSetEntity = g_editor.localEdit_.source(g_entityScene);
-    g_sculpt.tool_ = SculptTool::BRUSH;
-    g_sculpt.showGrid_ = true;
-    g_eraseMode = false;
-    g_classPaintMode = false;
-    g_bonePaint.active_ = false;
-    g_loftTool.active_ = false;
+    g_editor.sceneVoxelSetEntity_ = g_editor.localEdit_.source(g_editor.entityScene_);
+    g_editor.sculpt_.tool_ = SculptTool::BRUSH;
+    g_editor.sculpt_.showGrid_ = true;
+    g_editor.eraseMode_ = false;
+    g_editor.classPaintMode_ = false;
+    g_editor.bonePaint_.active_ = false;
+    g_editor.loftTool_.active_ = false;
     disableJointAuthoringForLocalEdit();
     g_editor.localEditView_.focus(origin + vec3(size - ivec3(1)) * 0.5f);
     g_editor.documentStatus_ = "LOCAL CANVAS: " + partId + " | DONE EDIT returns to assembly.";
@@ -1631,26 +1297,26 @@ void toggleLocalPartEdit() {
 }
 
 void selectRelativeEditorPart(int offset) {
-    if (!g_entitySceneMode || g_entityScene.parts().empty()) {
+    if (!g_editor.entitySceneMode_ || g_editor.entityScene_.parts().empty()) {
         return;
     }
-    const int count = static_cast<int>(g_entityScene.parts().size());
-    selectEditorPart((g_entityScene.selectedIndex() + offset + count) % count);
+    const int count = static_cast<int>(g_editor.entityScene_.parts().size());
+    selectEditorPart((g_editor.entityScene_.selectedIndex() + offset + count) % count);
 }
 
 bool hasRigForCompositeConversion();
 void commitPartCreation(std::vector<IREntity::EntityId> created);
 
 bool ensureEntitySceneForPartCreation() {
-    if (g_entitySceneMode)
+    if (g_editor.entitySceneMode_)
         return true;
-    if (g_anim.frameCount() > 1) {
+    if (g_editor.anim_.frameCount() > 1) {
         g_editor.documentStatus_ = "NEW PART refused: animated assets need a single frame first.";
         return false;
     }
-    const auto &layers = g_layerManager.layers();
+    const auto &layers = g_editor.layerManager_.layers();
     if (layers.size() != 1 || layers[0].id_ != 0 || layers[0].name_ != "default" ||
-        !layers[0].visible_ || g_layerManager.activeLayerId() != 0 ||
+        !layers[0].visible_ || g_editor.layerManager_.activeLayerId() != 0 ||
         layers[0].colorTag_.red_ != 180 || layers[0].colorTag_.green_ != 180 ||
         layers[0].colorTag_.blue_ != 200 || layers[0].colorTag_.alpha_ != 255) {
         g_editor.documentStatus_ = "NEW PART refused: composite layer metadata is not supported.";
@@ -1662,7 +1328,7 @@ bool ensureEntitySceneForPartCreation() {
         return false;
     }
     if (g_editor.editableVoxelSet_ != IREntity::kNullEntity &&
-        g_entityScene.adoptVoxelPart(g_editor.editableVoxelSet_) == IREntity::kNullEntity) {
+        g_editor.entityScene_.adoptVoxelPart(g_editor.editableVoxelSet_) == IREntity::kNullEntity) {
         g_editor.documentStatus_ =
             "NEW PART refused: the current voxel asset could not be adopted.";
         return false;
@@ -1670,8 +1336,8 @@ bool ensureEntitySceneForPartCreation() {
     cancelSculptStroke();
     enterEntitySceneMode();
     clearUndoHistory();
-    if (!g_entityScene.active())
-        g_entityScene.begin();
+    if (!g_editor.entityScene_.active())
+        g_editor.entityScene_.begin();
     g_editor.documentStatus_ = "Existing voxel asset preserved as the first part.";
     return true;
 }
@@ -1697,7 +1363,7 @@ void addEditorVoxelPart() {
         return;
     cancelSculptStroke();
     const IREntity::EntityId part =
-        g_entityScene.addVoxelPart(size, derivePartPivot(size), EntityAnchor::CENTER);
+        g_editor.entityScene_.addVoxelPart(size, derivePartPivot(size), EntityAnchor::CENTER);
     auto &set = IREntity::getComponent<C_VoxelSetNew>(part);
     set.deactivateAll();
     commitPartCreation({part});
@@ -1719,7 +1385,7 @@ bool spawnEditorShape(
     finishSculptStroke();
     closeLocalPartEdit();
     const Color color = g_editor.palette_.color(g_editor.activeSwatchIdx_);
-    const auto part = g_entityScene.addVoxelPart(
+    const auto part = g_editor.entityScene_.addVoxelPart(
         size,
         placement.value_or(
             derivePartPivot(size) - vec3(0, 0, g_editor.shapesPanel_.placementHeight())
@@ -1736,7 +1402,7 @@ bool spawnEditorShape(
     });
     set.resyncAfterAuthoredEdits();
     commitPartCreation({part});
-    g_sculpt.feedback_ = "Shape created";
+    g_editor.sculpt_.feedback_ = "Shape created";
     g_editor.documentStatus_ = "Shape created as an editable voxel part.";
     if (!placement)
         g_editor.initialFocusDelay_ = 2;
@@ -1747,12 +1413,12 @@ void clearEntitySceneForLoad() {
     cancelSculptStroke();
     closeLocalPartEdit();
     clearUndoHistory();
-    g_entityScene.clear();
+    g_editor.entityScene_.clear();
     refreshRecipeHandles();
     g_editor.editableVoxelSet_ = IREntity::kNullEntity;
-    g_sceneVoxelSetEntity = IREntity::kNullEntity;
-    if (g_partsList != IREntity::kNullEntity) {
-        auto &list = IREntity::getComponent<C_WidgetList>(g_partsList);
+    g_editor.sceneVoxelSetEntity_ = IREntity::kNullEntity;
+    if (g_editor.partsList_ != IREntity::kNullEntity) {
+        auto &list = IREntity::getComponent<C_WidgetList>(g_editor.partsList_);
         list.items_.clear();
         list.selectedIndex_ = -1;
     }
@@ -1764,35 +1430,29 @@ void clearEntitySceneForLoad() {
 // Fill-mode status label updated each frame with the
 // active fill mode (BOX / LINE / FACE), the erase-mode prefix, and active
 // symmetry axes.
-IREntity::EntityId g_fillModeLabel = IREntity::kNullEntity;
 
 // Current text of the fill-mode status label (the erase probe reads it
 // to verify the erase-mode toggle). Empty when the label isn't built yet.
 std::string fillModeLabelText() {
-    if (g_fillModeLabel == IREntity::kNullEntity)
+    if (g_editor.fillModeLabel_ == IREntity::kNullEntity)
         return {};
-    return IREntity::getComponent<C_WidgetLabel>(g_fillModeLabel).text_;
+    return IREntity::getComponent<C_WidgetLabel>(g_editor.fillModeLabel_).text_;
 }
 
 // Parametric shape bake panel widget entity IDs.
-IREntity::EntityId g_bakePanel = IREntity::kNullEntity;
-IREntity::EntityId g_bakeShapeList = IREntity::kNullEntity;
-IREntity::EntityId g_bakeParam1Slider = IREntity::kNullEntity;
-IREntity::EntityId g_bakeParam2Slider = IREntity::kNullEntity;
-IREntity::EntityId g_bakeButton = IREntity::kNullEntity;
 
 IRPrefab::Prefab::PrefabShapeDescription selectedShapeDescription() {
-    const int selected = g_bakeShapeList != IREntity::kNullEntity
-                             ? IRPrefab::Widget::listSelectedIndex(g_bakeShapeList)
+    const int selected = g_editor.bakeShapeList_ != IREntity::kNullEntity
+                             ? IRPrefab::Widget::listSelectedIndex(g_editor.bakeShapeList_)
                              : kBakeDefaultShapeRow;
     const int index = selected >= 0 && selected < static_cast<int>(std::size(kBakeShapeTypes))
                           ? selected
                           : kBakeDefaultShapeRow;
-    const float p1 = g_bakeParam1Slider != IREntity::kNullEntity
-                         ? IRPrefab::Widget::sliderValue(g_bakeParam1Slider)
+    const float p1 = g_editor.bakeParam1Slider_ != IREntity::kNullEntity
+                         ? IRPrefab::Widget::sliderValue(g_editor.bakeParam1Slider_)
                          : 5.0f;
-    const float p2 = g_bakeParam2Slider != IREntity::kNullEntity
-                         ? IRPrefab::Widget::sliderValue(g_bakeParam2Slider)
+    const float p2 = g_editor.bakeParam2Slider_ != IREntity::kNullEntity
+                         ? IRPrefab::Widget::sliderValue(g_editor.bakeParam2Slider_)
                          : 3.0f;
     return {
         kBakeShapeTypes[index],
@@ -1806,17 +1466,17 @@ void addEditorShapePart() {
     if (!ensureEntitySceneForPartCreation())
         return;
     cancelSculptStroke();
-    const auto part = g_entityScene.addShapePart(
+    const auto part = g_editor.entityScene_.addShapePart(
         selectedShapeDescription(),
-        IRComponents::C_LocalTransform{g_editableSceneOrigin}
+        IRComponents::C_LocalTransform{g_editor.editableSceneOrigin_}
     );
     commitPartCreation({part});
 }
 
 std::optional<RemovedEditorPart> snapshotEditorPartById(const std::string &partId) {
-    for (const EditorPart &part : g_entityScene.parts()) {
+    for (const EditorPart &part : g_editor.entityScene_.parts()) {
         if (part.id_ == partId) {
-            return g_entityScene.snapshotPart(part.entity_);
+            return g_editor.entityScene_.snapshotPart(part.entity_);
         }
     }
     return std::nullopt;
@@ -1826,10 +1486,10 @@ void removeSelectedPart() {
     finishPartEdits();
     cancelSculptStroke();
     closeLocalPartEdit();
-    if (!g_entitySceneMode || g_entityScene.selectedPart() == nullptr) {
+    if (!g_editor.entitySceneMode_ || g_editor.entityScene_.selectedPart() == nullptr) {
         return;
     }
-    std::optional<RemovedEditorPart> removed = g_entityScene.removeSelectedPart();
+    std::optional<RemovedEditorPart> removed = g_editor.entityScene_.removeSelectedPart();
     if (!removed) {
         return;
     }
@@ -1838,12 +1498,12 @@ void removeSelectedPart() {
         "REMOVE PART",
         [state]() {
             const EntitySceneRestoreResult restored =
-                g_entityScene.restorePart(g_moduleHost.script(), *state);
+                g_editor.entityScene_.restorePart(g_editor.moduleHost_.script(), *state);
             if (!restored.ok()) {
                 IR_LOG_ERROR("Part restore failed: {}", restored.error_);
                 return;
             }
-            selectEditorPart(g_entityScene.selectedIndex());
+            selectEditorPart(g_editor.entityScene_.selectedIndex());
         },
         [state]() {
             std::optional<RemovedEditorPart> live = snapshotEditorPartById(state->part_.id_);
@@ -1852,12 +1512,12 @@ void removeSelectedPart() {
             }
             const IREntity::EntityId entity = live->part_.entity_;
             *state = std::move(*live);
-            g_entityScene.removeParts({entity});
-            selectEditorPart(g_entityScene.selectedIndex());
+            g_editor.entityScene_.removeParts({entity});
+            selectEditorPart(g_editor.entityScene_.selectedIndex());
         },
         {},
     });
-    selectEditorPart(g_entityScene.selectedIndex());
+    selectEditorPart(g_editor.entityScene_.selectedIndex());
 }
 
 void commitPartCreation(std::vector<IREntity::EntityId> created) {
@@ -1867,7 +1527,7 @@ void commitPartCreation(std::vector<IREntity::EntityId> created) {
     auto states = std::make_shared<std::vector<RemovedEditorPart>>();
     states->reserve(created.size());
     for (IREntity::EntityId entity : created) {
-        if (auto snapshot = g_entityScene.snapshotPart(entity)) {
+        if (auto snapshot = g_editor.entityScene_.snapshotPart(entity)) {
             states->push_back(std::move(*snapshot));
         }
     }
@@ -1884,23 +1544,23 @@ void commitPartCreation(std::vector<IREntity::EntityId> created) {
                 entities.push_back(live->part_.entity_);
                 state = std::move(*live);
             }
-            g_entityScene.removeParts(entities);
-            selectEditorPart(g_entityScene.selectedIndex());
+            g_editor.entityScene_.removeParts(entities);
+            selectEditorPart(g_editor.entityScene_.selectedIndex());
         },
         [states]() {
             for (RemovedEditorPart &state : *states) {
                 const EntitySceneRestoreResult restored =
-                    g_entityScene.restorePart(g_moduleHost.script(), state);
+                    g_editor.entityScene_.restorePart(g_editor.moduleHost_.script(), state);
                 if (!restored.ok()) {
                     IR_LOG_ERROR("Part restore failed: {}", restored.error_);
                     continue;
                 }
             }
-            selectEditorPart(g_entityScene.selectedIndex());
+            selectEditorPart(g_editor.entityScene_.selectedIndex());
         },
         {},
     });
-    selectEditorPart(g_entityScene.selectedIndex());
+    selectEditorPart(g_editor.entityScene_.selectedIndex());
 }
 
 void commitPartClones(EntitySceneCloneResult result) {
@@ -1912,12 +1572,13 @@ void commitPartClones(EntitySceneCloneResult result) {
 }
 
 void applyRadialArray(int count, float radius, float perCopyYaw) {
-    if (!g_entitySceneMode || g_entityScene.selectedEntity() == IREntity::kNullEntity) {
+    if (!g_editor.entitySceneMode_ ||
+        g_editor.entityScene_.selectedEntity() == IREntity::kNullEntity) {
         return;
     }
     constexpr vec3 kAxis(0.0f, 0.0f, 1.0f);
-    commitPartClones(g_entityScene.cloneSelected(
-        g_moduleHost.script(),
+    commitPartClones(g_editor.entityScene_.cloneSelected(
+        g_editor.moduleHost_.script(),
         IRPrefab::Arrays::radial(count, kAxis, radius, perCopyYaw),
         kAxis,
         count
@@ -1925,11 +1586,12 @@ void applyRadialArray(int count, float radius, float perCopyYaw) {
 }
 
 void applyLinearArray(int count, vec3 step) {
-    if (!g_entitySceneMode || g_entityScene.selectedEntity() == IREntity::kNullEntity) {
+    if (!g_editor.entitySceneMode_ ||
+        g_editor.entityScene_.selectedEntity() == IREntity::kNullEntity) {
         return;
     }
-    commitPartClones(g_entityScene.cloneSelected(
-        g_moduleHost.script(),
+    commitPartClones(g_editor.entityScene_.cloneSelected(
+        g_editor.moduleHost_.script(),
         IRPrefab::Arrays::linear(count, step),
         vec3(0.0f, 0.0f, 1.0f),
         0
@@ -1937,49 +1599,38 @@ void applyLinearArray(int count, vec3 step) {
 }
 
 void toggleRotationalSymmetry() {
-    if (g_symmetry.rotationalOrder_ > 0) {
-        g_symmetry.rotationalOrder_ = 0;
+    if (g_editor.symmetry_.rotationalOrder_ > 0) {
+        g_editor.symmetry_.rotationalOrder_ = 0;
         return;
     }
-    const IREntity::EntityId selected = g_entityScene.selectedEntity();
-    for (const EditorPart &part : g_entityScene.parts()) {
+    const IREntity::EntityId selected = g_editor.entityScene_.selectedEntity();
+    for (const EditorPart &part : g_editor.entityScene_.parts()) {
         if (part.entity_ == selected && part.rotationalOrder_ > 1) {
-            g_symmetry.rotationalOrder_ = part.rotationalOrder_;
-            g_symmetry.rotationalAxis_ = part.groupAxis_;
+            g_editor.symmetry_.rotationalOrder_ = part.rotationalOrder_;
+            g_editor.symmetry_.rotationalAxis_ = part.groupAxis_;
             return;
         }
     }
 }
 
 // Skeleton tree panel widget entity IDs.
-IREntity::EntityId g_skeletonPanel = IREntity::kNullEntity;
-IREntity::EntityId g_skeletonList = IREntity::kNullEntity;
-IREntity::EntityId g_jointRenameInput = IREntity::kNullEntity;
-IREntity::EntityId g_jointRenameBtn = IREntity::kNullEntity;
-IREntity::EntityId g_jointReparentInput = IREntity::kNullEntity;
-IREntity::EntityId g_jointReparentBtn = IREntity::kNullEntity;
 
 // Hover help (#: editor F-series). The EditorHelpRender system draws the help
 // text of whatever panel/control the cursor is over into the HELP panel docked
-// below the panel stack. g_helpEntries maps a widget to its one-line help and
+// below the panel stack. g_editor.helpEntries_ maps a widget to its one-line help and
 // is populated in initEntities once the widgets exist; the smallest hovered
 // hitbox wins so a control reads more specifically than the panel under it.
-struct HelpEntry {
-    IREntity::EntityId widget_ = IREntity::kNullEntity;
-    const char *text_ = nullptr;
-};
-std::vector<HelpEntry> g_helpEntries;
 constexpr ivec2 kHelpPanelPos{484, 112};
 constexpr ivec2 kHelpPanelSize{506, 58};
 
 void logLayerState() {
-    for (const auto &r : g_layerManager.layers()) {
+    for (const auto &r : g_editor.layerManager_.layers()) {
         IR_LOG_INFO(
             "  layer {} '{}' visible={} {}",
             r.id_,
             r.name_,
             r.visible_,
-            r.id_ == g_layerManager.activeLayerId() ? "<active>" : ""
+            r.id_ == g_editor.layerManager_.activeLayerId() ? "<active>" : ""
         );
     }
 }
@@ -1988,9 +1639,9 @@ void logLayerState() {
 // whose layer_id_ matches `layerId`. Called when a layer's visibility
 // is toggled so the GPU sees the correct alpha immediately.
 void applyLayerVisibility(std::uint8_t layerId, bool visible) {
-    if (g_sceneVoxelSetEntity == IREntity::kNullEntity)
+    if (g_editor.sceneVoxelSetEntity_ == IREntity::kNullEntity)
         return;
-    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_sceneVoxelSetEntity);
+    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.sceneVoxelSetEntity_);
     set.editVoxels([&](int, C_Voxel &v, vec3) {
         if (v.layer_id_ != layerId)
             return;
@@ -2027,9 +1678,9 @@ void applyEditRaw(
     } else if (place) {
         set.mutableAuthoredRecords()[flat].color_ = placeColor;
         set.mutableAuthoredRecords()[flat].bone_id_ = boneId;
-        set.mutableAuthoredRecords()[flat].layer_id_ = g_layerManager.activeLayerId();
+        set.mutableAuthoredRecords()[flat].layer_id_ = g_editor.layerManager_.activeLayerId();
         // Keep hidden when placed onto a currently-hidden layer.
-        if (g_layerManager.isVisible(set.mutableAuthoredRecords()[flat].layer_id_))
+        if (g_editor.layerManager_.isVisible(set.mutableAuthoredRecords()[flat].layer_id_))
             set.mutableAuthoredRecords()[flat].activate();
         else
             set.mutableAuthoredRecords()[flat].deactivate();
@@ -2038,13 +1689,12 @@ void applyEditRaw(
         set.mutableAuthoredRecords()[flat].layer_id_ = 0;
     }
     edit.after_ = set.mutableAuthoredRecords()[flat];
-    g_editor.localEdit_.mirrorCell(g_entityScene, voxelSetEntity, flat, edit.after_);
+    g_editor.localEdit_.mirrorCell(g_editor.entityScene_, voxelSetEntity, flat, edit.after_);
     g_editor.pendingStroke_.push_back(std::move(edit));
 }
 
 // Scratch buffer for the mirror expansion, retained across edits so a symmetric
 // stroke doesn't reallocate per voxel (applyMirrors clears it on entry).
-std::vector<ivec3> g_mirrorScratch;
 
 // Apply a placement / erasure at `localIdx`, mirrored across every enabled
 // symmetry plane. Every mirror copy lands in the one pending stroke, so a
@@ -2061,7 +1711,7 @@ void applyEdit(
     std::uint8_t boneId = 0,
     bool paintOnly = false
 ) {
-    const auto canonical = g_editor.localEdit_.canonical(g_entityScene, voxelSetEntity);
+    const auto canonical = g_editor.localEdit_.canonical(g_editor.entityScene_, voxelSetEntity);
     if (canonical != voxelSetEntity) {
         if (canonical != IREntity::kNullEntity)
             applyEdit(
@@ -2076,30 +1726,30 @@ void applyEdit(
             );
         return;
     }
-    if (g_symmetry.enableX_ || g_symmetry.enableY_ || g_symmetry.enableZ_) {
-        applyMirrors(localIdx, g_symmetry, g_mirrorScratch);
+    if (g_editor.symmetry_.enableX_ || g_editor.symmetry_.enableY_ || g_editor.symmetry_.enableZ_) {
+        applyMirrors(localIdx, g_editor.symmetry_, g_editor.mirrorScratch_);
     } else {
-        g_mirrorScratch.clear();
-        g_mirrorScratch.push_back(localIdx);
+        g_editor.mirrorScratch_.clear();
+        g_editor.mirrorScratch_.push_back(localIdx);
     }
 
     const EditorPart *sourcePart = nullptr;
-    g_rotationGroupScratch.clear();
-    g_rotationSetScratch.clear();
-    if (g_symmetry.rotationalOrder_ > 1) {
-        for (const EditorPart &part : g_entityScene.parts()) {
+    g_editor.rotationGroupScratch_.clear();
+    g_editor.rotationSetScratch_.clear();
+    if (g_editor.symmetry_.rotationalOrder_ > 1) {
+        for (const EditorPart &part : g_editor.entityScene_.parts()) {
             if (part.entity_ == voxelSetEntity) {
                 sourcePart = &part;
                 break;
             }
         }
         if (sourcePart != nullptr && sourcePart->groupId_ != 0) {
-            for (const EditorPart &part : g_entityScene.parts()) {
+            for (const EditorPart &part : g_editor.entityScene_.parts()) {
                 if (part.groupId_ == sourcePart->groupId_ &&
                     part.parentId_ == sourcePart->parentId_ &&
                     part.kind_ == EditorPartKind::VOXEL_SET) {
-                    g_rotationGroupScratch.push_back(&part);
-                    g_rotationSetScratch.push_back(
+                    g_editor.rotationGroupScratch_.push_back(&part);
+                    g_editor.rotationSetScratch_.push_back(
                         &IREntity::getComponent<C_VoxelSetNew>(part.entity_)
                     );
                 }
@@ -2107,20 +1757,21 @@ void applyEdit(
         }
     }
 
-    if (g_rotationGroupScratch.size() != static_cast<std::size_t>(g_symmetry.rotationalOrder_)) {
-        g_rotationGroupScratch.clear();
-        g_rotationSetScratch.clear();
+    if (g_editor.rotationGroupScratch_.size() !=
+        static_cast<std::size_t>(g_editor.symmetry_.rotationalOrder_)) {
+        g_editor.rotationGroupScratch_.clear();
+        g_editor.rotationSetScratch_.clear();
     }
     std::size_t sourceGroupIndex = 0;
-    for (std::size_t i = 0; i < g_rotationGroupScratch.size(); ++i) {
-        if (g_rotationGroupScratch[i]->entity_ == voxelSetEntity) {
+    for (std::size_t i = 0; i < g_editor.rotationGroupScratch_.size(); ++i) {
+        if (g_editor.rotationGroupScratch_[i]->entity_ == voxelSetEntity) {
             sourceGroupIndex = i;
             break;
         }
     }
 
-    for (const ivec3 &mirroredCell : g_mirrorScratch) {
-        if (g_rotationGroupScratch.empty()) {
+    for (const ivec3 &mirroredCell : g_editor.mirrorScratch_) {
+        if (g_editor.rotationGroupScratch_.empty()) {
             if (mirroredCell.x < 0 || mirroredCell.x >= set.size_.x || mirroredCell.y < 0 ||
                 mirroredCell.y >= set.size_.y || mirroredCell.z < 0 ||
                 mirroredCell.z >= set.size_.z) {
@@ -2143,15 +1794,15 @@ void applyEdit(
             continue;
         }
 
-        for (std::size_t i = 0; i < g_rotationGroupScratch.size(); ++i) {
-            C_VoxelSetNew &targetSet = *g_rotationSetScratch[i];
+        for (std::size_t i = 0; i < g_editor.rotationGroupScratch_.size(); ++i) {
+            C_VoxelSetNew &targetSet = *g_editor.rotationSetScratch_[i];
             const int steps = static_cast<int>(i) - static_cast<int>(sourceGroupIndex);
             const ivec3 targetCell = rotateCell(
                 mirroredCell,
                 targetSet.size_,
-                g_symmetry.rotationalAxis_,
+                g_editor.symmetry_.rotationalAxis_,
                 steps,
-                g_symmetry.rotationalOrder_
+                g_editor.symmetry_.rotationalOrder_
             );
             if (targetCell.x < 0 || targetCell.x >= targetSet.size_.x || targetCell.y < 0 ||
                 targetCell.y >= targetSet.size_.y || targetCell.z < 0 ||
@@ -2162,7 +1813,7 @@ void applyEdit(
                 static_cast<std::size_t>(IRMath::index3DtoIndex1D(targetCell, targetSet.size_));
             if (targetFlat < targetSet.mutableAuthoredRecords().size()) {
                 applyEditRaw(
-                    g_rotationGroupScratch[i]->entity_,
+                    g_editor.rotationGroupScratch_[i]->entity_,
                     targetSet,
                     targetCell,
                     targetFlat,
@@ -2211,7 +1862,7 @@ void commitStroke(
             continue;
         }
         std::string partId;
-        for (const EditorPart &part : g_entityScene.parts()) {
+        for (const EditorPart &part : g_editor.entityScene_.parts()) {
             if (part.entity_ == edit.voxelSet_) {
                 partId = part.id_;
                 break;
@@ -2227,7 +1878,7 @@ void commitStroke(
             IREntity::EntityId liveEntity = originalEntity;
             if (!partId.empty()) {
                 liveEntity = IREntity::kNullEntity;
-                for (const EditorPart &part : g_entityScene.parts()) {
+                for (const EditorPart &part : g_editor.entityScene_.parts()) {
                     if (part.id_ == partId) {
                         liveEntity = part.entity_;
                         break;
@@ -2307,11 +1958,14 @@ int verticalVoxelDragDelta(vec3 worldStart, vec2 pointerDelta) {
 }
 
 ConstructionPlane editorStampPlane() {
-    return {vec3(IRMath::roundVec3HalfUp(g_editableSceneOrigin)), g_editableSceneSize};
+    return {
+        vec3(IRMath::roundVec3HalfUp(g_editor.editableSceneOrigin_)),
+        g_editor.editableSceneSize_
+    };
 }
 
 std::optional<ConstructionPlane> editorConstructionPlane() {
-    if (g_editor.shapesPanel_.visible() && !g_eraseMode)
+    if (g_editor.shapesPanel_.visible() && !g_editor.eraseMode_)
         return editorStampPlane();
     return constructionPlane(g_editor.editableVoxelSet_);
 }
@@ -2335,7 +1989,7 @@ void resetEditorView() {
 std::optional<vec3> resolveOrbitFocus(IREntity::EntityId) {
     if (const auto hit = pickEditable())
         return hit->worldHitPos_;
-    if (g_editor.shapesPanel_.visible() && !g_eraseMode)
+    if (g_editor.shapesPanel_.visible() && !g_editor.eraseMode_)
         return IRPrefab::CursorPivot::resolveFloorWorld(editorStampPlane().center().z);
     const auto entity = g_editor.editableVoxelSet_;
     if (entity == IREntity::kNullEntity)
@@ -2563,7 +2217,7 @@ void applyFillFace(
 // between the two drag cells, or in line mode the run along the drag's
 // dominant axis.
 void updateGhostShape(ivec3 worldA, ivec3 worldB, bool lineMode) {
-    g_fillTool.ghostVisible_ = true;
+    g_editor.fillTool_.ghostVisible_ = true;
 
     ivec3 end = worldB;
     if (lineMode) {
@@ -2580,11 +2234,11 @@ void updateGhostShape(ivec3 worldA, ivec3 worldB, bool lineMode) {
             end.z = worldB.z;
     }
     const FillGhostBox box = fillGhostBox(IRMath::min(worldA, end), IRMath::max(worldA, end));
-    g_fillTool.ghostBox_ = box;
+    g_editor.fillTool_.ghostBox_ = box;
 }
 
 void hideSculptGhost() {
-    g_fillTool.ghostVisible_ = false;
+    g_editor.fillTool_.ghostVisible_ = false;
 }
 
 void refreshPendingSculptSets() {
@@ -2599,7 +2253,7 @@ void refreshPendingSculptSets() {
 }
 
 void cancelSculptStroke() {
-    if (!g_sculpt.dragging_)
+    if (!g_editor.sculpt_.dragging_)
         return;
     for (auto edit = g_editor.pendingStroke_.rbegin(); edit != g_editor.pendingStroke_.rend();
          ++edit) {
@@ -2610,14 +2264,14 @@ void cancelSculptStroke() {
     }
     refreshPendingSculptSets();
     g_editor.pendingStroke_.clear();
-    g_sculpt.dragging_ = false;
+    g_editor.sculpt_.dragging_ = false;
     hideSculptGhost();
 }
 
 void finishSculptStroke() {
-    if (!g_sculpt.dragging_)
+    if (!g_editor.sculpt_.dragging_)
         return;
-    g_sculpt.dragging_ = false;
+    g_editor.sculpt_.dragging_ = false;
     commitStroke(true);
     hideSculptGhost();
 }
@@ -2630,20 +2284,20 @@ bool updateCameraGestureOwnership() {
                IRInput::checkKeyMouseButton(button, IRInput::HELD) ||
                IRInput::checkKeyMouseButton(button, IRInput::RELEASED);
     };
-    const bool customCameraInput = g_sculpt.viewportScrolled_ ||
+    const bool customCameraInput = g_editor.sculpt_.viewportScrolled_ ||
                                    active(IRInput::kMouseButtonRight) ||
                                    active(IRInput::kKeyButtonQ) || active(IRInput::kKeyButtonE);
-    IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(g_gizmoDragSystem)
+    IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(g_editor.gizmoDragSystem_)
         ->queueCameraInput(customCameraInput);
-    g_sculpt.cameraInputBlocked_ = g_sculpt.cameraGesture_.poll(customCameraInput);
-    if (g_sculpt.cameraInputBlocked_) {
+    g_editor.sculpt_.cameraInputBlocked_ = g_editor.sculpt_.cameraGesture_.poll(customCameraInput);
+    if (g_editor.sculpt_.cameraInputBlocked_) {
         // Live brush cells remain one completed stroke. Deferred tools have
         // authored nothing yet, so orbit cancels their pending release commit.
         finishSculptStroke();
-        g_fillTool.dragging_ = false;
+        g_editor.fillTool_.dragging_ = false;
         hideSculptGhost();
     }
-    return g_sculpt.cameraInputBlocked_;
+    return g_editor.sculpt_.cameraInputBlocked_;
 }
 
 bool farSidePlacementHeld() {
@@ -2687,10 +2341,10 @@ std::optional<SculptTarget> sculptTarget(bool erase, bool paint, bool inverted) 
 void fillOutlinedPlane(Color color) {
     const auto entity = g_editor.editableVoxelSet_;
     if (entity == IREntity::kNullEntity || !isEditable(entity)) {
-        g_sculpt.feedback_ = "Select an editable voxel part";
+        g_editor.sculpt_.feedback_ = "Select an editable voxel part";
         return;
     }
-    const auto canonical = g_editor.localEdit_.canonical(g_entityScene, entity);
+    const auto canonical = g_editor.localEdit_.canonical(g_editor.entityScene_, entity);
     if (canonical == IREntity::kNullEntity)
         return;
     auto &set = IREntity::getComponent<C_VoxelSetNew>(canonical);
@@ -2730,7 +2384,7 @@ void fillOutlinedPlane(Color color) {
     bool touchesHiddenLayer = false;
     const auto occupied = [&](ivec3 cell) {
         const auto &voxel = records[IRMath::index3DtoIndex1D(cell, set.size_)];
-        if (!g_layerManager.isVisible(voxel.layer_id_)) {
+        if (!g_editor.layerManager_.isVisible(voxel.layer_id_)) {
             touchesHiddenLayer = true;
             return true;
         }
@@ -2742,39 +2396,39 @@ void fillOutlinedPlane(Color color) {
             enclosedPlaneCells(candidate.cell_, set.size_, candidate.axis_, occupied);
         if (cells.empty() || touchesHiddenLayer)
             continue;
-        g_anim.playing_ = false;
+        g_editor.anim_.playing_ = false;
         for (const auto cell : cells) {
             const auto flat = static_cast<std::size_t>(IRMath::index3DtoIndex1D(cell, set.size_));
             // An outline bounds the whole operation, including when symmetry is enabled.
             applyEditRaw(canonical, set, cell, flat, true, color, 0);
         }
         commitStroke();
-        g_sculpt.feedback_ = "Filled " + std::to_string(cells.size()) + " cells";
+        g_editor.sculpt_.feedback_ = "Filled " + std::to_string(cells.size()) + " cells";
         return;
     }
-    g_sculpt.feedback_ = "Click inside a closed outline";
+    g_editor.sculpt_.feedback_ = "Click inside a closed outline";
 }
 
 void applySculptCell(ivec3 local) {
-    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_sculpt.target_);
+    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.sculpt_.target_);
     if (!cellInBounds(local, set.size_))
         return;
     const auto flat = static_cast<std::size_t>(IRMath::index3DtoIndex1D(local, set.size_));
-    if (g_sculpt.visited_[flat])
+    if (g_editor.sculpt_.visited_[flat])
         return;
-    g_sculpt.visited_[flat] = true;
+    g_editor.sculpt_.visited_[flat] = true;
     const bool occupied = set.voxels_[flat].color_.alpha_ != 0;
-    if ((g_sculpt.erase_ || g_sculpt.paint_) ? !occupied : occupied)
+    if ((g_editor.sculpt_.erase_ || g_editor.sculpt_.paint_) ? !occupied : occupied)
         return;
     applyEdit(
-        g_sculpt.target_,
+        g_editor.sculpt_.target_,
         set,
         local,
         flat,
-        !g_sculpt.erase_,
-        g_sculpt.color_,
-        g_sculpt.bone_,
-        g_sculpt.paint_
+        !g_editor.sculpt_.erase_,
+        g_editor.sculpt_.color_,
+        g_editor.sculpt_.bone_,
+        g_editor.sculpt_.paint_
     );
 }
 
@@ -2799,16 +2453,16 @@ void prepareScreenAlignment(int shotIndex) {
                 set.resyncAfterAuthoredEdits();
             }
         }
-        g_sculpt.tool_ = SculptTool::BRUSH;
+        g_editor.sculpt_.tool_ = SculptTool::BRUSH;
         g_editor.activeSwatchIdx_ = 4;
-        g_sculpt.showGrid_ = phase == ScreenAlignmentPhase::GRID_ON;
+        g_editor.sculpt_.showGrid_ = phase == ScreenAlignmentPhase::GRID_ON;
         hideSculptGhost();
         IRRender::setDebugOverlay(
             phase == ScreenAlignmentPhase::NORMALS ? IRRender::DebugOverlayMode::NORMALS
                                                    : IRRender::DebugOverlayMode::UNLIT
         );
     }
-    auto &events = g_session.segments_[shotIndex].events_;
+    auto &events = g_editor.session_.segments_[shotIndex].events_;
     const bool floor =
         phase == ScreenAlignmentPhase::FLOOR_HOVER || phase == ScreenAlignmentPhase::FLOOR_COMMIT;
     const bool interactive =
@@ -2843,8 +2497,8 @@ void prepareLodWorkflowShot() {
     if (g_editor.lodWorkflowPrepared_)
         return;
     g_editor.lodWorkflowPrepared_ = true;
-    g_editor.editableVoxelSet_ = prepareLodWorkflow(g_entityScene);
-    g_entitySceneMode = true;
+    g_editor.editableVoxelSet_ = prepareLodWorkflow(g_editor.entityScene_);
+    g_editor.entitySceneMode_ = true;
     selectEditorPart(0, false);
     g_editor.workspace_ = Workspace::ASSEMBLE;
     setTransformMode(false);
@@ -2861,22 +2515,22 @@ void prepareArrayWorkflow(int shotIndex) {
     g_editor.arrayPreview_.clear();
     g_editor.arrayPreviewEnabled_ = false;
     IRPrefab::Undo::clear();
-    g_entityScene.begin();
-    g_entitySceneMode = true;
+    g_editor.entityScene_.begin();
+    g_editor.entitySceneMode_ = true;
     const auto entity =
-        g_entityScene
+        g_editor.entityScene_
             .addVoxelPart(ivec3(2, 1, 1), vec3(0), EntityAnchor::CENTER, Color{220, 100, 60, 255});
     g_editor.editableVoxelSet_ = entity;
     selectEditorPart(0, false);
     g_editor.workspace_ = Workspace::ASSEMBLE;
     setTransformMode(false);
-    IRPrefab::Widget::setSliderValue(g_arrayCountSlider, 2);
-    IRPrefab::Widget::setSliderValue(g_arrayDistanceSlider, 4);
-    IRPrefab::Widget::setSliderValue(g_arrayStepYSlider, 0);
-    IRPrefab::Widget::setSliderValue(g_arrayStepZSlider, 0);
-    IRPrefab::Widget::setSliderValue(g_arrayYawSlider, 0);
+    IRPrefab::Widget::setSliderValue(g_editor.arrayCountSlider_, 2);
+    IRPrefab::Widget::setSliderValue(g_editor.arrayDistanceSlider_, 4);
+    IRPrefab::Widget::setSliderValue(g_editor.arrayStepYSlider_, 0);
+    IRPrefab::Widget::setSliderValue(g_editor.arrayStepZSlider_, 0);
+    IRPrefab::Widget::setSliderValue(g_editor.arrayYawSlider_, 0);
     IREntity::getComponent<C_WidgetCheckbox>(g_editor.arrayPreviewToggle_).checked_ = false;
-    g_sculpt.showGrid_ = true;
+    g_editor.sculpt_.showGrid_ = true;
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::UNLIT);
     IRPrefab::Undo::clear();
 }
@@ -2900,12 +2554,12 @@ void prepareShapesErase() {
     if (g_editor.shapeEraseWorkflow_.selected_ != IREntity::kNullEntity)
         return;
     g_editor.editableVoxelSet_ =
-        Session::seedShapeEraseWorkflow(g_editor.shapeEraseWorkflow_, g_entityScene);
-    g_entitySceneMode = true;
+        Session::seedShapeEraseWorkflow(g_editor.shapeEraseWorkflow_, g_editor.entityScene_);
+    g_editor.entitySceneMode_ = true;
     selectEditorPart(0, false);
     setTransformMode(false);
-    g_sculpt.tool_ = SculptTool::BRUSH;
-    g_eraseMode = false;
+    g_editor.sculpt_.tool_ = SculptTool::BRUSH;
+    g_editor.eraseMode_ = false;
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::UNLIT);
 }
 
@@ -2944,9 +2598,9 @@ void prepareClickOrbit(int shotIndex) {
             IRPrefab::Undo::clear();
             IRRender::setRotationPivotMode(IRRender::RotationPivotMode::CAMERA_CENTER);
             IRRender::setDebugOverlay(IRRender::DebugOverlayMode::UNLIT);
-            g_sculpt.tool_ = SculptTool::BRUSH;
-            g_sculpt.showGrid_ = true;
-            g_eraseMode = false;
+            g_editor.sculpt_.tool_ = SculptTool::BRUSH;
+            g_editor.sculpt_.showGrid_ = true;
+            g_editor.eraseMode_ = false;
         }
     }
     if (phase == ClickOrbitPhase::HELD) {
@@ -2959,7 +2613,7 @@ void prepareClickOrbit(int shotIndex) {
     ivec2 window{};
     IRWindow::getWindowSize(window);
     const auto preludeCursor = window / 2 + ivec2(90, 30);
-    for (auto &event : g_session.segments_[shotIndex].events_) {
+    for (auto &event : g_editor.session_.segments_[shotIndex].events_) {
         if (event.type_ != IRVideo::GuiInputEvent::Type::MOVE)
             continue;
         if (phase == ClickOrbitPhase::BASELINE)
@@ -3000,16 +2654,16 @@ void prepareCameraGestures(int shotIndex) {
                 C_Voxel{kPaletteColors[4]};
             g_editor.cameraGestureExpected_ = authoredVoxelFingerprint(expected);
         }
-        g_sculpt.tool_ = static_cast<SculptTool>(test.tool_);
+        g_editor.sculpt_.tool_ = static_cast<SculptTool>(test.tool_);
         g_editor.activeSwatchIdx_ = 4;
-        g_eraseMode = false;
-        g_sculpt.showGrid_ = true;
+        g_editor.eraseMode_ = false;
+        g_editor.sculpt_.showGrid_ = true;
         IRRender::setDebugOverlay(IRRender::DebugOverlayMode::UNLIT);
     }
     const auto &world = IREntity::getComponent<C_WorldTransform>(g_editor.editableVoxelSet_);
     const vec3 point = vec3(voxelSetCellOrigin(set, world) + source) + vec3(0, 0, -0.5f);
     const ivec2 cursor = IRRender::worldPos3DToMouseScreenPxExact(point);
-    for (auto &event : g_session.segments_[shotIndex].events_) {
+    for (auto &event : g_editor.session_.segments_[shotIndex].events_) {
         if (event.type_ == IRVideo::GuiInputEvent::Type::MOVE)
             event.screenPx_ = cursor + (event.frameOffset_ == 0 ? ivec2(0) : ivec2(80, 0));
     }
@@ -3026,7 +2680,7 @@ void prepareShadowRotation(int shotIndex) {
         IRRender::setSunAmbient(0.2f);
         IRRender::setAOEnabled(false);
     }
-    g_sculpt.showGrid_ = false;
+    g_editor.sculpt_.showGrid_ = false;
     hideSculptGhost();
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::NONE);
     IRRender::setSunShadowsEnabled(shadowRotationShadowsEnabled(shotIndex));
@@ -3036,29 +2690,33 @@ void prepareShadowRotation(int shotIndex) {
 }
 
 void drawAuthoringPrimitives() {
-    if (g_bonePaint.active_ || g_classPaintMode || g_loftTool.active_ ||
-        authoringInteractionBlocked() || g_sculpt.cameraInputBlocked_ ||
+    if (g_editor.bonePaint_.active_ || g_editor.classPaintMode_ || g_editor.loftTool_.active_ ||
+        authoringInteractionBlocked() || g_editor.sculpt_.cameraInputBlocked_ ||
         g_editor.profileFrames_ > 0)
         hideSculptGhost();
     auto &lines = g_editor.authoringLines_;
     auto &triangles = g_editor.authoringTriangles_;
     lines.clear();
     triangles.clear();
-    if (!g_editor.lodPreview_.active() && g_sculpt.showGrid_) {
+    if (!g_editor.lodPreview_.active() && g_editor.sculpt_.showGrid_) {
         if (const auto plane = editorConstructionPlane())
             appendConstructionGridLines(plane->origin_, plane->size_, lines);
     }
     // Camera controls run after INPUT; refresh an idle hover against the view
     // that this render pass presents, without applying another edit.
-    if (g_fillTool.ghostVisible_ && !g_fillTool.dragging_ && !g_sculpt.dragging_) {
-        const auto target =
-            sculptTarget(g_eraseMode, g_sculpt.tool_ == SculptTool::PAINT, farSidePlacementHeld());
+    if (g_editor.fillTool_.ghostVisible_ && !g_editor.fillTool_.dragging_ &&
+        !g_editor.sculpt_.dragging_) {
+        const auto target = sculptTarget(
+            g_editor.eraseMode_,
+            g_editor.sculpt_.tool_ == SculptTool::PAINT,
+            farSidePlacementHeld()
+        );
         if (target)
             updateGhostShape(target->world_, target->world_, false);
         else
             hideSculptGhost();
     }
-    if (g_sessionId == Session::Id::SCREEN_ALIGNMENT && g_editor.alignmentShot_ >= 0) {
+    if (g_editor.sessionId_ == Session::Id::SCREEN_ALIGNMENT && g_editor.alignmentShot_ >= 0) {
         const auto phase = screenAlignmentPhase(g_editor.alignmentShot_);
         if (phase == ScreenAlignmentPhase::COMMIT || phase == ScreenAlignmentPhase::FLOOR_COMMIT)
             hideSculptGhost();
@@ -3067,18 +2725,19 @@ void drawAuthoringPrimitives() {
             const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
             const auto &world =
                 IREntity::getComponent<C_WorldTransform>(g_editor.editableVoxelSet_);
-            g_fillTool.ghostVisible_ = true;
-            g_fillTool.ghostBox_ =
+            g_editor.fillTool_.ghostVisible_ = true;
+            g_editor.fillTool_.ghostBox_ =
                 fillGhostBox(screenAlignmentSourceCell(), screenAlignmentSourceCell());
-            g_fillTool.ghostBox_.center_ += vec3(voxelSetCellOrigin(set, world)) + vec3(0, 0, 1.0f);
+            g_editor.fillTool_.ghostBox_.center_ +=
+                vec3(voxelSetCellOrigin(set, world)) + vec3(0, 0, 1.0f);
         }
     }
-    if (g_fillTool.ghostVisible_) {
+    if (g_editor.fillTool_.ghostVisible_) {
         const Color color = g_editor.palette_.color(g_editor.activeSwatchIdx_);
         const vec4 fill = vec4(color.red_, color.green_, color.blue_, 255) / 255.0f;
         IRPrefab::appendVisibleBox(
-            g_fillTool.ghostBox_.center_,
-            vec3(g_fillTool.ghostBox_.params_) * 0.5f,
+            g_editor.fillTool_.ghostBox_.center_,
+            vec3(g_editor.fillTool_.ghostBox_.params_) * 0.5f,
             vec4(vec3(fill), 0.35f),
             vec4(0.9f, 0.95f, 1.0f, 0.8f),
             IRPrefab::Camera::getViewRotation(),
@@ -3087,7 +2746,7 @@ void drawAuthoringPrimitives() {
         );
     }
     if (g_editor.shapesPanel_.visible() && !authoringInteractionBlocked() &&
-        !g_sculpt.cameraInputBlocked_) {
+        !g_editor.sculpt_.cameraInputBlocked_) {
         const bool erase = g_editor.shapesPanel_.eraseMode();
         const auto entity = g_editor.editableVoxelSet_;
         const auto plane = erase ? constructionPlane(entity) : std::nullopt;
@@ -3110,7 +2769,8 @@ void drawAuthoringPrimitives() {
                 set.size_,
                 [&](ivec3 cell) {
                     const auto &voxel = records[IRMath::index3DtoIndex1D(cell, set.size_)];
-                    return voxel.color_.alpha_ != 0 && g_layerManager.isVisible(voxel.layer_id_);
+                    return voxel.color_.alpha_ != 0 &&
+                           g_editor.layerManager_.isVisible(voxel.layer_id_);
                 },
                 triangles,
                 lines
@@ -3128,7 +2788,7 @@ void updateSculptBrush(bool blocked, Color color, std::uint8_t bone, bool invert
     const bool held = IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::HELD);
     const bool released =
         IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::RELEASED);
-    if (g_sculpt.dragging_ && released) {
+    if (g_editor.sculpt_.dragging_ && released) {
         finishSculptStroke();
         return;
     }
@@ -3136,29 +2796,30 @@ void updateSculptBrush(bool blocked, Color color, std::uint8_t bone, bool invert
         hideSculptGhost();
         return;
     }
-    if (g_sculpt.dragging_) {
+    if (g_editor.sculpt_.dragging_) {
         if (!held)
             return;
         const auto local = pickEditablePlane(
-            g_sculpt.target_,
-            g_sculpt.planeAxis_,
-            g_sculpt.planeSlice_,
-            g_sculpt.planeOffset_
+            g_editor.sculpt_.target_,
+            g_editor.sculpt_.planeAxis_,
+            g_editor.sculpt_.planeSlice_,
+            g_editor.sculpt_.planeOffset_
         );
         if (!local) {
             hideSculptGhost();
             return;
         }
-        forEachStrokeCell(g_sculpt.lastCell_, *local, applySculptCell);
-        g_sculpt.lastCell_ = *local;
+        forEachStrokeCell(g_editor.sculpt_.lastCell_, *local, applySculptCell);
+        g_editor.sculpt_.lastCell_ = *local;
         refreshPendingSculptSets();
-        const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_sculpt.target_);
-        const auto &world = IREntity::getComponent<C_WorldTransform>(g_sculpt.target_);
+        const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.sculpt_.target_);
+        const auto &world = IREntity::getComponent<C_WorldTransform>(g_editor.sculpt_.target_);
         const auto cell = voxelSetCellOrigin(set, world) + *local;
         updateGhostShape(cell, cell, false);
         return;
     }
-    const auto target = sculptTarget(g_eraseMode, g_sculpt.tool_ == SculptTool::PAINT, inverted);
+    const auto target =
+        sculptTarget(g_editor.eraseMode_, g_editor.sculpt_.tool_ == SculptTool::PAINT, inverted);
     if (!target) {
         hideSculptGhost();
         return;
@@ -3166,19 +2827,19 @@ void updateSculptBrush(bool blocked, Color color, std::uint8_t bone, bool invert
     updateGhostShape(target->world_, target->world_, false);
     if (!pressed)
         return;
-    g_anim.playing_ = false;
-    g_sculpt.dragging_ = true;
-    g_sculpt.erase_ = g_eraseMode;
-    g_sculpt.paint_ = g_sculpt.tool_ == SculptTool::PAINT;
-    g_sculpt.target_ = g_editor.editableVoxelSet_;
-    g_sculpt.planeAxis_ = target->axis_;
-    g_sculpt.planeSlice_ = target->local_[target->axis_];
-    g_sculpt.planeOffset_ = target->planeOffset_;
-    g_sculpt.lastCell_ = target->local_;
-    g_sculpt.color_ = color;
-    g_sculpt.bone_ = bone;
-    const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_sculpt.target_);
-    g_sculpt.visited_.assign(set.voxels_.size(), false);
+    g_editor.anim_.playing_ = false;
+    g_editor.sculpt_.dragging_ = true;
+    g_editor.sculpt_.erase_ = g_editor.eraseMode_;
+    g_editor.sculpt_.paint_ = g_editor.sculpt_.tool_ == SculptTool::PAINT;
+    g_editor.sculpt_.target_ = g_editor.editableVoxelSet_;
+    g_editor.sculpt_.planeAxis_ = target->axis_;
+    g_editor.sculpt_.planeSlice_ = target->local_[target->axis_];
+    g_editor.sculpt_.planeOffset_ = target->planeOffset_;
+    g_editor.sculpt_.lastCell_ = target->local_;
+    g_editor.sculpt_.color_ = color;
+    g_editor.sculpt_.bone_ = bone;
+    const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.sculpt_.target_);
+    g_editor.sculpt_.visited_.assign(set.voxels_.size(), false);
     applySculptCell(target->local_);
     refreshPendingSculptSets();
 }
@@ -3187,7 +2848,7 @@ std::size_t eraseEditorShape(const ShapePlacementProposal &proposal) {
     const auto entity = g_editor.editableVoxelSet_;
     if (authoringInteractionBlocked() || entity == IREntity::kNullEntity || !isEditable(entity))
         return 0;
-    const auto canonical = g_editor.localEdit_.canonical(g_entityScene, entity);
+    const auto canonical = g_editor.localEdit_.canonical(g_editor.entityScene_, entity);
     if (canonical == IREntity::kNullEntity)
         return 0;
     finishSculptStroke();
@@ -3200,7 +2861,7 @@ std::size_t eraseEditorShape(const ShapePlacementProposal &proposal) {
         const ivec3 cell(x, y, z);
         const auto flat = static_cast<std::size_t>(IRMath::index3DtoIndex1D(cell, set.size_));
         const auto &voxel = set.authoredRecords()[flat];
-        if (voxel.color_.alpha_ == 0 || !g_layerManager.isVisible(voxel.layer_id_) ||
+        if (voxel.color_.alpha_ == 0 || !g_editor.layerManager_.isVisible(voxel.layer_id_) ||
             !primitiveShapeCell(proposal.shape_, cell - proposal.lower_, proposal.size_))
             return;
         // The cutter bounds this edit: mirrors and rotational groups must not
@@ -3209,7 +2870,7 @@ std::size_t eraseEditorShape(const ShapePlacementProposal &proposal) {
         ++changed;
     });
     if (changed != 0) {
-        g_anim.playing_ = false;
+        g_editor.anim_.playing_ = false;
         commitStroke();
     }
     g_editor.documentStatus_ = "Shape erased " + std::to_string(changed) + " occupied cells.";
@@ -3273,7 +2934,8 @@ void updateShapePlacement(bool blocked) {
                 set.size_,
                 [&](ivec3 cell) {
                     const auto &voxel = records[IRMath::index3DtoIndex1D(cell, set.size_)];
-                    return voxel.color_.alpha_ != 0 && g_layerManager.isVisible(voxel.layer_id_);
+                    return voxel.color_.alpha_ != 0 &&
+                           g_editor.layerManager_.isVisible(voxel.layer_id_);
                 }
             );
             if (hit) {
@@ -3371,18 +3033,18 @@ void updateShapePlacement(bool blocked) {
 
 void activateSculptButton(std::size_t i) {
     finishSculptStroke();
-    g_fillTool.dragging_ = false;
+    g_editor.fillTool_.dragging_ = false;
     hideSculptGhost();
-    g_sculpt.feedback_.clear();
+    g_editor.sculpt_.feedback_.clear();
     g_editor.shapePlacement_.cancel();
     if (const auto tool = kSculptButtons[i].tool_) {
         g_editor.shapesPanel_.setVisible(false);
-        g_sculpt.tool_ = *tool;
-        g_eraseMode = i == 1;
-        g_classPaintMode = false;
-        g_bonePaint.active_ = false;
-        g_sculpt.showGrid_ = true;
-        g_loftTool.active_ = false;
+        g_editor.sculpt_.tool_ = *tool;
+        g_editor.eraseMode_ = i == 1;
+        g_editor.classPaintMode_ = false;
+        g_editor.bonePaint_.active_ = false;
+        g_editor.sculpt_.showGrid_ = true;
+        g_editor.loftTool_.active_ = false;
     } else if (i == 5) {
         addEditorVoxelPart();
     } else if (i == 6) {
@@ -3392,30 +3054,30 @@ void activateSculptButton(std::size_t i) {
         finishPartEdits();
         IRVoxelEditor::replayDocumentUndo(true);
     } else if (i == 8) {
-        g_sculpt.showGrid_ = !g_sculpt.showGrid_;
+        g_editor.sculpt_.showGrid_ = !g_editor.sculpt_.showGrid_;
     } else if (i == 11) {
         if (!g_editor.shapesPanel_.visible() && g_editor.localEdit_.active())
-            g_eraseMode = true;
-        g_editor.shapesPanel_.setEraseMode(g_eraseMode);
+            g_editor.eraseMode_ = true;
+        g_editor.shapesPanel_.setEraseMode(g_editor.eraseMode_);
         g_editor.shapesPanel_.setVisible(!g_editor.shapesPanel_.visible());
-        g_classPaintMode = false;
-        g_bonePaint.active_ = false;
-        g_loftTool.active_ = false;
+        g_editor.classPaintMode_ = false;
+        g_editor.bonePaint_.active_ = false;
+        g_editor.loftTool_.active_ = false;
     }
 }
 
 void updateSculptToolbar() {
-    for (std::size_t i = 0; i < g_sculpt.buttons_.size(); ++i) {
-        if (IRPrefab::Widget::wasClicked(g_sculpt.buttons_[i]))
+    for (std::size_t i = 0; i < g_editor.sculpt_.buttons_.size(); ++i) {
+        if (IRPrefab::Widget::wasClicked(g_editor.sculpt_.buttons_[i]))
             IRCommand::invokeAction(kSculptToolbarActions[i].id_);
     }
     auto &panel = g_editor.shapesPanel_;
-    panel.setEraseMode(g_eraseMode);
+    panel.setEraseMode(g_editor.eraseMode_);
     const bool previousDrag = panel.dragMode();
     const auto request = panel.update();
-    if (panel.eraseMode() != g_eraseMode || panel.dragMode() != previousDrag) {
+    if (panel.eraseMode() != g_editor.eraseMode_ || panel.dragMode() != previousDrag) {
         g_editor.shapePlacement_.cancel();
-        g_eraseMode = panel.eraseMode();
+        g_editor.eraseMode_ = panel.eraseMode();
     }
     if (panel.visible() && !panel.eraseMode() && g_editor.localEdit_.active()) {
         closeLocalPartEdit();
@@ -3444,10 +3106,10 @@ void updateSculptToolbar() {
         g_editor.shapePlacement_.cancel();
     }
     int active = -1;
-    if (!g_bonePaint.active_ && !g_classPaintMode && !g_loftTool.active_) {
-        for (std::size_t i = 0; i < g_sculpt.buttons_.size(); ++i) {
-            if (kSculptButtons[i].tool_ == g_sculpt.tool_ &&
-                (g_sculpt.tool_ != SculptTool::BRUSH || (i == 1) == g_eraseMode)) {
+    if (!g_editor.bonePaint_.active_ && !g_editor.classPaintMode_ && !g_editor.loftTool_.active_) {
+        for (std::size_t i = 0; i < g_editor.sculpt_.buttons_.size(); ++i) {
+            if (kSculptButtons[i].tool_ == g_editor.sculpt_.tool_ &&
+                (g_editor.sculpt_.tool_ != SculptTool::BRUSH || (i == 1) == g_editor.eraseMode_)) {
                 active = static_cast<int>(i);
                 break;
             }
@@ -3455,44 +3117,48 @@ void updateSculptToolbar() {
     }
     if (g_editor.shapesPanel_.visible())
         active = 11;
-    if (active != g_sculpt.highlightedButton_) {
-        if (g_sculpt.highlightedButton_ >= 0)
+    if (active != g_editor.sculpt_.highlightedButton_) {
+        if (g_editor.sculpt_.highlightedButton_ >= 0)
             IRPrefab::Widget::setButtonLabel(
-                g_sculpt.buttons_[g_sculpt.highlightedButton_],
-                kSculptButtons[g_sculpt.highlightedButton_].label_
+                g_editor.sculpt_.buttons_[g_editor.sculpt_.highlightedButton_],
+                kSculptButtons[g_editor.sculpt_.highlightedButton_].label_
             );
         if (active >= 0)
             IRPrefab::Widget::setButtonLabel(
-                g_sculpt.buttons_[active],
+                g_editor.sculpt_.buttons_[active],
                 "[" + std::string(kSculptButtons[active].label_) + "]"
             );
-        g_sculpt.highlightedButton_ = active;
+        g_editor.sculpt_.highlightedButton_ = active;
     }
 }
 
 void updateHierarchyPanel() {
-    if (auto edit = g_editor.hierarchy_.update(g_entityScene)) {
+    if (auto edit = g_editor.hierarchy_.update(g_editor.entityScene_)) {
         const auto replay = [edit = *edit](bool redo) {
-            const auto result = applyReparentEdit(g_entityScene, edit, redo);
+            const auto result = applyReparentEdit(g_editor.entityScene_, edit, redo);
             if (!result.ok_) {
                 g_editor.hierarchy_.showError(result.error_);
                 IR_LOG_ERROR("Cannot restore parent: {}", result.error_);
             }
-            selectEditorPart(g_entityScene.selectedIndex());
+            selectEditorPart(g_editor.entityScene_.selectedIndex());
         };
         IRVoxelEditor::pushDocumentUndo(
             {"REPARENT PART", [replay]() { replay(false); }, [replay]() { replay(true); }, {}}
         );
-        selectEditorPart(g_entityScene.selectedIndex());
+        selectEditorPart(g_editor.entityScene_.selectedIndex());
     }
 }
 
 void finishPartEdits() {
     if (const auto *pending = g_editor.transformGesture_.pending()) {
-        const auto after = snapshotPartTransform(g_entityScene, pending->partId_);
+        const auto after = snapshotPartTransform(g_editor.entityScene_, pending->partId_);
         if (auto edit = g_editor.transformGesture_.finish(after)) {
             const auto replay = [edit = *edit](bool redo) {
-                applyPartTransform(g_entityScene, edit.partId_, redo ? edit.after_ : edit.before_);
+                applyPartTransform(
+                    g_editor.entityScene_,
+                    edit.partId_,
+                    redo ? edit.after_ : edit.before_
+                );
                 refreshRecipeHandles();
             };
             IRVoxelEditor::pushDocumentUndo(
@@ -3501,10 +3167,14 @@ void finishPartEdits() {
         }
     }
     if (const auto *pending = g_editor.lodGesture_.pending()) {
-        const auto after = snapshotPartLodBand(g_entityScene, pending->partId_);
+        const auto after = snapshotPartLodBand(g_editor.entityScene_, pending->partId_);
         if (auto edit = g_editor.lodGesture_.finish(after)) {
             const auto replay = [edit = *edit](bool redo) {
-                applyPartLodBand(g_entityScene, edit.partId_, redo ? edit.after_ : edit.before_);
+                applyPartLodBand(
+                    g_editor.entityScene_,
+                    edit.partId_,
+                    redo ? edit.after_ : edit.before_
+                );
                 syncLodBandSliders();
             };
             IRVoxelEditor::pushDocumentUndo(
@@ -3517,16 +3187,17 @@ void finishPartEdits() {
 bool cancelPartEdits() {
     bool cancelled = false;
     if (const auto *pending = g_editor.transformGesture_.pending()) {
-        applyPartTransform(g_entityScene, pending->partId_, pending->before_);
+        applyPartTransform(g_editor.entityScene_, pending->partId_, pending->before_);
         g_editor.transformGesture_.cancel();
-        auto *drag =
-            IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(g_gizmoDragSystem);
+        auto *drag = IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(
+            g_editor.gizmoDragSystem_
+        );
         drag->dragHandle_ = IREntity::kNullEntity;
         refreshRecipeHandles();
         cancelled = true;
     }
     if (const auto *pending = g_editor.lodGesture_.pending()) {
-        applyPartLodBand(g_entityScene, pending->partId_, pending->before_);
+        applyPartLodBand(g_editor.entityScene_, pending->partId_, pending->before_);
         g_editor.lodGesture_.cancel();
         syncLodBandSliders();
         cancelled = true;
@@ -3537,8 +3208,9 @@ bool cancelPartEdits() {
 }
 
 void updatePartTransformHistory() {
-    const auto *drag =
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(g_gizmoDragSystem);
+    const auto *drag = IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(
+        g_editor.gizmoDragSystem_
+    );
     if (drag->dragHandle_ == IREntity::kNullEntity) {
         if (g_editor.transformGesture_.active())
             finishPartEdits();
@@ -3547,7 +3219,7 @@ void updatePartTransformHistory() {
     g_editor.arrayPreviewRefresh_ = true;
     if (g_editor.transformGesture_.active())
         return;
-    for (const EditorPart &part : g_entityScene.parts()) {
+    for (const EditorPart &part : g_editor.entityScene_.parts()) {
         if (part.entity_ != drag->dragAnchor_)
             continue;
         auto before = IREntity::getComponent<C_LocalTransform>(part.entity_);
@@ -3574,12 +3246,12 @@ bool applyLoft(Color color) {
     if (g_editor.editableVoxelSet_ == IREntity::kNullEntity)
         return false;
     auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
-    if (set.size_ != g_editableSceneSize) {
+    if (set.size_ != g_editor.editableSceneSize_) {
         IR_LOG_WARN(
             "Loft works on a {}x{}x{} set; the selected part is {}x{}x{}. Nothing stamped.",
-            g_editableSceneSize.x,
-            g_editableSceneSize.y,
-            g_editableSceneSize.z,
+            g_editor.editableSceneSize_.x,
+            g_editor.editableSceneSize_.y,
+            g_editor.editableSceneSize_.z,
             set.size_.x,
             set.size_.y,
             set.size_.z
@@ -3589,14 +3261,14 @@ bool applyLoft(Color color) {
     const int sx = set.size_.x;
     const int sy = set.size_.y;
     const int sz = set.size_.z;
-    if (static_cast<int>(g_loftTool.maskXZ_.size()) < sx * sz)
+    if (static_cast<int>(g_editor.loftTool_.maskXZ_.size()) < sx * sz)
         return false;
-    if (static_cast<int>(g_loftTool.maskYZ_.size()) < sy * sz)
+    if (static_cast<int>(g_editor.loftTool_.maskYZ_.size()) < sy * sz)
         return false;
     IRMath::apply3DMaskIntersection(
-        g_loftTool.maskXZ_,
+        g_editor.loftTool_.maskXZ_,
         {sx, sz},
-        g_loftTool.maskYZ_,
+        g_editor.loftTool_.maskYZ_,
         sy,
         [&](int x, int y, int z) {
             const int flat = IRMath::index3DtoIndex1D({x, y, z}, set.size_);
@@ -3622,10 +3294,10 @@ bool applyLoft(Color color) {
 // editable set exists — guard rather than crash).
 void snapshotLiveToFrame(int idx) {
     finishSculptStroke();
-    if (g_entitySceneMode || g_editor.editableVoxelSet_ == IREntity::kNullEntity)
+    if (g_editor.entitySceneMode_ || g_editor.editableVoxelSet_ == IREntity::kNullEntity)
         return;
     auto &vs = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
-    g_anim.frames_[idx].voxels_.assign(vs.voxels_.begin(), vs.voxels_.end());
+    g_editor.anim_.frames_[idx].voxels_.assign(vs.voxels_.begin(), vs.voxels_.end());
 }
 
 // Copy frames_[idx].voxels_ into the editable target's live voxels.
@@ -3633,10 +3305,10 @@ void snapshotLiveToFrame(int idx) {
 // voxels_ has never been populated — fills the live voxels with
 // transparent cells instead.
 void loadFrameToLive(int idx) {
-    if (g_entitySceneMode || g_editor.editableVoxelSet_ == IREntity::kNullEntity)
+    if (g_editor.entitySceneMode_ || g_editor.editableVoxelSet_ == IREntity::kNullEntity)
         return;
     auto &vs = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
-    auto &nf = g_anim.frames_[idx];
+    auto &nf = g_editor.anim_.frames_[idx];
     if (nf.voxels_.size() == vs.voxels_.size()) {
         std::copy(nf.voxels_.begin(), nf.voxels_.end(), vs.voxels_.begin());
     } else {
@@ -3664,25 +3336,39 @@ void addAnimationFrame() {
     if (!canEditAnimationFrames())
         return;
     markDocumentEdited();
-    snapshotLiveToFrame(g_anim.activeFrame_);
-    g_anim.addBlankFrame();
+    snapshotLiveToFrame(g_editor.anim_.activeFrame_);
+    g_editor.anim_.addBlankFrame();
     auto &contexts = g_editor.frameUndoContexts_;
-    contexts.insert(contexts.begin() + g_anim.activeFrame_, IRPrefab::Undo::createContext());
-    IRPrefab::Undo::selectContext(contexts[g_anim.activeFrame_]);
-    loadFrameToLive(g_anim.activeFrame_);
-    IR_LOG_INFO("Added blank frame {} / {}", g_anim.activeFrame_ + 1, g_anim.frameCount());
+    contexts.insert(
+        contexts.begin() + g_editor.anim_.activeFrame_,
+        IRPrefab::Undo::createContext()
+    );
+    IRPrefab::Undo::selectContext(contexts[g_editor.anim_.activeFrame_]);
+    loadFrameToLive(g_editor.anim_.activeFrame_);
+    IR_LOG_INFO(
+        "Added blank frame {} / {}",
+        g_editor.anim_.activeFrame_ + 1,
+        g_editor.anim_.frameCount()
+    );
 }
 
 void duplicateAnimationFrame() {
     if (!canEditAnimationFrames())
         return;
     markDocumentEdited();
-    snapshotLiveToFrame(g_anim.activeFrame_);
-    g_anim.duplicateCurrentFrame();
+    snapshotLiveToFrame(g_editor.anim_.activeFrame_);
+    g_editor.anim_.duplicateCurrentFrame();
     auto &contexts = g_editor.frameUndoContexts_;
-    contexts.insert(contexts.begin() + g_anim.activeFrame_, IRPrefab::Undo::createContext());
-    IRPrefab::Undo::selectContext(contexts[g_anim.activeFrame_]);
-    IR_LOG_INFO("Duplicated frame {} / {}", g_anim.activeFrame_ + 1, g_anim.frameCount());
+    contexts.insert(
+        contexts.begin() + g_editor.anim_.activeFrame_,
+        IRPrefab::Undo::createContext()
+    );
+    IRPrefab::Undo::selectContext(contexts[g_editor.anim_.activeFrame_]);
+    IR_LOG_INFO(
+        "Duplicated frame {} / {}",
+        g_editor.anim_.activeFrame_ + 1,
+        g_editor.anim_.frameCount()
+    );
 }
 
 // Snapshot the live voxels into the active frame, then load frame
@@ -3692,29 +3378,29 @@ void duplicateAnimationFrame() {
 void switchToFrame(int frameIndex) {
     if (!canEditAnimationFrames())
         return;
-    if (frameIndex < 0 || frameIndex >= g_anim.frameCount())
+    if (frameIndex < 0 || frameIndex >= g_editor.anim_.frameCount())
         return;
-    if (frameIndex == g_anim.activeFrame_)
+    if (frameIndex == g_editor.anim_.activeFrame_)
         return;
 
-    snapshotLiveToFrame(g_anim.activeFrame_);
-    g_anim.activeFrame_ = frameIndex;
+    snapshotLiveToFrame(g_editor.anim_.activeFrame_);
+    g_editor.anim_.activeFrame_ = frameIndex;
     loadFrameToLive(frameIndex);
     if (frameIndex < static_cast<int>(g_editor.frameUndoContexts_.size())) {
         IRPrefab::Undo::selectContext(g_editor.frameUndoContexts_[frameIndex]);
     }
 
     // Mirror the new frame index onto the scrubber widget (keyboard nav).
-    if (g_scrubberSlider != IREntity::kNullEntity) {
-        IRPrefab::Widget::setSliderValue(g_scrubberSlider, static_cast<float>(frameIndex));
+    if (g_editor.scrubberSlider_ != IREntity::kNullEntity) {
+        IRPrefab::Widget::setSliderValue(g_editor.scrubberSlider_, static_cast<float>(frameIndex));
     }
 
     IR_LOG_INFO(
         "Frame: {} / {}  [{}  {:.0f} FPS]",
-        g_anim.activeFrame_ + 1,
-        g_anim.frameCount(),
-        g_anim.playing_ ? "PLAYING" : "PAUSED",
-        g_anim.fps_
+        g_editor.anim_.activeFrame_ + 1,
+        g_editor.anim_.frameCount(),
+        g_editor.anim_.playing_ ? "PLAYING" : "PAUSED",
+        g_editor.anim_.fps_
     );
 }
 
@@ -3748,35 +3434,23 @@ constexpr vec3 kJointSpawnLocalOffset{10.0f, 0.0f, 0.0f};
 // sun-shadow / light volume coverage ends and markers read near-black).
 constexpr vec3 kJointRigOrigin{-12.0f, 16.0f, -4.0f};
 
-struct JointToolState {
-    bool active_ = false; // J toggles authoring mode
-    IREntity::EntityId rigRoot_ = IREntity::kNullEntity;
-    int activeJointIdx_ = -1;    // index into joints_ (-1 = rig root)
-    std::vector<int> parentIdx_; // parallel to joints_; -1 = rig root
-    bool bindPoseRecaptured_ =
-        false; // cleared each beginTick; prevents O(joints×archetypes) redundant recompute
-    // GIZMO_DRAG's dragHandle_ as of last frame — the bind-sync system
-    // edge-detects the drag release (handle → kNullEntity) against this.
-    IREntity::EntityId lastDragHandle_ = IREntity::kNullEntity;
-};
-JointToolState g_jointTool;
 
 void disableJointAuthoringForLocalEdit() {
-    g_jointTool.active_ = false;
+    g_editor.jointTool_.active_ = false;
 }
 
 bool hasRigForCompositeConversion() {
-    return !g_jointTool.parentIdx_.empty();
+    return !g_editor.jointTool_.parentIdx_.empty();
 }
 
 // Ensures the session's rig-root entity (the C_Skeleton owner) exists,
 // creating it at kJointRigOrigin on first use. Joints parent under it.
 IREntity::EntityId ensureRigRoot() {
-    if (g_jointTool.rigRoot_ == IREntity::kNullEntity) {
-        g_jointTool.rigRoot_ =
+    if (g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity) {
+        g_editor.jointTool_.rigRoot_ =
             IREntity::createEntity(C_LocalTransform{kJointRigOrigin}, C_Skeleton{});
     }
-    return g_jointTool.rigRoot_;
+    return g_editor.jointTool_.rigRoot_;
 }
 
 // Recomputes C_Skeleton.bindPose_ from each joint's live C_LocalTransform,
@@ -3787,11 +3461,11 @@ IREntity::EntityId ensureRigRoot() {
 // slot is always resolved before its children's.
 void recomputeJointBindPose() {
     markDocumentEdited();
-    if (g_jointTool.rigRoot_ == IREntity::kNullEntity)
+    if (g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
         return;
-    auto &skeleton = IREntity::getComponent<C_Skeleton>(g_jointTool.rigRoot_);
+    auto &skeleton = IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_);
     IR_ASSERT(
-        g_jointTool.parentIdx_.size() == skeleton.joints_.size(),
+        g_editor.jointTool_.parentIdx_.size() == skeleton.joints_.size(),
         "parentIdx_ / joints_ size mismatch"
     );
     const std::size_t count = skeleton.joints_.size();
@@ -3799,7 +3473,7 @@ void recomputeJointBindPose() {
     for (std::size_t i = 0; i < count; ++i) {
         const auto &local = IREntity::getComponent<C_LocalTransform>(skeleton.joints_[i]);
         const IRMath::SQT localSqt{local.scale_, local.rotation_, local.translation_};
-        const int parent = g_jointTool.parentIdx_[i];
+        const int parent = g_editor.jointTool_.parentIdx_[i];
         skeleton.bindPose_[i] =
             (parent < 0) ? localSqt : IRMath::sqtCompose(skeleton.bindPose_[parent], localSqt);
     }
@@ -3808,9 +3482,9 @@ void recomputeJointBindPose() {
 // True when `entity` is one of the session rig's joints (the drag anchor of
 // a per-joint gizmo handle). O(joints) scan — called once per drag release.
 bool isRigJoint(IREntity::EntityId entity) {
-    if (entity == IREntity::kNullEntity || g_jointTool.rigRoot_ == IREntity::kNullEntity)
+    if (entity == IREntity::kNullEntity || g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
         return false;
-    const auto &joints = IREntity::getComponent<C_Skeleton>(g_jointTool.rigRoot_).joints_;
+    const auto &joints = IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_).joints_;
     return std::find(joints.begin(), joints.end(), entity) != joints.end();
 }
 
@@ -3818,7 +3492,7 @@ bool isRigJoint(IREntity::EntityId entity) {
 // transform chain into bindPose_. The posed shape becomes the new rest —
 // skin matrices return to identity and the rig's voxels relax in place.
 void setCurrentPoseAsBind() {
-    if (g_jointTool.rigRoot_ == IREntity::kNullEntity)
+    if (g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
         return;
     recomputeJointBindPose();
     IR_LOG_INFO("Bind pose captured from the current pose (skin matrices -> identity).");
@@ -3831,7 +3505,7 @@ void setCurrentPoseAsBind() {
 // itself for placement.
 IREntity::EntityId addJointAuthored() {
     const IREntity::EntityId rigRoot = ensureRigRoot();
-    const int parentIdx = g_jointTool.activeJointIdx_;
+    const int parentIdx = g_editor.jointTool_.activeJointIdx_;
     const IREntity::EntityId parentEntity =
         (parentIdx < 0) ? rigRoot : IREntity::getComponent<C_Skeleton>(rigRoot).joints_[parentIdx];
 
@@ -3851,19 +3525,23 @@ IREntity::EntityId addJointAuthored() {
 
     auto &skeleton = IREntity::getComponent<C_Skeleton>(rigRoot);
     skeleton.joints_.push_back(joint);
-    g_jointTool.parentIdx_.push_back(parentIdx);
+    g_editor.jointTool_.parentIdx_.push_back(parentIdx);
     markDocumentEdited();
-    g_jointTool.activeJointIdx_ = static_cast<int>(skeleton.joints_.size()) - 1;
+    g_editor.jointTool_.activeJointIdx_ = static_cast<int>(skeleton.joints_.size()) - 1;
     recomputeJointBindPose();
 
-    IR_LOG_INFO("Joint added: bone {} (parent bone {})", g_jointTool.activeJointIdx_, parentIdx);
+    IR_LOG_INFO(
+        "Joint added: bone {} (parent bone {})",
+        g_editor.jointTool_.activeJointIdx_,
+        parentIdx
+    );
     return joint;
 }
 
 // Starts a fresh bone chain: the next B-add parents to the rig root rather
 // than chaining off the last-added joint.
 void resetJointChain() {
-    g_jointTool.activeJointIdx_ = -1;
+    g_editor.jointTool_.activeJointIdx_ = -1;
     IR_LOG_INFO("Joint chain reset — next joint parents to the rig root.");
 }
 
@@ -3877,7 +3555,7 @@ void resetJointChain() {
 // dragging a rotate ring on a mid-chain joint visibly bends the bar live.
 void seedDemoSkeleton() {
     const IREntity::EntityId rigRoot = ensureRigRoot();
-    g_jointTool.activeJointIdx_ = -1;
+    g_editor.jointTool_.activeJointIdx_ = -1;
     addJointAuthored();
     addJointAuthored();
     addJointAuthored();
@@ -3933,7 +3611,11 @@ void destroyWidgetPager(
 }
 
 void destroyRecipePager() {
-    destroyWidgetPager(g_recipePagePrevBtn, g_recipePageNextBtn, g_recipePageLabel);
+    destroyWidgetPager(
+        g_editor.recipePagePrevBtn_,
+        g_editor.recipePageNextBtn_,
+        g_editor.recipePageLabel_
+    );
 }
 
 // The step a RECIPES slider nudges and Ctrl-snaps by for @p param: the
@@ -3948,17 +3630,20 @@ float recipeParamSliderStep(const RecipeParam &param) {
 }
 
 void bindRecipeSliders() {
-    const std::vector<ModuleRecipe> &recipes = g_moduleHost.recipes();
-    const bool valid = g_slidersRecipe >= 0 && g_slidersRecipe < static_cast<int>(recipes.size());
-    const int first = g_recipeParamPage * kRecipeParamRowsPerPage;
+    const std::vector<ModuleRecipe> &recipes = g_editor.moduleHost_.recipes();
+    const bool valid =
+        g_editor.slidersRecipe_ >= 0 && g_editor.slidersRecipe_ < static_cast<int>(recipes.size());
+    const int first = g_editor.recipeParamPage_ * kRecipeParamRowsPerPage;
     for (int i = 0; i < kRecipeParamRowsPerPage; ++i) {
-        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_recipeSliders[i]);
+        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_editor.recipeSliders_[i]);
         const bool used =
             valid &&
             first + i <
-                static_cast<int>(recipes[static_cast<std::size_t>(g_slidersRecipe)].params_.size());
+                static_cast<int>(
+                    recipes[static_cast<std::size_t>(g_editor.slidersRecipe_)].params_.size()
+                );
         if (used) {
-            const RecipeParam &param = recipes[static_cast<std::size_t>(g_slidersRecipe)]
+            const RecipeParam &param = recipes[static_cast<std::size_t>(g_editor.slidersRecipe_)]
                                            .params_[static_cast<std::size_t>(first + i)];
             slider.label_ = param.name_;
             slider.minValue_ = param.min_;
@@ -3966,7 +3651,7 @@ void bindRecipeSliders() {
             slider.step_ = recipeParamSliderStep(param);
             IRPrefab::Widget::setSliderValue(
                 slider,
-                g_recipeParamValues[static_cast<std::size_t>(first + i)]
+                g_editor.recipeParamValues_[static_cast<std::size_t>(first + i)]
             );
         } else {
             slider.label_.clear();
@@ -3974,7 +3659,7 @@ void bindRecipeSliders() {
             slider.maxValue_ = 1.0f;
             slider.currentValue_ = 0.0f;
         }
-        IRPrefab::Widget::setDisabled(g_recipeSliders[i], !used);
+        IRPrefab::Widget::setDisabled(g_editor.recipeSliders_[i], !used);
     }
 }
 
@@ -3982,18 +3667,19 @@ void bindRecipeSliders() {
 // FLOAT row's slider onto its lattice first so the readout, the vector and
 // APPLY hold the same value whatever moved the thumb.
 void syncVisibleRecipeSliderValues() {
-    if (g_slidersRecipe < 0 || g_slidersRecipe >= static_cast<int>(g_moduleHost.recipes().size()))
+    if (g_editor.slidersRecipe_ < 0 ||
+        g_editor.slidersRecipe_ >= static_cast<int>(g_editor.moduleHost_.recipes().size()))
         return;
     const std::vector<RecipeParam> &params =
-        g_moduleHost.recipes()[static_cast<std::size_t>(g_slidersRecipe)].params_;
-    const int first = g_recipeParamPage * kRecipeParamRowsPerPage;
-    for (int i = 0;
-         i < kRecipeParamRowsPerPage && first + i < static_cast<int>(g_recipeParamValues.size());
+        g_editor.moduleHost_.recipes()[static_cast<std::size_t>(g_editor.slidersRecipe_)].params_;
+    const int first = g_editor.recipeParamPage_ * kRecipeParamRowsPerPage;
+    for (int i = 0; i < kRecipeParamRowsPerPage &&
+                    first + i < static_cast<int>(g_editor.recipeParamValues_.size());
          ++i) {
         const std::size_t index = static_cast<std::size_t>(first + i);
-        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_recipeSliders[i]);
+        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_editor.recipeSliders_[i]);
         slider.currentValue_ = recipeParamLatticeValue(params[index], slider.currentValue_);
-        g_recipeParamValues[index] = slider.currentValue_;
+        g_editor.recipeParamValues_[index] = slider.currentValue_;
     }
 }
 
@@ -4001,34 +3687,34 @@ void syncVisibleRecipeSliderValues() {
 // value vector from the recipe defaults. -1 disables all rows.
 void configureRecipeSliders(int recipeIndex) {
     destroyRecipePager();
-    g_slidersRecipe = recipeIndex;
-    g_recipeParamPage = 0;
-    g_recipeParamValues.clear();
-    const std::vector<ModuleRecipe> &recipes = g_moduleHost.recipes();
+    g_editor.slidersRecipe_ = recipeIndex;
+    g_editor.recipeParamPage_ = 0;
+    g_editor.recipeParamValues_.clear();
+    const std::vector<ModuleRecipe> &recipes = g_editor.moduleHost_.recipes();
     if (recipeIndex >= 0 && recipeIndex < static_cast<int>(recipes.size())) {
         const ModuleRecipe &recipe = recipes[static_cast<std::size_t>(recipeIndex)];
         for (const RecipeParam &param : recipe.params_)
-            g_recipeParamValues.push_back(param.default_);
+            g_editor.recipeParamValues_.push_back(param.default_);
         const int pageCount = recipeParamPageCount(static_cast<int>(recipe.params_.size()));
         if (pageCount > 1) {
-            g_recipePagePrevBtn =
+            g_editor.recipePagePrevBtn_ =
                 IRPrefab::Widget::makeButton(kRecipePagePrevPos, kRecipePageButtonSize, "<");
-            g_recipePageNextBtn =
+            g_editor.recipePageNextBtn_ =
                 IRPrefab::Widget::makeButton(kRecipePageNextPos, kRecipePageButtonSize, ">");
-            g_recipePageLabel =
+            g_editor.recipePageLabel_ =
                 IRPrefab::Widget::makeLabel(kRecipePageLabelPos, "1/" + std::to_string(pageCount));
-            IRPrefab::Widget::setDisabled(g_recipePagePrevBtn, true);
+            IRPrefab::Widget::setDisabled(g_editor.recipePagePrevBtn_, true);
         }
     }
-    g_editor.docks_.attach("recipes", g_recipePagePrevBtn);
-    g_editor.docks_.attach("recipes", g_recipePageNextBtn);
-    g_editor.docks_.attach("recipes", g_recipePageLabel);
+    g_editor.docks_.attach("recipes", g_editor.recipePagePrevBtn_);
+    g_editor.docks_.attach("recipes", g_editor.recipePageNextBtn_);
+    g_editor.docks_.attach("recipes", g_editor.recipePageLabel_);
     bindRecipeSliders();
 }
 
 // The registered recipe @p binding names, with its index, or null.
 const ModuleRecipe *bindingRecipe(const PartRecipeBinding &binding, std::size_t &index) {
-    const auto &recipes = g_moduleHost.recipes();
+    const auto &recipes = g_editor.moduleHost_.recipes();
     const auto found = std::find_if(recipes.begin(), recipes.end(), [&](const auto &recipe) {
         return recipe.name_ == binding.recipe_;
     });
@@ -4043,24 +3729,24 @@ const ModuleRecipe *boundRecipe(const EditorPart &part, std::size_t &index) {
 }
 
 void syncRecipeSliders(const PartRecipeBinding &binding, RecipeSliderSync sync) {
-    if (sync == RecipeSliderSync::NONE || g_recipesPanel == IREntity::kNullEntity)
+    if (sync == RecipeSliderSync::NONE || g_editor.recipesPanel_ == IREntity::kNullEntity)
         return;
     std::size_t recipeIndex = 0;
     const ModuleRecipe *recipeDefinition = bindingRecipe(binding, recipeIndex);
     if (recipeDefinition == nullptr)
         return;
     const int recipe = static_cast<int>(recipeIndex);
-    if (sync == RecipeSliderSync::IF_SHOWN && g_slidersRecipe != recipe)
+    if (sync == RecipeSliderSync::IF_SHOWN && g_editor.slidersRecipe_ != recipe)
         return;
     // updateRecipesPanel resets the sliders whenever the list selection and
-    // g_slidersRecipe differ, so both move together.
-    IRPrefab::Widget::setListSelectedIndex(g_recipeList, recipe);
-    if (g_slidersRecipe != recipe)
+    // g_editor.slidersRecipe_ differ, so both move together.
+    IRPrefab::Widget::setListSelectedIndex(g_editor.recipeList_, recipe);
+    if (g_editor.slidersRecipe_ != recipe)
         configureRecipeSliders(recipe);
-    g_recipeParamValues.clear();
-    g_recipeParamValues.reserve(recipeDefinition->params_.size());
+    g_editor.recipeParamValues_.clear();
+    g_editor.recipeParamValues_.reserve(recipeDefinition->params_.size());
     for (std::size_t i = 0; i < recipeDefinition->params_.size(); ++i) {
-        g_recipeParamValues.push_back(
+        g_editor.recipeParamValues_.push_back(
             i < binding.values_.size() ? binding.values_[i] : recipeDefinition->params_[i].default_
         );
     }
@@ -4074,11 +3760,11 @@ void setPartBinding(
     const std::optional<PartRecipeBinding> &binding,
     RecipeSliderSync sync
 ) {
-    EditorPart *part = g_entityScene.findPart(partId);
+    EditorPart *part = g_editor.entityScene_.findPart(partId);
     if (part == nullptr)
         return;
     part->recipeBinding_ = binding;
-    if (binding && part == g_entityScene.selectedPart())
+    if (binding && part == g_editor.entityScene_.selectedPart())
         syncRecipeSliders(*binding, sync);
     refreshRecipeHandles();
 }
@@ -4093,7 +3779,7 @@ bool evaluateRecipeCells(
     std::vector<RecipeCell> &cells
 ) {
     std::string error;
-    if (!g_moduleHost.evaluate(recipeIndex, values, set.size_, mask, cells, error)) {
+    if (!g_editor.moduleHost_.evaluate(recipeIndex, values, set.size_, mask, cells, error)) {
         IR_LOG_ERROR("Recipe evaluation failed: {}", error);
         return false;
     }
@@ -4143,22 +3829,6 @@ bool reapplyRecipe(
 // runs the gesture.
 constexpr Color kRecipeHandleColor{235, 90, 200, 255};
 
-struct RecipeHandleState {
-    IREntity::EntityId part_ = IREntity::kNullEntity;
-    std::size_t recipe_ = 0;
-    // Per handle: its entity (null while its `at` raises) and set-local point.
-    std::vector<IREntity::EntityId> entities_;
-    std::vector<vec3> points_;
-    // The drag in progress, -1 when none: the handle, its part, the values it
-    // started from, and the canvas-frame iso depth of the plane through the
-    // handle's undisplaced point at press.
-    int dragHandle_ = -1;
-    std::string dragPartId_;
-    std::vector<float> pressValues_;
-    float dragPlaneDepth_ = 0.0f;
-    vec3 dragRawPoint_ = vec3(0.0f);
-};
-RecipeHandleState g_recipeHandles;
 
 void setPartGizmoClearance(IREntity::EntityId part, float clearance) {
     IREntity::forEachComponent<C_GizmoHandle>([&](IREntity::EntityId, C_GizmoHandle &handle) {
@@ -4168,8 +3838,8 @@ void setPartGizmoClearance(IREntity::EntityId part, float clearance) {
 }
 
 const EditorPart *recipeHandlePart() {
-    for (const EditorPart &part : g_entityScene.parts()) {
-        if (part.entity_ == g_recipeHandles.part_)
+    for (const EditorPart &part : g_editor.entityScene_.parts()) {
+        if (part.entity_ == g_editor.recipeHandles_.part_)
             return &part;
     }
     return nullptr;
@@ -4177,12 +3847,12 @@ const EditorPart *recipeHandlePart() {
 
 // Ends the drag in progress, committing what it changed as one undo record.
 void endRecipeHandleDrag() {
-    RecipeHandleState &state = g_recipeHandles;
+    RecipeHandleState &state = g_editor.recipeHandles_;
     if (state.dragHandle_ < 0)
         return;
     const int handle = state.dragHandle_;
     state.dragHandle_ = -1;
-    const EditorPart *part = g_entityScene.findPart(state.dragPartId_);
+    const EditorPart *part = g_editor.entityScene_.findPart(state.dragPartId_);
     if (part == nullptr || !part->recipeBinding_) {
         g_editor.pendingStroke_.clear();
         return;
@@ -4214,15 +3884,15 @@ void endRecipeHandleDrag() {
 
 void destroyRecipeHandles() {
     endRecipeHandleDrag();
-    for (IREntity::EntityId entity : g_recipeHandles.entities_) {
+    for (IREntity::EntityId entity : g_editor.recipeHandles_.entities_) {
         if (entity != IREntity::kNullEntity)
             IREntity::destroyEntity(entity);
     }
     if (const EditorPart *part = recipeHandlePart())
-        setPartGizmoClearance(part->entity_, g_entityScene.partViewClearance(*part));
-    g_recipeHandles.entities_.clear();
-    g_recipeHandles.points_.clear();
-    g_recipeHandles.part_ = IREntity::kNullEntity;
+        setPartGizmoClearance(part->entity_, g_editor.entityScene_.partViewClearance(*part));
+    g_editor.recipeHandles_.entities_.clear();
+    g_editor.recipeHandles_.points_.clear();
+    g_editor.recipeHandles_.part_ = IREntity::kNullEntity;
 }
 
 IREntity::EntityId spawnRecipeHandle(int index) {
@@ -4251,8 +3921,8 @@ bool partCellsEditableInPlace(const EditorPart &part) {
 // in transform mode, on a recipe-bound voxel part whose cells a drag can
 // rewrite in place.
 const ModuleRecipe *shownHandleRecipe(const EditorPart *&part, std::size_t &recipeIndex) {
-    part = g_entitySceneMode ? g_entityScene.selectedPart() : nullptr;
-    if (!g_transformMode || part == nullptr || part->kind_ != EditorPartKind::VOXEL_SET ||
+    part = g_editor.entitySceneMode_ ? g_editor.entityScene_.selectedPart() : nullptr;
+    if (!g_editor.transformMode_ || part == nullptr || part->kind_ != EditorPartKind::VOXEL_SET ||
         !partCellsEditableInPlace(*part))
         return nullptr;
     const ModuleRecipe *recipe = boundRecipe(*part, recipeIndex);
@@ -4269,23 +3939,24 @@ void refreshRecipeHandles() {
     }
     const PartRecipeBinding &binding = *part->recipeBinding_;
     const ModuleRecipe &recipe = *bound;
-    if (g_recipeHandles.part_ != part->entity_ || g_recipeHandles.recipe_ != recipeIndex) {
+    if (g_editor.recipeHandles_.part_ != part->entity_ ||
+        g_editor.recipeHandles_.recipe_ != recipeIndex) {
         destroyRecipeHandles();
-        g_recipeHandles.part_ = part->entity_;
-        g_recipeHandles.recipe_ = recipeIndex;
-        g_recipeHandles.entities_.assign(recipe.handles_.size(), IREntity::kNullEntity);
-        g_recipeHandles.points_.assign(recipe.handles_.size(), vec3(0.0f));
+        g_editor.recipeHandles_.part_ = part->entity_;
+        g_editor.recipeHandles_.recipe_ = recipeIndex;
+        g_editor.recipeHandles_.entities_.assign(recipe.handles_.size(), IREntity::kNullEntity);
+        g_editor.recipeHandles_.points_.assign(recipe.handles_.size(), vec3(0.0f));
     }
     const ivec3 size = IREntity::getComponent<C_VoxelSetNew>(part->entity_).size_;
     for (std::size_t i = 0; i < recipe.handles_.size(); ++i) {
-        IREntity::EntityId &entity = g_recipeHandles.entities_[i];
+        IREntity::EntityId &entity = g_editor.recipeHandles_.entities_[i];
         std::string error;
-        if (!g_moduleHost.evaluateHandleAt(
+        if (!g_editor.moduleHost_.evaluateHandleAt(
                 recipeIndex,
                 i,
                 binding.values_,
                 size,
-                g_recipeHandles.points_[i],
+                g_editor.recipeHandles_.points_[i],
                 error
             )) {
             IR_LOG_ERROR("Recipe handle not placed: {}", error);
@@ -4314,15 +3985,15 @@ void placeRecipeHandles() {
         return;
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(part->entity_);
     const auto &world = IREntity::getComponent<C_WorldTransform>(part->entity_);
-    const float partClearance = g_entityScene.partViewClearance(*part);
+    const float partClearance = g_editor.entityScene_.partViewClearance(*part);
     const float zoom = IRMath::max(IRRender::getCameraZoom().x, 1e-3f);
     const float step = IRMath::sqrt(3.0f);
     float gizmoClearance = partClearance;
-    for (std::size_t i = 0; i < g_recipeHandles.entities_.size(); ++i) {
-        const IREntity::EntityId entity = g_recipeHandles.entities_[i];
+    for (std::size_t i = 0; i < g_editor.recipeHandles_.entities_.size(); ++i) {
+        const IREntity::EntityId entity = g_editor.recipeHandles_.entities_[i];
         if (entity == IREntity::kNullEntity)
             continue;
-        const vec3 point = voxelSetLocalToWorld(set, world, g_recipeHandles.points_[i]);
+        const vec3 point = voxelSetLocalToWorld(set, world, g_editor.recipeHandles_.points_[i]);
         const float reach = IRMath::length(point - world.translation_);
         IREntity::getComponent<C_LocalTransform>(entity).translation_ = point;
         auto &handle = IREntity::getComponent<C_GizmoHandle>(entity);
@@ -4338,7 +4009,7 @@ void beginRecipeHandleDrag(int handle) {
     const EditorPart *part = recipeHandlePart();
     if (part == nullptr || !part->recipeBinding_)
         return;
-    RecipeHandleState &state = g_recipeHandles;
+    RecipeHandleState &state = g_editor.recipeHandles_;
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(part->entity_);
     const vec3 point = voxelSetLocalToWorld(
         set,
@@ -4360,8 +4031,8 @@ void beginRecipeHandleDrag(int handle) {
 // `drag` with the values the drag started from; a change of the clamped
 // result re-applies the recipe and moves the sliders.
 void applyRecipeHandleDrag() {
-    RecipeHandleState &state = g_recipeHandles;
-    EditorPart *part = g_entityScene.findPart(state.dragPartId_);
+    RecipeHandleState &state = g_editor.recipeHandles_;
+    EditorPart *part = g_editor.entityScene_.findPart(state.dragPartId_);
     if (part == nullptr || !part->recipeBinding_)
         return;
     std::size_t recipeIndex = 0;
@@ -4379,7 +4050,7 @@ void applyRecipeHandleDrag() {
     state.dragRawPoint_ = *local;
     std::vector<float> values;
     std::string error;
-    if (!g_moduleHost.evaluateHandleDrag(
+    if (!g_editor.moduleHost_.evaluateHandleDrag(
             recipeIndex,
             static_cast<std::size_t>(state.dragHandle_),
             state.pressValues_,
@@ -4400,12 +4071,12 @@ void applyRecipeHandleDrag() {
 // Runs every frame after GIZMO_HOVER: a press on a hovered recipe handle in
 // transform mode starts a drag, which lasts while the button is held.
 void updateRecipeHandleDrag() {
-    if (g_sculpt.cameraInputBlocked_) {
+    if (g_editor.sculpt_.cameraInputBlocked_) {
         endRecipeHandleDrag();
         placeRecipeHandles();
         return;
     }
-    RecipeHandleState &state = g_recipeHandles;
+    RecipeHandleState &state = g_editor.recipeHandles_;
     // A turn, a scale or a mode switch can start or stop the selected part's
     // handles with no selection or binding change to refresh them.
     const EditorPart *shownPart = nullptr;
@@ -4418,7 +4089,7 @@ void updateRecipeHandleDrag() {
         pressed || IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::HELD);
     if (state.dragHandle_ >= 0 && !down)
         endRecipeHandleDrag();
-    if (state.dragHandle_ < 0 && pressed && g_transformMode) {
+    if (state.dragHandle_ < 0 && pressed && g_editor.transformMode_) {
         for (std::size_t i = 0; i < state.entities_.size(); ++i) {
             const IREntity::EntityId entity = state.entities_[i];
             if (entity != IREntity::kNullEntity &&
@@ -4439,23 +4110,24 @@ void updateRecipeHandleDrag() {
 // also binds the part to the recipe at those values, and the undo record
 // restores the binding it replaced.
 void applyRecipe(int recipeIndex) {
-    if (g_sceneVoxelSetEntity == IREntity::kNullEntity)
+    if (g_editor.sceneVoxelSetEntity_ == IREntity::kNullEntity)
         return;
-    const ModuleRecipe &recipe = g_moduleHost.recipes()[static_cast<std::size_t>(recipeIndex)];
+    const ModuleRecipe &recipe =
+        g_editor.moduleHost_.recipes()[static_cast<std::size_t>(recipeIndex)];
     syncVisibleRecipeSliderValues();
-    std::vector<float> values = g_recipeParamValues;
+    std::vector<float> values = g_editor.recipeParamValues_;
     for (std::size_t i = 0; i < recipe.params_.size(); ++i) {
         if (recipe.params_[i].type_ == RecipeParamType::INT)
             values[i] = static_cast<float>(IRMath::roundHalfUp(values[i]));
         else
             values[i] = recipeParamLatticeValue(recipe.params_[i], values[i]);
     }
-    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_sceneVoxelSetEntity);
-    EditorPart *part = g_entitySceneMode ? g_entityScene.selectedPart() : nullptr;
+    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.sceneVoxelSetEntity_);
+    EditorPart *part = g_editor.entitySceneMode_ ? g_editor.entityScene_.selectedPart() : nullptr;
     const std::optional<PartRecipeBinding> beforeBinding =
         part != nullptr ? part->recipeBinding_ : std::nullopt;
     std::optional<PartRecipeBinding> afterBinding;
-    if (part != nullptr && part->entity_ == g_sceneVoxelSetEntity) {
+    if (part != nullptr && part->entity_ == g_editor.sceneVoxelSetEntity_) {
         PartRecipeBinding binding;
         binding.recipe_ = recipe.name_;
         binding.values_ = values;
@@ -4466,7 +4138,7 @@ void applyRecipe(int recipeIndex) {
     }
     std::vector<RecipeCell> cells;
     std::string error;
-    if (!g_moduleHost.evaluate(
+    if (!g_editor.moduleHost_.evaluate(
             static_cast<std::size_t>(recipeIndex),
             values,
             set.size_,
@@ -4502,7 +4174,7 @@ void applyRecipe(int recipeIndex) {
             return;
         for (const RecipeReapplyEdit &edit : *edits) {
             applyEditRaw(
-                g_sceneVoxelSetEntity,
+                g_editor.sceneVoxelSetEntity_,
                 set,
                 edit.local_,
                 edit.flat_,
@@ -4523,7 +4195,7 @@ void applyRecipe(int recipeIndex) {
             const std::size_t flat =
                 static_cast<std::size_t>(IRMath::index3DtoIndex1D(local, set.size_));
             applyEditRaw(
-                g_sceneVoxelSetEntity,
+                g_editor.sceneVoxelSetEntity_,
                 set,
                 local,
                 flat,
@@ -4555,9 +4227,9 @@ void applyRecipe(int recipeIndex) {
 }
 
 bool classPaintAppliesTo(IREntity::EntityId entity) {
-    if (!g_classPaintMode || !g_entitySceneMode || g_editor.activeSwatchIdx_ < 0)
+    if (!g_editor.classPaintMode_ || !g_editor.entitySceneMode_ || g_editor.activeSwatchIdx_ < 0)
         return false;
-    const EditorPart *part = g_entityScene.selectedPart();
+    const EditorPart *part = g_editor.entityScene_.selectedPart();
     if (part == nullptr || part->entity_ != entity || !part->recipeBinding_)
         return false;
     std::size_t recipeIndex = 0;
@@ -4567,7 +4239,7 @@ bool classPaintAppliesTo(IREntity::EntityId entity) {
 }
 
 void paintSelectedRecipeClass(ivec3 local) {
-    EditorPart *part = g_entityScene.selectedPart();
+    EditorPart *part = g_editor.entityScene_.selectedPart();
     if (part == nullptr || !part->recipeBinding_)
         return;
     std::size_t recipeIndex = 0;
@@ -4592,9 +4264,9 @@ void paintSelectedRecipeClass(ivec3 local) {
     std::vector<RecipeCell> oldCells;
     std::vector<RecipeCell> newCells;
     std::string error;
-    if (!g_moduleHost
+    if (!g_editor.moduleHost_
              .evaluate(recipeIndex, before.values_, set.size_, before.mask_, oldCells, error) ||
-        !g_moduleHost
+        !g_editor.moduleHost_
              .evaluate(recipeIndex, after.values_, set.size_, after.mask_, newCells, error)) {
         IR_LOG_ERROR("Class paint failed: {}", error);
         return;
@@ -4644,32 +4316,34 @@ void paintSelectedRecipeClass(ivec3 local) {
 }
 
 void updateRecipesPanel() {
-    if (g_recipesPanel == IREntity::kNullEntity)
+    if (g_editor.recipesPanel_ == IREntity::kNullEntity)
         return;
-    const int selected = IRPrefab::Widget::listSelectedIndex(g_recipeList);
-    if (selected != g_slidersRecipe)
+    const int selected = IRPrefab::Widget::listSelectedIndex(g_editor.recipeList_);
+    if (selected != g_editor.slidersRecipe_)
         configureRecipeSliders(selected);
     syncVisibleRecipeSliderValues();
-    if (g_recipePageNextBtn != IREntity::kNullEntity) {
-        const int pageCount = recipeParamPageCount(static_cast<int>(g_recipeParamValues.size()));
+    if (g_editor.recipePageNextBtn_ != IREntity::kNullEntity) {
+        const int pageCount =
+            recipeParamPageCount(static_cast<int>(g_editor.recipeParamValues_.size()));
         const int page = IRMath::clamp(
-            g_recipeParamPage + (IRPrefab::Widget::wasClicked(g_recipePageNextBtn) ? 1 : 0) -
-                (IRPrefab::Widget::wasClicked(g_recipePagePrevBtn) ? 1 : 0),
+            g_editor.recipeParamPage_ +
+                (IRPrefab::Widget::wasClicked(g_editor.recipePageNextBtn_) ? 1 : 0) -
+                (IRPrefab::Widget::wasClicked(g_editor.recipePagePrevBtn_) ? 1 : 0),
             0,
             pageCount - 1
         );
-        if (page != g_recipeParamPage) {
-            g_recipeParamPage = page;
+        if (page != g_editor.recipeParamPage_) {
+            g_editor.recipeParamPage_ = page;
             bindRecipeSliders();
             IRPrefab::Widget::setLabelText(
-                g_recipePageLabel,
+                g_editor.recipePageLabel_,
                 std::to_string(page + 1) + "/" + std::to_string(pageCount)
             );
-            IRPrefab::Widget::setDisabled(g_recipePagePrevBtn, page == 0);
-            IRPrefab::Widget::setDisabled(g_recipePageNextBtn, page == pageCount - 1);
+            IRPrefab::Widget::setDisabled(g_editor.recipePagePrevBtn_, page == 0);
+            IRPrefab::Widget::setDisabled(g_editor.recipePageNextBtn_, page == pageCount - 1);
         }
     }
-    if (selected >= 0 && IRPrefab::Widget::wasClicked(g_recipeApplyBtn))
+    if (selected >= 0 && IRPrefab::Widget::wasClicked(g_editor.recipeApplyBtn_))
         applyRecipe(selected);
 }
 
@@ -4678,10 +4352,10 @@ void updateRecipesPanel() {
 // any of them must not fall through to the scene.
 bool cursorOverModuleUi() {
     const vec2 cursor = IRPrefab::Layout::mousePositionInGuiTrixels();
-    if (widgetContainsCursor(g_componentsPanel, cursor) ||
-        widgetContainsCursor(g_recipesPanel, cursor))
+    if (widgetContainsCursor(g_editor.componentsPanel_, cursor) ||
+        widgetContainsCursor(g_editor.recipesPanel_, cursor))
         return true;
-    for (const DockedModulePanel &docked : g_dockedModulePanels) {
+    for (const DockedModulePanel &docked : g_editor.dockedModulePanels_) {
         if (widgetContainsCursor(docked.panel_, cursor))
             return true;
     }
@@ -4689,7 +4363,10 @@ bool cursorOverModuleUi() {
 }
 
 bool cursorOverPartSizePanel() {
-    return widgetContainsCursor(g_partSizePanel, IRPrefab::Layout::mousePositionInGuiTrixels());
+    return widgetContainsCursor(
+        g_editor.partSizePanel_,
+        IRPrefab::Layout::mousePositionInGuiTrixels()
+    );
 }
 
 void panEditorView(vec2 windowDelta) {
@@ -4762,7 +4439,7 @@ void updateSpatialViewportScroll(RotateParams &state) {
         if (blocked || event.momentumPhase_ != Phase::NONE ||
             IRWindow::hasGesturePhase(event.phase_, Phase::CANCELLED))
             continue;
-        g_sculpt.viewportScrolled_ = true;
+        g_editor.sculpt_.viewportScrolled_ = true;
         const auto &preferences = g_editor.navigation_;
         if (event.kind_ == IRInput::PointerGestureKind::MAGNIFY) {
             zoomEditorAt(
@@ -4812,7 +4489,7 @@ void updateSpatialViewportScroll(RotateParams &state) {
 }
 
 void updateViewportScroll(RotateParams &state) {
-    g_sculpt.viewportScrolled_ = false;
+    g_editor.sculpt_.viewportScrolled_ = false;
     if (IRRender::isSpatialViewEnabled()) {
         updateSpatialViewportScroll(state);
         return;
@@ -4843,7 +4520,7 @@ void updateViewportScroll(RotateParams &state) {
     if (blocked || delta == vec2(0))
         return;
     state.lastScroll_ = now;
-    g_sculpt.viewportScrolled_ = true;
+    g_editor.sculpt_.viewportScrolled_ = true;
     if (IRMath::abs(delta.x) > IRMath::abs(delta.y)) {
         if (!state.scrollOrbit_ || !IRRender::hasRotationPivotFocus() ||
             IRRender::getRotationPivotFocus() != state.anchor_.focusWorld_) {
@@ -4884,18 +4561,20 @@ bool cursorOverEditorUi() {
         g_editor.hierarchy_.containsCursor(cursor) ||
         guiPointInRect(cursor, kSculptToolbarPos, kSculptToolbarSize) ||
         IRPrefab::Widget::isHovered(g_editor.palettePanel_) ||
-        IRPrefab::Widget::isHovered(g_layerPanel) || IRPrefab::Widget::isHovered(g_partsPanel) ||
-        IRPrefab::Widget::isHovered(g_lodPanel) || IRPrefab::Widget::isHovered(g_arrayPanel) ||
-        IRPrefab::Widget::isHovered(g_arrayTypeList) ||
-        IRPrefab::Widget::isHovered(g_arrayCountSlider) ||
-        IRPrefab::Widget::isHovered(g_arrayDistanceSlider) ||
-        IRPrefab::Widget::isHovered(g_arrayStepYSlider) ||
-        IRPrefab::Widget::isHovered(g_arrayStepZSlider) ||
-        IRPrefab::Widget::isHovered(g_arrayYawSlider) ||
-        IRPrefab::Widget::isHovered(g_arrayApplyButton) ||
-        IRPrefab::Widget::isHovered(g_bakePanel) ||
-        IRPrefab::Widget::isHovered(g_bonePaint.bonePanel_) ||
-        IRPrefab::Widget::isHovered(g_skeletonPanel) ||
+        IRPrefab::Widget::isHovered(g_editor.layerPanel_) ||
+        IRPrefab::Widget::isHovered(g_editor.partsPanel_) ||
+        IRPrefab::Widget::isHovered(g_editor.lodPanel_) ||
+        IRPrefab::Widget::isHovered(g_editor.arrayPanel_) ||
+        IRPrefab::Widget::isHovered(g_editor.arrayTypeList_) ||
+        IRPrefab::Widget::isHovered(g_editor.arrayCountSlider_) ||
+        IRPrefab::Widget::isHovered(g_editor.arrayDistanceSlider_) ||
+        IRPrefab::Widget::isHovered(g_editor.arrayStepYSlider_) ||
+        IRPrefab::Widget::isHovered(g_editor.arrayStepZSlider_) ||
+        IRPrefab::Widget::isHovered(g_editor.arrayYawSlider_) ||
+        IRPrefab::Widget::isHovered(g_editor.arrayApplyButton_) ||
+        IRPrefab::Widget::isHovered(g_editor.bakePanel_) ||
+        IRPrefab::Widget::isHovered(g_editor.bonePaint_.bonePanel_) ||
+        IRPrefab::Widget::isHovered(g_editor.skeletonPanel_) ||
         (g_editor.documentsEnabled_ && g_editor.documentPanel_.containsCursor(cursor)) ||
         cursorOverPartSizePanel() || cursorOverModuleUi()) {
         return true;
@@ -4904,7 +4583,7 @@ bool cursorOverEditorUi() {
         if (IRPrefab::Widget::isHovered(swatch))
             return true;
     }
-    for (IREntity::EntityId swatch : g_bonePaint.boneSwatches_) {
+    for (IREntity::EntityId swatch : g_editor.bonePaint_.boneSwatches_) {
         if (IRPrefab::Widget::isHovered(swatch))
             return true;
     }
@@ -4914,26 +4593,30 @@ bool cursorOverEditorUi() {
 // What ATTACH targets: the root while ROOT is checked, else the selected part.
 // Nullopt outside entity-scene mode or with no part selected.
 std::optional<int> componentTarget() {
-    if (!g_entitySceneMode || !g_entityScene.active())
+    if (!g_editor.entitySceneMode_ || !g_editor.entityScene_.active())
         return std::nullopt;
-    if (IRPrefab::Widget::checkboxState(g_componentRootToggle))
+    if (IRPrefab::Widget::checkboxState(g_editor.componentRootToggle_))
         return kEntitySceneRootTarget;
-    const int selected = g_entityScene.selectedIndex();
+    const int selected = g_editor.entityScene_.selectedIndex();
     return selected >= 0 ? std::optional<int>{selected} : std::nullopt;
 }
 
 void destroyComponentFieldRows() {
-    for (const ComponentFieldRow &row : g_componentFieldRows) {
+    for (const ComponentFieldRow &row : g_editor.componentFieldRows_) {
         if (row.label_ != IREntity::kNullEntity)
             IREntity::destroyEntity(row.label_);
         if (row.input_ != IREntity::kNullEntity)
             IREntity::destroyEntity(row.input_);
     }
-    g_componentFieldRows.clear();
-    destroyWidgetPager(g_componentPagePrevBtn, g_componentPageNextBtn, g_componentPageLabel);
+    g_editor.componentFieldRows_.clear();
+    destroyWidgetPager(
+        g_editor.componentPagePrevBtn_,
+        g_editor.componentPageNextBtn_,
+        g_editor.componentPageLabel_
+    );
 }
 
-// Builds page g_componentFieldPage of @p record's fields.
+// Builds page g_editor.componentFieldPage_ of @p record's fields.
 void buildComponentFieldRows(const ComponentRecord &record) {
     if (record.source_ == ComponentSource::ENGINE) {
         ComponentFieldRow note;
@@ -4941,7 +4624,7 @@ void buildComponentFieldRows(const ComponentRecord &record) {
             ivec2(kComponentFieldLabelX, componentFieldRowY(0)),
             "NO FIELD REFLECTION"
         );
-        g_componentFieldRows.push_back(note);
+        g_editor.componentFieldRows_.push_back(note);
         ComponentFieldRow overrides;
         overrides.input_ = IRPrefab::Widget::makeTextInput(
             ivec2(kComponentFieldLabelX, componentFieldRowY(1)),
@@ -4950,12 +4633,12 @@ void buildComponentFieldRows(const ComponentRecord &record) {
         );
         g_editor.docks_.attach("components", overrides.label_);
         g_editor.docks_.attach("components", overrides.input_);
-        g_componentFieldRows.push_back(overrides);
+        g_editor.componentFieldRows_.push_back(overrides);
         return;
     }
     const int fieldCount = static_cast<int>(record.fields_.size());
     const int pageCount = componentFieldPageCount(fieldCount);
-    const int first = g_componentFieldPage * kComponentFieldRowsPerPage;
+    const int first = g_editor.componentFieldPage_ * kComponentFieldRowsPerPage;
     const int last = IRMath::min(first + kComponentFieldRowsPerPage, fieldCount);
     for (int i = first; i < last; ++i) {
         const ComponentField &field = record.fields_[static_cast<std::size_t>(i)];
@@ -4976,7 +4659,7 @@ void buildComponentFieldRows(const ComponentRecord &record) {
             break;
         case IRScript::LuaFieldType::FUNCTION:
         case IRScript::LuaFieldType::TABLE:
-            g_componentFieldRows.push_back(row);
+            g_editor.componentFieldRows_.push_back(row);
             row = ComponentFieldRow{};
             row.label_ = IRPrefab::Widget::makeLabel(
                 inputPos,
@@ -4991,21 +4674,24 @@ void buildComponentFieldRows(const ComponentRecord &record) {
             );
             break;
         }
-        g_componentFieldRows.push_back(row);
+        g_editor.componentFieldRows_.push_back(row);
     }
     if (pageCount > 1) {
-        g_componentPagePrevBtn =
+        g_editor.componentPagePrevBtn_ =
             IRPrefab::Widget::makeButton(kComponentPagePrevPos, kComponentButtonSize, "PREV");
-        g_componentPageNextBtn =
+        g_editor.componentPageNextBtn_ =
             IRPrefab::Widget::makeButton(kComponentPageNextPos, kComponentButtonSize, "NEXT");
-        g_componentPageLabel = IRPrefab::Widget::makeLabel(
+        g_editor.componentPageLabel_ = IRPrefab::Widget::makeLabel(
             kComponentPageLabelPos,
-            std::to_string(g_componentFieldPage + 1) + "/" + std::to_string(pageCount)
+            std::to_string(g_editor.componentFieldPage_ + 1) + "/" + std::to_string(pageCount)
         );
-        IRPrefab::Widget::setDisabled(g_componentPagePrevBtn, g_componentFieldPage == 0);
         IRPrefab::Widget::setDisabled(
-            g_componentPageNextBtn,
-            g_componentFieldPage == pageCount - 1
+            g_editor.componentPagePrevBtn_,
+            g_editor.componentFieldPage_ == 0
+        );
+        IRPrefab::Widget::setDisabled(
+            g_editor.componentPageNextBtn_,
+            g_editor.componentFieldPage_ == pageCount - 1
         );
     }
 }
@@ -5019,7 +4705,7 @@ void commitComponentFieldText(
     const std::string text = IRPrefab::Widget::textInputValue(row.input_);
     if (text.empty())
         return;
-    IRScript::LuaScript &script = g_moduleHost.script();
+    IRScript::LuaScript &script = g_editor.moduleHost_.script();
     std::optional<std::string> error;
     if (row.field_ < 0) {
         error = applyComponentLiteral(script, entity, record, text);
@@ -5048,7 +4734,7 @@ void commitComponentFieldText(
 // being typed into: focusing one clears it for the new value, and losing
 // focus (Enter, or a click elsewhere) commits it.
 void syncComponentFieldRows(ComponentRecord &record, IREntity::EntityId entity) {
-    for (ComponentFieldRow &row : g_componentFieldRows) {
+    for (ComponentFieldRow &row : g_editor.componentFieldRows_) {
         if (row.input_ == IREntity::kNullEntity)
             continue;
         if (row.checkbox_) {
@@ -5056,7 +4742,8 @@ void syncComponentFieldRows(ComponentRecord &record, IREntity::EntityId entity) 
                 ComponentRecord edited = record;
                 edited.fields_[static_cast<std::size_t>(row.field_)].value_ =
                     IRPrefab::Widget::checkboxState(row.input_);
-                if (auto error = applyComponentRecord(g_moduleHost.script(), entity, edited))
+                if (auto error =
+                        applyComponentRecord(g_editor.moduleHost_.script(), entity, edited))
                     IR_LOG_WARN("Component field not set: {}", *error);
                 else {
                     record = std::move(edited);
@@ -5089,17 +4776,17 @@ void syncComponentFieldRows(ComponentRecord &record, IREntity::EntityId entity) 
 }
 
 void updateComponentsPanel() {
-    if (g_componentsPanel == IREntity::kNullEntity)
+    if (g_editor.componentsPanel_ == IREntity::kNullEntity)
         return;
-    const int row = IRPrefab::Widget::listSelectedIndex(g_componentList);
-    const std::string *name = row >= 0 && row < static_cast<int>(g_componentNames.size())
-                                  ? &g_componentNames[static_cast<std::size_t>(row)]
+    const int row = IRPrefab::Widget::listSelectedIndex(g_editor.componentList_);
+    const std::string *name = row >= 0 && row < static_cast<int>(g_editor.componentNames_.size())
+                                  ? &g_editor.componentNames_[static_cast<std::size_t>(row)]
                                   : nullptr;
     const std::optional<int> target = componentTarget();
     const IREntity::EntityId entity =
-        target ? g_entityScene.targetEntity(*target) : IREntity::kNullEntity;
+        target ? g_editor.entityScene_.targetEntity(*target) : IREntity::kNullEntity;
     std::vector<ComponentRecord> *records =
-        target ? g_entityScene.targetComponents(*target) : nullptr;
+        target ? g_editor.entityScene_.targetComponents(*target) : nullptr;
     auto findRecord = [&]() -> ComponentRecord * {
         if (records == nullptr || name == nullptr)
             return nullptr;
@@ -5110,9 +4797,9 @@ void updateComponentsPanel() {
         return nullptr;
     };
     ComponentRecord *record = findRecord();
-    IRScript::LuaScript &script = g_moduleHost.script();
+    IRScript::LuaScript &script = g_editor.moduleHost_.script();
 
-    if (IRPrefab::Widget::wasClicked(g_componentAttachBtn) && name != nullptr &&
+    if (IRPrefab::Widget::wasClicked(g_editor.componentAttachBtn_) && name != nullptr &&
         records != nullptr && record == nullptr) {
         ComponentRecord attached = makeComponentRecord(script, *name);
         if (auto error = applyComponentRecord(script, entity, attached)) {
@@ -5124,7 +4811,7 @@ void updateComponentsPanel() {
             record = &records->back();
         }
     }
-    if (IRPrefab::Widget::wasClicked(g_componentDetachBtn) && record != nullptr) {
+    if (IRPrefab::Widget::wasClicked(g_editor.componentDetachBtn_) && record != nullptr) {
         markDocumentEdited();
         detachComponentRecord(script, entity, *record);
         IR_LOG_INFO("component_detached name={} target={}", record->name_, *target);
@@ -5138,23 +4825,23 @@ void updateComponentsPanel() {
     } else if (name != nullptr) {
         status = (*target == kEntitySceneRootTarget
                       ? std::string("ROOT")
-                      : g_entityScene.parts()[static_cast<std::size_t>(*target)].id_) +
+                      : g_editor.entityScene_.parts()[static_cast<std::size_t>(*target)].id_) +
                  (record != nullptr ? " ATTACHED" : " NOT ATTACHED");
     }
     if (status.size() > 24)
         status = status.substr(0, 21) + "...";
-    IRPrefab::Widget::setLabelText(g_componentStatusLabel, std::move(status));
+    IRPrefab::Widget::setLabelText(g_editor.componentStatusLabel_, std::move(status));
 
     const std::string key =
         record != nullptr ? record->name_ + "@" + std::to_string(entity) : std::string{};
-    if (key != g_componentFieldRowsKey) {
+    if (key != g_editor.componentFieldRowsKey_) {
         destroyComponentFieldRows();
-        g_componentFieldPage = 0;
+        g_editor.componentFieldPage_ = 0;
         if (record != nullptr)
             buildComponentFieldRows(*record);
-        g_componentFieldRowsKey = key;
+        g_editor.componentFieldRowsKey_ = key;
     }
-    for (const auto &row : g_componentFieldRows) {
+    for (const auto &row : g_editor.componentFieldRows_) {
         g_editor.docks_.attach("components", row.label_);
         g_editor.docks_.attach("components", row.input_);
     }
@@ -5163,18 +4850,19 @@ void updateComponentsPanel() {
     // Synced before a page turn: pressing the pager took the focus from a
     // text input, and its typed text commits here while its row still exists.
     syncComponentFieldRows(*record, entity);
-    if (g_componentPageNextBtn == IREntity::kNullEntity)
+    if (g_editor.componentPageNextBtn_ == IREntity::kNullEntity)
         return;
     const int lastPage = componentFieldPageCount(static_cast<int>(record->fields_.size())) - 1;
     const int turned = IRMath::clamp(
-        g_componentFieldPage + (IRPrefab::Widget::wasClicked(g_componentPageNextBtn) ? 1 : 0) -
-            (IRPrefab::Widget::wasClicked(g_componentPagePrevBtn) ? 1 : 0),
+        g_editor.componentFieldPage_ +
+            (IRPrefab::Widget::wasClicked(g_editor.componentPageNextBtn_) ? 1 : 0) -
+            (IRPrefab::Widget::wasClicked(g_editor.componentPagePrevBtn_) ? 1 : 0),
         0,
         lastPage
     );
-    if (turned != g_componentFieldPage) {
+    if (turned != g_editor.componentFieldPage_) {
         destroyComponentFieldRows();
-        g_componentFieldPage = turned;
+        g_editor.componentFieldPage_ = turned;
         buildComponentFieldRows(*record);
     }
 }
@@ -5249,68 +4937,79 @@ std::vector<std::string> componentPaletteNames(const ModuleSessionView &view) {
 
 // Builds the COMPONENTS panel when there is anything to attach.
 void initComponentsUi() {
-    const ModuleSessionView view = g_moduleHost.sessionView();
-    g_componentNames = componentPaletteNames(view);
-    if (g_componentNames.empty())
+    const ModuleSessionView view = g_editor.moduleHost_.sessionView();
+    g_editor.componentNames_ = componentPaletteNames(view);
+    if (g_editor.componentNames_.empty())
         return;
-    const std::size_t moduleCount = g_moduleHost.script().luaTypedComponents().size();
+    const std::size_t moduleCount = g_editor.moduleHost_.script().luaTypedComponents().size();
     std::vector<std::string> rows;
-    for (std::size_t i = 0; i < g_componentNames.size(); ++i)
-        rows.push_back(i < moduleCount ? g_componentNames[i] : "C++ " + g_componentNames[i]);
+    for (std::size_t i = 0; i < g_editor.componentNames_.size(); ++i)
+        rows.push_back(
+            i < moduleCount ? g_editor.componentNames_[i] : "C++ " + g_editor.componentNames_[i]
+        );
 
     const auto dockBefore = g_editor.docks_.before();
-    g_componentsPanel =
+    g_editor.componentsPanel_ =
         IRPrefab::Widget::makePanel(kComponentsPanelPos, kComponentsPanelSize, "COMPONENTS");
-    IREntity::setComponent(g_componentsPanel, IRComponents::C_HitBox2DGui{kComponentsPanelSize});
-    IREntity::getComponent<IRComponents::C_Widget>(g_componentsPanel).zOrder_ = -1;
-    g_componentList = IRPrefab::Widget::makeList(
+    IREntity::setComponent(
+        g_editor.componentsPanel_,
+        IRComponents::C_HitBox2DGui{kComponentsPanelSize}
+    );
+    IREntity::getComponent<IRComponents::C_Widget>(g_editor.componentsPanel_).zOrder_ = -1;
+    g_editor.componentList_ = IRPrefab::Widget::makeList(
         kComponentListPos,
         kComponentListSize,
         std::move(rows),
         0,
         kComponentListItemHeight
     );
-    g_componentRootToggle = IRPrefab::Widget::makeCheckbox(
+    g_editor.componentRootToggle_ = IRPrefab::Widget::makeCheckbox(
         kComponentRootTogglePos,
         kComponentRootToggleSize,
         "ROOT",
         false
     );
-    g_componentAttachBtn =
+    g_editor.componentAttachBtn_ =
         IRPrefab::Widget::makeButton(kComponentAttachPos, kComponentButtonSize, "ATTACH");
-    g_componentDetachBtn =
+    g_editor.componentDetachBtn_ =
         IRPrefab::Widget::makeButton(kComponentDetachPos, kComponentButtonSize, "DETACH");
-    g_componentStatusLabel =
+    g_editor.componentStatusLabel_ =
         IRPrefab::Widget::makeLabel(kComponentStatusPos, "", {}, IRRender::TextSize::SMALL);
-    g_helpEntries.push_back(
-        {g_componentsPanel, "COMPONENTS: attach to the selected part, or the root with ROOT."}
+    g_editor.helpEntries_.push_back(
+        {g_editor.componentsPanel_,
+         "COMPONENTS: attach to the selected part, or the root with ROOT."}
     );
-    g_helpEntries.push_back(
-        {g_componentList, "COMPONENT: module components first, then C++ ones with a factory."}
+    g_editor.helpEntries_.push_back(
+        {g_editor.componentList_,
+         "COMPONENT: module components first, then C++ ones with a factory."}
     );
-    g_helpEntries.push_back(
-        {g_componentAttachBtn, "ATTACH: add the component; its fields appear below."}
+    g_editor.helpEntries_.push_back(
+        {g_editor.componentAttachBtn_, "ATTACH: add the component; its fields appear below."}
     );
-    g_helpEntries.push_back({g_componentDetachBtn, "DETACH: remove the component."});
-    g_helpEntries.push_back(
-        {g_componentRootToggle, "ROOT: target the entity root instead of the selected part."}
+    g_editor.helpEntries_.push_back(
+        {g_editor.componentDetachBtn_, "DETACH: remove the component."}
     );
-    g_editor.docks_.collect("components", g_componentsPanel, DockSide::RIGHT, dockBefore);
+    g_editor.helpEntries_.push_back(
+        {g_editor.componentRootToggle_,
+         "ROOT: target the entity root instead of the selected part."}
+    );
+    g_editor.docks_.collect("components", g_editor.componentsPanel_, DockSide::RIGHT, dockBefore);
 }
 
 // Builds the RECIPES panel and docks one panel per IREditor.registerPanel
 // below it. A no-op without --module; false when a panel's build function
 // raises, which fails the launch the same way a module load error does.
 bool initModuleUi() {
-    if (!g_moduleHost.loaded())
+    if (!g_editor.moduleHost_.loaded())
         return true;
     auto dockBefore = g_editor.docks_.before();
-    g_recipesPanel = IRPrefab::Widget::makePanel(kRecipesPanelPos, kRecipesPanelSize, "RECIPES");
-    IREntity::setComponent(g_recipesPanel, IRComponents::C_HitBox2DGui{kRecipesPanelSize});
-    IREntity::getComponent<IRComponents::C_Widget>(g_recipesPanel).zOrder_ = -1;
+    g_editor.recipesPanel_ =
+        IRPrefab::Widget::makePanel(kRecipesPanelPos, kRecipesPanelSize, "RECIPES");
+    IREntity::setComponent(g_editor.recipesPanel_, IRComponents::C_HitBox2DGui{kRecipesPanelSize});
+    IREntity::getComponent<IRComponents::C_Widget>(g_editor.recipesPanel_).zOrder_ = -1;
     std::vector<std::string> names;
     const int labelWidth = kRecipeListSize.x - IRPrefab::Widget::defaultTheme().padding_ * 4;
-    for (const ModuleRecipe &recipe : g_moduleHost.recipes()) {
+    for (const ModuleRecipe &recipe : g_editor.moduleHost_.recipes()) {
         std::string label = recipe.name_;
         if (IRPrefab::Text::measure(label, {IRRender::TextSize::SMALL}).size_.x > labelWidth) {
             while (!label.empty() &&
@@ -5322,7 +5021,7 @@ bool initModuleUi() {
         names.push_back(std::move(label));
     }
     const int initialRecipe = names.empty() ? -1 : 0;
-    g_recipeList = IRPrefab::Widget::makeList(
+    g_editor.recipeList_ = IRPrefab::Widget::makeList(
         kRecipeListPos,
         kRecipeListSize,
         std::move(names),
@@ -5332,7 +5031,7 @@ bool initModuleUi() {
     );
     for (int i = 0; i < kRecipeParamRowsPerPage; ++i) {
         const SliderGeometry geom = recipeParamSliderGeometry(i);
-        g_recipeSliders[i] = IRPrefab::Widget::makeSlider(
+        g_editor.recipeSliders_[i] = IRPrefab::Widget::makeSlider(
             geom.pos_,
             geom.size_,
             "",
@@ -5342,18 +5041,21 @@ bool initModuleUi() {
             IRRender::TextSize::SMALL
         );
     }
-    g_recipeApplyBtn = IRPrefab::Widget::makeButton(kRecipeApplyPos, kRecipeApplySize, "APPLY");
+    g_editor.recipeApplyBtn_ =
+        IRPrefab::Widget::makeButton(kRecipeApplyPos, kRecipeApplySize, "APPLY");
     configureRecipeSliders(initialRecipe);
-    g_helpEntries.push_back(
-        {g_recipesPanel, "RECIPES: pick a module recipe, set its params, APPLY."}
+    g_editor.helpEntries_.push_back(
+        {g_editor.recipesPanel_, "RECIPES: pick a module recipe, set its params, APPLY."}
     );
-    g_helpEntries.push_back({g_recipeList, "RECIPE: choose the module recipe to apply."});
-    g_helpEntries.push_back(
-        {g_recipeApplyBtn, "APPLY: write the recipe's cells into the set (Ctrl+Z undoes)."}
+    g_editor.helpEntries_.push_back(
+        {g_editor.recipeList_, "RECIPE: choose the module recipe to apply."}
+    );
+    g_editor.helpEntries_.push_back(
+        {g_editor.recipeApplyBtn_, "APPLY: write the recipe's cells into the set (Ctrl+Z undoes)."}
     );
 
-    g_editor.docks_.collect("recipes", g_recipesPanel, DockSide::LEFT, dockBefore);
-    const std::vector<std::string> &panelNames = g_moduleHost.panelNames();
+    g_editor.docks_.collect("recipes", g_editor.recipesPanel_, DockSide::LEFT, dockBefore);
+    const std::vector<std::string> &panelNames = g_editor.moduleHost_.panelNames();
     for (std::size_t i = 0; i < panelNames.size(); ++i) {
         dockBefore = g_editor.docks_.before();
         const ivec2 pos = modulePanelPos(static_cast<int>(i));
@@ -5361,9 +5063,9 @@ bool initModuleUi() {
             IRPrefab::Widget::makePanel(pos, kModulePanelSize, panelNames[i]);
         IREntity::setComponent(panel, IRComponents::C_HitBox2DGui{kModulePanelSize});
         IREntity::getComponent<IRComponents::C_Widget>(panel).zOrder_ = -1;
-        g_dockedModulePanels.push_back(DockedModulePanel{panel, pos});
+        g_editor.dockedModulePanels_.push_back(DockedModulePanel{panel, pos});
         std::string error;
-        if (!g_moduleHost.buildPanel(i, pos, kModulePanelSize, error)) {
+        if (!g_editor.moduleHost_.buildPanel(i, pos, kModulePanelSize, error)) {
             IR_LOG_ERROR("Module panel build failed: {}", error);
             return false;
         }
@@ -5380,21 +5082,21 @@ void settleDocumentEdits() {
     endRecipeHandleDrag();
     finishSculptStroke();
     finishPartEdits();
-    for (const auto &row : g_componentFieldRows) {
+    for (const auto &row : g_editor.componentFieldRows_) {
         if (row.input_ != IREntity::kNullEntity && !row.checkbox_)
             IREntity::getComponent<C_WidgetState>(row.input_).focused_ = false;
     }
     updateComponentsPanel();
-    g_fillTool.dragging_ = false;
+    g_editor.fillTool_.dragging_ = false;
     hideSculptGhost();
-    g_anim.playing_ = false;
+    g_editor.anim_.playing_ = false;
 }
 
 void clearDocumentRig() {
-    if (g_jointTool.rigRoot_ != IREntity::kNullEntity &&
-        IREntity::entityExists(g_jointTool.rigRoot_))
-        IREntity::destroyTree(g_jointTool.rigRoot_);
-    g_jointTool = {};
+    if (g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity &&
+        IREntity::entityExists(g_editor.jointTool_.rigRoot_))
+        IREntity::destroyTree(g_editor.jointTool_.rigRoot_);
+    g_editor.jointTool_ = {};
 }
 
 void installDocumentRig(const std::optional<IRAsset::Rig> &rig) {
@@ -5416,7 +5118,9 @@ void installDocumentRig(const std::optional<IRAsset::Rig> &rig) {
         IRPrefab::Gizmo::createJointMarker(entity);
         IRPrefab::Gizmo::createTranslateGizmoForAnchor(entity);
         joints.push_back(entity);
-        g_jointTool.parentIdx_.push_back(atRoot ? -1 : static_cast<int>(joint.parentIndex_));
+        g_editor.jointTool_.parentIdx_.push_back(
+            atRoot ? -1 : static_cast<int>(joint.parentIndex_)
+        );
     }
     auto &skeleton = IREntity::getComponent<C_Skeleton>(root);
     skeleton.joints_ = std::move(joints);
@@ -5424,11 +5128,11 @@ void installDocumentRig(const std::optional<IRAsset::Rig> &rig) {
 }
 
 std::string compositeDocumentError() {
-    if (g_anim.frameCount() != 1 || hasRigForCompositeConversion())
+    if (g_editor.anim_.frameCount() != 1 || hasRigForCompositeConversion())
         return "Composite documents cannot save animation frames or rigs yet.";
-    const auto &layers = g_layerManager.layers();
+    const auto &layers = g_editor.layerManager_.layers();
     if (layers.size() != 1 || layers[0].id_ != 0 || layers[0].name_ != "default" ||
-        !layers[0].visible_ || g_layerManager.activeLayerId() != 0 ||
+        !layers[0].visible_ || g_editor.layerManager_.activeLayerId() != 0 ||
         layers[0].colorTag_.red_ != 180 || layers[0].colorTag_.green_ != 180 ||
         layers[0].colorTag_.blue_ != 200 || layers[0].colorTag_.alpha_ != 255)
         return "Composite documents cannot save layer metadata yet.";
@@ -5444,7 +5148,7 @@ bool saveDocumentAt(const DocumentLocation &location) {
     std::string error;
     const auto opposite =
         std::filesystem::path(location.directory_) /
-        (location.baseName_ + (g_entitySceneMode ? "_frame_0.vxs" : ".prefab.lua"));
+        (location.baseName_ + (g_editor.entitySceneMode_ ? "_frame_0.vxs" : ".prefab.lua"));
     std::error_code pathError;
     if (std::filesystem::exists(opposite, pathError) || pathError) {
         g_editor.document_.failed(
@@ -5452,23 +5156,27 @@ bool saveDocumentAt(const DocumentLocation &location) {
         );
         return false;
     }
-    if (g_entitySceneMode) {
+    if (g_editor.entitySceneMode_) {
         error = compositeDocumentError();
         if (error.empty()) {
-            const auto saved =
-                g_entityScene.save(location.directory_, location.baseName_, g_moduleHost.recipes());
+            const auto saved = g_editor.entityScene_.save(
+                location.directory_,
+                location.baseName_,
+                g_editor.moduleHost_.recipes()
+            );
             if (!saved.ok_)
                 error = saved.error_;
         }
     } else {
-        snapshotLiveToFrame(g_anim.activeFrame_);
+        snapshotLiveToFrame(g_editor.anim_.activeFrame_);
         std::vector<std::vector<C_Voxel>> snapshots;
-        for (const auto &frame : g_anim.frames_)
+        for (const auto &frame : g_editor.anim_.frames_)
             snapshots.push_back(frame.voxels_);
         std::optional<IRAsset::Rig> rig;
-        if (g_jointTool.rigRoot_ != IREntity::kNullEntity) {
-            rig = skeletonToRig(g_jointTool.rigRoot_, g_jointTool.parentIdx_);
-            const auto &joints = IREntity::getComponent<C_Skeleton>(g_jointTool.rigRoot_).joints_;
+        if (g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity) {
+            rig = skeletonToRig(g_editor.jointTool_.rigRoot_, g_editor.jointTool_.parentIdx_);
+            const auto &joints =
+                IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_).joints_;
             for (std::size_t index = 0; index < rig->joints_.size(); ++index) {
                 const auto name = IREntity::getComponentOptional<C_JointName>(joints[index]);
                 if (name)
@@ -5481,9 +5189,9 @@ bool saveDocumentAt(const DocumentLocation &location) {
             location.baseName_,
             snapshots,
             set.size_,
-            g_layerManager,
-            g_anim,
-            g_symmetry,
+            g_editor.layerManager_,
+            g_editor.anim_,
+            g_editor.symmetry_,
             rig ? &*rig : nullptr
         );
         if (!saved.ok_)
@@ -5525,45 +5233,46 @@ bool replaceWithSingleDocument(
     }
     closeLocalPartEdit();
     destroyRecipeHandles();
-    const auto oldSingle = g_entitySceneMode ? IREntity::kNullEntity : g_editor.editableVoxelSet_;
-    g_entityScene.clear();
+    const auto oldSingle =
+        g_editor.entitySceneMode_ ? IREntity::kNullEntity : g_editor.editableVoxelSet_;
+    g_editor.entityScene_.clear();
     if (oldSingle != IREntity::kNullEntity && IREntity::entityExists(oldSingle))
         IREntity::destroyTree(oldSingle);
-    g_entitySceneMode = false;
+    g_editor.entitySceneMode_ = false;
     g_editor.editableVoxelSet_ = replacement;
-    g_sceneVoxelSetEntity = replacement;
-    g_editableSceneSize = loaded.gridSize_;
-    g_editableSceneOrigin = origin;
-    g_anim = {};
-    g_anim.frames_.clear();
+    g_editor.sceneVoxelSetEntity_ = replacement;
+    g_editor.editableSceneSize_ = loaded.gridSize_;
+    g_editor.editableSceneOrigin_ = origin;
+    g_editor.anim_ = {};
+    g_editor.anim_.frames_.clear();
     for (auto &frame : loaded.frameSnapshots_)
-        g_anim.frames_.push_back(VoxelFrame{std::move(frame)});
-    g_anim.fps_ = loaded.fps_;
-    g_anim.loopMode_ = loaded.loopMode_;
-    g_anim.activeFrame_ = loaded.activeFrame_;
-    g_symmetry = loaded.symmetry_;
-    g_layerManager.resetAndLoad(loaded.layers_, loaded.activeLayerId_, loaded.nextLayerId_);
+        g_editor.anim_.frames_.push_back(VoxelFrame{std::move(frame)});
+    g_editor.anim_.fps_ = loaded.fps_;
+    g_editor.anim_.loopMode_ = loaded.loopMode_;
+    g_editor.anim_.activeFrame_ = loaded.activeFrame_;
+    g_editor.symmetry_ = loaded.symmetry_;
+    g_editor.layerManager_.resetAndLoad(loaded.layers_, loaded.activeLayerId_, loaded.nextLayerId_);
     installDocumentRig(loaded.rig_);
-    g_loftTool.maskXZ_.assign(
-        static_cast<std::size_t>(g_editableSceneSize.x) * g_editableSceneSize.z,
+    g_editor.loftTool_.maskXZ_.assign(
+        static_cast<std::size_t>(g_editor.editableSceneSize_.x) * g_editor.editableSceneSize_.z,
         false
     );
-    g_loftTool.maskYZ_.assign(
-        static_cast<std::size_t>(g_editableSceneSize.y) * g_editableSceneSize.z,
+    g_editor.loftTool_.maskYZ_.assign(
+        static_cast<std::size_t>(g_editor.editableSceneSize_.y) * g_editor.editableSceneSize_.z,
         false
     );
-    if (g_partsList != IREntity::kNullEntity)
-        IRPrefab::Widget::setListItems(g_partsList, {});
+    if (g_editor.partsList_ != IREntity::kNullEntity)
+        IRPrefab::Widget::setListItems(g_editor.partsList_, {});
     clearUndoHistory();
     syncAnimationControls();
     syncPartSizeReadout();
-    if (g_fpsSlider != IREntity::kNullEntity) {
-        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_fpsSlider);
-        slider.minValue_ = IRMath::min(slider.minValue_, g_anim.fps_);
-        slider.maxValue_ = IRMath::max(slider.maxValue_, g_anim.fps_);
-        slider.currentValue_ = g_anim.fps_;
+    if (g_editor.fpsSlider_ != IREntity::kNullEntity) {
+        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_editor.fpsSlider_);
+        slider.minValue_ = IRMath::min(slider.minValue_, g_editor.anim_.fps_);
+        slider.maxValue_ = IRMath::max(slider.maxValue_, g_editor.anim_.fps_);
+        slider.currentValue_ = g_editor.anim_.fps_;
     }
-    for (const auto &layer : g_layerManager.layers()) {
+    for (const auto &layer : g_editor.layerManager_.layers()) {
         if (!layer.visible_)
             applyLayerVisibility(layer.id_, false);
     }
@@ -5608,12 +5317,13 @@ bool openDocumentAt(const DocumentLocation &location) {
         return replaceWithSingleDocument(std::move(loaded), location, false);
     }
     closeLocalPartEdit();
-    const auto oldSingle = g_entitySceneMode ? IREntity::kNullEntity : g_editor.editableVoxelSet_;
-    const auto loaded = g_entityScene.load(
-        g_moduleHost.script(),
+    const auto oldSingle =
+        g_editor.entitySceneMode_ ? IREntity::kNullEntity : g_editor.editableVoxelSet_;
+    const auto loaded = g_editor.entityScene_.load(
+        g_editor.moduleHost_.script(),
         location.directory_,
         location.baseName_,
-        g_moduleHost.recipes()
+        g_editor.moduleHost_.recipes()
     );
     if (!loaded.ok_) {
         g_editor.document_.failed(loaded.error_);
@@ -5622,12 +5332,12 @@ bool openDocumentAt(const DocumentLocation &location) {
     if (oldSingle != IREntity::kNullEntity && IREntity::entityExists(oldSingle))
         IREntity::destroyTree(oldSingle);
     clearDocumentRig();
-    g_layerManager = {};
-    g_anim = {};
-    g_symmetry = {};
+    g_editor.layerManager_ = {};
+    g_editor.anim_ = {};
+    g_editor.symmetry_ = {};
     enterEntitySceneMode();
     clearUndoHistory();
-    selectEditorPart(g_entityScene.selectedIndex());
+    selectEditorPart(g_editor.entityScene_.selectedIndex());
     g_editor.document_.opened(location);
     g_editor.documentStatus_ = "OPENED " + location.baseName_;
     return true;
@@ -5670,8 +5380,8 @@ void requestDocumentAction(DocumentAction action, DocumentLocation target = {}) 
     settleDocumentEdits();
     closeLocalPartEdit();
     setTransformMode(false);
-    g_loftTool.active_ = false;
-    g_jointTool.active_ = false;
+    g_editor.loftTool_.active_ = false;
+    g_editor.jointTool_.active_ = false;
     g_editor.document_.request(action, std::move(target));
     performPendingDocumentAction();
 }
@@ -5685,8 +5395,9 @@ void beginDocumentSave(bool saveAs) {
         g_editor.document_.failed("Enter a directory and document name before saving.");
         return;
     }
-    const auto path = std::filesystem::path(target.directory_) /
-                      (target.baseName_ + (g_entitySceneMode ? ".prefab.lua" : "_frame_0.vxs"));
+    const auto path =
+        std::filesystem::path(target.directory_) /
+        (target.baseName_ + (g_editor.entitySceneMode_ ? ".prefab.lua" : "_frame_0.vxs"));
     std::error_code error;
     const bool exists = std::filesystem::exists(path, error);
     if (error) {
@@ -5696,7 +5407,7 @@ void beginDocumentSave(bool saveAs) {
     if (exists && (saveAs || target != g_editor.document_.location())) {
         g_editor.overwriteTarget_ = target;
         setTransformMode(false);
-        g_loftTool.active_ = false;
+        g_editor.loftTool_.active_ = false;
         return;
     }
     if (saveDocumentAt(target))
@@ -5800,7 +5511,7 @@ unsigned workspaceMembership(ivec2 pos) {
         return animate;
     if (inside(kRecipesPanelPos, kRecipesPanelSize))
         return generate;
-    for (const auto &panel : g_dockedModulePanels) {
+    for (const auto &panel : g_editor.dockedModulePanels_) {
         if (inside(panel.pos_, kModulePanelSize))
             return generate;
     }
@@ -5837,14 +5548,16 @@ void appendEditorFocusBounds(IREntity::EntityId entity, std::vector<vec3> &point
 std::vector<vec3> editorFocusPoints() {
     std::vector<vec3> points;
     if (g_editor.motionPreview_.active()) {
-        for (const auto &part : g_entityScene.parts())
+        for (const auto &part : g_editor.entityScene_.parts())
             appendEditorFocusBounds(g_editor.motionPreview_.part(part.id_), points);
     } else if (g_editor.localEdit_.active())
         appendEditorFocusBounds(g_editor.localEdit_.proxy(), points);
-    else if (const auto *part = g_entityScene.selectedPart(); g_entitySceneMode && part)
+    else if (
+        const auto *part = g_editor.entityScene_.selectedPart(); g_editor.entitySceneMode_ && part
+    )
         appendEditorFocusBounds(part->entity_, points);
-    else if (g_entitySceneMode) {
-        for (const auto &part : g_entityScene.parts())
+    else if (g_editor.entitySceneMode_) {
+        for (const auto &part : g_editor.entityScene_.parts())
             appendEditorFocusBounds(part.entity_, points);
     } else
         appendEditorFocusBounds(g_editor.editableVoxelSet_, points);
@@ -5904,17 +5617,17 @@ void toggleMotionPreview() {
     settleDocumentEdits();
     closeLocalPartEdit();
     setTransformMode(false);
-    g_loftTool.active_ = false;
-    g_jointTool.active_ = false;
-    g_bonePaint.active_ = false;
+    g_editor.loftTool_.active_ = false;
+    g_editor.jointTool_.active_ = false;
+    g_editor.bonePaint_.active_ = false;
     g_editor.motionView_.capture();
     ivec3 stageSize(16);
-    if (const auto *part = g_entityScene.selectedPart()) {
+    if (const auto *part = g_editor.entityScene_.selectedPart()) {
         if (const auto set = IREntity::getComponentOptional<C_VoxelSetNew>(part->entity_))
             stageSize = (*set)->size_;
     }
-    const vec3 offset = localEditStageOrigin(g_entityScene, stageSize);
-    const auto result = g_editor.motionPreview_.begin(g_entityScene, offset);
+    const vec3 offset = localEditStageOrigin(g_editor.entityScene_, stageSize);
+    const auto result = g_editor.motionPreview_.begin(g_editor.entityScene_, offset);
     if (!result.ok_) {
         g_editor.documentStatus_ = result.error_;
         return;
@@ -5946,7 +5659,7 @@ void updateMotionPreview() {
     if (!g_editor.motionPreview_.active()) {
         IRPrefab::Widget::setDisabled(
             g_editor.motionButton_,
-            !g_entityScene.active() || g_entityScene.parts().empty()
+            !g_editor.entityScene_.active() || g_editor.entityScene_.parts().empty()
         );
         return;
     }
@@ -5954,7 +5667,7 @@ void updateMotionPreview() {
         focusEditorWorkarea();
     if (g_editor.motionFocusDelay_ > 0 && --g_editor.motionFocusDelay_ == 0) {
         std::vector<vec3> points;
-        for (const auto &part : g_entityScene.parts())
+        for (const auto &part : g_editor.entityScene_.parts())
             appendEditorFocusBounds(g_editor.motionPreview_.part(part.id_), points);
         if (!focusEditorPoints(points))
             g_editor.motionFocusDelay_ = 1;
@@ -6027,7 +5740,7 @@ void prepareLodCapture() {
 }
 
 void openLodComparison() {
-    if (!g_entityScene.active() || g_entityScene.parts().empty()) {
+    if (!g_editor.entityScene_.active() || g_editor.entityScene_.parts().empty()) {
         g_editor.documentStatus_ = "Create a part before comparing its LODs.";
         return;
     }
@@ -6037,14 +5750,14 @@ void openLodComparison() {
     setTransformMode(false);
     hideSculptGhost();
     g_editor.lodView_.capture();
-    const auto offset = localEditStageOrigin(g_entityScene, ivec3(16));
-    const auto result = g_editor.lodPreview_.begin(g_entityScene, offset);
+    const auto offset = localEditStageOrigin(g_editor.entityScene_, ivec3(16));
+    const auto result = g_editor.lodPreview_.begin(g_editor.entityScene_, offset);
     if (!result.ok_) {
         g_editor.documentStatus_ = result.error_;
         return;
     }
     std::vector<vec3> points;
-    for (const auto &part : g_entityScene.parts())
+    for (const auto &part : g_editor.entityScene_.parts())
         appendEditorFocusBounds(part.entity_, points);
     vec3 low = points.empty() ? vec3(0) : points.front();
     vec3 high = low;
@@ -6132,7 +5845,7 @@ void updateLodComparison() {
     if (!g_editor.lodPreview_.active()) {
         IRPrefab::Widget::setDisabled(
             g_editor.lodCompareButton_,
-            !g_entityScene.active() || g_entityScene.parts().empty()
+            !g_editor.entityScene_.active() || g_editor.entityScene_.parts().empty()
         );
         return;
     }
@@ -6146,10 +5859,10 @@ void updateLodComparison() {
         closeLodComparison();
         openLodComparison();
     } else if (action == LodComparisonAction::DERIVE) {
-        const auto *source = g_entityScene.selectedPart();
+        const auto *source = g_editor.entityScene_.selectedPart();
         const auto derived =
             source ? deriveLodPart(
-                         g_entityScene,
+                         g_editor.entityScene_,
                          source->id_,
                          static_cast<IRRender::LodLevel>(g_editor.lodPreviewPanel_.selectedTier())
                      )
@@ -6157,7 +5870,8 @@ void updateLodComparison() {
         closeLodComparison();
         if (!derived)
             return;
-        const auto restored = restoreDerivedLodPart(g_entityScene, g_moduleHost.script(), *derived);
+        const auto restored =
+            restoreDerivedLodPart(g_editor.entityScene_, g_editor.moduleHost_.script(), *derived);
         if (!restored.ok()) {
             g_editor.documentStatus_ = restored.error_;
             return;
@@ -6175,15 +5889,15 @@ void selectWorkspace(std::size_t i) {
         closeLocalPartEdit();
     finishSculptStroke();
     finishPartEdits();
-    g_fillTool.dragging_ = false;
+    g_editor.fillTool_.dragging_ = false;
     hideSculptGhost();
     g_editor.shapesPanel_.setVisible(false);
     g_editor.workspace_ = static_cast<Workspace>(i);
-    g_loftTool.active_ = false;
+    g_editor.loftTool_.active_ = false;
     if (g_editor.workspace_ != Workspace::ANIMATE && g_editor.workspace_ != Workspace::ALL) {
-        g_bonePaint.active_ = false;
-        g_jointTool.active_ = false;
-        g_anim.playing_ = false;
+        g_editor.bonePaint_.active_ = false;
+        g_editor.jointTool_.active_ = false;
+        g_editor.anim_.playing_ = false;
     }
 }
 
@@ -6197,7 +5911,7 @@ void updateWorkspaces() {
     if (g_editor.localEditButton_ != IREntity::kNullEntity) {
         if (IRPrefab::Widget::wasClicked(g_editor.localEditButton_))
             IRCommand::invokeAction(kLocalEditAction.id_);
-        const auto *part = g_entityScene.selectedPart();
+        const auto *part = g_editor.entityScene_.selectedPart();
         IRPrefab::Widget::setDisabled(
             g_editor.localEditButton_,
             !g_editor.localEdit_.active() && (!part || part->kind_ != EditorPartKind::VOXEL_SET)
@@ -6273,9 +5987,11 @@ void updateWorkspaces() {
             IRPrefab::Widget::setVisible(id, member.visibleBeforeHide_);
         }
     });
-    if (g_editor.docks_.update(!g_sculpt.cameraInputBlocked_ && !authoringInteractionBlocked())) {
+    if (g_editor.docks_.update(
+            !g_editor.sculpt_.cameraInputBlocked_ && !authoringInteractionBlocked()
+        )) {
         finishSculptStroke();
-        g_fillTool.dragging_ = false;
+        g_editor.fillTool_.dragging_ = false;
         g_editor.shapePlacement_.cancel();
         hideSculptGhost();
     }
@@ -6289,7 +6005,7 @@ void updateWorkspaces() {
     if (IRPrefab::Widget::wasClicked(g_editor.resetLayoutButton_))
         g_editor.docks_.reset();
     if (g_editor.initialFocusDelay_ > 0 && --g_editor.initialFocusDelay_ == 0) {
-        if (g_entitySceneMode) {
+        if (g_editor.entitySceneMode_) {
             focusEditorWorkarea();
         } else {
             const auto plane = editorStampPlane();
@@ -6302,7 +6018,6 @@ void updateWorkspaces() {
 
 // Times each editor-registered action ran, by id: what a session's
 // `ActionCheckKind::RUNS` reads to prove a chord or a click fired exactly once.
-std::unordered_map<std::string, int> g_editorActionRuns;
 
 void registerEditorAction(
     const EditorActionRow &row, std::function<void()> body, int shortcut = 0
@@ -6319,12 +6034,12 @@ void registerEditorAction(
     spec.available_ = [id = std::string(row.id_)]() {
         return !documentInteractionBlocked() && !g_editor.helpGuard_.blocked() &&
                !g_editor.motionPreview_.active() && !g_editor.lodPreview_.active() &&
-               !g_sculpt.cameraInputBlocked_ &&
+               !g_editor.sculpt_.cameraInputBlocked_ &&
                (g_editor.actionsGuard_.invoking() || IRPrefab::ActionsWindow::isOpen() ||
                 IRPrefab::Widget::actionWidget(id) != IREntity::kNullEntity);
     };
     spec.invoke_ = [id = std::string(row.id_), body = std::move(body)]() {
-        ++g_editorActionRuns[id];
+        ++g_editor.editorActionRuns_[id];
         body();
     };
     IRCommand::registerAction(std::move(spec));
@@ -6349,16 +6064,16 @@ void registerEditorActions() {
         const auto revealField = [index]() {
             IRPrefab::ActionsWindow::setOpen(false);
             g_editor.actionsGuard_.prepare();
-            if (!IRPrefab::Widget::isVisible(g_partDimensions[index].widgets()[1]))
+            if (!IRPrefab::Widget::isVisible(g_editor.partDimensions_[index].widgets()[1]))
                 selectWorkspace(0);
         };
         registerEditorAction(kPartSizeFocusActions[index], [index, revealField]() {
             revealField();
-            IRPrefab::Widget::focus(g_partDimensions[index].widgets()[1]);
+            IRPrefab::Widget::focus(g_editor.partDimensions_[index].widgets()[1]);
         });
         registerEditorAction(kPartSizeIncreaseActions[index], [index, revealField]() {
             revealField();
-            const auto field = g_partDimensions[index].widgets()[1];
+            const auto field = g_editor.partDimensions_[index].widgets()[1];
             IRPrefab::Widget::setNumberFieldValue(
                 field,
                 IRPrefab::Widget::numberFieldValue(field) + 1
@@ -6366,7 +6081,7 @@ void registerEditorActions() {
         });
         registerEditorAction(kPartSizeDecreaseActions[index], [index, revealField]() {
             revealField();
-            const auto field = g_partDimensions[index].widgets()[1];
+            const auto field = g_editor.partDimensions_[index].widgets()[1];
             IRPrefab::Widget::setNumberFieldValue(
                 field,
                 IRPrefab::Widget::numberFieldValue(field) - 1
@@ -6383,9 +6098,9 @@ void registerEditorActions() {
 
 void bindEditorActionWidgets() {
     IRPrefab::Widget::bindAction(g_editor.shapesPanel_.eraseButton(), "editor.erase_mode");
-    for (std::size_t i = 0; i < g_sculpt.buttons_.size(); ++i) {
-        IRPrefab::Widget::bindAction(g_sculpt.buttons_[i], kSculptToolbarActions[i].id_);
-        g_editor.shortcutHints_.add(g_sculpt.buttons_[i], kSculptToolbarActions[i].label_);
+    for (std::size_t i = 0; i < g_editor.sculpt_.buttons_.size(); ++i) {
+        IRPrefab::Widget::bindAction(g_editor.sculpt_.buttons_[i], kSculptToolbarActions[i].id_);
+        g_editor.shortcutHints_.add(g_editor.sculpt_.buttons_[i], kSculptToolbarActions[i].label_);
     }
     for (std::size_t i = 0; i < g_editor.workspaceButtons_.size() && i < kWorkspaceActions.size();
          ++i)
@@ -6396,7 +6111,7 @@ void bindEditorActionWidgets() {
         IRPrefab::Widget::bindAction(g_editor.focusButton_, kFocusAction.id_);
     for (int axis = 0; axis < kPartSizeAxisCount; ++axis) {
         const auto index = static_cast<std::size_t>(axis);
-        const auto widgets = g_partDimensions[index].widgets();
+        const auto widgets = g_editor.partDimensions_[index].widgets();
         IRPrefab::Widget::bindAction(widgets[0], kPartSizeDecreaseActions[index].id_);
         IRPrefab::Widget::bindAction(widgets[1], kPartSizeFocusActions[index].id_);
         IRPrefab::Widget::bindAction(widgets[2], kPartSizeIncreaseActions[index].id_);
@@ -6423,7 +6138,10 @@ bool auditEditorActions(std::string &actual) {
         const auto info = IRCommand::actions().findAction(id);
         sections[info ? info->section_ : "UNREGISTERED"].push_back(info ? info->label_ : id);
     }
-    std::vector<IREntity::EntityId> required(g_sculpt.buttons_.begin(), g_sculpt.buttons_.end());
+    std::vector<IREntity::EntityId> required(
+        g_editor.sculpt_.buttons_.begin(),
+        g_editor.sculpt_.buttons_.end()
+    );
     required.insert(
         required.end(),
         g_editor.workspaceButtons_.begin(),
@@ -6431,7 +6149,7 @@ bool auditEditorActions(std::string &actual) {
     );
     required.push_back(g_editor.localEditButton_);
     required.push_back(g_editor.focusButton_);
-    for (const auto &dimension : g_partDimensions) {
+    for (const auto &dimension : g_editor.partDimensions_) {
         const auto widgets = dimension.widgets();
         required.insert(required.end(), widgets.begin(), widgets.end());
     }
@@ -6475,8 +6193,8 @@ bool evaluateActionCheck(const void *context, std::string &actual) {
         actual = info ? joinedKeys(*info) : "<unregistered>";
         return info && actual == check.text_;
     case ActionCheckKind::RUNS: {
-        const auto found = g_editorActionRuns.find(check.actionId_);
-        const int runs = found == g_editorActionRuns.end() ? 0 : found->second;
+        const auto found = g_editor.editorActionRuns_.find(check.actionId_);
+        const int runs = found == g_editor.editorActionRuns_.end() ? 0 : found->second;
         actual = std::to_string(runs);
         return runs == check.expected_;
     }
@@ -6552,8 +6270,8 @@ void prepareSpatialNavigation(int shot) {
     g_editor.navigation_ = NavigationPreferences{};
     g_editor.homeZoom_ = 4;
     g_editor.scrollZoomRate_ = .125f;
-    g_sculpt.tool_ = SculptTool::BRUSH;
-    g_sculpt.showGrid_ = true;
+    g_editor.sculpt_.tool_ = SculptTool::BRUSH;
+    g_editor.sculpt_.showGrid_ = true;
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::NORMALS);
     resetEditorView();
     IRPrefab::Camera::setOrbitAngles(
@@ -6658,7 +6376,7 @@ bool viewportHomeWitness(std::string &actual) {
 bool evaluateLodWorkflowCheck(const void *context, std::string &actual) {
     return g_editor.lodWorkflow_.evaluate(
         *static_cast<const int *>(context),
-        g_entityScene,
+        g_editor.entityScene_,
         g_editor.lodCapture_,
         g_editor.lodPreviewPanel_,
         g_editor.lodPreview_.active(),
@@ -6669,11 +6387,11 @@ bool evaluateLodWorkflowCheck(const void *context, std::string &actual) {
 bool evaluateArrayWorkflowCheck(const void *context, std::string &actual) {
     return g_editor.arrayWorkflow_.evaluate(
         *static_cast<const int *>(context),
-        g_entityScene,
+        g_editor.entityScene_,
         g_editor.arrayPreview_,
         g_editor.arrayPreviewEnabled_,
-        IRMath::roundHalfUp(IRPrefab::Widget::sliderValue(g_arrayCountSlider)),
-        IRPrefab::Widget::sliderValue(g_arrayDistanceSlider),
+        IRMath::roundHalfUp(IRPrefab::Widget::sliderValue(g_editor.arrayCountSlider_)),
+        IRPrefab::Widget::sliderValue(g_editor.arrayDistanceSlider_),
         IRPrefab::Undo::canUndo(),
         actual
     );
@@ -6695,7 +6413,7 @@ vec2 resolveWorkspaceAim(vec2 point) {
     IREntity::EntityId widget = IREntity::kNullEntity;
     const auto kind = static_cast<WorkspaceAim>(static_cast<int>(point.y));
     if (kind == WorkspaceAim::GRID_FIELD)
-        widget = g_partDimensions[0].widgets()[1];
+        widget = g_editor.partDimensions_[0].widgets()[1];
     else if (kind == WorkspaceAim::PALETTE_TITLE)
         widget = g_editor.paletteUi_.panel();
     else if (kind == WorkspaceAim::PALETTE_SWATCH)
@@ -6739,7 +6457,8 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
         break;
     case Check::HELP_BLOCKS:
         ok =
-            ok && IRPrefab::HelpOverlay::isVisible() && g_sculpt.tool_ == SculptTool::BRUSH &&
+            ok && IRPrefab::HelpOverlay::isVisible() &&
+            g_editor.sculpt_.tool_ == SculptTool::BRUSH &&
             IRMath::length(IRRender::getCameraPosition2DIso()) < 0.001f &&
             IRMath::abs(IRMath::wrapAnglePi(IRPrefab::Camera::getYaw() - workspaceControlsYaw(1))) <
                 0.001f;
@@ -6749,18 +6468,19 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
              IRPrefab::HelpOverlay::lastGlyphCommandCount() == 0;
         break;
     case Check::CAPTURE_TEXT:
-        ok = ok && g_sculpt.tool_ == SculptTool::BRUSH && !IRPrefab::HelpOverlay::isVisible() &&
+        ok = ok && g_editor.sculpt_.tool_ == SculptTool::BRUSH &&
+             !IRPrefab::HelpOverlay::isVisible() &&
              IRPrefab::Widget::focusedWidget() != IREntity::kNullEntity;
         break;
     case Check::PICKER_KEY:
-        ok = ok && g_sculpt.tool_ == SculptTool::PICKER;
+        ok = ok && g_editor.sculpt_.tool_ == SculptTool::PICKER;
         break;
     case Check::HINTS: {
         std::vector<IRPrefab::GuiRect> seen;
         const IRPrefab::GuiRect canvas{{0, 0}, IRPrefab::Layout::guiCanvasSize()};
         ok = ok && count >= 7;
         for (int button : {0, 1, 2, 9, 10, 11, 4}) {
-            const auto badge = g_editor.shortcutHints_.lastBadge(g_sculpt.buttons_[button]);
+            const auto badge = g_editor.shortcutHints_.lastBadge(g_editor.sculpt_.buttons_[button]);
             if (!badge || !IRPrefab::contains(canvas, *badge)) {
                 ok = false;
                 break;
@@ -6839,7 +6559,7 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
 bool evaluateShapeGestureCheck(const void *context, std::string &actual) {
     using Shot = ShapeGestureShot;
     const auto shot = *static_cast<const Shot *>(context);
-    const auto &parts = g_entityScene.parts();
+    const auto &parts = g_editor.entityScene_.parts();
     const auto &placement = g_editor.shapePlacement_;
     const auto proposal = placement.proposal();
     const auto stampLower = [](ivec3 anchor) { return anchor - ivec3(1, 1, 17); };
@@ -6901,7 +6621,7 @@ bool evaluateShapeGestureCheck(const void *context, std::string &actual) {
              preview(PrimitiveShape::SPHERE, kStampStart - ivec3(2, 2, 0), {5, 5, 1});
         break;
     case Shot::PART_GRID: {
-        const auto size = g_editableSceneSize + ivec3(1, -1, 0);
+        const auto size = g_editor.editableSceneSize_ + ivec3(1, -1, 0);
         ok = parts.size() == 1 &&
              partMatches(0, IRMath::roundVec3HalfUp(deriveSceneOrigin(size)), size, false) &&
              nextPartSize() == size + ivec3(0, 0, 1) && g_editor.document_.dirty() &&
@@ -6917,17 +6637,18 @@ bool evaluateShapeGestureCheck(const void *context, std::string &actual) {
             size.y % 2 ? 0.0f : -0.5f,
             kSeedGroundPlaneWorldZ + 0.5f
         };
-        ok = !g_entitySceneMode && parts.empty() && set && (*set)->size_ == size &&
+        ok = !g_editor.entitySceneMode_ && parts.empty() && set && (*set)->size_ == size &&
              (*set)->recordCount() == static_cast<unsigned>(size.x * size.y * size.z) &&
-             authoredVoxelFingerprint(**set).active_ == 0 && g_editableSceneSize == size && floor &&
-             floor->size_ == size && floor->center() == center && !g_editor.document_.dirty() &&
+             authoredVoxelFingerprint(**set).active_ == 0 && g_editor.editableSceneSize_ == size &&
+             floor && floor->size_ == size && floor->center() == center &&
+             !g_editor.document_.dirty() &&
              g_editor.document_.pendingAction() == DocumentAction::NONE &&
              !IRPrefab::Undo::canUndo() && !IRPrefab::Undo::canRedo();
         break;
     }
     }
     if (!parts.empty())
-        ok = ok && g_editor.editableVoxelSet_ == g_entityScene.selectedEntity() &&
+        ok = ok && g_editor.editableVoxelSet_ == g_editor.entityScene_.selectedEntity() &&
              IRPrefab::Undo::canUndo();
     actual = "parts=" + std::to_string(parts.size()) +
              " phase=" + std::to_string(static_cast<int>(placement.phase()));
@@ -6944,15 +6665,15 @@ bool evaluateShapesWorkflowCheck(const void *context, std::string &actual) {
     const auto &check = *static_cast<const ShapesWorkflowCheck *>(context);
     const bool history =
         check.occupied_ == 0 ? IRPrefab::Undo::canRedo() : IRPrefab::Undo::canUndo();
-    const bool editable =
-        check.occupied_ == 0 || g_editor.editableVoxelSet_ == g_entityScene.selectedEntity();
-    return shapesWorkflowMatches(g_entityScene, check, actual) && history && editable;
+    const bool editable = check.occupied_ == 0 ||
+                          g_editor.editableVoxelSet_ == g_editor.entityScene_.selectedEntity();
+    return shapesWorkflowMatches(g_editor.entityScene_, check, actual) && history && editable;
 }
 
 bool evaluateShapeEraseCheck(const void *context, std::string &actual) {
     return evaluateShapeEraseWorkflow(
         g_editor.shapeEraseWorkflow_,
-        g_entityScene,
+        g_editor.entityScene_,
         g_editor.shapesPanel_,
         g_editor.shapePlacement_,
         context,
@@ -6966,16 +6687,16 @@ bool evaluateMaterialToolCheck(const void *context, std::string &actual) {
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
     bool ok = materialToolColorsMatch(set, check, actual);
     if (phase == 0)
-        ok = ok && g_sculpt.tool_ == SculptTool::BUCKET && !IRPrefab::Undo::canUndo();
+        ok = ok && g_editor.sculpt_.tool_ == SculptTool::BUCKET && !IRPrefab::Undo::canUndo();
     if (phase == 1)
-        ok = ok && g_sculpt.tool_ == SculptTool::BRUSH && !g_eraseMode;
+        ok = ok && g_editor.sculpt_.tool_ == SculptTool::BRUSH && !g_editor.eraseMode_;
     if (phase == 5 || phase == 6) {
         const auto rgb = g_editor.palette_.color(g_editor.activeSwatchIdx_);
-        ok = ok && g_sculpt.tool_ == SculptTool::PAINT && g_editor.activeSwatchIdx_ == -1 &&
+        ok = ok && g_editor.sculpt_.tool_ == SculptTool::PAINT && g_editor.activeSwatchIdx_ == -1 &&
              rgb.red_ == kSampledWallColor.red_ && rgb.green_ == kSampledWallColor.green_ &&
              rgb.blue_ == kSampledWallColor.blue_ && g_editor.palette_.size() == kPaletteCount;
     }
-    actual += " tool=" + std::to_string(static_cast<int>(g_sculpt.tool_)) +
+    actual += " tool=" + std::to_string(static_cast<int>(g_editor.sculpt_.tool_)) +
               " swatch=" + std::to_string(g_editor.activeSwatchIdx_);
     return ok;
 }
@@ -7011,12 +6732,13 @@ bool evaluateRegionToolCheck(const void *context, std::string &actual) {
         const auto tip = phase == 0 ? start : end;
         const auto expected =
             fillGhostBox(origin + IRMath::min(start, tip), origin + IRMath::max(start, tip));
-        preview = g_fillTool.ghostVisible_ && g_fillTool.ghostBox_.center_ == expected.center_ &&
-                  g_fillTool.ghostBox_.params_ == expected.params_;
+        preview = g_editor.fillTool_.ghostVisible_ &&
+                  g_editor.fillTool_.ghostBox_.center_ == expected.center_ &&
+                  g_editor.fillTool_.ghostBox_.params_ == expected.params_;
     }
-    const bool dragging = g_fillTool.dragging_ == (phase == 1);
+    const bool dragging = g_editor.fillTool_.dragging_ == (phase == 1);
     const bool history = IRPrefab::Undo::canUndo() == (phase == 2);
-    const bool tool = g_sculpt.tool_ == (line ? SculptTool::LINE : SculptTool::BOX);
+    const bool tool = g_editor.sculpt_.tool_ == (line ? SculptTool::LINE : SculptTool::BOX);
     bool foreign = true;
     if (shot >= 20 && shot < 25) {
         foreign = g_editor.regionForeign_ != IREntity::kNullEntity &&
@@ -7028,12 +6750,12 @@ bool evaluateRegionToolCheck(const void *context, std::string &actual) {
             foreign = foreign && hit && hit->entity_ == g_editor.regionForeign_;
         }
         if (phase == 1)
-            foreign = foreign && g_fillTool.floorPlane_;
+            foreign = foreign && g_editor.fillTool_.floorPlane_;
     }
     actual = "cells=" + std::to_string(occupied) + " exact=" + std::to_string(cellsMatch) +
              " tool=" + std::to_string(tool) + " foreign=" + std::to_string(foreign) +
              " preview=" + std::to_string(preview) +
-             " dragging=" + std::to_string(g_fillTool.dragging_) +
+             " dragging=" + std::to_string(g_editor.fillTool_.dragging_) +
              " undo=" + std::to_string(IRPrefab::Undo::canUndo()) +
              " yaw=" + std::to_string(IRPrefab::Camera::getYaw());
     return cellsMatch && preview && dragging && history && tool && foreign &&
@@ -7148,7 +6870,7 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
         const bool pan = phase == ClickOrbitPhase::IDLE && clickOrbitPansAfterRelease(shot);
         passed = passed && hasFocus && visibleMarkers == 0 && (pan || continuityError < 0.001f) &&
                  IRMath::abs(IRMath::wrapAnglePi(yaw - probe.yaw_)) < 0.0002f &&
-                 !g_sculpt.dragging_ && !g_fillTool.dragging_;
+                 !g_editor.sculpt_.dragging_ && !g_editor.fillTool_.dragging_;
         if (pan) {
             panWindow = IRRender::worldPos3DToWindowPointsExact(focus) - probe.focusWindow_;
             projectionError = IRMath::length(panWindow - vec2(48.0f, 16.0f));
@@ -7198,7 +6920,7 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
     // The harness applies each shot's view before its events. Carry the actual
     // live view across gesture phases so it cannot reset away a release jump.
     if (shot + 1 < kClickOrbitShotCount && clickOrbitPhase(shot + 1) != ClickOrbitPhase::BASELINE) {
-        auto &next = g_session.shots_[static_cast<std::size_t>(shot + 1)].render_;
+        auto &next = g_editor.session_.shots_[static_cast<std::size_t>(shot + 1)].render_;
         next.zoom_ = IRRender::getCameraZoom().x;
         next.cameraIso_ = IRRender::getCameraPosition2DIso();
         next.yawRadians_ = yaw;
@@ -7233,14 +6955,15 @@ bool evaluateCameraGestureCheck(const void *context, std::string &actual) {
         const bool cameraMoved = test.cameraButton_ == IRInput::kKeyButtonSpace
                                      ? IRMath::length(IRRender::getCameraPosition2DIso()) > 0.01f
                                      : IRMath::abs(IRPrefab::Camera::getYaw()) > 0.01f;
-        passed = cameraMoved && !g_fillTool.ghostVisible_ && fingerprint.active_ == heldCount &&
-                 undo == interruptedBrush && fingerprint == g_editor.cameraGestureExpected_;
+        passed = cameraMoved && !g_editor.fillTool_.ghostVisible_ &&
+                 fingerprint.active_ == heldCount && undo == interruptedBrush &&
+                 fingerprint == g_editor.cameraGestureExpected_;
         g_editor.cameraGestureHeld_ = fingerprint;
         g_editor.cameraGestureHistory_ = undo;
     } else if (phase == 1) {
         passed = fingerprint == g_editor.cameraGestureHeld_ &&
-                 undo == g_editor.cameraGestureHistory_ && !g_sculpt.dragging_ &&
-                 !g_fillTool.dragging_;
+                 undo == g_editor.cameraGestureHistory_ && !g_editor.sculpt_.dragging_ &&
+                 !g_editor.fillTool_.dragging_;
     } else if (phase == 2) {
         passed =
             fingerprint.active_ == (test.tool_ == CameraGestureTool::PAINT ? 1u : heldCount + 1u) &&
@@ -7252,7 +6975,7 @@ bool evaluateCameraGestureCheck(const void *context, std::string &actual) {
     actual = "cells=" + std::to_string(fingerprint.active_) +
              " yaw=" + std::to_string(IRPrefab::Camera::getYaw()) +
              " undo=" + std::to_string(undo) +
-             " ghost=" + std::to_string(g_fillTool.ghostVisible_) +
+             " ghost=" + std::to_string(g_editor.fillTool_.ghostVisible_) +
              " hash=" + std::to_string(fingerprint.hash_);
     return passed;
 }
@@ -7310,17 +7033,19 @@ bool evaluateScreenAlignmentCheck(const void *context, std::string &actual) {
                   " samples_match=" + (g_editor.alignmentSamplesMatch_ ? "yes" : "no");
         return valid && g_editor.alignmentSamplesSeen_ == 31u && g_editor.alignmentSamplesMatch_ &&
                hit && hit->voxelPos_ == source && hit->faceNormal_ == normal &&
-               g_fillTool.ghostVisible_ && g_fillTool.ghostBox_.center_ == vec3(target) &&
+               g_editor.fillTool_.ghostVisible_ &&
+               g_editor.fillTool_.ghostBox_.center_ == vec3(target) &&
                !IRRender::isHoveredTrixelVisible();
     }
     if (phase == ScreenAlignmentPhase::FLOOR_HOVER) {
         const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
         const auto &world = IREntity::getComponent<C_WorldTransform>(g_editor.editableVoxelSet_);
         const auto target = voxelSetCellOrigin(set, world) + screenAlignmentSourceCell();
-        actual += " ghost=" + std::to_string(g_fillTool.ghostBox_.center_.x) + "," +
-                  std::to_string(g_fillTool.ghostBox_.center_.y) + "," +
-                  std::to_string(g_fillTool.ghostBox_.center_.z);
-        return valid && g_fillTool.ghostVisible_ && g_fillTool.ghostBox_.center_ == vec3(target);
+        actual += " ghost=" + std::to_string(g_editor.fillTool_.ghostBox_.center_.x) + "," +
+                  std::to_string(g_editor.fillTool_.ghostBox_.center_.y) + "," +
+                  std::to_string(g_editor.fillTool_.ghostBox_.center_.z);
+        return valid && g_editor.fillTool_.ghostVisible_ &&
+               g_editor.fillTool_.ghostBox_.center_ == vec3(target);
     }
     if (phase == ScreenAlignmentPhase::COMMIT || phase == ScreenAlignmentPhase::FLOOR_COMMIT) {
         const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
@@ -7363,7 +7088,7 @@ bool evaluateWorkspaceCheck(const void *context, std::string &actual) {
     const bool all = workspace == 4;
     const bool palette = IRPrefab::Widget::isVisible(g_editor.palettePanel_);
     const bool hierarchy = IRPrefab::Widget::isVisible(g_editor.hierarchy_.panel());
-    const bool bake = IRPrefab::Widget::isVisible(g_bakePanel);
+    const bool bake = IRPrefab::Widget::isVisible(g_editor.bakePanel_);
     const bool animation = IRPrefab::Widget::isVisible(g_editor.animationPanel_);
     actual = "workspace=" + std::to_string(static_cast<int>(g_editor.workspace_)) +
              "; palette=" + std::to_string(palette) + "; hierarchy=" + std::to_string(hierarchy) +
@@ -7376,8 +7101,8 @@ bool evaluateWorkspaceCheck(const void *context, std::string &actual) {
 
 bool evaluateLocalCanvasCheck(const void *context, std::string &actual) {
     const auto &check = *static_cast<const LocalCanvasCheck *>(context);
-    const auto *part = g_entityScene.findPart("part_1");
-    const auto *parent = g_entityScene.findPart("part_0");
+    const auto *part = g_editor.entityScene_.findPart("part_1");
+    const auto *parent = g_editor.entityScene_.findPart("part_0");
     if (!part || !parent) {
         actual = "source or parent missing";
         return false;
@@ -7411,8 +7136,8 @@ bool evaluateLocalCanvasCheck(const void *context, std::string &actual) {
 
 bool evaluateMotionPreviewCheck(const void *context, std::string &actual) {
     const auto &check = *static_cast<const MotionPreviewCheck *>(context);
-    const auto *parent = g_entityScene.findPart("part_0");
-    const auto *child = g_entityScene.findPart("part_1");
+    const auto *parent = g_editor.entityScene_.findPart("part_0");
+    const auto *child = g_editor.entityScene_.findPart("part_1");
     if (!parent || !child) {
         actual = "authored hierarchy missing";
         return false;
@@ -7476,8 +7201,8 @@ bool evaluateDocumentWorkflowCheck(const void *context, std::string &actual) {
     const bool pending = document.pendingAction() != DocumentAction::NONE;
     const bool overwrite = g_editor.overwriteTarget_.has_value();
     const bool animationControlsDisabled =
-        IREntity::getComponent<C_Widget>(g_scrubberSlider).disabled_ &&
-        IREntity::getComponent<C_Widget>(g_fpsSlider).disabled_ &&
+        IREntity::getComponent<C_Widget>(g_editor.scrubberSlider_).disabled_ &&
+        IREntity::getComponent<C_Widget>(g_editor.fpsSlider_).disabled_ &&
         IREntity::getComponent<C_Widget>(g_editor.addFrameButton_).disabled_ &&
         IREntity::getComponent<C_Widget>(g_editor.duplicateFrameButton_).disabled_;
     bool occupied = false;
@@ -7491,8 +7216,9 @@ bool evaluateDocumentWorkflowCheck(const void *context, std::string &actual) {
     }
     std::string jointName;
     bool jointNameMatches = check.jointName_ == nullptr;
-    if (check.jointName_ && g_jointTool.rigRoot_ != IREntity::kNullEntity) {
-        const auto &joints = IREntity::getComponent<C_Skeleton>(g_jointTool.rigRoot_).joints_;
+    if (check.jointName_ && g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity) {
+        const auto &joints =
+            IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_).joints_;
         if (!joints.empty()) {
             const auto name = IREntity::getComponentOptional<C_JointName>(joints.front());
             if (name)
@@ -7503,10 +7229,10 @@ bool evaluateDocumentWorkflowCheck(const void *context, std::string &actual) {
     actual = "jointName=" + jointName + " name=" + document.location().baseName_ +
              " dirty=" + std::to_string(document.dirty()) + " pending=" + std::to_string(pending) +
              " overwrite=" + std::to_string(overwrite) + " occupied=" + std::to_string(occupied) +
-             " entityMode=" + std::to_string(g_entitySceneMode) +
+             " entityMode=" + std::to_string(g_editor.entitySceneMode_) +
              " animationControlsDisabled=" + std::to_string(animationControlsDisabled) +
              " error=" + document.error();
-    return jointNameMatches && g_entitySceneMode == check.entityMode_ &&
+    return jointNameMatches && g_editor.entitySceneMode_ == check.entityMode_ &&
            (!check.checkAnimationControls_ ||
             animationControlsDisabled == check.animationControlsDisabled_) &&
            document.location().baseName_ == check.name_ && document.dirty() == check.dirty_ &&
@@ -7517,22 +7243,23 @@ bool evaluateDocumentWorkflowCheck(const void *context, std::string &actual) {
 bool evaluateAnimationBoundaryCheck(const void *context, std::string &actual) {
     const auto &check = *static_cast<const AnimationBoundaryCheck *>(context);
     const bool disabled =
-        IREntity::getComponent<C_Widget>(g_scrubberSlider).disabled_ &&
-        IREntity::getComponent<C_Widget>(g_fpsSlider).disabled_ &&
+        IREntity::getComponent<C_Widget>(g_editor.scrubberSlider_).disabled_ &&
+        IREntity::getComponent<C_Widget>(g_editor.fpsSlider_).disabled_ &&
         IREntity::getComponent<C_Widget>(g_editor.addFrameButton_).disabled_ &&
         IREntity::getComponent<C_Widget>(g_editor.duplicateFrameButton_).disabled_;
     const vec2 camera = IRRender::getCameraPosition2DIso();
     const bool stationary = IRMath::length(camera) < 0.001f;
-    actual = "frames=" + std::to_string(g_anim.frameCount()) +
-             " active=" + std::to_string(g_anim.activeFrame_) +
-             " playing=" + std::to_string(g_anim.playing_) +
-             " entity=" + std::to_string(g_entitySceneMode) +
+    actual = "frames=" + std::to_string(g_editor.anim_.frameCount()) +
+             " active=" + std::to_string(g_editor.anim_.activeFrame_) +
+             " playing=" + std::to_string(g_editor.anim_.playing_) +
+             " entity=" + std::to_string(g_editor.entitySceneMode_) +
              " controlsDisabled=" + std::to_string(disabled) +
              " cameraOffset=" + std::to_string(IRMath::length(camera));
-    return g_anim.frameCount() == check.frames_ &&
-           (check.active_ < 0 || g_anim.activeFrame_ == check.active_) &&
-           g_anim.playing_ == check.playing_ && g_entitySceneMode == check.entityMode_ &&
-           disabled == check.entityMode_ && stationary == check.cameraStationary_;
+    return g_editor.anim_.frameCount() == check.frames_ &&
+           (check.active_ < 0 || g_editor.anim_.activeFrame_ == check.active_) &&
+           g_editor.anim_.playing_ == check.playing_ &&
+           g_editor.entitySceneMode_ == check.entityMode_ && disabled == check.entityMode_ &&
+           stationary == check.cameraStationary_;
 }
 
 // How far, in subdivided depth units, a picked face may sit from the drawn one
@@ -7603,27 +7330,32 @@ bool evaluateCardinalPickMatchesRender(const C_VoxelSetNew &set, std::string &ac
     int shown = 0;
     int agree = 0;
     float worstDepthError = 0.0f;
-    forEachTexelOwnedBy(canvas, g_sceneVoxelSetEntity, [&](IRMath::ivec2 texel, std::size_t flat) {
-        ++shown;
-        const IRRender::DecodedCompositeDepth drawn =
-            IRRender::decodeCompositeDepth(static_cast<float>(distances[flat]));
-        const std::optional<IRPrefab::Picking::GridRayHit> hit = IRPrefab::Picking::castGridRay(
-            IRRender::mainCanvasTexelWorldPos3DAtIsoDepth(texel, 0.0f) - origin,
-            kSessionRayDirection,
-            set.size_,
-            [&set](IRMath::ivec3 local) {
-                return set.voxels_[IRMath::index3DtoIndex1D(local, set.size_)].color_.alpha_ != 0;
-            }
-        );
-        if (!hit || hit->faceNormal_[drawn.face_ % 3] == 0)
-            return;
-        const float depthError = IRMath::abs(
-            hit->rayT_ * 3.0f * subdivisions + drawnDepthLead - static_cast<float>(drawn.iso_)
-        );
-        worstDepthError = IRMath::max(worstDepthError, depthError);
-        if (depthError < kPickDepthAgreement)
-            ++agree;
-    });
+    forEachTexelOwnedBy(
+        canvas,
+        g_editor.sceneVoxelSetEntity_,
+        [&](IRMath::ivec2 texel, std::size_t flat) {
+            ++shown;
+            const IRRender::DecodedCompositeDepth drawn =
+                IRRender::decodeCompositeDepth(static_cast<float>(distances[flat]));
+            const std::optional<IRPrefab::Picking::GridRayHit> hit = IRPrefab::Picking::castGridRay(
+                IRRender::mainCanvasTexelWorldPos3DAtIsoDepth(texel, 0.0f) - origin,
+                kSessionRayDirection,
+                set.size_,
+                [&set](IRMath::ivec3 local) {
+                    return set.voxels_[IRMath::index3DtoIndex1D(local, set.size_)].color_.alpha_ !=
+                           0;
+                }
+            );
+            if (!hit || hit->faceNormal_[drawn.face_ % 3] == 0)
+                return;
+            const float depthError = IRMath::abs(
+                hit->rayT_ * 3.0f * subdivisions + drawnDepthLead - static_cast<float>(drawn.iso_)
+            );
+            worstDepthError = IRMath::max(worstDepthError, depthError);
+            if (depthError < kPickDepthAgreement)
+                ++agree;
+        }
+    );
     actual = "texels=" + std::to_string(shown) + " agree=" + std::to_string(agree) +
              " worstDepthError=" + std::to_string(worstDepthError);
     return shown > 0 && agree == shown;
@@ -7670,9 +7402,9 @@ bool evaluateSpatialPickMatchesRender(
             const IRPrefab::DepthTestedOwner::Pixel &pixel = pixels
                 [static_cast<std::size_t>(y) * static_cast<std::size_t>(size.x) +
                  static_cast<std::size_t>(x)];
-            if (pixel.coveredOwner_ == g_sceneVoxelSetEntity)
+            if (pixel.coveredOwner_ == g_editor.sceneVoxelSetEntity_)
                 ++covered;
-            if (pixel.owner_ != g_sceneVoxelSetEntity)
+            if (pixel.owner_ != g_editor.sceneVoxelSetEntity_)
                 continue;
             ++shown;
             const IRMath::vec2 window = IRRender::mainFramebufferPixelToWindowPoints(
@@ -7716,11 +7448,11 @@ bool evaluateSpatialPickMatchesRender(
 
 bool evaluatePickMatchesRender(const void *context, std::string &actual) {
     const auto &check = *static_cast<const PickMatchesRenderCheck *>(context);
-    if (g_sceneVoxelSetEntity == IREntity::kNullEntity) {
+    if (g_editor.sceneVoxelSetEntity_ == IREntity::kNullEntity) {
         actual = "no-editable-set";
         return false;
     }
-    const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_sceneVoxelSetEntity);
+    const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.sceneVoxelSetEntity_);
     if (IRRender::isSpatialViewEnabled())
         return evaluateSpatialPickMatchesRender(set, check.spatialRayOffsetPx_, actual);
     return evaluateCardinalPickMatchesRender(set, actual);
@@ -7746,14 +7478,14 @@ bool evaluatePickCheck(const void *context, std::string &actual) {
 // final framebuffer silhouette, alpha blending and depth occlusion.
 bool evaluateFillGhostCheck(const void *context, std::string &actual) {
     const FillGhostCheck &check = *static_cast<const FillGhostCheck *>(context);
-    actual = g_fillTool.ghostVisible_ ? "visible" : "hidden";
+    actual = g_editor.fillTool_.ghostVisible_ ? "visible" : "hidden";
     if (!check.expectDrawn_)
-        return !g_fillTool.ghostVisible_;
+        return !g_editor.fillTool_.ghostVisible_;
     const auto expected = fillGhostBox(check.worldLo_, check.worldHi_);
-    const bool matches = g_fillTool.ghostBox_.center_ == expected.center_ &&
-                         g_fillTool.ghostBox_.params_ == expected.params_;
+    const bool matches = g_editor.fillTool_.ghostBox_.center_ == expected.center_ &&
+                         g_editor.fillTool_.ghostBox_.params_ == expected.params_;
     actual += matches ? " bounds=match" : " bounds=mismatch";
-    return g_fillTool.ghostVisible_ && matches;
+    return g_editor.fillTool_.ghostVisible_ && matches;
 }
 
 // Reads one recipe occupancy expectation against the live editable set at a
@@ -7767,10 +7499,11 @@ bool evaluateOccupancyCheck(const void *context, std::string &actual) {
     const std::string where =
         (check.partIndex_ >= 0 ? "part=" + std::to_string(check.partIndex_) + " " : "") + "cell=(" +
         std::to_string(cell.x) + "," + std::to_string(cell.y) + "," + std::to_string(cell.z) + ")";
-    IREntity::EntityId voxelSetEntity = g_sceneVoxelSetEntity;
+    IREntity::EntityId voxelSetEntity = g_editor.sceneVoxelSetEntity_;
     if (check.partIndex_ >= 0 &&
-        check.partIndex_ < static_cast<int>(g_entityScene.parts().size())) {
-        voxelSetEntity = g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+        check.partIndex_ < static_cast<int>(g_editor.entityScene_.parts().size())) {
+        voxelSetEntity =
+            g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
     }
     if (voxelSetEntity == IREntity::kNullEntity) {
         actual = where + " no-editable-set";
@@ -7862,12 +7595,12 @@ bool evaluateSceneUiPressCheck(const void *context, std::string &actual) {
 bool evaluatePartTransformCheck(const void *context, std::string &actual) {
     const PartTransformCheck &check = *static_cast<const PartTransformCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
     const IREntity::EntityId entity =
-        g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
     const vec3 translation = IREntity::getComponent<C_LocalTransform>(entity).translation_;
     const vec3 delta = translation - check.expected_;
     const bool equal = IRMath::abs(delta.x) <= check.tolerance_ &&
@@ -7880,7 +7613,7 @@ bool evaluatePartTransformCheck(const void *context, std::string &actual) {
 
 bool evaluatePartCountCheck(const void *context, std::string &actual) {
     const PartCountCheck &check = *static_cast<const PartCountCheck *>(context);
-    const int count = static_cast<int>(g_entityScene.parts().size());
+    const int count = static_cast<int>(g_editor.entityScene_.parts().size());
     actual = "parts=" + std::to_string(count) + " want=" + std::to_string(check.expected_);
     return count == check.expected_;
 }
@@ -7888,11 +7621,12 @@ bool evaluatePartCountCheck(const void *context, std::string &actual) {
 bool evaluatePartIdCheck(const void *context, std::string &actual) {
     const PartIdCheck &check = *static_cast<const PartIdCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
-    const std::string &id = g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].id_;
+    const std::string &id =
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].id_;
     actual = "id=" + id + " want=" + check.expected_;
     return id == check.expected_;
 }
@@ -7900,12 +7634,12 @@ bool evaluatePartIdCheck(const void *context, std::string &actual) {
 bool evaluatePartAuthoredCountCheck(const void *context, std::string &actual) {
     const PartAuthoredCountCheck &check = *static_cast<const PartAuthoredCountCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
     const IREntity::EntityId entity =
-        g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(entity);
     int count = 0;
     for (const C_Voxel &voxel : set.authoredRecords()) {
@@ -7920,11 +7654,12 @@ bool evaluatePartAuthoredCountCheck(const void *context, std::string &actual) {
 bool evaluatePartClassMaskCheck(const void *context, std::string &actual) {
     const PartClassMaskCheck &check = *static_cast<const PartClassMaskCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
-    const EditorPart &part = g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)];
+    const EditorPart &part =
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)];
     const RecipeClassMaskEntry *entry = nullptr;
     if (part.recipeBinding_) {
         const auto found = std::find_if(
@@ -7944,12 +7679,12 @@ bool evaluatePartClassMaskCheck(const void *context, std::string &actual) {
 bool evaluatePartEditableCheck(const void *context, std::string &actual) {
     const PartEditableCheck &check = *static_cast<const PartEditableCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
     const IREntity::EntityId entity =
-        g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
     const bool editable = isEditable(entity);
     actual = "editable=" + std::string(editable ? "yes" : "no") +
              " want=" + (check.expected_ ? "yes" : "no");
@@ -7959,7 +7694,7 @@ bool evaluatePartEditableCheck(const void *context, std::string &actual) {
 bool evaluateCanvasCountCheck(const void *context, std::string &actual) {
     const CanvasCountCheck &check = *static_cast<const CanvasCountCheck *>(context);
     const int count = IRPrefab::EntityCanvas::count();
-    const int expected = g_modePreviewBaseCanvasCount + check.expectedOffset_;
+    const int expected = g_editor.modePreviewBaseCanvasCount_ + check.expectedOffset_;
     actual = "canvases=" + std::to_string(count) + " want=" + std::to_string(expected);
     return count == expected;
 }
@@ -7967,11 +7702,12 @@ bool evaluateCanvasCountCheck(const void *context, std::string &actual) {
 bool evaluateRotationModeCheck(const void *context, std::string &actual) {
     const RotationModeCheck &check = *static_cast<const RotationModeCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
-    const EditorPart &part = g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)];
+    const EditorPart &part =
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)];
     const IREntity::EntityId entity = part.entity_;
     const RotationMode mode = IREntity::getComponent<C_RotationMode>(entity).mode_;
     bool canvasSizeMatches = part.canvasSize_ == IRMath::ivec2{0};
@@ -7990,11 +7726,12 @@ bool evaluateRotationModeCheck(const void *context, std::string &actual) {
 bool evaluatePartAnchorCheck(const void *context, std::string &actual) {
     const PartAnchorCheck &check = *static_cast<const PartAnchorCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
-    const EditorPart &part = g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)];
+    const EditorPart &part =
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)];
     if (part.kind_ != EditorPartKind::VOXEL_SET) {
         actual = "part is not a voxel set";
         return false;
@@ -8008,12 +7745,12 @@ bool evaluatePartAnchorCheck(const void *context, std::string &actual) {
 bool evaluatePartYawCheck(const void *context, std::string &actual) {
     const PartYawCheck &check = *static_cast<const PartYawCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
     const IREntity::EntityId entity =
-        g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
     const vec4 rotation = IREntity::getComponent<C_LocalTransform>(entity).rotation_;
     constexpr float kTiltTolerance = 1e-4f;
     if (IRMath::abs(rotation.x) > kTiltTolerance || IRMath::abs(rotation.y) > kTiltTolerance) {
@@ -8032,11 +7769,11 @@ bool evaluatePartYawCheck(const void *context, std::string &actual) {
 bool evaluateGizmoDragCheck(const void *context, std::string &actual) {
     const GizmoDragCheck &check = *static_cast<const GizmoDragCheck *>(context);
     const IREntity::EntityId handle =
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(g_gizmoDragSystem)
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(g_editor.gizmoDragSystem_)
             ->dragHandle_;
     const bool active = handle != IREntity::kNullEntity;
     actual = std::string(active ? "drag=" + std::to_string(handle) : "no-drag") +
-             " transformMode=" + (g_transformMode ? "ON" : "OFF");
+             " transformMode=" + (g_editor.transformMode_ ? "ON" : "OFF");
     return active == check.expectActive_;
 }
 
@@ -8073,11 +7810,11 @@ bool evaluateGizmoTexelCheck(const void *context, std::string &actual) {
 // @p actual saying why.
 const PartRecipeBinding *
 partBindingFor(int partIndex, std::size_t &recipeIndex, std::string &actual) {
-    if (partIndex < 0 || partIndex >= static_cast<int>(g_entityScene.parts().size())) {
+    if (partIndex < 0 || partIndex >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return nullptr;
     }
-    const EditorPart &part = g_entityScene.parts()[static_cast<std::size_t>(partIndex)];
+    const EditorPart &part = g_editor.entityScene_.parts()[static_cast<std::size_t>(partIndex)];
     if (!part.recipeBinding_) {
         actual = "part has no recipe binding";
         return nullptr;
@@ -8095,7 +7832,7 @@ bool evaluateRecipeValueCheck(const void *context, std::string &actual) {
     const PartRecipeBinding *binding = partBindingFor(check.partIndex_, recipeIndex, actual);
     if (binding == nullptr)
         return false;
-    const ModuleRecipe &recipe = g_moduleHost.recipes()[recipeIndex];
+    const ModuleRecipe &recipe = g_editor.moduleHost_.recipes()[recipeIndex];
     for (std::size_t i = 0; i < recipe.params_.size(); ++i) {
         if (recipe.params_[i].name_ != check.param_)
             continue;
@@ -8114,7 +7851,7 @@ bool evaluatePartRecipeMatchCheck(const void *context, std::string &actual) {
     if (binding == nullptr)
         return false;
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(
-        g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_
     );
     std::vector<RecipeCell> cells;
     if (!evaluateRecipeCells(recipeIndex, binding->values_, binding->mask_, set, cells)) {
@@ -8158,8 +7895,9 @@ bool evaluateRecipeHandleTexelCheck(const void *context, std::string &actual) {
     const EditorPart *part = recipeHandlePart();
     if (const ModuleRecipe *recipe = part != nullptr ? boundRecipe(*part, recipeIndex) : nullptr) {
         for (std::size_t i = 0; i < recipe->handles_.size(); ++i) {
-            if (recipe->handles_[i].name_ == check.handle_ && i < g_recipeHandles.entities_.size())
-                handle = g_recipeHandles.entities_[i];
+            if (recipe->handles_[i].name_ == check.handle_ &&
+                i < g_editor.recipeHandles_.entities_.size())
+                handle = g_editor.recipeHandles_.entities_[i];
         }
     }
     int texels = 0;
@@ -8178,12 +7916,12 @@ bool evaluateRecipeHandleTexelCheck(const void *context, std::string &actual) {
 bool evaluatePartTurnAxisCheck(const void *context, std::string &actual) {
     const PartTurnAxisCheck &check = *static_cast<const PartTurnAxisCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
     const IREntity::EntityId entity =
-        g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
     const vec4 rotation = IREntity::getComponent<C_LocalTransform>(entity).rotation_;
     const vec3 imaginary(rotation.x, rotation.y, rotation.z);
     const float sinHalf = IRMath::length(imaginary);
@@ -8205,12 +7943,12 @@ bool evaluatePartTurnAxisCheck(const void *context, std::string &actual) {
 bool evaluatePartSpinCheck(const void *context, std::string &actual) {
     const PartSpinCheck &check = *static_cast<const PartSpinCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
     const IREntity::EntityId entity =
-        g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
     const auto spin = IREntity::getComponentOptional<C_AutoSpin>(entity);
     if (!spin) {
         actual = "no C_AutoSpin";
@@ -8225,12 +7963,12 @@ bool evaluatePartSpinCheck(const void *context, std::string &actual) {
 
 bool evaluatePartModeDropdownCheck(const void *context, std::string &actual) {
     const PartModeDropdownCheck &check = *static_cast<const PartModeDropdownCheck *>(context);
-    if (g_partModeDropdown == IREntity::kNullEntity) {
+    if (g_editor.partModeDropdown_ == IREntity::kNullEntity) {
         actual = "no mode dropdown";
         return false;
     }
-    const int row = IRPrefab::Widget::dropdownSelectedIndex(g_partModeDropdown);
-    const bool open = IRPrefab::Widget::isDropdownOpen(g_partModeDropdown);
+    const int row = IRPrefab::Widget::dropdownSelectedIndex(g_editor.partModeDropdown_);
+    const bool open = IRPrefab::Widget::isDropdownOpen(g_editor.partModeDropdown_);
     actual = "row=" + std::to_string(row) +
              " want=" + std::to_string(partModeRow(check.expected_)) +
              " open=" + (open ? "yes" : "no");
@@ -8252,7 +7990,7 @@ bool evaluateEditorInputCheck(const void *context, std::string &actual) {
         }
     });
 
-    const int selectedPart = g_entityScene.selectedIndex();
+    const int selectedPart = g_editor.entityScene_.selectedIndex();
     if (check.kind_ == EditorInputCheckKind::SELECTED_PART_NO_TEXT_FOCUS ||
         check.kind_ == EditorInputCheckKind::TEXT_FOCUS_RELEASED) {
         actual = "selectedPart=" + std::to_string(selectedPart) +
@@ -8261,16 +7999,16 @@ bool evaluateEditorInputCheck(const void *context, std::string &actual) {
         return selectedPart == check.expectedPart_ && focusedTextInputs == 0;
     }
     if (check.kind_ == EditorInputCheckKind::TEXT_CAPTURED_X) {
-        const std::string &text = IRPrefab::Widget::textInputValue(g_jointRenameInput);
-        actual = "text=\"" + text + "\" symmetryX=" + (g_symmetry.enableX_ ? "on" : "off") +
+        const std::string &text = IRPrefab::Widget::textInputValue(g_editor.jointRenameInput_);
+        actual = "text=\"" + text + "\" symmetryX=" + (g_editor.symmetry_.enableX_ ? "on" : "off") +
                  " focusedTextInputs=" + std::to_string(focusedTextInputs);
-        return text.find('x') != std::string::npos && !g_symmetry.enableX_ &&
+        return text.find('x') != std::string::npos && !g_editor.symmetry_.enableX_ &&
                focusedTextInputs == 1;
     }
     if (check.kind_ == EditorInputCheckKind::X_SYMMETRY_ENABLED) {
-        actual = "symmetryX=" + std::string(g_symmetry.enableX_ ? "on" : "off") +
+        actual = "symmetryX=" + std::string(g_editor.symmetry_.enableX_ ? "on" : "off") +
                  " selectedPart=" + std::to_string(selectedPart);
-        return g_symmetry.enableX_ && selectedPart == check.expectedPart_;
+        return g_editor.symmetry_.enableX_ && selectedPart == check.expectedPart_;
     }
 
     actual = "walkPresses=" + std::to_string(kTabWalkPresses) +
@@ -8283,15 +8021,15 @@ bool evaluateEditorInputCheck(const void *context, std::string &actual) {
 // Reads one PartsListCheck against the PARTS list widget and the entity scene.
 bool evaluatePartsListCheck(const void *context, std::string &actual) {
     const PartsListCheck &check = *static_cast<const PartsListCheck *>(context);
-    if (g_partsList == IREntity::kNullEntity) {
+    if (g_editor.partsList_ == IREntity::kNullEntity) {
         actual = "widget not built";
         return false;
     }
-    const auto &list = IREntity::getComponent<C_WidgetList>(g_partsList);
-    const int viewHeight = IREntity::getComponent<C_Widget>(g_partsList).size_.y;
+    const auto &list = IREntity::getComponent<C_WidgetList>(g_editor.partsList_);
+    const int viewHeight = IREntity::getComponent<C_Widget>(g_editor.partsList_).size_.y;
     const int top = list.topIndex(viewHeight);
     const int rows = list.visibleRows(viewHeight);
-    const int sceneSelected = g_entityScene.selectedIndex();
+    const int sceneSelected = g_editor.entityScene_.selectedIndex();
     actual = "listSelected=" + std::to_string(list.selectedIndex_) +
              " sceneSelected=" + std::to_string(sceneSelected) + " top=" + std::to_string(top) +
              " rows=" + std::to_string(rows);
@@ -8326,19 +8064,19 @@ bool evaluateSliderCheck(const void *context, std::string &actual) {
     IREntity::EntityId widget = IREntity::kNullEntity;
     switch (check.target_) {
     case SliderTarget::FPS:
-        widget = g_fpsSlider;
+        widget = g_editor.fpsSlider_;
         break;
     case SliderTarget::SCRUBBER:
-        widget = g_scrubberSlider;
+        widget = g_editor.scrubberSlider_;
         break;
     case SliderTarget::LOD_FINE:
-        widget = g_lodFineSlider;
+        widget = g_editor.lodFineSlider_;
         break;
     case SliderTarget::LOD_COARSE:
-        widget = g_lodCoarseSlider;
+        widget = g_editor.lodCoarseSlider_;
         break;
     case SliderTarget::LOD_TIER:
-        widget = g_lodTierSlider;
+        widget = g_editor.lodTierSlider_;
         break;
     }
     if (widget == IREntity::kNullEntity) {
@@ -8352,10 +8090,10 @@ bool evaluateSliderCheck(const void *context, std::string &actual) {
 
 bool evaluatePartGateCheck(const void *context, std::string &actual) {
     const PartGateCheck &check = *static_cast<const PartGateCheck *>(context);
-    IREntity::EntityId entity = g_entityScene.previewEntity();
+    IREntity::EntityId entity = g_editor.entityScene_.previewEntity();
     if (check.partIndex_ >= 0 &&
-        check.partIndex_ < static_cast<int>(g_entityScene.parts().size())) {
-        entity = g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
+        check.partIndex_ < static_cast<int>(g_editor.entityScene_.parts().size())) {
+        entity = g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_;
     } else if (check.partIndex_ != -1) {
         actual = "part index out of range";
         return false;
@@ -8382,11 +8120,12 @@ bool evaluatePartGateCheck(const void *context, std::string &actual) {
 bool evaluatePartExtentCheck(const void *context, std::string &actual) {
     const PartExtentCheck &check = *static_cast<const PartExtentCheck *>(context);
     if (check.partIndex_ < 0 ||
-        check.partIndex_ >= static_cast<int>(g_entityScene.parts().size())) {
+        check.partIndex_ >= static_cast<int>(g_editor.entityScene_.parts().size())) {
         actual = "part index out of range";
         return false;
     }
-    const EditorPart &part = g_entityScene.parts()[static_cast<std::size_t>(check.partIndex_)];
+    const EditorPart &part =
+        g_editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)];
     const auto set = IREntity::getComponentOptional<C_VoxelSetNew>(part.entity_);
     if (!set) {
         actual = "part has no voxel set";
@@ -8404,17 +8143,17 @@ bool evaluateMirrorCheck(const void *context, std::string &actual) {
         return std::string(name) + "=" +
                (enabled ? "on@" + std::to_string(offset) : std::string("off"));
     };
-    actual = axis("x", g_symmetry.enableX_, g_symmetry.offsetX_) + " " +
-             axis("y", g_symmetry.enableY_, g_symmetry.offsetY_) + " " +
-             axis("z", g_symmetry.enableZ_, g_symmetry.offsetZ_);
-    return mirrorPlanesMatch(g_symmetry, check.expected_);
+    actual = axis("x", g_editor.symmetry_.enableX_, g_editor.symmetry_.offsetX_) + " " +
+             axis("y", g_editor.symmetry_.enableY_, g_editor.symmetry_.offsetY_) + " " +
+             axis("z", g_editor.symmetry_.enableZ_, g_editor.symmetry_.offsetZ_);
+    return mirrorPlanesMatch(g_editor.symmetry_, check.expected_);
 }
 
 bool evaluateLoftMaskCheck(const void *context, std::string &actual) {
     const LoftMaskCheck &check = *static_cast<const LoftMaskCheck *>(context);
     const bool front = check.mask_ == LoftMask::XZ;
-    const std::vector<bool> &mask = front ? g_loftTool.maskXZ_ : g_loftTool.maskYZ_;
-    const int stride = front ? g_editableSceneSize.x : g_editableSceneSize.y;
+    const std::vector<bool> &mask = front ? g_editor.loftTool_.maskXZ_ : g_editor.loftTool_.maskYZ_;
+    const int stride = front ? g_editor.editableSceneSize_.x : g_editor.editableSceneSize_.y;
     const std::size_t flat = static_cast<std::size_t>(check.cell_.x + check.cell_.y * stride);
     if (check.cell_.x < 0 || check.cell_.x >= stride || check.cell_.y < 0 || flat >= mask.size()) {
         actual = "cell outside the mask";
@@ -8449,7 +8188,8 @@ bool evaluateManifestCheck(const void *context, std::string &actual) {
 
 bool evaluateComponentCheck(const void *context, std::string &actual) {
     const ComponentCheck &check = *static_cast<const ComponentCheck *>(context);
-    for (const IRScript::LuaTypedComponentInfo &info : g_moduleHost.script().luaTypedComponents()) {
+    for (const IRScript::LuaTypedComponentInfo &info :
+         g_editor.moduleHost_.script().luaTypedComponents()) {
         if (info.name_ != check.componentName_)
             continue;
         actual = "component=" + info.name_ + " fields=" + std::to_string(info.fields_.size()) +
@@ -8465,14 +8205,14 @@ bool evaluateComponentCheck(const void *context, std::string &actual) {
 // them — and passes when any of them reads check.label_.
 bool evaluatePanelLabelCheck(const void *context, std::string &actual) {
     const PanelLabelCheck &check = *static_cast<const PanelLabelCheck *>(context);
-    const std::vector<std::string> &names = g_moduleHost.panelNames();
+    const std::vector<std::string> &names = g_editor.moduleHost_.panelNames();
     const auto it = std::find(names.begin(), names.end(), check.panelName_);
     const std::size_t index = static_cast<std::size_t>(it - names.begin());
-    if (it == names.end() || index >= g_dockedModulePanels.size()) {
+    if (it == names.end() || index >= g_editor.dockedModulePanels_.size()) {
         actual = "panel=" + check.panelName_ + " not docked";
         return false;
     }
-    const ivec2 lo = g_dockedModulePanels[index].pos_;
+    const ivec2 lo = g_editor.dockedModulePanels_[index].pos_;
     const ivec2 hi = lo + kModulePanelSize;
     int labels = 0;
     bool found = false;
@@ -8491,7 +8231,7 @@ bool evaluatePanelLabelCheck(const void *context, std::string &actual) {
 
 bool evaluateRecipePagerCheck(const void *context, std::string &actual) {
     const RecipePagerCheck &check = *static_cast<const RecipePagerCheck *>(context);
-    const bool present = g_recipePageNextBtn != IREntity::kNullEntity;
+    const bool present = g_editor.recipePageNextBtn_ != IREntity::kNullEntity;
     actual = std::string("recipe pager ") + (present ? "present" : "absent");
     return present == check.present_;
 }
@@ -8503,12 +8243,12 @@ bool evaluateComponentValueCheck(const void *context, std::string &actual) {
     const ComponentValueCheck &check = *static_cast<const ComponentValueCheck *>(context);
     const std::string where =
         "target=" + std::to_string(check.target_) + " " + check.component_ + "." + check.field_;
-    const IREntity::EntityId entity = g_entityScene.targetEntity(check.target_);
+    const IREntity::EntityId entity = g_editor.entityScene_.targetEntity(check.target_);
     if (entity == IREntity::kNullEntity) {
         actual = where + " no-target";
         return false;
     }
-    IRScript::LuaScript &script = g_moduleHost.script();
+    IRScript::LuaScript &script = g_editor.moduleHost_.script();
     const IRScript::LuaTypedComponentInfo *info =
         IRVoxelEditor::detail::findModuleComponent(script, check.component_);
     const sol::object row =
@@ -8543,12 +8283,12 @@ bool evaluateComponentValueCheck(const void *context, std::string &actual) {
 // a table, appends the reason to @p errors and returns nullopt.
 std::optional<sol::table>
 loadSessionExpect(const std::string &session, std::string &path, std::vector<std::string> &errors) {
-    if (!g_moduleHost.loaded()) {
+    if (!g_editor.moduleHost_.loaded()) {
         errors.push_back(session + " needs --module <dir>");
         return std::nullopt;
     }
-    path = (std::filesystem::path(g_moduleHost.dir()) / "session_expect.lua").string();
-    sol::state &lua = g_moduleHost.script().lua();
+    path = (std::filesystem::path(g_editor.moduleHost_.dir()) / "session_expect.lua").string();
+    sol::state &lua = g_editor.moduleHost_.script().lua();
     sol::protected_function_result result = lua.safe_script_file(path, sol::script_pass_on_error);
     if (!result.valid()) {
         const sol::error err = result;
@@ -8588,7 +8328,7 @@ Session::ComponentAttachSpec resolveComponentAttachSpec(Session::Id id) {
         spec.errors_.push_back(path + ": " + why);
         return spec;
     };
-    IRScript::LuaScript &script = g_moduleHost.script();
+    IRScript::LuaScript &script = g_editor.moduleHost_.script();
     const sol::optional<sol::table> entry = (*expect)[entryKey];
     const sol::optional<std::string> component =
         entry ? (*entry)["component"] : sol::optional<std::string>{};
@@ -8648,7 +8388,7 @@ std::optional<std::string> resolveRecipeExpect(
         recipeExpect ? (*recipeExpect)["name"] : sol::optional<std::string>{};
     if (!recipeName)
         return "needs " + key + " = { name, values }";
-    const std::vector<ModuleRecipe> &recipes = g_moduleHost.recipes();
+    const std::vector<ModuleRecipe> &recipes = g_editor.moduleHost_.recipes();
     const auto recipeIt = std::find_if(recipes.begin(), recipes.end(), [&](const ModuleRecipe &r) {
         return r.name_ == *recipeName;
     });
@@ -8681,8 +8421,8 @@ std::optional<std::string> resolveRecipeExpect(
     std::vector<RecipeCell> applied;
     std::vector<RecipeCell> atDefaults;
     std::string error;
-    if (!g_moduleHost.evaluate(recipeIndex, sessionValues, size, {}, applied, error) ||
-        !g_moduleHost.evaluate(recipeIndex, defaultValues, size, {}, atDefaults, error))
+    if (!g_editor.moduleHost_.evaluate(recipeIndex, sessionValues, size, {}, applied, error) ||
+        !g_editor.moduleHost_.evaluate(recipeIndex, defaultValues, size, {}, atDefaults, error))
         return error;
     for (const RecipeCell &cell : applied)
         spec.appliedCells_.push_back(cell.local_);
@@ -8730,7 +8470,7 @@ Session::ModuleSessionSpec resolveModuleSessionSpec() {
         }
     }
     if (const auto error =
-            resolveRecipeExpect((*expect)["recipe"], "recipe", g_editableSceneSize, spec))
+            resolveRecipeExpect((*expect)["recipe"], "recipe", g_editor.editableSceneSize_, spec))
         return fail(*error);
     return spec;
 }
@@ -8786,10 +8526,10 @@ void registerLuaBindings() {
         script.registerTypeFromTraits<C_AutoSpin>();
         // initSystems places this instance right after WIDGET_INPUT, where a
         // module's IRGui onClick handlers need it.
-        IRVoxelEditor::g_widgetLuaDispatchId =
+        IRVoxelEditor::g_editor.widgetLuaDispatchId_ =
             script.registerPrefabSystem<IRSystem::WIDGET_LUA_DISPATCH>();
         script.setEcsDefaultMode(IRScript::EcsMode::EVAL);
-        IRVoxelEditor::g_moduleHost.bind(script);
+        IRVoxelEditor::g_editor.moduleHost_.bind(script);
     });
 }
 
@@ -8871,8 +8611,8 @@ int main(int argc, char **argv) {
     IREngine::args().flag("--legacy-view", "use the yaw-only camera for compatibility validation");
     IREngine::args().string("--scroll-input", "scroll device: auto, wheel, or trackpad", "auto");
     IREngine::init(argc, argv);
-    IRVoxelEditor::g_sculpt.referenceScene_ = IREngine::args().getFlag("--reference-scene");
-    IRVoxelEditor::g_guiAssertLatch.layoutCheck_ =
+    IRVoxelEditor::g_editor.sculpt_.referenceScene_ = IREngine::args().getFlag("--reference-scene");
+    IRVoxelEditor::g_editor.guiAssertLatch_.layoutCheck_ =
         IREngine::args().getFlag(IRPrefab::GuiAudit::kLayoutCheckFlag);
     const auto exitCleanly = [](int code) {
         IRWindow::closeWindow();
@@ -8929,7 +8669,7 @@ int main(int argc, char **argv) {
     {
         const std::vector<float> &dims = IREngine::args().getFloats("--scene-size");
         if (dims.size() == 3 && dims[0] >= 1.0f && dims[1] >= 1.0f && dims[2] >= 1.0f) {
-            IRVoxelEditor::g_editableSceneSize = ivec3(
+            IRVoxelEditor::g_editor.editableSceneSize_ = ivec3(
                 static_cast<int>(dims[0]),
                 static_cast<int>(dims[1]),
                 static_cast<int>(dims[2])
@@ -8937,22 +8677,22 @@ int main(int argc, char **argv) {
         } else if (
             IREngine::args().getEnum("--gui-session") == "none" &&
             IREngine::args().getString("--module-session").empty() &&
-            !IRVoxelEditor::g_sculpt.referenceScene_ &&
+            !IRVoxelEditor::g_editor.sculpt_.referenceScene_ &&
             !IREngine::args().wasProvided("--profile-frames") &&
             IREngine::args().autoScreenshotWarmupFrames() == 0
         ) {
-            IRVoxelEditor::g_editableSceneSize = {32, 32, 16};
+            IRVoxelEditor::g_editor.editableSceneSize_ = {32, 32, 16};
         }
-        IRVoxelEditor::g_editableSceneOrigin =
-            IRVoxelEditor::deriveSceneOrigin(IRVoxelEditor::g_editableSceneSize);
+        IRVoxelEditor::g_editor.editableSceneOrigin_ =
+            IRVoxelEditor::deriveSceneOrigin(IRVoxelEditor::g_editor.editableSceneSize_);
         IR_LOG_INFO(
             "Editor scene size: {}x{}x{} (origin {},{},{})",
-            IRVoxelEditor::g_editableSceneSize.x,
-            IRVoxelEditor::g_editableSceneSize.y,
-            IRVoxelEditor::g_editableSceneSize.z,
-            IRVoxelEditor::g_editableSceneOrigin.x,
-            IRVoxelEditor::g_editableSceneOrigin.y,
-            IRVoxelEditor::g_editableSceneOrigin.z
+            IRVoxelEditor::g_editor.editableSceneSize_.x,
+            IRVoxelEditor::g_editor.editableSceneSize_.y,
+            IRVoxelEditor::g_editor.editableSceneSize_.z,
+            IRVoxelEditor::g_editor.editableSceneOrigin_.x,
+            IRVoxelEditor::g_editor.editableSceneOrigin_.y,
+            IRVoxelEditor::g_editor.editableSceneOrigin_.z
         );
     }
     // A module loads before the session builds: module_loaded resolves its
@@ -8986,26 +8726,26 @@ int main(int argc, char **argv) {
             IR_LOG_ERROR("--module-files directory not found: {}", moduleFiles);
             return exitCleanly(2);
         }
-        IRVoxelEditor::g_moduleHost.script().bindLuaFiles(moduleFiles);
+        IRVoxelEditor::g_editor.moduleHost_.script().bindLuaFiles(moduleFiles);
     }
-    IRVoxelEditor::g_moduleHost.setModuleArg(moduleArg);
+    IRVoxelEditor::g_editor.moduleHost_.setModuleArg(moduleArg);
     if (!moduleDir.empty()) {
         std::string error;
-        if (!IRVoxelEditor::g_moduleHost.load(moduleDir, error)) {
+        if (!IRVoxelEditor::g_editor.moduleHost_.load(moduleDir, error)) {
             IR_LOG_ERROR("Module load failed: {}", error);
             return exitCleanly(2);
         }
         IR_LOG_INFO(
             "module_loaded dir={} components={} recipes={} panels={} sessions={}",
             moduleDir,
-            IRVoxelEditor::g_moduleHost.componentCount(),
-            IRVoxelEditor::g_moduleHost.recipes().size(),
-            IRVoxelEditor::g_moduleHost.panelNames().size(),
-            IRVoxelEditor::g_moduleHost.sessionNames().size()
+            IRVoxelEditor::g_editor.moduleHost_.componentCount(),
+            IRVoxelEditor::g_editor.moduleHost_.recipes().size(),
+            IRVoxelEditor::g_editor.moduleHost_.panelNames().size(),
+            IRVoxelEditor::g_editor.moduleHost_.sessionNames().size()
         );
     }
     if (!moduleSession.empty()) {
-        const std::vector<std::string> &names = IRVoxelEditor::g_moduleHost.sessionNames();
+        const std::vector<std::string> &names = IRVoxelEditor::g_editor.moduleHost_.sessionNames();
         if (std::find(names.begin(), names.end(), moduleSession) == names.end()) {
             std::string available;
             for (const std::string &name : names)
@@ -9022,124 +8762,131 @@ int main(int argc, char **argv) {
     // its shot table to the harness. A recipe that cannot aim one of its
     // gestures is a hard error rather than a partial replay: a session that
     // silently drops an op authors the wrong entity and saves it anyway.
-    IRVoxelEditor::g_sessionId = moduleSession.empty()
-                                     ? IRVoxelEditor::Session::idFromName(guiSession)
-                                     : IRVoxelEditor::Session::Id::MODULE;
-    if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::NONE &&
-        !IRVoxelEditor::g_sculpt.referenceScene_ &&
+    IRVoxelEditor::g_editor.sessionId_ = moduleSession.empty()
+                                             ? IRVoxelEditor::Session::idFromName(guiSession)
+                                             : IRVoxelEditor::Session::Id::MODULE;
+    if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
+        !IRVoxelEditor::g_editor.sculpt_.referenceScene_ &&
         IREngine::args().autoScreenshotWarmupFrames() > 0)
-        IRVoxelEditor::g_sessionId = IRVoxelEditor::Session::Id::SCULPT_WORKFLOW;
-    if (IRVoxelEditor::g_sessionId != IRVoxelEditor::Session::Id::NONE) {
+        IRVoxelEditor::g_editor.sessionId_ = IRVoxelEditor::Session::Id::SCULPT_WORKFLOW;
+    if (IRVoxelEditor::g_editor.sessionId_ != IRVoxelEditor::Session::Id::NONE) {
         const IRVoxelEditor::Session::ModuleSessionSpec moduleSpec =
-            IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MODULE_LOADED
+            IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MODULE_LOADED
                 ? IRVoxelEditor::resolveModuleSessionSpec()
                 : IRVoxelEditor::Session::ModuleSessionSpec{};
         const IRVoxelEditor::Session::ComponentAttachSpec componentSpec =
-            IRVoxelEditor::Session::usesComponentSpec(IRVoxelEditor::g_sessionId)
-                ? IRVoxelEditor::resolveComponentAttachSpec(IRVoxelEditor::g_sessionId)
+            IRVoxelEditor::Session::usesComponentSpec(IRVoxelEditor::g_editor.sessionId_)
+                ? IRVoxelEditor::resolveComponentAttachSpec(IRVoxelEditor::g_editor.sessionId_)
                 : IRVoxelEditor::Session::ComponentAttachSpec{};
         const IRVoxelEditor::Session::CompositeProofSpec proofSpec =
-            IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::COMPOSITE_PROOF
+            IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::COMPOSITE_PROOF
                 ? IRVoxelEditor::resolveCompositeProofSpec()
                 : IRVoxelEditor::Session::CompositeProofSpec{};
         const std::optional<IRVoxelEditor::ModuleSessionView> moduleView =
-            IRVoxelEditor::g_moduleHost.loaded()
-                ? std::optional<IRVoxelEditor::ModuleSessionView>{IRVoxelEditor::g_moduleHost
-                                                                      .sessionView()}
+            IRVoxelEditor::g_editor.moduleHost_.loaded()
+                ? std::optional<IRVoxelEditor::ModuleSessionView>{IRVoxelEditor::g_editor
+                                                                      .moduleHost_.sessionView()}
                 : std::nullopt;
-        IRVoxelEditor::g_session = IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MODULE
-                                       ? IRVoxelEditor::g_moduleHost.buildSession(
-                                             moduleSession,
-                                             IRVoxelEditor::g_editableSceneSize,
-                                             IRVoxelEditor::g_editableSceneOrigin
-                                         )
-                                       : IRVoxelEditor::Session::build(
-                                             IRVoxelEditor::g_sessionId,
-                                             IRVoxelEditor::g_editableSceneSize,
-                                             IRVoxelEditor::g_editableSceneOrigin,
-                                             moduleSpec,
-                                             componentSpec,
-                                             proofSpec,
-                                             moduleView ? &*moduleView : nullptr
-                                         );
-        if (!IRVoxelEditor::g_session.ok()) {
-            for (const std::string &error : IRVoxelEditor::g_session.errors_)
+        IRVoxelEditor::g_editor.session_ =
+            IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MODULE
+                ? IRVoxelEditor::g_editor.moduleHost_.buildSession(
+                      moduleSession,
+                      IRVoxelEditor::g_editor.editableSceneSize_,
+                      IRVoxelEditor::g_editor.editableSceneOrigin_
+                  )
+                : IRVoxelEditor::Session::build(
+                      IRVoxelEditor::g_editor.sessionId_,
+                      IRVoxelEditor::g_editor.editableSceneSize_,
+                      IRVoxelEditor::g_editor.editableSceneOrigin_,
+                      moduleSpec,
+                      componentSpec,
+                      proofSpec,
+                      moduleView ? &*moduleView : nullptr
+                  );
+        if (!IRVoxelEditor::g_editor.session_.ok()) {
+            for (const std::string &error : IRVoxelEditor::g_editor.session_.errors_)
                 IR_LOG_ERROR("Session recipe error: {}", error);
             return exitCleanly(1);
         }
         // Resolve the shot table only now that the recipe sits in the storage
         // it keeps for the whole run — the shots point into its segments.
-        IRVoxelEditor::Session::resolveShots(IRVoxelEditor::g_session);
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SCREEN_ALIGNMENT) {
-            for (int shot = 0; shot < static_cast<int>(IRVoxelEditor::g_session.shots_.size());
+        IRVoxelEditor::Session::resolveShots(IRVoxelEditor::g_editor.session_);
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SCREEN_ALIGNMENT) {
+            for (int shot = 0;
+                 shot < static_cast<int>(IRVoxelEditor::g_editor.session_.shots_.size());
                  ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     static_cast<float>(IRVoxelEditor::screenAlignmentCase(shot).yawDegrees_) *
                     IRMath::kPi / 180.0f;
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::VIEWPORT_SCROLL) {
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::VIEWPORT_SCROLL) {
             for (int shot = 0; shot < IRVoxelEditor::Session::kViewportScrollShotCount; ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     IRVoxelEditor::Session::viewportScrollYaw(shot);
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::CLICK_ORBIT) {
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::CLICK_ORBIT) {
             for (int shot = 0; shot < IRVoxelEditor::kClickOrbitShotCount; ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     static_cast<float>(IRVoxelEditor::clickOrbitYaw(shot)) * IRMath::kPi / 180.0f;
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::ARRAY_WORKFLOW) {
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::ARRAY_WORKFLOW) {
             for (int shot = 0; shot < IRVoxelEditor::Session::kArrayWorkflowShotCount; ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     IRVoxelEditor::Session::arrayWorkflowYaw(shot);
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MATERIAL_TOOLS) {
-            for (std::size_t shot = 0; shot < IRVoxelEditor::g_session.shots_.size(); ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MATERIAL_TOOLS) {
+            for (std::size_t shot = 0; shot < IRVoxelEditor::g_editor.session_.shots_.size();
+                 ++shot)
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     (shot % 2 == 0 ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS ||
-            IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE) {
-            for (std::size_t shot = 0; shot < IRVoxelEditor::g_session.shots_.size(); ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS ||
+            IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE) {
+            for (std::size_t shot = 0; shot < IRVoxelEditor::g_editor.session_.shots_.size();
+                 ++shot)
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     IRVoxelEditor::Session::workspaceControlsYaw(
-                        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE
+                        IRVoxelEditor::g_editor.sessionId_ ==
+                                IRVoxelEditor::Session::Id::WORKSPACE_RESTORE
                             ? 5
                             : static_cast<int>(shot)
                     );
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SHAPES_WORKFLOW) {
-            for (std::size_t shot = 0; shot < IRVoxelEditor::g_session.shots_.size(); ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SHAPES_WORKFLOW) {
+            for (std::size_t shot = 0; shot < IRVoxelEditor::g_editor.session_.shots_.size();
+                 ++shot)
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     IRVoxelEditor::Session::shapeWorkflowYaw(static_cast<int>(shot));
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SHAPES_ERASE) {
-            for (std::size_t shot = 0; shot < IRVoxelEditor::g_session.shots_.size(); ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SHAPES_ERASE) {
+            for (std::size_t shot = 0; shot < IRVoxelEditor::g_editor.session_.shots_.size();
+                 ++shot)
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     IRVoxelEditor::Session::shapeEraseWorkflowYaw(static_cast<int>(shot));
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::REGION_TOOLS) {
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::REGION_TOOLS) {
             for (int shot = 0; shot < IRVoxelEditor::Session::kRegionToolShotCount; ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     IRVoxelEditor::Session::regionToolYaw(shot);
         }
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SHADOW_ROTATION) {
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SHADOW_ROTATION) {
             for (int shot = 0; shot < IRVoxelEditor::kShadowRotationShotCount; ++shot)
-                IRVoxelEditor::g_session.shots_[shot].render_.yawRadians_ =
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
                     IRVoxelEditor::shadowRotationYawDegrees(shot) * IRMath::kPi / 180.0f;
         }
         IR_LOG_INFO(
             "Authoring session '{}': {} segments, {} checks",
-            IRVoxelEditor::g_session.name_,
-            IRVoxelEditor::g_session.segments_.size(),
-            IRVoxelEditor::g_session.checkStorage_.size()
+            IRVoxelEditor::g_editor.session_.name_,
+            IRVoxelEditor::g_editor.session_.segments_.size(),
+            IRVoxelEditor::g_editor.session_.checkStorage_.size()
         );
     }
     IRVoxelEditor::g_editor.documentsEnabled_ =
-        (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::NONE &&
+        (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
          IRVoxelEditor::g_editor.profileFrames_ == 0) ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::DOCUMENT_WORKFLOW ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SHAPES_WORKFLOW ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MOTION_PREVIEW;
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::DOCUMENT_WORKFLOW ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SHAPES_WORKFLOW ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MOTION_PREVIEW;
     initSystems();
     const char *surfaceLighting = std::getenv("IR_PERAXIS_SURFACE_LIGHTING");
     IRPrefab::PerAxisSurfaceLighting::setEnabled(
@@ -9147,12 +8894,12 @@ int main(int argc, char **argv) {
     );
     initCommands();
     const bool layoutFixture =
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS;
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS;
     const bool layoutRestore =
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE;
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE;
     const char *overridePath = std::getenv("IR_EDITOR_LAYOUT_PATH");
     if (layoutFixture || layoutRestore || (overridePath && *overridePath) ||
-        (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::NONE &&
+        (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
          IRVoxelEditor::g_editor.profileFrames_ == 0)) {
         const std::filesystem::path path =
             (layoutFixture || layoutRestore) ? "save_files/gui_layout_workflow.cfg"
@@ -9167,7 +8914,7 @@ int main(int argc, char **argv) {
     {
         auto &editor = IRVoxelEditor::g_editor;
         auto &preferences = editor.navigation_;
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::NONE &&
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
             editor.profileFrames_ == 0 && IRPrefab::ActionsWindow::userPreferencesAllowed()) {
             const char *overridePath = std::getenv("IR_EDITOR_NAVIGATION_PATH");
             const std::filesystem::path path =
@@ -9207,8 +8954,9 @@ int main(int argc, char **argv) {
     IRVoxelEditor::updateWorkspaces();
     IRVoxelEditor::g_editor.docks_.load();
     // Let the transform pipeline complete once before framing world-space bounds.
-    if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::NONE &&
-        !IRVoxelEditor::g_sculpt.referenceScene_ && IRVoxelEditor::g_editor.profileFrames_ == 0)
+    if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
+        !IRVoxelEditor::g_editor.sculpt_.referenceScene_ &&
+        IRVoxelEditor::g_editor.profileFrames_ == 0)
         IRVoxelEditor::g_editor.initialFocusDelay_ = 2;
     if (IRVoxelEditor::g_editor.profileFrames_ > 0) {
         using namespace IRVoxelEditor;
@@ -9216,7 +8964,7 @@ int main(int argc, char **argv) {
         if (!seedShadowRotationScene(set))
             return exitCleanly(2);
         g_editor.shadowRotationFingerprint_ = authoredVoxelFingerprint(set);
-        g_sculpt.showGrid_ = false;
+        g_editor.sculpt_.showGrid_ = false;
         hideSculptGhost();
         IRRender::setRotationPivotMode(IRRender::RotationPivotMode::ORIGIN);
         IRRender::setCameraPosition2DIso(vec2(0.0f));
@@ -9272,8 +9020,8 @@ void initSystems() {
     IRVoxelEditor::g_editor.authoringTriangles_.reserve(18);
     using IRVoxelEditor::RotateParams;
 
-    IRVoxelEditor::g_rotationGroupScratch.reserve(IRVoxelEditor::kArrayMaxCount);
-    IRVoxelEditor::g_rotationSetScratch.reserve(IRVoxelEditor::kArrayMaxCount);
+    IRVoxelEditor::g_editor.rotationGroupScratch_.reserve(IRVoxelEditor::kArrayMaxCount);
+    IRVoxelEditor::g_editor.rotationSetScratch_.reserve(IRVoxelEditor::kArrayMaxCount);
 
     // Loft-mask render: draws the XZ and YZ mask grids onto the GUI canvas.
     // Runs in the RENDER pipeline after TEXT_TO_TRIXEL (canvas clear) so
@@ -9295,12 +9043,12 @@ void initSystems() {
                 &IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
         },
         [lrp]() {
-            if (!IRVoxelEditor::g_loftTool.active_ || !lrp->canvas_)
+            if (!IRVoxelEditor::g_editor.loftTool_.active_ || !lrp->canvas_)
                 return;
-            auto &loft = IRVoxelEditor::g_loftTool;
-            const int sx = IRVoxelEditor::g_editableSceneSize.x;
-            const int sy = IRVoxelEditor::g_editableSceneSize.y;
-            const int sz = IRVoxelEditor::g_editableSceneSize.z;
+            auto &loft = IRVoxelEditor::g_editor.loftTool_;
+            const int sx = IRVoxelEditor::g_editor.editableSceneSize_.x;
+            const int sy = IRVoxelEditor::g_editor.editableSceneSize_.y;
+            const int sz = IRVoxelEditor::g_editor.editableSceneSize_.z;
             IRRender::drawMaskGridOntoCanvas(
                 *lrp->canvas_,
                 loft.maskXZ_,
@@ -9398,7 +9146,7 @@ void initSystems() {
                 return;
             const char *help = nullptr;
             int bestArea = 0;
-            for (const auto &entry : IRVoxelEditor::g_helpEntries) {
+            for (const auto &entry : IRVoxelEditor::g_editor.helpEntries_) {
                 if (!IRPrefab::Widget::isVisible(entry.widget_))
                     continue;
                 auto hitbox = IREntity::getComponentOptional<C_HitBox2DGui>(entry.widget_);
@@ -9465,7 +9213,8 @@ void initSystems() {
         [](const C_GuiElement &) {},
         [lip]() { lip->mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels(); },
         [lip]() {
-            if (IRVoxelEditor::authoringInteractionBlocked() || !IRVoxelEditor::g_loftTool.active_)
+            if (IRVoxelEditor::authoringInteractionBlocked() ||
+                !IRVoxelEditor::g_editor.loftTool_.active_)
                 return;
 
             const bool leftPressed =
@@ -9491,11 +9240,11 @@ void initSystems() {
                 static_cast<int>(lip->mouseGuiTrixel_.y)
             );
             const bool shiftHeld =
-                IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::LINE ||
+                IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::LINE ||
                 IRInput::checkKeyMouseModifiers(IRInput::kModifierShift, 0u);
-            const int sx = IRVoxelEditor::g_editableSceneSize.x;
-            const int sy = IRVoxelEditor::g_editableSceneSize.y;
-            const int sz = IRVoxelEditor::g_editableSceneSize.z;
+            const int sx = IRVoxelEditor::g_editor.editableSceneSize_.x;
+            const int sy = IRVoxelEditor::g_editor.editableSceneSize_.y;
+            const int sz = IRVoxelEditor::g_editor.editableSceneSize_.z;
             const int cell = IRVoxelEditor::kLoftCellPx;
 
             auto paintCell = [&](std::vector<bool> &mask, ivec2 cellHV, int sH) {
@@ -9520,7 +9269,7 @@ void initSystems() {
                     cell,
                     ivec2(sx, sz)
                 )) {
-                paintCell(IRVoxelEditor::g_loftTool.maskXZ_, *hit, sx);
+                paintCell(IRVoxelEditor::g_editor.loftTool_.maskXZ_, *hit, sx);
                 return;
             }
             if (auto hit = IRRender::hitTestGridCell(
@@ -9529,7 +9278,7 @@ void initSystems() {
                     cell,
                     ivec2(sy, sz)
                 )) {
-                paintCell(IRVoxelEditor::g_loftTool.maskYZ_, *hit, sy);
+                paintCell(IRVoxelEditor::g_editor.loftTool_.maskYZ_, *hit, sy);
                 return;
             }
 
@@ -9567,8 +9316,8 @@ void initSystems() {
         [](const C_GuiElement &) {},
         []() {
             updateSwatchSelection(
-                IRVoxelEditor::g_bonePaint.boneSwatches_,
-                IRVoxelEditor::g_bonePaint.activeBoneIdx_
+                IRVoxelEditor::g_editor.bonePaint_.boneSwatches_,
+                IRVoxelEditor::g_editor.bonePaint_.activeBoneIdx_
             );
         }
     );
@@ -9595,23 +9344,23 @@ void initSystems() {
             IRVoxelEditor::updateSculptToolbar();
             // All 3D editing is suppressed in loft mode — the loft input system
             // handles mouse events over the mask panels instead.
-            if (IRVoxelEditor::g_loftTool.active_)
+            if (IRVoxelEditor::g_editor.loftTool_.active_)
                 return;
 
             IRVoxelEditor::updateHierarchyPanel();
-            if (IRVoxelEditor::g_fillModeLabel != IREntity::kNullEntity) {
+            if (IRVoxelEditor::g_editor.fillModeLabel_ != IREntity::kNullEntity) {
                 std::string status;
                 const bool shiftNow = IRInput::checkKeyMouseModifiers(IRInput::kModifierShift, 0u);
                 const bool ctrlNow = IRInput::checkKeyMouseModifiers(IRInput::kModifierControl, 0u);
-                if (IRVoxelEditor::g_eraseMode) {
+                if (IRVoxelEditor::g_editor.eraseMode_) {
                     // Erase mode takes precedence over bone-paint — erasing uses
                     // no color, so the active bone is irrelevant while it is on.
                     status = ctrlNow ? "ERASE FACE" : (shiftNow ? "ERASE LINE" : "ERASE BOX");
-                } else if (IRVoxelEditor::g_bonePaint.active_) {
+                } else if (IRVoxelEditor::g_editor.bonePaint_.active_) {
                     status = "BONE";
-                } else if (IRVoxelEditor::g_classPaintMode) {
+                } else if (IRVoxelEditor::g_editor.classPaintMode_) {
                     const IRVoxelEditor::EditorPart *part =
-                        IRVoxelEditor::g_entityScene.selectedPart();
+                        IRVoxelEditor::g_editor.entityScene_.selectedPart();
                     std::size_t recipeIndex = 0;
                     const IRVoxelEditor::ModuleRecipe *recipe =
                         part != nullptr ? IRVoxelEditor::boundRecipe(*part, recipeIndex) : nullptr;
@@ -9626,19 +9375,26 @@ void initSystems() {
                 } else {
                     status = ctrlNow ? "FACE" : (shiftNow ? "LINE" : "BOX");
                 }
-                if (!IRVoxelEditor::g_bonePaint.active_ && !IRVoxelEditor::g_classPaintMode &&
-                    !ctrlNow) {
-                    if (IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::BRUSH)
-                        status = IRVoxelEditor::g_eraseMode ? "ERASE BRUSH" : "ADD BRUSH";
-                    else if (IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::PAINT)
+                if (!IRVoxelEditor::g_editor.bonePaint_.active_ &&
+                    !IRVoxelEditor::g_editor.classPaintMode_ && !ctrlNow) {
+                    if (IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::BRUSH)
+                        status = IRVoxelEditor::g_editor.eraseMode_ ? "ERASE BRUSH" : "ADD BRUSH";
+                    else if (
+                        IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::PAINT
+                    )
                         status = "RECOLOR";
-                    else if (IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::LINE)
+                    else if (
+                        IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::LINE
+                    )
                         status = shiftNow ? "VERTICAL LINE" : "LINE   SHIFT+DRAG VERTICAL";
                 }
-                if (!IRVoxelEditor::g_bonePaint.active_ && !IRVoxelEditor::g_classPaintMode) {
-                    if (IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::BUCKET)
+                if (!IRVoxelEditor::g_editor.bonePaint_.active_ &&
+                    !IRVoxelEditor::g_editor.classPaintMode_) {
+                    if (IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::BUCKET)
                         status = "BUCKET";
-                    else if (IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::PICKER)
+                    else if (
+                        IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::PICKER
+                    )
                         status = "PICKER";
                 }
                 if (IRVoxelEditor::g_editor.editableVoxelSet_ != IREntity::kNullEntity &&
@@ -9647,10 +9403,10 @@ void initSystems() {
                 // I inverts the hit-face normal on every place gesture, so the
                 // edit lands on the far side of the clicked face (below it, for
                 // the -z face). Erase has no far side to invert onto.
-                if (!IRVoxelEditor::g_eraseMode && IRVoxelEditor::farSidePlacementHeld()) {
+                if (!IRVoxelEditor::g_editor.eraseMode_ && IRVoxelEditor::farSidePlacementHeld()) {
                     status += " BELOW";
                 }
-                const auto &sym = IRVoxelEditor::g_symmetry;
+                const auto &sym = IRVoxelEditor::g_editor.symmetry_;
                 if (sym.enableX_ || sym.enableY_ || sym.enableZ_) {
                     status += " |";
                     if (sym.enableX_)
@@ -9663,7 +9419,7 @@ void initSystems() {
                 if (sym.rotationalOrder_ > 1) {
                     status += " | ROT " + std::to_string(sym.rotationalOrder_);
                 }
-                if (IRVoxelEditor::g_transformMode) {
+                if (IRVoxelEditor::g_editor.transformMode_) {
                     status = "TRANSFORM | " + status;
                 }
                 if (IRVoxelEditor::g_editor.shapesPanel_.visible())
@@ -9673,9 +9429,12 @@ void initSystems() {
                         ) +
                         (IRVoxelEditor::g_editor.shapesPanel_.dragMode() ? "DRAG SHAPE"
                                                                          : "STAMP SHAPE");
-                else if (!IRVoxelEditor::g_sculpt.feedback_.empty())
-                    status += " | " + IRVoxelEditor::g_sculpt.feedback_;
-                IRPrefab::Widget::setLabelText(IRVoxelEditor::g_fillModeLabel, std::move(status));
+                else if (!IRVoxelEditor::g_editor.sculpt_.feedback_.empty())
+                    status += " | " + IRVoxelEditor::g_editor.sculpt_.feedback_;
+                IRPrefab::Widget::setLabelText(
+                    IRVoxelEditor::g_editor.fillModeLabel_,
+                    std::move(status)
+                );
             }
 
             bool overWidget = IRVoxelEditor::cursorOverEditorUi();
@@ -9683,23 +9442,25 @@ void initSystems() {
             // In transform mode a gizmo handle under the cursor owns the click,
             // the same way a widget does: GIZMO_DRAG starts its drag on this
             // press. Outside it the click passes through to the scene.
-            overWidget = overWidget ||
-                         (IRVoxelEditor::g_transformMode && IRVoxelEditor::cursorOnGizmoHandle());
+            overWidget = overWidget || (IRVoxelEditor::g_editor.transformMode_ &&
+                                        IRVoxelEditor::cursorOnGizmoHandle());
 
             if (IRVoxelEditor::g_editor.shapesPanel_.visible()) {
                 IRVoxelEditor::updateShapePlacement(overWidget);
                 return;
             }
             IRVoxelEditor::g_editor.shapePlacement_.cancel();
-            const bool inBoneMode = IRVoxelEditor::g_bonePaint.active_;
+            const bool inBoneMode = IRVoxelEditor::g_editor.bonePaint_.active_;
             const std::uint8_t placeBoneId =
-                inBoneMode ? static_cast<std::uint8_t>(IRVoxelEditor::g_bonePaint.activeBoneIdx_)
-                           : std::uint8_t{0};
+                inBoneMode
+                    ? static_cast<std::uint8_t>(IRVoxelEditor::g_editor.bonePaint_.activeBoneIdx_)
+                    : std::uint8_t{0};
             const Color placeColor =
-                inBoneMode ? IRVoxelEditor::kBoneColors[IRVoxelEditor::g_bonePaint.activeBoneIdx_]
-                           : IRVoxelEditor::g_editor.palette_.color(
-                                 IRVoxelEditor::g_editor.activeSwatchIdx_
-                             );
+                inBoneMode
+                    ? IRVoxelEditor::kBoneColors[IRVoxelEditor::g_editor.bonePaint_.activeBoneIdx_]
+                    : IRVoxelEditor::g_editor.palette_.color(
+                          IRVoxelEditor::g_editor.activeSwatchIdx_
+                      );
 
             // Ctrl + left-click: face-fill (immediate, no drag).
             const bool ctrlDown = IRInput::checkKeyMouseModifiers(IRInput::kModifierControl, 0u);
@@ -9708,10 +9469,10 @@ void initSystems() {
             const bool farSideDown = IRVoxelEditor::farSidePlacementHeld();
             const bool leftPressedNow =
                 IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);
-            const auto tool = IRVoxelEditor::g_sculpt.tool_;
+            const auto tool = IRVoxelEditor::g_editor.sculpt_.tool_;
             if ((tool == IRVoxelEditor::SculptTool::BUCKET ||
                  tool == IRVoxelEditor::SculptTool::PICKER) &&
-                !IRVoxelEditor::g_classPaintMode && !inBoneMode) {
+                !IRVoxelEditor::g_editor.classPaintMode_ && !inBoneMode) {
                 IRVoxelEditor::hideSculptGhost();
                 if (overWidget || !leftPressedNow || ctrlDown)
                     return;
@@ -9721,11 +9482,11 @@ void initSystems() {
                     auto &editor = IRVoxelEditor::g_editor;
                     editor.paletteUi_
                         .selectSample(editor.palette_, editor.activeSwatchIdx_, *color);
-                    IRVoxelEditor::g_sculpt.tool_ = IRVoxelEditor::SculptTool::PAINT;
-                    IRVoxelEditor::g_eraseMode = false;
-                    IRVoxelEditor::g_sculpt.feedback_.clear();
+                    IRVoxelEditor::g_editor.sculpt_.tool_ = IRVoxelEditor::SculptTool::PAINT;
+                    IRVoxelEditor::g_editor.eraseMode_ = false;
+                    IRVoxelEditor::g_editor.sculpt_.feedback_.clear();
                 } else {
-                    IRVoxelEditor::g_sculpt.feedback_ = "Click a visible voxel";
+                    IRVoxelEditor::g_editor.sculpt_.feedback_ = "Click a visible voxel";
                 }
                 return;
             }
@@ -9739,7 +9500,7 @@ void initSystems() {
                     // front of the hit face, or behind it with I held. The flood
                     // axis stays the hit normal's axis either way — only which
                     // plane along it the flood starts in moves.
-                    const bool erase = IRVoxelEditor::g_eraseMode;
+                    const bool erase = IRVoxelEditor::g_editor.eraseMode_;
                     const ivec3 faceStart = IRVoxelEditor::editTargetCell(*hit, erase, farSideDown);
                     IRVoxelEditor::applyFillFace(
                         hit->entity_,
@@ -9756,9 +9517,10 @@ void initSystems() {
                 return;
             }
 
-            if ((IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::BRUSH ||
-                 IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::PAINT) &&
-                !IRVoxelEditor::g_classPaintMode && !IRVoxelEditor::g_bonePaint.active_) {
+            if ((IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::BRUSH ||
+                 IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::PAINT) &&
+                !IRVoxelEditor::g_editor.classPaintMode_ &&
+                !IRVoxelEditor::g_editor.bonePaint_.active_) {
                 IRVoxelEditor::updateSculptBrush(
                     overWidget || ctrlDown,
                     placeColor,
@@ -9773,29 +9535,33 @@ void initSystems() {
             const bool leftReleasedNow =
                 IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::RELEASED);
 
-            const bool ordinaryRegion =
-                !IRVoxelEditor::g_classPaintMode && !IRVoxelEditor::g_bonePaint.active_;
-            if (noCtrl && !overWidget && !IRVoxelEditor::g_fillTool.dragging_ && ordinaryRegion) {
-                const auto target =
-                    IRVoxelEditor::sculptTarget(IRVoxelEditor::g_eraseMode, false, farSideDown);
+            const bool ordinaryRegion = !IRVoxelEditor::g_editor.classPaintMode_ &&
+                                        !IRVoxelEditor::g_editor.bonePaint_.active_;
+            if (noCtrl && !overWidget && !IRVoxelEditor::g_editor.fillTool_.dragging_ &&
+                ordinaryRegion) {
+                const auto target = IRVoxelEditor::sculptTarget(
+                    IRVoxelEditor::g_editor.eraseMode_,
+                    false,
+                    farSideDown
+                );
                 if (target)
                     IRVoxelEditor::updateGhostShape(target->world_, target->world_, false);
                 else
                     IRVoxelEditor::hideSculptGhost();
-            } else if (overWidget && !IRVoxelEditor::g_fillTool.dragging_) {
+            } else if (overWidget && !IRVoxelEditor::g_editor.fillTool_.dragging_) {
                 IRVoxelEditor::hideSculptGhost();
             }
 
             if (noCtrl && !overWidget && leftPressedNow) {
                 const auto hit = IRVoxelEditor::pickEditable();
                 const auto target = ordinaryRegion ? IRVoxelEditor::sculptTarget(
-                                                         IRVoxelEditor::g_eraseMode,
+                                                         IRVoxelEditor::g_editor.eraseMode_,
                                                          false,
                                                          farSideDown
                                                      )
                                                    : std::nullopt;
                 if (target || (!ordinaryRegion && hit && hit->faceNormal_ != ivec3(0))) {
-                    auto &drag = IRVoxelEditor::g_fillTool;
+                    auto &drag = IRVoxelEditor::g_editor.fillTool_;
                     drag.dragInverted_ = farSideDown;
                     const ivec3 startPos = target
                                                ? target->world_
@@ -9803,7 +9569,7 @@ void initSystems() {
                                                       ? hit->voxelPos_
                                                       : IRVoxelEditor::editTargetCell(
                                                             *hit,
-                                                            IRVoxelEditor::g_eraseMode,
+                                                            IRVoxelEditor::g_editor.eraseMode_,
                                                             farSideDown
                                                         ));
                     drag.dragging_ = true;
@@ -9814,7 +9580,7 @@ void initSystems() {
                     drag.floorPlane_ = target && target->floor_;
                     drag.verticalLine_ =
                         ordinaryRegion &&
-                        IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::LINE &&
+                        IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::LINE &&
                         IRInput::checkKeyMouseModifiers(IRInput::kModifierShift, 0u);
                     drag.startPointer_ = IRInput::getMousePosition();
                     if (target) {
@@ -9826,10 +9592,10 @@ void initSystems() {
                 }
             }
 
-            if (noCtrl && IRVoxelEditor::g_fillTool.dragging_ &&
+            if (noCtrl && IRVoxelEditor::g_editor.fillTool_.dragging_ &&
                 (IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::HELD) ||
                  leftReleasedNow)) {
-                auto &drag = IRVoxelEditor::g_fillTool;
+                auto &drag = IRVoxelEditor::g_editor.fillTool_;
                 const auto hit = drag.floorPlane_ || drag.verticalLine_
                                      ? std::nullopt
                                      : IRVoxelEditor::pickEditable();
@@ -9853,7 +9619,7 @@ void initSystems() {
                                  ? hit->voxelPos_
                                  : IRVoxelEditor::editTargetCell(
                                        *hit,
-                                       IRVoxelEditor::g_eraseMode,
+                                       IRVoxelEditor::g_editor.eraseMode_,
                                        drag.dragInverted_
                                    );
                 } else if (ordinaryRegion) {
@@ -9873,28 +9639,29 @@ void initSystems() {
                 if (endPos) {
                     drag.lastEndWorld_ = *endPos;
                     const bool line =
-                        IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::LINE ||
+                        IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::LINE ||
                         IRInput::checkKeyMouseModifiers(IRInput::kModifierShift, 0u);
                     IRVoxelEditor::updateGhostShape(drag.dragStartWorld_, *endPos, line);
                 }
             }
 
-            if (leftReleasedNow && IRVoxelEditor::g_fillTool.dragging_) {
-                IRVoxelEditor::g_fillTool.dragging_ = false;
+            if (leftReleasedNow && IRVoxelEditor::g_editor.fillTool_.dragging_) {
+                IRVoxelEditor::g_editor.fillTool_.dragging_ = false;
                 IRVoxelEditor::hideSculptGhost();
-                const IREntity::EntityId targetEntity = IRVoxelEditor::g_fillTool.dragStartEntity_;
+                const IREntity::EntityId targetEntity =
+                    IRVoxelEditor::g_editor.fillTool_.dragStartEntity_;
                 if (targetEntity == IREntity::kNullEntity)
                     return;
                 auto &set = IREntity::getComponent<C_VoxelSetNew>(targetEntity);
                 auto &gpos = IREntity::getComponent<C_WorldTransform>(targetEntity);
-                const ivec3 startPos = IRVoxelEditor::g_fillTool.dragStartWorld_;
-                const ivec3 endPos = IRVoxelEditor::g_fillTool.lastEndWorld_;
+                const ivec3 startPos = IRVoxelEditor::g_editor.fillTool_.dragStartWorld_;
+                const ivec3 endPos = IRVoxelEditor::g_editor.fillTool_.lastEndWorld_;
                 const bool shiftHeld =
-                    IRVoxelEditor::g_sculpt.tool_ == IRVoxelEditor::SculptTool::LINE ||
+                    IRVoxelEditor::g_editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::LINE ||
                     IRInput::checkKeyMouseModifiers(IRInput::kModifierShift, 0u);
                 // Erase mode flips the whole drag to removal; startPos / endPos
                 // were already captured in the hit-cell frame at PRESS / HELD.
-                const bool place = !IRVoxelEditor::g_eraseMode;
+                const bool place = !IRVoxelEditor::g_editor.eraseMode_;
 
                 const bool classPaint = IRVoxelEditor::classPaintAppliesTo(targetEntity);
                 if (classPaint && startPos == endPos) {
@@ -10072,40 +9839,41 @@ void initSystems() {
     // Scrubber + FPS sync. Runs in INPUT, after WIDGET_APPLY_SLIDER
     // so the drag value is already committed to C_WidgetSlider::currentValue_.
     // When the slider is pressed (user dragging), drives switchToFrame.
-    // When not pressed, mirrors g_anim.activeFrame_ back onto the slider so
+    // When not pressed, mirrors g_editor.anim_.activeFrame_ back onto the slider so
     // keyboard nav and playback keep the thumb in sync. Also pulls the FPS
-    // slider value into g_anim.fps_ each tick.
+    // slider value into g_editor.anim_.fps_ each tick.
     auto scrubberSystem = IRSystem::createSystem<C_GuiElement>(
         "EditorScrubberSync",
         [](const C_GuiElement &) {},
         []() {
             if (IRVoxelEditor::authoringInteractionBlocked())
                 return;
-            if (IRVoxelEditor::g_scrubberSlider == IREntity::kNullEntity)
+            if (IRVoxelEditor::g_editor.scrubberSlider_ == IREntity::kNullEntity)
                 return;
-            if (IRVoxelEditor::g_entitySceneMode)
+            if (IRVoxelEditor::g_editor.entitySceneMode_)
                 return;
             if (IRPrefab::Widget::wasClicked(IRVoxelEditor::g_editor.addFrameButton_))
                 IRVoxelEditor::addAnimationFrame();
             if (IRPrefab::Widget::wasClicked(IRVoxelEditor::g_editor.duplicateFrameButton_))
                 IRVoxelEditor::duplicateAnimationFrame();
-            auto &slider = IREntity::getComponent<C_WidgetSlider>(IRVoxelEditor::g_scrubberSlider);
-            slider.maxValue_ = static_cast<float>(IRVoxelEditor::g_anim.frameCount() - 1);
-            if (IRPrefab::Widget::isPressed(IRVoxelEditor::g_scrubberSlider)) {
+            auto &slider =
+                IREntity::getComponent<C_WidgetSlider>(IRVoxelEditor::g_editor.scrubberSlider_);
+            slider.maxValue_ = static_cast<float>(IRVoxelEditor::g_editor.anim_.frameCount() - 1);
+            if (IRPrefab::Widget::isPressed(IRVoxelEditor::g_editor.scrubberSlider_)) {
                 const int next = static_cast<int>(IRMath::round(slider.currentValue_));
                 IRVoxelEditor::switchToFrame(next);
             } else {
                 slider.currentValue_ = IRMath::clamp(
-                    static_cast<float>(IRVoxelEditor::g_anim.activeFrame_),
+                    static_cast<float>(IRVoxelEditor::g_editor.anim_.activeFrame_),
                     slider.minValue_,
                     slider.maxValue_
                 );
             }
-            if (IRVoxelEditor::g_fpsSlider != IREntity::kNullEntity) {
-                const float fps = IRPrefab::Widget::sliderValue(IRVoxelEditor::g_fpsSlider);
-                if (fps != IRVoxelEditor::g_anim.fps_) {
+            if (IRVoxelEditor::g_editor.fpsSlider_ != IREntity::kNullEntity) {
+                const float fps = IRPrefab::Widget::sliderValue(IRVoxelEditor::g_editor.fpsSlider_);
+                if (fps != IRVoxelEditor::g_editor.anim_.fps_) {
                     IRVoxelEditor::markDocumentEdited();
-                    IRVoxelEditor::g_anim.fps_ = fps;
+                    IRVoxelEditor::g_editor.anim_.fps_ = fps;
                 }
             }
         }
@@ -10118,17 +9886,17 @@ void initSystems() {
     // we need a one-shot per-frame fire regardless of voxel-set state;
     // the per-entity tick is a no-op, all work happens in beginTick.
     // tickPlayback returns the next frame index via out-param without
-    // touching g_anim.activeFrame_ — that lets switchToFrame snapshot
+    // touching g_editor.anim_.activeFrame_ — that lets switchToFrame snapshot
     // the old active frame's voxels before swapping in the new one.
     auto animPlaybackSystem = IRSystem::createSystem<C_Camera>(
         "EditorAnimPlayback",
         [](C_Camera &) {},
         []() {
-            if (IRVoxelEditor::g_entitySceneMode)
+            if (IRVoxelEditor::g_editor.entitySceneMode_)
                 return;
             const float dt = static_cast<float>(IRTime::deltaTime(IRTime::Events::RENDER));
             int next = 0;
-            if (IRVoxelEditor::tickPlayback(IRVoxelEditor::g_anim, dt, next))
+            if (IRVoxelEditor::tickPlayback(IRVoxelEditor::g_editor.anim_, dt, next))
                 IRVoxelEditor::switchToFrame(next);
         }
     );
@@ -10147,7 +9915,7 @@ void initSystems() {
             using namespace IRVoxelEditor;
             if (authoringInteractionBlocked())
                 return;
-            if (g_lodPanel == IREntity::kNullEntity)
+            if (g_editor.lodPanel_ == IREntity::kNullEntity)
                 return;
             if (g_editor.suppressPartGesture_) {
                 syncLodBandSliders();
@@ -10160,42 +9928,42 @@ void initSystems() {
                 return IRPrefab::Widget::isPressed(widget) || IRPrefab::Widget::wasClicked(widget);
             };
 
-            if (IRPrefab::Widget::wasClicked(g_lodFollowCheckbox)) {
+            if (IRPrefab::Widget::wasClicked(g_editor.lodFollowCheckbox_)) {
                 setLodTierPin(
-                    IRPrefab::Widget::checkboxState(g_lodFollowCheckbox)
+                    IRPrefab::Widget::checkboxState(g_editor.lodFollowCheckbox_)
                         ? std::nullopt
-                        : std::optional{lodLevelFromSlider(g_lodTierSlider)}
+                        : std::optional{lodLevelFromSlider(g_editor.lodTierSlider_)}
                 );
-            } else if (active(g_lodTierSlider)) {
-                setLodTierPin(lodLevelFromSlider(g_lodTierSlider));
-            } else if (!g_entityScene.tierOverride()) {
+            } else if (active(g_editor.lodTierSlider_)) {
+                setLodTierPin(lodLevelFromSlider(g_editor.lodTierSlider_));
+            } else if (!g_editor.entityScene_.tierOverride()) {
                 IRPrefab::Widget::setSliderValue(
-                    g_lodTierSlider,
+                    g_editor.lodTierSlider_,
                     static_cast<float>(IRRender::getActiveLodLevel())
                 );
             }
 
-            const int selected = g_entityScene.selectedIndex();
-            const bool finePressed = active(g_lodFineSlider);
-            if (selected < 0 || (!finePressed && !active(g_lodCoarseSlider))) {
+            const int selected = g_editor.entityScene_.selectedIndex();
+            const bool finePressed = active(g_editor.lodFineSlider_);
+            if (selected < 0 || (!finePressed && !active(g_editor.lodCoarseSlider_))) {
                 if (g_editor.lodGesture_.active())
                     finishPartEdits();
                 return;
             }
-            const auto *part = g_entityScene.selectedPart();
+            const auto *part = g_editor.entityScene_.selectedPart();
             g_editor.lodGesture_.begin(part->id_, PartLodBand{part->lodMax_, part->lodMin_});
-            IRRender::LodLevel fine = lodLevelFromSlider(g_lodFineSlider);
-            IRRender::LodLevel coarse = lodLevelFromSlider(g_lodCoarseSlider);
+            IRRender::LodLevel fine = lodLevelFromSlider(g_editor.lodFineSlider_);
+            IRRender::LodLevel coarse = lodLevelFromSlider(g_editor.lodCoarseSlider_);
             if (fine > coarse) {
                 if (finePressed)
                     coarse = fine;
                 else
                     fine = coarse;
             }
-            g_entityScene.setPartBand(selected, fine, coarse);
+            g_editor.entityScene_.setPartBand(selected, fine, coarse);
             syncLodBandSliders();
-            if (!IRPrefab::Widget::isPressed(g_lodFineSlider) &&
-                !IRPrefab::Widget::isPressed(g_lodCoarseSlider))
+            if (!IRPrefab::Widget::isPressed(g_editor.lodFineSlider_) &&
+                !IRPrefab::Widget::isPressed(g_editor.lodCoarseSlider_))
                 finishPartEdits();
         }
     );
@@ -10206,19 +9974,19 @@ void initSystems() {
         []() {},
         []() {
             using namespace IRVoxelEditor;
-            if (authoringInteractionBlocked() || g_partSizePanel == IREntity::kNullEntity ||
-                !IRPrefab::Widget::isVisible(g_partSizePanel))
+            if (authoringInteractionBlocked() || g_editor.partSizePanel_ == IREntity::kNullEntity ||
+                !IRPrefab::Widget::isVisible(g_editor.partSizePanel_))
                 return;
-            for (auto &dimension : g_partDimensions)
+            for (auto &dimension : g_editor.partDimensions_)
                 dimension.update();
-            if (IRPrefab::Widget::wasClicked(g_createSizedPart))
+            if (IRPrefab::Widget::wasClicked(g_editor.createSizedPart_))
                 addEditorVoxelPart();
         }
     );
 
     // Layer panel sync. Runs in INPUT after WIDGET_APPLY_LIST and
     // WIDGET_APPLY_CHECKBOX so click state is already committed. Syncs
-    // g_layerManager ↔ the LAYERS panel widgets in both directions:
+    // g_editor.layerManager_ ↔ the LAYERS panel widgets in both directions:
     //   - list click → setActiveLayer; keyboard nav mirrors back to selection
     //   - checkbox click → toggleLayerVisibility + applyLayerVisibility
     //   - add/delete buttons → addLayer / deleteLayer with voxel migration
@@ -10231,67 +9999,71 @@ void initSystems() {
             using namespace IRVoxelEditor;
             if (authoringInteractionBlocked())
                 return;
-            if (g_entitySceneMode && g_partsList != IREntity::kNullEntity &&
-                IRPrefab::Widget::wasClicked(g_partsList)) {
-                const int selected = IRPrefab::Widget::listSelectedIndex(g_partsList);
-                if (selected >= 0 && selected < static_cast<int>(g_entityScene.parts().size()) &&
-                    selected != g_entityScene.selectedIndex()) {
+            if (g_editor.entitySceneMode_ && g_editor.partsList_ != IREntity::kNullEntity &&
+                IRPrefab::Widget::wasClicked(g_editor.partsList_)) {
+                const int selected = IRPrefab::Widget::listSelectedIndex(g_editor.partsList_);
+                if (selected >= 0 &&
+                    selected < static_cast<int>(g_editor.entityScene_.parts().size()) &&
+                    selected != g_editor.entityScene_.selectedIndex()) {
                     selectEditorPart(selected);
                 }
             }
-            if (g_entitySceneMode && g_partModeDropdown != IREntity::kNullEntity &&
-                IRPrefab::Widget::wasClicked(g_partModeDropdown)) {
-                setSelectedPartRotationMode(
-                    partModeFromRow(IRPrefab::Widget::dropdownSelectedIndex(g_partModeDropdown))
-                );
+            if (g_editor.entitySceneMode_ && g_editor.partModeDropdown_ != IREntity::kNullEntity &&
+                IRPrefab::Widget::wasClicked(g_editor.partModeDropdown_)) {
+                setSelectedPartRotationMode(partModeFromRow(
+                    IRPrefab::Widget::dropdownSelectedIndex(g_editor.partModeDropdown_)
+                ));
             }
-            if (g_entitySceneMode && g_partRemoveButton != IREntity::kNullEntity &&
-                IRPrefab::Widget::wasClicked(g_partRemoveButton)) {
+            if (g_editor.entitySceneMode_ && g_editor.partRemoveButton_ != IREntity::kNullEntity &&
+                IRPrefab::Widget::wasClicked(g_editor.partRemoveButton_)) {
                 removeSelectedPart();
             }
-            if (g_layerList == IREntity::kNullEntity)
+            if (g_editor.layerList_ == IREntity::kNullEntity)
                 return;
 
-            auto &list = IREntity::getComponent<C_WidgetList>(g_layerList);
-            const auto &layers = g_layerManager.layers();
+            auto &list = IREntity::getComponent<C_WidgetList>(g_editor.layerList_);
+            const auto &layers = g_editor.layerManager_.layers();
 
             // List click → set active layer.
-            if (IRPrefab::Widget::wasClicked(g_layerList)) {
+            if (IRPrefab::Widget::wasClicked(g_editor.layerList_)) {
                 const int sel = list.selectedIndex_;
                 if (sel >= 0 && sel < static_cast<int>(layers.size())) {
                     IRVoxelEditor::markDocumentEdited();
-                    g_layerManager.setActiveLayer(layers[static_cast<std::size_t>(sel)].id_);
+                    g_editor.layerManager_.setActiveLayer(
+                        layers[static_cast<std::size_t>(sel)].id_
+                    );
                 }
             }
 
             // Checkbox click → toggle active layer visibility + update voxels.
-            if (g_layerVisCheckbox != IREntity::kNullEntity &&
-                IRPrefab::Widget::wasClicked(g_layerVisCheckbox)) {
-                const std::uint8_t activeId = g_layerManager.activeLayerId();
+            if (g_editor.layerVisCheckbox_ != IREntity::kNullEntity &&
+                IRPrefab::Widget::wasClicked(g_editor.layerVisCheckbox_)) {
+                const std::uint8_t activeId = g_editor.layerManager_.activeLayerId();
                 markDocumentEdited();
-                bool nowVisible = g_layerManager.toggleLayerVisibility(activeId);
+                bool nowVisible = g_editor.layerManager_.toggleLayerVisibility(activeId);
                 applyLayerVisibility(activeId, nowVisible);
             }
 
             // Add button → new layer, auto-named, becomes active.
-            if (g_layerAddBtn != IREntity::kNullEntity &&
-                IRPrefab::Widget::wasClicked(g_layerAddBtn)) {
-                std::uint8_t id = g_layerManager.addLayer(
-                    "layer " + std::to_string(g_layerManager.layers().size())
+            if (g_editor.layerAddBtn_ != IREntity::kNullEntity &&
+                IRPrefab::Widget::wasClicked(g_editor.layerAddBtn_)) {
+                std::uint8_t id = g_editor.layerManager_.addLayer(
+                    "layer " + std::to_string(g_editor.layerManager_.layers().size())
                 );
                 if (id != 0) {
                     IRVoxelEditor::markDocumentEdited();
-                    g_layerManager.setActiveLayer(id);
+                    g_editor.layerManager_.setActiveLayer(id);
                 }
             }
 
             // Delete button → migrate voxels to default, then remove layer.
-            if (g_layerDelBtn != IREntity::kNullEntity &&
-                IRPrefab::Widget::wasClicked(g_layerDelBtn)) {
-                const std::uint8_t delId = g_layerManager.activeLayerId();
-                if (delId != 0 && g_sceneVoxelSetEntity != IREntity::kNullEntity) {
-                    const bool defaultVisible = g_layerManager.isVisible(0);
-                    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_sceneVoxelSetEntity);
+            if (g_editor.layerDelBtn_ != IREntity::kNullEntity &&
+                IRPrefab::Widget::wasClicked(g_editor.layerDelBtn_)) {
+                const std::uint8_t delId = g_editor.layerManager_.activeLayerId();
+                if (delId != 0 && g_editor.sceneVoxelSetEntity_ != IREntity::kNullEntity) {
+                    const bool defaultVisible = g_editor.layerManager_.isVisible(0);
+                    auto &set =
+                        IREntity::getComponent<C_VoxelSetNew>(g_editor.sceneVoxelSetEntity_);
                     set.editVoxels([&](int, C_Voxel &v, vec3) {
                         if (v.layer_id_ != delId)
                             return;
@@ -10302,7 +10074,7 @@ void initSystems() {
                             v.deactivate();
                     });
                     IRVoxelEditor::markDocumentEdited();
-                    g_layerManager.deleteLayer(delId);
+                    g_editor.layerManager_.deleteLayer(delId);
                 }
             }
 
@@ -10311,7 +10083,7 @@ void initSystems() {
             // skips the per-layer std::string concatenation alloc.
             static constexpr const char *kHiddenSuffix = " [H]";
             static constexpr std::size_t kHiddenSuffixLen = 4; // strlen(" [H]")
-            const auto &updatedLayers = g_layerManager.layers();
+            const auto &updatedLayers = g_editor.layerManager_.layers();
             if (list.items_.size() != updatedLayers.size())
                 list.items_.resize(updatedLayers.size());
             for (std::size_t i = 0; i < updatedLayers.size(); ++i) {
@@ -10328,19 +10100,19 @@ void initSystems() {
             }
 
             // Mirror active layer → list selection.
-            const std::uint8_t activeId = g_layerManager.activeLayerId();
+            const std::uint8_t activeId = g_editor.layerManager_.activeLayerId();
             for (int i = 0; i < static_cast<int>(updatedLayers.size()); ++i) {
                 if (updatedLayers[static_cast<std::size_t>(i)].id_ == activeId) {
-                    IRPrefab::Widget::setListSelectedIndex(g_layerList, i);
+                    IRPrefab::Widget::setListSelectedIndex(g_editor.layerList_, i);
                     break;
                 }
             }
 
             // Mirror active layer visibility → checkbox.
-            if (g_layerVisCheckbox != IREntity::kNullEntity)
+            if (g_editor.layerVisCheckbox_ != IREntity::kNullEntity)
                 IRPrefab::Widget::setCheckboxState(
-                    g_layerVisCheckbox,
-                    g_layerManager.isVisible(activeId)
+                    g_editor.layerVisCheckbox_,
+                    g_editor.layerManager_.isVisible(activeId)
                 );
         }
     );
@@ -10356,26 +10128,26 @@ void initSystems() {
             using namespace IRVoxelEditor;
             if (authoringInteractionBlocked())
                 return;
-            if (g_bakeButton == IREntity::kNullEntity)
+            if (g_editor.bakeButton_ == IREntity::kNullEntity)
                 return;
-            if (!IRPrefab::Widget::wasClicked(g_bakeButton))
+            if (!IRPrefab::Widget::wasClicked(g_editor.bakeButton_))
                 return;
             if (g_editor.editableVoxelSet_ == IREntity::kNullEntity)
                 return;
 
-            const int sel = (g_bakeShapeList != IREntity::kNullEntity)
-                                ? IRPrefab::Widget::listSelectedIndex(g_bakeShapeList)
+            const int sel = (g_editor.bakeShapeList_ != IREntity::kNullEntity)
+                                ? IRPrefab::Widget::listSelectedIndex(g_editor.bakeShapeList_)
                                 : kBakeDefaultShapeRow;
             const int idx = (sel >= 0 && sel < static_cast<int>(std::size(kBakeShapeTypes)))
                                 ? sel
                                 : kBakeDefaultShapeRow;
             const IRPrefab::Prefab::PrefabShapeDescription shape = selectedShapeDescription();
 
-            const float p1 = (g_bakeParam1Slider != IREntity::kNullEntity)
-                                 ? IRPrefab::Widget::sliderValue(g_bakeParam1Slider)
+            const float p1 = (g_editor.bakeParam1Slider_ != IREntity::kNullEntity)
+                                 ? IRPrefab::Widget::sliderValue(g_editor.bakeParam1Slider_)
                                  : 5.0f;
-            const float p2 = (g_bakeParam2Slider != IREntity::kNullEntity)
-                                 ? IRPrefab::Widget::sliderValue(g_bakeParam2Slider)
+            const float p2 = (g_editor.bakeParam2Slider_ != IREntity::kNullEntity)
+                                 ? IRPrefab::Widget::sliderValue(g_editor.bakeParam2Slider_)
                                  : 3.0f;
 
             auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
@@ -10405,41 +10177,43 @@ void initSystems() {
             if (authoringInteractionBlocked())
                 return;
             using namespace IRPrefab::Widget;
-            if (g_arrayApplyButton == IREntity::kNullEntity)
+            if (g_editor.arrayApplyButton_ == IREntity::kNullEntity)
                 return;
-            const bool available =
-                g_entitySceneMode && g_entityScene.selectedPart() && !g_editor.localEdit_.active();
-            setDisabled(g_arrayApplyButton, !available);
+            const bool available = g_editor.entitySceneMode_ &&
+                                   g_editor.entityScene_.selectedPart() &&
+                                   !g_editor.localEdit_.active();
+            setDisabled(g_editor.arrayApplyButton_, !available);
             setDisabled(g_editor.arrayPreviewToggle_, !available);
-            const bool requested =
-                checkboxState(g_editor.arrayPreviewToggle_) && available && isVisible(g_arrayPanel);
-            const bool changed = wasClicked(g_editor.arrayPreviewToggle_) ||
-                                 wasClicked(g_arrayTypeList) || isPressed(g_arrayCountSlider) ||
-                                 isPressed(g_arrayDistanceSlider) ||
-                                 isPressed(g_arrayStepYSlider) || isPressed(g_arrayStepZSlider) ||
-                                 isPressed(g_arrayYawSlider) ||
-                                 g_editor.arrayPreviewSource_ != g_entityScene.selectedEntity() ||
-                                 g_editor.arrayPreviewRefresh_;
-            const int count = IRMath::roundHalfUp(sliderValue(g_arrayCountSlider));
-            const bool radial = listSelectedIndex(g_arrayTypeList) != 1;
-            const float radius = IRMath::round(sliderValue(g_arrayDistanceSlider));
-            const float yaw = IRMath::round(sliderValue(g_arrayYawSlider)) * IRMath::kPi / 180.0f;
+            const bool requested = checkboxState(g_editor.arrayPreviewToggle_) && available &&
+                                   isVisible(g_editor.arrayPanel_);
+            const bool changed =
+                wasClicked(g_editor.arrayPreviewToggle_) || wasClicked(g_editor.arrayTypeList_) ||
+                isPressed(g_editor.arrayCountSlider_) || isPressed(g_editor.arrayDistanceSlider_) ||
+                isPressed(g_editor.arrayStepYSlider_) || isPressed(g_editor.arrayStepZSlider_) ||
+                isPressed(g_editor.arrayYawSlider_) ||
+                g_editor.arrayPreviewSource_ != g_editor.entityScene_.selectedEntity() ||
+                g_editor.arrayPreviewRefresh_;
+            const int count = IRMath::roundHalfUp(sliderValue(g_editor.arrayCountSlider_));
+            const bool radial = listSelectedIndex(g_editor.arrayTypeList_) != 1;
+            const float radius = IRMath::round(sliderValue(g_editor.arrayDistanceSlider_));
+            const float yaw =
+                IRMath::round(sliderValue(g_editor.arrayYawSlider_)) * IRMath::kPi / 180.0f;
             const vec3 step(
-                sliderValue(g_arrayDistanceSlider),
-                sliderValue(g_arrayStepYSlider),
-                sliderValue(g_arrayStepZSlider)
+                sliderValue(g_editor.arrayDistanceSlider_),
+                sliderValue(g_editor.arrayStepYSlider_),
+                sliderValue(g_editor.arrayStepZSlider_)
             );
-            IREntity::getComponent<C_WidgetSlider>(g_arrayDistanceSlider).label_ =
+            IREntity::getComponent<C_WidgetSlider>(g_editor.arrayDistanceSlider_).label_ =
                 radial ? "RADIUS" : "STEP X";
-            setDisabled(g_arrayStepYSlider, radial);
-            setDisabled(g_arrayStepZSlider, radial);
-            setDisabled(g_arrayYawSlider, !radial);
+            setDisabled(g_editor.arrayStepYSlider_, radial);
+            setDisabled(g_editor.arrayStepZSlider_, radial);
+            setDisabled(g_editor.arrayYawSlider_, !radial);
             if (requested && (changed || !g_editor.arrayPreviewEnabled_)) {
                 const auto offsets =
                     radial ? IRPrefab::Arrays::radial(count, vec3(0, 0, 1), radius, yaw)
                            : IRPrefab::Arrays::linear(count, step);
                 const auto result =
-                    g_editor.arrayPreview_.rebuild(g_entityScene, offsets, radial, radius);
+                    g_editor.arrayPreview_.rebuild(g_editor.entityScene_, offsets, radial, radius);
                 g_editor.documentStatus_ =
                     !result.ok_ ? result.error_
                     : g_editor.arrayPreview_.sampledShape()
@@ -10448,7 +10222,7 @@ void initSystems() {
                         ? "Authored-cell preview; detached rendering may differ. Apply creates "
                           "editable copies."
                         : "Preview only. Apply creates editable copies; Undo removes them.";
-                g_editor.arrayPreviewSource_ = g_entityScene.selectedEntity();
+                g_editor.arrayPreviewSource_ = g_editor.entityScene_.selectedEntity();
                 g_editor.arrayPreviewRefresh_ = false;
             }
             g_editor.arrayPreviewEnabled_ = requested;
@@ -10458,7 +10232,7 @@ void initSystems() {
                 : requested ? std::to_string(g_editor.arrayPreview_.copyCount()) + " NEW COPIES"
                             : "PREVIEW THEN APPLY"
             );
-            if (!wasClicked(g_arrayApplyButton))
+            if (!wasClicked(g_editor.arrayApplyButton_))
                 return;
             g_editor.arrayPreview_.clear();
             g_editor.arrayPreviewEnabled_ = false;
@@ -10497,8 +10271,8 @@ void initSystems() {
     // of a non-rig showcase gizmo — never touches the rig.
     const IRSystem::SystemId gizmoDragId = IRSystem::createSystem<IRSystem::GIZMO_DRAG>();
     const IRSystem::SystemId gizmoHoverId = IRSystem::createSystem<IRSystem::GIZMO_HOVER>();
-    IRVoxelEditor::g_gizmoHoverSystem = gizmoHoverId;
-    IRVoxelEditor::g_gizmoDragSystem = gizmoDragId;
+    IRVoxelEditor::g_editor.gizmoHoverSystem_ = gizmoHoverId;
+    IRVoxelEditor::g_editor.gizmoDragSystem_ = gizmoDragId;
     IRVoxelEditor::setTransformMode(false);
     // Recipe handles: runs after GIZMO_HOVER, whose hover flag starts a drag.
     auto recipeHandleSystem = IRSystem::createSystem<C_GuiElement>(
@@ -10527,9 +10301,9 @@ void initSystems() {
                 IRVoxelEditor::isRigJoint(drag->dragAnchor_))
                 IRVoxelEditor::markDocumentEdited();
             const bool releasedThisFrame =
-                IRVoxelEditor::g_jointTool.lastDragHandle_ != IREntity::kNullEntity &&
+                IRVoxelEditor::g_editor.jointTool_.lastDragHandle_ != IREntity::kNullEntity &&
                 drag->dragHandle_ == IREntity::kNullEntity;
-            IRVoxelEditor::g_jointTool.lastDragHandle_ = drag->dragHandle_;
+            IRVoxelEditor::g_editor.jointTool_.lastDragHandle_ = drag->dragHandle_;
             if (!releasedThisFrame)
                 return;
             if (drag->dragKind_ != IRComponents::GizmoKind::TRANSLATE_ARROW)
@@ -10554,13 +10328,14 @@ void initSystems() {
             using namespace IRVoxelEditor;
             if (authoringInteractionBlocked())
                 return;
-            if (g_skeletonList == IREntity::kNullEntity)
+            if (g_editor.skeletonList_ == IREntity::kNullEntity)
                 return;
 
-            auto &list = IREntity::getComponent<C_WidgetList>(g_skeletonList);
+            auto &list = IREntity::getComponent<C_WidgetList>(g_editor.skeletonList_);
 
-            if (g_jointTool.rigRoot_ != IREntity::kNullEntity) {
-                const auto &skeleton = IREntity::getComponent<C_Skeleton>(g_jointTool.rigRoot_);
+            if (g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity) {
+                const auto &skeleton =
+                    IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_);
                 const int count = static_cast<int>(skeleton.joints_.size());
                 if (static_cast<int>(list.items_.size()) != count)
                     list.items_.resize(static_cast<std::size_t>(count));
@@ -10577,10 +10352,10 @@ void initSystems() {
                 }
 
                 // Mirror activeJointIdx_ → list selection.
-                if (list.selectedIndex_ != g_jointTool.activeJointIdx_)
+                if (list.selectedIndex_ != g_editor.jointTool_.activeJointIdx_)
                     IRPrefab::Widget::setListSelectedIndex(
-                        g_skeletonList,
-                        g_jointTool.activeJointIdx_
+                        g_editor.skeletonList_,
+                        g_editor.jointTool_.activeJointIdx_
                     );
             } else {
                 list.items_.clear();
@@ -10588,18 +10363,20 @@ void initSystems() {
             }
 
             // List click → update activeJointIdx_ and pre-fill rename input.
-            if (IRPrefab::Widget::wasClicked(g_skeletonList)) {
-                g_jointTool.activeJointIdx_ = list.selectedIndex_;
-                if (g_jointRenameInput != IREntity::kNullEntity &&
-                    g_jointTool.rigRoot_ != IREntity::kNullEntity && list.selectedIndex_ >= 0) {
-                    const auto &sk = IREntity::getComponent<C_Skeleton>(g_jointTool.rigRoot_);
+            if (IRPrefab::Widget::wasClicked(g_editor.skeletonList_)) {
+                g_editor.jointTool_.activeJointIdx_ = list.selectedIndex_;
+                if (g_editor.jointRenameInput_ != IREntity::kNullEntity &&
+                    g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity &&
+                    list.selectedIndex_ >= 0) {
+                    const auto &sk =
+                        IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_);
                     const int idx = list.selectedIndex_;
                     if (idx < static_cast<int>(sk.joints_.size())) {
                         auto nameOpt = IREntity::getComponentOptional<C_JointName>(
                             sk.joints_[static_cast<std::size_t>(idx)]
                         );
                         IRPrefab::Widget::setTextInputValue(
-                            g_jointRenameInput,
+                            g_editor.jointRenameInput_,
                             (nameOpt.has_value() && !(*nameOpt)->name_.empty()) ? (*nameOpt)->name_
                                                                                 : ""
                         );
@@ -10608,14 +10385,15 @@ void initSystems() {
             }
 
             // Rename button → write C_JointName on the active joint.
-            if (g_jointRenameBtn != IREntity::kNullEntity &&
-                IRPrefab::Widget::wasClicked(g_jointRenameBtn) &&
-                g_jointTool.rigRoot_ != IREntity::kNullEntity && g_jointTool.activeJointIdx_ >= 0) {
-                const auto &sk = IREntity::getComponent<C_Skeleton>(g_jointTool.rigRoot_);
-                const int idx = g_jointTool.activeJointIdx_;
+            if (g_editor.jointRenameBtn_ != IREntity::kNullEntity &&
+                IRPrefab::Widget::wasClicked(g_editor.jointRenameBtn_) &&
+                g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity &&
+                g_editor.jointTool_.activeJointIdx_ >= 0) {
+                const auto &sk = IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_);
+                const int idx = g_editor.jointTool_.activeJointIdx_;
                 if (idx < static_cast<int>(sk.joints_.size())) {
                     const std::string &newName =
-                        IRPrefab::Widget::textInputValue(g_jointRenameInput);
+                        IRPrefab::Widget::textInputValue(g_editor.jointRenameInput_);
                     IREntity::setComponent(
                         sk.joints_[static_cast<std::size_t>(idx)],
                         C_JointName{newName}
@@ -10625,17 +10403,19 @@ void initSystems() {
             }
 
             // Reparent button → rewrite CHILD_OF for the active joint.
-            if (g_jointReparentBtn != IREntity::kNullEntity &&
-                IRPrefab::Widget::wasClicked(g_jointReparentBtn) &&
-                g_jointTool.rigRoot_ != IREntity::kNullEntity && g_jointTool.activeJointIdx_ >= 0) {
-                const auto &sk = IREntity::getComponent<C_Skeleton>(g_jointTool.rigRoot_);
-                const int idx = g_jointTool.activeJointIdx_;
+            if (g_editor.jointReparentBtn_ != IREntity::kNullEntity &&
+                IRPrefab::Widget::wasClicked(g_editor.jointReparentBtn_) &&
+                g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity &&
+                g_editor.jointTool_.activeJointIdx_ >= 0) {
+                const auto &sk = IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_);
+                const int idx = g_editor.jointTool_.activeJointIdx_;
                 const int count = static_cast<int>(sk.joints_.size());
                 if (idx < count) {
                     int newParentIdx = -1;
                     try {
-                        newParentIdx =
-                            std::stoi(IRPrefab::Widget::textInputValue(g_jointReparentInput));
+                        newParentIdx = std::stoi(
+                            IRPrefab::Widget::textInputValue(g_editor.jointReparentInput_)
+                        );
                     } catch (...) {
                         newParentIdx = -1;
                     }
@@ -10645,11 +10425,12 @@ void initSystems() {
                     // bindPose_ from recomputeJointBindPose (bounded loop, no crash).
                     if (newParentIdx != idx && (newParentIdx < 0 || newParentIdx < count)) {
                         const IREntity::EntityId newParentEntity =
-                            (newParentIdx < 0) ? g_jointTool.rigRoot_
+                            (newParentIdx < 0) ? g_editor.jointTool_.rigRoot_
                                                : sk.joints_[static_cast<std::size_t>(newParentIdx)];
                         IREntity::setParent(joint, newParentEntity);
                         markDocumentEdited();
-                        g_jointTool.parentIdx_[static_cast<std::size_t>(idx)] = newParentIdx;
+                        g_editor.jointTool_.parentIdx_[static_cast<std::size_t>(idx)] =
+                            newParentIdx;
                         recomputeJointBindPose();
                     }
                 }
@@ -10699,7 +10480,7 @@ void initSystems() {
          helpPrepareSystem,
          IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
          IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-         IRVoxelEditor::g_widgetLuaDispatchId,
+         IRVoxelEditor::g_editor.widgetLuaDispatchId_,
          helpCaptureSystem,
          IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>(),
          IRSystem::createSystem<IRSystem::WIDGET_APPLY_LIST>(),
@@ -10838,9 +10619,9 @@ void initSystems() {
         cfg.settleFrames_ = 3;
         // An authoring session replaces the standing table with
         // its own segments; the Recipe owns that storage for the whole run.
-        if (IRVoxelEditor::g_sessionId != IRVoxelEditor::Session::Id::NONE) {
-            cfg.shots_ = IRVoxelEditor::g_session.shots_.data();
-            cfg.numShots_ = static_cast<int>(IRVoxelEditor::g_session.shots_.size());
+        if (IRVoxelEditor::g_editor.sessionId_ != IRVoxelEditor::Session::Id::NONE) {
+            cfg.shots_ = IRVoxelEditor::g_editor.session_.shots_.data();
+            cfg.numShots_ = static_cast<int>(IRVoxelEditor::g_editor.session_.shots_.size());
         } else {
             cfg.shots_ = IRVoxelEditor::kGuiTestShots;
             cfg.numShots_ =
@@ -11094,9 +10875,9 @@ void initCommands() {
     auto logSymmetry = []() {
         IR_LOG_INFO(
             "Symmetry: X={} Y={} Z={}",
-            IRVoxelEditor::g_symmetry.enableX_ ? "ON" : "OFF",
-            IRVoxelEditor::g_symmetry.enableY_ ? "ON" : "OFF",
-            IRVoxelEditor::g_symmetry.enableZ_ ? "ON" : "OFF"
+            IRVoxelEditor::g_editor.symmetry_.enableX_ ? "ON" : "OFF",
+            IRVoxelEditor::g_editor.symmetry_.enableY_ ? "ON" : "OFF",
+            IRVoxelEditor::g_editor.symmetry_.enableZ_ ? "ON" : "OFF"
         );
     };
     IRCommand::createCommand(
@@ -11105,8 +10886,9 @@ void initCommands() {
         IRInput::KeyMouseButtons::kKeyButtonX,
         [logSymmetry]() {
             IRVoxelEditor::markDocumentEdited();
-            IRVoxelEditor::g_symmetry.enableX_ = !IRVoxelEditor::g_symmetry.enableX_;
-            if (IRVoxelEditor::g_symmetry.enableX_)
+            IRVoxelEditor::g_editor.symmetry_.enableX_ =
+                !IRVoxelEditor::g_editor.symmetry_.enableX_;
+            if (IRVoxelEditor::g_editor.symmetry_.enableX_)
                 IRVoxelEditor::seatEditorMirrorAxis(0);
             logSymmetry();
         },
@@ -11121,8 +10903,9 @@ void initCommands() {
         IRInput::KeyMouseButtons::kKeyButtonY,
         [logSymmetry]() {
             IRVoxelEditor::markDocumentEdited();
-            IRVoxelEditor::g_symmetry.enableY_ = !IRVoxelEditor::g_symmetry.enableY_;
-            if (IRVoxelEditor::g_symmetry.enableY_)
+            IRVoxelEditor::g_editor.symmetry_.enableY_ =
+                !IRVoxelEditor::g_editor.symmetry_.enableY_;
+            if (IRVoxelEditor::g_editor.symmetry_.enableY_)
                 IRVoxelEditor::seatEditorMirrorAxis(1);
             logSymmetry();
         },
@@ -11137,8 +10920,9 @@ void initCommands() {
         IRInput::KeyMouseButtons::kKeyButtonZ,
         [logSymmetry]() {
             IRVoxelEditor::markDocumentEdited();
-            IRVoxelEditor::g_symmetry.enableZ_ = !IRVoxelEditor::g_symmetry.enableZ_;
-            if (IRVoxelEditor::g_symmetry.enableZ_)
+            IRVoxelEditor::g_editor.symmetry_.enableZ_ =
+                !IRVoxelEditor::g_editor.symmetry_.enableZ_;
+            if (IRVoxelEditor::g_editor.symmetry_.enableZ_)
                 IRVoxelEditor::seatEditorMirrorAxis(2);
             logSymmetry();
         },
@@ -11189,9 +10973,9 @@ void initCommands() {
         []() {
             IRVoxelEditor::finishSculptStroke();
             IRVoxelEditor::g_editor.shapePlacement_.cancel();
-            IRVoxelEditor::g_eraseMode = !IRVoxelEditor::g_eraseMode;
-            IRVoxelEditor::g_editor.shapesPanel_.setEraseMode(IRVoxelEditor::g_eraseMode);
-            IR_LOG_INFO("Erase-fill mode: {}", IRVoxelEditor::g_eraseMode ? "ON" : "OFF");
+            IRVoxelEditor::g_editor.eraseMode_ = !IRVoxelEditor::g_editor.eraseMode_;
+            IRVoxelEditor::g_editor.shapesPanel_.setEraseMode(IRVoxelEditor::g_editor.eraseMode_);
+            IR_LOG_INFO("Erase-fill mode: {}", IRVoxelEditor::g_editor.eraseMode_ ? "ON" : "OFF");
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -11207,8 +10991,11 @@ void initCommands() {
             IRVoxelEditor::finishSculptStroke();
             if (IRVoxelEditor::localToolUnsupported("Class painting"))
                 return;
-            IRVoxelEditor::g_classPaintMode = !IRVoxelEditor::g_classPaintMode;
-            IR_LOG_INFO("Class paint mode: {}", IRVoxelEditor::g_classPaintMode ? "ON" : "OFF");
+            IRVoxelEditor::g_editor.classPaintMode_ = !IRVoxelEditor::g_editor.classPaintMode_;
+            IR_LOG_INFO(
+                "Class paint mode: {}",
+                IRVoxelEditor::g_editor.classPaintMode_ ? "ON" : "OFF"
+            );
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -11222,8 +11009,11 @@ void initCommands() {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonG,
         []() {
-            IRVoxelEditor::setTransformMode(!IRVoxelEditor::g_transformMode);
-            IR_LOG_INFO("Transform mode: {}", IRVoxelEditor::g_transformMode ? "ON" : "OFF");
+            IRVoxelEditor::setTransformMode(!IRVoxelEditor::g_editor.transformMode_);
+            IR_LOG_INFO(
+                "Transform mode: {}",
+                IRVoxelEditor::g_editor.transformMode_ ? "ON" : "OFF"
+            );
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -11241,7 +11031,7 @@ void initCommands() {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonLeft,
-        []() { IRVoxelEditor::switchToFrame(IRVoxelEditor::g_anim.activeFrame_ - 1); },
+        []() { IRVoxelEditor::switchToFrame(IRVoxelEditor::g_editor.anim_.activeFrame_ - 1); },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "PREV FRAME",
@@ -11253,7 +11043,7 @@ void initCommands() {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonRight,
-        []() { IRVoxelEditor::switchToFrame(IRVoxelEditor::g_anim.activeFrame_ + 1); },
+        []() { IRVoxelEditor::switchToFrame(IRVoxelEditor::g_editor.anim_.activeFrame_ + 1); },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "NEXT FRAME",
@@ -11269,7 +11059,7 @@ void initCommands() {
         []() {
             if (!IRVoxelEditor::canEditAnimationFrames())
                 return;
-            auto &anim = IRVoxelEditor::g_anim;
+            auto &anim = IRVoxelEditor::g_editor.anim_;
             anim.playing_ = !anim.playing_;
             anim.elapsed_ = 0.0f;
             if (anim.playing_)
@@ -11319,7 +11109,7 @@ void initCommands() {
         []() {
             if (!IRVoxelEditor::canEditAnimationFrames())
                 return;
-            auto &anim = IRVoxelEditor::g_anim;
+            auto &anim = IRVoxelEditor::g_editor.anim_;
             if (anim.frameCount() <= 1) {
                 IR_LOG_INFO("Cannot delete the only frame.");
                 return;
@@ -11352,7 +11142,7 @@ void initCommands() {
         []() {
             if (!IRVoxelEditor::canEditAnimationFrames())
                 return;
-            auto &anim = IRVoxelEditor::g_anim;
+            auto &anim = IRVoxelEditor::g_editor.anim_;
             IRVoxelEditor::markDocumentEdited();
             anim.loopMode_ = (anim.loopMode_ == IRVoxelEditor::LoopMode::LOOP)
                                  ? IRVoxelEditor::LoopMode::PING_PONG
@@ -11389,12 +11179,12 @@ void initCommands() {
             }
             if (IRVoxelEditor::cancelPartEdits())
                 return;
-            if (IRVoxelEditor::g_sculpt.dragging_) {
+            if (IRVoxelEditor::g_editor.sculpt_.dragging_) {
                 IRVoxelEditor::cancelSculptStroke();
                 return;
             }
-            if (IRVoxelEditor::g_fillTool.dragging_) {
-                IRVoxelEditor::g_fillTool.dragging_ = false;
+            if (IRVoxelEditor::g_editor.fillTool_.dragging_) {
+                IRVoxelEditor::g_editor.fillTool_.dragging_ = false;
                 IRVoxelEditor::hideSculptGhost();
                 IR_LOG_INFO("Fill drag cancelled (Escape).");
                 return;
@@ -11421,9 +11211,9 @@ void initCommands() {
             IRVoxelEditor::finishSculptStroke();
             if (IRVoxelEditor::localToolUnsupported("Loft"))
                 return;
-            auto &loft = IRVoxelEditor::g_loftTool;
+            auto &loft = IRVoxelEditor::g_editor.loftTool_;
             loft.active_ = !loft.active_;
-            IRVoxelEditor::g_fillTool.dragging_ = false;
+            IRVoxelEditor::g_editor.fillTool_.dragging_ = false;
             IRVoxelEditor::hideSculptGhost();
             IR_LOG_INFO("Loft mode: {}", loft.active_ ? "ON" : "OFF");
         },
@@ -11440,7 +11230,7 @@ void initCommands() {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonEnter,
         []() {
-            if (!IRVoxelEditor::g_loftTool.active_)
+            if (!IRVoxelEditor::g_editor.loftTool_.active_)
                 return;
             const Color placeColor =
                 IRVoxelEditor::g_editor.palette_.color(IRVoxelEditor::g_editor.activeSwatchIdx_);
@@ -11460,9 +11250,9 @@ void initCommands() {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonC,
         []() {
-            if (!IRVoxelEditor::g_loftTool.active_)
+            if (!IRVoxelEditor::g_editor.loftTool_.active_)
                 return;
-            auto &loft = IRVoxelEditor::g_loftTool;
+            auto &loft = IRVoxelEditor::g_editor.loftTool_;
             std::fill(loft.maskXZ_.begin(), loft.maskXZ_.end(), false);
             std::fill(loft.maskYZ_.begin(), loft.maskYZ_.end(), false);
             IR_LOG_INFO("Loft masks cleared.");
@@ -11482,12 +11272,12 @@ void initCommands() {
         []() {
             if (IRVoxelEditor::localToolUnsupported("Layers"))
                 return;
-            std::uint8_t id = IRVoxelEditor::g_layerManager.addLayer(
-                "layer " + std::to_string(IRVoxelEditor::g_layerManager.layers().size())
+            std::uint8_t id = IRVoxelEditor::g_editor.layerManager_.addLayer(
+                "layer " + std::to_string(IRVoxelEditor::g_editor.layerManager_.layers().size())
             );
             if (id != 0) {
                 IRVoxelEditor::markDocumentEdited();
-                IRVoxelEditor::g_layerManager.setActiveLayer(id);
+                IRVoxelEditor::g_editor.layerManager_.setActiveLayer(id);
             }
             IR_LOG_INFO("Layers after add:");
             IRVoxelEditor::logLayerState();
@@ -11507,7 +11297,7 @@ void initCommands() {
             if (IRVoxelEditor::localToolUnsupported("Layers"))
                 return;
             IRVoxelEditor::markDocumentEdited();
-            IRVoxelEditor::g_layerManager.selectPrevLayer();
+            IRVoxelEditor::g_editor.layerManager_.selectPrevLayer();
             IRVoxelEditor::logLayerState();
         },
         IRInput::kModifierNone,
@@ -11525,7 +11315,7 @@ void initCommands() {
             if (IRVoxelEditor::localToolUnsupported("Layers"))
                 return;
             IRVoxelEditor::markDocumentEdited();
-            IRVoxelEditor::g_layerManager.selectNextLayer();
+            IRVoxelEditor::g_editor.layerManager_.selectNextLayer();
             IRVoxelEditor::logLayerState();
         },
         IRInput::kModifierNone,
@@ -11543,8 +11333,12 @@ void initCommands() {
         []() {
             if (IRVoxelEditor::localToolUnsupported("Joint authoring"))
                 return;
-            IRVoxelEditor::g_jointTool.active_ = !IRVoxelEditor::g_jointTool.active_;
-            IR_LOG_INFO("Joint authoring: {}", IRVoxelEditor::g_jointTool.active_ ? "ON" : "OFF");
+            IRVoxelEditor::g_editor.jointTool_.active_ =
+                !IRVoxelEditor::g_editor.jointTool_.active_;
+            IR_LOG_INFO(
+                "Joint authoring: {}",
+                IRVoxelEditor::g_editor.jointTool_.active_ ? "ON" : "OFF"
+            );
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -11559,7 +11353,7 @@ void initCommands() {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonB,
         []() {
-            if (!IRVoxelEditor::g_jointTool.active_)
+            if (!IRVoxelEditor::g_editor.jointTool_.active_)
                 return;
             IRVoxelEditor::addJointAuthored();
         },
@@ -11576,7 +11370,7 @@ void initCommands() {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonR,
         []() {
-            if (!IRVoxelEditor::g_jointTool.active_)
+            if (!IRVoxelEditor::g_editor.jointTool_.active_)
                 return;
             IRVoxelEditor::resetJointChain();
         },
@@ -11595,11 +11389,12 @@ void initCommands() {
         IRInput::KeyMouseButtons::kKeyButtonN,
         []() {
             IRVoxelEditor::finishSculptStroke();
-            IRVoxelEditor::g_bonePaint.active_ = !IRVoxelEditor::g_bonePaint.active_;
+            IRVoxelEditor::g_editor.bonePaint_.active_ =
+                !IRVoxelEditor::g_editor.bonePaint_.active_;
             IR_LOG_INFO(
                 "Bone paint mode: {}  (active bone: {})",
-                IRVoxelEditor::g_bonePaint.active_ ? "ON" : "OFF",
-                IRVoxelEditor::g_bonePaint.activeBoneIdx_
+                IRVoxelEditor::g_editor.bonePaint_.active_ ? "ON" : "OFF",
+                IRVoxelEditor::g_editor.bonePaint_.activeBoneIdx_
             );
         },
         IRInput::kModifierNone,
@@ -11616,7 +11411,7 @@ void initCommands() {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonT,
         []() {
-            if (!IRVoxelEditor::g_jointTool.active_)
+            if (!IRVoxelEditor::g_editor.jointTool_.active_)
                 return;
             IRVoxelEditor::setCurrentPoseAsBind();
         },
@@ -11635,9 +11430,9 @@ void initCommands() {
         []() {
             if (IRVoxelEditor::localToolUnsupported("Layers"))
                 return;
-            const std::uint8_t layerId = IRVoxelEditor::g_layerManager.activeLayerId();
+            const std::uint8_t layerId = IRVoxelEditor::g_editor.layerManager_.activeLayerId();
             IRVoxelEditor::markDocumentEdited();
-            bool nowVisible = IRVoxelEditor::g_layerManager.toggleLayerVisibility(layerId);
+            bool nowVisible = IRVoxelEditor::g_editor.layerManager_.toggleLayerVisibility(layerId);
             IRVoxelEditor::applyLayerVisibility(layerId, nowVisible);
             IR_LOG_INFO("Layer {} visibility -> {}", layerId, nowVisible ? "shown" : "hidden");
         },
@@ -11755,7 +11550,7 @@ void initCommands() {
                 IRVoxelEditor::requestDocumentAction(IRVoxelEditor::DocumentAction::NEW_DOCUMENT);
                 return;
             }
-            if (IRVoxelEditor::g_entitySceneMode) {
+            if (IRVoxelEditor::g_editor.entitySceneMode_) {
                 IRVoxelEditor::clearEntitySceneForLoad();
             }
         },
@@ -11778,11 +11573,11 @@ void initCommands() {
             }
             IRVoxelEditor::finishSculptStroke();
             IRVoxelEditor::finishPartEdits();
-            if (IRVoxelEditor::g_entitySceneMode) {
-                const auto result = IRVoxelEditor::g_entityScene.save(
+            if (IRVoxelEditor::g_editor.entitySceneMode_) {
+                const auto result = IRVoxelEditor::g_editor.entityScene_.save(
                     std::string(IRVoxelEditor::kSceneSaveDir),
                     std::string(IRVoxelEditor::kSceneBaseName),
-                    IRVoxelEditor::g_moduleHost.recipes()
+                    IRVoxelEditor::g_editor.moduleHost_.recipes()
                 );
                 IRVoxelEditor::g_editor.documentStatus_ =
                     result.ok_ ? "SAVED COMPOSITE" : "SAVE FAILED: " + result.error_;
@@ -11797,7 +11592,7 @@ void initCommands() {
                 }
                 return;
             }
-            auto &anim = IRVoxelEditor::g_anim;
+            auto &anim = IRVoxelEditor::g_editor.anim_;
             IRVoxelEditor::snapshotLiveToFrame(anim.activeFrame_);
             std::vector<std::vector<IRComponents::C_Voxel>> snapshots;
             snapshots.reserve(static_cast<std::size_t>(anim.frameCount()));
@@ -11807,10 +11602,10 @@ void initCommands() {
                 std::string(IRVoxelEditor::kSceneSaveDir),
                 std::string(IRVoxelEditor::kSceneBaseName),
                 snapshots,
-                IRVoxelEditor::g_editableSceneSize,
-                IRVoxelEditor::g_layerManager,
+                IRVoxelEditor::g_editor.editableSceneSize_,
+                IRVoxelEditor::g_editor.layerManager_,
                 anim,
-                IRVoxelEditor::g_symmetry
+                IRVoxelEditor::g_editor.symmetry_
             );
             IRVoxelEditor::g_editor.documentStatus_ =
                 res.ok_ ? "SAVED VOXEL ASSET" : "SAVE FAILED: " + res.errorMsg_;
@@ -11839,15 +11634,15 @@ void initCommands() {
                 IRVoxelEditor::beginDocumentSave(true);
                 return;
             }
-            if (IRVoxelEditor::g_jointTool.rigRoot_ == IREntity::kNullEntity) {
+            if (IRVoxelEditor::g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity) {
                 IR_LOG_WARN("No rig to save — author joints with J + B first.");
                 return;
             }
             auto res = IRVoxelEditor::saveRigScene(
                 std::string(IRVoxelEditor::kSceneSaveDir),
                 std::string(IRVoxelEditor::kSceneBaseName),
-                IRVoxelEditor::g_jointTool.rigRoot_,
-                IRVoxelEditor::g_jointTool.parentIdx_
+                IRVoxelEditor::g_editor.jointTool_.rigRoot_,
+                IRVoxelEditor::g_editor.jointTool_.parentIdx_
             );
             if (res.ok_)
                 IR_LOG_INFO(
@@ -11877,25 +11672,27 @@ void initCommands() {
                 );
                 return;
             }
-            if (IRVoxelEditor::g_entitySceneMode) {
+            if (IRVoxelEditor::g_editor.entitySceneMode_) {
                 IRVoxelEditor::cancelSculptStroke();
                 IRVoxelEditor::closeLocalPartEdit();
                 IRVoxelEditor::cancelPartEdits();
-                const auto loaded = IRVoxelEditor::g_entityScene.load(
-                    IRVoxelEditor::g_moduleHost.script(),
+                const auto loaded = IRVoxelEditor::g_editor.entityScene_.load(
+                    IRVoxelEditor::g_editor.moduleHost_.script(),
                     std::string(IRVoxelEditor::kSceneSaveDir),
                     std::string(IRVoxelEditor::kSceneBaseName),
-                    IRVoxelEditor::g_moduleHost.recipes()
+                    IRVoxelEditor::g_editor.moduleHost_.recipes()
                 );
                 if (!loaded.ok_) {
                     IR_LOG_ERROR("Entity scene load failed: {}", loaded.error_);
                     return;
                 }
                 IRVoxelEditor::clearUndoHistory();
-                IRVoxelEditor::selectEditorPart(IRVoxelEditor::g_entityScene.selectedIndex());
+                IRVoxelEditor::selectEditorPart(
+                    IRVoxelEditor::g_editor.entityScene_.selectedIndex()
+                );
                 IR_LOG_INFO(
                     "Entity scene loaded: {} parts",
-                    IRVoxelEditor::g_entityScene.parts().size()
+                    IRVoxelEditor::g_editor.entityScene_.parts().size()
                 );
                 return;
             }
@@ -11907,7 +11704,7 @@ void initCommands() {
                 IR_LOG_ERROR("Load failed: {}", loaded.errorMsg_);
                 return;
             }
-            auto &anim = IRVoxelEditor::g_anim;
+            auto &anim = IRVoxelEditor::g_editor.anim_;
             // Replace animation frames.
             anim.frames_.clear();
             for (auto &snap : loaded.frameSnapshots_)
@@ -11920,10 +11717,10 @@ void initCommands() {
             anim.elapsed_ = 0.0f;
             anim.activeFrame_ = IRMath::clamp(loaded.activeFrame_, 0, anim.frameCount() - 1);
 
-            IRVoxelEditor::g_symmetry = loaded.symmetry_;
+            IRVoxelEditor::g_editor.symmetry_ = loaded.symmetry_;
 
             if (!loaded.layers_.empty())
-                IRVoxelEditor::g_layerManager
+                IRVoxelEditor::g_editor.layerManager_
                     .resetAndLoad(loaded.layers_, loaded.activeLayerId_, loaded.nextLayerId_);
 
             IRVoxelEditor::clearUndoHistory();
@@ -11931,7 +11728,7 @@ void initCommands() {
             IRVoxelEditor::loadFrameToLive(anim.activeFrame_);
 
             // Re-apply visibility for any hidden layers.
-            for (const auto &layer : IRVoxelEditor::g_layerManager.layers()) {
+            for (const auto &layer : IRVoxelEditor::g_editor.layerManager_.layers()) {
                 if (!layer.visible_)
                     IRVoxelEditor::applyLayerVisibility(layer.id_, false);
             }
@@ -11993,9 +11790,9 @@ void initCommands() {
                 skeleton.joints_.clear();
                 skeleton.bindPose_.clear();
             }
-            IRVoxelEditor::g_jointTool.parentIdx_.clear();
-            IRVoxelEditor::g_jointTool.activeJointIdx_ = -1;
-            IRVoxelEditor::g_jointTool.bindPoseRecaptured_ = false;
+            IRVoxelEditor::g_editor.jointTool_.parentIdx_.clear();
+            IRVoxelEditor::g_editor.jointTool_.activeJointIdx_ = -1;
+            IRVoxelEditor::g_editor.jointTool_.bindPoseRecaptured_ = false;
 
             // Reconstruct joint entities from the loaded rig.
             const auto &rig = loaded.rig_;
@@ -12022,7 +11819,7 @@ void initCommands() {
                 IRPrefab::Gizmo::createJointMarker(joint);
                 IRPrefab::Gizmo::createTranslateGizmoForAnchor(joint);
                 newJoints.push_back(joint);
-                IRVoxelEditor::g_jointTool.parentIdx_.push_back(
+                IRVoxelEditor::g_editor.jointTool_.parentIdx_.push_back(
                     atRigRoot ? -1 : static_cast<int>(j.parentIndex_)
                 );
             }
@@ -12065,32 +11862,33 @@ void initEntities() {
     // gizmos, starter rig, satellite sets) either way; a session that proves
     // exactly that asks for it with referenceFurniture_.
     const bool ordinaryWorkspace =
-        (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::NONE &&
-         !IRVoxelEditor::g_sculpt.referenceScene_) ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SCULPT_WORKFLOW ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SCREEN_ALIGNMENT ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::CAMERA_GESTURES ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::CLICK_ORBIT ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SHAPES_WORKFLOW ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SHAPES_ERASE ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MATERIAL_TOOLS ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::REGION_TOOLS ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::ARRAY_WORKFLOW ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::LOD_WORKFLOW ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::VIEWPORT_SCROLL ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::SPATIAL_NAVIGATION ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::ACTIONS_WORKFLOW ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::ACTIONS_RESTART;
-    IRVoxelEditor::g_sculpt.tool_ =
+        (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
+         !IRVoxelEditor::g_editor.sculpt_.referenceScene_) ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SCULPT_WORKFLOW ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SCREEN_ALIGNMENT ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::CAMERA_GESTURES ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::CLICK_ORBIT ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SHAPES_WORKFLOW ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SHAPES_ERASE ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MATERIAL_TOOLS ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::REGION_TOOLS ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::ARRAY_WORKFLOW ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::LOD_WORKFLOW ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::VIEWPORT_SCROLL ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SPATIAL_NAVIGATION ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::ACTIONS_WORKFLOW ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::ACTIONS_RESTART;
+    IRVoxelEditor::g_editor.sculpt_.tool_ =
         ordinaryWorkspace ? IRVoxelEditor::SculptTool::BRUSH : IRVoxelEditor::SculptTool::BOX;
-    IRVoxelEditor::g_sculpt.showGrid_ = ordinaryWorkspace;
+    IRVoxelEditor::g_editor.sculpt_.showGrid_ = ordinaryWorkspace;
     g_editor.workspace_ =
         ordinaryWorkspace ? IRVoxelEditor::Workspace::SCULPT : IRVoxelEditor::Workspace::ALL;
     const bool sessionScene =
-        ordinaryWorkspace || (IRVoxelEditor::g_sessionId != IRVoxelEditor::Session::Id::NONE &&
-                              !IRVoxelEditor::g_session.referenceFurniture_);
+        ordinaryWorkspace ||
+        (IRVoxelEditor::g_editor.sessionId_ != IRVoxelEditor::Session::Id::NONE &&
+         !IRVoxelEditor::g_editor.session_.referenceFurniture_);
     IRPrefab::Camera::setSpatialViewEnabled(!IREngine::args().getFlag("--legacy-view"));
     IRPrefab::Camera::setZoomContinuous(true);
     if (ordinaryWorkspace)
@@ -12178,23 +11976,23 @@ void initEntities() {
     // first click to land on. The size is a named constant on the
     // editor side, not hardcoded inline.
     g_editor.editableVoxelSet_ = IREntity::createEntity(
-        C_LocalTransform{IRVoxelEditor::g_editableSceneOrigin},
-        C_VoxelSetNew{IRVoxelEditor::g_editableSceneSize, Color{200, 200, 210, 255}}
+        C_LocalTransform{IRVoxelEditor::g_editor.editableSceneOrigin_},
+        C_VoxelSetNew{IRVoxelEditor::g_editor.editableSceneSize_, Color{200, 200, 210, 255}}
     );
-    IRVoxelEditor::g_sceneVoxelSetEntity = g_editor.editableVoxelSet_;
+    IRVoxelEditor::g_editor.sceneVoxelSetEntity_ = g_editor.editableVoxelSet_;
     {
         auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
         const int sx = set.size_.x;
         const int sy = set.size_.y;
         const int sz = set.size_.z;
-        IRVoxelEditor::g_loftTool.maskXZ_.assign(static_cast<std::size_t>(sx * sz), false);
-        IRVoxelEditor::g_loftTool.maskYZ_.assign(static_cast<std::size_t>(sy * sz), false);
+        IRVoxelEditor::g_editor.loftTool_.maskXZ_.assign(static_cast<std::size_t>(sx * sz), false);
+        IRVoxelEditor::g_editor.loftTool_.maskYZ_.assign(static_cast<std::size_t>(sy * sz), false);
         set.deactivateAll();
         // Ground plane at z == size_.z - 1: flat gray, gives the user
         // something to click before placing any voxels themselves.
         if (!ordinaryWorkspace)
             set.fillPlane(2, set.size_.z - 1, Color{120, 120, 130, 255});
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MATERIAL_TOOLS)
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MATERIAL_TOOLS)
             IRVoxelEditor::Session::seedMaterialTools(set);
     }
 
@@ -12259,21 +12057,21 @@ void initEntities() {
         IRVoxelEditor::kAnimPanelSize,
         "ANIM"
     );
-    IRVoxelEditor::g_scrubberSlider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.scrubberSlider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kScrubberSliderGeometry.pos_,
         IRVoxelEditor::kScrubberSliderGeometry.size_,
         "FRAME",
         IRVoxelEditor::kScrubberSliderMinValue,
-        static_cast<float>(IRVoxelEditor::g_anim.frameCount() - 1),
+        static_cast<float>(IRVoxelEditor::g_editor.anim_.frameCount() - 1),
         0.0f
     );
-    IRVoxelEditor::g_fpsSlider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.fpsSlider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kFpsSliderGeometry.pos_,
         IRVoxelEditor::kFpsSliderGeometry.size_,
         "FPS",
         IRVoxelEditor::kFpsSliderMinValue,
         IRVoxelEditor::kFpsSliderMaxValue,
-        IRVoxelEditor::g_anim.fps_
+        IRVoxelEditor::g_editor.anim_.fps_
     );
 
     g_editor.addFrameButton_ = IRPrefab::Widget::makeButton(
@@ -12297,15 +12095,16 @@ void initEntities() {
     // shortcuts K/[/]/H still work; the panel just makes the state visible.
     constexpr ivec2 kLayerPanelPos{4, 558};
     constexpr ivec2 kLayerPanelSize{120, 96};
-    IRVoxelEditor::g_layerPanel =
+    IRVoxelEditor::g_editor.layerPanel_ =
         IRPrefab::Widget::makePanel(kLayerPanelPos, kLayerPanelSize, "LAYERS");
     IREntity::setComponent(
-        IRVoxelEditor::g_layerPanel,
+        IRVoxelEditor::g_editor.layerPanel_,
         IRComponents::C_HitBox2DGui{kLayerPanelSize}
     );
-    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_layerPanel).zOrder_ = -1;
+    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_editor.layerPanel_).zOrder_ =
+        -1;
 
-    IRVoxelEditor::g_layerList = IRPrefab::Widget::makeList(
+    IRVoxelEditor::g_editor.layerList_ = IRPrefab::Widget::makeList(
         ivec2(kLayerPanelPos.x + 4, kLayerPanelPos.y + 18),
         ivec2(112, 52),
         {"default"},
@@ -12314,44 +12113,49 @@ void initEntities() {
     );
     // The checkbox is wide enough for its box, the gap and "visible"; the two
     // narrow buttons take the rest of the row.
-    IRVoxelEditor::g_layerVisCheckbox = IRPrefab::Widget::makeCheckbox(
+    IRVoxelEditor::g_editor.layerVisCheckbox_ = IRPrefab::Widget::makeCheckbox(
         ivec2(kLayerPanelPos.x + 4, kLayerPanelPos.y + 74),
         ivec2(80, 14),
         "visible",
         true
     );
-    IRVoxelEditor::g_layerAddBtn = IRPrefab::Widget::makeButton(
+    IRVoxelEditor::g_editor.layerAddBtn_ = IRPrefab::Widget::makeButton(
         ivec2(kLayerPanelPos.x + 86, kLayerPanelPos.y + 74),
         ivec2(14, 14),
         "+"
     );
-    IRVoxelEditor::g_layerDelBtn = IRPrefab::Widget::makeButton(
+    IRVoxelEditor::g_editor.layerDelBtn_ = IRPrefab::Widget::makeButton(
         ivec2(kLayerPanelPos.x + 102, kLayerPanelPos.y + 74),
         ivec2(14, 14),
         "-"
     );
 
-    g_editor.docks_
-        .collect("layers", IRVoxelEditor::g_layerPanel, IRVoxelEditor::DockSide::LEFT, dockBefore);
+    g_editor.docks_.collect(
+        "layers",
+        IRVoxelEditor::g_editor.layerPanel_,
+        IRVoxelEditor::DockSide::LEFT,
+        dockBefore
+    );
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_partsPanel = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.partsPanel_ = IRPrefab::Widget::makePanel(
         IRVoxelEditor::kPartsPanelPos,
         IRVoxelEditor::kPartsPanelSize,
         "PARTS"
     );
     IREntity::setComponent(
-        IRVoxelEditor::g_partsPanel,
+        IRVoxelEditor::g_editor.partsPanel_,
         IRComponents::C_HitBox2DGui{IRVoxelEditor::kPartsPanelSize}
     );
-    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_partsPanel).zOrder_ = -1;
-    IRVoxelEditor::g_partsList = IRPrefab::Widget::makeList(
+    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_editor.partsPanel_).zOrder_ =
+        -1;
+    IRVoxelEditor::g_editor.partsList_ = IRPrefab::Widget::makeList(
         IRVoxelEditor::kPartsListPos,
         IRVoxelEditor::kPartsListSize,
         {},
         -1,
         IRVoxelEditor::kPartsListItemHeight
     );
-    IRVoxelEditor::g_partModeDropdown = IRPrefab::Widget::makeDropdown(
+    IRVoxelEditor::g_editor.partModeDropdown_ = IRPrefab::Widget::makeDropdown(
         IRVoxelEditor::kPartModeDropdownPos,
         IRVoxelEditor::kPartModeDropdownSize,
         IRVoxelEditor::partModeItems(),
@@ -12359,26 +12163,30 @@ void initEntities() {
         IRVoxelEditor::kPartModeDropdownItemHeight,
         IRRender::TextSize::SMALL
     );
-    IRVoxelEditor::g_partRemoveButton = IRPrefab::Widget::makeButton(
+    IRVoxelEditor::g_editor.partRemoveButton_ = IRPrefab::Widget::makeButton(
         IRVoxelEditor::kPartRemoveButtonPos,
         IRVoxelEditor::kPartRemoveButtonSize,
         "REMOVE"
     );
-    IRPrefab::Widget::setDisabled(IRVoxelEditor::g_partRemoveButton, true);
+    IRPrefab::Widget::setDisabled(IRVoxelEditor::g_editor.partRemoveButton_, true);
 
-    g_editor.docks_
-        .collect("parts", IRVoxelEditor::g_partsPanel, IRVoxelEditor::DockSide::RIGHT, dockBefore);
+    g_editor.docks_.collect(
+        "parts",
+        IRVoxelEditor::g_editor.partsPanel_,
+        IRVoxelEditor::DockSide::RIGHT,
+        dockBefore
+    );
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_lodPanel = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.lodPanel_ = IRPrefab::Widget::makePanel(
         IRVoxelEditor::kLodPanelPos,
         IRVoxelEditor::kLodPanelSize,
         "LOD"
     );
     IREntity::setComponent(
-        IRVoxelEditor::g_lodPanel,
+        IRVoxelEditor::g_editor.lodPanel_,
         IRComponents::C_HitBox2DGui{IRVoxelEditor::kLodPanelSize}
     );
-    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_lodPanel).zOrder_ = -1;
+    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_editor.lodPanel_).zOrder_ = -1;
     const auto makeLodSlider = [](const IRVoxelEditor::SliderGeometry &geom,
                                   std::string label,
                                   IRRender::LodLevel initial) {
@@ -12391,13 +12199,13 @@ void initEntities() {
             static_cast<float>(initial)
         );
     };
-    IRVoxelEditor::g_lodFineSlider =
+    IRVoxelEditor::g_editor.lodFineSlider_ =
         makeLodSlider(IRVoxelEditor::kLodFineSliderGeometry, "FINE", IRRender::LodLevel::LOD_0);
-    IRVoxelEditor::g_lodCoarseSlider =
+    IRVoxelEditor::g_editor.lodCoarseSlider_ =
         makeLodSlider(IRVoxelEditor::kLodCoarseSliderGeometry, "COARSE", IRRender::LodLevel::LOD_4);
-    IRVoxelEditor::g_lodTierSlider =
+    IRVoxelEditor::g_editor.lodTierSlider_ =
         makeLodSlider(IRVoxelEditor::kLodTierSliderGeometry, "TIER", IRRender::LodLevel::LOD_4);
-    IRVoxelEditor::g_lodFollowCheckbox = IRPrefab::Widget::makeCheckbox(
+    IRVoxelEditor::g_editor.lodFollowCheckbox_ = IRPrefab::Widget::makeCheckbox(
         IRVoxelEditor::kLodFollowCheckboxPos,
         IRVoxelEditor::kLodFollowCheckboxSize,
         "FOLLOW ZOOM",
@@ -12418,36 +12226,41 @@ void initEntities() {
     );
     if (!g_editor.docks_.path().empty()) {
         const ivec2 panelSize = IRVoxelEditor::kLodPanelSize + ivec2(0, 28);
-        IREntity::getComponent<C_Widget>(IRVoxelEditor::g_lodPanel).size_ = panelSize;
-        IREntity::getComponent<C_HitBox2DGui>(IRVoxelEditor::g_lodPanel).size_ = panelSize;
+        IREntity::getComponent<C_Widget>(IRVoxelEditor::g_editor.lodPanel_).size_ = panelSize;
+        IREntity::getComponent<C_HitBox2DGui>(IRVoxelEditor::g_editor.lodPanel_).size_ = panelSize;
         IREntity::getComponent<C_GuiPosition>(g_editor.lodCompareButton_).pos_ =
             IRVoxelEditor::kLodPanelPos + ivec2(4, 100);
         IREntity::getComponent<C_Widget>(g_editor.lodCompareButton_).size_ = {112, 20};
         IREntity::getComponent<C_HitBox2DGui>(g_editor.lodCompareButton_).size_ = {112, 20};
     }
-    g_editor.docks_
-        .collect("lod", IRVoxelEditor::g_lodPanel, IRVoxelEditor::DockSide::RIGHT, dockBefore);
+    g_editor.docks_.collect(
+        "lod",
+        IRVoxelEditor::g_editor.lodPanel_,
+        IRVoxelEditor::DockSide::RIGHT,
+        dockBefore
+    );
     g_editor.lodPreviewPanel_.create({220, 180});
 
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_arrayPanel = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.arrayPanel_ = IRPrefab::Widget::makePanel(
         IRVoxelEditor::kArrayPanelPos,
         IRVoxelEditor::kArrayPanelSize,
         "ARRAY"
     );
     IREntity::setComponent(
-        IRVoxelEditor::g_arrayPanel,
+        IRVoxelEditor::g_editor.arrayPanel_,
         IRComponents::C_HitBox2DGui{IRVoxelEditor::kArrayPanelSize}
     );
-    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_arrayPanel).zOrder_ = -1;
-    IRVoxelEditor::g_arrayTypeList = IRPrefab::Widget::makeList(
+    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_editor.arrayPanel_).zOrder_ =
+        -1;
+    IRVoxelEditor::g_editor.arrayTypeList_ = IRPrefab::Widget::makeList(
         ivec2(IRVoxelEditor::kArrayPanelPos.x + 4, IRVoxelEditor::kArrayPanelPos.y + 18),
         ivec2(122, 28),
         {"RADIAL", "LINEAR"},
         0,
         13
     );
-    IRVoxelEditor::g_arrayCountSlider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.arrayCountSlider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kArrayCountSliderGeometry.pos_,
         IRVoxelEditor::kArrayCountSliderGeometry.size_,
         "COUNT",
@@ -12455,7 +12268,7 @@ void initEntities() {
         static_cast<float>(IRVoxelEditor::kArrayMaxCount),
         6.0f
     );
-    IRVoxelEditor::g_arrayDistanceSlider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.arrayDistanceSlider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kArrayRadiusSliderGeometry.pos_,
         IRVoxelEditor::kArrayRadiusSliderGeometry.size_,
         "RADIUS/X",
@@ -12463,7 +12276,7 @@ void initEntities() {
         IRVoxelEditor::kArrayRadiusSliderMax,
         static_cast<float>(IRVoxelEditor::kArrayDefaultRadius)
     );
-    IRVoxelEditor::g_arrayStepYSlider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.arrayStepYSlider_ = IRPrefab::Widget::makeSlider(
         ivec2(IRVoxelEditor::kArrayPanelPos.x + 4, IRVoxelEditor::kArrayPanelPos.y + 86),
         ivec2(121, 14),
         "STEP Y",
@@ -12471,7 +12284,7 @@ void initEntities() {
         12.0f,
         0.0f
     );
-    IRVoxelEditor::g_arrayStepZSlider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.arrayStepZSlider_ = IRPrefab::Widget::makeSlider(
         ivec2(IRVoxelEditor::kArrayPanelPos.x + 4, IRVoxelEditor::kArrayPanelPos.y + 104),
         ivec2(121, 14),
         "STEP Z",
@@ -12479,7 +12292,7 @@ void initEntities() {
         12.0f,
         0.0f
     );
-    IRVoxelEditor::g_arrayYawSlider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.arrayYawSlider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kArrayYawSliderGeometry.pos_,
         IRVoxelEditor::kArrayYawSliderGeometry.size_,
         "TURN DEG",
@@ -12512,17 +12325,21 @@ void initEntities() {
         {},
         IRRender::TextSize::SMALL
     );
-    IRVoxelEditor::g_arrayApplyButton = IRPrefab::Widget::makeButton(
+    IRVoxelEditor::g_editor.arrayApplyButton_ = IRPrefab::Widget::makeButton(
         ivec2(IRVoxelEditor::kArrayPanelPos.x + 4, IRVoxelEditor::kArrayPanelPos.y + 164),
         ivec2(122, 14),
         "APPLY COPIES",
         IRRender::TextSize::SMALL
     );
 
-    g_editor.docks_
-        .collect("array", IRVoxelEditor::g_arrayPanel, IRVoxelEditor::DockSide::LEFT, dockBefore);
+    g_editor.docks_.collect(
+        "array",
+        IRVoxelEditor::g_editor.arrayPanel_,
+        IRVoxelEditor::DockSide::LEFT,
+        dockBefore
+    );
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_partSizePanel = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.partSizePanel_ = IRPrefab::Widget::makePanel(
         IRVoxelEditor::kPartSizePanelPos,
         IRVoxelEditor::kPartSizePanelSize,
         "NEW GRID SIZE",
@@ -12530,7 +12347,7 @@ void initEntities() {
         -1
     );
     IREntity::setComponent(
-        IRVoxelEditor::g_partSizePanel,
+        IRVoxelEditor::g_editor.partSizePanel_,
         IRComponents::C_HitBox2DGui{IRVoxelEditor::kPartSizePanelSize}
     );
     constexpr const char *axisLabels[] = {"LENGTH (X)", "WIDTH (Y)", "HEIGHT (Z)"};
@@ -12542,20 +12359,20 @@ void initEntities() {
             {},
             IRRender::TextSize::SMALL
         );
-        IRVoxelEditor::g_partDimensions[axis].create(
+        IRVoxelEditor::g_editor.partDimensions_[axis].create(
             row,
-            IRVoxelEditor::g_editableSceneSize[axis],
+            IRVoxelEditor::g_editor.editableSceneSize_[axis],
             1,
-            IRVoxelEditor::partSizeMax(IRVoxelEditor::g_editableSceneSize[axis])
+            IRVoxelEditor::partSizeMax(IRVoxelEditor::g_editor.editableSceneSize_[axis])
         );
     }
-    IRVoxelEditor::g_createSizedPart = IRPrefab::Widget::makeButton(
+    IRVoxelEditor::g_editor.createSizedPart_ = IRPrefab::Widget::makeButton(
         IRVoxelEditor::kPartSizeCreatePos,
         IRVoxelEditor::kPartSizeCreateSize,
         "CREATE PART",
         IRRender::TextSize::SMALL
     );
-    IRVoxelEditor::g_partSizeReadout = IRPrefab::Widget::makeLabel(
+    IRVoxelEditor::g_editor.partSizeReadout_ = IRPrefab::Widget::makeLabel(
         IRVoxelEditor::kPartSizeReadoutPos,
         "",
         {},
@@ -12563,8 +12380,12 @@ void initEntities() {
     );
     IRVoxelEditor::syncPartSizeReadout();
 
-    g_editor.docks_
-        .collect("grid", IRVoxelEditor::g_partSizePanel, IRVoxelEditor::DockSide::LEFT, dockBefore);
+    g_editor.docks_.collect(
+        "grid",
+        IRVoxelEditor::g_editor.partSizePanel_,
+        IRVoxelEditor::DockSide::LEFT,
+        dockBefore
+    );
     dockBefore = g_editor.docks_.before();
     // Shape list selects the SDF primitive; P1/P2 sliders set the primary and
     // secondary params; BAKE writes DENSE voxels into the active entity.
@@ -12573,16 +12394,20 @@ void initEntities() {
     // sub-controls sit below the now-taller 6-row list (18 + 6*13 = 96).
     using IRVoxelEditor::kBakePanelPos;
     using IRVoxelEditor::kBakePanelSize;
-    IRVoxelEditor::g_bakePanel = IRPrefab::Widget::makePanel(kBakePanelPos, kBakePanelSize, "BAKE");
-    IREntity::setComponent(IRVoxelEditor::g_bakePanel, IRComponents::C_HitBox2DGui{kBakePanelSize});
-    IRVoxelEditor::g_bakeShapeList = IRPrefab::Widget::makeList(
+    IRVoxelEditor::g_editor.bakePanel_ =
+        IRPrefab::Widget::makePanel(kBakePanelPos, kBakePanelSize, "BAKE");
+    IREntity::setComponent(
+        IRVoxelEditor::g_editor.bakePanel_,
+        IRComponents::C_HitBox2DGui{kBakePanelSize}
+    );
+    IRVoxelEditor::g_editor.bakeShapeList_ = IRPrefab::Widget::makeList(
         ivec2(kBakePanelPos.x + 4, kBakePanelPos.y + 18),
         ivec2(112, 78),
         {"BOX", "SPHERE", "CYLINDER", "TORUS", "CONE", "ELLIPSOID"},
         IRVoxelEditor::kBakeDefaultShapeRow,
         13
     );
-    IRVoxelEditor::g_bakeParam1Slider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.bakeParam1Slider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kBakeParam1SliderGeometry.pos_,
         IRVoxelEditor::kBakeParam1SliderGeometry.size_,
         "P1",
@@ -12590,7 +12415,7 @@ void initEntities() {
         IRVoxelEditor::kBakeParamSliderMax,
         IRVoxelEditor::kBakeParam1Default
     );
-    IRVoxelEditor::g_bakeParam2Slider = IRPrefab::Widget::makeSlider(
+    IRVoxelEditor::g_editor.bakeParam2Slider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kBakeParam2SliderGeometry.pos_,
         IRVoxelEditor::kBakeParam2SliderGeometry.size_,
         "P2",
@@ -12598,7 +12423,7 @@ void initEntities() {
         IRVoxelEditor::kBakeParamSliderMax,
         IRVoxelEditor::kBakeParam2Default
     );
-    IRVoxelEditor::g_bakeButton = IRPrefab::Widget::makeButton(
+    IRVoxelEditor::g_editor.bakeButton_ = IRPrefab::Widget::makeButton(
         IRVoxelEditor::kBakeButtonPos,
         IRVoxelEditor::kBakeButtonSize,
         "BAKE"
@@ -12606,10 +12431,14 @@ void initEntities() {
 
     // Bone selector panel. kBoneSwatchCount swatches in a 2×4
     // grid; index 0 = identity (gray), indices 1..7 cycle through distinct hues.
-    g_editor.docks_
-        .collect("bake", IRVoxelEditor::g_bakePanel, IRVoxelEditor::DockSide::LEFT, dockBefore);
+    g_editor.docks_.collect(
+        "bake",
+        IRVoxelEditor::g_editor.bakePanel_,
+        IRVoxelEditor::DockSide::LEFT,
+        dockBefore
+    );
     dockBefore = g_editor.docks_.before();
-    // Clicking a swatch sets g_bonePaint.activeBoneIdx_; N enables bone-paint mode.
+    // Clicking a swatch sets g_editor.bonePaint_.activeBoneIdx_; N enables bone-paint mode.
     // BONE occupies the x=378 column above SKELETON.
     constexpr int kBoneSwatchSize = 20;
     constexpr int kBoneSwatchGap = 4;
@@ -12617,13 +12446,13 @@ void initEntities() {
     constexpr int kBoneSwatchOriginY = IRVoxelEditor::kBonePanelPos.y + 36;
     constexpr int kBoneGridCols = 4;
 
-    IRVoxelEditor::g_bonePaint.bonePanel_ = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.bonePaint_.bonePanel_ = IRPrefab::Widget::makePanel(
         IRVoxelEditor::kBonePanelPos,
         IRVoxelEditor::kBonePanelSize,
         "BONE"
     );
     IREntity::setComponent(
-        IRVoxelEditor::g_bonePaint.bonePanel_,
+        IRVoxelEditor::g_editor.bonePaint_.bonePanel_,
         IRComponents::C_HitBox2DGui{IRVoxelEditor::kBonePanelSize}
     );
     IRPrefab::Widget::makeLabel(
@@ -12631,7 +12460,7 @@ void initEntities() {
         "N:ON/OFF"
     );
 
-    IRVoxelEditor::g_bonePaint.boneSwatches_.reserve(IRVoxelEditor::kBoneSwatchCount);
+    IRVoxelEditor::g_editor.bonePaint_.boneSwatches_.reserve(IRVoxelEditor::kBoneSwatchCount);
     for (int i = 0; i < IRVoxelEditor::kBoneSwatchCount; ++i) {
         const int row = i / kBoneGridCols;
         const int col = i % kBoneGridCols;
@@ -12639,7 +12468,7 @@ void initEntities() {
             kBoneSwatchOriginX + col * (kBoneSwatchSize + kBoneSwatchGap),
             kBoneSwatchOriginY + row * (kBoneSwatchSize + kBoneSwatchGap)
         );
-        IRVoxelEditor::g_bonePaint.boneSwatches_.push_back(
+        IRVoxelEditor::g_editor.bonePaint_.boneSwatches_.push_back(
             IRPrefab::Widget::makeColorSwatch(
                 pos,
                 ivec2(kBoneSwatchSize, kBoneSwatchSize),
@@ -12655,47 +12484,48 @@ void initEntities() {
     // relation and updates parentIdx_ + bindPose_.
     g_editor.docks_.collect(
         "bones",
-        IRVoxelEditor::g_bonePaint.bonePanel_,
+        IRVoxelEditor::g_editor.bonePaint_.bonePanel_,
         IRVoxelEditor::DockSide::LEFT,
         dockBefore
     );
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_skeletonPanel = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.skeletonPanel_ = IRPrefab::Widget::makePanel(
         IRVoxelEditor::kSkeletonPanelPos,
         IRVoxelEditor::kSkeletonPanelSize,
         "SKELETON"
     );
     IREntity::setComponent(
-        IRVoxelEditor::g_skeletonPanel,
+        IRVoxelEditor::g_editor.skeletonPanel_,
         IRComponents::C_HitBox2DGui{IRVoxelEditor::kSkeletonPanelSize}
     );
-    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_skeletonPanel).zOrder_ = -1;
+    IREntity::getComponent<IRComponents::C_Widget>(IRVoxelEditor::g_editor.skeletonPanel_).zOrder_ =
+        -1;
 
-    IRVoxelEditor::g_skeletonList = IRPrefab::Widget::makeList(
+    IRVoxelEditor::g_editor.skeletonList_ = IRPrefab::Widget::makeList(
         ivec2(IRVoxelEditor::kSkeletonPanelPos.x + 4, IRVoxelEditor::kSkeletonPanelPos.y + 18),
         ivec2(112, 52),
         {},
         -1,
         13
     );
-    IRVoxelEditor::g_jointRenameInput = IRPrefab::Widget::makeTextInput(
+    IRVoxelEditor::g_editor.jointRenameInput_ = IRPrefab::Widget::makeTextInput(
         IRVoxelEditor::Session::kJointRenameInputPos,
         IRVoxelEditor::Session::kJointRenameInputSize,
         "",
         24
     );
-    IRVoxelEditor::g_jointRenameBtn = IRPrefab::Widget::makeButton(
+    IRVoxelEditor::g_editor.jointRenameBtn_ = IRPrefab::Widget::makeButton(
         ivec2(IRVoxelEditor::kSkeletonPanelPos.x + 90, IRVoxelEditor::kSkeletonPanelPos.y + 74),
         ivec2(26, 14),
         "REN"
     );
-    IRVoxelEditor::g_jointReparentInput = IRPrefab::Widget::makeTextInput(
+    IRVoxelEditor::g_editor.jointReparentInput_ = IRPrefab::Widget::makeTextInput(
         ivec2(IRVoxelEditor::kSkeletonPanelPos.x + 4, IRVoxelEditor::kSkeletonPanelPos.y + 92),
         ivec2(82, 14),
         "-1",
         4
     );
-    IRVoxelEditor::g_jointReparentBtn = IRPrefab::Widget::makeButton(
+    IRVoxelEditor::g_editor.jointReparentBtn_ = IRPrefab::Widget::makeButton(
         ivec2(IRVoxelEditor::kSkeletonPanelPos.x + 90, IRVoxelEditor::kSkeletonPanelPos.y + 92),
         ivec2(26, 14),
         "PAR"
@@ -12703,7 +12533,7 @@ void initEntities() {
 
     g_editor.docks_.collect(
         "skeleton",
-        IRVoxelEditor::g_skeletonPanel,
+        IRVoxelEditor::g_editor.skeletonPanel_,
         IRVoxelEditor::DockSide::LEFT,
         dockBefore
     );
@@ -12715,54 +12545,69 @@ void initEntities() {
         IRVoxelEditor::kHelpPanelSize,
         "HELP"
     );
-    IRVoxelEditor::g_helpEntries = {
+    IRVoxelEditor::g_editor.helpEntries_ = {
         {g_editor.palettePanel_,
          "Palette starts with 16 named colors. Edit/Add use hex RGB; Load/Save use .gpl. Existing "
          "voxels keep their colors."},
         {g_editor.animationPanel_, "ANIM: single voxel assets only; entity parts are static."},
         {g_editor.addFrameButton_, "ADD: blank frame (Shift+A). Single voxel assets only."},
         {g_editor.duplicateFrameButton_, "DUP: copy frame (Shift+D). Single voxel assets only."},
-        {IRVoxelEditor::g_scrubberSlider, "FRAME: scrub single-asset frames (Left/Right)."},
-        {IRVoxelEditor::g_fpsSlider, "FPS: animation playback speed (1-30)."},
-        {IRVoxelEditor::g_layerPanel, "LAYERS: edit-layer stack. Keys K [ ] H also work."},
-        {IRVoxelEditor::g_layerList, "LAYERS: click a layer row to make it active."},
-        {IRVoxelEditor::g_layerVisCheckbox, "VISIBLE: toggle the active layer's visibility (H)."},
-        {IRVoxelEditor::g_layerAddBtn, "ADD: create a new edit layer."},
-        {IRVoxelEditor::g_layerDelBtn, "DEL: remove the active edit layer."},
-        {IRVoxelEditor::g_partsPanel,
+        {IRVoxelEditor::g_editor.scrubberSlider_, "FRAME: scrub single-asset frames (Left/Right)."},
+        {IRVoxelEditor::g_editor.fpsSlider_, "FPS: animation playback speed (1-30)."},
+        {IRVoxelEditor::g_editor.layerPanel_, "LAYERS: edit-layer stack. Keys K [ ] H also work."},
+        {IRVoxelEditor::g_editor.layerList_, "LAYERS: click a layer row to make it active."},
+        {IRVoxelEditor::g_editor.layerVisCheckbox_,
+         "VISIBLE: toggle the active layer's visibility (H)."},
+        {IRVoxelEditor::g_editor.layerAddBtn_, "ADD: create a new edit layer."},
+        {IRVoxelEditor::g_editor.layerDelBtn_, "DEL: remove the active edit layer."},
+        {IRVoxelEditor::g_editor.partsPanel_,
          "PARTS: Ctrl+P adds voxels; Ctrl+Shift+P adds an SDF; Tab selects."},
-        {IRVoxelEditor::g_partsList, "PARTS: select the voxel set or shape edited in place."},
-        {IRVoxelEditor::g_lodPanel, "LOD: the selected part's tier band and the tier preview."},
-        {IRVoxelEditor::g_lodFineSlider, "FINE: finest tier (0..4) the selected part exists at."},
-        {IRVoxelEditor::g_lodCoarseSlider, "COARSE: coarsest tier the selected part exists at."},
-        {IRVoxelEditor::g_lodTierSlider, "TIER: preview the parts at a tier (, and . step it)."},
-        {IRVoxelEditor::g_lodFollowCheckbox, "FOLLOW ZOOM: preview the camera zoom's own tier."},
-        {IRVoxelEditor::g_arrayPanel,
+        {IRVoxelEditor::g_editor.partsList_,
+         "PARTS: select the voxel set or shape edited in place."},
+        {IRVoxelEditor::g_editor.lodPanel_,
+         "LOD: the selected part's tier band and the tier preview."},
+        {IRVoxelEditor::g_editor.lodFineSlider_,
+         "FINE: finest tier (0..4) the selected part exists at."},
+        {IRVoxelEditor::g_editor.lodCoarseSlider_,
+         "COARSE: coarsest tier the selected part exists at."},
+        {IRVoxelEditor::g_editor.lodTierSlider_,
+         "TIER: preview the parts at a tier (, and . step it)."},
+        {IRVoxelEditor::g_editor.lodFollowCheckbox_,
+         "FOLLOW ZOOM: preview the camera zoom's own tier."},
+        {IRVoxelEditor::g_editor.arrayPanel_,
          "Copy the selected part (not its children). Preview shows the new copies; Apply keeps the "
          "source. Undo removes the copies."},
-        {IRVoxelEditor::g_arrayApplyButton, "APPLY: create the configured part array as one undo."},
-        {IRVoxelEditor::g_partModeDropdown,
+        {IRVoxelEditor::g_editor.arrayApplyButton_,
+         "APPLY: create the configured part array as one undo."},
+        {IRVoxelEditor::g_editor.partModeDropdown_,
          "MODE: preview GRID, DETACHED, or DETACHED REVOXELIZE (M cycles)."},
-        {IRVoxelEditor::g_partSizePanel,
+        {IRVoxelEditor::g_editor.partSizePanel_,
          "Set whole-cell dimensions for File > New or Create Part."},
-        {IRVoxelEditor::g_createSizedPart, "Create an empty voxel part at these grid dimensions."},
-        {IRVoxelEditor::g_bakePanel, "BAKE: pick a shape, set P1/P2, then BAKE the active entity."},
-        {IRVoxelEditor::g_bakeShapeList, "SHAPE: choose the SDF primitive to voxelize."},
-        {IRVoxelEditor::g_bakeParam1Slider, "P1: primary shape parameter (size / radius)."},
-        {IRVoxelEditor::g_bakeParam2Slider, "P2: secondary shape parameter."},
-        {IRVoxelEditor::g_bakeButton, "BAKE: voxelize the selected shape into the active entity."},
-        {IRVoxelEditor::g_bonePaint.bonePanel_,
+        {IRVoxelEditor::g_editor.createSizedPart_,
+         "Create an empty voxel part at these grid dimensions."},
+        {IRVoxelEditor::g_editor.bakePanel_,
+         "BAKE: pick a shape, set P1/P2, then BAKE the active entity."},
+        {IRVoxelEditor::g_editor.bakeShapeList_, "SHAPE: choose the SDF primitive to voxelize."},
+        {IRVoxelEditor::g_editor.bakeParam1Slider_, "P1: primary shape parameter (size / radius)."},
+        {IRVoxelEditor::g_editor.bakeParam2Slider_, "P2: secondary shape parameter."},
+        {IRVoxelEditor::g_editor.bakeButton_,
+         "BAKE: voxelize the selected shape into the active entity."},
+        {IRVoxelEditor::g_editor.bonePaint_.bonePanel_,
          "BONE: click a swatch to pick a bone; N toggles paint."},
-        {IRVoxelEditor::g_skeletonPanel, "SKELETON: click a joint to select it; REN/PAR edit it."},
-        {IRVoxelEditor::g_skeletonList, "JOINTS: click a row to select that joint as active bone."},
-        {IRVoxelEditor::g_jointRenameBtn, "REN: rename the selected joint to the text at left."},
-        {IRVoxelEditor::g_jointReparentBtn, "PAR: reparent selected joint to the index at left."},
+        {IRVoxelEditor::g_editor.skeletonPanel_,
+         "SKELETON: click a joint to select it; REN/PAR edit it."},
+        {IRVoxelEditor::g_editor.skeletonList_,
+         "JOINTS: click a row to select that joint as active bone."},
+        {IRVoxelEditor::g_editor.jointRenameBtn_,
+         "REN: rename the selected joint to the text at left."},
+        {IRVoxelEditor::g_editor.jointReparentBtn_,
+         "PAR: reparent selected joint to the index at left."},
     };
 
     // Fill-mode status label. Updated each frame
     // by placeEraseSystem to show the active mode (BOX / LINE / FACE) and which
     // symmetry axes are active so the user can see modifier state at a glance.
-    IRVoxelEditor::g_fillModeLabel =
+    IRVoxelEditor::g_editor.fillModeLabel_ =
         IRPrefab::Widget::makeLabel(ivec2(642, 36), "BOX", {}, IRRender::TextSize::SMALL);
     for (std::size_t i = 0; i < IRVoxelEditor::kSculptButtons.size(); ++i) {
         const auto &tool = IRVoxelEditor::kSculptButtons[i];
@@ -12772,12 +12617,12 @@ void initEntities() {
             tool.label_,
             IRRender::TextSize::SMALL
         );
-        IRVoxelEditor::g_sculpt.buttons_.push_back(button);
-        IRVoxelEditor::g_helpEntries.push_back({button, tool.help_});
+        IRVoxelEditor::g_editor.sculpt_.buttons_.push_back(button);
+        IRVoxelEditor::g_editor.helpEntries_.push_back({button, tool.help_});
     }
 
     g_editor.helpGuard_.create();
-    g_editor.shapesPanel_.create(IRVoxelEditor::g_sculpt.buttons_[3]);
+    g_editor.shapesPanel_.create(IRVoxelEditor::g_editor.sculpt_.buttons_[3]);
     g_editor.docks_.add(
         "shapes",
         g_editor.shapesPanel_.widgets().front(),
@@ -12823,7 +12668,7 @@ void initEntities() {
         "RESET LAYOUT",
         IRRender::TextSize::SMALL
     );
-    IRVoxelEditor::g_helpEntries.push_back(
+    IRVoxelEditor::g_editor.helpEntries_.push_back(
         {g_editor.resetLayoutButton_, "Restore the default panel slots and save the layout."}
     );
     IRVoxelEditor::bindEditorActionWidgets();
@@ -12831,7 +12676,7 @@ void initEntities() {
         IRPrefab::Widget::makeLabel(ivec2(4, 88), "", {}, IRRender::TextSize::SMALL);
     if (g_editor.documentsEnabled_) {
         const bool fixture =
-            IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::DOCUMENT_WORKFLOW;
+            IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::DOCUMENT_WORKFLOW;
         const IRVoxelEditor::DocumentLocation location =
             fixture ? IRVoxelEditor::DocumentLocation{"data/gui_document_workflow", "draft"}
                     : IRVoxelEditor::legacyDocumentLocation();
@@ -12857,17 +12702,17 @@ void initEntities() {
     for (std::size_t i = 0; i < IRVoxelEditor::kSculptButtons.size(); ++i) {
         const auto &button = IRVoxelEditor::kSculptButtons[i];
         if (button.shortcutNumber_ || i == 6 || i == 7)
-            g_editor.shortcutHints_.add(IRVoxelEditor::g_sculpt.buttons_[i], button.label_);
+            g_editor.shortcutHints_.add(IRVoxelEditor::g_editor.sculpt_.buttons_[i], button.label_);
     }
-    g_editor.shortcutHints_.add(IRVoxelEditor::g_sculpt.buttons_[5], "ADD PART");
-    g_editor.shortcutHints_.add(IRVoxelEditor::g_createSizedPart, "ADD PART");
+    g_editor.shortcutHints_.add(IRVoxelEditor::g_editor.sculpt_.buttons_[5], "ADD PART");
+    g_editor.shortcutHints_.add(IRVoxelEditor::g_editor.createSizedPart_, "ADD PART");
     g_editor.shortcutHints_.add(g_editor.resetViewButton_, "RESET CAMERA");
     g_editor.shortcutHints_.add(g_editor.addFrameButton_, "ADD FRAME");
     g_editor.shortcutHints_.add(g_editor.duplicateFrameButton_, "DUPLICATE FRAME");
-    g_editor.shortcutHints_.add(IRVoxelEditor::g_layerAddBtn, "ADD LAYER");
-    g_editor.shortcutHints_.add(IRVoxelEditor::g_layerVisCheckbox, "TOGGLE LAYER VIS");
-    g_editor.shortcutHints_.add(IRVoxelEditor::g_partRemoveButton, "REMOVE PART");
-    g_editor.shortcutHints_.add(IRVoxelEditor::g_partModeDropdown, "CYCLE PART MODE");
+    g_editor.shortcutHints_.add(IRVoxelEditor::g_editor.layerAddBtn_, "ADD LAYER");
+    g_editor.shortcutHints_.add(IRVoxelEditor::g_editor.layerVisCheckbox_, "TOGGLE LAYER VIS");
+    g_editor.shortcutHints_.add(IRVoxelEditor::g_editor.partRemoveButton_, "REMOVE PART");
+    g_editor.shortcutHints_.add(IRVoxelEditor::g_editor.partModeDropdown_, "CYCLE PART MODE");
     if (g_editor.documentsEnabled_) {
         const auto &fileButtons = g_editor.documentPanel_.commandButtons();
         constexpr std::array<const char *, 4> actions =
@@ -12889,20 +12734,20 @@ void initEntities() {
         IRVoxelEditor::DockSide::RIGHT,
         dockBefore
     );
-    IRVoxelEditor::g_helpEntries.push_back(
+    IRVoxelEditor::g_editor.helpEntries_.push_back(
         {g_editor.hierarchy_.panel(),
          "PARENT: attach parts while preserving world pose; ROOT detaches."}
     );
 
     const bool modePreviewSession =
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MODE_PREVIEW ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MODE_PREVIEW_SHOTS;
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MODE_PREVIEW ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MODE_PREVIEW_SHOTS;
     if (modePreviewSession) {
         IREntity::destroyEntity(g_editor.editableVoxelSet_);
         IRVoxelEditor::enterEntitySceneMode();
-        IRVoxelEditor::g_entityScene.begin();
+        IRVoxelEditor::g_editor.entityScene_.begin();
         constexpr ivec3 kPreviewSize{6, 6, 6};
-        const IREntity::EntityId part = IRVoxelEditor::g_entityScene.addVoxelPart(
+        const IREntity::EntityId part = IRVoxelEditor::g_editor.entityScene_.addVoxelPart(
             kPreviewSize,
             vec3(0.0f),
             EntityAnchor::CENTER,
@@ -12916,41 +12761,42 @@ void initEntities() {
             IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), IRMath::kPi / 6.0f);
         IRVoxelEditor::selectEditorPart(0, false);
         g_editor.editableVoxelSet_ = part;
-        IRVoxelEditor::g_sceneVoxelSetEntity = part;
-        IRVoxelEditor::g_modePreviewBaseCanvasCount = IRPrefab::EntityCanvas::count();
+        IRVoxelEditor::g_editor.sceneVoxelSetEntity_ = part;
+        IRVoxelEditor::g_editor.modePreviewBaseCanvasCount_ = IRPrefab::EntityCanvas::count();
     }
     // No GUI gesture makes a corner-anchored part, so this session's is built
     // here.
-    if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::CORNER_PART_REVOX_REFUSED) {
+    if (IRVoxelEditor::g_editor.sessionId_ ==
+        IRVoxelEditor::Session::Id::CORNER_PART_REVOX_REFUSED) {
         IREntity::destroyEntity(g_editor.editableVoxelSet_);
         IRVoxelEditor::enterEntitySceneMode();
-        IRVoxelEditor::g_entityScene.begin();
+        IRVoxelEditor::g_editor.entityScene_.begin();
         constexpr ivec3 kCornerPartSize{6, 6, 6};
-        IRVoxelEditor::g_entityScene.addVoxelPart(
+        IRVoxelEditor::g_editor.entityScene_.addVoxelPart(
             kCornerPartSize,
             IRVoxelEditor::deriveSceneOrigin(kCornerPartSize),
             EntityAnchor::CORNER
         );
         IRVoxelEditor::selectEditorPart(0, false);
-        IRVoxelEditor::g_modePreviewBaseCanvasCount = IRPrefab::EntityCanvas::count();
+        IRVoxelEditor::g_editor.modePreviewBaseCanvasCount_ = IRPrefab::EntityCanvas::count();
     }
 
     // Composite-only recipes declare an empty document fixture. Conversion
     // recipes keep the single-set fixture and exercise the production adoption path.
-    if (IRVoxelEditor::g_session.startWithEmptyComposite_) {
+    if (IRVoxelEditor::g_editor.session_.startWithEmptyComposite_) {
         if (g_editor.editableVoxelSet_ != IREntity::kNullEntity)
             IREntity::destroyEntity(g_editor.editableVoxelSet_);
         IRVoxelEditor::enterEntitySceneMode();
-        IRVoxelEditor::g_entityScene.begin();
+        IRVoxelEditor::g_editor.entityScene_.begin();
         g_editor.editableVoxelSet_ = IREntity::kNullEntity;
-        IRVoxelEditor::g_sceneVoxelSetEntity = IREntity::kNullEntity;
+        IRVoxelEditor::g_editor.sceneVoxelSetEntity_ = IREntity::kNullEntity;
     }
 
-    if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::LOCAL_CANVAS ||
-        IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKAREA_FOCUS) {
+    if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::LOCAL_CANVAS ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKAREA_FOCUS) {
         IREntity::destroyEntity(g_editor.editableVoxelSet_);
         IRVoxelEditor::enterEntitySceneMode();
-        auto &scene = IRVoxelEditor::g_entityScene;
+        auto &scene = IRVoxelEditor::g_editor.entityScene_;
         scene.begin();
         scene.addShapePart({}, IRVoxelEditor::Session::localCanvasParentTransform());
         const auto child = scene.addVoxelPart(ivec3(5), vec3(3, 1, 0), EntityAnchor::CENTER);
@@ -12959,7 +12805,7 @@ void initEntities() {
         scene.reparentPart("part_1", "part_0", false);
         IRVoxelEditor::selectEditorPart(1, false);
         IRVoxelEditor::setSelectedPartRotationMode(RotationMode::DETACHED_REVOXELIZE);
-        if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::WORKAREA_FOCUS) {
+        if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKAREA_FOCUS) {
             auto &set = IREntity::getComponent<C_VoxelSetNew>(child);
             const auto center =
                 static_cast<std::size_t>(IRMath::index3DtoIndex1D(ivec3(2), set.size_));
@@ -12968,10 +12814,10 @@ void initEntities() {
         }
     }
 
-    if (IRVoxelEditor::g_sessionId == IRVoxelEditor::Session::Id::MOTION_PREVIEW) {
+    if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MOTION_PREVIEW) {
         IREntity::destroyEntity(g_editor.editableVoxelSet_);
         IRVoxelEditor::enterEntitySceneMode();
-        auto &scene = IRVoxelEditor::g_entityScene;
+        auto &scene = IRVoxelEditor::g_editor.entityScene_;
         scene.begin();
         scene.addShapePart({}, IRVoxelEditor::Session::localCanvasParentTransform());
         const auto child = scene.addVoxelPart(ivec3(5), vec3(3, 1, 0), EntityAnchor::CENTER);
@@ -12979,12 +12825,12 @@ void initEntities() {
         scene.reparentPart("part_1", "part_0", false);
         for (auto &part : scene.parts()) {
             auto spin = IRVoxelEditor::makeComponentRecord(
-                IRVoxelEditor::g_moduleHost.script(),
+                IRVoxelEditor::g_editor.moduleHost_.script(),
                 "C_AutoSpin"
             );
             spin.overrides_ = "{ axis = { 0, 0, 1 }, radiansPerFrame = 0.02 }";
             const auto error = IRVoxelEditor::applyComponentRecord(
-                IRVoxelEditor::g_moduleHost.script(),
+                IRVoxelEditor::g_editor.moduleHost_.script(),
                 part.entity_,
                 spin
             );
@@ -13010,13 +12856,17 @@ void initEntities() {
     // below are only wired for the standing shot table.
     if (sessionScene)
         return;
-    IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kGuiAssertShotIndex] = {
-        IRPrefab::GuiTest::hovers(IRVoxelEditor::g_layerList, "layer_list_hover"),
-        IRPrefab::GuiTest::clickFires(IRVoxelEditor::g_layerList, "layer_list_click"),
-        IRPrefab::GuiTest::checkbox(IRVoxelEditor::g_layerVisCheckbox, true, "layer_visible"),
+    IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kGuiAssertShotIndex] = {
+        IRPrefab::GuiTest::hovers(IRVoxelEditor::g_editor.layerList_, "layer_list_hover"),
+        IRPrefab::GuiTest::clickFires(IRVoxelEditor::g_editor.layerList_, "layer_list_click"),
+        IRPrefab::GuiTest::checkbox(
+            IRVoxelEditor::g_editor.layerVisCheckbox_,
+            true,
+            "layer_visible"
+        ),
         IRPrefab::GuiTest::sliderValue(
-            IRVoxelEditor::g_fpsSlider,
-            IRVoxelEditor::g_anim.fps_,
+            IRVoxelEditor::g_editor.fpsSlider_,
+            IRVoxelEditor::g_editor.anim_.fps_,
             0.5f,
             "fps_value"
         ),
@@ -13025,9 +12875,9 @@ void initEntities() {
     // default size, so skip it under --scene-size (the probe_map assertions below
     // cover mapping accuracy at any size). Leaving the table empty makes
     // onGuiAssertFrame skip the shot cleanly.
-    if (IRVoxelEditor::g_editableSceneSize == IRVoxelEditor::kDefaultEditableSceneSize) {
+    if (IRVoxelEditor::g_editor.editableSceneSize_ == IRVoxelEditor::kDefaultEditableSceneSize) {
         constexpr ivec3 kScenePickExpected{-1, -1, -1};
-        IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kPickVoxelShotIndex] = {
+        IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kPickVoxelShotIndex] = {
             IRPrefab::GuiTest::picksVoxel(kScenePickExpected, "scene_pick"),
         };
     }
@@ -13038,15 +12888,15 @@ void initEntities() {
     // (integers, so exact). onGuiAssertFrame supplies the matching cursor pixel.
     for (int i = 0; i < IRVoxelEditor::kProbeMapCount; ++i) {
         const ivec3 target =
-            ivec3(IRVoxelEditor::g_editableSceneOrigin) + IRVoxelEditor::probeGroundCell(i);
-        IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kProbeMapShotStart + i] = {
+            ivec3(IRVoxelEditor::g_editor.editableSceneOrigin_) + IRVoxelEditor::probeGroundCell(i);
+        IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kProbeMapShotStart + i] = {
             IRPrefab::GuiTest::picksIsoColumn(target, "probe_map"),
         };
     }
     // Erase-fill: the erase-fill toggle's mode + status-label check. A
     // PREDICATE assertion so it shares the harness's single GUI-ASSERT emitter
     // with every other kind.
-    IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kProbeEraseShotIndex] = {
+    IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kProbeEraseShotIndex] = {
         IRPrefab::GuiTest::predicate(
             &IRVoxelEditor::evaluateEraseModeLabel,
             nullptr,
@@ -13058,7 +12908,7 @@ void initEntities() {
     // modifier-bearing binding with its real chord. The closed shot is the
     // negative half — the toggle releases the overlay and the glyph count falls
     // back to 0, which is also what leaves the probe shots below unperturbed.
-    IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kHelpOverlayOpenShotIndex] = {
+    IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kHelpOverlayOpenShotIndex] = {
         IRPrefab::GuiTest::predicate(
             &IRVoxelEditor::evaluateOverlayVisibility,
             &IRVoxelEditor::kOverlayExpectVisible,
@@ -13075,7 +12925,7 @@ void initEntities() {
             "overlay_chord_rows"
         ),
     };
-    IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kHelpOverlayClosedShotIndex] = {
+    IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kHelpOverlayClosedShotIndex] = {
         IRPrefab::GuiTest::predicate(
             &IRVoxelEditor::evaluateOverlayVisibility,
             &IRVoxelEditor::kOverlayExpectHidden,
@@ -13090,31 +12940,31 @@ void initEntities() {
     // The Ctrl+S probe must leave the camera's start/end velocity pair
     // balanced. Asserted on the save probe's own capture frame, four frames
     // after its last event, so both halves have drained.
-    IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kProbeSaveShotIndex] = {
+    IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kProbeSaveShotIndex] = {
         IRPrefab::GuiTest::predicate(
             &IRVoxelEditor::evaluateCameraVelocityBalanced,
             nullptr,
             "ctrl_s_leaves_camera_balanced"
         ),
     };
-    IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kProbeADShotIndex] = {
+    IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kProbeADShotIndex] = {
         IRPrefab::GuiTest::predicate(
             [](const void *, std::string &actual) {
-                actual = "frames=" + std::to_string(IRVoxelEditor::g_anim.frameCount());
-                return IRVoxelEditor::g_anim.frameCount() == 1;
+                actual = "frames=" + std::to_string(IRVoxelEditor::g_editor.anim_.frameCount());
+                return IRVoxelEditor::g_editor.anim_.frameCount() == 1;
             },
             nullptr,
             "camera_pan_does_not_add_frame"
         ),
     };
-    IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kProbeSaveCtrlFirstShotIndex] = {
+    IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kProbeSaveCtrlFirstShotIndex] = {
         IRPrefab::GuiTest::predicate(
             &IRVoxelEditor::evaluateCtrlFirstReleaseBalanced,
             nullptr,
             "ctrl_released_first_leaves_camera_balanced"
         ),
     };
-    IRVoxelEditor::g_shotAssertions[IRVoxelEditor::kProbePanThenCtrlShotIndex] = {
+    IRVoxelEditor::g_editor.shotAssertions_[IRVoxelEditor::kProbePanThenCtrlShotIndex] = {
         IRPrefab::GuiTest::predicate(
             &IRVoxelEditor::evaluatePanThenCtrlBalanced,
             nullptr,
