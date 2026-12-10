@@ -68,6 +68,7 @@ class MidiIn {
     getMidiNotesOnThisFrame(int portIndex, MidiChannel channel) const;
     const std::vector<C_MidiMessage> &
     getMidiNotesOffThisFrame(int portIndex, MidiChannel channel) const;
+    const std::vector<MidiInputEvent> &getMidiInputEventsThisFrame() const;
 
     // Merged-view inserts (no port identity) — retained for the legacy API.
     void insertNoteOffMessage(MidiChannel channel, const C_MidiMessage &midiMessage);

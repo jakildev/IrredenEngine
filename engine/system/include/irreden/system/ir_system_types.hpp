@@ -74,6 +74,7 @@ enum SystemName {
     // Input systems
     INPUT_KEY_MOUSE,
     INPUT_MIDI_MESSAGE_IN,
+    MIDI_LUA_DISPATCH,
     OUTPUT_MIDI_MESSAGE_OUT,
     INPUT_GAMEPAD,
     ENTITY_HOVER_DETECT,

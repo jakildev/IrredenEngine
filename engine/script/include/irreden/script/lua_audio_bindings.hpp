@@ -2,7 +2,9 @@
 #define LUA_AUDIO_BINDINGS_H
 
 #include <irreden/ir_audio.hpp>
+#include <irreden/ir_entity.hpp>
 #include <irreden/ir_profile.hpp>
+#include <irreden/audio/components/component_midi_lua_handlers.hpp>
 #include <irreden/audio/components/component_midi_note_spacing.hpp>
 #include <irreden/audio/midi_note_spacing.hpp>
 #include <irreden/script/ir_script_utils.hpp>
@@ -12,6 +14,7 @@
 
 #include <array>
 #include <optional>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -49,6 +52,54 @@ inline IRAudio::AudioBus audioBusFromLua(sol::object busObj) {
         throw std::runtime_error("IRAudio bus out of range — use IRAudio.Bus.*");
     }
     return static_cast<IRAudio::AudioBus>(raw);
+}
+
+inline int
+midiIntegerFromLua(sol::object valueObject, int maximum, const char *argument, const char *caller) {
+    if (valueObject.get_type() != sol::type::number) {
+        throw sol::error{std::string(caller) + ": " + argument + " must be an integer"};
+    }
+    const lua_Number value = valueObject.as<lua_Number>();
+    if (!IRMath::isFinite(value) || value < 0.0 || value > static_cast<lua_Number>(maximum)) {
+        throw sol::error{
+            std::string(caller) + ": " + argument + " must be in [0, " + std::to_string(maximum) +
+            "]"
+        };
+    }
+    const int integer = static_cast<int>(value);
+    if (static_cast<lua_Number>(integer) != value) {
+        throw sol::error{std::string(caller) + ": " + argument + " must be an integer"};
+    }
+    return integer;
+}
+
+inline int midiPortFromLua(sol::optional<sol::object> port, const char *caller) {
+    if (!port) {
+        return -1;
+    }
+    return midiIntegerFromLua(*port, std::numeric_limits<int>::max(), "portHandle", caller);
+}
+
+inline IRAudio::MidiChannel midiChannelFromLua(sol::object channel, const char *caller) {
+    return IRAudio::normalizeMidiChannel(
+        static_cast<IRAudio::MidiChannel>(midiIntegerFromLua(channel, 15, "channel", caller))
+    );
+}
+
+inline void sendLuaMidiMessage(
+    int status, int data1, int data2, sol::optional<sol::object> port, const char *caller
+) {
+    const std::vector<unsigned char> message{
+        static_cast<unsigned char>(status),
+        static_cast<unsigned char>(data1),
+        static_cast<unsigned char>(data2)
+    };
+    const int portHandle = midiPortFromLua(port, caller);
+    if (portHandle < 0) {
+        IRAudio::sendMidiMessage(message);
+    } else {
+        IRAudio::sendMidiMessage(portHandle, message);
+    }
 }
 
 inline void bindAudioApi(LuaScript &script) {
@@ -280,6 +331,106 @@ inline void bindAudioApi(LuaScript &script) {
     IR_BIND_MIDI_STATUS(STOP);
 #undef IR_BIND_MIDI_STATUS
     audio["MidiStatus"] = midiStatus;
+
+    audio["midiInPorts"] = [](sol::this_state state) {
+        sol::state_view lua{state};
+        const std::vector<std::string> ports = IRAudio::midiInPorts();
+        sol::table result = lua.create_table(static_cast<int>(ports.size()), 0);
+        for (std::size_t i = 0; i < ports.size(); ++i) {
+            result[i + 1] = ports[i];
+        }
+        return result;
+    };
+    audio["midiOutPorts"] = [](sol::this_state state) {
+        sol::state_view lua{state};
+        const std::vector<std::string> ports = IRAudio::midiOutPorts();
+        sol::table result = lua.create_table(static_cast<int>(ports.size()), 0);
+        for (std::size_t i = 0; i < ports.size(); ++i) {
+            result[i + 1] = ports[i];
+        }
+        return result;
+    };
+    audio["openMidiIn"] = [](const std::string &name, sol::this_state state) {
+        sol::variadic_results result;
+        const int port = IRAudio::openPortMidiIn(name);
+        if (port < 0) {
+            result.push_back({state, sol::in_place, sol::lua_nil});
+            result.push_back({state, sol::in_place, "no MIDI input port matching: " + name});
+        } else {
+            result.push_back({state, sol::in_place, port});
+        }
+        return result;
+    };
+    audio["openMidiOut"] = [](const std::string &name, sol::this_state state) {
+        sol::variadic_results result;
+        const int port = IRAudio::openPortMidiOut(name);
+        if (port < 0) {
+            result.push_back({state, sol::in_place, sol::lua_nil});
+            result.push_back({state, sol::in_place, "no MIDI output port matching: " + name});
+        } else {
+            result.push_back({state, sol::in_place, port});
+        }
+        return result;
+    };
+
+    audio["sendMidiMessage"] = [](sol::object status,
+                                  sol::object data1,
+                                  sol::object data2,
+                                  sol::optional<sol::object> port) {
+        constexpr const char *kCaller = "IRAudio.sendMidiMessage";
+        sendLuaMidiMessage(
+            midiIntegerFromLua(status, 255, "statusByte", kCaller),
+            midiIntegerFromLua(data1, 127, "data1", kCaller),
+            midiIntegerFromLua(data2, 127, "data2", kCaller),
+            port,
+            kCaller
+        );
+    };
+    const auto bindTypedSend = [&audio](const char *name, IRAudio::MidiStatus status) {
+        audio[name] = [name, status](
+                          sol::object channel,
+                          sol::object data1,
+                          sol::object data2,
+                          sol::optional<sol::object> port
+                      ) {
+            const std::string caller = std::string("IRAudio.") + name;
+            sendLuaMidiMessage(
+                IRAudio::buildMidiStatus(status, midiChannelFromLua(channel, caller.c_str())),
+                midiIntegerFromLua(data1, 127, "data1", caller.c_str()),
+                midiIntegerFromLua(data2, 127, "data2", caller.c_str()),
+                port,
+                caller.c_str()
+            );
+        };
+    };
+    bindTypedSend("sendNoteOn", IRAudio::kMidiStatus_NOTE_ON);
+    bindTypedSend("sendNoteOff", IRAudio::kMidiStatus_NOTE_OFF);
+    bindTypedSend("sendCC", IRAudio::kMidiStatus_CONTROL_CHANGE);
+
+    audio["onMidiNoteOn"] = [](sol::object channel, sol::protected_function fn) {
+        return IREntity::singleton<IRComponents::C_MidiLuaHandlers>().addNoteOn(
+            midiChannelFromLua(channel, "IRAudio.onMidiNoteOn"),
+            std::move(fn)
+        );
+    };
+    audio["onMidiNoteOff"] = [](sol::object channel, sol::protected_function fn) {
+        return IREntity::singleton<IRComponents::C_MidiLuaHandlers>().addNoteOff(
+            midiChannelFromLua(channel, "IRAudio.onMidiNoteOff"),
+            std::move(fn)
+        );
+    };
+    audio["onMidiCC"] = [](sol::object channel, sol::protected_function fn) {
+        return IREntity::singleton<IRComponents::C_MidiLuaHandlers>().addCC(
+            midiChannelFromLua(channel, "IRAudio.onMidiCC"),
+            std::move(fn)
+        );
+    };
+    audio["removeMidiHandler"] = [](lua_Integer id) {
+        if (id <= 0 || id > static_cast<lua_Integer>(std::numeric_limits<int>::max())) {
+            return;
+        }
+        IREntity::singleton<IRComponents::C_MidiLuaHandlers>().remove(static_cast<int>(id));
+    };
 
     // IRAudio.onMidiSent(fn): fn(status, channel, data1, data2, portIndex) — all
     // integers. `status` is the message-type byte (matches IRAudio.MidiStatus.*);

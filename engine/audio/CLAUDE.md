@@ -16,8 +16,9 @@ functions:
   at startup, sorted by name (no hot-plug refresh).
 - MIDI query: per-channel, per-frame CC/note-on/note-off queues.
 - MIDI send: `sendMidiMessage(message)` (default port) / `sendMidiMessage(portIndex,
-  message)` — raw RtMidi bytes. (There are no `sendNoteOn`/`sendNoteOff`/`sendCC`
-  helpers; build the `C_MidiMessage` and call `sendMidiMessage`.)
+  message)` — raw RtMidi bytes. Lua also exposes raw and typed
+  `sendNoteOn` / `sendNoteOff` / `sendCC` helpers, with an optional logical
+  output handle.
 - MIDI send observer: `setOutboundMidiObserver(cb)` / `clearOutboundMidiObserver()`
   — see "Outbound MIDI observer" below.
 - Audio input: a capture stream with a float-sample callback, and an input
@@ -106,7 +107,10 @@ Lua (`scripts/audio_demo.lua`).
   first output remains the default, and a missing default never retargets.
 - `MidiIn::tick()` drains every open port's RtMidi callback queue directly
   into the merged and per-port buffer views before the INPUT pipeline runs;
-  no prefab system is required and no inbound entities are minted. **Merged
+  no inbound entities are minted. The additive ordered event view retains
+  every NOTE_ON, NOTE_OFF and CONTROL_CHANGE for same-frame Lua dispatch;
+  `MIDI_LUA_DISPATCH` is an opt-in INPUT system and synthetic stages that
+  should reach callbacks run before it. **Merged
   CC collapses same-channel+cc traffic (last write wins)** — use the per-port
   query when two devices share a channel.
 - The buffer is cleared at the start of every `MidiIn::tick()` — no history.
@@ -124,6 +128,17 @@ Lua (`scripts/audio_demo.lua`).
   `MidiOut` degrade to a no-MIDI state instead of throwing from the
   constructor: 0 ports, `openPort` warns and returns -1, `tick()`/queries/
   `sendMidiMessage` no-op, and one `IRE_LOG_WARN` names the RtMidi error.
+
+## Lua inbound handlers
+
+`IRAudio.onMidiNoteOn(channel, fn)`, `onMidiNoteOff(channel, fn)`, and
+`onMidiCC(channel, fn)` return world-unique handler ids removed by
+`removeMidiHandler(id)`. Callbacks receive
+`(status, channel, data1, data2, portHandle)` in insertion order and run only
+when a creation registers `MIDI_LUA_DISPATCH` in INPUT. The registry is the
+non-serializable `C_MidiLuaHandlers` world singleton: it survives gameplay
+reset, is destroyed before the Lua VM, tombstones removals during dispatch,
+and defers handlers added during a pass until the next pass.
 
 ## Outbound MIDI observer (#1869)
 

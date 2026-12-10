@@ -149,6 +149,9 @@ const std::vector<C_MidiMessage> &
 MidiIn::getMidiNotesOffThisFrame(int portIndex, MidiChannel channel) const {
     return m_frameBuffer.notesOff(portIndex, channel);
 }
+const std::vector<MidiInputEvent> &MidiIn::getMidiInputEventsThisFrame() const {
+    return m_frameBuffer.events();
+}
 void MidiIn::insertNoteOffMessage(MidiChannel channel, const C_MidiMessage &message) {
     m_frameBuffer.insertNoteOff(channel, message);
 }

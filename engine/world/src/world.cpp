@@ -11,6 +11,7 @@
 #include <irreden/profile/profile_report.hpp>
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
+#include <irreden/audio/components/component_midi_lua_handlers.hpp>
 #include <irreden/common/static_audit.hpp>
 #include <irreden/common/static_residents.hpp>
 
@@ -218,6 +219,7 @@ World::World(
     // prunes no names — only destroyAllExceptPreserved does), leaving a stale
     // name -> dead-id entry that asserts on the next getEntityByName.
     IREntity::singleton<IRComponents::C_EntityEventHandlers>();
+    IREntity::singleton<IRComponents::C_MidiLuaHandlers>();
     m_fileDialogPanel = [this](const IRWindow::FileDialogRequest &request) {
         return IRWindow::platformOpenFileDialog(m_IRGLFWWindow.getRawWindow(), request);
     };

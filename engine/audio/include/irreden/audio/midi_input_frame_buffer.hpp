@@ -9,6 +9,11 @@
 
 namespace IRAudio {
 
+struct MidiInputEvent {
+    int portHandle_;
+    IRComponents::C_MidiMessage message_;
+};
+
 // Per-frame snapshot of inbound MIDI state, keyed for both a merged
 // (all-ports) view and a per-port view. MidiIn fills this once per frame from
 // each open port's callback queue; consumers poll it during the same frame.
@@ -29,28 +34,34 @@ class MidiInputFrameBuffer {
     // legacy port-less insert API.
     void insertCC(MidiChannel channel, const IRComponents::C_MidiMessage &message) {
         m_merged.insertCC(channel, message);
+        m_events.push_back({-1, message});
     }
     void insertNoteOn(MidiChannel channel, const IRComponents::C_MidiMessage &message) {
         m_merged.insertNoteOn(channel, message);
+        m_events.push_back({-1, message});
     }
     void insertNoteOff(MidiChannel channel, const IRComponents::C_MidiMessage &message) {
         m_merged.insertNoteOff(channel, message);
+        m_events.push_back({-1, message});
     }
 
     // Insert into both the merged view and the originating port's view.
     void insertCC(int portIndex, MidiChannel channel, const IRComponents::C_MidiMessage &message) {
         m_merged.insertCC(channel, message);
         m_perPort[portIndex].insertCC(channel, message);
+        m_events.push_back({portIndex, message});
     }
     void
     insertNoteOn(int portIndex, MidiChannel channel, const IRComponents::C_MidiMessage &message) {
         m_merged.insertNoteOn(channel, message);
         m_perPort[portIndex].insertNoteOn(channel, message);
+        m_events.push_back({portIndex, message});
     }
     void
     insertNoteOff(int portIndex, MidiChannel channel, const IRComponents::C_MidiMessage &message) {
         m_merged.insertNoteOff(channel, message);
         m_perPort[portIndex].insertNoteOff(channel, message);
+        m_events.push_back({portIndex, message});
     }
 
     // Statuses other than NOTE_ON, NOTE_OFF, and CONTROL_CHANGE are dropped.
@@ -102,6 +113,10 @@ class MidiInputFrameBuffer {
         return it->second.notesOff(channel);
     }
 
+    const std::vector<MidiInputEvent> &events() const {
+        return m_events;
+    }
+
     // Drop the whole frame. The per-port outer map keys persist (port set is
     // stable across a session) — only the per-channel contents are wiped.
     void clear() {
@@ -109,6 +124,7 @@ class MidiInputFrameBuffer {
         for (auto &entry : m_perPort) {
             entry.second.clear();
         }
+        m_events.clear();
     }
 
   private:
@@ -165,6 +181,7 @@ class MidiInputFrameBuffer {
 
     ChannelState m_merged;
     std::unordered_map<int, ChannelState> m_perPort;
+    std::vector<MidiInputEvent> m_events;
 };
 
 } // namespace IRAudio

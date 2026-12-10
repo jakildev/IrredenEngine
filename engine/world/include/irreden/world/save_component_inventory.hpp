@@ -16,6 +16,7 @@
 #include <irreden/audio/components/component_midi_channel.hpp>
 #include <irreden/audio/components/component_midi_delay.hpp>
 #include <irreden/audio/components/component_midi_device.hpp>
+#include <irreden/audio/components/component_midi_lua_handlers.hpp>
 #include <irreden/audio/components/component_midi_message.hpp>
 #include <irreden/audio/components/component_midi_note.hpp>
 #include <irreden/audio/components/component_midi_note_spacing.hpp>
@@ -301,12 +302,13 @@ IR_SAVE_OPT_OUT(IRComponents::C_StaticState)
 IR_SAVE_OPT_OUT(IRComponents::C_LambdaModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_Modifiers)
 
-// C_EntityEventHandlers holds sol::protected_function refs into the World's
+// C_EntityEventHandlers and C_MidiLuaHandlers hold sol::protected_function refs into the World's
 // Lua VM — the same non-serializable shape as C_LambdaModifiers above, and
 // session-local by construction: a ref into a closed lua_State has no honest
 // on-disk form. Never write a serializer that substitutes defaults for these;
 // a load would silently drop every registered handler and report success.
 IR_SAVE_OPT_OUT(IRComponents::C_EntityEventHandlers)
+IR_SAVE_OPT_OUT(IRComponents::C_MidiLuaHandlers)
 
 // C_UndoHistory owns process-local callbacks, including protected Lua
 // functions. A serialized callback cannot retain an executable target.
@@ -630,6 +632,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_LambdaModifiers,
     IRComponents::C_Modifiers,
     IRComponents::C_EntityEventHandlers,
+    IRComponents::C_MidiLuaHandlers,
     IRComponents::C_UndoHistory,
     IRComponents::C_VoxelSetNew,
     IRComponents::C_FogField,
