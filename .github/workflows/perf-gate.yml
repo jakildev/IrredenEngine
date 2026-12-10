@@ -94,7 +94,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             gcc-13 g++-13 cmake ninja-build pkg-config \
             libgl1-mesa-dev libglu1-mesa-dev xorg-dev \
-            libwayland-dev libxkbcommon-dev wayland-protocols \
             libasound2-dev libpulse-dev libjack-jackd2-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
             libavdevice-dev libavfilter-dev \
