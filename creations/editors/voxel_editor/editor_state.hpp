@@ -48,6 +48,7 @@
 #include "shapes_panel.hpp"
 #include "symmetry.hpp"
 #include "workarea_framing.hpp"
+#include "widget_hide_reasons.hpp"
 
 #include <array>
 #include <cstddef>
@@ -74,8 +75,6 @@ enum class Workspace { SCULPT, ASSEMBLE, GENERATE, ANIMATE, ALL };
 
 struct WorkspaceMember {
     unsigned mask_ = 0;
-    bool hidden_ = false;
-    bool visibleBeforeHide_ = true;
 };
 
 struct BonePaintState {
@@ -208,13 +207,13 @@ struct EditorState {
     DocumentLifecycle document_;
     DocumentPanel documentPanel_;
     EditorShortcutHints shortcutHints_;
+    WidgetHideReasons widgetHideReasons_;
     EditorHelpGuard helpGuard_;
     EditorActionsGuard actionsGuard_;
     bool documentsEnabled_ = false;
     bool documentCloseApproved_ = false;
     bool documentEscapeHandled_ = false;
     std::optional<DocumentLocation> overwriteTarget_;
-    std::unordered_map<IREntity::EntityId, bool> documentDisabledWidgets_;
     MotionPreview motionPreview_;
     MotionPreviewPanel motionPanel_;
     EditorStageView motionView_;
@@ -222,7 +221,6 @@ struct EditorState {
     bool motionPlaying_ = false;
     int motionFocusDelay_ = 0;
     float motionElapsed_ = 0.0f;
-    std::unordered_map<IREntity::EntityId, bool> motionWidgetVisibility_;
     LocalPartEditSession localEdit_;
     EditorStageView localEditView_;
     Workspace workspaceBeforeLocalEdit_ = Workspace::ASSEMBLE;
@@ -232,7 +230,6 @@ struct EditorState {
     IREntity::EntityId resetLayoutButton_ = IREntity::kNullEntity;
     int initialFocusDelay_ = 0;
     std::string documentStatus_;
-    std::unordered_map<IREntity::EntityId, bool> documentWidgetVisibility_;
     IREntity::EntityId helpPanel_ = IREntity::kNullEntity;
     IREntity::EntityId documentStatusLabel_ = IREntity::kNullEntity;
     Workspace workspace_ = Workspace::ALL;
@@ -261,7 +258,6 @@ struct EditorState {
     EditorStageView lodView_;
     EditorStageView lodStageView_;
     IREntity::EntityId lodCompareButton_ = IREntity::kNullEntity;
-    std::unordered_map<IREntity::EntityId, bool> lodWidgetVisibility_;
     int lodCaptureSettle_ = 0;
     IRMath::vec3 lodStageCenter_{};
     ArrayPreview arrayPreview_;
