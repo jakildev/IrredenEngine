@@ -66,6 +66,12 @@
 #     the slot is aliased and always has consumers)
 #   - an unreadable scratch-slot constant           → exit 1 (anchor guard)
 #   - a missing PROJECT_ROOT                        → exit 1 (usage guard)
+#   - a tracked test .cpp absent from the          → exit 1, names the path
+#     IrredenEngineTest list                          (a commented-out entry reads as absent)
+#   - a source listed twice, or an entry for a      → exit 0 (the fp-contract
+#     file that is not on disk                         variants; a missing file is the build's job)
+#   - a tree with no test sources, or no            → exit 1 (zero-coverage guard)
+#     IrredenEngineTest block
 #   - `inline void *g_x = ...;`                     → exit 1 (the old
 #     undocumented `void` reject exempted this mutable pointer)
 #   - `inline void f() {}`                          → exit 0 (already caught
@@ -187,7 +193,21 @@ make_fixture() {
        "$SCRIPT_DIR/cmake/run_metal_scratch_consumer_check.cmake" \
        "$SCRIPT_DIR/cmake/run_save_inventory_population_check.cmake" \
        "$SCRIPT_DIR/cmake/run_glsl_reserved_word_check.cmake" \
+       "$SCRIPT_DIR/cmake/run_test_source_list_check.cmake" \
        "$CHECKER" "$root/cmake/"
+    mkdir -p "$root/test/math"
+    : > "$root/test/math/a_test.cpp"
+    : > "$root/test/math/b_test.cpp"
+    cat > "$root/test/$TEST_LIST_FILE" <<'EOF2'
+add_executable(IrredenEngineTest
+  math/a_test.cpp
+  math/b_test.cpp
+  math/b_test.cpp # listed twice, like the fp-contract variants
+)
+add_executable(OtherTest
+  math/other_test.cpp
+)
+EOF2
     cat > "$root/engine/include/irreden/clean.hpp" <<'EOF'
 #pragma once
 namespace IRFixture {
@@ -237,6 +257,11 @@ EOF
     write_pipeline_cpp "$root" "c_fixture_kernel" "c_fixture_kernel"
 }
 
+# The fixture's own IrredenEngineTest list. Named by variable because the suite
+# only ever writes it into temp trees, never reads the live file, so it is not
+# a subject the workflow's paths: filters need to cover.
+TEST_LIST_FILE=CMakeLists.txt
+
 run_checker() {
     local root="$1"
     cmake -DPROJECT_ROOT="$root" -P "$root/cmake/run_header_checks_standalone.cmake" 2>&1
@@ -275,6 +300,65 @@ assert_contains "$clean_out" "Save inventory population check scanned 2 componen
     "save inventory check scans live declarations and ignores comments"
 assert_contains "$clean_out" "GLSL reserved-word check scanned 1 shader file(s)" \
     "GLSL reserved-word check runs and accepts a superstring near-miss"
+
+assert_contains "$clean_out" "Test source list check compared 2 test source file(s)" \
+    "test source list check runs on the CI path and counts what it compared"
+
+# --- a test source missing from the IrredenEngineTest list -------------------
+TEST_UNLISTED="$TMPROOT/test-unlisted"
+make_fixture "$TEST_UNLISTED"
+: > "$TEST_UNLISTED/test/math/x_test.cpp"
+test_unlisted_out=$(run_checker "$TEST_UNLISTED")
+test_unlisted_rc=$?
+assert_eq "1" "$test_unlisted_rc" "an unlisted test source makes the checker exit 1"
+assert_contains "$test_unlisted_out" "test/math/x_test.cpp" \
+    "unlisted-source failure names the file"
+assert_absent "$test_unlisted_out" "test/math/a_test.cpp" \
+    "the listed sources are not named"
+
+# A source named only by another target's block is still unlisted.
+TEST_OTHER_TARGET="$TMPROOT/test-other-target"
+make_fixture "$TEST_OTHER_TARGET"
+: > "$TEST_OTHER_TARGET/test/math/other_test.cpp"
+test_other_target_out=$(run_checker "$TEST_OTHER_TARGET")
+assert_eq "1" "$?" "a source listed only under another target makes the checker exit 1"
+assert_contains "$test_other_target_out" "test/math/other_test.cpp" \
+    "other-target failure names the file"
+
+# A commented-out entry never reaches the build, so it must read as absent.
+TEST_COMMENTED="$TMPROOT/test-commented"
+make_fixture "$TEST_COMMENTED"
+printf '%s\n' 'add_executable(IrredenEngineTest' '  math/a_test.cpp' \
+    '  # math/b_test.cpp' ')' > "$TEST_COMMENTED/test/$TEST_LIST_FILE"
+test_commented_out=$(run_checker "$TEST_COMMENTED")
+assert_eq "1" "$?" "a commented-out test entry makes the checker exit 1"
+assert_contains "$test_commented_out" "test/math/b_test.cpp" \
+    "commented-out failure names the file"
+
+# A listed entry with no file on disk is the build's failure, not this check's.
+TEST_PHANTOM="$TMPROOT/test-phantom"
+make_fixture "$TEST_PHANTOM"
+printf '%s\n' 'add_executable(IrredenEngineTest' '  math/a_test.cpp' \
+    '  math/b_test.cpp' '  math/ghost_test.cpp' ')' > "$TEST_PHANTOM/test/$TEST_LIST_FILE"
+test_phantom_out=$(run_checker "$TEST_PHANTOM")
+assert_eq "0" "$?" "a listed entry with no file on disk does not fail this check"
+
+# Zero coverage must fail loudly, not pass clean.
+TEST_NO_SOURCES="$TMPROOT/test-no-sources"
+make_fixture "$TEST_NO_SOURCES"
+rm -f "$TEST_NO_SOURCES"/test/math/*.cpp
+test_no_sources_out=$(run_checker "$TEST_NO_SOURCES")
+assert_eq "1" "$?" "a tree with no test sources makes the checker exit 1"
+assert_contains "$test_no_sources_out" "collected 0 test/**/*.cpp" \
+    "no-sources failure says nothing was compared"
+
+TEST_NO_BLOCK="$TMPROOT/test-no-block"
+make_fixture "$TEST_NO_BLOCK"
+echo 'add_executable(OtherTest math/other_test.cpp)' > "$TEST_NO_BLOCK/test/$TEST_LIST_FILE"
+test_no_block_out=$(run_checker "$TEST_NO_BLOCK")
+assert_eq "1" "$?" "a tree with no IrredenEngineTest block makes the checker exit 1"
+assert_contains "$test_no_block_out" "no add_executable(IrredenEngineTest" \
+    "no-block failure says no source list was parsed"
 
 # --- an undeclared component needs an explicit save decision ----------------
 SAVE_MISSING_DECISION="$TMPROOT/save-missing-decision"
