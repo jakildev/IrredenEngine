@@ -61,7 +61,7 @@ inline void applyFogGateToPool(
     IRPrefab::VoxelPool::withPoolByEntity(voxelSet->canvasEntity_, apply);
 }
 
-struct FogRevealEvalGhost {
+struct FogRevealEvalGhost : IRPrefab::Fog::RevealFrameSnapshot {
     static constexpr int kGrainSize = kDefaultGrainSize;
     IRPrefab::Fog::SettledGate gate_;
 
@@ -72,17 +72,10 @@ struct FogRevealEvalGhost {
         bool ghostHeld_ = false;
     };
 
-    IRComponents::FrameDataFogObservers observers_{};
-    IRComponents::FogLosColumnField los_{};
-    IRPrefab::Fog::LosHardRouteCache losRoutes_;
     IRComponents::C_FogRevealSettings settings_{};
     IREntity::EntityId activeCanvas_ = IREntity::kNullEntity;
-    // Grid taps for the verdict; null when no fog is attached, in which case
-    // `observers_` alone (empty) drives an unrestricted verdict.
-    const IRComponents::C_CanvasFogOfWar *fog_ = nullptr;
     IRComponents::C_VoxelPool *activePool_ = nullptr;
     std::uint64_t frameCounter_ = 0;
-    bool fogAttached_ = false;
     IRJob::WorkerBlockQueue<PendingTransition> pending_;
     IRJob::WorkerBlockQueue<IRPrefab::Fog::StampedRecords> stamped_;
     // Voxels whose carrier factor was rewritten this frame, per worker, summed
@@ -93,10 +86,6 @@ struct FogRevealEvalGhost {
     void beginTick() {
         activeCanvas_ = IRRender::getActiveCanvasEntityOrNull();
         activePool_ = nullptr;
-        fogAttached_ = false;
-        fog_ = nullptr;
-        observers_ = {};
-        los_ = {};
         IRComponents::C_CanvasFogOfWar *fog = nullptr;
 
         if (activeCanvas_ != IREntity::kNullEntity) {
@@ -107,18 +96,9 @@ struct FogRevealEvalGhost {
             if (auto attached =
                     IREntity::getComponentOptional<IRComponents::C_CanvasFogOfWar>(activeCanvas_)) {
                 fog = *attached;
-                fog_ = fog;
-                IRPrefab::Fog::selectRevealSnapshot(
-                    fog_->observers_,
-                    fog_->losPublishedObservers_,
-                    fog_->losField(),
-                    observers_,
-                    los_
-                );
-                fogAttached_ = true;
             }
         }
-        losRoutes_.begin(observers_, los_);
+        begin(fog);
         settings_ = IREntity::singleton<IRComponents::C_FogRevealSettings>();
         settings_.staggerPeriod_ = IRMath::max(settings_.staggerPeriod_, std::uint32_t{1});
         ++frameCounter_;
@@ -149,32 +129,6 @@ struct FogRevealEvalGhost {
                 IRComponents::C_WorldTransform,
                 IRComponents::C_VoxelSetNew>(),
             exclude
-        );
-    }
-
-    // The ground-anchor verdict on this frame's snapshot: the grid term when a
-    // fog component is attached, else the circle term over the observers a
-    // test seeded.
-    float verdict(IRMath::vec3 worldPosition, std::uint32_t channels) {
-        if (!fogAttached_) {
-            return 1.0f;
-        }
-        if (fog_ != nullptr) {
-            return IRPrefab::Fog::evalReveal(
-                *fog_,
-                observers_,
-                los_,
-                losRoutes_,
-                worldPosition,
-                channels
-            );
-        }
-        return IRPrefab::Fog::evalVisionReveal(
-            observers_,
-            los_,
-            losRoutes_,
-            worldPosition,
-            channels
         );
     }
 
@@ -289,7 +243,7 @@ struct FogRevealEvalGhost {
 
 } // namespace detail
 
-template <> struct System<FOG_REVEAL_EVAL> {
+template <> struct System<FOG_REVEAL_EVAL> : IRPrefab::Fog::RevealFrameSnapshot {
     static constexpr int kGrainSize = kDefaultGrainSize;
     IRPrefab::Fog::SettledGate gate_;
 
@@ -300,15 +254,10 @@ template <> struct System<FOG_REVEAL_EVAL> {
         bool ghostHeld_ = false;
     };
 
-    IRComponents::FrameDataFogObservers observers_{};
-    IRComponents::FogLosColumnField los_{};
-    IRPrefab::Fog::LosHardRouteCache losRoutes_;
     IRComponents::C_FogRevealSettings settings_{};
     IREntity::EntityId activeCanvas_ = IREntity::kNullEntity;
-    const IRComponents::C_CanvasFogOfWar *fog_ = nullptr;
     IRComponents::C_VoxelPool *activePool_ = nullptr;
     std::uint64_t frameCounter_ = 0;
-    bool fogAttached_ = false;
     IRJob::WorkerBlockQueue<PendingTransition> pending_;
     IRJob::WorkerBlockQueue<IRPrefab::Fog::StampedRecords> stamped_;
     std::vector<std::uint32_t> restampedByWorker_;
@@ -330,10 +279,6 @@ template <> struct System<FOG_REVEAL_EVAL> {
     void beginTick() {
         activeCanvas_ = IRRender::getActiveCanvasEntityOrNull();
         activePool_ = nullptr;
-        fogAttached_ = false;
-        fog_ = nullptr;
-        observers_ = {};
-        los_ = {};
         IRComponents::C_CanvasFogOfWar *fog = nullptr;
 
         if (activeCanvas_ != IREntity::kNullEntity) {
@@ -344,18 +289,9 @@ template <> struct System<FOG_REVEAL_EVAL> {
             if (auto attached =
                     IREntity::getComponentOptional<IRComponents::C_CanvasFogOfWar>(activeCanvas_)) {
                 fog = *attached;
-                fog_ = fog;
-                IRPrefab::Fog::selectRevealSnapshot(
-                    fog_->observers_,
-                    fog_->losPublishedObservers_,
-                    fog_->losField(),
-                    observers_,
-                    los_
-                );
-                fogAttached_ = true;
             }
         }
-        losRoutes_.begin(observers_, los_);
+        begin(fog);
         settings_ = IREntity::singleton<IRComponents::C_FogRevealSettings>();
         settings_.staggerPeriod_ = IRMath::max(settings_.staggerPeriod_, std::uint32_t{1});
         settings_.windowPeriod_ = IRMath::max(settings_.windowPeriod_, std::uint32_t{1});
@@ -377,29 +313,6 @@ template <> struct System<FOG_REVEAL_EVAL> {
         const std::size_t slots = static_cast<std::size_t>(IRJob::workerCount()) + 1u;
         restampedByWorker_.assign(slots, 0u);
         evaluatedByWorker_.assign(slots, 0u);
-    }
-
-    float verdict(IRMath::vec3 worldPosition, std::uint32_t channels) {
-        if (!fogAttached_) {
-            return 1.0f;
-        }
-        if (fog_ != nullptr) {
-            return IRPrefab::Fog::evalReveal(
-                *fog_,
-                observers_,
-                los_,
-                losRoutes_,
-                worldPosition,
-                channels
-            );
-        }
-        return IRPrefab::Fog::evalVisionReveal(
-            observers_,
-            los_,
-            losRoutes_,
-            worldPosition,
-            channels
-        );
     }
 
     void tick(
