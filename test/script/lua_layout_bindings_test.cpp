@@ -250,6 +250,34 @@ TEST_F(LuaLayoutBindings, RestoreKeepsTheScannersStrictness) {
     }
 }
 
+// The parser reads every number as a double; restore still takes only bare
+// digit tokens, as `serialize` writes them. Each rejected string would change
+// the layout if accepted, which the integer control proves.
+TEST_F(LuaLayoutBindings, RestoreRejectsNonDigitNumberTokens) {
+    run(kFourLeafLayoutScript);
+    IRPrefab::Layout::compute();
+    const std::string before = IRPrefab::Layout::serialize();
+    const std::string frozen = kFrozenFourLeafLayout;
+    const std::string_view sizes = "\"a\":38,\"b\":20";
+
+    const std::string rejected[] = {
+        replaced(frozen, sizes, "\"a\":30.0,\"b\":28"),
+        replaced(frozen, sizes, "\"a\":3e1,\"b\":28"),
+        replaced(frozen, sizes, "\"a\":30,\"b\":28.0"),
+        replaced(replaced(frozen, sizes, "\"a\":30,\"b\":28"), "\"v\":1", "\"v\":1.0"),
+        replaced(replaced(frozen, sizes, "\"a\":30,\"b\":28"), "\"i\":0", "\"i\":-0"),
+    };
+    for (const std::string &text : rejected) {
+        EXPECT_FALSE(IRPrefab::Layout::deserialize(text)) << text;
+        IRPrefab::Layout::compute();
+        EXPECT_EQ(IRPrefab::Layout::serialize(), before) << text;
+    }
+
+    ASSERT_TRUE(IRPrefab::Layout::deserialize(replaced(frozen, sizes, "\"a\":30,\"b\":28")));
+    IRPrefab::Layout::compute();
+    EXPECT_NE(IRPrefab::Layout::serialize(), before);
+}
+
 // Member order inside an object is not part of the contract.
 TEST_F(LuaLayoutBindings, RestoreAcceptsAnyMemberOrder) {
     run(kFourLeafLayoutScript);

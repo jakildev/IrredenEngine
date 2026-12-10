@@ -63,6 +63,28 @@ inline void pinFixedPx(LayoutNode &childA, LayoutNode &childB, int pxA, int pxB)
     childB.spec_.value_ = static_cast<float>(pxB);
 }
 
+// True when @p value's source token in @p json is a bare digit run: no sign,
+// fraction or exponent. `JsonValue` keeps only the parsed double, so `30.0`
+// and `3e1` would otherwise read as the integer 30.
+inline bool isDigitToken(std::string_view json, const IRAsset::JsonValue &value) {
+    std::size_t lineStart = json.starts_with("\xEF\xBB\xBF") ? 3 : 0;
+    for (std::uint32_t line = 1; line < value.line(); ++line) {
+        lineStart = json.find('\n', lineStart);
+        if (lineStart == std::string_view::npos) {
+            return false;
+        }
+        ++lineStart;
+    }
+    const auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+    const std::size_t begin = lineStart + value.column() - 1;
+    std::size_t end = begin;
+    while (end < json.size() && isDigit(json[end])) {
+        ++end;
+    }
+    return end > begin &&
+           (end == json.size() || (json[end] != '.' && json[end] != 'e' && json[end] != 'E'));
+}
+
 } // namespace detail
 
 inline int makeRow(int parentIdx, SizeSpec spec, std::string id = "") {
@@ -510,8 +532,9 @@ inline std::string serialize() {
 
 // Restores splitter sizes from the format above; leaf sizes are recomputed by
 // the layout pass, so `leafSizes` is accepted but not read. Strict: version 1,
-// one record per splitter in (parent, child) order, positive integer sizes, and
-// exactly the keys p/i/a/b per record. Member order inside an object is not
+// one record per splitter in (parent, child) order, positive sizes, exactly the
+// keys p/i/a/b per record, and `v` plus every record field a bare digit token
+// (no sign, fraction or exponent). Member order inside an object is not
 // significant. Nothing is mutated unless the whole string is valid.
 inline bool deserialize(std::string_view json) {
     const auto root = IRAsset::parseJson(json);
@@ -519,7 +542,7 @@ inline bool deserialize(std::string_view json) {
         return false;
     }
     const auto version = root->find("v");
-    if (version == nullptr || version->asInt() != 1) {
+    if (version == nullptr || version->asInt() != 1 || !detail::isDigitToken(json, *version)) {
         return false;
     }
     const auto splitters = root->find("splitters");
@@ -548,10 +571,11 @@ inline bool deserialize(std::string_view json) {
     std::vector<Allocation> parsed;
     parsed.reserve(expectedCount);
     const auto readInt =
-        [](const IRAsset::JsonValue &record, std::string_view key, int minimum, int &out) {
+        [json](const IRAsset::JsonValue &record, std::string_view key, int minimum, int &out) {
             const auto *field = record.find(key);
             const auto value = field != nullptr ? field->asInt() : std::nullopt;
-            if (!value || *value < minimum || *value > std::numeric_limits<int>::max()) {
+            if (!value || *value < minimum || *value > std::numeric_limits<int>::max() ||
+                !detail::isDigitToken(json, *field)) {
                 return false;
             }
             out = static_cast<int>(*value);
