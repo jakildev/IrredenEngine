@@ -1,0 +1,43 @@
+python3 scripts/render-verify.py --target IRPerfGrid --no-build, one run per cell (check-cell.sh)
+base: 63 of 63 PASS
+c-compact: 63 of 63 PASS
+b-compact: 63 of 63 PASS
+c-stage1: 63 of 63 PASS
+b-stage1: 63 of 63 PASS
+c-overflow: 63 of 63 PASS
+b-overflow: 63 of 63 PASS
+c-raster: 63 of 63 PASS
+b-raster: 63 of 63 PASS
+c-raster-unmodified: 0 of 63 PASS
+    default: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    cull_on: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    chunk_only: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    full_cull_off: full_fit_grid, full_zoom1_origin, full_profiler_overlay, full_zoom1_rot, full_zoom4_rot, full_zoom4_pan, full_zoom4_rot_pan
+    full_cull_on: full_fit_grid, full_zoom1_origin, full_profiler_overlay, full_zoom1_rot, full_zoom4_rot, full_zoom4_pan, full_zoom4_rot_pan
+    position_only_cull_off: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    position_only_cull_on: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    static_cycle: cycle_fit_grid, cycle_zoom1_origin, cycle_profiler_overlay, cycle_zoom1_rot, cycle_zoom4_rot, cycle_zoom4_pan, cycle_zoom4_rot_pan
+    static_cycle_dynamic: cycle_fit_grid, cycle_zoom1_origin, cycle_profiler_overlay, cycle_zoom1_rot, cycle_zoom4_rot, cycle_zoom4_pan, cycle_zoom4_rot_pan
+control-dispatch-c_per_axis_cell_compact: 27 of 63 PASS
+    default: zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    cull_on: zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    chunk_only: zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    full_cull_off: full_zoom1_rot, full_zoom4_rot, full_zoom4_pan, full_zoom4_rot_pan
+    full_cull_on: full_zoom1_rot, full_zoom4_rot, full_zoom4_pan, full_zoom4_rot_pan
+    position_only_cull_off: zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    position_only_cull_on: zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    static_cycle: cycle_zoom1_rot, cycle_zoom4_rot, cycle_zoom4_pan, cycle_zoom4_rot_pan
+    static_cycle_dynamic: cycle_zoom1_rot, cycle_zoom4_rot, cycle_zoom4_pan, cycle_zoom4_rot_pan
+control-dispatch-c_light_overflow_faces: 57 of 63 PASS
+    static_cycle: cycle_zoom1_rot, cycle_zoom4_rot, cycle_zoom4_rot_pan
+    static_cycle_dynamic: cycle_zoom1_rot, cycle_zoom4_rot, cycle_zoom4_rot_pan
+control-dispatch-c_voxel_to_trixel_stage_1: 0 of 63 PASS
+    default: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    cull_on: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    chunk_only: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    full_cull_off: full_fit_grid, full_zoom1_origin, full_profiler_overlay, full_zoom1_rot, full_zoom4_rot, full_zoom4_pan, full_zoom4_rot_pan
+    full_cull_on: full_fit_grid, full_zoom1_origin, full_profiler_overlay, full_zoom1_rot, full_zoom4_rot, full_zoom4_pan, full_zoom4_rot_pan
+    position_only_cull_off: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    position_only_cull_on: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+    static_cycle: cycle_fit_grid, cycle_zoom1_origin, cycle_profiler_overlay, cycle_zoom1_rot, cycle_zoom4_rot, cycle_zoom4_pan, cycle_zoom4_rot_pan
+    static_cycle_dynamic: cycle_fit_grid, cycle_zoom1_origin, cycle_profiler_overlay, cycle_zoom1_rot, cycle_zoom4_rot, cycle_zoom4_pan, cycle_zoom4_rot_pan
