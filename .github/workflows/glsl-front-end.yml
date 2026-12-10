@@ -1,0 +1,64 @@
+name: GLSL Front End
+
+# Every top-level GLSL program, include-flattened, through the Khronos
+# reference front end (glslangValidator, OpenGL mode). The lint's contract
+# lives in scripts/glsl_front_end_lint.py's docstring; its hermetic suite
+# runs in render-harness-tests.yml. The planted-program step proves the real
+# front end, not only the suite's stub, rejects an undeclared identifier.
+#
+# shader-compile-verify.py is a subject: the lint loads its program selection
+# and include resolution.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'engine/render/src/shaders/**'
+      - 'scripts/glsl_front_end_lint.py'
+      - 'scripts/shader-compile-verify.py'
+      - '.github/workflows/glsl-front-end.yml'
+  pull_request:
+    paths:
+      - 'engine/render/src/shaders/**'
+      - 'scripts/glsl_front_end_lint.py'
+      - 'scripts/shader-compile-verify.py'
+      - '.github/workflows/glsl-front-end.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  glsl-front-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install glslang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends glslang-tools
+
+      - name: Front end version
+        run: glslangValidator --version
+
+      - name: Lint every top-level program
+        run: python3 scripts/glsl_front_end_lint.py
+
+      - name: A planted program is rejected and named
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          planted="$RUNNER_TEMP/planted"
+          mkdir -p "$planted"
+          printf '#version 460 core\nlayout(local_size_x = 1) in;\nvoid main() {\n    float x = planted_undeclared;\n}\n' \
+            > "$planted/c_planted.glsl"
+          set +e
+          python3 scripts/glsl_front_end_lint.py --shader-dir "$planted" | tee planted.log
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -eq 1
+          grep -F 'FAIL c_planted.glsl' planted.log
+          grep -F 'planted_undeclared' planted.log
