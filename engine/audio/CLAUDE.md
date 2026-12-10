@@ -88,12 +88,11 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
   `AudioPlayback(PlaybackOutput::SILENT)` opens miniaudio's null backend
   instead of a device — a real-time mixer with no hardware — so a headless
   test can play a sound; no device never falls back to it.
-- **Forward seams (#207/#208, not built here).** `playSoundAt` +
-  `setListenerPosition` are the positional source #207 layers occlusion on; a
-  world-time scheduler keyed on `IRSim::tick()` is the #208 seam.
+- **Forward seams (not built).** `playSoundAt` + `setListenerPosition` feed
+  #207's occlusion; a scheduler keyed on `IRSim::tick()` is the #208 seam.
 
-The `creations/demos/audio_playback/` demo drives the whole surface from
-Lua (`scripts/audio_demo.lua`).
+`creations/demos/audio_playback/` drives the whole surface from Lua
+(`scripts/audio_demo.lua`).
 
 ## MIDI model
 
@@ -124,6 +123,11 @@ Lua (`scripts/audio_demo.lua`).
   `MidiOut` degrade to a no-MIDI state instead of throwing from the
   constructor: 0 ports, `openPort` warns and returns -1, `tick()`/queries/
   `sendMidiMessage` no-op, and one `IRE_LOG_WARN` names the RtMidi error.
+- **Three time bases, none synchronized.** `C_MidiSequence` advances on the
+  UPDATE tick (`ticksPerSecond / kFPS` per tick); `MidiClock` paces on its
+  own thread from its own bpm; playback time is `soundPosition`. They drift
+  apart when UPDATE ticks drop, and retuning one never moves the others. A
+  shared transport is the #208 seam and is not built.
 
 ## Outbound MIDI observer (#1869)
 
@@ -135,19 +139,15 @@ the single observer registered there (`setOutboundMidiObserver`) sees every
 outbound message but the clock's pulses, including C++-emitted ones a Lua-only
 monitor would otherwise miss.
 
-- **Single observer, last-registration-wins** — matches the inbound
-  `AudioInputCallback` precedent; multiplex in the handler if you need fan-out.
-- **Fires unconditionally of an open port.** The observer runs even when no
-  hardware output port is open (headless monitor); the actual hardware send
-  no-ops below it. It fires *before* the hardware send.
-- **Main thread, synchronous.** `sendMidiMessage` runs on the UPDATE pipeline
-  (main thread), unlike the driver-thread inbound `MidiIn` callback. Don't move
-  the send to a worker thread.
-- **Storage + lifetime.** The callback is stored on `AudioManager`
-  (`m_outboundMidiObserver`), not a TU-local static. A captured `sol::function`
-  must outlive every send: `World` declares `m_audioManager` after `m_lua` so
-  it destructs first, dropping the function while the `sol::state` is still
-  alive. `clearOutboundMidiObserver()` is the explicit escape hatch.
+- **Single observer, last-registration-wins**; multiplex in the handler.
+- **Fires even with no open port** (headless monitor), *before* the hardware
+  send, which then no-ops.
+- **Main thread, synchronous.** `sendMidiMessage` runs on the UPDATE pipeline,
+  unlike the driver-thread inbound callback. Don't move it to a worker thread.
+- **Storage + lifetime.** Stored on `AudioManager` (`m_outboundMidiObserver`),
+  not a TU-local static. `World` declares `m_audioManager` after `m_lua` so it
+  destructs first, dropping a captured `sol::function` while the `sol::state`
+  is alive. `clearOutboundMidiObserver()` is the explicit escape hatch.
 - **Lua surface.** `IRAudio.onMidiSent(fn)` registers `fn(status, channel,
   data1, data2, portIndex)` (integers; `status` matches `IRAudio.MidiStatus.*`);
   `IRAudio.clearMidiObserver()` detaches. A Lua handler error is logged and
