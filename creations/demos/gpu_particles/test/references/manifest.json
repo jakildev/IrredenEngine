@@ -1,0 +1,14 @@
+{
+  "demo": "gpu_particles",
+  "target": "IRGpuParticles",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "demo_args": ["--reference-fixture", "--subdivision-mode", "none"],
+  "shots": ["fit_field", "zoom1_origin", "zoom2_origin"],
+  "thresholds": {
+    "per_pixel_tol": 8,
+    "match_pct": 99.9,
+    "max_delta": 64,
+    "psnr_db": 35.0
+  }
+}

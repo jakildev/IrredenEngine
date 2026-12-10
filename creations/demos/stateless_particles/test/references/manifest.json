@@ -1,0 +1,32 @@
+{
+  "demo": "stateless_particles",
+  "target": "IRStatelessParticles",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "demo_args": ["--reference-fixture", "--subdivision-mode", "none"],
+  "shots": ["zoom1_origin", "zoom2_origin", "zoom4_origin", "zoom8_origin"],
+  "thresholds": {
+    "per_pixel_tol": 8,
+    "match_pct": 99.9,
+    "max_delta": 64,
+    "psnr_db": 35.0
+  },
+  "extra_runs": [
+    {
+      "name": "full",
+      "demo_args": [
+        "--reference-fixture",
+        "--subdivision-mode",
+        "full",
+        "--base-subdivisions",
+        "2"
+      ],
+      "shots": [
+        "full_zoom1_origin",
+        "full_zoom2_origin",
+        "full_zoom4_origin",
+        "full_zoom8_origin"
+      ]
+    }
+  ]
+}
