@@ -219,6 +219,24 @@ class SharedIncludeTest(AuditCase):
                         + '#include "../ir_s.glsl"\n#endif\n'),
             [])
 
+    def test_prelude_inside_a_non_guard_ifndef_define_fails(self):
+        self.check(
+            shared_tree(includer="#ifndef IR_FEATURE\n#define IR_FEATURE 1\n" + PRELUDE
+                        + '#endif\n#include "../ir_s.glsl"\n'),
+            ["c_a.metal:3: the prelude include is inside a preprocessor conditional"])
+
+    def test_prelude_inside_a_guard_shaped_block_not_wrapping_the_file_fails(self):
+        self.check(
+            shared_tree(includer="#ifndef IR_A\n#define IR_A\n" + PRELUDE
+                        + '#endif\n#if 1\n#include "../ir_s.glsl"\n#endif\n'),
+            ["c_a.metal:3: the prelude include is inside a preprocessor conditional"])
+
+    def test_prelude_inside_a_conditional_nested_in_an_include_guard_fails(self):
+        self.check(
+            shared_tree(includer="#ifndef IR_A\n#define IR_A\n#ifdef IR_FEATURE\n" + PRELUDE
+                        + '#endif\n#include "../ir_s.glsl"\n#endif\n'),
+            ["c_a.metal:4: the prelude include is inside a preprocessor conditional"])
+
     def test_glsl_type_name_in_a_metal_file_fails(self):
         self.check(Tree(glsl=["c_a"], metal={"c_a": "float3 f(vec3 x);\n"}),
                    ["metal/c_a.metal: uses the GLSL type name vec3"])

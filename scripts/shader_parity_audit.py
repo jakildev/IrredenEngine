@@ -35,9 +35,10 @@ rule reads a Metal twin's text to classify a file. The ratchet:
   twinned file, or when it uses a word in `MSL_ONLY_RESERVED` outside a
   comment.
 - A `.metal` file that includes any `../*.glsl` includes `PRELUDE` on an
-  earlier line of the same file, never inside a preprocessor conditional: the
-  runtime include resolver expands a file once per program and does not
-  evaluate `#if`, so a prelude dropped by a false branch is never expanded.
+  earlier line of the same file, never inside a preprocessor conditional other
+  than the file's outer include guard: the runtime include resolver expands a
+  file once per program and does not evaluate `#if`, so a prelude dropped by a
+  false branch is never expanded.
 - No `.metal` file other than the prelude uses a name in `GLSL_TYPE_NAMES`
   outside a comment.
 - Every `ir_X` pair still written twice needs a `twins` entry (`stem`, `kind`,
@@ -137,26 +138,29 @@ def words(text):
 
 def include_lines(text):
     """`[(line, name, conditional)]` for each quoted include. `conditional` is
-    True inside an `#if`/`#ifdef`/`#ifndef` block other than an include guard
-    (an `#ifndef X` whose next directive is `#define X`)."""
+    True inside an `#if`/`#ifdef`/`#ifndef` block other than the file's outer
+    include guard: an `#ifndef X` that is the first directive, `#define X` the
+    second, and whose matching `#endif` is the last."""
     lines = strip_comments(text).split("\n")
-    directives = [(i, line.strip()) for i, line in enumerate(lines)
-                  if line.strip().startswith("#")]
-    stack, found = [], []
-    for k, (i, line) in enumerate(directives):
-        body = re.sub(r"^#\s*", "", line)
+    bodies = [(i, re.sub(r"^#\s*", "", line.strip())) for i, line in enumerate(lines)
+              if line.strip().startswith("#")]
+    stack, found, guard_closed_at = [], [], None
+    for k, (i, body) in enumerate(bodies):
         if body.startswith("if"):
-            guard = re.match(r"ifndef\s+(\w+)$", body)
-            following = directives[k + 1][1] if k + 1 < len(directives) else ""
-            is_guard = bool(guard) and re.match(
-                r"#\s*define\s+" + re.escape(guard.group(1)) + r"\b", following) is not None
-            stack.append(not is_guard)
+            stack.append(k)
         elif body.startswith("endif") and stack:
-            stack.pop()
+            if stack.pop() == 0:
+                guard_closed_at = k
         include = re.match(r'include\s*"([^"]+)"', body)
         if include:
-            found.append((i + 1, include.group(1), any(stack)))
-    return found
+            found.append((i + 1, include.group(1), tuple(stack)))
+    guard = re.match(r"ifndef\s+(\w+)$", bodies[0][1]) if bodies else None
+    is_guard = (guard is not None and len(bodies) > 1
+                and guard_closed_at == len(bodies) - 1
+                and re.match(r"define\s+" + re.escape(guard.group(1)) + r"\b",
+                             bodies[1][1]) is not None)
+    return [(line, name, any(k != 0 or not is_guard for k in open_at))
+            for line, name, open_at in found]
 
 
 def load_rows(rows, where_prefix, keyed_by_side):
