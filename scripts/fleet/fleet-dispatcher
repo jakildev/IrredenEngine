@@ -2008,6 +2008,7 @@ cleanup_stale_dispatches() {
             record_dispatch_outcome "$role" "$(( $(date +%s) - dispatched_epoch ))" \
                 "$class" "$claimed"
         fi
+        [[ -n "$role" ]] && cap_release_note_completion "$role"
         log "dispatch for $role on $pane completed (pane returned to shell${claimed:+, outcome=$claimed}${target:+, target=$target}${verdict:+, verdict=$verdict}${runtime:+, runtime=$runtime})"
         rm -f "$file"
     done
@@ -3468,6 +3469,133 @@ role_projection_was_suppressed() {
     [[ "$(<"$seen_file")" == "$(<"$suppressed_file")" ]]
 }
 
+# The in-file generated_at of a scout slice as UTC epoch seconds, or nothing
+# when the file is missing or the field is absent or malformed.
+slice_generated_epoch() {
+    python3 - "$1" <<'PY' | tr -d '\r'
+import calendar
+import json
+import sys
+import time
+
+try:
+    with open(sys.argv[1]) as source:
+        generated_at = json.load(source).get("generated_at")
+    print(calendar.timegm(time.strptime(generated_at, "%Y-%m-%dT%H:%M:%SZ")))
+except (OSError, TypeError, ValueError, AttributeError):
+    pass
+PY
+}
+
+# The clock of the cap-release freshness protocol. FLEET_DISPATCHER_NOW_FILE
+# pins it to the integer that file holds, re-read on every call so a
+# multi-tick test run can advance it between ticks.
+dispatcher_now() {
+    local pinned
+    if [[ -n "${FLEET_DISPATCHER_NOW_FILE:-}" && -s "$FLEET_DISPATCHER_NOW_FILE" ]]; then
+        pinned=$(tr -d '[:space:]' < "$FLEET_DISPATCHER_NOW_FILE")
+        if [[ "$pinned" =~ ^[0-9]+$ ]]; then
+            printf '%s\n' "$pinned"
+            return
+        fi
+    fi
+    date +%s
+}
+
+# --- Cap-release freshness -------------------------------------------------
+#
+# A batch lane (no dispatcher-assigned target: every capped role outside
+# ROLE_TARGET_BOUND) whose trigger was deferred at its cap decides that
+# trigger from the role slice once the cap frees — stand down on a drained
+# projection, launch on a live one. The slice on disk at that moment usually
+# predates the label writes of the iteration that just ended, and still lists
+# the items it answered. So the decision waits for a slice whose data was
+# fetched after the completion. generated_at is stamped when the scout's
+# fetch ENDS, so the first generation at or after the completion (the
+# candidate) may hold data fetched before it; the scout starts its next fetch
+# only after stamping, so any strictly later generation cannot. A target-bound
+# lane is exempt: its every launch reads the same slice, and holding only the
+# cap-freed one would add latency without making its assignments fresher.
+#
+# State is in memory and role-scoped, like CAP_DEFER_LOGGED: a restart drops
+# both together and the next release takes the immediate path.
+declare -A CAP_RELEASE_COMPLETED=()   # epoch of the latest completion
+declare -A CAP_RELEASE_CANDIDATE=()   # first generated_at >= that completion
+declare -A CAP_RELEASE_SEEN_GEN=()    # last generated_at observed ('' = unreadable)
+declare -A CAP_RELEASE_ADVANCED=()    # epoch the observed generation last changed
+CAP_RELEASE_FROZEN_REASON="cap-release-slice-frozen"
+# How long the observed generation may stay unchanged before the hold is
+# reported through note_gate_block. Measured on the dispatcher's clock since
+# the last change (never as the age of generated_at, which routinely exceeds
+# a scout tick) and sized for two scout generations including a failed tick.
+CAP_RELEASE_FROZEN_SECONDS=600
+
+cap_release_gated_role() {
+    [[ "$1" != worker && -z "${ROLE_TARGET_BOUND[$1]+x}" ]]
+}
+
+# A completion supersedes any earlier boundary and its candidate.
+cap_release_note_completion() {
+    local role="$1" now
+    cap_release_gated_role "$role" || return 0
+    now=$(dispatcher_now)
+    CAP_RELEASE_COMPLETED["$role"]=$now
+    CAP_RELEASE_ADVANCED["$role"]=$now
+    unset "CAP_RELEASE_CANDIDATE[$role]" "CAP_RELEASE_SEEN_GEN[$role]"
+}
+
+cap_release_forget() {
+    local role="$1"
+    unset "CAP_RELEASE_COMPLETED[$role]" "CAP_RELEASE_CANDIDATE[$role]" \
+        "CAP_RELEASE_SEEN_GEN[$role]" "CAP_RELEASE_ADVANCED[$role]" \
+        "CAP_DEFER_LOGGED[$role-freshness]"
+    if [[ "${DISPATCH_GATE_REASON[$role]:-}" == "$CAP_RELEASE_FROZEN_REASON" ]]; then
+        clear_gate_block "$role"
+    fi
+}
+
+# 0 = the cap-deferred trigger may be decided from the role slice now: no
+# completion was recorded (nothing to order against), or the slice reached a
+# generation strictly later than the candidate. 1 = keep the trigger, and the
+# cap-deferred mark, for another tick. The expected wait is one log line; only
+# a generation that stops changing escalates through note_gate_block.
+cap_release_slice_current() {
+    local role="$1" completed now gen candidate frozen_for
+    completed="${CAP_RELEASE_COMPLETED[$role]:-}"
+    [[ -n "$completed" ]] || return 0
+    now=$(dispatcher_now)
+    gen=$(slice_generated_epoch "$STATE_DIR/projections/$role.json")
+    [[ "$gen" =~ ^[0-9]+$ ]] || gen=""
+    if [[ -z "${CAP_RELEASE_SEEN_GEN[$role]+x}" ]]; then
+        CAP_RELEASE_SEEN_GEN["$role"]="$gen"
+    elif [[ "${CAP_RELEASE_SEEN_GEN[$role]}" != "$gen" ]]; then
+        CAP_RELEASE_SEEN_GEN["$role"]="$gen"
+        CAP_RELEASE_ADVANCED["$role"]=$now
+    fi
+    if [[ -n "$gen" ]]; then
+        candidate="${CAP_RELEASE_CANDIDATE[$role]:-}"
+        if [[ -n "$candidate" ]] && (( gen > candidate )); then
+            cap_release_forget "$role"
+            return 0
+        fi
+        if [[ -z "$candidate" ]] && (( gen >= completed )); then
+            CAP_RELEASE_CANDIDATE["$role"]=$gen
+        fi
+    fi
+    frozen_for=$(( now - ${CAP_RELEASE_ADVANCED[$role]:-$completed} ))
+    if (( frozen_for > CAP_RELEASE_FROZEN_SECONDS )); then
+        note_gate_block "$role" "$CAP_RELEASE_FROZEN_REASON" \
+            "$role: cap freed but its projection generation has not changed for ${frozen_for}s; keeping the trigger until the scout writes one fetched after the completion"
+    elif [[ "${DISPATCH_GATE_REASON[$role]:-}" == "$CAP_RELEASE_FROZEN_REASON" ]]; then
+        clear_gate_block "$role"
+    fi
+    if [[ -z "${CAP_DEFER_LOGGED[$role-freshness]+x}" ]]; then
+        log "$role: cap freed; holding the trigger for a projection generation fetched after the completion"
+        CAP_DEFER_LOGGED["$role-freshness"]=1
+    fi
+    return 1
+}
+
 # Returns 0 (should re-arm) iff the resolver would dispatch a CONCRETE class for
 # this worker lane — i.e. there is genuinely claimable work under the full
 # claimability gate (host capability, stackability, inflight_pr, owner, blocked).
@@ -3577,20 +3705,7 @@ smoke_worker_should_fire() {
     local slice="$STATE_DIR/projections/smoke-worker.json" generated_epoch
     SMOKE_SERVABLE_PRS=""
     [[ -f "$slice" ]] || return 1
-    generated_epoch=$(python3 - "$slice" <<'PY'
-import calendar
-import json
-import sys
-import time
-
-try:
-    with open(sys.argv[1]) as source:
-        generated_at = json.load(source).get("generated_at")
-    print(calendar.timegm(time.strptime(generated_at, "%Y-%m-%dT%H:%M:%SZ")))
-except (OSError, TypeError, ValueError):
-    pass
-PY
-    )
+    generated_epoch=$(slice_generated_epoch "$slice")
     [[ "$generated_epoch" =~ ^[0-9]+$ ]] || return 1
     # A projection the scout wrote before this image started says nothing
     # about the labels this image serves; it is refreshed within a scout
@@ -3767,12 +3882,18 @@ dispatch_role() {
             fi
             return
         fi
-        if [[ -n "${CAP_DEFER_LOGGED[$role]+x}" ]] \
-            && role_projection_was_suppressed "$role"; then
-            rm -f "$trigger_file"
-            log "$role: cap freed after the projection drained; standing down"
-            unset "CAP_DEFER_LOGGED[$role]"
-            return
+        if [[ -n "${CAP_DEFER_LOGGED[$role]+x}" ]]; then
+            # Both arms below read the role slice, so neither may run on one
+            # that predates the iteration whose completion freed the cap.
+            if cap_release_gated_role "$role" && ! cap_release_slice_current "$role"; then
+                return
+            fi
+            if role_projection_was_suppressed "$role"; then
+                rm -f "$trigger_file"
+                log "$role: cap freed after the projection drained; standing down"
+                unset "CAP_DEFER_LOGGED[$role]"
+                return
+            fi
         fi
         unset "CAP_DEFER_LOGGED[$role]"
     fi
@@ -4189,6 +4310,7 @@ dispatch_role() {
             continue
         fi
         LAST_DISPATCH_EPOCH=$now_epoch
+        cap_release_forget "$role"
         dispatched=$((dispatched + 1))
         # A pinned resume is not a pick of the elected class.
         [[ -n "$ASSIGN_PINNED" ]] || dispatched_class=$((dispatched_class + 1))
@@ -4949,7 +5071,21 @@ case "${1:-}" in
             exit 2
         fi
         DISPATCH_MODE="$(read_dispatch_mode)"
+        # FLEET_DISPATCHER_TEST_GATE_REASON seeds an already-active gate cause
+        # for the role, standing in for one an earlier tick recorded.
+        if [[ -n "${FLEET_DISPATCHER_TEST_GATE_REASON:-}" ]]; then
+            DISPATCH_GATE_REASON["$2"]="$FLEET_DISPATCHER_TEST_GATE_REASON"
+            DISPATCH_GATE_COUNT["$2"]=3
+        fi
         for (( _tick = 0; _tick < ${3:-1}; _tick++ )); do
+            # FLEET_DISPATCHER_TEST_TICK_HOOK stands in for the world between
+            # ticks: run with the 1-based tick number, it may rewrite slices,
+            # free panes and advance FLEET_DISPATCHER_NOW_FILE. The completion
+            # pass then runs as it does at the top of every daemon tick.
+            if [[ -n "${FLEET_DISPATCHER_TEST_TICK_HOOK:-}" ]]; then
+                "$FLEET_DISPATCHER_TEST_TICK_HOOK" "$((_tick + 1))"
+                cleanup_stale_dispatches
+            fi
             if [[ -n "${FLEET_DISPATCHER_TEST_USAGE_GATE_OPEN:-}" ]] \
                 && ! usage_gate_open; then
                 continue
