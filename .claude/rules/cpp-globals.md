@@ -5,6 +5,7 @@ paths:
   - "test/**/*.{hpp,h,inl,cpp,cc,cxx,c}"
   - "tools/**/*.{hpp,h,inl,cpp,cc,cxx,c}"
   - "cmake/run_header_convention_checks.cmake"
+  - "cmake/run_header_function_static_check.cmake"
   - "cmake/run_header_checks_standalone.cmake"
   - "cmake/ir_quality_tools.cmake"
 ---
@@ -22,6 +23,12 @@ Rule:
 > behind one of the sanctioned patterns below — each has an **owner**, a
 > **lifecycle**, and an **accessor**.
 
+The same ban applies to mutable function-local `static` variables in headers.
+`static constexpr` and non-pointer `static const` values are constants;
+`static thread_local` scratch is allowed only when its owner resets it on
+entry. `static const T *p` remains mutable because the pointer is reseatable.
+Headers named `system_*.hpp` are governed by `cpp-systems.md` instead.
+
 Allowed at namespace scope in headers: `constexpr` / `const` compile-time
 constants. On a pointer declaration `const` must appear on **both** ends —
 `inline const T *const p` is a constant; `inline const T *p` (reseatable) and
@@ -35,7 +42,7 @@ type argument and does not make the object a pointer.
 |---|---|---|
 | Module manager (process-singular subsystem) | `extern Manager *g_<x>` declared in the module's `ir_<module>.hpp` entry point, defined in the module `.cpp`; the manager's own ctor stamps `this`, its dtor clears-if-self; access via the asserting free function (`IREntity::getEntityManager()`) | `World` owns every manager as a member in dependency order — member order IS the set/clear order |
 | Engine process context | `inline` variables in `engine/include/irreden/ir_engine.hpp` (`g_world`, `g_scriptsDir`, ...), set once in `IREngine::init()`, wrapped by accessors | `IREngine` entry points |
-| Process infrastructure (logger, profiler, CLI args, GL dispatch table, Metal runtime) | Meyers singleton (`static X x; return x;`) or intentionally-leaked `instance()` where shutdown-order robustness demands it (leak documented at the site) | lazy first-use → process lifetime |
+| Process infrastructure (logger, profiler, CLI args, GL dispatch table, Metal runtime) | Meyers singleton (`static X x; return x;`) admitted by full site key in `function_static_sanctioned`, or intentionally-leaked `instance()` where shutdown-order robustness demands it (leak documented at the site) | lazy first-use → process lifetime |
 | World-scoped settings / game state (mutate-once config, per-world globals) | singleton component via `IREntity::singleton<T>()` | ECS-owned; preserved across `resetGameplay`, torn down with the world — see `engine/entity/CLAUDE.md` §"Singleton components" |
 | System wiring (find a registered system by name) | the `SystemManager` `SystemName -> SystemId` registry (`IRSystem::findSystem`) | dies with `World` |
 | Per-thread identity | `thread_local` in a `.cpp` behind an accessor (`IRJob::workerId()`) | thread lifetime |
@@ -56,8 +63,10 @@ giving it an owner.
 ## Detection
 
 Executed, not hand-grepped: `cmake/run_header_convention_checks.cmake` runs
-this ban together with the anonymous-namespace and `*Detail`-namespace bans,
-tree-wide, over every first-party header — including the generated GL
+the namespace-scope ban together with the anonymous-namespace and
+`*Detail`-namespace bans. `cmake/run_header_function_static_check.cmake`
+runs the function-local arm and its site-keyed ratchet. Both run tree-wide,
+over every first-party header — including the generated GL
 wrapper (`engine/render/include/irreden/render/gl_wrap/`) and the Metal
 backend, which the style tools skip. Every consumer that feeds the executor
 passes `irreden_collect_quality_files(... INCLUDE_RENDER_BACKENDS)`; the three
@@ -78,7 +87,7 @@ cmake --build <build-dir> --target lint                                       # 
 cmake -DPROJECT_ROOT=<repo-root> -P cmake/run_header_checks_standalone.cmake  # the CI gate
 ```
 
-Matcher contract: `constexpr` / `const` (including `inline static const`)
+Namespace-scope matcher contract: `constexpr` / `const` (including `inline static const`)
 are judged on the **declaration head** — everything before `=` / `;` / `{`,
 with a declaration whose terminator wraps onto a continuation line joined
 first — never on the whole line; line and block comments (both `/* ... */`
@@ -88,17 +97,46 @@ the module entry points `engine/*/include/irreden/ir_*.hpp` and
 `engine/include/irreden/ir_engine.hpp` are allowlisted. Keep the executor
 and this file in sync.
 
+Function-local matcher contract: braces are tracked after comments and
+string, character, and raw-string literals are blanked without changing
+offsets. Type and body scopes carry stable labels, including subscript keys
+for assigned lambdas. Each mutable site consumes one
+`<path>:<scope-chain>:<name>` entry from `function_static_sanctioned` or
+`function_static_baseline`; an unconsumed entry is stale and an unmatched
+site is new. Repeated keys are a multiset, so duplicates consume separate
+entries. A brace-stack desynchronization fails the check.
+
 ## Live deviations
 
-**None.**
+Function-local mutable statics awaiting explicit owners ([#5627](https://github.com/jakildev/IrredenEngine/issues/5627)):
+
+- `engine/prefabs/irreden/render/cull_viewport_state.hpp` (4) —
+  `cullingFreezeFlag:frozen`, `cullingMinimapEnabledFlag:enabled`,
+  `lightAnchorFreezeState:s`, `cullViewportState:s`; world/frame state.
+- `engine/prefabs/irreden/render/debug_overlay_draws.hpp` (5) —
+  `getLines:lines`, `getCircles:circles`, `getTriangles:triangles`,
+  `getScreenLines:lines`, `getScreenTriangles:triangles`; debug-frame state.
+- `engine/script/include/irreden/script/lua_modifier_bindings.hpp` (3) —
+  `bindModifierFramework::registerField:names`,
+  `bindModifierFramework::registerFieldVec3:names`,
+  `bindModifierFramework::registerFieldQuat:names`; registry storage.
+- `engine/prefabs/irreden/common/modifier_field_registry.hpp` —
+  `globalFieldRegistry:registry`; registry state.
+- `engine/prefabs/irreden/common/modifier.hpp` —
+  `registerResolverPipeline:registered`; registration latch.
+- `engine/prefabs/irreden/render/widgets.hpp` — `imageDecoder:decoder`;
+  injectable decoder seam.
+- `creations/demos/lighting/common/lighting_demo_scene.hpp` —
+  `sceneState:state`; demo world state.
 
 Add an entry — with its tracking issue — when a sweep finds a violation that
-cannot be migrated on the spot; drop it when the issue closes. The list
-mirrors `header_global_baseline` in
-`cmake/run_header_convention_checks.cmake`; update both together. A
-baselined path is skipped by the scan entirely, and the baseline is a
-ratchet: a file may leave it, never join it. Don't migrate a deviation in an
-unrelated PR — the issue carries the plan.
+cannot be migrated on the spot; drop it when the issue closes. Namespace-scope
+entries mirror `header_global_baseline` in
+`cmake/run_header_convention_checks.cmake`; function-local entries mirror
+`function_static_baseline` in `cmake/run_header_function_static_check.cmake`.
+Update each pair together. Both baselines are ratchets: an entry may leave,
+never join. Don't migrate a deviation in an unrelated PR — the issue carries
+the plan.
 
 The sibling anonymous-namespace ban (`cpp-ecs.md` §"Naming") has its own
 ratchet, `anonymous_namespace_baseline`, with one entry:
