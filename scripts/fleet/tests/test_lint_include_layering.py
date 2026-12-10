@@ -223,6 +223,21 @@ class IncludeLayeringTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("refused to add or raise", out)
 
+    def test_update_retains_budget_when_count_rises(self):
+        self.write("engine/prefabs/irreden/render/a.hpp", "#pragma once\n")
+        self.write("engine/prefabs/irreden/render/b.hpp", "#pragma once\n")
+        self.write("engine/high/src/main.cpp",
+                   "#include <irreden/render/a.hpp>\n#include <irreden/render/b.hpp>\n")
+        pair = "engine/high -> engine/prefabs/irreden/render"
+        self.write("scripts/lint_include_layering_baseline.json", json.dumps({
+            "violations": {pair: 1}, "orphans": []}))
+        self.track()
+        rc, out = self.run_lint("--update-baseline")
+        self.assertEqual(rc, 1)
+        self.assertIn("1 -> 2", out)
+        data = json.loads(lint.BASELINE.read_text())
+        self.assertEqual(data["violations"], {pair: 1})
+
     def test_zero_scope_and_malformed_layer_file_exit_two(self):
         for rel in ("engine/low/include/irreden/low.hpp", "engine/high/src/main.cpp"):
             os.remove(self.root / rel)

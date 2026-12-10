@@ -354,6 +354,8 @@ def update_baseline(result, baseline):
         budget = baseline["violations"].get(pair)
         if budget is None or count > budget:
             refused.append(f"edge {pair}: {budget or 0} -> {count}")
+            if budget is not None:
+                updated_edges[pair] = budget
         else:
             updated_edges[pair] = count
     old_orphans = set(baseline["orphans"])
