@@ -1,4 +1,5 @@
 add_library(IrredenEngineScripting STATIC
+    src/lua_api_dump.cpp
     src/lua_script.cpp
     src/path_grants.cpp
     src/prefab_api.cpp
@@ -86,3 +87,7 @@ target_include_directories(
     ${sol2_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+add_executable(IRLuaApiDump src/lua_api_dump_main.cpp)
+target_link_libraries(IRLuaApiDump PRIVATE IrredenEngine)
+irreden_bundle_assets(IRLuaApiDump)

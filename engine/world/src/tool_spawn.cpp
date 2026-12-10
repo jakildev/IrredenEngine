@@ -458,6 +458,7 @@ void bindToolSpawnLua(
         "droppedLines",
         mainThreadOnly(isMainThread, &ToolHandle::droppedLines)
     );
+    script.recordUsertypeMetadata<ToolHandle>("IREngineToolHandle");
     engine["spawnTool"] = IRScript::detail::statefulLuaFunction(
         [&service, isMainThread = std::move(isMainThread)](const sol::object &arg) {
             requireMainThread(isMainThread, "IREngine.spawnTool");

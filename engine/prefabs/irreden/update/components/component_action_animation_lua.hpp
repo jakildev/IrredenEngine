@@ -60,6 +60,7 @@ template <> inline void bindLuaType<IRComponents::AnimationBinding>(LuaScript &l
             return IRComponents::AnimationBinding{};
         }
     );
+    luaScript.recordUsertypeMetadata<IRComponents::AnimationBinding>("AnimationBinding");
 }
 
 template <> inline constexpr bool kHasLuaBinding<IRComponents::C_ActionAnimation> = true;
