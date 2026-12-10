@@ -130,10 +130,7 @@ void seedReferenceFixtureEmitter() {
 
     GpuParticleEmitter e{};
     e.origin_ = kFixtureParticlePosition;
-    e.baseLifetimeSeconds_ = kBaseLifetimeSeconds;
-    e.spawnRate_ = 1.0f;
     e.baseColorPacked_ = kFixtureParticleColor.toPackedRGBA();
-    e.emitterFlags_ = 0u;
     e.particlesPerEmitter_ = 1u;
     emitters.addEmitter(e);
 }
