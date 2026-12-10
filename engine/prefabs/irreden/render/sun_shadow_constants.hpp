@@ -20,15 +20,22 @@ namespace IRPrefab::SunShadow {
 // visible pixel (bake too narrow).
 constexpr float kSunShadowMaxDistance = 64.0f;
 
-// Resolves the active sun direction. Honors a `C_LightSource{type=DIRECTIONAL}`
-// entity's `direction_` if present (matches BAKE_SUN_SHADOW_MAP's resolution
-// in detail::resolveSun), otherwise falls back to `IRRender::getSunDirection()`.
-// Returned vector is unit-length when the override is non-zero; the global
-// path is unit-length by `setSunDirection` invariant.
-inline IRMath::vec3 resolveDirection() {
-    IRMath::vec3 dir = IRRender::getSunDirection();
+struct ResolvedSun {
+    IRMath::vec3 direction_ = IRRender::getSunDirection();
+    float intensity_ = IRRender::getSunIntensity();
+    float ambient_ = IRRender::getSunAmbient();
+    bool shadowsEnabled_ = IRRender::getSunShadowsEnabled();
+    bool aoEnabled_ = IRRender::getAOEnabled();
+};
+
+// A single ECS entity carrying `C_LightSource{type=DIRECTIONAL}` overrides
+// the global sun. The first three fields snapshot RenderManager state, so
+// scenes without a directional light entity still get coherent values.
+inline ResolvedSun resolveSun() {
+    ResolvedSun sun{};
     const auto include = IREntity::getArchetype<IRComponents::C_LightSource>();
     auto nodes = IREntity::queryArchetypeNodesSimple(include);
+    bool foundDirectional = false;
     for (auto *node : nodes) {
         auto &lights = IREntity::getComponentData<IRComponents::C_LightSource>(node);
         for (int i = 0; i < node->length_; ++i) {
@@ -36,29 +43,40 @@ inline IRMath::vec3 resolveDirection() {
             if (light.type_ != IRComponents::LightType::DIRECTIONAL) {
                 continue;
             }
+            IR_ASSERT(!foundDirectional, "Only one DIRECTIONAL light may drive the global sun");
+            foundDirectional = true;
+
+            IR_ASSERT(
+                light.direction_.z <= 0.0f,
+                "Directional light points from the world toward the sun; +Z is down, so z must be "
+                "<= 0"
+            );
             const float length = IRMath::length(light.direction_);
             if (length > 0.0f) {
-                dir = light.direction_ / length;
+                sun.direction_ = light.direction_ / length;
             }
+            sun.intensity_ = IRMath::max(0.0f, light.intensity_);
+            sun.ambient_ = IRMath::clamp(light.ambient_, 0.0f, 1.0f);
         }
     }
-    return dir;
+    sun.shadowsEnabled_ = IRRender::getSunShadowsEnabled();
+    sun.aoEnabled_ = IRRender::getAOEnabled();
+    return sun;
 }
 
-// Per-frame resolved sun direction. Call from a system's beginTick (once per
-// frame), store the result in SystemParams, and read the cached value in the
-// per-entity tick. It currently delegates to resolveDirection(), keeping the
-// call site ready for a RESOLVE_SUN_DIRECTION head-of-pipeline cache.
-inline IRMath::vec3 getFrameSunDirection() {
-    return resolveDirection();
+// Resolves the active sun direction. Returned vectors are unit-length when
+// the override is non-zero; the global path is unit-length by the
+// setSunDirection invariant.
+inline IRMath::vec3 resolveDirection() {
+    return resolveSun().direction_;
 }
 
 // Per-frame shadow-feeder inputs: the active sun direction and the iso-AABB
 // sweep length, each gated on whether sun shadows are enabled (disabled →
 // zero, the no-widen case for IRMath::shadowFeederIsoBounds). The
-// C_LightSource archetype scan behind getFrameSunDirection() runs only when
-// shadows are on, so resolve this ONCE per frame (a system's beginTick) and
-// reuse the result; don't re-resolve per iterating entity/canvas.
+// C_LightSource archetype scan behind resolveSun() runs only when shadows are
+// on, so resolve this ONCE per frame (a system's beginTick) and reuse the
+// result; don't re-resolve per iterating entity/canvas.
 struct ShadowFeederParams {
     IRMath::vec3 sunDir_ = IRMath::vec3(0.0f);
     float sweepDistance_ = 0.0f;
@@ -70,7 +88,7 @@ inline ShadowFeederParams frameShadowFeederParams() {
     if (!IRRender::getSunShadowsEnabled()) {
         return {};
     }
-    const auto sun = getFrameSunDirection();
+    const auto sun = resolveSun().direction_;
     const bool spatial = IRRender::isSpatialViewEnabled();
     const auto viewSun =
         spatial ? IRMath::rotateVectorByQuat(sun, IRMath::quatInverse(IRRender::getViewRotation()))
