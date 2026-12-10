@@ -1,0 +1,8 @@
+# Fully commented-out source files tolerated by cmake/run_commented_file_check.cmake.
+# One repo-relative path per line. The list may only shrink: delete a line in
+# the same change that deletes or revives the file.
+engine/prefabs/irreden/update/systems/system_creator_chunk.hpp
+engine/prefabs/irreden/update/systems/system_creator_triangles_only_entity.hpp
+engine/prefabs/irreden/update/systems/system_update_screen_view.hpp
+engine/prefabs/irreden/video/systems/system_video_encoder.hpp
+engine/prefabs/irreden/voxel/entities/entity_voxel_sprite.hpp

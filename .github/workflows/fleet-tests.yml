@@ -94,6 +94,7 @@ jobs:
               - 'CMakeLists.txt'
               - 'CMakePresets.json'
               - 'README.md'
+              - 'cmake/run_commented_file_check.cmake'
               - 'cmake/run_glsl_reserved_word_check.cmake'
               - 'cmake/run_header_checks_standalone.cmake'
               - 'cmake/run_header_convention_checks.cmake'
