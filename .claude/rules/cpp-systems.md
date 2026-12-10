@@ -80,9 +80,9 @@ Two sweeps — a single `\bstatic\b` pattern is drowned by `static SystemId
 create()` / `static constexpr`, and the indent-anchored form misses the
 `static const T *p` class inside namespace-scope `inline` accessors. The
 pattern is Python `re`, not POSIX (`[[:alnum:]]` degrades to a 0-match false
-clean). Positive control: `system_gravity.hpp:17` must appear in the first
-sweep's output while it remains in the register below — if it is absent, the
-pattern is broken. The second sweep has no site left in the tree and exits 1.
+clean). The allowed `static thread_local` scratch in
+`system_shapes_to_trixel.hpp` is the first sweep's positive control. The
+second sweep has no site left in the tree and exits 1.
 
 ```
 fleet-rules-sweep --pattern '^\s{8,}static\s+(?!constexpr\b|const\b|void\b|auto\b)' \
@@ -94,11 +94,7 @@ fleet-rules-sweep --pattern 'static\s+const\s+.*\*\s*\w+\s*=' \
 
 ## Live deviations
 
-Don't add new violations. Path relative to `engine/prefabs/irreden/`.
-
-| Site | Shape |
-|---|---|
-| `update/systems/system_gravity.hpp:17` | `static C_Gravity3D instance{};` behind the public `System<GRAVITY_3D>::gravity()` accessor — keeps `GRAVITY_3D` pinned `SERIAL`. Moving it changes that accessor and decides where world gravity lives (#5289). |
+**None.**
 
 Not deviations (allowed scratch, listed so a sweep doesn't re-flag them):
 `render/systems/system_shapes_to_trixel.hpp` (`buildAndUploadTileDescriptors`) and

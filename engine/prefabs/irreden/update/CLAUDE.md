@@ -184,6 +184,10 @@ in the `UPDATE` pipeline unless explicitly noted.
 - **Velocity is in blocks/second.** `system_velocity.hpp` multiplies by
   `deltaTime(UPDATE)`, the fixed `1/kFPS` step. Use sensible
   magnitudes or drift looks jittery.
+- **World gravity is ECS-owned.** Configure
+  `IREntity::singleton<C_Gravity3D>()`; the singleton survives
+  `IREntity::resetGameplay()` and is torn down with the world. `GRAVITY_3D`
+  snapshots its vector once at the start of each UPDATE dispatch.
 - **Order matters between gravity, drag, velocity.** The canonical
   pipeline order is `GRAVITY_3D → VELOCITY_DRAG → VELOCITY_3D` so drag
   sees gravity contribution. If a creation inserts a custom system
@@ -200,3 +204,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   `createEntity({..., C_Lifetime{1}})` creates a one-frame entity,
   picked up by the next tick's systems, then destroyed. Use this for
   events like "MIDI note out" or "mouse scroll".
+
+## Deprecated
+
+- `System<GRAVITY_3D>::gravity()` — use
+  `IREntity::singleton<C_Gravity3D>()`; retained for source compatibility
+  until its owner-approved removal after issue #5289.
