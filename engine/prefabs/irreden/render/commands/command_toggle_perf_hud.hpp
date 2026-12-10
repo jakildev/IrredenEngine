@@ -9,7 +9,7 @@ namespace IRCommand {
 
 template <> struct Command<TOGGLE_PERF_HUD> {
     static auto create() {
-        return []() { IRPrefab::PerfHud::toggleVisible(); };
+        return []() { IRPrefab::PerfHud::State::toggle(); };
     }
 };
 

@@ -11,7 +11,7 @@
 #include <irreden/common/components/component_sim_clock.hpp>
 #include <irreden/common/settings_registry.hpp>
 #include <irreden/common/sim_clock.hpp>
-#include <irreden/render/components/component_settings_menu.hpp>
+#include <irreden/render/settings_menu_state.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/settings_menu_layout.hpp>
 #include <irreden/render/trixel_font.hpp>

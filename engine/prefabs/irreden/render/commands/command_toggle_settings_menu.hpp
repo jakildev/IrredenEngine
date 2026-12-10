@@ -3,13 +3,13 @@
 
 #include <irreden/ir_command.hpp>
 
-#include <irreden/render/components/component_settings_menu.hpp>
+#include <irreden/render/settings_menu_state.hpp>
 
 namespace IRCommand {
 
 template <> struct Command<TOGGLE_SETTINGS_MENU> {
     static auto create() {
-        return []() { IRPrefab::SettingsMenu::toggleOpen(); };
+        return []() { IRPrefab::SettingsMenu::State::toggle(); };
     }
 };
 

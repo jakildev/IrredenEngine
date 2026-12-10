@@ -9,7 +9,7 @@ namespace IRCommand {
 
 template <> struct Command<TOGGLE_HELP_OVERLAY> {
     static auto create() {
-        return []() { IRPrefab::HelpOverlay::toggleVisible(); };
+        return []() { IRPrefab::HelpOverlay::State::toggle(); };
     }
 };
 

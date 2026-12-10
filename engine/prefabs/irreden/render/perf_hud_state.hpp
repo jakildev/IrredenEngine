@@ -1,9 +1,8 @@
 #ifndef PERF_HUD_STATE_H
 #define PERF_HUD_STATE_H
 
-#include <irreden/ir_entity.hpp>
-
 #include <irreden/render/components/component_perf_hud.hpp>
+#include <irreden/render/overlay_state.hpp>
 
 // Accessors for the perf HUD's state singleton, split from the component the
 // same way `help_overlay_state.hpp` splits from
@@ -13,29 +12,23 @@
 // an include cycle.
 namespace IRPrefab::PerfHud {
 
-// Singleton accessor. `singleton<T>()`'s first call is a `createEntity`,
-// which must run on the main thread, so every consumer touches it through
-// `ensureStateSingleton()` from `create()` during pipeline wiring rather than
-// inside a first-frame `beginTick`.
+using State = Overlay::State<IRComponents::C_PerfHudState,
+                             &IRComponents::C_PerfHudState::visible_>;
+
 inline IRComponents::C_PerfHudState &state() {
-    return IREntity::singleton<IRComponents::C_PerfHudState>();
+    return State::state();
 }
 
 inline void ensureStateSingleton() {
-    state();
+    State::ensureStateSingleton();
 }
 
 inline void setVisible(bool visible) {
-    state().visible_ = visible;
-}
-
-inline void toggleVisible() {
-    auto &s = state();
-    s.visible_ = !s.visible_;
+    State::set(visible);
 }
 
 inline bool isVisible() {
-    return state().visible_;
+    return State::get();
 }
 
 // Anchor corner. Setup-time: the system reads it once per frame, so a change
