@@ -112,8 +112,6 @@ struct CliOverrides {
     IRMath::ivec2 depthProbePixel_{0, 0};
 };
 
-enum class FogLosFixture { NONE, ENABLED, DISABLED };
-
 // Profile every frame in the window: update ticks and chunk-bound rebuilds
 // make CPU costs bimodal, so the last inter-frame delta is not a useful mean.
 struct AutoProfileStat {
@@ -249,12 +247,6 @@ struct StaticFixtureState {
 
 struct FogFixtureState {
     bool fogReveal_ = false;
-    bool fogGhostHeavy_ = false;
-    bool fogGhostSighting_ = false;
-    bool fogGhostHeavyHide_ = false;
-    FogLosFixture fogLos_ = FogLosFixture::NONE;
-    bool fogLosUnexplored_ = false;
-    int fogLosProbeFrame_ = 0;
     bool fogWorldPan_ = false;
     bool fogWorldPanPersist_ = false;
     bool fogTeleport_ = false;
@@ -262,10 +254,6 @@ struct FogFixtureState {
     int fogTeleportJumps_ = 0;
     IRPrefab::Fog::WorldFieldStats fogWorldPanTotals_{};
     IRPrefab::Fog::WorldFieldStats fogTeleportSinceJump_{};
-    bool fogTier_ = false;
-    int fogTierFrame_ = 0;
-    bool fogRevealSweep_ = false;
-    int fogSweepFrame_ = 0;
     bool fogRevealSurface_ = false;
     IRSystem::SystemId fogRevealEvalId_ = IRSystem::kNullSystemId;
 };
