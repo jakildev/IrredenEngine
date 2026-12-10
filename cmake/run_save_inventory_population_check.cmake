@@ -19,6 +19,8 @@ get_filename_component(PROJECT_ROOT "${PROJECT_ROOT}" ABSOLUTE)
 
 set(inventory_header
     "${PROJECT_ROOT}/engine/world/include/irreden/world/save_component_inventory.hpp")
+set(consumer_allowlist_file
+    "${PROJECT_ROOT}/cmake/save_inventory_consumer_allowlist.cmake")
 if(NOT EXISTS "${inventory_header}")
     message(FATAL_ERROR
         "Save inventory population check: ${inventory_header} not found. "
@@ -26,11 +28,157 @@ if(NOT EXISTS "${inventory_header}")
         "a clean result with no inventory parsed."
     )
 endif()
+if(NOT EXISTS "${consumer_allowlist_file}")
+    message(FATAL_ERROR
+        "Save inventory consumer census: ${consumer_allowlist_file} not found. "
+        "The shrink-only consumerless baseline is required."
+    )
+endif()
 
 function(ir_strip_cpp_comments input_text output_var)
     set(stripped "${input_text}")
     string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" "" stripped "${stripped}")
     string(REGEX REPLACE "//[^\n]*" "" stripped "${stripped}")
+    set(${output_var} "${stripped}" PARENT_SCOPE)
+endfunction()
+
+function(ir_strip_lua_comments input_text output_var)
+    set(stripped "${input_text}")
+    string(REGEX REPLACE "--\\[\\[([^]]|\\][^]])*\\]\\]" "" stripped "${stripped}")
+    string(REGEX REPLACE "--[^\n]*" "" stripped "${stripped}")
+    set(${output_var} "${stripped}" PARENT_SCOPE)
+endfunction()
+
+# Remove component declarations without hiding later uses in the same header.
+# A character scan is used for definition bodies because CMake regexes cannot
+# balance braces in constructors or inline methods.
+function(ir_strip_component_declarations input_text component source_path output_var)
+    set(remaining "${input_text}")
+    set(stripped "")
+    string(LENGTH "${component}" component_length)
+
+    while(TRUE)
+        string(REGEX MATCH
+            "(struct|class)[ \\t\\r\\n]+${component}([^A-Za-z0-9_]|$)"
+            declaration_match "${remaining}")
+        if(declaration_match STREQUAL "")
+            string(APPEND stripped "${remaining}")
+            break()
+        endif()
+
+        string(FIND "${remaining}" "${declaration_match}" declaration_start)
+        string(FIND "${declaration_match}" "${component}" component_offset)
+        math(EXPR scan_position
+            "${declaration_start} + ${component_offset} + ${component_length}")
+        string(SUBSTRING "${remaining}" 0 ${declaration_start} prefix)
+        string(APPEND stripped "${prefix}")
+
+        string(LENGTH "${remaining}" remaining_length)
+        while(scan_position LESS remaining_length)
+            string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+            if(NOT character MATCHES "[ \\t\\r\\n]")
+                break()
+            endif()
+            math(EXPR scan_position "${scan_position} + 1")
+        endwhile()
+
+        if(scan_position GREATER_EQUAL remaining_length)
+            message(FATAL_ERROR
+                "Save inventory consumer census could not parse ${component} "
+                "declaration in ${source_path}: declaration ends at EOF."
+            )
+        endif()
+
+        string(SUBSTRING "${remaining}" ${scan_position} -1 declaration_tail)
+        if(declaration_tail MATCHES "^final([^A-Za-z0-9_]|$)")
+            math(EXPR scan_position "${scan_position} + 5")
+            while(scan_position LESS remaining_length)
+                string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+                if(NOT character MATCHES "[ \\t\\r\\n]")
+                    break()
+                endif()
+                math(EXPR scan_position "${scan_position} + 1")
+            endwhile()
+        endif()
+
+        string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+        if(NOT character STREQUAL ";" AND
+           NOT character STREQUAL "{" AND
+           NOT character STREQUAL ":")
+            # An elaborated type use (for example, `struct C_Name *value`) is
+            # consumer evidence, not a declaration of C_Name.
+            math(EXPR keep_length "${component_offset} + ${component_length}")
+            string(SUBSTRING "${remaining}" ${declaration_start}
+                ${keep_length} declaration_use)
+            string(APPEND stripped "${declaration_use}")
+            math(EXPR next_position "${declaration_start} + ${keep_length}")
+            string(SUBSTRING "${remaining}" ${next_position} -1 remaining)
+            continue()
+        endif()
+
+        if(character STREQUAL ";")
+            math(EXPR declaration_end "${scan_position} + 1")
+        else()
+            while(scan_position LESS remaining_length)
+                string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+                if(character STREQUAL "{")
+                    break()
+                endif()
+                if(character STREQUAL ";")
+                    message(FATAL_ERROR
+                        "Save inventory consumer census could not find the body of "
+                        "${component} in ${source_path}."
+                    )
+                endif()
+                math(EXPR scan_position "${scan_position} + 1")
+            endwhile()
+            if(scan_position GREATER_EQUAL remaining_length)
+                message(FATAL_ERROR
+                    "Save inventory consumer census could not find the body of "
+                    "${component} in ${source_path}."
+                )
+            endif()
+
+            set(brace_depth 0)
+            while(scan_position LESS remaining_length)
+                string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+                if(character STREQUAL "{")
+                    math(EXPR brace_depth "${brace_depth} + 1")
+                elseif(character STREQUAL "}")
+                    math(EXPR brace_depth "${brace_depth} - 1")
+                    if(brace_depth EQUAL 0)
+                        math(EXPR scan_position "${scan_position} + 1")
+                        break()
+                    endif()
+                endif()
+                math(EXPR scan_position "${scan_position} + 1")
+            endwhile()
+            if(NOT brace_depth EQUAL 0)
+                message(FATAL_ERROR
+                    "Save inventory consumer census found an unbalanced ${component} "
+                    "declaration in ${source_path}."
+                )
+            endif()
+
+            while(scan_position LESS remaining_length)
+                string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+                if(NOT character MATCHES "[ \\t\\r\\n]")
+                    break()
+                endif()
+                math(EXPR scan_position "${scan_position} + 1")
+            endwhile()
+            if(scan_position LESS remaining_length)
+                string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+                if(character STREQUAL ";")
+                    math(EXPR scan_position "${scan_position} + 1")
+                endif()
+            endif()
+            set(declaration_end ${scan_position})
+        endif()
+
+        string(SUBSTRING "${remaining}" ${declaration_end} -1 remaining)
+    endwhile()
+
     set(${output_var} "${stripped}" PARENT_SCOPE)
 endfunction()
 
@@ -110,6 +258,124 @@ if(decision_count EQUAL 0 OR tuple_count EQUAL 0)
     )
 endif()
 
+include("${consumer_allowlist_file}")
+if(NOT DEFINED IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST)
+    message(FATAL_ERROR
+        "Save inventory consumer census: ${consumer_allowlist_file} must set "
+        "IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST."
+    )
+endif()
+
+set(allowlisted_components "")
+foreach(entry IN LISTS IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST)
+    if(NOT entry MATCHES "^(C_[A-Za-z0-9_]+)\\|([^|]+)$")
+        message(FATAL_ERROR
+            "Save inventory consumer census: malformed or reasonless baseline "
+            "entry '${entry}'. Expected C_Name|one-line reason."
+        )
+    endif()
+    set(component "${CMAKE_MATCH_1}")
+    list(FIND allowlisted_components "${component}" duplicate_index)
+    if(NOT duplicate_index EQUAL -1)
+        message(FATAL_ERROR
+            "Save inventory consumer census: duplicate baseline entry for ${component}."
+        )
+    endif()
+    list(APPEND allowlisted_components "${component}")
+endforeach()
+
+execute_process(
+    COMMAND git -C "${PROJECT_ROOT}" ls-files --
+        "*.c" "*.cc" "*.cpp" "*.cxx" "*.h" "*.hpp" "*.hxx" "*.ipp"
+        "*.inl" "*.tpp" "*.inc" "*.ixx" "*.m" "*.mm" "*.lua"
+    RESULT_VARIABLE git_ls_files_result
+    OUTPUT_VARIABLE tracked_source_output
+    ERROR_VARIABLE git_ls_files_error
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+if(NOT git_ls_files_result EQUAL 0)
+    message(FATAL_ERROR
+        "Save inventory consumer census could not enumerate git-tracked sources: "
+        "${git_ls_files_error}"
+    )
+endif()
+string(REPLACE "\r" "" tracked_source_output "${tracked_source_output}")
+string(REPLACE "\n" ";" tracked_source_files "${tracked_source_output}")
+list(FILTER tracked_source_files EXCLUDE REGEX "^$")
+if(NOT tracked_source_files)
+    message(FATAL_ERROR
+        "Save inventory consumer census collected 0 git-tracked C++/Lua files."
+    )
+endif()
+
+set(eligible_source_files "")
+foreach(relative_source IN LISTS tracked_source_files)
+    if(relative_source STREQUAL
+       "engine/world/include/irreden/world/save_component_inventory.hpp" OR
+       relative_source MATCHES "_lua\\.hpp$" OR
+       relative_source MATCHES "(^|/)save_serializers_[^/]*\\.hpp$")
+        continue()
+    endif()
+
+    list(APPEND eligible_source_files "${relative_source}")
+endforeach()
+list(LENGTH eligible_source_files consumer_source_count)
+if(consumer_source_count EQUAL 0)
+    message(FATAL_ERROR
+        "Save inventory consumer census collected 0 eligible tracked sources "
+        "after applying its exclusions."
+    )
+endif()
+
+set(consumerless_components "")
+set(components_with_consumers 0)
+foreach(component IN LISTS live_components)
+    set(has_consumer FALSE)
+    execute_process(
+        COMMAND git -C "${PROJECT_ROOT}" grep -l -w -- "${component}"
+        RESULT_VARIABLE git_grep_result
+        OUTPUT_VARIABLE candidate_source_output
+        ERROR_VARIABLE git_grep_error
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT git_grep_result EQUAL 0 AND NOT git_grep_result EQUAL 1)
+        message(FATAL_ERROR
+            "Save inventory consumer census could not search for ${component}: "
+            "${git_grep_error}"
+        )
+    endif()
+    string(REPLACE "\r" "" candidate_source_output "${candidate_source_output}")
+    string(REPLACE "\n" ";" candidate_source_files "${candidate_source_output}")
+    list(FILTER candidate_source_files EXCLUDE REGEX "^$")
+
+    foreach(source_path IN LISTS candidate_source_files)
+        list(FIND eligible_source_files "${source_path}" eligible_source_index)
+        if(eligible_source_index EQUAL -1)
+            continue()
+        endif()
+
+        file(READ "${PROJECT_ROOT}/${source_path}" source_text)
+        if(source_path MATCHES "\\.lua$")
+            ir_strip_lua_comments("${source_text}" source_text)
+        else()
+            ir_strip_cpp_comments("${source_text}" source_text)
+        endif()
+        ir_strip_component_declarations(
+            "${source_text}" "${component}" "${source_path}" source_without_declarations)
+        if(source_without_declarations MATCHES
+           "(^|[^A-Za-z0-9_])${component}([^A-Za-z0-9_]|$)")
+            set(has_consumer TRUE)
+            break()
+        endif()
+    endforeach()
+
+    if(has_consumer)
+        math(EXPR components_with_consumers "${components_with_consumers} + 1")
+    else()
+        list(APPEND consumerless_components "${component}")
+    endif()
+endforeach()
+
 set(failures "")
 foreach(component IN LISTS live_components)
     list(FIND decision_components "${component}" decision_index)
@@ -129,12 +395,48 @@ foreach(component IN LISTS live_components)
             "\n  remedy: add an IR_SAVE_OPT_IN* or IR_SAVE_OPT_OUT decision + AllEngineComponents "
             "entry in save_component_inventory.hpp.")
     endif()
+
+    list(FIND consumerless_components "${component}" consumerless_index)
+    list(FIND allowlisted_components "${component}" allowlist_index)
+    if(NOT consumerless_index EQUAL -1 AND allowlist_index EQUAL -1)
+        string(APPEND failures
+            "\n${component}: no tracked C++ or Lua consumer"
+            "\n  declared in: ${declaring_header_${component}}"
+            "\n  remedy: add a real consumer or obtain an owner decision before "
+            "adding it to the shrink-only baseline.")
+    endif()
 endforeach()
+
+foreach(component IN LISTS allowlisted_components)
+    list(FIND live_components "${component}" live_index)
+    list(FIND consumerless_components "${component}" consumerless_index)
+    if(live_index EQUAL -1)
+        string(APPEND failures
+            "\n${component}: stale consumerless baseline entry; component was deleted"
+            "\n  remedy: remove its entry from ${consumer_allowlist_file}.")
+    elseif(consumerless_index EQUAL -1)
+        string(APPEND failures
+            "\n${component}: stale consumerless baseline entry; component now has a consumer"
+            "\n  remedy: remove its entry from ${consumer_allowlist_file}.")
+    endif()
+endforeach()
+
+list(LENGTH consumerless_components consumerless_count)
+list(LENGTH allowlisted_components allowlist_count)
 
 message(STATUS
     "Save inventory population check scanned ${live_count} component name(s) "
-    "against ${decision_count} decision(s) and ${tuple_count} tuple entry name(s)."
+    "against ${decision_count} decision(s) and ${tuple_count} tuple entry name(s); "
+    "consumer census found ${components_with_consumers} with tracked consumers and "
+    "${consumerless_count} in the consumerless baseline across "
+    "${consumer_source_count} eligible tracked source file(s)."
 )
+
+if(NOT consumerless_count EQUAL allowlist_count)
+    string(APPEND failures
+        "\nconsumerless baseline size mismatch: measured ${consumerless_count}, "
+        "listed ${allowlist_count}.")
+endif()
 
 if(NOT failures STREQUAL "")
     message(FATAL_ERROR "Save inventory population check failed:${failures}")
