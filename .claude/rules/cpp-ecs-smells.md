@@ -35,6 +35,11 @@ In any system `tick` function:
   the full `getComponent` cost. Fix: resolve once in `beginTick`, cache the
   pointer, read the cache from `tick`/`endTick` — exemplar
   `engine/prefabs/irreden/common/systems/system_modifier_resolve_global.hpp`.
+  The regex cannot see a prefab accessor that wraps the call
+  (`IRPrefab::Layout::getLayout`, `IRPrefab::Widget::defaultTheme`) or one
+  forwarding layer over it (`getNode`); `python3 scripts/fleet/lint_tick_singletons.py`
+  follows those into prefab system `tick`/`endTick` bodies, run by
+  header-checks.yml against a shrink-only baseline (§"Live deviations").
 - **`createEntity` / `setComponent` / `removeComponent` / the manager's
   eager `destroyEntity` mid-iteration** without the deferred variant.
 - **Allocation in the tick body** — `new`, hot `push_back`, `std::string`
@@ -90,3 +95,18 @@ component params), and both fire on an empty archetype — `endTick` indexing
   `[i]`, never `ipairs` (the vendored LuaJIT has no 5.2 compat); a test stub
   for one of these bindings returns userdata too (`newproxy(true)` with
   `__index`/`__len`), not a plain table.
+
+## Live deviations
+
+Wrapper calls in prefab system `tick`/`endTick` bodies, per header with its
+count; `scripts/fleet/lint_tick_singletons_baseline.json` names each site.
+A header may leave this list or lower its count, never join or grow it;
+update both together (`--update-baseline` rewrites the JSON).
+
+- `engine/prefabs/irreden/render/systems/system_help_overlay.hpp`: 1
+- `engine/prefabs/irreden/render/systems/system_layout_compute.hpp`: 1
+- `engine/prefabs/irreden/render/systems/system_perf_hud.hpp`: 1
+- `engine/prefabs/irreden/render/systems/system_widget_input_panel_drag.hpp`: 3
+- `engine/prefabs/irreden/render/systems/system_widget_input_splitter.hpp`: 4
+- `engine/prefabs/irreden/render/systems/system_widget_render_dock_preview.hpp`: 3
+- `engine/prefabs/irreden/render/systems/system_widget_render_splitter.hpp`: 2

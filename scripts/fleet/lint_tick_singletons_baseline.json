@@ -1,0 +1,50 @@
+{
+ "engine/prefabs/irreden/render/systems/system_help_overlay.hpp": {
+  "count": 1,
+  "sites": {
+   "System<HELP_OVERLAY>::endTick -> IRPrefab::Widget::defaultTheme": 1
+  }
+ },
+ "engine/prefabs/irreden/render/systems/system_layout_compute.hpp": {
+  "count": 1,
+  "sites": {
+   "System<LAYOUT_COMPUTE>::tick -> IRPrefab::Layout::getNode": 1
+  }
+ },
+ "engine/prefabs/irreden/render/systems/system_perf_hud.hpp": {
+  "count": 1,
+  "sites": {
+   "System<PERF_HUD>::endTick -> IRPrefab::Widget::defaultTheme": 1
+  }
+ },
+ "engine/prefabs/irreden/render/systems/system_widget_input_panel_drag.hpp": {
+  "count": 3,
+  "sites": {
+   "System<WIDGET_INPUT_PANEL_DRAG>::tick -> IRPrefab::Layout::getDraggedPanelNodeIdx": 1,
+   "System<WIDGET_INPUT_PANEL_DRAG>::tick -> IRPrefab::Layout::isDraggingPanel": 2
+  }
+ },
+ "engine/prefabs/irreden/render/systems/system_widget_input_splitter.hpp": {
+  "count": 4,
+  "sites": {
+   "System<WIDGET_INPUT_SPLITTER>::endTick -> IRPrefab::Layout::isDraggingSplitter": 1,
+   "System<WIDGET_INPUT_SPLITTER>::tick -> IRPrefab::Layout::getLayout": 2,
+   "System<WIDGET_INPUT_SPLITTER>::tick -> IRPrefab::Layout::isDraggingSplitter": 1
+  }
+ },
+ "engine/prefabs/irreden/render/systems/system_widget_render_dock_preview.hpp": {
+  "count": 3,
+  "sites": {
+   "System<WIDGET_RENDER_DOCK_PREVIEW>::endTick -> IRPrefab::Layout::getDragCurrentPos": 1,
+   "System<WIDGET_RENDER_DOCK_PREVIEW>::endTick -> IRPrefab::Layout::getLayout": 1,
+   "System<WIDGET_RENDER_DOCK_PREVIEW>::endTick -> IRPrefab::Layout::isDraggingPanel": 1
+  }
+ },
+ "engine/prefabs/irreden/render/systems/system_widget_render_splitter.hpp": {
+  "count": 2,
+  "sites": {
+   "System<WIDGET_RENDER_SPLITTER>::tick -> IRPrefab::Layout::getLayout": 1,
+   "System<WIDGET_RENDER_SPLITTER>::tick -> IRPrefab::Layout::isDraggingSplitter": 1
+  }
+ }
+}
