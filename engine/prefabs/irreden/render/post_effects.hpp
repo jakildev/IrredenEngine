@@ -114,7 +114,7 @@ inline IRSystem::System<IRSystem::FRAMEBUFFER_POST_EFFECTS> *systemOrNull() {
 inline bool outputPublishedForCurrentRenderTick() {
     const auto *system = systemOrNull();
     return system != nullptr &&
-           system->isPublishedForRenderTick(IRSystem::getEventTickCount(IRTime::Events::RENDER));
+           system->publication_.current(IRSystem::getEventTickCount(IRTime::Events::RENDER));
 }
 
 // The pass's output on a RENDER tick it drew one, else null. Call it after
