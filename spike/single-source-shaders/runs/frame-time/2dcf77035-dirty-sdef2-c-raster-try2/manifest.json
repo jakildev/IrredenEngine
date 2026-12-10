@@ -1,0 +1,266 @@
+{
+  "target": "IRPerfGrid",
+  "matrix": "default",
+  "frames": 300,
+  "demo_args": "",
+  "git_sha": "2dcf77035",
+  "git_dirty": true,
+  "run_name": "2dcf77035-dirty-sdef2-c-raster-try2",
+  "started_at": "2026-12-10T08:22:16Z",
+  "cells": [
+    {
+      "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 1,
+      "sub_mode": "full",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.452,
+        "before_samples": [
+          59.452,
+          59.252,
+          59.875
+        ],
+        "after": 60.832
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=1,sub_mode=position_only,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 1,
+      "sub_mode": "position_only",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=1,sub_mode=position_only,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 60.248,
+        "before_samples": [
+          60.318,
+          60.248,
+          60.119
+        ],
+        "after": 71.108
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=1,sub_mode=none,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 1,
+      "sub_mode": "none",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=1,sub_mode=none,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.318,
+        "before_samples": [
+          59.318,
+          59.023,
+          59.959
+        ],
+        "after": 71.946
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=2,sub_mode=full,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 2,
+      "sub_mode": "full",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=2,sub_mode=full,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.265,
+        "before_samples": [
+          59.433,
+          59.265,
+          59.153
+        ],
+        "after": 71.817
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=2,sub_mode=position_only,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 2,
+      "sub_mode": "position_only",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=2,sub_mode=position_only,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.333,
+        "before_samples": [
+          59.618,
+          59.333,
+          59.054
+        ],
+        "after": 74.411
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=2,sub_mode=none,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 2,
+      "sub_mode": "none",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=2,sub_mode=none,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.322,
+        "before_samples": [
+          59.076,
+          59.419,
+          59.322
+        ],
+        "after": 60.475
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 4,
+      "sub_mode": "full",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.28,
+        "before_samples": [
+          59.28,
+          59.024,
+          59.553
+        ],
+        "after": 72.231
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=4,sub_mode=position_only,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 4,
+      "sub_mode": "position_only",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=4,sub_mode=position_only,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.546,
+        "before_samples": [
+          64.533,
+          59.416,
+          59.546
+        ],
+        "after": 71.455
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=4,sub_mode=none,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 4,
+      "sub_mode": "none",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=4,sub_mode=none,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.384,
+        "before_samples": [
+          59.404,
+          59.384,
+          59.308
+        ],
+        "after": 60.271
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=8,sub_mode=full,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 8,
+      "sub_mode": "full",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=8,sub_mode=full,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 60.887,
+        "before_samples": [
+          61.411,
+          60.887,
+          60.863
+        ],
+        "after": 60.24
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=8,sub_mode=position_only,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 8,
+      "sub_mode": "position_only",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=8,sub_mode=position_only,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.503,
+        "before_samples": [
+          59.482,
+          59.511,
+          59.503
+        ],
+        "after": 71.046
+      }
+    },
+    {
+      "id": "target=IRPerfGrid,zoom=8,sub_mode=none,sub_base=1",
+      "target": "IRPerfGrid",
+      "zoom": 8,
+      "sub_mode": "none",
+      "sub_base": 1,
+      "exit_status": 0,
+      "status": "ok",
+      "report": "target=IRPerfGrid,zoom=8,sub_mode=none,sub_base=1.txt",
+      "load_ref_ms": {
+        "before": 59.468,
+        "before_samples": [
+          59.5,
+          59.43,
+          59.468
+        ],
+        "after": 60.75
+      }
+    }
+  ],
+  "finished_at": "2026-12-10T08:23:42Z",
+  "calibration": {
+    "ref_ms": 60.254,
+    "ref_target_ms": 50,
+    "host_slug": "darwin-arm64-m4-max-m4-max",
+    "host_fingerprint": {
+      "cpu": {
+        "cores": 14,
+        "mhz": 0,
+        "model": "Apple M4 Max",
+        "threads": 14
+      },
+      "gpu": {
+        "model": "Apple M4 Max"
+      },
+      "os": {
+        "distro": "macOS 27.2.1",
+        "kernel": "Darwin 27.2.0"
+      },
+      "ram": {
+        "gb": 36
+      },
+      "slug": "darwin-arm64-m4-max-m4-max"
+    },
+    "math_sha": "31cc83a67dd54e675b94b21393c98fdc1def4425"
+  }
+}

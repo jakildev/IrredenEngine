@@ -1,0 +1,8 @@
+sdef2-base exit 0 
+sdef2-base2 exit 0 
+sdef2-c-stage1 exit 76 QUIET-BREACH 87b85b7f-5c40-403f-a32c-1aa86629f3ba uncovered;
+sdef2-c-stage1-try2 exit 0 
+sdef2-b-stage1 exit 0 
+sdef2-c-raster exit 76 QUIET-BREACH 49aa3b88-de6f-4161-90e1-2ebde7dfaba8 uncovered;QUIET-BREACH 5b5faa88-82a6-4094-acba-48812371ca97 uncovered;
+sdef2-c-raster-try2 exit 0 
+sdef2-b-raster exit 0 

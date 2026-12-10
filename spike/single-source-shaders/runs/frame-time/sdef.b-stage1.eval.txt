@@ -1,0 +1,17 @@
+runs: base=2dcf77035-sdef-base-try3 repeat=2dcf77035-sdef-base2 variant=2dcf77035-dirty-sdef-b-stage1-try2 bound=4%
+| cell | frame avg base / repeat / variant (ms) | repeat | variant | voxelStage1 base / repeat / variant (ms) |
+|---|---|---|---|---|
+| `zoom=1,sub_mode=full` | 10.97 / 10.89 / 11.18 | -0.7% | +1.9% | 0.23 / 0.26 / 0.20 |
+| `zoom=1,sub_mode=none` | 10.85 / 10.93 / 11.18 | +0.7% | +3.0% | 0.24 / 0.20 / 0.17 |
+| `zoom=1,sub_mode=position_only` | 11.05 / 10.75 / 10.92 | -2.7% | -1.2% | 0.24 / 0.26 / 0.31 |
+| `zoom=2,sub_mode=full` | 10.67 / 10.84 / 10.84 | +1.6% | +1.6% | 0.86 / 0.66 / 0.85 |
+| `zoom=2,sub_mode=none` | 11.15 / 11.03 / 10.92 | -1.1% | -2.1% | 0.18 / 0.18 / 0.18 |
+| `zoom=2,sub_mode=position_only` | 10.77 / 10.85 / 10.91 | +0.7% | +1.3% | 0.22 / 0.22 / 0.26 |
+| `zoom=4,sub_mode=full` | 10.76 / 10.73 / 10.74 | -0.3% | -0.2% | 1.55 / 1.50 / 1.70 |
+| `zoom=4,sub_mode=none` | 10.75 / 10.78 / 10.76 | +0.3% | +0.1% | 0.14 / 0.15 / 0.16 |
+| `zoom=4,sub_mode=position_only` | 11.01 / 11.11 / 10.97 | +0.9% | -0.4% | 0.16 / 0.16 / 0.18 |
+| `zoom=8,sub_mode=full` | 13.49 / 13.62 / 13.56 | +1.0% | +0.5% | 3.71 / 3.70 / 3.73 |
+| `zoom=8,sub_mode=none` | 10.90 / 10.71 / 10.81 | -1.7% | -0.8% | 0.13 / 0.12 / 0.12 |
+| `zoom=8,sub_mode=position_only` | 10.74 / 11.00 / 10.85 | +2.4% | +1.0% | 0.13 / 0.12 / 0.15 |
+repeat worst |delta| 2.71% -> reading COUNTS
+variant worst |delta| 3.04% -> INSIDE the bound

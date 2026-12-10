@@ -1,0 +1,292 @@
+=== PROFILE REPORT (300 frames) ===
+Frame time:   avg=9.93ms   p50=9.96ms   p95=11.34ms   p99=11.70ms   min=8.35ms   max=11.74ms
+Steady frame time (first 75 of 300 frames excluded):   avg=9.88ms   p50=9.89ms   p95=11.34ms   p99=11.57ms   min=8.65ms   max=11.72ms
+Update ticks: avg=0.6/frame  max=1
+Entity count: 262342 (64 archetypes)
+
+--- Per-system timing (by pipeline, then total descending) ---
+Pipeline System                                Total(ms)   Avg(ms)   Min(ms)   Max(ms)   Calls   Entities     Walked
+INPUT    InputKeyMouse                              1.05     0.006     0.002     0.012     178      22250      22250
+UPDATE   PropagateTransform                         5.68     0.032     0.014     0.063     178      23496      23496
+UPDATE   FogRevealEval                              1.19     0.007     0.002     0.017     178   46661632          0
+UPDATE   StaticFixtureScript                        1.07     0.006     0.003     0.012     178        712        712
+UPDATE   FogSubjectAdopt                            1.00     0.006     0.002     0.017     178          0          0
+UPDATE   FogRevealEvalGhost                         0.72     0.004     0.001     0.016     178          0          0
+UPDATE   FogRevealEvalCanvasGhost                   0.65     0.004     0.001     0.011     178          0          0
+UPDATE   FogRevealEvalShapeGhost                    0.60     0.003     0.001     0.011     178          0          0
+UPDATE   FogSubjectAdoptShape                       0.57     0.003     0.001     0.012     178          0          0
+UPDATE   FogRevealEvalShape                         0.51     0.003     0.001     0.013     178          0          0
+UPDATE   FogRevealEvalCanvas                        0.42     0.002     0.001     0.005     178          0          0
+UPDATE   FogSubjectExemptCanvas                     0.37     0.002     0.001     0.010     178          0          0
+UPDATE   FogSubjectExempt                           0.32     0.002     0.001     0.003     178          0          0
+UPDATE   FogSubjectAdoptCanvas                      0.31     0.002     0.001     0.009     178          0          0
+UPDATE   ModifierDecay                              0.22     0.001     0.000     0.002     178          0          0
+UPDATE   FogSubjectExemptShape                      0.19     0.001     0.000     0.002     178          0          0
+UPDATE   PeriodicIdle                               0.13     0.001     0.000     0.006     178          0          0
+UPDATE   PeriodicIdlePositionOffset                 0.10     0.001     0.000     0.001     178          0          0
+RENDER   SingleVoxelToCanvasFirst                 240.15     0.800     0.277     1.400     300        300        300
+RENDER   CanvasToFramebuffer                       53.88     0.180     0.068     0.416     300        900        900
+RENDER   ComputeLightVolume                        41.36     0.138     0.032     0.323     300        300        300
+RENDER   BuildLightOcclusionGrid                   33.74     0.112     0.041     0.239     300        300        300
+RENDER   PerfStatsOverlay                          25.55     0.085     0.030     0.203     300        300        300
+RENDER   LightingToTrixel                          22.65     0.076     0.027     0.186     300        300        300
+RENDER   ComputeVoxelAO                            22.14     0.074     0.024     0.165     300        300        300
+RENDER   BakeSunShadowMap                          15.22     0.051     0.015     0.160     300        300        300
+RENDER   TextToTrixel                              14.08     0.047     0.012     0.158     300        300        300
+RENDER   FramebufferToScreen                        6.57     0.022     0.008     0.175     300        300        300
+RENDER   GuiCanvasToScreen                          6.35     0.021     0.004     0.107     300        300        300
+RENDER   ComputeSunShadow                           4.72     0.016     0.006     0.041     300        300        300
+RENDER   FogToTrixel                                4.31     0.014     0.005     0.129     300        300        300
+RENDER   ShapesToTrixel                             4.30     0.014     0.005     0.037     300          0          0
+RENDER   StaticFixtureWatch                         3.47     0.012     0.002     1.578     300       1200       1200
+RENDER   AutoProfile                                1.83     0.006     0.002     0.195     300       1200       1200
+RENDER   ResolvePerAxisScreenDepth                  1.48     0.005     0.002     0.014     300        600        600
+RENDER   UpdateVoxelSetChildren                     1.46     0.005     0.002     0.018     300          0          0
+RENDER   FogLosBuild                                1.43     0.005     0.002     0.013     300        300        300
+RENDER   BuildDistanceHiZ                           1.18     0.004     0.002     0.012     300        600        600
+RENDER   Camera                                     0.97     0.003     0.001     0.011     300        300        300
+RENDER   CameraMousePan                             0.85     0.003     0.001     0.012     300        300        300
+RENDER   CameraKeyDragPan                           0.64     0.002     0.001     0.011     300        300        300
+RENDER   CameraMouseRotate                          0.64     0.002     0.001     0.005     300        300        300
+RENDER   CameraKeyDragRotate                        0.54     0.002     0.001     0.008     300        300        300
+
+--- GPU frame timing ---
+Envelope includes inter-submission gaps; buffer spans include GPU stalls.
+Neither is GPU busy time. commandBuffers counts valid frames only.
+Coverage: supported=1 attempted=300 valid=300 invalid=0 commandBuffers=300
+Metric Avg(ms) Min(ms) Max(ms) Samples
+envelope 8.582 7.615 10.096 300
+commandBufferSpans 8.582 7.615 10.096 300
+
+--- Frame decomposition ---
+Mean over the 300 recorded frames of the Frame time line; the rows add up to the frame mean.
+System rows are a pipeline's summed Total(ms) over those frames. GPU is the commandBufferSpans mean.
+Pacing is the offscreen pacer's sleep. Remainder is the frame mean minus the other rows; a negative remainder means the terms overlap.
+Term         ms/frame     Share
+INPUT           0.003     0.03%
+UPDATE          0.047     0.47%
+RENDER          1.698    17.10%
+GPU             8.582    86.42%
+Pacing          0.000     0.00%
+Remainder      -0.400    -4.03%
+Frame           9.930   100.00%
+
+--- Input latency ---
+End event: gpu-complete
+Stale pick input ticks: 0
+input_to_present runs from the frame's last OS-event poll to the end event; cursor_to_present
+from RENDER's cursor sample; submit_to_present from the frame's last commit.
+frame_start_to_submit is the frame's CPU time, from CPU work's start after frame pacing to that commit.
+Steady frames: 225 (first 75 of 300 excluded) samples=224
+input_to_present_ms: mean=15.077 p99=22.922 max=23.387
+cursor_to_present_ms: mean=10.611 p99=12.870 max=13.235
+frame_start_to_submit_ms: mean=2.253 p99=4.010 max=4.252
+submit_to_present_ms: mean=8.804 p99=10.298 max=10.685
+Frames in flight at frame start: max=1
+Steady frames starting with GPU work in flight: 221/224 (98.66%)
+Mid-frame GPU drains: 0
+pick_age_at_dispatch_ms: mean=19.196 p99=21.607 max=21.648
+End observed by the CPU after the end event: mean=0.137ms max=0.759ms; clock mapping error <= 0.0004ms
+
+--- Render device counters ---
+Supported: 1
+Counter                                       Total   Steady/frame      Max/frame
+bufferPartialWriteAllocations                     0          0.000              0
+bufferPartialWriteAllocatedBytes                  0          0.000              0
+bufferStagedPatches                           11570         38.564             39
+bufferStagedBytes                         501827280    1670427.413        2127144
+bufferFullReplacements                        10170         33.876             37
+bufferMidFrameWaits                               0          0.000              0
+renderPasses                                   1719          5.733              6
+draws                                          3300         11.000             11
+commandBufferErrors                               0          0.000              0
+skippedFrames                                     0          0.000              0
+GPU process allocation: peak=507609088 bytes
+
+--- GPU stage timing ---
+Format: exclusive+window
+Avg/Min/Max(ms) are exclusive time, while the stage's own encoders executed: the stage's cost.
+Window(ms) spans its first encoder's start to its last encoder's end and includes other stages' work; it is not a cost.
+Samples counts invocations with exclusive time; WindowOnly counts invocations with a window only.
+Each row is one sampled invocation per frame, not a frame total for a stage run on several canvases.
+Stage                                  Avg(ms)   Min(ms)   Max(ms) Samples Window(ms) WindowOnly
+canvasClear                              0.189     0.117     0.382     156      0.277          0
+voxelCompact                             0.099     0.076     0.180     158      0.102          0
+voxelSunFaces                            0.964     0.953     1.041     158      0.965          0
+voxelPerAxisStore                        0.107     0.078     0.166     159      1.105          0
+voxelPerAxisOverflow                     1.142     1.114     1.181     162      1.170          0
+voxelPerAxisFinalize                     0.189     0.162     0.968     161      0.193          0
+perAxisCellCompact                       0.094     0.088     0.130     161      0.096          0
+computeVoxelAoPerAxis                    0.036     0.030     0.051     174      0.173          0
+lightingOverflow                         0.032     0.020     0.067     192      0.037          0
+textToTrixel                             0.074     0.057     0.131     203      0.134          0
+buildLightOcclusionGrid                  0.018     0.010     0.061     145      0.030          0
+computeVoxelAO                           0.015     0.012     0.019     174      0.015          0
+bakeSunShadowMap                         0.103     0.098     0.109     176      0.259          0
+computeSunShadow                         0.025     0.009     0.033     178      0.025          0
+computeLightVolume                       0.243     0.218     0.301     180      0.332          0
+lightingToTrixel                         0.013     0.010     0.020     189      0.013          0
+fogToTrixel                              0.011     0.009     0.039     196      0.011          0
+trixelToFb                               0.430     0.024     5.024     216      0.430          0
+perAxisSurfaceFb                         5.082     4.530     6.157     212      5.082          0
+fbToScreen                               0.029     0.028     0.033     219      0.029          0
+Exclusive sum: 8.896 ms; commandBufferSpans: 8.582 ms (103.7%)
+
+--- Voxel cull stats ---
+                        Avg            Max    Samples
+Visible            257097.0         257097        300
+SunFaceAdmit       262144.0         262144        300
+Total              262144.0         262144        300
+AxisEntries        771291.0         771291        300
+Feeder                  0.0              0        300
+Ratio:               0.9807 (unique retained candidates / pool slots; includes separate feeders)
+Feeder ratio: cross-run only — this report's Avg is one config's feeder count, not a total to divide by. Compute pv-on Avg / pv-off Avg from two separate --occlusion-cull on/off invocations of the same scene.
+
+--- Light occlusion chunk stats ---
+                        Avg            Max    Samples
+Visited                 0.0              0        300
+Total                1024.0           1024        300
+StaleVisit              0.0              0        300
+WorldRebuild            0.0              0        300
+
+--- CPU phase timing ---
+Phase                                  Avg(ms)   Max(ms) Samples
+BuildLightOcclusionGrid::Clear           0.018     0.052     300
+BuildLightOcclusionGrid::Refresh         0.000     0.002     300
+BuildLightOcclusionGrid::Visit           0.007     0.018     300
+BuildLightOcclusionGrid::Upload          0.077     0.173     300
+ComputeLightVolume::Clear                0.012     0.033     300
+ComputeLightVolume::Populate             0.105     0.253     300
+ComputeLightVolume::Upload               0.017     0.098     300
+FogWindowGather                          0.004     0.013     600
+bakeSunShadowMap                         0.052     0.161     300
+buildLightOcclusionGrid                  0.114     0.249     300
+computeLightVolume                       0.139     0.326     300
+computeSunShadow                         0.017     0.043     300
+computeVoxelAO                           0.051     0.124     300
+fbToScreen                               0.023     0.181     300
+fogToTrixel                              0.010     0.123     300
+fogWindowGather                          0.004     0.013     600
+guiCanvasToScreen                        0.018     0.101     300
+input                                    0.025     0.069     179
+lightingToTrixel                         0.049     0.148     300
+offscreenPacing                          0.000     0.000     300
+render                                   1.898     3.345     300
+resolvePerAxisScreenDepth                0.006     0.020     300
+shapeEncode                              0.000     0.000     300
+staticDrain                              0.003     0.025     658
+textToTrixel                             0.048     0.161     300
+trixelToFb                               0.065     0.214     600
+ttf_hover_reset                          0.005     0.011     300
+update                                   0.698     1.164     179
+voxelStage1                              0.728     1.276     300
+voxelSunFaces                            0.025     0.111     300
+vs1_clear                                0.034     0.109     300
+vs1_compact                              0.013     0.029     300
+vs1_cull_readback                        0.000     0.003     300
+vs1_pa_cells                             0.030     0.053     300
+vs1_pa_ctrl_readback                     0.001     0.078     300
+vs1_pa_finalize                          0.066     0.217     300
+vs1_pa_overflow                          0.357     0.677     300
+vs1_pa_store                             0.048     0.192     300
+vs1_per_axis                             0.515     0.924     300
+vs1_pos                                  0.000     0.000     300
+
+--- Run witness ---
+Camera yaw: first=20.054deg last=20.054deg travel=0.000deg samples=300
+Camera zoom: first=4.000 last=4.000
+Camera zoom range: min=4.000 max=4.000
+Camera pivot: explicit focus on 0 of 300 frames
+Per-axis overflow rejection: candidates=736875 unsampled=9426 hidden=692867 surviving=34582
+Per-axis overflow census: records=0 owners=0 interior=0 unsampled=0 samples=0
+Per-axis overflow: maxEntries=34582 maxDropped=0 cap=1048576 samples=300
+Voxel record upload bytes: first=0 laterMean=0.0 laterMax=0 frames=300
+Voxel mask upload bytes: first=0 laterMean=0.0 laterMax=0 frames=300
+Per-axis store: maxDropped=0
+
+--- Static residents ---
+Population: static=262144 settling=0 settled=262144
+Transitions: promoted=262144 thawed=2622 resettled=0 restarted=0 held=0 held_by_global=0 refused=0
+Transition cost: promotion_ms_max=420.749 drain_ms_max=421.260
+Position upload: bytes=0 max_frame_bytes=0 frames=0 of 300
+Cull bounds: slots_rebuilt=0 max_frame_slots=0 frames=0 of 300
+Cull bounds camera/full rebuild: slots=0 frames=0 of 300
+Cull writes: notifications=0 frames=0 of 300
+
+--- Frame times (ms, in order) ---
+9.845 9.408 10.539 9.510 10.885 10.333 9.756 10.793 10.370 9.837
+10.321 9.701 10.740 9.987 9.603 8.944 8.347 8.790 8.353 8.721
+8.395 9.163 8.456 9.328 8.577 8.830 11.142 9.807 11.493 9.795
+11.270 11.262 9.693 10.902 10.658 8.533 11.192 10.236 11.182 10.417
+9.830 10.135 10.782 9.782 10.824 9.975 10.915 10.672 10.302 10.625
+11.113 9.609 11.221 11.206 9.931 11.738 9.684 11.466 10.568 9.624
+10.796 10.452 9.916 10.811 9.408 10.332 9.706 9.270 9.920 9.105
+10.356 10.340 9.236 10.389 10.170 10.477 10.965 10.100 10.727 10.761
+9.961 11.455 10.070 11.507 10.548 10.002 10.652 10.077 10.287 10.681
+10.474 10.667 10.808 9.483 11.057 10.188 10.059 10.209 10.061 10.692
+10.934 9.785 11.413 10.240 10.016 10.768 9.885 11.208 11.139 9.640
+11.699 10.478 9.725 10.892 10.930 9.601 10.189 10.313 10.217 10.383
+9.589 10.422 9.277 10.765 10.189 9.502 10.129 9.483 10.941 10.304
+10.017 10.822 10.867 9.443 11.050 9.491 11.338 10.089 9.958 10.466
+11.483 9.330 11.262 9.622 11.019 9.977 9.158 9.351 9.143 10.166
+10.186 10.218 10.377 10.831 10.236 9.932 9.594 10.535 9.703 11.553
+10.516 9.837 10.224 10.092 9.416 10.095 9.403 10.043 10.437 10.428
+11.084 9.694 11.363 10.241 9.730 10.461 10.195 9.787 10.093 9.748
+10.677 10.253 10.284 10.244 10.431 10.012 11.724 9.514 11.440 10.113
+9.887 10.372 9.626 10.641 9.625 9.002 9.974 8.970 9.803 9.958
+10.050 9.874 9.630 10.243 10.216 10.266 10.699 9.702 11.573 10.360
+9.857 10.623 9.960 10.772 10.567 10.021 10.094 11.423 10.182 11.111
+9.869 11.068 9.719 9.319 9.984 8.879 10.259 9.170 9.530 9.274
+8.848 9.365 8.818 9.212 9.004 8.800 9.284 8.828 9.227 8.825
+9.381 9.073 9.170 8.658 9.192 8.775 9.086 8.953 8.787 9.586
+8.827 8.992 8.852 9.973 8.933 9.100 8.829 9.038 9.289 8.717
+9.203 8.933 9.151 9.018 9.151 9.257 9.308 9.110 9.285 9.060
+8.826 9.205 8.936 9.111 8.849 9.041 8.864 8.982 8.777 9.049
+9.238 8.649 9.202 8.937 9.218 8.863 9.139 9.074 9.247 8.910
+9.232 8.989 9.282 9.022 8.747 9.502 8.981 9.361 9.048 9.398
+
+--- Update ticks (per frame, in order) ---
+1 0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 0 1 0 1 0 1 0 1 0 1 1 0 1 0
+1 1 0 1 1 0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 1 0 1 1 0 1 0 1 1 0
+1 1 0 1 0 1 1 0 1 0 1 1 0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 1 0 1
+0 1 1 0 1 1 0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 1 0 1 1 0 1 0 1 1
+0 1 0 1 1 0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 0 1
+1 0 1 0 1 1 0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 0 1 1 0 1 1 0 1 0
+1 1 0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 0 1 0 1 1 0 1 0 1 1 0 1 1
+0 1 0 1 1 0 1 1 0 1 0 1 1 0 1 0 1 1 0 1 0 1 0 1 1 0 1 0 1 0
+1 0 1 0 1 0 1 1 0 1 0 1 0 1 0 1 0 1 1 0 1 0 1 0 1 0 1 0 1 1
+0 1 0 1 0 1 0 1 0 1 1 0 1 0 1 0 1 0 1 0 1 0 1 1 0 1 0 1 0 1
+
+--- Input to present (ms, in order; - = no end) ---
+- 12.402 20.659 12.823 11.443 21.482 13.607 10.827 22.116 11.379
+21.399 12.849 10.883 21.065 9.508 18.588 9.215 18.298 9.212 18.672
+9.861 19.275 9.997 18.958 9.143 12.964 21.198 13.159 21.342 12.861
+12.674 21.584 12.526 11.644 20.225 13.795 22.282 13.245 11.110 22.168
+10.775 12.762 21.256 13.019 21.455 12.568 11.533 23.303 11.041 13.077
+21.690 12.934 13.359 21.808 13.861 22.214 13.493 11.977 22.418 12.644
+12.765 21.218 12.448 20.977 12.387 10.830 20.518 11.339 20.242 11.607
+11.841 20.447 12.771 21.013 12.608 11.906 22.533 11.726 12.905 21.262
+13.695 22.273 13.475 11.439 21.752 12.866 10.951 23.387 11.213 22.922
+11.942 12.546 20.793 13.478 10.611 22.856 10.933 22.773 11.337 12.989
+21.033 13.660 11.047 22.217 12.448 21.493 12.987 12.944 21.769 13.492
+11.443 21.330 12.724 12.672 21.610 13.067 21.191 13.015 11.354 21.670
+11.634 21.140 12.892 11.027 21.163 11.697 20.839 13.585 11.455 21.883
+12.250 12.594 21.132 12.887 21.005 13.578 10.654 22.328 10.941 13.265
+21.255 13.415 21.202 13.237 11.016 21.094 10.176 21.258 11.097 12.801
+21.385 13.475 21.752 12.256 10.508 20.620 12.385 20.496 13.242 11.673
+21.497 12.028 10.785 21.320 10.232 21.810 10.612 13.083 22.137 12.840
+21.393 13.294 11.036 21.615 11.430 12.180 20.418 11.961 20.357 12.227
+11.251 22.556 11.010 22.735 10.425 13.403 21.492 13.759 11.043 21.626
+11.931 21.208 12.641 10.217 19.927 11.296 19.553 12.043 20.783 11.251
+10.873 20.773 11.321 21.825 11.667 12.615 20.879 13.895 11.228 21.754
+12.500 21.252 12.770 11.746 23.058 10.928 13.795 22.382 13.219 21.944
+13.084 10.084 20.606 10.701 20.962 11.191 10.736 18.637 10.085 18.317
+10.165 18.266 10.070 9.397 18.387 10.149 18.557 10.074 18.304 10.423
+18.782 9.805 17.893 9.951 18.230 9.862 9.190 19.351 9.756 19.394
+8.954 19.768 10.135 19.802 9.067 18.716 8.957 9.887 18.154 10.089
+17.875 10.200 18.335 10.367 18.781 10.340 18.580 10.244 9.199 19.036
+9.384 19.098 9.250 18.773 8.990 18.757 9.288 18.770 9.151 9.773
+17.872 10.074 18.780 10.026 18.385 10.116 18.250 10.026 18.396 10.104
+18.349 10.210 8.912 19.231 9.669 19.299 9.790 19.395 9.383
+
+=== END REPORT ===

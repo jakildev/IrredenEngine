@@ -1,0 +1,10 @@
+sdef-base exit 76 QUIET-BREACH 5b3b97fd-d8db-4626-9698-994debcc9183 busy;QUIET-BREACH 5b3b97fd-d8db-4626-9698-994debcc9183 uncovered;
+sdef-base-try2 exit 76 QUIET-BREACH 5b5faa88-82a6-4094-acba-48812371ca97 uncovered;
+sdef-base-try3 exit 0 
+sdef-base2 exit 0 
+sdef-c-stage1 exit 0 
+sdef-b-stage1 exit 76 QUIET-BREACH 87b85b7f-5c40-403f-a32c-1aa86629f3ba uncovered;
+sdef-b-stage1-try2 exit 0 
+sdef-c-raster exit 0 
+sdef-b-raster exit 76 QUIET-BREACH 5b5faa88-82a6-4094-acba-48812371ca97 uncovered;
+sdef-b-raster-try2 exit 0 

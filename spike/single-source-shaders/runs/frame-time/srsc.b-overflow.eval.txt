@@ -1,0 +1,17 @@
+runs: base=2dcf77035-srsc-base repeat=2dcf77035-srsc-base2 variant=2dcf77035-dirty-srsc-b-overflow bound=4%
+| cell | frame avg base / repeat / variant (ms) | repeat | variant | lightingToTrixel base / repeat / variant (ms) |
+|---|---|---|---|---|
+| `zoom=1,sub_mode=full` | 9.13 / 9.02 / 9.24 | -1.2% | +1.2% | 0.01 / 0.01 / 0.01 |
+| `zoom=1,sub_mode=none` | 8.54 / 8.86 / 8.96 | +3.7% | +4.9% | 0.02 / 0.01 / 0.01 |
+| `zoom=1,sub_mode=position_only` | 8.59 / 9.04 / 8.82 | +5.2% | +2.7% | 0.02 / 0.01 / 0.01 |
+| `zoom=2,sub_mode=full` | 9.27 / 9.18 / 9.38 | -1.0% | +1.2% | 0.01 / 0.01 / 0.01 |
+| `zoom=2,sub_mode=none` | 8.73 / 9.42 / 9.03 | +7.9% | +3.4% | 0.02 / 0.01 / 0.01 |
+| `zoom=2,sub_mode=position_only` | 9.23 / 8.87 / 9.25 | -3.9% | +0.2% | 0.01 / 0.02 / 0.01 |
+| `zoom=4,sub_mode=full` | 9.85 / 10.25 / 9.59 | +4.1% | -2.6% | 0.01 / 0.01 / 0.02 |
+| `zoom=4,sub_mode=none` | 10.14 / 9.93 / 10.25 | -2.1% | +1.1% | 0.01 / 0.01 / 0.01 |
+| `zoom=4,sub_mode=position_only` | 10.28 / 9.92 / 10.17 | -3.5% | -1.1% | 0.01 / 0.01 / 0.01 |
+| `zoom=8,sub_mode=full` | 9.52 / 9.36 / 9.45 | -1.7% | -0.7% | 0.01 / 0.01 / 0.01 |
+| `zoom=8,sub_mode=none` | 9.01 / 9.62 / 9.61 | +6.8% | +6.7% | 0.02 / 0.01 / 0.01 |
+| `zoom=8,sub_mode=position_only` | 9.15 / 9.58 / 9.59 | +4.7% | +4.8% | 0.01 / 0.01 / 0.01 |
+repeat worst |delta| 7.90% -> reading NOT MEASURED (repeat outside the bound)
+variant worst |delta| 6.66% (not graded)

@@ -1,0 +1,9 @@
+GPU sub-stage avg ms per sampled invocation, summed over the 12 matrix cells of each rotated run
+2dcf77035-dirty-srot2-b-compact lightingOverflow=0.508 perAxisCellCompact=1.285
+2dcf77035-dirty-srot2-c-compact lightingOverflow=0.507 perAxisCellCompact=1.282
+2dcf77035-dirty-srot3-b-overflow lightingOverflow=0.505 perAxisCellCompact=1.285
+2dcf77035-dirty-srot3-c-overflow lightingOverflow=0.519 perAxisCellCompact=1.276
+2dcf77035-srot2-base lightingOverflow=0.503 perAxisCellCompact=1.274
+2dcf77035-srot2-base2 lightingOverflow=0.503 perAxisCellCompact=1.273
+2dcf77035-srot3-base lightingOverflow=0.503 perAxisCellCompact=1.276
+2dcf77035-srot3-base2 lightingOverflow=0.502 perAxisCellCompact=1.276

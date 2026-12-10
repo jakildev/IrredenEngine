@@ -1,0 +1,17 @@
+runs: base=2dcf77035-srot3-base repeat=2dcf77035-srot3-base2 variant=2dcf77035-dirty-srot3-b-overflow bound=4%
+| cell | frame avg base / repeat / variant (ms) | repeat | variant | lightingToTrixel base / repeat / variant (ms) |
+|---|---|---|---|---|
+| `zoom=1,sub_mode=full` | 14.36 / 14.65 / 14.62 | +2.0% | +1.8% | 0.02 / 0.02 / 0.02 |
+| `zoom=1,sub_mode=none` | 14.48 / 14.61 / 14.49 | +0.9% | +0.1% | 0.02 / 0.02 / 0.02 |
+| `zoom=1,sub_mode=position_only` | 14.40 / 14.44 / 14.64 | +0.3% | +1.7% | 0.02 / 0.02 / 0.02 |
+| `zoom=2,sub_mode=full` | 13.73 / 13.79 / 13.77 | +0.4% | +0.3% | 0.02 / 0.02 / 0.02 |
+| `zoom=2,sub_mode=none` | 13.85 / 13.86 / 13.95 | +0.1% | +0.7% | 0.02 / 0.02 / 0.02 |
+| `zoom=2,sub_mode=position_only` | 13.99 / 13.98 / 13.99 | -0.1% | +0.0% | 0.02 / 0.02 / 0.02 |
+| `zoom=4,sub_mode=full` | 14.37 / 14.14 / 14.08 | -1.6% | -2.0% | 0.02 / 0.02 / 0.02 |
+| `zoom=4,sub_mode=none` | 14.28 / 14.22 / 14.32 | -0.4% | +0.3% | 0.02 / 0.02 / 0.02 |
+| `zoom=4,sub_mode=position_only` | 14.27 / 14.28 / 14.25 | +0.1% | -0.1% | 0.02 / 0.02 / 0.02 |
+| `zoom=8,sub_mode=full` | 12.70 / 12.68 / 12.81 | -0.2% | +0.9% | 0.02 / 0.02 / 0.02 |
+| `zoom=8,sub_mode=none` | 12.97 / 12.91 / 12.90 | -0.5% | -0.5% | 0.02 / 0.02 / 0.02 |
+| `zoom=8,sub_mode=position_only` | 12.79 / 12.85 / 12.91 | +0.5% | +0.9% | 0.02 / 0.02 / 0.02 |
+repeat worst |delta| 2.02% -> reading COUNTS
+variant worst |delta| 2.02% -> INSIDE the bound

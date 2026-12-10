@@ -1,0 +1,4 @@
+srot3-base exit 0 
+srot3-base2 exit 0 
+srot3-c-overflow exit 0 
+srot3-b-overflow exit 0 

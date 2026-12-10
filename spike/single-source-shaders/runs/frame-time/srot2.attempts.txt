@@ -1,0 +1,4 @@
+srot2-base exit 0 
+srot2-base2 exit 0 
+srot2-c-compact exit 0 
+srot2-b-compact exit 0 

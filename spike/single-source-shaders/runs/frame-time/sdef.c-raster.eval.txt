@@ -1,0 +1,17 @@
+runs: base=2dcf77035-sdef-base-try3 repeat=2dcf77035-sdef-base2 variant=2dcf77035-dirty-sdef-c-raster bound=4%
+| cell | frame avg base / repeat / variant (ms) | repeat | variant | fbToScreen base / repeat / variant (ms) |
+|---|---|---|---|---|
+| `zoom=1,sub_mode=full` | 10.97 / 10.89 / 10.80 | -0.7% | -1.5% | 0.06 / 0.07 / 0.07 |
+| `zoom=1,sub_mode=none` | 10.85 / 10.93 / 10.90 | +0.7% | +0.5% | 0.06 / 0.06 / 0.07 |
+| `zoom=1,sub_mode=position_only` | 11.05 / 10.75 / 10.71 | -2.7% | -3.1% | 0.07 / 0.07 / 0.07 |
+| `zoom=2,sub_mode=full` | 10.67 / 10.84 / 10.72 | +1.6% | +0.5% | 0.06 / 0.05 / 0.05 |
+| `zoom=2,sub_mode=none` | 11.15 / 11.03 / 10.70 | -1.1% | -4.0% | 0.05 / 0.06 / 0.06 |
+| `zoom=2,sub_mode=position_only` | 10.77 / 10.85 / 11.12 | +0.7% | +3.2% | 0.06 / 0.06 / 0.05 |
+| `zoom=4,sub_mode=full` | 10.76 / 10.73 / 10.74 | -0.3% | -0.2% | 0.03 / 0.03 / 0.03 |
+| `zoom=4,sub_mode=none` | 10.75 / 10.78 / 10.87 | +0.3% | +1.1% | 0.04 / 0.05 / 0.05 |
+| `zoom=4,sub_mode=position_only` | 11.01 / 11.11 / 10.81 | +0.9% | -1.8% | 0.04 / 0.04 / 0.05 |
+| `zoom=8,sub_mode=full` | 13.49 / 13.62 / 13.58 | +1.0% | +0.7% | 0.03 / 0.03 / 0.03 |
+| `zoom=8,sub_mode=none` | 10.90 / 10.71 / 11.02 | -1.7% | +1.1% | 0.05 / 0.05 / 0.05 |
+| `zoom=8,sub_mode=position_only` | 10.74 / 11.00 / 10.87 | +2.4% | +1.2% | 0.05 / 0.05 / 0.05 |
+repeat worst |delta| 2.71% -> reading COUNTS
+variant worst |delta| 4.04% -> OUTSIDE the bound
