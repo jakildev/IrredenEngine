@@ -182,6 +182,5 @@ an optional editor/animation key; vector order remains authoritative.
 ## Deprecated
 
 - Replace `C_JointHierarchy` with `C_Skeleton` plus joint entities.
-- Replace `C_VoxelPool::markChunkWorldBoundsDirty()` and `markChunkBoundsDirty()` with
-  `markCullBoundsDirty(start, count)`. Forwarders invalidate both caches over the full
-  allocated prefix; out-of-tree callers should migrate to the range form.
+<!-- lint: ref-ok C_VoxelPool::getPositionGlobalsBasePtr() -- Removed API kept as a one-release migration note. --> <!-- lint: ref-ok markChunkWorldBoundsDirty() -- Removed API kept as a one-release migration note. --> <!-- lint: ref-ok markChunkBoundsDirty() -- Removed API kept as a one-release migration note. -->
+- For one release after #3293's grace period, `C_VoxelPool::getPositionGlobalsBasePtr()` is removed in favor of capturing `VoxelPoolAllocation::startIndex_` at `allocateVoxels` time; `markChunkWorldBoundsDirty()` and `markChunkBoundsDirty()` are removed in favor of `markCullBoundsDirty(start, count)`.
