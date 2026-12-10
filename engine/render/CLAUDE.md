@@ -56,9 +56,9 @@ Changes without a visual effect need no captures.
   `functionUsesImageAtomicScratch` must exactly match kernels whose resolved
   source declares an atomic parameter at `kMetalImageAtomicScratchSlot`.
   Header conventions validate both registries.
-- Metal AOT compilation treats top-level kernel wrappers as translation units.
-  Include fragments must use the excluded `*_body.metal` or `ir_*.metal`
-  naming forms. The opt-in metallib has no runtime consumer.
+- Top-level kernel wrappers are the translation units. Include fragments must
+  use the excluded `*_body.metal` or `ir_*.metal` naming forms. Metal shaders
+  compile from source at runtime.
 
 ### Metal negates clip `position.y`; GL does not
 
