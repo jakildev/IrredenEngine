@@ -11,7 +11,8 @@ namespace IRScript {
 /// Registers the math usertypes, enums and text-align tables every Lua
 /// creation needs before it can spawn anything: `Color`, `vec2`, `vec3`
 /// (with `+` / `-`), `vec4`, `ivec2`, `ivec3`, `IREasingFunction`, `MidiNote`,
-/// `TextAlignH` and `TextAlignV`. Call it first in a creation's binding setup.
+/// `TextAlignH` and `TextAlignV`, plus `IRMath.ease`. Call it first in a
+/// creation's binding setup.
 /// Idempotent per `LuaScript`: a repeat call returns before touching the state.
 inline void registerStandardBindings(LuaScript &script) {
     using namespace IRMath;
@@ -105,6 +106,27 @@ inline void registerStandardBindings(LuaScript &script) {
          {"BOUNCE_EASE_OUT", kBounceEaseOut},
          {"BOUNCE_EASE_IN_OUT", kBounceEaseInOut}}
     );
+    script.lua()["IRMath"]["ease"] = [](const sol::object &curve, float t) {
+        if (curve.get_type() != sol::type::number) {
+            throw sol::error{"IRMath.ease: expected an IREasingFunction member"};
+        }
+
+        const lua_Number number = curve.as<lua_Number>();
+        const lua_Integer value = curve.as<lua_Integer>();
+        if (static_cast<lua_Number>(value) != number ||
+            value < static_cast<lua_Integer>(kLinearInterpolation) ||
+            value > static_cast<lua_Integer>(kBounceEaseInOut)) {
+            throw sol::error{"IRMath.ease: expected an IREasingFunction member"};
+        }
+
+        const auto easing = kEasingFunctions.find(static_cast<IREasingFunctions>(value));
+        if (easing == kEasingFunctions.end()) {
+            throw sol::error{"IRMath.ease: IREasingFunction member has no curve"};
+        }
+
+        // Values outside [0, 1] follow the C++ curve unchanged; elastic and back curves overshoot.
+        return easing->second(t);
+    };
 
     script.registerEnum<IRMidiNote>(
         "MidiNote",

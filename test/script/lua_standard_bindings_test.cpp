@@ -107,4 +107,48 @@ TEST(LuaStandardBindingsTest, EnumsAndTextAlignTablesAreReadable) {
     EXPECT_EQ(runLua<int>(lua, "return TextAlignV.BOTTOM"), 2);
 }
 
+TEST(LuaStandardBindingsTest, EaseUsesEveryRegisteredCurve) {
+    IRScript::LuaScript script;
+    IRScript::registerStandardBindings(script);
+    sol::state &lua = script.lua();
+    sol::table members = runLua<sol::table>(lua, "return getmetatable(IREasingFunction).__index");
+    sol::protected_function ease = lua["IRMath"]["ease"];
+    constexpr float kInputs[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+    std::size_t memberCount = 0;
+
+    for (const auto &entry : members) {
+        const auto member = static_cast<IRMath::IREasingFunctions>(entry.second.as<lua_Integer>());
+        const auto expectedCurve = IRMath::kEasingFunctions.find(member);
+        ASSERT_NE(expectedCurve, IRMath::kEasingFunctions.end());
+
+        for (const float t : kInputs) {
+            sol::protected_function_result result = ease(entry.second, t);
+            ASSERT_TRUE(result.valid());
+            EXPECT_EQ(result.get<float>(), expectedCurve->second(t));
+        }
+        ++memberCount;
+    }
+
+    EXPECT_GT(memberCount, 0u);
+    EXPECT_EQ(memberCount, IRMath::kEasingFunctions.size());
+}
+
+TEST(LuaStandardBindingsTest, EaseRejectsNonMembers) {
+    IRScript::LuaScript script;
+    IRScript::registerStandardBindings(script);
+    sol::state &lua = script.lua();
+
+    for (const char *chunk : {
+             "return IRMath.ease(-1, 0.5)",
+             "return IRMath.ease(31, 0.5)",
+             "return IRMath.ease(0.5, 0.5)",
+             "return IRMath.ease('LINEAR_INTERPOLATION', 0.5)",
+         }) {
+        sol::protected_function_result result = lua.safe_script(chunk, &sol::script_pass_on_error);
+        ASSERT_FALSE(result.valid()) << chunk;
+        const std::string message = sol::error{result}.what();
+        EXPECT_NE(message.find("IRMath.ease"), std::string::npos);
+    }
+}
+
 } // namespace
