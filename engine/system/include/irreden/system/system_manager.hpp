@@ -257,6 +257,19 @@ class SystemManager {
         Archetype readOnly = {}
     );
 
+    /// A system with no component pack: `beginTick` and `endTick` run once
+    /// per dispatch and no archetype node is matched, so they run whether
+    /// or not any entity exists. It declares no component access and is
+    /// `MAIN_THREAD`, because its closures can touch anything; the group
+    /// validator keeps it out of multi-system groups.
+    SystemId createFrameSystem(
+        std::string name, std::function<void()> beginTick, std::function<void()> endTick
+    );
+
+    bool isFrameSystem(SystemId system) const {
+        return system < m_ticks.size() && m_ticks[system].frame_;
+    }
+
     /// Replace the per-archetype tick body of an existing system in place.
     /// The system's `SystemId`, archetype filter, exclude archetype,
     /// `SystemParams`, and any pipeline registrations are unchanged —
