@@ -95,3 +95,6 @@ jobs:
             exit 1
           fi
           python3 scripts/render-sprite-orientation-metric.py "${captures[@]}"
+
+      - name: Build all targets (temporary, #5409)
+        run: cmake --build build --parallel 4
