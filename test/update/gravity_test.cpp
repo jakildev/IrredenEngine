@@ -8,11 +8,13 @@
 
 #include <irreden/update/components/component_gravity_3d.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
+#include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/update/systems/system_gravity.hpp>
 
 namespace {
 
 using IRComponents::C_Gravity3D;
+using IRComponents::C_HasGravity;
 using IRComponents::C_Velocity3D;
 using IREntity::EntityId;
 using IRMath::vec3;
@@ -28,7 +30,7 @@ class Gravity3DTest : public testing::Test {
     }
 
     static EntityId makeVelocityEntity() {
-        return IREntity::createEntity(C_Velocity3D{});
+        return IREntity::createEntity(C_Velocity3D{}, C_HasGravity{});
     }
 
     void tick() {
@@ -61,6 +63,16 @@ TEST_F(Gravity3DTest, ConfiguredSingletonDrivesTheNextUpdateTick) {
 
     const vec3 expected = gravity.getVector() * vec3(IRTime::deltaTime(IRTime::UPDATE));
     EXPECT_EQ(velocity(entity), expected);
+}
+
+TEST_F(Gravity3DTest, VelocityWithoutGravityTagRemainsUnchanged) {
+    C_Gravity3D &gravity = IREntity::singleton<C_Gravity3D>();
+    gravity.setMagnitude(42.0f);
+    const EntityId entity = IREntity::createEntity(C_Velocity3D{});
+
+    tick();
+
+    EXPECT_EQ(velocity(entity), vec3(0.0f));
 }
 
 TEST_F(Gravity3DTest, ConfiguredSingletonSurvivesGameplayReset) {

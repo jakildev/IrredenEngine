@@ -7,6 +7,7 @@
 
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/components/component_gravity_3d.hpp>
+#include <irreden/common/components/component_tags_all.hpp>
 
 using namespace IRComponents;
 
@@ -30,7 +31,9 @@ template <> struct System<GRAVITY_3D> {
 
     static SystemId create() {
         IREntity::singleton<C_Gravity3D>();
-        return registerSystem<GRAVITY_3D, C_Velocity3D>("Gravity3D");
+        const SystemId system = registerSystem<GRAVITY_3D, C_Velocity3D>("Gravity3D");
+        addSystemTag<C_HasGravity>(system);
+        return system;
     }
 };
 
