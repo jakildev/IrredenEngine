@@ -65,6 +65,7 @@ int main(int argc, char **argv) {
     g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     initSystems();
     IREngine::runScript("commands.lua");
+    IREngine::runScript("main.lua");
     IREngine::gameLoop();
 
     return 0;
