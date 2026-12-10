@@ -222,9 +222,8 @@ bool InputManager::checkGamepadButton(
 
 ButtonStatuses InputManager::getGamepadButtonStatus(GamepadButtons button, int irGamepadId) const {
     IR_ASSERT(
-        irGamepadId >= 0 && irGamepadId < static_cast<int>(m_gamepadsConnected.size()) &&
-            m_gamepadsConnected[irGamepadId],
-        "Gamepad {} not connected",
+        irGamepadId >= 0 && irGamepadId < static_cast<int>(m_gamepadsConnected.size()),
+        "Gamepad {} has no state",
         irGamepadId
     );
     return currentEventState().gamepadButtonStates_[irGamepadId][button];
@@ -232,9 +231,8 @@ ButtonStatuses InputManager::getGamepadButtonStatus(GamepadButtons button, int i
 
 float InputManager::getGamepadAxis(GamepadAxes axis, int irGamepadId) const {
     IR_ASSERT(
-        irGamepadId >= 0 && irGamepadId < static_cast<int>(m_gamepadsConnected.size()) &&
-            m_gamepadsConnected[irGamepadId],
-        "Gamepad {} not connected",
+        irGamepadId >= 0 && irGamepadId < static_cast<int>(m_gamepadsConnected.size()),
+        "Gamepad {} has no state",
         irGamepadId
     );
     return currentEventState().gamepadAxes_[irGamepadId][axis];
@@ -283,6 +281,34 @@ void InputManager::setGamepadAxis(int gamepadId, GamepadAxes axis, float value) 
     }
 }
 
+void InputManager::applyGamepadPollResult(
+    int gamepadId, const detail::GamepadPollDiff &diff, bool succeeded
+) {
+    for (int button = 0; button < kNumGamepadButtons; ++button) {
+        if (diff.pressed_[button]) {
+            applyGamepadButtonEvent(
+                gamepadId,
+                static_cast<GamepadButtons>(button),
+                ButtonStatuses::PRESSED
+            );
+        }
+        if (diff.released_[button]) {
+            applyGamepadButtonEvent(
+                gamepadId,
+                static_cast<GamepadButtons>(button),
+                ButtonStatuses::RELEASED
+            );
+        }
+    }
+    for (int axis = 0; axis < kNumGamepadAxes; ++axis) {
+        setGamepadAxis(gamepadId, static_cast<GamepadAxes>(axis), diff.axes_[axis]);
+    }
+    m_polledGamepadButtons[gamepadId] = diff.down_;
+    if (!succeeded) {
+        m_gamepadsConnected[gamepadId] = false;
+    }
+}
+
 void InputManager::resizeGamepadStorage(int numGamepads) {
     if (numGamepads <= static_cast<int>(m_gamepadsConnected.size())) {
         return;
@@ -304,33 +330,7 @@ void InputManager::pollGamepads() {
             IRWindow::getWindow().tryGetGamepadState(m_gamepadJoystickIds[gamepad], state);
         const detail::GamepadPollDiff diff =
             detail::diffGamepadPoll(m_polledGamepadButtons[gamepad], state, succeeded);
-        for (int button = 0; button < kNumGamepadButtons; ++button) {
-            if (diff.pressed_[button]) {
-                applyGamepadButtonEvent(
-                    static_cast<int>(gamepad),
-                    static_cast<GamepadButtons>(button),
-                    ButtonStatuses::PRESSED
-                );
-            }
-            if (diff.released_[button]) {
-                applyGamepadButtonEvent(
-                    static_cast<int>(gamepad),
-                    static_cast<GamepadButtons>(button),
-                    ButtonStatuses::RELEASED
-                );
-            }
-        }
-        for (int axis = 0; axis < kNumGamepadAxes; ++axis) {
-            setGamepadAxis(
-                static_cast<int>(gamepad),
-                static_cast<GamepadAxes>(axis),
-                diff.axes_[axis]
-            );
-        }
-        m_polledGamepadButtons[gamepad] = diff.down_;
-        if (!succeeded) {
-            m_gamepadsConnected[gamepad] = false;
-        }
+        applyGamepadPollResult(static_cast<int>(gamepad), diff, succeeded);
     }
 }
 

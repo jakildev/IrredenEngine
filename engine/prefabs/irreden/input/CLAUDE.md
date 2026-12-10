@@ -151,4 +151,4 @@ and falls through to the next priority tier.
 
 | Surface | Replacement | Migration | Tracking |
 |---|---|---|---|
-| `INPUT_GAMEPAD` | `InputManager` polling | Delete the system registration and include. Code that named the retired gamepad components or joystick prefab uses `IRInput::checkGamepadButton` / `getGamepadAxis`. | #5522 |
+| `INPUT_GAMEPAD` | `InputManager` polling | Delete the C++ `createSystem<IRSystem::INPUT_GAMEPAD>()` or Lua `IRSystem.systemId(SystemName.INPUT_GAMEPAD)` registration and its include. Code that named the retired gamepad components or joystick prefab uses `IRInput::checkGamepadButton` / `getGamepadAxis`. | #5522 |

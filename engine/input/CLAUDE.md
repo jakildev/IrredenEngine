@@ -81,11 +81,13 @@ Acceptance tests: `test/script/lua_input_bindings_test.cpp`,
 
 - `checkGamepadButton(button, status, irGamepadId = 0)` — is this gamepad button in
   this state? Uses `GamepadButtons` enum (A/B/X/Y, bumpers, triggers-as-buttons,
-  D-pad, thumbsticks, Back/Start/Guide). Asserts if the gamepad is not connected.
+  D-pad, thumbsticks, Back/Start/Guide). Asserts if the id has no state; a pad
+  that disconnects remains readable at rest.
 - `getGamepadAxis(axis, irGamepadId = 0)` — analogue axis value. Uses `GamepadAxes`
   enum: `kGamepadAxisLeftX/Y`, `kGamepadAxisRightX/Y` report [-1, 1]; triggers
   (`kGamepadAxisLeftTrigger`, `kGamepadAxisRightTrigger`) report -1.0 unpressed,
-  +1.0 fully pressed. Asserts if the gamepad is not connected.
+  +1.0 fully pressed. Asserts if the id has no state; a pad that disconnects
+  remains readable at rest.
 
 Both functions query `InputManager`'s snapshot for the current pipeline event.
 The manager polls every mapped gamepad once per frame; `INPUT_GAMEPAD` is no
@@ -99,9 +101,9 @@ ignored.
 
 ## `InputManager`
 
-Creates one entity per physical keyboard/mouse button. Keyboard, mouse and
-gamepad input is snapshotted per pipeline event (INPUT, UPDATE, RENDER) so each
-stage gets the cursor, axis and button states that were current at its tick.
+Creates one entity per physical keyboard/mouse button. Keyboard, mouse cursor,
+and button input is snapshotted per pipeline event (INPUT, UPDATE, RENDER).
+Gamepad axes are latched once per frame, so every event reads the same values.
 
 ### Button state machine
 
@@ -139,7 +141,8 @@ Callbacks are `sol::protected_function` (Lua) or plain `std::function`
   Engine prefabs already do this; custom pipelines need to as well.
 - **Gamepads are detected at startup only.** `InputManager` indexes mapped
   gamepads in GLFW joystick-id order. Hot-plugging requires a restart. A pad
-  whose poll fails is released to rest and stays disconnected.
+  whose poll fails is released to rest, stays disconnected, and remains
+  readable at rest through its assigned id.
 - **Synthetic gamepads connect densely.** Injection into id N connects ids
   0..N at the next `tick()` and suppresses GLFW polling for the run.
 - **Hover needs hitbox + transform.** No fallback — an entity with only

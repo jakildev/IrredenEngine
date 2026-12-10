@@ -43,6 +43,8 @@ using GamepadAxesState = std::array<float, kNumGamepadAxes>;
 
 namespace detail {
 
+struct InputManagerTestAccess;
+
 struct GamepadPollDiff {
     GamepadButtonState down_{};
     GamepadButtonState pressed_{};
@@ -141,6 +143,8 @@ class InputManager {
     void injectFileDrop(FileDropEvent event);
 
   private:
+    friend struct detail::InputManagerTestAccess;
+
     std::unordered_map<KeyMouseButtons, EntityId> m_keyMouseButtonEntities;
     std::vector<int> m_gamepadJoystickIds;
     std::vector<bool> m_gamepadsConnected;
@@ -196,6 +200,7 @@ class InputManager {
     void applyButtonEvent(KeyMouseButtons button, ButtonStatuses status);
     void applyGamepadButtonEvent(int gamepadId, GamepadButtons button, ButtonStatuses status);
     void setGamepadAxis(int gamepadId, GamepadAxes axis, float value);
+    void applyGamepadPollResult(int gamepadId, const detail::GamepadPollDiff &diff, bool succeeded);
     void resizeGamepadStorage(int numGamepads);
     void pollGamepads();
 

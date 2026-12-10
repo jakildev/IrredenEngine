@@ -11,6 +11,18 @@
 #include <optional>
 #include <stdexcept>
 
+namespace IRInput::detail {
+
+struct InputManagerTestAccess {
+    static void applyGamepadPollResult(
+        InputManager &manager, int gamepadId, const GamepadPollDiff &diff, bool succeeded
+    ) {
+        manager.applyGamepadPollResult(gamepadId, diff, succeeded);
+    }
+};
+
+} // namespace IRInput::detail
+
 namespace {
 
 using namespace IRInput;
@@ -138,6 +150,34 @@ TEST_F(GamepadInputTest, AxisValuesAreStableAcrossEventsAndUseGlfwRestValues) {
         EXPECT_FLOAT_EQ(IRInput::getGamepadAxis(kGamepadAxisLeftX), 0.5f);
         EXPECT_FLOAT_EQ(IRInput::getGamepadAxis(kGamepadAxisLeftTrigger), -1.0f);
     }
+}
+
+TEST_F(GamepadInputTest, FailedPollLeavesDisconnectedPadReadableAtRest) {
+    IRInput::injectGamepadButton(kGamepadButtonA, PRESSED);
+    IRInput::injectGamepadAxis(kGamepadAxisLeftX, 0.5f);
+    tick();
+    advance(IRTime::Events::INPUT);
+    advance(IRTime::Events::INPUT);
+
+    GamepadButtonState previous{};
+    previous[kGamepadButtonA] = true;
+    const GLFWgamepadstate raw{};
+    const IRInput::detail::GamepadPollDiff failed =
+        IRInput::detail::diffGamepadPoll(previous, raw, false);
+    IRInput::detail::InputManagerTestAccess::applyGamepadPollResult(
+        IRInput::getInputManager(),
+        0,
+        failed,
+        false
+    );
+
+    advance(IRTime::Events::INPUT);
+    EXPECT_EQ(IRInput::getInputManager().getGamepadButtonStatus(kGamepadButtonA), RELEASED);
+    EXPECT_FLOAT_EQ(IRInput::getGamepadAxis(kGamepadAxisLeftX), 0.0f);
+    EXPECT_FLOAT_EQ(IRInput::getGamepadAxis(kGamepadAxisLeftTrigger), -1.0f);
+
+    advance(IRTime::Events::INPUT);
+    EXPECT_EQ(IRInput::getInputManager().getGamepadButtonStatus(kGamepadButtonA), NOT_HELD);
 }
 
 #ifndef IR_RELEASE
