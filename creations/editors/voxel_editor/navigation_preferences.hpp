@@ -3,11 +3,13 @@
 
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/ir_utility.hpp>
 
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <sstream>
 #include <string>
 
 namespace IRVoxelEditor {
@@ -87,14 +89,7 @@ struct NavigationPreferences {
     bool save(const std::filesystem::path &path) const {
         if (path.empty() || !valid())
             return false;
-        std::error_code error;
-        if (!path.parent_path().empty())
-            std::filesystem::create_directories(path.parent_path(), error);
-        if (error)
-            return false;
-        auto temporary = path;
-        temporary += ".tmp";
-        std::ofstream stream(temporary, std::ios::trunc);
+        std::ostringstream stream;
         stream << std::setprecision(std::numeric_limits<float>::max_digits10)
                << "IRREDEN_EDITOR_NAVIGATION 1\n"
                << "home_zoom " << homeZoom_ << '\n'
@@ -104,11 +99,7 @@ struct NavigationPreferences {
                << "pinch_zoom_rate " << pinchZoomRate_ << '\n'
                << "pan_sensitivity " << panSensitivity_ << '\n'
                << "scroll_mode " << static_cast<int>(scrollMode_) << '\n';
-        stream.close();
-        if (!stream)
-            return false;
-        std::filesystem::rename(temporary, path, error);
-        return !error;
+        return IRUtility::writeFileAtomic(path, stream.str()).empty();
     }
 };
 

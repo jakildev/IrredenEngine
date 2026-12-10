@@ -1,50 +1,13 @@
 #include <irreden/asset/chunk_header.hpp>
+#include <irreden/utility/file_utils.hpp>
 
 #include <cstring>
 #include <filesystem>
 #include <utility>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
-
 namespace IRAsset {
 
 namespace {
-
-bool replaceFile(
-    const std::filesystem::path &temporary,
-    const std::filesystem::path &target,
-    std::string &diagnostic
-) {
-#ifdef _WIN32
-    if (MoveFileExW(
-            temporary.c_str(),
-            target.c_str(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
-        ) != 0) {
-        return true;
-    }
-    const DWORD error = GetLastError();
-    diagnostic = "atomic replace failed for " + target.string() + " (Windows error " +
-                 std::to_string(error) + ")";
-    return false;
-#else
-    std::error_code error;
-    std::filesystem::rename(temporary, target, error);
-    if (!error) {
-        return true;
-    }
-    diagnostic = "atomic replace failed for " + target.string() + ": " + error.message();
-    return false;
-#endif
-}
 
 void removeTemporary(const std::filesystem::path &path) {
     std::error_code ignored;
@@ -125,8 +88,8 @@ BinaryStatus saveChunkedFile(
         return BinaryStatus::error(BinaryIOError::WriteFailed, diagnostic);
     }
 
-    std::string diagnostic;
-    if (!replaceFile(temporary, target, diagnostic)) {
+    const std::string diagnostic = IRUtility::replaceFile(temporary, target);
+    if (!diagnostic.empty()) {
         removeTemporary(temporary);
         return BinaryStatus::error(BinaryIOError::WriteFailed, std::move(diagnostic));
     }
