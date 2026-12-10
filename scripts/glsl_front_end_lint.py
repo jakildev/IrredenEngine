@@ -2,8 +2,11 @@
 """Run the Khronos reference front end over every top-level GLSL program.
 
 The front end is `glslangValidator` in its OpenGL mode (no `-V` / `-G`), one
-invocation per program, the stage named with `-S` from the file's `c_` / `v_`
-/ `f_` / `g_` prefix and the source fed on stdin.
+invocation per program. Each program's flattened source is written to a
+scratch file named `<stem>.<stage>`, the stage (`comp` / `vert` / `frag` /
+`geom`) taken from the `c_` / `v_` / `f_` / `g_` prefix, so the front end
+reads the stage from the extension. Stdin is not used: glslang 16.2 refuses
+`-S <stage> --stdin` in that order.
 
 Program selection and `#include` flattening are `shader-compile-verify.py`'s
 (`select_programs`, `resolve_includes`), loaded rather than copied, so the
@@ -23,9 +26,11 @@ from __future__ import annotations
 import argparse
 import importlib.machinery
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -51,8 +56,8 @@ def stage_for(name: str) -> str | None:
                  if name.startswith(prefix)), None)
 
 
-def front_end_command(front_end: str, stage: str) -> list[str]:
-    return [front_end, "-S", stage, "--stdin"]
+def front_end_command(front_end: str, source_file: str) -> list[str]:
+    return [front_end, source_file]
 
 
 def front_end_version(front_end: str) -> str:
@@ -64,23 +69,27 @@ def front_end_version(front_end: str) -> str:
     return lines[0].strip()
 
 
-def messages(output: str) -> list[str]:
-    """The front end's diagnostic lines, without the stdin pseudo-file banner."""
-    return [line.rstrip() for line in output.splitlines()
-            if line.strip() and line.strip() != "stdin"]
+def messages(output: str, source_file: Path) -> list[str]:
+    """The front end's diagnostic lines, the scratch directory stripped from
+    paths and the file-name banner dropped."""
+    prefix = f"{source_file.parent}{os.sep}"
+    lines = (line.rstrip().replace(prefix, "") for line in output.splitlines())
+    return [line for line in lines if line.strip() and line.strip() != source_file.name]
 
 
-def check_program(front_end: str, path: Path) -> list[str] | None:
+def check_program(front_end: str, path: Path, scratch: Path) -> list[str] | None:
     """None when the front end accepts `path`, else its messages."""
     stage = stage_for(path.name)
     if stage is None:
         return [f"no stage prefix ({', '.join(STAGE_BY_PREFIX)})"]
-    result = subprocess.run(front_end_command(front_end, stage),
-                            input=_scv.resolve_includes(path), capture_output=True,
-                            text=True, check=False)
+    source_file = scratch / f"{path.stem}.{stage}"
+    source_file.write_text(_scv.resolve_includes(path), encoding="utf-8")
+    result = subprocess.run(front_end_command(front_end, str(source_file)),
+                            capture_output=True, text=True, check=False)
     if result.returncode == 0:
         return None
-    return messages(result.stdout + result.stderr) or [f"exit {result.returncode}, no message"]
+    return (messages(result.stdout + result.stderr, source_file)
+            or [f"exit {result.returncode}, no message"])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -107,16 +116,18 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
 
-    print(f"{version} | {' '.join(front_end_command(Path(front_end).name, '<stage>'))}")
+    command = " ".join(front_end_command(Path(front_end).name, "<stem>.<stage>"))
+    print(f"{version} | {command}")
     rejected = []
-    for path in programs:
-        found = check_program(front_end, path)
-        if found is None:
-            continue
-        rejected.append(path.name)
-        print(f"FAIL {path.name}", flush=True)
-        for line in found[:MAX_MESSAGE_LINES]:
-            print(f"  {line}")
+    with tempfile.TemporaryDirectory(prefix="glsl-front-end-") as scratch:
+        for path in programs:
+            found = check_program(front_end, path, Path(scratch))
+            if found is None:
+                continue
+            rejected.append(path.name)
+            print(f"FAIL {path.name}", flush=True)
+            for line in found[:MAX_MESSAGE_LINES]:
+                print(f"  {line}")
     print(f"GLSL front end: {len(programs) - len(rejected)}/{len(programs)}"
           + (f"; rejected: {', '.join(rejected)}" if rejected else ""))
     return 1 if rejected else 0
