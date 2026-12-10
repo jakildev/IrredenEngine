@@ -1,0 +1,8 @@
+device: Apple M4 Max
+MTLCompileOptions defaults: languageVersion 0x40000 (4.0), mathMode 2, mathFloatingPointFunctions 0, preserveInvariance 0
+nil options: __METAL_VERSION__ == 400
+nil options: __FAST_MATH__ defined
+ProductName:		macOS ProductVersion:		27.2.1 BuildVersion:		26B131 
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+cmake version 4.3.1
+xcrun: error: unable to find utility "metal", not a developer tool or in PATH

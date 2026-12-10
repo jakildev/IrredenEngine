@@ -1,0 +1,45 @@
+== base c_per_axis_cell_compact
+source: base/engine/render/src/shaders/metal/c_per_axis_cell_compact.metal (1742 bytes resolved, 1 files)
+newLibrary ms: 81.3 43.8 43.7 43.8 44.0  median 43.8 min 43.7 max 81.3
+entry c_per_axis_cell_compact: kernel, pipeline 1.0 ms, maxThreads 1024
+== c-compact c_per_axis_cell_compact
+source: c-compact/engine/render/src/shaders/metal/c_per_axis_cell_compact.metal (1564 bytes resolved, 1 files)
+newLibrary ms: 81.4 46.7 46.9 46.5 45.9  median 46.7 min 45.9 max 81.4
+entry c_per_axis_cell_compact: kernel, pipeline 0.9 ms, maxThreads 1024
+== b-compact c_per_axis_cell_compact
+source: b-compact/engine/render/src/shaders/metal/c_per_axis_cell_compact.metal (6446 bytes resolved, 3 files)
+newLibrary ms: 198.7 156.9 157.6 157.3 155.6  median 157.3 min 155.6 max 198.7
+entry c_per_axis_cell_compact: kernel, pipeline 1.8 ms, maxThreads 1024
+== base c_voxel_to_trixel_stage_1
+source: base/engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1.metal (117149 bytes resolved, 7 files)
+newLibrary ms: 186.1 146.5 148.2 146.2 148.4  median 148.2 min 146.2 max 186.1
+entry c_voxel_to_trixel_stage_1: kernel, pipeline 1.4 ms, maxThreads 1024
+== c-stage1 c_voxel_to_trixel_stage_1
+source: c-stage1/engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1.metal (50786 bytes resolved, 1 files)
+newLibrary ms: 263.7 222.1 226.3 221.5 225.9  median 225.9 min 221.5 max 263.7
+entry c_voxel_to_trixel_stage_1: kernel, pipeline 1.0 ms, maxThreads 1024
+== b-stage1 c_voxel_to_trixel_stage_1
+source: b-stage1/engine/render/src/shaders/metal/c_voxel_to_trixel_stage_1.metal (204434 bytes resolved, 10 files)
+newLibrary ms: 246.1 219.4 219.7 221.6 218.3  median 219.7 min 218.3 max 246.1
+entry c_voxel_to_trixel_stage_1: kernel, pipeline 1.1 ms, maxThreads 1024
+== base c_light_overflow_faces
+source: base/engine/render/src/shaders/metal/c_light_overflow_faces.metal (162122 bytes resolved, 20 files)
+newLibrary ms: 353.7 320.2 321.0 324.2 322.9  median 322.9 min 320.2 max 353.7
+entry c_light_overflow_faces: kernel, pipeline 1.1 ms, maxThreads 1024
+== c-overflow c_light_overflow_faces
+source: c-overflow/engine/render/src/shaders/metal/c_light_overflow_faces.metal (93543 bytes resolved, 1 files)
+newLibrary ms: 418.2 394.2 383.4 389.4 392.3  median 392.3 min 383.4 max 418.2
+entry c_light_overflow_faces: kernel, pipeline 1.0 ms, maxThreads 1024
+== b-overflow c_light_overflow_faces
+source: b-overflow/engine/render/src/shaders/metal/c_light_overflow_faces.metal (299716 bytes resolved, 36 files)
+newLibrary ms: 401.9 382.4 384.1 383.0 380.6  median 383.0 min 380.6 max 401.9
+entry c_light_overflow_faces: kernel, pipeline 1.0 ms, maxThreads 1024
+== base framebuffer_to_screen
+source: base/engine/render/src/shaders/metal/framebuffer_to_screen.metal (1145 bytes resolved, 1 files)
+newLibrary ms: 93.5 59.4 59.3 59.9 59.6  median 59.6 min 59.3 max 93.5
+== c-raster framebuffer_to_screen
+source: c-raster/engine/render/src/shaders/metal/framebuffer_to_screen.metal (2235 bytes resolved, 1 files)
+newLibrary ms: 85.5 60.5 58.7 59.3 59.0  median 59.3 min 58.7 max 85.5
+== b-raster framebuffer_to_screen
+source: b-raster/engine/render/src/shaders/metal/framebuffer_to_screen.metal (7297 bytes resolved, 4 files)
+newLibrary ms: 171.2 141.6 141.4 141.3 142.1  median 141.6 min 141.3 max 171.2

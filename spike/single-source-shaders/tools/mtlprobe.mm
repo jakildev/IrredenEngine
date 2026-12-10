@@ -75,6 +75,31 @@ static const char *argTypeName(MTLBindingType t) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        if (argc == 2 && std::string(argv[1]) == "--defaults") {
+            // What newLibrary(source, nil) compiles with on this host: the default compile
+            // options, and the language version and fast-math macro the compiler itself sees.
+            id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+            MTLCompileOptions *defaults = [MTLCompileOptions new];
+            printf("device: %s\n", device.name.UTF8String);
+            printf("MTLCompileOptions defaults: languageVersion 0x%lx (%lu.%lu), mathMode %ld, "
+                   "mathFloatingPointFunctions %ld, preserveInvariance %d\n",
+                   (unsigned long)defaults.languageVersion, (unsigned long)(defaults.languageVersion >> 16),
+                   (unsigned long)(defaults.languageVersion & 0xffff), (long)defaults.mathMode,
+                   (long)defaults.mathFloatingPointFunctions, (int)defaults.preserveInvariance);
+            for (int version = 100; version <= 600; version += 10) {
+                std::string probe = "#if __METAL_VERSION__ != " + std::to_string(version) +
+                                    "\n#error no\n#endif\n#include <metal_stdlib>\n";
+                NSError *e = nil;
+                if ([device newLibraryWithSource:[NSString stringWithUTF8String:probe.c_str()] options:nil error:&e] != nil) {
+                    printf("nil options: __METAL_VERSION__ == %d\n", version);
+                }
+            }
+            NSError *e = nil;
+            bool fast = [device newLibraryWithSource:@"#ifndef __FAST_MATH__\n#error no\n#endif\n#include <metal_stdlib>\n"
+                                             options:nil error:&e] != nil;
+            printf("nil options: __FAST_MATH__ %s\n", fast ? "defined" : "not defined");
+            return 0;
+        }
         if (argc < 2) {
             fprintf(stderr, "usage: mtlprobe <file.metal> [--runs N] [--entry fn]... [--dump out]\n");
             return 2;

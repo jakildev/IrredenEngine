@@ -47,22 +47,23 @@ inline uint atomicMin(device atomic_uint &word, uint value) {
 }
 
 // A GLSL combined sampler: the texture and the sampler state it is read through. The entry
-// declaration builds one from its texture argument and a constexpr sampler.
-struct sampler2D {
-    texture2d<float> image;
+// declaration builds one from its texture argument and a constexpr sampler. Everything here is a
+// template so a program that samples nothing never instantiates a texture class: each texture
+// type a translation unit completes costs about 40 ms of compile time.
+template <typename Image> struct CombinedSampler {
+    Image image;
     sampler state;
 };
-struct sampler3D {
-    texture3d<float> image;
-    sampler state;
-};
-inline ivec2 textureSize(sampler2D s, int lod) {
+typedef CombinedSampler<texture2d<float>> sampler2D;
+typedef CombinedSampler<texture3d<float>> sampler3D;
+template <typename S>
+inline ivec2 textureSize(S s, int lod) {
     return ivec2(int(s.image.get_width(uint(lod))), int(s.image.get_height(uint(lod))));
 }
-inline vec4 texture(sampler2D s, vec2 uv) { return s.image.sample(s.state, uv); }
-inline vec4 texture(sampler3D s, vec3 uvw) { return s.image.sample(s.state, uvw); }
-inline vec4 textureLod(sampler2D s, vec2 uv, float lod) { return s.image.sample(s.state, uv, level(lod)); }
-inline vec4 textureLod(sampler3D s, vec3 uvw, float lod) { return s.image.sample(s.state, uvw, level(lod)); }
+template <typename S> inline vec4 texture(S s, vec2 uv) { return s.image.sample(s.state, uv); }
+template <typename S> inline vec4 texture(S s, vec3 uvw) { return s.image.sample(s.state, uvw); }
+template <typename S> inline vec4 textureLod(S s, vec2 uv, float lod) { return s.image.sample(s.state, uv, level(lod)); }
+template <typename S> inline vec4 textureLod(S s, vec3 uvw, float lod) { return s.image.sample(s.state, uvw, level(lod)); }
 
 // A GLSL r32i image written through imageAtomicMin. The engine keeps such an image's live
 // values in a scratch buffer of one word per texel, row-major, and resolves it into the
