@@ -4,7 +4,7 @@
 -   **Found in modules:** IRAudio
 -   **Package type:** Dynamic library
 -   **Precompiled:** No
--   **Version:** master
+-   **Version:** commit `00d855f`
 -   **License:** RtMidi (similar to MIT license)
 -   **Url:** https://www.music.mcgill.ca/~gary/rtmidi/
 -   **Source:** https://github.com/thestk/rtmidi

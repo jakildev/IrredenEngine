@@ -4,7 +4,7 @@
 -   **Found in modules:** IRProfile
 -   **Package type:** Dynamic library
 -   **Precompiled:** No
--   **Version:** 1.12.0
+-   **Version:** 1.15.3
 -   **License:** MIT
 -   **Url:** https://github.com/gabime/spdlog
 -   **Source:** https://github.com/gabime/spdlog

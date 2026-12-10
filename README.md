@@ -119,6 +119,7 @@ For more advanced setups, the root `CMakeLists.txt` still supports `IRREDEN_USER
 | ---- | -------| ------------------ | ------------------- |
 | [RtAudio](https://github.com/thestk/rtaudio) | IRAudio | Realtime audio input/output. | [Details](/docs/text/dependencies/rtaudio.md)|
 | [RtMidi](https://github.com/thestk/rtmidi) | IRAudio | Realtime MIDI input/output. | [Details](/docs/text/dependencies/rtmidi.md) |
+| [miniaudio](https://github.com/mackron/miniaudio) | IRAudio | Audio file decoding and playback. | [Details](/docs/text/dependencies/miniaudio.md) |
 | [GLFW](https://github.com/glfw/glfw) | IRInput | OpenGL window creation, inputs, and events. | [Details](/docs/text/dependencies/glfw.md) |
 | [GLM](https://github.com/g-truc/glm) | IRMath | Mathematics operations for graphics programming. | [Details](/docs/text/dependencies/glm.md) |
 | [EasyProfiler](https://github.com/yse/easy_profiler) | IRProfile | CPU profiler and GUI. | [Details](/docs/text/dependencies/easy_profiler.md) |
@@ -126,11 +127,16 @@ For more advanced setups, the root `CMakeLists.txt` still supports `IRREDEN_USER
 | [Fmt](https://github.com/fmtlib/fmt) | IRProfile | Formatting library used by SpdLog. | [Details](/docs/text/dependencies/fmt.md) |
 | [Glad](https://github.com/Dav1dde/glad) | IRRender | OpenGL loading library. | [Details](/docs/text/dependencies/glad.md) |
 | [OpenGL/glsl](https://www.khronos.org/opengl/) | IRRender | Graphics API/shading language. | [Details](/docs/text/dependencies/opengl.md) |
-| [StbImage](https://github.com/nothings/stb/tree/master) | IRRender | Multi-format image loading. | [Details](/docs/text/dependencies/stb_image.md) |
+| [StbImage](https://github.com/nothings/stb) | IRRender | Multi-format image loading. | [Details](/docs/text/dependencies/stb_image.md) |
+| [metal-cpp](https://developer.apple.com/metal/cpp/) | IRRender | C++ interface to Metal for the macOS backend (checked in). | [Details](/docs/text/dependencies/metal-cpp.md) |
 | [enkiTS](https://github.com/dougbinks/enkiTS) | IRJob | Lock-free work-stealing task scheduler for parallel job dispatch. | [Details](/docs/text/dependencies/enkits.md) |
-| [Lua](https://www.lua.org/manual/5.3/) | IRScript | Scripting language for C/C++. | [Details](/docs/text/dependencies/lua.md) |
-| [FFMpeg](https://ffmpeg.org/) | IRVideo | Compression and encoding algorithms. | [Details](/docs/text/dependencies/ffmpeg.md)
-<!-- -   GoogleTest -->
+| [LuaJIT](https://luajit.org/) | IRScript | Lua 5.1 scripting runtime with a JIT compiler. | [Details](/docs/text/dependencies/luajit.md) |
+| [sol2](https://github.com/ThePhD/sol2) | IRScript | C++ bindings for Lua. | [Details](/docs/text/dependencies/sol2.md) |
+| [FFMpeg](https://ffmpeg.org/) | IRVideo | Compression and encoding algorithms. | [Details](/docs/text/dependencies/ffmpeg.md) |
+| [Catch2](https://github.com/catchorg/Catch2) | IRMath (benchmarks) | Micro-benchmark framework. | [Details](/docs/text/dependencies/catch2.md) |
+| [GoogleTest](https://github.com/google/googletest) | Engine tests | Unit-test framework. | [Details](/docs/text/dependencies/googletest.md) |
+
+`python3 scripts/lint_dependency_pins.py` checks each fetched pin against its page and this table.
 
 ## Contributing
 
