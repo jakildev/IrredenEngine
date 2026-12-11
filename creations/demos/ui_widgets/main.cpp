@@ -55,6 +55,7 @@
 #include <irreden/render/gui_layout_audit.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/text.hpp>
+#include <irreden/render/text_default.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/render/widget_theme.hpp>
 

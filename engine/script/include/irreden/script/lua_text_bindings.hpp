@@ -25,6 +25,7 @@
 
 #include <irreden/render/font_data.hpp>
 #include <irreden/render/text.hpp>
+#include <irreden/render/text_default.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/voxel_text.hpp>
 

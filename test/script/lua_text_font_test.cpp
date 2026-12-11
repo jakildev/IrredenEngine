@@ -8,7 +8,7 @@
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/components/component_text_style_lua.hpp>
 #include <irreden/render/components/component_widget.hpp>
-#include <irreden/render/text.hpp>
+#include <irreden/render/text_default.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/script/lua_script.hpp>
 
