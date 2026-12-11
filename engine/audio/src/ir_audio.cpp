@@ -77,6 +77,10 @@ void sendMidiMessage(int portIndex, const std::vector<unsigned char> &message) {
     manager.getMidiOut().sendMessage(portIndex, message);
 }
 
+const std::vector<MidiInputEvent> &midiInputEventsThisFrame() {
+    return getAudioManager().getMidiIn().getMidiInputEventsThisFrame();
+}
+
 void setOutboundMidiObserver(OutboundMidiCallback callback) {
     getAudioManager().setOutboundMidiObserver(std::move(callback));
 }

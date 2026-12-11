@@ -3,6 +3,7 @@
 
 #include <irreden/audio/ir_audio_types.hpp>
 #include <irreden/audio/audio_capture_source.hpp>
+#include <irreden/audio/midi_input_frame_buffer.hpp>
 
 #include <irreden/audio/components/component_midi_message.hpp>
 
@@ -54,6 +55,9 @@ void sendMidiMessage(const std::vector<unsigned char> &message);
 /// handle returned by @ref openPortMidiOut. Falls back to a warning
 /// if the port isn't open.
 void sendMidiMessage(int portIndex, const std::vector<unsigned char> &message);
+/// Ordered NOTE_ON, NOTE_OFF, and CONTROL_CHANGE messages accepted during the
+/// current input frame. The reference is invalidated by the next MIDI input tick.
+const std::vector<MidiInputEvent> &midiInputEventsThisFrame();
 
 /// Outbound-MIDI observer callback: `void(message, portIndex)`. Fired for every
 /// message passed to either @ref sendMidiMessage overload — including ones the

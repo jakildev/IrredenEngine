@@ -16,8 +16,7 @@ functions:
   at startup, sorted by name (no hot-plug refresh).
 - MIDI query: per-channel, per-frame CC/note-on/note-off queues.
 - MIDI send: `sendMidiMessage(message)` (default port) / `sendMidiMessage(portIndex,
-  message)` — raw RtMidi bytes. (There are no `sendNoteOn`/`sendNoteOff`/`sendCC`
-  helpers; build the `C_MidiMessage` and call `sendMidiMessage`.)
+  message)` — raw RtMidi bytes; Lua adds typed helpers and optional handles.
 - MIDI send observer: `setOutboundMidiObserver(cb)` / `clearOutboundMidiObserver()`
   — see "Outbound MIDI observer" below.
 - Audio input: a capture stream with a float-sample callback, and an input
@@ -106,7 +105,8 @@ Lua (`scripts/audio_demo.lua`).
   first output remains the default, and a missing default never retargets.
 - `MidiIn::tick()` drains every open port's RtMidi callback queue directly
   into the merged and per-port buffer views before the INPUT pipeline runs;
-  no prefab system is required and no inbound entities are minted. **Merged
+  no inbound entities are minted. Its ordered event view feeds the opt-in
+  `MIDI_LUA_DISPATCH`; synthetic INPUT stages that feed it run first. **Merged
   CC collapses same-channel+cc traffic (last write wins)** — use the per-port
   query when two devices share a channel.
 - The buffer is cleared at the start of every `MidiIn::tick()` — no history.

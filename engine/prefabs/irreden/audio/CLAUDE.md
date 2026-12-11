@@ -27,6 +27,9 @@ creation composes MIDI behavior by adding components to entities.
   queue, within a voice count). Off by default; `IRPrefab::MidiNotes`
   (`midi_note_spacing.hpp`) owns the planner
   ([design](../../../../docs/design/midi-note-spacing.md)).
+- `C_MidiLuaHandlers` — non-serializable world singleton holding Lua MIDI
+  callbacks. Handler removal is safe during dispatch and additions begin on
+  the next pass.
 - `C_ContactEvent` — tag for entities whose collision events should trigger
   MIDI.
 
@@ -51,6 +54,9 @@ Many of these have `_lua.hpp` siblings that bind them into Lua.
 - `MIDI_DELAY_PROCESS` — decrements `C_MidiDelay`; when it hits zero,
   emits a `NOTE_OFF` transient entity and marks delay = -1 to prevent
   re-fire.
+- `MIDI_LUA_DISPATCH` (INPUT) — serial/main-thread dispatch of the audio
+  module's ordered same-frame NOTE_ON, NOTE_OFF, and CONTROL_CHANGE view.
+  Place it after synthetic input stages whose messages should reach Lua.
 
 ## Commands
 
