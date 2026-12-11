@@ -90,6 +90,12 @@ chooses raw mouse points from displayed albedo/normal pixels at seven angles, in
 - Backtick and F1 toggle the keyboard help menu. Help owns pointer and keyboard input until closed with either key or Escape. Focused text fields consume backtick.
 - Hold Option/Alt to show bordered shortcut keycaps. Labels resolve from registered command bindings. The primary tools use 1 Brush, 2 Erase, 3 Recolor, 4 Bucket, 5 Color Picker, 6 Shapes and 7 Line. Controls without a shortcut remain unlabeled. Runtime user keymap assignment belongs to the shared command Actions system.
 - Drag a panel title to float it or snap it into a side rail. Reset Layout restores default slots. Ordinary launches persist placement in `save_files/editor_layout.cfg` beside the executable, with `IR_EDITOR_LAYOUT_PATH` available for isolated preferences and opt-in layout validation in scripted sessions. Document files do not contain workspace layout.
+- `EditorDocks` is editor-owned: its side rails, floating panels, scroll clipping,
+  and `editor_layout.cfg` format are not engine APIs. The engine dockspace is
+  `IRPrefab::Layout` (`engine/prefabs/irreden/render/layout.hpp`), the row/column
+  layout used by the launcher and `ui_dockspace` demo. When a second creation
+  needs rails, write a design comparing extending Layout with promoting
+  EditorDocks; until then, do not copy EditorDocks into another creation.
 - Panel hit testing and camera-start ownership use live widget positions. A moved panel blocks editing, orbit and zoom within its visible bounds. FOCUS accounts for side rails and floating panels.
 
 ## Authoring sessions
