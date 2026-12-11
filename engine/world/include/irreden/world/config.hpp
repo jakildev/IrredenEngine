@@ -257,6 +257,13 @@ class WorldConfig {
             "metal_frame_overlap",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(true)
         );
+        // Measurement-only: with Metal frame overlap on, a CPU-bound frame
+        // stays overlapped instead of waiting for its GPU half. No creation
+        // sets it; a perf preset selects an arm.
+        m_config.addEntry(
+            "metal_cpu_bound_overlap",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)
+        );
         m_config.addEntry(
             "presented_pick_previous_completed_test_fault",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)
