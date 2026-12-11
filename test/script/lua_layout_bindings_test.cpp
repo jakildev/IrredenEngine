@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -174,6 +175,120 @@ TEST_F(LuaLayoutBindings, CorruptRestoreIsFailureAtomic) {
     EXPECT_EQ(value<int>("widthAfter"), 30);
     EXPECT_EQ(value<std::uint64_t>("revisionAfter"), value<std::uint64_t>("revisionBefore"));
     EXPECT_EQ(value<std::string>("after"), value<std::string>("before"));
+}
+
+constexpr const char *kFourLeafLayoutScript = R"lua(
+    fixed = function(value, minPx, maxPx)
+        return { mode = IRLayout.SizeMode.FIXED_PX, value = value,
+                 minPx = minPx, maxPx = maxPx }
+    end
+    fraction = function(value)
+        return { mode = IRLayout.SizeMode.FRACTION, value = value }
+    end
+    catalog = IRGui.makePanel(0, 0, 1, 1, "CATALOG")
+    details = IRGui.makePanel(0, 0, 1, 1, "DETAILS")
+    assets = IRGui.makePanel(0, 0, 1, 1, "ASSETS")
+    log = IRGui.makePanel(0, 0, 1, 1, "LOG")
+    root = IRLayout.makeRow(nil, fraction(1), "root")
+    IRLayout.makeLeaf(root, fixed(30, 10, 80), catalog, "catalog")
+    right = IRLayout.makeColumn(root, fraction(1), "right")
+    top = IRLayout.makeRow(right, fraction(1), "top")
+    IRLayout.makeLeaf(top, fraction(1), details, "details")
+    IRLayout.makeLeaf(top, fixed(20, 10, 60), assets, "assets")
+    IRLayout.makeLeaf(right, fixed(30, 10, 80), log, "log")
+    IRLayout.buildSplitters()
+    IRLayout.setRoot(root, 0, 0, 100, 100)
+)lua";
+
+// The wire format the launcher persists; changing it orphans saved layouts.
+constexpr const char *kFrozenFourLeafLayout =
+    R"json({"v":1,"leafSizes":[{"id":"catalog","w":30,"h":100},{"id":"details","w":38,"h":64},{"id":"assets","w":20,"h":64},{"id":"log","w":64,"h":30}],"splitters":[{"p":0,"i":0,"a":30,"b":64},{"p":2,"i":0,"a":64,"b":30},{"p":3,"i":0,"a":38,"b":20}]})json";
+
+TEST_F(LuaLayoutBindings, FrozenWireFormatRestoresAndReserializesByteIdentical) {
+    run(kFourLeafLayoutScript);
+    IRPrefab::Layout::compute();
+    ASSERT_TRUE(IRPrefab::Layout::deserialize(kFrozenFourLeafLayout));
+    IRPrefab::Layout::compute();
+    EXPECT_EQ(IRPrefab::Layout::serialize(), kFrozenFourLeafLayout);
+}
+
+std::string replaced(std::string text, std::string_view from, std::string_view to) {
+    const std::size_t at = text.find(from);
+    EXPECT_NE(at, std::string::npos) << from;
+    if (at != std::string::npos) {
+        text.replace(at, from.size(), to);
+    }
+    return text;
+}
+
+TEST_F(LuaLayoutBindings, RestoreKeepsTheScannersStrictness) {
+    run(kFourLeafLayoutScript);
+    IRPrefab::Layout::compute();
+    const std::string before = IRPrefab::Layout::serialize();
+    const std::string frozen = kFrozenFourLeafLayout;
+
+    const std::string rejected[] = {
+        replaced(frozen, "\"v\":1", "\"v\":2"),
+        replaced(frozen, ",{\"p\":3,\"i\":0,\"a\":38,\"b\":20}", ""),
+        replaced(frozen, "]}", ",{\"p\":3,\"i\":1,\"a\":5,\"b\":5}]}"),
+        replaced(
+            frozen,
+            "{\"p\":0,\"i\":0,\"a\":30,\"b\":64},{\"p\":2,\"i\":0,\"a\":64,\"b\":30}",
+            "{\"p\":2,\"i\":0,\"a\":64,\"b\":30},{\"p\":0,\"i\":0,\"a\":30,\"b\":64}"
+        ),
+        replaced(frozen, "\"a\":30", "\"a\":0"),
+        replaced(frozen, "\"b\":20", "\"b\":-4"),
+        replaced(frozen, "\"a\":30,", "\"a\":30,\"extra\":1,"),
+        replaced(frozen, "\"splitters\"", "\"splitter\""),
+        frozen + "x",
+        "",
+    };
+    for (const std::string &text : rejected) {
+        EXPECT_FALSE(IRPrefab::Layout::deserialize(text)) << text;
+        IRPrefab::Layout::compute();
+        EXPECT_EQ(IRPrefab::Layout::serialize(), before) << text;
+    }
+}
+
+// The parser reads every number as a double; restore still takes only bare
+// digit tokens, as `serialize` writes them. Each rejected string would change
+// the layout if accepted, which the integer control proves.
+TEST_F(LuaLayoutBindings, RestoreRejectsNonDigitNumberTokens) {
+    run(kFourLeafLayoutScript);
+    IRPrefab::Layout::compute();
+    const std::string before = IRPrefab::Layout::serialize();
+    const std::string frozen = kFrozenFourLeafLayout;
+    const std::string_view sizes = "\"a\":38,\"b\":20";
+
+    const std::string rejected[] = {
+        replaced(frozen, sizes, "\"a\":30.0,\"b\":28"),
+        replaced(frozen, sizes, "\"a\":3e1,\"b\":28"),
+        replaced(frozen, sizes, "\"a\":30,\"b\":28.0"),
+        replaced(replaced(frozen, sizes, "\"a\":30,\"b\":28"), "\"v\":1", "\"v\":1.0"),
+        replaced(replaced(frozen, sizes, "\"a\":30,\"b\":28"), "\"i\":0", "\"i\":-0"),
+    };
+    for (const std::string &text : rejected) {
+        EXPECT_FALSE(IRPrefab::Layout::deserialize(text)) << text;
+        IRPrefab::Layout::compute();
+        EXPECT_EQ(IRPrefab::Layout::serialize(), before) << text;
+    }
+
+    ASSERT_TRUE(IRPrefab::Layout::deserialize(replaced(frozen, sizes, "\"a\":30,\"b\":28")));
+    IRPrefab::Layout::compute();
+    EXPECT_NE(IRPrefab::Layout::serialize(), before);
+}
+
+// Member order inside an object is not part of the contract.
+TEST_F(LuaLayoutBindings, RestoreAcceptsAnyMemberOrder) {
+    run(kFourLeafLayoutScript);
+    IRPrefab::Layout::compute();
+    const std::string before = IRPrefab::Layout::serialize();
+    const std::string reordered =
+        R"json({"splitters":[{"b":64,"a":30,"i":0,"p":0},{"p":2,"i":0,"a":64,"b":30},)json"
+        R"json({"p":3,"i":0,"a":38,"b":20}],"v":1})json";
+    ASSERT_TRUE(IRPrefab::Layout::deserialize(reordered));
+    IRPrefab::Layout::compute();
+    EXPECT_EQ(IRPrefab::Layout::serialize(), before);
 }
 
 } // namespace

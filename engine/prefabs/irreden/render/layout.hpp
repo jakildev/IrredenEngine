@@ -1,6 +1,7 @@
 #ifndef IRREDEN_LAYOUT_H
 #define IRREDEN_LAYOUT_H
 
+#include <irreden/asset/json_reader.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
@@ -19,7 +20,6 @@
 #include <string>
 #include <vector>
 #include <string_view>
-#include <cctype>
 #include <cstdint>
 #include <limits>
 
@@ -52,6 +52,40 @@ inline int addNode(LayoutNode node, int parentIdx) {
 inline bool isContainerNode(const LayoutNode &node) {
     return node.type_ == LayoutNode::Type::ROW || node.type_ == LayoutNode::Type::COLUMN;
 }
+
+namespace detail {
+
+// Pins an adjacent child pair to pixel sizes so the split is stable across frames.
+inline void pinFixedPx(LayoutNode &childA, LayoutNode &childB, int pxA, int pxB) {
+    childA.spec_.mode_ = SizeMode::FIXED_PX;
+    childA.spec_.value_ = static_cast<float>(pxA);
+    childB.spec_.mode_ = SizeMode::FIXED_PX;
+    childB.spec_.value_ = static_cast<float>(pxB);
+}
+
+// True when @p value's source token in @p json is a bare digit run: no sign,
+// fraction or exponent. `JsonValue` keeps only the parsed double, so `30.0`
+// and `3e1` would otherwise read as the integer 30.
+inline bool isDigitToken(std::string_view json, const IRAsset::JsonValue &value) {
+    std::size_t lineStart = json.starts_with("\xEF\xBB\xBF") ? 3 : 0;
+    for (std::uint32_t line = 1; line < value.line(); ++line) {
+        lineStart = json.find('\n', lineStart);
+        if (lineStart == std::string_view::npos) {
+            return false;
+        }
+        ++lineStart;
+    }
+    const auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+    const std::size_t begin = lineStart + value.column() - 1;
+    std::size_t end = begin;
+    while (end < json.size() && isDigit(json[end])) {
+        ++end;
+    }
+    return end > begin &&
+           (end == json.size() || (json[end] != '.' && json[end] != 'e' && json[end] != 'E'));
+}
+
+} // namespace detail
 
 inline int makeRow(int parentIdx, SizeSpec spec, std::string id = "") {
     LayoutNode n;
@@ -308,11 +342,7 @@ inline void updateSplitterDrag(IRMath::ivec2 mousePosGui) {
     );
     const int newB = IRMath::clamp(totalPx - newA, childB.spec_.minPx_, childB.spec_.maxPx_);
 
-    // Convert to FIXED_PX so the result is stable across frames
-    childA.spec_.mode_ = SizeMode::FIXED_PX;
-    childA.spec_.value_ = static_cast<float>(newA);
-    childB.spec_.mode_ = SizeMode::FIXED_PX;
-    childB.spec_.value_ = static_cast<float>(newB);
+    detail::pinFixedPx(childA, childB, newA, newB);
 }
 
 inline void endSplitterDrag() {
@@ -448,7 +478,7 @@ inline IRMath::vec2 mousePositionInGuiTrixels() {
 // -----------------------------------------------------------------------
 // Serialization — stores each leaf's stable `id_` → current pixel size.
 // Format:
-// {"v":1,"leafSizes":[{"id":"left","w":240,"h":600},...],"splitters":[{"parent":0,"i":0,"a":240,"b":600},...]}
+// {"v":1,"leafSizes":[{"id":"left","w":240,"h":600},...],"splitters":[{"p":0,"i":0,"a":240,"b":600},...]}
 // -----------------------------------------------------------------------
 
 inline std::string serialize() {
@@ -500,94 +530,66 @@ inline std::string serialize() {
     return out;
 }
 
-// Minimal parser for the above format. Restores splitter sizes (not leaf
-// IDs since those are always driven by compute). Returns true on success.
+// Restores splitter sizes from the format above; leaf sizes are recomputed by
+// the layout pass, so `leafSizes` is accepted but not read. Strict: version 1,
+// one record per splitter in (parent, child) order, positive sizes, exactly the
+// keys p/i/a/b per record, and `v` plus every record field a bare digit token
+// (no sign, fraction or exponent). Member order inside an object is not
+// significant. Nothing is mutated unless the whole string is valid.
 inline bool deserialize(std::string_view json) {
-    struct Allocation {
-        int parent_;
-        int child_;
-        int sizeA_;
-        int sizeB_;
-    };
-
-    auto skipSpace = [&json](std::size_t &cursor) {
-        while (cursor < json.size() && std::isspace(static_cast<unsigned char>(json[cursor]))) {
-            ++cursor;
-        }
-    };
-    auto consume = [&json, &skipSpace](std::size_t &cursor, std::string_view token) {
-        skipSpace(cursor);
-        if (json.substr(cursor, token.size()) != token) {
-            return false;
-        }
-        cursor += token.size();
-        return true;
-    };
-    auto readUnsigned = [&json, &skipSpace](std::size_t &cursor, int &value) {
-        skipSpace(cursor);
-        if (cursor >= json.size() || !std::isdigit(static_cast<unsigned char>(json[cursor]))) {
-            return false;
-        }
-        long long parsed = 0;
-        while (cursor < json.size() && std::isdigit(static_cast<unsigned char>(json[cursor]))) {
-            parsed = parsed * 10 + (json[cursor] - '0');
-            if (parsed > std::numeric_limits<int>::max()) {
-                return false;
-            }
-            ++cursor;
-        }
-        value = static_cast<int>(parsed);
-        return true;
-    };
-
-    const std::size_t version = json.find("\"v\":1,");
-    const std::size_t splitters = json.find("\"splitters\"");
-    if (version == std::string_view::npos || splitters == std::string_view::npos) {
+    const auto root = IRAsset::parseJson(json);
+    if (!root || !root->isObject()) {
+        return false;
+    }
+    const auto version = root->find("v");
+    if (version == nullptr || version->asInt() != 1 || !detail::isDigitToken(json, *version)) {
+        return false;
+    }
+    const auto splitters = root->find("splitters");
+    const IRAsset::JsonArray *records = splitters != nullptr ? splitters->asArray() : nullptr;
+    if (records == nullptr) {
         return false;
     }
 
     auto &ls = getLayout();
-    std::vector<Allocation> parsed;
     std::size_t expectedCount = 0;
     for (const auto &node : ls.nodes_) {
         if (isContainerNode(node) && !node.children_.empty()) {
             expectedCount += node.children_.size() - 1;
         }
     }
-    parsed.reserve(expectedCount);
-
-    std::size_t cursor = splitters + std::string_view("\"splitters\"").size();
-    if (!consume(cursor, ":[")) {
+    if (records->size() != expectedCount) {
         return false;
     }
-    while (true) {
-        skipSpace(cursor);
-        if (cursor < json.size() && json[cursor] == ']') {
-            ++cursor;
-            break;
-        }
-        if (!parsed.empty() && !consume(cursor, ",")) {
-            return false;
-        }
+
+    struct Allocation {
+        int parent_;
+        int child_;
+        int sizeA_;
+        int sizeB_;
+    };
+    std::vector<Allocation> parsed;
+    parsed.reserve(expectedCount);
+    const auto readInt =
+        [json](const IRAsset::JsonValue &record, std::string_view key, int minimum, int &out) {
+            const auto *field = record.find(key);
+            const auto value = field != nullptr ? field->asInt() : std::nullopt;
+            if (!value || *value < minimum || *value > std::numeric_limits<int>::max() ||
+                !detail::isDigitToken(json, *field)) {
+                return false;
+            }
+            out = static_cast<int>(*value);
+            return true;
+        };
+    for (const auto &record : *records) {
+        const auto *members = record.asObject();
         Allocation value{};
-        if (!consume(cursor, "{\"p\":") || !readUnsigned(cursor, value.parent_) ||
-            !consume(cursor, ",\"i\":")) {
-            return false;
-        }
-        if (!readUnsigned(cursor, value.child_) || !consume(cursor, ",\"a\":") ||
-            !readUnsigned(cursor, value.sizeA_) || value.sizeA_ <= 0 ||
-            !consume(cursor, ",\"b\":") || !readUnsigned(cursor, value.sizeB_) ||
-            value.sizeB_ <= 0 || !consume(cursor, "}")) {
+        if (members == nullptr || members->size() != 4 || !readInt(record, "p", 0, value.parent_) ||
+            !readInt(record, "i", 0, value.child_) || !readInt(record, "a", 1, value.sizeA_) ||
+            !readInt(record, "b", 1, value.sizeB_)) {
             return false;
         }
         parsed.push_back(value);
-    }
-    if (parsed.size() != expectedCount || !consume(cursor, "}")) {
-        return false;
-    }
-    skipSpace(cursor);
-    if (cursor != json.size()) {
-        return false;
     }
 
     std::size_t record = 0;
@@ -606,12 +608,12 @@ inline bool deserialize(std::string_view json) {
 
     for (const auto &allocation : parsed) {
         auto &parent = ls.nodes_[allocation.parent_];
-        auto &childA = ls.nodes_[parent.children_[allocation.child_]];
-        auto &childB = ls.nodes_[parent.children_[allocation.child_ + 1]];
-        childA.spec_.mode_ = SizeMode::FIXED_PX;
-        childA.spec_.value_ = static_cast<float>(allocation.sizeA_);
-        childB.spec_.mode_ = SizeMode::FIXED_PX;
-        childB.spec_.value_ = static_cast<float>(allocation.sizeB_);
+        detail::pinFixedPx(
+            ls.nodes_[parent.children_[allocation.child_]],
+            ls.nodes_[parent.children_[allocation.child_ + 1]],
+            allocation.sizeA_,
+            allocation.sizeB_
+        );
     }
     return true;
 }
