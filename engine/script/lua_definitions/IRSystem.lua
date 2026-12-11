@@ -199,6 +199,9 @@ IRSystem.SystemName.LIGHTING_TO_TRIXEL = nil
 IRSystem.SystemName.MIDI_DELAY_PROCESS = nil
 
 ---@type integer
+IRSystem.SystemName.MIDI_LUA_DISPATCH = nil
+
+---@type integer
 IRSystem.SystemName.MIDI_NOTE_SPACING = nil
 
 ---@type integer
@@ -284,6 +287,9 @@ IRSystem.SystemName.RESOLVE_PER_AXIS_SCREEN_DEPTH = nil
 
 ---@type integer
 IRSystem.SystemName.RHYTHMIC_LAUNCH = nil
+
+---@type integer
+IRSystem.SystemName.SCENE_APPLY = nil
 
 ---@type integer
 IRSystem.SystemName.SCREEN_VIEW = nil

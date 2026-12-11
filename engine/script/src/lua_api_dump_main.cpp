@@ -79,7 +79,8 @@ bindCreateEntityBatchFunction bindCursorPosition bindDebugOverlay bindEntityEven
 bindEntityHierarchy bindFileDialog bindFileDrops bindFiles bindFog bindIRTimeEvents bindInputEnums
 bindKeyMouseButtonEnum bindLayout bindLuaCanvasDraw bindLuaCatalog bindLuaCommands
 bindLuaDrivenEcs bindLuaDrivenSystems bindLuaFileDialog bindLuaFiles bindLuaFog bindLuaInput
-bindLuaInputEnums bindLuaSave bindLuaText bindLuaType bindLuaUndo bindLuaViewport bindModifierFramework
+bindLuaInputEnums bindLuaSave bindLuaScene bindLuaText bindLuaType bindLuaUndo bindLuaViewport
+bindModifierFramework bindScene
 bindPersistenceApi bindPrefabApi bindRegisterPipelineAndSystemId bindRenderGlue bindSimApi
 bindSpatialApi bindSyntheticInput bindSystemNameEnum bindText bindUndo bindViewport bindWidgets
 bindWorldSnapshotApi
@@ -162,6 +163,7 @@ void registerEngineBindings(IRScript::LuaScript &script) {
     script.bindLuaDrivenEcs();
     script.bindLuaCommands();
     script.bindLuaFog();
+    script.bindLuaScene();
     script.bindLuaUndo();
     script.bindLuaViewport();
     script.bindLuaCanvasDraw();

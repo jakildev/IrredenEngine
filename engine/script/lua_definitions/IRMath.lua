@@ -4,6 +4,8 @@ IRMath = {}
 
 function IRMath.clamp01(...) end
 
+function IRMath.ease(...) end
+
 function IRMath.fract(...) end
 
 function IRMath.hsvToRgb(...) end
