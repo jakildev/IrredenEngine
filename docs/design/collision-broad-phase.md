@@ -30,7 +30,7 @@ Paths starting `update/`, `spatial/`, `input/`, `audio/`, `render/`, `voxel/`,
 | Question | Answer |
 |---|---|
 | Scale | Design for 100,000 colliders on screen, in a fully populated large world whose offscreen regions keep simulating at reduced tick rates, and say what happens beyond it. Systems must not iterate every possible collider |
-| Bar | 1.0 ms per collision system per update, with one fixed update per rendered frame as the stated condition at this scale |
+| Bar | 1.0 ms per collision system per update, with one fixed update per rendered frame as the stated condition at this scale. It is a soft target, and its reading may be taken on either fleet host |
 | Sleep | Its own engine-owned tag, with the matching policy the static tag has. The static contract is untouched |
 | Region cadence | The creation assigns a cadence class per world chunk through an engine API; the engine honours it and does not infer it |
 | Hits and static pairs | Any collider can be hit without carrying `C_ContactEvent`, and two colliders that cannot move are never tested against each other. Both accepted |
@@ -427,15 +427,16 @@ joins `docs/agents/VALIDATION.md`.
 | A row can be touched inside p | `Velocity3D` `Avg(ms)` over its `Entities`: the floor for reading a row and writing a field | The build's `Avg(ms)` over its `rows=` |
 | Static rows cost nothing | With non-movers declared, `Entities` over `Calls` of `Velocity3D` equals the movers (a pose writer matches no static row, `engine/system/CLAUDE.md:48`), and that of `PropagateTransform` exceeds them only by the settling rounds | `rows=` of the build, the detection and the response, under keep rule 1 |
 
-**Keep rules for every conversion slice.** Each is a reading that can fail.
-If rule 2 fails while rules 1 and 3 pass, the largest passing cell is recorded
-as the supported awake-mover count, and the owner chooses among a smaller
-moving share, the cadence classes and the GPU step.
+**Keep rules for every conversion slice.** Rules 1, 3, 4 and 5 are readings
+that can fail the slice. Rule 2 is the soft target, by decision: its reading
+is recorded with the host it was taken on, and when it is over 1.0 ms the
+largest cell under it is recorded as the supported awake-mover count. The
+levers are then a smaller moving share, the cadence classes and the GPU step.
 
 | # | Cell | The slice is kept only if |
 |---|---|---|
 | 1 | 100,000 colliders, 10% moving, non-movers declared | The system's `rows=` is at most the movers plus the settling rows plus the static listeners touched, and its `pairs=` is at most 64 times the movers (a placeholder). The positive control is master's `COLLISION_RESPONSE` at 10,000 colliders with 10% moving (9 x 10^6 rejects a dispatch, against 9 x 10^8 at 100,000): it must fail, reading 10,000 rows for 1,000 movers, and slice 1 records that failing line |
-| 2 | The same cell | The upper bound of its `Avg(ms)` is at most 1.0 ms with the automatic worker count, on the reference host |
+| 2 | The same cell | Recorded, not gating: the upper bound of its `Avg(ms)` against the 1.0 ms soft target, with the automatic worker count, on the host the reading names |
 | 3 | 300,000 colliders, 10,000 moving | Its row is within 1.25 times the reading of rule 2. A row that grows with the static count fails |
 | 4 | Events: 1,000 colliders, all moving, all listening. Response: the demo's 2,000 bodies on 40 solids (`main_lua.cpp:12-13`) | Its row is at or under master's reading at the same cell |
 | 5 | Every cell | The `SCALE_STRESS` line, hash included, is identical with no workers and with the automatic count. Against the previous slice's recorded line it is identical, apart from `rows=` and `pairs=`, which rules 1 to 4 judge and which the conversion slices lower by design, except where that slice changes behaviour: slice 4 may move `hash=` only, in cells where a listener touches two colliders; slice 7 moves nothing; slice 8 may move `touching=` and `hash=` in cells where only movers listen, and must leave every all-listening cell identical to slice 4's |
@@ -563,7 +564,7 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 
 | Risk | What limits it |
 |---|---|
-| A target is wrong: a query costs more than 250 ns, or the speedup is under 5 (**unverified** until measured) | Slice 1 reads the speedup and the row floor on master before any index slice starts; keep rule 2 fails the slice that misses, and the supported count is recorded |
+| A target is wrong: a query costs more than 250 ns, or the speedup is under 5 (**unverified** until measured) | Slice 1 reads the speedup and the row floor on master before any index slice starts; keep rule 2 records a miss with the supported count, and rule 3 still fails a row that grows with the static count |
 | The mover count is not what bounds the cost: creations leave non-movers undeclared, so they are awake, and until slice 9 so is every resting body | Keep rule 1 reads `rows=`; the scale scene has declared and undeclared cells, so the cost of not declaring is on the table |
 | The index and the world disagree: an entry outlives a thaw, a raw write moves a settled collider, or something writes a transform between the build and a consumer | Adopt, evict and the hook are archetype-driven; the static audit asserts on a raw write nobody resettled (`common/CLAUDE.md:80-83`); the row check in assert builds; slice 6's cases |
 | Behaviour changes reach consumers silently: the primary, hits on colliders without events, no static-against-static contact, the one-tick delay | Each has a named trace case, and slices 4 and 8 list them in the PR body |
@@ -575,7 +576,6 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 
 | Question for the owner | What bears on it |
 |---|---|
-| **The reference host.** On which host is the 1.0 ms read? | S = 5 needs seven or eight hardware threads; the million-entity objective names a reference host for its own gates (`docs/design/objectives/million-entity-render.md:19`). The bar itself and its one-update-per-frame condition are decided |
 | **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | The tag is decided; slice 9a answers these. Until sleep lands every resting body is an awake mover |
 | **How exact must a contact between cadence classes be?** | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
 | **Removing the deprecated surface.** `C_OverlapContactBatch`, the sweep fields on `C_ContactEvent`, and `COLLISION_EVENT_CLEAR` | Each stays as a deprecated no-op until approved. `COLLISION_EVENT_CLEAR` is registered by the demo and three suites (`main.lua:58`) |
