@@ -131,7 +131,7 @@ equivalent and produces byte-identical results to the pre-yaw path.
 
 ## Color
 
-`color.hpp` — HSV conversion (`colorToColorHSV`/`colorHSVToColor`), interpolation (`lerpColor`/`lerpHSV`), and `applyHSVOffset`. Gotcha: `applyHSVOffset` operates on packed u8 RGBA — don't mix with float HSV in the same expression. `IRColors::k*` are canned constants.
+`ir_math.hpp` keeps the core color API — HSV conversion (`colorToColorHSV`/`colorHSVToColor`), interpolation (`lerpColor`/`lerpHSV`), and `applyHSVOffset`; the `color.hpp` leaf holds only the `sortBy*` palette sorts. Gotcha: `applyHSVOffset` operates on packed u8 RGBA — don't mix with float HSV in the same expression. `IRColors::k*` are canned constants.
 
 ## Physics
 
@@ -188,10 +188,10 @@ here. Locked contract for all of them:
 - **Some math leaves are not in `ir_math.hpp`.** Include them directly:
   `irreden/math/easing_functions.hpp` (easing), `irreden/math/edt.hpp`
   (squared EDT), `irreden/math/rng_pcg32.hpp` (deterministic sampling),
-  `irreden/math/physics.hpp` (`sweptAabbOverlap` and ballistics), and
-  `irreden/math/sdf.hpp` (all of `IRMath::SDF`: `ShapeType`, `SHAPE_FLAG_*`,
-  the fog-body factor constants, `kSurfaceThreshold`, evaluators, bounds,
-  interior-cell traversal).
+  `irreden/math/color.hpp` (`sortBy*`), `irreden/math/physics.hpp`
+  (`sweptAabbOverlap` and ballistics), and `irreden/math/sdf.hpp` (all of
+  `IRMath::SDF`: `ShapeType`, `SHAPE_FLAG_*`, the fog-body factor constants,
+  `kSurfaceThreshold`, evaluators, bounds, interior-cell traversal).
 - **Don't mix 3D and iso coordinates without a helper.** Raw arithmetic on
   `vec3` and `vec2` iso positions is a common bug — always use the named
   conversion.

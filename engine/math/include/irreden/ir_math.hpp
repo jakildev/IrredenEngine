@@ -2,7 +2,6 @@
 #define IR_MATH_H
 
 #include <irreden/math/ir_math_types.hpp>
-#include <irreden/math/color.hpp>
 #include <irreden/ir_platform.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
