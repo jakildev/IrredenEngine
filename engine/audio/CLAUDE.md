@@ -80,19 +80,17 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
   iteration, so a long frame drops ticks for good while the sound keeps time.
 - **No device = silent, never a crash.** If `ma_engine_init` fails (no
   playback device, e.g. a headless box) `AudioPlayback` stays uninitialised:
-  every `play*` returns `kInvalidSoundHandle` and the setters no-op.
-  **Every degrade path ships with a `test/audio/` arm** driving each public
-  method through the uninitialised state (`test/audio/audio_playback_test.cpp`
-  is the shape); on a dev box with a device the doctrine is unobservable.
-  `AudioPlayback(PlaybackOutput::SILENT)` opens miniaudio's null backend
-  instead of a device — a real-time mixer with no hardware — so a headless
+  every `play*` returns `kInvalidSoundHandle` and the setters no-op. **Every
+  degrade path ships with a `test/audio/` arm** driving each public method
+  uninitialised (`test/audio/audio_playback_test.cpp`); a dev box with a
+  device cannot observe it. `AudioPlayback(PlaybackOutput::SILENT)` opens
+  miniaudio's null backend (a real-time mixer, no hardware) so a headless
   test can play a sound; no device never falls back to it.
-- **Forward seams (#207/#208, not built here).** `playSoundAt` +
-  `setListenerPosition` are the positional source #207 layers occlusion on; a
-  world-time scheduler keyed on `IRSim::tick()` is the #208 seam.
+- **Forward seams (not built).** `playSoundAt` + `setListenerPosition` feed
+  #207's occlusion; a scheduler keyed on `IRSim::tick()` is the #208 seam.
 
-The `creations/demos/audio_playback/` demo drives the whole surface from
-Lua (`scripts/audio_demo.lua`).
+`creations/demos/audio_playback/` drives the whole surface from Lua
+(`scripts/audio_demo.lua`).
 
 ## MIDI model
 
@@ -115,62 +113,56 @@ Lua (`scripts/audio_demo.lua`).
   `engine/prefabs/irreden/audio/CLAUDE.md` under `## Deprecated`.
 - Ports open by device-name substring at `openPort()`; device names belong in
   creation config (Lua `openMidiIn` / `openMidiOut`), never in the engine.
-  Opening an already-open port returns the existing handle. Open / reopen /
-  restore is one set of `detail::` templates in `midi_backend.hpp`: `MidiIn`
-  passes a hook attaching the driver callback to the port's ring; `MidiOut`
-  locks around each call and sets the default handle itself.
-- **No device = silent, never a crash** (same doctrine as `AudioPlayback`).
-  If the RtMidi client can't be created (no MIDI server access), `MidiIn`/
-  `MidiOut` degrade to a no-MIDI state instead of throwing from the
-  constructor: 0 ports, `openPort` warns and returns -1, `tick()`/queries/
-  `sendMidiMessage` no-op, and one `IRE_LOG_WARN` names the RtMidi error.
+  Reopening an open port returns its handle. Open / reopen / restore is one
+  set of `detail::` templates in `midi_backend.hpp`: `MidiIn` hooks the driver
+  callback to the port's ring; `MidiOut` locks each call and sets the default.
+- **No device = silent, never a crash** (as `AudioPlayback`). If the RtMidi
+  client can't be created (no MIDI server access), `MidiIn`/`MidiOut` degrade
+  instead of throwing: 0 ports, `openPort` warns and returns -1,
+  `tick()`/queries/`sendMidiMessage` no-op, one `IRE_LOG_WARN` names the error.
+- **Three time bases, none synchronized.** `C_MidiSequence` advances on the
+  UPDATE tick (`ticksPerSecond / kFPS` per tick); `MidiClock` paces on its
+  own thread from its own bpm; playback time is `soundPosition`. They drift
+  apart when UPDATE ticks drop, and retuning one never moves the others. A
+  shared transport is the #208 seam and is not built.
 
 ## Outbound MIDI observer (#1869)
 
-`IRAudio::sendMidiMessage` is the **outbound choke point** — every prefab
-path (`CONTACT_MIDI_TRIGGER`, `MIDI_SEQUENCE_OUT`,
-`PERIODIC_IDLE_MIDI_TRIGGER`, the `C_MidiNote::onDestroy` NOTE_OFF) routes
-through it; only `MidiClock` (last bullet) writes to `MidiOut` beside it. So
-the single observer registered there (`setOutboundMidiObserver`) sees every
-outbound message but the clock's pulses, including C++-emitted ones a Lua-only
-monitor would otherwise miss.
+`IRAudio::sendMidiMessage` is the **outbound choke point**: every prefab path
+(`CONTACT_MIDI_TRIGGER`, `MIDI_SEQUENCE_OUT`, `PERIODIC_IDLE_MIDI_TRIGGER`,
+the `C_MidiNote::onDestroy` NOTE_OFF) routes through it, and only `MidiClock`
+(last bullet) writes to `MidiOut` beside it. The one observer registered there
+sees every outbound message but the clock's pulses, C++-emitted ones included.
 
-- **Single observer, last-registration-wins** — matches the inbound
-  `AudioInputCallback` precedent; multiplex in the handler if you need fan-out.
-- **Fires unconditionally of an open port.** The observer runs even when no
-  hardware output port is open (headless monitor); the actual hardware send
-  no-ops below it. It fires *before* the hardware send.
-- **Main thread, synchronous.** `sendMidiMessage` runs on the UPDATE pipeline
-  (main thread), unlike the driver-thread inbound `MidiIn` callback. Don't move
-  the send to a worker thread.
-- **Storage + lifetime.** The callback is stored on `AudioManager`
-  (`m_outboundMidiObserver`), not a TU-local static. A captured `sol::function`
-  must outlive every send: `World` declares `m_audioManager` after `m_lua` so
-  it destructs first, dropping the function while the `sol::state` is still
-  alive. `clearOutboundMidiObserver()` is the explicit escape hatch.
+- **Single observer, last-registration-wins**; multiplex in the handler.
+- **Fires even with no open port** (headless monitor), *before* the hardware
+  send, which then no-ops.
+- **Main thread, synchronous.** `sendMidiMessage` runs on the UPDATE pipeline,
+  unlike the driver-thread inbound callback. Don't move it to a worker thread.
+- **Storage + lifetime.** Stored on `AudioManager` (`m_outboundMidiObserver`),
+  not a TU-local static. `World` declares `m_audioManager` after `m_lua` so it
+  destructs first, dropping a captured `sol::function` while the `sol::state`
+  is alive. `clearOutboundMidiObserver()` is the explicit escape hatch.
 - **Lua surface.** `IRAudio.onMidiSent(fn)` registers `fn(status, channel,
-  data1, data2, portIndex)` (integers; `status` matches `IRAudio.MidiStatus.*`);
+  data1, data2, portIndex)` (integers; `status` matches `IRAudio.MidiStatus.*`;
+  a system message arrives as its whole status byte with `channel == -1`);
   `IRAudio.clearMidiObserver()` detaches. A Lua handler error is logged and
-  swallowed so it can't abort the C++ send loop (bound by `bindLuaDrivenEcs()`
-  in `lua_audio_bindings.hpp`). A system message (`MidiStatus.START` / `STOP`
-  / ...) arrives as its whole status byte with `channel == -1`.
-- **`MidiClock` keeps the order and the thread rule.** START and STOP go to
-  the observer and then the port on the caller's thread, like any send; the
-  `TIMING_CLOCK` pulses go to the port alone, from the clock thread, where the
-  observer (it may run Lua) must never run.
+  swallowed so it can't abort the C++ send (bound in `lua_audio_bindings.hpp`).
+- **`MidiClock` keeps the order and the thread rule.** START / STOP reach the
+  observer, then the port, on the caller's thread; `TIMING_CLOCK` pulses reach
+  only the port, on the clock thread — never the observer, which may run Lua.
 
 ## Audio capture model
 
 - `startCapture` keeps the recorder on an input-only RtAudio stream. Optional
   monitoring uses a second output-only stream and a bounded SPSC frame ring;
   drift drops or zero-fills monitor samples and never edits recorder delivery.
-- **RtAudio 6 reports failure by return value, not by throwing.** Open, start,
-  and stop return `RtAudioErrorType`; `RTAUDIO_NO_ERROR` is the only success
-  (`RTAUDIO_WARNING`, a wrong-state call, is a failure). `Audio` reaches
-  RtAudio only through `detail::IAudioInputBackend`, so each status gates the
-  state flags in one place and `test/audio/audio_capture_test.cpp` fires every
-  failure with a fake backend. A failed stop keeps the stream reported as
-  running until `closeStreamIn()`.
+- **RtAudio 6 reports failure by return value, not by throwing.** Open, start
+  and stop return `RtAudioErrorType`; only `RTAUDIO_NO_ERROR` succeeds
+  (`RTAUDIO_WARNING`, a wrong-state call, fails). `Audio` reaches RtAudio only
+  through `detail::IAudioInputBackend`, so each status gates the state flags
+  in one place; `test/audio/audio_capture_test.cpp` fires every failure with a
+  fake backend. A failed stop reports running until `closeStreamIn()`.
 - **No backend call can hold the main thread.** Input and monitor output each
   have one owning control thread. Both share one absolute arm / teardown
   deadline; a stuck output is quarantined independently and input stays live.
@@ -202,8 +194,7 @@ allocation, lock, or log there. `IRVideo::AudioLevelLog` logs what Lua reads.
 - **RtMidi/RtAudio are stock upstream at a pinned commit.** Both are
   hash-checked archives in `CMakeLists.txt`; to take an upstream fix, move the
   commit and its `URL_HASH` together. There are no local patches.
-- **Single-thread `tick()` assumption.** `MidiIn::tick()` has no mutex.
-  Call it only from the main loop.
+- **Single-thread `tick()`.** `MidiIn::tick()` has no mutex; main loop only.
 - **RtMidi input callback constraints.** It runs on the driver thread and
   must not throw, log, or allocate. Copy each message into the port's SPSC
   ring and handle diagnostics on the main-thread drain.
