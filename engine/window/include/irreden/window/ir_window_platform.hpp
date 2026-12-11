@@ -10,8 +10,10 @@ namespace IRWindow {
 /// platforms with nothing to do:
 ///   - macOS (`ir_window_platform_cocoa.mm`): @ref platformPrepareWindowMode
 ///     switches the process to the accessory activation policy after
-///     `glfwInit` (which made it a regular Dock app), so a BACKGROUND or
-///     HIDDEN launch never shows a Dock icon or takes a Cmd-Tab slot.
+///     `glfwInit`, so a BACKGROUND, HIDDEN or OFFSCREEN launch never shows a
+///     Dock icon or takes a Cmd-Tab slot. `IRGLFWWindow` turns GLFW's menu
+///     bar off before `glfwInit` in those modes, so GLFW never makes the
+///     process a regular Dock app first.
 ///   - Windows (`ir_window_platform.cpp`): @ref platformApplyWindowMode pushes
 ///     a BACKGROUND window to the bottom of the z-order without activating
 ///     it; GLFW's non-activating show still inserts a new top-level window on

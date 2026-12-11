@@ -78,6 +78,15 @@ void applyWindowModeHints(WindowMode mode) {
     }
 }
 
+// Set before glfwInit. With its menu bar on, GLFW's Cocoa backend promotes an
+// unbundled process to a regular Dock application, during init or during
+// window creation depending on the GLFW version. A process demoted after that
+// leaves a Dock tile behind that outlives it. No other platform reads the
+// hint. Init hints persist across glfwTerminate, so both values are written.
+void applyWindowModeInitHints(WindowMode mode) {
+    glfwInitHint(GLFW_COCOA_MENUBAR, mode == WindowMode::NORMAL ? GLFW_TRUE : GLFW_FALSE);
+}
+
 void logMonitors(const std::vector<GLFWmonitor *> &monitors) {
     IRE_LOG_INFO("Discovered {} display monitors", monitors.size());
     for (std::size_t i = 0; i < monitors.size(); ++i) {
@@ -148,6 +157,7 @@ IRGLFWWindow::IRGLFWWindow(
     , m_offscreenExtentPoints{windowSize} {
     setCallbackError(irglfwCallback_error);
 
+    applyWindowModeInitHints(m_windowMode);
     int status = glfwInit();
     IR_ASSERT(status, "Failed to initalize glfw.");
     platformPrepareWindowMode(m_windowMode);
