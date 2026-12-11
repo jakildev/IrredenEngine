@@ -7,26 +7,25 @@
 #include <irreden/render/rendering_rm.hpp>
 #include <irreden/render/framebuffer.hpp>
 
-using namespace IRMath;
-using namespace IRRender;
-
 namespace IRComponents {
 
 struct C_TrixelCanvasFramebuffer {
-    std::pair<ResourceId, Framebuffer *> framebuffer_;
+    std::pair<IRRender::ResourceId, IRRender::Framebuffer *> framebuffer_;
 
-    C_TrixelCanvasFramebuffer(ivec2 size, ivec2 extraPixelBuffer = ivec2(0, 0))
+    C_TrixelCanvasFramebuffer(
+        IRMath::ivec2 size, IRMath::ivec2 extraPixelBuffer = IRMath::ivec2(0, 0)
+    )
         : framebuffer_{IRRender::createResource<IRRender::Framebuffer>(
               size,
               extraPixelBuffer,
-              TextureFormat::RGBA8,
-              TextureFormat::DEPTH24_STENCIL8
+              IRRender::TextureFormat::RGBA8,
+              IRRender::TextureFormat::DEPTH24_STENCIL8
           )} {}
 
     C_TrixelCanvasFramebuffer() {}
 
     void onDestroy() {
-        IRRender::destroyResource<Framebuffer>(framebuffer_.first);
+        IRRender::destroyResource<IRRender::Framebuffer>(framebuffer_.first);
     }
 
     void bindFramebuffer() const {
@@ -45,24 +44,24 @@ struct C_TrixelCanvasFramebuffer {
     }
 
     // The composite depth attachment, for CPU readback (the depth probe).
-    const Texture2D &getTextureDepth() const {
+    const IRRender::Texture2D &getTextureDepth() const {
         return framebuffer_.second->getTextureDepth();
     }
 
     // The composite color attachment, for CPU readback (the detached_probe
     // placement-parity harness); mirrors getTextureDepth.
-    const Texture2D &getTextureColor() const {
+    const IRRender::Texture2D &getTextureColor() const {
         return framebuffer_.second->getTextureColor();
     }
 
-    Texture2D &getTextureColorForWrite() {
+    IRRender::Texture2D &getTextureColorForWrite() {
         return framebuffer_.second->getTextureColorForWrite();
     }
 
-    const ivec2 getResolution() const {
+    const IRMath::ivec2 getResolution() const {
         return framebuffer_.second->getResolution();
     }
-    const ivec2 getResolutionPlusBuffer() const {
+    const IRMath::ivec2 getResolutionPlusBuffer() const {
         return framebuffer_.second->getResolutionPlusBuffer();
     }
 };

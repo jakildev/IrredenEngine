@@ -4,28 +4,26 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_constants.hpp>
 
-using IRMath::vec2;
-
 namespace IRComponents {
 
 struct C_ZoomLevel {
-    vec2 zoom_;
+    IRMath::vec2 zoom_;
 
-    C_ZoomLevel(vec2 zoom)
+    C_ZoomLevel(IRMath::vec2 zoom)
         : zoom_{zoom} {}
 
     C_ZoomLevel(float zoom)
-        : C_ZoomLevel{vec2(zoom, zoom)} {}
+        : C_ZoomLevel{IRMath::vec2(zoom, zoom)} {}
 
     // Default
     C_ZoomLevel()
-        : C_ZoomLevel{vec2(1, 1)} {}
+        : C_ZoomLevel{IRMath::vec2(1, 1)} {}
 
     void zoomIn() {
-        zoom_ = vec2(
+        zoom_ = IRMath::vec2(
             IRMath::roundVec(
                 IRMath::clamp(
-                    zoom_ * vec2(2.0f),
+                    zoom_ * IRMath::vec2(2.0f),
                     IRConstants::kTrixelCanvasZoomMin,
                     IRConstants::kTrixelCanvasZoomMax
                 )
@@ -34,10 +32,10 @@ struct C_ZoomLevel {
     }
 
     void zoomOut() {
-        zoom_ = vec2(
+        zoom_ = IRMath::vec2(
             IRMath::roundVec(
                 IRMath::clamp(
-                    zoom_ / vec2(2.0f),
+                    zoom_ / IRMath::vec2(2.0f),
                     IRConstants::kTrixelCanvasZoomMin,
                     IRConstants::kTrixelCanvasZoomMax
                 )
