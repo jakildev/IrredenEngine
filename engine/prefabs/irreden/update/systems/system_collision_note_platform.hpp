@@ -41,8 +41,8 @@ inline bool broadPhaseIsoDepth(vec3 centerA, vec3 halfA, vec3 centerB, vec3 half
     float isoExtentAY = halfA.x + halfA.y + (2.0f * halfA.z);
     float isoExtentBY = halfB.x + halfB.y + (2.0f * halfB.z);
 
-    float depthA = static_cast<float>(pos3DtoDistance(centerA));
-    float depthB = static_cast<float>(pos3DtoDistance(centerB));
+    float depthA = centerA.x + centerA.y + centerA.z;
+    float depthB = centerB.x + centerB.y + centerB.z;
     float depthExtentA = halfA.x + halfA.y + halfA.z;
     float depthExtentB = halfB.x + halfB.y + halfB.z;
 
