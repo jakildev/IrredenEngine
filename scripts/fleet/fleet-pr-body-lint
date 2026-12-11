@@ -125,17 +125,20 @@ def parse_criteria(lines, source):
             non_list.append((index, line))
 
     if items:
-        first_item = items[0][0]
+        indent = min(item[1] for item in items)
+        top_level_items = [item for item in items if item[1] == indent]
+        first_item = top_level_items[0][0]
+        last_item = top_level_items[-1][0]
         for index, line in non_list:
             if (
                 index > first_item
+                and index < last_item
                 and index > 0
                 and not lines[index - 1].strip()
                 and not line[:1].isspace()
             ):
                 raise LintInputError(f"{source}: mixed prose and list acceptance criteria")
-        indent = min(item[1] for item in items)
-        criteria = [item[2] for item in items if item[1] == indent]
+        criteria = [item[2] for item in top_level_items]
         if not criteria:
             raise LintInputError(f"{source}: acceptance list has no top-level items")
         return criteria
