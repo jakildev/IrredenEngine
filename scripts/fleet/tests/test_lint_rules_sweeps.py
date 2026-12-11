@@ -111,7 +111,7 @@ def _real_rules_fixture(root):
     _write(
         root,
         _path("engine", "prefabs", "irreden", "update", "systems", "system_gravity.hpp"),
-        "        static C_Gravity3D instance{};\n",
+        "struct C_Gravity3D {};\n",
     )
     _write(
         root,
@@ -127,7 +127,7 @@ def _real_rules_fixture(root):
     )
     _write(
         root,
-        _path("engine", "script", "src", "lua_script.cpp"),
+        _path("engine", "script", "include", "irreden", "script", "lua_ecs_schema.hpp"),
         'if (type == "int") {}\nif (mode == "eval") {}\n',
     )
     _write(
