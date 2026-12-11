@@ -4,10 +4,10 @@
 of this note is the decision on who may wake a sleeper and whether sleep
 is saved. Implementation belongs to #5692; this page implements nothing.
 
-A mover's query that hits a sleeping box, the departure or invalidation of
-an entry touching it, and a C++ or Lua wake call may wake it. Sleep is
-**not saved**: loaded bodies start awake. These are the proposed answers
-to the remaining sleep questions in #5676.
+A mover's query that moves into a sleeping box, the departure or invalidation
+of a supporting entry, and a C++ or Lua wake call may wake it. Quiet face
+contact does not. Sleep is **not saved**: loaded bodies start awake. These are
+the proposed answers to the remaining sleep questions in #5676.
 
 The owner's fixed decision is a separate engine-owned tag with the static
 tag's matching policy. `C_Static` remains an owner declaration; the engine
@@ -31,15 +31,29 @@ are new surfaces for #5692, not claims that they exist on this page's base.
 | `IRCollision.wake(entity)` | Lua binding of the same request, including calls from overlap handlers. |
 | `IRPrefab::Collision::isSleeping(EntityId)` / `IRCollision.isSleeping(entity)` | Read committed tag membership. A queued wake is observable as awake after its boundary, not inside a running worker pass. |
 
-`sleepRested` is the only attach authority, using the existing
-`IREntity::EngineAttach`/`EngineAttachKey` mechanism with a prefab-side key
-owner and `C_CollisionResponse` as the required companion. Forward
-declarations keep the system tag header independent of prefab definitions.
-Typed generic attach is ill-formed; dynamic and snapshot attachment is
-refused exactly as for `C_Settled`. There is no Lua constructor for the tag.
-Application rechecks the whole eligibility predicate, not just the
-companion, because a queued wake or component change can invalidate a
-promotion after it was requested.
+`sleepRested` is the only attach authority. Extend the existing
+`IREntity::EngineAttach`/`EngineAttachKey` lane with a keyed restricted-attach
+request that carries two non-capturing callbacks: `canApply(EntityId)`, run
+after every earlier staged structural change, and `didApply(EntityId)`, run
+synchronously after a successful attach and before the flush returns. Add the
+matching keyed `cancelEngineComponentDeferred<C_Sleeping>(EntityId, key)`;
+cancellation is idempotent and withdraws every still-pending sleep attach for
+that full entity id. `C_Sleeping` uses a prefab-side key owner and
+`C_CollisionResponse` as the required companion. Its `canApply` callback
+rechecks the complete eligibility predicate and rejects an id with a queued
+wake, not merely one that lost the companion. Its `didApply` callback performs
+the index re-file and touch-link work below. A failed or cancelled attach calls
+no completion callback and changes no index membership.
+
+Those callbacks execute inside `applyPendingEngineAttaches`, on the main
+thread, so no system or query can observe the tag between its attach and the
+index edit. This is an extension of the restricted lane, not a second public
+attach path. Forward declarations keep the system tag header independent of
+prefab definitions. Typed generic attach is ill-formed; dynamic and snapshot
+attachment is refused exactly as for `C_Settled`. There is no Lua constructor
+for the tag. A main-thread `wake` first cancels the keyed pending attach and
+records the wake before the next attach application, so wake wins even when a
+Lua overlap handler and `sleepRested` act in the same update.
 
 Removing the tag through a generic removal is safe and has the same index
 notification as `wake`. Set `kClearedByForeignMove<C_Sleeping>` and
@@ -95,16 +109,21 @@ restart a run whose final result qualifies. No sleep-specific positional
 epsilon or velocity clamp is added: the existing response already clamps
 rest to a face and zero velocity.
 
-Promotion is one boundary transaction: remove the mover membership, file
-the final resolved box once in the static partition with the reserved
-sleeper flag, attach `C_ColliderIndexed` and `C_Sleeping`, and establish
-the touch links below. Internal membership edits occur before attaching
-the restricted tag so they do not immediately clear it. Pending response
-contacts from #5689 still reach the next update's buffer. The record keeps
-its solid, response-body, listener and layer flags; filing in the static
-partition does **not** turn a response body into a response solid.
-Remove the candidate record after promotion; no later pass scans dormant
-rest counters. Rest evidence is updated only for bodies the response visits.
+Promotion is one boundary transaction. The restricted attach applies only
+after its `canApply` callback passes; its synchronous `didApply` callback then
+removes mover membership, files the final resolved box once in the static
+partition with the reserved sleeper flag, attaches or refreshes
+`C_ColliderIndexed`, establishes the touch links below and removes the
+candidate record. No consumer runs between those steps. If the attach is
+dropped because a same-flush change added `C_LambdaModifiers` or `C_Static`,
+reparented the body, removed its companion or otherwise made it ineligible,
+none of the index edits run. Internal membership edits use the transition's
+keyed path so they do not clear the tag they just attached. Pending response
+contacts from #5689 still reach the next update's buffer. The record keeps its
+solid, response-body, listener and layer flags; filing in the static partition
+does **not** turn a response body into a response solid. No later pass scans
+dormant rest counters. Rest evidence is updated only for bodies the response
+visits.
 
 **Rejected:** one quiet tick sleeps transient pauses; a speed tolerance
 would erase slow sliding; counting wall time makes the threshold depend
@@ -272,28 +291,33 @@ part of the implementation contract.
 
 ## Wake events and index ordering
 
-The index owns a **reverse touch adjacency**, keyed by full entity id:
-entry id to sleeping ids, and sleeper id to its touching entry ids. At
-promotion, query the final closed AABB against nearby entries, test closed
+The index owns a **reverse support adjacency**, keyed by full entity id:
+support entry id to sleeping ids, and sleeper id to its supporting entry ids.
+At promotion, query the final closed AABB against nearby entries, test closed
 box contact with the response's existing contact tolerance, filter by the
-applicable collision layer acceptance, sort/deduplicate, and record the
-links. Include every accepted touching entry, not just the primary support.
-The floor is a separate sentinel tied to that body's response settings.
-No pointer into grid storage or ECS rows is kept. Remove both sides of the
-links when an entity wakes or dies. Stable ids/generations, not reusable
-grid slots, identify the links.
+applicable collision layer acceptance, sort/deduplicate, and record every
+accepted solid support, not just the primary one. Do not link two response
+bodies merely because their boxes touch: response bodies are excluded from
+the response solid span, so one is not support evidence for the other. The
+floor is a separate sentinel tied to that body's response settings. No pointer
+into grid storage or ECS rows is kept. Remove both sides of the links when an
+entity wakes or dies. Stable ids/generations, not reusable grid slots,
+identify the links.
 
 | Wake source | Trigger and how the index learns |
 |---|---|
-| A mover hits the box | A mover's swept query reaches a sleeper and the closed-box narrow test accepts the hit, including exact touching. A shared grid cell alone is insufficient. Test the pair with the consumer's layer rule. Both the response and detection paths collect wake ids even if the response-body flag excludes the sleeper from the response's solid span. Workers append ids to their own queues; the main thread merges, sorts and deduplicates at the consumer boundary. |
+| A mover hits the box | A mover's swept query reaches a sleeper and the pair passes the consumer's layer rule. The wake test then requires motion into the sleeper: reject zero displacement and tangential or separating motion at an exact face touch; accept a sweep whose first contact has a nonzero component into the contact normal, or a start box that already open-overlaps the sleeper. Thus the collision narrow test may retain closed boundaries without making quiet face adjacency a wake. A shared grid cell alone is insufficient. Both the response and detection paths collect wake ids even if the response-body flag excludes the sleeper from the response's solid span. Workers append ids to their own queues; the main thread merges, sorts and deduplicates at the consumer boundary. |
 | A touching entry leaves or changes | Before eviction/destruction, thaw, resettle, re-filing with a changed box/layer/solid status, or chunk unload, traverse that entry's reverse links and enqueue every dependent sleeper. A mere storage relocation with unchanged identity and collision state is not a departure. Pre-destroy hooks and the build's eviction/change path feed the same queue. This covers support removal and any other recorded touching entry, across chunk boundaries. |
 | Code requests wake | C++ `wake` and Lua `IRCollision.wake` enqueue the id directly. Generic sleep-tag removal and tracked mutations feed the same queue. A collider/pose/velocity/response-setting overwrite, a parent change, or an owner freeze must cancel sleep before the new state is published. |
 
-Wake drains to a fixed point over the affected adjacency: if waking an
-entry invalidates a neighbor's fixed touch, that neighbor wakes too. An id
-is processed once per drain. Work is proportional to the disturbed
-contacts, not every sleeping entity. A world-wide change can legitimately
-wake many bodies; that transition cost is measured separately from idle.
+Wake drains the affected reverse-support links to a fixed point. An id is
+processed once per drain. Because response bodies never form support links
+to one another, waking one body in a packed pile does not cascade through
+face-touching response neighbors; each neighbor wakes only from its own
+approaching hit, support departure, mutation or explicit request. Work is
+proportional to disturbed support contacts, not every sleeping entity. A
+world-wide change can legitimately wake many bodies; that transition cost is
+measured separately from idle.
 
 At a wake boundary, remove `C_Sleeping`, unlink its adjacency, remove the
 static sleeper entry, clear the rest count, clear `resting_`, and return
@@ -323,9 +347,12 @@ staged to its join boundary. Ordinary deferred destruction retains its
 existing effective-destruction timing.
 
 External mutators are wake sources, not permission to write through the
-tag. Typed replacement of pose, collider, layer, velocity, acceleration or
-response configuration cancels sleep, as do the corresponding engine/Lua
-setters. An input added/removed structurally clears the tag. Global
+tag. `kTracksInputChanges<C_Sleeping>` conservatively clears sleep on a
+`setComponent` overwrite of **any** component on the tagged node; the pose,
+collider, layer, velocity, acceleration and response-setting cases are the
+required minimum, not a narrower filter for that trait. The corresponding
+engine/Lua setters cancel sleep as well. An input added/removed structurally
+clears the tag. Global
 modifier or gravity/acceleration-setting changes wake affected sleepers
 once at the change boundary; an unchanged gravity setting does not wake
 them every dispatch. A global modifier change visits affected sleeping
@@ -358,11 +385,11 @@ and inventory entry in `engine/world/include/irreden/world/save_component_invent
 IR_SAVE_OPT_OUT(IRComponents::C_Sleeping)
 ```
 
-The rest counter, pending wakes, touch adjacency and sleeping entry flags
-live in the already-opted-out collider index singleton. They get no
-serialized fields or independent opt-in. Existing pose, velocity and
-response settings keep their save contracts. A loaded body is awake with
-zero consecutive rest evidence even if its saved `resting_` was true;
+The rest counter, pending wakes, support adjacency and sleeping entry flags
+live in the collider index singleton, which the broad-phase build child opts
+out of saving. They get no serialized fields or independent opt-in. Existing
+pose, velocity and response settings keep their save contracts. A loaded body
+is awake with zero consecutive rest evidence even if its saved `resting_` was true;
 the response clears/recomputes that value normally. Rebuild its index as
 first seen. Malformed snapshots cannot inject the restricted tag.
 World teardown clears the queues/links with the index; it must not call
@@ -384,16 +411,16 @@ workers, and assert identical final state and wake order.
 | Validator / command | Required positive reading |
 |---|---|
 | Unit tests: `ctest --test-dir build -R CollisionSleep --output-on-failure` | A dropped root rests on a settled solid and separately on its floor. It lacks the tag at 29 qualifying results and carries it at 30. Sliding, non-finite velocity, a moving support, lambda modifiers, changed settings and an interrupted run do not promote. |
-| Same sleep suite, hit cases | A swept mover wakes a sleeper with and without listeners, including when the target is flagged response body. Face touch wakes; a cell-only false positive and a mask-rejected pair do not. Multiple workers hitting it produce one wake. |
-| Same sleep suite, departure cases | Destroy, thaw, resettle, move, re-layer and unload a touching support; sleeping ids wake in the same update. Test two supports, a non-primary touching entry, cross-chunk links, chained wakeups and recycled slots. Unrelated removal leaves them asleep. |
-| Same sleep suite, API/order cases | C++ wake, Lua wake, typed overwrite, generic removal, parent change and global-input change all clear membership and the old entry. Wake beats queued sleep. Before-motion support loss integrates that update; an after-build hit patches the next consumer despite a current stamp. First-seen displacement is zero. Repeat with no registered build system. |
+| Same sleep suite, hit cases | A swept mover wakes a sleeper with and without listeners, including when the target is flagged response body. Motion into an exact face wakes; stationary, tangential and separating face contact, a cell-only false positive and a mask-rejected pair do not. Multiple workers hitting it produce one wake. Two face-adjacent response bodies that finish their qualifying runs at least five updates apart both sleep and still carry the tag after 120 more updates. Waking one does not adjacency-wake the other. |
+| Same sleep suite, departure cases | Destroy, thaw, resettle, move, re-layer and unload a touching support; sleeping ids wake in the same update. Test two supports, a non-primary solid support, cross-chunk links and recycled slots. Unrelated removal and departure of a merely face-touching response body leave them asleep. |
+| Same sleep suite, API/order cases | C++ wake, Lua wake, typed overwrite, generic removal, parent change and global-input change all clear membership and the old entry. A wake while sleep is pending cancels the restricted attach. A same-flush ineligibility change makes `canApply` reject it and leaves the body in awake mover membership. Before-motion support loss integrates that update; an after-build hit patches the next consumer despite a current stamp. First-seen displacement is zero. Repeat with no registered build system. |
 | Same sleep suite, quiet case | After sleeping, 120 gravity/acceleration updates leave velocity exactly zero and translation bit-identical. The 18 engine registration exclusions and the gizmo raw paths cannot write a sleeper. A const reader still sees it. |
 | Unit tests: `ctest --test-dir build -R 'Static|SleepPolicy' --output-on-failure` | Exercise typed, dynamic and query lanes, `AlsoWrites`, late filter changes, explicit excludes, and Lua EVAL/CODEGEN. A newly declared synthetic velocity writer is excluded without its own sleep annotation. Static-only behavior is unchanged; deriving-plus-pose-input registration still asserts. Ordinary deriving systems still consume a sleeping body's final corrected pose. |
 | Unit tests: `ctest --test-dir build -R Save --output-on-failure` | `SaveTrait.InventoryIsComplete` includes the opt-out. Round-trip a sleeper: pose/settings survive, sleep/tag/links/count do not, and first index displacement is zero. Restricted typed/dynamic/forged-snapshot attaches cannot manufacture sleep. |
 | Unit tests: `ctest --test-dir build -R 'CollisionResponse|CollisionContactTrace|CollisionSwept|LuaCollision|RhythmicLaunchRest' --output-on-failure` | Existing cases pass unedited. Pending response contacts survive promotion for their intended next update; sleeping targets remain hittable, and sleep does not fabricate enter/exit callbacks. |
-| Collider scaling: resting-pile cell in `scripts/perf/collider_controls.py` | 10,000 resting response bodies on floor/static support geometry: nonzero build/response `rows=` before sleep, then `rows=0` for **both** after all promotions drain. This does not add body-against-body stacking. Release measurement includes transition bookkeeping, with no sleeper scan hidden outside the counters. |
+| Collider scaling: resting-pile cell in `scripts/perf/collider_controls.py` (planned by the broad-phase/perf children; run after that path lands) | 10,000 resting response bodies on floor/static support geometry: nonzero build/response `rows=` before sleep, then `rows=0` for **both** after all promotions drain. This does not add body-against-body stacking. Release measurement includes transition bookkeeping, with no sleeper scan hidden outside the counters. |
 | Collider scaling: wake and worker controls | Disturb one support and record the affected bodies/rows; no unaffected sleeper is walked. Record a mass wake separately. Every `SCALE_STRESS` result including `hash=` agrees at `--worker-threads 0` and automatic workers. |
-| Perf gate: `bash scripts/tests/run_all.sh scripts/perf` | `PASS  test_collider_controls.py` covers before/after sleeping rows and rejects a fabricated nonzero idle row. Record host via `ir-host-probe --slug` for every real scaling row. |
+| Perf gate: `bash scripts/tests/run_all.sh scripts/perf` (the planned `test_collider_controls.py` is not present until the broad-phase/perf children land) | `PASS  test_collider_controls.py` covers before/after sleeping rows and rejects a fabricated nonzero idle row. Record host via `ir-host-probe --slug` for every real scaling row. |
 | Instruction refs / size and Whitespace | `python3 scripts/lint_instruction_refs.py --against origin/master`, `python3 scripts/lint_instruction_size.py --against origin/master`, and `git diff --check origin/master...HEAD` introduce no regression; the update module instructions do not grow. |
 
 Timings beside the row counts are measurements, not proof of appearance or
