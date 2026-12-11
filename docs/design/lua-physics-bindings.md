@@ -89,8 +89,8 @@ contact events.
   (`system_collision_note_platform.hpp`) — O(N²) all-pairs scan over
   every `C_PositionGlobal3D + C_ColliderIso3DAABB + C_CollisionLayer +
   C_ContactEvent` entity, with an iso-depth broadphase
-  (`detail::broadPhaseIsoDepth`) and an AABB narrow phase
-  (`detail::narrowPhaseAabb`).
+  (`detail::broadPhaseIsoDepthSwept`) and a swept AABB narrow phase
+  (`detail::narrowPhaseAabbSwept`).
 - `COLLISION_EVENT_CLEAR` system
   (`system_collision_event_clear.hpp`) — clears
   `entered_/stayed_/exited_/touching_/otherEntity_/normal_` and
@@ -102,7 +102,7 @@ via `IRSystem.SystemName` (`COLLISION_NOTE_PLATFORM` line 99,
 `COLLISION_EVENT_CLEAR` line 98). A Lua-only consumer can already
 read `entered_` / `otherEntity_` / `normal_` and dispatch from Lua
 inside a Lua-defined system body. **Missing:** the underlying
-`overlaps1D` / `narrowPhaseAabb` helpers as direct Lua queries
+AABB overlap test as a direct Lua query
 (useful for ad-hoc "does point P overlap this entity's collider"
 without going through the per-frame all-pairs scan).
 
@@ -518,8 +518,8 @@ The bulk of the binding work.
 **Acceptance:** the test fixture's `castCursorRay` round-trips
 through an `IRPrefab::Picking::castVoxelRay` call and returns the
 same `entity / worldPos / voxelPos` triple; `pointInEntity` agrees
-with `narrowPhaseAabb` on an N=20 entity sample. `fleet-build`
-clean on both backends.
+with `narrowPhaseAabbSwept` (zero motion) on an N=20 entity sample.
+`fleet-build` clean on both backends.
 
 ### Follow-up C — `IRInput.registerHoverHandler` / `deregisterHoverHandler`
 

@@ -18,10 +18,6 @@ using namespace IRMath;
 namespace IRSystem {
 
 namespace detail {
-inline bool overlaps1D(float minA, float maxA, float minB, float maxB) {
-    return minA <= maxB && maxA >= minB;
-}
-
 inline void getAabbWorld(
     const C_WorldTransform &transform,
     const C_ColliderIso3DAABB &collider,
@@ -51,20 +47,6 @@ inline bool broadPhaseIsoDepth(vec3 centerA, vec3 halfA, vec3 centerB, vec3 half
            IRMath::abs(depthA - depthB) <= (depthExtentA + depthExtentB);
 }
 
-inline bool broadPhaseIsoDepth(
-    const C_WorldTransform &transformA,
-    const C_ColliderIso3DAABB &a,
-    const C_WorldTransform &transformB,
-    const C_ColliderIso3DAABB &b
-) {
-    return broadPhaseIsoDepth(
-        transformA.translation_ + a.centerOffset_,
-        a.halfExtents_,
-        transformB.translation_ + b.centerOffset_,
-        b.halfExtents_
-    );
-}
-
 // Swept broad phase: A's box stretched back over `motion`, its displacement
 // relative to B this frame, so a pair that crossed between frames survives.
 inline bool broadPhaseIsoDepthSwept(
@@ -82,25 +64,8 @@ inline bool broadPhaseIsoDepthSwept(
     );
 }
 
-inline bool narrowPhaseAabb(
-    const C_WorldTransform &transformA,
-    const C_ColliderIso3DAABB &a,
-    const C_WorldTransform &transformB,
-    const C_ColliderIso3DAABB &b,
-    vec3 &outMinA,
-    vec3 &outMaxA,
-    vec3 &outMinB,
-    vec3 &outMaxB
-) {
-    getAabbWorld(transformA, a, outMinA, outMaxA);
-    getAabbWorld(transformB, b, outMinB, outMaxB);
-
-    return overlaps1D(outMinA.x, outMaxA.x, outMinB.x, outMaxB.x) &&
-           overlaps1D(outMinA.y, outMaxA.y, outMinB.y, outMaxB.y) &&
-           overlaps1D(outMinA.z, outMaxA.z, outMinB.z, outMaxB.z);
-}
-
-// `narrowPhaseAabb` over the frame: A moved by `motion` relative to B.
+// Swept narrow phase: world-space AABB overlap over the frame, A moved by
+// `motion` relative to B. A zero `motion` is the plain static overlap test.
 inline bool narrowPhaseAabbSwept(
     const C_WorldTransform &transformA,
     const C_ColliderIso3DAABB &a,
