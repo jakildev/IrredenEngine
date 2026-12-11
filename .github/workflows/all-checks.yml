@@ -28,6 +28,7 @@ on:
       - Auto re-review on push to approved PR
       - C++ Portability
       - Comment Refs
+      - Dependency Pins
       - Duplicate Functions
       - Engine Tests
       - Fleet Tests
