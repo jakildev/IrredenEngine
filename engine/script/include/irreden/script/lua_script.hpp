@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -177,6 +178,11 @@ class LuaScript {
     // not trust leaves it unbound. See engine/input/CLAUDE.md "Synthetic input".
     void bindLuaInput();
 
+    // Writes the C++-bound Lua surface as deterministic JSON for the LuaLS
+    // definition generator. The baseline captured before engine bindings is
+    // excluded, while keys added later to a baseline table remain visible.
+    void writeApiDump(const std::filesystem::path &path);
+
     // Set the creation-default mode used by
     // `IRSystem.registerSystem({...})` when the call has no explicit
     // `mode = "..."` field. Mirrors the build-time
@@ -306,6 +312,28 @@ class LuaScript {
         m_lua.new_enum<Enum>(name, values);
     }
 
+    // Records a usertype registered through raw sol2 new_usertype. Prefer
+    // registerType for normal bindings; this is the metadata bridge for the
+    // few registrations whose construction shape cannot use that helper.
+    template <typename T> void recordUsertypeMetadata(const std::string &name) {
+        IR_ASSERT(hasUsertypeStorage<T>(), "Lua usertype '{}' must be registered first", name);
+        m_usertypeLuaNames.try_emplace(std::type_index{typeid(T)}, name);
+        m_usertypeMemberEnumerators.insert_or_assign(name, [](lua_State *state) {
+            const int top = lua_gettop(state);
+            std::vector<std::string> members;
+            auto storage = sol::u_detail::maybe_get_usertype_storage<T>(state);
+            if (storage) {
+                members.reserve(storage->string_keys.size());
+                for (const auto &[key, unused] : storage->string_keys) {
+                    (void)unused;
+                    members.emplace_back(key.data(), key.size());
+                }
+            }
+            lua_settop(state, top);
+            return members;
+        });
+    }
+
     // Registers `T` as a Lua usertype. A repeat for an already-registered `T`
     // (under any name) is refused with a warning: the requested members are
     // not applied, and the returned handle is the existing registration.
@@ -339,7 +367,7 @@ class LuaScript {
         IR_LOG_INFO("Registering lua type {}", name);
         auto usertype =
             m_lua.new_usertype<T>(name, sol::constructors<Constructors...>(), keyValuePairs...);
-        m_usertypeLuaNames.emplace(std::type_index{typeid(T)}, name);
+        recordUsertypeMetadata<T>(name);
 
         // Components that have a Lua binding (`*_lua.hpp` specializing
         // `kHasLuaBinding<T> = true`) get their Lua-visible name +
@@ -476,6 +504,12 @@ class LuaScript {
     // refused repeat can hand back the existing registration.
     std::unordered_map<std::type_index, std::string> m_usertypeLuaNames;
 
+    // Lua path keys present before the first engine binding and live sol2
+    // storage readers for every registered usertype.
+    std::unordered_set<std::string> m_luaApiBaselinePaths;
+    std::map<std::string, std::function<std::vector<std::string>(lua_State *)>>
+        m_usertypeMemberEnumerators;
+
     PathGrants m_pathGrants;
     FileDialogInvoker m_fileDialogInvoker;
 
@@ -489,6 +523,7 @@ class LuaScript {
     // Wires `IRSystem.registerSystem` and the column-view usertypes into
     // the Lua state while keeping Lua-driven ECS initialization singular.
     void bindLuaDrivenSystems();
+    void captureApiBaseline();
 
     // Attach `componentId` to `entity`, routing on how the component
     // is stored — attach factory (C++-typed / codegen'd) first, then the

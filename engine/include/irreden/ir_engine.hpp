@@ -5,6 +5,8 @@
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/world.hpp>
 #include <cstddef>
+#include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -168,6 +170,17 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
         args().autoRecordRealTime()
     );
     g_world->setupLuaBindings(g_luaBindingRegistrations);
+    if (const char *dumpPath = std::getenv("IR_LUA_API_DUMP"); dumpPath != nullptr) {
+        try {
+            g_world->writeLuaApiDump(dumpPath);
+            g_world.reset();
+            std::exit(EXIT_SUCCESS);
+        } catch (const std::exception &error) {
+            IRE_LOG_ERROR("Lua API dump failed: {}", error.what());
+            g_world.reset();
+            std::exit(EXIT_FAILURE);
+        }
+    }
 }
 
 // Parses the engine-common args (plus any the target pre-registered on args())

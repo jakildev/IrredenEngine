@@ -342,6 +342,10 @@ void World::setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings
     }
 }
 
+void World::writeLuaApiDump(const std::filesystem::path &path) {
+    m_lua.writeApiDump(path);
+}
+
 HandOffResult World::handOff(const HandOffRequest &request) {
     if (m_handOffPlatform == nullptr) {
         IRE_LOG_INFO("IREngine.handOff: no process platform on this world; ignoring the handoff");

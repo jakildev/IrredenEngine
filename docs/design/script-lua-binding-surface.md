@@ -210,3 +210,78 @@ How a `voxel_ref` becomes components (SHAPES children, the DENSE
 [`engine/prefabs/irreden/voxel/CLAUDE.md`](../../engine/prefabs/irreden/voxel/CLAUDE.md)
 §"Prefab.spawn voxel_ref → ECS components". A malformed dense payload yields an
 empty component and no attach, so an unreadable asset is recoverable.
+
+## LuaLS definition generation
+
+The engine commits LuaLS `---@meta` definitions for its runtime-bound Lua API
+under `engine/script/lua_definitions/`. `.luarc.json` loads that directory, so
+an editor gets completion for tables, enum members, usertypes, and constructors
+without maintaining a parallel globals allowlist.
+
+## Why the source is a runtime dump
+
+Bindings are assembled through direct table assignments, macros, loops over
+C++ registries, sol2 usertypes, and World-owned callbacks. A source scanner
+cannot recover all of those names. `IRLuaApiDump` therefore constructs a real
+World, installs the complete engine binding pack, and asks the live `LuaScript`
+for a deterministic JSON description. The dump records names and stable enum
+values only; function signatures and runtime-dependent values are deliberately
+outside the format.
+
+`LuaScript` snapshots the Lua standard-library surface before the first engine
+binding. Dumping omits that baseline but retains keys that engine code later
+adds to an existing baseline table. Usertype fields come from sol2's live
+storage keys, including members attached after registration.
+
+## Regenerate and check
+
+Build and run the engine-owned dumper, then generate the committed files:
+
+```bash
+fleet-build --target IRLuaApiDump
+fleet-run --env IR_LUA_API_DUMP=/tmp/irreden-lua-api.json IRLuaApiDump
+python3 scripts/lua_api_definitions.py /tmp/irreden-lua-api.json \
+  --out engine/script/lua_definitions
+```
+
+Check mode makes drift fail without writing files. It also verifies that
+`.luarc.json` loads the output and no longer carries `diagnostics.globals`:
+
+```bash
+python3 scripts/lua_api_definitions.py /tmp/irreden-lua-api.json \
+  --out engine/script/lua_definitions --check \
+  --binder-source engine/script/src/lua_api_dump_main.cpp
+```
+
+The binder-source check is the inventory ratchet. A new top-level scripting
+binder or prefab `*_lua.hpp` must be included and named by `IRLuaApiDump`.
+
+## Creation definitions
+
+A creation that registers through `IREngine::registerLuaBindings` can use the
+same hook without changing its executable. Run that executable with
+`IR_LUA_API_DUMP` set, retain an engine-only dump as the baseline, and generate
+only the creation's additions into its own LuaLS library directory:
+
+```bash
+python3 scripts/lua_api_definitions.py /tmp/creation-lua-api.json \
+  --baseline /tmp/irreden-lua-api.json --out path/to/creation/lua_definitions
+```
+
+Bindings installed after `IREngine::init` returns are too late for this dump;
+register them through `IREngine::registerLuaBindings` when they belong in the
+authoring surface.
+
+## Dump schema
+
+Schema version 1 is a JSON object with `schema: 1` and a `globals` table node.
+Every node has one kind:
+
+- `table`, whose `members` map names to child nodes;
+- `function`, `integer`, `number`, `string`, or `boolean`;
+- `enum`, whose `members` map names to stable integer values;
+- `usertype`, whose `members` list the live sol2 storage keys.
+
+Keys and output files sort lexically. Dumps contain no checkout paths,
+addresses, timestamps, or component ids. Only enum values are emitted as
+literals; every other scalar is represented by its type.
