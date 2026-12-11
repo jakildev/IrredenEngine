@@ -31,6 +31,7 @@
 #include <irreden/command/keymap_store.hpp>
 #include <irreden/render/actions_window_layout.hpp>
 #include <irreden/render/components/component_actions_window.hpp>
+#include <irreden/render/overlay_state.hpp>
 #include <irreden/render/prefab_system_probe.hpp>
 #include <irreden/render/systems/system_actions_window.hpp>
 #include <irreden/render/systems/system_widget_sync_action_hints.hpp>
@@ -50,8 +51,11 @@ inline constexpr IRCommand::KeyChord kDefaultToggleChord{
     IRInput::kKeyButtonSlash, IRInput::kModifierShift
 };
 
+using State =
+    Overlay::State<IRComponents::C_ActionsWindowState, &IRComponents::C_ActionsWindowState::open_>;
+
 inline IRComponents::C_ActionsWindowState &state() {
-    return IREntity::singleton<IRComponents::C_ActionsWindowState>();
+    return State::state();
 }
 
 inline bool isOpen() {
@@ -60,7 +64,7 @@ inline bool isOpen() {
 }
 
 inline void setOpen(bool open) {
-    state().open_ = open;
+    State::set(open);
 }
 
 /// `ACTIONS_WINDOW` plus `WIDGET_SYNC_ACTION_HINTS`, for splicing after the
@@ -83,7 +87,7 @@ registerToggleAction(std::vector<IRCommand::KeyChord> defaults = {kDefaultToggle
     spec.section_ = "GENERAL";
     spec.description_ = "SEARCH, RUN AND ASSIGN KEYS TO ACTIONS";
     spec.defaultChords_ = std::move(defaults);
-    spec.invoke_ = []() { state().open_ = !state().open_; };
+    spec.invoke_ = []() { State::toggle(); };
     return IRCommand::registerAction(std::move(spec));
 }
 

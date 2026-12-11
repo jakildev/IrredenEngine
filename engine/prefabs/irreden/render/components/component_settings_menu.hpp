@@ -1,8 +1,6 @@
 #ifndef COMPONENT_SETTINGS_MENU_H
 #define COMPONENT_SETTINGS_MENU_H
 
-#include <irreden/ir_entity.hpp>
-
 namespace IRComponents {
 
 // Singleton row holding whether the settings menu is open. Same
@@ -21,36 +19,5 @@ struct C_SettingsMenuState {
 };
 
 } // namespace IRComponents
-
-namespace IRPrefab::SettingsMenu {
-
-// Singleton accessor. `ensureStateSingleton()` mirrors
-// `widget_theme.hpp::ensureThemeSingleton()`: the lazy `singleton<T>()` create
-// is a `createEntity`, whose first call must run on the main thread, so the
-// menu system touches it during pipeline wiring rather than in a first-frame
-// `beginTick`. That touch also seeds the archetype the system iterates, so its
-// tick fires from frame 1 instead of whenever something else creates the row.
-inline IRComponents::C_SettingsMenuState &state() {
-    return IREntity::singleton<IRComponents::C_SettingsMenuState>();
-}
-
-inline void ensureStateSingleton() {
-    state();
-}
-
-inline void setOpen(bool open) {
-    state().open_ = open;
-}
-
-inline void toggleOpen() {
-    auto &s = state();
-    s.open_ = !s.open_;
-}
-
-inline bool isOpen() {
-    return state().open_;
-}
-
-} // namespace IRPrefab::SettingsMenu
 
 #endif /* COMPONENT_SETTINGS_MENU_H */

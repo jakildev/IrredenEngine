@@ -36,7 +36,7 @@
 #include <irreden/common/settings_registry.hpp>
 #include <irreden/render/prefab_system_probe.hpp>
 #include <irreden/render/commands/command_toggle_settings_menu.hpp>
-#include <irreden/render/components/component_settings_menu.hpp>
+#include <irreden/render/settings_menu_state.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_text_batch.hpp>
@@ -124,11 +124,7 @@ inline std::list<IRSystem::SystemId> renderSystems() {
 // the named path, so the binding shows up in the help overlay alongside
 // everything else.
 inline IRCommand::CommandId registerToggleCommand(int button = kDefaultToggleButton) {
-    return IRCommand::createCommand<IRCommand::TOGGLE_SETTINGS_MENU>(
-        IRInput::InputTypes::KEY_MOUSE,
-        IRInput::ButtonStatuses::PRESSED,
-        button
-    );
+    return Overlay::registerToggleCommand<IRCommand::TOGGLE_SETTINGS_MENU>(button);
 }
 
 // --- Headless-test introspection -------------------------------------------

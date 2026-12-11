@@ -56,11 +56,7 @@ inline std::list<IRSystem::SystemId> systems() {
 // Binds the HUD toggle to @p button (F3 by default), mirroring
 // `HelpOverlay::registerToggleCommand()`.
 inline IRCommand::CommandId registerToggleCommand(int button = kDefaultToggleButton) {
-    return IRCommand::createCommand<IRCommand::TOGGLE_PERF_HUD>(
-        IRInput::InputTypes::KEY_MOUSE,
-        IRInput::ButtonStatuses::PRESSED,
-        button
-    );
+    return Overlay::registerToggleCommand<IRCommand::TOGGLE_PERF_HUD>(button);
 }
 
 // --- Headless-test introspection -------------------------------------------

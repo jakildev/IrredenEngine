@@ -82,11 +82,7 @@ inline std::list<IRSystem::SystemId> systems() {
 // registers through the named path, so the overlay lists its own toggle key —
 // it is self-documenting once open.
 inline IRCommand::CommandId registerToggleCommand(int button = kDefaultToggleButton) {
-    return IRCommand::createCommand<IRCommand::TOGGLE_HELP_OVERLAY>(
-        IRInput::InputTypes::KEY_MOUSE,
-        IRInput::ButtonStatuses::PRESSED,
-        button
-    );
+    return Overlay::registerToggleCommand<IRCommand::TOGGLE_HELP_OVERLAY>(button);
 }
 
 // --- Headless-test introspection -------------------------------------------
