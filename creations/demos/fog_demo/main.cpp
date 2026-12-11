@@ -3740,11 +3740,6 @@ int main(int argc, char **argv) {
         "up-cost (#2557): matter within the band reveals fully, then cuts off "
         "within ~1 unit past it — a hard ceiling; skips the static grid reveal"
     );
-    IREngine::args().optionalInt(
-        "--auto-profile",
-        "Run N frames (default 300) with frame + GPU stage timing, then exit",
-        300
-    );
     IREngine::args().flag(
         "--fog-debug-color",
         "Paint fully unexplored matter magenta instead of black; with "
@@ -3941,16 +3936,16 @@ int main(int argc, char **argv) {
               "--depth-slab",
               "--many-sources",
               "--channel-probe",
-              "--explored-decay",
-              "--auto-profile"}) {
+              "--explored-decay"}) {
             compatible = compatible && !args.wasProvided(flag);
         }
+        compatible = compatible && args.autoProfileFrames() == 0;
         if (!compatible) {
             std::fprintf(
                 stderr,
                 "--lighting-density-check requires --auto-screenshot and "
                 "exactly one of --peraxis-overflow or --occlusion=high-ground, "
-                "without another scene mode or --auto-profile\n"
+                "without another scene mode or frame profiling\n"
             );
             return 2;
         }
@@ -4001,9 +3996,6 @@ int main(int argc, char **argv) {
     if (g_fogDemo.misc_.perAxisOverflow_) {
         g_fogDemo.edge_.zCostCeiling_ = true;
         g_fogDemo.misc_.fogDebugColor_ = true;
-    }
-    if (IREngine::args().wasProvided("--auto-profile")) {
-        g_fogDemo.capture_.profileFrames_ = IREngine::args().getInt("--auto-profile");
     }
     g_fogDemo.luaProbe_.selftest_ = IREngine::args().getFlag("--lua-fog-selftest");
     g_fogDemo.worldPan_.enabled_ = IREngine::args().getFlag("--world-pan");
@@ -4188,8 +4180,7 @@ int main(int argc, char **argv) {
     }
 
     IR_LOG_INFO("Starting creation: fog_demo");
-    if (g_fogDemo.capture_.profileFrames_ > 0) {
-        IREngine::enableFrameTiming(true);
+    if (IREngine::args().autoProfileFrames() > 0) {
         IRRender::gpuStageTiming().enabled_ = true;
     }
     initSystems();
@@ -4369,23 +4360,6 @@ void initSystems() {
     }
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>());
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>());
-
-    if (g_fogDemo.capture_.profileFrames_ > 0) {
-        IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_Name>(
-            "FogAutoProfile",
-            [](C_Name &) {},
-            []() {
-                if (++g_fogDemo.capture_.profileCount_ >= g_fogDemo.capture_.profileFrames_) {
-                    IR_LOG_INFO(
-                        "Auto-profile: {} frames collected, exiting",
-                        g_fogDemo.capture_.profileFrames_
-                    );
-                    IRWindow::closeWindow();
-                }
-            }
-        );
-        renderPipeline.push_back(autoProfileId);
-    }
 
     // --moving-observer: a once-per-frame beginTick hook (same idiom as the
     // day_cycle sun hook) that re-points the analytic vision circle at the

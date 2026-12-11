@@ -83,11 +83,6 @@ enum class OcclusionScene {
 struct AutoCaptureState {
     int warmupFrames_ = 0; // 0 = --auto-screenshot not requested
     int settleFrames_ = 0;
-    // --auto-profile [N]: N render frames (default 300) with per-system frame
-    // timing and GPU stage timing on, then exit; the World writes
-    // save_files/profile_report.txt on shutdown.
-    int profileFrames_ = 0;
-    int profileCount_ = 0;
 };
 
 struct LuaFogProbeState {
