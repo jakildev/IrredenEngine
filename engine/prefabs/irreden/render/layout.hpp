@@ -14,6 +14,7 @@
 #include <irreden/render/components/component_splitter.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
+#include <irreden/render/gui_canvas.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/render/layout_types.hpp>
 
@@ -449,29 +450,23 @@ inline void endPanelDrag(IRMath::ivec2 mousePos) {
 // Input helpers (shared by widget input systems)
 // -----------------------------------------------------------------------
 
-// Returns current mouse position in GUI trixel space. Call once per frame
-// in beginTick() and cache on System<N>.
 // The "gui" canvas size in trixels, or zero with no render manager or no such
 // canvas (headless).
 inline IRMath::ivec2 guiCanvasSize() {
-    if (IRRender::g_renderManager == nullptr) {
-        return IRMath::ivec2(0);
-    }
-    const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-    if (guiCanvas == IREntity::kNullEntity) {
-        return IRMath::ivec2(0);
-    }
-    return IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas).size_;
+    return IRPrefab::GuiCanvas::size();
 }
 
+// Returns current mouse position in GUI trixel space. Call once per frame
+// in beginTick() and cache on System<N>.
 inline IRMath::vec2 mousePositionInGuiTrixels() {
-    const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-    const auto &canvasTextures =
-        IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
+    const auto *canvasTextures = IRPrefab::GuiCanvas::texturesOrNull();
+    if (canvasTextures == nullptr) {
+        return IRMath::vec2(0.0f);
+    }
     const auto &framebuffer =
         IREntity::getComponent<IRComponents::C_TrixelCanvasFramebuffer>("mainFramebuffer");
     const IRMath::vec2 fbRes = IRMath::vec2(framebuffer.getResolutionPlusBuffer());
-    const IRMath::vec2 guiSize = IRMath::vec2(canvasTextures.size_);
+    const IRMath::vec2 guiSize = IRMath::vec2(canvasTextures->size_);
     return IRRender::getMousePositionMainFramebuffer() / fbRes * guiSize;
 }
 
