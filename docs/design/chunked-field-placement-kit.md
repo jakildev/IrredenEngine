@@ -73,8 +73,8 @@ swept, with a live positive control) at 2026-09-10:
   a value range, so the pattern transfers but the type does not.
 - **`IRMath::threadRng()`** (`engine/math/src/ir_math.cpp:18`) — `std::mt19937`
   behind `thread_local` state. Deliberately **not** used by this kit (D7).
-- `engine/math/include/irreden/math/percolation.hpp` is an 8-line TODO stub. It
-  is not prior art for anything here.
+- The engine has no percolation implementation; it is not prior art for
+  anything here.
 
 ---
 
