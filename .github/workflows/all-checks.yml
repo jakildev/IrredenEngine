@@ -28,6 +28,7 @@ on:
       - Auto re-review on push to approved PR
       - C++ Portability
       - Comment Refs
+      - Dependency Pins
       - Duplicate Functions
       - Engine Tests
       - Fleet Tests
@@ -41,6 +42,7 @@ on:
       - PR Closes Lint
       - Python Lint
       - Render Harness Tests
+      - Rules Sweep
       - Shader Parity
       - Whitespace
     types: [completed]

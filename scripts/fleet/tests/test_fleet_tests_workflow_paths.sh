@@ -88,6 +88,7 @@ OUT_OF_TREE_SUBJECTS=(
     '.github/workflows/format-check.yml'
     '.github/workflows/glsl-front-end.yml'
     '.github/workflows/header-checks.yml'
+    '.github/workflows/rules-sweep.yml'
     '.github/workflows/perf-gate.yml'
     '.github/workflows/pr-closes-lint.yml'
     '.github/workflows/comment-refs.yml'

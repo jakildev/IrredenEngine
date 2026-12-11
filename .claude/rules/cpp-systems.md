@@ -97,6 +97,6 @@ fleet-rules-sweep --pattern 'static\s+const\s+.*\*\s*\w+\s*=' \
 **None.**
 
 Not deviations (allowed scratch, listed so a sweep doesn't re-flag them):
-`render/systems/system_shapes_to_trixel.hpp` (`buildAndUploadTileDescriptors`) and
-`render/systems/system_voxel_to_trixel.hpp` (`buildChunkVisibilityMask`) — `static thread_local`
-buffers reset on entry.
+
+- `engine/prefabs/irreden/render/systems/system_shapes_to_trixel.hpp`
+  (`buildAndUploadTileDescriptors`) — `static thread_local` buffers reset on entry.

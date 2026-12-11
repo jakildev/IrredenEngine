@@ -1,0 +1,39 @@
+name: Rules Sweep
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - '**/*.hpp'
+      - '**/*.cpp'
+      - '**/*.h'
+      - '**/*.cc'
+      - '.claude/rules/**'
+      - 'scripts/fleet/fleet-rules-sweep'
+      - 'scripts/fleet/lint_rules_sweeps.py'
+      - 'scripts/fleet/tests/test_lint_rules_sweeps.py'
+      - '.github/workflows/rules-sweep.yml'
+  pull_request:
+    paths:
+      - '**/*.hpp'
+      - '**/*.cpp'
+      - '**/*.h'
+      - '**/*.cc'
+      - '.claude/rules/**'
+      - 'scripts/fleet/fleet-rules-sweep'
+      - 'scripts/fleet/lint_rules_sweeps.py'
+      - 'scripts/fleet/tests/test_lint_rules_sweeps.py'
+      - '.github/workflows/rules-sweep.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rules-sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run rule sweep controls
+        run: python3 scripts/fleet/tests/test_lint_rules_sweeps.py
