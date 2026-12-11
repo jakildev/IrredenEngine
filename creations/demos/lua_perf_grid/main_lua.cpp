@@ -74,16 +74,16 @@ using namespace IRMath;
 namespace {
 
 struct LuaPerfGridSettings {
-    int gridSize_ = 16;
-    float spacing_ = 2.0f;
-    float waveAmplitude_ = 6.0f;
+    int gridSize_ = 64;
+    float spacing_ = 1.0f;
+    float waveAmplitude_ = 5.0f;
     float wavePeriodSeconds_ = 4.0f;
     float initialZoom_ = 0.5f;
 };
 
 struct CliOverrides {
     bool gridSizeSet_ = false;
-    int gridSize_ = 16;
+    int gridSize_ = 64;
     bool zoomSet_ = false;
     float zoom_ = 0.5f;
     bool waveAmplitudeSet_ = false;
@@ -108,16 +108,52 @@ template <typename T> void readLuaValue(sol::table table, const char *key, T &ou
     }
 }
 
-void applyConfigTable(IRScript::LuaScript &configScript) {
-    sol::table perfGrid = configScript.getTable("lua_perf_grid");
-    if (!perfGrid.valid()) {
-        return;
-    }
+// Reads the same `perf_grid` table, key for key, that the C++ perf_grid demo
+// reads, so a preset written for one target draws the same lattice on the
+// other. The Lua demo draws only the voxel_set / per_cell scene; any other
+// mode would silently produce a different scene, so it warns.
+void applyPerfGridTable(sol::table perfGrid) {
     readLuaValue(perfGrid, "grid_size", g_settings.gridSize_);
     readLuaValue(perfGrid, "spacing", g_settings.spacing_);
     readLuaValue(perfGrid, "wave_amplitude", g_settings.waveAmplitude_);
     readLuaValue(perfGrid, "wave_period_seconds", g_settings.wavePeriodSeconds_);
-    readLuaValue(perfGrid, "initial_zoom", g_settings.initialZoom_);
+    readLuaValue(perfGrid, "zoom", g_settings.initialZoom_);
+
+    std::string mode = "voxel_set";
+    readLuaValue(perfGrid, "mode", mode);
+    if (mode != "voxel_set" && mode != "voxel") {
+        IR_LOG_WARN("lua_perf_grid draws only the voxel_set scene; ignoring mode '{}'", mode);
+    }
+    std::string waveMode = "per_cell";
+    readLuaValue(perfGrid, "wave_mode", waveMode);
+    if (waveMode != "per_cell") {
+        IR_LOG_WARN(
+            "lua_perf_grid draws only the per_cell wave; ignoring wave_mode '{}'",
+            waveMode
+        );
+    }
+}
+
+void applyConfigTable(IRScript::LuaScript &configScript) {
+    sol::table perfGrid = configScript.getTable("perf_grid");
+    if (!perfGrid.valid()) {
+        return;
+    }
+    applyPerfGridTable(perfGrid);
+}
+
+void applyConfigPreset(const std::string &presetPath) {
+    if (presetPath.empty()) {
+        return;
+    }
+    IRScript::LuaScript presetScript{presetPath.c_str()};
+    sol::table perfGrid = presetScript.getTable("perf_grid");
+    if (!perfGrid.valid()) {
+        IR_LOG_WARN("--config-preset '{}': no perf_grid table found, skipping", presetPath);
+        return;
+    }
+    IR_LOG_INFO("Applying config preset: {}", presetPath);
+    applyPerfGridTable(perfGrid);
 }
 
 void applyCliOverrides() {
@@ -379,9 +415,10 @@ void registerLuaBindings() {
         // the engine's WorldConfig-style table loader, separate Lua state).
         IRScript::LuaScript demoConfig{IREngine::resolveScriptPath("config.lua").c_str()};
         applyConfigTable(demoConfig);
+        applyConfigPreset(IREngine::args().configPreset());
         // Read CLI flags into g_cliOverrides here — this callback fires during
         // IREngine::init AFTER the parse, so the values are available and land
-        // before applyCliOverrides() (CLI wins over config.lua).
+        // before applyCliOverrides() (CLI wins over config.lua and the preset).
         applyArgs();
         applyCliOverrides();
         validateSettings();

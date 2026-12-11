@@ -17,7 +17,10 @@ irreden_lua_codegen(IRLuaPerfGrid
 )
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
-irreden_bundle_assets(IRLuaPerfGrid SCRIPTS main.lua config.lua)
+irreden_bundle_assets(IRLuaPerfGrid
+    SCRIPTS main.lua config.lua
+    EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/../perf_grid/configs configs
+)
 
 add_custom_target(IRLuaPerfGridRun
     COMMAND $<TARGET_FILE:IRLuaPerfGrid>
