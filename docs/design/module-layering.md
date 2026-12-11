@@ -1,8 +1,7 @@
 # Module layering: a layer order the include graph can be held to
 
-**Status:** design. The repository owner decided its main questions on
-2026-12-09 ([§ Decisions taken](#decisions-taken)); one question is still
-open. Nothing here is implemented.
+**Status:** design. The repository owner decided its questions on 2026-12-09
+([§ Decisions taken](#decisions-taken)). Nothing here is implemented.
 
 The engine's instructions name a low end and a high end for its modules
 (`engine/CLAUDE.md:16-19`) and describe the prefabs as headers "compiled when
@@ -117,6 +116,7 @@ for a `.cpp`. Every include that breaks the rule takes one of five remedies:
 | Which route for the six pool forwarders? | They move to `IRPrefab::VoxelPool`; the old `IRRender::` names stay for a deprecation period | slice 16 |
 | Where does compiled code above the prefabs live? | `engine/world` for now. No new module. The part-spawn runtime bodies stay in `engine/script` until a second case forces the question | slices 7, 16, 18 |
 | Scroll entities; chunk services; prefab domain order | `InputManager` destroys its own scroll entities; the chunk services are an entry in the layer file; the prefab domains are not ordered now | slice 8; the layer file |
+| What ends the deprecation window? | The owner's cue, given once slice 14's sweep reads zero and code outside this tree has moved off the old paths. No date and no tag | slice 22 |
 
 ### Where the hard cases go
 
@@ -338,7 +338,7 @@ else: no namespace, no `using` line, no include guard.
   `<irreden/render/components/component_gui_canvas.hpp>` under the same two
   markers.
 - **Removal.** Slice 22 deletes the eight files, the marked include, the
-  twelve functions and the entries. What ends the window is the open question.
+  twelve functions and the entries, on the owner's cue.
 - **Code outside this tree** replaces the eight old include paths with the
   new ones, calls `IRPrefab::VoxelPool::` where it called the six
   `IRRender::` pool functions, and includes the `C_GuiCanvas` header where it
@@ -515,7 +515,7 @@ three: the graph says two lower objects recompile today (`ir_command.cpp`,
 | Renaming include prefixes so a path tells a module from a prefab domain | Five names are shared (`audio`, `input`, `render`, `video`, `world`); the lint resolves files |
 | The 29 `test` to creation lines | Both ends are in the app layer; #5534 regroups them |
 
-## Risks and the open question
+## Risks
 
 | Risk | Mitigation or cost |
 |---|---|
@@ -525,7 +525,4 @@ three: the graph says two lower objects recompile today (`ir_command.cpp`,
 | A moved header is not on an includer's include path, or a definition moved one layer up changes static link order | Every tracked includer of the 25 is in the owning module, a higher engine module, a prefab, a creation or a test, apart from `system`'s two lines, which slice 4 drops; slices 7 and 16 move every definition of a set together, so the lower library keeps no upward reference. The Build rows prove both |
 | The `## Deprecated` entries do not fit | Instruction files are capped at 200 lines (`scripts/lint_instruction_size.py:66-67`), and `engine/prefabs/irreden/update/CLAUDE.md` (202) and `engine/render/CLAUDE.md` (201) are over it today. Slices 10 and 16 trim as they add |
 | "Module-owned" is stretched to pull opt-in types down | The test is narrow: created unconditionally by the module's manager, or the module's own API is defined in terms of it. The lint cannot check it; a reviewer does |
-
-| Open question for the owner | What bears on it |
-|---|---|
-| What ends the deprecation window? | #5536 and #5537 say "one release", and the tree has one tag and no release cadence, so that has no reading here. The choices are a date, a tag cut for the purpose, or the owner's cue once slice 14 reads zero. The window costs eight three-line files, one include line and twelve one-line functions; nothing else waits on it |
+| The window never closes, because nothing forces the cue | It costs eight three-line files, one include line and twelve one-line functions, and nothing else waits on it. #5536 and #5537 say "one release", which has no reading in a tree with one tag; they follow the same cue |
