@@ -71,6 +71,38 @@ TEST_F(LuaRenderBindingsTest, SunSettersBound) {
     EXPECT_TRUE(isFunction("IRRender.setSunAmbient"));
 }
 
+TEST_F(LuaRenderBindingsTest, SunDirectionRaisesALuaErrorOnAPositiveZ) {
+    for (const char *call : {
+             "IRRender.setSunDirection(0, 0, 1)",
+             "IRRender.setSunDirection(0.3, -0.2, 0.01)",
+             "IRRender.setSunDirection(0, 0, 0/0)",
+         }) {
+        auto result = m_lua.lua().safe_script(call, sol::script_pass_on_error);
+        ASSERT_FALSE(result.valid()) << call << " did not raise";
+        const std::string message = result.get<sol::error>().what();
+        EXPECT_NE(message.find("IRRender.setSunDirection"), std::string::npos) << message;
+        EXPECT_NE(message.find("z must be at most 0"), std::string::npos) << message;
+    }
+}
+
+// A direction with z <= 0 passes the binding's check and reaches the C++ entry
+// point. The headless fixture has no RenderManager, so the call stops at the
+// manager accessor's IR_ASSERT: that is the only error a valid direction can
+// raise here, so an argument-conversion failure does not pass for one.
+TEST_F(LuaRenderBindingsTest, SunDirectionAcceptsZeroAndNegativeZPastTheBindingCheck) {
+    for (const char *call : {
+             "IRRender.setSunDirection(0, 0, -1)",
+             "IRRender.setSunDirection(1, 0, 0)",
+         }) {
+        auto result = m_lua.lua().safe_script(call, sol::script_pass_on_error);
+        ASSERT_FALSE(result.valid()) << call << " unexpectedly succeeded without a RenderManager";
+        const std::string message = result.get<sol::error>().what();
+        EXPECT_NE(message.find("Engine assertion failed"), std::string::npos)
+            << call << ": " << message;
+        EXPECT_EQ(message.find("z must be at most 0"), std::string::npos) << message;
+    }
+}
+
 TEST_F(LuaRenderBindingsTest, SkySettersBound) {
     EXPECT_TRUE(isFunction("IRRender.setSkyColor"));
     EXPECT_TRUE(isFunction("IRRender.setSkyIntensity"));

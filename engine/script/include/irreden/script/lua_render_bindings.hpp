@@ -443,7 +443,19 @@ inline void bindRenderGlue(LuaScript &script) {
         lua["IRRender"] = lua.create_table();
     }
 
+    // The direction points from the world toward the sun and +Z is down, so a
+    // script direction with z > 0 (or a NaN z) raises a Lua error naming the
+    // rule instead of tripping the C++ entry point's assert. Nothing is
+    // clamped and nothing is written on a rejected call. A valid direction is
+    // normalised by the render manager.
     lua["IRRender"]["setSunDirection"] = [](float x, float y, float z) {
+        if (!(z <= 0.0f)) {
+            throw sol::error{
+                "IRRender.setSunDirection: z must be at most 0 (the direction points toward the "
+                "sun and +Z is down), got " +
+                std::to_string(z)
+            };
+        }
         IRRender::setSunDirection(IRMath::vec3(x, y, z));
     };
     lua["IRRender"]["setSunIntensity"] = [](float intensity) {
