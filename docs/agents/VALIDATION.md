@@ -11,7 +11,7 @@ Cross-cutting validators, which most tasks run:
 | Validator | Proves | Run | CI |
 |---|---|---|---|
 | Build | the touched target compiles on this host's preset | `fleet-build --target <target>` (`ir-build` canonical; see BUILD.md) | perf-gate.yml builds the perf demos |
-| Unit tests | engine behaviour under `test/` | `ctest --test-dir build -R <pattern>` after building `IrredenEngineTest` | engine-tests.yml (`ctest --preset linux-default-tests`) on engine, creations, test, tools and cmake changes |
+| Unit tests | engine behaviour under `test/`, `LuaIntrinsicParity` (codegen/EVAL) | `ctest --test-dir build -R <pattern>` after building `IrredenEngineTest` | engine-tests.yml (`ctest --preset linux-default-tests`) on engine, creations, test, tools and cmake changes |
 | Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` | CI builds it; runs are authoring-time |
 | Whitespace | no whitespace error on a line the PR adds | `git diff --check origin/<base>...HEAD` | whitespace.yml on every pull request; a required check |
 | No plan files | no committed plan files or PR screenshot files | none local | no-plan-files.yml on every pull request; a required check |
