@@ -10,8 +10,7 @@ layout(std140, binding = 23) uniform FrameDataGpuParticles {
     vec2 _renderCameraOffset;
     ivec2 _renderTrixelOffset;
     ivec2 _renderCanvasSize;
-    int _renderPad0;
-    int _renderPad1;
+    ivec2 _renderVoxelOptions;
 };
 
 struct Particle {

@@ -51,6 +51,15 @@ constexpr float kGravityZ = 4.0f;           // pulls particles back down (+Z is 
 constexpr float kVelocityJitter = 3.0f;
 constexpr float kPositionJitter = 2.0f;
 
+// Render-reference fixture: one emitter of one particle with no velocity,
+// gravity or jitter holds a time-independent position and is the kernel's
+// only writer, so its pixels depend on neither the render clock nor which of
+// two same-depth writers stores colour last. The off-lattice position rounds
+// differently when scaled before rounding than after, so a subdivided raster
+// shows whether placement scales the position first.
+constexpr vec3 kFixtureParticlePosition = vec3(1.3f, -0.7f, 0.3f);
+constexpr Color kFixtureParticleColor = Color{255, 96, 32, 255};
+
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "zoom1_origin"},
     {2.0f, vec2(0, 0), 0.0f, "zoom2_origin"},
@@ -115,6 +124,17 @@ void seedEmitters() {
     }
 }
 
+void seedReferenceFixtureEmitter() {
+    const IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
+    auto &emitters = IREntity::getComponent<C_StatelessParticleEmitters>(mainCanvas);
+
+    GpuParticleEmitter e{};
+    e.origin_ = kFixtureParticlePosition;
+    e.baseColorPacked_ = kFixtureParticleColor.toPackedRGBA();
+    e.particlesPerEmitter_ = 1u;
+    emitters.addEmitter(e);
+}
+
 } // namespace
 
 void initSystems();
@@ -122,6 +142,12 @@ void initCommands();
 void initEntities();
 
 int main(int argc, char **argv) {
+    IREngine::args().flag(
+        "--reference-fixture",
+        "Render-reference fixture: one stationary fixed-colour particle instead of the "
+        "emitter field"
+    );
+
     IR_LOG_INFO("Starting creation: stateless_particles");
     IREngine::init(argc, argv);
     g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
@@ -175,5 +201,9 @@ void initCommands() {
 void initEntities() {
     configureCanvas();
     configureLighting();
+    if (IREngine::args().getFlag("--reference-fixture")) {
+        seedReferenceFixtureEmitter();
+        return;
+    }
     seedEmitters();
 }

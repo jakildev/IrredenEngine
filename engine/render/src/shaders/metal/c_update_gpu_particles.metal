@@ -9,8 +9,7 @@ struct FrameDataGpuParticles {
     float2 _renderCameraOffset;
     int2 _renderTrixelOffset;
     int2 _renderCanvasSize;
-    int _renderPad0;
-    int _renderPad1;
+    int2 _renderVoxelOptions;
 };
 
 struct Particle {

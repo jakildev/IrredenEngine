@@ -38,6 +38,8 @@ layout(std430, binding = 4) readonly buffer StatelessEmitterBuffer {
 layout(rgba8, binding = 0) writeonly uniform image2D triangleCanvasColors;
 layout(r32i, binding = 1) uniform iimage2D triangleCanvasDistances;
 
+#include "ir_particle_splat.glsl"
+
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint emitterId = gid / kMaxParticlesPerEmitter;
@@ -67,30 +69,11 @@ void main() {
                   + (e.baseVelocity + jitterVel) * age
                   + 0.5 * e.gravity * age * age;
 
-    const int subdivisions = effectiveTrixelSubdivisionScale(voxelRenderOptions);
-    const ivec3 posScaled = roundHalfUp(position * float(subdivisions));
-
-    const ivec2 frameOffset =
-        trixelFrameOffset(trixelCanvasOffsetZ1, cameraTrixelOffset, voxelRenderOptions);
-    const vec4 baseColor = unpackColor(e.baseColor);
-    const ivec2 canvasSize = imageSize(triangleCanvasDistances);
-
-    for (int face = 0; face < 3; face++) {
-        for (int u = 0; u < subdivisions; u++) {
-            for (int v = 0; v < subdivisions; v++) {
-                ivec3 microPos = faceMicroPositionFixed(face, posScaled, u, v, subdivisions);
-                int microDepth = pos3DtoDistance(microPos);
-                int faceDepth = encodeDepthWithFace(microDepth, face);
-                ivec2 microIsoBase = frameOffset + pos3DtoPos2DIso(microPos);
-                for (int subPixel = 0; subPixel < 2; subPixel++) {
-                    ivec2 canvasPixel = microIsoBase + faceOffset_2x3(face, subPixel);
-                    if (!isInsideCanvas(canvasPixel, canvasSize)) continue;
-                    int prevDistance = imageAtomicMin(triangleCanvasDistances, canvasPixel, faceDepth);
-                    if (faceDepth <= prevDistance) {
-                        imageStore(triangleCanvasColors, canvasPixel, baseColor);
-                    }
-                }
-            }
-        }
-    }
+    splatParticleCube(
+        position,
+        unpackColor(e.baseColor),
+        cameraTrixelOffset,
+        trixelCanvasOffsetZ1,
+        voxelRenderOptions
+    );
 }

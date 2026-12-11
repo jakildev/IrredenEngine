@@ -1,7 +1,5 @@
 #include "ir_iso_common.metal"
-
-// MSL image atomics use the slot-16 scratch buffer; color writes use the
-// post-min value, and same-pixel ties may smear color for one frame.
+#include "ir_particle_splat.metal"
 
 // SYNC: must match kMaxParticlesPerEmitter in ir_render_types.hpp and
 // the GLSL define in c_render_stateless_particles_to_trixel.glsl.
@@ -65,40 +63,15 @@ kernel void c_render_stateless_particles_to_trixel(
                           + (float3(e.baseVelocity) + jitterVel) * age
                           + 0.5f * float3(e.gravity) * age * age;
 
-    const int subdivisions = effectiveTrixelSubdivisionScale(frameData.voxelRenderOptions);
-    const int3 posScaled = roundHalfUp(position * float(subdivisions));
-
-    const int2 frameOffset = trixelFrameOffset(
-        frameData.trixelCanvasOffsetZ1,
+    splatParticleCube(
+        position,
+        unpackColor(e.baseColor),
         frameData.cameraTrixelOffset,
-        frameData.voxelRenderOptions
+        frameData.trixelCanvasOffsetZ1,
+        frameData.canvasSizePixels,
+        frameData.voxelRenderOptions,
+        distanceScratch,
+        triangleCanvasColors,
+        triangleCanvasDistances
     );
-    const float4 baseColor = unpackColor(e.baseColor);
-
-    for (int face = 0; face < 3; face++) {
-        for (int u = 0; u < subdivisions; u++) {
-            for (int v = 0; v < subdivisions; v++) {
-                const int3 microPos = faceMicroPositionFixed(face, posScaled, u, v);
-                const int microDepth = pos3DtoDistance(microPos);
-                const int faceDepth = encodeDepthWithFace(microDepth, face);
-                const int2 microIsoBase = frameOffset + pos3DtoPos2DIso(microPos);
-                for (int subPixel = 0; subPixel < 2; subPixel++) {
-                    const int2 canvasPixel = microIsoBase + faceOffset_2x3(face, subPixel);
-                    if (!isInsideCanvas(canvasPixel, frameData.canvasSizePixels)) continue;
-                    const uint linearIndex =
-                        uint(canvasPixel.y) * uint(frameData.canvasSizePixels.x) + uint(canvasPixel.x);
-                    const int prevDistance = atomic_fetch_min_explicit(
-                        &distanceScratch[linearIndex],
-                        faceDepth,
-                        memory_order_relaxed
-                    );
-                    if (faceDepth <= prevDistance) {
-                        const uint2 pixel = uint2(canvasPixel);
-                        triangleCanvasColors.write(baseColor, pixel);
-                        triangleCanvasDistances.write(int4(faceDepth, 0, 0, 0), pixel);
-                    }
-                }
-            }
-        }
-    }
 }

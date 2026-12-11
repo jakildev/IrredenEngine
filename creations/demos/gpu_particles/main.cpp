@@ -35,6 +35,15 @@ constexpr float kSpawnExtent = 24.0f;    // half-extent of the spawn cube (voxel
 constexpr float kVelocityRange = 6.0f;   // ± voxels/second
 constexpr float kLifetimeSeconds = 8.0f; // long enough that all 6 shots see live particles
 
+// Render-reference fixture: one stationary particle is the kernel's only
+// writer, so its pixels depend on neither the render clock nor which of two
+// same-depth writers stores colour last. The off-lattice position rounds
+// differently when scaled before rounding than after, so a subdivided raster
+// shows whether placement scales the position first.
+constexpr vec3 kFixtureParticlePosition = vec3(1.3f, -0.7f, 0.3f);
+constexpr float kFixtureLifetimeSeconds = 3600.0f;
+constexpr Color kFixtureParticleColor = Color{255, 96, 32, 255};
+
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {0.5f, vec2(0, 0), 0.0f, "fit_field"},
     {1.0f, vec2(0, 0), 0.0f, "zoom1_origin"},
@@ -51,6 +60,15 @@ void seedParticles() {
         const Color color = IRMath::randomColor();
         IRPrefab::GpuParticles::spawn(pos, vel, kLifetimeSeconds, color);
     }
+}
+
+void seedReferenceFixtureParticle() {
+    IRPrefab::GpuParticles::spawn(
+        kFixtureParticlePosition,
+        vec3(0.0f),
+        kFixtureLifetimeSeconds,
+        kFixtureParticleColor
+    );
 }
 
 void configureCanvas() {
@@ -99,6 +117,11 @@ int main(int argc, char **argv) {
         "--spawns-per-frame",
         "Continuous emitter: particles spawned per frame (T-159)",
         0
+    );
+    IREngine::args().flag(
+        "--reference-fixture",
+        "Render-reference fixture: one stationary fixed-colour particle instead of the "
+        "random field"
     );
 
     IR_LOG_INFO("Starting creation: gpu_particles");
@@ -155,5 +178,9 @@ void initCommands() {
 
 void initEntities() {
     configureCanvas();
+    if (IREngine::args().getFlag("--reference-fixture")) {
+        seedReferenceFixtureParticle();
+        return;
+    }
     seedParticles();
 }
