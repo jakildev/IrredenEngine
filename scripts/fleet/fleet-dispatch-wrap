@@ -84,6 +84,7 @@ else
     fleet_model_tag() { printf '%s' "$1"; }  # raw-id label fallback
     fleet_main_clone_root() { :; }  # game-worktree in-flight check degrades off
     fleet_worktree_registered() { return 0; }
+    fleet_drop_intent_gitlinks() { :; }  # the clean-pane backup fails closed instead
 fi
 unset _FLEET_COMMON_SH
 
@@ -431,6 +432,13 @@ print("%s\t%s" % (d.get("task_id", ""), d.get("branch", "")))' "$_clean_pane_res
             rm -f "${_retry_scripts[@]}"
         fi
         unset _retry_scripts
+        # An intent-to-add gitlink is an untracked nested repository, not a
+        # tracked modification, and `git diff HEAD` exits 128 on one, which
+        # would fail the backup.
+        _nested_repos=$(fleet_drop_intent_gitlinks "$PWD" | tr '\n' ' ')
+        [[ -z "$_nested_repos" ]] \
+            || echo "fleet-dispatch-wrap: dropped the intent-to-add entries of nested repositories in $worktree_name from the index: ${_nested_repos% }" >&2
+        unset _nested_repos
         _tracked_dirty=$(git status --porcelain 2>/dev/null) || _clean_pane_fail "git status failed"
         _tracked_dirty=$(grep -v '^??' <<< "$_tracked_dirty" || true)
         if [[ -n "$_tracked_dirty" ]]; then
