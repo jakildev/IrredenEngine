@@ -322,6 +322,7 @@ add_executable(IrredenEngineTest
   job/ir_job_test.cpp
   job/worker_block_queue_test.cpp
   utility/contained_path_test.cpp
+  utility/file_utils_test.cpp
   utility/ir_utility_test.cpp
   update/collision_response_test.cpp
   update/gravity_test.cpp

@@ -1,5 +1,6 @@
 #include <irreden/ir_profile.hpp>
 #include <irreden/command/keymap_store.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/utility/path_utils.hpp>
 
 #include <algorithm>
@@ -113,31 +114,11 @@ KeymapLoadResult parseKeymap(std::string_view text, ActionOverrides &overrides) 
 }
 
 KeymapSaveResult writeFileAtomic(const std::filesystem::path &path, std::string_view text) {
-    std::error_code error;
-    if (path.has_parent_path()) {
-        std::filesystem::create_directories(path.parent_path(), error);
-        if (error) {
-            return {KeymapSaveStatus::WRITE_ERROR, "cannot create " + path.parent_path().string()};
-        }
+    const std::string diagnostic = IRUtility::writeFileAtomic(path, text);
+    if (diagnostic.empty()) {
+        return {KeymapSaveStatus::SAVED, ""};
     }
-    std::filesystem::path temporary = path;
-    temporary += ".tmp";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        out.close();
-        if (!out) {
-            std::filesystem::remove(temporary, error);
-            return {KeymapSaveStatus::WRITE_ERROR, "cannot write " + temporary.string()};
-        }
-    }
-    std::filesystem::rename(temporary, path, error);
-    if (error) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return {KeymapSaveStatus::WRITE_ERROR, "cannot replace " + path.string()};
-    }
-    return {KeymapSaveStatus::SAVED, ""};
+    return {KeymapSaveStatus::WRITE_ERROR, diagnostic};
 }
 
 std::filesystem::path preferencesRoot() {

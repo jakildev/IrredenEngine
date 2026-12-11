@@ -14,6 +14,12 @@ functions for reading files and composing paths. Used by `asset/`,
 - `IRUtility::readFileAsString(filepath)` — load a text file into a
   `std::string`. No encoding normalization. On failure: logs fatal +
   asserts in debug builds; returns `{}` silently in release.
+- `IRUtility::replaceFile(temporary, target)` — atomically replace a file,
+  using the Windows overwrite API where required. Returns an empty diagnostic
+  on success.
+- `IRUtility::writeFileAtomic(path, bytes)` — create the parent directory,
+  write `<path>.tmp`, and atomically replace the target. Removes the temporary
+  after a failure and returns an empty diagnostic on success.
 - `IRUtility::joinPath(dir, filename, ext)` — concatenate a directory,
   filename, and extension. Handles separator insertion.
 - `IRUtility::pathWithExtension(path, ext)` — replace or append an

@@ -5,6 +5,7 @@
 #include <irreden/render/trixel_rect.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/ir_input.hpp>
+#include <irreden/ir_utility.hpp>
 #include <algorithm>
 #include <array>
 #include <span>
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <sstream>
 #include <unordered_set>
 
 namespace IRVoxelEditor {
@@ -210,14 +212,7 @@ class EditorDocks {
     bool save() const {
         if (m_path.empty())
             return false;
-        std::error_code ec;
-        if (!m_path.parent_path().empty())
-            std::filesystem::create_directories(m_path.parent_path(), ec);
-        if (ec)
-            return false;
-        auto temporary = m_path;
-        temporary += ".tmp";
-        std::ofstream stream(temporary, std::ios::trunc);
+        std::ostringstream stream;
         stream << "IRREDEN_EDITOR_LAYOUT 1\n";
         for (const auto &g : m_groups)
             stream << std::quoted(g.key_) << ' ' << static_cast<int>(g.slot_.side_) << ' '
@@ -225,11 +220,7 @@ class EditorDocks {
         for (const auto &[key, slot] : m_unmatched)
             stream << std::quoted(key) << ' ' << static_cast<int>(slot.side_) << ' '
                    << slot.point_.x << ' ' << slot.point_.y << '\n';
-        stream.close();
-        if (!stream)
-            return false;
-        std::filesystem::rename(temporary, m_path, ec);
-        return !ec;
+        return IRUtility::writeFileAtomic(m_path, stream.str()).empty();
     }
 
   public:

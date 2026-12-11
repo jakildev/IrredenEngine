@@ -8,6 +8,17 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <string_view>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace IRUtility {
 
@@ -54,6 +65,69 @@ std::string readFileAsString(const std::string &filepath) {
         IR_ASSERT(false, "Error while reading file {}.", filepath);
     }
     return {};
+}
+
+std::string
+replaceFile(const std::filesystem::path &temporary, const std::filesystem::path &target) {
+#ifdef _WIN32
+    if (MoveFileExW(
+            temporary.c_str(),
+            target.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        ) != 0) {
+        return {};
+    }
+    return "atomic replace failed for " + target.string() + " (Windows error " +
+           std::to_string(GetLastError()) + ")";
+#else
+    std::error_code error;
+    std::filesystem::rename(temporary, target, error);
+    if (!error) {
+        return {};
+    }
+    return "atomic replace failed for " + target.string() + ": " + error.message();
+#endif
+}
+
+std::string
+writeFileAtomic(const std::filesystem::path &path, std::span<const std::uint8_t> bytes) {
+    std::error_code error;
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error) {
+            return "cannot create " + path.parent_path().string() + ": " + error.message();
+        }
+    }
+
+    std::filesystem::path temporary = path;
+    temporary += ".tmp";
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        if (!bytes.empty()) {
+            file.write(
+                reinterpret_cast<const char *>(bytes.data()),
+                static_cast<std::streamsize>(bytes.size())
+            );
+        }
+        file.close();
+        if (!file) {
+            std::filesystem::remove(temporary, error);
+            return "cannot write " + temporary.string();
+        }
+    }
+
+    const std::string diagnostic = replaceFile(temporary, path);
+    if (!diagnostic.empty()) {
+        std::filesystem::remove(temporary, error);
+    }
+    return diagnostic;
+}
+
+std::string writeFileAtomic(const std::filesystem::path &path, std::string_view text) {
+    return writeFileAtomic(
+        path,
+        {reinterpret_cast<const std::uint8_t *>(text.data()), text.size()}
+    );
 }
 
 std::string
