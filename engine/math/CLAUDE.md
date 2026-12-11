@@ -191,4 +191,5 @@ here. Locked contract for all of them:
   multiplied by `subdivisions`, changing the effective step in iso space.
 - **`IREasingFunctions` enum is not 1:1 with GLM.** Not all GLM easing
   functions are exposed; check `easing_functions.hpp` before assuming.
+- Lua evaluates these curves through `IRMath.ease` in `lua_bindings_default.hpp`.
 
