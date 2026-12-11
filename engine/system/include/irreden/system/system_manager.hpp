@@ -13,6 +13,7 @@
 // Not used here: system headers across the engine and its creations name
 // `C_Name` through this include.
 #include <irreden/common/components/component_name.hpp>
+#include <irreden/system/components/component_cadence_class.hpp>
 
 #include <array>
 #include <chrono>
@@ -182,6 +183,7 @@ class SystemManager {
     /// the system has run; `0` before its first execution. For UPDATE-
     /// phase systems the accumulated fixed-step delta is this value times
     /// `IRTime::deltaTime(UPDATE)` (see `IRSystem::accumulatedDeltaTime`).
+    /// A classed system reads the interval of the class being dispatched.
     std::uint64_t getAccumulatedTicks(SystemId system) const {
         return record(system).accumulatedTicks_;
     }
@@ -200,6 +202,50 @@ class SystemManager {
     /// Nested passes restore the outer event when they return.
     std::optional<IRTime::Events> executingEvent() const {
         return m_executingEvent;
+    }
+
+    /// Cadence of class `cls`, 1 to 3: due on 1-in-`cadence` passes of each
+    /// event, staggered by `offset`. Class 0 asserts. Values normalize as the
+    /// per-system setters do. A cadence change re-phases from the class's last
+    /// due tick; an offset change re-phases from each event's tick count.
+    void setCadenceClass(CadenceClassId cls, std::uint32_t cadence, std::uint32_t offset = 0);
+    std::uint32_t getCadenceClassCadence(CadenceClassId cls) const {
+        return cls < kCadenceClassCount ? m_classCadence[cls] : 1u;
+    }
+
+    /// Whether `cls` is due in the current (or latest) pass of `event`. Class 0
+    /// always is. The clock belongs to the class, so every system reads the
+    /// same answer whenever it joined the pipeline.
+    bool cadenceClassDue(IRTime::Events event, CadenceClassId cls) const {
+        return cls == kDefaultCadenceClass || (cls < kCadenceClassCount && m_classDue[event][cls]);
+    }
+
+    /// Event ticks covered by `cls`'s current or most recent due pass of
+    /// `event`: its cadence in steady state, 0 before it was first due.
+    std::uint64_t cadenceClassTicks(IRTime::Events event, CadenceClassId cls) const {
+        return cls < kCadenceClassCount ? m_classTicks[event][cls] : 0u;
+    }
+
+    /// Opts `system` into one dispatch per due class. A classed system keeps
+    /// per-system cadence 1 and is neither deriving, relation-form, a frame
+    /// system nor a member of a multi-system group; each is asserted here and
+    /// where it could later be broken.
+    void setSystemCadenceClassed(SystemId system, bool classed);
+    bool isSystemCadenceClassed(SystemId system) const {
+        return record(system).cadenceClassed_;
+    }
+
+    /// Turns one class's dispatch of a classed system off or on: no hooks and
+    /// no rows while off. Every class is on by default.
+    void setSystemClassEnabled(SystemId system, CadenceClassId cls, bool enabled);
+    bool isSystemClassEnabled(SystemId system, CadenceClassId cls) const {
+        return cls < kCadenceClassCount && (record(system).classEnabledMask_ & (1u << cls)) != 0;
+    }
+
+    /// The class whose dispatch of `system` is running; 0 for an unclassed
+    /// system and outside a dispatch.
+    CadenceClassId dispatchClass(SystemId system) const {
+        return system == m_dispatchingSystem ? m_dispatchingClass : kDefaultCadenceClass;
     }
 
     template <typename Tag> void addSystemTag(SystemId system) {
@@ -403,6 +449,15 @@ class SystemManager {
     const TimingAccum &getTimingAccum(SystemId id) const {
         return record(id).timing_;
     }
+    /// Class `cls`'s dispatches of a classed system. Class 0 is the system's
+    /// own accumulator.
+    const TimingAccum &getTimingAccum(SystemId id, CadenceClassId cls) const {
+        const SystemRecord &timed = record(id);
+        return cls == kDefaultCadenceClass ? timed.timing_ : timed.classTiming_[cls - 1];
+    }
+    /// The profile-report row name of class `cls`'s dispatches: the system's
+    /// name for class 0, `Name[c]` for class c.
+    std::string getTimingRowName(SystemId id, CadenceClassId cls) const;
     /// Flattened, declaration-order view of every pipeline's systems —
     /// preserved for callers that iterate pipelines for timing /
     /// telemetry (perf overlay, profile report) and don't care about
@@ -545,6 +600,13 @@ class SystemManager {
         /// `lastRunTick_` far ahead of `now`. UPDATE is a placeholder until
         /// the first join.
         IRTime::Events cadenceEvent_ = IRTime::UPDATE;
+
+        /// Dispatched once per due cadence class instead of once per pass.
+        bool cadenceClassed_ = false;
+        /// Bit c set: class c's dispatch runs. Every class is on by default.
+        std::uint8_t classEnabledMask_ = (1u << kCadenceClassCount) - 1;
+        /// Timing of the dispatches of classes 1 to 3; class 0 is `timing_`.
+        std::array<TimingAccum, kCadenceClassCount - 1> classTiming_{};
     };
 
     std::vector<SystemRecord> m_records;
@@ -653,6 +715,31 @@ class SystemManager {
     // `m_records`, so ids order the systems by creation.
     // `scripts/pipeline-verify.py` parses this line.
     void logPipelineListing(IRTime::Events event) const;
+
+    // Cadence classes. The clock belongs to the class, per event: a class is
+    // due on a pass of `event` when that event's tick count reaches its last
+    // due tick plus its cadence, and the per-system state only selects which
+    // systems dispatch per class. Class 0's cadence is fixed at 1.
+    std::array<std::uint32_t, kCadenceClassCount> m_classCadence{1, 1, 1, 1};
+    std::array<std::uint32_t, kCadenceClassCount> m_classOffset{};
+    template <typename T>
+    using PerEventClass = std::array<std::array<T, kCadenceClassCount>, IRTime::END + 1>;
+    PerEventClass<std::uint64_t> m_classLastDueTick{};
+    PerEventClass<std::uint64_t> m_classTicks{};
+    PerEventClass<bool> m_classDue{};
+    SystemId m_dispatchingSystem = kNullSystemId;
+    CadenceClassId m_dispatchingClass = kDefaultCadenceClass;
+    // Main-thread scratch for a classed dispatch: each matched node's class,
+    // then the nodes ordered by class. A classed system never shares a group.
+    std::vector<CadenceClassId> m_nodeClassScratch;
+    std::vector<ArchetypeNode *> m_classNodeScratch;
+
+    void advanceCadenceClasses(IRTime::Events event, std::uint64_t now);
+    void executeClassedSystem(SystemId system, SystemRecord &executed);
+    static std::vector<ArchetypeNode *> queryMatchedNodes(const SystemRecord &system);
+    std::uint64_t
+    tickNodes(const SystemRecord &system, ArchetypeNode *const *nodes, std::size_t count);
+    void assertClassable(SystemId system) const;
 
     // Reused scratch for filtering the due members of a multi-
     // system group on the main thread before fan-out; reserved lazily,

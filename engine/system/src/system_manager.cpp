@@ -88,7 +88,15 @@ SystemManager::~SystemManager() {
 void SystemManager::resetTimingStats() {
     for (SystemRecord &system : m_records) {
         system.timing_ = TimingAccum{};
+        system.classTiming_.fill(TimingAccum{});
     }
+}
+
+std::string SystemManager::getTimingRowName(SystemId id, CadenceClassId cls) const {
+    if (cls == kDefaultCadenceClass) {
+        return getSystemName(id);
+    }
+    return getSystemName(id) + '[' + std::to_string(cls) + ']';
 }
 
 TickObserverId SystemManager::registerTickObserver(std::unique_ptr<TickObserver> observer) {
@@ -204,6 +212,13 @@ void SystemManager::applyStaticPolicy(SystemRecord &system) {
 }
 
 void SystemManager::rebuildEffectiveExclude(SystemRecord &system) {
+    IR_ASSERT(
+        !system.cadenceClassed_ ||
+            !detail::isDeriving(system.declaredExcludeArchetype_, system.gatesSettled_),
+        "System '{}' is cadence-classed and would become a deriving system. A round counts "
+        "complete dispatches, and a classed dispatch can skip a class.",
+        system.name_
+    );
     applyStaticPolicy(system);
     abandonRound();
 }
@@ -331,6 +346,90 @@ bool SystemManager::pollCadenceDue(SystemRecord &system, std::uint64_t now) {
     return true;
 }
 
+void SystemManager::advanceCadenceClasses(IRTime::Events event, std::uint64_t now) {
+    for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
+        std::uint64_t &lastDue = m_classLastDueTick[event][cls];
+        // Additive, as in pollCadenceDue: an offset seeds `lastDue > now`.
+        const bool due = now >= lastDue + m_classCadence[cls];
+        m_classDue[event][cls] = due;
+        if (due) {
+            m_classTicks[event][cls] = now - lastDue;
+            lastDue = now;
+        }
+    }
+}
+
+void SystemManager::setCadenceClass(
+    CadenceClassId cls, std::uint32_t cadence, std::uint32_t offset
+) {
+    IR_ASSERT(
+        cls != kDefaultCadenceClass && cls < kCadenceClassCount,
+        "setCadenceClass: class {} is not settable. Class 0 runs at cadence 1; classes are 0 "
+        "to {}.",
+        cls,
+        kCadenceClassCount - 1
+    );
+    const std::uint32_t normCadence = cadence == 0 ? 1u : cadence;
+    const std::uint32_t normOffset = normCadence <= 1 ? 0u : offset % normCadence;
+    m_classCadence[cls] = normCadence;
+    if (normOffset == m_classOffset[cls]) {
+        return;
+    }
+    m_classOffset[cls] = normOffset;
+    for (std::size_t event = 0; event < m_classLastDueTick.size(); ++event) {
+        m_classLastDueTick[event][cls] = m_eventTickCounts[event] + normOffset;
+    }
+}
+
+void SystemManager::assertClassable(SystemId system) const {
+    const SystemRecord &classed = record(system);
+    IR_ASSERT(
+        classed.cadence_ == 1,
+        "System '{}' is cadence-classed and has per-system cadence {}. Its classes are its "
+        "cadence; set the class cadence instead.",
+        classed.name_,
+        classed.cadence_
+    );
+    IR_ASSERT(
+        !isDerivingSystem(system),
+        "System '{}' is a deriving system (it excludes C_Settled or carries GatesSettled) and "
+        "cannot be cadence-classed: a round counts complete dispatches, and a classed dispatch "
+        "can skip a class.",
+        classed.name_
+    );
+    IR_ASSERT(
+        !classed.frame_ && classed.relation_ == Relation::NONE,
+        "System '{}' is a frame or relation-form system and cannot be cadence-classed: a frame "
+        "system matches no node, and a relation tick is keyed to the node order of one walk.",
+        classed.name_
+    );
+    for (const auto &[event, groups] : m_systemPipelineGroups) {
+        for (const auto &group : groups) {
+            IR_ASSERT(
+                group.size() <= 1 || std::find(group.begin(), group.end(), system) == group.end(),
+                "System '{}' is cadence-classed and shares a multi-system pipeline group. Its "
+                "class and accumulated ticks are published between class dispatches, so it "
+                "runs in its own group.",
+                classed.name_
+            );
+        }
+    }
+}
+
+void SystemManager::setSystemCadenceClassed(SystemId system, bool classed) {
+    if (classed) {
+        assertClassable(system);
+    }
+    record(system).cadenceClassed_ = classed;
+}
+
+void SystemManager::setSystemClassEnabled(SystemId system, CadenceClassId cls, bool enabled) {
+    IR_ASSERT(cls < kCadenceClassCount, "setSystemClassEnabled: class {} out of range", cls);
+    std::uint8_t &mask = record(system).classEnabledMask_;
+    const auto bit = static_cast<std::uint8_t>(1u << cls);
+    mask = enabled ? (mask | bit) : (mask & ~bit);
+}
+
 bool SystemManager::isInPipeline(IRTime::Events event, SystemId system) const {
     const auto it = m_systemPipelineGroups.find(event);
     return it != m_systemPipelineGroups.end() && pipelineGroupsContain(it->second, system);
@@ -373,6 +472,11 @@ void SystemManager::stampCadenceJoin(IRTime::Events event, SystemId system) {
 void SystemManager::setSystemCadence(SystemId system, std::uint32_t cadence) {
     SystemRecord &throttled = record(system);
     const std::uint32_t normCadence = cadence == 0 ? 1u : cadence;
+    IR_ASSERT(
+        normCadence == 1 || !throttled.cadenceClassed_,
+        "setSystemCadence: system '{}' is cadence-classed; its classes are its cadence.",
+        throttled.name_
+    );
     throttled.cadence_ = normCadence;
     // Keep the stored offset in range if the cadence shrank below it. No
     // re-seed of lastRunTick_: the additive due check re-phases from the last
@@ -436,6 +540,17 @@ void SystemManager::clearPipeline(IRTime::Events event) {
 void SystemManager::registerPipelineGroups(
     IRTime::Events event, std::vector<std::vector<SystemId>> groups
 ) {
+    for (const auto &group : groups) {
+        for (SystemId system : group) {
+            IR_ASSERT(
+                group.size() <= 1 || !isSystemCadenceClassed(system),
+                "registerPipelineGroups: system '{}' is cadence-classed and cannot share a "
+                "multi-system group. Its class and accumulated ticks are published between "
+                "class dispatches, so it runs in its own group.",
+                getSystemName(system)
+            );
+        }
+    }
     m_systemPipelineGroups[event] = std::move(groups);
     m_flattenedPipelinesDirty = true;
     abandonRound();
@@ -665,6 +780,7 @@ void SystemManager::executePipeline(IRTime::Events event) {
     // Bump this event's phase-tick counter once, so every cadence
     // gate in this pass compares against the same `now`.
     const std::uint64_t now = ++m_eventTickCounts[event];
+    advanceCadenceClasses(event, now);
     if (!m_pipelineListed[event]) {
         m_pipelineListed[event] = true;
         logPipelineListing(event);
@@ -760,6 +876,30 @@ void SystemManager::executePipeline(IRTime::Events event) {
     }
 }
 
+namespace {
+using TimingClock = std::chrono::steady_clock;
+
+void recordTiming(
+    SystemManager::TimingAccum &acc,
+    TimingClock::time_point t0,
+    std::uint64_t entityCount,
+    const WalkReport &walkReport,
+    bool wholeNodeTick
+) {
+    const auto ns = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(TimingClock::now() - t0).count()
+    );
+    acc.totalNs_ += ns;
+    if (ns < acc.minNs_)
+        acc.minNs_ = ns;
+    if (ns > acc.maxNs_)
+        acc.maxNs_ = ns;
+    acc.callCount_++;
+    acc.totalEntityCount_ += entityCount;
+    acc.totalWalkedCount_ += wholeNodeTick && walkReport.reported_ ? walkReport.rows_ : entityCount;
+}
+} // namespace
+
 void SystemManager::executeSystem(SystemId system) {
     // Reachable from a worker thread when called inside a multi-system
     // parallel group dispatch (executePipeline's IRJob::parallelFor
@@ -775,45 +915,140 @@ void SystemManager::executeSystem(SystemId system) {
     SystemRecord &executed = record(system);
     IR_PROFILE_BLOCK(executed.name_.c_str(), IR_PROFILER_COLOR_SYSTEMS);
 
-    using Clock = std::chrono::steady_clock;
-    Clock::time_point t0;
+    if (executed.cadenceClassed_) {
+        executeClassedSystem(system, executed);
+        return;
+    }
+
+    TimingClock::time_point t0;
     if (m_timingEnabled) {
-        t0 = Clock::now();
+        t0 = TimingClock::now();
     }
 
     const WalkReportScope walkScope;
-    const WalkReport &walkReport = walkScope.report_;
 
     executed.beginTick_();
-    std::vector<ArchetypeNode *> nodes;
-    // A frame system's empty include archetype would match every node.
-    if (executed.relation_ == Relation::NONE && !executed.frame_) {
-        nodes = IREntity::queryArchetypeNodesSimple(
-            executed.includeArchetype_,
-            executed.excludeArchetype_
-        );
-    }
-    if (executed.relation_ == Relation::CHILD_OF) {
-        nodes = IREntity::queryArchetypeNodesRelational(
-            executed.relation_,
-            executed.includeArchetype_,
-            executed.excludeArchetype_
+    const std::vector<ArchetypeNode *> nodes = queryMatchedNodes(executed);
+    const std::uint64_t entityCount = tickNodes(executed, nodes.data(), nodes.size());
+    executed.endTick_();
+
+    if (m_timingEnabled) {
+        recordTiming(
+            executed.timing_,
+            t0,
+            entityCount,
+            walkScope.report_,
+            !static_cast<bool>(executed.prepareRangedTick_)
         );
     }
 
-    uint64_t entityCount = 0;
-    EntityId previousRelatedEntity = kNullEntity;
-    const Concurrency concurrency = executed.concurrency_;
-    const int grainSize = executed.grainSize_;
+    // Observer fires moved to executePipeline (singleton groups
+    // only) — they need a main-thread context that executeSystem can
+    // no longer guarantee. structural-changes flush also runs there,
+    // per-group rather than per-system.
+}
 
-    for (auto node : nodes) {
-        if (m_timingEnabled) {
-            entityCount += static_cast<uint64_t>(node->length_);
+void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed) {
+    IR_ASSERT_MAIN_THREAD();
+    const IRTime::Events event = executed.cadenceEvent_;
+    const std::uint8_t enabledMask = executed.classEnabledMask_;
+    const bool wholeNodeTick = !static_cast<bool>(executed.prepareRangedTick_);
+
+    // Order the matched nodes by class, probing each node once per tag. A tag
+    // no entity ever carried is unregistered, and no node can hold it.
+    const std::vector<ArchetypeNode *> nodes = queryMatchedNodes(executed);
+    std::array<ComponentId, kCadenceClassCount> tagIds{};
+    EntityManager &entities = IREntity::getEntityManager();
+    tagIds[1] = entities.findComponentType<C_CadenceClass<1>>();
+    tagIds[2] = entities.findComponentType<C_CadenceClass<2>>();
+    tagIds[3] = entities.findComponentType<C_CadenceClass<3>>();
+    static_assert(kCadenceClassCount == 4, "probe one tag per class above 0");
+    std::array<std::size_t, kCadenceClassCount + 1> classBegin{};
+    m_nodeClassScratch.resize(nodes.size());
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        CadenceClassId nodeClass = kDefaultCadenceClass;
+        for (CadenceClassId cls = 1; cls < kCadenceClassCount; ++cls) {
+            if (tagIds[cls] != kNullComponent && nodes[i]->type_.contains(tagIds[cls])) {
+                nodeClass = cls;
+                break;
+            }
         }
-        previousRelatedEntity = handleRelationTick(node, executed, previousRelatedEntity);
+        m_nodeClassScratch[i] = nodeClass;
+        ++classBegin[nodeClass + 1];
+    }
+    for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
+        classBegin[cls + 1] += classBegin[cls];
+    }
+    m_classNodeScratch.resize(nodes.size());
+    std::array<std::size_t, kCadenceClassCount> cursor{};
+    std::copy_n(classBegin.begin(), kCadenceClassCount, cursor.begin());
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        m_classNodeScratch[cursor[m_nodeClassScratch[i]]++] = nodes[i];
+    }
+
+    m_dispatchingSystem = system;
+    for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
+        const std::size_t count = classBegin[cls + 1] - classBegin[cls];
+        if ((enabledMask & (1u << cls)) == 0 || !cadenceClassDue(event, cls) ||
+            (cls != kDefaultCadenceClass && count == 0)) {
+            continue;
+        }
+        TimingClock::time_point t0;
+        if (m_timingEnabled) {
+            t0 = TimingClock::now();
+        }
+        const WalkReportScope walkScope;
+        m_dispatchingClass = cls;
+        executed.accumulatedTicks_ = m_classTicks[event][cls];
+        executed.beginTick_();
+        const std::uint64_t entityCount =
+            tickNodes(executed, m_classNodeScratch.data() + classBegin[cls], count);
+        executed.endTick_();
+        if (m_timingEnabled) {
+            TimingAccum &acc =
+                cls == kDefaultCadenceClass ? executed.timing_ : executed.classTiming_[cls - 1];
+            recordTiming(acc, t0, entityCount, walkScope.report_, wholeNodeTick);
+        }
+    }
+    m_dispatchingSystem = kNullSystemId;
+    m_dispatchingClass = kDefaultCadenceClass;
+}
+
+std::vector<ArchetypeNode *> SystemManager::queryMatchedNodes(const SystemRecord &system) {
+    // A frame system's empty include archetype would match every node.
+    if (system.relation_ == Relation::NONE && !system.frame_) {
+        return IREntity::queryArchetypeNodesSimple(
+            system.includeArchetype_,
+            system.excludeArchetype_
+        );
+    }
+    if (system.relation_ == Relation::CHILD_OF) {
+        return IREntity::queryArchetypeNodesRelational(
+            system.relation_,
+            system.includeArchetype_,
+            system.excludeArchetype_
+        );
+    }
+    return {};
+}
+
+std::uint64_t SystemManager::tickNodes(
+    const SystemRecord &system, ArchetypeNode *const *nodes, std::size_t count
+) {
+    std::uint64_t entityCount = 0;
+    EntityId previousRelatedEntity = kNullEntity;
+    const Concurrency concurrency = system.concurrency_;
+    const int grainSize = system.grainSize_;
+
+    for (std::size_t n = 0; n < count; ++n) {
+        ArchetypeNode *node = nodes[n];
+        if (m_timingEnabled) {
+            entityCount += static_cast<std::uint64_t>(node->length_);
+        }
+        previousRelatedEntity = handleRelationTick(node, system, previousRelatedEntity);
 
         if (concurrency == Concurrency::PARALLEL_FOR &&
-            static_cast<bool>(executed.prepareRangedTick_) && node->length_ > grainSize &&
+            static_cast<bool>(system.prepareRangedTick_) && node->length_ > grainSize &&
             g_jobManager != nullptr && IRJob::isMainThread()) {
             // Worker fan-out: split [0, length) into grainSize chunks
             // and run each on the pool. enkiTS' WaitforTask pumps the
@@ -843,7 +1078,7 @@ void SystemManager::executeSystem(SystemId system) {
             // (so one huge node fans out across ~workers×2 tasks instead
             // of length/grain tasks) is a measurable per-system perf
             // change and therefore remains an explicit dispatch choice.
-            auto rangedTick = executed.prepareRangedTick_(node);
+            auto rangedTick = system.prepareRangedTick_(node);
             IRJob::parallelFor(
                 0,
                 node->length_,
@@ -856,38 +1091,15 @@ void SystemManager::executeSystem(SystemId system) {
             // fallback for worker-side executeSystem calls.
             // Row-iterating forms have prepareRangedTick_ only; batch
             // and dynamic forms have tick_ only.
-            if (static_cast<bool>(executed.prepareRangedTick_)) {
-                auto rangedTick = executed.prepareRangedTick_(node);
+            if (static_cast<bool>(system.prepareRangedTick_)) {
+                auto rangedTick = system.prepareRangedTick_(node);
                 rangedTick(0, node->length_);
             } else {
-                executed.tick_(node);
+                system.tick_(node);
             }
         }
     }
-    executed.endTick_();
-
-    if (m_timingEnabled) {
-        auto elapsed = Clock::now() - t0;
-        uint64_t ns = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()
-        );
-        TimingAccum &acc = executed.timing_;
-        acc.totalNs_ += ns;
-        if (ns < acc.minNs_)
-            acc.minNs_ = ns;
-        if (ns > acc.maxNs_)
-            acc.maxNs_ = ns;
-        acc.callCount_++;
-        acc.totalEntityCount_ += entityCount;
-        const bool wholeNodeTick = !static_cast<bool>(executed.prepareRangedTick_);
-        acc.totalWalkedCount_ +=
-            wholeNodeTick && walkReport.reported_ ? walkReport.rows_ : entityCount;
-    }
-
-    // Observer fires moved to executePipeline (singleton groups
-    // only) — they need a main-thread context that executeSystem can
-    // no longer guarantee. structural-changes flush also runs there,
-    // per-group rather than per-system.
+    return entityCount;
 }
 
 EntityId SystemManager::handleRelationTick(

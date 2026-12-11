@@ -3,6 +3,7 @@
 
 #include <irreden/entity/ir_entity_types.hpp>
 
+#include <cstdint>
 #include <limits>
 
 using namespace IREntity;
@@ -29,6 +30,14 @@ using SystemId = EntityId;
 /// miss contract is to raise an error rather than return a sentinel (see
 /// `engine/script/CLAUDE.md`), so this value is never bound.
 constexpr SystemId kNullSystemId = std::numeric_limits<SystemId>::max();
+
+/// A cadence class. A classed system is dispatched once for each class that is
+/// due, over the rows of that class (`docs/design/cadence-classes.md`).
+using CadenceClassId = std::uint8_t;
+inline constexpr CadenceClassId kCadenceClassCount = 4;
+/// Rows with no class tag are in this class. Its cadence is 1 and cannot be
+/// changed.
+inline constexpr CadenceClassId kDefaultCadenceClass = 0;
 
 enum SystemTickModifiers { SYSTEM_MODIFIER_NONE = 0, SYSTEM_MODIFIER_WITH_ENTITY = 1 };
 
@@ -355,11 +364,12 @@ enum SystemName {
     TEST_STATIC_POSE_READER,
     TEST_STATIC_DERIVING,
 
-    // Reserved for tests of the kCadence / kCadenceOffset
+    // Reserved for tests of the kCadence / kCadenceOffset / kCadenceClassed
     // spec-member detection path. Do not use from a creation or prefab
     // system.
-    TEST_CADENCE_SPEC_MEMBER, // declares kCadence / kCadenceOffset
-    TEST_CADENCE_SPEC_DEFAULT // declares neither (defaults path)
+    TEST_CADENCE_CLASSED_SPEC, // declares kCadenceClassed
+    TEST_CADENCE_SPEC_MEMBER,  // declares kCadence / kCadenceOffset
+    TEST_CADENCE_SPEC_DEFAULT  // declares neither (defaults path)
 
     // Keep TEST_CADENCE_SPEC_DEFAULT last: the Lua `IRSystem.findSystem`
     // binding range-checks its argument against it. Add new names above the
