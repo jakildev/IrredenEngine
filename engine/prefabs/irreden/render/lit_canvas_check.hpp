@@ -14,24 +14,24 @@ namespace IRPrefab::LitCanvas {
 class UnmatchedPassCheck {
   public:
     void beginPass() {
-        matched_ = false;
+        m_matched = false;
     }
     void noteCanvas() {
-        matched_ = true;
+        m_matched = true;
     }
     /// True exactly once per check: at the end of the first pass in which no
     /// canvas matched.
     bool endPassShouldWarn() {
-        if (matched_ || warned_) {
+        if (m_matched || m_warned) {
             return false;
         }
-        warned_ = true;
+        m_warned = true;
         return true;
     }
 
   private:
-    bool matched_ = false;
-    bool warned_ = false;
+    bool m_matched = false;
+    bool m_warned = false;
 };
 
 } // namespace IRPrefab::LitCanvas
