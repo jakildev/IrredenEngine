@@ -126,6 +126,7 @@ OUT_OF_TREE_SUBJECTS=(
     'cmake/run_metal_kernel_registry_check.cmake'
     'cmake/run_metal_scratch_consumer_check.cmake'
     'cmake/run_save_inventory_population_check.cmake'
+    'cmake/save_inventory_consumer_allowlist.cmake'
     'creations/CLAUDE.md'
     'creations/editors/font_maker/creation.json'
     'creations/editors/voxel_editor/main.cpp'
