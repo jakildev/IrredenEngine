@@ -26,7 +26,6 @@ systems that populate button state. The underlying polling lives in
   (`NOT_HELD`/`PRESSED`/`HELD`/`RELEASED`/`PRESSED_AND_RELEASED`) plus
   press/release frame counts.
 - `C_MouseScroll` — ephemeral per-scroll event (`C_Lifetime{1}`).
-- `C_GLFWGamepadState` — 15 button states + 6 axes.
 - `C_EntityEventHandlers` — the world's registry of Lua
   `onHovered`/`onUnhovered`/`onClicked`/`onRightClick` callbacks, reached
   via `IRSystem::getEntityEventHandlers()`. A **singleton component**
@@ -43,8 +42,8 @@ systems that populate button state. The underlying polling lives in
 
 - `INPUT_KEY_MOUSE` (INPUT pipeline) — converts press/release counts
   into `C_KeyStatus` transitions.
-- `INPUT_GAMEPAD` (INPUT pipeline) — polls GLFW gamepad state via
-  `IRWindow::getGamepadState`.
+- `INPUT_GAMEPAD` (INPUT pipeline) — deprecated compatibility shim; matches
+  no entities because `InputManager` owns gamepad polling.
 - `HITBOX_MOUSE_TEST` (INPUT pipeline) — tests `C_HitBox2D` against the
   mouse position in screen space. Caches camera pos/zoom at
   `beginTick` to translate world → screen consistently.
@@ -110,8 +109,6 @@ and falls through to the next priority tier.
   - `kKeyMouseButton` — persistent button entity
     (`C_KeyMouseButton + C_KeyStatus`).
   - `kMouseScroll` — ephemeral scroll event (`C_Lifetime{1}`).
-- `entity_joystick.hpp` — joystick entity; if `isGamepad`, also adds
-  `C_GLFWGamepadState`.
 
 ## Gotchas
 
@@ -149,5 +146,9 @@ and falls through to the next priority tier.
   the system registers a pre-destroy hook that nulls the id. Handlers see
   no `onUnhovered` for an entity the scene transition took — by design;
   the alternative was firing with a destroyed id (#2582).
-- **`C_GLFWGamepadState::updateState()` must run once per frame.**
-  Calling it twice swallows transitions.
+
+## Deprecated
+
+| Surface | Replacement | Migration | Tracking |
+|---|---|---|---|
+| `INPUT_GAMEPAD` | `InputManager` polling | Delete the C++ `createSystem<IRSystem::INPUT_GAMEPAD>()` or Lua `IRSystem.systemId(SystemName.INPUT_GAMEPAD)` registration and its include. Code that named the retired gamepad components or joystick prefab uses `IRInput::checkGamepadButton` / `getGamepadAxis`. | #5522 |

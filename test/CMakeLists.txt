@@ -317,6 +317,7 @@ add_executable(IrredenEngineTest
   time/lua_sim_test.cpp
   time/time_manager_hand_off_test.cpp
   input/file_drop_test.cpp
+  input/gamepad_input_test.cpp
   input/unmapped_button_test.cpp
   input/key_mouse_button_info_test.cpp
   job/ir_job_test.cpp

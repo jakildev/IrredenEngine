@@ -6,16 +6,51 @@
 #include <algorithm>
 
 #include <irreden/input/input_manager.hpp>
-#include <irreden/input/components/component_glfw_gamepad_state.hpp>
-#include <irreden/input/entities/entity_joystick.hpp>
 
 namespace IRInput {
+
+namespace detail {
+
+GamepadPollDiff diffGamepadPoll(
+    const GamepadButtonState &previous, const GLFWgamepadstate &current, bool succeeded
+) {
+    GamepadPollDiff diff;
+    for (int axis = 0; axis < kNumGamepadAxes; ++axis) {
+        diff.axes_[axis] =
+            succeeded ? current.axes[axis] : gamepadAxisRestValue(static_cast<GamepadAxes>(axis));
+    }
+    for (int button = 0; button < kNumGamepadButtons; ++button) {
+        const bool down = succeeded && current.buttons[button] == GLFW_PRESS;
+        diff.down_[button] = down;
+        diff.pressed_[button] = down && !previous[button];
+        diff.released_[button] = !down && previous[button];
+    }
+    return diff;
+}
+
+} // namespace detail
 
 void EventInputState::resize(int numButtons) {
     buttonStates_.resize(numButtons, ButtonStatuses::NOT_HELD);
     pressAccumulator_.resize(numButtons, false);
     releaseAccumulator_.resize(numButtons, false);
     mousePosition_ = {0.0, 0.0};
+}
+
+void EventInputState::resizeGamepads(int numGamepads) {
+    const std::size_t oldSize = gamepadAxes_.size();
+    gamepadButtonStates_.resize(numGamepads);
+    gamepadPressAccumulators_.resize(numGamepads);
+    gamepadReleaseAccumulators_.resize(numGamepads);
+    gamepadAxes_.resize(numGamepads);
+    for (std::size_t gamepad = oldSize; gamepad < gamepadAxes_.size(); ++gamepad) {
+        gamepadButtonStates_[gamepad].fill(ButtonStatuses::NOT_HELD);
+        gamepadPressAccumulators_[gamepad].fill(false);
+        gamepadReleaseAccumulators_[gamepad].fill(false);
+        for (int axis = 0; axis < kNumGamepadAxes; ++axis) {
+            gamepadAxes_[gamepad][axis] = gamepadAxisRestValue(static_cast<GamepadAxes>(axis));
+        }
+    }
 }
 
 InputManager::InputManager()
@@ -30,7 +65,7 @@ InputManager::InputManager()
     }
 
     initKeyMouseButtonEntities();
-    initJoystickEntities();
+    initGamepads();
 
     g_inputManager = this;
     IRE_LOG_INFO("Created InputManager");
@@ -77,36 +112,29 @@ void InputManager::tick() {
     processScrolls(IRWindow::getWindow().getScrollsToProcess());
     processPointerGestures(IRWindow::getWindow().getPointerGesturesToProcess());
     processFileDrops(IRWindow::getWindow().getFileDropsToProcess());
+    pollGamepads();
 }
 
-// TODO: Do we need pressed and resleased as its own state, or can we get away
-// with handling that just by looking at pressed and relesaed individually.
 void InputManager::advanceInputState(IRTime::Events event) {
     m_currentEvent = event;
     EventInputState &state = m_eventStates[event];
     const int numButtons = static_cast<int>(state.buttonStates_.size());
 
     for (int i = 0; i < numButtons; ++i) {
-        ButtonStatuses current = state.buttonStates_[i];
-        if (current == ButtonStatuses::PRESSED) {
-            current = ButtonStatuses::HELD;
-        } else if (
-            current == ButtonStatuses::RELEASED || current == ButtonStatuses::PRESSED_AND_RELEASED
-        ) {
-            current = ButtonStatuses::NOT_HELD;
-        }
-
         const bool pressed = state.pressAccumulator_[i];
         const bool released = state.releaseAccumulator_[i];
-        if (pressed && released) {
-            current = ButtonStatuses::PRESSED_AND_RELEASED;
-        } else if (pressed) {
-            current = ButtonStatuses::PRESSED;
-        } else if (released) {
-            current = ButtonStatuses::RELEASED;
+        state.buttonStates_[i] = nextButtonStatus(state.buttonStates_[i], pressed, released);
+    }
+    for (std::size_t gamepad = 0; gamepad < state.gamepadButtonStates_.size(); ++gamepad) {
+        for (int button = 0; button < kNumGamepadButtons; ++button) {
+            state.gamepadButtonStates_[gamepad][button] = nextButtonStatus(
+                state.gamepadButtonStates_[gamepad][button],
+                state.gamepadPressAccumulators_[gamepad][button],
+                state.gamepadReleaseAccumulators_[gamepad][button]
+            );
         }
-
-        state.buttonStates_[i] = current;
+        state.gamepadPressAccumulators_[gamepad].fill(false);
+        state.gamepadReleaseAccumulators_[gamepad].fill(false);
     }
 
     std::fill(state.pressAccumulator_.begin(), state.pressAccumulator_.end(), false);
@@ -180,23 +208,34 @@ bool InputManager::checkGamepadButton(
             status == ButtonStatuses::RELEASED,
         "Invalid button status to check"
     );
+    const ButtonStatuses current = getGamepadButtonStatus(button, irGamepadId);
+    if (status == ButtonStatuses::PRESSED) {
+        return current == ButtonStatuses::PRESSED ||
+               current == ButtonStatuses::PRESSED_AND_RELEASED;
+    }
+    if (status == ButtonStatuses::RELEASED) {
+        return current == ButtonStatuses::RELEASED ||
+               current == ButtonStatuses::PRESSED_AND_RELEASED;
+    }
+    return current == ButtonStatuses::PRESSED || current == ButtonStatuses::HELD;
+}
+
+ButtonStatuses InputManager::getGamepadButtonStatus(GamepadButtons button, int irGamepadId) const {
     IR_ASSERT(
-        irGamepadId >= 0 && irGamepadId < static_cast<int>(m_gamepadEntities.size()),
-        "Gamepad {} not connected at startup",
+        irGamepadId >= 0 && irGamepadId < static_cast<int>(m_gamepadsConnected.size()),
+        "Gamepad {} has no state",
         irGamepadId
     );
-    return IREntity::getComponent<C_GLFWGamepadState>(m_gamepadEntities[irGamepadId])
-        .checkButton(button, status);
+    return currentEventState().gamepadButtonStates_[irGamepadId][button];
 }
 
 float InputManager::getGamepadAxis(GamepadAxes axis, int irGamepadId) const {
     IR_ASSERT(
-        irGamepadId >= 0 && irGamepadId < static_cast<int>(m_gamepadEntities.size()),
-        "Gamepad {} not connected at startup",
+        irGamepadId >= 0 && irGamepadId < static_cast<int>(m_gamepadsConnected.size()),
+        "Gamepad {} has no state",
         irGamepadId
     );
-    return IREntity::getComponent<C_GLFWGamepadState>(m_gamepadEntities[irGamepadId])
-        .getAxisValue(axis);
+    return currentEventState().gamepadAxes_[irGamepadId][axis];
 }
 
 void InputManager::applyButtonEvent(KeyMouseButtons irButton, ButtonStatuses status) {
@@ -216,6 +255,82 @@ void InputManager::applyButtonEvent(KeyMouseButtons irButton, ButtonStatuses sta
         for (auto &[event, eventState] : m_eventStates) {
             eventState.releaseAccumulator_[static_cast<int>(irButton)] = true;
         }
+    }
+}
+
+void InputManager::applyGamepadButtonEvent(
+    int gamepadId, GamepadButtons button, ButtonStatuses status
+) {
+    IR_ASSERT(
+        status == ButtonStatuses::PRESSED || status == ButtonStatuses::RELEASED,
+        "applyGamepadButtonEvent only accepts PRESSED or RELEASED, got {}",
+        static_cast<int>(status)
+    );
+    for (auto &[event, eventState] : m_eventStates) {
+        if (status == ButtonStatuses::PRESSED) {
+            eventState.gamepadPressAccumulators_[gamepadId][button] = true;
+        } else {
+            eventState.gamepadReleaseAccumulators_[gamepadId][button] = true;
+        }
+    }
+}
+
+void InputManager::setGamepadAxis(int gamepadId, GamepadAxes axis, float value) {
+    for (auto &[event, eventState] : m_eventStates) {
+        eventState.gamepadAxes_[gamepadId][axis] = value;
+    }
+}
+
+void InputManager::applyGamepadPollResult(
+    int gamepadId, const detail::GamepadPollDiff &diff, bool succeeded
+) {
+    for (int button = 0; button < kNumGamepadButtons; ++button) {
+        if (diff.pressed_[button]) {
+            applyGamepadButtonEvent(
+                gamepadId,
+                static_cast<GamepadButtons>(button),
+                ButtonStatuses::PRESSED
+            );
+        }
+        if (diff.released_[button]) {
+            applyGamepadButtonEvent(
+                gamepadId,
+                static_cast<GamepadButtons>(button),
+                ButtonStatuses::RELEASED
+            );
+        }
+    }
+    for (int axis = 0; axis < kNumGamepadAxes; ++axis) {
+        setGamepadAxis(gamepadId, static_cast<GamepadAxes>(axis), diff.axes_[axis]);
+    }
+    m_polledGamepadButtons[gamepadId] = diff.down_;
+    if (!succeeded) {
+        m_gamepadsConnected[gamepadId] = false;
+    }
+}
+
+void InputManager::resizeGamepadStorage(int numGamepads) {
+    if (numGamepads <= static_cast<int>(m_gamepadsConnected.size())) {
+        return;
+    }
+    m_gamepadsConnected.resize(numGamepads, false);
+    m_polledGamepadButtons.resize(numGamepads);
+    for (auto &[event, eventState] : m_eventStates) {
+        eventState.resizeGamepads(numGamepads);
+    }
+}
+
+void InputManager::pollGamepads() {
+    for (std::size_t gamepad = 0; gamepad < m_gamepadJoystickIds.size(); ++gamepad) {
+        if (!m_gamepadsConnected[gamepad]) {
+            continue;
+        }
+        GLFWgamepadstate state{};
+        const bool succeeded =
+            IRWindow::getWindow().tryGetGamepadState(m_gamepadJoystickIds[gamepad], state);
+        const detail::GamepadPollDiff diff =
+            detail::diffGamepadPoll(m_polledGamepadButtons[gamepad], state, succeeded);
+        applyGamepadPollResult(static_cast<int>(gamepad), diff, succeeded);
     }
 }
 
@@ -254,6 +369,29 @@ void InputManager::drainInjectedInput() {
             static_cast<int>(button),
             static_cast<int>(status)
         );
+    }
+
+    while (!m_injectedGamepadButtons.empty()) {
+        const InjectedGamepadButton event = m_injectedGamepadButtons.front();
+        m_injectedGamepadButtons.pop();
+        resizeGamepadStorage(event.gamepadId_ + 1);
+        std::fill(
+            m_gamepadsConnected.begin(),
+            m_gamepadsConnected.begin() + event.gamepadId_ + 1,
+            true
+        );
+        applyGamepadButtonEvent(event.gamepadId_, event.button_, event.status_);
+    }
+    while (!m_injectedGamepadAxes.empty()) {
+        const InjectedGamepadAxis event = m_injectedGamepadAxes.front();
+        m_injectedGamepadAxes.pop();
+        resizeGamepadStorage(event.gamepadId_ + 1);
+        std::fill(
+            m_gamepadsConnected.begin(),
+            m_gamepadsConnected.begin() + event.gamepadId_ + 1,
+            true
+        );
+        setGamepadAxis(event.gamepadId_, event.axis_, event.value_);
     }
 
     // Scroll injection reuses the GLFW scroll path — same ephemeral C_MouseScroll
@@ -301,20 +439,15 @@ void InputManager::initKeyMouseButtonEntities() {
     }
 }
 
-void InputManager::initJoystickEntities() {
+void InputManager::initGamepads() {
     for (int i = GLFW_JOYSTICK_1; i <= GLFW_JOYSTICK_LAST; i++) {
-        if (IRWindow::getWindow().joystickPresent(i)) {
-            IRE_LOG_INFO("Creating joystick entity for joystick {}", i);
-
-            m_gamepadEntities.emplace_back(
-                IREntity::createEntity<kGLFWJoystick>(
-                    i,
-                    IRWindow::getWindow().getJoystickName(i),
-                    IRWindow::getWindow().joystickIsGamepad(i)
-                )
-            );
+        if (IRWindow::getWindow().joystickPresent(i) &&
+            IRWindow::getWindow().joystickIsGamepad(i)) {
+            m_gamepadJoystickIds.push_back(i);
         }
     }
+    resizeGamepadStorage(static_cast<int>(m_gamepadJoystickIds.size()));
+    std::fill(m_gamepadsConnected.begin(), m_gamepadsConnected.end(), true);
 }
 
 EventInputState &InputManager::currentEventState() {
@@ -353,6 +486,32 @@ void InputManager::injectButton(KeyMouseButtons button, ButtonStatuses status) {
     default:
         break;
     }
+}
+
+void InputManager::injectGamepadButton(
+    GamepadButtons button, ButtonStatuses status, int irGamepadId
+) {
+    IR_ASSERT(m_syntheticInputActive, "injectGamepadButton requires beginSyntheticInput()");
+    IR_ASSERT(
+        irGamepadId >= 0 && irGamepadId <= GLFW_JOYSTICK_LAST,
+        "Gamepad id {} is outside the synthetic range",
+        irGamepadId
+    );
+    IR_ASSERT(
+        status == ButtonStatuses::PRESSED || status == ButtonStatuses::RELEASED,
+        "injectGamepadButton only accepts PRESSED or RELEASED"
+    );
+    m_injectedGamepadButtons.push({button, status, irGamepadId});
+}
+
+void InputManager::injectGamepadAxis(GamepadAxes axis, float value, int irGamepadId) {
+    IR_ASSERT(m_syntheticInputActive, "injectGamepadAxis requires beginSyntheticInput()");
+    IR_ASSERT(
+        irGamepadId >= 0 && irGamepadId <= GLFW_JOYSTICK_LAST,
+        "Gamepad id {} is outside the synthetic range",
+        irGamepadId
+    );
+    m_injectedGamepadAxes.push({axis, value, irGamepadId});
 }
 
 void InputManager::injectScroll(double xOffset, double yOffset) {

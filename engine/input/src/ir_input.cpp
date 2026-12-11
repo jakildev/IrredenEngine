@@ -106,6 +106,14 @@ void injectButton(KeyMouseButtons button, ButtonStatuses status) {
     getInputManager().injectButton(button, status);
 }
 
+void injectGamepadButton(GamepadButtons button, ButtonStatuses status, int irGamepadId) {
+    getInputManager().injectGamepadButton(button, status, irGamepadId);
+}
+
+void injectGamepadAxis(GamepadAxes axis, float value, int irGamepadId) {
+    getInputManager().injectGamepadAxis(axis, value, irGamepadId);
+}
+
 void injectScroll(double xOffset, double yOffset) {
     getInputManager().injectScroll(xOffset, yOffset);
 }

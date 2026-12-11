@@ -81,6 +81,10 @@ bool isSyntheticInputActive();
 void injectMouseMove(IRMath::ivec2 screenPx);
 /// Enqueue a button press/release, applied at the next frame boundary.
 void injectButton(KeyMouseButtons button, ButtonStatuses status);
+/// Enqueue a gamepad button edge, applied at the next frame boundary.
+void injectGamepadButton(GamepadButtons button, ButtonStatuses status, int irGamepadId = 0);
+/// Set a gamepad axis at the next frame boundary.
+void injectGamepadAxis(GamepadAxes axis, float value, int irGamepadId = 0);
 /// Enqueue a scroll delta, applied at the next frame boundary.
 void injectScroll(double xOffset, double yOffset);
 /// Enqueue complete gesture metadata without changing the cursor snapshot.

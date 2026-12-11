@@ -342,12 +342,8 @@ TEST_F(LuaInputBindingsTest, BindLuaInputIdempotent) {
 // pipeline can run end-to-end. The SetUp() gates on glfwInit() and GTEST_SKIPs
 // when no display is available (e.g. headless CI without a GPU).
 //
-// InputManager::initJoystickEntities() asserts g_irglfwWindow != nullptr.
-// IRGLFWWindow::joystickPresent() wraps glfwJoystickPresent() with no 'this'
-// member access, so pointing g_irglfwWindow at a sentinel address is safe after
-// glfwInit(). No joystick is connected in a test environment, so the if-block
-// inside initJoystickEntities() never executes and no member of the sentinel
-// object is accessed.
+// Gamepad discovery uses GLFW's process-level queries without reading a window
+// member, so pointing g_irglfwWindow at a sentinel address is safe after glfwInit().
 //
 // Destruction order (reverse of declaration): m_command_manager, m_input_manager,
 // m_entity_manager, m_lua — sol::protected_function refs released while the
