@@ -86,6 +86,7 @@ OUT_OF_TREE_SUBJECTS=(
     'docs/agents/**'
     '.github/workflows/engine-tests.yml'
     '.github/workflows/format-check.yml'
+    '.github/workflows/glsl-front-end.yml'
     '.github/workflows/header-checks.yml'
     '.github/workflows/perf-gate.yml'
     '.github/workflows/pr-closes-lint.yml'

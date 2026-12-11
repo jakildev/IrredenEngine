@@ -32,6 +32,7 @@ on:
       - Engine Tests
       - Fleet Tests
       - Format Check
+      - GLSL Front End
       - Header Checks
       - Instruction Refs
       - Instruction Size
