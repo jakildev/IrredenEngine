@@ -22,7 +22,6 @@
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
 #include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_fog_revealed.hpp>
-#include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/sun_record_pool.hpp>
 #include <irreden/render/sun_shadow_probe.hpp>
@@ -353,20 +352,11 @@ void logFeederClassify(int shotIndex) {
     );
 }
 
-void logSunBakeFootprint(int shotIndex) {
-    const std::string path = "sun-footprint-" + std::to_string(shotIndex) + ".csv";
-    const bool written = IRPrefab::SunShadow::writeSunBakeFootprintProbe(path);
-    IR_LOG_INFO("sun-bake-footprint-probe: shot={} path={} written={}", shotIndex, path, written);
-}
-
 // Default-shot capture hook: each diagnostic reports only for a run that asked
 // for it, so a flagless run keeps the empty hook it has always had.
 void logDefaultShotDiagnostics(int shotIndex) {
     if (g_state.render_.feederClassifyPadSet_) {
         logFeederClassify(shotIndex);
-    }
-    if (IREngine::args().getFlag("--sun-bake-footprint-probe")) {
-        logSunBakeFootprint(shotIndex);
     }
 }
 
@@ -377,27 +367,6 @@ constexpr int kStaticCycleMoveUpdate = 6;
 // that never finishes.
 constexpr int kStaticFixtureMaxWarmupFrames = 4000;
 
-// --fog-los / --fog-los-disabled: the line-of-sight perf fixture. Both move the
-// eight --fog-reveal circles onto a ring of radius kFogLosRingRadius inside the
-// fog footprint (radius 32, observers standing on a FIELD SDF terrain slab
-// under the BODY grid) and add a FIELD SDF wall along x = 0, so every source has
-// both visible and occluded ground. --fog-los gates every source at eye height
-// kFogLosEyeHeight; --fog-los-disabled is the identical scene with LOS off —
-// the A/B control. Both imply --fog-reveal; bare --fog-reveal keeps its
-// outside-the-field circles. The scene's grid pre-reveal (gridRevealRadius, at
-// least 128) covers every disc, so every gated pixel is already fully revealed and the
-// fog pass's gate is output-invariant there: it measures the pass's skip, not
-// the march. --fog-los-unexplored drops that pre-reveal, leaving every in-disc
-// march live — the arm that measures the march itself.
-constexpr float kFogLosRingRadius = 24.0f;
-constexpr float kFogLosRadius = 32.0f;
-constexpr float kFogLosEyeHeight = 1.5f;
-// Terrain slab: top interior voxel centre z 33 under the grid's z <= 31.5.
-constexpr vec3 kFogLosTerrainCenter{0.0f, 0.0f, 34.5f};
-constexpr vec4 kFogLosTerrainSize{128.0f, 128.0f, 2.0f, 0.0f};
-constexpr float kFogLosObserverZ = 33.5f;
-constexpr vec3 kFogLosWallCenter{0.5f, 0.5f, 27.5f};
-constexpr vec4 kFogLosWallSize{2.0f, 120.0f, 12.0f, 0.0f};
 // --fog-world-pan: the camera pans +X at kFogWorldPanCellsPerFrame cells per
 // rendered frame, one field-chunk crossing every 8 frames and one region
 // column entry every 128, so the window gather's strip path is measured.
@@ -418,20 +387,6 @@ constexpr int kFogTeleportRadius = IRPrefab::Fog::kFogRevealRadiusMax;
 constexpr ivec2 kFogTeleportPoseB{8192, 0};
 constexpr const char *kFogWorldPanSaveRoot = "save_files/fog_world_pan_perf";
 
-// --fog-tier: the vision-source tier's budget fixture. Every frame clears the
-// vision set, re-adds the eight --fog-reveal analytic circles to fill the cap,
-// then adds kFogTierSources field-tier sources of radius kFogTierRadius on
-// concentric rings inside the revealed grid, each advancing
-// kFogTierCellsPerFrame cells along its ring, so every frame re-stamps the
-// transient layer and the gather re-expands the chunks the discs left and
-// entered (the `fogWindowGather` phase row).
-constexpr int kFogTierSources = 64;
-constexpr float kFogTierRadius = 16.0f;
-constexpr int kFogTierRings = 8;
-constexpr float kFogTierInnerRing = 24.0f;
-constexpr float kFogTierRingStep = 12.0f;
-constexpr float kFogTierCellsPerFrame = 1.5f;
-
 void accumulateFogStats(
     IRPrefab::Fog::WorldFieldStats &into, const IRPrefab::Fog::WorldFieldStats &stats
 ) {
@@ -441,13 +396,6 @@ void accumulateFogStats(
     into.evictions_ += stats.evictions_;
 }
 
-// --fog-reveal-sweep: eight vision circles inside the grid, orbiting one cell
-// of arc per frame, so cells cross a rim every frame and the BODY carrier
-// re-stamp path runs at its worst; the grid stays unexplored so only the
-// circles reveal. FOG-RESTAMP reports the per-frame re-stamped voxel count.
-constexpr float kFogSweepRingRadius = 20.0f;
-constexpr float kFogSweepCircleRadius = 8.0f;
-constexpr float kFogSweepCircleEdge = 1.0f;
 // --fog-reveal-surface: every analytic source of the fixture gets a soft
 // ceiling and the canvas treatment is on, so the fog pass runs its treated
 // paint path; applied after each fixture authors its sources.
@@ -469,21 +417,6 @@ void applyFogRevealSurface() {
         );
     }
     IRPrefab::Fog::setRevealSurfaceTreatment(kFogRevealSurfaceDensity);
-}
-
-void driveFogRevealSweep() {
-    const float turn = static_cast<float>(g_state.fog_.fogSweepFrame_++) / kFogSweepRingRadius;
-    IRPrefab::Fog::clearVisionCircles();
-    for (int i = 0; i < IRComponents::kMaxFogVisionCircles; ++i) {
-        const float angle = turn + IRMath::kTwoPi * static_cast<float>(i) /
-                                       static_cast<float>(IRComponents::kMaxFogVisionCircles);
-        IRPrefab::Fog::addVisionCircle(
-            kFogSweepRingRadius * IRMath::cos(angle),
-            kFogSweepRingRadius * IRMath::sin(angle),
-            kFogSweepCircleRadius,
-            kFogSweepCircleEdge
-        );
-    }
 }
 
 PerfGridMode parseMode(const std::string &value) {
@@ -636,11 +569,6 @@ void registerCliArgs() {
         "Count distinct cardinal texel winners in the profile report (a counted run "
         "takes the cardinal-election program)"
     );
-    args.flag(
-        "--sun-bake-footprint-probe",
-        "On capture frames, write the sun bake's per-workgroup texel footprint census to "
-        "sun-footprint-<shot>.csv (stalls GPU)"
-    );
     args.flag("--no-overlay", "Drop PERF_STATS_OVERLAY so a captured frame is deterministic");
     args.flag(
         "--no-sun-shadows",
@@ -690,30 +618,6 @@ void registerCliArgs() {
         "Tag every voxel-set entity for entity-anchor fog evaluation against 8 outside circles"
     );
     args.flag(
-        "--fog-ghost-heavy",
-        "Hold every voxel BODY at its spawn pose while its live pose is far outside the view"
-    );
-    args.flag(
-        "--fog-ghost-sighting",
-        "The --fog-ghost-heavy arm with its remembered footprint inside a vision circle"
-    );
-    args.flag("--fog-ghost-heavy-hide", "Matched HIDE control for --fog-ghost-heavy");
-    args.flag(
-        "--fog-los",
-        "Line-of-sight perf fixture: the 8 --fog-reveal circles move into the fog footprint "
-        "(radius 32) over a flagged terrain slab and wall, each gated at eye height 1.5; "
-        "implies --fog-reveal"
-    );
-    args.flag(
-        "--fog-los-disabled",
-        "The --fog-los scene with line of sight off (the A/B control); implies --fog-reveal"
-    );
-    args.flag(
-        "--fog-los-unexplored",
-        "With --fog-los or --fog-los-disabled: skip the grid pre-reveal so every in-disc "
-        "line-of-sight march is live; ignored without either"
-    );
-    args.flag(
         "--fog-world-pan",
         "Pan the camera +X at 4 cells per frame so the fog window gather crosses a field "
         "chunk every 8 frames (the `fogWindowGather` phase row)"
@@ -729,17 +633,6 @@ void registerCliArgs() {
         "With --fog-world-pan-persist: reveal a radius-1024 disc at two poses 8192 cells "
         "apart, flush and evict them, then jump the camera between the poses every 30 "
         "frames (whole-window re-expansions over a dense save); replaces the pan"
-    );
-    args.flag(
-        "--fog-tier",
-        "Vision-source tier budget: every frame, eight analytic circles fill the cap and 64 "
-        "field-tier sources of radius 16 move along rings inside the grid (the "
-        "`fogWindowGather` phase row)"
-    );
-    args.flag(
-        "--fog-reveal-sweep",
-        "Orbit 8 vision circles inside the grid one cell per frame on an unexplored grid, so "
-        "adopted cells cross a rim every frame; logs FOG-RESTAMP"
     );
     args.flag(
         "--fog-reveal-surface",
@@ -861,29 +754,12 @@ void readCliArgs() {
     g_state.staticFixture_.movingStride_ =
         movingFraction > 0.0f ? IRMath::max(1, IRMath::roundHalfUp(1.0f / movingFraction)) : 0;
     g_state.fog_.fogReveal_ = args.getFlag("--fog-reveal");
-    g_state.fog_.fogGhostSighting_ = args.getFlag("--fog-ghost-sighting");
-    g_state.fog_.fogGhostHeavy_ =
-        args.getFlag("--fog-ghost-heavy") || g_state.fog_.fogGhostSighting_;
-    g_state.fog_.fogGhostHeavyHide_ = args.getFlag("--fog-ghost-heavy-hide");
-    g_state.fog_.fogReveal_ =
-        g_state.fog_.fogReveal_ || g_state.fog_.fogGhostHeavy_ || g_state.fog_.fogGhostHeavyHide_;
-    if (args.getFlag("--fog-los")) {
-        g_state.fog_.fogLos_ = FogLosFixture::ENABLED;
-    } else if (args.getFlag("--fog-los-disabled")) {
-        g_state.fog_.fogLos_ = FogLosFixture::DISABLED;
-    }
-    if (g_state.fog_.fogLos_ != FogLosFixture::NONE) {
-        g_state.fog_.fogReveal_ = true;
-        g_state.fog_.fogLosUnexplored_ = args.getFlag("--fog-los-unexplored");
-    }
     g_state.fog_.fogWorldPanPersist_ = args.getFlag("--fog-world-pan-persist");
     g_state.fog_.fogTeleport_ = args.getFlag("--fog-teleport") && g_state.fog_.fogWorldPanPersist_;
     g_state.fog_.fogWorldPan_ = args.getFlag("--fog-world-pan") && !g_state.fog_.fogTeleport_;
     if (args.getFlag("--fog-teleport") && !g_state.fog_.fogWorldPanPersist_) {
         IR_LOG_WARN("--fog-teleport needs --fog-world-pan-persist; ignoring");
     }
-    g_state.fog_.fogTier_ = args.getFlag("--fog-tier");
-    g_state.fog_.fogRevealSweep_ = args.getFlag("--fog-reveal-sweep");
     g_state.fog_.fogRevealSurface_ = args.getFlag("--fog-reveal-surface");
     g_state.render_.feederClassifyPadSet_ = args.wasProvided("--feeder-classify-pad");
     g_state.render_.feederClassifyPad_ = args.getInt("--feeder-classify-pad");
@@ -1242,11 +1118,6 @@ void createGridEntities() {
                 if (frozenCell) {
                     pos += waveFreezeOffset(x, y, z);
                 }
-                const vec3 ghostPose = pos;
-                if (g_state.fog_.fogGhostHeavy_ || g_state.fog_.fogGhostHeavyHide_) {
-                    pos.x += 4096.0f;
-                }
-
                 if (g_state.settings_.mode_ == PerfGridMode::VoxelSet) {
                     EntityId cellEntity;
                     if (frozenCell && g_state.staticFixture_.staticCells_) {
@@ -1316,15 +1187,6 @@ void createGridEntities() {
                     }
                     if (g_state.fog_.fogReveal_) {
                         IRPrefab::Fog::setEntityRevealGoverned(cellEntity);
-                        if (g_state.fog_.fogGhostHeavy_) {
-                            IRPrefab::Fog::setHiddenPolicy(cellEntity, FogHiddenPolicy::GHOST);
-                            auto &fog = IREntity::getComponent<C_FogRevealed>(cellEntity);
-                            fog.ghostHeld_ = true;
-                            auto &ghost = IREntity::getComponent<C_FogGhost>(cellEntity);
-                            ghost.pose_.translation_ = ghostPose;
-                            ghost.valid_ = true;
-                            IREntity::getComponent<C_VoxelSetNew>(cellEntity).ghostHeld_ = true;
-                        }
                     }
                 } else {
                     if (frozenCell && g_state.staticFixture_.staticCells_) {
@@ -1354,74 +1216,6 @@ void createGridEntities() {
                 }
             }
         }
-    }
-}
-
-void configureFogLosFixture() {
-    for (const auto &[center, size] :
-         {std::pair{kFogLosTerrainCenter, kFogLosTerrainSize},
-          std::pair{kFogLosWallCenter, kFogLosWallSize}}) {
-        IREntity::createEntity(
-            C_LocalTransform{center},
-            C_ShapeDescriptor{IRRender::ShapeType::BOX, size, Color{110, 120, 110, 255}},
-            C_FogField{},
-            C_LightBlocker{true, false, 1.0f}
-        );
-    }
-    IRPrefab::Fog::clearVisionCircles();
-    for (int i = 0; i < IRComponents::kMaxFogVisionCircles; ++i) {
-        // Half-step offset: no source stands on the wall, and every disc crosses it.
-        const float angle = IRMath::kTwoPi * (static_cast<float>(i) + 0.5f) /
-                            static_cast<float>(IRComponents::kMaxFogVisionCircles);
-        const int slot = IRPrefab::Fog::addVisionCircle(
-            kFogLosRingRadius * IRMath::cos(angle),
-            kFogLosRingRadius * IRMath::sin(angle),
-            kFogLosRadius,
-            1.0f,
-            kFogLosObserverZ,
-            0.5f
-        );
-        if (g_state.fog_.fogLos_ == FogLosFixture::ENABLED) {
-            IRPrefab::Fog::setVisionCircleLineOfSight(slot, kFogLosEyeHeight);
-        }
-    }
-}
-
-// One-shot witness that the --fog-los fixture occludes: after the first
-// published build, count each gated source's in-disc terrain-top cells the
-// field hides and shows.
-void logFogLosWitness() {
-    if (g_state.fog_.fogLos_ != FogLosFixture::ENABLED || ++g_state.fog_.fogLosProbeFrame_ != 30) {
-        return;
-    }
-    auto fog = IREntity::getComponentOptional<IRComponents::C_CanvasFogOfWar>(
-        IRRender::getActiveCanvasEntity()
-    );
-    if (!fog.has_value()) {
-        return;
-    }
-    const IRComponents::C_CanvasFogOfWar &canvasFog = **fog;
-    const IRComponents::FogLosColumnField field = canvasFog.losField();
-    const float terrainTop = kFogLosTerrainCenter.z - kFogLosTerrainSize.z * 0.5f;
-    for (int i = 0; i < canvasFog.losPublishedObservers_.visionCircleCount_; ++i) {
-        const vec4 circle = canvasFog.losPublishedObservers_.visionCircles_[i];
-        int hidden = 0;
-        int shown = 0;
-        for (int y = -64; y < 64; ++y) {
-            for (int x = -64; x < 64; ++x) {
-                if (IRMath::length(vec2(x, y) - vec2(circle)) > circle.z) {
-                    continue;
-                }
-                const float visibility = IRPrefab::Fog::losVisibility(
-                    field,
-                    canvasFog.losPublishedObservers_,
-                    i,
-                    vec3(static_cast<float>(x), static_cast<float>(y), terrainTop)
-                );
-                ++(visibility > 0.0f ? shown : hidden);
-            }
-        }
-        IR_LOG_INFO("FOG-LOS-WITNESS source={} visible={} occluded={}", i, shown, hidden);
     }
 }
 
@@ -1533,36 +1327,6 @@ void addFogRevealCircles() {
     }
 }
 
-// Runs at the render front, before this frame's gather.
-void driveFogTier() {
-    IRPrefab::Fog::clearVisionCircles();
-    addFogRevealCircles();
-    int fieldTier = 0;
-    for (int i = 0; i < kFogTierSources; ++i) {
-        const float ring =
-            kFogTierInnerRing + kFogTierRingStep * static_cast<float>(i % kFogTierRings);
-        const float angle =
-            static_cast<float>(i) * IRMath::kTwoPi / kFogTierSources +
-            static_cast<float>(g_state.fog_.fogTierFrame_) * kFogTierCellsPerFrame / ring;
-        const vec2 centre = vec2(IRMath::cos(angle), IRMath::sin(angle)) * ring;
-        if (IRPrefab::Fog::addVisionCircle(centre.x, centre.y, kFogTierRadius) < 0) {
-            ++fieldTier;
-        }
-    }
-    if (g_state.fog_.fogTierFrame_ == 0) {
-        IR_LOG_INFO(
-            "FOG-TIER-PERF analytic={} field={} radius={}",
-            IREntity::getComponent<IRComponents::C_CanvasFogOfWar>(
-                IRRender::getActiveCanvasEntity()
-            )
-                .observers_.visionCircleCount_,
-            fieldTier,
-            kFogTierRadius
-        );
-    }
-    ++g_state.fog_.fogTierFrame_;
-}
-
 void configureLightingAndCanvas() {
     EntityId mainCanvas = IRRender::getActiveCanvasEntity();
     const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
@@ -1591,14 +1355,7 @@ void configureLightingAndCanvas() {
         );
         IRPrefab::Fog::clear();
     }
-    if (g_state.fog_.fogLos_ != FogLosFixture::NONE) {
-        configureFogLosFixture();
-    } else if (g_state.fog_.fogRevealSweep_) {
-        driveFogRevealSweep();
-    } else if (g_state.fog_.fogGhostSighting_) {
-        IRPrefab::Fog::clearVisionCircles();
-        IRPrefab::Fog::addVisionCircle(0.0f, 0.0f, 8.0f);
-    } else if (g_state.fog_.fogReveal_) {
+    if (g_state.fog_.fogReveal_) {
         IRPrefab::Fog::clearVisionCircles();
         addFogRevealCircles();
     }
@@ -1620,9 +1377,7 @@ void configureLightingAndCanvas() {
             static_cast<uint8_t>(24)
         }
     );
-    if (!g_state.fog_.fogLosUnexplored_ && !g_state.fog_.fogRevealSweep_) {
-        IRPrefab::Fog::revealRadius(0, 0, gridRevealRadius());
-    }
+    IRPrefab::Fog::revealRadius(0, 0, gridRevealRadius());
     if (g_state.fog_.fogWorldPanPersist_) {
         populateFogWorldPanSave();
     }
@@ -1867,18 +1622,6 @@ void initSystems() {
         );
     }
 
-    // The orbit advances once per rendered frame at the render front, so the
-    // circles are current before the frame's UPDATE verdicts and raster.
-    if (g_state.fog_.fogRevealSweep_) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Camera>(
-                "FogRevealSweepTick",
-                [](C_Camera &) {},
-                []() { driveFogRevealSweep(); }
-            )
-        );
-    }
-
     // Stepped per rendered frame, not per second, so every run of a sweep
     // renders the same poses whatever its frame time, and as an absolute yaw so
     // the pose of frame N carries no accumulated rounding. It runs after the
@@ -2097,8 +1840,7 @@ void initSystems() {
             cfg.settleFrames_ = 12;
         } else {
             IRVideo::setAutoScreenshotShots(cfg, kShots);
-            if (g_state.render_.feederClassifyPadSet_ ||
-                IREngine::args().getFlag("--sun-bake-footprint-probe")) {
+            if (g_state.render_.feederClassifyPadSet_) {
                 cfg.onCaptureFrame_ = &logDefaultShotDiagnostics;
             }
         }
@@ -2115,30 +1857,12 @@ void initSystems() {
         );
     }
 
-    if (g_state.fog_.fogLos_ == FogLosFixture::ENABLED) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogLosWitness",
-                [](C_Name &) {},
-                []() { logFogLosWitness(); }
-            )
-        );
-    }
     if (g_state.fog_.fogWorldPan_ || g_state.fog_.fogTeleport_) {
         renderPipeline.push_front(
             IRSystem::createSystem<C_Name>(
                 "FogWorldPanDrive",
                 [](C_Name &) {},
                 []() { driveFogWorldPan(); }
-            )
-        );
-    }
-    if (g_state.fog_.fogTier_) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogTierDrive",
-                [](C_Name &) {},
-                []() { driveFogTier(); }
             )
         );
     }
@@ -2264,8 +1988,7 @@ void watchStaticFixture() {
 
 void initEntities() {
     g_state.staticFixture_.staticCells_ =
-        g_state.staticFixture_.waveFreeze_ && !g_state.staticFixture_.noStatic_ &&
-        !g_state.fog_.fogGhostHeavy_ && !g_state.fog_.fogGhostHeavyHide_;
+        g_state.staticFixture_.waveFreeze_ && !g_state.staticFixture_.noStatic_;
     g_state.staticFixture_.staticFixture_ =
         g_state.staticFixture_.waveFreeze_ || g_state.staticFixture_.recolorEveryUpdate_;
     if (g_state.staticFixture_.staticCells_ && g_state.staticFixture_.movingStride_ == 0) {
