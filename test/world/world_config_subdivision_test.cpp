@@ -26,7 +26,9 @@ class WorldConfigSubdivisionTest : public testing::Test {
     const char *writeFile(
         std::filesystem::path &file, std::string &path, const char *name, const std::string &body
     ) {
-        file = std::filesystem::temp_directory_path() / name;
+        file = std::filesystem::temp_directory_path() /
+               (std::string{name} + "_" +
+                testing::UnitTest::GetInstance()->current_test_info()->name());
         std::ofstream out{file};
         out << "config = {\n" << body << "\n}\n";
         path = file.string();

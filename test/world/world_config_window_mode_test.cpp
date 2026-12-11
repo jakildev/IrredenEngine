@@ -25,7 +25,10 @@ class WorldConfigWindowModeTest : public testing::Test {
     }
 
     const char *writeConfig(const std::string &windowModeLine) {
-        m_configFile = std::filesystem::temp_directory_path() / "ir_world_config_window_mode.lua";
+        m_configFile =
+            std::filesystem::temp_directory_path() /
+            ("ir_world_config_window_mode_" +
+             std::string{testing::UnitTest::GetInstance()->current_test_info()->name()} + ".lua");
         std::ofstream out{m_configFile};
         out << "config = {\n" << windowModeLine << "\n}\n";
         m_configPath = m_configFile.string();
