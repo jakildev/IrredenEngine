@@ -95,53 +95,6 @@ static_assert(
     "Depth-slab extrema answer a throw-wide window only when the slab is one throw wide"
 );
 
-namespace detail {
-
-struct ResolvedSun {
-    vec3 direction_ = IRRender::getSunDirection();
-    float intensity_ = IRRender::getSunIntensity();
-    float ambient_ = IRRender::getSunAmbient();
-    bool shadowsEnabled_ = IRRender::getSunShadowsEnabled();
-    bool aoEnabled_ = IRRender::getAOEnabled();
-};
-
-// A single ECS entity carrying `C_LightSource{type=DIRECTIONAL}` overrides
-// the global sun. The first three fields snapshot RenderManager state, so
-// scenes without a directional light entity still get coherent values.
-inline ResolvedSun resolveSun() {
-    ResolvedSun sun{};
-    const auto include = IREntity::getArchetype<C_LightSource>();
-    auto nodes = IREntity::queryArchetypeNodesSimple(include);
-    bool foundDirectional = false;
-    for (auto *node : nodes) {
-        auto &lights = IREntity::getComponentData<C_LightSource>(node);
-        for (int i = 0; i < node->length_; ++i) {
-            const C_LightSource &light = lights[i];
-            if (light.type_ != LightType::DIRECTIONAL)
-                continue;
-            IR_ASSERT(!foundDirectional, "Only one DIRECTIONAL light may drive the global sun");
-            foundDirectional = true;
-
-            IR_ASSERT(
-                light.direction_.z <= 0.0f,
-                "Directional light points from the world toward the sun; +Z is down, so z must be "
-                "<= 0"
-            );
-            const float length = IRMath::length(light.direction_);
-            if (length > 0.0f) {
-                sun.direction_ = light.direction_ / length;
-            }
-            sun.intensity_ = IRMath::max(0.0f, light.intensity_);
-            sun.ambient_ = IRMath::clamp(light.ambient_, 0.0f, 1.0f);
-        }
-    }
-    sun.shadowsEnabled_ = IRRender::getSunShadowsEnabled();
-    sun.aoEnabled_ = IRRender::getAOEnabled();
-    return sun;
-}
-
-} // namespace detail
-
 // World-placed re-voxelize caster gathered by gatherWorldPlacedCasters()
 // below. Hoisted to namespace scope (mirrors LightGatherRecord
 // in system_compute_light_volume.hpp) so a read-back consumer — the culling
@@ -1007,7 +960,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         // early-return so the list is always fresh (tick won't cast when shadows
         // are off anyway). The query + per-canvas getComponentOptional are
         // once-per-frame canvas iteration (few canvases), not the per-voxel ECS
-        // footgun — same pattern as resolveSun() above.
+        // footgun — same pattern as SunShadow::resolveSun().
         gatherWorldPlacedCasters();
         {
             // Surface the caster count and widened shadow-feeder
@@ -1039,7 +992,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
     }
 
     void updateSunFrameData() {
-        const detail::ResolvedSun sun = detail::resolveSun();
+        const IRPrefab::SunShadow::ResolvedSun sun = IRPrefab::SunShadow::resolveSun();
         vec3 sunDir = sun.direction_;
         const float sunLen = IRMath::length(sunDir);
         if (sunLen > 0.0f) {

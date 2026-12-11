@@ -260,7 +260,7 @@ def camera_refresh():
     return r"""
 vec3& operator/=(vec3& value,float scale){value=value/scale;return value;}
 namespace IRMath {float length(vec3 v){return std::sqrt(v.x*v.x+v.y*v.y+v.z*v.z);}}
-namespace detail {
+namespace IRPrefab::SunShadow {
 struct ResolvedSun {
     vec3 direction_;float intensity_,ambient_;bool shadowsEnabled_,aoEnabled_;
 };
@@ -286,7 +286,7 @@ int checkCameraRefresh() {
     for(bool enabled:{true,false,true,false})
     for(bool finite:{true,false,true,false})for(vec4 quaternion:{
         vec4(0,0,0,1),vec4(.36f,.48f,0,.8f),vec4(-.5f,.5f,-.5f,.5f)}) {
-        detail::inputSun.shadowsEnabled_=enabled;
+        IRPrefab::SunShadow::inputSun.shadowsEnabled_=enabled;
         owner.frameUsesFiniteCoverage_=finite;
         owner.frameData_.sunBasisU_=vec4(3,4,5,finite?0.f:1.f);
         IRPrefab::Camera::inputCamera=quaternion;IRPrefab::Camera::reads=0;
