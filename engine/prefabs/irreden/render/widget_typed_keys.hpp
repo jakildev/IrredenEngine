@@ -4,6 +4,8 @@
 #include <irreden/input/ir_input_types.hpp>
 
 #include <array>
+#include <optional>
+#include <utility>
 
 namespace IRPrefab::Widget {
 
@@ -62,6 +64,16 @@ inline char typedCharacter(IRInput::KeyMouseButtons key, bool shift) {
     default:
         return 0;
     }
+}
+
+inline std::optional<std::pair<IRInput::KeyMouseButtons, bool>> keyForCharacter(char character) {
+    for (const bool shift : {false, true}) {
+        for (const IRInput::KeyMouseButtons key : kTypedKeys) {
+            if (typedCharacter(key, shift) == character)
+                return std::pair{key, shift};
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace IRPrefab::Widget
