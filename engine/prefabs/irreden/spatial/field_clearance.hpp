@@ -2,6 +2,7 @@
 #define IR_FIELD_CLEARANCE_H
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/edt.hpp>
 #include <irreden/spatial/chunked_field.hpp>
 
 #include <algorithm>
