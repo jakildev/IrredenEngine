@@ -108,7 +108,7 @@ inline IRSystem::System<IRSystem::FRAMEBUFFER_GLITCH> *systemOrNull() {
 inline bool outputPublishedForCurrentRenderTick() {
     const auto *system = systemOrNull();
     return system != nullptr &&
-           system->isPublishedForRenderTick(IRSystem::getEventTickCount(IRTime::Events::RENDER));
+           system->publication_.current(IRSystem::getEventTickCount(IRTime::Events::RENDER));
 }
 
 // The image presented for the main framebuffer on this RENDER tick when it is

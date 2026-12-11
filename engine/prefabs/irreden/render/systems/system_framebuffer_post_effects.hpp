@@ -15,11 +15,11 @@
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gpu_substage_timing.hpp>
 #include <irreden/render/post_effects_math.hpp>
+#include <irreden/render/screen_pass_publication.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <utility>
 #include <vector>
 
@@ -300,8 +300,6 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
 // reads it (`IRPrefab::PresentedFrame::mainColor`). Off frames encode no GPU
 // work. Contract: docs/design/post-effects.md.
 template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
-    static constexpr std::uint64_t kNotPublished = std::numeric_limits<std::uint64_t>::max();
-
     Buffer *frameDataBuf_ = nullptr;
     PostEffectsPrograms programs_{};
     VAO *quadVao_ = nullptr;
@@ -318,11 +316,7 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
     // Frame state resolved in beginTick.
     IRComponents::C_PostEffectsState state_{};
     IRPrefab::PostEffects::FramePlan plan_{};
-    std::uint64_t renderTick_ = 0;
-
-    // RENDER event tick whose output this pass drew, stamped after the
-    // resolve is encoded.
-    std::uint64_t publishedRenderTick_ = kNotPublished;
+    IRPrefab::ScreenPassPublication publication_;
 
     // Encoder draws issued, this frame and since registration; the
     // `[post-effects-probe]` lines report them.
@@ -330,19 +324,14 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
     std::uint64_t drawCount_ = 0;
     std::uint64_t frameCount_ = 0;
 
-    bool isPublishedForRenderTick(std::uint64_t renderTick) const {
-        return publishedRenderTick_ == renderTick;
-    }
-
-    // The output's colour, or null before the first enabled frame. Current
-    // only on a RENDER tick `isPublishedForRenderTick` reports.
+    // The output's colour, or null before the first enabled frame.
     const Texture2D *outputColorOrNull() const {
         return images_.output_.second != nullptr ? &images_.output_.second->getTextureColor()
                                                  : nullptr;
     }
 
     void beginTick() {
-        renderTick_ = IRSystem::getEventTickCount(IRTime::Events::RENDER);
+        publication_.beginFrame(IRSystem::getEventTickCount(IRTime::Events::RENDER));
         frameDraws_ = 0;
         const IRComponents::C_PostEffectsState *state =
             IREntity::singletonOrNull<IRComponents::C_PostEffectsState>();
@@ -362,7 +351,7 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
     // draw.
     void encodeFrame(PostEffectsEncoder &encoder, IRMath::ivec2 framebufferSize) {
         if (imageSize_ != framebufferSize) {
-            publishedRenderTick_ = kNotPublished;
+            publication_.withdraw();
             if (hasOutput_) {
                 encoder.destroyImages();
             }
@@ -405,7 +394,7 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
             draw(encoder, PostEffectsPass::RESOLVE, 0);
         }
         ++frameCount_;
-        publishedRenderTick_ = renderTick_;
+        publication_.publish();
     }
 
     void tick(const C_TrixelCanvasFramebuffer &framebuffer, const C_Name &name) {

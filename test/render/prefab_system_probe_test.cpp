@@ -200,6 +200,8 @@ TEST_F(PrefabSystemProbeTest, GlitchPublicationReadsFalseWhenTheSystemIsAbsent) 
         << "with no pass the composite itself is what the screen shows";
 }
 
+IRSystem::SystemId registerPostEffectsParamsOnly();
+
 TEST_F(PrefabSystemProbeTest, GlitchPublicationHoldsForTheCurrentRenderTickOnly) {
     const IRSystem::SystemId id = registerGlitchParamsOnly();
     ASSERT_EQ(id, IRSystem::SystemId{0});
@@ -213,13 +215,34 @@ TEST_F(PrefabSystemProbeTest, GlitchPublicationHoldsForTheCurrentRenderTickOnly)
     advanceRenderTick();
     const std::uint64_t current = IRSystem::getEventTickCount(IRTime::Events::RENDER);
 
-    system->publishedRenderTick_ = current;
+    system->publication_.beginFrame(current);
+    system->publication_.publish();
     EXPECT_TRUE(IRPrefab::Glitch::outputPublishedForCurrentRenderTick());
     EXPECT_EQ(IRPrefab::Glitch::presentedMainColorOrNull(), nullptr)
         << "a publication names an image only once the pass owns one";
 
     advanceRenderTick();
     EXPECT_FALSE(IRPrefab::Glitch::outputPublishedForCurrentRenderTick())
+        << "a publication from the previous RENDER tick is stale";
+}
+
+TEST_F(PrefabSystemProbeTest, PostEffectsPublicationHoldsForTheCurrentRenderTickOnly) {
+    const IRSystem::SystemId id = registerPostEffectsParamsOnly();
+    ASSERT_EQ(id, IRSystem::SystemId{0});
+    auto *system = IRPrefab::PostEffects::systemOrNull();
+    ASSERT_NE(system, nullptr);
+    EXPECT_FALSE(IRPrefab::PostEffects::outputPublishedForCurrentRenderTick());
+
+    startRenderClock();
+    advanceRenderTick();
+    const std::uint64_t current = IRSystem::getEventTickCount(IRTime::Events::RENDER);
+
+    system->publication_.beginFrame(current);
+    system->publication_.publish();
+    EXPECT_TRUE(IRPrefab::PostEffects::outputPublishedForCurrentRenderTick());
+
+    advanceRenderTick();
+    EXPECT_FALSE(IRPrefab::PostEffects::outputPublishedForCurrentRenderTick())
         << "a publication from the previous RENDER tick is stale";
 }
 

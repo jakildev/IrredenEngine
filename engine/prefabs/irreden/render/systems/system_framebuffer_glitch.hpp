@@ -14,11 +14,11 @@
 #include <irreden/render/glitch_math.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gpu_substage_timing.hpp>
+#include <irreden/render/screen_pass_publication.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <utility>
 #include <vector>
 
@@ -220,8 +220,6 @@ class GlitchGpuEncoder final : public GlitchEncoder {
 // (`IRPrefab::Glitch::presentedMainColorOrNull`). Owns two images, the history
 // texture and the output framebuffer. Off frames encode no GPU work.
 template <> struct System<FRAMEBUFFER_GLITCH> {
-    static constexpr std::uint64_t kNotPublished = std::numeric_limits<std::uint64_t>::max();
-
     Buffer *frameDataBuf_ = nullptr;
     ShaderProgram *program_ = nullptr;
     VAO *quadVao_ = nullptr;
@@ -241,11 +239,7 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
     IRComponents::C_GlitchState state_{};
     IRPrefab::Glitch::Clock clock_{};
     bool enabledThisFrame_ = false;
-    std::uint64_t renderTick_ = 0;
-
-    // RENDER event tick whose output this pass drew, stamped after the draw
-    // is encoded.
-    std::uint64_t publishedRenderTick_ = kNotPublished;
+    IRPrefab::ScreenPassPublication publication_;
 
     // Encoder calls issued, per frame and since registration; the
     // `[glitch-probe]` lines report them.
@@ -254,22 +248,17 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
     std::uint64_t historyCopyCount_ = 0;
     std::uint64_t drawCount_ = 0;
 
-    bool isPublishedForRenderTick(std::uint64_t renderTick) const {
-        return publishedRenderTick_ == renderTick;
-    }
-
     bool ownsImages() const {
         return history_.second != nullptr && output_.second != nullptr;
     }
 
     // The glitched output's colour, or null before the first enabled frame.
-    // Current only on a RENDER tick `isPublishedForRenderTick` reports.
     const Texture2D *outputColorOrNull() const {
         return output_.second != nullptr ? &output_.second->getTextureColor() : nullptr;
     }
 
     void beginTick() {
-        renderTick_ = IRSystem::getEventTickCount(IRTime::Events::RENDER);
+        publication_.beginFrame(IRSystem::getEventTickCount(IRTime::Events::RENDER));
         frameHistoryCopies_ = 0;
         frameDraws_ = 0;
         const IRComponents::C_GlitchState *state =
@@ -294,7 +283,7 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
     void
     encodeFrame(GlitchEncoder &encoder, IRMath::ivec2 framebufferSize, IRMath::ivec2 trixelStep) {
         if (imageSize_ != framebufferSize) {
-            publishedRenderTick_ = kNotPublished;
+            publication_.withdraw();
             historyValid_ = false;
             imageSize_ = framebufferSize;
             encoder.recreateImages(framebufferSize);
@@ -327,7 +316,7 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
         }
         ++frameDraws_;
         ++drawCount_;
-        publishedRenderTick_ = renderTick_;
+        publication_.publish();
     }
 
     void tick(const C_TrixelCanvasFramebuffer &framebuffer, const C_Name &name) {
