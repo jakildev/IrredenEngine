@@ -25,7 +25,7 @@ Paths starting `update/`, `spatial/`, `input/`, `audio/`, `render/`, `voxel/`,
 `docs/design/static-residents.md`, so `NP:175` is line 175 of the first;
 `main_lua.cpp` and `main.lua` are in `creations/demos/collision_overlap_demo/`.
 
-## What the owner decided on 2026-12-09
+## What the owner decided on 2026-12-09 and 2026-12-10
 
 | Question | Answer |
 |---|---|
@@ -38,6 +38,7 @@ Paths starting `update/`, `spatial/`, `input/`, `audio/`, `render/`, `voxel/`,
 | Contacts | Several per entity per tick, in one shared buffer sorted by entity and then by time of impact. An entity's primary contact is the earliest. Existing consumers read the primary; C++ and Lua can read all of them |
 | Lua callback order | Defined |
 | Depth helper | `pos3DtoDistance(vec3)` will return the float sum and callers will round explicitly (issue #5550). Issue #5545 still fixes the collision pre-reject locally |
+| Point index | `SpatialGrid`, `C_SpatialIndex`, `BUILD_SPATIAL_INDEX` and `IRSpatial.queryRadius` stay. They have consumers outside this tree, so they are not removal candidates, and this design does not change them |
 
 ## Recommendation
 
@@ -579,4 +580,3 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 | **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | The tag is decided; slice 9a answers these. Until sleep lands every resting body is an awake mover |
 | **How exact must a contact between cadence classes be?** | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
 | **Removing the deprecated surface.** `C_OverlapContactBatch`, the sweep fields on `C_ContactEvent`, and `COLLISION_EVENT_CLEAR` | Each stays as a deprecated no-op until approved. `COLLISION_EVENT_CLEAR` is registered by the demo and three suites (`main.lua:58`) |
-| **The point index.** | It has no tracked consumer; whether it stays is a question for the API removal rule, not for this document |
