@@ -6,8 +6,6 @@
 
 #include <irreden/ir_math.hpp>
 
-using IRMath::Color;
-
 namespace IRComponents {
 
 /// Per-voxel flag bits. Bit-packed into `C_Voxel::flags_`.

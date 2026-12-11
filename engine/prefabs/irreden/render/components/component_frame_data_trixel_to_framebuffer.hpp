@@ -3,18 +3,16 @@
 
 #include <irreden/ir_render.hpp>
 
-using namespace IRRender;
-
 namespace IRComponents {
 
 struct C_FrameDataTrixelToFramebuffer {
-    FrameDataTrixelToFramebuffer frameData_;
+    IRRender::FrameDataTrixelToFramebuffer frameData_;
 
     C_FrameDataTrixelToFramebuffer()
         : frameData_{} {}
 
-    void updateFrameData(const Buffer *frameDataBuffer) const {
-        frameDataBuffer->subData(0, sizeof(FrameDataTrixelToFramebuffer), &frameData_);
+    void updateFrameData(const IRRender::Buffer *frameDataBuffer) const {
+        frameDataBuffer->subData(0, sizeof(IRRender::FrameDataTrixelToFramebuffer), &frameData_);
     }
 };
 

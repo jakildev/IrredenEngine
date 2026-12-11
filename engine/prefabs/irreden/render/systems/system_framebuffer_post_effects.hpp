@@ -113,7 +113,7 @@ class PostEffectsEncoder {
 
 // Every image the pass owns; a null entry is not allocated.
 struct PostEffectsImages {
-    using Image = std::pair<ResourceId, Framebuffer *>;
+    using Image = std::pair<IRRender::ResourceId, IRRender::Framebuffer *>;
 
     // The presented result, the main framebuffer's twin texel for texel.
     Image output_{0, nullptr};
@@ -126,12 +126,12 @@ struct PostEffectsImages {
 };
 
 struct PostEffectsPrograms {
-    ShaderProgram *blurHorizontal_ = nullptr;
-    ShaderProgram *blurVertical_ = nullptr;
-    ShaderProgram *bloomPrefilter_ = nullptr;
-    ShaderProgram *bloomDownsample_ = nullptr;
-    ShaderProgram *bloomUpsample_ = nullptr;
-    ShaderProgram *resolve_ = nullptr;
+    IRRender::ShaderProgram *blurHorizontal_ = nullptr;
+    IRRender::ShaderProgram *blurVertical_ = nullptr;
+    IRRender::ShaderProgram *bloomPrefilter_ = nullptr;
+    IRRender::ShaderProgram *bloomDownsample_ = nullptr;
+    IRRender::ShaderProgram *bloomUpsample_ = nullptr;
+    IRRender::ShaderProgram *resolve_ = nullptr;
 };
 
 class PostEffectsGpuEncoder final : public PostEffectsEncoder {
@@ -139,11 +139,11 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
     // @p source is the picture the frame starts from: the image presented for
     // the main framebuffer before this pass.
     PostEffectsGpuEncoder(
-        const Texture2D &source,
+        const IRRender::Texture2D &source,
         PostEffectsImages &images,
-        Buffer &frameDataBuf,
+        IRRender::Buffer &frameDataBuf,
         const PostEffectsPrograms &programs,
-        VAO &quadVao
+        IRRender::VAO &quadVao
     )
         : m_source{source}
         , m_images{images}
@@ -187,8 +187,8 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
     void uploadFrameData(const FrameDataPostEffects &frameData) override {
         m_frameDataBuf.subData(0, sizeof(FrameDataPostEffects), &frameData);
         m_frameDataBuf.bindBase(
-            BufferTarget::UNIFORM,
-            kBufferIndex_FramebufferPostEffectsFrameData
+            IRRender::BufferTarget::UNIFORM,
+            IRRender::kBufferIndex_FramebufferPostEffectsFrameData
         );
     }
 
@@ -196,7 +196,7 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
         PostEffectsPass pass, int level, const IRPrefab::PostEffects::FramePlan &plan
     ) override {
         const auto index = static_cast<std::size_t>(level);
-        const Texture2D &base = plan.blur_ ? color(m_images.blur_[1]) : m_source;
+        const IRRender::Texture2D &base = plan.blur_ ? color(m_images.blur_[1]) : m_source;
         switch (pass) {
         case PostEffectsPass::BLUR_HORIZONTAL:
             draw(m_images.blur_[0], *m_programs.blurHorizontal_, m_source, m_source);
@@ -242,12 +242,13 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
     }
 
   private:
-    static const Texture2D &color(const PostEffectsImages::Image &image) {
+    static const IRRender::Texture2D &color(const PostEffectsImages::Image &image) {
         return image.second->getTextureColor();
     }
 
     // Level @p level with every coarser level folded in.
-    const Texture2D &foldedLevel(int level, const IRPrefab::PostEffects::FramePlan &plan) const {
+    const IRRender::Texture2D &
+    foldedLevel(int level, const IRPrefab::PostEffects::FramePlan &plan) const {
         const auto index = static_cast<std::size_t>(level);
         return level == plan.bloomLevels_ - 1 ? color(m_images.bloomDown_[index])
                                               : color(m_images.bloomUp_[index]);
@@ -256,26 +257,26 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
     // RGBA8 like the composite; the depth attachment only completes the
     // target.
     static PostEffectsImages::Image create(IRMath::ivec2 size) {
-        return IRRender::createResource<Framebuffer>(
+        return IRRender::createResource<IRRender::Framebuffer>(
             size,
             IRMath::ivec2(0),
-            TextureFormat::RGBA8,
-            TextureFormat::DEPTH24_STENCIL8
+            IRRender::TextureFormat::RGBA8,
+            IRRender::TextureFormat::DEPTH24_STENCIL8
         );
     }
 
     static void destroy(PostEffectsImages::Image &image) {
         if (image.second != nullptr) {
-            IRRender::destroyResource<Framebuffer>(image.first);
+            IRRender::destroyResource<IRRender::Framebuffer>(image.first);
         }
         image = {0, nullptr};
     }
 
     void draw(
         const PostEffectsImages::Image &target,
-        ShaderProgram &program,
-        const Texture2D &first,
-        const Texture2D &second
+        IRRender::ShaderProgram &program,
+        const IRRender::Texture2D &first,
+        const IRRender::Texture2D &second
     ) {
         target.second->bind();
         target.second->clear();
@@ -283,15 +284,15 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
         m_quadVao.bind();
         first.bind(0);
         second.bind(1);
-        IRRender::device()->setPolygonMode(PolygonMode::FILL);
-        IRRender::device()->drawArrays(DrawMode::TRIANGLES, 0, 6);
+        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
+        IRRender::device()->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
     }
 
-    const Texture2D &m_source;
+    const IRRender::Texture2D &m_source;
     PostEffectsImages &m_images;
-    Buffer &m_frameDataBuf;
+    IRRender::Buffer &m_frameDataBuf;
     const PostEffectsPrograms &m_programs;
-    VAO &m_quadVao;
+    IRRender::VAO &m_quadVao;
 };
 
 // Bloom, blur and a colour grade over the image presented for the main
@@ -300,9 +301,9 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
 // reads it (`IRPrefab::PresentedFrame::mainColor`). Off frames encode no GPU
 // work. Contract: docs/design/post-effects.md.
 template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
-    Buffer *frameDataBuf_ = nullptr;
+    IRRender::Buffer *frameDataBuf_ = nullptr;
     PostEffectsPrograms programs_{};
-    VAO *quadVao_ = nullptr;
+    IRRender::VAO *quadVao_ = nullptr;
     FrameDataPostEffects frameData_{};
 
     // Sized from the main framebuffer's resolution-plus-buffer and replaced
@@ -325,7 +326,7 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
     std::uint64_t frameCount_ = 0;
 
     // The output's colour, or null before the first enabled frame.
-    const Texture2D *outputColorOrNull() const {
+    const IRRender::Texture2D *outputColorOrNull() const {
         return images_.output_.second != nullptr ? &images_.output_.second->getTextureColor()
                                                  : nullptr;
     }
@@ -402,7 +403,7 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
             return;
         }
         IR_PROFILE_SCOPE("framebufferPostEffects");
-        const Texture2D *glitched = IRPrefab::Glitch::presentedMainColorOrNull();
+        const IRRender::Texture2D *glitched = IRPrefab::Glitch::presentedMainColorOrNull();
         PostEffectsGpuEncoder encoder{
             glitched != nullptr ? *glitched : framebuffer.getTextureColor(),
             images_,
@@ -415,28 +416,32 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
 
     static SystemId create() {
         const auto program = [](const char *name, const char *fragment) {
-            IRRender::createNamedResource<ShaderProgram>(
+            IRRender::createNamedResource<IRRender::ShaderProgram>(
                 name,
                 std::vector{
-                    ShaderStage{IRRender::kFileVertPostEffects, ShaderType::VERTEX},
-                    ShaderStage{fragment, ShaderType::FRAGMENT}
+                    IRRender::ShaderStage{
+                        IRRender::kFileVertPostEffects,
+                        IRRender::ShaderType::VERTEX
+                    },
+                    IRRender::ShaderStage{fragment, IRRender::ShaderType::FRAGMENT}
                 }
             );
-            return IRRender::getNamedResource<ShaderProgram>(name);
+            return IRRender::getNamedResource<IRRender::ShaderProgram>(name);
         };
-        IRRender::createNamedResource<Buffer>(
+        IRRender::createNamedResource<IRRender::Buffer>(
             "FramebufferPostEffectsFrameData",
             nullptr,
             sizeof(FrameDataPostEffects),
-            BUFFER_STORAGE_DYNAMIC,
-            BufferTarget::UNIFORM,
-            kBufferIndex_FramebufferPostEffectsFrameData
+            IRRender::BUFFER_STORAGE_DYNAMIC,
+            IRRender::BufferTarget::UNIFORM,
+            IRRender::kBufferIndex_FramebufferPostEffectsFrameData
         );
         SystemId id = registerSystem<FRAMEBUFFER_POST_EFFECTS, C_TrixelCanvasFramebuffer, C_Name>(
             "FramebufferPostEffects"
         );
         auto *sys = getSystemParams<System<FRAMEBUFFER_POST_EFFECTS>>(id);
-        sys->frameDataBuf_ = IRRender::getNamedResource<Buffer>("FramebufferPostEffectsFrameData");
+        sys->frameDataBuf_ =
+            IRRender::getNamedResource<IRRender::Buffer>("FramebufferPostEffectsFrameData");
         sys->programs_.blurHorizontal_ = program(
             "PostEffectsBlurHorizontalProgram",
             IRRender::kFileFragPostEffectsBlurHorizontal
@@ -455,7 +460,7 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
             program("PostEffectsBloomUpsampleProgram", IRRender::kFileFragPostEffectsBloomUpsample);
         sys->programs_.resolve_ =
             program("PostEffectsResolveProgram", IRRender::kFileFragPostEffects);
-        sys->quadVao_ = IRRender::getNamedResource<VAO>("QuadVAOArrays");
+        sys->quadVao_ = IRRender::getNamedResource<IRRender::VAO>("QuadVAOArrays");
         // Deliberately untagged: `encodeFrame`'s GpuSubStageScope owns the
         // `framebufferPostEffects` row, and a system tag would share its
         // timestamp attachment.

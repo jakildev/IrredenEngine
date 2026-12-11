@@ -41,7 +41,9 @@ class ScreenBlitEncoder {
     // Places the main @p framebuffer on screen from @p output, a screen
     // pass's same-size twin of it drawn this tick.
     virtual void drawPresentedOutput(
-        const C_TrixelCanvasFramebuffer &framebuffer, const Texture2D *output, vec3 cameraPosition
+        const C_TrixelCanvasFramebuffer &framebuffer,
+        const IRRender::Texture2D *output,
+        vec3 cameraPosition
     ) = 0;
 
   protected:
@@ -51,7 +53,10 @@ class ScreenBlitEncoder {
 class ScreenBlitGpuEncoder final : public ScreenBlitEncoder {
   public:
     ScreenBlitGpuEncoder(
-        Buffer &frameDataBuf, ShaderProgram &program, VAO &quadVao, vec2 &cameraScreenResidual
+        IRRender::Buffer &frameDataBuf,
+        IRRender::ShaderProgram &program,
+        IRRender::VAO &quadVao,
+        vec2 &cameraScreenResidual
     )
         : m_frameDataBuf{frameDataBuf}
         , m_program{program}
@@ -70,7 +75,10 @@ class ScreenBlitGpuEncoder final : public ScreenBlitEncoder {
         IRRender::device()->clearDefaultFramebuffer();
         // Slot 2 is shared with GUI_CANVAS_TO_SCREEN's UBO; each screen pass
         // re-asserts its own binding before it draws.
-        m_frameDataBuf.bindBase(BufferTarget::UNIFORM, kBufferIndex_FramebufferFrameDataUniform);
+        m_frameDataBuf.bindBase(
+            IRRender::BufferTarget::UNIFORM,
+            IRRender::kBufferIndex_FramebufferFrameDataUniform
+        );
         m_program.use();
         m_quadVao.bind();
     }
@@ -82,7 +90,9 @@ class ScreenBlitGpuEncoder final : public ScreenBlitEncoder {
     }
 
     void drawPresentedOutput(
-        const C_TrixelCanvasFramebuffer &framebuffer, const Texture2D *output, vec3 cameraPosition
+        const C_TrixelCanvasFramebuffer &framebuffer,
+        const IRRender::Texture2D *output,
+        vec3 cameraPosition
     ) override {
         IR_ASSERT(output != nullptr, "a published screen pass owns its output image");
         draw(framebuffer, *output, cameraPosition, true);
@@ -91,34 +101,34 @@ class ScreenBlitGpuEncoder final : public ScreenBlitEncoder {
   private:
     void draw(
         const C_TrixelCanvasFramebuffer &framebuffer,
-        const Texture2D &color,
+        const IRRender::Texture2D &color,
         vec3 cameraPosition,
         bool isMainFramebuffer
     ) {
         color.bind(0);
         framebuffer.getTextureDepth().bind(1);
-        FrameDataFramebuffer frameData{};
+        IRRender::FrameDataFramebuffer frameData{};
         frameData.mvpMatrix = detail::framebufferScreenMvp(
             framebuffer.getResolutionPlusBuffer(),
             cameraPosition,
             m_cameraScreenResidual,
             isMainFramebuffer
         );
-        m_frameDataBuf.subData(0, sizeof(FrameDataFramebuffer), &frameData);
-        IRRender::device()->setPolygonMode(PolygonMode::FILL);
-        IRRender::device()->drawArrays(DrawMode::TRIANGLES, 0, 6);
+        m_frameDataBuf.subData(0, sizeof(IRRender::FrameDataFramebuffer), &frameData);
+        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
+        IRRender::device()->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
     }
 
-    Buffer &m_frameDataBuf;
-    ShaderProgram &m_program;
-    VAO &m_quadVao;
+    IRRender::Buffer &m_frameDataBuf;
+    IRRender::ShaderProgram &m_program;
+    IRRender::VAO &m_quadVao;
     vec2 &m_cameraScreenResidual;
 };
 
 template <> struct System<FRAMEBUFFER_TO_SCREEN> {
-    Buffer *frameDataBuf_ = nullptr;
-    ShaderProgram *program_ = nullptr;
-    VAO *quadVao_ = nullptr;
+    IRRender::Buffer *frameDataBuf_ = nullptr;
+    IRRender::ShaderProgram *program_ = nullptr;
+    IRRender::VAO *quadVao_ = nullptr;
     // Screen-pixel half of the camera's sub-pixel decomposition for this
     // frame; the main framebuffer's blit is the only one that carries it.
     vec2 cameraScreenResidual_{0.0f};
@@ -177,20 +187,26 @@ template <> struct System<FRAMEBUFFER_TO_SCREEN> {
     }
 
     static SystemId create() {
-        IRRender::createNamedResource<ShaderProgram>(
+        IRRender::createNamedResource<IRRender::ShaderProgram>(
             "FramebufferToScreenProgram",
             std::vector{
-                ShaderStage{IRRender::kFileVertFramebufferToScreen, ShaderType::VERTEX},
-                ShaderStage{IRRender::kFileFragFramebufferToScreen, ShaderType::FRAGMENT}
+                IRRender::ShaderStage{
+                    IRRender::kFileVertFramebufferToScreen,
+                    IRRender::ShaderType::VERTEX
+                },
+                IRRender::ShaderStage{
+                    IRRender::kFileFragFramebufferToScreen,
+                    IRRender::ShaderType::FRAGMENT
+                }
             }
         );
-        IRRender::createNamedResource<Buffer>(
+        IRRender::createNamedResource<IRRender::Buffer>(
             "FramebufferToScreenFrameData",
             nullptr,
-            sizeof(FrameDataFramebuffer),
-            BUFFER_STORAGE_DYNAMIC,
-            BufferTarget::UNIFORM,
-            kBufferIndex_FramebufferFrameDataUniform
+            sizeof(IRRender::FrameDataFramebuffer),
+            IRRender::BUFFER_STORAGE_DYNAMIC,
+            IRRender::BufferTarget::UNIFORM,
+            IRRender::kBufferIndex_FramebufferFrameDataUniform
         );
 
         SystemId id = registerSystem<
@@ -199,9 +215,11 @@ template <> struct System<FRAMEBUFFER_TO_SCREEN> {
             const C_WorldTransform,
             C_Name>("FramebufferToScreen");
         auto *sys = getSystemParams<System<FRAMEBUFFER_TO_SCREEN>>(id);
-        sys->frameDataBuf_ = IRRender::getNamedResource<Buffer>("FramebufferToScreenFrameData");
-        sys->program_ = IRRender::getNamedResource<ShaderProgram>("FramebufferToScreenProgram");
-        sys->quadVao_ = IRRender::getNamedResource<VAO>("QuadVAOArrays");
+        sys->frameDataBuf_ =
+            IRRender::getNamedResource<IRRender::Buffer>("FramebufferToScreenFrameData");
+        sys->program_ =
+            IRRender::getNamedResource<IRRender::ShaderProgram>("FramebufferToScreenProgram");
+        sys->quadVao_ = IRRender::getNamedResource<IRRender::VAO>("QuadVAOArrays");
         IRRender::tagGpuStage(id, "fbToScreen");
         return id;
     }

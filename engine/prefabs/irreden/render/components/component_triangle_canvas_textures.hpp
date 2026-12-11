@@ -11,9 +11,6 @@
 #include <utility>
 #include <vector>
 
-using namespace IRMath;
-using namespace IRRender;
-
 namespace IRComponents {
 
 // Factories for the trixel-canvas texture triple (color / distance / entity-id).
@@ -22,74 +19,82 @@ namespace IRComponents {
 // silent mismatch between the two would corrupt the per-axis distance composite.
 namespace detail {
 
-inline std::pair<ResourceId, Texture2D *> makeCanvasColorTexture(ivec2 size) {
+inline std::pair<IRRender::ResourceId, IRRender::Texture2D *>
+makeCanvasColorTexture(IRMath::ivec2 size) {
     return IRRender::createResource<IRRender::Texture2D>(
-        TextureKind::TEXTURE_2D,
+        IRRender::TextureKind::TEXTURE_2D,
         size.x,
         size.y,
-        TextureFormat::RGBA8,
-        TextureWrap::REPEAT,
-        TextureFilter::NEAREST
+        IRRender::TextureFormat::RGBA8,
+        IRRender::TextureWrap::REPEAT,
+        IRRender::TextureFilter::NEAREST
     );
 }
 
-inline std::pair<ResourceId, Texture2D *> makeCanvasDistanceTexture(ivec2 size) {
+inline std::pair<IRRender::ResourceId, IRRender::Texture2D *>
+makeCanvasDistanceTexture(IRMath::ivec2 size) {
     return IRRender::createResource<IRRender::Texture2D>(
-        TextureKind::TEXTURE_2D,
+        IRRender::TextureKind::TEXTURE_2D,
         size.x,
         size.y,
-        TextureFormat::R32I,
-        TextureWrap::REPEAT,
-        TextureFilter::NEAREST
+        IRRender::TextureFormat::R32I,
+        IRRender::TextureWrap::REPEAT,
+        IRRender::TextureFilter::NEAREST
     );
 }
 
-inline std::pair<ResourceId, Texture2D *> makeCanvasEntityIdTexture(ivec2 size) {
+inline std::pair<IRRender::ResourceId, IRRender::Texture2D *>
+makeCanvasEntityIdTexture(IRMath::ivec2 size) {
     return IRRender::createResource<IRRender::Texture2D>(
-        TextureKind::TEXTURE_2D,
+        IRRender::TextureKind::TEXTURE_2D,
         size.x,
         size.y,
-        TextureFormat::RG32UI,
-        TextureWrap::CLAMP_TO_EDGE,
-        TextureFilter::NEAREST
+        IRRender::TextureFormat::RG32UI,
+        IRRender::TextureWrap::CLAMP_TO_EDGE,
+        IRRender::TextureFilter::NEAREST
     );
 }
 
-inline void readCanvasColors(const Texture2D *texture, ivec2 size, std::vector<Color> &out) {
+inline void readCanvasColors(
+    const IRRender::Texture2D *texture, IRMath::ivec2 size, std::vector<IRMath::Color> &out
+) {
     out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
     texture->getSubImage2D(
         0,
         0,
         size.x,
         size.y,
-        PixelDataFormat::RGBA,
-        PixelDataType::UNSIGNED_BYTE,
+        IRRender::PixelDataFormat::RGBA,
+        IRRender::PixelDataType::UNSIGNED_BYTE,
         out.data()
     );
 }
 
-inline void readCanvasDistances(const Texture2D *texture, ivec2 size, std::vector<int> &out) {
+inline void
+readCanvasDistances(const IRRender::Texture2D *texture, IRMath::ivec2 size, std::vector<int> &out) {
     out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
     texture->getSubImage2D(
         0,
         0,
         size.x,
         size.y,
-        PixelDataFormat::RED_INTEGER,
-        PixelDataType::INT32,
+        IRRender::PixelDataFormat::RED_INTEGER,
+        IRRender::PixelDataType::INT32,
         out.data()
     );
 }
 
-inline void readCanvasEntityIds(const Texture2D *texture, ivec2 size, std::vector<uvec2> &out) {
+inline void readCanvasEntityIds(
+    const IRRender::Texture2D *texture, IRMath::ivec2 size, std::vector<IRMath::uvec2> &out
+) {
     out.resize(static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y));
     texture->getSubImage2D(
         0,
         0,
         size.x,
         size.y,
-        PixelDataFormat::RG_INTEGER,
-        PixelDataType::UINT32,
+        IRRender::PixelDataFormat::RG_INTEGER,
+        IRRender::PixelDataType::UINT32,
         out.data()
     );
 }
@@ -97,9 +102,9 @@ inline void readCanvasEntityIds(const Texture2D *texture, ivec2 size, std::vecto
 // Full entity ids, row-major: one raw carrier readback decoded on the CPU
 // through IRRender::decodeCarrierEntityId, which strips every carrier field.
 inline void readCanvasDecodedEntityIds(
-    const Texture2D *texture, ivec2 size, std::vector<IREntity::EntityId> &out
+    const IRRender::Texture2D *texture, IRMath::ivec2 size, std::vector<IREntity::EntityId> &out
 ) {
-    std::vector<uvec2> carriers;
+    std::vector<IRMath::uvec2> carriers;
     readCanvasEntityIds(texture, size, carriers);
     out.resize(carriers.size());
     for (std::size_t i = 0; i < carriers.size(); ++i) {
@@ -115,20 +120,23 @@ inline void readCanvasDecodedEntityIds(
 // texel maps into exactly one destination texel's 2x2 footprint; see
 // c_build_distance_hiz.glsl), R32I to match the distance encoding, down to 1x1.
 // A 1x1-or-smaller canvas yields an empty chain.
-inline std::vector<std::pair<ResourceId, Texture2D *>> makeHiZMipChain(ivec2 size) {
-    std::vector<std::pair<ResourceId, Texture2D *>> mips;
-    ivec2 levelSize = size;
+inline std::vector<std::pair<IRRender::ResourceId, IRRender::Texture2D *>>
+makeHiZMipChain(IRMath::ivec2 size) {
+    std::vector<std::pair<IRRender::ResourceId, IRRender::Texture2D *>> mips;
+    IRMath::ivec2 levelSize = size;
     while (levelSize.x > 1 || levelSize.y > 1) {
-        levelSize =
-            ivec2(IRMath::max(1, (levelSize.x + 1) / 2), IRMath::max(1, (levelSize.y + 1) / 2));
+        levelSize = IRMath::ivec2(
+            IRMath::max(1, (levelSize.x + 1) / 2),
+            IRMath::max(1, (levelSize.y + 1) / 2)
+        );
         mips.push_back(
             IRRender::createResource<IRRender::Texture2D>(
-                TextureKind::TEXTURE_2D,
+                IRRender::TextureKind::TEXTURE_2D,
                 levelSize.x,
                 levelSize.y,
-                TextureFormat::R32I,
-                TextureWrap::CLAMP_TO_EDGE,
-                TextureFilter::NEAREST
+                IRRender::TextureFormat::R32I,
+                IRRender::TextureWrap::CLAMP_TO_EDGE,
+                IRRender::TextureFilter::NEAREST
             )
         );
     }
@@ -144,18 +152,18 @@ inline std::vector<std::pair<ResourceId, Texture2D *>> makeHiZMipChain(ivec2 siz
 enum class CanvasDistanceContent { CARDINAL_VOXEL_SURFACE, QUERIED };
 
 struct C_TriangleCanvasTextures {
-    ivec2 size_;
+    IRMath::ivec2 size_;
     CanvasShapeGeometry shapeGeometry_;
-    std::pair<ResourceId, Texture2D *> textureTriangleColors_;
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> textureTriangleColors_;
 
   private:
     // Private so every distance write goes through a mutator that records
     // holdsQueriedContent(); getTextureDistances() hands out a const texture,
     // which admits reads and GPU image binds only.
-    std::pair<ResourceId, Texture2D *> m_textureTriangleDistances;
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> m_textureTriangleDistances;
 
   public:
-    std::pair<ResourceId, Texture2D *> textureTriangleEntityIds_;
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> textureTriangleEntityIds_;
     // Hi-Z max-depth mip chain over getTextureDistances().
     // Conceptual level 0 IS getTextureDistances(); these are the downsampled
     // levels 1..N (each ceil(prev / 2), R32I), holding the per-texel MAX
@@ -164,7 +172,7 @@ struct C_TriangleCanvasTextures {
     // Empty/background texels carry the 65535 sentinel — the largest encoded value — so any
     // footprint that still sees background keeps the max at 65535 = "never occlude", the
     // conservative direction.
-    std::vector<std::pair<ResourceId, Texture2D *>> hiZMips_;
+    std::vector<std::pair<IRRender::ResourceId, IRRender::Texture2D *>> hiZMips_;
 
     // Subdivision factor this canvas actually rastered its voxel pool at this
     // frame, stamped by VOXEL_TO_TRIXEL_STAGE_1 after the per-canvas
@@ -178,26 +186,26 @@ struct C_TriangleCanvasTextures {
     // the canvas did not raster a voxel pool this frame (pure SDF / text
     // overlay) — the composite then keeps the raw offset.
     int renderedSubdivisions_ = 0;
-    std::pair<ResourceId, Buffer *> sourceFaces_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Buffer *> sourceFaces_{0, nullptr};
     std::size_t sourceFaceCapacity_ = 0;
-    std::pair<ResourceId, Buffer *> sourceFaceOrder_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Buffer *> sourceFaceOrder_{0, nullptr};
     std::uint32_t sourceFaceOrderCapacity_ = 0;
-    vec4 sourceFaceRotation_{0.0f, 0.0f, 0.0f, 1.0f};
+    IRMath::vec4 sourceFaceRotation_{0.0f, 0.0f, 0.0f, 1.0f};
 
     // View-local offset from rounded raster centers to resampled cell centers.
     // Placement, depth, lighting and resampled casting consume the same phase,
     // and a shape rastered into the canvas snaps to the same lattice (the
     // shape pass drops the phase from its owner offset before the raster
     // rounds it), so both producers display at integer + phase.
-    vec3 renderedCellOffset_{0.0f};
+    IRMath::vec3 renderedCellOffset_{0.0f};
 
     // Detached voxel display reconstructs undilated local triangle footprints.
     // RECTANGULAR is a raw-trixel debug override for that producer. Do not
     // mix SDF/text into revoxelized voxel canvases; their storage differs.
-    TrixelSampleLayout sampleLayout_ = TrixelSampleLayout::LOCAL_TRIANGLES;
+    IRRender::TrixelSampleLayout sampleLayout_ = IRRender::TrixelSampleLayout::LOCAL_TRIANGLES;
     // Effective producer layout; the composite must follow the stored data
     // when an owner switches away from revoxelization.
-    TrixelSampleLayout renderedSampleLayout_ = TrixelSampleLayout::RECTANGULAR;
+    IRRender::TrixelSampleLayout renderedSampleLayout_ = IRRender::TrixelSampleLayout::RECTANGULAR;
 
     // No-priority perf fast-path signal. Stamped each frame by
     // VOXEL_TO_TRIXEL_STAGE_1 from the canvas pool's per-trixel-priority
@@ -215,13 +223,13 @@ struct C_TriangleCanvasTextures {
     // the colour destination it swaps with textureTriangleColors_ after each
     // dispatch, and the colour and entity-id planes as they stood at the start
     // of the current period tick. Null on every other canvas.
-    std::pair<ResourceId, Texture2D *> glitchScratchColors_{0, nullptr};
-    std::pair<ResourceId, Texture2D *> glitchHistoryColors_{0, nullptr};
-    std::pair<ResourceId, Texture2D *> glitchHistoryEntityIds_{0, nullptr};
-    std::pair<ResourceId, Texture2D *> glitchSourceLitColors_{0, nullptr};
-    std::pair<ResourceId, Texture2D *> glitchPresentationOverrides_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> glitchScratchColors_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> glitchHistoryColors_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> glitchHistoryEntityIds_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> glitchSourceLitColors_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> glitchPresentationOverrides_{0, nullptr};
 
-    C_TriangleCanvasTextures(ivec2 size)
+    C_TriangleCanvasTextures(IRMath::ivec2 size)
         : size_{size}
         , textureTriangleColors_{detail::makeCanvasColorTexture(size)}
         , m_textureTriangleDistances{detail::makeCanvasDistanceTexture(size)}
@@ -233,13 +241,13 @@ struct C_TriangleCanvasTextures {
     void onDestroy() {
         shapeGeometry_.onDestroy();
         if (sourceFaces_.second != nullptr)
-            IRRender::destroyResource<Buffer>(sourceFaces_.first);
+            IRRender::destroyResource<IRRender::Buffer>(sourceFaces_.first);
         if (sourceFaceOrder_.second != nullptr)
-            IRRender::destroyResource<Buffer>(sourceFaceOrder_.first);
+            IRRender::destroyResource<IRRender::Buffer>(sourceFaceOrder_.first);
         destroyBackingTextures();
     }
 
-    void resizeBacking(ivec2 size) {
+    void resizeBacking(IRMath::ivec2 size) {
         if (size == size_)
             return;
         auto colors = detail::makeCanvasColorTexture(size);
@@ -256,9 +264,9 @@ struct C_TriangleCanvasTextures {
         clear();
         for (const auto &mip : hiZMips_) {
             mip.second->clear(
-                PixelDataFormat::RED_INTEGER,
-                PixelDataType::INT32,
-                &ivec1(IRConstants::kTrixelDistanceMaxDistance)[0]
+                IRRender::PixelDataFormat::RED_INTEGER,
+                IRRender::PixelDataType::INT32,
+                &IRMath::ivec1(IRConstants::kTrixelDistanceMaxDistance)[0]
             );
         }
     }
@@ -306,25 +314,25 @@ struct C_TriangleCanvasTextures {
 
     // Downsampled Hi-Z level `mip` (0-based over hiZMips_, i.e. conceptual mip
     // level `mip + 1`). Level 0 of the pyramid is getTextureDistances().
-    const Texture2D *getHiZMip(int mip) const {
+    const IRRender::Texture2D *getHiZMip(int mip) const {
         IR_ASSERT(mip < hiZMipCount(), "getHiZMip: mip out of range");
         return hiZMips_[mip].second;
     }
 
-    const Texture2D *getTextureColors() const {
+    const IRRender::Texture2D *getTextureColors() const {
         return textureTriangleColors_.second;
     }
 
-    Texture2D *getTextureColorsForGeometryWrite() {
+    IRRender::Texture2D *getTextureColorsForGeometryWrite() {
         shapeGeometry_.invalidateSamples();
         return textureTriangleColors_.second;
     }
 
-    const Texture2D *getTextureDistances() const {
+    const IRRender::Texture2D *getTextureDistances() const {
         return m_textureTriangleDistances.second;
     }
 
-    const Texture2D *getTextureEntityIds() const {
+    const IRRender::Texture2D *getTextureEntityIds() const {
         return textureTriangleEntityIds_.second;
     }
 
@@ -350,10 +358,11 @@ struct C_TriangleCanvasTextures {
         return m_holdsQueriedContent;
     }
 
-    void
-    bindDistancesForWrite(int unit, TextureAccess access, CanvasDistanceContent content) const {
+    void bindDistancesForWrite(
+        int unit, IRRender::TextureAccess access, CanvasDistanceContent content
+    ) const {
         recordDistanceContent(content);
-        m_textureTriangleDistances.second->bindAsImage(unit, access, TextureFormat::R32I);
+        m_textureTriangleDistances.second->bindAsImage(unit, access, IRRender::TextureFormat::R32I);
     }
 
     // Texture-unit bind of this canvas as the destination of a canvas-onto-canvas
@@ -381,27 +390,33 @@ struct C_TriangleCanvasTextures {
     void clear() const {
         recordDistanceContent(CanvasDistanceContent::QUERIED);
         shapeGeometry_.invalidateSamples();
-        textureTriangleColors_.second
-            ->clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, &u8vec4(0, 0, 0, 0)[0]);
-        m_textureTriangleDistances.second->clear(
-            PixelDataFormat::RED_INTEGER,
-            PixelDataType::INT32,
-            &ivec1(IRConstants::kTrixelDistanceMaxDistance)[0]
+        textureTriangleColors_.second->clear(
+            IRRender::PixelDataFormat::RGBA,
+            IRRender::PixelDataType::UNSIGNED_BYTE,
+            &IRMath::u8vec4(0, 0, 0, 0)[0]
         );
-        uvec2 zero{0u, 0u};
+        m_textureTriangleDistances.second->clear(
+            IRRender::PixelDataFormat::RED_INTEGER,
+            IRRender::PixelDataType::INT32,
+            &IRMath::ivec1(IRConstants::kTrixelDistanceMaxDistance)[0]
+        );
+        IRMath::uvec2 zero{0u, 0u};
         textureTriangleEntityIds_.second
-            ->clear(PixelDataFormat::RG_INTEGER, PixelDataType::UINT32, &zero);
+            ->clear(IRRender::PixelDataFormat::RG_INTEGER, IRRender::PixelDataType::UINT32, &zero);
     }
 
-    void clearWithColor(const Color &color) const {
+    void clearWithColor(const IRMath::Color &color) const {
         recordDistanceContent(CanvasDistanceContent::QUERIED);
         shapeGeometry_.invalidateSamples();
-        textureTriangleColors_.second
-            ->clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, &color);
+        textureTriangleColors_.second->clear(
+            IRRender::PixelDataFormat::RGBA,
+            IRRender::PixelDataType::UNSIGNED_BYTE,
+            &color
+        );
         clearDistanceTexture();
     }
 
-    void clearWithColorData(ivec2 size, const std::vector<Color> &colorData) const {
+    void clearWithColorData(IRMath::ivec2 size, const std::vector<IRMath::Color> &colorData) const {
         recordDistanceContent(CanvasDistanceContent::QUERIED);
         shapeGeometry_.invalidateSamples();
         textureTriangleColors_.second->subImage2D(
@@ -409,14 +424,14 @@ struct C_TriangleCanvasTextures {
             0,
             size.x,
             size.y,
-            PixelDataFormat::RGBA,
-            PixelDataType::UNSIGNED_BYTE,
+            IRRender::PixelDataFormat::RGBA,
+            IRRender::PixelDataType::UNSIGNED_BYTE,
             colorData.data()
         );
         clearDistanceTexture();
     }
 
-    void setTrixel(ivec2 index, Color color, int distance = 0) {
+    void setTrixel(IRMath::ivec2 index, IRMath::Color color, int distance = 0) {
         recordDistanceContent(CanvasDistanceContent::QUERIED);
         shapeGeometry_.invalidateSamples();
         textureTriangleColors_.second->subImage2D(
@@ -424,8 +439,8 @@ struct C_TriangleCanvasTextures {
             index.y,
             1,
             1,
-            PixelDataFormat::RGBA,
-            PixelDataType::UNSIGNED_BYTE,
+            IRRender::PixelDataFormat::RGBA,
+            IRRender::PixelDataType::UNSIGNED_BYTE,
             &color
         );
         m_textureTriangleDistances.second->subImage2D(
@@ -433,25 +448,25 @@ struct C_TriangleCanvasTextures {
             index.y,
             1,
             1,
-            PixelDataFormat::RED_INTEGER,
-            PixelDataType::INT32,
+            IRRender::PixelDataFormat::RED_INTEGER,
+            IRRender::PixelDataType::INT32,
             &distance
         );
     }
 
-    IREntity::EntityId readEntityIdAt(ivec2 trixelPos) const {
+    IREntity::EntityId readEntityIdAt(IRMath::ivec2 trixelPos) const {
         if (trixelPos.x < 0 || trixelPos.x >= size_.x || trixelPos.y < 0 ||
             trixelPos.y >= size_.y) {
             return IREntity::kNullEntity;
         }
-        uvec2 packed{0u, 0u};
+        IRMath::uvec2 packed{0u, 0u};
         textureTriangleEntityIds_.second->getSubImage2D(
             trixelPos.x,
             trixelPos.y,
             1,
             1,
-            PixelDataFormat::RG_INTEGER,
-            PixelDataType::UINT32,
+            IRRender::PixelDataFormat::RG_INTEGER,
+            IRRender::PixelDataType::UINT32,
             &packed
         );
         // Strip the per-trixel priority carrier before reconstructing the
@@ -462,7 +477,7 @@ struct C_TriangleCanvasTextures {
     // Raw entity-id carrier words (.x = low word, .y = high word with the
     // priority / fog carrier bits still set), row-major over the whole canvas.
     // One full-texture GPU readback: for probes and tests, never per frame.
-    void readEntityIdCarriers(std::vector<uvec2> &out) const {
+    void readEntityIdCarriers(std::vector<IRMath::uvec2> &out) const {
         detail::readCanvasEntityIds(textureTriangleEntityIds_.second, size_, out);
     }
 
@@ -475,7 +490,7 @@ struct C_TriangleCanvasTextures {
 
     // RGBA8 colour texels, row-major over the whole canvas — the same
     // full-texture readback contract as readEntityIdCarriers.
-    void readColors(std::vector<Color> &out) const {
+    void readColors(std::vector<IRMath::Color> &out) const {
         detail::readCanvasColors(textureTriangleColors_.second, size_, out);
     }
 
@@ -483,7 +498,7 @@ struct C_TriangleCanvasTextures {
     // spliced between two render systems) observes every encoder queued
     // before it: Metal commits and waits, OpenGL glFinish-es. A full flush
     // per call — debug probes only.
-    void readColorsSynced(std::vector<Color> &out) const {
+    void readColorsSynced(std::vector<IRMath::Color> &out) const {
         IRRender::device()->finish();
         readColors(out);
     }
@@ -498,28 +513,28 @@ struct C_TriangleCanvasTextures {
     // TRIXEL_GLITCH's readbacks, same contract as readColors. Right after an
     // enabled frame's swap the scratch plane holds that frame's pre-glitch
     // colour, which is the kernel's input.
-    void readGlitchInputColors(std::vector<Color> &out) const {
+    void readGlitchInputColors(std::vector<IRMath::Color> &out) const {
         detail::readCanvasColors(glitchScratchColors_.second, size_, out);
     }
 
-    void readGlitchHistoryColors(std::vector<Color> &out) const {
+    void readGlitchHistoryColors(std::vector<IRMath::Color> &out) const {
         detail::readCanvasColors(glitchHistoryColors_.second, size_, out);
     }
 
-    void readGlitchHistoryEntityIdCarriers(std::vector<uvec2> &out) const {
+    void readGlitchHistoryEntityIdCarriers(std::vector<IRMath::uvec2> &out) const {
         detail::readCanvasEntityIds(glitchHistoryEntityIds_.second, size_, out);
     }
 
-    void readGlitchSourceLitColors(std::vector<Color> &out) const {
+    void readGlitchSourceLitColors(std::vector<IRMath::Color> &out) const {
         detail::readCanvasColors(glitchSourceLitColors_.second, size_, out);
     }
 
-    void readGlitchPresentationOverrides(std::vector<Color> &out) const {
+    void readGlitchPresentationOverrides(std::vector<IRMath::Color> &out) const {
         detail::readCanvasColors(glitchPresentationOverrides_.second, size_, out);
     }
 
     // Row-major encoded distances over the `size` box at `origin`.
-    void writeDistances(ivec2 origin, ivec2 size, const int *distances) const {
+    void writeDistances(IRMath::ivec2 origin, IRMath::ivec2 size, const int *distances) const {
         recordDistanceContent(CanvasDistanceContent::QUERIED);
         shapeGeometry_.invalidateSamples();
         m_textureTriangleDistances.second->subImage2D(
@@ -527,8 +542,8 @@ struct C_TriangleCanvasTextures {
             origin.y,
             size.x,
             size.y,
-            PixelDataFormat::RED_INTEGER,
-            PixelDataType::INT32,
+            IRRender::PixelDataFormat::RED_INTEGER,
+            IRRender::PixelDataType::INT32,
             distances
         );
     }
@@ -537,9 +552,9 @@ struct C_TriangleCanvasTextures {
         recordDistanceContent(CanvasDistanceContent::QUERIED);
         shapeGeometry_.invalidateSamples();
         m_textureTriangleDistances.second->clear(
-            PixelDataFormat::RED_INTEGER,
-            PixelDataType::INT32,
-            &ivec1(IRConstants::kTrixelDistanceMaxDistance)[0]
+            IRRender::PixelDataFormat::RED_INTEGER,
+            IRRender::PixelDataType::INT32,
+            &IRMath::ivec1(IRConstants::kTrixelDistanceMaxDistance)[0]
         );
     }
 
@@ -557,11 +572,11 @@ struct C_TriangleCanvasTextures {
     }
 
     void destroyBackingTextures() {
-        IRRender::destroyResource<Texture2D>(textureTriangleColors_.first);
-        IRRender::destroyResource<Texture2D>(m_textureTriangleDistances.first);
-        IRRender::destroyResource<Texture2D>(textureTriangleEntityIds_.first);
+        IRRender::destroyResource<IRRender::Texture2D>(textureTriangleColors_.first);
+        IRRender::destroyResource<IRRender::Texture2D>(m_textureTriangleDistances.first);
+        IRRender::destroyResource<IRRender::Texture2D>(textureTriangleEntityIds_.first);
         for (const auto &mip : hiZMips_) {
-            IRRender::destroyResource<Texture2D>(mip.first);
+            IRRender::destroyResource<IRRender::Texture2D>(mip.first);
         }
         destroyGlitchImages();
     }
@@ -584,9 +599,9 @@ struct C_TriangleCanvasTextures {
         }
     }
 
-    void destroyGlitchImage(std::pair<ResourceId, Texture2D *> &image) {
+    void destroyGlitchImage(std::pair<IRRender::ResourceId, IRRender::Texture2D *> &image) {
         if (image.second != nullptr) {
-            IRRender::destroyResource<Texture2D>(image.first);
+            IRRender::destroyResource<IRRender::Texture2D>(image.first);
         }
         image = {0, nullptr};
     }
@@ -606,9 +621,9 @@ struct C_TriangleCanvasTextures {
     void clearDistanceTexture() const {
         shapeGeometry_.invalidateSamples();
         m_textureTriangleDistances.second->clear(
-            PixelDataFormat::RED_INTEGER,
-            PixelDataType::INT32,
-            &ivec1(IRConstants::kTrixelDistanceMaxDistance - 1)[0]
+            IRRender::PixelDataFormat::RED_INTEGER,
+            IRRender::PixelDataType::INT32,
+            &IRMath::ivec1(IRConstants::kTrixelDistanceMaxDistance - 1)[0]
         );
     }
 };
