@@ -28,8 +28,6 @@ constexpr FramePeriod<IRConstants::kFPS> kFPSFramePeriod{1};
 /// Same as @ref kFPSFramePeriod in integer nanoseconds (for accumulator comparisons).
 constexpr NanoDuration kFPSNanoDuration = std::chrono::duration_cast<NanoDuration>(kFPSFramePeriod);
 
-/// Rolling history depth used by each `EventProfiler` (frames).
-const unsigned int kProfileHistoryBufferSize = 100;
 /// Capacity of the FPS rolling window inside `EventProfiler` (frames).
 constexpr size_t kFpsWindowCapacity = 1024;
 
@@ -38,8 +36,8 @@ constexpr size_t kFpsWindowCapacity = 1024;
 /// `deltaTime(E)`.  @ref UPDATE drives the fixed-step accumulator.
 enum Events { UPDATE, RENDER, INPUT, START, END };
 
-/// Per-event timing profiler; tracks accumulator, rolling history, FPS window,
-/// and dropped-frame counter.  Instantiated inside `TimeManager`.
+/// Per-event timing profiler; tracks accumulator, FPS window, and dropped-frame
+/// counter. Instantiated inside `TimeManager`.
 template <Events eventType> class EventProfiler;
 } // namespace IRTime
 

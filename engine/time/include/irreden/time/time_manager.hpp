@@ -15,8 +15,6 @@ class TimeManager {
         auto current = Clock::now();
 
         m_mainLoopPrevious = current;
-        m_start = current;
-        m_profilerUpdate.start();
         m_profilerRender.start();
     }
 
@@ -91,7 +89,6 @@ class TimeManager {
   private:
     EventProfiler<UPDATE> m_profilerUpdate;
     EventProfiler<RENDER> m_profilerRender;
-    TimePoint m_start;
     TimePoint m_mainLoopPrevious;
     NanoSeconds m_mainLoopElapsed;
     bool m_fixedStep = false;
