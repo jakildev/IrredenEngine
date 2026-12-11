@@ -144,11 +144,11 @@ class GlitchGpuEncoder final : public GlitchEncoder {
   public:
     GlitchGpuEncoder(
         const C_TrixelCanvasFramebuffer &source,
-        std::pair<ResourceId, Texture2D *> &history,
-        std::pair<ResourceId, Framebuffer *> &output,
-        Buffer &frameDataBuf,
-        ShaderProgram &program,
-        VAO &quadVao
+        std::pair<IRRender::ResourceId, IRRender::Texture2D *> &history,
+        std::pair<IRRender::ResourceId, IRRender::Framebuffer *> &output,
+        IRRender::Buffer &frameDataBuf,
+        IRRender::ShaderProgram &program,
+        IRRender::VAO &quadVao
     )
         : m_source{source}
         , m_history{history}
@@ -159,27 +159,27 @@ class GlitchGpuEncoder final : public GlitchEncoder {
 
     void recreateImages(IRMath::ivec2 size) override {
         if (m_history.second != nullptr) {
-            IRRender::destroyResource<Texture2D>(m_history.first);
+            IRRender::destroyResource<IRRender::Texture2D>(m_history.first);
         }
         if (m_output.second != nullptr) {
-            IRRender::destroyResource<Framebuffer>(m_output.first);
+            IRRender::destroyResource<IRRender::Framebuffer>(m_output.first);
         }
-        m_history = IRRender::createResource<Texture2D>(
-            TextureKind::TEXTURE_2D,
+        m_history = IRRender::createResource<IRRender::Texture2D>(
+            IRRender::TextureKind::TEXTURE_2D,
             static_cast<unsigned int>(size.x),
             static_cast<unsigned int>(size.y),
-            TextureFormat::RGBA8,
-            TextureWrap::CLAMP_TO_EDGE,
-            TextureFilter::NEAREST
+            IRRender::TextureFormat::RGBA8,
+            IRRender::TextureWrap::CLAMP_TO_EDGE,
+            IRRender::TextureFilter::NEAREST
         );
         // The output is the main colour's twin texel for texel, so the blit
         // and the recorder read it exactly as they read the composite. Its
         // depth attachment only completes the target.
-        m_output = IRRender::createResource<Framebuffer>(
+        m_output = IRRender::createResource<IRRender::Framebuffer>(
             size,
             IRMath::ivec2(0),
-            TextureFormat::RGBA8,
-            TextureFormat::DEPTH24_STENCIL8
+            IRRender::TextureFormat::RGBA8,
+            IRRender::TextureFormat::DEPTH24_STENCIL8
         );
     }
 
@@ -194,22 +194,25 @@ class GlitchGpuEncoder final : public GlitchEncoder {
 
     void drawOutput(const FrameDataFramebufferGlitch &frameData) override {
         m_frameDataBuf.subData(0, sizeof(FrameDataFramebufferGlitch), &frameData);
-        m_frameDataBuf.bindBase(BufferTarget::UNIFORM, kBufferIndex_FramebufferGlitchFrameData);
+        m_frameDataBuf.bindBase(
+            IRRender::BufferTarget::UNIFORM,
+            IRRender::kBufferIndex_FramebufferGlitchFrameData
+        );
         m_program.use();
         m_quadVao.bind();
         m_source.bindTextures(0, 1);
         m_history.second->bind(2);
-        IRRender::device()->setPolygonMode(PolygonMode::FILL);
-        IRRender::device()->drawArrays(DrawMode::TRIANGLES, 0, 6);
+        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
+        IRRender::device()->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
     }
 
   private:
     const C_TrixelCanvasFramebuffer &m_source;
-    std::pair<ResourceId, Texture2D *> &m_history;
-    std::pair<ResourceId, Framebuffer *> &m_output;
-    Buffer &m_frameDataBuf;
-    ShaderProgram &m_program;
-    VAO &m_quadVao;
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> &m_history;
+    std::pair<IRRender::ResourceId, IRRender::Framebuffer *> &m_output;
+    IRRender::Buffer &m_frameDataBuf;
+    IRRender::ShaderProgram &m_program;
+    IRRender::VAO &m_quadVao;
 };
 
 // Glitches the main framebuffer's composite into an output image of the same
@@ -220,17 +223,17 @@ class GlitchGpuEncoder final : public GlitchEncoder {
 // (`IRPrefab::Glitch::presentedMainColorOrNull`). Owns two images, the history
 // texture and the output framebuffer. Off frames encode no GPU work.
 template <> struct System<FRAMEBUFFER_GLITCH> {
-    Buffer *frameDataBuf_ = nullptr;
-    ShaderProgram *program_ = nullptr;
-    VAO *quadVao_ = nullptr;
+    IRRender::Buffer *frameDataBuf_ = nullptr;
+    IRRender::ShaderProgram *program_ = nullptr;
+    IRRender::VAO *quadVao_ = nullptr;
     FrameDataFramebufferGlitch frameData_{};
 
     // Unglitched snapshot of the composed main colour, retaken on each hold
     // tick, and the glitched output. Both are sized to the main framebuffer's
     // resolution-plus-buffer and recreated with it; the rendering resource
     // manager owns their lifetime.
-    std::pair<ResourceId, Texture2D *> history_{0, nullptr};
-    std::pair<ResourceId, Framebuffer *> output_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Texture2D *> history_{0, nullptr};
+    std::pair<IRRender::ResourceId, IRRender::Framebuffer *> output_{0, nullptr};
     IRMath::ivec2 imageSize_ = IRMath::ivec2(0);
     bool historyValid_ = false;
     std::int64_t lastHoldTick_ = 0;
@@ -253,7 +256,7 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
     }
 
     // The glitched output's colour, or null before the first enabled frame.
-    const Texture2D *outputColorOrNull() const {
+    const IRRender::Texture2D *outputColorOrNull() const {
         return output_.second != nullptr ? &output_.second->getTextureColor() : nullptr;
     }
 
@@ -334,28 +337,36 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
     }
 
     static SystemId create() {
-        IRRender::createNamedResource<ShaderProgram>(
+        IRRender::createNamedResource<IRRender::ShaderProgram>(
             "FramebufferGlitchProgram",
             std::vector{
-                ShaderStage{IRRender::kFileVertFramebufferGlitch, ShaderType::VERTEX},
-                ShaderStage{IRRender::kFileFragFramebufferGlitch, ShaderType::FRAGMENT}
+                IRRender::ShaderStage{
+                    IRRender::kFileVertFramebufferGlitch,
+                    IRRender::ShaderType::VERTEX
+                },
+                IRRender::ShaderStage{
+                    IRRender::kFileFragFramebufferGlitch,
+                    IRRender::ShaderType::FRAGMENT
+                }
             }
         );
-        IRRender::createNamedResource<Buffer>(
+        IRRender::createNamedResource<IRRender::Buffer>(
             "FramebufferGlitchFrameData",
             nullptr,
             sizeof(FrameDataFramebufferGlitch),
-            BUFFER_STORAGE_DYNAMIC,
-            BufferTarget::UNIFORM,
-            kBufferIndex_FramebufferGlitchFrameData
+            IRRender::BUFFER_STORAGE_DYNAMIC,
+            IRRender::BufferTarget::UNIFORM,
+            IRRender::kBufferIndex_FramebufferGlitchFrameData
         );
         SystemId id = registerSystem<FRAMEBUFFER_GLITCH, C_TrixelCanvasFramebuffer, C_Name>(
             "FramebufferGlitch"
         );
         auto *sys = getSystemParams<System<FRAMEBUFFER_GLITCH>>(id);
-        sys->frameDataBuf_ = IRRender::getNamedResource<Buffer>("FramebufferGlitchFrameData");
-        sys->program_ = IRRender::getNamedResource<ShaderProgram>("FramebufferGlitchProgram");
-        sys->quadVao_ = IRRender::getNamedResource<VAO>("QuadVAOArrays");
+        sys->frameDataBuf_ =
+            IRRender::getNamedResource<IRRender::Buffer>("FramebufferGlitchFrameData");
+        sys->program_ =
+            IRRender::getNamedResource<IRRender::ShaderProgram>("FramebufferGlitchProgram");
+        sys->quadVao_ = IRRender::getNamedResource<IRRender::VAO>("QuadVAOArrays");
         // Deliberately untagged: `encodeFrame`'s GpuSubStageScope owns the
         // `framebufferGlitch` row, and a system tag would share its timestamp
         // attachment.
