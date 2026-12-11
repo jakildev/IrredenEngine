@@ -4,6 +4,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/math/physics.hpp>
 #include <irreden/time/time_manager.hpp>
 
 #include <irreden/common/components/component_local_transform.hpp>

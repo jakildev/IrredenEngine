@@ -4,6 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_profile.hpp>
+#include <irreden/math/physics.hpp>
 
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
