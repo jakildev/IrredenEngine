@@ -1,9 +1,8 @@
 # engine/system/ — pipeline scheduler
 
-A system is a `SystemManager` record, indexed by its `SystemId`, whose tick
-handlers run against matching archetypes. The built-in pipelines execute
-`INPUT` → `UPDATE` → `RENDER`; system order inside a singleton-group pipeline
-is declaration order.
+A system is a `SystemManager` record, keyed by `SystemId`, whose tick handlers
+run against matching archetypes. The built-in pipelines execute `INPUT` →
+`UPDATE` → `RENDER`; singleton-group pipelines run systems in declaration order.
 
 Cross-cutting ECS rules live in
 [`CLAUDE-BASELINE.md`](../../docs/agents/CLAUDE-BASELINE.md). System-state rules
