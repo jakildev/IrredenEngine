@@ -1,14 +1,12 @@
 #include <irreden/ir_catalog.hpp>
 
-#include <irreden/asset/json_reader.hpp>
+#include <irreden/asset/voxel_set_format.hpp>
 
 #include "catalog_detail.hpp"
 
 #include <algorithm>
 #include <filesystem>
-#include <iomanip>
 #include <regex>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,62 +15,23 @@
 namespace IRCatalog {
 namespace {
 
-std::string numberString(double value) {
-    std::ostringstream output;
-    output << std::setprecision(15) << value;
-    return output.str();
-}
-
-std::string jsonString(const IRAsset::JsonValue &value) {
-    if (const auto *string = value.asString()) {
-        return *string;
-    }
-    if (const auto integer = value.asInt()) {
-        return std::to_string(*integer);
-    }
-    if (const auto number = value.asNumber()) {
-        return numberString(*number);
-    }
-    if (const auto boolean = value.asBool()) {
-        return *boolean ? "true" : "false";
-    }
-    if (const auto *array = value.asArray()) {
-        std::string result;
-        for (const auto &element : *array) {
-            if (!result.empty()) {
-                result += ',';
-            }
-            result += jsonString(element);
-        }
-        return result;
-    }
-    if (const auto *object = value.asObject()) {
-        std::string result;
-        for (const auto &member : *object) {
-            if (!result.empty()) {
-                result += ';';
-            }
-            result += member.key_ + '=' + jsonString(member.value_);
-        }
-        return result;
-    }
-    return "null";
-}
-
 void readVoxelFields(AssetEntry &entry, const std::filesystem::path &voxelPath) {
-    const auto text = detail::readText(voxelPath.string() + ".json");
-    if (!text) {
+    const auto summary = IRAsset::readVoxelSetSummary(voxelPath.string());
+    if (!summary.ok()) {
         return;
     }
-    const auto json = IRAsset::parseJson(*text);
-    if (!json || !json->isObject()) {
+    const auto &value = summary.value_;
+    entry.fields_["mode"] = std::string(IRAsset::voxelSetModeToString(value.mode_));
+    entry.fields_["frame_count"] = std::to_string(value.frameCount_);
+    if (!value.hasBounds_) {
+        entry.fields_["bounds"] = "null";
         return;
     }
-    for (const std::string_view key : {"bounds", "mode", "frame_count"}) {
-        if (const auto *value = json->find(key)) {
-            entry.fields_[std::string(key)] = jsonString(*value);
-        }
-    }
+    const auto &min = value.boundsMin_;
+    const auto &max = value.boundsMax_;
+    entry.fields_["bounds"] = "min=" + std::to_string(min.x) + ',' + std::to_string(min.y) + ',' +
+                              std::to_string(min.z) + ";max=" + std::to_string(max.x) + ',' +
+                              std::to_string(max.y) + ',' + std::to_string(max.z);
 }
 
 void readPrefabParts(AssetEntry &entry, const std::filesystem::path &prefabPath) {

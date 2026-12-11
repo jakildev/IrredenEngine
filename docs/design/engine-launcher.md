@@ -744,11 +744,12 @@ composites under GUI panels, so the layout would have to leave holes.
 
 ### D10 — Asset browser v1: voxel entities, prefabs, screenshots
 
-`IRCatalog.assets` indexes `assets/voxel/entities/**` (`.vxs` with its
-sidecar fields, prefab manifests with their parts), every creation's `data/`,
-and the PNGs under `test/references/` and `save_files/screenshots/`. The
-panel lists them by kind with sidecar fields (bounds, mode, frames, parts)
-and previews on select (D9). Writing, renaming and tagging assets are not in
+`IRCatalog.assets` indexes `assets/voxel/entities/**` (`.vxs` with the mode,
+bounds and frame count read from its binary header, prefab manifests with
+their parts), every creation's `data/`, and the PNGs under
+`test/references/` and `save_files/screenshots/`. The panel lists them by
+kind with those fields (mode, bounds and frame count from the `.vxs` binary
+header; parts from the prefab manifest) and previews on select (D9). Writing, renaming and tagging assets are not in
 scope; the asset's own tool is.
 
 ### D11 — Non-goals
@@ -784,8 +785,8 @@ A four-zone dockspace (`ui_dockspace` layout API, serialized to settings):
 - **Bottom — log.** The live `ir-build` stream (scroll list over a line
   ring; tail follows unless scrolled up), the last hand-off result, and
   "Open log in IDE" for the full file.
-- **Right — assets.** Kind tabs, list, sidecar fields, and the viewport or
-  image preview.
+- **Right — assets.** Kind tabs, list, the mode, bounds and frame count
+  read from the `.vxs` binary header, and the viewport or image preview.
 
 Keyboard: `/` focuses the filter, `Enter` runs the selected target's current
 preset, `B` builds, `Escape` clears. Every surface is reachable by the GUI

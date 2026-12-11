@@ -511,6 +511,34 @@ struct DenseVoxelSetFile {
 /// halves should use `loadVoxelSet` instead.
 Result<DenseVoxelSetFile> loadDenseVoxelSet(const std::string &path);
 
+// ---- Summary read --------------------------------------------------------
+
+/// Header-level view of a `.vxs` file: the fields a catalog or launcher
+/// shows without materializing voxel bodies.
+struct VoxelSetSummary {
+    VoxelSetMode mode_ = VoxelSetMode::UNKNOWN;
+    /// False when the file has no BNDS chunk (SHAPES-only saves).
+    bool hasBounds_ = false;
+    ivec3 boundsMin_ = ivec3(0);
+    ivec3 boundsMax_ = ivec3(0);
+    /// Frame count recorded in the FRAM chunk header; 0 when FRAM is absent.
+    std::uint64_t frameCount_ = 0;
+};
+
+/// Read the mode, bounds and frame count of the `.vxs` at @p path. Reads the
+/// header and chunk table, then seeks to the MODE, BNDS and FRAM chunks only;
+/// VOXR, VRLE, SHPG, LAYR and META bodies are never read. A repeated tag
+/// resolves to its first table entry, as `findChunk` does for the loaders.
+/// Returns:
+/// - `OpenFailed` if the file cannot be opened
+/// - `BadMagic` if magic isn't `VXS1`
+/// - `VersionTooNew` if file version > `kVoxelSetVersion`
+/// - `Truncated` / `ChunkOutOfBounds` for a malformed table or summary chunk
+/// - `InvalidVarUInt` if the FRAM count does not terminate inside its chunk
+/// - `VoxelSetSummary` otherwise; a missing MODE reads as `SHAPES` and a
+///   missing FRAM as zero frames, matching `loadVoxelSet`.
+Result<VoxelSetSummary> readVoxelSetSummary(const std::string &path);
+
 // ---- Unified HYBRID save/load -------------------------------------------
 
 /// Combined loader result covering all three `.vxs` modes (SHAPES, DENSE,

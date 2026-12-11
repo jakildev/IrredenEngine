@@ -553,4 +553,142 @@ TEST(VoxelSetDense, SidecarEmittedAlongsideBinary) {
     std::remove(sidecarPath.c_str());
 }
 
+// ---- Summary reader ----------------------------------------------------
+
+TEST(VoxelSetDense, SummaryReportsModeBoundsAndFrameCount) {
+    DenseVoxelSet dense;
+    dense.boundsMin_ = ivec3(-2, 0, 1);
+    dense.boundsMax_ = ivec3(3, 4, 4);
+    dense.voxels_.assign(dense.voxelCount(), VoxelRecord{});
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        FramePose frame;
+        frame.frameIndex_ = i;
+        frame.offsets_.assign(dense.voxelCount(), vec3(0.0f));
+        dense.frames_.push_back(frame);
+    }
+    const std::string path = kTmpDir + "/vxs_dense_summary.vxs";
+    ASSERT_TRUE(saveDenseVoxelSet(path, dense).ok());
+
+    auto summary = readVoxelSetSummary(path);
+    ASSERT_TRUE(summary.ok());
+    EXPECT_EQ(summary.value_.mode_, VoxelSetMode::DENSE);
+    EXPECT_TRUE(summary.value_.hasBounds_);
+    EXPECT_EQ(summary.value_.boundsMin_, dense.boundsMin_);
+    EXPECT_EQ(summary.value_.boundsMax_, dense.boundsMax_);
+    EXPECT_EQ(summary.value_.frameCount_, 3u);
+    std::remove(path.c_str());
+    std::remove((path + ".json").c_str());
+}
+
+TEST(VoxelSetDense, SummaryWithoutFramesReportsZeroFrames) {
+    DenseVoxelSet dense;
+    dense.boundsMax_ = ivec3(2, 2, 2);
+    dense.voxels_.assign(dense.voxelCount(), VoxelRecord{});
+    const std::string path = kTmpDir + "/vxs_dense_summary_no_frames.vxs";
+    ASSERT_TRUE(saveDenseVoxelSet(path, dense).ok());
+
+    auto summary = readVoxelSetSummary(path);
+    ASSERT_TRUE(summary.ok());
+    EXPECT_EQ(summary.value_.frameCount_, 0u);
+    std::remove(path.c_str());
+    std::remove((path + ".json").c_str());
+}
+
+TEST(VoxelSetDense, SummaryIgnoresMissingSidecar) {
+    DenseVoxelSet dense;
+    dense.boundsMax_ = ivec3(1, 2, 3);
+    dense.voxels_.assign(dense.voxelCount(), VoxelRecord{});
+    const std::string path = kTmpDir + "/vxs_dense_summary_no_sidecar.vxs";
+    ASSERT_TRUE(saveDenseVoxelSet(path, dense).ok());
+    std::remove((path + ".json").c_str());
+
+    auto summary = readVoxelSetSummary(path);
+    ASSERT_TRUE(summary.ok());
+    EXPECT_EQ(summary.value_.boundsMax_, dense.boundsMax_);
+    std::remove(path.c_str());
+}
+
+TEST(VoxelSetDense, SummaryOfShapesFileHasNoBounds) {
+    const std::string path = kTmpDir + "/vxs_dense_summary_shapes.vxs";
+    ASSERT_TRUE(saveShapeGroup(path, {}).ok());
+
+    auto summary = readVoxelSetSummary(path);
+    ASSERT_TRUE(summary.ok());
+    EXPECT_EQ(summary.value_.mode_, VoxelSetMode::SHAPES);
+    EXPECT_FALSE(summary.value_.hasBounds_);
+    EXPECT_EQ(summary.value_.frameCount_, 0u);
+    std::remove(path.c_str());
+    std::remove((path + ".json").c_str());
+}
+
+TEST(VoxelSetDense, SummaryErrorsMatchTheLoader) {
+    const auto missing = readVoxelSetSummary(kTmpDir + "/vxs_dense_summary_missing.vxs");
+    EXPECT_FALSE(missing.ok());
+    EXPECT_EQ(missing.status_.code_, BinaryIOError::OpenFailed);
+
+    const std::string path = kTmpDir + "/vxs_dense_summary_bad_magic.vxs";
+    {
+        std::FILE *fp = std::fopen(path.c_str(), "wb");
+        ASSERT_NE(fp, nullptr);
+        const char header[12] = {'B', 'A', 'D', '!', 1, 0, 0, 0, 0, 0, 0, 0};
+        std::fwrite(header, 1, sizeof(header), fp);
+        std::fclose(fp);
+    }
+    const auto bad = readVoxelSetSummary(path);
+    EXPECT_FALSE(bad.ok());
+    EXPECT_EQ(bad.status_.code_, BinaryIOError::BadMagic);
+    std::remove(path.c_str());
+}
+
+TEST(VoxelSetDense, SummaryFrameCountStaysInsideTheFramChunk) {
+    // FRAM holds one continuation byte; the next chunk's leading 0x00 would
+    // terminate the varint as zero frames if the read crossed the boundary.
+    ChunkPayload fram;
+    fram.tag_ = kChunkTagFrames;
+    fram.data_ = {0x80u};
+    ChunkPayload next;
+    next.tag_ = {'N', 'E', 'X', 'T'};
+    next.data_ = {0x00u, 0x00u};
+    const std::vector<ChunkPayload> chunks = {
+        makeModeChunk(VoxelSetMode::DENSE),
+        makeBoundsChunk(ivec3(0), ivec3(1)),
+        fram,
+        next,
+    };
+    const std::string path = kTmpDir + "/vxs_dense_summary_fram_boundary.vxs";
+    ASSERT_TRUE(saveChunkedFile(path, kVoxelSetMagic, kVoxelSetVersion, chunks).ok());
+
+    const auto summary = readVoxelSetSummary(path);
+    EXPECT_FALSE(summary.ok());
+    EXPECT_EQ(summary.status_.code_, BinaryIOError::InvalidVarUInt);
+    std::remove(path.c_str());
+}
+
+TEST(VoxelSetDense, SummaryReadsTheFirstOfRepeatedChunks) {
+    ChunkPayload firstFrames;
+    firstFrames.tag_ = kChunkTagFrames;
+    firstFrames.data_ = {0x02u};
+    ChunkPayload laterFrames;
+    laterFrames.tag_ = kChunkTagFrames;
+    laterFrames.data_ = {0x05u};
+    const std::vector<ChunkPayload> chunks = {
+        makeModeChunk(VoxelSetMode::DENSE),
+        makeBoundsChunk(ivec3(-1, 0, 2), ivec3(3, 4, 5)),
+        firstFrames,
+        makeModeChunk(VoxelSetMode::SHAPES),
+        makeBoundsChunk(ivec3(7), ivec3(9)),
+        laterFrames,
+    };
+    const std::string path = kTmpDir + "/vxs_dense_summary_repeated.vxs";
+    ASSERT_TRUE(saveChunkedFile(path, kVoxelSetMagic, kVoxelSetVersion, chunks).ok());
+
+    const auto summary = readVoxelSetSummary(path);
+    ASSERT_TRUE(summary.ok());
+    EXPECT_EQ(summary.value_.mode_, VoxelSetMode::DENSE);
+    EXPECT_EQ(summary.value_.boundsMin_, ivec3(-1, 0, 2));
+    EXPECT_EQ(summary.value_.boundsMax_, ivec3(3, 4, 5));
+    EXPECT_EQ(summary.value_.frameCount_, 2u);
+    std::remove(path.c_str());
+}
+
 } // namespace
