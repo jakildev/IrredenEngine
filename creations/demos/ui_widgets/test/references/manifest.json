@@ -23,6 +23,12 @@
       "demo_args": ["--native-text"],
       "shots": ["native_widget_sample"],
       "capture_offset": 0
+    },
+    {
+      "name": "native_widget_sample_config",
+      "demo_args": ["--config-preset", "configs/native_text.lua"],
+      "shots": ["native_widget_sample_config"],
+      "capture_offset": 0
     }
   ],
   "structural": {
@@ -30,5 +36,5 @@
       {"metric": "image-widget", "max_delta": 8}
     ]
   },
-  "notes": "Shot order mirrors kShots in main.cpp. The last three shots prove number-field focus, commit, and cancel behavior while the GUI-test predicates gate the corresponding value and keyboard-capture state. The set includes an image widget (data/image_widget_probe.png box-filtered into 96x64 texels) and a missing-file image's placeholder hatch; the image-widget structural gate samples four probe texels against the source PNG's block averages (scripts/render-image-widget-metric.py). The native_widget_sample pass runs --native-text: every widget's text is drawn in the built-in font at 12 px through SCREEN_TEXT. Each backend's references are captured on its own host."
+  "notes": "Shot order mirrors kShots in main.cpp. The last three shots prove number-field focus, commit, and cancel behavior while the GUI-test predicates gate the corresponding value and keyboard-capture state. The set includes an image widget (data/image_widget_probe.png box-filtered into 96x64 texels) and a missing-file image's placeholder hatch; the image-widget structural gate samples four probe texels against the source PNG's block averages (scripts/render-image-widget-metric.py). The native_widget_sample pass runs --native-text: every widget's text is drawn in the built-in font at 12 px through SCREEN_TEXT. The native_widget_sample_config pass reaches the same scene through the gui_font config keys (configs/native_text.lua), and its reference is byte-identical to native_widget_sample's. Each backend's references are captured on its own host."
 }

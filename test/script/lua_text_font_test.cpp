@@ -1,0 +1,220 @@
+#include <gtest/gtest.h>
+
+#include "common/lua_test_support.hpp"
+
+#include <irreden/ir_entity.hpp>
+#include <irreden/ir_system.hpp>
+#include <irreden/command/command_manager.hpp>
+#include <irreden/entity/entity_manager.hpp>
+#include <irreden/render/components/component_text_style_lua.hpp>
+#include <irreden/render/components/component_widget.hpp>
+#include <irreden/render/text.hpp>
+#include <irreden/render/widget_theme.hpp>
+#include <irreden/script/lua_script.hpp>
+
+#include <sol/sol.hpp>
+
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+using IRComponents::C_TextStyle;
+
+const std::string kMonoPath =
+    (std::filesystem::path(IR_TEST_FONT_DATA_DIR) / "irreden_mono.irfont").generic_string();
+
+// IRText.loadFont / setDefault / measure and the font fields of C_TextStyle,
+// driven through Lua against the font library singleton.
+//
+// m_lua is declared FIRST so it is destroyed LAST (test/CLAUDE.md).
+class LuaTextFont : public testing::Test {
+  protected:
+    LuaTextFont() {
+        m_lua.bindLuaDrivenEcs();
+        m_lua.bindLuaCommands();
+        m_lua.registerType<IRMath::Color, IRMath::Color(int, int, int, int)>(
+            "Color",
+            "red",
+            &IRMath::Color::red_
+        );
+        m_lua.registerTypeFromTraits<C_TextStyle>();
+        // A CPU-only atlas: resolving a native spec makes its strike resident.
+        IRPrefab::Text::library().atlas_ = IRRender::GlyphAtlas(1024, false);
+        m_lua.lua()["kMonoPath"] = kMonoPath;
+    }
+
+    void TearDown() override {
+        m_entityManager.destroyAllEntities();
+    }
+
+    // The screen text route a running GUI publishes each frame, here at 4x2
+    // device pixels per GUI texel.
+    void enableNativeRoute() {
+        auto &queue = IRPrefab::Text::screenQueue();
+        queue.nativeEnabled_ = true;
+        queue.canvasSize_ = {640, 720};
+        queue.texelScreenPx_ = {4.0f, 2.0f};
+        IRPrefab::Text::resetScreenQueue(queue);
+    }
+
+    void run(const char *script) {
+        auto result = m_lua.lua().safe_script(script, sol::script_pass_on_error);
+        ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
+    }
+
+    template <typename T> T eval(const char *expr) {
+        auto result =
+            m_lua.lua().safe_script(std::string("return ") + expr, sol::script_pass_on_error);
+        EXPECT_TRUE(result.valid()) << (result.valid() ? "" : result.get<sol::error>().what());
+        return result.valid() ? result.get<T>() : T{};
+    }
+
+    std::string error(const char *script) {
+        return IRTest::scriptError(m_lua.lua(), script);
+    }
+
+    IRScript::LuaScript m_lua;
+    IREntity::EntityManager m_entityManager;
+    IRSystem::SystemManager m_systemManager;
+    IRCommand::CommandManager m_commandManager;
+};
+
+TEST_F(LuaTextFont, LoadReturnsOneHandlePerPath) {
+    run("mono = IRText.loadFont(kMonoPath)");
+    const auto font = eval<IRRender::FontId>("mono");
+    EXPECT_NE(font, IRRender::kInvalidFontId);
+    EXPECT_TRUE(IRPrefab::Text::isLoaded(font));
+    EXPECT_EQ(eval<IRRender::FontId>("IRText.loadFont(kMonoPath)"), font);
+    EXPECT_EQ(IRPrefab::Text::library().families_.size(), 1u);
+}
+
+TEST_F(LuaTextFont, LoadMissingFileRaises) {
+    const std::string missing = error("IRText.loadFont('no_such_dir/no_such_font.irfont')");
+    EXPECT_NE(missing.find("IRText.loadFont: "), std::string::npos) << missing;
+    EXPECT_GT(missing.size(), std::string("IRText.loadFont: ").size()) << missing;
+
+    const std::string extension = error("IRText.loadFont('font.ttf')");
+    EXPECT_NE(extension.find("IRText.loadFont: unsupported font file extension"), std::string::npos)
+        << extension;
+    EXPECT_TRUE(IRPrefab::Text::library().families_.empty());
+}
+
+TEST_F(LuaTextFont, SetDefaultSetsTheWidgetFont) {
+    run("mono = IRText.loadFont(kMonoPath)\nIRText.setDefault(mono, 16)");
+    const IRPrefab::Widget::WidgetTheme &theme = IRPrefab::Widget::defaultTheme();
+    EXPECT_EQ(theme.font_, eval<IRRender::FontId>("mono"));
+    EXPECT_EQ(theme.sizePx_, 16);
+
+    for (const char *call : {"IRText.setDefault(mono + 1, 12)", "IRText.setDefault(nil, 12)"}) {
+        EXPECT_NE(error(call).find("IRText.setDefault: font must be"), std::string::npos) << call;
+    }
+    for (const char *call : {"IRText.setDefault(mono, 0)", "IRText.setDefault(mono, 12.5)"}) {
+        EXPECT_NE(error(call).find("IRText.setDefault: sizePx must be"), std::string::npos) << call;
+    }
+    EXPECT_EQ(theme.sizePx_, 16);
+}
+
+TEST_F(LuaTextFont, CppSetDefaultRejectsAnUnloadedFontAndANonPositiveSize) {
+    EXPECT_THROW(IRPrefab::Text::setDefault(1, 12), std::runtime_error);
+    const IRRender::FontId font = IRPrefab::Text::loadFont(kMonoPath);
+    ASSERT_NE(font, IRRender::kInvalidFontId);
+    EXPECT_THROW(IRPrefab::Text::setDefault(font, 0), std::runtime_error);
+    EXPECT_EQ(IRPrefab::Text::defaultFont(), IRRender::kInvalidFontId);
+
+    IRPrefab::Text::setDefault(font, 14);
+    EXPECT_EQ(IRPrefab::Text::defaultFont(), font);
+    IRPrefab::Text::setDefault(IRRender::kInvalidFontId, 12);
+    EXPECT_EQ(IRPrefab::Text::defaultFont(), IRRender::kInvalidFontId);
+}
+
+TEST_F(LuaTextFont, MeasureMatchesCpp) {
+    enableNativeRoute();
+    run(
+        "mono = IRText.loadFont(kMonoPath)\nw, h = IRText.measure('Ag', { font = mono, size = 12 })"
+    );
+    const auto font = eval<IRRender::FontId>("mono");
+    const IRPrefab::Text::TextSpec spec = IRPrefab::Text::resolve({.font_ = font, .sizePx_ = 12});
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    const IRMath::ivec2 expected = IRPrefab::Text::measure("Ag", spec).size_;
+    EXPECT_GT(expected.x, 0);
+    EXPECT_GT(expected.y, 0);
+    EXPECT_NE(expected, IRPrefab::Text::measure("Ag", {}).size_);
+    EXPECT_EQ(eval<int>("w"), expected.x);
+    EXPECT_EQ(eval<int>("h"), expected.y);
+
+    // An omitted font and size take the default.
+    run("IRText.setDefault(mono, 12)\ndw, dh = IRText.measure('Ag', {})");
+    EXPECT_EQ(eval<int>("dw"), expected.x);
+    EXPECT_EQ(eval<int>("dh"), expected.y);
+}
+
+TEST_F(LuaTextFont, AFontSpecWithoutAScreenRouteMeasuresAsTheLatticeLargeSet) {
+    run("mono = IRText.loadFont(kMonoPath)\nw, h = IRText.measure('Ag', { font = mono })");
+    const IRMath::ivec2 lattice = IRPrefab::Text::measure("Ag", {}).size_;
+    EXPECT_EQ(eval<int>("w"), lattice.x);
+    EXPECT_EQ(eval<int>("h"), lattice.y);
+}
+
+TEST_F(LuaTextFont, ABadFontSpecRaisesWithTheCallersName) {
+    run("mono = IRText.loadFont(kMonoPath)");
+    EXPECT_NE(
+        error("IRText.measure('A', { font = mono, px = 12 })")
+            .find("IRText.measure: a font spec takes only the keys font and size"),
+        std::string::npos
+    );
+    EXPECT_NE(
+        error("IRText.measure('A', { font = 0 })").find("IRText.measure: font must be"),
+        std::string::npos
+    );
+    EXPECT_NE(
+        error("IRText.measure('A', { size = -3 })")
+            .find("IRText.measure: a font spec's size must be"),
+        std::string::npos
+    );
+    const std::string wrongType = error("IRGui.makeLabel(0, 0, 'L', nil, 'big')");
+    EXPECT_NE(wrongType.find("IRGui.makeLabel: size must be"), std::string::npos) << wrongType;
+    EXPECT_NE(wrongType.find("or a font spec"), std::string::npos) << wrongType;
+}
+
+TEST_F(LuaTextFont, WidgetsTakeAFontSpecWithTheLargeLatticeSet) {
+    run(R"lua(
+        mono = IRText.loadFont(kMonoPath)
+        label = IRGui.makeLabel(0, 0, 'L', nil, { font = mono, size = 12 })
+        sx, sy = IRGui.glyphStep({ font = mono })
+        lx, ly = IRGui.glyphStep(IRText.Size.LARGE)
+    )lua");
+    const auto label = eval<IREntity::EntityId>("label");
+    EXPECT_EQ(
+        IREntity::getComponent<IRComponents::C_WidgetLabel>(label).textSize_,
+        IRRender::TextSize::LARGE
+    );
+    EXPECT_EQ(eval<int>("sx"), eval<int>("lx"));
+    EXPECT_EQ(eval<int>("sy"), eval<int>("ly"));
+}
+
+TEST_F(LuaTextFont, TextStyleCarriesAFontAndPixelSize) {
+    run(R"lua(
+        mono = IRText.loadFont(kMonoPath)
+        style = C_TextStyle.new()
+        before = style.font
+        style.font = mono
+        style.sizePx = 16
+    )lua");
+    EXPECT_TRUE(eval<sol::object>("before").get_type() == sol::type::lua_nil);
+    const auto style = eval<C_TextStyle>("style");
+    EXPECT_EQ(style.font_, eval<IRRender::FontId>("mono"));
+    EXPECT_EQ(style.sizePx_, 16);
+    EXPECT_EQ(eval<int>("style.sizePx"), 16);
+
+    EXPECT_NE(error("style.font = 7").find("C_TextStyle.font: font must be"), std::string::npos);
+    EXPECT_NE(
+        error("style.sizePx = 0").find("C_TextStyle.sizePx: sizePx must be"),
+        std::string::npos
+    );
+    run("style.font = nil");
+    EXPECT_EQ(eval<C_TextStyle>("style").font_, IRRender::kInvalidFontId);
+}
+
+} // namespace

@@ -8,6 +8,7 @@
 #include <irreden/ir_window.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gui_canvas.hpp>
+#include <irreden/render/text.hpp>
 #include <irreden/profile/profile_report.hpp>
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
@@ -21,6 +22,7 @@
 
 #include <array>
 #include <chrono>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -102,6 +104,26 @@ void appendCounterEntries(
     }
 }
 
+// The `gui_font` / `gui_font_size` config keys: empty keeps the lattice sets,
+// `builtin` names Irreden Mono, anything else is a font file path relative to
+// the run directory. A font that fails to load keeps the lattice sets.
+void applyGuiFontConfig(const std::string &fontName, int sizePx) {
+    if (fontName.empty()) {
+        return;
+    }
+    if (sizePx <= 0) {
+        IRE_LOG_WARN("gui_font_size must be above zero, not {}; keeping the lattice font", sizePx);
+        return;
+    }
+    const IRRender::FontId font =
+        fontName == "builtin" ? IRPrefab::Text::builtinFont() : IRPrefab::Text::loadFont(fontName);
+    if (font == IRRender::kInvalidFontId) {
+        IRE_LOG_WARN("gui_font '{}' did not load; keeping the lattice font", fontName);
+        return;
+    }
+    IRPrefab::Text::setDefault(font, sizePx);
+}
+
 } // namespace
 
 World::World(
@@ -160,6 +182,10 @@ World::World(
     );
     IRRender::setGuiScale(m_worldConfig["gui_scale"].get_integer());
     IRPrefab::GuiCanvas::setPixelated(m_worldConfig["gui_pixelated"].get_boolean());
+    applyGuiFontConfig(
+        m_worldConfig["gui_font"].get_string(),
+        m_worldConfig["gui_font_size"].get_integer()
+    );
     IRRender::setHoveredTrixelVisible(m_worldConfig["hovered_trixel_visible"].get_boolean());
     IRRender::device()->setMaxFramesInFlight(
         static_cast<uint32_t>(IRMath::max(m_worldConfig["max_frames_in_flight"].get_integer(), 0))

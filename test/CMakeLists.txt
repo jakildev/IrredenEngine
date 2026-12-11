@@ -267,6 +267,7 @@ add_executable(IrredenEngineTest
   script/lua_widget_image_test.cpp
   script/lua_widget_layout_test.cpp
   script/lua_voxel_seam_test.cpp
+  script/lua_text_font_test.cpp
   script/lua_text_style_voxel_test.cpp
   script/lua_undo_test.cpp
   script/lua_hierarchy_test.cpp

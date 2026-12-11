@@ -287,7 +287,7 @@ lands, a native style falls back to the lattice font in that mode.
 namespace IRPrefab::Text {
 FontId loadFont(std::string_view path);          // .bdf, .ttf, .otf, or a family manifest
 FontId builtinFont();                            // Irreden Mono
-void setDefault(FontId font, int sizePx);        // what a default C_TextStyle resolves to
+void setDefault(FontId font, int sizePx);        // the widget font; a Lua spec's absent keys
 TextExtent measure(std::string_view utf8, const TextSpec &spec);
 int caretOffset(std::string_view utf8, std::size_t byteIndex, const TextSpec &spec);
 }
@@ -302,8 +302,9 @@ IRGui.makeLabel(x, y, "Half extents", color, { font = mono, size = 16 })
 - `C_TextStyle` gains `font_` and `sizePx_`. A style with no font keeps the
   lattice path, so existing creations and saves are unchanged.
 - `C_WidgetTheme` gains the same pair as the widget default.
-- Config keys: `gui_font`, `gui_font_size`, `gui_text_scale` (0 = follow the
-  display).
+- Config keys: `gui_font` (empty = lattice, `builtin` = Irreden Mono, else a
+  font file path relative to the run directory), `gui_font_size`,
+  `gui_text_scale` (0 = follow the display).
 - The font registry is a singleton component; nothing is added to
   `IRRender::` or `RenderManager`.
 

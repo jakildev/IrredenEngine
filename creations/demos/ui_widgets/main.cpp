@@ -6,7 +6,8 @@
 // capture serves render-verify (the references and the image-widget probe
 // metric) and gui-verify (the image and number-field assertions).
 // `--native-text` draws every widget's text in the built-in font at 12 px and
-// captures the one `native_widget_sample` shot instead.
+// captures the one `native_widget_sample` shot instead; so does any run whose
+// config sets `gui_font` (`--config-preset configs/native_text.lua`).
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_system.hpp>
@@ -308,7 +309,12 @@ int main(int argc, char **argv) {
         IRPrefab::GuiAudit::kLayoutCheckFlagHelp
     );
     IREngine::init(argc, argv);
-    IRWidgetsDemo::g_nativeText = IREngine::args().getFlag("--native-text");
+    if (IREngine::args().getFlag("--native-text")) {
+        const IRRender::FontId builtin = IRPrefab::Text::builtinFont();
+        IR_ASSERT(builtin != IRRender::kInvalidFontId, "--native-text needs the bundled font");
+        IRPrefab::Text::setDefault(builtin, IRWidgetsDemo::kNativeTextSizePx);
+    }
+    IRWidgetsDemo::g_nativeText = IRPrefab::Text::defaultFont() != IRRender::kInvalidFontId;
     IRWidgetsDemo::g_guiLatch.layoutCheck_ =
         IREngine::args().getFlag(IRPrefab::GuiAudit::kLayoutCheckFlag);
     IRWidgetsDemo::g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
@@ -472,13 +478,6 @@ void initCommands() {
 
 void initEntities() {
     using IRMath::ivec2;
-
-    if (IRWidgetsDemo::g_nativeText) {
-        auto &theme = IRPrefab::Widget::defaultTheme();
-        theme.font_ = IRPrefab::Text::builtinFont();
-        theme.sizePx_ = IRWidgetsDemo::kNativeTextSizePx;
-        IR_ASSERT(theme.font_ != IRRender::kInvalidFontId, "--native-text needs the bundled font");
-    }
 
     // The GUI canvas with the default game resolution (1280x720) at
     // gui_scale=1 measures 640x720 trixels — the panel must fit inside
