@@ -137,6 +137,15 @@ are worse:
   to the currently-active canvas is fine — no other entity is mutated,
   and the alternative is forcing every caller to thread the canvas id.
   Examples: `C_VoxelSetNew`, `C_ShapeDescriptor`.
+- **Span handle into an owner resource.** A component whose data is a span
+  of another entity's pool may mutate that span through a prefab-scoped
+  facade keyed by the owner id it captured at construction. Example:
+  `C_VoxelSetNew` mutators reach the canvas entity's `C_VoxelPool` through
+  `canvasEntity_` via the `IRPrefab::VoxelPool` forwarders
+  (`voxel_pool_api.hpp`). Does not qualify: raw `getComponent` /
+  `setComponent` / `createEntity` / `setParent` on the stored id, touching
+  anything beyond the component's own span, or orchestration of other
+  entities; a new case needs a facade of its own.
 
 Anything outside (a)/(b) and not on the exceptions list is a (c) violation
 and should be moved to a system, builder, or namespace.
