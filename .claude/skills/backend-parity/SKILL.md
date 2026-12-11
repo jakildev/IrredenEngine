@@ -75,8 +75,9 @@ functions, not files. `metal_runtime.cpp`, `metal_cocoa_bridge.mm`, and
 ### 3. Read the leading side end-to-end
 
 For each gap read the shader or C++ source, its CPU-side feeder / uniform
-struct (`engine/render/include/irreden/render/components/` or a `*_types.hpp`
-there), the shared interface in `renderer_impl.hpp` and `render_manager.hpp`,
+struct (`engine/render/include/irreden/render/ir_render_types.hpp`, or the
+component under `engine/prefabs/irreden/render/components/`), the shared
+interface in `renderer_impl.hpp` and `render_manager.hpp`,
 [`engine/render/CLAUDE.md`](../../../engine/render/CLAUDE.md) for the pipeline
 position, and — for recent features — the introducing PR
 (`gh pr list --state merged --search "<feature>"`, `gh pr view <N> --json body,commits`).
