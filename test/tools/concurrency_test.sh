@@ -14,6 +14,7 @@ IR_ACQUIRE="$REPO_ROOT/engine/tools/bin/ir-acquire"
 # Isolate the test from any concurrent ir-* invocation on the box.
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR="$(mktemp -d)"
+export IR_LOCK_ROOT="$XDG_RUNTIME_DIR/irreden/locks"
 export IR_CPU_BUDGET=4   # small budget so contention is reachable
 export FLEET_DISPLAY_PLATFORM=linux
 "$IR_ACQUIRE" --quiet-disable concurrency-test
