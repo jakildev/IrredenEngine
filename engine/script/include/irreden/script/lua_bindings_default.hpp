@@ -119,13 +119,8 @@ inline void registerStandardBindings(LuaScript &script) {
             throw sol::error{"IRMath.ease: expected an IREasingFunction member"};
         }
 
-        const auto easing = kEasingFunctions.find(static_cast<IREasingFunctions>(value));
-        if (easing == kEasingFunctions.end()) {
-            throw sol::error{"IRMath.ease: IREasingFunction member has no curve"};
-        }
-
         // Values outside [0, 1] follow the C++ curve unchanged; elastic and back curves overshoot.
-        return easing->second(t);
+        return IRMath::ease(static_cast<IREasingFunctions>(value), t);
     };
 
     script.registerEnum<IRMidiNote>(
