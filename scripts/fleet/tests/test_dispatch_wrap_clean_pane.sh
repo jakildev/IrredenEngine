@@ -307,6 +307,46 @@ git -C "$WT" remote set-url origin "$ORIGIN"
 tracked_dirty_present && bad "T10: tracked dirt survived" || ok "T10: worktree clean"
 grep -q "fetch origin master failed" "$TMPROOT/stderr.log" && ok "T10: stderr names the failed fetch" || bad "T10: stderr: $(cat "$TMPROOT/stderr.log")"
 
+# The dispatcher's salvage stages every untracked path intent-to-add; a nested
+# repository with no commit becomes a gitlink `git diff HEAD` cannot hash.
+seed_nested_repo() {
+  git init --quiet "$WT/.probe"
+  mkdir -p "$WT/.probe/sub"
+  echo "probe file" > "$WT/.probe/sub/f.txt"
+}
+gitlinks_in_index() { git -C "$WT" ls-files -s | awk '$1 == "160000"' | wc -l | tr -d ' '; }
+
+echo "T16: an intent-to-add nested repository does not block the backup"
+reset_pane; seed_dirty; seed_nested_repo
+echo "scratch notes" > "$WT/notes.txt"
+git -C "$WT" add -A --intent-to-add 2>/dev/null
+assert_eq "$(gitlinks_in_index)" "1" "T16: fixture holds an intent-to-add gitlink"
+git -C "$WT" diff --binary HEAD >/dev/null 2>&1 \
+  && bad "T16: fixture diff succeeded, so the case proves nothing" || ok "T16: fixture diff fails as the pane's did"
+rm -f "$FLEET_LEFTOVERS_DIR"/pool-4-*.patch
+: > "$TMPROOT/stderr.log"
+out=$(launch sonnet high worker "" live); rc=$?
+[[ "$out" == resumed=0* && "$rc" == 0 ]] && ok "T16: launches" || bad "T16: rc=$rc out=$out stderr=$(cat "$TMPROOT/stderr.log")"
+tracked_dirty_present && bad "T16: tracked dirt survived" || ok "T16: worktree clean"
+patch=$(latest_patch)
+[[ -n "$patch" ]] && grep -q "tracked.txt" "$patch" && grep -q '^+scratch notes$' "$patch" \
+  && ok "T16: patch covers the tracked edit and the intent-to-add file" || bad "T16: patch missing or incomplete: ${patch:-none}"
+assert_eq "$(gitlinks_in_index)" "0" "T16: the gitlink left the index"
+assert_eq "$(cat "$WT/.probe/sub/f.txt" 2>&1)" "probe file" "T16: the nested repository itself is untouched"
+grep -q "nested repositories" "$TMPROOT/stderr.log" && ok "T16: stderr names the nested repository" || bad "T16: stderr: $(cat "$TMPROOT/stderr.log")"
+rm -rf "$WT/.probe"
+
+echo "T16b: a nested repository as the only dirt needs no backup and no reset"
+reset_pane; seed_nested_repo
+git -C "$WT" add -A --intent-to-add 2>/dev/null
+rm -f "$FLEET_LEFTOVERS_DIR"/pool-4-*.patch
+out=$(launch sonnet high worker "" live); rc=$?
+[[ "$out" == resumed=0* && "$rc" == 0 ]] && ok "T16b: launches" || bad "T16b: rc=$rc out=$out"
+[[ -z "$(latest_patch)" ]] && ok "T16b: no patch written" || bad "T16b: a patch was written"
+[[ "$(git -C "$WT" rev-parse --abbrev-ref HEAD)" == "master" ]] && ok "T16b: branch unchanged" || bad "T16b: branch changed"
+assert_eq "$(gitlinks_in_index)" "0" "T16b: the gitlink left the index"
+rm -rf "$WT/.probe"
+
 # --- Authorization: only a matching record for a pool worktree cleans ------
 # Every fixture below is dirty and carries a scratch body and a retry script,
 # so a refusal cannot pass vacuously; T1 and T6 are the authorized twins.
