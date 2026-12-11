@@ -28,8 +28,6 @@ function(
         target_compile_definitions(${targetName} PUBLIC "IR_GRAPHICS_OPENGL")
     elseif(IRREDEN_GRAPHICS_BACKEND STREQUAL "METAL")
         target_compile_definitions(${targetName} PUBLIC "IR_GRAPHICS_METAL")
-    elseif(IRREDEN_GRAPHICS_BACKEND STREQUAL "VULKAN")
-        target_compile_definitions(${targetName} PUBLIC "IR_GRAPHICS_VULKAN")
     else()
         message(FATAL_ERROR "Unsupported IRREDEN_GRAPHICS_BACKEND='${IRREDEN_GRAPHICS_BACKEND}'")
     endif()

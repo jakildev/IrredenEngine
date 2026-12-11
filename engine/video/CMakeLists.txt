@@ -13,14 +13,6 @@ set(VIDEO_METAL_SRC
     src/metal/video_backend.cpp
 )
 
-if(IR_isDarwin)
-    set(VIDEO_PLATFORM_SRC ${VIDEO_METAL_SRC})
-endif()
-
-if(IR_isWindows OR IR_isLinux)
-    set(VIDEO_PLATFORM_SRC ${VIDEO_OPENGL_SRC})
-endif()
-
 if(IRREDEN_GRAPHICS_BACKEND STREQUAL "OPENGL")
     set(VIDEO_PLATFORM_SRC ${VIDEO_OPENGL_SRC})
 elseif(IRREDEN_GRAPHICS_BACKEND STREQUAL "METAL")
