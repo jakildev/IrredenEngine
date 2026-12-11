@@ -4,7 +4,8 @@ name: Perf Gate
 # PR head against the last committed baseline and fails on >10% regression),
 # and on manual dispatch (seeds a baseline, or compares a diagnostic ref).
 # Only fires when the changed paths include engine/render, engine/system,
-# engine/math, Lua codegen/the Lua perf target, or the gate's own sources —
+# engine/math, Lua codegen/the Lua perf target, the C++ perf target, or the
+# gate's own sources —
 # asset-only PRs skip this entirely.
 #
 # Baselines live on the unprotected `perf-baseline` branch. `master` is
@@ -21,6 +22,7 @@ on:
       - 'engine/math/**'
       - 'cmake/lua_codegen/**'
       - 'creations/demos/lua_perf_grid/**'
+      - 'creations/demos/perf_grid/**'
       - '.github/workflows/perf-gate.yml'
       - 'scripts/perf/**'
       - 'scripts/tests/run_all.sh'
@@ -32,6 +34,7 @@ on:
       - 'engine/math/**'
       - 'cmake/lua_codegen/**'
       - 'creations/demos/lua_perf_grid/**'
+      - 'creations/demos/perf_grid/**'
       - '.github/workflows/perf-gate.yml'
       - 'scripts/perf/**'
       - 'scripts/tests/run_all.sh'
