@@ -150,6 +150,7 @@ class Collector {
     explicit Collector(IRMath::ivec2 canvasSize)
         : m_canvasSize{canvasSize}
         , m_theme{IRPrefab::Widget::defaultTheme()}
+        , m_themeText{IRPrefab::Widget::detail::resolveThemeText(m_theme)}
         , m_fontBuffer{IRPrefab::GuiText::buildFontBuffer()} {}
 
     Layout collect() {
@@ -169,9 +170,27 @@ class Collector {
   private:
     // The extent of `run` as the renderers queue it; empty when it draws nothing.
     GuiRect runExtent(const IRPrefab::WidgetText::TextRun &run) {
+        if (IRPrefab::Text::isNative(run.spec_)) {
+            return nativeExtent(run.text_, run.pos_, run.spec_, run.alignH_, run.alignV_, run.box_);
+        }
         m_scratch.clear();
         IRPrefab::WidgetText::queue(m_scratch, run, m_canvasSize, IRMath::Color{});
         return IRPrefab::WidgetText::drawnCellBounds(m_scratch, m_fontBuffer);
+    }
+
+    // The GUI texels holding the glyph bitmaps a native run draws.
+    static GuiRect nativeExtent(
+        std::string_view text,
+        IRMath::ivec2 pos,
+        const IRPrefab::Text::TextSpec &spec,
+        IRComponents::TextAlignH alignH,
+        IRComponents::TextAlignV alignV,
+        IRMath::ivec2 box
+    ) {
+        return IRPrefab::Text::detail::containingTexels(
+            *spec.native_.queue_,
+            IRPrefab::Text::detail::placeNative(text, pos, spec, alignH, alignV, box).ink_
+        );
     }
 
     void addRun(
@@ -244,7 +263,7 @@ class Collector {
         if (labelData == nullptr) {
             return;
         }
-        const GuiRect extent = runExtent(IRPrefab::WidgetText::label(*labelData, pos));
+        const GuiRect extent = runExtent(IRPrefab::WidgetText::label(*labelData, pos, m_themeText));
         if (isEmpty(extent)) {
             return;
         }
@@ -262,44 +281,69 @@ class Collector {
     ) {
         namespace Text = IRPrefab::WidgetText;
         if (const auto *button = component<IRComponents::C_WidgetButton>(id)) {
-            addRun(id, Text::buttonCaption(widget, *button, pos), rect, covers);
+            addRun(id, Text::buttonCaption(widget, *button, pos, m_themeText), rect, covers);
         }
         if (const auto *checkbox = component<IRComponents::C_WidgetCheckbox>(id)) {
-            addRun(id, Text::checkboxCaption(widget, *checkbox, pos, m_theme), rect, covers);
+            addRun(
+                id,
+                Text::checkboxCaption(widget, *checkbox, pos, m_theme, m_themeText),
+                rect,
+                covers
+            );
         }
         if (const auto *radio = component<IRComponents::C_WidgetRadio>(id)) {
-            addRun(id, Text::radioCaption(widget, *radio, pos, m_theme), rect, covers);
+            addRun(id, Text::radioCaption(widget, *radio, pos, m_theme, m_themeText), rect, covers);
         }
         if (const auto *slider = component<IRComponents::C_WidgetSlider>(id)) {
-            addRun(id, Text::sliderLabel(*slider, pos), rect, covers);
+            addRun(id, Text::sliderLabel(*slider, pos, m_themeText), rect, covers);
             if (!slider->label_.empty()) {
                 const Text::SliderValueText value = Text::sliderValueText(*slider);
-                addRun(id, Text::sliderValue(widget, *slider, pos, value), rect, covers);
+                addRun(
+                    id,
+                    Text::sliderValue(widget, *slider, pos, value, m_themeText),
+                    rect,
+                    covers
+                );
             }
         }
         if (const auto *panel = component<IRComponents::C_WidgetPanel>(id)) {
-            addRun(id, Text::panelTitle(widget, *panel, pos, m_theme), rect);
+            addRun(id, Text::panelTitle(widget, *panel, pos, m_theme, m_themeText), rect);
         }
         if (const auto *field = component<IRComponents::C_WidgetNumberField>(id)) {
             field->formatValue(m_formatted);
             const std::string_view shown = Text::numberFieldShownText(*field, m_formatted);
-            addRun(id, Text::numberFieldText(widget, *field, pos, m_theme, shown), rect, covers);
+            addRun(
+                id,
+                Text::numberFieldText(widget, *field, pos, m_theme, shown, m_themeText),
+                rect,
+                covers
+            );
         }
         if (const auto *textInput = component<IRComponents::C_WidgetTextInput>(id)) {
-            addRun(id, Text::textInputText(widget, *textInput, pos, m_theme), rect, covers);
+            addRun(
+                id,
+                Text::textInputText(widget, *textInput, pos, m_theme, m_themeText),
+                rect,
+                covers
+            );
         }
         if (const auto *list = component<IRComponents::C_WidgetList>(id)) {
             const int rows = list->visibleRows(widget.size_.y);
             const int top = list->topIndex(widget.size_.y);
             const int n = static_cast<int>(list->items_.size());
             for (int row = 0; row < rows && top + row < n; ++row) {
-                addRun(id, Text::listRow(*list, pos, m_theme, row, top + row), rect, covers);
+                addRun(
+                    id,
+                    Text::listRow(*list, pos, m_theme, row, top + row, m_themeText),
+                    rect,
+                    covers
+                );
             }
         }
         if (const auto *dd = component<IRComponents::C_WidgetDropdown>(id)) {
             addRun(
                 id,
-                Text::dropdownHeader(widget, *dd, pos, m_theme),
+                Text::dropdownHeader(widget, *dd, pos, m_theme, m_themeText),
                 Text::dropdownHeaderTextRegion(widget, pos, m_theme)
             );
             const int n = static_cast<int>(dd->items_.size());
@@ -313,7 +357,11 @@ class Collector {
                     if (i < 0) {
                         continue;
                     }
-                    addRun(id, Text::dropdownStripRow(*dd, pos, layout, m_theme, i), strip);
+                    addRun(
+                        id,
+                        Text::dropdownStripRow(*dd, pos, layout, m_theme, i, m_themeText),
+                        strip
+                    );
                 }
             }
         }
@@ -326,13 +374,40 @@ class Collector {
             component<IRComponents::C_GuiElement>(id) == nullptr) {
             return;
         }
+        IRComponents::C_TextStyle latticeStyle = *style;
+        if (style->font_ != IRRender::kInvalidFontId &&
+            !IRRender::isVoxelTextStyle(style->voxel_)) {
+            const IRPrefab::Text::TextSpec spec = IRPrefab::Text::resolve(
+                {style->textSize_,
+                 style->fontSize_,
+                 style->wrapWidth_,
+                 style->font_,
+                 style->sizePx_}
+            );
+            if (IRPrefab::Text::isNative(spec)) {
+                addText(
+                    id,
+                    nativeExtent(
+                        segment.text_,
+                        guiPos->pos_,
+                        spec,
+                        style->alignH_,
+                        style->alignV_,
+                        {style->boxWidth_, style->boxHeight_}
+                    ),
+                    std::nullopt
+                );
+                return;
+            }
+            latticeStyle.textSize_ = IRRender::TextSize::LARGE;
+        }
         m_scratch.clear();
         IRPrefab::WidgetText::queueStyledText(
             m_scratch,
             segment.text_,
             guiPos->pos_,
             m_canvasSize,
-            *style,
+            latticeStyle,
             m_styledScratch
         );
         addText(id, IRPrefab::WidgetText::drawnCellBounds(m_scratch, m_fontBuffer), std::nullopt);
@@ -340,6 +415,7 @@ class Collector {
 
     IRMath::ivec2 m_canvasSize;
     IRPrefab::Widget::WidgetTheme m_theme;
+    IRPrefab::Text::TextSpec m_themeText;
     std::vector<std::uint32_t> m_fontBuffer;
     std::vector<IRRender::GlyphDrawCommand> m_scratch;
     IRPrefab::WidgetText::StyledTextScratch m_styledScratch;

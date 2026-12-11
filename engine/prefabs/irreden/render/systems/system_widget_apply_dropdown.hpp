@@ -65,6 +65,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
     std::string_view typedText_;
     bool keyboardOwnsHighlight_ = false;
     IRMath::vec2 keyboardMousePosition_ = IRMath::vec2(0.0f);
+    IRPrefab::Text::TextSpec themeText_;
 
     static int keyboardStartRow(const IRComponents::C_WidgetDropdown &dropdown) {
         if (dropdown.shownItemCount() == 0) {
@@ -99,6 +100,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
     }
 
     void beginTick() {
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
         const auto &frame = IREntity::singleton<IRComponents::C_WidgetInputFrame>();
         mouseGuiTrixel_ = frame.mouseGuiTrixel_;
         guiCanvasHeight_ = frame.guiCanvasSize_.y;
@@ -132,7 +134,8 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         const IRComponents::C_Widget &widget,
         const IRComponents::C_WidgetDropdown &dropdown,
         std::string_view query,
-        char next
+        char next,
+        const IRPrefab::Text::TextSpec &themeText = IRPrefab::WidgetText::latticeThemeText()
     ) {
         if (query.size() + 1 > IRComponents::C_WidgetDropdown::kMaxTypeaheadCharacters) {
             return false;
@@ -143,7 +146,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
                 .size_.x -
             IRPrefab::Widget::detail::dropdownHorizontalInset(theme.padding_);
         const IRPrefab::Text::TextSpec spec =
-            IRPrefab::Widget::detail::widgetTextSpec(dropdown.textSize_);
+            IRPrefab::Widget::detail::widgetTextSpec(themeText, dropdown.textSize_);
         const int textWidth = IRPrefab::Text::caretOffset(query, query.size(), spec) +
                               IRPrefab::Text::measure(std::string_view(&next, 1), spec).size_.x;
         return textWidth <= IRMath::max(0, regionWidth);
@@ -190,7 +193,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         bool edited = false;
         if (focusedWidget_ == entityId && !typedText_.empty()) {
             for (const char character : typedText_) {
-                if (queryFits(widget, dd, dd.typeahead_, character)) {
+                if (queryFits(widget, dd, dd.typeahead_, character, themeText_)) {
                     dd.typeahead_.push_back(character);
                     edited = true;
                 }

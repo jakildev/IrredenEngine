@@ -22,6 +22,7 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_SLIDER> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
 
@@ -29,6 +30,7 @@ template <> struct System<WIDGET_RENDER_SLIDER> {
         IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -50,40 +52,42 @@ template <> struct System<WIDGET_RENDER_SLIDER> {
             return;
 
         // Top half is the optional label, bottom half is track + thumb.
-        const int labelH = IRPrefab::WidgetText::sliderLabelHeight(slider);
+        const int labelH = IRPrefab::WidgetText::sliderLabelHeight(slider, themeText_);
         const int trackY = guiPos.pos_.y + labelH + (H - labelH - theme_.sliderTrackThickness_) / 2;
         const int trackX = guiPos.pos_.x;
 
         IRPrefab::WidgetText::queue(
             textCmds_,
-            IRPrefab::WidgetText::sliderLabel(slider, guiPos.pos_),
+            IRPrefab::WidgetText::sliderLabel(slider, guiPos.pos_, themeText_),
             canvas_->size_,
             IRPrefab::Widget::detail::stateText(theme_, widget)
         );
 
         // Track
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             IRMath::ivec2(trackX, trackY),
             IRMath::ivec2(W, theme_.sliderTrackThickness_),
             theme_.sliderTrack_,
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
 
         // Thumb
         const IRPrefab::GuiRect thumb =
-            IRPrefab::Widget::sliderThumbRect(widget, slider, guiPos, theme_);
+            IRPrefab::Widget::sliderThumbRect(widget, slider, guiPos, theme_, themeText_);
         const IRMath::Color thumbColor = widget.disabled_ ? theme_.backgroundDisabled_
                                          : state.hovered_ ? theme_.sliderThumbHover_
                                                           : theme_.sliderThumbIdle_;
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             thumb.pos_,
             thumb.size_,
             thumbColor,
             IRRender::kWidgetBorderDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
 
         if (!slider.label_.empty()) {
@@ -91,7 +95,7 @@ template <> struct System<WIDGET_RENDER_SLIDER> {
                 IRPrefab::WidgetText::sliderValueText(slider);
             IRPrefab::WidgetText::queue(
                 textCmds_,
-                IRPrefab::WidgetText::sliderValue(widget, slider, guiPos.pos_, value),
+                IRPrefab::WidgetText::sliderValue(widget, slider, guiPos.pos_, value, themeText_),
                 canvas_->size_,
                 IRPrefab::Widget::detail::stateText(theme_, widget)
             );

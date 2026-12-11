@@ -25,6 +25,7 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_PANEL> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
 
@@ -32,6 +33,7 @@ template <> struct System<WIDGET_RENDER_PANEL> {
         IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -47,28 +49,30 @@ template <> struct System<WIDGET_RENDER_PANEL> {
         if (!canvas_)
             return;
 
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             guiPos.pos_,
             widget.size_,
             theme_.panelBackground_,
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
 
         if (!panel.title_.empty()) {
-            const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme_);
-            IRRender::fillRect(
+            const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme_, themeText_);
+            IRPrefab::Widget::detail::fillOpaque(
                 *canvas_,
                 guiPos.pos_,
                 IRMath::ivec2(widget.size_.x, titleBarH),
                 theme_.panelTitleBackground_,
                 IRRender::kWidgetBorderDistance,
-                scratch_
+                scratch_,
+                themeText_
             );
             IRPrefab::WidgetText::queue(
                 textCmds_,
-                IRPrefab::WidgetText::panelTitle(widget, panel, guiPos.pos_, theme_),
+                IRPrefab::WidgetText::panelTitle(widget, panel, guiPos.pos_, theme_, themeText_),
                 canvas_->size_,
                 IRPrefab::Widget::detail::stateText(theme_, widget)
             );

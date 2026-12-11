@@ -26,6 +26,7 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_TEXT_INPUT> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
     int frameCounter_ = 0;
@@ -35,6 +36,7 @@ template <> struct System<WIDGET_RENDER_TEXT_INPUT> {
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         ++frameCounter_;
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -50,13 +52,14 @@ template <> struct System<WIDGET_RENDER_TEXT_INPUT> {
         if (!canvas_)
             return;
 
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             guiPos.pos_,
             widget.size_,
             IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
         IRRender::drawBorder(
             *canvas_,
@@ -68,8 +71,13 @@ template <> struct System<WIDGET_RENDER_TEXT_INPUT> {
             scratch_
         );
 
-        const auto viewport =
-            IRPrefab::WidgetText::textInputViewport(widget, textInput, guiPos.pos_, theme_);
+        const auto viewport = IRPrefab::WidgetText::textInputViewport(
+            widget,
+            textInput,
+            guiPos.pos_,
+            theme_,
+            themeText_
+        );
         IRPrefab::WidgetText::queue(
             textCmds_,
             viewport.text_,
@@ -88,13 +96,14 @@ template <> struct System<WIDGET_RENDER_TEXT_INPUT> {
         if (!cursorVisible)
             return;
 
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             viewport.cursor_.pos_,
             viewport.cursor_.size_,
             theme_.textInputCursor_,
             IRRender::kWidgetBorderDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
     }
 

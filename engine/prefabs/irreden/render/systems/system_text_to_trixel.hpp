@@ -120,8 +120,7 @@ template <> struct System<TEXT_TO_TRIXEL> {
         screenQueue_ = IREntity::singletonOrNull<C_ScreenTextQueue>();
         fontLibrary_ = IREntity::singletonOrNull<C_FontLibrary>();
         if (screenQueue_ != nullptr) {
-            screenQueue_->instances_.clear();
-            screenQueue_->runBounds_.clear();
+            IRPrefab::Text::resetScreenQueue(*screenQueue_);
             screenQueue_->canvasSize_ = canvasTextures_->size_;
             screenQueue_->nativeEnabled_ = IRPrefab::GuiCanvas::compositesOnScreen() &&
                                            findSystem(GUI_CANVAS_TO_SCREEN) != kNullSystemId &&

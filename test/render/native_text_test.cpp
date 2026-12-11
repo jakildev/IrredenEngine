@@ -2,11 +2,13 @@
 
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/text.hpp>
+#include <irreden/render/widget_text_layout.hpp>
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -26,6 +28,7 @@ class NativeTextTest : public testing::Test {
         m_queue->nativeEnabled_ = true;
         m_queue->canvasSize_ = {640, 720};
         m_queue->texelScreenPx_ = {4.0f, 2.0f};
+        IRPrefab::Text::resetScreenQueue(*m_queue);
     }
 
     bool queue(std::string_view text, int size = 12, IRMath::ivec2 pos = {10, 20}) {
@@ -37,6 +40,10 @@ class NativeTextTest : public testing::Test {
             {.font_ = 1, .sizePx_ = size},
             IRMath::IRColors::kWhite
         );
+    }
+
+    IRPrefab::Text::TextSpec resolved(int size = 12) {
+        return IRPrefab::Text::resolve({.font_ = 1, .sizePx_ = size}, m_queue, &m_fonts);
     }
 
     IREntity::EntityManager m_entities;
@@ -115,12 +122,13 @@ TEST_F(NativeTextTest, ReplacedFontKeepsItsIdAndAtlasFootprint) {
             IRMath::IRColors::kWhite
         );
     };
+    const std::uint32_t strikeId = IRPrefab::Text::detail::firstStrikeId(m_fonts, preview);
     const auto slots = [&] {
         std::vector<std::array<int, 3>> occupied;
-        for (const auto &instance : m_queue->instances_) {
-            occupied.push_back(
-                {instance.atlasOrigin_.x, instance.atlasOrigin_.y, static_cast<int>(instance.page_)}
-            );
+        for (const auto &glyph : edited.glyphs_) {
+            if (const auto *region = m_fonts.atlas_.find({strikeId, glyph.codepoint_})) {
+                occupied.push_back({region->x_, region->y_, static_cast<int>(region->page_)});
+            }
         }
         std::sort(occupied.begin(), occupied.end());
         return occupied;
@@ -128,8 +136,8 @@ TEST_F(NativeTextTest, ReplacedFontKeepsItsIdAndAtlasFootprint) {
     ASSERT_TRUE(queuePreview());
     ASSERT_EQ(m_queue->instances_.size(), 2u);
     const auto firstSlots = slots();
+    ASSERT_FALSE(firstSlots.empty());
     const auto pages = m_fonts.atlas_.pageCount();
-    const std::uint32_t strikeId = IRPrefab::Text::detail::firstStrikeId(m_fonts, preview);
     const IRRender::FontGlyph *glyphA = edited.glyph(U'A');
     ASSERT_NE(glyphA, nullptr);
 
@@ -158,6 +166,238 @@ TEST_F(NativeTextTest, ReplaceRejectsUnknownFontAndChangedStrikeCount) {
     EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 2, single), std::runtime_error);
     EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 1, single), std::runtime_error);
     EXPECT_EQ(m_fonts.families_[0].strikes_.size(), 8u);
+}
+
+TEST_F(NativeTextTest, ResolvedSpecMeasuresInContainingTexels) {
+    const IRPrefab::Text::TextSpec spec = resolved();
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    // The 12 px strike advances 6 px per glyph; a texel here is 4x2 px.
+    EXPECT_EQ(IRPrefab::Text::measure("Ag", spec).size_, IRMath::ivec2(3, 6));
+    EXPECT_EQ(IRPrefab::Text::measure("Ag\nA", spec).lineCount_, 2);
+    EXPECT_EQ(IRPrefab::Text::lineHeight(spec), 6);
+    EXPECT_EQ(IRPrefab::Text::blockHeight(3, spec), 18);
+    EXPECT_EQ(IRPrefab::Text::advance(spec), 2);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("Ag", 0, spec), 0);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("Ag", 1, spec), 1);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("Ag", 2, spec), 3);
+}
+
+TEST_F(NativeTextTest, MeasureContainsGlyphBitmapsThatOverhangTheirAdvance) {
+    // One glyph whose bitmap reaches 2 px left of the pen, 3 px past its
+    // advance, 2 px above the ascent and 2 px below the descent.
+    IRRender::FontStrike strike;
+    strike.pixelSize_ = 10;
+    strike.ascent_ = 8;
+    strike.descent_ = 2;
+    strike.glyphs_.push_back({U'W', 9, 14, -2, 10, 4, 0});
+    strike.glyphMap_.emplace(U'W', 0);
+    IRPrefab::Text::TextSpec spec{.font_ = 1, .sizePx_ = 10};
+    spec.native_.strike_ = &strike;
+    spec.native_.texelPxX_ = 4.0f;
+    spec.native_.texelPxY_ = 2.0f;
+    spec.native_.queue_ = m_queue;
+
+    // "WW": ink spans x -2..11 and y -2..12 around a 8x10 advance box.
+    const IRPrefab::Text::TextExtent extent = IRPrefab::Text::measure("WW", spec);
+    EXPECT_EQ(extent.size_, IRMath::ivec2(4, 7));
+    EXPECT_EQ(extent.lineCount_, 1);
+
+    const IRMath::ivec2 pos{10, 20};
+    const IRPrefab::GuiRect drawn = IRPrefab::Text::detail::containingTexels(
+        *m_queue,
+        IRPrefab::Text::detail::placeNative(
+            "WW",
+            pos,
+            spec,
+            IRComponents::TextAlignH::LEFT,
+            IRComponents::TextAlignV::TOP,
+            {}
+        )
+            .ink_
+    );
+    EXPECT_EQ(drawn.pos_, pos);
+    EXPECT_EQ(drawn.size_, extent.size_);
+    // The pen sits 2 px right of the run's left edge, so the caret does too.
+    EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 0, spec), 0);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 1, spec), 1);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 2, spec), 2);
+}
+
+TEST_F(NativeTextTest, EmptyAndNewlineOnlyRunsKeepTheirLineBoxes) {
+    const IRPrefab::Text::TextSpec spec = resolved();
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    const IRPrefab::Text::TextExtent empty = IRPrefab::Text::measure({}, spec);
+    EXPECT_EQ(empty.size_, IRMath::ivec2(0, IRPrefab::Text::lineHeight(spec)));
+    EXPECT_EQ(empty.lineCount_, 1);
+    const IRPrefab::Text::TextExtent newline = IRPrefab::Text::measure("\n", spec);
+    EXPECT_EQ(newline.size_, IRMath::ivec2(0, IRPrefab::Text::blockHeight(2, spec)));
+    EXPECT_EQ(newline.lineCount_, 2);
+}
+
+TEST_F(NativeTextTest, EditCaretsAreOneNativeLineTall) {
+    const IRPrefab::Widget::WidgetTheme theme;
+    const int lineHeight = IRPrefab::Text::lineHeight(resolved());
+    ASSERT_GT(lineHeight, 0);
+
+    IRComponents::C_Widget field{IRComponents::WidgetKind::NUMBER_FIELD, {100, 22}};
+    IRComponents::C_WidgetNumberField number;
+    number.editing_ = true;
+    const IRPrefab::GuiRect numberCaret =
+        IRPrefab::WidgetText::numberFieldCursor(field, number, {10, 10}, theme, resolved());
+    EXPECT_EQ(numberCaret.size_.y, lineHeight);
+
+    IRComponents::C_Widget input{IRComponents::WidgetKind::TEXT_INPUT, {100, 22}};
+    IRComponents::C_WidgetTextInput text;
+    const auto viewport =
+        IRPrefab::WidgetText::textInputViewport(input, text, {10, 10}, theme, resolved());
+    EXPECT_EQ(viewport.cursor_.size_.y, lineHeight);
+}
+
+TEST_F(NativeTextTest, QueueStorageNeverGrowsWhileAFrameIsQueued) {
+    IRPrefab::Text::resetScreenQueue(*m_queue);
+    const auto *instances = m_queue->instances_.data();
+    const auto *runs = m_queue->runBounds_.data();
+    const std::size_t instanceCapacity = m_queue->instances_.capacity();
+    const std::size_t runCapacity = m_queue->runBounds_.capacity();
+    EXPECT_GE(instanceCapacity, IRPrefab::Text::kScreenTextMinInstances);
+    EXPECT_GE(runCapacity, IRPrefab::Text::kScreenTextMinRuns);
+    const auto storageUnchanged = [&] {
+        EXPECT_EQ(m_queue->instances_.data(), instances);
+        EXPECT_EQ(m_queue->runBounds_.data(), runs);
+        EXPECT_EQ(m_queue->instances_.capacity(), instanceCapacity);
+        EXPECT_EQ(m_queue->runBounds_.capacity(), runCapacity);
+    };
+    for (int run = 0; run < 8; ++run) {
+        ASSERT_TRUE(queue("Widget caption", 12, {10, 20 + run * 8}));
+    }
+    IRPrefab::Text::queueCover(*m_queue, {{10, 20}, {40, 8}});
+    storageUnchanged();
+
+    // Past the high-water mark: the excess is dropped and counted, never grown into.
+    for (std::size_t run = 0; run < runCapacity; ++run) {
+        ASSERT_TRUE(queue("x", 12, {600, 700}));
+    }
+    const std::string longRun(instanceCapacity * 3 / 2, 'A');
+    ASSERT_TRUE(queue(longRun));
+    storageUnchanged();
+    EXPECT_EQ(m_queue->instances_.size(), instanceCapacity);
+    EXPECT_GT(m_queue->demandInstances_, instanceCapacity);
+    EXPECT_EQ(m_queue->runBounds_.size(), runCapacity);
+    EXPECT_GT(m_queue->demandRuns_, runCapacity);
+
+    // A run merged past the run reserve still draws a cover over it.
+    m_queue->instances_.pop_back();
+    const std::size_t beforeCover = m_queue->instances_.size();
+    IRPrefab::Text::queueCover(*m_queue, {{600, 700}, {4, 4}});
+    ASSERT_EQ(m_queue->instances_.size(), beforeCover + 1);
+    EXPECT_EQ(m_queue->instances_.back().kind_, IRComponents::ScreenTextKind::COVER);
+
+    // The next frame boundary reserves the recorded demand, so the same frame fits.
+    const std::size_t demand = m_queue->demandInstances_;
+    IRPrefab::Text::resetScreenQueue(*m_queue);
+    EXPECT_GE(m_queue->instances_.capacity(), demand);
+    const auto *grown = m_queue->instances_.data();
+    ASSERT_TRUE(queue(longRun));
+    EXPECT_EQ(m_queue->instances_.data(), grown);
+    EXPECT_EQ(m_queue->instances_.size(), longRun.size());
+}
+
+TEST_F(NativeTextTest, ResolveMakesTheStrikeResidentBeforeAnythingIsQueued) {
+    const IRPrefab::Text::TextSpec spec = resolved();
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    const IRRender::FontStrike &strike = *spec.native_.strike_;
+    std::string every;
+    for (const IRRender::FontGlyph &glyph : strike.glyphs_) {
+        if (glyph.width_ > 0 && glyph.height_ > 0) {
+            EXPECT_NE(m_fonts.atlas_.find({spec.native_.strikeId_, glyph.codepoint_}), nullptr);
+            if (glyph.codepoint_ < 0x80) {
+                every.push_back(static_cast<char>(glyph.codepoint_));
+            }
+        }
+    }
+    ASSERT_FALSE(every.empty());
+    const std::size_t pages = m_fonts.atlas_.pageCount();
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved(every, {0, 0}, spec, IRMath::IRColors::kWhite)
+    );
+    EXPECT_EQ(m_queue->instances_.size(), every.size());
+    EXPECT_EQ(m_fonts.atlas_.pageCount(), pages);
+}
+
+TEST_F(NativeTextTest, QueueingAGlyphMissingFromTheAtlasAsserts) {
+    const IRPrefab::Text::TextSpec spec = resolved();
+    m_fonts.atlas_.evict(spec.native_.strikeId_);
+    EXPECT_THROW(
+        IRPrefab::Text::detail::queueResolved("A", {0, 0}, spec, IRMath::IRColors::kWhite),
+        std::runtime_error
+    );
+}
+
+TEST_F(NativeTextTest, UnresolvableSpecFallsBackToTheLatticeLargeSet) {
+    IRPrefab::Text::TextSpec spec = resolved(13);
+    EXPECT_FALSE(IRPrefab::Text::isNative(spec));
+    EXPECT_EQ(spec.font_, IRRender::kInvalidFontId);
+    EXPECT_EQ(spec.size_, IRRender::TextSize::LARGE);
+    EXPECT_EQ(spec.native_.queue_, m_queue);
+    m_queue->nativeEnabled_ = false;
+    spec = resolved();
+    EXPECT_FALSE(IRPrefab::Text::isNative(spec));
+    EXPECT_EQ(spec.native_.queue_, nullptr);
+}
+
+TEST_F(NativeTextTest, AlignmentCentresInDevicePixels) {
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved(
+            "A",
+            {10, 20},
+            resolved(),
+            IRMath::IRColors::kWhite,
+            IRComponents::TextAlignH::CENTER,
+            IRComponents::TextAlignV::CENTER,
+            {10, 10}
+        )
+    );
+    // Box 40x20 px at (40, 40); the 6x12 run is centred to (57, 44).
+    EXPECT_EQ(m_queue->instances_[0].origin_, IRMath::ivec2(57, 44));
+}
+
+TEST_F(NativeTextTest, HighlightRecoloursItsByteSpanOnly) {
+    const IRMath::Color match{240, 200, 120, 255};
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved(
+            "AB",
+            {10, 20},
+            resolved(),
+            IRMath::IRColors::kWhite,
+            IRComponents::TextAlignH::LEFT,
+            IRComponents::TextAlignV::TOP,
+            {},
+            {1, 1, match}
+        )
+    );
+    ASSERT_EQ(m_queue->instances_.size(), 2u);
+    EXPECT_EQ(m_queue->instances_[0].color_, IRMath::IRColors::kWhite.toPackedRGBA());
+    EXPECT_EQ(m_queue->instances_[1].color_, match.toPackedRGBA());
+}
+
+TEST_F(NativeTextTest, TextInputCaretSitsInTheTexelHoldingTheAdvanceSum) {
+    IRComponents::C_Widget widget{IRComponents::WidgetKind::TEXT_INPUT, {100, 22}};
+    IRComponents::C_WidgetTextInput input;
+    input.text_ = "abc";
+    input.cursorPos_ = 3;
+    const IRPrefab::Widget::WidgetTheme theme;
+    const auto viewport =
+        IRPrefab::WidgetText::textInputViewport(widget, input, {10, 10}, theme, resolved());
+    // Three 6 px advances end at 18 px, inside texel 4 of a 4 px texel.
+    EXPECT_EQ(viewport.cursor_.pos_.x - viewport.text_.pos_.x, 4);
+    EXPECT_TRUE(IRPrefab::Text::isNative(viewport.text_.spec_));
+    // A label run carries the resolved spec; the default theme stays lattice.
+    IRComponents::C_WidgetLabel label;
+    label.text_ = "abc";
+    EXPECT_TRUE(
+        IRPrefab::Text::isNative(IRPrefab::WidgetText::label(label, {0, 0}, resolved()).spec_)
+    );
+    EXPECT_FALSE(IRPrefab::Text::isNative(IRPrefab::WidgetText::label(label, {0, 0}).spec_));
 }
 
 } // namespace

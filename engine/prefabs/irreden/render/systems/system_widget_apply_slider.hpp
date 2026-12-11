@@ -25,12 +25,14 @@ template <> struct System<WIDGET_APPLY_SLIDER> {
     static constexpr Concurrency kConcurrency = Concurrency::PARALLEL_FOR;
 
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     int wheelSteps_ = 0;
     bool wheelShiftHeld_ = false;
     std::atomic<IREntity::EntityId> pendingFieldId_{IREntity::kNullEntity};
 
     void beginTick() {
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
         wheelSteps_ = 0;
         IREntity::forEachComponent<IRComponents::C_MouseScroll>(
             [this](IREntity::EntityId &, IRComponents::C_MouseScroll &scroll) {
@@ -105,7 +107,7 @@ template <> struct System<WIDGET_APPLY_SLIDER> {
             state.sliderPressValue_ = slider.currentValue_;
             state.sliderFirstClickValue_ = slider.currentValue_;
             const IRPrefab::GuiRect thumb =
-                IRPrefab::Widget::sliderThumbRect(widget, slider, guiPos, theme_);
+                IRPrefab::Widget::sliderThumbRect(widget, slider, guiPos, theme_, themeText_);
             const bool onThumb =
                 state.sliderPressPosition_.x >= static_cast<float>(thumb.pos_.x) &&
                 state.sliderPressPosition_.y >= static_cast<float>(thumb.pos_.y) &&

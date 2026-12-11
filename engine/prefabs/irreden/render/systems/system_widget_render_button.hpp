@@ -18,6 +18,7 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_BUTTON> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
 
@@ -25,6 +26,7 @@ template <> struct System<WIDGET_RENDER_BUTTON> {
         IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -40,13 +42,14 @@ template <> struct System<WIDGET_RENDER_BUTTON> {
         if (!canvas_)
             return;
 
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             guiPos.pos_,
             widget.size_,
             IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
         IRRender::drawBorder(
             *canvas_,
@@ -59,7 +62,7 @@ template <> struct System<WIDGET_RENDER_BUTTON> {
         );
         IRPrefab::WidgetText::queue(
             textCmds_,
-            IRPrefab::WidgetText::buttonCaption(widget, button, guiPos.pos_),
+            IRPrefab::WidgetText::buttonCaption(widget, button, guiPos.pos_, themeText_),
             canvas_->size_,
             IRPrefab::Widget::detail::stateText(theme_, widget)
         );

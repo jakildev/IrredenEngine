@@ -18,6 +18,7 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_CHECKBOX> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
 
@@ -25,6 +26,7 @@ template <> struct System<WIDGET_RENDER_CHECKBOX> {
         IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -43,13 +45,14 @@ template <> struct System<WIDGET_RENDER_CHECKBOX> {
         const int boxSize = theme_.checkboxBoxSize_;
         const int boxY = guiPos.pos_.y + (widget.size_.y - boxSize) / 2;
 
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             IRMath::ivec2(guiPos.pos_.x, boxY),
             IRMath::ivec2(boxSize, boxSize),
             IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
         IRRender::drawBorder(
             *canvas_,
@@ -63,19 +66,26 @@ template <> struct System<WIDGET_RENDER_CHECKBOX> {
 
         if (checkbox.checked_) {
             const int inset = theme_.borderThickness_ + 2;
-            IRRender::fillRect(
+            IRPrefab::Widget::detail::fillOpaque(
                 *canvas_,
                 IRMath::ivec2(guiPos.pos_.x + inset, boxY + inset),
                 IRMath::ivec2(boxSize - 2 * inset, boxSize - 2 * inset),
                 theme_.checkboxFill_,
                 IRRender::kWidgetLabelDistance,
-                scratch_
+                scratch_,
+                themeText_
             );
         }
 
         IRPrefab::WidgetText::queue(
             textCmds_,
-            IRPrefab::WidgetText::checkboxCaption(widget, checkbox, guiPos.pos_, theme_),
+            IRPrefab::WidgetText::checkboxCaption(
+                widget,
+                checkbox,
+                guiPos.pos_,
+                theme_,
+                themeText_
+            ),
             canvas_->size_,
             IRPrefab::Widget::detail::stateText(theme_, widget)
         );

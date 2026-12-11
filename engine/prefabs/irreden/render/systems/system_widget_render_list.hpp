@@ -26,6 +26,7 @@ template <> struct System<WIDGET_RENDER_LIST> {
 
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
 
@@ -33,6 +34,7 @@ template <> struct System<WIDGET_RENDER_LIST> {
         IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -55,7 +57,7 @@ template <> struct System<WIDGET_RENDER_LIST> {
         const int top = list.topIndex(widget.size_.y);
         const int n = static_cast<int>(list.items_.size());
 
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             guiPos.pos_,
             widget.size_,
@@ -65,7 +67,8 @@ template <> struct System<WIDGET_RENDER_LIST> {
                 IRComponents::C_WidgetState{}
             ),
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
 
         for (int row = 0; row < rows; ++row) {
@@ -81,28 +84,30 @@ template <> struct System<WIDGET_RENDER_LIST> {
                                    state.dragValue_ < static_cast<float>(row + 1));
 
             if (isSelected) {
-                IRRender::fillRect(
+                IRPrefab::Widget::detail::fillOpaque(
                     *canvas_,
                     rowPos,
                     rowSize,
                     theme_.listRowSelected_,
                     IRRender::kWidgetBorderDistance,
-                    scratch_
+                    scratch_,
+                    themeText_
                 );
             } else if (isHoverRow) {
-                IRRender::fillRect(
+                IRPrefab::Widget::detail::fillOpaque(
                     *canvas_,
                     rowPos,
                     rowSize,
                     theme_.listRowHover_,
                     IRRender::kWidgetBorderDistance,
-                    scratch_
+                    scratch_,
+                    themeText_
                 );
             }
 
             IRPrefab::WidgetText::queue(
                 textCmds_,
-                IRPrefab::WidgetText::listRow(list, guiPos.pos_, theme_, row, idx),
+                IRPrefab::WidgetText::listRow(list, guiPos.pos_, theme_, row, idx, themeText_),
                 canvas_->size_,
                 IRPrefab::Widget::detail::stateText(theme_, widget)
             );
@@ -116,21 +121,23 @@ template <> struct System<WIDGET_RENDER_LIST> {
                 guiPos.pos_.x + widget.size_.x - theme_.borderThickness_ - thumbWidth,
                 guiPos.pos_.y
             );
-            IRRender::fillRect(
+            IRPrefab::Widget::detail::fillOpaque(
                 *canvas_,
                 trackPos,
                 IRMath::ivec2(thumbWidth, widget.size_.y),
                 theme_.scrollTrack_,
                 IRRender::kWidgetBorderDistance,
-                scratch_
+                scratch_,
+                themeText_
             );
-            IRRender::fillRect(
+            IRPrefab::Widget::detail::fillOpaque(
                 *canvas_,
                 IRMath::ivec2(trackPos.x, trackPos.y + thumb.offsetY_),
                 IRMath::ivec2(thumbWidth, thumb.height_),
                 theme_.scrollThumb_,
                 IRRender::kWidgetBorderDistance,
-                scratch_
+                scratch_,
+                themeText_
             );
         }
 

@@ -72,9 +72,10 @@ inline IRPrefab::GuiRect sliderThumbRect(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetSlider &slider,
     const IRComponents::C_GuiPosition &guiPos,
-    const WidgetTheme &theme
+    const WidgetTheme &theme,
+    const IRPrefab::Text::TextSpec &themeText = IRPrefab::WidgetText::latticeThemeText()
 ) {
-    const int labelHeight = IRPrefab::WidgetText::sliderLabelHeight(slider);
+    const int labelHeight = IRPrefab::WidgetText::sliderLabelHeight(slider, themeText);
     const float range = slider.maxValue_ - slider.minValue_;
     const float fraction =
         range > 0.0f ? IRMath::clamp((slider.currentValue_ - slider.minValue_) / range, 0.0f, 1.0f)

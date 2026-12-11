@@ -31,6 +31,7 @@ template <> struct System<WIDGET_INPUT_PANEL_DRAG> {
     bool mouseLeftPressedThisFrame_ = false;
     bool mouseLeftDown_ = false;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
 
     void beginTick() {
         mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels();
@@ -45,6 +46,7 @@ template <> struct System<WIDGET_INPUT_PANEL_DRAG> {
         );
         mouseLeftDown_ = heldThisFrame || mouseLeftPressedThisFrame_;
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -53,7 +55,7 @@ template <> struct System<WIDGET_INPUT_PANEL_DRAG> {
         const IRComponents::C_GuiPosition &guiPos,
         const IRComponents::C_LayoutLeaf &leaf
     ) {
-        const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme_);
+        const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme_, themeText_);
 
         const IRMath::ivec2 mouseI =
             IRMath::ivec2(static_cast<int>(mouseGuiTrixel_.x), static_cast<int>(mouseGuiTrixel_.y));

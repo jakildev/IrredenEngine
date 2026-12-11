@@ -223,8 +223,10 @@ falls through a per-font fallback list and then to a drawn box.
 
 ### Glyph cache
 
-One R8 atlas page (1024x1024 to start), shelf-packed, filled on demand and
-keyed by (font, strike, codepoint). A region is written once and never
+One R8 atlas page (1024x1024 to start), shelf-packed and keyed by (font,
+strike, codepoint). A strike is uploaded whole the first time a spec resolves
+to it, which happens once per tick before any widget queues text, so
+queueing never inserts into the atlas. A region is written once and never
 rewritten; a full page adds a page. `TextureFormat` has no single-channel
 normalized format today, so `R8` is added to both backends.
 

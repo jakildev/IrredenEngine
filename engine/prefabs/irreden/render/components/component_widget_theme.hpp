@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/input/ir_input_types.hpp>
+#include <irreden/render/font_data.hpp>
 
 namespace IRPrefab::Widget {
 
@@ -60,6 +61,12 @@ struct WidgetTheme {
     IRMath::Color scrollTrack_ = IRMath::Color{32, 36, 46, 255};
     IRMath::Color scrollThumb_ = IRMath::Color{120, 132, 156, 255};
     IRMath::Color scrollThumbHover_ = IRMath::Color{180, 200, 232, 255};
+
+    // Widget text font; kInvalidFontId keeps the lattice set each widget's
+    // TextSize names. A font draws every widget's text at `sizePx_` device
+    // pixels, ignoring the widgets' own TextSize.
+    IRRender::FontId font_ = IRRender::kInvalidFontId;
+    int sizePx_ = 12;
 
     // Layout
     int borderThickness_ = 2;

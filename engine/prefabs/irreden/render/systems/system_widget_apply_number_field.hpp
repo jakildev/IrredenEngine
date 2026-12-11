@@ -15,8 +15,10 @@ template <> struct System<WIDGET_APPLY_NUMBER_FIELD> {
     std::string typed_;
     bool backspace_ = false;
     bool escape_ = false;
+    IRPrefab::Text::TextSpec themeText_;
 
     void beginTick() {
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
         typed_.reserve(3);
         typed_.clear();
         if (IRInput::heldKeyModifiers() & (IRInput::kModifierControl | IRInput::kModifierSuper)) {
@@ -57,8 +59,9 @@ template <> struct System<WIDGET_APPLY_NUMBER_FIELD> {
         const IRComponents::C_WidgetState &state,
         IRComponents::C_WidgetNumberField &field
     ) {
-        const int characterAdvance =
-            IRPrefab::Text::advance(IRPrefab::Widget::detail::widgetTextSpec(field.textSize_));
+        const int characterAdvance = IRPrefab::Text::advance(
+            IRPrefab::Widget::detail::widgetTextSpec(themeText_, field.textSize_)
+        );
         const int innerWidth = IRMath::max(0, widget.size_.x - 4);
         const int maxCharacters = IRMath::clamp(innerWidth / characterAdvance, 0, 16);
         field.updateEdit(

@@ -19,6 +19,7 @@ namespace IRSystem {
 template <> struct System<WIDGET_RENDER_NUMBER_FIELD> {
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec themeText_;
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
     std::string formattedText_;
@@ -27,6 +28,7 @@ template <> struct System<WIDGET_RENDER_NUMBER_FIELD> {
         const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
         theme_ = IRPrefab::Widget::defaultTheme();
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
         formattedText_.reserve(48);
     }
 
@@ -43,13 +45,14 @@ template <> struct System<WIDGET_RENDER_NUMBER_FIELD> {
         if (!canvas_) {
             return;
         }
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             guiPos.pos_,
             widget.size_,
             IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
         IRRender::drawBorder(
             *canvas_,
@@ -71,7 +74,8 @@ template <> struct System<WIDGET_RENDER_NUMBER_FIELD> {
                 field,
                 guiPos.pos_,
                 theme_,
-                IRPrefab::WidgetText::numberFieldShownText(field, formattedText_)
+                IRPrefab::WidgetText::numberFieldShownText(field, formattedText_),
+                themeText_
             ),
             canvas_->size_,
             IRPrefab::Widget::detail::stateText(theme_, widget)
@@ -80,20 +84,16 @@ template <> struct System<WIDGET_RENDER_NUMBER_FIELD> {
         if (!field.editing_ || widget.disabled_) {
             return;
         }
-        const int cursorWidth = IRPrefab::WidgetText::numberFieldCursorWidth(field, theme_);
-        const int padding = theme_.padding_ * 2;
-        const int cursorHeight =
-            IRPrefab::Text::measure({}, IRPrefab::Widget::detail::widgetTextSpec(field.textSize_))
-                .size_.y;
-        const int cursorX = guiPos.pos_.x + widget.size_.x - padding - cursorWidth;
-        const int cursorY = guiPos.pos_.y + (widget.size_.y - cursorHeight) / 2;
-        IRRender::fillRect(
+        const IRPrefab::GuiRect cursor =
+            IRPrefab::WidgetText::numberFieldCursor(widget, field, guiPos.pos_, theme_, themeText_);
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
-            IRMath::ivec2(cursorX, cursorY),
-            IRMath::ivec2(cursorWidth, cursorHeight),
+            cursor.pos_,
+            cursor.size_,
             theme_.textInputCursor_,
             IRRender::kWidgetBorderDistance,
-            scratch_
+            scratch_,
+            themeText_
         );
     }
 
