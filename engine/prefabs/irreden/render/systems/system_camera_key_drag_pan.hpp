@@ -2,77 +2,12 @@
 #define SYSTEM_CAMERA_KEY_DRAG_PAN_H
 
 #include <irreden/ir_system.hpp>
-#include <irreden/ir_render.hpp>
-#include <irreden/ir_input.hpp>
-#include <irreden/ir_math.hpp>
-
-#include <irreden/render/camera.hpp>
-#include <irreden/render/components/component_camera.hpp>
-#include <irreden/common/components/component_position_2d_iso.hpp>
-
-using namespace IRComponents;
-using namespace IRMath;
+#include <irreden/render/camera_drag_core.hpp>
 
 namespace IRSystem {
 
-// Space + left-mouse drag: pans the camera. Works on trackpad (no
-// middle button) and mouse. Cursor delta maps through the same
-// screenDeltaToIsoDelta projection as CAMERA_MOUSE_PAN.
-//
-// Modifier gate is latched at the left-press frame: if Space wasn't
-// held at the moment left went PRESSED, no drag engages — keeps
-// widget/gizmo/voxel-picking left-click interaction safe when the
-// user is not in pan mode. While engaged, the drag tracks left-held
-// regardless of whether Space stays down.
-//
-// Yields to CAMERA_KEY_DRAG_ROTATE when Alt is also held at press time
-// (Space+Alt → rotate wins, same as Ctrl-gating in CAMERA_MOUSE_PAN).
-//
-// Raw-input tools use Camera::GestureOwnership in INPUT to reserve the drag
-// before this RENDER system runs; GIZMO_DRAG already does so. Widget ownership
-// remains separate, so start navigation outside interactive GUI controls.
-template <> struct System<CAMERA_KEY_DRAG_PAN> {
-    bool dragging_ = false;
-    bool (*canStartGesture_)() = nullptr;
-    vec2 dragStartMouse_ = vec2(0.0f);
-    vec2 dragStartCameraPos_ = vec2(0.0f);
-
-    void tick(C_Camera &, C_Position2DIso &camPos) {
-        const bool leftPressed =
-            IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);
-        const bool leftDown =
-            IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::HELD);
-        const bool spaceHeld =
-            IRInput::checkKeyMouseButton(IRInput::kKeyButtonSpace, IRInput::HELD) ||
-            IRInput::checkKeyMouseButton(IRInput::kKeyButtonSpace, IRInput::PRESSED);
-        const bool altHeld = IRInput::checkKeyMouseModifiers(IRInput::kModifierAlt);
-
-        if (leftPressed && spaceHeld && !altHeld && !dragging_ &&
-            (!canStartGesture_ || canStartGesture_())) {
-            dragging_ = true;
-            dragStartMouse_ = IRInput::getMousePositionScreen();
-            dragStartCameraPos_ = camPos.pos_;
-        }
-
-        if (dragging_ && leftDown) {
-            const vec2 currentMouse = IRInput::getMousePositionScreen();
-            // The cursor moves in window points; the step size is in viewport
-            // pixels.
-            const vec2 deltaPx =
-                IRRender::windowPointsToFramebufferPx(currentMouse - dragStartMouse_);
-            const vec2 deltaIso =
-                screenDeltaToIsoDelta(deltaPx, IRRender::getTriangleStepSizeScreen());
-            camPos.pos_ = dragStartCameraPos_ +
-                          cameraMoveRelativeToYaw(deltaIso, IRRender::getCameraPanYaw());
-        } else {
-            dragging_ = false;
-        }
-    }
-
-    static SystemId create() {
-        return registerSystem<CAMERA_KEY_DRAG_PAN, C_Camera, C_Position2DIso>("CameraKeyDragPan");
-    }
-};
+template <>
+struct System<CAMERA_KEY_DRAG_PAN> : IRPrefab::Camera::PanDragCore<CAMERA_KEY_DRAG_PAN> {};
 
 } // namespace IRSystem
 
