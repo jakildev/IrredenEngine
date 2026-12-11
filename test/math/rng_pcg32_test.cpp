@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/rng_pcg32.hpp>
 
 #include <array>
 #include <cstdint>

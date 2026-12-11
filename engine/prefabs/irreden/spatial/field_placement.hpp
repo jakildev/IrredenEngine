@@ -8,6 +8,7 @@
 //   See docs/design/chunked-field-placement-kit.md (D6, D7, D8).
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/rng_pcg32.hpp>
 #include <irreden/spatial/chunked_field.hpp>
 #include <irreden/spatial/field_clearance.hpp>
 #include <irreden/spatial/field_regions.hpp>
