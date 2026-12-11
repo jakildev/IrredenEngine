@@ -20,7 +20,6 @@ template <> struct System<MIDI_DELAY_PROCESS> {
             [](C_MidiMessage &msg, C_MidiDelay &delay) {
                 if (delay.framesRemaining_ > 0) {
                     delay.framesRemaining_--;
-                    return;
                 }
                 if (delay.framesRemaining_ == 0) {
                     IREntity::createEntity(msg, C_MidiOut{}, C_Lifetime{1});
