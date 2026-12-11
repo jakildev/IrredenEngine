@@ -1,7 +1,7 @@
 {
   "cpu": {
     "cores": 2,
-    "mhz": 3593,
+    "mhz": 3000,
     "model": "INTEL(R) XEON(R) PLATINUM 8573C",
     "threads": 4
   },
