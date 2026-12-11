@@ -1,3 +1,4 @@
+#include "ir_glsl_dialect.metal"
 #include "ir_iso_common.metal"
 #include "ir_cardinal_voxel_receiver.metal"
 #include "ir_per_axis_lighting.metal"
@@ -7,7 +8,7 @@
 #include "ir_shape_data.metal"
 #include "ir_shape_receiver.metal"
 #include "ir_selected_shape_receiver.metal"
-#include "ir_receiver_face.metal"
+#include "../ir_receiver_face.glsl"
 #endif
 // FrameDataSun, the cascade PCF sampler, and the world-space
 // worldSunShadowFactor() lookup — shared with c_lighting_to_trixel's detached

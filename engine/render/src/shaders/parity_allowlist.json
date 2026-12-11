@@ -29,6 +29,342 @@
       "side": "metal",
       "kind": "by-design",
       "reason": "Metal-only bundled form of ir_source_face_scatter_vertex.glsl and ir_source_face_scatter_fragment.glsl."
+    },
+    {
+      "stem": "ir_glsl_dialect",
+      "side": "metal",
+      "kind": "by-design",
+      "reason": "Metal-only dialect prelude: GLSL type names and bit casts spelled in MSL, so a Metal file can include a shared ../ir_*.glsl include."
+    }
+  ],
+  "twins": [
+    {
+      "stem": "ir_canvas_image_command",
+      "kind": "deferred",
+      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
+      "follow_up": "#5475"
+    },
+    {
+      "stem": "ir_canvas_image_sample",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_cardinal_voxel_receiver",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_constants",
+      "kind": "by-design",
+      "reason": "Each backend sets its own voxel-stage micro-slices per group (8 on OpenGL, 32 on Metal) to match its own threadgroup sizes; the values differ on purpose."
+    },
+    {
+      "stem": "ir_fog_apply",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_fog_color",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_fog_common",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_fog_los",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_fog_shadow_caster",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_glitch_common",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_gui_canvas_sample",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_iso_common",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_per_axis_cell_dispatch",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_per_axis_face_footprint",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_per_axis_lighting",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_per_axis_occluder_layout",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_per_axis_occlusion",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_per_axis_shadow",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_per_axis_surface",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_peraxis_scatter_fragment_body",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_post_effects_blur_body",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_post_effects_common",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_projected_face",
+      "kind": "deferred",
+      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
+      "follow_up": "#5475"
+    },
+    {
+      "stem": "ir_resolve_cardinal_emit",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_scatter_depth",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sdf_common",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sdf_ray_roots",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sdf_sun_ray",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_selected_shape_receiver",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_shape_data",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_shape_receiver",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_shape_shadow_receiver",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_shape_sun_ray",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_shape_surface_lighting",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_source_face_depth",
+      "kind": "deferred",
+      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
+      "follow_up": "#5475"
+    },
+    {
+      "stem": "ir_source_face_lighting",
+      "kind": "deferred",
+      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
+      "follow_up": "#5475"
+    },
+    {
+      "stem": "ir_sun_depth_slab_window",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_depth_slab_write",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_face_bounds",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_face_index",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_face_query_layout",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_geometry_storage",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_hierarchy_bounds",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_projection",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_query_stats",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_shadow_sample",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_sun_shape_query",
+      "kind": "deferred",
+      "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_surface_light_volume",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_surface_lighting",
+      "kind": "deferred",
+      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
+      "follow_up": "#5475"
+    },
+    {
+      "stem": "ir_surface_material",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_trixel_to_framebuffer_body",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_voxel_dispatch",
+      "kind": "by-design",
+      "reason": "The voxels-per-group and lane-recovery math follows each backend's own voxel-stage threadgroup size from ir_constants; the bodies differ on purpose."
+    },
+    {
+      "stem": "ir_voxel_face_select",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_world_lighting",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
+    },
+    {
+      "stem": "ir_world_surface_lighting",
+      "kind": "deferred",
+      "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
+      "follow_up": "#5472"
     }
   ]
 }

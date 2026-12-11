@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from shader_contract_helpers import include_directive, read_include
+
 SHADERS = Path(__file__).resolve().parents[2] / "engine/render/src/shaders"
 COMPILER = shutil.which("c++")
 
@@ -128,11 +130,11 @@ def lighting_sources(base, suffix):
     common = (base / f"ir_iso_common.{suffix}").read_text()
     constants = "\n".join(re.findall(
         r"(?:constant|const) uint kSourceLighting\w+ = \d+u;", common))
-    tone = (base / f"ir_tonemap.{suffix}").read_text()
+    tone = read_include("ir_tonemap", suffix)
     compose = (base / f"ir_source_face_lighting.{suffix}").read_text().replace(
         f'#include "ir_surface_lighting.{suffix}"', "")
     surface = (base / f"ir_surface_lighting.{suffix}").read_text().replace(
-        f'#include "ir_tonemap.{suffix}"', "")
+        include_directive("ir_tonemap", suffix), "")
     return constants, tone, compose, surface
 
 

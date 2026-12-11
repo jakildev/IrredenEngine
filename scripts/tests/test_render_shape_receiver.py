@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from shader_contract_helpers import extract_block, extract_function
+from shader_contract_helpers import extract_block, extract_function, read_include
 from test_render_sdf_surface_contract import CASES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -418,9 +418,9 @@ int main(){
 }
 """
         for suffix, folder in (("glsl", ""), ("metal", "metal/")):
-            shader = ROOT / "engine/render/src/shaders" / folder / f"ir_receiver_face.{suffix}"
-            source = shader.read_text().replace("float3", "vec3")
-            lighting = (shader.parent / f"c_lighting_to_trixel_body.{suffix}").read_text()
+            source = read_include("ir_receiver_face", suffix).replace("float3", "vec3")
+            lighting = (ROOT / "engine/render/src/shaders" / folder
+                        / f"c_lighting_to_trixel_body.{suffix}").read_text()
             override = re.search(r"    worldNormal = receiverFaceNormal\([^;]+;", lighting).group()
             texture_read = ("imageLoad(canvasSunShadow, pixel).a" if suffix == "glsl"
                             else "canvasSunShadow.read(uint2(pixel)).a")

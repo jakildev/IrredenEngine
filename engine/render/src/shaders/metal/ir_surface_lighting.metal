@@ -1,7 +1,8 @@
 #ifndef IR_SURFACE_LIGHTING
 #define IR_SURFACE_LIGHTING
 
-#include "ir_tonemap.metal"
+#include "ir_glsl_dialect.metal"
+#include "../ir_tonemap.glsl"
 
 // Sun visibility attenuates directional light; indirect fill survives occlusion.
 inline float surfaceSunFactor(float ambient, float intensity, float lambert, float visibility) {

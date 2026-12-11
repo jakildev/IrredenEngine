@@ -1,6 +1,7 @@
+#include "ir_glsl_dialect.metal"
 #include "ir_iso_common.metal"
 #if IR_SHAPE_RECEIVER
-#include "ir_receiver_face.metal"
+#include "../ir_receiver_face.glsl"
 #include "ir_shape_data.metal"
 #endif
 #include "ir_per_axis_lighting.metal"
