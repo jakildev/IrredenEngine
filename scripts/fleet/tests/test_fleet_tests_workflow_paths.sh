@@ -63,6 +63,8 @@ OUT_OF_TREE_SUBJECTS=(
     '.codex/**'
     'cmake/run_clang_format_changed.cmake'
     'cmake/run_clang_format_changed_standalone.cmake'
+    'cmake/ir_clang_format_pin.cmake'
+    'requirements-dev.txt'
     'cmake/ir_quality_tools.cmake'
     'cmake/include_resolution_baseline.txt'
     'cmake/run_include_resolution_check.cmake'

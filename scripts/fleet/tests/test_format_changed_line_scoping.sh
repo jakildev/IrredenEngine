@@ -26,7 +26,7 @@ if [[ ! -f "$CMAKE_SCRIPT" ]]; then
     echo "SKIP: script under test not found at $CMAKE_SCRIPT" >&2
     exit 3  # skip status — run_all.sh must not count this as a pass
 fi
-for tool in cmake clang-format git; do
+for tool in cmake git; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "SKIP: $tool not available" >&2
         exit 0
@@ -35,6 +35,15 @@ done
 
 # shellcheck source=/dev/null
 source "$(dirname "$0")/lib_assert.sh"
+# shellcheck source=lib_clang_format_pin.sh
+source "$(dirname "$0")/lib_clang_format_pin.sh"
+
+# Every arm compares real formatting output, and the executor refuses any
+# clang-format but the pinned one.
+if ! resolve_pinned_clang_format "$SCRIPT_DIR"; then
+    echo "SKIP: $CF_SKIP_REASON" >&2
+    exit 0
+fi
 
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
@@ -80,7 +89,7 @@ run_format_changed() {
         for rel in "$@"; do echo "    \"$repo/$rel\""; done
         echo ")"
     } > "$list"
-    cmake -DCLANG_FORMAT_BIN="$(command -v clang-format)" \
+    cmake -DCLANG_FORMAT_BIN="$CF_BIN" \
           -DQUALITY_FILE_LIST="$list" \
           -DFORMAT_ROOT="$repo" \
           -P "$CMAKE_SCRIPT" 2>&1
@@ -93,7 +102,7 @@ changed_line_count() {
 echo "T1: editing one line of a drift-carrying file formats only that line"
 REPO=$(new_repo t1)
 # Sanity: the fixture really does carry drift a whole-file run would rewrite.
-DRIFT=$(clang-format --style=file "$REPO/drift.cpp" | diff - "$REPO/drift.cpp" | grep -cE '^[<>]')
+DRIFT=$("$CF_BIN" --style=file "$REPO/drift.cpp" | diff - "$REPO/drift.cpp" | grep -cE '^[<>]')
 if [[ "$DRIFT" -lt 4 ]]; then
     bad "fixture carries pre-existing drift (got $DRIFT rewritable lines)"
 else
@@ -126,7 +135,7 @@ echo "T3: a brand-new untracked file is formatted in full"
 REPO=$(new_repo t3)
 write_drift_file "$REPO/fresh.cpp"
 OUT=$(run_format_changed "$REPO" drift.cpp fresh.cpp)
-REMAINING=$(clang-format --style=file "$REPO/fresh.cpp" | diff - "$REPO/fresh.cpp" | grep -cE '^[<>]' || true)
+REMAINING=$("$CF_BIN" --style=file "$REPO/fresh.cpp" | diff - "$REPO/fresh.cpp" | grep -cE '^[<>]' || true)
 assert_eq "$REMAINING" "0" "untracked file is fully formatted (all of it is new)"
 assert_eq "$(changed_line_count "$REPO" drift.cpp)" "" \
     "the untouched tracked file is not reformatted"
@@ -158,7 +167,7 @@ sed -i.bak 's|// MARKER|// MARKER edited|' "$REPO/drift.cpp" && rm -f "$REPO/dri
 OUT=$(run_format_changed "$REPO" drift.cpp)
 assert_contains "$OUT" "falling back to whole-file formatting" \
     "announces the whole-file fallback instead of silently skipping"
-REMAINING=$(clang-format --style=file "$REPO/drift.cpp" | diff - "$REPO/drift.cpp" | grep -cE '^[<>]' || true)
+REMAINING=$("$CF_BIN" --style=file "$REPO/drift.cpp" | diff - "$REPO/drift.cpp" | grep -cE '^[<>]' || true)
 assert_eq "$REMAINING" "0" "fallback still formats the file (old behavior preserved)"
 
 echo ""
@@ -178,7 +187,7 @@ OUT=$(run_format_changed "$REPO" drift.cpp added.cpp)
 assert_absent "$OUT" "CMake Error" "no CMake error on a '-0,0' hunk"
 assert_absent "$OUT" "start line should be at least 1" \
     "the range starts at line 1, not 0"
-REMAINING=$(clang-format --style=file "$REPO/added.cpp" | diff - "$REPO/added.cpp" | grep -cE '^[<>]' || true)
+REMAINING=$("$CF_BIN" --style=file "$REPO/added.cpp" | diff - "$REPO/added.cpp" | grep -cE '^[<>]' || true)
 assert_eq "$REMAINING" "0" "the whole added file is formatted (all of it is new)"
 assert_eq "$(changed_line_count "$REPO" drift.cpp)" "" \
     "the untouched tracked file is not reformatted"

@@ -101,8 +101,8 @@ In this order:
   staged here. Docs/tests/mechanical/build-only diffs skip this.
 - **info-isolation check** over staged paths and the PR-body draft.
 - Python under `scripts/`: `ruff check --fix scripts/` then `ruff check
-  scripts/` must exit 0 (CI-gated; `docs/agents/BUILD.md` §"Python
-  (scripts)").
+  scripts/` must exit 0 (CI-gated; `docs/agents/BUILD.md` §"Pinned
+  development tools").
 - The **simplify skill**, for every diff type. Afterwards re-run `git
   status`; a clean tree means stop and report. Your next action after
   processing its results is a tool call into step 4, not a prose summary

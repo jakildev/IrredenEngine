@@ -38,7 +38,7 @@ for f in "$QUALITY_TOOLS" "$CHANGED_SCRIPT" "$STYLE_FILE"; do
         exit 3  # skip status — run_all.sh must not count this as a pass
     fi
 done
-for tool in cmake clang-format git; do
+for tool in cmake git; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "SKIP: $tool not available" >&2
         exit 0
@@ -47,6 +47,16 @@ done
 
 # shellcheck source=lib_assert.sh
 source "$(dirname "$0")/lib_assert.sh"
+# shellcheck source=lib_clang_format_pin.sh
+source "$(dirname "$0")/lib_clang_format_pin.sh"
+
+# Every arm builds the real target, which refuses any clang-format but the
+# pinned one. The exported CLANG_FORMAT_BIN outranks whatever the probe
+# configure finds on PATH.
+if ! resolve_pinned_clang_format "$SCRIPT_DIR"; then
+    echo "SKIP: $CF_SKIP_REASON" >&2
+    exit 0
+fi
 
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
@@ -84,6 +94,7 @@ init_repo() {
 mkdir -p "$ENGINE/engine"
 cp -R "$SCRIPT_DIR/cmake" "$ENGINE/cmake"
 cp "$STYLE_FILE" "$ENGINE/.clang-format"
+cp "$SCRIPT_DIR/requirements-dev.txt" "$ENGINE/requirements-dev.txt"
 write_source "$ENGINE/engine/engine_src.cpp"
 cat > "$ENGINE/CMakeLists.txt" <<'EOF'
 cmake_minimum_required(VERSION 3.20)
@@ -162,6 +173,8 @@ assert_absent "$OUT" "nothing to format" \
     "does not report the creation's changes as nothing to format"
 assert_contains "$OUT" "formatted 1 file(s)" \
     "reports a positive formatted count for the creation's changed file"
+assert_contains "$OUT" "matches the pin in $ENGINE/requirements-dev.txt" \
+    "the formatter is checked against the ENGINE's pin, not the creation tree"
 assert_edit_formatted "$CREATION/src/creation_src.cpp" \
     "the creation's changed line is actually reformatted"
 # ...and the rewrite stays line-scoped, as the engine-rooted path always was.
