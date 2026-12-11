@@ -61,7 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # A green check run looks identical whether it scanned everything or
       # nothing, so prove the detector still fires before trusting it.

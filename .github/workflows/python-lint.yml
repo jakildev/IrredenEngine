@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Python analogue of clang-format/clang-tidy for the repo's Python
       # surface (all of scripts/: fleet automation + render/perf/gui
@@ -69,7 +69,7 @@ jobs:
       # could know: quality.yml never ran. This spelling is the canonical
       # `ruff check scripts/` invocation ruff.toml documents.
       - name: Python lint (ruff)
-        uses: astral-sh/ruff-action@v3
+        uses: astral-sh/ruff-action@v4.1.0
         with:
           version: "0.15.20"
           args: "check"

@@ -194,8 +194,8 @@ detector_setup_errors() {
         || echo "contents"
     printf '%s\n' "$changes_block" | grep -q '^      pull-requests: read$' \
         || echo "pull-requests"
-    checkout_line=$(printf '%s\n' "$changes_block" | grep -n 'uses: actions/checkout@v4' | cut -d: -f1)
-    filter_line=$(printf '%s\n' "$changes_block" | grep -n 'uses: dorny/paths-filter@v3' | cut -d: -f1)
+    checkout_line=$(printf '%s\n' "$changes_block" | grep -n 'uses: actions/checkout@' | cut -d: -f1)
+    filter_line=$(printf '%s\n' "$changes_block" | grep -n 'uses: dorny/paths-filter@' | cut -d: -f1)
     if [[ -z "$checkout_line" || -z "$filter_line" || "$checkout_line" -ge "$filter_line" ]]; then
         echo "checkout-before-filter"
     fi
@@ -205,7 +205,7 @@ echo "T0: the detector can inspect both pull requests and checked-out push refs"
 setup_errors=$(detector_setup_errors "$WORKFLOW")
 assert_eq "$setup_errors" "" "changes job grants read permissions and checks out before filtering"
 SETUP_MUTATED=$(mktemp -t fleet-tests-detector-setup.XXXXXX.yml)
-grep -vE 'actions/checkout@v4|pull-requests: read' "$WORKFLOW" > "$SETUP_MUTATED"
+grep -vE 'actions/checkout@|pull-requests: read' "$WORKFLOW" > "$SETUP_MUTATED"
 mutated_setup_errors=$(detector_setup_errors "$SETUP_MUTATED")
 assert_contains "$mutated_setup_errors" "pull-requests" \
     "control fires: missing pull-request permission is reported"
