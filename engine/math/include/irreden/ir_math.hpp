@@ -1223,23 +1223,23 @@ inline ivec3 matrixApplyToVoxelGrid(const mat4 &transform, const ivec3 &cell) {
     return roundVec3HalfUp(vec3(worldPos));
 }
 
-/// Sum of all components of @p value.
+/// Exact integer sum of all components of @p value.
 constexpr int sumVecComponents(const ivec2 value) {
     return value.x + value.y;
 }
 
-/// Sum of all components of @p value.
+/// Exact integer sum of all components of @p value.
 constexpr int sumVecComponents(const ivec3 value) {
     return value.x + value.y + value.z;
 }
 
-/// Sum of all components of @p value.
-constexpr int sumVecComponents(const vec3 value) {
+/// Exact floating-point sum of all components of @p value.
+constexpr float sumVecComponents(const vec3 value) {
     return value.x + value.y + value.z;
 }
 
-/// Sum of all components of @p value.
-constexpr int sumVecComponents(const vec2 value) {
+/// Exact floating-point sum of all components of @p value.
+constexpr float sumVecComponents(const vec2 value) {
     return value.x + value.y;
 }
 
@@ -1547,15 +1547,15 @@ offsetScreenToIsoTriangles(const vec2 offsetScreen, const vec2 triangleStepSizeS
 /// Rounds each component of a vec2 symmetrically (away from zero for 0.5).
 vec2 symmetricRound(const vec2 &input);
 
-/// Returns the isometric depth scalar for @p position.
+/// Returns the exact integer isometric depth scalar for @p position.
 /// depth = x + y + z (higher values are further from the camera).
 /// **Never inline this equation** — always call this helper.
 constexpr Distance pos3DtoDistance(const ivec3 position) {
     return sumVecComponents(position);
 }
-/// @overload Floating-point position variant; rounds the result.
-constexpr Distance pos3DtoDistance(const vec3 position) {
-    return round(sumVecComponents(position));
+/// @overload Floating-point position variant; returns the exact float sum.
+constexpr float pos3DtoDistance(const vec3 position) {
+    return sumVecComponents(position);
 }
 
 /// Continuous-yaw depth scalar: the camera-forward iso distance of a world

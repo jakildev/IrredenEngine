@@ -14,7 +14,7 @@ pos3D → isoPos (vec3 → vec2):
     iso.x = -x + y
     iso.y = -x - y + 2z
 
-depth (vec3 → int):
+depth (vec3 → float, ivec3 → Distance):
     distance = x + y + z          (higher = further from camera)
 ```
 
@@ -34,7 +34,9 @@ Helpers:
   world `+y` → screen-left) and applies the backend-dependent Y sign. The X
   negation is invisible in the equations above — never derive on-screen X
   direction from `pos3DtoPos2DIso` alone.
-- `IRMath::pos3DtoDistance(pos3D)` — the depth scalar.
+- `IRMath::pos3DtoDistance(pos3D)` — the exact component sum: `float` for
+  floating-point positions and `Distance` for integer positions. Callers own
+  any quantization through the domain-appropriate rounding helper.
 - `IRMath::isoDepthShift(pos, d)` — returns `pos + (d, d, d)`, which shifts
   depth without affecting the 2D projection. Used for stacked depth layers
   at the same apparent position.

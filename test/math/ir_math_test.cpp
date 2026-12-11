@@ -167,6 +167,12 @@ TEST(DistanceTest, NegativeComponents) {
     EXPECT_EQ(IRMath::pos3DtoDistance(IRMath::ivec3(-1, 0, 0)), -1);
 }
 
+TEST(DistanceTest, FloatingPointComponentsReturnExactSum) {
+    EXPECT_FLOAT_EQ(IRMath::pos3DtoDistance(IRMath::vec3(0.3f, 0.3f, 0.3f)), 0.9f);
+    EXPECT_FLOAT_EQ(IRMath::pos3DtoDistance(IRMath::vec3(-0.3f, -0.3f, -0.3f)), -0.9f);
+    EXPECT_FLOAT_EQ(IRMath::pos3DtoDistance(IRMath::vec3(1.0f, 1.0f, 0.9f)), 2.9f);
+}
+
 TEST(DistanceTest, UniformShiftIncreasesDistanceByThree) {
     IRMath::ivec3 p(1, 2, 3);
     int base = IRMath::pos3DtoDistance(p);
@@ -292,6 +298,11 @@ TEST(SumVecTest, ZeroVector) {
 
 TEST(SumVecTest, NegativeComponents) {
     EXPECT_EQ(IRMath::sumVecComponents(IRMath::ivec2(-3, 5)), 2);
+}
+
+TEST(SumVecTest, FloatingPointVectorsReturnExactSum) {
+    EXPECT_FLOAT_EQ(IRMath::sumVecComponents(IRMath::vec2(0.3f, 0.6f)), 0.9f);
+    EXPECT_FLOAT_EQ(IRMath::sumVecComponents(IRMath::vec3(0.3f, 0.3f, 0.3f)), 0.9f);
 }
 
 // ---------------------------------------------------------------------------

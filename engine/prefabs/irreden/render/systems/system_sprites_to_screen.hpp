@@ -84,7 +84,7 @@ template <> struct System<SPRITE_TO_SCREEN> {
         const vec3 worldPos = worldTransform.translation_;
         IRRender::SpriteRenderEntry entry{};
         entry.textureHandle_ = sprite.textureHandle_;
-        entry.isoDepth_ = static_cast<int>(pos3DtoDistance(worldPos));
+        entry.isoDepth_ = roundHalfUp(pos3DtoDistance(worldPos));
         entry.uvRect_ = sprite.uvRect_;
         entry.tintRgba_ = vec4(
             static_cast<float>(sprite.tint_.red_) / 255.0f,
