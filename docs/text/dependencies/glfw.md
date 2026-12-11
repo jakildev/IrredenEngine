@@ -4,7 +4,7 @@
 -   **Built by module:** IRInput
 -   **Package type:** Dynamic library
 -   **Bundled:** No
--   **Version:** master
+-   **Version:** 3.5.1
 -   **License:** zlib
 -   **Url:** https://www.glfw.org/
 -   **Source:** https://github.com/glfw/glfw

@@ -35,9 +35,19 @@ endif()
 FetchContent_Declare(
     glfw
     GIT_REPOSITORY https://github.com/glfw/glfw
-    GIT_TAG 3.3.10
+    GIT_TAG 3.5.1
     GIT_SHALLOW TRUE
 )
+# Linux is X11-only. GLFW otherwise compiles both backends and picks Wayland
+# first at run time, and the X11 framebuffer-scale and background-window
+# behavior in CLAUDE.md assumes X11. FORCE so a reused cache is corrected too.
+# GLFW rejects any cached GLFW_USE_WAYLAND with a FATAL_ERROR, and a tree
+# configured against an older GLFW holds one, so drop it before GLFW loads.
+if(IR_isLinux)
+    unset(GLFW_USE_WAYLAND CACHE)
+    set(GLFW_BUILD_X11 ON CACHE BOOL "Build GLFW's X11 backend" FORCE)
+    set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "Build GLFW's Wayland backend" FORCE)
+endif()
 FetchContent_MakeAvailable(glfw)
 
 

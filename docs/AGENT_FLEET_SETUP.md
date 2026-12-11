@@ -112,7 +112,6 @@ sudo apt install -y \
     curl wget unzip \
     tmux \
     libgl1-mesa-dev libglu1-mesa-dev xorg-dev \
-    libwayland-dev libxkbcommon-dev wayland-protocols \
     libasound2-dev libpulse-dev libjack-jackd2-dev \
     libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
     libavdevice-dev libavfilter-dev \
@@ -129,8 +128,8 @@ Notes on what these give you:
   `sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100`.
 - `cmake ninja-build pkg-config` — build system and config tools.
   Ubuntu 24.04 ships CMake ≥ 3.28, which is what the preset needs.
-- Xorg / Wayland dev headers — GLFW needs these at build time even
-  though most rendering dependencies are fetched via `FetchContent`.
+- Xorg dev headers — GLFW, built X11-only on Linux, needs these at build
+  time even though most rendering dependencies are fetched via `FetchContent`.
 - `libasound2-dev libpulse-dev libjack-jackd2-dev` — RtAudio on Linux
   uses ALSA / Pulse / JACK; the audio CMakeLists checks for these.
 - `libav*-dev` — FFmpeg development headers for the video subsystem

@@ -8,7 +8,7 @@
 # The engine itself is built from source via CMake + FetchContent, so the
 # only things we install here are:
 #   - gcc-13 / g++-13 for C++23 support (cmake + ninja + pkg-config)
-#   - OpenGL, X11 extensions, libxkbcommon, and wayland-protocols for GLFW
+#   - OpenGL and the X11 extensions for GLFW (built X11-only on Linux)
 #   - ALSA + PulseAudio + JACK for RtAudio / RtMidi (all three are enabled
 #     by rtaudio/rtmidi autodetection whenever their dev headers are present)
 #   - FFmpeg dev libraries for IrredenEngineVideo
@@ -46,9 +46,6 @@ ${SUDO} apt-get install -y \
     libxcursor-dev \
     libxi-dev \
     libxext-dev \
-    libxkbcommon-dev \
-    libwayland-dev \
-    wayland-protocols \
     libasound2-dev \
     libpulse-dev \
     libjack-jackd2-dev \
@@ -110,7 +107,6 @@ verify_tool "pkg-config finds alsa" pkg-config --exists alsa
 verify_tool "pkg-config finds libpulse-simple" pkg-config --exists libpulse-simple
 verify_tool "pkg-config finds jack" pkg-config --exists jack
 verify_tool "pkg-config finds gl" pkg-config --exists gl
-verify_tool "pkg-config finds wayland-protocols" pkg-config --exists wayland-protocols
 verify_tool "clang-format available" clang-format --version
 verify_tool "clang-tidy available" clang-tidy --version
 verify_tool "ruff available (fleet Python lint)" ruff --version
