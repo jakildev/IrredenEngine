@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <filesystem>
 #include <memory>
@@ -53,7 +54,7 @@ struct FontStrike {
 
 struct FontFamily {
     std::string name_;
-    std::vector<FontStrike> strikes_;
+    std::deque<FontStrike> strikes_;
     std::vector<std::string> fallback_;
     std::vector<FontId> fallbackFonts_;
     std::shared_ptr<const OutlineFontData> outline_;

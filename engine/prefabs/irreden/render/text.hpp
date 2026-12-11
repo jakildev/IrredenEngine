@@ -67,6 +67,7 @@ inline void replaceFont(
         fonts.atlas_.evict(atlasId);
         if (atlasId < fonts.residentStrikes_.size()) {
             fonts.residentStrikes_[atlasId] = 0;
+            fonts.residentGlyphCounts_[atlasId] = 0;
         }
         family.strikes_[strike].atlasId_ = atlasId;
     }
@@ -284,7 +285,8 @@ inline void appendRunBounds(IRComponents::C_ScreenTextQueue &queue, const GuiRec
 inline void makeStrikeResident(
     IRComponents::C_FontLibrary &fonts, const IRRender::FontStrike &strike, std::uint32_t strikeId
 ) {
-    if (strikeId < fonts.residentStrikes_.size() && fonts.residentStrikes_[strikeId] != 0) {
+    if (strikeId < fonts.residentStrikes_.size() && fonts.residentStrikes_[strikeId] != 0 &&
+        fonts.residentGlyphCounts_[strikeId] == strike.glyphs_.size()) {
         return;
     }
     for (const IRRender::FontGlyph &glyph : strike.glyphs_) {
@@ -299,8 +301,10 @@ inline void makeStrikeResident(
     }
     if (strikeId >= fonts.residentStrikes_.size()) {
         fonts.residentStrikes_.resize(strikeId + 1, 0);
+        fonts.residentGlyphCounts_.resize(strikeId + 1, 0);
     }
     fonts.residentStrikes_[strikeId] = 1;
+    fonts.residentGlyphCounts_[strikeId] = strike.glyphs_.size();
 }
 
 inline IRRender::FontStrike *fallbackStrike(
@@ -534,23 +538,7 @@ inline bool queueResolved(
         if (codepoint == U'\n') {
             continue;
         }
-        bool known = false;
-        for (const NativeFace::Strike &entry : spec.native_.chain_) {
-            const auto &existingStrike = *entry.strike_;
-            if (existingStrike.glyph(codepoint) != nullptr) {
-                known = true;
-                break;
-            }
-        }
-        const ResolvedNativeGlyph resolved = resolveGlyph(spec.native_, codepoint);
-        const bool appended =
-            !known && resolved.glyph_ != nullptr && resolved.glyph_->codepoint_ == codepoint;
-        if (resolved.glyph_ != nullptr && resolved.glyph_->width_ > 0 &&
-            resolved.glyph_->height_ > 0 &&
-            fonts.atlas_.find({resolved.strikeId_, resolved.glyph_->codepoint_}) == nullptr &&
-            appended && resolved.strikeId_ < fonts.residentStrikes_.size()) {
-            fonts.residentStrikes_[resolved.strikeId_] = 0;
-        }
+        resolveGlyph(spec.native_, codepoint);
     }
     for (const NativeFace::Strike &entry : spec.native_.chain_) {
         makeStrikeResident(fonts, *entry.strike_, entry.strikeId_);

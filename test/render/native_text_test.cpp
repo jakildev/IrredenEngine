@@ -46,6 +46,28 @@ class NativeTextTest : public testing::Test {
         return IRPrefab::Text::resolve({.font_ = 1, .sizePx_ = size}, m_queue, &m_fonts);
     }
 
+    IRRender::FontId outlineFont() {
+        auto outline = IRRender::loadOutlineFont(
+            std::filesystem::path(IR_TEST_OUTLINE_FONT_DIR) / "ProggyClean.ttf"
+        );
+        EXPECT_TRUE(outline.has_value()) << outline.error();
+        if (!outline) {
+            return IRRender::kInvalidFontId;
+        }
+        return IRPrefab::Text::detail::addFont(
+            m_fonts,
+            {.name_ = "Proggy Clean", .outline_ = std::move(*outline)}
+        );
+    }
+
+    IRPrefab::Text::TextSpec resolvedOutline(int size) {
+        return IRPrefab::Text::resolve(
+            {.font_ = outlineFont(), .sizePx_ = size},
+            m_queue,
+            &m_fonts
+        );
+    }
+
     IREntity::EntityManager m_entities;
     IRComponents::C_FontLibrary m_fonts;
     IRComponents::C_ScreenTextQueue *m_queue = nullptr;
@@ -371,6 +393,46 @@ TEST_F(NativeTextTest, ResolveMakesTheStrikeResidentBeforeAnythingIsQueued) {
     );
     EXPECT_EQ(m_queue->instances_.size(), every.size());
     EXPECT_EQ(m_fonts.atlas_.pageCount(), pages);
+}
+
+TEST_F(NativeTextTest, OutlineMeasureThenQueueUploadsRasterizedGlyphs) {
+    const IRPrefab::Text::TextSpec spec = resolvedOutline(13);
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    EXPECT_GT(IRPrefab::Text::caretOffset("Hello", 5, spec), 0);
+
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved("Hello", {0, 0}, spec, IRMath::IRColors::kWhite)
+    );
+    EXPECT_EQ(m_queue->instances_.size(), 5u);
+}
+
+TEST_F(NativeTextTest, OutlineQueueUploadsGlyphRasterizedByDifferentMeasuredRun) {
+    const IRPrefab::Text::TextSpec spec = resolvedOutline(13);
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    EXPECT_GT(IRPrefab::Text::measure("A", spec).size_.x, 0);
+
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved("BA", {0, 0}, spec, IRMath::IRColors::kWhite)
+    );
+    EXPECT_EQ(m_queue->instances_.size(), 2u);
+}
+
+TEST_F(NativeTextTest, OutlineStrikeAddressSurvivesResolvingAnotherSize) {
+    const IRRender::FontId font = outlineFont();
+    const IRPrefab::Text::TextSpec first =
+        IRPrefab::Text::resolve({.font_ = font, .sizePx_ = 13}, m_queue, &m_fonts);
+    ASSERT_TRUE(IRPrefab::Text::isNative(first));
+    IRRender::FontStrike *const firstStrike = first.native_.strike_;
+
+    const IRPrefab::Text::TextSpec second =
+        IRPrefab::Text::resolve({.font_ = font, .sizePx_ = 16}, m_queue, &m_fonts);
+    ASSERT_TRUE(IRPrefab::Text::isNative(second));
+    EXPECT_EQ(first.native_.strike_, firstStrike);
+
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved("A", {0, 0}, first, IRMath::IRColors::kWhite)
+    );
+    EXPECT_EQ(m_queue->instances_.size(), 1u);
 }
 
 TEST_F(NativeTextTest, QueueingAGlyphMissingFromTheAtlasAsserts) {
