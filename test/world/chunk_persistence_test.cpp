@@ -20,12 +20,12 @@ namespace {
 
 using IRComponents::C_Voxel;
 using IRMath::Color;
-using IRPrefab::Chunk::ChunkKey;
-using IRPrefab::Chunk::pack;
 using IRWorld::ChunkResidencyManager;
 using IRWorld::ChunkResidencyState;
 using IRWorld::ChunkVoxelDiskPersistence;
 using IRWorld::RequestPriority;
+using IRWorld::Chunk::ChunkKey;
+using IRWorld::Chunk::pack;
 
 constexpr std::size_t kChunkVolume = static_cast<std::size_t>(IRConstants::kChunkSize.x) *
                                      static_cast<std::size_t>(IRConstants::kChunkSize.y) *

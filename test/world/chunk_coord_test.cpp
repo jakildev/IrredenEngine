@@ -5,12 +5,12 @@
 
 namespace {
 
-using IRPrefab::Chunk::chunkCenterWorld;
-using IRPrefab::Chunk::ChunkKey;
-using IRPrefab::Chunk::chunkOriginVoxel;
-using IRPrefab::Chunk::pack;
-using IRPrefab::Chunk::unpack;
-using IRPrefab::Chunk::worldToChunk;
+using IRWorld::Chunk::chunkCenterWorld;
+using IRWorld::Chunk::ChunkKey;
+using IRWorld::Chunk::chunkOriginVoxel;
+using IRWorld::Chunk::pack;
+using IRWorld::Chunk::unpack;
+using IRWorld::Chunk::worldToChunk;
 
 constexpr int kEdge = static_cast<int>(IRConstants::kChunkSize.x);
 

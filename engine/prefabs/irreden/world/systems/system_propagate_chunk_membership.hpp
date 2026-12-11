@@ -29,7 +29,7 @@
 // Wiring contract: a creation that opts into world streaming
 // constructs both an `IRWorld::ChunkResidencyManager` and the
 // `PROPAGATE_CHUNK_MEMBERSHIP` system, then injects the manager
-// pointer with `IRPrefab::Chunk::setMembershipMigrationManager` (or
+// pointer with `IRPrefab::ChunkMembership::setMembershipMigrationManager` (or
 // directly via `getSystemParams<System<PROPAGATE_CHUNK_MEMBERSHIP>>`).
 // When the manager pointer is null (no residency map, as in a
 // single-chunk creation) the migration step is a no-op and the
@@ -59,8 +59,8 @@ template <> struct System<PROPAGATE_CHUNK_MEMBERSHIP> {
     /// at which the residency map's unordered_map is mutated.
     struct MigrationRecord {
         IREntity::EntityId entityId_;
-        IRPrefab::Chunk::ChunkKey oldKey_;
-        IRPrefab::Chunk::ChunkKey newKey_;
+        IRWorld::Chunk::ChunkKey oldKey_;
+        IRWorld::Chunk::ChunkKey newKey_;
     };
 
     /// Creation-supplied; may be null (no residency map).
@@ -97,16 +97,18 @@ template <> struct System<PROPAGATE_CHUNK_MEMBERSHIP> {
         // Component-wise IRMath::floor first, then cast to ivec3, so the
         // sign at the cast boundary already rounds toward -infinity.
         const IRMath::ivec3 worldVoxel = IRMath::ivec3(IRMath::floor(world.translation_));
-        const IRMath::ivec3 newCoord = IRPrefab::Chunk::worldToChunk(worldVoxel);
+        const IRMath::ivec3 newCoord = IRWorld::Chunk::worldToChunk(worldVoxel);
         if (newCoord == membership.chunkCoord_) {
             return;
         }
 
-        migrations_.push_back(MigrationRecord{
-            id,
-            IRPrefab::Chunk::pack(membership.chunkCoord_),
-            IRPrefab::Chunk::pack(newCoord)
-        });
+        migrations_.push_back(
+            MigrationRecord{
+                id,
+                IRWorld::Chunk::pack(membership.chunkCoord_),
+                IRWorld::Chunk::pack(newCoord)
+            }
+        );
         membership.chunkCoord_ = newCoord;
     }
 
@@ -132,7 +134,7 @@ template <> struct System<PROPAGATE_CHUNK_MEMBERSHIP> {
 
 } // namespace IRSystem
 
-namespace IRPrefab::Chunk {
+namespace IRPrefab::ChunkMembership {
 
 /// Inject the creation's `ChunkResidencyManager` into the migration
 /// system after both have been constructed. No-op when the system or
@@ -154,6 +156,6 @@ inline void setMembershipMigrationManager(
     params->manager_ = manager;
 }
 
-} // namespace IRPrefab::Chunk
+} // namespace IRPrefab::ChunkMembership
 
 #endif /* SYSTEM_PROPAGATE_CHUNK_MEMBERSHIP_H */

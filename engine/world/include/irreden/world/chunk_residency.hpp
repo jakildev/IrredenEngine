@@ -69,7 +69,7 @@ enum class ChunkResidencyState : std::uint8_t {
 /// entities owned by the chunk, and the bookkeeping the eviction policy
 /// reads each frame.
 struct ChunkResidencySlot {
-    IRPrefab::Chunk::ChunkKey key_ = 0;
+    Chunk::ChunkKey key_ = 0;
     ChunkResidencyState state_ = ChunkResidencyState::LOADING;
 
     IRRender::VoxelPoolAllocation poolAllocation_{};
@@ -237,27 +237,27 @@ class ChunkResidencyManager {
     /// True when the chunk has a slot AND that slot has reached
     /// RESIDENT. LOADING / UPLOADING / EVICTING chunks return false so
     /// callers don't read a half-attached voxel pool.
-    bool isResident(IRPrefab::Chunk::ChunkKey key) const;
+    bool isResident(Chunk::ChunkKey key) const;
 
     /// Pointer-or-nullptr accessor. The returned pointer is valid until
     /// the next mutation of the resident set (any call to requestResident
     /// or requestEvict, on this key or any other) — unordered_map may
     /// rehash on insert, invalidating all references. Do not cache the
     /// pointer across mutating calls.
-    const ChunkResidencySlot *slot(IRPrefab::Chunk::ChunkKey key) const;
-    ChunkResidencySlot *slot(IRPrefab::Chunk::ChunkKey key);
+    const ChunkResidencySlot *slot(Chunk::ChunkKey key) const;
+    ChunkResidencySlot *slot(Chunk::ChunkKey key);
 
     /// Add the chunk to the resident set if it isn't there already.
     /// In the E1 skeleton the slot transitions LOADING → UPLOADING →
     /// RESIDENT inline; the async lift lives in E3. The pool allocator
     /// (if any) is called on first request; re-requesting a resident
     /// slot just bumps lastTouchedFrame_.
-    void requestResident(IRPrefab::Chunk::ChunkKey key, RequestPriority priority);
+    void requestResident(Chunk::ChunkKey key, RequestPriority priority);
 
     /// Drop the chunk from the resident set. Saves dirty chunks via
     /// persistence (if wired), calls PoolDeallocator to return the
     /// pool slice, and erases the slot.
-    void requestEvict(IRPrefab::Chunk::ChunkKey key);
+    void requestEvict(Chunk::ChunkKey key);
 
     /// Force-save every resident slot whose dirty bit is set
     /// (design's "save-all path"). On success the slot's dirty bit
@@ -287,22 +287,20 @@ class ChunkResidencyManager {
     /// that need stronger guarantees should check `isResident(key)`
     /// before mutating. Note: a slot in LOADING or UPLOADING state
     /// (not yet resident) will still be marked dirty by this call.
-    void markChunkDirty(IRPrefab::Chunk::ChunkKey key);
+    void markChunkDirty(Chunk::ChunkKey key);
 
     // ── Entity ownership ─────────────────────────────────────────────
 
     /// Append an entity to the chunk's owned list. Caller is responsible
     /// for keeping the entity's C_ChunkMembership.chunkCoord_ in sync.
     /// No-op if the chunk has no slot.
-    void attachEntity(IREntity::EntityId id, IRPrefab::Chunk::ChunkKey key);
+    void attachEntity(IREntity::EntityId id, Chunk::ChunkKey key);
 
     /// Move an entity from one chunk's ownership to another. If
     /// destination is non-resident, the destination slot is force-
     /// requested first (matches the design doc edge case 1; the
     /// pending-migration queue is deferred to E4).
-    void migrateEntity(
-        IREntity::EntityId id, IRPrefab::Chunk::ChunkKey oldKey, IRPrefab::Chunk::ChunkKey newKey
-    );
+    void migrateEntity(IREntity::EntityId id, Chunk::ChunkKey oldKey, Chunk::ChunkKey newKey);
 
     // ── Index iteration (acceptance criterion 1) ─────────────────────
 
@@ -350,14 +348,14 @@ class ChunkResidencyManager {
     }
 
   private:
-    void evictSlot(std::unordered_map<IRPrefab::Chunk::ChunkKey, ChunkResidencySlot>::iterator it);
+    void evictSlot(std::unordered_map<Chunk::ChunkKey, ChunkResidencySlot>::iterator it);
 
     // Pending-upload queue entry. Populated by requestResident when
     // Config::deferredUpload_ is true; drained by flushUploads in
     // (priority, distance) order. The slot itself lives in m_slots
     // throughout — the queue just orders the work, not the data.
     struct PendingUpload {
-        IRPrefab::Chunk::ChunkKey key_ = 0;
+        Chunk::ChunkKey key_ = 0;
         RequestPriority priority_ = RequestPriority::PREFETCH_RING;
         std::uint64_t enqueueFrame_ = 0;
     };
@@ -369,10 +367,10 @@ class ChunkResidencyManager {
 
     // Update the pending-upload entry's priority to the more urgent of
     // (existing, requested). No-op if the key isn't queued.
-    void bumpPendingUploadPriority(IRPrefab::Chunk::ChunkKey key, RequestPriority p);
+    void bumpPendingUploadPriority(Chunk::ChunkKey key, RequestPriority p);
 
     Config m_config{};
-    std::unordered_map<IRPrefab::Chunk::ChunkKey, ChunkResidencySlot> m_slots{};
+    std::unordered_map<Chunk::ChunkKey, ChunkResidencySlot> m_slots{};
     std::vector<PendingUpload> m_pendingUploads{};
     std::uint64_t m_frameIndex = 0;
     IRMath::vec3 m_cameraWorldVoxel{0.0f};
