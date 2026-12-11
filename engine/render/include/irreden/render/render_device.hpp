@@ -145,6 +145,9 @@ class RenderDevice {
     // late input sampling independently of that admission point.
     virtual void prepareCpuFrame(bool) {}
     virtual void prepareInput() {}
+    // Makes a backend command stream available without acquiring a drawable.
+    // INPUT-side GPU work must preserve the normal beginFrame() acquire point.
+    virtual void prepareFrameCommands() {}
     virtual void beginFrame() = 0;
     virtual void present() = 0;
 

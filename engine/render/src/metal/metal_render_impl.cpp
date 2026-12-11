@@ -557,7 +557,13 @@ class MetalRenderDevice final : public RenderDevice {
         }
         collectSubmittedFrame(false);
         m_cpuStartSeconds = steadyClockSeconds();
-        if (overlap && metalCommandBuffer() == nullptr) {
+        if (overlap) {
+            prepareFrameCommands();
+        }
+    }
+
+    void prepareFrameCommands() override {
+        if (metalCommandBuffer() == nullptr) {
             setMetalCommandBuffer(metalCommandQueue()->commandBuffer());
         }
     }
@@ -567,9 +573,7 @@ class MetalRenderDevice final : public RenderDevice {
         collectSubmittedFrame(false);
         // Keep the recording buffer even without a drawable: updates and
         // readback copies still need ordering against the executing frame.
-        if (metalCommandBuffer() == nullptr) {
-            setMetalCommandBuffer(metalCommandQueue()->commandBuffer());
-        }
+        prepareFrameCommands();
         auto *layer = metalLayer();
         auto *drawable = !isOffscreen() && layer != nullptr ? layer->nextDrawable() : nullptr;
         if (!isOffscreen() && layer != nullptr && drawable == nullptr) {
