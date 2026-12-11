@@ -153,6 +153,35 @@ SystemId SystemManager::createSystemDynamic(
     return newSystemId;
 }
 
+SystemId SystemManager::createFrameSystem(
+    std::string name, std::function<void()> beginTick, std::function<void()> endTick
+) {
+    m_systemNames.emplace_back(C_Name{std::move(name)});
+    SystemId newSystemId = m_nextSystemId++;
+
+    m_beginTicks.emplace_back(
+        C_SystemEvent<BEGIN_TICK>{beginTick ? std::move(beginTick) : std::function<void()>{[]() {}}}
+    );
+    C_SystemEvent<TICK> &tick = m_ticks.emplace_back();
+    tick.frame_ = true;
+    m_endTicks.emplace_back(
+        C_SystemEvent<END_TICK>{endTick ? std::move(endTick) : std::function<void()>{[]() {}}}
+    );
+    m_relationTicks.emplace_back(C_SystemEvent<RELATION_TICK>{[](EntityRecord) {}});
+
+    m_relations.emplace_back(C_SystemRelation{Relation::NONE});
+    m_systemParams.emplace_back(nullptr);
+    m_timingAccum.emplace_back();
+    m_concurrency.emplace_back(Concurrency::MAIN_THREAD);
+    m_grainSize.emplace_back(kDefaultGrainSize);
+    SystemAccess access{};
+    access.mainThreadOnly_ = true;
+    m_systemAccess.emplace_back(access);
+    emplaceCadenceState(1, 0);
+    emplaceStaticPolicy(newSystemId, IREntity::StaticGuard::NONE, false);
+    return newSystemId;
+}
+
 // Static-resident matching policy and rounds -----------------------------
 
 void SystemManager::emplaceStaticPolicy(
@@ -419,6 +448,11 @@ void SystemManager::replaceSystemBody(SystemId system, std::function<void(Archet
     );
     IR_ASSERT(static_cast<bool>(body), "replaceSystemBody: body must be a non-empty std::function");
     IR_ASSERT(
+        !m_ticks[system].frame_,
+        "replaceSystemBody: '{}' is a frame system and matches no archetype node",
+        m_systemNames[system].name_
+    );
+    IR_ASSERT(
         !static_cast<bool>(m_ticks[system].prepareRangedTick_),
         "replaceSystemBody: row-iterating systems use prepareRangedTick_, not functionTick_"
     );
@@ -565,6 +599,13 @@ void SystemManager::validateAllPipelineGroups() const {
             // singleton group.
             for (std::size_t mi = 0; mi < group.size(); ++mi) {
                 const SystemId mid = group[mi];
+                IR_ASSERT(
+                    !isFrameSystem(mid),
+                    "registerPipelineGroups: '{}' (group {}) is a frame system. Its hooks "
+                    "declare no access and can touch anything, so it runs in its own group.",
+                    getSystemName(mid),
+                    gi
+                );
                 if (mid < m_concurrency.size() && m_concurrency[mid] == Concurrency::PARALLEL_FOR) {
                     IR_ASSERT(
                         false,
@@ -787,7 +828,8 @@ void SystemManager::executeSystem(SystemId system) {
 
     m_beginTicks[system].functionBeginTick_();
     std::vector<ArchetypeNode *> nodes;
-    if (m_relations[system].relation_ == Relation::NONE) {
+    // A frame system's empty include archetype would match every node.
+    if (m_relations[system].relation_ == Relation::NONE && !m_ticks[system].frame_) {
         nodes = IREntity::queryArchetypeNodesSimple(
             m_ticks[system].archetype_,
             m_ticks[system].excludeArchetype_

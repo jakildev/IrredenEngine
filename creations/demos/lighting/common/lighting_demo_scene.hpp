@@ -12,7 +12,6 @@
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/commands/command_toggle_culling_minimap.hpp>
-#include <irreden/common/components/component_name.hpp>
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/math/sdf.hpp>
@@ -614,11 +613,8 @@ inline void initSystems(const DemoConfig &config) {
     // Demo-supplied tick (e.g. animated sun direction). Runs first in the
     // render pipeline so subsequent systems pick up the updated state.
     if (config.tickFn_) {
-        IRSystem::SystemId tickId = IRSystem::createSystem<C_Name>(
-            "LightingDemoTick",
-            [](C_Name &) {},
-            [tick = config.tickFn_]() { tick(); }
-        );
+        IRSystem::SystemId tickId =
+            IRSystem::createFrameSystem("LightingDemoTick", [tick = config.tickFn_]() { tick(); });
         renderPipeline.push_front(tickId);
     }
 
@@ -656,16 +652,12 @@ inline void initSystems(const DemoConfig &config) {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>());
 
     if (sceneState().autoProfileFrames_ > 0) {
-        IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_Name>(
-            "LightingAutoProfile",
-            [](C_Name &) {},
-            []() {
-                ++sceneState().autoProfileCount_;
-                if (sceneState().autoProfileCount_ >= sceneState().autoProfileFrames_) {
-                    IRWindow::closeWindow();
-                }
+        IRSystem::SystemId autoProfileId = IRSystem::createFrameSystem("LightingAutoProfile", []() {
+            ++sceneState().autoProfileCount_;
+            if (sceneState().autoProfileCount_ >= sceneState().autoProfileFrames_) {
+                IRWindow::closeWindow();
             }
-        );
+        });
         renderPipeline.push_back(autoProfileId);
     }
 

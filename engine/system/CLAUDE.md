@@ -62,6 +62,16 @@ So declare a pose component `const` when the tick only reads it. A `GatesSettled
 - Structural edits from any tick use the deferred entity API; pipeline group
   boundaries flush them.
 
+### Frame systems
+
+`createFrameSystem(name, beginTick, endTick = {})` registers a per-pass hook
+with no component pack: it matches no archetype node, so the hooks run once
+per pass in list position, entities or not. Use it instead of an empty-tick
+system filtered on a component it never reads. It declares no access and runs
+`MAIN_THREAD`; `validateAllPipelineGroups` rejects it in a multi-system group
+and `replaceSystemBody` rejects it outright. Static-resident policy treats it
+as a non-deriving system with no writes.
+
 ### Runtime-typed systems and one-shot queries
 
 `createSystemDynamic` accepts resolved include/exclude archetypes and invokes a

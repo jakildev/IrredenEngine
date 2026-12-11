@@ -47,13 +47,6 @@ void detail::applyCameraPolicyForShot(
 
 namespace {
 
-// Private anchors: never attached to any entity, so the per-entity tick
-// runs zero times. engine/system/CLAUDE.md guarantees endTick fires even
-// when zero entities match — we only care about endTick here.
-struct C_AutoScreenshotAnchor {};
-struct C_GuiTestAnchor {};
-struct C_AutoRecordAnchor {};
-
 void logCaptureCameraState(const char *label) {
     const vec2 cameraIso = IRRender::getEffectiveCameraIso();
     const vec2 zoom = IRRender::getCameraZoom();
@@ -178,10 +171,9 @@ IRSystem::SystemId createAutoScreenshotSystem(const AutoScreenshotConfig &config
     state->config_ = config;
     state->warmupRemaining_ = config.warmupFrames_;
 
-    return IRSystem::createSystem<C_AutoScreenshotAnchor>(
+    return IRSystem::createFrameSystem(
         "AutoScreenshot",
-        [](C_AutoScreenshotAnchor &) {},
-        nullptr,
+        {},
         [state]() {
             if (state->warmupRemaining_ > 0) {
                 --state->warmupRemaining_;
@@ -265,10 +257,9 @@ IRSystem::SystemId createAutoRecordSystem(const AutoRecordConfig &config) {
     // is processed before that frame's own capture — so counting from the
     // first recorded frame and stopping on the (frames_ + 1)th endTick
     // submits exactly frames_ captures.
-    return IRSystem::createSystem<C_AutoRecordAnchor>(
+    return IRSystem::createFrameSystem(
         "AutoRecord",
-        [](C_AutoRecordAnchor &) {},
-        nullptr,
+        {},
         [state]() {
             const auto exitWithRecorderError = [&state](const char *reason) {
                 IR_LOG_WARN(
@@ -357,10 +348,9 @@ IRSystem::SystemId createGuiTestSystem(const GuiTestConfig &config) {
     state->config_ = config;
     state->warmupRemaining_ = config.warmupFrames_;
 
-    return IRSystem::createSystem<C_GuiTestAnchor>(
+    return IRSystem::createFrameSystem(
         "GuiTest",
-        [](C_GuiTestAnchor &) {},
-        nullptr,
+        {},
         [state]() {
             if (state->warmupRemaining_ > 0) {
                 --state->warmupRemaining_;

@@ -539,6 +539,17 @@ inline SystemId createSystemDynamic(
     );
 }
 
+// A per-pass hook with no component pack: `beginTick` and `endTick` run once
+// each time the system is dispatched, in pipeline position, whether or not
+// any entity exists. It declares no component access and runs on the main
+// thread, alone in its pipeline group. See `SystemManager::createFrameSystem`.
+inline SystemId createFrameSystem(
+    std::string name, std::function<void()> beginTick, std::function<void()> endTick = {}
+) {
+    return getSystemManager()
+        .createFrameSystem(std::move(name), std::move(beginTick), std::move(endTick));
+}
+
 namespace detail {
 
 template <typename PerNodeFn>

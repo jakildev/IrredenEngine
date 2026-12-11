@@ -7,6 +7,7 @@
 #include <irreden/system/system_access.hpp>
 
 #include <stdexcept>
+#include <vector>
 
 // Two pipeline-group surfaces are under test:
 //
@@ -345,6 +346,100 @@ TEST_F(PipelineGroupsValidatorTest, InsertWithNoPipelineForEventAsserts) {
     // RENDER never had a pipeline registered in this fixture.
     EXPECT_THROW(
         m_system_manager.insertIntoPipelineAfter(IRTime::Events::RENDER, sys, anchor),
+        std::runtime_error
+    );
+}
+
+// ----------------------------------------------------------------------
+// createFrameSystem — hooks with no component pack
+// ----------------------------------------------------------------------
+
+class FrameSystemTest : public PipelineGroupsValidatorTest {};
+
+TEST_F(FrameSystemTest, HooksRunOncePerPassInAWorldWithNoEntities) {
+    std::vector<char> calls;
+    const auto frame = IRSystem::createFrameSystem(
+        "FrameHooks",
+        [&calls]() { calls.push_back('b'); },
+        [&calls]() { calls.push_back('e'); }
+    );
+    m_system_manager.registerPipeline(IRTime::Events::RENDER, {frame});
+
+    for (int pass = 0; pass < 3; ++pass) {
+        m_system_manager.executePipeline(IRTime::Events::RENDER);
+    }
+
+    EXPECT_EQ(calls, (std::vector<char>{'b', 'e', 'b', 'e', 'b', 'e'}));
+}
+
+TEST_F(FrameSystemTest, EndHookIsOptional) {
+    int begins = 0;
+    const auto frame = IRSystem::createFrameSystem("BeginOnly", [&begins]() { ++begins; });
+    m_system_manager.registerPipeline(IRTime::Events::RENDER, {frame});
+
+    m_system_manager.executePipeline(IRTime::Events::RENDER);
+    m_system_manager.executePipeline(IRTime::Events::RENDER);
+
+    EXPECT_EQ(begins, 2);
+}
+
+TEST_F(FrameSystemTest, RunsInListPositionBetweenOrdinarySystems) {
+    std::vector<char> order;
+    const auto before =
+        IRSystem::createSystem<C_VelA>("Before", [&order](C_VelA &) { order.push_back('a'); });
+    const auto frame = IRSystem::createFrameSystem("Between", [&order]() { order.push_back('f'); });
+    const auto after =
+        IRSystem::createSystem<C_VelB>("After", [&order](C_VelB &) { order.push_back('b'); });
+    m_system_manager.registerPipeline(IRTime::Events::UPDATE, {before, frame, after});
+
+    // Two entities per ordinary system: the frame hook still runs once, and
+    // it never visits a row.
+    IREntity::createEntity(C_VelA{}, C_VelB{});
+    IREntity::createEntity(C_VelA{}, C_VelB{});
+    m_system_manager.executePipeline(IRTime::Events::UPDATE);
+
+    EXPECT_EQ(order, (std::vector<char>{'a', 'a', 'f', 'b', 'b'}));
+}
+
+TEST_F(FrameSystemTest, KeepsItsRegisteredName) {
+    const auto frame = IRSystem::createFrameSystem("AutoScreenshot", []() {});
+    EXPECT_EQ(m_system_manager.getSystemName(frame), "AutoScreenshot");
+}
+
+TEST_F(FrameSystemTest, PassesPipelineValidationInSingletonGroups) {
+    const auto a = IRSystem::createSystem<C_VelA>("WriterA", [](C_VelA &) {});
+    const auto frame = IRSystem::createFrameSystem("FrameBarrier", []() {});
+    const auto b = IRSystem::createSystem<C_VelB>("WriterB", [](C_VelB &) {});
+    m_system_manager.registerPipeline(IRTime::Events::UPDATE, {a, frame, b});
+    EXPECT_NO_THROW(m_system_manager.validateAllPipelineGroups());
+}
+
+TEST_F(FrameSystemTest, MultiSystemGroupRejected) {
+    // A frame hook's closure can touch anything, so it is a serial barrier
+    // even beside a sibling that declares no access of its own.
+    const auto frame = IRSystem::createFrameSystem("FrameInGroup", []() {});
+    const auto other = IRSystem::createFrameSystem("OtherFrame", []() {});
+    m_system_manager.registerPipelineGroups(IRTime::Events::UPDATE, {{frame, other}});
+    EXPECT_THROW(m_system_manager.validateAllPipelineGroups(), std::runtime_error);
+}
+
+TEST_F(FrameSystemTest, StaticPolicyAcceptsIt) {
+    const auto frame = IRSystem::createFrameSystem("FrameStatic", []() {});
+    EXPECT_FALSE(m_system_manager.isDerivingSystem(frame));
+    EXPECT_TRUE(m_system_manager.isFrameSystem(frame));
+
+    const IRSystem::SystemAccess &access = m_system_manager.getSystemAccess(frame);
+    EXPECT_EQ(access.readCount_, 0u);
+    EXPECT_EQ(access.writeCount_, 0u);
+
+    const auto ordinary = IRSystem::createSystem<C_VelA>("Ordinary", [](C_VelA &) {});
+    EXPECT_FALSE(m_system_manager.isFrameSystem(ordinary));
+}
+
+TEST_F(FrameSystemTest, ReplaceSystemBodyRejected) {
+    const auto frame = IRSystem::createFrameSystem("FrameNoBody", []() {});
+    EXPECT_THROW(
+        IRSystem::replaceSystemBody(frame, [](IREntity::ArchetypeNode *) {}),
         std::runtime_error
     );
 }

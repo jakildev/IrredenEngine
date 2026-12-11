@@ -62,6 +62,9 @@ template <> struct C_SystemEvent<IRSystem::TICK> {
     /// What the author declared: the `Exclude<...>` pack or the lane's
     /// exclude list, plus every later `addSystemExcludeTag`.
     IREntity::Archetype declaredExcludeArchetype_;
+    /// A frame system matches no archetype node: only its begin and end
+    /// hooks run, once per dispatch.
+    bool frame_ = false;
 
     C_SystemEvent(
         TickFn tickFunction,
