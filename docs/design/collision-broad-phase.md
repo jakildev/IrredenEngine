@@ -1,7 +1,8 @@
 # Collision broad phase: a tiered collider index and one contact buffer
 
-**Status:** design, awaiting the repository owner's decision. Nothing here is
-implemented.
+**Status:** design. The repository owner decided its questions on 2026-12-09
+(the table below); sleep and region cadence still need a design of their own
+before their slices. Nothing here is implemented.
 
 The engine has two systems that test colliders against colliders: one visits
 every pair each tick, the other every solid for every moving body. This
@@ -24,15 +25,20 @@ Paths starting `update/`, `spatial/`, `input/`, `audio/`, `render/`, `voxel/`,
 `docs/design/static-residents.md`, so `NP:175` is line 175 of the first;
 `main_lua.cpp` and `main.lua` are in `creations/demos/collision_overlap_demo/`.
 
-## What the owner decided on 2026-12-09
+## What the owner decided on 2026-12-09 and 2026-12-10
 
 | Question | Answer |
 |---|---|
 | Scale | Design for 100,000 colliders on screen, in a fully populated large world whose offscreen regions keep simulating at reduced tick rates, and say what happens beyond it. Systems must not iterate every possible collider |
-| Bar | 1.0 ms per collision system per update |
+| Bar | 1.0 ms per collision system per update, with one fixed update per rendered frame as the stated condition at this scale. It is a soft target, and its reading may be taken on either fleet host |
+| Sleep | Its own engine-owned tag, with the matching policy the static tag has. The static contract is untouched |
+| Region cadence | The creation assigns a cadence class per world chunk through an engine API; the engine honours it and does not infer it |
+| Hits and static pairs | Any collider can be hit without carrying `C_ContactEvent`, and two colliders that cannot move are never tested against each other. Both accepted |
+| Response contacts | `COLLISION_RESPONSE` appends the contacts it resolves to the shared buffer |
 | Contacts | Several per entity per tick, in one shared buffer sorted by entity and then by time of impact. An entity's primary contact is the earliest. Existing consumers read the primary; C++ and Lua can read all of them |
 | Lua callback order | Defined |
 | Depth helper | `pos3DtoDistance(vec3)` will return the float sum and callers will round explicitly (issue #5550). Issue #5545 still fixes the collision pre-reject locally |
+| Point index | `SpatialGrid`, `C_SpatialIndex`, `BUILD_SPATIAL_INDEX` and `IRSpatial.queryRadius` stay. They have consumers outside this tree, so they are not removal candidates, and this design does not change them |
 
 ## Recommendation
 
@@ -44,15 +50,16 @@ no CPU structure reaches it: 10 ns a collider is less than one query. Until
 sleep exists, every collider not declared static counts as awake. All of
 these figures are **unverified** targets.
 
-**What a frame pays.** The bar is per update, and a frame pays every update.
-At 10,000 awake movers the build, the detection and the response target
-1.76 ms an update together; with all four collision systems at their bars it
-is 4 ms. At the three fixed updates per rendered frame recorded for a million
-entities (`docs/design/objectives/million-entity-render.md:35-37`) that is
-5.3 to 12 ms of a 16.67 ms frame, and lag can raise the count to eight
-(`engine/time/CLAUDE.md:81-85`). If the budget is meant per frame, the mover
-count falls to about 4,000, or the update count to the one per frame that
-objective targets.
+**What a frame pays.** The bar is per update, and by decision the design
+point is one fixed update per rendered frame, which the million-entity
+objective targets. At 10,000 awake movers the build, the detection and the
+response target 1.76 ms an update together; with all four collision systems
+at their bars it is 4 ms. A frame that runs more updates pays for each: at
+the three per frame recorded for a million entities today
+(`docs/design/objectives/million-entity-render.md:35-37`) that is 5.3 to 12 ms
+of a 16.67 ms frame, and lag can raise the count to eight
+(`engine/time/CLAUDE.md:81-85`). The bar is met at this scale only once the
+update count is.
 
 1. **Index colliders by whether they can move.** A collider its owner
    declared static (`C_Static`, promoted to `C_Settled`) is filed when it
@@ -67,9 +74,10 @@ objective targets.
    per-worker queues; nothing writes another row. Each listener's
    `C_ContactEvent` carries its primary contact and its range, and the
    primary changes from the last one written to the earliest.
-4. **Sleep and cadence classes are what keep the mover count down,** and
-   neither is designed: both wait on the owner, behind the index (slices 9
-   and 10).
+4. **Sleep and cadence classes are what keep the mover count down.** Their
+   shape is decided: sleep is its own engine-owned tag, and a creation
+   assigns a cadence class per world chunk. Each still needs a short design
+   before it is built, behind the index (slices 9 and 10).
 5. **Start now on what the decisions already fix:** the trace test, the swept
    test's time of impact, the contact buffer on today's scan and the grid
    type. The index slices wait for the measurement slice.
@@ -110,9 +118,9 @@ sleep, cadence classes and then the GPU step.
 |---|---|---|---|---|---|
 | Static | Colliders their owner declared static, once settled | `C_Static` and `C_Settled` | Filed in their chunk's static partition | Never | None |
 | Settling | Declared static, not yet promoted | `C_Static` alone | Upserted every dispatch until promoted | Never | One record each, for a round or more; promotion is capped at 8,192 a round (`common/components/component_static_settings.hpp:15`) |
-| Asleep | A dynamic body that has rested for a set number of ticks | Not designed (open question) | As static, flagged as a sleeper | Never; a mover that hits it wakes it | None |
+| Asleep | A dynamic body that has rested for a set number of ticks | An engine-owned sleep tag, by decision; its design is slice 9a | As static, flagged as a sleeper | Never; a mover that hits it wakes it | None |
 | Awake | Every other collider of a region that ticks every update | None; it is the default | Re-binned every dispatch | Every dispatch | p / S + s each |
-| Awake, cadence k | Colliders of a region that ticks every kth update | A class tag; nothing on master assigns one | Re-binned when its class is due | When due | 1 / k of the awake cost on average |
+| Awake, cadence k | Colliders of a region that ticks every kth update | A class tag taken from the collider's chunk; by decision the creation assigns a chunk's class, and nothing on master does yet | Re-binned when its class is due | When due | 1 / k of the awake cost on average |
 | No collision | Regions that skip collision | A class with no collision dispatch | Statics stay filed, or their partitions are dropped; movers are absent | Never | None |
 
 ### Static colliders
@@ -139,21 +147,26 @@ its adopt match names rows without `C_Settled`.
 
 ### Sleeping bodies and regions at a reduced cadence
 
-Both are unbuilt and undesigned. This fixes only what each must provide.
+Both are unbuilt. The owner decided their shape on 2026-12-09; this fixes
+what each must provide, and slices 9a and 10a design the rest.
 
 **Sleep.** A body that `COLLISION_RESPONSE` has rested (`resting_`,
 `CR:96-102`) still costs a mover every tick: gravity adds velocity and the
 response cancels it. Sleep must take it out of the awake tier until a mover's
-query hits its box, an entry it touches leaves, or code wakes it. Reusing
-`freeze` would give a sleeper the static matching policy, but the static
-contract says of `C_Static` that "The engine never infers it" (`SR:15-16`),
-and a frozen body is still matched by `ACCELERATION_3D`, which writes only
-velocity (`update/systems/system_acceleration.hpp:17`, `SR:958-964`).
+query hits its box, an entry it touches leaves, or code wakes it. By decision
+it is a tag of its own, which the engine adds and removes, with the matching
+policy the static tag has. `C_Static` is not reused: its contract says "The
+engine never infers it" (`SR:15-16`), and a frozen body is still matched by
+`ACCELERATION_3D`, which writes only velocity
+(`update/systems/system_acceleration.hpp:17`, `SR:958-964`), so the sleep
+policy must also exclude velocity writers. Slice 9a settles who may wake a
+sleeper, the full list of systems that exclude one, and whether sleep is
+saved.
 
 | Cadence | At cadence k |
 |---|---|
 | What master has | Cadence per system, not per region: `setSystemCadence` or a `kCadence` member skips the whole dispatch on off ticks, and `accumulatedDeltaTime` tells a throttled system how much time it covers (`engine/system/include/irreden/ir_system.hpp:766-810`). No tracked prefab system or creation sets one, and the integrators and the response read the fixed step (`update/systems/system_velocity.hpp:27`, `CR:267`) |
-| What a region class needs | A per-entity class as archetype membership, and one dispatch per class of each system in the motion chain. The scheduler cannot express that: it keeps one id per `SystemName` and rejects a system added to a pipeline twice (`engine/system/CLAUDE.md:83-86`, `:135-138`) |
+| What a region class needs | By decision the creation sets a class per world chunk through an engine API and the engine does not infer one, which keeps simulation rate separate from render visibility. An entity takes its chunk's class as archetype membership, and each system in the motion chain gets one dispatch per class. The scheduler cannot express that: it keeps one id per `SystemName` and rejects a system added to a pipeline twice (`engine/system/CLAUDE.md:83-86`, `:135-138`) |
 | The event sweep | Stays correct: it measures a collider's displacement since that collider was last swept (`NP:123-130`), so it covers k updates as one straight segment |
 | The response sweep | Must read the same interval as its integrator. It recovers its start from `velocity * dt` with the fixed step (`CR:141`, `:267`); both read `accumulatedDeltaTime`, or both keep the fixed step |
 | Time of impact | Is recorded in updates before the end of the dispatch, not as a fraction: a contact at fraction f of a class-k sweep has time -k(1 - f). Times of different classes are then comparable, and "earliest" is the smallest |
@@ -256,6 +269,13 @@ axes, discards it and does not track the axis
 (`engine/math/include/irreden/math/physics.hpp:56-80`). Slice 3 adds a
 sibling that returns both; the boolean form stays.
 
+**The response writes to it too.** By decision `COLLISION_RESPONSE` appends
+the contact it resolves, with the face it stopped on (`CR:210-230`), so a
+listener sees what it rests on without a second detector testing the same
+pair. The response runs after the contact consumers, so its records join the
+buffer of the next update and a listener reads them one update after the
+stop. How a pair that both systems report is merged is for slice 7's plan.
+
 **Where it lives.** A singleton component, `C_ContactBuffer`: world-scoped
 state belongs in a singleton (`.claude/rules/cpp-globals.md:39`), resolved
 once in `beginTick` (`.claude/rules/cpp-ecs-smells.md:31-37`).
@@ -276,7 +296,8 @@ compile unchanged and behave as before whenever a listener touches one
 collider. When it touches two, they see the earliest contact where master
 gives the last one written in archetype order (item 1 below). That is the
 behaviour change, and slice 4's trace cases pin the new rule. Slice 8 brings
-three more, each pinned by a named case:
+three more, each pinned by a named case; the owner accepted the first two on
+2026-12-09:
 
 | Change | Consequence that needs a case |
 |---|---|
@@ -407,15 +428,16 @@ joins `docs/agents/VALIDATION.md`.
 | A row can be touched inside p | `Velocity3D` `Avg(ms)` over its `Entities`: the floor for reading a row and writing a field | The build's `Avg(ms)` over its `rows=` |
 | Static rows cost nothing | With non-movers declared, `Entities` over `Calls` of `Velocity3D` equals the movers (a pose writer matches no static row, `engine/system/CLAUDE.md:48`), and that of `PropagateTransform` exceeds them only by the settling rounds | `rows=` of the build, the detection and the response, under keep rule 1 |
 
-**Keep rules for every conversion slice.** Each is a reading that can fail.
-If rule 2 fails while rules 1 and 3 pass, the largest passing cell is recorded
-as the supported awake-mover count, and the owner chooses among a smaller
-moving share, the cadence classes and the GPU step.
+**Keep rules for every conversion slice.** Rules 1, 3, 4 and 5 are readings
+that can fail the slice. Rule 2 is the soft target, by decision: its reading
+is recorded with the host it was taken on, and when it is over 1.0 ms the
+largest cell under it is recorded as the supported awake-mover count. The
+levers are then a smaller moving share, the cadence classes and the GPU step.
 
 | # | Cell | The slice is kept only if |
 |---|---|---|
 | 1 | 100,000 colliders, 10% moving, non-movers declared | The system's `rows=` is at most the movers plus the settling rows plus the static listeners touched, and its `pairs=` is at most 64 times the movers (a placeholder). The positive control is master's `COLLISION_RESPONSE` at 10,000 colliders with 10% moving (9 x 10^6 rejects a dispatch, against 9 x 10^8 at 100,000): it must fail, reading 10,000 rows for 1,000 movers, and slice 1 records that failing line |
-| 2 | The same cell | The upper bound of its `Avg(ms)` is at most 1.0 ms with the automatic worker count, on the reference host |
+| 2 | The same cell | Recorded, not gating: the upper bound of its `Avg(ms)` against the 1.0 ms soft target, with the automatic worker count, on the host the reading names |
 | 3 | 300,000 colliders, 10,000 moving | Its row is within 1.25 times the reading of rule 2. A row that grows with the static count fails |
 | 4 | Events: 1,000 colliders, all moving, all listening. Response: the demo's 2,000 bodies on 40 solids (`main_lua.cpp:12-13`) | Its row is at or under master's reading at the same cell |
 | 5 | Every cell | The `SCALE_STRESS` line, hash included, is identical with no workers and with the automatic count. Against the previous slice's recorded line it is identical, apart from `rows=` and `pairs=`, which rules 1 to 4 judge and which the conversion slices lower by design, except where that slice changes behaviour: slice 4 may move `hash=` only, in cells where a listener touches two colliders; slice 7 moves nothing; slice 8 may move `touching=` and `hash=` in cells where only movers listen, and must leave every all-listening cell identical to slice 4's |
@@ -507,10 +529,11 @@ updates `spatial/CLAUDE.md` or `update/CLAUDE.md` with what it changes.
 | 4 | The contact buffer on today's scan: `C_ContactBuffer` and its save row; `C_ContactEvent` gains its range and time; the scan no longer stops at a row's first overlap (the cost master already pays when pairs are emitted, `NP:300-304`), and the primary becomes the earliest; `normal_` is set from the face; `DISPATCH_LUA_OVERLAP` derives enter and exit from sorted pairs; `IRCollision.contacts` and the read-only event fields; `C_OverlapContactBatch` is deprecated | L, about 650 lines | 2, 3, and issues #5467 and #5545 (same file) | Unit tests: the trace's pair set and `entered_` are unchanged; its two-overlap case is edited to assert the earliest contact, and the PR names that as the behaviour change; new cases for time order, ties, and the order of three simultaneous Lua enters; `ctest -R 'LuaCollision\|Save'` passes with no existing case edited. Rules sweep: `fleet-rules-sweep --pattern 'C_OverlapContactBatch' --glob 'system_*.hpp' engine` exits 1. Instruction refs pass with the `## Deprecated` section `update/CLAUDE.md` gains |
 | 5 | The grid type: `IRPrefab::Spatial::ColliderGrid`, pooled partitions, levels, tail and chunk lists, sharing the cell key with `SpatialGrid` | M, about 450 lines | nothing | Unit tests: `ctest -R 'SpatialGrid\|SpatialIndexSystem'` 12 of 12 with no test edit; new cases equal a brute-force scan over 10,000 seeded boxes across chunk borders, with exact-touch, negative, oversize and straddling boxes, before and after a re-sort, each pair reported once; a repeated build and query grow no capacity. Header conventions clean |
 | 6 | `BUILD_COLLIDER_INDEX`: the index singleton, adopt, evict, the pre-destroy hook, `C_ColliderIndexed` and `C_ColliderMover` with their save rows, mover partitions, the tick stamps; no consumer yet | L, about 750 lines | 1, 5 | Unit tests: a collider is filed when it settles, leaves on thaw and on destroy, and is re-filed on resettle and after a later attachment; a mover's second dispatch carries its displacement; a second build in one update is a no-op and fails the registered-after-a-consumer assertion. Collider scaling: keep rules 1 to 3 for the build row. `ctest -R Save` passes with the new rows |
-| 7 | `COLLISION_RESPONSE` queries the index for its solids, with the row check | M, about 300 lines | 6 | Unit tests: `ctest -R CollisionResponse` passes with no existing case edited and no build system registered (the response builds the index itself), with its solids declared static and undeclared, and adds a 256-solid scene equal bit for bit to `resolveCollisionBody` over all solids (`CR:126-136`). Collider scaling: keep rules 1 to 5 for the response row |
+| 7 | `COLLISION_RESPONSE` queries the index for its solids, with the row check, and appends the contacts it resolves to the buffer | M, about 400 lines | 4, 6 | Unit tests: `ctest -R CollisionResponse` passes with no existing case edited and no build system registered (the response builds the index itself), with its solids declared static and undeclared, and adds a 256-solid scene equal bit for bit to `resolveCollisionBody` over all solids (`CR:126-136`), and a case in which a listening body that comes to rest reads that contact, with its face, on the following update. Collider scaling: keep rules 1 to 5 for the response row |
 | 8 | `COLLISION_NOTE_PLATFORM` queries the index across workers, groups contacts and writes each row's event; any collider can be hit; `COLLISION_EVENT_CLEAR` and the sweep fields on `C_ContactEvent` are deprecated | L, about 750 lines | 4, 6 | Unit tests: the trace passes with no job manager and with two workers; the three suites that still register `COLLISION_EVENT_CLEAR` pass unedited, and since none registers `BUILD_COLLIDER_INDEX` they also cover the self-build path; new cases for a launch body grounding on a collider without `C_ContactEvent`, a Lua enter for a pair with one listener, a fast non-listener meeting a thin listener, two static colliders not meeting, and an entity created after the build. The PR body lists the three behaviour changes. Collider scaling: keep rules 1 to 5 for the detection row, and 2, 3 and 5 for the dispatch row, which reads contact records and not colliders |
-| 9 | Sleep | M or L | 7, and the owner's answer on the signal | Unit tests: a body rests, sleeps, and wakes on a hit, on its support leaving and on a wake call; a sleeper gains no velocity. Collider scaling: a pile of 10,000 resting bodies reads `rows=0` after it sleeps |
-| 10a | Scheduler: one dispatch of a system per cadence class. Either several instances of one `SystemName`, which the name registry and the pipeline reject today, or a dispatcher that skips the archetype nodes of a class that is not due and reports that class's accumulated time | M, about 350 lines | the decision on who assigns classes | Unit tests: `ctest -R SystemCadence` passes unedited; new cases dispatch a class at cadence 4 on every fourth update, with four steps of accumulated time, beside a class at cadence 1 of the same system |
+| 9a | Sleep design note: the tag, who may wake a sleeper, every system that must exclude one (velocity writers among them), and whether sleep is saved | S | nothing | The note is merged with its validators named; Instruction refs pass |
+| 9b | Sleep | M or L | 7, 9a | Unit tests: a body rests, sleeps, and wakes on a hit, on its support leaving and on a wake call; a sleeper gains no velocity. Collider scaling: a pile of 10,000 resting bodies reads `rows=0` after it sleeps |
+| 10a | Scheduler: one dispatch of a system per cadence class. Either several instances of one `SystemName`, which the name registry and the pipeline reject today, or a dispatcher that skips the archetype nodes of a class that is not due and reports that class's accumulated time | M, about 350 lines | a short design note that picks one of the two shapes and fixes the API by which a creation sets a chunk's class | Unit tests: `ctest -R SystemCadence` passes unedited; new cases dispatch a class at cadence 4 on every fourth update, with four steps of accumulated time, beside a class at cadence 1 of the same system |
 | 10b | Cadence classes in collision: the class tag, per-class mover partitions and stamps, the response and its integrator on `accumulatedDeltaTime` | M, about 450 lines | 8, 10a | Unit tests: a body at cadence 4 lands on the face it lands on at cadence 1; a fast mover meets a slow one, and the earlier of their contacts is the primary. Collider scaling: a class at cadence 4 reads a quarter of its cadence-1 row |
 | 11 | Docs: the status of `docs/design/lua-world-space-neighbour-query.md:3-4` (says proposed; it shipped), of `docs/design/lua-physics-bindings.md:88-93` (names a retired component) and of `SR:3-4`; `engine/input/CLAUDE.md:121-124`, which says hover detection tests `C_HitboxRect` and `C_HitboxCircle` and no system reads them | S | issue #5467 (same design note) | Instruction size, Instruction refs |
 
@@ -542,7 +565,7 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 
 | Risk | What limits it |
 |---|---|
-| A target is wrong: a query costs more than 250 ns, or the speedup is under 5 (**unverified** until measured) | Slice 1 reads the speedup and the row floor on master before any index slice starts; keep rule 2 fails the slice that misses, and the supported count is recorded |
+| A target is wrong: a query costs more than 250 ns, or the speedup is under 5 (**unverified** until measured) | Slice 1 reads the speedup and the row floor on master before any index slice starts; keep rule 2 records a miss with the supported count, and rule 3 still fails a row that grows with the static count |
 | The mover count is not what bounds the cost: creations leave non-movers undeclared, so they are awake, and until slice 9 so is every resting body | Keep rule 1 reads `rows=`; the scale scene has declared and undeclared cells, so the cost of not declaring is on the table |
 | The index and the world disagree: an entry outlives a thaw, a raw write moves a settled collider, or something writes a transform between the build and a consumer | Adopt, evict and the hook are archetype-driven; the static audit asserts on a raw write nobody resettled (`common/CLAUDE.md:80-83`); the row check in assert builds; slice 6's cases |
 | Behaviour changes reach consumers silently: the primary, hits on colliders without events, no static-against-static contact, the one-tick delay | Each has a named trace case, and slices 4 and 8 list them in the PR body |
@@ -554,10 +577,6 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 
 | Question for the owner | What bears on it |
 |---|---|
-| **Is the 1.0 ms bar per update or per frame, and on which host?** | Per update, three updates a frame cost three times as much; per frame, the mover count falls to about 4,000 or the update count to one. S = 5 needs seven or eight hardware threads; the million-entity objective names a reference host for its own gates (`docs/design/objectives/million-entity-render.md:19`) |
-| **Sleep.** May the engine freeze a resting body, or does sleep need its own tag, and is a sleeper saved? | Reusing `C_Static` gives sleepers the matching policy and breaks the contract quoted above; a separate tag needs the policy written again and a save-inventory row. Velocity writers must exclude sleepers either way. Until this is answered every resting body is an awake mover |
-| **Who assigns a region's class, and how exact must a contact between classes be?** | Nothing on master assigns one, and the scheduler cannot dispatch one system per class; slice 10a names two shapes. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
+| **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | The tag is decided; slice 9a answers these. Until sleep lands every resting body is an awake mover |
+| **How exact must a contact between cadence classes be?** | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
 | **Removing the deprecated surface.** `C_OverlapContactBatch`, the sweep fields on `C_ContactEvent`, and `COLLISION_EVENT_CLEAR` | Each stays as a deprecated no-op until approved. `COLLISION_EVENT_CLEAR` is registered by the demo and three suites (`main.lua:58`) |
-| **Hits on colliders without `C_ContactEvent`, and no contact between two static colliders.** Are both acceptable? | The first makes 100,000 static colliders cost no event each, and changes what `RHYTHMIC_LAUNCH` can ground on and which pairs reach Lua. The alternative keeps master's rule and puts an event on every hittable collider. The second follows from never querying from a static collider |
-| **Does `COLLISION_RESPONSE` append its contacts to the buffer?** | It knows the face it stopped on (`CR:210-230`) and raises no event today. Appending would let a listener see what it rests on without a second detector |
-| **The point index.** | It has no tracked consumer; whether it stays is a question for the API removal rule, not for this document |
