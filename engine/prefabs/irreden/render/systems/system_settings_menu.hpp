@@ -217,7 +217,7 @@ template <> struct System<SETTINGS_MENU> {
         Row row;
         row.settingIndex_ = settingIndex;
         row.kind_ = setting.kind_;
-        row.lastValue_ = setting.get_ ? setting.get_() : 0.0f;
+        row.lastValue_ = IRPrefab::Settings::registry().get(static_cast<std::size_t>(settingIndex));
 
         switch (setting.kind_) {
         case IRComponents::SettingEntry::Kind::BOOL:
@@ -323,25 +323,14 @@ template <> struct System<SETTINGS_MENU> {
             // would overwrite the click that just happened.
             const float widgetValue = readWidget(row);
             if (differs(row.kind_, widgetValue, row.lastValue_)) {
-                // Both callbacks are invoked straight out of the registry, and
-                // what makes that safe is `settings_registry.hpp`'s contract:
-                // neither a getter nor a setter may register a setting, so
-                // `settings_` cannot reallocate under this loop. Copying the
-                // `std::function` out first would not buy the getter path the
-                // same protection anyway — `get_()` reads the object and
-                // *then* calls it, so a re-entrant registration destroys it
-                // mid-call either way. One rule for both, enforced at the
-                // registry.
-                if (settings[settingIndex].set_) {
-                    settings[settingIndex].set_(widgetValue);
-                }
+                IRPrefab::Settings::registry().set(settingIndex, widgetValue);
                 row.lastValue_ = widgetValue;
                 continue;
             }
             if (!settings[settingIndex].get_) {
                 continue;
             }
-            const float settingValue = settings[settingIndex].get_();
+            const float settingValue = IRPrefab::Settings::registry().get(settingIndex);
             if (differs(row.kind_, settingValue, row.lastValue_)) {
                 writeWidget(row, settingValue);
                 row.lastValue_ = settingValue;

@@ -286,6 +286,7 @@ add_executable(IrredenEngineTest
   script/lua_midi_note_spacing_test.cpp
   script/lua_widget_color_swatch_test.cpp
   script/lua_script_utils_test.cpp
+  script/lua_settings_test.cpp
   script/lua_standard_bindings_test.cpp
   script/lua_local_transform_lua_test.cpp
   script/lua_world_transform_lua_test.cpp
