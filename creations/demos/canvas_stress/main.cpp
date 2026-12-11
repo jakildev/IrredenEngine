@@ -891,14 +891,24 @@ void spawnOrbitShape(
     );
 }
 
-// One world-placed DETACHED unit for the interpenetration demo: a
-// per-entity canvas + private 10³ voxel cube, NO per-entity depth priority
-// (depthPriority_ = 0) so the demo isolates the per-TRIXEL carrier, optionally
-// tagged with a per-voxel priority tier. World-placed (not screen-locked) so the
-// composite depth-sorts it against the other unit on the shared trixelDistances.
+// One world-placed DETACHED unit for the two depth-priority carrier demos: a
+// per-entity canvas + private 10³ voxel cube. The two carriers stay separate
+// spec fields so each demo isolates exactly one of them:
+//   - voxelPriority_ — the per-TRIXEL carrier (`--only interpenetrate`): a
+//     non-zero tier goes through changeVoxelPriorityAll, so the stage-2 raster
+//     packs it into the entity-id carrier and f_trixel_to_framebuffer resolves
+//     tier = max(perEntityTier = 0, perTrixelTier = N).
+//   - depthPriority_ — the per-ENTITY foreground carrier (`--only orbitswap`):
+//     C_EntityCanvas::depthPriority_ pins the WHOLE canvas into the
+//     entity-foreground near band (depthPriorityMode_ = 1), so the composite
+//     resolves tier = max(perEntityTier = 1, perTrixelTier = 0) = 1. Deliberately
+//     NOT combined with changeVoxelPriorityAll.
+// World-placed (not screen-locked) so the composite depth-sorts the unit against
+// the other one on the shared trixelDistances. SEPARATE canvas per unit: both
+// carriers arbitrate ACROSS canvases at finalization, so two units on one canvas
+// would resolve at the canvas raster (atomicMin), upstream of the partition.
 //
-// `rotate` selects which re-voxelize fill path the per-trixel carrier must
-// survive:
+// `rotate_` selects which re-voxelize fill path the carrier must survive:
 //   - false — STATIC at identity: the fill runs MODE 0 (forward positions only),
 //     so the CPU per-frame Voxel-record (binding 6) upload carries `reserved`
 //     into the raster. This path always carried priority.
@@ -906,30 +916,42 @@ void spawnOrbitShape(
 //     `--no-spin` the fill runs the MODE 1 inverse resample, not the identity
 //     MODE 0 passthrough) plus continuous AutoSpin when spin is enabled. MODE 1
 //     authors the dest Voxel record GPU-side from the per-pool source grid, which
-//     now carries `reserved` — the gap this demo proves closed. Under
+//     carries `reserved` — so the per-trixel tier survives rotation. Under
 //     `--no-spin` the pose is deterministic, so `--depth-probe <overlap>` reads a
-//     stable `tier=N` for a headless gate; without that fix the rotated unit
-//     decodes `tier=0` and the nearer unit wins.
-void spawnPerTrixelDetachedUnit(
-    int index, vec3 worldPos, Color color, std::uint8_t priority, bool rotate
-) {
+//     stable tier for a headless gate. For the per-ENTITY carrier the pose is
+//     load-bearing for the GATE, not the carrier: a rotated 10³ cube's silhouette
+//     spans its larger ≈10√3 AABB, so the probe pixel stays inside it across the
+//     whole auto-screenshot camera-yaw suite (an axis-aligned cube shrinks off
+//     the pixel at off-cardinal shots, and the nearer world-tier unit would then
+//     win → tier 0).
+struct PriorityUnitSpec {
+    const char *canvasPrefix_;
+    int index_;
+    vec3 worldPos_;
+    Color color_;
+    std::uint8_t voxelPriority_ = 0;
+    int depthPriority_ = 0;
+    bool rotate_ = false;
+};
+
+void spawnPriorityDetachedUnit(const PriorityUnitSpec &spec) {
     constexpr ivec2 kCanvasSize{128, 128};
     constexpr ivec3 kPoolSize{20, 20, 20};
     constexpr ivec3 kCubeSize{10, 10, 10};
     C_EntityCanvas canvas = IRPrefab::EntityCanvas::createWithVoxelPool(
-        "interpenetrate_canvas_" + std::to_string(index),
+        spec.canvasPrefix_ + std::to_string(spec.index_),
         kCanvasSize,
         kPoolSize
     ); // world-placed (screenLocked=false default) ⇒ participates in shared depth
-    canvas.depthPriority_ = 0; // NO per-entity priority — isolate the per-trixel carrier
+    canvas.depthPriority_ = spec.depthPriority_; // per-ENTITY carrier (0 = none)
     const EntityId voxelSet = IREntity::createEntity(
         C_LocalTransform{vec3(0.0f)},
-        C_VoxelSetNew{kCubeSize, color, true, canvas.canvasEntity_}
+        C_VoxelSetNew{kCubeSize, spec.color_, true, canvas.canvasEntity_}
     );
-    if (priority != 0) {
-        IREntity::getComponent<C_VoxelSetNew>(voxelSet).changeVoxelPriorityAll(priority);
+    if (spec.voxelPriority_ != 0) {
+        IREntity::getComponent<C_VoxelSetNew>(voxelSet).changeVoxelPriorityAll(spec.voxelPriority_);
     }
-    if (rotate) {
+    if (spec.rotate_) {
         // Non-cardinal axis + a fixed initial angle so the canvas rotation is
         // non-identity even at spin rate 0 (`--no-spin`) — that forces the MODE 1
         // inverse-resample fill deterministically. AutoSpin then accumulates onto
@@ -938,7 +960,7 @@ void spawnPerTrixelDetachedUnit(
         constexpr vec3 kSpinAxis{0.4f, 1.0f, 0.2f};
         const vec4 fixedPose = IRMath::quatAxisAngle(kSpinAxis, 0.6f);
         IREntity::createEntity(
-            C_LocalTransform{worldPos, fixedPose},
+            C_LocalTransform{spec.worldPos_, fixedPose},
             C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
             C_AutoSpin{kSpinAxis, g_state.settings_.noSpin_ ? 0.0f : kDetachedSpinBaseRadPerFrame},
             canvas
@@ -946,7 +968,7 @@ void spawnPerTrixelDetachedUnit(
         return;
     }
     IREntity::createEntity(
-        C_LocalTransform{worldPos},
+        C_LocalTransform{spec.worldPos_},
         C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
         canvas
     );
@@ -1027,72 +1049,20 @@ void spawnSmallZoomRepro() {
 // (MODE 0). Default priority 0 ⇒ no override (near unit wins, world-placed depth).
 void spawnPerTrixelInterpenetration() {
     // Near unit — ordinary world-tier voxels (priority 0), static (MODE 0).
-    spawnPerTrixelDetachedUnit(0, vec3(0.0f, 0.0f, 0.0f), Color{80, 110, 235, 255}, 0, false);
+    spawnPriorityDetachedUnit(
+        {"interpenetrate_canvas_", 0, vec3(0.0f, 0.0f, 0.0f), Color{80, 110, 235, 255}}
+    );
     // Far unit — +6 along each axis (behind, ~same screen position), top voxel
     // tier, ROTATED so the carrier rides the MODE 1 fill.
-    spawnPerTrixelDetachedUnit(
+    spawnPriorityDetachedUnit({
+        "interpenetrate_canvas_",
         1,
         vec3(6.0f, 6.0f, 6.0f),
         Color{235, 80, 80, 255},
         static_cast<std::uint8_t>(IRRender::kDepthForegroundTierCount - 1),
-        true
-    );
-}
-
-// One world-placed DETACHED unit for the per-ENTITY priority-swap demo.
-// Mirrors spawnPerTrixelDetachedUnit but exercises the per-ENTITY foreground
-// carrier C_EntityCanvas::depthPriority_ instead of the per-trixel
-// carrier: a non-zero depthPriority_ pins the WHOLE canvas into the
-// entity-foreground near band (depthPriorityMode_ = 1), so f_trixel_to_framebuffer
-// resolves tier = max(perEntityTier = 1, perTrixelTier = 0) = 1 — the single
-// entity-fg tier. Deliberately does NOT call changeVoxelPriorityAll (that is the
-// per-trixel carrier → tier 2). SEPARATE canvas per unit: per-entity priority
-// arbitrates ACROSS canvases at finalization, so two units on one canvas would
-// resolve at the canvas raster (atomicMin), upstream of the partition.
-//
-// `rotate` gives the unit a FIXED non-cardinal initial pose (+ continuous AutoSpin
-// when spin is enabled), mirroring the interpenetrate far unit. The pose is
-// load-bearing for the GATE, not the carrier: a rotated 10³ cube's silhouette
-// spans its larger ≈10√3 AABB, so the probe pixel stays inside it across the whole
-// auto-screenshot camera-yaw suite (an axis-aligned cube shrinks off the pixel at
-// off-cardinal shots, and the nearer world-tier unit would then win → tier 0).
-// The per-ENTITY carrier itself is pose-independent (it lives on the canvas, read
-// by the composite each frame regardless of the re-voxelize fill mode).
-void spawnPerEntityPriorityUnit(
-    int index, vec3 worldPos, Color color, int depthPriority, bool rotate
-) {
-    constexpr ivec2 kCanvasSize{128, 128};
-    constexpr ivec3 kPoolSize{20, 20, 20};
-    constexpr ivec3 kCubeSize{10, 10, 10};
-    C_EntityCanvas canvas = IRPrefab::EntityCanvas::createWithVoxelPool(
-        "orbitswap_canvas_" + std::to_string(index),
-        kCanvasSize,
-        kPoolSize
-    ); // world-placed (screenLocked=false default) ⇒ shared depth contest
-    canvas.depthPriority_ = depthPriority; // per-ENTITY foreground carrier
-    IREntity::createEntity(
-        C_LocalTransform{vec3(0.0f)},
-        C_VoxelSetNew{kCubeSize, color, true, canvas.canvasEntity_}
-    );
-    if (rotate) {
-        // Non-cardinal axis + fixed initial angle so the silhouette is the wider
-        // rotated AABB even under --no-spin; AutoSpin then tumbles it for the
-        // visual (mirrors spawnPerTrixelDetachedUnit's rotated far unit).
-        constexpr vec3 kSpinAxis{0.4f, 1.0f, 0.2f};
-        const vec4 fixedPose = IRMath::quatAxisAngle(kSpinAxis, 0.6f);
-        IREntity::createEntity(
-            C_LocalTransform{worldPos, fixedPose},
-            C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
-            C_AutoSpin{kSpinAxis, g_state.settings_.noSpin_ ? 0.0f : kDetachedSpinBaseRadPerFrame},
-            canvas
-        );
-        return;
-    }
-    IREntity::createEntity(
-        C_LocalTransform{worldPos},
-        C_RotationMode{RotationMode::DETACHED_REVOXELIZE},
-        canvas
-    );
+        0,
+        true,
+    });
 }
 
 // Angular-impulse demo (`--only impulse`): the same carved L-prism on both
@@ -1148,11 +1118,15 @@ void spawnImpulseSolids() {
 void spawnPerEntityPrioritySwap() {
     // Near unit — ordinary world-tier voxels (priority 0), static (identity),
     // occludes by true depth.
-    spawnPerEntityPriorityUnit(0, vec3(0.0f, 0.0f, 0.0f), Color{80, 110, 235, 255}, 0, false);
+    spawnPriorityDetachedUnit(
+        {"orbitswap_canvas_", 0, vec3(0.0f, 0.0f, 0.0f), Color{80, 110, 235, 255}}
+    );
     // Far unit — +6 along each axis (behind, ~same screen position), entity-fg
     // priority so it wins the composite contest at tier 1. ROTATED so its wider
     // silhouette keeps the probe pixel on it across the whole camera-yaw suite.
-    spawnPerEntityPriorityUnit(1, vec3(6.0f, 6.0f, 6.0f), Color{235, 80, 80, 255}, 1, true);
+    spawnPriorityDetachedUnit(
+        {"orbitswap_canvas_", 1, vec3(6.0f, 6.0f, 6.0f), Color{235, 80, 80, 255}, 0, 1, true}
+    );
 }
 
 // ── Composite entities ──────────────────────────────────────────────
@@ -3504,7 +3478,9 @@ void initEntities() {
     }
 
     if ((g_state.settings_.onlyGroups_ & kGroupShadowReceiver) != 0u) {
-        spawnPerTrixelDetachedUnit(100, vec3(0.0f), Color{80, 120, 240, 255}, 0, false);
+        spawnPriorityDetachedUnit(
+            {"interpenetrate_canvas_", 100, vec3(0.0f), Color{80, 120, 240, 255}}
+        );
     }
     if ((g_state.settings_.onlyGroups_ & kGroupShadowCaster) != 0u) {
         IREntity::createEntity(
