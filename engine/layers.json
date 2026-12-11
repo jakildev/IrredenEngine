@@ -1,0 +1,12 @@
+{"layers": [
+  {"name": "foundation", "ordered": true, "modules": ["engine/platform", "engine/profile", "engine/utility", "engine/math", "engine/common"]},
+  {"name": "kernel", "ordered": true, "modules": ["engine/time", "engine/job", "engine/asset", "engine/catalog", "engine/entity", "engine/system"]},
+  {"name": "service", "ordered": true, "modules": ["engine/window", "engine/input", "engine/audio", "engine/render", "engine/video", "engine/command", "engine/world:chunks"]},
+  {"name": "prefab", "ordered": false, "modules": ["engine/prefabs/irreden/*"]},
+  {"name": "composition", "ordered": false, "modules": ["engine/script", "engine/world", "engine", "glue"]},
+  {"name": "app", "ordered": false, "modules": ["creations/**", "test", "tools", "engine/tools"]}],
+ "overrides": [
+  {"module": "glue", "contains": "kHasLuaBinding", "globs": ["engine/prefabs/irreden/*/components/component_*_lua.hpp"]},
+  {"module": "glue", "contains": "SaveSerialize", "globs": ["engine/prefabs/irreden/*/save_serializers_*.hpp", "engine/prefabs/irreden/voxel/voxel_set_serialize.hpp"]},
+  {"module": "glue", "globs": ["engine/prefabs/irreden/render/lua_sprite_namespace.hpp"]},
+  {"module": "engine/world:chunks", "globs": ["engine/world/**/chunk_*", "engine/world/**/field_chunk_persistence.*"]}]}
