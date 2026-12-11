@@ -23,6 +23,7 @@
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
+#include <irreden/math/sdf.hpp>
 #include "common/allocation_counter.hpp"
 
 #include <cstring>

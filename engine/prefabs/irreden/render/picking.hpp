@@ -48,6 +48,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/render/components/component_fog_ghost.hpp>

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "../../creations/editors/voxel_editor/editor_lua_host.hpp"
+#include <irreden/math/sdf.hpp>
 
 #include <bit>
 #include <filesystem>

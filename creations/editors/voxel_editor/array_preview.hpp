@@ -6,6 +6,7 @@
 
 #include <irreden/render/depth_tested_primitives.hpp>
 #include <irreden/voxel/sdf_bake.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <array>
 #include <span>

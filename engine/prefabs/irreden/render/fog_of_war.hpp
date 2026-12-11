@@ -11,6 +11,7 @@
 #include <irreden/ir_job.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/common/static_residents.hpp>
