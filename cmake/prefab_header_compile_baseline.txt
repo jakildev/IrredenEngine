@@ -2,7 +2,6 @@
 engine/prefabs/irreden/audio/entities/entity_midi_message_out.hpp
 engine/prefabs/irreden/audio/entities/entity_midi_sequence_animated.hpp
 engine/prefabs/irreden/audio/systems/system_audio_device_manager.hpp
-engine/prefabs/irreden/demo/entities/entity_example.hpp
 engine/prefabs/irreden/render/commands/command_set_trixel_color.hpp
 engine/prefabs/irreden/render/components/component_color_hsva.hpp
 engine/prefabs/irreden/render/components/component_triangles_only_set.hpp
