@@ -427,6 +427,13 @@ def trigger_gaps(text, names):
     return sorted(declared - listed), sorted(listed - declared)
 
 
+def pattern_names(names):
+    """Workflow names holding a character GitHub's filter patterns give a
+    meaning to. `workflows:` entries are patterns, so such a name matches
+    something else or does not compile."""
+    return sorted(name for name in names.values() if name and re.search(r"[*+?!\[\]\\]", name))
+
+
 class TriggerList(unittest.TestCase):
     def setUp(self):
         self.text = WORKFLOW.read_text(encoding="utf-8")
@@ -453,6 +460,13 @@ class TriggerList(unittest.TestCase):
 
     def test_trigger_is_completion_only(self):
         self.assertRegex(self.text, r"(?m)^    types: \[completed\]$")
+
+    def test_no_workflow_name_is_a_filter_pattern(self):
+        self.assertEqual(pattern_names(self.names), [])
+
+    def test_a_pattern_name_is_reported(self):
+        names = dict(self.names, **{"a.yml": "C++ Portability", "b.yml": "Build [nightly]"})
+        self.assertEqual(pattern_names(names), ["Build [nightly]", "C++ Portability"])
 
 
 def top_level_block(text, key):

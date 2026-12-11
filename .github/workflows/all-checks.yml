@@ -12,7 +12,11 @@ name: All Checks
 #
 # Triggered by the completion of every other workflow, listed by `name:`. The
 # suite derives the names from the workflow files and fails when this list
-# misses one or names one that does not exist. `workflow_run` is used because
+# misses one or names one that does not exist. GitHub reads each entry as a
+# filter pattern (`*`, `+`, `?`, `!` and `[` are operators), and an entry it
+# cannot compile fails every run of this workflow at startup with no job and
+# no log, so the suite also fails on a workflow name that holds one.
+# `workflow_run` is used because
 # GitHub does not start workflows from check events its own Actions token
 # created; a `workflow_run` workflow runs the default branch's copy of this file.
 #
@@ -26,8 +30,9 @@ on:
   workflow_run:
     workflows:
       - Auto re-review on push to approved PR
-      - C++ Portability
       - Comment Refs
+      - Cpp Portability
+      - Dependency Pins
       - Duplicate Functions
       - Engine Tests
       - Fleet Tests
