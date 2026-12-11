@@ -9,12 +9,6 @@ add_library(IrredenEngineAudio STATIC
     src/synthetic_capture_source.cpp
 )
 
-target_compile_options(
-    IrredenEngineAudio
-    PUBLIC
-    -O3
-)
-
 # RtAudio
 set(RTAUDIO_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(RTAUDIO_BUILD_MODULES OFF CACHE BOOL "" FORCE)

@@ -92,12 +92,37 @@ elseif(NOT _irDebugInfo STREQUAL "FULL")
     message(FATAL_ERROR "IRREDEN_DEBUG_INFO must be FULL or LINES (got '${IRREDEN_DEBUG_INFO}')")
 endif()
 
+# Optimisation level of first-party code (engine, creations, tests) in Debug
+# builds. Debug keeps asserts, logging and debug info on; the optimiser keeps
+# demos, tests and the perf gate close to Release speed. The perf-gate
+# baselines are measured at this default, so changing it moves every cell.
+# Configure with -DIRREDEN_DEBUG_OPT=-O0 (or -Og) to get local variables back
+# for stepping in a debugger. MSVC Debug takes no flag: /O2 cannot combine
+# with /RTC1.
+set(_irDebugOptLevels -O0 -Og -O1 -O2 -O3)
+set(IRREDEN_DEBUG_OPT -O3 CACHE STRING "Debug-build optimisation flag for first-party code (-O0, -Og, -O1, -O2 or -O3)")
+set_property(CACHE IRREDEN_DEBUG_OPT PROPERTY STRINGS ${_irDebugOptLevels})
+if(NOT IRREDEN_DEBUG_OPT IN_LIST _irDebugOptLevels)
+    message(FATAL_ERROR "IRREDEN_DEBUG_OPT must be -O0, -Og, -O1, -O2 or -O3 (got '${IRREDEN_DEBUG_OPT}')")
+endif()
+# An INTERFACE target rather than add_compile_options, so FetchContent
+# dependencies and standalone tools keep the toolchain's Debug flags.
+# IrredenEngineMath and IrredenEngineProfile link it, and every first-party
+# target links one of them; a target that reaches neither compiles unoptimised
+# in Debug.
+add_library(IrredenEngineDebugOptimization INTERFACE)
+if(NOT MSVC)
+    target_compile_options(IrredenEngineDebugOptimization INTERFACE $<$<CONFIG:Debug>:${IRREDEN_DEBUG_OPT}>)
+endif()
+
 include(cmake/ir_functions.cmake)
 include(cmake/ir_quality_tools.cmake)
 
 include_directories(${PROJECT_SOURCE_DIR}/engine/prefabs)
 
 add_subdirectory(${PROJECT_SOURCE_DIR}/engine)
+target_link_libraries(IrredenEngineMath PUBLIC IrredenEngineDebugOptimization)
+target_link_libraries(IrredenEngineProfile PUBLIC IrredenEngineDebugOptimization)
 
 # Lua → C++ codegen tool used by creations and tests via irreden_lua_codegen().
 # Added after engine/ so the lua + sol2 targets are already declared.

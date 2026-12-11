@@ -11,12 +11,6 @@ add_library(IrredenEngineAsset STATIC
     src/key_value_store.cpp
 )
 
-target_compile_options(
-    IrredenEngineAsset
-    PUBLIC
-    -O3
-)
-
 target_link_libraries(
     IrredenEngineAsset
     PUBLIC

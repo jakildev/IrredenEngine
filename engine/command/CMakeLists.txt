@@ -6,12 +6,6 @@ add_library(IrredenEngineCommand STATIC
     src/keymap_store.cpp
 )
 
-target_compile_options(
-    IrredenEngineCommand
-    PUBLIC
-    -O3
-)
-
 target_include_directories(
     IrredenEngineCommand PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

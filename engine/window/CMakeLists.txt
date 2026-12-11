@@ -56,12 +56,6 @@ add_library(IrredenEngineWindow STATIC
 )
 IrredenEngine_setGraphicsBackendCompileDefinitions(IrredenEngineWindow)
 
-target_compile_options(
-    IrredenEngineWindow
-    PUBLIC
-    -O3
-)
-
 target_link_libraries(
     IrredenEngineWindow PUBLIC
     IrredenEngineProfile

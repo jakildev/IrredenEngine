@@ -33,12 +33,6 @@ add_library(IrredenEngineVideo STATIC
 )
 IrredenEngine_setGraphicsBackendCompileDefinitions(IrredenEngineVideo)
 
-target_compile_options(
-    IrredenEngineVideo
-    PUBLIC
-    -O3
-)
-
 target_link_libraries(
     IrredenEngineVideo PUBLIC
     IrredenEngineProfile

@@ -2,12 +2,6 @@ add_library(IrredenEngineUtility STATIC
     src/ir_utility.cpp
 )
 
-target_compile_options(
-    IrredenEngineUtility
-    PUBLIC
-    -O3
-)
-
 target_link_libraries(
     IrredenEngineUtility
     PUBLIC

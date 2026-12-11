@@ -204,8 +204,8 @@ nothing.
 ## What each arm means on this host
 
 - **Debug is optimised first-party code over unoptimised dependencies.**
-  `engine/CMakeLists.txt` has `target_compile_options(IrredenEngine PUBLIC -O3)`
-  with no configuration guard, so in the `macos-debug` tree the 284 engine and
+  The root `CMakeLists.txt` compiles first-party code at `IRREDEN_DEBUG_OPT`
+  (default `-O3`) in Debug, so in the `macos-debug` tree the 284 engine and
   creation translation units compile `-g -O3`; the other 284 (every third-party
   dependency, the job system, logger and profiler among them, plus the
   standalone tools) get no `-O` flag. In `macos-release` all 568 get

@@ -2,12 +2,6 @@ add_library(IrredenEngineMath STATIC
     src/ir_math.cpp
 )
 
-target_compile_options(
-    IrredenEngineMath
-    PUBLIC
-    -O3
-)
-
 # GLM
 FetchContent_Declare(
     glm
