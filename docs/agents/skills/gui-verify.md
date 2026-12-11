@@ -26,9 +26,9 @@ points here and answers the delta keys below
 The creation opts into the P3 assertion tables:
 
 1. Include `engine/prefabs/irreden/render/gui_test_assertions.hpp`.
-2. Populate `g_shotAssertions[i]` for the shots under test.
+2. Populate `g_editor.shotAssertions_[i]` for the shots under test.
 3. Call `IRVideo::createGuiTestSystem(cfg)` in `initSystems()`, guarded by
-   `if (g_autoWarmupFrames > 0)` so the harness runs only in screenshot
+   `if (IREngine::args().autoScreenshotWarmupFrames() > 0)` so the harness runs only in screenshot
    mode (`creations/editors/voxel_editor/main.cpp` is the worked example).
 
 The binary then emits one line per assertion per assertion-shot:
@@ -115,7 +115,7 @@ silence a real collision.
 
 1. Add GUI-test and pick-test shot entries to the shot table in `main.cpp`
    (voxel editor shots 4–5 are the example).
-2. Populate `g_shotAssertions[<shot_index>]` from the `IRPrefab::GuiTest`
+2. Populate `g_editor.shotAssertions_[<shot_index>]` from the `IRPrefab::GuiTest`
    factory functions.
 3. `python3 <runner> <target> --no-build`, then run again to confirm the
    result is stable.

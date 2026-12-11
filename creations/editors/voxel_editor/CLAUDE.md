@@ -113,7 +113,7 @@ chooses raw mouse points from displayed albedo/normal pixels at seven angles, in
   the part's extent (1.9 holds on an even extent, 2.14 on an odd one).
 - A voxel part's extent is its `C_VoxelSetNew::size_`, saved as its `.vxs`
   bounds; the manifest carries no size. An edit path sizes from the set it
-  edits, never from `g_editableSceneSize`. The loft tool is the exception: its
+  edits, never from `g_editor.editableSceneSize_`. Loft is the exception: its
   masks are scene-sized, so it refuses a part of any other extent.
 - New voxel parts use `EntityAnchor::CENTER`; an adopted single asset keeps its original anchor. NEW PART preserves that asset as the first part; multi-frame, layered, or rigged documents refuse conversion without mutation.
 - A new part's translation is the middle of its box and the point it turns about. The
