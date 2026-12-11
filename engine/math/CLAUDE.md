@@ -187,6 +187,8 @@ here. Locked contract for all of them:
 
 - **Easing is a required leaf include.** Include
   `irreden/math/easing_functions.hpp` directly; `ir_math.hpp` does not export it.
+- **Squared EDT is a required leaf include.** Include `irreden/math/edt.hpp`
+  directly; `ir_math.hpp` does not export it.
 - **Don't mix 3D and iso coordinates without a helper.** Raw arithmetic on
   `vec3` and `vec2` iso positions is a common bug — always use the named
   conversion.
