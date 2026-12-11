@@ -143,7 +143,6 @@ class SpatialGrid {
             static_cast<int>(IRMath::floor(p.z / m_cellSize))
         );
     }
-
 };
 
 } // namespace IRPrefab::Spatial
