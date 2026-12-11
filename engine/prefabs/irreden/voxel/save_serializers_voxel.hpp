@@ -16,6 +16,7 @@
 #include <irreden/world/save_migration.hpp>
 #include <irreden/world/save_serialize.hpp>
 #include <irreden/world/save_serialize_common.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/asset/binary_io.hpp>
 

@@ -5,6 +5,7 @@
 #include <irreden/world/save_serialize_common.hpp>
 #include <irreden/world/save_trait.hpp>
 #include <irreden/world/world_snapshot.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/audio/save_serializers_audio.hpp>
 #include <irreden/common/save_serializers_common.hpp>

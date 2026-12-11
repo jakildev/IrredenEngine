@@ -7,6 +7,7 @@
 #include <irreden/utility/file_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/system/system_manager.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <chrono>
 #include <filesystem>

@@ -1,6 +1,7 @@
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/asset/json_sidecar.hpp>
 #include <irreden/asset/math_binary_io.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/ir_profile.hpp>
 
