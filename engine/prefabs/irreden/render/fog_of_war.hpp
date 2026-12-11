@@ -1067,6 +1067,45 @@ inline float evalReveal(
     );
 }
 
+/// One frame's reveal snapshot and the BODY verdict on it, shared by
+/// FOG_REVEAL_EVAL and FOG_REVEAL_EVAL_GHOST. The systems derive from it, so
+/// tests seed these members by name on the system object.
+struct RevealFrameSnapshot {
+    // Grid taps for the verdict. Null with `fogAttached_` set is the
+    // circle-only verdict over `observers_` + `los_` a test seeded.
+    const IRComponents::C_CanvasFogOfWar *fog_ = nullptr;
+    IRComponents::FrameDataFogObservers observers_{};
+    IRComponents::FogLosColumnField los_{};
+    LosHardRouteCache losRoutes_;
+    bool fogAttached_ = false;
+
+    /// Selects this frame's snapshot from @p fog (null: no fog attached, an
+    /// empty snapshot) and binds the hard-gated routes to it.
+    void begin(const IRComponents::C_CanvasFogOfWar *fog) {
+        fog_ = fog;
+        fogAttached_ = fog != nullptr;
+        if (fog != nullptr) {
+            selectRevealSnapshot(*fog, observers_, los_);
+        } else {
+            observers_ = {};
+            los_ = {};
+        }
+        losRoutes_.begin(observers_, los_);
+    }
+
+    /// The ground-anchor verdict: fully revealed with no fog attached, else
+    /// the grid term when a fog component is set, else the circle term.
+    float verdict(IRMath::vec3 worldPosition, std::uint32_t channels) {
+        if (!fogAttached_) {
+            return 1.0f;
+        }
+        if (fog_ != nullptr) {
+            return evalReveal(*fog_, observers_, los_, losRoutes_, worldPosition, channels);
+        }
+        return evalVisionReveal(observers_, los_, losRoutes_, worldPosition, channels);
+    }
+};
+
 /// The BODY verdict at @p worldPosition against @p fog, on the snapshot the
 /// reveal systems read. Serial: selects that snapshot per call and reads the
 /// grid term through the loading `getCell`.
