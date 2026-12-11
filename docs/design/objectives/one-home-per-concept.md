@@ -38,8 +38,8 @@ A cleanup without a ratchet regrows; this objective is the ratchets.
 - [ ] Third-party pins have one manifest, and a lint fails a pin that breaks
   the written policy or a dependency page that disagrees with CMake. Today
   pins sit in eleven CMake files behind four fetch mechanisms.
-- [ ] A duplicate-definition check runs in CI with a baseline that only
-  shrinks. Today none exists.
+- [x] A duplicate-definition check runs in CI with a baseline that only
+  shrinks.
 - [ ] One build description is tracked. Today thirteen Bazel files describe
   a second build that nothing uses.
 

@@ -27,6 +27,7 @@ on:
     workflows:
       - Auto re-review on push to approved PR
       - Comment Refs
+      - Duplicate Functions
       - Engine Tests
       - Fleet Tests
       - Format Check
