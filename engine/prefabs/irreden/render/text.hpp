@@ -534,11 +534,21 @@ inline bool queueResolved(
         if (codepoint == U'\n') {
             continue;
         }
+        bool known = false;
+        for (const NativeFace::Strike &entry : spec.native_.chain_) {
+            const auto &existingStrike = *entry.strike_;
+            if (existingStrike.glyph(codepoint) != nullptr) {
+                known = true;
+                break;
+            }
+        }
         const ResolvedNativeGlyph resolved = resolveGlyph(spec.native_, codepoint);
+        const bool appended =
+            !known && resolved.glyph_ != nullptr && resolved.glyph_->codepoint_ == codepoint;
         if (resolved.glyph_ != nullptr && resolved.glyph_->width_ > 0 &&
             resolved.glyph_->height_ > 0 &&
             fonts.atlas_.find({resolved.strikeId_, resolved.glyph_->codepoint_}) == nullptr &&
-            resolved.strikeId_ < fonts.residentStrikes_.size()) {
+            appended && resolved.strikeId_ < fonts.residentStrikes_.size()) {
             fonts.residentStrikes_[resolved.strikeId_] = 0;
         }
     }

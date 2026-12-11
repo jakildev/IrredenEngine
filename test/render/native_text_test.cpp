@@ -122,8 +122,8 @@ TEST_F(NativeTextTest, ReplacedFontKeepsItsIdAndAtlasFootprint) {
             IRMath::IRColors::kWhite
         );
     };
-    const std::uint32_t strikeId = IRPrefab::Text::detail::firstStrikeId(m_fonts, preview);
     const auto slots = [&] {
+        const std::uint32_t strikeId = m_fonts.families_[preview - 1].strikes_[0].atlasId_;
         std::vector<std::array<int, 3>> occupied;
         for (const auto &glyph : edited.glyphs_) {
             if (const auto *region = m_fonts.atlas_.find({strikeId, glyph.codepoint_})) {
@@ -150,7 +150,10 @@ TEST_F(NativeTextTest, ReplacedFontKeepsItsIdAndAtlasFootprint) {
             preview,
             {.name_ = "preview", .strikes_ = {edited}}
         );
-        EXPECT_EQ(m_fonts.atlas_.find({strikeId, U'A'}), nullptr);
+        EXPECT_EQ(
+            m_fonts.atlas_.find({m_fonts.families_[preview - 1].strikes_[0].atlasId_, U'A'}),
+            nullptr
+        );
         ASSERT_TRUE(queuePreview());
         EXPECT_EQ(slots(), firstSlots);
     }
@@ -165,9 +168,7 @@ TEST_F(NativeTextTest, ReplacedFontKeepsItsIdAndAtlasFootprint) {
 TEST_F(NativeTextTest, ReplaceRejectsQueuedDirectAndFallbackReferencesUntilFrameReset) {
     const IRRender::FontFamily replacement = m_fonts.families_[0];
     ASSERT_TRUE(queue("A"));
-    EXPECT_THROW(
-        IRPrefab::Text::detail::replaceFont(m_fonts, 1, replacement), std::runtime_error
-    );
+    EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 1, replacement), std::runtime_error);
 
     IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
     const auto primaryStrike = std::find_if(
@@ -178,9 +179,11 @@ TEST_F(NativeTextTest, ReplaceRejectsQueuedDirectAndFallbackReferencesUntilFrame
     ASSERT_NE(primaryStrike, m_fonts.families_[0].strikes_.end());
     IRRender::FontStrike primary = *primaryStrike;
     primary.glyphs_.erase(
-        std::remove_if(primary.glyphs_.begin(), primary.glyphs_.end(), [](const auto &glyph) {
-            return glyph.codepoint_ == U'\u2192';
-        }),
+        std::remove_if(
+            primary.glyphs_.begin(),
+            primary.glyphs_.end(),
+            [](const auto &glyph) { return glyph.codepoint_ == U'\u2192'; }
+        ),
         primary.glyphs_.end()
     );
     primary.glyphMap_.clear();
@@ -191,17 +194,17 @@ TEST_F(NativeTextTest, ReplaceRejectsQueuedDirectAndFallbackReferencesUntilFrame
         m_fonts,
         {.name_ = "primary", .strikes_ = {std::move(primary)}, .fallbackFonts_ = {1}}
     );
-    ASSERT_TRUE(IRPrefab::Text::detail::queueNative(
-        *m_queue,
-        m_fonts,
-        "\xe2\x86\x92",
-        {10, 20},
-        {.font_ = primaryId, .sizePx_ = 12},
-        IRMath::IRColors::kWhite
-    ));
-    EXPECT_THROW(
-        IRPrefab::Text::detail::replaceFont(m_fonts, 1, replacement), std::runtime_error
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueNative(
+            *m_queue,
+            m_fonts,
+            "\xe2\x86\x92",
+            {10, 20},
+            {.font_ = primaryId, .sizePx_ = 12},
+            IRMath::IRColors::kWhite
+        )
     );
+    EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 1, replacement), std::runtime_error);
 
     IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
     EXPECT_NO_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 1, replacement));

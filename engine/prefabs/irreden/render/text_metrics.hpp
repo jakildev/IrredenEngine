@@ -96,7 +96,8 @@ inline NativeTextLayout nativeLayout(std::string_view text, const TextSpec &spec
         nativeWrapPx(spec),
         [&](char32_t codepoint) {
             for (const NativeFace::Strike &entry : spec.native_.chain_) {
-                if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint); glyph != nullptr) {
+                if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint);
+                    glyph != nullptr) {
                     return ResolvedNativeGlyph{entry.strike_, glyph, entry.strikeId_};
                 }
             }
@@ -109,7 +110,9 @@ inline NativeTextLayout nativeLayout(std::string_view text, const TextSpec &spec
             }
             const NativeFace::Strike &primary = spec.native_.chain_.front();
             return ResolvedNativeGlyph{
-                primary.strike_, &primary.strike_->missingGlyph(), primary.strikeId_
+                primary.strike_,
+                &primary.strike_->missingGlyph(),
+                primary.strikeId_
             };
         },
         [](auto &&...) {}
@@ -235,7 +238,9 @@ inline int caretOffset(std::string_view text, std::size_t byteIndex, const TextS
                         if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint);
                             glyph != nullptr) {
                             return detail::ResolvedNativeGlyph{
-                                entry.strike_, glyph, entry.strikeId_
+                                entry.strike_,
+                                glyph,
+                                entry.strikeId_
                             };
                         }
                     }
@@ -248,7 +253,9 @@ inline int caretOffset(std::string_view text, std::size_t byteIndex, const TextS
                     }
                     const NativeFace::Strike &primary = spec.native_.chain_.front();
                     return detail::ResolvedNativeGlyph{
-                        primary.strike_, &primary.strike_->missingGlyph(), primary.strikeId_
+                        primary.strike_,
+                        &primary.strike_->missingGlyph(),
+                        primary.strikeId_
                     };
                 }
             ) - detail::nativeLayout(text, spec).bounds_.pos_.x,
