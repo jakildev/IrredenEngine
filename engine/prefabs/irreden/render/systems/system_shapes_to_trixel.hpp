@@ -275,7 +275,9 @@ template <> struct System<SHAPES_TO_TRIXEL> {
         IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
         auto texOpt = IREntity::getComponentOptional<C_TriangleCanvasTextures>(mainCanvas);
         if (texOpt.has_value()) {
+            C_CullViewport &cull = IRRender::cullViewportSingleton();
             IRRender::updateCullViewport(
+                cull,
                 IRRender::getEffectiveCameraIso(),
                 IRRender::getCameraZoom(),
                 IRPrefab::CanvasCoverage::logicalSize(mainCanvas, texOpt.value()->size_)
@@ -290,7 +292,11 @@ template <> struct System<SHAPES_TO_TRIXEL> {
             // resolution is gated on the shadow flag so a disabled-
             // shadow creation skips the C_LightSource archetype scan.
             const auto shadowFeeder = IRPrefab::SunShadow::frameShadowFeederParams();
-            cullBounds_ = IRPrefab::SunShadow::shadowFeederCullViewport(kMargin, shadowFeeder);
+            cullBounds_ = IRPrefab::SunShadow::shadowFeederCullViewport(
+                kMargin,
+                shadowFeeder,
+                cull.viewport_
+            );
         } else {
             cullBounds_.reset();
         }
@@ -617,6 +623,7 @@ template <> struct System<SHAPES_TO_TRIXEL> {
     }
 
     static SystemId create() {
+        IRRender::ensureCullViewportSingleton();
         IRRender::createNamedResource<ShaderProgram>(
             "ShapesToTrixelDepthProgram",
             std::vector{ShaderStage{IRRender::kFileCompShapesToTrixelDepth, ShaderType::COMPUTE}}

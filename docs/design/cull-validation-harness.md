@@ -7,8 +7,9 @@ phase 1 of the camera-yaw cull epic (#1437); the closed-form cull rewrite
 
 ## What "freeze the cull, then free-fly" means
 
-The render cull viewport is shared state: `IRRender::CullViewportState`
-(`engine/prefabs/irreden/render/cull_viewport_state.hpp`). Each frame
+The render cull viewport is world-scoped state: `IRRender::CullViewportState`,
+held on the `IRComponents::C_CullViewport` singleton and reached through the
+accessors in `engine/prefabs/irreden/render/cull_viewport_state.hpp`. Each frame
 `VOXEL_TO_TRIXEL_STAGE_1` calls `updateCullViewport(liveCameraIso, liveZoom,
 canvasSize)`, which tracks the live camera **unless the cull is frozen**, in
 which case it pins the viewport at the pose captured on the freeze transition.
@@ -16,8 +17,8 @@ Both the CPU chunk-visibility mask and the GPU `cullIsoMin/Max` bounds derive
 from `getCullViewport()` (via `IRPrefab::SunShadow::shadowFeederCullViewport`),
 so freezing pins the entire cull gate while the camera keeps moving.
 
-Freezing is driven two ways, both writing the same flag
-(`IRRender::detail::cullingFreezeFlag()`):
+Freezing is driven two ways, both writing the same request
+(`C_CullViewport::freezeRequested_`):
 
 - **Interactive** — `IRCommand::Command<TOGGLE_CULLING_FREEZE>`, bound to **F10**
   in `shape_debug`. Press F10 to freeze, then free-fly with the standard camera

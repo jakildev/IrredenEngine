@@ -150,11 +150,6 @@ class CanvasResidencySystem : public testing::Test {
         IRRender::updateCullViewport(vec2(0.0f), vec2(1.0f), IRMath::ivec2(320, 180));
     }
 
-    ~CanvasResidencySystem() override {
-        // The cull viewport is process-wide state other suites read.
-        IRRender::updateCullViewport(vec2(0.0f), vec2(1.0f), IRMath::ivec2(0));
-    }
-
     void tick() {
         m_system_manager.executePipeline(IRTime::Events::UPDATE);
     }

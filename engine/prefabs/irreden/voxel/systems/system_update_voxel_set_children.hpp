@@ -285,6 +285,7 @@ template <> struct System<UPDATE_VOXEL_SET_CHILDREN> {
         // MainThread: the tick drives IRJob::parallelFor itself, which
         // cannot fan out from a worker, so the system stays out of
         // multi-system groups.
+        IRRender::ensureCullViewportSingleton();
         return registerSystem<
             UPDATE_VOXEL_SET_CHILDREN,
             C_VoxelSetNew,

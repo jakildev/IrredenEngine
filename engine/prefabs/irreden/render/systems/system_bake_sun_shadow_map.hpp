@@ -195,6 +195,8 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
     }
     bool coverageFrameOpen_ = false;
     bool frameUsesFiniteCoverage_ = false;
+    // Resolved once per frame when the coverage frame opens; valid until endTick.
+    C_CullViewport *cullViewport_ = nullptr;
     Buffer *analyticCasterFrameBuf_ = nullptr;
     std::pair<ResourceId, Texture2D *> analyticCasterDepth_{0, nullptr};
     ivec2 analyticCasterSize_{0};
@@ -974,7 +976,8 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
             timing.worldPlacedCasterCount_ = static_cast<std::uint32_t>(worldPlacedCasters_.size());
             const IsoBounds2D feederVp = IRPrefab::SunShadow::shadowFeederCullViewport(
                 0,
-                IRPrefab::SunShadow::frameShadowFeederParams()
+                IRPrefab::SunShadow::frameShadowFeederParams(),
+                cullViewport_->viewport_
             );
             timing.shadowFeederMin_ = feederVp.min_;
             timing.shadowFeederMax_ = feederVp.max_;
@@ -1015,7 +1018,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         frameData_.sunBasisV_ =
             vec4(vHat, retainSecondPrimaryDepth_ && !frameUsesFiniteCoverage_ ? 1.0f : 0.0f);
 
-        const auto &cull = IRRender::getCullViewport();
+        const IRRender::CullViewportState &cull = cullViewport_->viewport_;
         const ivec2 canvasSize = cull.canvasSize_;
         const IsoBounds2D isoBounds = cull.isoViewportForCanvas(canvasSize, 0);
 
@@ -1120,6 +1123,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         if (coverageFrameOpen_)
             return frameUsesFiniteCoverage_;
         coverageFrameOpen_ = true;
+        cullViewport_ = &IRRender::cullViewportSingleton();
         // Particle producers still publish casters through the canvas depth input.
         frameUsesFiniteCoverage_ =
             voxelFaceCoverage_ &&
@@ -1137,6 +1141,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         const auto textures = IREntity::getComponentOptional<C_TriangleCanvasTextures>(mainCanvas);
         if (textures.has_value()) {
             IRRender::updateCullViewport(
+                *cullViewport_,
                 IRRender::getEffectiveCameraIso(),
                 IRRender::getCameraZoom(),
                 IRPrefab::CanvasCoverage::logicalSize(mainCanvas, textures.value()->size_)
@@ -1256,6 +1261,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
     }
 
     static SystemId create() {
+        IRRender::ensureCullViewportSingleton();
         IRRender::createNamedResource<ShaderProgram>(
             "ClearSunShadowMapProgram",
             std::vector{ShaderStage{IRRender::kFileCompClearSunShadowMap, ShaderType::COMPUTE}}

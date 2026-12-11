@@ -1,54 +1,49 @@
 #ifndef CULL_VIEWPORT_STATE_H
 #define CULL_VIEWPORT_STATE_H
 
+#include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
+
+#include <irreden/render/components/component_cull_viewport.hpp>
 
 using namespace IRMath;
 
 namespace IRRender {
 
-// Cull-freeze flag: pins the shared cull viewport (below) at its current pose
-// so the camera can free-fly while the cull stays put. Lives here — next to
-// the state it gates — rather than in the toggle-command header, so lower
-// layers that drive the cull, including the engine/video screenshot harness,
-// can flip it without depending on the command module. The interactive
-// IRCommand::Command<TOGGLE_CULLING_FREEZE> and the programmatic setter below
-// both write this one flag.
-namespace detail {
-inline bool &cullingFreezeFlag() {
-    static bool frozen = false;
-    return frozen;
+// Accessors for the world's `C_CullViewport` singleton. They keep the cull
+// state reachable from layers that do not depend on the command module,
+// including the engine/video screenshot harness.
+//
+// `singleton<T>()`'s first call is a `createEntity`, which must run on the
+// main thread outside a tick, so every system that reads or writes the state
+// calls `ensureCullViewportSingleton()` from `create()`. Each accessor is a
+// singleton lookup: a system that reads the state per canvas or per entity
+// resolves `cullViewportSingleton()` once in `beginTick` and passes the
+// component down instead.
+inline IRComponents::C_CullViewport &cullViewportSingleton() {
+    return IREntity::singleton<IRComponents::C_CullViewport>();
 }
-} // namespace detail
 
+inline void ensureCullViewportSingleton() {
+    cullViewportSingleton();
+}
+
+// The cull-freeze request: pins the cull viewport at its current pose so the
+// camera can free-fly while the cull stays put.
 inline bool isCullingFrozen() {
-    return detail::cullingFreezeFlag();
+    return cullViewportSingleton().freezeRequested_;
 }
 
 inline void setCullingFrozen(bool frozen) {
-    detail::cullingFreezeFlag() = frozen;
+    cullViewportSingleton().freezeRequested_ = frozen;
 }
-
-// Culling-minimap visibility flag. Lives here, next to the
-// cull-freeze flag it's toggled alongside — rather than on
-// `System<DEBUG_CULLING_MINIMAP>` itself, so the interactive
-// `IRCommand::Command<TOGGLE_CULLING_MINIMAP>` (which has no `SystemId`
-// handle at bind time) can flip it the same way `TOGGLE_CULLING_FREEZE`
-// flips `cullingFreezeFlag()` above. Default true preserves the minimap's
-// current always-on behavior for demos that already register it.
-namespace detail {
-inline bool &cullingMinimapEnabledFlag() {
-    static bool enabled = true;
-    return enabled;
-}
-} // namespace detail
 
 inline bool isCullingMinimapEnabled() {
-    return detail::cullingMinimapEnabledFlag();
+    return cullViewportSingleton().minimapEnabled_;
 }
 
 inline void setCullingMinimapEnabled(bool enabled) {
-    detail::cullingMinimapEnabledFlag() = enabled;
+    cullViewportSingleton().minimapEnabled_ = enabled;
 }
 
 // Chunk margin for the CPU-side cull gate in REBUILD_GRID_VOXELS and the GPU
@@ -57,84 +52,15 @@ inline void setCullingMinimapEnabled(bool enabled) {
 // if the GPU still renders a chunk's voxels, the CPU must still rebuild them.
 constexpr int kCullChunkMargin = 8;
 
-// Shared cull viewport state.  Updated once per frame (during the render
-// event) so that every render system sees a consistent frozen-or-live
-// viewport without maintaining its own snapshot.
-//
-// The state captures the camera iso position, zoom, and active canvas size
-// at the moment culling freezes.  When unfrozen it tracks live values.
-// Each system derives per-canvas iso bounds from these via isoViewport().
-struct CullViewportState {
-    vec2 cameraIso_ = vec2(0.0f);
-    vec2 zoom_ = vec2(1.0f);
-    ivec2 canvasSize_ = ivec2(0);
-    bool frozen_ = false;
-
-    // Convenience: compute the iso-space cull viewport for this state.
-    // canvasSize can be overridden for systems that render on a different
-    // canvas than the one captured at freeze time.
-    IsoBounds2D isoViewport(int margin = 0) const {
-        return isoViewportForCanvas(canvasSize_, margin);
-    }
-
-    IsoBounds2D isoViewportForCanvas(ivec2 canvas, int margin = 0) const {
-        return IRMath::visibleIsoViewport(
-            cameraIso_,
-            IRMath::trixelOriginOffsetZ1(canvas),
-            canvas,
-            zoom_,
-            margin
-        );
-    }
-};
-
-// Pinned light/occlusion anchor storage. `cameraAnchorVoxel`
-// (camera_anchor.hpp) re-derives the world voxel the light volume and
-// occlusion grid center on every frame from the LIVE camera pan — it
-// deliberately never consulted the cull freeze. Freezing the cull viewport
-// (above) without also pinning this anchor left the light window still
-// tracking the camera during a freeze, which defeats the freeze's purpose
-// for light/shadow domain inspection. `IRRender::detail::frozenAwareCameraAnchorVoxel()`
-// (camera_anchor.hpp) is the only writer — it owns the capture-on-transition
-// logic; `BUILD_LIGHT_OCCLUSION_GRID` / `COMPUTE_LIGHT_VOLUME` call that
-// helper, never this state directly. `getLightAnchorFreeze()` below is the
-// read-only diagnostic accessor (mirrors `getCullViewport()`) for consumers
-// that only need the pinned value, not the write-path — e.g. a lighting
-// demo's DOMAIN-STATE emission hook reporting the light window bounds.
-struct LightAnchorFreezeState {
-    ivec3 anchor_ = ivec3(0);
-    bool frozen_ = false;
-};
-
-namespace detail {
-inline LightAnchorFreezeState &lightAnchorFreezeState() {
-    static LightAnchorFreezeState s;
-    return s;
-}
-} // namespace detail
-
-inline const LightAnchorFreezeState &getLightAnchorFreeze() {
-    return detail::lightAnchorFreezeState();
-}
-
-namespace detail {
-inline CullViewportState &cullViewportState() {
-    static CullViewportState s;
-    return s;
-}
-} // namespace detail
-
-// Call once per frame at the start of the render event.
-// Safe to call multiple times per frame — only the first call in a frozen
-// transition captures the snapshot; subsequent calls are no-ops when frozen.
-inline void updateCullViewport(vec2 liveCameraIso, vec2 liveZoom, ivec2 liveCanvasSize) {
-    auto &s = detail::cullViewportState();
-    bool nowFrozen = isCullingFrozen();
-    if (!nowFrozen) {
-        s.cameraIso_ = liveCameraIso;
-        s.zoom_ = liveZoom;
-        s.canvasSize_ = liveCanvasSize;
-    } else if (!s.frozen_) {
+// Called during the render event, once per frame or once per rastered canvas.
+// While live it tracks the passed values; on the freeze transition it
+// captures them once, and later calls while still frozen leave them pinned.
+inline void updateCullViewport(
+    IRComponents::C_CullViewport &cull, vec2 liveCameraIso, vec2 liveZoom, ivec2 liveCanvasSize
+) {
+    CullViewportState &s = cull.viewport_;
+    const bool nowFrozen = cull.freezeRequested_;
+    if (!nowFrozen || !s.frozen_) {
         s.cameraIso_ = liveCameraIso;
         s.zoom_ = liveZoom;
         s.canvasSize_ = liveCanvasSize;
@@ -142,8 +68,18 @@ inline void updateCullViewport(vec2 liveCameraIso, vec2 liveZoom, ivec2 liveCanv
     s.frozen_ = nowFrozen;
 }
 
+inline void updateCullViewport(vec2 liveCameraIso, vec2 liveZoom, ivec2 liveCanvasSize) {
+    updateCullViewport(cullViewportSingleton(), liveCameraIso, liveZoom, liveCanvasSize);
+}
+
 inline const CullViewportState &getCullViewport() {
-    return detail::cullViewportState();
+    return cullViewportSingleton().viewport_;
+}
+
+// Read-only view of the pinned light anchor, for consumers that report the
+// light window bounds (a lighting demo's DOMAIN-STATE hook, the minimap).
+inline const LightAnchorFreezeState &getLightAnchorFreeze() {
+    return cullViewportSingleton().lightAnchor_;
 }
 
 } // namespace IRRender

@@ -238,6 +238,9 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
     std::vector<detail::EntityRecord> entityRecords_;
     IRRender::IsoSpatialHash spatialHash_{32};
     std::vector<detail::PendingEntity> pendingEntities_;
+    // The cull viewport singleton, resolved in beginTick for the per-shape
+    // tick and endTick.
+    IRComponents::C_CullViewport *cullViewport_ = nullptr;
 
     // External config type for the two-argument create() overload.
     struct Params {
@@ -251,7 +254,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
     void tick(
         IREntity::EntityId entityId, const C_ShapeDescriptor &shape, const C_WorldTransform &xform
     ) {
-        if (!IRRender::isCullingMinimapEnabled()) {
+        if (!cullViewport_->minimapEnabled_) {
             return;
         }
         vec2 isoPosition = IRMath::pos3DtoPos2DIso(xform.translation_);
@@ -264,13 +267,14 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
     void beginTick() {
         spatialHash_.clear();
         pendingEntities_.clear();
+        cullViewport_ = &IRRender::cullViewportSingleton();
     }
 
     void endTick() {
-        if (!IRRender::isCullingMinimapEnabled()) {
+        if (!cullViewport_->minimapEnabled_) {
             return;
         }
-        const auto &cullState = IRRender::getCullViewport();
+        const auto &cullState = cullViewport_->viewport_;
         bool isCullingFrozen = cullState.frozen_;
         vec2 liveCameraIso = IRRender::getCameraPosition2DIso();
         vec2 liveCameraZoom = IRRender::getCameraZoom();
@@ -373,7 +377,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
             // has no meaning on a top-down minimap. A z-degenerate box (min.z
             // == max.z == 0) collapses isoAABBOfWorldAABBUnderYaw's 8-corner
             // enumeration to the same 4 unique XY corners this needs.
-            const ivec3 anchor = IRRender::getLightAnchorFreeze().anchor_;
+            const ivec3 anchor = cullViewport_->lightAnchor_.anchor_;
             const float halfExtent = static_cast<float>(kLightVolumeHalfExtent);
             const vec3 windowLo(anchor.x - halfExtent, anchor.y - halfExtent, 0.0f);
             const vec3 windowHi(anchor.x + halfExtent, anchor.y + halfExtent, 0.0f);
@@ -393,7 +397,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
         if (bakeSunShadowSystemId_ != IRSystem::kNullSystemId) {
             const auto shadowFeederParams = IRPrefab::SunShadow::frameShadowFeederParams();
             const IsoBounds2D feederViewport =
-                IRPrefab::SunShadow::shadowFeederCullViewport(0, shadowFeederParams);
+                IRPrefab::SunShadow::shadowFeederCullViewport(0, shadowFeederParams, cullState);
             const auto &casters = IRSystem::worldPlacedCasters(bakeSunShadowSystemId_);
             detail::drawCasterSquares(
                 casters,
@@ -418,6 +422,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
     }
 
     static SystemId create(const Params &initialParams) {
+        IRRender::ensureCullViewportSingleton();
         SystemId systemId =
             registerSystem<DEBUG_CULLING_MINIMAP, C_ShapeDescriptor, const C_WorldTransform>(
                 "DebugCullingMinimap"
