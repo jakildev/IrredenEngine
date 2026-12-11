@@ -269,6 +269,7 @@ add_executable(IrredenEngineTest
   script/lua_print_sink_test.cpp
   script/lua_world_snapshot_test.cpp
   script/lua_pipeline_register_test.cpp
+  script/lua_scene_machine_test.cpp
   script/lua_render_bindings_test.cpp
   script/lod_tier_lua_test.cpp
   script/lod_zoom_profile_lua_test.cpp

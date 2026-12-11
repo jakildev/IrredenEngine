@@ -124,42 +124,40 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
 `IRSystem.systemId(IRSystem.SystemName.X)` reads the C++ `registerPrefabSystems` / `registerPrefabSystemId` map and raises on a miss. `IRSystem.findSystem` reads the
 `SystemManager` registry, so it finds any `createSystem<X>` stage: nil on a miss, raises on a typo.
 
-- `registerPipeline` / `registerPipelineGroups` **replace** the event's list;
-  extend a C++ list with `appendSystem` / `insertSystemBefore/After`
-  ([pipeline docs](../system/CLAUDE.md#live-pipeline-composition)).
-- Throttled systems use `setSystemCadence`, `getAccumulatedTicks`, and
-  `accumulatedDeltaTime`.
+- `registerPipeline` / `registerPipelineGroups` **replace** the event's list; extend one with
+  `appendSystem` / `insertSystemBefore/After` ([pipeline docs](../system/CLAUDE.md#live-pipeline-composition)).
+- Throttled systems use `setSystemCadence`, `getAccumulatedTicks`, and `accumulatedDeltaTime`.
 - Bind names/events with `IR_BIND_SYS` / `IR_BIND_TIME`.
 
 ## Engine service bindings
 
 - `bindLuaUndo()` installs opt-in `IRUndo`; its singleton owns the Lua closures and dies before the VM.
+- `bindLuaScene()` installs opt-in `IRScene`; `define` fixes each enum state's UPDATE/RENDER lists and hooks,
+  `request` only records a target, and `SCENE_APPLY` in INPUT applies it. Systems are created once: transitions
+  only replace their lists. `apply` never replaces its executing pipeline; direct tick calls raise, and reset
+  transitions preserve singletons plus `C_Persistent` entities. Hook errors are logged and the transition continues;
+  hooks may request the next state but cannot apply it. Full surface: `lua_scene_bindings.hpp`.
 
 ### IRAsset and voxel authoring
 
-Registering `C_VoxelSetNew` installs `IRAsset.loadVoxelSet(path[, anchor[, targetCanvas]])` and the integer-backed `IRShape`
-table. Authoring contracts live in [`engine/prefabs/irreden/voxel/CLAUDE.md`](../prefabs/irreden/voxel/CLAUDE.md).
+Registering `C_VoxelSetNew` installs `IRAsset.loadVoxelSet(path[, anchor[, targetCanvas]])` and integer-backed `IRShape`;
+authoring contracts live in [`engine/prefabs/irreden/voxel/CLAUDE.md`](../prefabs/irreden/voxel/CLAUDE.md).
 The loader returns a DENSE component value and defaults its anchor to `CENTER`; voxel mutation is main-thread setup work, never `PARALLEL_FOR` tick work.
 
 ### IRFog
 
 `LuaScript::bindLuaFog()` installs the opt-in table, keeping custom keys, apart from `bindLuaDrivenEcs()`.
 
-- `setVision` replaces sources; `addVision` appends (past the analytic cap, an XY disc in the
-  field's transient layer, admitted per cell mask); `clearVisions` clears both. Defaults: `edge =
-  kFogVisionEdgeDefault`, `observerZ = zCostUp = freeBand = 0`, `zCostDown = -1` (mirror up-cost).
-- `evalReveal(x,y,z)` is the BODY verdict oracle: a VISIBLE grid cell or LOS-gated circle term, never
-  hysteretic body state; attached fog revealing nothing returns 0, absent fog 1.
-  `lineOfSight` rebuilds per call; for many, capture once, then call `lineOfSightCaptured`.
-  `setEntityGoverned(id, governed?)` defaults true (synchronous BODY); `false` tags FIELD; defer during iteration.
-  `setHiddenPolicy(id, IRComponent.FogHiddenPolicy.*)` selects HIDE or GHOST; `hiddenPolicy(id)`
-  reads it, and both reject non-BODY entities. `getEntityReveal` is stored reveal, or 1 when untagged.
+- `setVision` replaces and `addVision` appends (overflow becomes a masked transient XY disc); `clearVisions` clears both.
+  Defaults: `edge = kFogVisionEdgeDefault`, `observerZ = zCostUp = freeBand = 0`, `zCostDown = -1`.
+- `evalReveal` is the BODY oracle (VISIBLE cell or LOS circle), never hysteretic state; absent fog returns 1.
+  Capture once for many LOS calls. `setEntityGoverned(..., false)` tags FIELD; defer during iteration.
+  `setHiddenPolicy` selects HIDE/GHOST for BODY entities; `getEntityReveal` returns stored reveal, or 1 untagged.
 - `setCell`, `getCell`, `revealRadius(cx,cy,r[,channels])`, `exploreRadius(...)`, `set/getCellChannels`
   edit/query the grid (`IRFog.State.*`, `IRFog.Channel.DEFAULT`); `clear()` clears only that grid.
-  `setExploredPolicy(IRFog.ExploredPolicy.*, durationMs[, channels])` is init-only (refused once cells
-  exist); `setExploredTimeMs` is the creation's monotonic decay clock; both raise named errors, state unchanged.
+  `setExploredPolicy` is init-only; `setExploredTimeMs` supplies monotonic decay time. Errors leave state unchanged.
 
-The [fog selftest](../../creations/demos/fog_demo/scripts/fog_binding_selftest.lua) and [cap/governance companion](../../creations/demos/fog_demo/scripts/fog_binding_cap_selftest.lua) cover these setup/EVAL APIs. `setVisionLineOfSight(slot, eye[, softness])` gates a slot the vision calls returned; it needs `FOG_LOS_BUILD`. `setVisionCeiling(slot, height[, fade])` / `getVisionCeiling(slot)` cap a slot upward (negative height = off; every slot starts off); `setRevealSurfaceTreatment(density[, capTone])`, `getRevealSurfaceTreatment()` → `on, density, tone`, and `clearRevealSurfaceTreatment()` own the canvas's partial-cut dissolve and cap tone, both in [0, 1]; all raise named errors, state unchanged.
+The [fog selftest](../../creations/demos/fog_demo/scripts/fog_binding_selftest.lua) and [cap companion](../../creations/demos/fog_demo/scripts/fog_binding_cap_selftest.lua) cover setup/EVAL. `setVisionLineOfSight` needs `FOG_LOS_BUILD`; `setVisionCeiling` caps upward (negative = off); `setRevealSurfaceTreatment` owns partial-cut dissolve and cap tone in [0, 1].
 
 - **`IREngine.handOff{ argv = {...}, resume = true, releaseMidi = false }`:** main thread only; blocks in a child `ir-run` (GPU drained, gpu lease lent), then resumes and returns `{ ok, supported, exitCode?, error?, midiLost }`. The opt-in MIDI bracket preserves logical handles, reports endpoint names that did not reopen, and leaves a stopped clock stopped. Bad `argv`, a non-boolean option, or `resume = false` raises; outside `ir-run` it logs a notice and returns `supported = false`; a benchmark run refuses an `--auto-profile` child ([contract](../../docs/design/engine-hand-off.md)).
 - **`IRFile` / `IRCatalog`:** `bindLuaFiles([root])` exposes root-relative `readText`, `writeText`, `mtime`, and `list` (default: run dir); `bindLuaCatalog(toolRoot)` exposes `scan`, `assets`, and the worktree-root pair `roots` / `scanRoots` (`docs/design/engine-launcher.md` §D7-v2). Both are opt-in, reject escaping paths, and keep `io`/`os` closed. `bindLuaSave(dir)` rebinds `IRSave` to keep its stores in `dir` instead of the per-user data dir.

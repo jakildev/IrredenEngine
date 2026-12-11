@@ -105,6 +105,10 @@ class LuaScript {
     // protected Lua closures and is destroyed while this VM is still alive.
     void bindLuaUndo();
 
+    // Bind the opt-in scene state machine and create its INPUT apply system.
+    // State systems are created by the host and only their pipeline lists are swapped.
+    void bindLuaScene();
+
     // Bind the opt-in secondary-viewport service onto IRRender
     // (createViewport, setViewportRect/Camera/Focus/Visible/Subject,
     // getViewportSubject, destroyViewport). Extends an existing IRRender
