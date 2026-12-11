@@ -1,6 +1,6 @@
 set(IR_LUA_WIDGETS_RUNTIME_DIR ${CMAKE_CURRENT_BINARY_DIR})
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${IR_LUA_WIDGETS_RUNTIME_DIR})
-add_executable(IRLuaWidgetsDemo main_lua.cpp)
+add_executable(IRLuaWidgetsDemo main_lua.cpp gui_test.cpp)
 target_link_libraries(IRLuaWidgetsDemo PUBLIC IrredenEngine)
 target_compile_definitions(
     IRLuaWidgetsDemo PRIVATE IR_LUA_WIDGETS_TOOL_ROOT="${PROJECT_SOURCE_DIR}"
