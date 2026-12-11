@@ -34,6 +34,7 @@ set(METAL_SRC
     src/metal/metal_runtime.cpp
     src/metal/metal_buffer.cpp
     src/metal/metal_texture.cpp
+    src/metal/metal_library.cpp
     src/metal/metal_pipeline.cpp
     src/metal/metal_framebuffer.cpp
     src/metal/metal_cocoa_bridge.mm
@@ -85,6 +86,21 @@ target_include_directories(
     IrredenEngineRendering PUBLIC
     ${stbimage_SOURCE_DIR}
 )
+
+if(IR_isDarwin)
+    add_executable(
+        IRMetalShaderCompile
+        tools/metal_shader_compile.cpp
+        ${PROJECT_SOURCE_DIR}/engine/ir_args.cpp
+    )
+    target_include_directories(
+        IRMetalShaderCompile PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/metal
+        ${PROJECT_SOURCE_DIR}/engine/include
+    )
+    target_link_libraries(IRMetalShaderCompile PRIVATE IrredenEngineRendering)
+    irreden_bundle_assets(IRMetalShaderCompile)
+endif()
 
 target_link_libraries(
     IrredenEngineRendering PUBLIC
