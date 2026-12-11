@@ -17,6 +17,7 @@
 #include <irreden/script/lua_layout_bindings.hpp>
 #include <irreden/script/lua_fog_bindings.hpp>
 #include <irreden/script/lua_hierarchy_bindings.hpp>
+#include <irreden/script/lua_ecs_schema.hpp>
 #include <irreden/script/lua_enum_def.hpp>
 #include <irreden/script/lua_file_bindings.hpp>
 #include <irreden/script/lua_file_dialog_bindings.hpp>
@@ -138,119 +139,41 @@ makeLuaTypedFieldValidator(std::string componentName, std::vector<LuaTypedCompon
     };
 }
 
-LuaFieldType inferTypeFromDefault(const sol::object &value) {
-    if (value.is<bool>())
-        return LuaFieldType::BOOL;
-    if (value.is<int>())
+LuaFieldType toLuaFieldType(LuaEcsSchema::FieldKind kind) {
+    switch (kind) {
+    case LuaEcsSchema::FieldKind::INT32:
         return LuaFieldType::INT32;
-    if (value.is<float>())
+    case LuaEcsSchema::FieldKind::FLOAT:
         return LuaFieldType::FLOAT;
-    if (value.is<std::string>())
-        return LuaFieldType::STRING;
-    // Packed vector userdata: only matches if the creation registered an
-    // IRMath::vec3 / IRMath::ivec3 sol usertype (e.g. `vec3.new(...)`). When
-    // unregistered, `is<>` is false and the explicit `{ type = "vec3" }` tag
-    // form (parseExplicitTypeTag) remains the portable path.
-    if (value.is<IRMath::ivec3>())
-        return LuaFieldType::IVEC3;
-    if (value.is<IRMath::vec3>())
-        return LuaFieldType::VEC3;
-    // Only fires when the creation registered an IRMath::vec4 sol usertype; a
-    // bare { x, y, z, w } table still needs the explicit tag, as vec3 does.
-    if (value.is<IRMath::vec4>())
-        return LuaFieldType::VEC4;
-    if (value.is<sol::function>())
-        return LuaFieldType::FUNCTION;
-    // Numeric values with a fractional part: under LuaJIT (Lua 5.1
-    // base, no integer subtype), `is<int>` already classified
-    // whole-number literals like `0.0` as INT32 above — only values
-    // with a non-zero fractional part reach this fallback. See
-    // engine/script/CLAUDE.md "Lua runtime: LuaJIT 2.1" for the
-    // user-visible disambiguation contract.
-    if (value.is<double>())
-        return LuaFieldType::FLOAT;
-    // Anything else — including nested tables — is a registration-time
-    // error per Q1 of the design (no silent sol::table fallback).
-    return LuaFieldType::TABLE; // sentinel: caller checks this and rejects
-}
-
-LuaFieldType parseExplicitTypeTag(const std::string &tag, bool &ok) {
-    ok = true;
-    if (tag == "int" || tag == "int32" || tag == "integer")
-        return LuaFieldType::INT32;
-    if (tag == "float" || tag == "number")
-        return LuaFieldType::FLOAT;
-    if (tag == "bool" || tag == "boolean")
+    case LuaEcsSchema::FieldKind::BOOL:
         return LuaFieldType::BOOL;
-    if (tag == "string")
+    case LuaEcsSchema::FieldKind::STRING:
         return LuaFieldType::STRING;
-    if (tag == "function")
+    case LuaEcsSchema::FieldKind::FUNCTION:
         return LuaFieldType::FUNCTION;
-    if (tag == "table")
+    case LuaEcsSchema::FieldKind::TABLE:
         return LuaFieldType::TABLE;
-    if (tag == "vec3")
+    case LuaEcsSchema::FieldKind::VEC3:
         return LuaFieldType::VEC3;
-    if (tag == "ivec3")
+    case LuaEcsSchema::FieldKind::IVEC3:
         return LuaFieldType::IVEC3;
-    if (tag == "vec4" || tag == "quat" || tag == "quaternion")
+    case LuaEcsSchema::FieldKind::VEC4:
         return LuaFieldType::VEC4;
-    ok = false;
+    }
     return LuaFieldType::TABLE;
 }
 
-// Build a single field schema from one (key, value) entry of the
-// defaults table. Supports both the short form (`current = 100`) and
-// the explicit form (`current = { type = "float", default = 100 }`).
-// Throws sol::error (caught by the protected_function path) on any
-// type-inference failure so the user sees a Lua-side error pointing at
-// the offending field.
-LuaFieldSchema buildFieldSchema(
-    const std::string &componentName, const std::string &fieldName, const sol::object &raw
-) {
-    LuaFieldSchema s;
-    s.name_ = fieldName;
-
-    if (raw.get_type() == sol::type::table) {
-        sol::table t = raw.as<sol::table>();
-        sol::optional<std::string> tag = t.get<sol::optional<std::string>>("type");
-        sol::object dflt = t.get<sol::object>("default");
-        if (tag) {
-            bool ok = false;
-            const LuaFieldType inferred = parseExplicitTypeTag(*tag, ok);
-            if (!ok) {
-                throw sol::error{
-                    "IRComponent.register: " + componentName + "." + fieldName +
-                    " has unknown type tag '" + *tag +
-                    "' (expected one of int|float|bool|string|function|table|vec3|ivec3|vec4)"
-                };
-            }
-            s.type_ = inferred;
-            s.default_ = dflt;
-            return s;
-        }
-        // No explicit `type` tag in the inner table → user wanted the
-        // short form with a literal table value, which is a Q1
-        // registration error (no implicit table fallback).
-        throw sol::error{
-            "IRComponent.register: " + componentName + "." + fieldName +
-            " has a table default with no `type` tag — use `{ type = \"table\", default = {...} }` "
-            "to opt in"
-        };
+std::optional<LuaEcsSchema::FieldKind> classifyMathUserdata(const sol::object &value) {
+    if (value.is<IRMath::ivec3>()) {
+        return LuaEcsSchema::FieldKind::IVEC3;
     }
-
-    const LuaFieldType inferred = inferTypeFromDefault(raw);
-    if (inferred == LuaFieldType::TABLE) {
-        // Sentinel from inferTypeFromDefault — the value didn't match
-        // any native column type. Hard fail with the field name.
-        throw sol::error{
-            "IRComponent.register: " + componentName + "." + fieldName +
-            " has unsupported default value (cannot infer native type — "
-            "use { type = \"...\", default = ... } to disambiguate)"
-        };
+    if (value.is<IRMath::vec3>()) {
+        return LuaEcsSchema::FieldKind::VEC3;
     }
-    s.type_ = inferred;
-    s.default_ = raw;
-    return s;
+    if (value.is<IRMath::vec4>()) {
+        return LuaEcsSchema::FieldKind::VEC4;
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -626,16 +549,18 @@ void LuaScript::bindLuaDrivenEcs() {
             throw sol::error{"IRComponent.register: '" + componentName + "' is already registered"};
         }
 
+        const std::vector<LuaEcsSchema::Field> parsedFields = LuaEcsSchema::parseComponentFields(
+            componentName,
+            defaults,
+            classifyMathUserdata,
+            [](const std::string &message) { throw sol::error{"IRComponent.register: " + message}; }
+        );
         std::vector<LuaFieldSchema> schema;
-        schema.reserve(8);
-        for (auto &kv : defaults) {
-            sol::optional<std::string> keyName = kv.first.as<sol::optional<std::string>>();
-            if (!keyName) {
-                throw sol::error{
-                    "IRComponent.register: '" + componentName + "' has a non-string field key"
-                };
-            }
-            schema.push_back(buildFieldSchema(componentName, *keyName, kv.second));
+        schema.reserve(parsedFields.size());
+        for (const LuaEcsSchema::Field &field : parsedFields) {
+            schema.push_back(
+                LuaFieldSchema{field.name_, toLuaFieldType(field.kind_), field.default_}
+            );
         }
 
         std::vector<IRComponents::FieldBindingId> fieldIds;
@@ -1085,70 +1010,41 @@ void LuaScript::bindLuaInput() {
 
 namespace {
 
-// Resolve one entry of a `components` / `excludes` list to a
-// `ComponentId`. Lists may hold either:
-//   - a string (the Lua name of a C++ component bound via
-//     `lua_component_pack`, e.g. "C_LocalTransform", or the user name of a
-//     Lua-defined component, e.g. "Hp"); OR
-//   - a table handle returned by `IRComponent.register` (as produced
-// by `IRComponent.register`, holding `componentId`, `typeName`, and `fields`).
-//
-// Returns `kNullComponent` and sets `errorMessage` when the entry is
-// neither (caller surfaces a Lua error so the user sees an actionable
-// "this name isn't bound" message).
 IREntity::ComponentId resolveComponentEntry(
-    const sol::object &entry,
+    const LuaEcsSchema::ComponentReference &reference,
     const LuaScript &script,
     const IREntity::EntityManager &em,
     std::string &errorMessage
 ) {
-    if (entry.get_type() == sol::type::table) {
-        sol::table t = entry.as<sol::table>();
-        sol::optional<lua_Integer> id = t.get<sol::optional<lua_Integer>>("componentId");
-        if (id && *id != 0) {
-            return static_cast<IREntity::ComponentId>(*id);
-        }
-        errorMessage = "table entry is missing componentId — pass either a "
-                       "string name or an IRComponent.register handle";
-        return IREntity::kNullComponent;
+    if (reference.componentId_ != 0) {
+        return static_cast<IREntity::ComponentId>(reference.componentId_);
     }
-    if (entry.is<std::string>()) {
-        const std::string name = entry.as<std::string>();
-        // C++ components register their Lua-visible name through
-        // `LuaScript::registerType`. Lua-defined components register
-        // their user name through `EntityManager::registerComponentDynamic`.
-        IREntity::ComponentId fromCpp = script.componentIdByLuaName(name);
-        if (fromCpp != IREntity::kNullComponent) {
-            return fromCpp;
-        }
-        IREntity::ComponentId fromLuaTyped = em.getComponentTypeByName(name);
-        if (fromLuaTyped != IREntity::kNullComponent) {
-            return fromLuaTyped;
-        }
-        errorMessage = "unknown component '" + name +
-                       "' — must be a Lua-defined component (IRComponent.register) "
-                       "or a C++ component included in this creation's lua_component_pack";
-        return IREntity::kNullComponent;
+    IREntity::ComponentId fromCpp = script.componentIdByLuaName(reference.typeName_);
+    if (fromCpp != IREntity::kNullComponent) {
+        return fromCpp;
     }
-    errorMessage = "component list entry must be a string name or an "
-                   "IRComponent.register handle";
+    IREntity::ComponentId fromLuaTyped = em.getComponentTypeByName(reference.typeName_);
+    if (fromLuaTyped != IREntity::kNullComponent) {
+        return fromLuaTyped;
+    }
+    errorMessage = "unknown component '" + reference.typeName_ +
+                   "' — must be a Lua-defined component (IRComponent.register) "
+                   "or a C++ component included in this creation's lua_component_pack";
     return IREntity::kNullComponent;
 }
 
-// Build the std::vector<ComponentId> for a `components` / `excludes`
-// list. Throws sol::error on the first unresolvable entry.
 std::vector<IREntity::ComponentId> resolveComponentList(
-    const sol::table &list,
+    const std::vector<LuaEcsSchema::ComponentReference> &references,
     const std::string &fieldName,
     const std::string &systemName,
     const LuaScript &script,
     const IREntity::EntityManager &em
 ) {
     std::vector<IREntity::ComponentId> ids;
-    ids.reserve(list.size());
-    for (auto &kv : list) {
+    ids.reserve(references.size());
+    for (const LuaEcsSchema::ComponentReference &reference : references) {
         std::string err;
-        IREntity::ComponentId id = resolveComponentEntry(kv.second, script, em, err);
+        IREntity::ComponentId id = resolveComponentEntry(reference, script, em, err);
         if (id == IREntity::kNullComponent) {
             throw sol::error{
                 "IRSystem.registerSystem: '" + systemName + "'." + fieldName + ": " + err
@@ -1197,75 +1093,32 @@ void LuaScript::bindLuaDrivenSystems() {
     m_lua["IRSystem"] = m_lua.create_table();
 
     auto registerSystem = [this](sol::table args) -> sol::object {
-        sol::optional<std::string> nameOpt = args.get<sol::optional<std::string>>("name");
-        if (!nameOpt) {
-            throw sol::error{"IRSystem.registerSystem: missing required field 'name'"};
-        }
-        const std::string systemName = *nameOpt;
+        const LuaEcsSchema::SystemSpec spec =
+            LuaEcsSchema::parseSystemSpec(args, [](const std::string &message) {
+                throw sol::error{"IRSystem.registerSystem: " + message};
+            });
+        const std::string &systemName = spec.name_;
 
-        // Per-system mode override + creation default. Codegen-bound
-        // systems (`mode = "codegen"`, or absent under a CODEGEN creation
-        // default) are deliberate no-ops at runtime — the codegen-emitted
-        // `createSystem_<NAME>()` already created the system and the
-        // runtime call exists only so the same .lua file can drive both
-        // build-time codegen and runtime EVAL registration without
-        // diverging. Returning a 0 SystemId here matches what the codegen-
-        // tool's IRSystem shim returns for the build-time pass — Lua code
-        // that captures the result for pipeline registration must pull the
-        // CODEGEN id from the C++-side `CodegenSystemIds` instead.
-        sol::optional<std::string> modeOpt = args.get<sol::optional<std::string>>("mode");
         EcsMode resolvedMode = m_ecsDefaultMode;
-        if (modeOpt) {
-            if (*modeOpt == "codegen") {
-                resolvedMode = EcsMode::CODEGEN;
-            } else if (*modeOpt == "eval") {
-                resolvedMode = EcsMode::EVAL;
-            } else {
-                throw sol::error{
-                    "IRSystem.registerSystem: '" + systemName + "' has unknown mode '" + *modeOpt +
-                    "'. Allowed: \"codegen\", \"eval\" (or omit for creation default)."
-                };
-            }
+        if (spec.mode_ == LuaEcsSchema::SystemMode::CODEGEN) {
+            resolvedMode = EcsMode::CODEGEN;
+        } else if (spec.mode_ == LuaEcsSchema::SystemMode::EVAL) {
+            resolvedMode = EcsMode::EVAL;
         }
         if (resolvedMode == EcsMode::CODEGEN) {
             return sol::make_object(m_lua, static_cast<lua_Integer>(0));
         }
 
-        sol::optional<sol::table> components = args.get<sol::optional<sol::table>>("components");
-        if (!components) {
-            throw sol::error{
-                "IRSystem.registerSystem: '" + systemName +
-                "' missing required field 'components' (list of component names or handles)"
-            };
-        }
-
-        sol::optional<sol::function> tickOpt = args.get<sol::optional<sol::function>>("tick");
-        if (!tickOpt) {
-            throw sol::error{
-                "IRSystem.registerSystem: '" + systemName + "' missing required field 'tick'"
-            };
-        }
-        // Stash the tick in a shared_ptr so `IRSystem.replaceSystemBody`
-        // can later reseat the underlying sol::protected_function. The body
-        // lambda below captures `tickRef` (the shared_ptr); the registered-
-        // system map (`m_luaSystemTicks[systemId] = tickRef`) keeps an
-        // independent ref so `IRSystem.replaceSystemBody` can locate and
-        // reseat the function by `SystemId`, and so `~LuaScript()` can
-        // explicitly release the ref while the Lua state is still alive.
-        auto tickRef = std::make_shared<sol::protected_function>(std::move(*tickOpt));
+        auto tickRef = std::make_shared<sol::protected_function>(spec.tick_);
 
         auto &em = IREntity::getEntityManager();
 
         std::vector<IREntity::ComponentId> includeIds =
-            resolveComponentList(*components, "components", systemName, *this, em);
+            resolveComponentList(spec.components_, "components", systemName, *this, em);
         std::vector<std::string> includeNames;
         includeNames.reserve(includeIds.size());
-        const auto entryName = [](const sol::object &entry) {
-            return entry.is<std::string>() ? entry.as<std::string>()
-                                           : entry.as<sol::table>().get<std::string>("typeName");
-        };
-        for (auto &kv : *components) {
-            includeNames.push_back(entryName(kv.second));
+        for (const LuaEcsSchema::ComponentReference &reference : spec.components_) {
+            includeNames.push_back(reference.typeName_);
         }
 
         // `reads` lists components the tick only reads. The body is opaque,
@@ -1274,17 +1127,16 @@ void LuaScript::bindLuaDrivenSystems() {
         // entities. A `reads` component is matched and exposed like any
         // other, with its column read-only.
         IREntity::Archetype readOnlyArchetype;
-        sol::optional<sol::table> reads = args.get<sol::optional<sol::table>>("reads");
-        if (reads) {
+        if (!spec.reads_.empty()) {
             const std::vector<IREntity::ComponentId> readIds =
-                resolveComponentList(*reads, "reads", systemName, *this, em);
+                resolveComponentList(spec.reads_, "reads", systemName, *this, em);
             std::size_t readIndex = 0;
-            for (auto &kv : *reads) {
+            for (const LuaEcsSchema::ComponentReference &reference : spec.reads_) {
                 const IREntity::ComponentId id = readIds[readIndex++];
                 readOnlyArchetype.insert(id);
                 if (std::find(includeIds.begin(), includeIds.end(), id) == includeIds.end()) {
                     includeIds.push_back(id);
-                    includeNames.push_back(entryName(kv.second));
+                    includeNames.push_back(reference.typeName_);
                 }
             }
         }
@@ -1295,9 +1147,8 @@ void LuaScript::bindLuaDrivenSystems() {
         }
 
         std::vector<IREntity::ComponentId> excludeIds;
-        sol::optional<sol::table> excludes = args.get<sol::optional<sol::table>>("excludes");
-        if (excludes) {
-            excludeIds = resolveComponentList(*excludes, "excludes", systemName, *this, em);
+        if (!spec.excludes_.empty()) {
+            excludeIds = resolveComponentList(spec.excludes_, "excludes", systemName, *this, em);
         }
 
         // Optional `concurrency` field. Accept the integer-typed
@@ -1310,55 +1161,23 @@ void LuaScript::bindLuaDrivenSystems() {
         // surfaces in the log. MAIN_THREAD is the explicit "do not pull
         // me onto a worker" tag for pipeline groups; SERIAL is
         // the legacy default.
-        IRSystem::Concurrency concurrency = IRSystem::Concurrency::SERIAL;
-        sol::object concObj = args["concurrency"];
-        if (concObj.valid() && concObj.get_type() != sol::type::lua_nil) {
-            if (concObj.get_type() == sol::type::string) {
-                throw sol::error{
-                    "IRSystem.registerSystem: '" + systemName +
-                    "' field 'concurrency' must be an IRSystem.Concurrency.* "
-                    "value (e.g. IRSystem.Concurrency.MAIN_THREAD), not a string"
-                };
+        static_assert(static_cast<int>(IRSystem::Concurrency::MAIN_THREAD) == 2);
+        IRSystem::Concurrency concurrency = static_cast<IRSystem::Concurrency>(spec.concurrency_);
+        if (concurrency == IRSystem::Concurrency::PARALLEL_FOR) {
+            if (m_warnedParallelForEvalSystems.insert(systemName).second) {
+                IRE_LOG_WARN(
+                    "Lua EVAL system '{}' requested "
+                    "Concurrency::PARALLEL_FOR but EVAL bodies are "
+                    "sol::protected_function calls into LuaJIT — "
+                    "both sol2 and LuaJIT GC are single-threaded. "
+                    "Forcing Concurrency::MAIN_THREAD. When codegen "
+                    "lifts the batch-form restriction, switch to "
+                    "mode='codegen' for native-speed parallel "
+                    "dispatch (tracked in #1120).",
+                    systemName.c_str()
+                );
             }
-            const auto concurrencyResult = IRScript::enumFromLua<IRSystem::Concurrency>(
-                concObj,
-                IRSystem::Concurrency::SERIAL,
-                IRSystem::Concurrency::MAIN_THREAD
-            );
-            if (!concurrencyResult &&
-                concurrencyResult.error().kind_ != IRScript::LuaEnumFailure::OUT_OF_RANGE) {
-                throw sol::error{
-                    "IRSystem.registerSystem: '" + systemName +
-                    "' field 'concurrency' must be an integer-typed "
-                    "IRSystem.Concurrency.* value"
-                };
-            }
-            if (!concurrencyResult) {
-                const auto raw = static_cast<lua_Integer>(concurrencyResult.error().number_);
-                throw sol::error{
-                    "IRSystem.registerSystem: '" + systemName +
-                    "' field 'concurrency' = " + std::to_string(raw) +
-                    " is out of range; use IRSystem.Concurrency.{SERIAL,"
-                    "PARALLEL_FOR,MAIN_THREAD}"
-                };
-            }
-            concurrency = *concurrencyResult;
-            if (concurrency == IRSystem::Concurrency::PARALLEL_FOR) {
-                if (m_warnedParallelForEvalSystems.insert(systemName).second) {
-                    IRE_LOG_WARN(
-                        "Lua EVAL system '{}' requested "
-                        "Concurrency::PARALLEL_FOR but EVAL bodies are "
-                        "sol::protected_function calls into LuaJIT — "
-                        "both sol2 and LuaJIT GC are single-threaded. "
-                        "Forcing Concurrency::MAIN_THREAD. When codegen "
-                        "lifts the batch-form restriction, switch to "
-                        "mode='codegen' for native-speed parallel "
-                        "dispatch (tracked in #1120).",
-                        systemName.c_str()
-                    );
-                }
-                concurrency = IRSystem::Concurrency::MAIN_THREAD;
-            }
+            concurrency = IRSystem::Concurrency::MAIN_THREAD;
         }
 
         IREntity::Archetype includeArchetype{includeIds.begin(), includeIds.end()};
@@ -1371,45 +1190,44 @@ void LuaScript::bindLuaDrivenSystems() {
         // never crosses the C++/Lua boundary except through column
         // userdata methods (sol2 method calls, not sol::function
         // invocations).
-        auto body =
-            [this, tickRef, includeIds, includeNames, includeReadOnly, systemName](
-                IREntity::ArchetypeNode *node
-            ) {
-                sol::state_view lua{m_lua.lua_state()};
-                sol::table archView = lua.create_table();
-                archView["length"] = node->length_;
-                // entity-id access without copying node->entities_ (which
-                // would be O(N) per archetype tick at large entity counts).
-                archView["entityAt"] = [node](int row) -> lua_Integer {
-                    return static_cast<lua_Integer>(node->entities_[row]);
-                };
-
-                for (std::size_t i = 0; i < includeIds.size(); ++i) {
-                    const IREntity::ComponentId cid = includeIds[i];
-                    IREntity::IComponentData *impl = node->components_.at(cid).get();
-                    if (auto *typed = dynamic_cast<IComponentDataLuaTyped *>(impl)) {
-                        archView[includeNames[i]] =
-                            LuaTypedColumnView{typed, node->length_, includeReadOnly[i]};
-                        continue;
-                    }
-                    const LuaCppColumnAccessor *accessor = cppColumnAccessor(cid);
-                    IR_ASSERT(
-                        accessor != nullptr,
-                        "Lua system '{}': component id {} has no Lua binding accessor — was it "
-                        "registered via LuaScript::registerType?",
-                        systemName.c_str(),
-                        cid
-                    );
-                    archView[includeNames[i]] =
-                        LuaCppColumnView{impl, accessor, node->length_, includeReadOnly[i]};
-                }
-
-                sol::protected_function_result result = (*tickRef)(archView);
-                if (!result.valid()) {
-                    sol::error err = result;
-                    IRE_LOG_ERROR("Lua system '{}' tick error: {}", systemName.c_str(), err.what());
-                }
+        auto body = [this, tickRef, includeIds, includeNames, includeReadOnly, systemName](
+                        IREntity::ArchetypeNode *node
+                    ) {
+            sol::state_view lua{m_lua.lua_state()};
+            sol::table archView = lua.create_table();
+            archView["length"] = node->length_;
+            // entity-id access without copying node->entities_ (which
+            // would be O(N) per archetype tick at large entity counts).
+            archView["entityAt"] = [node](int row) -> lua_Integer {
+                return static_cast<lua_Integer>(node->entities_[row]);
             };
+
+            for (std::size_t i = 0; i < includeIds.size(); ++i) {
+                const IREntity::ComponentId cid = includeIds[i];
+                IREntity::IComponentData *impl = node->components_.at(cid).get();
+                if (auto *typed = dynamic_cast<IComponentDataLuaTyped *>(impl)) {
+                    archView[includeNames[i]] =
+                        LuaTypedColumnView{typed, node->length_, includeReadOnly[i]};
+                    continue;
+                }
+                const LuaCppColumnAccessor *accessor = cppColumnAccessor(cid);
+                IR_ASSERT(
+                    accessor != nullptr,
+                    "Lua system '{}': component id {} has no Lua binding accessor — was it "
+                    "registered via LuaScript::registerType?",
+                    systemName.c_str(),
+                    cid
+                );
+                archView[includeNames[i]] =
+                    LuaCppColumnView{impl, accessor, node->length_, includeReadOnly[i]};
+            }
+
+            sol::protected_function_result result = (*tickRef)(archView);
+            if (!result.valid()) {
+                sol::error err = result;
+                IRE_LOG_ERROR("Lua system '{}' tick error: {}", systemName.c_str(), err.what());
+            }
+        };
 
         IRSystem::SystemId systemId = IRSystem::createSystemDynamic(
             systemName,

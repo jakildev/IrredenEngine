@@ -185,6 +185,38 @@ TEST_F(LuaSystemRegisterTest, BodyFiresOncePerArchetypeNotPerEntity) {
     EXPECT_EQ(lua["bodyCallCount"].get<int>(), 1);
 }
 
+TEST_F(LuaSystemRegisterTest, EmptyComponentsUsesHandleReadsAsMatchedSet) {
+    auto &lua = m_lua.lua();
+    IREntity::createEntity(TestPos{1.0f, 2.0f, 3.0f});
+    lua["rowsObserved"] = 0;
+    auto registerResult = lua.safe_script(
+        R"(
+        return IRSystem.registerSystem({
+            name = 'ReadsOnly',
+            components = {},
+            reads = { IRComponent.TestPos },
+            tick = function(arch)
+                rowsObserved = rowsObserved + arch.length
+            end,
+        })
+    )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(registerResult.valid()) << sol::error{registerResult}.what();
+    m_system_manager.executeSystem(registerResult.get<lua_Integer>());
+    EXPECT_EQ(lua["rowsObserved"].get<int>(), 1);
+}
+
+TEST_F(LuaSystemRegisterTest, CodegenModeStillValidatesCompleteSpec) {
+    m_lua.setEcsDefaultMode(IRScript::EcsMode::CODEGEN);
+    auto result = m_lua.lua().safe_script(
+        "IRSystem.registerSystem({ name = 'Incomplete', components = {} })",
+        sol::script_pass_on_error
+    );
+    ASSERT_FALSE(result.valid());
+    EXPECT_NE(std::string{sol::error{result}.what()}.find("tick"), std::string::npos);
+}
+
 // ---- Acceptance criterion 3 -------------------------------------------------
 //
 // Unbound C++ component name fails fast at registerSystem, with an
