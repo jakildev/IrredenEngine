@@ -195,15 +195,11 @@ template <> struct System<FOG_TO_TRIXEL> {
         lighting_ = lightingId != kNullSystemId
                         ? getSystemParams<System<LIGHTING_TO_TRIXEL>>(lightingId)
                         : nullptr;
-        perAxisCanvasEntity_ = IRRender::getCanvas("main");
-        perAxisCanvases_ = nullptr;
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        perAxisCanvasEntity_ = main.entity_;
+        perAxisCanvases_ = main.perAxis_;
         if (perAxisCanvasEntity_ == IREntity::kNullEntity) {
             return;
-        }
-        auto perAxis =
-            IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-        if (perAxis.has_value()) {
-            perAxisCanvases_ = perAxis.value();
         }
     }
 

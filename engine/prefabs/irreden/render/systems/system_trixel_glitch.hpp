@@ -710,16 +710,15 @@ template <> struct System<TRIXEL_GLITCH> {
             offFrame();
             return;
         }
-        const IREntity::EntityId mainCanvas = IRRender::getCanvas("main");
-        if (mainCanvas == IREntity::kNullEntity) {
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        if (main.entity_ == IREntity::kNullEntity) {
             offFrame();
             return;
         }
-        const auto perAxis =
-            IREntity::getComponentOptional<IRComponents::C_PerAxisTrixelCanvases>(mainCanvas);
-        perAxisAllocated_ = perAxis.has_value() && perAxis.value()->isAllocated();
+        IRComponents::C_PerAxisTrixelCanvases *axes = main.allocatedPerAxis();
+        perAxisAllocated_ = axes != nullptr;
         IR_PROFILE_SCOPE("trixelGlitch");
-        auto &canvas = IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(mainCanvas);
+        auto &canvas = IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(main.entity_);
         if (slotOwner_ == nullptr) {
             slotOwner_ = IRRender::getNamedResourceOrNull<Buffer>("VoxelActiveMaskBuffer");
         }
@@ -740,7 +739,6 @@ template <> struct System<TRIXEL_GLITCH> {
             const auto *lighting = getSystemParams<System<LIGHTING_TO_TRIXEL>>(lightingId);
             cardinalPresentation = lighting->cardinalGlitchSourceReady_;
         }
-        IRComponents::C_PerAxisTrixelCanvases *axes = perAxisAllocated_ ? perAxis.value() : nullptr;
         TrixelGlitchGpuEncoder encoder{
             canvas,
             *program_,

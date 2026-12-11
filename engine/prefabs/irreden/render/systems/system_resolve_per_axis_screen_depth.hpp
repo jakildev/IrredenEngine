@@ -65,8 +65,7 @@ template <> struct System<RESOLVE_PER_AXIS_SCREEN_DEPTH> {
     Buffer *scratch_ = nullptr;
     ivec2 scratchSize_ = ivec2(0, 0);
 
-    // Main canvas + its per-axis voxel canvases, re-resolved every frame in
-    // beginTick. Null unless the per-axis canvases are allocated (rotating).
+    // Main-canvas state, re-resolved every frame.
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
     C_PerAxisTrixelCanvases *perAxisCanvases_ = nullptr;
     // Whether this frame's BAKE_SUN_SHADOW_MAP casts from canvas depth, the
@@ -186,15 +185,9 @@ template <> struct System<RESOLVE_PER_AXIS_SCREEN_DEPTH> {
         bakeReadsCanvasDepth_ =
             bakeSystem != kNullSystemId &&
             !getSystemParams<System<BAKE_SUN_SHADOW_MAP>>(bakeSystem)->beginVoxelFaceCoverage();
-        perAxisCanvasEntity_ = IRRender::getCanvas("main");
-        perAxisCanvases_ = nullptr;
-        if (perAxisCanvasEntity_ != IREntity::kNullEntity) {
-            auto perAxis =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (perAxis.has_value()) {
-                perAxisCanvases_ = perAxis.value();
-            }
-        }
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        perAxisCanvasEntity_ = main.entity_;
+        perAxisCanvases_ = main.perAxis_;
     }
 
     static SystemId create() {

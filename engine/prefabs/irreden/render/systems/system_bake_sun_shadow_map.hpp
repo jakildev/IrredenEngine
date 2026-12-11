@@ -33,6 +33,7 @@
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gpu_stage_timing_observer.hpp>
 #include <irreden/render/fog_of_war.hpp>
+#include <irreden/render/per_axis_canvas.hpp>
 #include <irreden/render/sun_shadow_constants.hpp>
 #include <irreden/render/sun_face_query_layout.hpp>
 #include <irreden/render/sun_record_demand.hpp>
@@ -431,8 +432,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         fogObserverBuf_->subData(0, sizeof(fogObservers_), &fogObservers_);
     }
 
-    // Smooth camera Z-yaw: main canvas + its per-axis voxel canvases,
-    // re-resolved every frame in beginTick. Null unless allocated (rotating).
+    // Smooth camera Z-yaw state, re-resolved every frame.
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
     C_PerAxisTrixelCanvases *perAxisCanvases_ = nullptr;
 
@@ -997,15 +997,9 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
 
         // Resolve the main canvas + its per-axis voxel canvases. Done
         // before the shadowsEnabled early-return so the pointer is always fresh.
-        perAxisCanvasEntity_ = IRRender::getCanvas("main");
-        perAxisCanvases_ = nullptr;
-        if (perAxisCanvasEntity_ != IREntity::kNullEntity) {
-            auto perAxis =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (perAxis.has_value()) {
-                perAxisCanvases_ = perAxis.value();
-            }
-        }
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        perAxisCanvasEntity_ = main.entity_;
+        perAxisCanvases_ = main.perAxis_;
 
         // World sun-shadow cast: gather opt-in world-placed detached
         // re-voxelize solids + resolve the main canvas's voxel-frame inputs (for

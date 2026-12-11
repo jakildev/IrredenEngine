@@ -77,8 +77,7 @@ template <> struct System<COMPUTE_SUN_SHADOW> {
     // links even when the bake system isn't registered.
     Buffer *sunShadowDepthMap_ = nullptr;
 
-    // Smooth camera Z-yaw: main canvas + per-axis voxel canvases,
-    // re-resolved every frame in beginTick. Null unless allocated (rotating).
+    // Smooth camera Z-yaw state, re-resolved every frame.
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
     C_PerAxisTrixelCanvases *perAxisCanvases_ = nullptr;
     bool perAxisSurfaceLightingEligible_ = false;
@@ -209,16 +208,9 @@ template <> struct System<COMPUTE_SUN_SHADOW> {
             sunShadowDepthMap_ = IRRender::getNamedResource<Buffer>("SunShadowDepthMap");
         }
 
-        // Resolve the main canvas + its per-axis voxel canvases.
-        perAxisCanvasEntity_ = IRRender::getCanvas("main");
-        perAxisCanvases_ = nullptr;
-        if (perAxisCanvasEntity_ != IREntity::kNullEntity) {
-            auto perAxis =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (perAxis.has_value()) {
-                perAxisCanvases_ = perAxis.value();
-            }
-        }
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        perAxisCanvasEntity_ = main.entity_;
+        perAxisCanvases_ = main.perAxis_;
         const auto route = IRPrefab::PerAxisSurfaceLighting::resolveRoute(perAxisCanvasEntity_);
         perAxisSurfaceLightingEligible_ =
             perAxisCanvases_ != nullptr && perAxisCanvases_->isAllocated() &&

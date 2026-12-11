@@ -201,8 +201,7 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
     // with its own camera overrides it for its dispatch.
     vec4 worldViewToWorld_{0.0f, 0.0f, 0.0f, 1.0f};
 
-    // Smooth camera Z-yaw: main canvas + per-axis voxel canvases,
-    // re-resolved every frame in beginTick. Null unless allocated (rotating).
+    // Smooth camera Z-yaw state, re-resolved every frame.
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
     C_PerAxisTrixelCanvases *perAxisCanvases_ = nullptr;
 
@@ -710,17 +709,13 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
         // its voxel-frame inputs and sun-shadow / light-volume placeholders for
         // the relaxed multi-lit-canvas archetype. beginTick lookups are
         // once-per-frame, not the per-entity footgun.
-        perAxisCanvasEntity_ = IRRender::getCanvas("main");
-        perAxisCanvases_ = nullptr;
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        perAxisCanvasEntity_ = main.entity_;
+        perAxisCanvases_ = main.perAxis_;
         mainCanvasSunShadow_ = nullptr;
         mainCanvasLightVolume_ = nullptr;
         mainCanvasAO_ = nullptr;
         if (perAxisCanvasEntity_ != IREntity::kNullEntity) {
-            auto perAxis =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (perAxis.has_value()) {
-                perAxisCanvases_ = perAxis.value();
-            }
             // Sun-shadow + light-volume placeholders are LIGHTING-specific (AO
             // needs neither), so resolve them here; the shared 3-component voxel-
             // frame inputs come from resolveMainCanvasVoxelFrameInputs below.
