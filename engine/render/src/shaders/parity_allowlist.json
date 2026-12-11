@@ -110,6 +110,13 @@
       "follow_up": "#5472"
     },
     {
+      "stem": "ir_particle_splat",
+      "kind": "deferred",
+      "reason": "Its GLSL takes the depth minimum with imageAtomicMin on triangleCanvasDistances; Metal has no image atomics, so its twin runs the minimum on the slot-16 scratch buffer and takes that buffer as a parameter. Shares once the epic's route keeps the image-atomic scratch contract.",
+      "follow_up": "#5466",
+      "blocker": "resource:triangleCanvasDistances"
+    },
+    {
       "stem": "ir_per_axis_cell_dispatch",
       "kind": "deferred",
       "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
