@@ -335,13 +335,20 @@ What the sessions show:
   both. The capture saw the same-commit GPU frame envelope move by up to
   22%, so that is a direction to check at migration, not a finding.
 
-The frame-time column therefore does not separate either route from the
-hand-written kernels on the default scene, and nowhere shows a route to be
-slower. A 4% bound taken from one pair was crossed in half of the eight
-default-scene head runs by excursions that did not repeat, mostly in the
-faster direction. That matters for the per-kernel gate the design places on
-every migration: read this way, it would refuse about every second kernel on
-noise.
+The capture's rule reads one session. This page grades a cell read in two
+counted sessions as inside only when it is inside in both, because no rule
+lets a later session overwrite an earlier one that counted. On that reading
+route (c) fails stage 1 (`sdef`, +4.47%) and the raster bundle (both
+sessions), and route (b) fails stage 1 (`sdef2`, −4.68%). The closing lines
+select rows on that reading.
+
+The same sessions also bear on the gate itself, which the owner may want to
+weigh. A 4% bound taken from one base pair was crossed in half of the eight
+default-scene head runs. No excursion repeated in the same cell, three of the
+four are the head running faster, and route (c)'s own stage time is level
+with the base in every one. Applied per kernel at migration, as the design
+places it, a gate read this way would refuse about every second kernel on
+readings like these.
 
 ## Limits
 
@@ -382,32 +389,46 @@ with its evaluation.
 
 ## What the readings select
 
-One line per contract, each naming a row of the design's "Spike result"
-table. These are the rows the measurements are consistent with, offered to
-the owner as a recommendation.
+One line per contract, each naming the row of the design's "Spike result"
+table that the readings select, with frame time graded by the gate as
+written ([§ Frame time](#frame-time)). Offered to the owner as a
+recommendation.
 
 - **Kernel with no scratch** (entry name, buffer indices, thread-group size
   from the C++ table): both routes compile, hold 63 of 63 and sit inside the
-  bound. Selects **"(c) holds on all four"**.
+  bound. With the image-atomic contract failing on speed for both routes,
+  this selects **"Only the kernel without scratch and the slot-remap kernel
+  hold"**.
 - **Image-atomic kernel on the hot path** (scratch-and-resolve store path):
-  both routes keep the scratch contract and hold 63 of 63, and frame time
-  separates neither from the base. Selects **"(c) holds on all four"**, not
-  "(c) fails on atomics or speed, (b) holds". Route (c) holds through two
-  joints (the folded function constant and the MSL 3.0 pin) and at +69 ms of
-  cold compile on this kernel; (b) holds here if the owner counts either as
-  a failure.
+  both routes compile, keep the scratch contract and hold 63 of 63, but each
+  is outside the bound in one of the two counted default sessions: route (c)
+  4.47% slower in `sdef`, route (b) 4.68% faster in `sdef2`. Neither holds at
+  hand-written speed, so "(c) fails on atomics or speed, (b) holds" is not
+  selected either. Selects **"Only the kernel without scratch and the
+  slot-remap kernel hold"**: the 16 scratch kernels stay hand-written on
+  Metal. Route (c) also holds here only through two joints (the folded
+  function constant and the MSL 3.0 pin) and at +69 ms of cold compile.
 - **Slot remap** (`c_light_overflow_faces`): both routes hold, route (c) with
   three image arguments and two sampler arguments on its command line.
-  Selects **"(c) holds on all four"**. The row "A route fails the slot-remap
-  kernel" is not selected, so no list of same-unit kernels is owed.
-- **Raster bundle**: both routes hold 63 of 63, route (c) with one Metal
-  conditional in the vertex GLSL for the texture-coordinate flip. Read
-  literally, the frame-time rule puts route (c) outside the bound in both
-  default sessions; both excursions are the generated bundle running faster,
-  in different cells, with `fbToScreen` level. Taken as noise, the row "A
-  route holds on compute and fails the raster bundle" is not selected and
-  this contract also selects **"(c) holds on all four"**.
+  Selects **"Only the kernel without scratch and the slot-remap kernel
+  hold"**. The row "A route fails the slot-remap kernel" is not selected, so
+  no list of same-unit kernels is owed.
+- **Raster bundle**: both routes compile and hold 63 of 63, route (c) with
+  one Metal conditional in the vertex GLSL for the texture-coordinate flip.
+  Route (c) is outside the bound in both counted default sessions (−4.04%,
+  −4.50%) and route (b) is inside in both. For route (c) this selects **"A
+  route holds on compute and fails the raster bundle"**: route (c) covers
+  compute only, and the 29 raster bundles stay twinned until a separate
+  raster decision. Route (b) holds the raster bundle.
 
-All four contracts point at the first row. Route (b) also held on all four,
-so the second row is a fallback the readings leave open, not one they
-select.
+On the gate as written, no route holds on all four, so the row "(c) holds on
+all four" is not selected. Both routes hold the kernel without scratch and
+the slot-remap kernel, neither holds the image-atomic kernel at hand-written
+speed, and only route (b) holds the raster bundle.
+
+The two rows above rest on four frame-time excursions, each a single
+default-scene session in a `zoom=1` or `zoom=2` cell. If the owner replaces
+the gate and reads those excursions as noise, every contract would select
+"(c) holds on all four". Route (b), which also compiled and held 63 of 63 on
+all four, would then be the fallback. Replacing the gate is the owner's
+call, and this page does not make it.
