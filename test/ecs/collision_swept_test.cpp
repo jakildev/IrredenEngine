@@ -20,7 +20,8 @@
 // COLLISION_NOTE_PLATFORM sweeps each pair over the frame: a collider with a
 // C_Velocity3D is tested over its world displacement since the system's last
 // tick, and the pair touches if the boxes met at any moment in between.
-// Covered twice: the pure slab test (`IRMath::sweptAabbOverlap`) and the
+// Covered twice: the pure slab test (`IRMath::sweptAabbOverlap` and the
+// fraction and face `IRMath::sweptAabbHit` reports) and the
 // system end to end behind VELOCITY_3D and PROPAGATE_TRANSFORM, where a block
 // fast enough to clear a one-voxel platform between two ticks still lands on
 // it.
@@ -33,6 +34,8 @@ using IRComponents::C_ContactEvent;
 using IRComponents::C_LocalTransform;
 using IRComponents::C_Velocity3D;
 using IRComponents::C_WorldTransform;
+using IRMath::SweptAabbHit;
+using IRMath::sweptAabbHit;
 using IRMath::sweptAabbOverlap;
 using IRMath::vec3;
 using IRMath::vec4;
@@ -77,6 +80,156 @@ TEST(SweptAabbOverlap, DiagonalPathBesideTheBoxDoesNotTouch) {
         vec3(1.0f, 1.0f, 5.0f),
         vec3(4.0f, 0.0f, 4.0f)
     ));
+}
+
+// ---- Fraction and face of first touch ------------------------------------------
+
+void expectNoFace(const SweptAabbHit &hit) {
+    EXPECT_EQ(hit.axis_, IRMath::kSweptAabbNoAxis);
+    EXPECT_EQ(hit.sign_, 0);
+}
+
+TEST(SweptAabbHit, PassingThroughAThinBoxReportsTheFractionAndFace) {
+    // Starts z [-4, -3] and moves 10 along +Z through the z [0, 1] slab: Z
+    // enters when the max face has covered 3 of the 10.
+    const vec3 slabMin(-2.0f, -2.0f, 0.0f);
+    const vec3 slabMax(3.0f, 3.0f, 1.0f);
+    const SweptAabbHit down = sweptAabbHit(
+        vec3(0.0f, 0.0f, 6.0f),
+        vec3(1.0f, 1.0f, 7.0f),
+        slabMin,
+        slabMax,
+        vec3(0.0f, 0.0f, 10.0f)
+    );
+    EXPECT_TRUE(down.hit_);
+    EXPECT_FLOAT_EQ(down.fraction_, 0.3f);
+    EXPECT_EQ(down.axis_, 2);
+    EXPECT_EQ(down.sign_, 1);
+
+    // The mirror path: starts z [4, 5] and moves 10 along -Z.
+    const SweptAabbHit up = sweptAabbHit(
+        vec3(0.0f, 0.0f, -6.0f),
+        vec3(1.0f, 1.0f, -5.0f),
+        slabMin,
+        slabMax,
+        vec3(0.0f, 0.0f, -10.0f)
+    );
+    EXPECT_TRUE(up.hit_);
+    EXPECT_FLOAT_EQ(up.fraction_, 0.3f);
+    EXPECT_EQ(up.axis_, 2);
+    EXPECT_EQ(up.sign_, -1);
+}
+
+TEST(SweptAabbHit, DiagonalApproachNamesTheAxisThatEnteredLast) {
+    // From x [0,1], z [0,1] by (4, 0, 4) toward x [2,3], z [3,4]: X enters at
+    // 0.25, Z at 0.5, and X has not left yet (0.75), so Z is the face.
+    const SweptAabbHit hit = sweptAabbHit(
+        vec3(4.0f, 0.0f, 4.0f),
+        vec3(5.0f, 1.0f, 5.0f),
+        vec3(2.0f, 0.0f, 3.0f),
+        vec3(3.0f, 1.0f, 4.0f),
+        vec3(4.0f, 0.0f, 4.0f)
+    );
+    EXPECT_TRUE(hit.hit_);
+    EXPECT_FLOAT_EQ(hit.fraction_, 0.5f);
+    EXPECT_EQ(hit.axis_, 2);
+    EXPECT_EQ(hit.sign_, 1);
+}
+
+TEST(SweptAabbHit, AxesEnteringTogetherResolveToTheLowestIndex) {
+    // X and Z both enter at 0.25.
+    const SweptAabbHit xz = sweptAabbHit(
+        vec3(4.0f, 0.0f, 4.0f),
+        vec3(5.0f, 1.0f, 5.0f),
+        vec3(2.0f, 0.0f, 2.0f),
+        vec3(3.0f, 1.0f, 3.0f),
+        vec3(4.0f, 0.0f, 4.0f)
+    );
+    EXPECT_TRUE(xz.hit_);
+    EXPECT_FLOAT_EQ(xz.fraction_, 0.25f);
+    EXPECT_EQ(xz.axis_, 0);
+    EXPECT_EQ(xz.sign_, 1);
+
+    // Y (moving -Y) and Z both enter at 0.25; X does not move.
+    const SweptAabbHit yz = sweptAabbHit(
+        vec3(0.0f, -4.0f, 4.0f),
+        vec3(1.0f, -3.0f, 5.0f),
+        vec3(0.0f, -2.0f, 2.0f),
+        vec3(1.0f, -1.0f, 3.0f),
+        vec3(0.0f, -4.0f, 4.0f)
+    );
+    EXPECT_TRUE(yz.hit_);
+    EXPECT_FLOAT_EQ(yz.fraction_, 0.25f);
+    EXPECT_EQ(yz.axis_, 1);
+    EXPECT_EQ(yz.sign_, -1);
+}
+
+TEST(SweptAabbHit, ZeroMotionIsAStartHitOrAMiss) {
+    const SweptAabbHit touching =
+        sweptAabbHit(vec3(0.0f), vec3(1.0f), vec3(1.0f), vec3(2.0f), vec3(0.0f));
+    EXPECT_TRUE(touching.hit_);
+    EXPECT_EQ(touching.fraction_, 0.0f);
+    expectNoFace(touching);
+
+    const SweptAabbHit apart =
+        sweptAabbHit(vec3(0.0f), vec3(1.0f), vec3(1.5f), vec3(2.0f), vec3(0.0f));
+    EXPECT_FALSE(apart.hit_);
+    EXPECT_EQ(apart.fraction_, 0.0f);
+    expectNoFace(apart);
+}
+
+TEST(SweptAabbHit, OverlappingAtTheStartHasNoFace) {
+    // Starts inside the target (x [0,1] vs [0.5,1.5]) and moves 1 along +X.
+    const SweptAabbHit inside = sweptAabbHit(
+        vec3(1.0f, 0.0f, 0.0f),
+        vec3(2.0f, 1.0f, 1.0f),
+        vec3(0.5f, 0.0f, 0.0f),
+        vec3(1.5f, 1.0f, 1.0f),
+        vec3(1.0f, 0.0f, 0.0f)
+    );
+    EXPECT_TRUE(inside.hit_);
+    EXPECT_EQ(inside.fraction_, 0.0f);
+    expectNoFace(inside);
+
+    // Starts face to face (x [0,1] against [1,2]) and moves into it: the
+    // closed boundaries already touch at 0.
+    const SweptAabbHit faceToFace = sweptAabbHit(
+        vec3(1.0f, 0.0f, 0.0f),
+        vec3(2.0f, 1.0f, 1.0f),
+        vec3(1.0f, 0.0f, 0.0f),
+        vec3(2.0f, 1.0f, 1.0f),
+        vec3(1.0f, 0.0f, 0.0f)
+    );
+    EXPECT_TRUE(faceToFace.hit_);
+    EXPECT_EQ(faceToFace.fraction_, 0.0f);
+    expectNoFace(faceToFace);
+}
+
+TEST(SweptAabbHit, AMissKeepsEveryDefault) {
+    // Moved 2 down and ends 1 above the slab.
+    const SweptAabbHit shortOfIt = sweptAabbHit(
+        vec3(0.0f, 0.0f, -2.0f),
+        vec3(1.0f, 1.0f, -1.0f),
+        vec3(-2.0f, -2.0f, 0.0f),
+        vec3(3.0f, 3.0f, 1.0f),
+        vec3(0.0f, 0.0f, 2.0f)
+    );
+    EXPECT_FALSE(shortOfIt.hit_);
+    EXPECT_EQ(shortOfIt.fraction_, 0.0f);
+    expectNoFace(shortOfIt);
+
+    // Z records an entry at 0.75 before finding X already left at 0.25: the
+    // partial entry must not leak into the result.
+    const SweptAabbHit besideIt = sweptAabbHit(
+        vec3(4.0f, 0.0f, 4.0f),
+        vec3(5.0f, 1.0f, 5.0f),
+        vec3(0.0f, 0.0f, 4.0f),
+        vec3(1.0f, 1.0f, 5.0f),
+        vec3(4.0f, 0.0f, 4.0f)
+    );
+    EXPECT_FALSE(besideIt.hit_);
+    EXPECT_EQ(besideIt.fraction_, 0.0f);
+    expectNoFace(besideIt);
 }
 
 // ---- The system end to end ---------------------------------------------------

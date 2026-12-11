@@ -47,13 +47,34 @@ constexpr bool isTunnelingSafe(
     return maxFrameDisplacement(maxVelocity, dt) < (colliderThicknessA + colliderThicknessB);
 }
 
-/// Whether box A, which ends a step at [@p minA, @p maxA] after moving by
-/// @p motion relative to box B, touched B at any moment of the step. Per axis,
-/// the slab entry/exit fractions of the step; the intervals of the three axes
-/// must share a moment in [0, 1]. Boundaries are inclusive, so a zero
-/// @p motion reduces to the static closed-interval overlap test.
-inline bool sweptAabbOverlap(vec3 minA, vec3 maxA, vec3 minB, vec3 maxB, vec3 motion) {
-    float enter = 0.0f;
+/// `SweptAabbHit::axis_` when the boxes already touched at the start of the
+/// step: there is no face of first touch.
+inline constexpr int kSweptAabbNoAxis = -1;
+
+/// When and on which face a swept box first touched another; see
+/// `sweptAabbHit`. On a miss every field keeps its default.
+struct SweptAabbHit {
+    bool hit_ = false;
+    /// Fraction of the step in [0, 1] at first touch; 0 when the boxes
+    /// already touched at the start.
+    float fraction_ = 0.0f;
+    /// Axis (0 = X, 1 = Y, 2 = Z) whose slab entry came last, or
+    /// `kSweptAabbNoAxis`. Never set while `fraction_` is 0.
+    int axis_ = kSweptAabbNoAxis;
+    /// +1 or -1, the direction A moved relative to B along `axis_` (+1 meets
+    /// B's min face); 0 with no axis.
+    int sign_ = 0;
+};
+
+/// Box A ends a step at [@p minA, @p maxA] after moving by @p motion relative
+/// to box B. Per axis, the slab entry/exit fractions of the step; the
+/// intervals of the three axes must share a moment in [0, 1] for a hit. The
+/// entry fraction is the latest per-axis entry and names that axis; axes that
+/// enter at the same fraction resolve to the lowest index, so two records of
+/// one pair agree bit for bit. Boundaries are inclusive, so a zero @p motion
+/// reduces to the static closed-interval overlap test (a hit at 0, no axis).
+inline SweptAabbHit sweptAabbHit(vec3 minA, vec3 maxA, vec3 minB, vec3 maxB, vec3 motion) {
+    SweptAabbHit result{};
     float exit = 1.0f;
     for (int axis = 0; axis < 3; ++axis) {
         const float startMin = minA[axis] - motion[axis];
@@ -61,7 +82,7 @@ inline bool sweptAabbOverlap(vec3 minA, vec3 maxA, vec3 minB, vec3 maxB, vec3 mo
         const float step = motion[axis];
         if (step == 0.0f) {
             if (startMin > maxB[axis] || startMax < minB[axis]) {
-                return false;
+                return SweptAabbHit{};
             }
             continue;
         }
@@ -72,13 +93,24 @@ inline bool sweptAabbOverlap(vec3 minA, vec3 maxA, vec3 minB, vec3 maxB, vec3 mo
             tFirst = tLast;
             tLast = swap;
         }
-        enter = tFirst > enter ? tFirst : enter;
+        if (tFirst > result.fraction_) {
+            result.fraction_ = tFirst;
+            result.axis_ = axis;
+            result.sign_ = step > 0.0f ? 1 : -1;
+        }
         exit = tLast < exit ? tLast : exit;
-        if (enter > exit) {
-            return false;
+        if (result.fraction_ > exit) {
+            return SweptAabbHit{};
         }
     }
-    return true;
+    result.hit_ = true;
+    return result;
+}
+
+/// Whether box A touched box B at any moment of the step; the hit flag of
+/// `sweptAabbHit`.
+inline bool sweptAabbOverlap(vec3 minA, vec3 maxA, vec3 minB, vec3 maxB, vec3 motion) {
+    return sweptAabbHit(minA, maxA, minB, maxB, motion).hit_;
 }
 
 } // namespace IRMath

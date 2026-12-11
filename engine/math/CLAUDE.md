@@ -135,7 +135,7 @@ equivalent and produces byte-identical results to the pre-yaw path.
 
 ## Physics
 
-`physics.hpp` — ballistic helpers (`impulseForHeight`, `flightTimeForHeight`, `heightForImpulse`), `isTunnelingSafe`, and the swept box test `sweptAabbOverlap`. Use these; don't re-derive kinematics inline.
+`physics.hpp` — ballistic helpers (`impulseForHeight`, `flightTimeForHeight`, `heightForImpulse`), `isTunnelingSafe`, and the swept box test `sweptAabbHit` (entry fraction, axis and sign of first touch; `sweptAabbOverlap` is its hit flag). Use these; don't re-derive kinematics inline.
 
 ## Quaternions
 
