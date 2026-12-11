@@ -273,8 +273,10 @@ then been integrated through that update by the old class, and the new
 class's next dispatch covers exactly the updates after it, so no body is
 integrated twice over the same updates and none skips any. With the supported
 arrangement that update is the slower class's next due one: at most its
-cadence minus one updates after the request, and at once when the new class
-is class 0. An adopted row was in class 0 and follows the same rule.
+cadence minus one updates after the request, in either direction. A change
+into class 0 still waits for the old class's next due update, because moving
+the row earlier would skip the part of the old class's interval it has not
+yet integrated. An adopted row was in class 0 and follows the same rule.
 
 | Event | Cost | When it is paid |
 |---|---|---|
