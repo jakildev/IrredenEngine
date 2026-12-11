@@ -1,0 +1,164 @@
+{
+  "description": "C++ features gcc 13 accepts and Apple clang rejects: docs/design/cpp-feature-matrix.md section 4a, one entry per row, name spelled as the row spells it. scripts/lint_cpp_portability.py enforces this list and reads nothing else. A detection is one of: {\"header\": H} — an #include of <H>; {\"tokens\": \"a :: b\"} — that whitespace-separated token sequence in code, any spacing between tokens; {\"constant_math\": [functions]} — a call of NS::function, NS from constant_math_namespaces, inside a constexpr/constinit initializer or a static_assert.",
+  "scope": {
+    "roots": ["engine/", "creations/", "test/", "tools/"],
+    "extensions": [".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx", ".tpp", ".ipp", ".inl", ".mm"],
+    "excluded_component": "third_party"
+  },
+  "constant_math_namespaces": ["std", "IRMath", "glm"],
+  "features": [
+    {
+      "name": "`std::chrono::clock_cast`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "clock_cast"}]
+    },
+    {
+      "name": "`<chrono>` time zones (`current_zone`, `zoned_time`, `utc_clock`)",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "current_zone"}, {"tokens": "zoned_time"}, {"tokens": "utc_clock"}]
+    },
+    {
+      "name": "`std::atomic<std::shared_ptr<T>>`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "atomic < std :: shared_ptr"}, {"tokens": "atomic < shared_ptr"}]
+    },
+    {
+      "name": "`std::osyncstream`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "osyncstream"}, {"tokens": "basic_osyncstream"}]
+    },
+    {
+      "name": "`std::is_layout_compatible`, `std::is_pointer_interconvertible_base_of`",
+      "fails_on": ["macOS"],
+      "detect": [
+        {"tokens": "is_layout_compatible"},
+        {"tokens": "is_layout_compatible_v"},
+        {"tokens": "is_pointer_interconvertible_base_of"},
+        {"tokens": "is_pointer_interconvertible_base_of_v"}
+      ]
+    },
+    {
+      "name": "Parallel algorithms (`<execution>`, `std::execution::par`)",
+      "fails_on": ["macOS"],
+      "detect": [
+        {"header": "execution"},
+        {"tokens": "execution :: par"},
+        {"tokens": "execution :: par_unseq"},
+        {"tokens": "execution :: unseq"}
+      ]
+    },
+    {
+      "name": "`<stdfloat>` (`std::float32_t`, `std::float64_t`)",
+      "fails_on": ["macOS"],
+      "detect": [
+        {"header": "stdfloat"},
+        {"tokens": "std :: float16_t"},
+        {"tokens": "std :: float32_t"},
+        {"tokens": "std :: float64_t"},
+        {"tokens": "std :: float128_t"},
+        {"tokens": "std :: bfloat16_t"}
+      ]
+    },
+    {
+      "name": "`std::move_only_function`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "move_only_function"}]
+    },
+    {
+      "name": "`constexpr` `<cmath>`: `std::abs` / `std::fabs`",
+      "fails_on": ["macOS"],
+      "detect": [{"constant_math": ["abs", "fabs"]}]
+    },
+    {
+      "name": "`constexpr` `<cmath>`: `floor` / `ceil` / `round` / `trunc`",
+      "fails_on": ["macOS"],
+      "detect": [{"constant_math": ["floor", "ceil", "round", "trunc"]}]
+    },
+    {
+      "name": "`constexpr` `<cmath>`: `fmod`",
+      "fails_on": ["macOS"],
+      "detect": [{"constant_math": ["fmod"]}]
+    },
+    {
+      "name": "`constexpr` `<cmath>`: `fmin` / `fmax` / `copysign` / `isnan` / `isinf` / `isfinite` / `signbit`",
+      "fails_on": ["macOS"],
+      "detect": [{"constant_math": ["fmin", "fmax", "copysign", "isnan", "isinf", "isfinite", "signbit"]}]
+    },
+    {
+      "name": "`constexpr` `std::sqrt` (C++26; a GCC builtin extension today)",
+      "fails_on": ["macOS"],
+      "detect": [{"constant_math": ["sqrt"]}]
+    },
+    {
+      "name": "`constexpr` `std::sin` / `cos` / `pow` / `exp` / `log` (C++26; a GCC builtin extension today)",
+      "fails_on": ["macOS"],
+      "detect": [{"constant_math": ["sin", "cos", "pow", "exp", "log"]}]
+    },
+    {
+      "name": "`std::views::enumerate`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "views :: enumerate"}, {"tokens": "ranges :: enumerate_view"}]
+    },
+    {
+      "name": "`std::views::zip_transform`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "views :: zip_transform"}, {"tokens": "ranges :: zip_transform_view"}]
+    },
+    {
+      "name": "`std::views::chunk`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "views :: chunk"}, {"tokens": "ranges :: chunk_view"}]
+    },
+    {
+      "name": "`std::views::slide`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "views :: slide"}, {"tokens": "ranges :: slide_view"}]
+    },
+    {
+      "name": "`std::views::stride`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "views :: stride"}, {"tokens": "ranges :: stride_view"}]
+    },
+    {
+      "name": "`std::views::cartesian_product`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "views :: cartesian_product"}, {"tokens": "ranges :: cartesian_product_view"}]
+    },
+    {
+      "name": "`std::views::adjacent` / `pairwise` / `pairwise_transform`",
+      "fails_on": ["macOS"],
+      "detect": [
+        {"tokens": "views :: adjacent"},
+        {"tokens": "views :: pairwise"},
+        {"tokens": "views :: pairwise_transform"},
+        {"tokens": "ranges :: adjacent_view"}
+      ]
+    },
+    {
+      "name": "`std::views::as_const`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "views :: as_const"}, {"tokens": "ranges :: as_const_view"}]
+    },
+    {
+      "name": "`std::ranges::fold_left_first`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "ranges :: fold_left_first"}]
+    },
+    {
+      "name": "`std::ranges::fold_right` / `fold_right_last`",
+      "fails_on": ["macOS"],
+      "detect": [{"tokens": "ranges :: fold_right"}, {"tokens": "ranges :: fold_right_last"}]
+    },
+    {
+      "name": "`<spanstream>`",
+      "fails_on": ["macOS"],
+      "detect": [
+        {"header": "spanstream"},
+        {"tokens": "std :: spanstream"},
+        {"tokens": "std :: ispanstream"},
+        {"tokens": "std :: ospanstream"},
+        {"tokens": "std :: spanbuf"}
+      ]
+    }
+  ]
+}
