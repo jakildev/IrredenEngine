@@ -18,6 +18,7 @@
 #include <irreden/video/video_manager.hpp>
 #include <irreden/world/config.hpp>
 #include <irreden/world/hand_off.hpp>
+#include <irreden/world/run_verdict.hpp>
 #include <irreden/world/tool_spawn.hpp>
 #include <sol/sol.hpp>
 #include <cstdint>
@@ -43,9 +44,9 @@ class World {
         const WorldConfigOverrides &overrides = {}
     );
     virtual ~World();
-    void gameLoop(std::uint32_t exitAfterRenderFrames = 0);
+    int gameLoop(std::uint32_t exitAfterRenderFrames = 0);
     void setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings);
-    void runScript(const char *fileName);
+    void runScript(const char *fileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::LOG);
     void enableFrameTiming(bool enabled);
     int entityCountOverride();
     /// Blocks the main thread in a child run (`IREngine.handOff`); returns
@@ -97,6 +98,7 @@ class World {
     IRTime::TimeManager m_timeManager;
     IRVideo::VideoManager m_videoManager;
     ToolService m_toolService;
+    RunVerdict m_runVerdict;
     bool m_waitForFirstUpdateInput = false;
     bool m_startRecordingOnFirstInput = false;
     bool m_hasHandledFirstInput = false;
