@@ -4,6 +4,9 @@ Everything that mutates per UPDATE tick: velocity, gravity, drag,
 animation, particles, lifetimes, idle/oscillation. Systems here all run
 in the `UPDATE` pipeline unless explicitly noted.
 
+`test/update/gravity_test.cpp` validates `GRAVITY_3D`; `test/update/velocity_drag_test.cpp`
+validates `VELOCITY_DRAG` registration and its observable UPDATE damping.
+
 ## Key components
 
 - `C_Velocity3D` — vec3 in **blocks per second**, not pixels.
