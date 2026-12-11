@@ -677,31 +677,58 @@ bool matchesFogDebugColor(Color color) {
     );
 }
 
+// Whether a raw carrier names @p entity, decoded in full; for probes that
+// also read the carrier's flag bits. Identity-only probes read decoded ids.
+bool carrierIsEntity(IRMath::uvec2 carrier, IREntity::EntityId entity) {
+    return IRRender::decodeCarrierEntityId(carrier) == entity;
+}
+
+// Adds the texels of one canvas plane whose decoded id is any entity in
+// @p entities to @p texels, and those of them carrying the debug unexplored
+// colour to @p unexplored. @p ids and @p colors are that canvas's row-major
+// readbacks.
+void tallyEntityTexels(
+    const std::vector<IREntity::EntityId> &ids,
+    const std::vector<Color> &colors,
+    std::span<const IREntity::EntityId> entities,
+    int &texels,
+    int &unexplored
+) {
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (std::find(entities.begin(), entities.end(), ids[i]) == entities.end()) {
+            continue;
+        }
+        ++texels;
+        if (matchesFogDebugColor(colors[i])) {
+            ++unexplored;
+        }
+    }
+}
+
+// Counts the texels of any entity in @p entities on the active canvas and how
+// many of them carry the debug unexplored colour.
+void countEntityTexels(std::span<const IREntity::EntityId> entities, int &texels, int &unexplored) {
+    const auto &textures =
+        IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
+    std::vector<IREntity::EntityId> ids;
+    std::vector<Color> colors;
+    textures.readEntityIds(ids);
+    textures.readColors(colors);
+    texels = 0;
+    unexplored = 0;
+    tallyEntityTexels(ids, colors, entities, texels, unexplored);
+}
+
 // Runs at the render front, so it reads the previous frame's completed colour
 // (post-FOG_TO_TRIXEL) and entity-id planes.
 void probeCeilingPillarPaint() {
     if (++g_fogDemo.misc_.fogPaintProbeFrame_ != g_fogDemo.capture_.warmupFrames_) {
         return;
     }
-    const auto &textures =
-        IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
-    std::vector<IRMath::uvec2> carriers;
-    std::vector<Color> colors;
-    textures.readEntityIdCarriers(carriers);
-    textures.readColors(colors);
-
-    const auto expected = static_cast<std::uint32_t>(g_fogDemo.ceiling_.pillar_);
+    const std::array pillar{g_fogDemo.ceiling_.pillar_};
     int texels = 0;
     int painted = 0;
-    for (std::size_t i = 0; i < carriers.size(); ++i) {
-        if (carriers[i].x != expected) {
-            continue;
-        }
-        ++texels;
-        if (matchesFogDebugColor(colors[i])) {
-            ++painted;
-        }
-    }
+    countEntityTexels(pillar, texels, painted);
     IR_LOG_INFO(
         "FOG-PAINT-PROBE pillar={} texels={} painted={}",
         g_fogDemo.ceiling_.pillar_,
@@ -722,29 +749,19 @@ void probePerAxisPaint() {
     }
 
     g_fogDemo.misc_.fogPerAxisProbeDone_ = true;
-    const auto expected = static_cast<std::uint32_t>(g_fogDemo.ceiling_.pillar_);
+    const std::array pillar{g_fogDemo.ceiling_.pillar_};
     int pillarCells = 0;
     int pillarPainted = 0;
     int painted = 0;
     const C_PerAxisTrixelCanvases &axes = *perAxis.value();
-    std::vector<IRMath::uvec2> carriers;
+    std::vector<IREntity::EntityId> ids;
     std::vector<Color> colors;
     for (const auto &axis : axes.axes_) {
-        axis.readEntityIdCarriers(axes.size_, carriers);
+        axis.readEntityIds(axes.size_, ids);
         axis.readColors(axes.size_, colors);
-        for (std::size_t i = 0; i < carriers.size(); ++i) {
-            const bool isPainted = matchesFogDebugColor(colors[i]);
-            if (isPainted) {
-                ++painted;
-            }
-            if (carriers[i].x != expected) {
-                continue;
-            }
-            ++pillarCells;
-            if (isPainted) {
-                ++pillarPainted;
-            }
-        }
+        tallyEntityTexels(ids, colors, pillar, pillarCells, pillarPainted);
+        painted +=
+            static_cast<int>(std::count_if(colors.begin(), colors.end(), matchesFogDebugColor));
     }
     IR_LOG_INFO(
         "FOG-PERAXIS-PROBE pillar={} pillarCells={} pillarPainted={} painted={}",
@@ -783,33 +800,6 @@ constexpr IRVideo::AutoScreenshotShot kWorldPanShots[] = {
     {2.0f, vec2(0, 0), 0.0f, "fog_world_pan_origin_return"},
     {2.0f, kWorldPanFarIso, 0.0f, "fog_world_pan_far_return"},
 };
-
-// Counts the texels of any entity in @p entities on the active canvas and how
-// many of them carry the debug unexplored colour.
-void countEntityTexels(std::span<const IREntity::EntityId> entities, int &texels, int &unexplored) {
-    const auto &textures =
-        IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
-    std::vector<IRMath::uvec2> carriers;
-    std::vector<Color> colors;
-    textures.readEntityIdCarriers(carriers);
-    textures.readColors(colors);
-    texels = 0;
-    unexplored = 0;
-    for (std::size_t i = 0; i < carriers.size(); ++i) {
-        const std::uint64_t id = IRRender::decodeCarrierEntityId(carriers[i]);
-        bool matches = false;
-        for (const IREntity::EntityId entity : entities) {
-            matches = matches || id == static_cast<std::uint64_t>(entity);
-        }
-        if (!matches) {
-            continue;
-        }
-        ++texels;
-        if (matchesFogDebugColor(colors[i])) {
-            ++unexplored;
-        }
-    }
-}
 
 // Counts the composited framebuffer's pixels whose colour is dominated by
 // @p channel (0 = red, 1 = green, 2 = blue) by at least kHueDominance over
@@ -1358,21 +1348,13 @@ ExploredDecayPanelCount countExploredDecayPanel(IREntity::EntityId entity) {
 ExploredDecayPanelCount
 countExploredDecayPerAxis(const C_PerAxisTrixelCanvases &axes, IREntity::EntityId entity) {
     ExploredDecayPanelCount count;
-    const auto expected = static_cast<std::uint32_t>(entity);
-    std::vector<IRMath::uvec2> carriers;
+    const std::array entities{entity};
+    std::vector<IREntity::EntityId> ids;
     std::vector<Color> colors;
     for (const auto &axis : axes.axes_) {
-        axis.readEntityIdCarriers(axes.size_, carriers);
+        axis.readEntityIds(axes.size_, ids);
         axis.readColors(axes.size_, colors);
-        for (std::size_t i = 0; i < carriers.size(); ++i) {
-            if (carriers[i].x != expected) {
-                continue;
-            }
-            ++count.texels_;
-            if (matchesFogDebugColor(colors[i])) {
-                ++count.unexplored_;
-            }
-        }
+        tallyEntityTexels(ids, colors, entities, count.texels_, count.unexplored_);
     }
     return count;
 }
@@ -1674,7 +1656,6 @@ void probeEntityRevealBodies() {
         const IREntity::EntityId carrierEntity = subject.carrierEntity_ == IREntity::kNullEntity
                                                      ? subject.entity_
                                                      : subject.carrierEntity_;
-        const auto expected = static_cast<std::uint32_t>(carrierEntity);
         const auto revealed = IREntity::getComponentOptional<C_FogRevealed>(subject.entity_);
         int texels = 0;
         int aboveCeiling = 0;
@@ -1685,7 +1666,7 @@ void probeEntityRevealBodies() {
         for (int y = 0; y < textures.size_.y; ++y) {
             for (int x = 0; x < textures.size_.x; ++x) {
                 const std::size_t i = static_cast<std::size_t>(y) * textures.size_.x + x;
-                if (carriers[i].x != expected) {
+                if (!carrierIsEntity(carriers[i], carrierEntity)) {
                     continue;
                 }
                 ++texels;
@@ -1725,32 +1706,30 @@ void probeEntityRevealBodies() {
 void probeGhostPolicy(int shotIndex) {
     const auto &textures =
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
-    std::vector<IRMath::uvec2> carriers;
+    std::vector<IREntity::EntityId> ids;
     std::vector<Color> colors;
-    textures.readEntityIdCarriers(carriers);
+    textures.readEntityIds(ids);
     textures.readColors(colors);
 
     struct ProbeStats {
         int totalTexels = 0;
         int exploredTexels = 0;
     };
-    std::vector<ProbeStats> stats(g_fogDemo.ghostPolicy_.probeSubjects_.size());
-    std::uint32_t maxCarrier = 0;
-    for (const GhostPolicyProbeSubject &subject : g_fogDemo.ghostPolicy_.probeSubjects_) {
-        maxCarrier = IRMath::max(maxCarrier, static_cast<std::uint32_t>(subject.carrierEntity_));
-    }
-    std::vector<int> subjectByCarrier(static_cast<std::size_t>(maxCarrier) + 1u, -1);
-    for (std::size_t i = 0; i < g_fogDemo.ghostPolicy_.probeSubjects_.size(); ++i) {
-        const auto carrier =
-            static_cast<std::uint32_t>(g_fogDemo.ghostPolicy_.probeSubjects_[i].carrierEntity_);
-        subjectByCarrier[carrier] = static_cast<int>(i);
-    }
-    for (std::size_t pixel = 0; pixel < carriers.size(); ++pixel) {
-        const std::uint32_t carrier = carriers[pixel].x;
-        if (carrier >= subjectByCarrier.size() || subjectByCarrier[carrier] < 0) {
+    const auto &subjects = g_fogDemo.ghostPolicy_.probeSubjects_;
+    std::vector<ProbeStats> stats(subjects.size());
+    for (std::size_t pixel = 0; pixel < ids.size(); ++pixel) {
+        // Last registration wins when two subjects share a carrier.
+        const auto subject = std::find_if(
+            subjects.rbegin(),
+            subjects.rend(),
+            [&](const GhostPolicyProbeSubject &candidate) {
+                return candidate.carrierEntity_ == ids[pixel];
+            }
+        );
+        if (subject == subjects.rend()) {
             continue;
         }
-        ProbeStats &subjectStats = stats[static_cast<std::size_t>(subjectByCarrier[carrier])];
+        ProbeStats &subjectStats = stats[static_cast<std::size_t>(subjects.rend() - subject) - 1u];
         ++subjectStats.totalTexels;
         const int minChannel = IRMath::min(
             static_cast<int>(colors[pixel].red_),
@@ -2024,19 +2003,18 @@ void probeCeilingYawSurface() {
     for (const auto &[label, entity] :
          {std::pair{"centre", g_fogDemo.ceiling_.centreColumn_},
           std::pair{"rim", g_fogDemo.ceiling_.rimColumn_}}) {
-        const auto id = static_cast<std::uint32_t>(entity);
         int core = 0, hollow = 0, caps = 0, topCaps = 0;
         for (int axis = 0; axis < 3; ++axis) {
             for (std::size_t i = 0; i < carriers[axis].size(); ++i) {
                 const auto now = carriers[axis][i], control = g_fogDemo.ceiling_.yawCore_[axis][i];
                 const auto capBit = IRRender::kEntityIdCutFaceMaskInHighWord;
-                if (now.x == id && (now.y & capBit)) {
+                if (carrierIsEntity(now, entity) && (now.y & capBit)) {
                     ++caps;
                     topCaps += axis == 2;
                 }
-                if (control.x == id && !(control.y & capBit) && axis != 2) {
+                if (carrierIsEntity(control, entity) && !(control.y & capBit) && axis != 2) {
                     ++core;
-                    hollow += now.x != id;
+                    hollow += !carrierIsEntity(now, entity);
                 }
             }
         }
@@ -2128,7 +2106,6 @@ void probeCeilingSurface() {
     for (const auto &[label, entity] :
          {std::pair{"centre", g_fogDemo.ceiling_.centreColumn_},
           std::pair{"rim", g_fogDemo.ceiling_.rimColumn_}}) {
-        const auto id = static_cast<std::uint32_t>(entity);
         int texels = 0, above = 0, caps = 0, hollow = 0, core = 0, highest = -1, expectedTop = -1;
         const auto &set = IREntity::getComponent<C_VoxelSetNew>(entity);
         for (const auto &position : set.globalPositions_) {
@@ -2146,7 +2123,7 @@ void probeCeilingSurface() {
                 expectedTop = IRMath::max(expectedTop, int(kCeilingObserverZ) - voxel.z);
         }
         for (std::size_t i = 0; i < carriers.size(); ++i) {
-            if (carriers[i].x == id) {
+            if (carrierIsEntity(carriers[i], entity)) {
                 ++texels;
                 const auto owner = ownerAt(i, distances);
                 const int rise = int(kCeilingObserverZ) - owner.z;
@@ -2154,12 +2131,12 @@ void probeCeilingSurface() {
                 above += rise > expectedTop ? 1 : 0;
                 caps += (carriers[i].y & IRRender::kEntityIdCutFaceMaskInHighWord) != 0u ? 1 : 0;
             }
-            if (g_fogDemo.ceiling_.uncutCarriers_[i].x == id) {
+            if (carrierIsEntity(g_fogDemo.ceiling_.uncutCarriers_[i], entity)) {
                 const auto owner = ownerAt(i, g_fogDemo.ceiling_.uncutDistances_);
                 const float rise = kCeilingObserverZ - static_cast<float>(owner.z);
                 if (rise > 0.0f && rise < kCeilingHeight - span - 1.0f) {
                     ++core;
-                    hollow += carriers[i].x != id ? 1 : 0;
+                    hollow += carrierIsEntity(carriers[i], entity) ? 0 : 1;
                 }
             }
         }
@@ -2188,10 +2165,10 @@ void probeCeilingSurface() {
         ++changed;
         bool inBand = false;
         for (int control = 0; control < 2; ++control) {
-            const auto &ids = control == 0 ? carriers : g_fogDemo.ceiling_.staticCarriers_;
+            const auto &owners = control == 0 ? carriers : g_fogDemo.ceiling_.staticCarriers_;
             const auto &depths = control == 0 ? distances : g_fogDemo.ceiling_.staticDistances_;
-            if (ids[i].x != static_cast<std::uint32_t>(g_fogDemo.ceiling_.centreColumn_) &&
-                ids[i].x != static_cast<std::uint32_t>(g_fogDemo.ceiling_.rimColumn_))
+            if (!carrierIsEntity(owners[i], g_fogDemo.ceiling_.centreColumn_) &&
+                !carrierIsEntity(owners[i], g_fogDemo.ceiling_.rimColumn_))
                 continue;
             const float rise = kCeilingObserverZ - static_cast<float>(ownerAt(i, depths).z);
             inBand |= rise >= kCeilingHeight - span && rise <= bandEnd;
@@ -2210,7 +2187,7 @@ void probeCeilingSurface() {
         "phase control did not match the requested animation"
     );
 
-    const auto twin = static_cast<std::uint32_t>(g_fogDemo.ceiling_.bodyTwin_);
+    const IREntity::EntityId twin = g_fogDemo.ceiling_.bodyTwin_;
     int texels = 0;
     int aboveCeiling = 0;
     int painted = 0;
@@ -2221,7 +2198,7 @@ void probeCeilingSurface() {
     for (int y = 0; y < textures.size_.y; ++y) {
         for (int x = 0; x < textures.size_.x; ++x) {
             const std::size_t i = static_cast<std::size_t>(y) * textures.size_.x + x;
-            if (carriers[i].x != twin) {
+            if (!carrierIsEntity(carriers[i], twin)) {
                 continue;
             }
             ++texels;
@@ -2318,7 +2295,7 @@ void probeCeilingShadow() {
     const IREntity::EntityId canvas = IRRender::getActiveCanvasEntity();
     const auto &textures = IREntity::getComponent<C_TriangleCanvasTextures>(canvas);
     const auto &shadow = IREntity::getComponent<C_CanvasSunShadow>(canvas);
-    std::vector<IRMath::uvec2> carriers;
+    std::vector<IREntity::EntityId> ids;
     std::vector<int> distances;
     std::vector<Color> factors;
     std::vector<Color> shadowedFrame;
@@ -2349,7 +2326,7 @@ void probeCeilingShadow() {
         "FOG-SHADOW-PROBE reading={}",
         g_fogDemo.shadowProbe_.composited_ ? "composited" : "sampled"
     );
-    textures.readEntityIdCarriers(carriers);
+    textures.readEntityIds(ids);
     textures.readDistances(distances);
     // 1 shadowed, 0 lit, -1 when the texel lies outside the composited frame.
     const auto sunShadowAt = [&](int x, int y, std::size_t texel) {
@@ -2449,13 +2426,13 @@ void probeCeilingShadow() {
     vec2 shadowDirection = -vec2(sun);
     shadowDirection /= IRMath::length(shadowDirection);
     const vec2 lateral{-shadowDirection.y, shadowDirection.x};
-    const std::uint32_t slab = static_cast<std::uint32_t>(g_fogDemo.occlusion_.slab_);
+    const IREntity::EntityId slab = g_fogDemo.occlusion_.slab_;
     const auto read = [&](vec3 origin, const std::vector<IRMath::ivec3> &retained) {
         ShadowFootprintReading reading;
         for (int y = 0; y < textures.size_.y; ++y) {
             for (int x = 0; x < textures.size_.x; ++x) {
                 const std::size_t i = static_cast<std::size_t>(y) * textures.size_.x + x;
-                if (carriers[i].x != slab || (distances[i] & 7) != IRMath::kZFace) {
+                if (ids[i] != slab || (distances[i] & 7) != IRMath::kZFace) {
                     continue;
                 }
                 const vec3 world = floorSample(IRMath::ivec2(x, y), distances[i]);
@@ -2637,8 +2614,9 @@ void probeCeilingShadow() {
 }
 
 // One-shot picking probe for the fog whole-body carrier bit: after warmup,
-// read the canvas entity-id channel, count the governed pillar's texels (raw
-// low word match) and how many carry the bit and decode back to the bare id,
+// read the canvas entity-id channel decoded and raw, count the governed
+// pillar's texels (decoded id match), how many carry the bit (raw), and how
+// many whose raw carrier decodes to a different id than the decoded readback,
 // then pick its topmost carrying texel — above the ceiling — through
 // readEntityIdAt. Runs at the render front, so it reads the previous frame's
 // completed ids.
@@ -2648,22 +2626,25 @@ void probeEntityRevealIds() {
     }
     const auto &textures =
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
+    std::vector<IREntity::EntityId> ids;
     std::vector<IRMath::uvec2> carriers;
+    textures.readEntityIds(ids);
     textures.readEntityIdCarriers(carriers);
 
-    const auto expected = static_cast<std::uint32_t>(g_fogDemo.entityReveal_.probe_);
+    const IREntity::EntityId expected = g_fogDemo.entityReveal_.probe_;
     int texels = 0;
     int flagged = 0;
     int mismatched = 0;
     IRMath::ivec2 top{-1, -1};
     for (int y = 0; y < textures.size_.y; ++y) {
         for (int x = 0; x < textures.size_.x; ++x) {
-            const IRMath::uvec2 raw = carriers[static_cast<std::size_t>(y) * textures.size_.x + x];
-            if (raw.x != expected) {
+            const std::size_t i = static_cast<std::size_t>(y) * textures.size_.x + x;
+            if (ids[i] != expected) {
                 continue;
             }
             ++texels;
-            if (IRRender::decodeCarrierEntityId(raw) != g_fogDemo.entityReveal_.probe_) {
+            const IRMath::uvec2 raw = carriers[i];
+            if (!carrierIsEntity(raw, expected)) {
                 ++mismatched;
             }
             if ((raw.y & IRRender::kEntityIdFogWholeBodyMaskInHighWord) == 0u) {
@@ -2998,10 +2979,10 @@ void probeOcclusionHoles(int) {
     const auto canvas = IRRender::getActiveCanvasEntity();
     const auto &textures = IREntity::getComponent<C_TriangleCanvasTextures>(canvas);
     const auto &fog = IREntity::getComponent<C_CanvasFogOfWar>(canvas);
-    std::vector<IRMath::uvec2> carriers;
+    std::vector<IREntity::EntityId> ids;
     std::vector<Color> colors;
     std::vector<int> distances;
-    textures.readEntityIdCarriers(carriers);
+    textures.readEntityIds(ids);
     textures.readColorsSynced(colors);
     textures.readDistances(distances);
     requireSurfaceProbe(
@@ -3019,7 +3000,7 @@ void probeOcclusionHoles(int) {
     const OcclusionRidgeBounds ridge = snappedOcclusionRidge(scale);
     const vec3 unexplored(fog.observers_.unexploredColor_);
     const vec2 centre(kOcclusionRidgeObserver);
-    const auto slab = static_cast<std::uint32_t>(g_fogDemo.occlusion_.slab_);
+    const IREntity::EntityId slab = g_fogDemo.occlusion_.slab_;
     const float softness = g_fogDemo.occlusion_.losSoftness_;
     const float density = fog.observers_.dissolveDensity();
     const float gradedRadius = kOcclusionRadius - 1.0f;
@@ -3040,7 +3021,7 @@ void probeOcclusionHoles(int) {
     for (int y = 0; y < textures.size_.y; ++y) {
         for (int x = 0; x < textures.size_.x; ++x) {
             const std::size_t i = static_cast<std::size_t>(y) * textures.size_.x + x;
-            if (carriers[i].x != slab) {
+            if (ids[i] != slab) {
                 continue;
             }
             const vec3 world = canvasTexelToWorld(IRMath::ivec2(x, y), distances[i], frameData);
@@ -3244,10 +3225,10 @@ void probeOcclusionSurface() {
     const auto &textures =
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
     const auto &fog = IREntity::getComponent<C_CanvasFogOfWar>(IRRender::getActiveCanvasEntity());
-    std::vector<IRMath::uvec2> carriers;
+    std::vector<IREntity::EntityId> ids;
     std::vector<Color> colors;
     std::vector<int> distances;
-    textures.readEntityIdCarriers(carriers);
+    textures.readEntityIds(ids);
     textures.readColors(colors);
     textures.readDistances(distances);
     const auto *stage1 =
@@ -3256,7 +3237,7 @@ void probeOcclusionSurface() {
         );
     const vec3 unexplored(fog.observers_.unexploredColor_);
     const vec2 centre(kOcclusionRidgeObserver);
-    const auto expected = static_cast<std::uint32_t>(g_fogDemo.occlusion_.slab_);
+    const IREntity::EntityId expected = g_fogDemo.occlusion_.slab_;
 
     int slabTexels = 0;
     int hidden = 0;
@@ -3272,7 +3253,7 @@ void probeOcclusionSurface() {
     for (int y = 0; y < textures.size_.y; ++y) {
         for (int x = 0; x < textures.size_.x; ++x) {
             const std::size_t i = static_cast<std::size_t>(y) * textures.size_.x + x;
-            if (carriers[i].x != expected) {
+            if (ids[i] != expected) {
                 continue;
             }
             ++slabTexels;
@@ -3404,11 +3385,10 @@ void probeColumnTop() {
 
     const auto countBand = [&](IREntity::EntityId entity, vec2 plateauMin) {
         ColumnTopBandCount count;
-        const auto expected = static_cast<std::uint32_t>(entity);
         for (int y = 0; y < textures.size_.y; ++y) {
             for (int x = 0; x < textures.size_.x; ++x) {
                 const std::size_t i = static_cast<std::size_t>(y) * textures.size_.x + x;
-                if (carriers[i].x != expected) {
+                if (!carrierIsEntity(carriers[i], entity)) {
                     continue;
                 }
                 // The single-canvas encoding: face slot in bits 1:0, polarity
@@ -3458,17 +3438,17 @@ void probeColumnTop() {
     const ColumnTopBandCount control =
         countBand(g_fogDemo.occlusion_.columnTopControl_, kColumnTopControlMin);
     int controlCap = 0, controlCore = 0, controlHollow = 0;
-    const auto controlId = static_cast<std::uint32_t>(g_fogDemo.occlusion_.columnTopControl_);
+    const IREntity::EntityId controlId = g_fogDemo.occlusion_.columnTopControl_;
     requireSurfaceProbe(
         g_fogDemo.ceiling_.uncutCarriers_.size() == carriers.size(),
         "column-top control missing"
     );
     for (std::size_t i = 0; i < carriers.size(); ++i) {
-        controlCap += carriers[i].x == controlId &&
+        controlCap += carrierIsEntity(carriers[i], controlId) &&
                               (carriers[i].y & IRRender::kEntityIdCutFaceMaskInHighWord) != 0u
                           ? 1
                           : 0;
-        if (g_fogDemo.ceiling_.uncutCarriers_[i].x == controlId) {
+        if (carrierIsEntity(g_fogDemo.ceiling_.uncutCarriers_[i], controlId)) {
             const vec3 world = canvasTexelToWorld(
                 IRMath::ivec2(i % textures.size_.x, i / textures.size_.x),
                 g_fogDemo.ceiling_.uncutDistances_[i],
@@ -3477,7 +3457,7 @@ void probeColumnTop() {
             if (world.z > kColumnTopCeilingPlaneZ + 1.0f &&
                 world.z < kColumnTopGroundPlaneZ - 1.0f) {
                 ++controlCore;
-                controlHollow += carriers[i].x != controlId ? 1 : 0;
+                controlHollow += carrierIsEntity(carriers[i], controlId) ? 0 : 1;
             }
         }
     }

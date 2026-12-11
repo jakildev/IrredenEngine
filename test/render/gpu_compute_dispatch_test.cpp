@@ -2375,6 +2375,82 @@ TEST_F(CanvasBackingResizeTest, GlitchPresentationImagesSurviveOrdinaryCreationA
     EXPECT_EQ(resources.liveResourceCount(), 0);
 }
 
+// The decoded bulk readers strip every carrier field from a full 64-bit id:
+// a non-square RG32UI plane seeded with ids whose masked high word is nonzero
+// and carrier flags set reads back, per texel, as the seeded id on both the
+// main canvas and a per-axis canvas — and as readEntityIdAt — while the raw
+// reader still exposes the flags.
+TEST_F(CanvasBackingResizeTest, DecodedEntityIdReadersStripCarrierFieldsFromFullIds) {
+    using namespace IRRender;
+    using Canvas = IRComponents::C_TriangleCanvasTextures;
+    RenderingResourceManager resources{32};
+    const IRMath::ivec2 size{5, 3};
+    const std::uint32_t flags = kEntityIdFogBodyMaskInHighWord | kEntityIdCutFaceMaskInHighWord |
+                                (1u << kEntityIdPriorityShiftInHighWord);
+    std::vector<IREntity::EntityId> seeded;
+    std::vector<IRMath::uvec2> carriers;
+    for (int i = 0; i < size.x * size.y; ++i) {
+        const IREntity::EntityId id = (IREntity::EntityId{0x2u + (i % 3u)} << 32) | (0x100u + i);
+        seeded.push_back(id);
+        carriers.emplace_back(
+            static_cast<std::uint32_t>(id),
+            static_cast<std::uint32_t>(id >> 32) | (i % 2 == 0 ? flags : 0u)
+        );
+    }
+    ASSERT_NE(static_cast<std::uint32_t>(seeded.front() >> 32) & kEntityIdHighWordMask, 0u);
+
+    const auto destroyCanvas = [](Canvas *canvas) {
+        canvas->onDestroy();
+        delete canvas;
+    };
+    std::unique_ptr<Canvas, decltype(destroyCanvas)> canvas(new Canvas(size), destroyCanvas);
+    canvas->textureTriangleEntityIds_.second->subImage2D(
+        0,
+        0,
+        size.x,
+        size.y,
+        PixelDataFormat::RG_INTEGER,
+        PixelDataType::UINT32,
+        carriers.data()
+    );
+    IRComponents::PerAxisCanvasStore::AxisTextures axis;
+    axis.entityIds_ = IRComponents::detail::makeCanvasEntityIdTexture(size);
+    axis.entityIds_.second->subImage2D(
+        0,
+        0,
+        size.x,
+        size.y,
+        PixelDataFormat::RG_INTEGER,
+        PixelDataType::UINT32,
+        carriers.data()
+    );
+    device()->finish();
+
+    std::vector<IREntity::EntityId> ids;
+    std::vector<IRMath::uvec2> raw;
+    std::vector<IREntity::EntityId> axisIds;
+    canvas->readEntityIds(ids);
+    canvas->readEntityIdCarriers(raw);
+    axis.readEntityIds(size, axisIds);
+    ASSERT_EQ(ids.size(), seeded.size());
+    ASSERT_EQ(raw.size(), seeded.size());
+    ASSERT_EQ(axisIds.size(), seeded.size());
+    for (int y = 0; y < size.y; ++y) {
+        for (int x = 0; x < size.x; ++x) {
+            const std::size_t i = static_cast<std::size_t>(y) * size.x + x;
+            EXPECT_EQ(ids[i], seeded[i]) << x << "," << y;
+            EXPECT_EQ(ids[i], canvas->readEntityIdAt(IRMath::ivec2(x, y))) << x << "," << y;
+            EXPECT_EQ(axisIds[i], seeded[i]) << x << "," << y;
+            EXPECT_EQ(raw[i], carriers[i]) << x << "," << y;
+        }
+    }
+    EXPECT_EQ(raw.front().y & flags, flags);
+
+    destroyResource<Texture2D>(axis.entityIds_.first);
+    canvas.reset();
+    EXPECT_EQ(resources.liveResourceCount(), 0);
+}
+
 TEST_F(CanvasBackingResizeTest, ResolveGrowthAndParkedResumePreserveFaceStoreAndScratch) {
     using namespace IRRender;
     using Axes = IRComponents::C_PerAxisTrixelCanvases;
