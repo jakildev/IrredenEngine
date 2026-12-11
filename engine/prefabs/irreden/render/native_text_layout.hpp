@@ -63,7 +63,14 @@ layoutNativeText(std::string_view text, const IRRender::FontStrike &strike, int 
         pen.x += glyph->advance_;
     }
     const IRMath::ivec2 extent(IRMath::max(widest, pen.x), pen.y + lineHeight);
-    return {extent, pen, ink, boundingBox({IRMath::ivec2(0), extent}, ink)};
+    // Not `boundingBox`: it drops a zero-width extent, and an empty run is
+    // still one line tall.
+    GuiRect bounds{IRMath::ivec2(0), extent};
+    if (!isEmpty(ink)) {
+        const IRMath::ivec2 lo = IRMath::min(bounds.pos_, ink.pos_);
+        bounds = {lo, IRMath::max(extent, ink.pos_ + ink.size_) - lo};
+    }
+    return {extent, pen, ink, bounds};
 }
 
 // Device-pixel offset from its line's start at which the glyph at

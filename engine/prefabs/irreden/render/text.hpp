@@ -143,6 +143,21 @@ inline IRComponents::C_ScreenTextQueue &screenQueue() {
     return IREntity::singleton<IRComponents::C_ScreenTextQueue>();
 }
 
+constexpr std::size_t kScreenTextMinInstances = 1024;
+constexpr std::size_t kScreenTextMinRuns = 128;
+
+// Empties `queue` at a frame boundary and reserves twice the largest frame it
+// has held, so widget ticks append their runs and covers without growing it
+// unless a frame more than doubles every earlier one.
+inline void resetScreenQueue(IRComponents::C_ScreenTextQueue &queue) {
+    queue.peakInstances_ = IRMath::max(queue.peakInstances_, queue.instances_.size());
+    queue.peakRuns_ = IRMath::max(queue.peakRuns_, queue.runBounds_.size());
+    queue.instances_.clear();
+    queue.runBounds_.clear();
+    queue.instances_.reserve(IRMath::max(kScreenTextMinInstances, queue.peakInstances_ * 2));
+    queue.runBounds_.reserve(IRMath::max(kScreenTextMinRuns, queue.peakRuns_ * 2));
+}
+
 namespace detail {
 
 // The strike `font` has at exactly `sizePx` and `weight`, and its atlas key id
@@ -308,10 +323,6 @@ inline bool queueResolved(
     auto &fonts = *spec.native_.fonts_;
     const auto &strike = *spec.native_.strike_;
     const std::size_t first = queue.instances_.size();
-    const auto required = first + text.size();
-    if (required > queue.instances_.capacity()) {
-        queue.instances_.reserve(IRMath::max(required, queue.instances_.capacity() * 2));
-    }
     const std::uint32_t packed = color.toPackedRGBA();
     const std::uint32_t highlightPacked = highlight.color_.toPackedRGBA();
     const GuiRect runBounds =

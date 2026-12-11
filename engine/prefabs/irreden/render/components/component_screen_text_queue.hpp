@@ -36,6 +36,9 @@ struct C_ScreenTextQueue {
     IRMath::ivec2 canvasSize_{};
     // Instances the last SCREEN_TEXT tick drew.
     std::size_t drawnInstances_ = 0;
+    // The most instances and runs any frame has queued.
+    std::size_t peakInstances_ = 0;
+    std::size_t peakRuns_ = 0;
     bool nativeEnabled_ = false;
     bool warnedFallback_ = false;
 };

@@ -45,8 +45,7 @@ template <> struct System<SCREEN_TEXT> {
             draw(queue);
             queue.drawnInstances_ = queue.instances_.size();
         }
-        queue.instances_.clear();
-        queue.runBounds_.clear();
+        IRPrefab::Text::resetScreenQueue(queue);
     }
 
     void draw(const IRComponents::C_ScreenTextQueue &queue) {

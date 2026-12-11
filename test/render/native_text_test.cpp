@@ -8,6 +8,7 @@
 #include <array>
 #include <filesystem>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -218,6 +219,60 @@ TEST_F(NativeTextTest, MeasureContainsGlyphBitmapsThatOverhangTheirAdvance) {
     EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 0, spec), 0);
     EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 1, spec), 1);
     EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 2, spec), 2);
+}
+
+TEST_F(NativeTextTest, EmptyAndNewlineOnlyRunsKeepTheirLineBoxes) {
+    const IRPrefab::Text::TextSpec spec = resolved();
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    const IRPrefab::Text::TextExtent empty = IRPrefab::Text::measure({}, spec);
+    EXPECT_EQ(empty.size_, IRMath::ivec2(0, IRPrefab::Text::lineHeight(spec)));
+    EXPECT_EQ(empty.lineCount_, 1);
+    const IRPrefab::Text::TextExtent newline = IRPrefab::Text::measure("\n", spec);
+    EXPECT_EQ(newline.size_, IRMath::ivec2(0, IRPrefab::Text::blockHeight(2, spec)));
+    EXPECT_EQ(newline.lineCount_, 2);
+}
+
+TEST_F(NativeTextTest, EditCaretsAreOneNativeLineTall) {
+    const IRPrefab::Widget::WidgetTheme theme;
+    const int lineHeight = IRPrefab::Text::lineHeight(resolved());
+    ASSERT_GT(lineHeight, 0);
+
+    IRComponents::C_Widget field{IRComponents::WidgetKind::NUMBER_FIELD, {100, 22}};
+    IRComponents::C_WidgetNumberField number;
+    number.editing_ = true;
+    const IRPrefab::GuiRect numberCaret =
+        IRPrefab::WidgetText::numberFieldCursor(field, number, {10, 10}, theme, resolved());
+    EXPECT_EQ(numberCaret.size_.y, lineHeight);
+
+    IRComponents::C_Widget input{IRComponents::WidgetKind::TEXT_INPUT, {100, 22}};
+    IRComponents::C_WidgetTextInput text;
+    const auto viewport =
+        IRPrefab::WidgetText::textInputViewport(input, text, {10, 10}, theme, resolved());
+    EXPECT_EQ(viewport.cursor_.size_.y, lineHeight);
+}
+
+TEST_F(NativeTextTest, FrameResetReservesWhatWidgetTicksAppend) {
+    IRPrefab::Text::resetScreenQueue(*m_queue);
+    const std::size_t instanceCapacity = m_queue->instances_.capacity();
+    const std::size_t runCapacity = m_queue->runBounds_.capacity();
+    EXPECT_GE(instanceCapacity, IRPrefab::Text::kScreenTextMinInstances);
+    EXPECT_GE(runCapacity, IRPrefab::Text::kScreenTextMinRuns);
+    for (int run = 0; run < 8; ++run) {
+        ASSERT_TRUE(queue("Widget caption", 12, {10, 20 + run * 8}));
+    }
+    IRPrefab::Text::queueCover(*m_queue, {{10, 20}, {40, 8}});
+    EXPECT_EQ(m_queue->instances_.capacity(), instanceCapacity);
+    EXPECT_EQ(m_queue->runBounds_.capacity(), runCapacity);
+
+    // A frame past the reserve may grow it once; the next reset covers it.
+    const std::string longRun(IRPrefab::Text::kScreenTextMinInstances * 3 / 2, 'A');
+    ASSERT_TRUE(queue(longRun));
+    const std::size_t peak = m_queue->instances_.size();
+    IRPrefab::Text::resetScreenQueue(*m_queue);
+    EXPECT_GE(m_queue->instances_.capacity(), peak * 2);
+    const auto *storage = m_queue->instances_.data();
+    ASSERT_TRUE(queue(longRun));
+    EXPECT_EQ(m_queue->instances_.data(), storage);
 }
 
 TEST_F(NativeTextTest, UnresolvableSpecFallsBackToTheLatticeLargeSet) {
