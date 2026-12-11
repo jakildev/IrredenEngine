@@ -24,6 +24,12 @@ name: Header Checks
 # the source tree itself — no configure, no FetchContent, no compiler, so this
 # stays a fast job on a bare runner with cmake.
 #
+# One check here is Python, not cmake: scripts/fleet/lint_tick_singletons.py,
+# the ratchet on singleton-accessor calls in prefab system tick/endTick bodies.
+# Like instruction-size.yml it is measured against the tree it was built on —
+# a pull request against its merge commit's first parent, a push against the
+# previous tip — and fails only on a finding it introduced.
+#
 # Path-filtered to the C/C++ surface the checks scan plus the cmake files that
 # implement them (same convention as perf-gate.yml and fleet-tests.yml). The two
 # path lists are duplicated because GitHub Actions does not support YAML
@@ -41,6 +47,8 @@ on:
       - 'cmake/include_resolution_baseline.txt'
       - 'cmake/run_*check*.cmake'
       - 'scripts/fleet/tests/test_header_checks_standalone.sh'
+      - 'scripts/fleet/lint_tick_singletons*'
+      - 'scripts/ratchet_against.py'
       - '.github/workflows/header-checks.yml'
   pull_request:
     paths:
@@ -52,6 +60,8 @@ on:
       - 'cmake/include_resolution_baseline.txt'
       - 'cmake/run_*check*.cmake'
       - 'scripts/fleet/tests/test_header_checks_standalone.sh'
+      - 'scripts/fleet/lint_tick_singletons*'
+      - 'scripts/ratchet_against.py'
       - '.github/workflows/header-checks.yml'
   workflow_dispatch:
 
@@ -74,3 +84,26 @@ jobs:
       # checks only glob and read text.
       - name: Run header convention checks
         run: cmake -DPROJECT_ROOT="$GITHUB_WORKSPACE" -P cmake/run_header_checks_standalone.cmake
+
+      # The checkout is shallow, so the ref measured against is fetched here:
+      # a pull request's merge commit one level deeper for its first parent, a
+      # push's previous tip by sha. A branch's first push has no previous tip
+      # (the zero sha) and is measured flat.
+      - name: Resolve the tree to measure against
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+            echo "AGAINST_ARGS=--against HEAD^1" >> "$GITHUB_ENV"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
+            if git fetch --no-tags --depth=1 origin "$BEFORE"; then
+              echo "AGAINST_ARGS=--against $BEFORE" >> "$GITHUB_ENV"
+            else
+              echo "previous tip $BEFORE is unreachable; measuring the tree flat"
+            fi
+          fi
+
+      - name: Tick singleton-accessor ratchet
+        run: python3 scripts/fleet/lint_tick_singletons.py $AGAINST_ARGS
