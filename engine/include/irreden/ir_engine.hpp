@@ -2,7 +2,9 @@
 #define IR_ENGINE_H
 
 #include <irreden/ir_args.hpp>
+#include <irreden/video/auto_screenshot.hpp>
 #include <irreden/world.hpp>
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -173,8 +175,9 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
 // cwd change and World (window/GL/Metal) construction — then runs the same
 // exe-dir setup as the argv0 overload. This is the entry point a no-custom-arg
 // target uses: IREngine::init(argc, argv) gives it --help / --auto-screenshot
-// / --auto-record / --exit-after-frames / --config-preset / --worker-threads /
-// --window-mode / --subdivision-mode / --base-subdivisions with no parser code.
+// / --auto-record / --exit-after-frames / --auto-profile / --config-preset /
+// --worker-threads / --window-mode / --subdivision-mode / --base-subdivisions
+// with no parser code.
 inline void init(int argc, char **argv, const char *configFileName = "config.lua") {
     IR_ASSERT(argc > 0, "init(argc, argv) needs argv[0] for exe-dir resolution");
     args().parse(argc, argv);
@@ -187,6 +190,45 @@ inline void runScript(const char *scriptFileName) {
 
 inline void enableFrameTiming(bool enabled) {
     getWorld().enableFrameTiming(enabled);
+}
+
+namespace detail {
+// The appenders are parameters so a test can observe the active branches:
+// the IRVideo creators latch the process-lifetime auto-capture flag.
+template <typename Pipeline, std::size_t N, typename AppendScreenshot, typename AppendRecord>
+void appendCaptureSystems(
+    Pipeline &pipeline,
+    const IRArgs::Parser &parsed,
+    const IRVideo::AutoScreenshotShot (&shots)[N],
+    int settleFrames,
+    AppendScreenshot &&appendScreenshot,
+    AppendRecord &&appendRecord
+) {
+    appendScreenshot(pipeline, parsed.autoScreenshotWarmupFrames(), shots, settleFrames);
+    appendRecord(pipeline, parsed.autoRecordFrames());
+}
+} // namespace detail
+
+// Appends every capture system the engine-common args request to a RENDER
+// pipeline that has not been registered yet: the `--auto-screenshot` cycler
+// over `shots` and the `--auto-record` clip. Each is a no-op when its arg is
+// absent. `--auto-profile` needs no system here: gameLoop() consumes it. A
+// configurator that selects among shot tables, or a pipeline composed inside
+// a Lua-bindings callback, keeps the IRVideo calls (engine/video/CLAUDE.md).
+template <typename Pipeline, std::size_t N>
+void appendCaptureSystems(
+    Pipeline &pipeline, const IRVideo::AutoScreenshotShot (&shots)[N], int settleFrames = 3
+) {
+    detail::appendCaptureSystems(
+        pipeline,
+        args(),
+        shots,
+        settleFrames,
+        [](Pipeline &target, int warmupFrames, const auto &table, int settle) {
+            IRVideo::appendAutoScreenshotIfRequested(target, warmupFrames, table, settle);
+        },
+        [](Pipeline &target, int frames) { IRVideo::appendAutoRecordIfRequested(target, frames); }
+    );
 }
 
 inline int entityCountOverride() {
@@ -252,10 +294,28 @@ inline void gameLoop() {
             requestedExitAfterFrames
         );
     }
+    std::uint32_t exitAfterRenderFrames =
+        requestedExitAfterFrames > 0 ? static_cast<std::uint32_t>(requestedExitAfterFrames) : 0u;
+    // A target that shadows --auto-profile owns its timing and its exit;
+    // autoProfileFrames() reads 0 for it.
+    const int autoProfileFrames = args().autoProfileFrames();
+    if (args().wasProvided("--auto-profile") && !args().isShadowed("--auto-profile") &&
+        autoProfileFrames < 1) {
+        IRE_LOG_WARN(
+            "Ignoring --auto-profile value {}; expected a positive render-frame count",
+            autoProfileFrames
+        );
+    }
+    if (autoProfileFrames > 0) {
+        const auto profileFrames = static_cast<std::uint32_t>(autoProfileFrames);
+        IRE_LOG_INFO("auto-profile: timing {} render frames, then exiting", profileFrames);
+        enableFrameTiming(true);
+        if (exitAfterRenderFrames == 0 || profileFrames < exitAfterRenderFrames) {
+            exitAfterRenderFrames = profileFrames;
+        }
+    }
     detail::warnIfAutoCaptureNeverArmed();
-    getWorld().gameLoop(
-        requestedExitAfterFrames > 0 ? static_cast<std::uint32_t>(requestedExitAfterFrames) : 0u
-    );
+    getWorld().gameLoop(exitAfterRenderFrames);
     g_world.reset();
 }
 
