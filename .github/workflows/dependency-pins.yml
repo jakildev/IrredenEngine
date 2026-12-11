@@ -1,0 +1,31 @@
+name: Dependency Pins
+
+# Every FetchContent_Declare fetches an immutable revision (a release tag, a
+# full commit hash without GIT_SHALLOW, or a URL_HASH-checked archive of a
+# fixed ref; never UPDATE_DISCONNECTED), and each dependency's page under
+# docs/text/dependencies/ names that pin and has one README.md row.
+# scripts/lint_dependency_pins.py checks it; its hermetic suite runs beside it.
+# Unfiltered on purpose: a declaration can appear in any CMake file, and a
+# path list would let a new one land unchecked.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-pins:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Dependency pin lint
+        run: python3 scripts/lint_dependency_pins.py
+
+      - name: Dependency pin lint suite
+        run: python3 scripts/fleet/tests/test_lint_dependency_pins.py

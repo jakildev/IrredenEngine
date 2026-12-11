@@ -37,6 +37,7 @@ Cross-cutting validators, which most tasks run:
 | Open-PR overlap | this branch's shared paths with every open PR are trial-merged, upstream PRs told apart by ancestry, a competitor's own conflict with the base this branch carries (`base-conflict`) told apart from one this branch adds, and no unsequenced conflicting competitor or stale stack base remains before publication; clean overlaps, `base-conflict` rows and competitors actively parked behind this branch's closing issues are quoted for semantic review | `fleet-pr-overlap --base <branch> [--repo game]` — quote its rows and `VERDICT:` line; 0 clean, 1 overlap or sequenced, 3 block, 2 could not grade | fleet-tests.yml |
 | Role/skill contract | every role or skill wrapper answers its shared flow's delta keys, with non-empty role and skill lanes | `fleet-validate-roles --strict --repo-root <engine-root>` | `test_fleet_validate_roles.py` via fleet-tests.yml |
 | Label state machine | a label transition is a declared edge | `fleet-transition <edge> <N>` | fleet-tests.yml |
+| Dependency pins | FetchContent pins are immutable and match their dependency pages | `python3 scripts/lint_dependency_pins.py` | dependency-pins.yml, unfiltered |
 | Rules sweep | a `.claude/rules/` detector over the tree without the `creations/` walker trap | `fleet-rules-sweep --pattern '<regex>' [--glob '<glob>'] [<scope>]` | none |
 
 ## Area pages

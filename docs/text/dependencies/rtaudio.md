@@ -4,10 +4,10 @@
 -   **Found in modules:** IRAudio
 -   **Package type:** Dynamic library
 -   **Precompiled:** No
--   **Version:** master
+-   **Version:** commit `8dff74c`
 -   **License:** RtAudio license (similar to MIT)
 -   **Url:** https://www.music.mcgill.ca/~gary/rtaudio/
--   **Source:** https://github.com/thestk/rtaudio/tree/master
+-   **Source:** https://github.com/thestk/rtaudio
 -   **Docs:** https://www.music.mcgill.ca/~gary/rtaudio/
 
 ### Used For:
