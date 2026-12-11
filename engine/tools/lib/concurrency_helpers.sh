@@ -8,9 +8,11 @@
 # resolver below.
 #
 # The lock primitives use mkdir plus hard links, which work identically on
-# Linux, macOS, WSL and MSYS2 — no flock dependency. Each lock holds an
-# `owner` record so `ir-acquire --info` can attribute waits to the holding
-# process.
+# Linux, macOS, WSL and MSYS2 — no flock dependency. Exclusion comes from the
+# hard link, never from the mkdir utility, which uutils builds report as a
+# success to two concurrent creates of one path; a mutex that is only a dir
+# takes it through _ir_mkdir_excl. Each lock holds an `owner` record so
+# `ir-acquire --info` can attribute waits to the holding process.
 
 set -euo pipefail
 
@@ -909,11 +911,11 @@ ir_release_all() {
 # The record names the owner (pid, winpid record, held ledger); every
 # transition re-verifies that owner is alive and never re-stamps the lock to
 # the control process. A `released` marker dir is the state; a `transition`
-# dir serializes the verbs. The owner's EXIT trap drops the record in either
-# state, and takes the same `transition` mutex to do it: a transition whose
-# checks passed then runs to completion against a live owner, so the owner's
-# lock release can never interleave with it and free a lock a contender has
-# since taken.
+# dir, created through _ir_mkdir_excl, serializes the verbs. The owner's EXIT
+# trap drops the record in either state, and takes the same `transition`
+# mutex to do it: a transition whose checks passed then runs to completion
+# against a live owner, so the owner's lock release can never interleave with
+# it and free a lock a contender has since taken.
 #
 # IR_LEASE_TEST_GATE=<path> parks a release between its checks and the lock
 # removal (touches <path>.reached, waits for <path>.go) — the test seam for
@@ -946,8 +948,23 @@ ir_gpu_lease_drop() {
     lease="$(_ir_lease_dir "${1:-}")" || return 0
     [[ -d "$lease" ]] || return 0
     mkdir "$lease/dropping" 2>/dev/null || true
-    local pid unstamped=0
-    until _ir_lease_lock_transition "$lease"; do
+    local pid rc unstamped=0 failures=0
+    while :; do
+        rc=0
+        _ir_lease_lock_transition "$lease" || rc=$?
+        (( rc == 0 )) && break
+        # A create that failed for any reason but EEXIST saw no `transition`
+        # dir, so no transition is live; the record stays, refusing every
+        # later one through `dropping`, rather than this trap spinning on it.
+        if (( rc == 2 )); then
+            if (( ++failures >= 10 )); then
+                echo "ir-acquire: cannot create the lease transition mutex; leaving lease ${lease##*/} in place" >&2
+                return 0
+            fi
+            sleep 0.1
+            continue
+        fi
+        failures=0
         pid="$(cat "$lease/transition/pid" 2>/dev/null || true)"
         if [[ -n "$pid" ]]; then
             _ir_holder_alive "$pid" "$(cat "$lease/transition/winpid" 2>/dev/null || true)" || rm -rf "$lease/transition"
@@ -959,10 +976,36 @@ ir_gpu_lease_drop() {
     rm -rf "$lease" 2>/dev/null || true
 }
 
-# _ir_lease_lock_transition <lease> — the winpid record lands before the pid,
-# so a reader that sees the pid can judge it from either Cygwin runtime.
+# _ir_mkdir_excl <path> — creates <path> with the mkdir(2) call itself: 0 when
+# this call created it, 1 when it already existed, 2 on any other failure
+# (stderr names it). The python exit codes skip 1 and 2, which python3 itself
+# returns when it cannot start or run the snippet. The path is an argument so
+# MSYS converts it for a native python3.
+_ir_mkdir_excl() {
+    local rc=0
+    python3 -c '
+import os, sys
+try:
+    os.mkdir(sys.argv[1])
+except FileExistsError:
+    sys.exit(3)
+except OSError as e:
+    sys.stderr.write("ir-acquire: mkdir %s: %s\n" % (sys.argv[1], e.strerror))
+    sys.exit(4)
+' "$1" || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        3) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+# _ir_lease_lock_transition <lease> — 0 when this call took the mutex, 1 when
+# another holds it, 2 when it cannot be created. The winpid record lands
+# before the pid, so a reader that sees the pid can judge it from either
+# Cygwin runtime.
 _ir_lease_lock_transition() {
-    mkdir "$1/transition" 2>/dev/null || return 1
+    _ir_mkdir_excl "$1/transition" || return $?
     _ir_write_winpid "$1/transition/winpid"
     echo "$$" > "$1/transition/pid"
 }

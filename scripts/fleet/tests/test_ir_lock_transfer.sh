@@ -348,6 +348,79 @@ env -u _IR_HELPERS_LOADED "$BASH" -c '
 assert_eq "$(holder)" "$other" \
     "exit trap: a clean exit leaves a lock its ledger lists but another process holds"
 
+# A lying mkdir reports success for a path that already exists: what uutils'
+# mkdir returns to the loser of two concurrent creates.
+echo "== lying mkdir"
+lease_lie="$ROOT/lease-lie"
+mkdir -p "$lease_lie"
+lie_caller() {
+    env -u _IR_HELPERS_LOADED "$BASH" -c '
+        source "$1"
+        set +e
+        mkdir() { command mkdir "$@" 2>/dev/null; return 0; }
+        _ir_lease_lock_transition "$2"
+        echo "$$:$?"' lie "$HELPERS" "$lease_lie"
+}
+first=$(lie_caller); second=$(lie_caller)
+assert_eq "${first#*:}:${second#*:}" "0:1" \
+    "lying mkdir: a second lease transition lock is refused while the first holds it"
+assert_eq "$(cat "$lease_lie/transition/pid" 2>/dev/null)" "${first%%:*}" \
+    "lying mkdir: the transition lock still names its first holder"
+
+reset_gpu
+HE=$(live); HF=$(live)
+lie_lock=$(
+    mkdir() { command mkdir "$@" 2>/dev/null; return 0; }
+    _ir_try_lock "$LOCK" "$HE" ""; e=$?
+    _ir_try_lock "$LOCK" "$HF" ""; f=$?
+    echo "$e:$f"
+)
+assert_eq "$lie_lock" "0:1" "lying mkdir: _ir_try_lock gives a fresh lock to exactly one caller"
+assert_eq "$(holder)" "$HE" "lying mkdir: the lock's owner record names that caller"
+
+# The owner's EXIT trap takes the transition mutex before it drops the record;
+# a mutex that cannot be created at all must end the trap, not spin it.
+lease_token=0123456789abcdef0123456789abcdef
+mkdir -p "$IR_LOCK_ROOT/leases/$lease_token"
+(
+    python3() { return 127; }
+    ir_gpu_lease_drop "$lease_token" 2> "$ROOT/drop.err"
+) & dp=$!
+for (( i = 0; i < 100; i++ )); do kill -0 "$dp" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$dp" 2>/dev/null; then
+    kill -KILL "$dp" 2>/dev/null
+    bad "lease drop: an uncreatable transition mutex still spins after 10s"
+else
+    ok "lease drop: an uncreatable transition mutex ends the exit trap"
+fi
+wait "$dp" 2>/dev/null
+assert_contains "$(cat "$ROOT/drop.err")" "leaving lease $lease_token in place" \
+    "lease drop: the give-up is logged"
+assert_eq "$([[ -d "$IR_LOCK_ROOT/leases/$lease_token" ]] && echo kept || echo dropped)" "kept" \
+    "lease drop: the record is kept when the mutex was never held"
+
+echo "== transition race"
+race_root="$ROOT/race"
+mkdir -p "$race_root"
+mkdir_path=$(command -v mkdir)
+mkdir_version=$("$mkdir_path" --version 2>/dev/null | head -1)
+echo "  EVIDENCE: mkdir on PATH: $mkdir_path; version: ${mkdir_version:-none (no --version)}"
+doubles=0 singles=0
+for (( r = 0; r < 500; r++ )); do
+    mkdir "$race_root/$r"
+    ( _ir_lease_lock_transition "$race_root/$r" ) & p1=$!
+    ( _ir_lease_lock_transition "$race_root/$r" ) & p2=$!
+    wait "$p1"; r1=$?
+    wait "$p2"; r2=$?
+    case "$r1:$r2" in
+        0:0) doubles=$(( doubles + 1 )) ;;
+        0:1|1:0) singles=$(( singles + 1 )) ;;
+    esac
+done
+echo "  2 contenders x 500 lease dirs: $singles single winners, $doubles doubles"
+assert_eq "$doubles" "0" "transition race: no lease transition lock is taken twice"
+assert_eq "$singles" "500" "transition race: every lease transition lock is taken exactly once"
+
 echo "== stress"
 cat > "$ROOT/contend.sh" <<'EOF'
 # contend.sh <helpers> <lock-root> <rounds> <log>
