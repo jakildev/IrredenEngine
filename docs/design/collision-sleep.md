@@ -35,15 +35,27 @@ are new surfaces for #5692, not claims that they exist on this page's base.
 `IREntity::EngineAttach`/`EngineAttachKey` lane with a keyed restricted-attach
 request that carries two non-capturing callbacks: `canApply(EntityId)`, run
 after every earlier staged structural change, and `didApply(EntityId)`, run
-synchronously after a successful attach and before the flush returns. Add the
-matching keyed `cancelEngineComponentDeferred<C_Sleeping>(EntityId, key)`;
-cancellation is idempotent and withdraws every still-pending sleep attach for
-that full entity id. `C_Sleeping` uses a prefab-side key owner and
-`C_CollisionResponse` as the required companion. Its `canApply` callback
-rechecks the complete eligibility predicate and rejects an id with a queued
-wake, not merely one that lost the companion. Its `didApply` callback performs
-the index re-file and touch-link work below. A failed or cancelled attach calls
-no completion callback and changes no index membership.
+synchronously after a successful attach and before the flush returns. The
+request also carries an internal `EngineAttachTransition`: for sleep it adds
+`C_Sleeping`, adds or preserves `C_ColliderIndexed`, removes
+`C_ColliderMover`, and supplies the final indexed value. Add the matching keyed
+`cancelEngineComponentDeferred<C_Sleeping>(EntityId, key)`; cancellation is
+idempotent and withdraws every still-pending sleep attach for that full entity
+id. `C_Sleeping` uses a prefab-side key owner and `C_CollisionResponse` as the
+required companion. Its `canApply` callback rechecks the complete eligibility
+predicate and rejects an id with a queued wake, not merely one that lost the
+companion. Its `didApply` callback performs only the non-structural index
+re-file, touch-link and candidate-record work below. A failed or cancelled
+attach calls no completion callback and changes no index membership.
+
+`applyPendingEngineAttaches` applies that transition with one internal combined
+archetype move. The destination type contains `C_Sleeping` and
+`C_ColliderIndexed` and omits `C_ColliderMover`; the move's named set includes
+the restricted tag, so foreign-cleared processing neither erases it nor emits
+a tracked-change entry for this transition. The final indexed value is written
+while the destination row is populated, never by `setComponent`. Only after
+that row is complete does `didApply` run. It must not stage or perform another
+ECS structural edit.
 
 Those callbacks execute inside `applyPendingEngineAttaches`, on the main
 thread, so no system or query can observe the tag between its attach and the
@@ -53,7 +65,10 @@ prefab definitions. Typed generic attach is ill-formed; dynamic and snapshot
 attachment is refused exactly as for `C_Settled`. There is no Lua constructor
 for the tag. A main-thread `wake` first cancels the keyed pending attach and
 records the wake before the next attach application, so wake wins even when a
-Lua overlap handler and `sleepRested` act in the same update.
+Lua overlap handler and `sleepRested` act in the same update. Once
+`applyPendingEngineAttaches` has moved its batch into the local applying list,
+cancellation is no longer the guard for a later entry in that batch; the
+queued-wake test in each entry's `canApply` is authoritative during application.
 
 Removing the tag through a generic removal is safe and has the same index
 notification as `wake`. Set `kClearedByForeignMove<C_Sleeping>` and
@@ -110,20 +125,22 @@ epsilon or velocity clamp is added: the existing response already clamps
 rest to a face and zero velocity.
 
 Promotion is one boundary transaction. The restricted attach applies only
-after its `canApply` callback passes; its synchronous `didApply` callback then
-removes mover membership, files the final resolved box once in the static
-partition with the reserved sleeper flag, attaches or refreshes
-`C_ColliderIndexed`, establishes the touch links below and removes the
-candidate record. No consumer runs between those steps. If the attach is
-dropped because a same-flush change added `C_LambdaModifiers` or `C_Static`,
-reparented the body, removed its companion or otherwise made it ineligible,
-none of the index edits run. Internal membership edits use the transition's
-keyed path so they do not clear the tag they just attached. Pending response
-contacts from #5689 still reach the next update's buffer. The record keeps its
-solid, response-body, listener and layer flags; filing in the static partition
-does **not** turn a response body into a response solid. No later pass scans
-dormant rest counters. Rest evidence is updated only for bodies the response
-visits.
+after its `canApply` callback passes. Its `EngineAttachTransition` makes the
+single combined ECS move: the resulting body carries `C_Sleeping` and
+`C_ColliderIndexed`, carries no `C_ColliderMover`, and produces no
+tracked-change entry for its own promotion. The synchronous `didApply`
+callback then files the final resolved box once in the static partition with
+the reserved sleeper flag, establishes the touch links below and removes the
+candidate record. It updates only index-owned data; it neither moves the
+entity nor overwrites an ECS component. No consumer runs between those steps.
+If the attach is dropped because a same-flush change added
+`C_LambdaModifiers` or `C_Static`, reparented the body, removed its companion
+or otherwise made it ineligible, neither the combined move nor any index edit
+runs. Pending response contacts from #5689 still reach the next update's
+buffer. The record keeps its solid, response-body, listener and layer flags;
+filing in the static partition does **not** turn a response body into a
+response solid. No later pass scans dormant rest counters. Rest evidence is
+updated only for bodies the response visits.
 
 **Rejected:** one quiet tick sleeps transient pauses; a speed tolerance
 would erase slow sliding; counting wall time makes the threshold depend
@@ -410,7 +427,7 @@ workers, and assert identical final state and wake order.
 
 | Validator / command | Required positive reading |
 |---|---|
-| Unit tests: `ctest --test-dir build -R CollisionSleep --output-on-failure` | A dropped root rests on a settled solid and separately on its floor. It lacks the tag at 29 qualifying results and carries it at 30. Sliding, non-finite velocity, a moving support, lambda modifiers, changed settings and an interrupted run do not promote. |
+| Unit tests: `ctest --test-dir build -R CollisionSleep --output-on-failure` | A dropped root rests on a settled solid and separately on its floor. It lacks the tag at 29 qualifying results and carries it at 30. After promotion it also carries `C_ColliderIndexed`, carries no `C_ColliderMover`, and has no promotion-generated tracked-change entry. Sliding, non-finite velocity, a moving support, lambda modifiers, changed settings and an interrupted run do not promote. |
 | Same sleep suite, hit cases | A swept mover wakes a sleeper with and without listeners, including when the target is flagged response body. Motion into an exact face wakes; stationary, tangential and separating face contact, a cell-only false positive and a mask-rejected pair do not. Multiple workers hitting it produce one wake. Two face-adjacent response bodies that finish their qualifying runs at least five updates apart both sleep and still carry the tag after 120 more updates. Waking one does not adjacency-wake the other. |
 | Same sleep suite, departure cases | Destroy, thaw, resettle, move, re-layer and unload a touching support; sleeping ids wake in the same update. Test two supports, a non-primary solid support, cross-chunk links and recycled slots. Unrelated removal and departure of a merely face-touching response body leave them asleep. |
 | Same sleep suite, API/order cases | C++ wake, Lua wake, typed overwrite, generic removal, parent change and global-input change all clear membership and the old entry. A wake while sleep is pending cancels the restricted attach. A same-flush ineligibility change makes `canApply` reject it and leaves the body in awake mover membership. Before-motion support loss integrates that update; an after-build hit patches the next consumer despite a current stamp. First-seen displacement is zero. Repeat with no registered build system. |
