@@ -117,5 +117,8 @@ IREntity.createEntityBatchVoxelPeriodicIdle(
             IREasingFunction.SINE_EASE_IN_OUT
         )
         return idle_component
+    end,
+    function(params)
+        return C_Modifiers.new()
     end
 )
