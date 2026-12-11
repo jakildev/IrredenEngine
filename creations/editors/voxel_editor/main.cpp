@@ -5415,15 +5415,7 @@ void beginDocumentSave(bool saveAs) {
 }
 
 void restoreDocumentModalWidgets() {
-    for (const auto &[id, disabled] : g_editor.documentDisabledWidgets_) {
-        if (IREntity::entityExists(id))
-            IRPrefab::Widget::setDisabled(id, disabled);
-    }
-    g_editor.documentDisabledWidgets_.clear();
-    for (const auto &[id, visible] : g_editor.documentWidgetVisibility_)
-        if (IREntity::entityExists(id))
-            IRPrefab::Widget::setVisible(id, visible);
-    g_editor.documentWidgetVisibility_.clear();
+    g_editor.widgetHideReasons_.removeEverywhere(HideReason::DOCUMENT_MODAL);
 }
 
 void updateDocumentModalWidgets() {
@@ -5436,10 +5428,7 @@ void updateDocumentModalWidgets() {
     IREntity::forEachComponent<C_Widget>([&](IREntity::EntityId id, C_Widget &widget) {
         if (std::find(documentWidgets.begin(), documentWidgets.end(), id) != documentWidgets.end())
             return;
-        g_editor.documentDisabledWidgets_.try_emplace(id, widget.disabled_);
-        g_editor.documentWidgetVisibility_.try_emplace(id, widget.visible_);
-        IRPrefab::Widget::setVisible(id, false);
-        widget.disabled_ = true;
+        g_editor.widgetHideReasons_.add(id, widget, HideReason::DOCUMENT_MODAL, true);
         if (auto state = IREntity::getComponentOptional<C_WidgetState>(id))
             **state = {};
     });
@@ -5599,11 +5588,7 @@ void stopMotionPreview() {
     g_editor.motionElapsed_ = 0.0f;
     g_editor.motionFocusDelay_ = 0;
     g_editor.motionPanel_.setVisible(false);
-    for (const auto &[id, visible] : g_editor.motionWidgetVisibility_) {
-        if (IREntity::entityExists(id))
-            IRPrefab::Widget::setVisible(id, visible);
-    }
-    g_editor.motionWidgetVisibility_.clear();
+    g_editor.widgetHideReasons_.removeEverywhere(HideReason::MOTION_PREVIEW);
     g_editor.motionView_.restore();
     IRPrefab::Widget::setButtonLabel(g_editor.motionButton_, "PREVIEW");
     g_editor.documentStatus_ = "Motion preview closed; authored poses unchanged.";
@@ -5639,8 +5624,7 @@ void toggleMotionPreview() {
             std::find(documents.begin(), documents.end(), id) != documents.end() ||
             std::find(preview.begin(), preview.end(), id) != preview.end())
             return;
-        g_editor.motionWidgetVisibility_.emplace(id, widget.visible_);
-        IRPrefab::Widget::setVisible(id, false);
+        g_editor.widgetHideReasons_.add(id, widget, HideReason::MOTION_PREVIEW);
     });
     g_editor.motionView_.focus(offset);
     g_editor.motionPanel_.setVisible(true);
@@ -5722,10 +5706,7 @@ void closeLodComparison() {
         return;
     g_editor.lodPreviewPanel_.setVisible(false);
     g_editor.lodPreview_.stop();
-    for (const auto &[id, visible] : g_editor.lodWidgetVisibility_)
-        if (IREntity::entityExists(id))
-            IRPrefab::Widget::setVisible(id, visible);
-    g_editor.lodWidgetVisibility_.clear();
+    g_editor.widgetHideReasons_.removeEverywhere(HideReason::LOD_COMPARISON);
     g_editor.lodView_.restore();
     g_editor.documentStatus_ = "LOD comparison closed; authored parts unchanged.";
 }
@@ -5772,8 +5753,7 @@ void openLodComparison() {
     IREntity::forEachComponent<C_Widget>([&](IREntity::EntityId id, C_Widget &widget) {
         if (std::find(preview.begin(), preview.end(), id) != preview.end())
             return;
-        g_editor.lodWidgetVisibility_.emplace(id, widget.visible_);
-        IRPrefab::Widget::setVisible(id, false);
+        g_editor.widgetHideReasons_.add(id, widget, HideReason::LOD_COMPARISON);
     });
     const auto viewport = IRRender::getViewport();
     const int width = IRMath::min(1024, viewport.x / 16 * 16);
@@ -5978,14 +5958,9 @@ void updateWorkspaces() {
             }
         }
         if (!allowed) {
-            if (!member.hidden_)
-                member.visibleBeforeHide_ = widget.visible_;
-            member.hidden_ = true;
-            IRPrefab::Widget::setVisible(id, false);
-        } else if (member.hidden_) {
-            member.hidden_ = false;
-            IRPrefab::Widget::setVisible(id, member.visibleBeforeHide_);
-        }
+            g_editor.widgetHideReasons_.add(id, widget, HideReason::WORKSPACE);
+        } else if (g_editor.widgetHideReasons_.contains(id, HideReason::WORKSPACE))
+            g_editor.widgetHideReasons_.remove(id, HideReason::WORKSPACE);
     });
     if (g_editor.docks_.update(
             !g_editor.sculpt_.cameraInputBlocked_ && !authoringInteractionBlocked()
@@ -6063,7 +6038,7 @@ void registerEditorActions() {
         const auto index = static_cast<std::size_t>(axis);
         const auto revealField = [index]() {
             IRPrefab::ActionsWindow::setOpen(false);
-            g_editor.actionsGuard_.prepare();
+            g_editor.actionsGuard_.prepare(g_editor.widgetHideReasons_);
             if (!IRPrefab::Widget::isVisible(g_editor.partDimensions_[index].widgets()[1]))
                 selectWorkspace(0);
         };
@@ -10426,8 +10401,12 @@ void initSystems() {
         "EditorHelpPrepare",
         [](const C_GuiElement &) {},
         []() {
-            const bool helpOpened = IRVoxelEditor::g_editor.helpGuard_.prepare();
-            const bool actionsOpened = IRVoxelEditor::g_editor.actionsGuard_.prepare();
+            const bool helpOpened = IRVoxelEditor::g_editor.helpGuard_.prepare(
+                IRVoxelEditor::g_editor.widgetHideReasons_
+            );
+            const bool actionsOpened = IRVoxelEditor::g_editor.actionsGuard_.prepare(
+                IRVoxelEditor::g_editor.widgetHideReasons_
+            );
             if (helpOpened || actionsOpened) {
                 IRVoxelEditor::settleDocumentEdits();
                 IRVoxelEditor::setTransformMode(false);
@@ -10439,7 +10418,9 @@ void initSystems() {
         [](const C_GuiElement &) {},
         []() {
             IRVoxelEditor::g_editor.helpGuard_.capture();
-            IRVoxelEditor::g_editor.actionsGuard_.capture();
+            IRVoxelEditor::g_editor.actionsGuard_.capture(
+                IRVoxelEditor::g_editor.widgetHideReasons_
+            );
         }
     );
     IRSystem::registerPipeline(

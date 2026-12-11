@@ -4,6 +4,8 @@
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/widgets.hpp>
 
+#include "widget_hide_reasons.hpp"
+
 namespace IRVoxelEditor {
 class EditorHelpGuard {
   public:
@@ -16,22 +18,18 @@ class EditorHelpGuard {
         IRPrefab::Widget::setCoversBelow(m_cover, true);
         IRPrefab::Widget::setVisible(m_cover, false);
     }
-    bool prepare() {
+    bool prepare(WidgetHideReasons &hideReasons) {
         const bool opening = IRPrefab::HelpOverlay::isVisible() && !m_blocked;
         m_blocked = IRPrefab::HelpOverlay::isVisible();
         if (!m_blocked) {
-            for (const auto id : m_hidden)
-                if (IREntity::entityExists(id))
-                    IRPrefab::Widget::setVisible(id, true);
-            m_hidden.clear();
+            hideReasons.removeEverywhere(HideReason::HELP_OVERLAY);
             IRPrefab::Widget::setVisible(m_cover, false);
             return false;
         }
         IREntity::forEachComponent<IRComponents::C_Widget>([&](IREntity::EntityId id,
                                                                IRComponents::C_Widget &widget) {
             if (id != m_cover && widget.visible_) {
-                m_hidden.push_back(id);
-                IRPrefab::Widget::setVisible(id, false);
+                hideReasons.add(id, widget, HideReason::HELP_OVERLAY);
             }
         });
         const auto size = IRPrefab::Layout::guiCanvasSize();
@@ -55,7 +53,6 @@ class EditorHelpGuard {
 
   private:
     IREntity::EntityId m_cover = IREntity::kNullEntity;
-    std::vector<IREntity::EntityId> m_hidden;
     bool m_blocked = false;
 };
 } // namespace IRVoxelEditor

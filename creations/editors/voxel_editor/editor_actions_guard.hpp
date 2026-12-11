@@ -4,28 +4,29 @@
 #include <irreden/render/actions_window.hpp>
 #include <irreden/render/widgets.hpp>
 
+#include "widget_hide_reasons.hpp"
+
 namespace IRVoxelEditor {
 class EditorActionsGuard {
   public:
-    bool prepare() {
+    bool prepare(WidgetHideReasons &hideReasons) {
         const bool open = IRPrefab::ActionsWindow::isOpen();
         const bool opening = open && !m_open;
         if (opening) {
             IREntity::forEachComponent<IRComponents::C_Widget>([&](IREntity::EntityId id,
                                                                    IRComponents::C_Widget &widget) {
                 if (widget.visible_)
-                    m_hidden.push_back(id);
+                    hideReasons.add(id, widget, HideReason::ACTIONS_WINDOW);
             });
         }
-        for (const auto id : m_hidden)
-            if (IREntity::entityExists(id))
-                IRPrefab::Widget::setVisible(id, !open);
-        if (!open)
-            m_hidden.clear();
+        if (open)
+            hideReasons.reapply(HideReason::ACTIONS_WINDOW);
+        else
+            hideReasons.removeEverywhere(HideReason::ACTIONS_WINDOW);
         m_open = open;
         return opening;
     }
-    void capture() {
+    void capture(WidgetHideReasons &hideReasons) {
         if (!IRPrefab::ActionsWindow::isOpen())
             return;
         const bool textCaptured = IRCommand::getCommandManager().isKeyboardCaptured();
@@ -38,7 +39,7 @@ class EditorActionsGuard {
             !window->selectedId_.empty()) {
             const std::string actionId = window->selectedId_;
             IRPrefab::ActionsWindow::setOpen(false);
-            prepare();
+            prepare(hideReasons);
             m_invoking = true;
             if (actionId != IRPrefab::ActionsWindow::kToggleActionId)
                 IRCommand::invokeAction(actionId);
@@ -61,7 +62,6 @@ class EditorActionsGuard {
     }
 
   private:
-    std::vector<IREntity::EntityId> m_hidden;
     bool m_open = false;
     bool m_invoking = false;
 };
