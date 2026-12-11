@@ -469,14 +469,6 @@ struct C_VoxelPool {
         m_entityIdsDirty = false;
     }
 
-    [[deprecated(
-        "Capture VoxelPoolAllocation::startIndex_ at allocateVoxels call time instead — see "
-        "engine/render/CLAUDE.md"
-    )]]
-    const IRRender::VoxelGpuPosition *getPositionGlobalsBasePtr() const {
-        return m_voxelPositionsGlobal.data();
-    }
-
     int getChunkCount() const {
         return (m_voxelPoolIndex + IRRender::kVoxelChunkSize - 1) / IRRender::kVoxelChunkSize;
     }
@@ -736,20 +728,6 @@ struct C_VoxelPool {
     }
 
   public:
-    // DEPRECATED — use markCullBoundsDirty(start, count) instead.
-    // Compatibility forwarder invalidating both caches over the allocated prefix.
-    [[deprecated("use markCullBoundsDirty(start, count) instead")]]
-    void markChunkWorldBoundsDirty() {
-        markAllocatedPrefixCullBoundsDirty();
-    }
-
-    // DEPRECATED — use markCullBoundsDirty(start, count) instead.
-    // Compatibility forwarder invalidating both caches over the allocated prefix.
-    [[deprecated("use markCullBoundsDirty(start, count) instead")]]
-    void markChunkBoundsDirty() {
-        markAllocatedPrefixCullBoundsDirty();
-    }
-
     // Work counters increment once per rebuilt chunk, never per voxel.
     // They expose cache locality without per-voxel telemetry on the hot path.
     struct CullRebuildCounters {
@@ -1324,12 +1302,6 @@ struct C_VoxelPool {
             m_pendingWorldChunks.push_back(chunk);
             flags |= kCullPendingWorld;
         }
-    }
-
-    // Backing for the two deprecated no-argument evictors: with no range to
-    // narrow to, the whole allocated prefix is the only correct notification.
-    void markAllocatedPrefixCullBoundsDirty() {
-        markCullBoundsDirty(0, static_cast<std::size_t>(m_voxelPoolIndex));
     }
 
     // Clear one consumer's bit across its whole pending list, then empty it.
