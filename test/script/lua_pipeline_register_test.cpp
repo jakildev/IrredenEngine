@@ -213,17 +213,19 @@ TEST_F(LuaPipelineRegisterTest, FindSystemReturnsTheRegisteredId) {
     EXPECT_EQ(static_cast<IRSystem::SystemId>(result.get<lua_Integer>()), expected);
 }
 
-// The case `systemId` cannot serve: a C++ runner built the stage itself and
-// never put it in the `LuaScript` map.
-TEST_F(LuaPipelineRegisterTest, FindSystemResolvesASystemTheLuaMapNeverSaw) {
+// A C++ runner built the stage itself with no `registerPrefabSystem*` call:
+// `systemId` and `findSystem` both read the `SystemManager` registry, so both
+// resolve it to the id `createSystem` returned.
+TEST_F(LuaPipelineRegisterTest, SystemIdAndFindSystemResolveASystemCreatedWithoutAMirrorCall) {
     const IRSystem::SystemId expected = IRSystem::createSystem<IRSystem::LIFETIME>();
     auto &lua = m_lua.lua();
 
-    auto viaMap = lua.safe_script(
+    auto viaSystemId = lua.safe_script(
         "return IRSystem.systemId(IRSystem.SystemName.LIFETIME)",
         sol::script_pass_on_error
     );
-    EXPECT_FALSE(viaMap.valid());
+    ASSERT_TRUE(viaSystemId.valid()) << sol::error{viaSystemId}.what();
+    EXPECT_EQ(static_cast<IRSystem::SystemId>(viaSystemId.get<lua_Integer>()), expected);
 
     auto viaRegistry = lua.safe_script(
         "return IRSystem.findSystem(IRSystem.SystemName.LIFETIME)",
@@ -231,6 +233,10 @@ TEST_F(LuaPipelineRegisterTest, FindSystemResolvesASystemTheLuaMapNeverSaw) {
     );
     ASSERT_TRUE(viaRegistry.valid()) << sol::error{viaRegistry}.what();
     EXPECT_EQ(static_cast<IRSystem::SystemId>(viaRegistry.get<lua_Integer>()), expected);
+
+    // registerPrefabSystem after a direct create returns the registered id
+    // rather than creating a duplicate.
+    EXPECT_EQ(m_lua.registerPrefabSystem<IRSystem::LIFETIME>(), expected);
 }
 
 TEST_F(LuaPipelineRegisterTest, FindSystemReturnsNilForAnUnregisteredName) {

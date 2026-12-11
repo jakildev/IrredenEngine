@@ -455,7 +455,7 @@ LuaScript::~LuaScript() {
     // BEFORE m_lua's destructor closes the Lua state. Member destruction
     // runs in reverse declaration order — m_lua is declared last so it
     // destructs first, which is correct for the Lua-ref-free maps
-    // (m_prefabSystemIds etc.) but wrong for m_luaSystemTicks's
+    // (m_cppColumnAccessors etc.) but wrong for m_luaSystemTicks's
     // shared_ptr<sol::protected_function> values: those would call
     // luaL_unref against a dead lua_State and crash. Explicitly clear
     // here so the ref releases happen while Lua is still alive. Body
@@ -923,7 +923,7 @@ void LuaScript::bindLuaDrivenEcs() {
     detail::bindIRTimeEvents(*this);
     detail::bindSystemNameEnum(*this);
     detail::bindConcurrencyEnum(*this);
-    detail::bindRegisterPipelineAndSystemId(*this, prefabSystemIds());
+    detail::bindRegisterPipelineAndSystemId(*this);
     detail::bindModifierFramework(*this);
     detail::bindPrefabApi(*this);
     detail::bindSpatialApi(*this);

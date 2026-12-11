@@ -89,7 +89,6 @@
 #include <string>
 #include <string_view>
 #include <tuple>
-#include <unordered_map>
 #include <vector>
 
 namespace IRScript::detail {
@@ -100,15 +99,14 @@ inline constexpr std::array<std::string_view, 3> kSliderOptionKeys{
     "fieldId",
 };
 
-// Resolve the live WIDGET_LUA_DISPATCH instance via the LuaScript's
-// prefab-system-id map, raising a Lua-visible error that points at the
+// Resolve the live WIDGET_LUA_DISPATCH instance via the SystemManager
+// registry, raising a Lua-visible error that points at the
 // missing registration call (mirrors `resolveOverlapDispatch`).
 // @p caller names the Lua call in the error, e.g. "IRGui.makeButton(onClick)".
-inline IRSystem::System<IRSystem::WIDGET_LUA_DISPATCH> *resolveWidgetDispatch(
-    const std::unordered_map<int, IRSystem::SystemId> *prefabSystemIds, const std::string &caller
-) {
-    auto it = prefabSystemIds->find(static_cast<int>(IRSystem::WIDGET_LUA_DISPATCH));
-    if (it == prefabSystemIds->end()) {
+inline IRSystem::System<IRSystem::WIDGET_LUA_DISPATCH> *
+resolveWidgetDispatch(const std::string &caller) {
+    const IRSystem::SystemId id = IRSystem::findSystem(IRSystem::WIDGET_LUA_DISPATCH);
+    if (id == IRSystem::kNullSystemId) {
         throw sol::error{
             caller + ": WIDGET_LUA_DISPATCH is not registered — the C++ creation must call "
                      "LuaScript::registerPrefabSystem<IRSystem::WIDGET_LUA_DISPATCH>() and add "
@@ -116,8 +114,7 @@ inline IRSystem::System<IRSystem::WIDGET_LUA_DISPATCH> *resolveWidgetDispatch(
                      "widget handler"
         };
     }
-    auto *system =
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::WIDGET_LUA_DISPATCH>>(it->second);
+    auto *system = IRSystem::getSystemParams<IRSystem::System<IRSystem::WIDGET_LUA_DISPATCH>>(id);
     if (system == nullptr) {
         throw sol::error{caller + ": widget dispatch system params are null"};
     }
@@ -245,11 +242,8 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
     }
 
     sol::state &lua = script.lua();
-    // Pointer to the live map (not a snapshot): the closure resolves the
-    // dispatch system at call time, by which point the creation has
-    // registered it. The map and the sol::state both outlive these closures
-    // (owned by LuaScript), so capturing the raw pointer is safe.
-    const std::unordered_map<int, IRSystem::SystemId> *prefabSystemIds = script.prefabSystemIds();
+    // The closures resolve the dispatch system at call time, by which point
+    // the creation has registered it.
 
     // Extend (never replace) IRGui so a creation's own IRGui entries — and
     // the render-glue drawDisc/drawLine bound earlier — survive.
@@ -285,15 +279,9 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
         return static_cast<lua_Integer>(id);
     };
 
-    gui["makeButton"] = [prefabSystemIds](
-                            int x,
-                            int y,
-                            int w,
-                            int h,
-                            std::string label,
-                            sol::object onClick,
-                            sol::object size
-                        ) -> lua_Integer {
+    gui["makeButton"] =
+        [](int x, int y, int w, int h, std::string label, sol::object onClick, sol::object size)
+        -> lua_Integer {
         const IRRender::TextSize textSize = textSizeFromLua(size, "IRGui.makeButton");
         if (onClick.valid() && onClick.get_type() != sol::type::function) {
             throw sol::error{"IRGui.makeButton: onClick must be a function"};
@@ -305,7 +293,7 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
             textSize
         );
         if (onClick.valid()) {
-            resolveWidgetDispatch(prefabSystemIds, "IRGui.makeButton(onClick)")
+            resolveWidgetDispatch("IRGui.makeButton(onClick)")
                 ->registerClickHandler(id, onClick.as<sol::protected_function>());
         }
         return static_cast<lua_Integer>(id);
@@ -315,8 +303,7 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
     // nothing. Handlers need WIDGET_LUA_DISPATCH; a region with none still
     // takes hover and is pollable through `wasClicked`.
     gui["makeHitRegion"] =
-        [prefabSystemIds](int x, int y, int w, int h, sol::optional<sol::table> options)
-        -> lua_Integer {
+        [](int x, int y, int w, int h, sol::optional<sol::table> options) -> lua_Integer {
         constexpr const char *kCaller = "IRGui.makeHitRegion";
         int zOrder = 0;
         sol::protected_function onHover;
@@ -351,8 +338,7 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
         }
         const bool wantsHover = onHover.valid() || onUnhover.valid();
         IRSystem::System<IRSystem::WIDGET_LUA_DISPATCH> *dispatch =
-            wantsHover || onClick.valid() ? resolveWidgetDispatch(prefabSystemIds, kCaller)
-                                          : nullptr;
+            wantsHover || onClick.valid() ? resolveWidgetDispatch(kCaller) : nullptr;
 
         const IREntity::EntityId id =
             IRPrefab::Widget::makeHitRegion(IRMath::ivec2(x, y), IRMath::ivec2(w, h), zOrder);
@@ -543,14 +529,9 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
     // A block of one colour (a palette slot, a picked colour): `selected`
     // thickens its border; `onClick` needs WIDGET_LUA_DISPATCH like a
     // button's. Options are validated before the entity exists.
-    gui["makeColorSwatch"] = [prefabSystemIds](
-                                 int x,
-                                 int y,
-                                 int w,
-                                 int h,
-                                 sol::object color,
-                                 sol::optional<sol::table> options
-                             ) -> lua_Integer {
+    gui["makeColorSwatch"] =
+        [](int x, int y, int w, int h, sol::object color, sol::optional<sol::table> options)
+        -> lua_Integer {
         constexpr const char *kCaller = "IRGui.makeColorSwatch";
         bool selected = false;
         sol::protected_function onClick;
@@ -595,7 +576,7 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
             selected
         );
         if (onClick.valid()) {
-            resolveWidgetDispatch(prefabSystemIds, "IRGui.makeColorSwatch(onClick)")
+            resolveWidgetDispatch("IRGui.makeColorSwatch(onClick)")
                 ->registerClickHandler(id, onClick);
         }
         return static_cast<lua_Integer>(id);

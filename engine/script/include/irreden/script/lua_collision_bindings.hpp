@@ -36,17 +36,15 @@
 
 #include <cstdint>
 #include <string>
-#include <unordered_map>
 
 namespace IRScript::detail {
 
-// Resolve the live DISPATCH_LUA_OVERLAP instance via the LuaScript's
-// prefab-system-id map, raising a Lua-visible error that points at the missing
+// Resolve the live DISPATCH_LUA_OVERLAP instance via the SystemManager
+// registry, raising a Lua-visible error that points at the missing
 // registration call (mirrors `IRSystem.systemId`'s fail-fast diagnostic).
-inline IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP> *
-resolveOverlapDispatch(const std::unordered_map<int, IRSystem::SystemId> *prefabSystemIds) {
-    auto it = prefabSystemIds->find(static_cast<int>(IRSystem::DISPATCH_LUA_OVERLAP));
-    if (it == prefabSystemIds->end()) {
+inline IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP> *resolveOverlapDispatch() {
+    const IRSystem::SystemId id = IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP);
+    if (id == IRSystem::kNullSystemId) {
         throw sol::error{
             "IRCollision.onOverlap*: DISPATCH_LUA_OVERLAP is not registered "
             "— the C++ creation must call "
@@ -54,10 +52,7 @@ resolveOverlapDispatch(const std::unordered_map<int, IRSystem::SystemId> *prefab
             "and add it to the UPDATE pipeline before main.lua registers handlers"
         };
     }
-    auto *system =
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP>>(
-            it->second
-        );
+    auto *system = IRSystem::getSystemParams<IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP>>(id);
     if (system == nullptr) {
         throw sol::error{
             "IRCollision.onOverlap*: overlap dispatch system params are null"
@@ -68,12 +63,8 @@ resolveOverlapDispatch(const std::unordered_map<int, IRSystem::SystemId> *prefab
 
 inline void bindCollisionEvents(LuaScript &script) {
     sol::state &lua = script.lua();
-    // Pointer to the live map (not a snapshot): the closures resolve the
-    // dispatch system at call time, by which point the creation has registered
-    // it. The map and the sol::state both outlive these closures (owned by
-    // LuaScript), so capturing the raw pointer is safe.
-    const std::unordered_map<int, IRSystem::SystemId> *prefabSystemIds =
-        script.prefabSystemIds();
+    // The closures resolve the dispatch system at call time, by which point
+    // the creation has registered it.
 
     if (!lua["IRCollision"].valid()) {
         lua["IRCollision"] = lua.create_table();
@@ -93,22 +84,20 @@ inline void bindCollisionEvents(LuaScript &script) {
     }
 
     collision["onOverlapEnter"] =
-        [prefabSystemIds](lua_Integer layerA, lua_Integer layerB, sol::protected_function fn) {
-            resolveOverlapDispatch(prefabSystemIds)
-                ->registerEnterHandler(
-                    static_cast<std::uint32_t>(layerA),
-                    static_cast<std::uint32_t>(layerB),
-                    std::move(fn)
-                );
+        [](lua_Integer layerA, lua_Integer layerB, sol::protected_function fn) {
+            resolveOverlapDispatch()->registerEnterHandler(
+                static_cast<std::uint32_t>(layerA),
+                static_cast<std::uint32_t>(layerB),
+                std::move(fn)
+            );
         };
     collision["onOverlapExit"] =
-        [prefabSystemIds](lua_Integer layerA, lua_Integer layerB, sol::protected_function fn) {
-            resolveOverlapDispatch(prefabSystemIds)
-                ->registerExitHandler(
-                    static_cast<std::uint32_t>(layerA),
-                    static_cast<std::uint32_t>(layerB),
-                    std::move(fn)
-                );
+        [](lua_Integer layerA, lua_Integer layerB, sol::protected_function fn) {
+            resolveOverlapDispatch()->registerExitHandler(
+                static_cast<std::uint32_t>(layerA),
+                static_cast<std::uint32_t>(layerB),
+                std::move(fn)
+            );
         };
 }
 
