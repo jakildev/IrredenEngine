@@ -52,6 +52,9 @@ inline void replaceFont(
     const std::uint32_t first = firstStrikeId(fonts, font);
     for (std::uint32_t strike = 0; strike < current.strikes_.size(); ++strike) {
         fonts.atlas_.evict(first + strike);
+        if (first + strike < fonts.residentStrikes_.size()) {
+            fonts.residentStrikes_[first + strike] = 0;
+        }
     }
     current = std::move(family);
 }
@@ -146,12 +149,25 @@ inline IRComponents::C_ScreenTextQueue &screenQueue() {
 constexpr std::size_t kScreenTextMinInstances = 1024;
 constexpr std::size_t kScreenTextMinRuns = 128;
 
-// Empties `queue` at a frame boundary and reserves twice the largest frame it
-// has held, so widget ticks append their runs and covers without growing it
-// unless a frame more than doubles every earlier one.
+// Empties `queue` at a frame boundary and reserves twice the largest demand
+// any frame has made, so the next frame drops nothing unless it more than
+// doubles every earlier one.
 inline void resetScreenQueue(IRComponents::C_ScreenTextQueue &queue) {
-    queue.peakInstances_ = IRMath::max(queue.peakInstances_, queue.instances_.size());
-    queue.peakRuns_ = IRMath::max(queue.peakRuns_, queue.runBounds_.size());
+    if (queue.demandInstances_ > queue.instances_.size() ||
+        queue.demandRuns_ > queue.runBounds_.size()) {
+        IRE_LOG_WARN(
+            "Screen text frame dropped {} of {} glyph/cover instances and merged {} of {} runs; "
+            "reserving for them from the next frame",
+            queue.demandInstances_ - queue.instances_.size(),
+            queue.demandInstances_,
+            queue.demandRuns_ - queue.runBounds_.size(),
+            queue.demandRuns_
+        );
+    }
+    queue.peakInstances_ = IRMath::max(queue.peakInstances_, queue.demandInstances_);
+    queue.peakRuns_ = IRMath::max(queue.peakRuns_, queue.demandRuns_);
+    queue.demandInstances_ = 0;
+    queue.demandRuns_ = 0;
     queue.instances_.clear();
     queue.runBounds_.clear();
     queue.instances_.reserve(IRMath::max(kScreenTextMinInstances, queue.peakInstances_ * 2));
@@ -159,6 +175,52 @@ inline void resetScreenQueue(IRComponents::C_ScreenTextQueue &queue) {
 }
 
 namespace detail {
+
+// Appends within the reserved capacity only; an instance past it is dropped
+// and counted.
+inline void appendInstance(
+    IRComponents::C_ScreenTextQueue &queue, const IRComponents::ScreenTextInstance &instance
+) {
+    ++queue.demandInstances_;
+    if (queue.instances_.size() < queue.instances_.capacity()) {
+        queue.instances_.push_back(instance);
+    }
+}
+
+// A run past the reserved capacity widens the last bounds instead, so a later
+// cover still finds every run it overlaps.
+inline void appendRunBounds(IRComponents::C_ScreenTextQueue &queue, const GuiRect &bounds) {
+    ++queue.demandRuns_;
+    if (queue.runBounds_.size() < queue.runBounds_.capacity()) {
+        queue.runBounds_.push_back(bounds);
+    } else if (!queue.runBounds_.empty()) {
+        queue.runBounds_.back() = boundingBox(queue.runBounds_.back(), bounds);
+    }
+}
+
+// Uploads every drawable glyph of `strike` once, so queueing its text never
+// inserts into the atlas. `replaceFont` makes the strike non-resident again.
+inline void makeStrikeResident(
+    IRComponents::C_FontLibrary &fonts, const IRRender::FontStrike &strike, std::uint32_t strikeId
+) {
+    if (strikeId < fonts.residentStrikes_.size() && fonts.residentStrikes_[strikeId] != 0) {
+        return;
+    }
+    for (const IRRender::FontGlyph &glyph : strike.glyphs_) {
+        if (glyph.width_ > 0 && glyph.height_ > 0) {
+            fonts.atlas_.insert(
+                {strikeId, glyph.codepoint_},
+                glyph.width_,
+                glyph.height_,
+                strike.bitmap(glyph)
+            );
+        }
+    }
+    if (strikeId >= fonts.residentStrikes_.size()) {
+        fonts.residentStrikes_.resize(strikeId + 1, 0);
+    }
+    fonts.residentStrikes_[strikeId] = 1;
+}
 
 // The strike `font` has at exactly `sizePx` and `weight`, and its atlas key id
 // (strikes numbered from 1 across every family in load order).
@@ -188,7 +250,8 @@ inline const IRRender::FontStrike *findStrike(
 // natively gets its strike and texel scale; one that cannot falls back to the
 // lattice LARGE set, which is what `queue` would draw for it. Either way the
 // spec carries the queue while native text is drawn, so an opaque fill made
-// with it can queue a cover. Resolve once per tick, not per entity.
+// with it can queue a cover. Resolving a native spec makes its strike
+// resident in the atlas. Resolve once per tick, not per entity.
 inline TextSpec
 resolve(TextSpec spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary *fonts) {
     spec.native_ = {};
@@ -204,6 +267,9 @@ resolve(TextSpec spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_F
             IRRender::FontWeight::REGULAR,
             spec.native_.strikeId_
         );
+        if (spec.native_.strike_ != nullptr) {
+            detail::makeStrikeResident(*fonts, *spec.native_.strike_, spec.native_.strikeId_);
+        }
     }
     if (spec.font_ != IRRender::kInvalidFontId && !isNative(spec)) {
         spec.font_ = IRRender::kInvalidFontId;
@@ -334,15 +400,15 @@ inline bool queueResolved(
                 if (glyph.width_ == 0 || glyph.height_ == 0) {
                     return;
                 }
-                const IRRender::GlyphAtlasKey key{spec.native_.strikeId_, glyph.codepoint_};
-                const auto *region = fonts.atlas_.find(key);
+                const auto *region = fonts.atlas_.find({spec.native_.strikeId_, glyph.codepoint_});
+                IR_ASSERT(region != nullptr, "resolve makes a native strike resident");
                 if (region == nullptr) {
-                    region = &fonts.atlas_
-                                  .insert(key, glyph.width_, glyph.height_, strike.bitmap(glyph));
+                    return;
                 }
                 const bool highlighted =
                     byte >= highlight.begin_ && byte < highlight.begin_ + highlight.length_;
-                queue.instances_.push_back(
+                appendInstance(
+                    queue,
                     {pos,
                      {glyph.width_, glyph.height_},
                      {region->x_, region->y_},
@@ -362,7 +428,7 @@ inline bool queueResolved(
         bounds = boundingBox(bounds, {instance.origin_, instance.size_});
     }
     if (!isEmpty(bounds)) {
-        queue.runBounds_.push_back(bounds);
+        appendRunBounds(queue, bounds);
     }
     return true;
 }
@@ -448,7 +514,8 @@ inline void queueCover(IRComponents::C_ScreenTextQueue &pending, const GuiRect &
     const GuiRect pixels{lo, hi - lo};
     for (const GuiRect &run : pending.runBounds_) {
         if (intersects(pixels, run)) {
-            pending.instances_.push_back(
+            detail::appendInstance(
+                pending,
                 {lo, hi - lo, {}, {}, 0, IRComponents::ScreenTextKind::COVER, 1, 0}
             );
             return;

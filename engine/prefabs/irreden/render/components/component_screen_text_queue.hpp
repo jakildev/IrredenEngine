@@ -27,6 +27,9 @@ static_assert(
     sizeof(ScreenTextInstance) == 48, "Screen text instance layout must match GLSL and Metal"
 );
 
+// `instances_` and `runBounds_` never grow while a frame is queued: what does
+// not fit the reserve `IRPrefab::Text::resetScreenQueue` made at the frame
+// boundary is counted in the demand fields and dropped.
 struct C_ScreenTextQueue {
     std::vector<ScreenTextInstance> instances_;
     std::vector<IRPrefab::GuiRect> runBounds_;
@@ -36,7 +39,10 @@ struct C_ScreenTextQueue {
     IRMath::ivec2 canvasSize_{};
     // Instances the last SCREEN_TEXT tick drew.
     std::size_t drawnInstances_ = 0;
-    // The most instances and runs any frame has queued.
+    // Instances and runs this frame asked to queue, dropped ones included.
+    std::size_t demandInstances_ = 0;
+    std::size_t demandRuns_ = 0;
+    // The largest demand of any frame.
     std::size_t peakInstances_ = 0;
     std::size_t peakRuns_ = 0;
     bool nativeEnabled_ = false;

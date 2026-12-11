@@ -28,6 +28,7 @@ class NativeTextTest : public testing::Test {
         m_queue->nativeEnabled_ = true;
         m_queue->canvasSize_ = {640, 720};
         m_queue->texelScreenPx_ = {4.0f, 2.0f};
+        IRPrefab::Text::resetScreenQueue(*m_queue);
     }
 
     bool queue(std::string_view text, int size = 12, IRMath::ivec2 pos = {10, 20}) {
@@ -121,12 +122,13 @@ TEST_F(NativeTextTest, ReplacedFontKeepsItsIdAndAtlasFootprint) {
             IRMath::IRColors::kWhite
         );
     };
+    const std::uint32_t strikeId = IRPrefab::Text::detail::firstStrikeId(m_fonts, preview);
     const auto slots = [&] {
         std::vector<std::array<int, 3>> occupied;
-        for (const auto &instance : m_queue->instances_) {
-            occupied.push_back(
-                {instance.atlasOrigin_.x, instance.atlasOrigin_.y, static_cast<int>(instance.page_)}
-            );
+        for (const auto &glyph : edited.glyphs_) {
+            if (const auto *region = m_fonts.atlas_.find({strikeId, glyph.codepoint_})) {
+                occupied.push_back({region->x_, region->y_, static_cast<int>(region->page_)});
+            }
         }
         std::sort(occupied.begin(), occupied.end());
         return occupied;
@@ -134,8 +136,8 @@ TEST_F(NativeTextTest, ReplacedFontKeepsItsIdAndAtlasFootprint) {
     ASSERT_TRUE(queuePreview());
     ASSERT_EQ(m_queue->instances_.size(), 2u);
     const auto firstSlots = slots();
+    ASSERT_FALSE(firstSlots.empty());
     const auto pages = m_fonts.atlas_.pageCount();
-    const std::uint32_t strikeId = IRPrefab::Text::detail::firstStrikeId(m_fonts, preview);
     const IRRender::FontGlyph *glyphA = edited.glyph(U'A');
     ASSERT_NE(glyphA, nullptr);
 
@@ -251,28 +253,84 @@ TEST_F(NativeTextTest, EditCaretsAreOneNativeLineTall) {
     EXPECT_EQ(viewport.cursor_.size_.y, lineHeight);
 }
 
-TEST_F(NativeTextTest, FrameResetReservesWhatWidgetTicksAppend) {
+TEST_F(NativeTextTest, QueueStorageNeverGrowsWhileAFrameIsQueued) {
     IRPrefab::Text::resetScreenQueue(*m_queue);
+    const auto *instances = m_queue->instances_.data();
+    const auto *runs = m_queue->runBounds_.data();
     const std::size_t instanceCapacity = m_queue->instances_.capacity();
     const std::size_t runCapacity = m_queue->runBounds_.capacity();
     EXPECT_GE(instanceCapacity, IRPrefab::Text::kScreenTextMinInstances);
     EXPECT_GE(runCapacity, IRPrefab::Text::kScreenTextMinRuns);
+    const auto storageUnchanged = [&] {
+        EXPECT_EQ(m_queue->instances_.data(), instances);
+        EXPECT_EQ(m_queue->runBounds_.data(), runs);
+        EXPECT_EQ(m_queue->instances_.capacity(), instanceCapacity);
+        EXPECT_EQ(m_queue->runBounds_.capacity(), runCapacity);
+    };
     for (int run = 0; run < 8; ++run) {
         ASSERT_TRUE(queue("Widget caption", 12, {10, 20 + run * 8}));
     }
     IRPrefab::Text::queueCover(*m_queue, {{10, 20}, {40, 8}});
-    EXPECT_EQ(m_queue->instances_.capacity(), instanceCapacity);
-    EXPECT_EQ(m_queue->runBounds_.capacity(), runCapacity);
+    storageUnchanged();
 
-    // A frame past the reserve may grow it once; the next reset covers it.
-    const std::string longRun(IRPrefab::Text::kScreenTextMinInstances * 3 / 2, 'A');
+    // Past the high-water mark: the excess is dropped and counted, never grown into.
+    for (std::size_t run = 0; run < runCapacity; ++run) {
+        ASSERT_TRUE(queue("x", 12, {600, 700}));
+    }
+    const std::string longRun(instanceCapacity * 3 / 2, 'A');
     ASSERT_TRUE(queue(longRun));
-    const std::size_t peak = m_queue->instances_.size();
+    storageUnchanged();
+    EXPECT_EQ(m_queue->instances_.size(), instanceCapacity);
+    EXPECT_GT(m_queue->demandInstances_, instanceCapacity);
+    EXPECT_EQ(m_queue->runBounds_.size(), runCapacity);
+    EXPECT_GT(m_queue->demandRuns_, runCapacity);
+
+    // A run merged past the run reserve still draws a cover over it.
+    m_queue->instances_.pop_back();
+    const std::size_t beforeCover = m_queue->instances_.size();
+    IRPrefab::Text::queueCover(*m_queue, {{600, 700}, {4, 4}});
+    ASSERT_EQ(m_queue->instances_.size(), beforeCover + 1);
+    EXPECT_EQ(m_queue->instances_.back().kind_, IRComponents::ScreenTextKind::COVER);
+
+    // The next frame boundary reserves the recorded demand, so the same frame fits.
+    const std::size_t demand = m_queue->demandInstances_;
     IRPrefab::Text::resetScreenQueue(*m_queue);
-    EXPECT_GE(m_queue->instances_.capacity(), peak * 2);
-    const auto *storage = m_queue->instances_.data();
+    EXPECT_GE(m_queue->instances_.capacity(), demand);
+    const auto *grown = m_queue->instances_.data();
     ASSERT_TRUE(queue(longRun));
-    EXPECT_EQ(m_queue->instances_.data(), storage);
+    EXPECT_EQ(m_queue->instances_.data(), grown);
+    EXPECT_EQ(m_queue->instances_.size(), longRun.size());
+}
+
+TEST_F(NativeTextTest, ResolveMakesTheStrikeResidentBeforeAnythingIsQueued) {
+    const IRPrefab::Text::TextSpec spec = resolved();
+    ASSERT_TRUE(IRPrefab::Text::isNative(spec));
+    const IRRender::FontStrike &strike = *spec.native_.strike_;
+    std::string every;
+    for (const IRRender::FontGlyph &glyph : strike.glyphs_) {
+        if (glyph.width_ > 0 && glyph.height_ > 0) {
+            EXPECT_NE(m_fonts.atlas_.find({spec.native_.strikeId_, glyph.codepoint_}), nullptr);
+            if (glyph.codepoint_ < 0x80) {
+                every.push_back(static_cast<char>(glyph.codepoint_));
+            }
+        }
+    }
+    ASSERT_FALSE(every.empty());
+    const std::size_t pages = m_fonts.atlas_.pageCount();
+    ASSERT_TRUE(
+        IRPrefab::Text::detail::queueResolved(every, {0, 0}, spec, IRMath::IRColors::kWhite)
+    );
+    EXPECT_EQ(m_queue->instances_.size(), every.size());
+    EXPECT_EQ(m_fonts.atlas_.pageCount(), pages);
+}
+
+TEST_F(NativeTextTest, QueueingAGlyphMissingFromTheAtlasAsserts) {
+    const IRPrefab::Text::TextSpec spec = resolved();
+    m_fonts.atlas_.evict(spec.native_.strikeId_);
+    EXPECT_THROW(
+        IRPrefab::Text::detail::queueResolved("A", {0, 0}, spec, IRMath::IRColors::kWhite),
+        std::runtime_error
+    );
 }
 
 TEST_F(NativeTextTest, UnresolvableSpecFallsBackToTheLatticeLargeSet) {
