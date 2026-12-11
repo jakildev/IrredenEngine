@@ -1078,7 +1078,7 @@ def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
         shutil.rmtree(shots_dir)
     shots_dir.mkdir(parents=True, exist_ok=True)
 
-    run_cmd = ["fleet-run", "--timeout", str(timeout), target,
+    run_cmd = [verify_common.resolve_fleet_run(), "--timeout", str(timeout), target,
                "--auto-screenshot", str(warmup)]
     run_cmd.extend(demo_args)
     print("+ " + " ".join(run_cmd), flush=True)
