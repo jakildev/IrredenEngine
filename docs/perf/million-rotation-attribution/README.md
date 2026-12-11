@@ -163,7 +163,7 @@ On the sweep, `1bff5ea9d` reads −0.080, `edb922734` +0.017, `850084148`
 
 | Commit | Cost at 45° / sweep | What it buys | Decision |
 |---|---|---|---|
-| `7ed1e271f` #5202 | +0.50 to +0.73 / +0.99 ms | Fog-pass pipelines, the million control among them, take the one sun-shadow receiver model: one sun query per shaded fragment at every yaw, with fog composed once in the composite (`docs/design/voxel-receiver-yaw-continuity.md`). | **Pending the owner.** It exceeds 0.3 ms, so it is put to the owner on issue 5236, with three options: accept, accept and file a front-to-back recovery task, or pin fog-pass pipelines back to the compute receiver. Not accepted until the owner answers there. The PR's own gate read +0.46 / +0.71 ms (`docs/perf/voxel-receiver-yaw-continuity/stage2/`). The design's § "Cost mechanism" places the cost in the per-fragment sun query on fragments a nearer face later covers. Early depth rejection recovers part of it; a front-to-back draw order is the lever it names but did not build. |
+| `7ed1e271f` #5202 | +0.50 to +0.73 / +0.99 ms | Fog-pass pipelines, the million control among them, take the one sun-shadow receiver model: one sun query per shaded fragment at every yaw, with fog composed once in the composite (`docs/design/voxel-receiver-yaw-continuity.md`). | **Accepted by the owner** (issue 5236, 2026-12-10: option 1). It exceeds 0.3 ms, so it was put to the owner with three options: accept, accept and file a front-to-back recovery task, or pin fog-pass pipelines back to the compute receiver. The owner accepted the cost as the price of the single receiver model; no recovery task is filed. The PR's own gate read +0.46 / +0.71 ms (`docs/perf/voxel-receiver-yaw-continuity/stage2/`). The design's § "Cost mechanism" places the cost in the per-fragment sun query on fragments a nearer face later covers. Early depth rejection recovers part of it; a front-to-back draw order is the lever it names but did not build. |
 | `34bdd153d` #5101 | +0.16 to +0.28 / +0.20 ms | The per-axis store grows with content height, so tall content no longer loses rotating coverage, and the store counts each visible face it drops (`Per-axis store: maxDropped`). | Accepted, under 0.3 ms. On this fixture the store does not grow: arms D1 and E report the same overflow candidate counts and zero drops. The per-tap drop-visibility predicate is part of the cost (L below); moving it onto the off-canvas branch is #5216, held behind #4957, which rewrites the same taps. |
 | `b3ab5c8fe` #5223 | −0.05 to −0.10 / −0.36 ms | A stable sun-shadow lattice. | A recovery; no action. |
 
@@ -223,9 +223,13 @@ The same alternating session holds A and F (and C4, D):
 Neither row is within 0.2 ms of the older tree. The two Decisions rows cover
 the difference: at 45°, #5202's +0.73 in the same session and #5101's +0.16
 to +0.28, less the 0.1 to 0.3 ms that later commits return. On the sweep it
-is #5202's +0.99 and #5101's +0.20, less #5223's −0.36. #5101's row is
-accepted. #5202's is pending the owner, so until the owner answers, most
-of the remaining difference has no accepted row.
+is #5202's +0.99 and #5101's +0.20, less #5223's −0.36. Both rows are
+accepted: #5101's under 0.3 ms, #5202's by the owner on issue 5236.
+
+A later alternating session on master `c8891cc95` (2026-11-30, posted on
+issue 5236, not part of this directory's data) reads 1.73 ms faster than
+`44955ae9f` at 45° and 1.53 ms faster on the sweep, after #5131, #4921 and
+#5239. That does not remove #5202's measured step; later work outweighs it.
 
 ## Diagnostic: the per-axis drop-visibility predicate
 
