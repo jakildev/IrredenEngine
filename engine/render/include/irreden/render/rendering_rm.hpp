@@ -45,6 +45,10 @@ class RenderingResourceManager {
     int liveResourceCount() const {
         return m_liveResourceCount;
     }
+    template <typename T> int liveResourceCount() const {
+        const ResourceType type = getResourceType<T>();
+        return m_resourceMaps.at(type)->size();
+    }
     std::size_t freeIdCount() const {
         return m_resourcePool.size();
     }
@@ -155,7 +159,7 @@ class RenderingResourceManager {
         m_nextResourceType++;
     }
 
-    template <typename T> ResourceType getResourceType() {
+    template <typename T> ResourceType getResourceType() const {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_ENTITY_OPS);
         std::string typeName = typeid(T).name();
         IR_ASSERT(
@@ -163,7 +167,7 @@ class RenderingResourceManager {
             "Attempted to find a non-existent resource"
         );
 
-        return m_resourceTypes[typeName];
+        return m_resourceTypes.at(typeName);
     }
 };
 
