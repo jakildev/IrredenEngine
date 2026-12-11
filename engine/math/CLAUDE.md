@@ -187,8 +187,8 @@ here. Locked contract for all of them:
 
 - **Some math leaves are not in `ir_math.hpp`.** Include them directly:
   `irreden/math/easing_functions.hpp` (easing), `irreden/math/edt.hpp`
-  (squared EDT), `irreden/math/rng_pcg32.hpp` (deterministic sampling), and
-  `irreden/math/physics.hpp` (ballistic and swept-collision helpers), and
+  (squared EDT), `irreden/math/rng_pcg32.hpp` (deterministic sampling),
+  `irreden/math/physics.hpp` (`sweptAabbOverlap` and ballistics), and
   `irreden/math/sdf.hpp` (all of `IRMath::SDF`: `ShapeType`, `SHAPE_FLAG_*`,
   the fog-body factor constants, `kSurfaceThreshold`, evaluators, bounds,
   interior-cell traversal).
