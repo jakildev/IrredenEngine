@@ -4558,8 +4558,10 @@ ChunkBounds cullEvictOracle(const C_VoxelPool &pool, int chunk) {
         }
         const vec3 pos = pool.getPositionGlobals()[i].pos_;
         bounds.expand(IRMath::pos3DtoPos2DIso(pos));
-        bounds.minDepth_ =
-            IRMath::min(bounds.minDepth_, static_cast<float>(IRMath::pos3DtoDistance(pos)));
+        bounds.minDepth_ = IRMath::min(
+            bounds.minDepth_,
+            static_cast<float>(IRMath::pos3DtoDistance(IRMath::roundVec3HalfUp(pos)))
+        );
     }
     return bounds;
 }

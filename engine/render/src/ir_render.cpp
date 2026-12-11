@@ -363,7 +363,7 @@ float canvasIsoDepthOfWorldPos(vec3 worldPos) {
     if (isSpatialViewEnabled())
         return viewDepth(worldPos);
     const vec3 rotated = IRMath::rotateCardinalZ(worldPos, rasterCardinalIndex());
-    return static_cast<float>(IRMath::pos3DtoDistance(rotated));
+    return IRMath::pos3DtoDistance(rotated);
 }
 
 vec3 mouseWorldPos3DAtIsoDepth(float canvasIsoDepth) {
