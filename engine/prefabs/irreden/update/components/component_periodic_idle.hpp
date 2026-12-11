@@ -273,7 +273,7 @@ struct C_PeriodicIdle {
         float easedValue = IRMath::mix(
             stage.startTValue_,
             stage.endTValue_,
-            kEasingFunctions.at(stage.easingFunction_)(mappedAngle)
+            ease(stage.easingFunction_, mappedAngle)
         );
         return amplitude_ * easedValue;
     }

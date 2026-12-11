@@ -45,7 +45,7 @@ struct C_RotationTarget {
     float input_ = 0.0f;
     // Response curve applied to the normalized input before the angle map.
     // Stored as the enum identity and resolved per tick by
-    // ROTATION_TARGET_LOCAL_TRANSFORM via kEasingFunctions, so the component
+    // ROTATION_TARGET_LOCAL_TRANSFORM via IRMath::ease, so the component
     // stays trivially copyable and the curve survives a save/load round trip.
     IREasingFunctions easingFunction_ = IREasingFunctions::kLinearInterpolation;
 

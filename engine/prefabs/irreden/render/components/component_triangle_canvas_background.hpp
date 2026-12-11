@@ -389,7 +389,7 @@ struct C_TriangleCanvasBackground {
         const bool forward = normalized < 0.5f;
         const float phaseT = forward ? (normalized * 2.0f) : ((normalized - 0.5f) * 2.0f);
         const IREasingFunctions easing = forward ? motion.forwardEasing_ : motion.backwardEasing_;
-        const float eased = IRMath::kEasingFunctions.at(easing)(phaseT);
+        const float eased = IRMath::ease(easing, phaseT);
         const vec2 fromDir = forward ? motion.startDirection_ : motion.endDirection_;
         const vec2 toDir = forward ? motion.endDirection_ : motion.startDirection_;
         return normalizeDirectionOrFallback(

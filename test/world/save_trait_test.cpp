@@ -72,7 +72,7 @@ TEST(SaveTrait, RepresentativeGameplayDataOptsIn) {
 }
 
 // These two store their easing as the IREasingFunctions enum rather than a
-// resolved GLMEasingFunction, which is what makes them Class F data.
+// resolved callable, which is what makes them Class F data.
 TEST(SaveTrait, EnumStoredEasingComponentsOptIn) {
     EXPECT_TRUE(shouldSave<C_GotoEasing3D>());
     EXPECT_EQ(saveVersion<C_GotoEasing3D>(), 1u);

@@ -1,3 +1,5 @@
+#include <stdexcept>
+
 #include <gtest/gtest.h>
 #include <irreden/ir_math.hpp>
 
@@ -5,60 +7,118 @@ namespace {
 
 constexpr float kTolerance = 1e-5f;
 
+float expectedEase(IRMath::IREasingFunctions easing, float t) {
+    switch (easing) {
+    case IRMath::kLinearInterpolation:
+        return glm::linearInterpolation(t);
+    case IRMath::kQuadraticEaseIn:
+        return glm::quadraticEaseIn(t);
+    case IRMath::kQuadraticEaseOut:
+        return glm::quadraticEaseOut(t);
+    case IRMath::kQuadraticEaseInOut:
+        return glm::quadraticEaseInOut(t);
+    case IRMath::kCubicEaseIn:
+        return glm::cubicEaseIn(t);
+    case IRMath::kCubicEaseOut:
+        return glm::cubicEaseOut(t);
+    case IRMath::kCubicEaseInOut:
+        return glm::cubicEaseInOut(t);
+    case IRMath::kQuarticEaseIn:
+        return glm::quarticEaseIn(t);
+    case IRMath::kQuarticEaseOut:
+        return glm::quarticEaseOut(t);
+    case IRMath::kQuarticEaseInOut:
+        return glm::quarticEaseInOut(t);
+    case IRMath::kQuinticEaseIn:
+        return glm::quinticEaseIn(t);
+    case IRMath::kQuinticEaseOut:
+        return glm::quinticEaseOut(t);
+    case IRMath::kQuinticEaseInOut:
+        return glm::quinticEaseInOut(t);
+    case IRMath::kSineEaseIn:
+        return glm::sineEaseIn(t);
+    case IRMath::kSineEaseOut:
+        return glm::sineEaseOut(t);
+    case IRMath::kSineEaseInOut:
+        return glm::sineEaseInOut(t);
+    case IRMath::kCircularEaseIn:
+        return glm::circularEaseIn(t);
+    case IRMath::kCircularEaseOut:
+        return glm::circularEaseOut(t);
+    case IRMath::kCircularEaseInOut:
+        return glm::circularEaseInOut(t);
+    case IRMath::kExponentialEaseIn:
+        return glm::exponentialEaseIn(t);
+    case IRMath::kExponentialEaseOut:
+        return glm::exponentialEaseOut(t);
+    case IRMath::kExponentialEaseInOut:
+        if (t == 0.0f) {
+            return 0.0f;
+        }
+        if (t == 1.0f) {
+            return 1.0f;
+        }
+        return glm::exponentialEaseInOut(t);
+    case IRMath::kElasticEaseIn:
+        return glm::elasticEaseIn(t);
+    case IRMath::kElasticEaseOut:
+        return glm::elasticEaseOut(t);
+    case IRMath::kElasticEaseInOut:
+        return glm::elasticEaseInOut(t);
+    case IRMath::kBackEaseIn:
+        return glm::backEaseIn(t, 0.0f);
+    case IRMath::kBackEaseOut:
+        return glm::backEaseOut(t, 6.0f);
+    case IRMath::kBackEaseInOut:
+        return glm::backEaseInOut(t, 0.5f);
+    case IRMath::kBounceEaseIn:
+        return glm::bounceEaseIn(t);
+    case IRMath::kBounceEaseOut:
+        return glm::bounceEaseOut(t);
+    case IRMath::kBounceEaseInOut:
+        return glm::bounceEaseInOut(t);
+    }
+    throw std::out_of_range("unknown easing function");
+}
+
 // Returns the HSV vec3 for a Color (H in [0,360), S and V in [0,1]).
 auto hsvOf = [](const IRMath::Color &c) {
     return glm::hsvColor(glm::vec3(c.red_ / 255.0f, c.green_ / 255.0f, c.blue_ / 255.0f));
 };
 
-// ─────────────────────────────────────────────
-// kEasingFunctions map
-// ─────────────────────────────────────────────
-
-TEST(EasingMapTest, ContainsAllEnumValues) {
-    // The enum runs kLinearInterpolation..kBounceEaseInOut (31 values).
-    EXPECT_EQ(IRMath::kEasingFunctions.size(), 31u);
-}
-
-TEST(EasingMapTest, LinearInterpolationIsLinear) {
-    auto f = IRMath::kEasingFunctions.at(IRMath::kLinearInterpolation);
-    EXPECT_NEAR(f(0.0f), 0.0f, kTolerance);
-    EXPECT_NEAR(f(0.5f), 0.5f, kTolerance);
-    EXPECT_NEAR(f(1.0f), 1.0f, kTolerance);
-}
-
-TEST(EasingMapTest, AllFunctionsBoundaryConditions) {
-    // Every easing function must satisfy f(0)=0 and f(1)=1.
-    for (auto &[key, fn] : IRMath::kEasingFunctions) {
-        EXPECT_NEAR(fn(0.0f), 0.0f, kTolerance) << "f(0) != 0 for enum value " << key;
-        EXPECT_NEAR(fn(1.0f), 1.0f, kTolerance) << "f(1) != 1 for enum value " << key;
+TEST(EasingTest, DispatchesAllEnumValues) {
+    int exercised = 0;
+    for (int value = IRMath::kLinearInterpolation; value <= IRMath::kBounceEaseInOut; ++value) {
+        const auto easing = static_cast<IRMath::IREasingFunctions>(value);
+        EXPECT_NEAR(IRMath::ease(easing, 0.0f), 0.0f, kTolerance) << value;
+        EXPECT_NEAR(IRMath::ease(easing, 1.0f), 1.0f, kTolerance) << value;
+        EXPECT_NEAR(IRMath::ease(easing, 0.5f), expectedEase(easing, 0.5f), kTolerance) << value;
+        ++exercised;
     }
+    EXPECT_EQ(exercised, 31);
 }
 
-TEST(EasingMapTest, QuadraticEaseInIsSlowAtStart) {
-    // Ease-in: progress at t=0.5 should be below the linear midpoint.
-    auto f = IRMath::kEasingFunctions.at(IRMath::kQuadraticEaseIn);
-    EXPECT_LT(f(0.5f), 0.5f);
+TEST(EasingTest, RejectsOutOfRangeEnumValue) {
+    EXPECT_THROW(IRMath::ease(static_cast<IRMath::IREasingFunctions>(31), 0.5f), std::out_of_range);
 }
 
-TEST(EasingMapTest, QuadraticEaseOutIsFastAtStart) {
-    // Ease-out: progress at t=0.5 should be above the linear midpoint.
-    auto f = IRMath::kEasingFunctions.at(IRMath::kQuadraticEaseOut);
-    EXPECT_GT(f(0.5f), 0.5f);
+TEST(EasingTest, LinearInterpolationIsLinear) {
+    EXPECT_NEAR(IRMath::ease(IRMath::kLinearInterpolation, 0.0f), 0.0f, kTolerance);
+    EXPECT_NEAR(IRMath::ease(IRMath::kLinearInterpolation, 0.5f), 0.5f, kTolerance);
+    EXPECT_NEAR(IRMath::ease(IRMath::kLinearInterpolation, 1.0f), 1.0f, kTolerance);
 }
 
-TEST(EasingMapTest, QuadraticEaseInOutIsSymmetric) {
-    // Ease-in-out: midpoint should be exactly 0.5 (point symmetry).
-    auto f = IRMath::kEasingFunctions.at(IRMath::kQuadraticEaseInOut);
-    EXPECT_NEAR(f(0.5f), 0.5f, kTolerance);
+TEST(EasingTest, QuadraticCurvesHaveExpectedMidpoints) {
+    EXPECT_LT(IRMath::ease(IRMath::kQuadraticEaseIn, 0.5f), 0.5f);
+    EXPECT_GT(IRMath::ease(IRMath::kQuadraticEaseOut, 0.5f), 0.5f);
+    EXPECT_NEAR(IRMath::ease(IRMath::kQuadraticEaseInOut, 0.5f), 0.5f, kTolerance);
 }
 
-TEST(EasingMapTest, EaseInIsMonotonicallyIncreasing) {
-    // Cubic ease-in must be non-decreasing on [0, 1].
-    auto f = IRMath::kEasingFunctions.at(IRMath::kCubicEaseIn);
-    float prev = f(0.0f);
+TEST(EasingTest, EaseInIsMonotonicallyIncreasing) {
+    float prev = IRMath::ease(IRMath::kCubicEaseIn, 0.0f);
     for (int i = 1; i <= 20; ++i) {
         float t = static_cast<float>(i) / 20.0f;
-        float cur = f(t);
+        float cur = IRMath::ease(IRMath::kCubicEaseIn, t);
         EXPECT_GE(cur, prev - kTolerance) << "cubic ease-in decreased at t=" << t;
         prev = cur;
     }
