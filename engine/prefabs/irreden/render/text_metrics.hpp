@@ -161,15 +161,17 @@ inline void advancePast(
 
 // Inked extent of `text`: the widest line without its trailing glyph gap, by
 // the line count's glyph block. Empty text is one line tall and zero wide.
+// A native run is the whole texels holding its advance box and every glyph
+// bitmap it draws, so a box this size at the run's position contains it.
 inline TextExtent measure(std::string_view text, const TextSpec &spec) {
     if (isNative(spec)) {
-        const IRMath::ivec2 extent = detail::nativeLayout(text, spec).extent_;
+        const detail::NativeTextLayout layout = detail::nativeLayout(text, spec);
         return {
             IRMath::ivec2(
-                detail::texelsCovering(extent.x, spec.native_.texelPxX_),
-                detail::texelsCovering(extent.y, spec.native_.texelPxY_)
+                detail::texelsCovering(layout.bounds_.size_.x, spec.native_.texelPxX_),
+                detail::texelsCovering(layout.bounds_.size_.y, spec.native_.texelPxY_)
             ),
-            extent.y / detail::nativeLineHeightPx(spec)
+            layout.extent_.y / detail::nativeLineHeightPx(spec)
         };
     }
     const detail::ScaledMetrics metrics = detail::scaledMetrics(spec);
@@ -191,13 +193,14 @@ inline TextExtent measure(std::string_view text, const TextSpec &spec) {
 // `byteIndex` is drawn; `byteIndex == text.size()` is the caret after the run.
 inline int caretOffset(std::string_view text, std::size_t byteIndex, const TextSpec &spec) {
     if (isNative(spec)) {
+        // A bitmap overhanging the pen's left puts the pen right of the run's position.
         return detail::texelContaining(
             detail::nativeCaretPx(
                 text,
                 byteIndex,
                 *spec.native_.strike_,
                 detail::nativeWrapPx(spec)
-            ),
+            ) - detail::nativeLayout(text, spec).bounds_.pos_.x,
             spec.native_.texelPxX_
         );
     }

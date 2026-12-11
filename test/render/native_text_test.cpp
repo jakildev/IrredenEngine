@@ -179,6 +179,47 @@ TEST_F(NativeTextTest, ResolvedSpecMeasuresInContainingTexels) {
     EXPECT_EQ(IRPrefab::Text::caretOffset("Ag", 2, spec), 3);
 }
 
+TEST_F(NativeTextTest, MeasureContainsGlyphBitmapsThatOverhangTheirAdvance) {
+    // One glyph whose bitmap reaches 2 px left of the pen, 3 px past its
+    // advance, 2 px above the ascent and 2 px below the descent.
+    IRRender::FontStrike strike;
+    strike.pixelSize_ = 10;
+    strike.ascent_ = 8;
+    strike.descent_ = 2;
+    strike.glyphs_.push_back({U'W', 9, 14, -2, 10, 4, 0});
+    strike.glyphMap_.emplace(U'W', 0);
+    IRPrefab::Text::TextSpec spec{.font_ = 1, .sizePx_ = 10};
+    spec.native_.strike_ = &strike;
+    spec.native_.texelPxX_ = 4.0f;
+    spec.native_.texelPxY_ = 2.0f;
+    spec.native_.queue_ = m_queue;
+
+    // "WW": ink spans x -2..11 and y -2..12 around a 8x10 advance box.
+    const IRPrefab::Text::TextExtent extent = IRPrefab::Text::measure("WW", spec);
+    EXPECT_EQ(extent.size_, IRMath::ivec2(4, 7));
+    EXPECT_EQ(extent.lineCount_, 1);
+
+    const IRMath::ivec2 pos{10, 20};
+    const IRPrefab::GuiRect drawn = IRPrefab::Text::detail::containingTexels(
+        *m_queue,
+        IRPrefab::Text::detail::placeNative(
+            "WW",
+            pos,
+            spec,
+            IRComponents::TextAlignH::LEFT,
+            IRComponents::TextAlignV::TOP,
+            {}
+        )
+            .ink_
+    );
+    EXPECT_EQ(drawn.pos_, pos);
+    EXPECT_EQ(drawn.size_, extent.size_);
+    // The pen sits 2 px right of the run's left edge, so the caret does too.
+    EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 0, spec), 0);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 1, spec), 1);
+    EXPECT_EQ(IRPrefab::Text::caretOffset("WW", 2, spec), 2);
+}
+
 TEST_F(NativeTextTest, UnresolvableSpecFallsBackToTheLatticeLargeSet) {
     IRPrefab::Text::TextSpec spec = resolved(13);
     EXPECT_FALSE(IRPrefab::Text::isNative(spec));

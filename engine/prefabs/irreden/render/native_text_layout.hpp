@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/render/font_data.hpp>
+#include <irreden/render/gui_rect.hpp>
 #include <irreden/render/utf8.hpp>
 
 #include <cstddef>
@@ -15,6 +16,10 @@ struct NativeTextLayout {
     IRMath::ivec2 extent_ = IRMath::ivec2(0);
     // Where the next glyph would be drawn.
     IRMath::ivec2 pen_ = IRMath::ivec2(0);
+    // Relative to the pen origin: the union of the glyph bitmaps drawn, and
+    // that united with the extent box (a bitmap may overhang it on any side).
+    GuiRect ink_{};
+    GuiRect bounds_{};
 };
 
 // The glyph a codepoint draws with: its own, else '?', else none.
@@ -31,6 +36,7 @@ NativeTextLayout
 layoutNativeText(std::string_view text, const IRRender::FontStrike &strike, int wrapPx, Emit emit) {
     IRMath::ivec2 pen(0);
     int widest = 0;
+    GuiRect ink{};
     const int lineHeight = strike.ascent_ + strike.descent_;
     for (std::size_t index = 0; index < text.size();) {
         const std::size_t byteIndex = index;
@@ -50,14 +56,14 @@ layoutNativeText(std::string_view text, const IRRender::FontStrike &strike, int 
             pen.x = 0;
             pen.y += lineHeight;
         }
-        emit(
-            *glyph,
-            pen + IRMath::ivec2(glyph->bearingX_, strike.ascent_ - glyph->bearingY_),
-            byteIndex
-        );
+        const IRMath::ivec2 glyphPos =
+            pen + IRMath::ivec2(glyph->bearingX_, strike.ascent_ - glyph->bearingY_);
+        ink = boundingBox(ink, {glyphPos, {glyph->width_, glyph->height_}});
+        emit(*glyph, glyphPos, byteIndex);
         pen.x += glyph->advance_;
     }
-    return {{IRMath::max(widest, pen.x), pen.y + lineHeight}, pen};
+    const IRMath::ivec2 extent(IRMath::max(widest, pen.x), pen.y + lineHeight);
+    return {extent, pen, ink, boundingBox({IRMath::ivec2(0), extent}, ink)};
 }
 
 // Device-pixel offset from its line's start at which the glyph at

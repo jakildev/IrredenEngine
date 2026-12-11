@@ -216,11 +216,12 @@ struct NativePlacement {
     GuiRect ink_{};
 };
 
-// Aligns a run of `extent` device pixels inside `box` GUI texels at
-// `guiPosition` (0 on an axis is the canvas extent), centring in pixels.
+// The pen origin that aligns a run's `bounds` (device pixels relative to its
+// pen origin) inside `box` GUI texels at `guiPosition` (0 on an axis is the
+// canvas extent), centring in pixels.
 inline IRMath::ivec2 nativeOrigin(
     const IRComponents::C_ScreenTextQueue &queue,
-    IRMath::ivec2 extent,
+    const GuiRect &bounds,
     IRMath::ivec2 guiPosition,
     IRComponents::TextAlignH alignH,
     IRComponents::TextAlignV alignV,
@@ -234,18 +235,19 @@ inline IRMath::ivec2 nativeOrigin(
     IRMath::vec2 offset(0.0f);
     if (alignH != IRComponents::TextAlignH::LEFT) {
         offset.x =
-            (boxPx.x - extent.x) * (alignH == IRComponents::TextAlignH::CENTER ? 0.5f : 1.0f);
+            (boxPx.x - bounds.size_.x) * (alignH == IRComponents::TextAlignH::CENTER ? 0.5f : 1.0f);
     }
     if (alignV != IRComponents::TextAlignV::TOP) {
         offset.y =
-            (boxPx.y - extent.y) * (alignV == IRComponents::TextAlignV::CENTER ? 0.5f : 1.0f);
+            (boxPx.y - bounds.size_.y) * (alignV == IRComponents::TextAlignV::CENTER ? 0.5f : 1.0f);
     }
     return IRMath::ivec2(
-        IRMath::floor(
-            queue.canvasOriginPx_ + IRMath::vec2(guiPosition) * queue.texelScreenPx_ + offset +
-            IRMath::vec2(0.5f)
-        )
-    );
+               IRMath::floor(
+                   queue.canvasOriginPx_ + IRMath::vec2(guiPosition) * queue.texelScreenPx_ +
+                   offset + IRMath::vec2(0.5f)
+               )
+           ) -
+           bounds.pos_;
 }
 
 // The run `spec` (resolved native) draws, without queueing it.
@@ -257,19 +259,11 @@ inline NativePlacement placeNative(
     IRComponents::TextAlignV alignV,
     IRMath::ivec2 box
 ) {
-    NativePlacement placement;
-    const auto layout = layoutNativeText(
-        text,
-        *spec.native_.strike_,
-        nativeWrapPx(spec),
-        [&](const auto &glyph, auto pos, std::size_t) {
-            if (glyph.width_ > 0 && glyph.height_ > 0) {
-                placement.ink_ = boundingBox(placement.ink_, {pos, {glyph.width_, glyph.height_}});
-            }
-        }
-    );
-    placement.origin_ =
-        nativeOrigin(*spec.native_.queue_, layout.extent_, guiPosition, alignH, alignV, box);
+    const NativeTextLayout layout = nativeLayout(text, spec);
+    NativePlacement placement{
+        nativeOrigin(*spec.native_.queue_, layout.bounds_, guiPosition, alignH, alignV, box),
+        layout.ink_
+    };
     placement.ink_.pos_ += placement.origin_;
     return placement;
 }
@@ -320,7 +314,7 @@ inline bool queueResolved(
     }
     const std::uint32_t packed = color.toPackedRGBA();
     const std::uint32_t highlightPacked = highlight.color_.toPackedRGBA();
-    const IRMath::ivec2 extent =
+    const GuiRect runBounds =
         layoutNativeText(
             text,
             strike,
@@ -348,8 +342,8 @@ inline bool queueResolved(
                      static_cast<std::uint32_t>(region->page_)}
                 );
             }
-        ).extent_;
-    const IRMath::ivec2 origin = nativeOrigin(queue, extent, guiPosition, alignH, alignV, box);
+        ).bounds_;
+    const IRMath::ivec2 origin = nativeOrigin(queue, runBounds, guiPosition, alignH, alignV, box);
     GuiRect bounds{};
     for (std::size_t i = first; i < queue.instances_.size(); ++i) {
         auto &instance = queue.instances_[i];
