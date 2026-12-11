@@ -92,13 +92,16 @@ ends the run with a non-zero exit when the size exceeds `GL_MAX_TEXTURE_SIZE`,
 modes keep the OS surface and log a WARN naming both sizes when the OS gave
 less than the request (fullscreen exempt).
 
-Per-OS hooks live in `ir_window_platform.hpp`: on macOS both non-normal modes
-switch the process to the accessory activation policy after `glfwInit` (no
+Per-OS hooks live in `ir_window_platform.hpp`: on macOS every non-normal mode
+switches the process to the accessory activation policy after `glfwInit` (no
 Dock icon, no Cmd-Tab entry — and AppKit will not order an inactive app's
 window over the active app's key window, which is what makes `background`
-land behind). On Windows `background` pushes the new window to the bottom of
-the z-order with `SWP_NOACTIVATE`, since GLFW's non-activating show still
-inserts it on top. X11 needs nothing beyond the hints.
+land behind). Those modes also set `GLFW_COCOA_MENUBAR` off before `glfwInit`:
+with it on, GLFW makes the process a regular Dock app first, and the Dock
+keeps the tile of a process demoted afterwards until someone clicks it. On
+Windows `background` pushes the new window to the bottom of the z-order with
+`SWP_NOACTIVATE`, since GLFW's non-activating show still inserts it on top.
+X11 needs nothing beyond the hints.
 
 Minimized is deliberately not a mode: a minimized window reports a 0x0
 framebuffer on Windows, and `VideoManager::captureScreenshot` skips every

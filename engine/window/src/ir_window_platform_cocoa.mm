@@ -122,13 +122,14 @@ void platformPrepareWindowMode(WindowMode mode) {
     if (mode == WindowMode::NORMAL) {
         return;
     }
-    // glfwInit made the process a regular Dock application
-    // (NSApplicationActivationPolicyRegular). Accessory keeps every window
-    // capability but drops the Dock icon and the Cmd-Tab entry. The process
-    // is never activated in these modes (GLFW_FOCUSED off skips
-    // activateIgnoringOtherApps), and AppKit will not order an inactive
-    // application's window in front of the active one's key window — which is
-    // exactly where a BACKGROUND window belongs.
+    // GLFW's menu bar is off in these modes, so the process still has an
+    // unbundled executable's policy (NSApplicationActivationPolicyProhibited),
+    // which may not create windows. Accessory allows windows with no Dock
+    // icon and no Cmd-Tab entry, and the process never passes through
+    // Regular on the way. The process is never activated in these modes
+    // (GLFW_FOCUSED off skips activateIgnoringOtherApps), and AppKit will not
+    // order an inactive application's window in front of the active one's key
+    // window — which is exactly where a BACKGROUND window belongs.
     @autoreleasepool {
         const BOOL applied = [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         const bool isAccessory = [NSApp activationPolicy] == NSApplicationActivationPolicyAccessory;
