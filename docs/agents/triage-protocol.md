@@ -11,7 +11,9 @@ share the same inputs and judgment:
 | **Dispatched** | the transient `triage` role, on the singleton host | a `## Triage` comment + the label set `fleet-triage-sweep stamp` earns it | `fleet:agent-approved` for a graduated class with its bar cited (§ Graduation); otherwise none — the human acts from the digest |
 | **Architect-managed sweep** | an architect session, on human cue | a staged report under `~/.fleet/triage/`, labels applied after the human confirms | the human's, executed by the session; a graduated entry stamps `fleet:agent-approved` |
 
-Neither mode writes `human:approved`. The five graduated classes
+The dispatched mode never writes `human:approved`; a human-cued sweep
+applies it only under the owner-cued stamp rule in
+[`TASK-FILING.md`](TASK-FILING.md). The five graduated classes
 (§ Graduation) stamp `fleet:agent-approved` through one executable judge;
 every other verdict waits for the human.
 
@@ -250,8 +252,8 @@ Autonomous approval is earned: the human audits verdict quality over a
 window, then authorizes bounded classes. The owner graduated the five
 classes below on 2026-10-17 (#4388). Direction-shaped work (a new
 capability, a public API, a Non-goal crossing, a design choice, an
-objective amendment, fleet self-config) stays recommend-only, and no agent
-ever stamps `human:approved`.
+objective amendment, fleet self-config) stays recommend-only, and no
+dispatched role ever stamps `human:approved`.
 
 | class | the verdict cites, one `**Bar:**` line per key |
 |---|---|

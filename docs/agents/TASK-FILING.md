@@ -20,6 +20,12 @@ rest. The filer-owned exceptions are the agent-approved follow-up lane
 below and the triage role's graduated classes
 ([`triage-protocol.md`](triage-protocol.md) § Graduation).
 
+**Owner-cued stamp.** A session the owner is driving may apply
+`human:approved` for them, only on the owner's instruction in that session
+and only to the issues the instruction covers. It leaves a dated comment on
+each issue, or on the umbrella for an epic's children, saying the label was
+applied at the owner's instruction. A dispatched role never applies it.
+
 The body carries these standalone lines (the scout's ingest and
 `fleet-claim`'s blocker gate parse them):
 
