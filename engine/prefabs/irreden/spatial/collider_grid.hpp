@@ -1,0 +1,448 @@
+#ifndef COLLIDER_GRID_H
+#define COLLIDER_GRID_H
+
+#include <irreden/ir_entity.hpp>
+#include <irreden/ir_math.hpp>
+#include <irreden/spatial/spatial_cell.hpp>
+#include <irreden/world/chunk_coord.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <unordered_map>
+#include <vector>
+
+namespace IRPrefab::Spatial {
+
+struct ColliderBox {
+    IRMath::vec3 min_;
+    IRMath::vec3 max_;
+};
+
+struct ColliderRecord {
+    IREntity::EntityId id_;
+    ColliderBox box_;
+    std::uint32_t layer_;
+    std::uint32_t mask_;
+    std::uint32_t flags_;
+};
+
+struct ColliderHit {
+    ColliderRecord record_;
+    IRMath::vec3 displacement_{};
+};
+
+struct ColliderGridCapacity {
+    std::size_t partitions_{};
+    std::size_t freePartitions_{};
+    std::size_t chunkBuckets_{};
+    std::size_t staticEntries_{};
+    std::size_t staticTail_{};
+    std::size_t moverPending_{};
+    std::size_t moverEntries_{};
+
+    bool operator==(const ColliderGridCapacity &) const = default;
+};
+
+class ColliderGrid {
+  public:
+    static constexpr int kFineCellEdge = 4;
+    static constexpr int kCoarseCellEdge = 16;
+
+    void insertStatic(const ColliderRecord &record) {
+        insert(record, IRMath::vec3(0.0f), false);
+    }
+
+    void insertMover(const ColliderRecord &record, IRMath::vec3 displacement) {
+        insert(record, displacement, true);
+    }
+
+    // Starts a mover rebuild while retaining every partition and vector.
+    void clearMovers() {
+        for (const auto &[key, index] : m_chunks) {
+            (void)key;
+            Partition &partition = m_partitions[index];
+            partition.moverPending_.clear();
+            partition.moverEntries_.clear();
+        }
+    }
+
+    // Re-sorts at most maxStaticPartitions changed static partitions and
+    // counting-sorts every mover partition.
+    std::size_t build(std::size_t maxStaticPartitions = std::numeric_limits<std::size_t>::max()) {
+        std::size_t staticBuilt = 0;
+        for (const auto &[key, index] : m_chunks) {
+            (void)key;
+            Partition &partition = m_partitions[index];
+            if (!partition.staticTail_.empty() && staticBuilt < maxStaticPartitions) {
+                partition.staticEntries_.insert(
+                    partition.staticEntries_.end(),
+                    partition.staticTail_.begin(),
+                    partition.staticTail_.end()
+                );
+                std::sort(
+                    partition.staticEntries_.begin(),
+                    partition.staticEntries_.end(),
+                    entryLess
+                );
+                partition.staticTail_.clear();
+                ++staticBuilt;
+            }
+            countingSortMovers(partition);
+        }
+        return staticBuilt;
+    }
+
+    // Returns spatial overlaps accepted by the query record's layer mask.
+    // The output is cleared first and each candidate appears at most once.
+    void query(const ColliderHit &queryHit, std::vector<ColliderHit> &out) const {
+        out.clear();
+        const ColliderBox queryBox = filedBox(queryHit.record_.box_, queryHit.displacement_);
+        forEachChunk(queryBox, [&](IRMath::ivec3 chunkCoord, IRWorld::Chunk::ChunkKey key) {
+            const auto partitionIt = m_chunks.find(key);
+            if (partitionIt == m_chunks.end()) {
+                return;
+            }
+            const Partition &partition = m_partitions[partitionIt->second];
+            queryLevel(
+                partition.staticEntries_,
+                queryHit,
+                queryBox,
+                chunkCoord,
+                kFineCellEdge,
+                out
+            );
+            queryLevel(
+                partition.staticEntries_,
+                queryHit,
+                queryBox,
+                chunkCoord,
+                kCoarseCellEdge,
+                out
+            );
+            querySlot(partition.staticEntries_, queryHit, queryBox, chunkCoord, kChunkSlot, out);
+            queryLevel(partition.moverEntries_, queryHit, queryBox, chunkCoord, kFineCellEdge, out);
+            queryLevel(
+                partition.moverEntries_,
+                queryHit,
+                queryBox,
+                chunkCoord,
+                kCoarseCellEdge,
+                out
+            );
+            querySlot(partition.moverEntries_, queryHit, queryBox, chunkCoord, kChunkSlot, out);
+            for (const Entry &entry : partition.staticTail_) {
+                appendIfCanonical(entry, queryHit, queryBox, chunkCoord, out);
+            }
+        });
+    }
+
+    // Releases one live chunk back to the partition pool without releasing
+    // any vector capacity.
+    void dropChunk(IRWorld::Chunk::ChunkKey key) {
+        const auto it = m_chunks.find(key);
+        if (it == m_chunks.end()) {
+            return;
+        }
+        const std::size_t index = it->second;
+        m_chunks.erase(it);
+        clearPartition(m_partitions[index]);
+        m_freePartitions.push_back(index);
+    }
+
+    ColliderGridCapacity capacity() const {
+        ColliderGridCapacity result{
+            m_partitions.capacity(),
+            m_freePartitions.capacity(),
+            m_chunks.bucket_count()
+        };
+        for (const Partition &partition : m_partitions) {
+            result.staticEntries_ += partition.staticEntries_.capacity();
+            result.staticTail_ += partition.staticTail_.capacity();
+            result.moverPending_ += partition.moverPending_.capacity();
+            result.moverEntries_ += partition.moverEntries_.capacity();
+        }
+        return result;
+    }
+
+  private:
+    static constexpr std::uint16_t kFineSlotCount = 512;
+    static constexpr std::uint16_t kCoarseSlotOffset = kFineSlotCount;
+    static constexpr std::uint16_t kChunkSlot = kCoarseSlotOffset + 8;
+    static constexpr std::size_t kSlotCount = kChunkSlot + 1;
+    static constexpr int kChunkEdge = static_cast<int>(IRConstants::kChunkSize.x);
+    static_assert(kChunkEdge % kFineCellEdge == 0 && kChunkEdge % kCoarseCellEdge == 0);
+
+    struct Entry {
+        ColliderHit hit_;
+        ColliderBox filedBox_;
+        std::uint16_t slot_;
+        std::int64_t cellKey_;
+    };
+
+    struct Partition {
+        std::vector<Entry> staticEntries_;
+        std::vector<Entry> staticTail_;
+        std::vector<Entry> moverPending_;
+        std::vector<Entry> moverEntries_;
+    };
+
+    std::unordered_map<IRWorld::Chunk::ChunkKey, std::size_t> m_chunks;
+    std::vector<Partition> m_partitions;
+    std::vector<std::size_t> m_freePartitions;
+
+    static bool entryLess(const Entry &left, const Entry &right) {
+        return left.slot_ < right.slot_;
+    }
+
+    static ColliderBox filedBox(const ColliderBox &box, IRMath::vec3 displacement) {
+        return ColliderBox{
+            IRMath::min(box.min_, box.min_ - displacement),
+            IRMath::max(box.max_, box.max_ - displacement)
+        };
+    }
+
+    static bool overlaps(const ColliderBox &left, const ColliderBox &right) {
+        return left.min_.x <= right.max_.x && left.max_.x >= right.min_.x &&
+               left.min_.y <= right.max_.y && left.max_.y >= right.min_.y &&
+               left.min_.z <= right.max_.z && left.max_.z >= right.min_.z;
+    }
+
+    static IRMath::ivec3 floored(IRMath::vec3 value) {
+        return IRMath::ivec3(
+            static_cast<int>(IRMath::floor(value.x)),
+            static_cast<int>(IRMath::floor(value.y)),
+            static_cast<int>(IRMath::floor(value.z))
+        );
+    }
+
+    template <typename Callback>
+    static void forEachChunk(const ColliderBox &box, Callback callback) {
+        const IRMath::ivec3 lo = IRWorld::Chunk::worldToChunk(floored(box.min_));
+        const IRMath::ivec3 hi = IRWorld::Chunk::worldToChunk(floored(box.max_));
+        for (int z = lo.z; z <= hi.z; ++z) {
+            for (int y = lo.y; y <= hi.y; ++y) {
+                for (int x = lo.x; x <= hi.x; ++x) {
+                    const IRMath::ivec3 coord{x, y, z};
+                    callback(coord, IRWorld::Chunk::pack(coord));
+                }
+            }
+        }
+    }
+
+    static int levelEdge(const ColliderBox &box) {
+        const IRMath::vec3 extent = box.max_ - box.min_;
+        const float longest = IRMath::max(extent.x, IRMath::max(extent.y, extent.z));
+        if (longest <= static_cast<float>(kFineCellEdge)) {
+            return kFineCellEdge;
+        }
+        if (longest <= static_cast<float>(kCoarseCellEdge)) {
+            return kCoarseCellEdge;
+        }
+        return 0;
+    }
+
+    static std::uint16_t slotFor(IRMath::ivec3 worldCell, IRMath::ivec3 chunkCoord, int edge) {
+        const IRMath::ivec3 origin = IRWorld::Chunk::chunkOriginVoxel(chunkCoord);
+        const int cellsPerAxis = kChunkEdge / edge;
+        const int x = (worldCell.x - origin.x) / edge;
+        const int y = (worldCell.y - origin.y) / edge;
+        const int z = (worldCell.z - origin.z) / edge;
+        const int offset = edge == kFineCellEdge ? 0 : kCoarseSlotOffset;
+        return static_cast<std::uint16_t>(offset + x + cellsPerAxis * (y + cellsPerAxis * z));
+    }
+
+    template <typename Callback>
+    static void
+    forEachSlot(const ColliderBox &box, IRMath::ivec3 chunkCoord, int edge, Callback callback) {
+        const IRMath::ivec3 origin = IRWorld::Chunk::chunkOriginVoxel(chunkCoord);
+        const int chunkLast = kChunkEdge - 1;
+        const IRMath::ivec3 rawLo = floored(box.min_);
+        const IRMath::ivec3 rawHi = floored(box.max_);
+        const IRMath::ivec3 lo{
+            IRMath::clamp(rawLo.x, origin.x, origin.x + chunkLast),
+            IRMath::clamp(rawLo.y, origin.y, origin.y + chunkLast),
+            IRMath::clamp(rawLo.z, origin.z, origin.z + chunkLast)
+        };
+        const IRMath::ivec3 hi{
+            IRMath::clamp(rawHi.x, origin.x, origin.x + chunkLast),
+            IRMath::clamp(rawHi.y, origin.y, origin.y + chunkLast),
+            IRMath::clamp(rawHi.z, origin.z, origin.z + chunkLast)
+        };
+        const IRMath::ivec3 first{
+            origin.x + ((lo.x - origin.x) / edge) * edge,
+            origin.y + ((lo.y - origin.y) / edge) * edge,
+            origin.z + ((lo.z - origin.z) / edge) * edge
+        };
+        const IRMath::ivec3 last{
+            origin.x + ((hi.x - origin.x) / edge) * edge,
+            origin.y + ((hi.y - origin.y) / edge) * edge,
+            origin.z + ((hi.z - origin.z) / edge) * edge
+        };
+        for (int z = first.z; z <= last.z; z += edge) {
+            for (int y = first.y; y <= last.y; y += edge) {
+                for (int x = first.x; x <= last.x; x += edge) {
+                    callback(slotFor(IRMath::ivec3{x, y, z}, chunkCoord, edge));
+                }
+            }
+        }
+    }
+
+    std::size_t acquirePartition(IRWorld::Chunk::ChunkKey key) {
+        const auto found = m_chunks.find(key);
+        if (found != m_chunks.end()) {
+            return found->second;
+        }
+        std::size_t index;
+        if (m_freePartitions.empty()) {
+            index = m_partitions.size();
+            m_partitions.emplace_back();
+        } else {
+            index = m_freePartitions.back();
+            m_freePartitions.pop_back();
+        }
+        m_chunks.emplace(key, index);
+        return index;
+    }
+
+    void insert(const ColliderRecord &record, IRMath::vec3 displacement, bool mover) {
+        const ColliderBox bounds = filedBox(record.box_, displacement);
+        const int edge = levelEdge(bounds);
+        forEachChunk(bounds, [&](IRMath::ivec3 chunkCoord, IRWorld::Chunk::ChunkKey key) {
+            Partition &partition = m_partitions[acquirePartition(key)];
+            std::vector<Entry> &entries = mover ? partition.moverPending_ : partition.staticTail_;
+            if (edge == 0) {
+                entries.push_back(
+                    Entry{
+                        ColliderHit{record, displacement},
+                        bounds,
+                        kChunkSlot,
+                        detail::cellKey(chunkCoord)
+                    }
+                );
+                return;
+            }
+            forEachSlot(bounds, chunkCoord, edge, [&](std::uint16_t slot) {
+                const int cellsPerAxis = kChunkEdge / edge;
+                const int local = slot - (edge == kFineCellEdge ? 0 : kCoarseSlotOffset);
+                const IRMath::ivec3 localCell{
+                    local % cellsPerAxis,
+                    (local / cellsPerAxis) % cellsPerAxis,
+                    local / (cellsPerAxis * cellsPerAxis)
+                };
+                entries.push_back(
+                    Entry{
+                        ColliderHit{record, displacement},
+                        bounds,
+                        slot,
+                        detail::cellKey(chunkCoord * cellsPerAxis + localCell)
+                    }
+                );
+            });
+        });
+    }
+
+    static void countingSortMovers(Partition &partition) {
+        std::array<std::size_t, kSlotCount + 1> starts{};
+        for (const Entry &entry : partition.moverPending_) {
+            ++starts[entry.slot_ + 1];
+        }
+        for (std::size_t i = 1; i < starts.size(); ++i) {
+            starts[i] += starts[i - 1];
+        }
+        partition.moverEntries_.resize(partition.moverPending_.size());
+        std::array<std::size_t, kSlotCount + 1> cursor = starts;
+        for (const Entry &entry : partition.moverPending_) {
+            partition.moverEntries_[cursor[entry.slot_]++] = entry;
+        }
+    }
+
+    static std::int64_t canonicalCellKey(const Entry &entry, const ColliderBox &queryBox) {
+        const IRMath::vec3 intersectionMin = IRMath::max(entry.filedBox_.min_, queryBox.min_);
+        const IRMath::ivec3 chunkCoord = IRWorld::Chunk::worldToChunk(floored(intersectionMin));
+        if (entry.slot_ == kChunkSlot) {
+            return detail::cellKey(chunkCoord);
+        }
+        const int edge = entry.slot_ < kCoarseSlotOffset ? kFineCellEdge : kCoarseCellEdge;
+        const int cellsPerAxis = kChunkEdge / edge;
+        const std::uint16_t slot = slotFor(floored(intersectionMin), chunkCoord, edge);
+        const int local = slot - (edge == kFineCellEdge ? 0 : kCoarseSlotOffset);
+        const IRMath::ivec3 localCell{
+            local % cellsPerAxis,
+            (local / cellsPerAxis) % cellsPerAxis,
+            local / (cellsPerAxis * cellsPerAxis)
+        };
+        return detail::cellKey(chunkCoord * cellsPerAxis + localCell);
+    }
+
+    static void appendIfCanonical(
+        const Entry &entry,
+        const ColliderHit &queryHit,
+        const ColliderBox &queryBox,
+        IRMath::ivec3 chunkCoord,
+        std::vector<ColliderHit> &out
+    ) {
+        if (entry.hit_.record_.id_ == queryHit.record_.id_ ||
+            (queryHit.record_.mask_ & entry.hit_.record_.layer_) == 0u ||
+            !overlaps(queryBox, entry.filedBox_)) {
+            return;
+        }
+        const IRMath::vec3 intersectionMin = IRMath::max(entry.filedBox_.min_, queryBox.min_);
+        if (IRWorld::Chunk::worldToChunk(floored(intersectionMin)) != chunkCoord ||
+            entry.cellKey_ != canonicalCellKey(entry, queryBox)) {
+            return;
+        }
+        out.push_back(entry.hit_);
+    }
+
+    static void querySlot(
+        const std::vector<Entry> &entries,
+        const ColliderHit &queryHit,
+        const ColliderBox &queryBox,
+        IRMath::ivec3 chunkCoord,
+        std::uint16_t slot,
+        std::vector<ColliderHit> &out
+    ) {
+        const auto first = std::lower_bound(
+            entries.begin(),
+            entries.end(),
+            slot,
+            [](const Entry &entry, std::uint16_t value) { return entry.slot_ < value; }
+        );
+        const auto last = std::upper_bound(
+            first,
+            entries.end(),
+            slot,
+            [](std::uint16_t value, const Entry &entry) { return value < entry.slot_; }
+        );
+        for (auto it = first; it != last; ++it) {
+            appendIfCanonical(*it, queryHit, queryBox, chunkCoord, out);
+        }
+    }
+
+    static void queryLevel(
+        const std::vector<Entry> &entries,
+        const ColliderHit &queryHit,
+        const ColliderBox &queryBox,
+        IRMath::ivec3 chunkCoord,
+        int edge,
+        std::vector<ColliderHit> &out
+    ) {
+        forEachSlot(queryBox, chunkCoord, edge, [&](std::uint16_t slot) {
+            querySlot(entries, queryHit, queryBox, chunkCoord, slot, out);
+        });
+    }
+
+    static void clearPartition(Partition &partition) {
+        partition.staticEntries_.clear();
+        partition.staticTail_.clear();
+        partition.moverPending_.clear();
+        partition.moverEntries_.clear();
+    }
+};
+
+} // namespace IRPrefab::Spatial
+
+#endif /* COLLIDER_GRID_H */

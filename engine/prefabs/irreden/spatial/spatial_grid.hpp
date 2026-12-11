@@ -21,6 +21,7 @@
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/spatial/spatial_cell.hpp>
 
 #include <cstdint>
 #include <unordered_map>
@@ -63,7 +64,7 @@ class SpatialGrid {
     // Insert an entity at a single world point. Call once per queryable
     // entity per frame (between clear() and the first query).
     void insert(IREntity::EntityId entity, IRMath::vec3 worldPos) {
-        const std::int64_t key = cellKey(cellOf(worldPos));
+        const std::int64_t key = detail::cellKey(cellOf(worldPos));
         std::vector<SpatialHit> &bucket = m_cells[key];
         if (bucket.empty()) {
             // First insert into this cell this frame — remember it so next
@@ -87,7 +88,7 @@ class SpatialGrid {
         for (int z = lo.z; z <= hi.z; ++z) {
             for (int y = lo.y; y <= hi.y; ++y) {
                 for (int x = lo.x; x <= hi.x; ++x) {
-                    auto it = m_cells.find(cellKey(IRMath::ivec3(x, y, z)));
+                    auto it = m_cells.find(detail::cellKey(IRMath::ivec3(x, y, z)));
                     if (it == m_cells.end()) {
                         continue;
                     }
@@ -111,7 +112,7 @@ class SpatialGrid {
         for (int z = lo.z; z <= hi.z; ++z) {
             for (int y = lo.y; y <= hi.y; ++y) {
                 for (int x = lo.x; x <= hi.x; ++x) {
-                    auto it = m_cells.find(cellKey(IRMath::ivec3(x, y, z)));
+                    auto it = m_cells.find(detail::cellKey(IRMath::ivec3(x, y, z)));
                     if (it == m_cells.end()) {
                         continue;
                     }
@@ -141,21 +142,6 @@ class SpatialGrid {
             static_cast<int>(IRMath::floor(p.y / m_cellSize)),
             static_cast<int>(IRMath::floor(p.z / m_cellSize))
         );
-    }
-
-    // Pack a cell coordinate into one 64-bit key, 21 signed bits per axis
-    // (range ±2^20 cells ≈ ±67M world units at the default cell size).
-    // Distinct in-range cells map to distinct keys. Coordinates outside the
-    // range fold (wrap), which only ever merges two cells into one bucket —
-    // the geometric filter in queryRadius/queryAabb still rejects the
-    // out-of-range entities, so a fold costs a little extra scanning, never
-    // a wrong result.
-    static std::int64_t cellKey(IRMath::ivec3 cell) {
-        constexpr std::int64_t kBitsPerAxis = 21; // 3 axes × 21 = 63 ≤ 64
-        constexpr std::int64_t kMask = (static_cast<std::int64_t>(1) << kBitsPerAxis) - 1;
-        return (static_cast<std::int64_t>(cell.x) & kMask) |
-               ((static_cast<std::int64_t>(cell.y) & kMask) << kBitsPerAxis) |
-               ((static_cast<std::int64_t>(cell.z) & kMask) << (2 * kBitsPerAxis));
     }
 };
 
