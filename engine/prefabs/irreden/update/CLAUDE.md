@@ -4,14 +4,11 @@ Everything that mutates per UPDATE tick: velocity, gravity, drag,
 animation, particles, lifetimes, idle/oscillation. Systems here all run
 in the `UPDATE` pipeline unless explicitly noted.
 
-`test/update/gravity_test.cpp` validates `GRAVITY_3D`; `test/update/velocity_drag_test.cpp`
-validates `VELOCITY_DRAG` registration and its observable UPDATE damping.
-
 ## Key components
 
 - `C_Velocity3D` — vec3 in **blocks per second**, not pixels.
-- `C_VelocityDrag` — configurable drag, hover damping, post-hover reset.
-- `C_Gravity3D` — direction + magnitude.
+- `C_VelocityDrag` — configurable drag, hover damping, post-hover reset (`test/update/velocity_drag_test.cpp`).
+- `C_Gravity3D` — direction + magnitude (`test/update/gravity_test.cpp`).
 - `C_AnimationClip` — an array of animation phases.
 - `C_ActionAnimation` — playback state for the above.
 - `C_ParticleBurst` — one-shot particle spawn config (direction override,
