@@ -74,9 +74,23 @@ function IRAudio.isSoundPlaying(...) end
 
 function IRAudio.midiClockPulses(...) end
 
+function IRAudio.midiInPorts(...) end
+
+function IRAudio.midiOutPorts(...) end
+
 function IRAudio.noteSpacing(...) end
 
+function IRAudio.onMidiCC(...) end
+
+function IRAudio.onMidiNoteOff(...) end
+
+function IRAudio.onMidiNoteOn(...) end
+
 function IRAudio.onMidiSent(...) end
+
+function IRAudio.openMidiIn(...) end
+
+function IRAudio.openMidiOut(...) end
 
 function IRAudio.pauseSound(...) end
 
@@ -88,7 +102,17 @@ function IRAudio.playSoundAt(...) end
 
 function IRAudio.prepareMusic(...) end
 
+function IRAudio.removeMidiHandler(...) end
+
 function IRAudio.seekSound(...) end
+
+function IRAudio.sendCC(...) end
+
+function IRAudio.sendMidiMessage(...) end
+
+function IRAudio.sendNoteOff(...) end
+
+function IRAudio.sendNoteOn(...) end
 
 function IRAudio.setBusVolume(...) end
 
