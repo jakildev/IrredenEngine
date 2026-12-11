@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <irreden/math/rng_pcg32.hpp>
 #include <irreden/spatial/field_placement.hpp>
 
 #include <algorithm>
