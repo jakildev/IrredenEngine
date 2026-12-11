@@ -1,10 +1,8 @@
 # VALIDATION.md — what proves a change
 
-The index of every validator the repo runs. An issue's `**Acceptance
-criteria**` (its definition of done) and a plan's `### Acceptance criteria`
-name validators from this index and its area pages, and the reading each must
-show; a PR's `## Acceptance evidence` records the run. A criterion no
-validator can prove is not done until one exists.
+The index of every validator the repo runs. Issue and plan acceptance criteria
+name validators here or on an area page and the required reading; PR acceptance
+evidence records each run. A criterion without a validator is not done.
 
 Cross-cutting validators, which most tasks run:
 
@@ -51,35 +49,27 @@ listed on its line.
 | [VALIDATION-EDITOR-GUI.md](VALIDATION-EDITOR-GUI.md) | the voxel editor, GUI widgets or input routing, or the trixel or native fonts | Editor screen alignment; Camera gesture ownership; Editor Box/Line; Editor shadow return; GUI behaviour; GUI trixel font art (large and small sets); Native font strikes (Irreden Mono); GUI scale-1 text legibility |
 | [VALIDATION-PACKAGING.md](VALIDATION-PACKAGING.md) | a `<target>Package` archive or its runtime closure | Package clean-box smoke; Windows package closure; macOS package closure |
 
-Rules for citing a validator:
+When citing a validator:
 
-- Name it as it appears in the first column; give the reading that proves the
-  criterion fired ("`cull-verify` reports 12/12 PASS", "`ctest -R Save` adds
-  `SaveTrait.InventoryIsComplete` and it passes"), never "nothing broke".
-- A validator that runs only on one host (GL-only render checks, native
-  Windows fleet suites) is cited with the host; the PR's acceptance evidence
-  says which host ran it.
-- A validator with no CI column runs at authoring time and its output line
-  goes in the PR's `## Acceptance evidence`; a reviewer re-runs it.
-- A criterion that needs a fixture or scene that does not exist makes
-  creating it part of the task.
+- Use its first-column name and the reading proving it fired (for example,
+  "`cull-verify` reports 12/12 PASS"), never "nothing broke".
+- Name the host for host-only validators and in the PR evidence.
+- Run validators with no CI at authoring time, record their output, and expect
+  the reviewer to re-run them.
+- Create any fixture or scene the criterion needs.
 
 ## Harness dependency contract
 
-The render harness under `scripts/` is stdlib-only, with one Pillow exception
-tier; shader contract suites also need `c++`. Read the contract in
-[VALIDATION-RENDER.md](VALIDATION-RENDER.md#harness-dependency-contract)
-before adding an import to a harness script or a metric a manifest names.
+The `scripts/` render harness is stdlib-only, with one Pillow exception tier;
+shader contract suites also need `c++`. Before adding an import or manifest
+metric, read [the contract](VALIDATION-RENDER.md#harness-dependency-contract).
 
 ## Default-off features need a positive enabled-path test
 
-A render feature that defaults OFF needs a test of its ENABLED path; byte
-identity at default proves only that OFF is a no-op. Read the rule in
-[VALIDATION-RENDER.md](VALIDATION-RENDER.md#default-off-features-need-a-positive-enabled-path-test)
-before shipping such a feature.
+A default-OFF render feature needs an ENABLED-path test; default byte identity
+proves only that OFF is a no-op. Read [the rule](VALIDATION-RENDER.md#default-off-features-need-a-positive-enabled-path-test).
 
-Adding a validator: a cross-cutting row goes in this file's table; any other
-row goes on its area page, and its first-column name joins that page's line in
-the area table (`scripts/fleet/tests/test_validation_index.py` fails when the
-two disagree). Add a `tests/test_<name>` suite beside it if it is a fleet tool,
-and a CI workflow when it must gate merges.
+Add cross-cutting validators here and others to their area page, copying each
+first-column name into its area-table row. `test_validation_index.py` enforces
+the match. Fleet tools also need a neighbouring `tests/test_<name>` suite;
+merge gates need a CI workflow.
