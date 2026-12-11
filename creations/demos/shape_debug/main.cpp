@@ -6310,57 +6310,69 @@ void initShadowFootprintProbeScene() {
     );
 }
 
-// A GPU-transformed bar sits beside a foreground plane one depth unit closer.
-// The scene does not isolate the GPU-transform exclusion from chunk culling:
-// shots are byte-identical with the cull on and off, and the bar's CPU chunk
-// bounds land at its rotated position, off the occluder.
+// The off-axis GPU-skinned pose escapes the occluder while its unskinned CPU
+// mirror sits behind it. Keeping the transformed set in its own chunk makes
+// the GPU-transform exclusion the only reason the visible pose survives NONE.
 void createGpuVoxelTransformSmoke() {
     const ivec3 size{17, 1, 1};
-    const ivec3 occluderSize{31, 31, 1};
-    constexpr int kAlignedPrefix = 4 * IRRender::kVoxelChunkSize;
-    // Pad the foreground allocation to a chunk boundary so the transformed
-    // bar's stale CPU bounds are independently rejectable.
-    IREntity::createEntity(
-        C_LocalTransform{vec3(256.0f)},
-        C_VoxelSetNew{
-            ivec3{kAlignedPrefix - occluderSize.x * occluderSize.y, 1, 1},
-            Color{0, 0, 0, 0}
+    const ivec3 occluderSize{67, 67, 1};
+    const vec4 rot =
+        IRMath::quatAxisAngle(IRMath::normalize(vec3(0.3f, 0.7f, 0.5f)), IRMath::kQuarterPi);
+
+    // Tile the conservative Hi-Z footprint, including its neighboring-texel
+    // border, at a depth well in front of the bind-pose chunk query.
+    for (const float isoX : {-32.0f, 32.0f}) {
+        for (const float isoY : {-32.0f, 32.0f}) {
+            IREntity::createEntity(
+                C_LocalTransform{IRRender::unprojectView(vec2(isoX, isoY), -192.0f)},
+                C_VoxelSetNew{occluderSize, Color{220, 90, 80, 255}, EntityAnchor::CENTER}
+            );
         }
-    );
-    constexpr vec3 kLocalOffset{64.0f, 0.0f, 0.0f};
-    const vec3 occluderDepthOffset{-1.0f};
-    IREntity::createEntity(
-        C_LocalTransform{occluderDepthOffset},
-        C_VoxelSetNew{occluderSize, Color{220, 90, 80, 255}, EntityAnchor::CENTER}
-    );
+    }
+    auto &pool = IREntity::getComponent<C_VoxelPool>(IRRender::getActiveCanvasEntity());
+    // Give the transformed actor a whole chunk so the negative control can
+    // reject it without also rejecting an occluder.
+    const int alignment =
+        (IRRender::kVoxelChunkSize - pool.getLiveVoxelCount() % IRRender::kVoxelChunkSize) %
+        IRRender::kVoxelChunkSize;
+    if (alignment > 0) {
+        IREntity::createEntity(
+            C_LocalTransform{vec3(256.0f)},
+            C_VoxelSetNew{ivec3{alignment, 1, 1}, Color{0, 0, 0, 0}}
+        );
+    }
 
-    const vec4 rot = IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), IRMath::kQuarterPi);
-
-    EntityId entity = IREntity::createEntity(
-        C_LocalTransform{-kLocalOffset, rot},
+    const EntityId entity = IREntity::createEntity(
+        C_LocalTransform{},
         C_VoxelSetNew{size, Color{120, 220, 160, 255}, EntityAnchor::CENTER}
     );
     auto &vs = IREntity::getComponent<C_VoxelSetNew>(entity);
-    for (IRRender::VoxelGpuPosition &position : vs.positions_) {
-        position.pos_ += kLocalOffset;
+    for (C_Voxel &voxel : vs.voxels_) {
+        voxel.bone_id_ = 0;
     }
+    vs.markPoolRecordsChanged();
 
-    // Slot 0 carries this set's SO(3)+translation each frame; every owned voxel
-    // points at slot 0 so the prepass transforms it instead of the CPU path.
-    constexpr std::uint32_t kSmokeSlot = 0u;
-    vs.gpuTransformSlot_ = kSmokeSlot;
-    auto &pool = IREntity::getComponent<C_VoxelPool>(vs.canvasEntity_);
-    pool.setTransformIndexForRange(
-        vs.voxelStartIdx_,
-        static_cast<size_t>(vs.numVoxels_),
-        kSmokeSlot
-    );
+    const EntityId joint =
+        IREntity::createEntity(C_Joint{}, C_LocalTransform{vec3(192.0f, 0.0f, 0.0f), rot});
+    IREntity::setParent(joint, entity);
+    C_Skeleton skeleton;
+    skeleton.joints_ = {joint};
+    skeleton.bindPose_ = {
+        IRMath::SQT{vec3(1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(0.0f)},
+    };
+    IREntity::setComponent(entity, skeleton);
     IR_LOG_INFO(
-        "GPU voxel-transform occlusion smoke entity={} canvas={} voxels={} slot={}",
+        "GPU voxel-transform occlusion smoke off-axis=(0.3,0.7,0.5) "
+        "entity={} canvas={} start={} voxels={} joint={}",
         entity,
         vs.canvasEntity_,
+        vs.voxelStartIdx_,
         vs.numVoxels_,
-        kSmokeSlot
+        joint
+    );
+    IREntity::createEntity(
+        C_LocalTransform{vec3(256.0f)},
+        C_VoxelSetNew{ivec3{IRRender::kVoxelChunkSize - size.x, 1, 1}, Color{0, 0, 0, 0}}
     );
 }
 
