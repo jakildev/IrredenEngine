@@ -311,11 +311,13 @@ includes slice 4 adds use the new `C_Name` path, so slice 4 follows slice 10.
 A forwarding header stays at each of the eight old paths, in the prefab tree
 where the file was. It holds the two markers the conventions ask for
 (`docs/agents/CODE-CONVENTIONS.md:140-155`) and one include, and nothing
-else: no namespace, no `using` line, no include guard.
+else: no namespace, no `using` line, no include guard. The second marker
+carries no issue number, which the comment lint forbids in code; the epic
+number goes in the `## Deprecated` entries.
 
 ```cpp
 // DEPRECATED — use <irreden/entity/components/component_local_transform.hpp> instead.
-// Remove once the module-layering forwarding window closes (epic #N).
+// Remove once the module-layering forwarding window closes.
 #include <irreden/entity/components/component_local_transform.hpp>
 ```
 
