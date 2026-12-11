@@ -209,49 +209,50 @@ void bindComputeResources(MTL::ComputeCommandEncoder *encoder) {
     }
 }
 
-MTL::ComputeCommandEncoder *createComputeEncoder(MTL::CommandBuffer *commandBuffer) {
+// A compute or blit encoder. When a timestamp attachment is active (a
+// per-system observer pair or an intra-tick GpuSubStageScope) the encoder
+// samples its own start/end pair, so a blit-only stage — the per-frame
+// distance-texture clear that backs the `canvasClear` sub-row — still
+// resolves; otherwise it is a plain encoder.
+template <typename Encoder, typename PassDescriptor>
+Encoder *createSampledEncoder(
+    MTL::CommandBuffer *commandBuffer,
+    Encoder *(MTL::CommandBuffer::*createPlain)(),
+    Encoder *(MTL::CommandBuffer::*createWithPass)(const PassDescriptor *)
+) {
     if (commandBuffer == nullptr) {
         return nullptr;
     }
     endMetalRenderPass();
     if (g_nextComputeTimestampAttachment.sampleBuffer_ == nullptr) {
-        return commandBuffer->computeCommandEncoder();
+        return (commandBuffer->*createPlain)();
     }
 
     const MetalEncoderSampleIndices indices = claimEncoderSampleIndices();
-    auto *descriptor = MTL::ComputePassDescriptor::alloc()->init();
+    auto *descriptor = PassDescriptor::alloc()->init();
     auto *attachment = descriptor->sampleBufferAttachments()->object(kTimestampAttachmentIndex);
     attachment->setSampleBuffer(g_nextComputeTimestampAttachment.sampleBuffer_);
     attachment->setStartOfEncoderSampleIndex(indices.start_);
     attachment->setEndOfEncoderSampleIndex(indices.end_);
-    auto *encoder = commandBuffer->computeCommandEncoder(descriptor);
+    auto *encoder = (commandBuffer->*createWithPass)(descriptor);
     descriptor->release();
     return encoder;
 }
 
-// Blit twin of createComputeEncoder: when a timestamp attachment is active
-// (a per-system observer pair or an intra-tick GpuSubStageScope), the blit pass
-// samples its own pair so a blit-only stage — the per-frame distance-texture
-// clear that backs the `canvasClear` sub-row — still resolves. Returns a plain
-// blit encoder when no attachment is active.
-MTL::BlitCommandEncoder *createBlitEncoder(MTL::CommandBuffer *commandBuffer) {
-    if (commandBuffer == nullptr) {
-        return nullptr;
-    }
-    endMetalRenderPass();
-    if (g_nextComputeTimestampAttachment.sampleBuffer_ == nullptr) {
-        return commandBuffer->blitCommandEncoder();
-    }
+MTL::ComputeCommandEncoder *createComputeEncoder(MTL::CommandBuffer *commandBuffer) {
+    return createSampledEncoder<MTL::ComputeCommandEncoder, MTL::ComputePassDescriptor>(
+        commandBuffer,
+        &MTL::CommandBuffer::computeCommandEncoder,
+        &MTL::CommandBuffer::computeCommandEncoder
+    );
+}
 
-    const MetalEncoderSampleIndices indices = claimEncoderSampleIndices();
-    auto *descriptor = MTL::BlitPassDescriptor::alloc()->init();
-    auto *attachment = descriptor->sampleBufferAttachments()->object(kTimestampAttachmentIndex);
-    attachment->setSampleBuffer(g_nextComputeTimestampAttachment.sampleBuffer_);
-    attachment->setStartOfEncoderSampleIndex(indices.start_);
-    attachment->setEndOfEncoderSampleIndex(indices.end_);
-    auto *encoder = commandBuffer->blitCommandEncoder(descriptor);
-    descriptor->release();
-    return encoder;
+MTL::BlitCommandEncoder *createBlitEncoder(MTL::CommandBuffer *commandBuffer) {
+    return createSampledEncoder<MTL::BlitCommandEncoder, MTL::BlitPassDescriptor>(
+        commandBuffer,
+        &MTL::CommandBuffer::blitCommandEncoder,
+        &MTL::CommandBuffer::blitCommandEncoder
+    );
 }
 
 void attachTimestampSamples(MTL::RenderPassDescriptor *descriptor) {
@@ -747,12 +748,10 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
 
-        auto *encoder = createComputeEncoder(commandBuffer);
+        auto *encoder = prepareDispatch(commandBuffer, pipeline);
         if (encoder == nullptr) {
             return;
         }
-        encoder->setComputePipelineState(pipeline->getComputePipelineState());
-        bindComputeResources(encoder);
         encoder->dispatchThreadgroups(
             MTL::Size(x, y, z),
             pipeline->getThreadsPerThreadgroup()
@@ -785,12 +784,10 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
 
-        auto *encoder = createComputeEncoder(commandBuffer);
+        auto *encoder = prepareDispatch(commandBuffer, pipeline);
         if (encoder == nullptr) {
             return;
         }
-        encoder->setComputePipelineState(pipeline->getComputePipelineState());
-        bindComputeResources(encoder);
         markMetalBufferEncoded(mtlIndirectBuffer);
         encoder->dispatchThreadgroups(
             mtlIndirectBuffer,
@@ -806,22 +803,10 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
 
-        auto *encoder = renderEncoderForDraw();
+        auto *encoder = prepareDraw(pipeline, layout);
         if (encoder == nullptr) {
             return;
         }
-        ++metalRenderPassStats().draws_;
-
-        auto *pipelineState = pipeline->getRenderPipelineState(
-            currentMetalRenderPipelineKey(m_blendingEnabled),
-            layout.vertexDescriptor_
-        );
-        IR_ASSERT(pipelineState != nullptr, "Failed to get Metal render pipeline state");
-        encoder->setRenderPipelineState(pipelineState);
-        if (metalCurrentDepthTexture() != nullptr) {
-            encoder->setDepthStencilState(currentMetalDepthStencilState());
-        }
-        bindRenderResources(encoder, layout.vertexBuffer_);
         markMetalBufferEncoded(layout.indexBuffer_);
         encoder->drawIndexedPrimitives(
             toMetalPrimitiveType(drawMode),
@@ -842,22 +827,10 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
 
-        auto *encoder = renderEncoderForDraw();
+        auto *encoder = prepareDraw(pipeline, layout);
         if (encoder == nullptr) {
             return;
         }
-        ++metalRenderPassStats().draws_;
-
-        auto *pipelineState = pipeline->getRenderPipelineState(
-            currentMetalRenderPipelineKey(m_blendingEnabled),
-            layout.vertexDescriptor_
-        );
-        IR_ASSERT(pipelineState != nullptr, "Failed to get Metal render pipeline state");
-        encoder->setRenderPipelineState(pipelineState);
-        if (metalCurrentDepthTexture() != nullptr) {
-            encoder->setDepthStencilState(currentMetalDepthStencilState());
-        }
-        bindRenderResources(encoder, layout.vertexBuffer_);
         markMetalBufferEncoded(layout.indexBuffer_);
         encoder->drawIndexedPrimitives(
             toMetalPrimitiveType(drawMode),
@@ -888,22 +861,10 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
 
-        auto *encoder = renderEncoderForDraw();
+        auto *encoder = prepareDraw(pipeline, layout);
         if (encoder == nullptr) {
             return;
         }
-        ++metalRenderPassStats().draws_;
-
-        auto *pipelineState = pipeline->getRenderPipelineState(
-            currentMetalRenderPipelineKey(m_blendingEnabled),
-            layout.vertexDescriptor_
-        );
-        IR_ASSERT(pipelineState != nullptr, "Failed to get Metal render pipeline state");
-        encoder->setRenderPipelineState(pipelineState);
-        if (metalCurrentDepthTexture() != nullptr) {
-            encoder->setDepthStencilState(currentMetalDepthStencilState());
-        }
-        bindRenderResources(encoder, layout.vertexBuffer_);
         markMetalBufferEncoded(layout.indexBuffer_);
         markMetalBufferEncoded(mtlIndirect);
         // Index/instance counts come from the GPU-written indirect args; the
@@ -961,22 +922,10 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
 
-        auto *encoder = renderEncoderForDraw();
+        auto *encoder = prepareDraw(pipeline, layout);
         if (encoder == nullptr) {
             return;
         }
-        ++metalRenderPassStats().draws_;
-
-        auto *pipelineState = pipeline->getRenderPipelineState(
-            currentMetalRenderPipelineKey(m_blendingEnabled),
-            layout.vertexDescriptor_
-        );
-        IR_ASSERT(pipelineState != nullptr, "Failed to get Metal render pipeline state");
-        encoder->setRenderPipelineState(pipelineState);
-        if (metalCurrentDepthTexture() != nullptr) {
-            encoder->setDepthStencilState(currentMetalDepthStencilState());
-        }
-        bindRenderResources(encoder, layout.vertexBuffer_);
         encoder->drawPrimitives(
             toMetalPrimitiveType(drawMode),
             static_cast<NS::UInteger>(first),
@@ -996,22 +945,10 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
 
-        auto *encoder = renderEncoderForDraw();
+        auto *encoder = prepareDraw(pipeline, layout);
         if (encoder == nullptr) {
             return;
         }
-        ++metalRenderPassStats().draws_;
-
-        auto *pipelineState = pipeline->getRenderPipelineState(
-            currentMetalRenderPipelineKey(m_blendingEnabled),
-            layout.vertexDescriptor_
-        );
-        IR_ASSERT(pipelineState != nullptr, "Failed to get Metal render pipeline state");
-        encoder->setRenderPipelineState(pipelineState);
-        if (metalCurrentDepthTexture() != nullptr) {
-            encoder->setDepthStencilState(currentMetalDepthStencilState());
-        }
-        bindRenderResources(encoder, layout.vertexBuffer_);
         encoder->drawPrimitives(
             toMetalPrimitiveType(drawMode),
             static_cast<NS::UInteger>(first),
@@ -1467,6 +1404,45 @@ class MetalRenderDevice final : public RenderDevice {
     }
 
   private:
+    // The draw's render encoder with its pipeline, depth-stencil state and
+    // resources bound, or nullptr when no pass can open. Run every guard
+    // before this: renderEncoderForDraw may open a render pass.
+    MTL::RenderCommandEncoder *prepareDraw(
+        MetalPipelineStateProvider *pipeline, const MetalVertexLayoutBinding &layout
+    ) {
+        auto *encoder = renderEncoderForDraw();
+        if (encoder == nullptr) {
+            return nullptr;
+        }
+        ++metalRenderPassStats().draws_;
+
+        auto *pipelineState = pipeline->getRenderPipelineState(
+            currentMetalRenderPipelineKey(m_blendingEnabled),
+            layout.vertexDescriptor_
+        );
+        IR_ASSERT(pipelineState != nullptr, "Failed to get Metal render pipeline state");
+        encoder->setRenderPipelineState(pipelineState);
+        if (metalCurrentDepthTexture() != nullptr) {
+            encoder->setDepthStencilState(currentMetalDepthStencilState());
+        }
+        bindRenderResources(encoder, layout.vertexBuffer_);
+        return encoder;
+    }
+
+    // A compute encoder with `pipeline` and the bound resources set, or
+    // nullptr. The caller dispatches and ends it.
+    static MTL::ComputeCommandEncoder *prepareDispatch(
+        MTL::CommandBuffer *commandBuffer, MetalPipelineStateProvider *pipeline
+    ) {
+        auto *encoder = createComputeEncoder(commandBuffer);
+        if (encoder == nullptr) {
+            return nullptr;
+        }
+        encoder->setComputePipelineState(pipeline->getComputePipelineState());
+        bindComputeResources(encoder);
+        return encoder;
+    }
+
     void beginFrameTiming() {
         if (!m_timingStarted) {
             m_gpuFrameTiming.beginFrame();
