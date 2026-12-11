@@ -15,6 +15,8 @@ IR_ACQUIRE="$REPO_ROOT/engine/tools/bin/ir-acquire"
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR="$(mktemp -d)"
 export IR_CPU_BUDGET=4   # small budget so contention is reachable
+export FLEET_DISPLAY_PLATFORM=linux
+"$IR_ACQUIRE" --quiet-disable concurrency-test
 
 cleanup() {
     rm -rf "$XDG_RUNTIME_DIR"
@@ -147,6 +149,8 @@ IR_QUEUE_TIMEOUT=3 "$IR_ACQUIRE" benchmark -- \
 check "nested auto-profile run exits clean" "0" "$status"
 grep -q "RESULT=CLEAN" "$FAKE_BUILD/run.log" && out=clean || out="$(tail -3 "$FAKE_BUILD/run.log")"
 check "nested run reports RESULT=CLEAN" "clean" "$out"
+grep -q "^ir-run: run clock started$" "$FAKE_BUILD/run.log" && out=marker || out=missing
+check "inherited-hold run emits the run-clock marker" "marker" "$out"
 rm -rf "$FAKE_BUILD"
 
 echo

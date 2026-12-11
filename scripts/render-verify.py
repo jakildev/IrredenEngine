@@ -948,8 +948,8 @@ def _export_queue_bound() -> int:
     """Resolve the gpu-lock queue bound once and export it to every pass.
 
     ``ir-acquire --queue-timeout`` reads the same env → host.toml →
-    concurrency.toml layers the lock wait enforces, so the backstop below and
-    each pass's ir-run see the bound the queue actually ends at.
+    concurrency.toml layers the lock wait enforces, so each pass's ir-run sees
+    the eligible-contention bound the queue actually enforces.
     """
     try:
         done = subprocess.run([verify_common.resolve_bash(), str(IR_ACQUIRE),
@@ -967,18 +967,17 @@ def _export_queue_bound() -> int:
 
 
 def _pass_backstop_seconds(timeout: int) -> int:
-    """Wall-clock bound on one capture pass, strictly past ir-run's own.
+    """Post-grant bound on one capture pass, strictly past ir-run's own.
 
     ir-run returns within ``timeout`` of the run clock starting plus three
     ``IR_RUN_KILL_GRACE`` stages (TERM to SIGKILL, the launch's exit, the
-    output drain); the clock starts only once the gpu lock is granted, and the
-    queue for it is bounded by ``IR_QUEUE_TIMEOUT`` (``_export_queue_bound``
-    sets it for the sweep). The backstop must stay
-    larger than that sum: its group TERM reaches ir-acquire, which releases
-    the lock, so firing first could free the GPU under a still-running exe.
+    output drain). The backstop starts from ir-run's run-clock marker and must
+    stay larger than that sum: its group TERM reaches ir-acquire, which
+    releases the lock, so firing first could free the GPU under a still-running
+    exe. Quiet-window deferral before the marker has no independent wall bound.
     """
-    return (timeout + _env_seconds("IR_QUEUE_TIMEOUT", 600)
-            + 3 * _env_seconds("IR_RUN_KILL_GRACE", 5) + PASS_BACKSTOP_SLACK)
+    return (timeout + 3 * _env_seconds("IR_RUN_KILL_GRACE", 5)
+            + PASS_BACKSTOP_SLACK)
 
 
 def _stop_process_tree(proc: subprocess.Popen[str], grace: int) -> None:
@@ -1009,7 +1008,7 @@ def _stop_process_tree(proc: subprocess.Popen[str], grace: int) -> None:
 
 def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
                       pass_label: str) -> tuple[int, str, bool]:
-    """Run one pass's launch to completion or to ``backstop`` seconds.
+    """Run one pass until completion or ``backstop`` seconds after grant.
 
     Returns ``(returncode, output, backstop_fired)``; ``output`` interleaves
     stdout and stderr in arrival order. Wrapper status lines
@@ -1026,10 +1025,13 @@ def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
                             errors="replace", start_new_session=os.name != "nt")
     lines: list[str] = []
     stream = proc.stdout
+    run_clock_started = threading.Event()
 
     def pump() -> None:
         for line in stream or ():
             lines.append(line)
+            if line.startswith("ir-run: ") and line.rstrip().endswith("run clock started"):
+                run_clock_started.set()
             if line.startswith(LIVE_LINE_PREFIXES):
                 print(f"    ({pass_label}) {line.rstrip()}", flush=True)
 
@@ -1038,7 +1040,10 @@ def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
     grace = _env_seconds("IR_RUN_KILL_GRACE", 5)
     fired = False
     try:
-        proc.wait(timeout=backstop)
+        while proc.poll() is None and not run_clock_started.wait(timeout=0.05):
+            pass
+        if proc.poll() is None:
+            proc.wait(timeout=backstop)
     except subprocess.TimeoutExpired:
         fired = True
         _stop_process_tree(proc, grace)
@@ -1048,6 +1053,8 @@ def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
         raise
     # A descendant outside the process tree can hold the pipe open forever.
     reader.join(timeout=grace)
+    if stream is not None:
+        stream.close()
     return (proc.returncode if proc.returncode is not None else -signal.SIGKILL,
             "".join(lines), fired)
 
@@ -1083,8 +1090,8 @@ def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
     if returncode != 0 or result != "CLEAN":
         if fired:
             print(f"[render-verify] ({pass_label}) pass outlived its {backstop}s "
-                  f"backstop (--timeout {timeout}s + lock queue + kill graces "
-                  f"+ slack); stopped its process tree.", file=sys.stderr)
+                  f"post-grant backstop (--timeout {timeout}s + kill graces + "
+                  f"slack); stopped its process tree.", file=sys.stderr)
         print(f"[render-verify] ({pass_label}) fleet-run exited "
               f"{returncode}, RESULT={result or 'MISSING'}; "
               f"tail of output follows:", file=sys.stderr)
