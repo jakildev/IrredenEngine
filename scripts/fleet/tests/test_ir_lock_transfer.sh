@@ -404,7 +404,9 @@ race_root="$ROOT/race"
 mkdir -p "$race_root"
 mkdir_path=$(command -v mkdir)
 mkdir_version=$("$mkdir_path" --version 2>/dev/null | head -1)
-echo "  EVIDENCE: mkdir on PATH: $mkdir_path; version: ${mkdir_version:-none (no --version)}"
+# Unindented: run_all.sh keeps only lines starting "EVIDENCE: " in a passing
+# suite's CI log.
+echo "EVIDENCE: lease transition race: mkdir on PATH: $mkdir_path; version: ${mkdir_version:-none (no --version)}"
 doubles=0 singles=0
 for (( r = 0; r < 500; r++ )); do
     mkdir "$race_root/$r"
@@ -417,7 +419,7 @@ for (( r = 0; r < 500; r++ )); do
         0:1|1:0) singles=$(( singles + 1 )) ;;
     esac
 done
-echo "  2 contenders x 500 lease dirs: $singles single winners, $doubles doubles"
+echo "EVIDENCE: lease transition race: 2 contenders x 500 lease dirs: $singles single winners, $doubles doubles"
 assert_eq "$doubles" "0" "transition race: no lease transition lock is taken twice"
 assert_eq "$singles" "500" "transition race: every lease transition lock is taken exactly once"
 
