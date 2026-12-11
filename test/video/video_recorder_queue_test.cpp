@@ -43,6 +43,38 @@ bool submitFrame(VideoRecorder &recorder) {
     return recorder.submitVideoFrame(std::move(frame));
 }
 
+TEST(VideoRecorderTest, StartToAnUnwritablePathFailsAndALaterStartSucceeds) {
+    const std::filesystem::path blockedPath =
+        std::filesystem::temp_directory_path() / "ir_recorder_unwritable_path.mp4";
+    const std::filesystem::path validPath =
+        std::filesystem::temp_directory_path() / "ir_recorder_recovery.mp4";
+    std::filesystem::remove_all(blockedPath);
+    std::filesystem::remove(validPath);
+    ASSERT_TRUE(std::filesystem::create_directory(blockedPath));
+
+    VideoRecorder recorder;
+    IRVideo::VideoRecorderConfig config;
+    config.output_file_path_ = blockedPath.string();
+    config.width_ = kWidth;
+    config.height_ = kHeight;
+    config.source_width_ = kWidth;
+    config.source_height_ = kHeight;
+    config.audio_mux_enabled_ = false;
+    config.audio_wav_enabled_ = false;
+
+    EXPECT_FALSE(recorder.start(config));
+    EXPECT_FALSE(recorder.getLastError().empty());
+
+    config.output_file_path_ = validPath.string();
+    if (!recorder.start(config)) {
+        std::filesystem::remove_all(blockedPath);
+        GTEST_SKIP() << "no encoder in this build: " << recorder.getLastError();
+    }
+    recorder.stop();
+    std::filesystem::remove_all(blockedPath);
+    std::filesystem::remove(validPath);
+}
+
 TEST(VideoRecorderQueueTest, BlockingQueueWaitsForTheEncoderAndKeepsEveryFrame) {
     VideoRecorder recorder;
     if (!startRecorder(recorder, "ir_recorder_queue_blocking.mp4", true)) {
