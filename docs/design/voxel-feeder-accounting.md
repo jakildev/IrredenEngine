@@ -21,7 +21,7 @@ section is the definition.
 |---|---|---|---|
 | 1 | Producer notification | Calls announcing a completed position or alpha write | `C_VoxelPool::markCullBoundsDirty`, `CullRebuildCounters::writeNotifications_` |
 | 2 | Deduplicated pending ranges | Distinct spans the upload queue still holds | `C_VoxelPool::queuePositionRange`, `coalescePendingPositionRanges`, `kMaxPendingPositionRanges` |
-| 3 | Submitted upload | Bytes handed to the position buffer | `flushPendingPositionRanges` and `detail::submitPositionRanges` (`system_voxel_to_trixel.hpp`) |
+| 3 | Submitted upload | Bytes handed to the position buffer | `flushPendingPositionRanges` and `detail::submitPositionRanges` (`voxel_pool_upload.hpp`) |
 | 4 | Cardinal and world cache work | Cull-bound slots rebuilt, in total and by whole-cache sweep | `C_VoxelPool::rebuildChunkBounds`, `CullRebuildCounters` |
 
 The component and the render stage are in

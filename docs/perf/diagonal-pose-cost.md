@@ -106,7 +106,7 @@ includes them.)
 ## Two readings, one of them checkable in code
 
 **The sort's encoded span is a staircase in the lane count.**
-`detail::overflowSortDispatchSpan` in `system_voxel_to_trixel.hpp` opens
+`detail::overflowSortDispatchSpan` in `overflow_sort_plan.hpp` opens
 `min(cap, max(block, nextPowerOfTwo(lagged) × 2))` merge-stage encoders,
 with a count above half the cap opening the whole cap. From the counts
 above that is 2,097,152 at 44.4° and 45.6°, 4,194,304 a tenth of a degree
