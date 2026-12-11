@@ -9,6 +9,9 @@
   "fleet:awaiting-base",
   "fleet:fork-of-other-pr"
  ],
+ ".claude/skills/backend-parity/SKILL.md": [
+  "engine/render/include/irreden/render/components/"
+ ],
  ".claude/skills/file-epic/SKILL.md": [
   "engine/voxel"
  ],
