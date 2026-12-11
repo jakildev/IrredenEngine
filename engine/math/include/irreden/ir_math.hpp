@@ -3,7 +3,6 @@
 
 #include <irreden/math/ir_math_types.hpp>
 #include <irreden/math/color.hpp>
-#include <irreden/math/physics.hpp>
 #include <irreden/math/sdf.hpp>
 #include <irreden/math/rng_pcg32.hpp>
 #include <irreden/ir_platform.hpp>
