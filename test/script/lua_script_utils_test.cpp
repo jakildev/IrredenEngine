@@ -5,6 +5,7 @@
 
 #include <sol/sol.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,19 @@ using IRMath::ivec3;
 using IRMath::vec2;
 using IRMath::vec3;
 using IRMath::vec4;
+
+enum class ProbeEnum { ZERO, ONE };
+
+std::optional<ProbeEnum> probeEnumFromInteger(lua_Integer value) {
+    switch (value) {
+    case static_cast<lua_Integer>(ProbeEnum::ZERO):
+        return ProbeEnum::ZERO;
+    case static_cast<lua_Integer>(ProbeEnum::ONE):
+        return ProbeEnum::ONE;
+    default:
+        return std::nullopt;
+    }
+}
 
 // Covers the ordering contract of the six `*FromLua` helpers: concrete usertype
 // FIRST, exact Lua table type SECOND, documented default otherwise.
@@ -216,6 +230,72 @@ TEST_F(LuaScriptUtilsTest, Vec4UserdataStillReachesBothVec4AndQuat) {
     EXPECT_FLOAT_EQ(m_vec4.w, 4.0f);
     run("probeQuat(ud)");
     EXPECT_FLOAT_EQ(m_quat.w, 4.0f);
+}
+
+TEST_F(LuaScriptUtilsTest, EnumReadersClassifyInvalidLuaValues) {
+    const char *sources[] =
+        {"return 1.5", "return 0/0", "return 1/0", "return 2^53", "return true", "return {}"};
+    for (const char *source : sources) {
+        const sol::protected_function_result script =
+            m_lua.safe_script(source, sol::script_pass_on_error);
+        ASSERT_TRUE(script.valid()) << source;
+        const sol::object value = script;
+
+        const auto ranged =
+            IRScript::enumFromLua<ProbeEnum>(value, ProbeEnum::ZERO, ProbeEnum::ONE);
+        ASSERT_FALSE(ranged.has_value()) << source;
+        EXPECT_EQ(ranged.error().kind_, IRScript::LuaEnumFailure::NOT_INTEGER) << source;
+
+        const auto mapped = IRScript::enumFromLua<ProbeEnum>(value, probeEnumFromInteger);
+        ASSERT_FALSE(mapped.has_value()) << source;
+        EXPECT_EQ(mapped.error().kind_, IRScript::LuaEnumFailure::NOT_INTEGER) << source;
+    }
+
+    const sol::object stringValue = sol::make_object(m_lua, "1");
+    EXPECT_EQ(
+        IRScript::enumFromLua<ProbeEnum>(stringValue, ProbeEnum::ZERO, ProbeEnum::ONE)
+            .error()
+            .kind_,
+        IRScript::LuaEnumFailure::STRING
+    );
+    EXPECT_EQ(
+        IRScript::enumFromLua<ProbeEnum>(stringValue, probeEnumFromInteger).error().kind_,
+        IRScript::LuaEnumFailure::STRING
+    );
+}
+
+TEST_F(LuaScriptUtilsTest, EnumReadersReturnValuesAndOutOfRangeDetails) {
+    const sol::object valid = sol::make_object(m_lua, 1);
+    EXPECT_EQ(
+        IRScript::enumFromLua<ProbeEnum>(valid, ProbeEnum::ZERO, ProbeEnum::ONE).value(),
+        ProbeEnum::ONE
+    );
+    EXPECT_EQ(
+        IRScript::enumFromLua<ProbeEnum>(valid, probeEnumFromInteger).value(),
+        ProbeEnum::ONE
+    );
+
+    const sol::object invalid = sol::make_object(m_lua, 2);
+    const auto ranged = IRScript::enumFromLua<ProbeEnum>(invalid, ProbeEnum::ZERO, ProbeEnum::ONE);
+    ASSERT_FALSE(ranged.has_value());
+    EXPECT_EQ(ranged.error().kind_, IRScript::LuaEnumFailure::OUT_OF_RANGE);
+    EXPECT_DOUBLE_EQ(ranged.error().number_, 2.0);
+    const auto mapped = IRScript::enumFromLua<ProbeEnum>(invalid, probeEnumFromInteger);
+    ASSERT_FALSE(mapped.has_value());
+    EXPECT_EQ(mapped.error().kind_, IRScript::LuaEnumFailure::OUT_OF_RANGE);
+    EXPECT_DOUBLE_EQ(mapped.error().number_, 2.0);
+}
+
+TEST_F(LuaScriptUtilsTest, EnumFieldReaderReturnsNulloptForAbsentAndNilKeys) {
+    sol::table table = m_lua.create_table();
+    EXPECT_FALSE(
+        IRScript::enumFieldFromLua<ProbeEnum>(table, "missing", ProbeEnum::ZERO, ProbeEnum::ONE)
+            .has_value()
+    );
+    table["nilValue"] = sol::lua_nil;
+    EXPECT_FALSE(
+        IRScript::enumFieldFromLua<ProbeEnum>(table, "nilValue", probeEnumFromInteger).has_value()
+    );
 }
 
 TEST(LuaSourceText, TableKeyIsBareOnlyForAnIdentifier) {

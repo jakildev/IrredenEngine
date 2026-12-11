@@ -6,10 +6,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <expected>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace IRScript {
@@ -129,6 +132,87 @@ inline IRMath::vec3 requireVec3(const sol::object &obj, const char *context) {
 inline IRMath::vec4 requireVec4(const sol::object &obj, const char *context) {
     requireVecShape<IRMath::vec4>(obj, context, "vec4");
     return vec4FromLua(obj);
+}
+
+enum class LuaEnumFailure { STRING, NOT_INTEGER, OUT_OF_RANGE };
+
+struct LuaEnumReadError {
+    LuaEnumFailure kind_;
+    // Meaningful only when the Lua object is a number.
+    double number_ = 0.0;
+};
+
+// Largest magnitude below which every integer is exactly representable as a Lua number.
+inline constexpr double kLuaExactIntegerLimit = 9007199254740992.0;
+
+inline std::optional<lua_Integer> wholeNumberFromLua(const sol::object &object) {
+    if (object.get_type() != sol::type::number) {
+        return std::nullopt;
+    }
+    const double value = object.as<double>();
+    if (value != IRMath::floor(value) || IRMath::abs(value) >= kLuaExactIntegerLimit) {
+        return std::nullopt;
+    }
+    return static_cast<lua_Integer>(value);
+}
+
+inline LuaEnumReadError enumReadError(const sol::object &object) {
+    if (object.get_type() == sol::type::string) {
+        return {LuaEnumFailure::STRING};
+    }
+    if (object.get_type() == sol::type::number) {
+        return {LuaEnumFailure::NOT_INTEGER, object.as<double>()};
+    }
+    return {LuaEnumFailure::NOT_INTEGER};
+}
+
+template <typename E>
+std::expected<E, LuaEnumReadError> enumFromLua(const sol::object &object, E lo, E hi) {
+    static_assert(std::is_enum_v<E>, "enumFromLua requires an enum type");
+    const std::optional<lua_Integer> whole = wholeNumberFromLua(object);
+    if (!whole) {
+        return std::unexpected(enumReadError(object));
+    }
+    const lua_Integer lower = static_cast<lua_Integer>(lo);
+    const lua_Integer upper = static_cast<lua_Integer>(hi);
+    if (*whole < lower || *whole > upper) {
+        return std::unexpected(
+            LuaEnumReadError{
+                LuaEnumFailure::OUT_OF_RANGE,
+                static_cast<double>(*whole),
+            }
+        );
+    }
+    return static_cast<E>(*whole);
+}
+
+template <typename E, typename Map>
+std::expected<E, LuaEnumReadError> enumFromLua(const sol::object &object, Map map) {
+    static_assert(std::is_enum_v<E>, "enumFromLua requires an enum type");
+    const std::optional<lua_Integer> whole = wholeNumberFromLua(object);
+    if (!whole) {
+        return std::unexpected(enumReadError(object));
+    }
+    const std::optional<E> mapped = map(*whole);
+    if (!mapped) {
+        return std::unexpected(
+            LuaEnumReadError{
+                LuaEnumFailure::OUT_OF_RANGE,
+                static_cast<double>(*whole),
+            }
+        );
+    }
+    return *mapped;
+}
+
+template <typename E, typename... Args>
+std::optional<std::expected<E, LuaEnumReadError>>
+enumFieldFromLua(const sol::table &table, const char *key, Args &&...args) {
+    const sol::object object = table[key];
+    if (!object.valid() || object.get_type() == sol::type::lua_nil) {
+        return std::nullopt;
+    }
+    return enumFromLua<E>(object, std::forward<Args>(args)...);
 }
 
 // `sol::object` → `IRMath::ivec3`. Mirrors `vec3FromLua` but reads integer

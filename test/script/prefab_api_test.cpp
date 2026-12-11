@@ -1364,6 +1364,22 @@ TEST_F(PrefabApi, SetRotationModeRejectsOutOfRangeMode) {
     expectSetRotationModeRejected(entity, "IRPrefab.setRotationMode(mode_switch_entity, 42)");
 }
 
+TEST_F(PrefabApi, SetRotationModeRejectsFractionalModeBeforeDetachedValidation) {
+    const IREntity::EntityId entity = IREntity::createEntity();
+    m_lua.lua()["mode_switch_entity"] = IRScript::LuaEntity{entity};
+
+    auto result = m_lua.lua().safe_script(
+        "IRPrefab.setRotationMode(mode_switch_entity, 0.5)",
+        sol::script_pass_on_error
+    );
+
+    ASSERT_FALSE(result.valid());
+    const std::string error = sol::error{result}.what();
+    EXPECT_NE(error.find("mode must be an IRComponent.RotationMode value"), std::string::npos)
+        << error;
+    EXPECT_EQ(error.find("detached modes require"), std::string::npos) << error;
+}
+
 TEST_F(PrefabApi, SetRotationModeRejectsInvalidCanvasSize) {
     const IREntity::EntityId entity = IREntity::createEntity();
 

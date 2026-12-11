@@ -38,17 +38,21 @@ namespace IRScript::detail {
 // `bus = "UI"` gets a message pointing at `IRAudio.Bus.UI` rather than a
 // silent miscast (the cpp-lua-enums contract).
 inline IRAudio::AudioBus audioBusFromLua(sol::object busObj) {
-    if (busObj.get_type() == sol::type::string) {
+    const auto result = enumFromLua<IRAudio::AudioBus>(
+        busObj,
+        IRAudio::AudioBus::CREATURE,
+        IRAudio::AudioBus::MUSIC
+    );
+    if (!result && result.error().kind_ == LuaEnumFailure::STRING) {
         throw std::runtime_error("IRAudio bus must be an IRAudio.Bus.* value, not a string");
     }
-    if (!busObj.is<lua_Integer>()) {
+    if (!result && result.error().kind_ != LuaEnumFailure::OUT_OF_RANGE) {
         throw std::runtime_error("IRAudio bus must be an IRAudio.Bus.* integer");
     }
-    const lua_Integer raw = busObj.as<lua_Integer>();
-    if (raw < 0 || raw >= static_cast<lua_Integer>(IRAudio::kNumAudioBuses)) {
+    if (!result) {
         throw std::runtime_error("IRAudio bus out of range — use IRAudio.Bus.*");
     }
-    return static_cast<IRAudio::AudioBus>(raw);
+    return *result;
 }
 
 inline void bindAudioApi(LuaScript &script) {

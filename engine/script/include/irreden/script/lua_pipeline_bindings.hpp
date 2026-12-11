@@ -291,29 +291,29 @@ inline void bindRegisterPipelineAndSystemId(
 
     // The argument is a `sol::object` because a `lua_Integer` parameter
     // reads nil as 0 (`NULL_SYSTEM`), so a misspelled `SystemName.X` would
-    // come back nil instead of raising. The type and whole-number checks are
-    // spelled out because `is<lua_Integer>()` accepts `1.5` and numeric
-    // strings in a TU whose sol2 config lacks safe numerics.
+    // come back nil instead of raising.
     //
     //     local anchor = IRSystem.findSystem(IRSystem.SystemName.WIDGET_RENDER_DROPDOWN)
     //     IRSystem.insertSystemBefore(IRTime.RENDER, luaSysId, anchor)
     lua["IRSystem"]["findSystem"] = [](sol::object name) -> sol::optional<lua_Integer> {
-        if (name.get_type() != sol::type::number) {
+        const auto systemName = enumFromLua<IRSystem::SystemName>(
+            name,
+            IRSystem::NULL_SYSTEM,
+            IRSystem::TEST_CADENCE_SPEC_DEFAULT
+        );
+        if (!systemName && name.get_type() != sol::type::number) {
             throw sol::error{
                 "IRSystem.findSystem: expected an IRSystem.SystemName value, got " +
                 sol::type_name(name.lua_state(), name.get_type())
             };
         }
-        const double value = name.as<double>();
-        if (value != IRMath::floor(value) || value < 0.0 ||
-            value > static_cast<double>(IRSystem::TEST_CADENCE_SPEC_DEFAULT)) {
+        if (!systemName) {
             throw sol::error{
-                "IRSystem.findSystem: " + std::to_string(value) +
+                "IRSystem.findSystem: " + std::to_string(systemName.error().number_) +
                 " is not an IRSystem.SystemName value"
             };
         }
-        const IRSystem::SystemId id =
-            IRSystem::findSystem(static_cast<IRSystem::SystemName>(static_cast<int>(value)));
+        const IRSystem::SystemId id = IRSystem::findSystem(*systemName);
         if (id == IRSystem::kNullSystemId) {
             return sol::nullopt;
         }

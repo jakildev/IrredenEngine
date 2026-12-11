@@ -618,26 +618,17 @@ bindFog(LuaScript &script, FogVisionTargetResolver resolveTarget = activeFogVisi
     fog["setHiddenPolicy"] = [](sol::variadic_args args) {
         requireFogArity("setHiddenPolicy", args.size(), 2, 2);
         const IREntity::EntityId entity = requireFogEntity(args[0], "setHiddenPolicy", 0);
-        if (!args[1].is<lua_Integer>()) {
+        const auto policy = enumFromLua<IRComponents::FogHiddenPolicy>(
+            args[1],
+            IRComponents::FogHiddenPolicy::HIDE,
+            IRComponents::FogHiddenPolicy::GHOST
+        );
+        if (!policy) {
             throw std::invalid_argument(
                 "IRFog.setHiddenPolicy argument 2 must be an IRComponent.FogHiddenPolicy value"
             );
         }
-        const lua_Integer raw = args[1].as<lua_Integer>();
-        IRComponents::FogHiddenPolicy policy;
-        switch (raw) {
-        case static_cast<lua_Integer>(IRComponents::FogHiddenPolicy::HIDE):
-            policy = IRComponents::FogHiddenPolicy::HIDE;
-            break;
-        case static_cast<lua_Integer>(IRComponents::FogHiddenPolicy::GHOST):
-            policy = IRComponents::FogHiddenPolicy::GHOST;
-            break;
-        default:
-            throw std::invalid_argument(
-                "IRFog.setHiddenPolicy argument 2 must be an IRComponent.FogHiddenPolicy value"
-            );
-        }
-        if (!IRPrefab::Fog::setHiddenPolicy(entity, policy)) {
+        if (!IRPrefab::Fog::setHiddenPolicy(entity, *policy)) {
             throw std::invalid_argument("IRFog.setHiddenPolicy requires a BODY entity");
         }
     };

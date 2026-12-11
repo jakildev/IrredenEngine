@@ -59,14 +59,17 @@ void bindPrefabApi(LuaScript &script) {
     lua["IRPrefab"]["setRotationMode"] = [](IRScript::LuaEntity entity,
                                             sol::object modeObject,
                                             sol::optional<sol::table> optionsTable) {
-        if (!modeObject.is<lua_Integer>()) {
+        const auto modeResult = IRScript::enumFromLua<IRComponents::RotationMode>(
+            modeObject,
+            IRComponents::RotationMode::kFirst,
+            IRComponents::RotationMode::kLast
+        );
+        if (!modeResult && modeResult.error().kind_ != IRScript::LuaEnumFailure::OUT_OF_RANGE) {
             throw sol::error{
                 "IRPrefab.setRotationMode: mode must be an IRComponent.RotationMode value"
             };
         }
-        const lua_Integer rawMode = modeObject.as<lua_Integer>();
-        if (rawMode < static_cast<lua_Integer>(IRComponents::RotationMode::kFirst) ||
-            rawMode > static_cast<lua_Integer>(IRComponents::RotationMode::kLast)) {
+        if (!modeResult) {
             throw sol::error{"IRPrefab.setRotationMode: mode is outside IRComponent.RotationMode"};
         }
 
@@ -94,7 +97,7 @@ void bindPrefabApi(LuaScript &script) {
             }
         }
 
-        const auto mode = static_cast<IRComponents::RotationMode>(rawMode);
+        const auto mode = *modeResult;
         const bool needsCanvas =
             IRPrefab::RotationMode::ownsEntityCanvas(mode) &&
             !IREntity::getComponentOptional<IRComponents::C_EntityCanvas>(entity.entity);

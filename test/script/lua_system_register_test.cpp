@@ -587,6 +587,24 @@ TEST_F(LuaSystemRegisterTest, ConcurrencyStringRejected) {
     EXPECT_NE(err.find("IRSystem.Concurrency"), std::string::npos) << err;
 }
 
+TEST_F(LuaSystemRegisterTest, FractionalConcurrencyRejected) {
+    auto &lua = m_lua.lua();
+    auto regResult = lua.safe_script(
+        R"(
+        IRSystem.registerSystem({
+            name = 'FractionalConcurrencyBad',
+            components = { 'TestPos' },
+            concurrency = 1.5,
+            tick = function(arch) end,
+        })
+    )",
+        sol::script_pass_on_error
+    );
+    ASSERT_FALSE(regResult.valid());
+    const std::string err = sol::error{regResult}.what();
+    EXPECT_NE(err.find("integer-typed IRSystem.Concurrency"), std::string::npos) << err;
+}
+
 TEST_F(LuaSystemRegisterTest, ConcurrencyOutOfRangeRejected) {
     auto &lua = m_lua.lua();
     auto regResult = lua.safe_script(
