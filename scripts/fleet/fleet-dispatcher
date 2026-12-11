@@ -1810,7 +1810,7 @@ expire_abandon_pins() {
 abandon_release() {
     local target="$1" agent="$2" detail="$3" keep_label="${4:-0}"
     local key salvage="" commits="" unsalvaged="" wt which patch stamp head unpushed orphaned br branches
-    local nested dest
+    local nested nested_repos dest index
     key=$(fleet_target_key "$target")
     stamp=$(date -u '+%Y-%m-%dT%H-%M-%SZ')
     mkdir -p "$STATE_DIR/salvage" "$STATE_DIR/handoff" 2>/dev/null || true
@@ -1819,21 +1819,28 @@ abandon_release() {
         case "$wt" in */creations/game/*) which=game ;; *) which=engine ;; esac
         if [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
             patch="$STATE_DIR/salvage/$key-$which-$stamp.patch"
+            # The capture stages every untracked path, so the index is copied
+            # first. A capture that fails puts the copy back and moves
+            # nothing: the worktree and its index read as they did before.
+            index="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null | tr -d '\r')/index"
+            cp "$index" "$index.salvage" 2>/dev/null || true
             git -C "$wt" add -A --intent-to-add >/dev/null 2>&1 || true
-            # A nested repository cannot ride in a patch and `git clean -fd`
-            # skips it, so it moves beside the patch.
-            while IFS= read -r nested; do
-                [[ -n "$nested" ]] || continue
-                dest="${patch%.patch}.nested/$nested"
-                mkdir -p "${dest%/*}" 2>/dev/null && mv "$wt/$nested" "$dest" 2>/dev/null \
-                    && salvage="${salvage:+$salvage }$dest" || true
-            done < <(fleet_drop_intent_gitlinks "$wt")
+            nested_repos=$(fleet_drop_intent_gitlinks "$wt")
             if git -C "$wt" diff --binary HEAD > "$patch" 2>/dev/null; then
                 if [[ -s "$patch" ]]; then
                     salvage="${salvage:+$salvage }$patch"
                 else
                     rm -f "$patch"
                 fi
+                # A nested repository cannot ride in a patch and `git clean -fd`
+                # skips it, so once the patch is on disk it moves beside it.
+                while IFS= read -r nested; do
+                    [[ -n "$nested" ]] || continue
+                    dest="${patch%.patch}.nested/$nested"
+                    mkdir -p "${dest%/*}" 2>/dev/null && mv "$wt/$nested" "$dest" 2>/dev/null \
+                        && salvage="${salvage:+$salvage }$dest" || true
+                done <<< "$nested_repos"
+                rm -f "$index.salvage" 2>/dev/null || true
                 git -C "$wt" rebase --abort >/dev/null 2>&1 \
                     || git -C "$wt" merge --abort >/dev/null 2>&1 \
                     || true
@@ -1841,6 +1848,7 @@ abandon_release() {
                 git -C "$wt" clean -fd >/dev/null 2>&1 || true
             else
                 rm -f "$patch" 2>/dev/null || true
+                [[ -f "$index.salvage" ]] && mv -f "$index.salvage" "$index" 2>/dev/null || true
                 unsalvaged="${unsalvaged:+$unsalvaged }$wt"
             fi
         fi
