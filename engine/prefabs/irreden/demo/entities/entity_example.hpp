@@ -1,24 +1,19 @@
 #ifndef ENTITY_EXAMPLE_H
 #define ENTITY_EXAMPLE_H
 
-#include <irreden/ir_math.hpp>
-#include <irreden/ir_ecs.hpp>
+#include <irreden/ir_entity.hpp>
 
-#include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/demo/components/component_example.hpp>
 
-using namespace IRMath;
 using namespace IRComponents;
 
-namespace IRECS {
+namespace IREntity {
 
 template <> struct Prefab<PrefabTypes::kExample> {
-    static EntityHandle create() {
-        EntityHandle entity{};
-        entity.set(C_Example{});
-        return entity;
+    static EntityId create() {
+        return createEntity(C_Example{});
     }
 };
-} // namespace IRECS
+} // namespace IREntity
 
 #endif /* ENTITY_EXAMPLE_H */

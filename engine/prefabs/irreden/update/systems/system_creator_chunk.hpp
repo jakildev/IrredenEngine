@@ -8,7 +8,6 @@
 // #include "../systems/system.hpp"
 // #include <irreden/ir_constants.hpp>
 // #include "..\world\glfw_helper.hpp"
-// #include <irreden/ecs/entity_handle.hpp>
 
 // #include <irreden/common/components/component_tags_all.hpp>
 // #include "..\input\ir_input.hpp"
@@ -38,8 +37,6 @@
 //         void endExecute();
 
 //     private:
-//         EntityHandle m_chunk;
-//         EntityHandle m_paintingGround;
 //         int m_maxZLevel;
 //         int m_minZLevel;
 //         Shape3D m_shapeMode;

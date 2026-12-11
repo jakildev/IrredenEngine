@@ -5,7 +5,6 @@
 
 // #include "..\world\global.hpp"
 // #include <irreden/render/rendering_rm.hpp>
-// #include <irreden/ecs/entity_handle.hpp>
 // #include <irreden/ir_math.hpp>
 // #include "..\entity\ir_ecs.hpp"
 // #include <irreden/ecs/prefabs.hpp>
@@ -25,12 +24,10 @@
 
 //     template<>
 //     struct Prefab<kVoxelSprite> {
-//         static EntityHandle create(
 //             vec3 position,
 //             std::string fileNameImage
 //         )
 //         {
-//             EntityHandle entity{};
 //             entity.set(C_Position3D{
 //                 position
 //             });

@@ -66,7 +66,6 @@
 //     void endExecute();
 
 //   private:
-//     EntityHandle m_entityTriangleCanvas;
 //     int m_activeColorIndex;
 //     Color m_activeColor;
 //     C_ColorHSV m_activeColorHSV;

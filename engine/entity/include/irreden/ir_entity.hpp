@@ -40,9 +40,6 @@ inline EntityId getLiveEntityCount() {
     return getEntityManager().getLiveEntityCount();
 }
 
-template <typename Component>
-using LuaCreateEntityFunction = std::function<Component(IRMath::ivec3)>;
-
 template <typename... Components> Archetype getArchetype() {
     return getEntityManager().getArchetype<Components...>();
 }

@@ -127,8 +127,6 @@ class World {
     double m_inputLatencyTestDelayMs = 0.0;
     // adding to world for user should just be attaching things to world ecs
     // entity! I have tried this before btw but wasnt ready
-    // EntityHandle m_worldEngine;
-    // EntityHandle m_worldGame;
     struct FrameStages;
 
     void recordDeviceCounters();
