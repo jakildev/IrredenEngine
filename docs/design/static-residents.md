@@ -1,8 +1,7 @@
 # Static residents: entities that cannot change stop costing per-update work
 
-**Status:** design, awaiting the repository owner's merge. Nothing here is
-implemented. #5009 implements the merged document and is held to the gates
-in [§ Fixtures and gates](#fixtures-and-gates).
+**Status:** shipped by #5009. This document records the implemented
+static-resident contract and its gates in [§ Fixtures and gates](#fixtures-and-gates).
 
 A resident entity exists in the world and is drawn but has no behaviour of
 its own right now: a placed voxel, a piece of scenery. This document fixes

@@ -87,7 +87,7 @@ contact events.
   only).
 - `COLLISION_NOTE_PLATFORM` system
   (`system_collision_note_platform.hpp`) — O(N²) all-pairs scan over
-  every `C_PositionGlobal3D + C_ColliderIso3DAABB + C_CollisionLayer +
+  every `C_WorldTransform + C_ColliderIso3DAABB + C_CollisionLayer +
   C_ContactEvent` entity, with an iso-depth broadphase
   (`detail::broadPhaseIsoDepthSwept`) and a swept AABB narrow phase
   (`detail::narrowPhaseAabbSwept`).
@@ -259,7 +259,7 @@ sol lambdas.
 
 ```lua
 -- AABB overlap query (point vs entity, ray vs entity, AABB vs entity).
--- Reads the entity's C_PositionGlobal3D + C_ColliderIso3DAABB.
+-- Reads the entity's C_WorldTransform + C_ColliderIso3DAABB.
 -- Returns false if the entity lacks the bundle.
 IRPhysics.pointInEntity(entity, point)              -- → bool
 IRPhysics.aabbOverlapsEntity(entity, center, halfExtents) -- → bool

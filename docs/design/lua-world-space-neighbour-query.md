@@ -1,7 +1,7 @@
 # World-space neighbour / spatial-query surface for Lua (and C++) systems
 
-- **Status:** proposed (design doc lands first; implementation tracked by a
-  separate `**Blocked by:**` task — see "Migration status" below).
+- **Status:** shipped by #1421. The index and its query surfaces are
+  implemented; this document records their contract.
 - **Supersedes the premise of:** #1354 (which assumed there is *no* Lua
   foreign-entity read surface — there is; see "What already ships").
 - **Owning subsystem:** `engine/prefabs/irreden/` (a prefab system + singleton

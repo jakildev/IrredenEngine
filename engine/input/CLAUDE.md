@@ -123,10 +123,10 @@ stage. Forgetting to advance for an event means stale state persists.
 
 ## Hover / hitbox
 
-Input-driven but render-aware. `C_HitboxRect` (axis-aligned rectangle,
-`u8vec2 size_`) and `C_HitboxCircle` (circle, `int radius_`) are
-screen-space hitbox components. The hover-detect system tests the cursor
-against every hitbox each INPUT tick and fires registered callbacks:
+Input-driven but render-aware. `HITBOX_MOUSE_TEST` tests `C_HitBox2D` with a
+`C_WorldTransform` against the cursor each INPUT tick; the hover-detect system
+then fires registered callbacks. `C_HitboxRect` and `C_HitboxCircle` have no
+reader:
 
 - `onHovered` / `onUnhovered` — entity-wide.
 - `onClicked` — matches a button status.
