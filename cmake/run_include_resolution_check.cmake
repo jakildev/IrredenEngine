@@ -1,0 +1,153 @@
+cmake_minimum_required(VERSION 3.20)
+
+if(NOT DEFINED PROJECT_ROOT OR PROJECT_ROOT STREQUAL "")
+    message(FATAL_ERROR "PROJECT_ROOT is required.")
+endif()
+string(REPLACE "\"" "" PROJECT_ROOT "${PROJECT_ROOT}")
+get_filename_component(PROJECT_ROOT "${PROJECT_ROOT}" ABSOLUTE)
+
+if(NOT COMMAND _irreden_list_source_files)
+    include("${PROJECT_ROOT}/cmake/ir_quality_tools.cmake")
+endif()
+
+set(scan_roots
+    "${PROJECT_ROOT}/engine"
+    "${PROJECT_ROOT}/creations"
+    "${PROJECT_ROOT}/test"
+    "${PROJECT_ROOT}/tools"
+)
+set(scan_files "")
+set(tracked_files "")
+foreach(scan_root IN LISTS scan_roots)
+    if(NOT EXISTS "${scan_root}")
+        continue()
+    endif()
+    _irreden_list_source_files(root_scan_files "${scan_root}"
+        "*.h" "*.hpp" "*.c" "*.cc" "*.cxx" "*.cpp" "*.inl" "*.tpp" "*.mm")
+    _irreden_list_source_files(root_tracked_files "${scan_root}" "*")
+    list(APPEND scan_files ${root_scan_files})
+    list(APPEND tracked_files ${root_tracked_files})
+endforeach()
+list(REMOVE_DUPLICATES scan_files)
+list(SORT scan_files)
+list(REMOVE_DUPLICATES tracked_files)
+
+list(LENGTH scan_files scanned_count)
+if(scanned_count EQUAL 0)
+    message(FATAL_ERROR "Include resolution check scanned 0 files.")
+endif()
+
+set(include_roots "")
+foreach(tracked_file IN LISTS tracked_files)
+    file(TO_CMAKE_PATH "${tracked_file}" normalized_file)
+    set(include_path "")
+    set(include_root "")
+    if(normalized_file MATCHES "^(.*\/include)\/(irreden\/.*)$")
+        set(include_root "${CMAKE_MATCH_1}")
+        set(include_path "${CMAKE_MATCH_2}")
+    elseif(normalized_file MATCHES "^(${PROJECT_ROOT}/engine/prefabs)\/(irreden\/.*)$")
+        set(include_root "${CMAKE_MATCH_1}")
+        set(include_path "${CMAKE_MATCH_2}")
+    endif()
+    if(NOT include_path STREQUAL "")
+        list(APPEND include_roots "${include_root}")
+        string(MD5 include_key "${include_path}")
+        set("IRREDEN_TRACKED_INCLUDE_${include_key}" TRUE)
+    endif()
+endforeach()
+list(REMOVE_DUPLICATES include_roots)
+list(SORT include_roots)
+list(LENGTH include_roots include_root_count)
+
+set(baseline_file "${PROJECT_ROOT}/cmake/include_resolution_baseline.txt")
+set(baseline_entries "")
+if(EXISTS "${baseline_file}")
+    file(STRINGS "${baseline_file}" baseline_lines)
+    foreach(baseline_line IN LISTS baseline_lines)
+        string(STRIP "${baseline_line}" baseline_line)
+        if(baseline_line STREQUAL "" OR baseline_line MATCHES "^#")
+            continue()
+        endif()
+        if(baseline_line IN_LIST baseline_entries)
+            message(FATAL_ERROR
+                "Duplicate include-resolution baseline entry: ${baseline_line}")
+        endif()
+        list(APPEND baseline_entries "${baseline_line}")
+    endforeach()
+endif()
+
+set(unresolved_entries "")
+set(new_offenders "")
+set(include_count 0)
+set(resolved_count 0)
+foreach(scan_file IN LISTS scan_files)
+    file(RELATIVE_PATH relative_file "${PROJECT_ROOT}" "${scan_file}")
+    file(STRINGS "${scan_file}" source_lines
+        REGEX "^[ \t]*#[ \t]*include[ \t]*<[ \t]*irreden/")
+    file(READ "${scan_file}" source_text)
+    string(REPLACE "\r\n" "\n" source_text "${source_text}")
+    string(REPLACE "\r" "\n" source_text "${source_text}")
+    set(source_tail "${source_text}")
+    set(line_number 0)
+    foreach(source_line IN LISTS source_lines)
+        string(FIND "${source_tail}" "${source_line}" line_offset)
+        if(line_offset EQUAL -1)
+            message(FATAL_ERROR
+                "Could not locate include line in ${relative_file}: ${source_line}")
+        endif()
+        string(SUBSTRING "${source_tail}" 0 ${line_offset} skipped_text)
+        string(REGEX MATCHALL "\n" skipped_newlines "${skipped_text}")
+        list(LENGTH skipped_newlines skipped_line_count)
+        math(EXPR line_number "${line_number} + ${skipped_line_count} + 1")
+        string(LENGTH "${source_line}" source_line_length)
+        math(EXPR source_tail_offset "${line_offset} + ${source_line_length}")
+        string(SUBSTRING "${source_tail}" ${source_tail_offset} -1 source_tail)
+
+        string(REGEX MATCH
+            "^[ \t]*#[ \t]*include[ \t]*<[ \t]*(irreden/[^> \t]+)[ \t]*>"
+            include_match "${source_line}")
+        set(include_path "${CMAKE_MATCH_1}")
+        math(EXPR include_count "${include_count} + 1")
+        string(MD5 include_key "${include_path}")
+        if(DEFINED IRREDEN_TRACKED_INCLUDE_${include_key})
+            math(EXPR resolved_count "${resolved_count} + 1")
+            continue()
+        endif()
+
+        set(entry "${relative_file}:${include_path}")
+        list(APPEND unresolved_entries "${entry}")
+        if(NOT entry IN_LIST baseline_entries)
+            list(APPEND new_offenders
+                "${relative_file}:${line_number}: unresolved <${include_path}>")
+        endif()
+    endforeach()
+endforeach()
+list(REMOVE_DUPLICATES unresolved_entries)
+list(LENGTH unresolved_entries unresolved_count)
+
+set(stale_entries "")
+foreach(baseline_entry IN LISTS baseline_entries)
+    if(NOT baseline_entry IN_LIST unresolved_entries)
+        list(APPEND stale_entries "${baseline_entry}")
+    endif()
+endforeach()
+list(LENGTH baseline_entries baseline_count)
+
+message(STATUS
+    "Include resolution check scanned ${scanned_count} file(s), saw "
+    "${include_count} irreden include(s), resolved ${resolved_count} across "
+    "${include_root_count} root(s); ${baseline_count} unresolved include(s) baselined.")
+
+if(include_count EQUAL 0 OR resolved_count EQUAL 0)
+    message(FATAL_ERROR
+        "Include resolution check matched no resolvable <irreden/...> includes.")
+endif()
+if(new_offenders)
+    list(JOIN new_offenders "\n  " offender_text)
+    message(FATAL_ERROR "New unresolved includes:\n  ${offender_text}")
+endif()
+if(stale_entries)
+    list(JOIN stale_entries "\n  " stale_text)
+    message(FATAL_ERROR
+        "Stale include-resolution baseline entries; delete these lines:\n  ${stale_text}")
+endif()

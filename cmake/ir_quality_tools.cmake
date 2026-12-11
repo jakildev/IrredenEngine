@@ -286,6 +286,111 @@ function(irreden_add_quality_targets)
             "${PROJECT_BINARY_DIR}/irreden_format_changed_files.cmake")
     endif()
 
+    _irreden_list_source_files(prefab_headers
+        "${PROJECT_SOURCE_DIR}/engine/prefabs" "*.hpp")
+    list(SORT prefab_headers)
+    set(prefab_baseline_file
+        "${PROJECT_SOURCE_DIR}/cmake/prefab_header_compile_baseline.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${prefab_baseline_file}")
+    set(prefab_baseline_entries "")
+    if(prefab_headers AND EXISTS "${prefab_baseline_file}")
+        file(STRINGS "${prefab_baseline_file}" prefab_baseline_lines)
+        foreach(baseline_line IN LISTS prefab_baseline_lines)
+            string(STRIP "${baseline_line}" baseline_line)
+            if(baseline_line STREQUAL "" OR baseline_line MATCHES "^#")
+                continue()
+            endif()
+            if(baseline_line IN_LIST prefab_baseline_entries)
+                message(FATAL_ERROR
+                    "Duplicate prefab-header baseline entry: ${baseline_line}")
+            endif()
+            list(APPEND prefab_baseline_entries "${baseline_line}")
+        endforeach()
+    endif()
+
+    set(prefab_tu_dir "${PROJECT_BINARY_DIR}/prefab-header-compile")
+    file(MAKE_DIRECTORY "${prefab_tu_dir}")
+    set(prefab_dummy_tu "${prefab_tu_dir}/prefab_header_dummy.cpp")
+    file(WRITE "${prefab_dummy_tu}" "namespace IRPrefabHeaderCompile {}\n")
+    set(prefab_passing_tus "")
+    set(prefab_baseline_tus "")
+    set(prefab_relative_headers "")
+    foreach(prefab_header IN LISTS prefab_headers)
+        file(RELATIVE_PATH relative_header "${PROJECT_SOURCE_DIR}" "${prefab_header}")
+        list(APPEND prefab_relative_headers "${relative_header}")
+        string(MD5 header_id "${relative_header}")
+        set(header_tu "${prefab_tu_dir}/${header_id}.cpp")
+        file(RELATIVE_PATH prefab_include
+            "${PROJECT_SOURCE_DIR}/engine/prefabs" "${prefab_header}")
+        file(WRITE "${header_tu}" "#include <${prefab_include}>\n")
+        if(relative_header IN_LIST prefab_baseline_entries)
+            list(APPEND prefab_baseline_tus "${header_tu}")
+        else()
+            list(APPEND prefab_passing_tus "${header_tu}")
+        endif()
+    endforeach()
+    foreach(baseline_header IN LISTS prefab_baseline_entries)
+        if(NOT baseline_header IN_LIST prefab_relative_headers)
+            message(FATAL_ERROR
+                "Stale prefab-header baseline entry: ${baseline_header} is not a tracked prefab header")
+        endif()
+    endforeach()
+
+    if(prefab_passing_tus)
+        add_library(irreden_prefab_headers_passing OBJECT EXCLUDE_FROM_ALL
+            ${prefab_passing_tus})
+        target_link_libraries(irreden_prefab_headers_passing PRIVATE IrredenEngine)
+        target_compile_options(irreden_prefab_headers_passing PRIVATE
+            "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-g0>")
+        if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            set_property(TARGET irreden_prefab_headers_passing PROPERTY
+                CXX_COMPILER_LAUNCHER
+                "${PROJECT_SOURCE_DIR}/cmake/prefab_header_expectation.sh;pass;0;${prefab_dummy_tu}")
+        endif()
+    endif()
+
+    if(prefab_baseline_tus)
+        add_library(irreden_prefab_headers_baseline OBJECT EXCLUDE_FROM_ALL
+            ${prefab_baseline_tus})
+        target_link_libraries(irreden_prefab_headers_baseline PRIVATE IrredenEngine)
+        target_compile_options(irreden_prefab_headers_baseline PRIVATE
+            "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-g0>")
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            set(prefab_baseline_strict 1)
+        else()
+            set(prefab_baseline_strict 0)
+        endif()
+        set_property(TARGET irreden_prefab_headers_baseline PROPERTY
+            CXX_COMPILER_LAUNCHER
+            "${PROJECT_SOURCE_DIR}/cmake/prefab_header_expectation.sh;fail;${prefab_baseline_strict};${prefab_dummy_tu}")
+    endif()
+
+    list(LENGTH prefab_headers prefab_header_count)
+    list(LENGTH prefab_baseline_entries prefab_baseline_count)
+    math(EXPR prefab_passing_count
+        "${prefab_header_count} - ${prefab_baseline_count}")
+    if(prefab_headers)
+        add_custom_target(prefab-header-compile
+            COMMAND ${CMAKE_COMMAND} -E echo
+                "Prefab header compile checked ${prefab_header_count} header(s): ${prefab_passing_count} compiled, ${prefab_baseline_count} GNU-baselined."
+            VERBATIM
+        )
+    else()
+        add_custom_target(prefab-header-compile
+            COMMAND ${CMAKE_COMMAND} -E echo
+                "No tracked prefab headers found to compile."
+            COMMAND ${CMAKE_COMMAND} -E false
+            VERBATIM
+        )
+    endif()
+    if(TARGET irreden_prefab_headers_passing)
+        add_dependencies(prefab-header-compile irreden_prefab_headers_passing)
+    endif()
+    if(TARGET irreden_prefab_headers_baseline)
+        add_dependencies(prefab-header-compile irreden_prefab_headers_baseline)
+    endif()
+
     # Every quality target depends on this one, so each run reads lists
     # collected at that moment: a source file added since the last configure
     # is already on them. Tying the lists to the configure instead (a
@@ -380,6 +485,9 @@ function(irreden_add_quality_targets)
         COMMAND ${CMAKE_COMMAND}
             -DPROJECT_ROOT="${PROJECT_SOURCE_DIR}"
             -P "${PROJECT_SOURCE_DIR}/cmake/run_glsl_reserved_word_check.cmake"
+        COMMAND ${CMAKE_COMMAND}
+            -DPROJECT_ROOT="${PROJECT_SOURCE_DIR}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/run_include_resolution_check.cmake"
         COMMENT "Running header convention checks"
         VERBATIM
     )
@@ -408,6 +516,9 @@ function(irreden_add_quality_targets)
             COMMAND ${CMAKE_COMMAND}
                 -DPROJECT_ROOT="${PROJECT_SOURCE_DIR}"
                 -P "${PROJECT_SOURCE_DIR}/cmake/run_glsl_reserved_word_check.cmake"
+            COMMAND ${CMAKE_COMMAND}
+                -DPROJECT_ROOT="${PROJECT_SOURCE_DIR}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/run_include_resolution_check.cmake"
             COMMENT "Running lint and header convention checks"
             VERBATIM
         )

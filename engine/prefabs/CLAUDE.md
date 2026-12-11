@@ -50,6 +50,8 @@ in that domain.
 
 ## Conventions
 
+- Every tracked prefab header must compile by itself; run
+  `fleet-build --target prefab-header-compile` after changing one.
 - **Components** are plain data structs in `namespace IRComponents`, `C_`
   prefix, public members with trailing `_`. Helper methods are constrained
   by the categorization below.
