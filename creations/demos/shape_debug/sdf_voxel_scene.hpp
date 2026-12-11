@@ -11,6 +11,7 @@
 #include <irreden/render/components/component_light_source.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/sdf_bake.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <array>
 #include <chrono>

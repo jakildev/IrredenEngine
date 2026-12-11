@@ -185,14 +185,13 @@ here. Locked contract for all of them:
 
 ## Gotchas
 
-- **Easing is a required leaf include.** Include
-  `irreden/math/easing_functions.hpp` directly; `ir_math.hpp` does not export it.
-- **Squared EDT is a required leaf include.** Include `irreden/math/edt.hpp`
-  directly; `ir_math.hpp` does not export it.
-- **Physics helpers are a required leaf include.** Include
-  `irreden/math/physics.hpp` directly for the ballistic helpers,
-  `maxFrameDisplacement`, `isTunnelingSafe`, and `sweptAabbOverlap`;
-  `ir_math.hpp` does not export them.
+- **Some math leaves are not in `ir_math.hpp`.** Include them directly:
+  `irreden/math/easing_functions.hpp` (easing), `irreden/math/edt.hpp`
+  (squared EDT), `irreden/math/physics.hpp` (ballistic helpers,
+  `maxFrameDisplacement`, `isTunnelingSafe`, `sweptAabbOverlap`), and
+  `irreden/math/sdf.hpp` (all of `IRMath::SDF`: `ShapeType`, `SHAPE_FLAG_*`,
+  the fog-body factor constants, `kSurfaceThreshold`, evaluators, bounds,
+  interior-cell traversal).
 - **Don't mix 3D and iso coordinates without a helper.** Raw arithmetic on
   `vec3` and `vec2` iso positions is a common bug — always use the named
   conversion.

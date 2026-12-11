@@ -30,6 +30,7 @@
 #include <irreden/update/systems/system_prefab_lod_parts.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <algorithm>
 #include <filesystem>

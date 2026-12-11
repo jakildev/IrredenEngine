@@ -21,6 +21,7 @@
 #include <irreden/voxel/components/component_voxel_set_lua.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_shape_descriptor_lua.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <cstdint>
 #include <string>

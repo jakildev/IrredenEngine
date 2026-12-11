@@ -8,6 +8,7 @@
 #include <irreden/voxel/sdf_fill.hpp>
 #include <irreden/script/ir_script_utils.hpp>
 #include <irreden/script/lua_script.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <cstdint>
 #include <memory>

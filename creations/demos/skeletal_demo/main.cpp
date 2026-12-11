@@ -18,6 +18,7 @@
 #include <irreden/ir_constants.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/asset/rig_format.hpp>
 

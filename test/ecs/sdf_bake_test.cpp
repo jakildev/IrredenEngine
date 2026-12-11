@@ -4,6 +4,7 @@
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/sdf_bake.hpp>
 #include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <array>
 #include <limits>

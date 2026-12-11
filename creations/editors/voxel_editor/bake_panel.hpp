@@ -2,6 +2,7 @@
 #define IR_VOXEL_EDITOR_BAKE_PANEL_H
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include "anim_panel.hpp"
 

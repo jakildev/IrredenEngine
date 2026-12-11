@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/render/ir_render_types.hpp>
+#include <irreden/math/sdf.hpp>
 
 namespace IRSystem {
 

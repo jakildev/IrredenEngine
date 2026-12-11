@@ -14,6 +14,7 @@
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/per_axis_surface_lighting.hpp>
 #include <irreden/render/shape_sample_probe.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/voxel/dense_bridge.hpp>

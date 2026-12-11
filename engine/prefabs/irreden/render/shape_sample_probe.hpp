@@ -3,6 +3,7 @@
 
 #include <irreden/asset/json_sidecar.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <array>
 #include <limits>
