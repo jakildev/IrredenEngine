@@ -3,6 +3,7 @@
 
 #include <irreden/audio/ir_audio_types.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/script/lua_script.hpp>
 

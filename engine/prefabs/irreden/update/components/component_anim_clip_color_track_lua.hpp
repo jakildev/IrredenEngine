@@ -2,6 +2,7 @@
 #define COMPONENT_ANIM_CLIP_COLOR_TRACK_LUA_H
 
 #include <irreden/update/components/component_anim_clip_color_track.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/script/lua_script.hpp>
 
 namespace IRScript {

@@ -12,6 +12,7 @@
 /// be the silent ODR hazard `engine/world/CLAUDE.md` forbids.
 
 #include <irreden/update/components/component_periodic_idle.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/world/save_serialize.hpp>
 #include <irreden/world/save_serialize_common.hpp>
 

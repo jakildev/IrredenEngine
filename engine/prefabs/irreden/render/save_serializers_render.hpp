@@ -35,6 +35,7 @@
 #include <irreden/asset/math_binary_io.hpp>
 
 #include <irreden/ir_profile.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <cstdint>
 #include <string>

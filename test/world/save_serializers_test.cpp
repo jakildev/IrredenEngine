@@ -16,6 +16,7 @@
 
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/ir_entity.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <algorithm>
 #include <cstddef>
