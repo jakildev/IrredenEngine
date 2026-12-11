@@ -1,7 +1,7 @@
 {
   "cpu": {
     "cores": 2,
-    "mhz": 2791,
+    "mhz": 3407,
     "model": "Intel(R) Xeon(R) 6975P-C",
     "threads": 4
   },
