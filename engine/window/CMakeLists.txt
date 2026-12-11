@@ -53,9 +53,6 @@ FetchContent_MakeAvailable(glfw)
 
 add_library(IrredenEngineWindow STATIC
     ${COMMON_SRC}
-
-    # unused atm
-    # ${PLATFORM_SRC}
 )
 IrredenEngine_setGraphicsBackendCompileDefinitions(IrredenEngineWindow)
 
@@ -70,8 +67,6 @@ target_link_libraries(
     IrredenEngineProfile
     IrredenEngineUtility
     IrredenEngineMath
-    IrredenEngineEntity
-    IrredenEngineSystem
 
     glfw
     ${IR_WINDOW_PLATFORM_LIBS}
