@@ -151,5 +151,8 @@ the Engine API removal rule; deprecation is the slower "going away" signal.
 
 Transition shims — code intentionally dead once a known milestone lands
 (compatibility aliases, legacy-artifact cleaners, deprecated-knob
-fallthrough) — carry `// Remove once <phase> lands (epic #N)` at the
-declaration so the cleanup pass is self-guided.
+fallthrough) — carry `// Remove once <phase> lands` at the declaration so
+the cleanup pass is self-guided. The marker names the phase, never an issue
+number (comments carry none; see `.claude/rules/comments.md`). The epic
+number goes in the surface's `## Deprecated` entry in the module's
+`CLAUDE.md`.
