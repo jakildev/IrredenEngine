@@ -19,8 +19,6 @@ EntityManager::EntityManager()
     , m_pureComponentTypes{}
     , m_pureComponentVectors{}
     , m_liveEntityCount{0}
-    , m_entitiesMarkedForDeletion{}
-    , m_pendingComponentRemovals{}
     , m_workerStaging(1) {
     // Start with a single staging slot for the main thread.
     // `resizeWorkerStaging` grows the vector to
@@ -416,9 +414,6 @@ void EntityManager::destroyMarkedEntities() {
         "EntityManager::destroyMarkedEntities must run on the main thread"
     );
     destroyMarkedTrees();
-    // The legacy main-thread list drains ahead of the worker slots (callers that
-    // bypass the per-worker buffer — pre-`World` startup, e.g. — still
-    // funnel through this vector).
     // The drain is set-semantics, not sequence-semantics: an id can be marked
     // by two systems in one frame, or destroyed by a peer's pre-destroy hook
     // between marking and draining. Skipping the already-dead ones keeps the
@@ -426,16 +421,7 @@ void EntityManager::destroyMarkedEntities() {
     // named destroyEntity assert stays reserved for direct caller bugs.
     // A pre-destroy hook may tree-mark a peer that a later plain mark also
     // names, so the tree queues drain again after every plain destroy.
-    for (std::size_t i = 0; i < m_entitiesMarkedForDeletion.size(); ++i) {
-        const EntityId entity = m_entitiesMarkedForDeletion.at(i);
-        if (findRecord(entity) == nullptr) {
-            continue;
-        }
-        this->destroyEntity(entity);
-        destroyMarkedTrees();
-    }
-    m_entitiesMarkedForDeletion.clear();
-    // Then per-worker buffers in workerId order. Deterministic order is
+    // Per-worker buffers drain in workerId order. Deterministic order is
     // required so `--auto-screenshot` reproducibility holds across
     // sessions: the same set of spawn/destroy operations issued from the
     // same workers must produce the same archetype-node row order.
@@ -472,14 +458,9 @@ void EntityManager::flushStructuralChanges() {
         isMainThreadForDeferred(),
         "EntityManager::flushStructuralChanges must run on the main thread"
     );
-    // Keep looping until every staging buffer (legacy main +
-    // per-worker) is empty. A structural-change lambda may queue
-    // further changes; the legacy single-buffer flush handled this
-    // with a while loop and we preserve that semantics.
+    // Keep looping until every staging buffer is empty. A structural-change
+    // lambda may queue further changes for the next iteration.
     auto haveWork = [this]() {
-        if (!m_pendingComponentRemovals.empty() || !m_pendingStructuralChanges.empty()) {
-            return true;
-        }
         for (const auto &staging : m_workerStaging) {
             if (!staging.componentRemovals_.empty() || !staging.structuralChanges_.empty()) {
                 return true;
@@ -489,12 +470,9 @@ void EntityManager::flushStructuralChanges() {
     };
 
     while (haveWork()) {
-        // Coalesce all component removals (legacy + per-worker) into
-        // one batch so the existing `removalsByComponentAndNode`
-        // grouping still amortises the archetype walk.
-        std::vector<PendingComponentRemoval> pendingComponentRemovals =
-            std::move(m_pendingComponentRemovals);
-        m_pendingComponentRemovals.clear();
+        // Coalesce all component removals into one batch so the existing
+        // `removalsByComponentAndNode` grouping still amortises the archetype walk.
+        std::vector<PendingComponentRemoval> pendingComponentRemovals;
         for (auto &staging : m_workerStaging) {
             for (auto &removal : staging.componentRemovals_) {
                 pendingComponentRemovals.push_back(removal);
@@ -563,15 +541,12 @@ void EntityManager::flushStructuralChanges() {
             }
         }
 
-        // Drain structural-change lambdas in deterministic order:
-        // legacy main vector first, then per-worker slots 0..N. The
-        // archetype-graph mutations that result MUST be deterministic
+        // Drain structural-change lambdas in deterministic worker-id order.
+        // The archetype-graph mutations that result MUST be deterministic
         // across runs so `--auto-screenshot` reproducibility holds —
         // running per-worker slots in `workerId` order is the only
         // ordering that satisfies this.
-        std::vector<std::function<void()>> pendingStructuralChanges =
-            std::move(m_pendingStructuralChanges);
-        m_pendingStructuralChanges.clear();
+        std::vector<std::function<void()>> pendingStructuralChanges;
         for (auto &staging : m_workerStaging) {
             for (auto &op : staging.structuralChanges_) {
                 pendingStructuralChanges.push_back(std::move(op));
@@ -978,9 +953,6 @@ bool EntityManager::isMarkedForDeletion(EntityId entity) const {
     const auto names = [entity](const std::vector<EntityId> &marks) {
         return std::find(marks.begin(), marks.end(), entity) != marks.end();
     };
-    if (names(m_entitiesMarkedForDeletion)) {
-        return true;
-    }
     for (const WorkerStaging &staging : m_workerStaging) {
         if (names(staging.markedForDeletion_) || names(staging.markedTreesForDeletion_)) {
             return true;

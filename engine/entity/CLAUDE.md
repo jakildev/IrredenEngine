@@ -30,8 +30,7 @@ Deferred operations append to the caller's per-worker slot. Entity creation
 allocates an id immediately, but a worker-created entity is not placed in an
 archetype until the next flush; do not read or mutate its components before
 then. Worker count is fixed after `World` constructs the entity manager.
-Flushes drain legacy main-thread buffers first and then staging slots in
-deterministic worker-id order.
+Flushes drain staging slots in deterministic worker-id order.
 
 Worker-callable structural changes must route through staging: worker-side
 `createEntity`, deferred component mutation, and deferred destruction do so.
