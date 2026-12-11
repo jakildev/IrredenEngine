@@ -2,6 +2,7 @@
 #define COMPONENT_TRIGGER_GLOW_LUA_H
 
 #include <irreden/update/components/component_trigger_glow.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/script/lua_script.hpp>
 
 namespace IRScript {

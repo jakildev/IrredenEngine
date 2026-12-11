@@ -2,6 +2,7 @@
 #define COMPONENT_PERIODIC_IDLE_LUA_H
 
 #include <irreden/update/components/component_periodic_idle.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/script/lua_script.hpp>
 
 namespace IRScript {

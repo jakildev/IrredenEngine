@@ -2,7 +2,6 @@
 #define IR_MATH_H
 
 #include <irreden/math/ir_math_types.hpp>
-#include <irreden/math/easing_functions.hpp>
 #include <irreden/math/edt.hpp>
 #include <irreden/math/color.hpp>
 #include <irreden/math/physics.hpp>

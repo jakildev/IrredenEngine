@@ -4,6 +4,7 @@
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/update/components/component_goto_easing_3d.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 using namespace IRComponents;
 

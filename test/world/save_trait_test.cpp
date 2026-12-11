@@ -3,6 +3,7 @@
 #include <irreden/world/save_component_inventory.hpp>
 #include <irreden/world/save_serialize.hpp>
 #include <irreden/world/save_trait.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <cstddef>
 #include <cstdint>

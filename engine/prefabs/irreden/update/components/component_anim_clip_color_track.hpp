@@ -2,6 +2,7 @@
 #define COMPONENT_ANIM_CLIP_COLOR_TRACK_H
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/update/components/component_action_animation.hpp>
 
 #include <array>

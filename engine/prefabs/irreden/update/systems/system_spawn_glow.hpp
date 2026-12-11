@@ -2,6 +2,7 @@
 #define SYSTEM_SPAWN_GLOW_H
 
 #include <irreden/ir_system.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <irreden/update/components/component_spawn_glow.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
