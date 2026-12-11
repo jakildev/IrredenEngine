@@ -39,6 +39,12 @@ an `introduced:` line and an `inherited:` line, and the run exits 1 only when
 something was introduced, so a pull request built on a red base goes red on
 its own regression and on nothing else. Exit 2: `ref` cannot be read.
 
+`--root <dir>` measures the git tree at `dir` instead of the checkout holding
+this script: its tracked files, the two baselines under `dir/scripts/` (a
+missing one reads as empty), and with `--against`, `ref` read from its object
+store. Another repository's CI runs this copy against its own checkout that
+way.
+
 With `--against`, an introduced offender whose excess over budget is within
 the warning band (`--warn-band`, default 10 lines; bytes default 800) is annotated as a GitHub
 `::warning` and does not fail the run: a contract sentence or two on a file
@@ -206,7 +212,17 @@ def main(argv):
     ap.add_argument("--warn-band", metavar="LINES", type=int, default=WARN_BAND,
                     help="with --against, an introduced excess of at most LINES is a "
                          "warning annotation, not a failure (default %(default)s; 0 disables)")
+    ap.add_argument("--root", metavar="DIR", type=Path,
+                    help="measure the git tree at DIR, against the baselines under "
+                         "DIR/scripts/ (default: the checkout holding this script)")
     args = ap.parse_args(argv)
+    if args.root is not None:
+        if not args.root.is_dir():
+            ap.error(f"--root {args.root} is not a directory")
+        global REPO, BASELINE, BYTE_BASELINE
+        REPO = args.root.resolve()
+        BASELINE = REPO / "scripts" / BASELINE.name
+        BYTE_BASELINE = REPO / "scripts" / BYTE_BASELINE.name
     if args.against and args.update_baseline:
         ap.error("--against does not combine with --update-baseline")
 

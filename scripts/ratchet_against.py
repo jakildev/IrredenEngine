@@ -10,8 +10,8 @@ offender set did not change, and a PR that trims an inherited offender without
 clearing it has introduced nothing, so a fix-forward is never blamed.
 
 The base side is read from a git ref's tree, never from a second checkout:
-both ratchets resolve their root from `__file__`, so a second tree on disk
-would need a second copy of the script.
+each ratchet measures one working tree (the checkout holding the script, or
+the one its `--root` names) and reads the base from that tree's object store.
 """
 import io
 import subprocess
