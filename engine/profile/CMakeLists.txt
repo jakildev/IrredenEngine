@@ -24,8 +24,6 @@ FetchContent_Declare(fmt
 )
 FetchContent_MakeAvailable(fmt)
 
-IR_copyDLL(IrredenEngineProfile fmt)
-
 # spdlog. Bumped to v1.15.3 as a required pair with fmt 11.2.0 above: spdlog
 # 1.12 expects the fmt-10-era basic_format_string and fails to compile against
 # external fmt 11. 1.15.3 compiles clean with SPDLOG_FMT_EXTERNAL + fmt
@@ -60,7 +58,6 @@ target_include_directories(IrredenEngineProfile PRIVATE
     ${spdlog_SOURCE_DIR}/include
 )
 
-IR_copyDLL(IrredenEngineProfile spdlog)
 # easy_profiler
 
 if(IR_isDarwin)
@@ -103,8 +100,6 @@ target_include_directories(
     PRIVATE
     ${easy_profiler_SOURCE_DIR}/easy_profiler_core/include
 )
-
-IR_copyDLL(IrredenEngineProfile easy_profiler)
 
 if(IRREDEN_PROFILE_ENABLE_EASY_PROFILER_GUI)
     if(TARGET profiler_gui)
