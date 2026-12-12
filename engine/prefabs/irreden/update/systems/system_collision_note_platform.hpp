@@ -8,9 +8,11 @@
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
+#include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
-#include <irreden/update/components/component_overlap_contact_batch.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
+
+#include <algorithm>
 
 using namespace IRComponents;
 using namespace IRMath;
@@ -66,7 +68,7 @@ inline bool broadPhaseIsoDepthSwept(
 
 // Swept narrow phase: world-space AABB overlap over the frame, A moved by
 // `motion` relative to B. A zero `motion` is the plain static overlap test.
-inline bool narrowPhaseAabbSwept(
+inline SweptAabbHit narrowPhaseAabbSweptHit(
     const C_WorldTransform &transformA,
     const C_ColliderIso3DAABB &a,
     const C_WorldTransform &transformB,
@@ -79,7 +81,32 @@ inline bool narrowPhaseAabbSwept(
 ) {
     getAabbWorld(transformA, a, outMinA, outMaxA);
     getAabbWorld(transformB, b, outMinB, outMaxB);
-    return sweptAabbOverlap(outMinA, outMaxA, outMinB, outMaxB, motion);
+    return sweptAabbHit(outMinA, outMaxA, outMinB, outMaxB, motion);
+}
+
+inline bool narrowPhaseAabbSwept(
+    const C_WorldTransform &transformA,
+    const C_ColliderIso3DAABB &a,
+    const C_WorldTransform &transformB,
+    const C_ColliderIso3DAABB &b,
+    vec3 motion,
+    vec3 &outMinA,
+    vec3 &outMaxA,
+    vec3 &outMinB,
+    vec3 &outMaxB
+) {
+    return narrowPhaseAabbSweptHit(
+               transformA,
+               a,
+               transformB,
+               b,
+               motion,
+               outMinA,
+               outMaxA,
+               outMinB,
+               outMaxB
+    )
+        .hit_;
 }
 
 // The collider's world displacement since the previous tick of this system:
@@ -105,6 +132,14 @@ inline void markContact(C_ContactEvent &event, IREntity::EntityId otherEntity, v
         event.entered_ = true;
     }
 }
+
+inline vec3 contactNormal(int axis, int sign) {
+    vec3 normal(0.0f);
+    if (axis != kSweptAabbNoAxis) {
+        normal[axis] = static_cast<float>(sign);
+    }
+    return normal;
+}
 } // namespace detail
 
 // Contacts are swept over the frame: a collider with a C_Velocity3D is tested
@@ -118,179 +153,167 @@ inline void markContact(C_ContactEvent &event, IREntity::EntityId otherEntity, v
 // velocity-bearing collider moved by a direct write (a teleport) is swept
 // along the jump.
 template <> struct System<COLLISION_NOTE_PLATFORM> {
+    C_ContactBuffer *buffer_ = nullptr;
+
+    void beginTick() {
+        buffer_ = &IREntity::singleton<C_ContactBuffer>();
+        buffer_->records_.clear();
+        ++buffer_->tick_;
+    }
+
+    void tick(
+        const Archetype &selfArchetype,
+        std::vector<IREntity::EntityId> &entities,
+        std::vector<C_WorldTransform> &transforms,
+        std::vector<C_ColliderIso3DAABB> &colliders,
+        std::vector<C_CollisionLayer> &layers,
+        std::vector<C_ContactEvent> &events
+    ) {
+        IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
+        auto allColliderNodes = IREntity::queryArchetypeNodesSimple(
+            IREntity::getArchetype<
+                C_WorldTransform,
+                C_ColliderIso3DAABB,
+                C_CollisionLayer,
+                C_ContactEvent>()
+        );
+        const IREntity::ComponentId velocityType = IREntity::getComponentType<C_Velocity3D>();
+        const bool selfHasVelocity = selfArchetype.contains(velocityType);
+
+        for (int i = 0; i < static_cast<int>(entities.size()); ++i) {
+            IR_PROFILE_BLOCK("CollisionBlockScan", IR_PROFILER_COLOR_UPDATE);
+            const IREntity::EntityId selfEntity = entities[i];
+            const C_WorldTransform &selfTransform = transforms[i];
+            const C_ColliderIso3DAABB &selfCollider = colliders[i];
+            const C_CollisionLayer &selfLayer = layers[i];
+            const vec3 selfDisplacement =
+                detail::sweepDisplacement(selfTransform, events[i], selfHasVelocity);
+
+            vec3 selfMin(0.0f);
+            vec3 selfMax(0.0f);
+            vec3 otherMin(0.0f);
+            vec3 otherMax(0.0f);
+            for (auto *otherNode : allColliderNodes) {
+                auto &otherEntities = otherNode->entities_;
+                auto &otherTransforms = IREntity::getComponentData<C_WorldTransform>(otherNode);
+                auto &otherColliders = IREntity::getComponentData<C_ColliderIso3DAABB>(otherNode);
+                auto &otherLayers = IREntity::getComponentData<C_CollisionLayer>(otherNode);
+                auto &otherEvents = IREntity::getComponentData<C_ContactEvent>(otherNode);
+                const bool otherHasVelocity = otherNode->type_.contains(velocityType);
+
+                for (int j = 0; j < otherNode->length_; ++j) {
+                    if (otherEntities[j] == selfEntity) {
+                        continue;
+                    }
+                    const C_CollisionLayer &otherLayer = otherLayers[j];
+                    if (!selfLayer.canCollideWith(otherLayer) ||
+                        !otherLayer.canCollideWith(selfLayer)) {
+                        continue;
+                    }
+
+                    const C_WorldTransform &otherTransform = otherTransforms[j];
+                    const C_ColliderIso3DAABB &otherCollider = otherColliders[j];
+                    const vec3 motion =
+                        selfDisplacement -
+                        detail::sweepDisplacement(otherTransform, otherEvents[j], otherHasVelocity);
+                    if (!detail::broadPhaseIsoDepthSwept(
+                            selfTransform,
+                            selfCollider,
+                            otherTransform,
+                            otherCollider,
+                            motion
+                        )) {
+                        continue;
+                    }
+                    const SweptAabbHit hit = detail::narrowPhaseAabbSweptHit(
+                        selfTransform,
+                        selfCollider,
+                        otherTransform,
+                        otherCollider,
+                        motion,
+                        selfMin,
+                        selfMax,
+                        otherMin,
+                        otherMax
+                    );
+                    if (!hit.hit_) {
+                        continue;
+                    }
+                    buffer_->records_.push_back(
+                        ContactRecord{
+                            selfEntity,
+                            otherEntities[j],
+                            hit.fraction_ - 1.0f,
+                            hit.axis_,
+                            hit.sign_,
+                            selfLayer.layer_,
+                            otherLayer.layer_
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    void endTick() {
+        auto &records = buffer_->records_;
+        std::sort(
+            records.begin(),
+            records.end(),
+            [](const ContactRecord &a, const ContactRecord &b) {
+                if (a.self_ != b.self_) {
+                    return a.self_ < b.self_;
+                }
+                if (a.time_ != b.time_) {
+                    return a.time_ < b.time_;
+                }
+                return a.other_ < b.other_;
+            }
+        );
+
+        for (std::size_t first = 0; first < records.size();) {
+            std::size_t end = first + 1;
+            while (end < records.size() && records[end].self_ == records[first].self_) {
+                ++end;
+            }
+            C_ContactEvent &event = IREntity::getComponent<C_ContactEvent>(records[first].self_);
+            detail::markContact(
+                event,
+                records[first].other_,
+                detail::contactNormal(records[first].axis_, records[first].sign_)
+            );
+            event.first_ = first;
+            event.count_ = end - first;
+            event.tick_ = buffer_->tick_;
+            event.time_ = records[first].time_;
+            first = end;
+        }
+
+        auto colliderNodes = IREntity::queryArchetypeNodesSimple(
+            IREntity::getArchetype<
+                C_WorldTransform,
+                C_ColliderIso3DAABB,
+                C_CollisionLayer,
+                C_ContactEvent>()
+        );
+        for (auto *node : colliderNodes) {
+            auto &transforms = IREntity::getComponentData<C_WorldTransform>(node);
+            auto &events = IREntity::getComponentData<C_ContactEvent>(node);
+            for (int i = 0; i < node->length_; ++i) {
+                events[i].previousTranslation_ = transforms[i].translation_;
+                events[i].hasPreviousTranslation_ = true;
+            }
+        }
+    }
+
     static SystemId create() {
-        return createSystem<
+        IREntity::singletonEntity<C_ContactBuffer>();
+        return registerSystem<
+            COLLISION_NOTE_PLATFORM,
             const C_WorldTransform,
             C_ColliderIso3DAABB,
             C_CollisionLayer,
-            C_ContactEvent>(
-            "CollisionNotePlatform",
-            [](const Archetype &selfArchetype,
-               std::vector<IREntity::EntityId> &entities,
-               std::vector<C_WorldTransform> &transforms,
-               std::vector<C_ColliderIso3DAABB> &colliders,
-               std::vector<C_CollisionLayer> &layers,
-               std::vector<C_ContactEvent> &events) {
-                IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
-
-                // Opt-in batched overlap-pair emission. The singleton
-                // exists only when a creation registered
-                // DISPATCH_LUA_OVERLAP, so existing C_ContactEvent-only
-                // users keep the fast first-contact break path (nullptr).
-                auto *overlapBatch = IREntity::singletonOrNull<C_OverlapContactBatch>();
-                const bool emitPairs = overlapBatch != nullptr;
-
-                auto allColliderNodes = IREntity::queryArchetypeNodesSimple(
-                    IREntity::getArchetype<
-                        C_WorldTransform,
-                        C_ColliderIso3DAABB,
-                        C_CollisionLayer,
-                        C_ContactEvent>()
-                );
-
-                const IREntity::ComponentId velocityType =
-                    IREntity::getComponentType<C_Velocity3D>();
-                const bool selfHasVelocity = selfArchetype.contains(velocityType);
-
-                for (int i = 0; i < static_cast<int>(entities.size()); i++) {
-                    IR_PROFILE_BLOCK("CollisionBlockScan", IR_PROFILER_COLOR_UPDATE);
-                    auto &selfEntity = entities[i];
-                    auto &selfTransform = transforms[i];
-                    auto &selfCollider = colliders[i];
-                    auto &selfLayer = layers[i];
-                    auto &selfEvent = events[i];
-
-                    bool foundAnyContact = false;
-                    const vec3 selfDisplacement =
-                        detail::sweepDisplacement(selfTransform, selfEvent, selfHasVelocity);
-
-                    vec3 blockMin(0.0f);
-                    vec3 blockMax(0.0f);
-                    vec3 platformMin(0.0f);
-                    vec3 platformMax(0.0f);
-
-                    for (auto *otherNode : allColliderNodes) {
-                        auto &otherEntities = otherNode->entities_;
-                        auto &otherTransforms =
-                            IREntity::getComponentData<C_WorldTransform>(otherNode);
-                        auto &otherColliders =
-                            IREntity::getComponentData<C_ColliderIso3DAABB>(otherNode);
-                        auto &otherLayers = IREntity::getComponentData<C_CollisionLayer>(otherNode);
-                        auto &otherEvents = IREntity::getComponentData<C_ContactEvent>(otherNode);
-                        const bool otherHasVelocity = otherNode->type_.contains(velocityType);
-
-                        for (int j = 0; j < otherNode->length_; j++) {
-                            if (otherEntities[j] == selfEntity) {
-                                continue;
-                            }
-                            auto &otherLayer = otherLayers[j];
-                            if (!selfLayer.canCollideWith(otherLayer) ||
-                                !otherLayer.canCollideWith(selfLayer)) {
-                                continue;
-                            }
-
-                            auto &otherTransform = otherTransforms[j];
-                            auto &otherCollider = otherColliders[j];
-
-                            const vec3 motion = selfDisplacement - detail::sweepDisplacement(
-                                                                       otherTransform,
-                                                                       otherEvents[j],
-                                                                       otherHasVelocity
-                                                                   );
-
-                            if (!detail::broadPhaseIsoDepthSwept(
-                                    selfTransform,
-                                    selfCollider,
-                                    otherTransform,
-                                    otherCollider,
-                                    motion
-                                )) {
-                                continue;
-                            }
-
-                            if (!detail::narrowPhaseAabbSwept(
-                                    selfTransform,
-                                    selfCollider,
-                                    otherTransform,
-                                    otherCollider,
-                                    motion,
-                                    blockMin,
-                                    blockMax,
-                                    platformMin,
-                                    platformMax
-                                )) {
-                                continue;
-                            }
-
-                            // C_ContactEvent keeps its single-contact-per-entity
-                            // semantics: mark only the first overlap, so existing
-                            // consumers (spring/midi/glow) are byte-identical on
-                            // both the emit and non-emit paths.
-                            if (!foundAnyContact) {
-                                foundAnyContact = true;
-                                detail::markContact(
-                                    selfEvent,
-                                    otherEntities[j],
-                                    vec3(0.0f, 0.0f, 1.0f)
-                                );
-                                detail::markContact(
-                                    otherEvents[j],
-                                    selfEntity,
-                                    vec3(0.0f, 0.0f, -1.0f)
-                                );
-                            }
-
-                            if (emitPairs) {
-                                // Emit each pair once (canonical self < other);
-                                // both layers are stamped so the dispatcher never
-                                // reaches the foreign entity. Keep scanning —
-                                // pair-level enter/exit needs ALL overlaps, not
-                                // just the first. The vector is cleared (not
-                                // freed) by the dispatcher each frame, so after
-                                // warmup this push_back reuses capacity and never
-                                // reallocates.
-                                if (selfEntity < otherEntities[j]) {
-                                    overlapBatch->pairs_.push_back(
-                                        ContactPair{
-                                            selfEntity,
-                                            otherEntities[j],
-                                            selfLayer.layer_,
-                                            otherLayer.layer_,
-                                            vec3(0.0f, 0.0f, 1.0f)
-                                        }
-                                    );
-                                }
-                                continue;
-                            }
-                            break;
-                        }
-                        if (!emitPairs && foundAnyContact) {
-                            break;
-                        }
-                    }
-                }
-            },
-            nullptr,
-            // Every pair reads both colliders' previous translations, so
-            // they advance only after the whole tick.
-            []() {
-                auto colliderNodes = IREntity::queryArchetypeNodesSimple(
-                    IREntity::getArchetype<
-                        C_WorldTransform,
-                        C_ColliderIso3DAABB,
-                        C_CollisionLayer,
-                        C_ContactEvent>()
-                );
-                for (auto *node : colliderNodes) {
-                    auto &transforms = IREntity::getComponentData<C_WorldTransform>(node);
-                    auto &events = IREntity::getComponentData<C_ContactEvent>(node);
-                    for (int i = 0; i < node->length_; i++) {
-                        events[i].previousTranslation_ = transforms[i].translation_;
-                        events[i].hasPreviousTranslation_ = true;
-                    }
-                }
-            }
-        );
+            C_ContactEvent>("CollisionNotePlatform");
     }
 };
 
