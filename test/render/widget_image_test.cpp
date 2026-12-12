@@ -128,7 +128,8 @@ TEST(ImageDataLoad, MissingFileReportsThePath) {
 class WidgetImageTest : public testing::Test {
   protected:
     void SetUp() override {
-        m_pngPath = testing::TempDir() + "widget_image_test_4x2.png";
+        m_pngPath = testing::TempDir() + "widget_image_test_4x2_" +
+                    testing::UnitTest::GetInstance()->current_test_info()->name() + ".png";
         std::vector<std::uint8_t> rgba = solidImage(ivec2(4, 2), Color{10, 200, 30, 255});
         IRRender::writePNG(m_pngPath.c_str(), 4, 2, 4, rgba.data());
     }

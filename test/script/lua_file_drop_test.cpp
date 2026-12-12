@@ -26,7 +26,11 @@ namespace fs = std::filesystem;
 // what a user could drop: `dropped/a.txt`, `dropped/sub/b.txt`, `beside/c.txt`.
 struct DropTree {
     DropTree()
-        : base_{fs::weakly_canonical(fs::path(testing::TempDir()) / "lua_file_drop")} {
+        : base_{fs::weakly_canonical(
+              fs::path(testing::TempDir()) /
+              ("lua_file_drop_" +
+               std::string{testing::UnitTest::GetInstance()->current_test_info()->name()})
+          )} {
         fs::remove_all(base_);
         fs::create_directories(base_ / "root");
         fs::create_directories(base_ / "dropped" / "sub");
