@@ -170,8 +170,15 @@ class Collector {
   private:
     // The extent of `run` as the renderers queue it; empty when it draws nothing.
     GuiRect runExtent(const IRPrefab::WidgetText::TextRun &run) {
-        if (IRPrefab::Text::isNative(run.spec_)) {
-            return nativeExtent(run.text_, run.pos_, run.spec_, run.alignH_, run.alignV_, run.box_);
+        if (IRPrefab::Text::isNative(*run.spec_)) {
+            return nativeExtent(
+                run.text_,
+                run.pos_,
+                *run.spec_,
+                run.alignH_,
+                run.alignV_,
+                run.box_
+            );
         }
         m_scratch.clear();
         IRPrefab::WidgetText::queue(m_scratch, run, m_canvasSize, IRMath::Color{});

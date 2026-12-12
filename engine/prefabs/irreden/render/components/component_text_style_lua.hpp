@@ -44,6 +44,28 @@ template <> inline void bindLuaType<IRComponents::C_TextStyle>(LuaScript &luaScr
             style.textSize_ = textSizeFromLua(value, "C_TextStyle.textSize");
         }
     );
+    // A font from IRText.loadFont / IRText.builtin, or nil for the lattice set
+    // `textSize` names; the setter raises on anything else.
+    type["font"] = sol::property(
+        [](const C_TextStyle &style) -> sol::optional<lua_Integer> {
+            if (style.font_ == IRRender::kInvalidFontId) {
+                return sol::nullopt;
+            }
+            return static_cast<lua_Integer>(style.font_);
+        },
+        [](C_TextStyle &style, sol::object value) {
+            style.font_ = value.get_type() == sol::type::lua_nil
+                              ? IRRender::kInvalidFontId
+                              : fontFromLua(value, "C_TextStyle.font");
+        }
+    );
+    // The font's pixel size; the setter raises below 1.
+    type["sizePx"] = sol::property(
+        [](const C_TextStyle &style) { return style.sizePx_; },
+        [](C_TextStyle &style, sol::object value) {
+            style.sizePx_ = pixelSizeFromLua(value, "C_TextStyle.sizePx", "sizePx");
+        }
+    );
     // Voxel letters: voxelSize > 0 turns them on (0 = flat glyphs).
     type["voxelSize"] = sol::property(
         [](const C_TextStyle &style) { return style.voxel_.voxelSize_; },

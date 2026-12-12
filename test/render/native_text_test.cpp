@@ -4,6 +4,8 @@
 #include <irreden/render/text.hpp>
 #include <irreden/render/widget_text_layout.hpp>
 
+#include "common/allocation_counter.hpp"
+
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -230,6 +232,316 @@ TEST_F(NativeTextTest, ReplaceRejectsQueuedDirectAndFallbackReferencesUntilFrame
 
     IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
     EXPECT_NO_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 1, replacement));
+}
+
+// A prepared face keeps only its key: it resolves in the prepass, reads as
+// nothing once the queue resets or its font is replaced, and resolves again
+// against the replaced strikes at the next prepass.
+TEST_F(NativeTextTest, APreparedFaceResolvesEachTickAndKeepsOnlyItsKey) {
+    IRPrefab::Text::prepareFace(m_fonts, 1, 16);
+    IRPrefab::Text::prepareFace(m_fonts, 1, 16);
+    ASSERT_EQ(m_fonts.preparedFaces_.size(), 1u);
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 16), nullptr);
+
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const IRPrefab::Text::TextSpec *spec = IRPrefab::Text::preparedSpec(route, 1, 16);
+    ASSERT_NE(spec, nullptr);
+    EXPECT_TRUE(IRPrefab::Text::isNative(*spec));
+    EXPECT_EQ(spec->font_, 1u);
+    EXPECT_EQ(spec->sizePx_, 16);
+    EXPECT_EQ(spec->native_.strike_->pixelSize_, 16);
+    ASSERT_EQ(spec->native_.chain_.size(), 1u);
+    EXPECT_EQ(spec->native_.chain_.front().strike_, spec->native_.strike_);
+    EXPECT_EQ(spec->native_.queue_, m_queue);
+    EXPECT_NE(m_fonts.atlas_.find({spec->native_.strikeId_, U'A'}), nullptr);
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(IRPrefab::Text::TextSpec{}, 1, 16), nullptr);
+
+    // An unprepared face is no lookup hit; the lookup uploads nothing and
+    // leaves the face table alone, only requesting the face for the prepass.
+    const IRRender::FontStrike *unprepared =
+        IRPrefab::Text::strike(m_fonts, 1, 24, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(unprepared, nullptr);
+    const std::uint32_t unpreparedId = unprepared->atlasId_;
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 24), nullptr);
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 24), nullptr);
+    EXPECT_EQ(m_fonts.atlas_.find({unpreparedId, U'A'}), nullptr);
+    EXPECT_EQ(m_fonts.preparedFaces_.size(), 1u);
+    EXPECT_EQ(m_fonts.faceRequestCount_, 1u);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    EXPECT_EQ(m_fonts.faceRequestCount_, 0u);
+    EXPECT_EQ(m_fonts.preparedFaces_.size(), 2u);
+    EXPECT_NE(m_fonts.atlas_.find({unpreparedId, U'A'}), nullptr);
+    const IRPrefab::Text::TextSpec *pending = IRPrefab::Text::preparedSpec(route, 1, 24);
+    ASSERT_NE(pending, nullptr);
+    EXPECT_EQ(pending->native_.strikeId_, unpreparedId);
+
+    // A size the font has no strike at is prepared but never draws natively.
+    IRPrefab::Text::prepareFace(m_fonts, 1, 13);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 13), nullptr);
+
+    IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 16), nullptr);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    EXPECT_NE(IRPrefab::Text::preparedSpec(route, 1, 16), nullptr);
+
+    IRRender::FontFamily same = m_fonts.families_[0];
+    IRPrefab::Text::detail::replaceFont(m_fonts, 1, std::move(same));
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 16), nullptr);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const IRPrefab::Text::TextSpec *rebound = IRPrefab::Text::preparedSpec(route, 1, 16);
+    ASSERT_NE(rebound, nullptr);
+    const IRRender::FontStrike *reboundStrike = rebound->native_.strike_;
+    const auto &strikes = m_fonts.families_[0].strikes_;
+    EXPECT_TRUE(std::any_of(strikes.begin(), strikes.end(), [&](const auto &strike) {
+        return &strike == reboundStrike;
+    }));
+    EXPECT_EQ(reboundStrike->pixelSize_, 16);
+    EXPECT_NE(m_fonts.atlas_.find({rebound->native_.strikeId_, U'A'}), nullptr);
+}
+
+// A prepared face resolves its font's fallback chain, and replacing a fallback
+// font is seen by the faces that reach it through a fallback.
+TEST_F(NativeTextTest, APreparedFaceCarriesItsFallbackChainAcrossAFallbackReplace) {
+    const IRRender::FontStrike *base =
+        IRPrefab::Text::strike(m_fonts, 1, 12, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(base, nullptr);
+    const IRRender::FontId primary = IRPrefab::Text::detail::addFont(
+        m_fonts,
+        {.name_ = "primary", .strikes_ = {*base}, .fallbackFonts_ = {1}}
+    );
+    IRPrefab::Text::prepareFace(m_fonts, primary, 12);
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const IRPrefab::Text::TextSpec *spec = IRPrefab::Text::preparedSpec(route, primary, 12);
+    ASSERT_NE(spec, nullptr);
+    ASSERT_EQ(spec->native_.chain_.size(), 2u);
+    EXPECT_EQ(spec->native_.chain_[0].strike_, &m_fonts.families_[primary - 1].strikes_[0]);
+    EXPECT_EQ(spec->native_.chain_[1].strike_, base);
+
+    IRRender::FontFamily same = m_fonts.families_[0];
+    IRPrefab::Text::detail::replaceFont(m_fonts, 1, std::move(same));
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const IRRender::FontStrike *replaced =
+        IRPrefab::Text::strike(m_fonts, 1, 12, IRRender::FontWeight::REGULAR);
+    spec = IRPrefab::Text::preparedSpec(route, primary, 12);
+    ASSERT_NE(spec, nullptr);
+    ASSERT_EQ(spec->native_.chain_.size(), 2u);
+    EXPECT_EQ(spec->native_.chain_[1].strike_, replaced);
+    EXPECT_NE(m_fonts.atlas_.find({spec->native_.chain_[1].strikeId_, U'A'}), nullptr);
+}
+
+// A widget whose own font is an outline family with an Irreden Mono fallback,
+// under a theme drawn in another font, queues each glyph from the region of
+// the strike that supplied it: Proggy Clean for ASCII, Irreden Mono's 16 px
+// strike for U+2192.
+TEST_F(NativeTextTest, AWidgetOutlineFontQueuesEachGlyphFromItsSupplyingStrike) {
+    auto outline = IRRender::loadOutlineFont(
+        std::filesystem::path(IR_TEST_OUTLINE_FONT_DIR) / "ProggyClean.ttf"
+    );
+    ASSERT_TRUE(outline.has_value()) << outline.error();
+    const IRRender::FontId proggy = IRPrefab::Text::detail::addFont(
+        m_fonts,
+        {.name_ = "Proggy Clean", .fallbackFonts_ = {1}, .outline_ = std::move(*outline)}
+    );
+    IRComponents::C_WidgetLabel label;
+    label.text_ = "A\xe2\x86\x92";
+    label.font_ = {proggy, 19};
+    IRPrefab::Text::prepareFace(m_fonts, proggy, 19);
+
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Text::resolve({.font_ = 1, .sizePx_ = 12}, m_queue, &m_fonts);
+    ASSERT_TRUE(IRPrefab::Text::isNative(themeText));
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+
+    const IRPrefab::WidgetText::TextRun run =
+        IRPrefab::WidgetText::label(label, IRMath::ivec2(10, 20), themeText);
+    ASSERT_TRUE(IRPrefab::Text::isNative(*run.spec_));
+    EXPECT_EQ(run.spec_->font_, proggy);
+    EXPECT_EQ(run.spec_->sizePx_, 19);
+    std::vector<IRRender::GlyphDrawCommand> lattice;
+    IRPrefab::WidgetText::queue(lattice, run, m_queue->canvasSize_, IRMath::IRColors::kWhite);
+    EXPECT_TRUE(lattice.empty());
+    ASSERT_EQ(m_queue->instances_.size(), 2u);
+
+    const IRRender::FontStrike *proggyStrike =
+        IRPrefab::Text::strike(m_fonts, proggy, 19, IRRender::FontWeight::REGULAR);
+    const IRRender::FontStrike *mono16 =
+        IRPrefab::Text::strike(m_fonts, 1, 16, IRRender::FontWeight::REGULAR);
+    const IRRender::FontStrike *theme12 =
+        IRPrefab::Text::strike(m_fonts, 1, 12, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(proggyStrike, nullptr);
+    ASSERT_NE(mono16, nullptr);
+    ASSERT_NE(theme12, nullptr);
+    EXPECT_NE(proggyStrike->outline_, nullptr);
+    EXPECT_EQ(mono16->outline_, nullptr);
+
+    const auto expectRegion = [&](const IRComponents::ScreenTextInstance &instance,
+                                  std::uint32_t strikeId,
+                                  char32_t codepoint) {
+        const IRRender::GlyphAtlasRegion *region = m_fonts.atlas_.find({strikeId, codepoint});
+        ASSERT_NE(region, nullptr);
+        EXPECT_EQ(instance.atlasOrigin_, IRMath::ivec2(region->x_, region->y_));
+        EXPECT_EQ(instance.atlasSize_, IRMath::ivec2(region->width_, region->height_));
+        EXPECT_EQ(instance.page_, static_cast<std::uint32_t>(region->page_));
+    };
+    expectRegion(m_queue->instances_[0], proggyStrike->atlasId_, U'A');
+    expectRegion(m_queue->instances_[1], mono16->atlasId_, U'→');
+
+    const IRRender::GlyphAtlasRegion *themeA = m_fonts.atlas_.find({theme12->atlasId_, U'A'});
+    ASSERT_NE(themeA, nullptr);
+    EXPECT_FALSE(
+        m_queue->instances_[0].atlasOrigin_ == IRMath::ivec2(themeA->x_, themeA->y_) &&
+        m_queue->instances_[0].page_ == static_cast<std::uint32_t>(themeA->page_)
+    );
+}
+
+// The per-entity lookup allocates nothing, hit or miss, and a steady prepass
+// reuses the table's nodes and chain capacity.
+TEST_F(NativeTextTest, APreparedLookupAndASteadyPrepassAllocateNothing) {
+    const IRRender::FontStrike *base =
+        IRPrefab::Text::strike(m_fonts, 1, 12, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(base, nullptr);
+    const IRRender::FontId primary = IRPrefab::Text::detail::addFont(
+        m_fonts,
+        {.name_ = "primary", .strikes_ = {*base}, .fallbackFonts_ = {1}}
+    );
+    IRPrefab::Text::prepareFace(m_fonts, primary, 12);
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    ASSERT_NE(IRPrefab::Text::preparedSpec(route, primary, 12), nullptr);
+
+    const IRTest::AllocationCounter counter;
+    std::size_t hits = 0;
+    for (int i = 0; i < 1000; ++i) {
+        if (const IRPrefab::Text::TextSpec *spec =
+                IRPrefab::Text::preparedSpec(route, primary, 12)) {
+            hits += spec->native_.chain_.size();
+        }
+        EXPECT_EQ(IRPrefab::Text::preparedSpec(route, primary, 40), nullptr);
+    }
+    EXPECT_EQ(counter.allocations(), 0u);
+    EXPECT_EQ(hits, 2000u);
+
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    ASSERT_EQ(m_fonts.resolvedFaces_.size(), 2u);
+    // A new frame, so the prepass rebinds the whole table.
+    ++m_fonts.queueSerial_;
+    const IRTest::AllocationCounter steady;
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    EXPECT_EQ(steady.allocations(), 0u);
+    EXPECT_NE(IRPrefab::Text::preparedSpec(route, primary, 40), nullptr);
+}
+
+// The real widget layout path borrows a prepared fallback-chain face, and the
+// theme's own chain, rather than copying either: laying out a custom-font
+// label, or taking a widget spec from a native theme, allocates nothing.
+TEST_F(NativeTextTest, WidgetLayoutBorrowsItsFallbackChainSpec) {
+    const IRRender::FontStrike *base =
+        IRPrefab::Text::strike(m_fonts, 1, 12, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(base, nullptr);
+    const IRRender::FontId primary = IRPrefab::Text::detail::addFont(
+        m_fonts,
+        {.name_ = "primary", .strikes_ = {*base}, .fallbackFonts_ = {1}}
+    );
+    IRComponents::C_WidgetLabel label;
+    label.text_ = "label";
+    label.font_ = {primary, 12};
+    IRPrefab::Text::prepareFace(m_fonts, primary, 12);
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Text::resolve({.font_ = 1, .sizePx_ = 16}, m_queue, &m_fonts);
+    const IRPrefab::Text::TextSpec chainTheme =
+        IRPrefab::Text::resolve({.font_ = primary, .sizePx_ = 12}, m_queue, &m_fonts);
+    ASSERT_TRUE(IRPrefab::Text::isNative(themeText));
+    ASSERT_EQ(chainTheme.native_.chain_.size(), 2u);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const IRPrefab::Text::TextSpec *face = IRPrefab::Text::preparedSpec(themeText, primary, 12);
+    ASSERT_NE(face, nullptr);
+    ASSERT_EQ(face->native_.chain_.size(), 2u);
+
+    const IRTest::AllocationCounter counter;
+    std::size_t borrowed = 0;
+    for (int i = 0; i < 1000; ++i) {
+        const IRPrefab::WidgetText::TextRun run =
+            IRPrefab::WidgetText::label(label, IRMath::ivec2(10, 20), themeText);
+        borrowed += run.spec_ == face ? 1 : 0;
+        borrowed +=
+            &IRPrefab::Widget::detail::widgetTextSpec(chainTheme, IRRender::TextSize::LARGE) ==
+                    &chainTheme
+                ? 1
+                : 0;
+    }
+    EXPECT_EQ(counter.allocations(), 0u);
+    EXPECT_EQ(borrowed, 2000u);
+}
+
+// Every widget system's `beginTick` runs the prepass, but within one frame
+// only the first binds the whole table; later ones bind only faces prepared
+// since, and the next frame binds it all again.
+TEST_F(NativeTextTest, RepeatedPrepassesInOneFrameBindTheTableOnce) {
+    IRPrefab::Text::prepareFace(m_fonts, 1, 16);
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    // A rebind rewrites the route fields `bindNative` sets; mark one to see it.
+    IRPrefab::Text::TextSpec &bound =
+        m_fonts.resolvedFaces_.at(IRPrefab::Text::detail::faceKey(1, 16));
+    bound.native_.texelPxX_ = -1.0f;
+    for (int system = 0; system < 8; ++system) {
+        IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    }
+    EXPECT_EQ(bound.native_.texelPxX_, -1.0f);
+
+    // A face a lookup requested mid-frame, or a builder prepared, binds at the
+    // frame's next prepass without rebinding the rest.
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 24), nullptr);
+    IRPrefab::Text::prepareFace(m_fonts, 1, 12);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const IRPrefab::Text::TextSpec *requested = IRPrefab::Text::preparedSpec(route, 1, 24);
+    const IRPrefab::Text::TextSpec *built = IRPrefab::Text::preparedSpec(route, 1, 12);
+    ASSERT_NE(requested, nullptr);
+    ASSERT_NE(built, nullptr);
+    EXPECT_EQ(requested->native_.strike_->pixelSize_, 24);
+    EXPECT_EQ(built->native_.strike_->pixelSize_, 12);
+    EXPECT_EQ(bound.native_.texelPxX_, -1.0f);
+
+    IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    EXPECT_EQ(bound.native_.texelPxX_, m_queue->texelScreenPx_.x);
+}
+
+// The per-entity lookup of faces nothing prepared, at any number of sizes,
+// neither grows nor rehashes the face tables, uploads nothing, and notes at
+// most `kMaxFaceRequests` faces for the prepass.
+TEST_F(NativeTextTest, AnUnpreparedLookupNeverGrowsTheFaceTable) {
+    IRPrefab::Text::prepareFace(m_fonts, 1, 16);
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const std::size_t faces = m_fonts.preparedFaces_.size();
+    const std::size_t buckets = m_fonts.preparedFaces_.bucket_count();
+    const std::size_t resolvedBuckets = m_fonts.resolvedFaces_.bucket_count();
+    const std::size_t atlasPages = m_fonts.atlas_.pageCount();
+    const IRRender::FontStrike *unprepared =
+        IRPrefab::Text::strike(m_fonts, 1, 24, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(unprepared, nullptr);
+    const std::uint32_t unpreparedId = unprepared->atlasId_;
+
+    for (int sizePx = 1; sizePx <= 1000; ++sizePx) {
+        if (sizePx != 16) {
+            EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, sizePx), nullptr);
+        }
+    }
+    EXPECT_EQ(m_fonts.preparedFaces_.size(), faces);
+    EXPECT_EQ(m_fonts.preparedFaces_.bucket_count(), buckets);
+    EXPECT_EQ(m_fonts.resolvedFaces_.size(), faces);
+    EXPECT_EQ(m_fonts.resolvedFaces_.bucket_count(), resolvedBuckets);
+    EXPECT_EQ(m_fonts.atlas_.pageCount(), atlasPages);
+    EXPECT_EQ(m_fonts.atlas_.find({unpreparedId, U'A'}), nullptr);
+    EXPECT_EQ(m_fonts.faceRequestCount_, IRComponents::kMaxFaceRequests);
+
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    EXPECT_EQ(m_fonts.preparedFaces_.size(), faces + IRComponents::kMaxFaceRequests);
+    EXPECT_EQ(m_fonts.faceRequestCount_, 0u);
 }
 
 TEST_F(NativeTextTest, ReplaceRejectsUnknownFontAndChangedStrikeCount) {
@@ -497,18 +809,19 @@ TEST_F(NativeTextTest, TextInputCaretSitsInTheTexelHoldingTheAdvanceSum) {
     input.text_ = "abc";
     input.cursorPos_ = 3;
     const IRPrefab::Widget::WidgetTheme theme;
+    const IRPrefab::Text::TextSpec themeText = resolved();
     const auto viewport =
-        IRPrefab::WidgetText::textInputViewport(widget, input, {10, 10}, theme, resolved());
+        IRPrefab::WidgetText::textInputViewport(widget, input, {10, 10}, theme, themeText);
     // Three 6 px advances end at 18 px, inside texel 4 of a 4 px texel.
     EXPECT_EQ(viewport.cursor_.pos_.x - viewport.text_.pos_.x, 4);
-    EXPECT_TRUE(IRPrefab::Text::isNative(viewport.text_.spec_));
+    EXPECT_TRUE(IRPrefab::Text::isNative(*viewport.text_.spec_));
     // A label run carries the resolved spec; the default theme stays lattice.
     IRComponents::C_WidgetLabel label;
     label.text_ = "abc";
     EXPECT_TRUE(
-        IRPrefab::Text::isNative(IRPrefab::WidgetText::label(label, {0, 0}, resolved()).spec_)
+        IRPrefab::Text::isNative(*IRPrefab::WidgetText::label(label, {0, 0}, themeText).spec_)
     );
-    EXPECT_FALSE(IRPrefab::Text::isNative(IRPrefab::WidgetText::label(label, {0, 0}).spec_));
+    EXPECT_FALSE(IRPrefab::Text::isNative(*IRPrefab::WidgetText::label(label, {0, 0}).spec_));
 }
 
 } // namespace

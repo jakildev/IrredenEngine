@@ -447,22 +447,24 @@ IR_SAVE_OPT_OUT(IRComponents::C_ScreenSpaceMarker)
 // Version 1 was the raw struct image, before the layout-audit cover flag.
 // Version 3 adds authored visibility.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_Widget, 3)
-// Version 2 of each text-bearing widget appends the glyph-set size; a version 1
-// row reads back through its SaveMigration as LARGE.
-IR_SAVE_OPT_IN(IRComponents::C_WidgetButton, 2)
-IR_SAVE_OPT_IN(IRComponents::C_WidgetCheckbox, 2)
+// Version 2 of each text-bearing widget appends the glyph-set size and the next
+// version the widget's own font (`WidgetFont`); older rows read back through
+// their SaveMigration as LARGE in the theme's font.
+IR_SAVE_OPT_IN(IRComponents::C_WidgetButton, 3)
+IR_SAVE_OPT_IN(IRComponents::C_WidgetCheckbox, 3)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetColorSwatch, 1)
-// Version 3 appends the authored visible-row cap; versions 1 and 2 read back
-// through the render serializer's migrations with the cap at 0 (the default).
-IR_SAVE_OPT_IN(IRComponents::C_WidgetDropdown, 3)
+// Version 3 appends the authored visible-row cap and version 4 the widget's
+// font; older rows read back through the render serializer's migrations with
+// the cap at 0 (the default) in the theme's font.
+IR_SAVE_OPT_IN(IRComponents::C_WidgetDropdown, 4)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetImage, 1)
-IR_SAVE_OPT_IN(IRComponents::C_WidgetLabel, 2)
-IR_SAVE_OPT_IN(IRComponents::C_WidgetList, 2)
-IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetNumberField, 2)
+IR_SAVE_OPT_IN(IRComponents::C_WidgetLabel, 3)
+IR_SAVE_OPT_IN(IRComponents::C_WidgetList, 3)
+IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetNumberField, 3)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetPanel, 1)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetRadio, 1)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetScroll, 1)
-IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetSlider, 3)
+IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetSlider, 4)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetTextInput, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetState, 2)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetHotkey, 1)

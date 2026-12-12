@@ -46,9 +46,13 @@
 // The dispatcher passes the widget's EntityId as each callback's only
 // argument.
 //
-// `size` is an `IRText.Size` value (absent or nil = LARGE) choosing the
-// widget's glyph set; makeSlider / makeCheckbox / makeDropdown / makeList take
-// it last too. A bad size raises before the widget exists.
+// `size` is a text spec (`lua_text_bindings.hpp`): an `IRText.Size` value
+// (absent or nil = LARGE) choosing the widget's glyph set, or a font spec.
+// makeSlider / makeCheckbox / makeDropdown / makeList take it last too. A bad
+// spec raises before the widget exists. A font spec's face draws the
+// widget's text while the screen text route is live; otherwise, and for an
+// `IRText.Size`, the widget follows the default font (`IRText.setDefault`, the
+// `gui_font` config key) when one is set and its lattice set when none is.
 //
 // The optional arguments ahead of `size` that bind as Lua references
 // (`color`, `onClick`) are plain `sol::object`s: a nil `sol::optional` of a
@@ -92,6 +96,18 @@
 #include <vector>
 
 namespace IRScript::detail {
+
+// A widget's text spec: the lattice set it names (a font spec's is LARGE) and
+// the font a font spec names (none for an `IRText.Size`, so the theme's).
+struct LuaWidgetText {
+    IRRender::TextSize size_ = IRRender::TextSize::LARGE;
+    IRComponents::WidgetFont font_{};
+};
+
+inline LuaWidgetText widgetTextFromLua(const sol::object &value, const char *caller) {
+    const IRPrefab::Text::TextSpec spec = textSpecFromLua(value, caller);
+    return {spec.size_, {spec.font_, spec.sizePx_}};
+}
 
 inline constexpr std::array<std::string_view, 3> kSliderOptionKeys{
     "default",
@@ -271,18 +287,23 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
 
     gui["makeLabel"] =
         [](int x, int y, std::string text, sol::object color, sol::object size) -> lua_Integer {
-        const IRRender::TextSize textSize = textSizeFromLua(size, "IRGui.makeLabel");
+        const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.makeLabel");
         const IRMath::Color resolved =
             color.valid() ? colorFromLua(color) : IRMath::Color{0, 0, 0, 0};
-        const IREntity::EntityId id =
-            IRPrefab::Widget::makeLabel(IRMath::ivec2(x, y), std::move(text), resolved, textSize);
+        const IREntity::EntityId id = IRPrefab::Widget::makeLabel(
+            IRMath::ivec2(x, y),
+            std::move(text),
+            resolved,
+            widgetText.size_,
+            widgetText.font_
+        );
         return static_cast<lua_Integer>(id);
     };
 
     gui["makeButton"] =
         [](int x, int y, int w, int h, std::string label, sol::object onClick, sol::object size)
         -> lua_Integer {
-        const IRRender::TextSize textSize = textSizeFromLua(size, "IRGui.makeButton");
+        const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.makeButton");
         if (onClick.valid() && onClick.get_type() != sol::type::function) {
             throw sol::error{"IRGui.makeButton: onClick must be a function"};
         }
@@ -290,7 +311,8 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
             IRMath::ivec2(x, y),
             IRMath::ivec2(w, h),
             std::move(label),
-            textSize
+            widgetText.size_,
+            widgetText.font_
         );
         if (onClick.valid()) {
             resolveWidgetDispatch("IRGui.makeButton(onClick)")
@@ -408,9 +430,17 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
         return IRPrefab::Widget::wasClicked(static_cast<IREntity::EntityId>(id));
     };
 
+    // A font spec steps by its own face while it draws natively, as a widget
+    // built with it draws; anything else steps by its lattice set.
     gui["glyphStep"] = [](sol::object size) {
-        const IRPrefab::Text::TextSpec spec =
-            IRPrefab::Widget::detail::widgetTextSpec(textSizeFromLua(size, "IRGui.glyphStep"));
+        const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.glyphStep");
+        IRPrefab::Text::TextSpec spec = IRPrefab::Widget::detail::widgetTextSpec();
+        spec.font_ = widgetText.font_.font_;
+        spec.sizePx_ = widgetText.font_.sizePx_;
+        spec = IRPrefab::Text::resolve(spec);
+        if (!IRPrefab::Text::isNative(spec)) {
+            spec = IRPrefab::Widget::detail::widgetTextSpec(spec, widgetText.size_);
+        }
         return std::make_tuple(IRPrefab::Text::advance(spec), IRPrefab::Text::lineHeight(spec));
     };
 
@@ -434,7 +464,7 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
         if (!(minValue < maxValue)) {
             throw sol::error{"IRGui.makeSlider: min must be below max"};
         }
-        const IRRender::TextSize textSize = textSizeFromLua(size, "IRGui.makeSlider");
+        const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.makeSlider");
         IRPrefab::Widget::SliderOptions sliderOptions;
         if (options.has_value()) {
             const sol::table &opts = options.value();
@@ -488,8 +518,9 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
             minValue,
             maxValue,
             IRMath::clamp(value, minValue, maxValue),
-            textSize,
-            sliderOptions
+            widgetText.size_,
+            sliderOptions,
+            widgetText.font_
         ));
     };
     gui["sliderValue"] = [](lua_Integer id) -> float {
@@ -508,13 +539,14 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
                              std::string label,
                              sol::optional<bool> checked,
                              sol::object size) -> lua_Integer {
-        const IRRender::TextSize textSize = textSizeFromLua(size, "IRGui.makeCheckbox");
+        const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.makeCheckbox");
         return static_cast<lua_Integer>(IRPrefab::Widget::makeCheckbox(
             IRMath::ivec2(x, y),
             IRMath::ivec2(w, h),
             std::move(label),
             checked.value_or(false),
-            textSize
+            widgetText.size_,
+            widgetText.font_
         ));
     };
     gui["checkboxState"] = [](lua_Integer id) -> bool {
@@ -630,14 +662,15 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
                              sol::object size) -> lua_Integer {
         // Parsed before the entity exists, so a malformed list creates nothing.
         std::vector<std::string> parsedItems = stringList(items, "IRGui.makeDropdown");
-        const IRRender::TextSize textSize = textSizeFromLua(size, "IRGui.makeDropdown");
+        const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.makeDropdown");
         const IREntity::EntityId widget = IRPrefab::Widget::makeDropdown(
             IRMath::ivec2(x, y),
             IRMath::ivec2(w, h),
             {},
             -1,
             itemHeight.value_or(h),
-            textSize
+            widgetText.size_,
+            widgetText.font_
         );
         IRPrefab::Widget::setDropdownItems(
             widget,
@@ -720,14 +753,15 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
                          sol::object size) -> lua_Integer {
         // Parsed before the entity exists, so a malformed call creates nothing.
         std::vector<std::string> parsedItems = stringList(items, "IRGui.makeList");
-        const IRRender::TextSize textSize = textSizeFromLua(size, "IRGui.makeList");
+        const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.makeList");
         const IREntity::EntityId widget = IRPrefab::Widget::makeList(
             IRMath::ivec2(x, y),
             IRMath::ivec2(w, h),
             std::move(parsedItems),
             -1,
             IRComponents::C_WidgetList{}.itemHeight_,
-            textSize
+            widgetText.size_,
+            widgetText.font_
         );
         IRPrefab::Widget::setListSelectedIndex(widget, selected.value_or(0) - 1);
         return static_cast<lua_Integer>(widget);
@@ -881,7 +915,7 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
                 throw sol::error{"IRGui.makeNumberField: step must be above zero"};
             }
         }
-        const IRRender::TextSize textSize = textSizeFromLua(size, kCaller);
+        const LuaWidgetText widgetText = widgetTextFromLua(size, kCaller);
         return static_cast<lua_Integer>(IRPrefab::Widget::makeNumberField(
             IRMath::ivec2(x, y),
             IRMath::ivec2(w, h),
@@ -889,7 +923,8 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
             resolvedMin,
             resolvedMax,
             resolvedStep,
-            textSize
+            widgetText.size_,
+            widgetText.font_
         ));
     };
     gui["numberFieldValue"] = [](lua_Integer id) -> float {
