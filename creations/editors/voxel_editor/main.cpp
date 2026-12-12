@@ -10,6 +10,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/ir_video.hpp>
+#include <irreden/utility/file_utils.hpp>
 
 // Components
 #include <irreden/common/components/component_auto_spin.hpp>

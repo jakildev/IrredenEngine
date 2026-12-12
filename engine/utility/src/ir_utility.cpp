@@ -2,13 +2,17 @@
 #include <irreden/ir_profile.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -68,16 +72,28 @@ std::string readFileAsString(const std::string &filepath) {
 }
 
 std::optional<std::string> readFile(const std::filesystem::path &path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+#ifdef _WIN32
+    std::FILE *fileHandle = _wfopen(path.c_str(), L"rb");
+#else
+    std::FILE *fileHandle = std::fopen(path.c_str(), "rb");
+#endif
+    if (fileHandle == nullptr) {
         return std::nullopt;
     }
-    std::stringstream stream;
-    stream << file.rdbuf();
-    if (file.bad()) {
-        return std::nullopt;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(fileHandle, &std::fclose);
+
+    std::string contents;
+    std::array<char, 8192> buffer{};
+    while (true) {
+        const std::size_t bytesRead = std::fread(buffer.data(), 1, buffer.size(), file.get());
+        contents.append(buffer.data(), bytesRead);
+        if (bytesRead == buffer.size()) {
+            continue;
+        }
+
+        const bool failed = std::ferror(file.get()) != 0;
+        return failed ? std::nullopt : std::optional<std::string>{std::move(contents)};
     }
-    return stream.str();
 }
 
 std::string

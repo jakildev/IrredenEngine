@@ -122,6 +122,16 @@ TEST(ReadFileTest, ReturnsNulloptForMissingFile) {
     EXPECT_FALSE(IRUtility::readFile(path).has_value());
 }
 
+TEST(ReadFileTest, ReturnsNulloptForDirectory) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "ir_utility_test_directory";
+    std::filesystem::remove_all(path);
+    std::filesystem::create_directory(path);
+
+    EXPECT_FALSE(IRUtility::readFile(path).has_value());
+    std::filesystem::remove(path);
+}
+
 TEST(ReadFileTest, ReadsBinaryBytesUnchanged) {
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / "ir_utility_test_binary_file";
