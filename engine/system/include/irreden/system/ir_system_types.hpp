@@ -84,7 +84,6 @@ enum SystemName {
     SCENE_APPLY,
 
     // Update systems
-    SCREEN_VIEW,
     VELOCITY_3D,
     ACCELERATION_3D,
     GRAVITY_3D,
@@ -140,7 +139,6 @@ enum SystemName {
     VOXEL_SET_RESHAPER,
     VOXEL_POOL,
     LIFETIME,
-    VIDEO_ENCODER,
     MIDI_SEQUENCE_OUT,
     PARTICLE_SPAWNER,
     RHYTHMIC_LAUNCH,
