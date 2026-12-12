@@ -212,7 +212,7 @@ Combining either flag with `--stationary` is an argument error (exit 2) rather
 than a silently ignored assertion — `--stationary` has its own verdict and
 output path, and that path stays byte-identical for its one stdout consumer,
 `scripts/pivot-verify.py`. Semantics are pinned by
-[`test/tools/jitter_probe_excursion_test.sh`](../../test/tools/jitter_probe_excursion_test.sh)
+[`scripts/fleet/tests/test_jitter_probe_excursion.sh`](../../scripts/fleet/tests/test_jitter_probe_excursion.sh)
 against synthetic fixtures, so they do not drift with the render tree.
 
 **Picking a bar is per-probe, and the bar only means something on a probe whose

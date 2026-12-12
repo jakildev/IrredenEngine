@@ -13,7 +13,7 @@ Cross-cutting validators, which most tasks run:
 | Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` | CI builds it; runs are authoring-time |
 | Whitespace | no whitespace error on a line the PR adds | `git diff --check origin/<base>...HEAD` | whitespace.yml on every pull request; a required check |
 | No plan files | no committed plan files or PR screenshot files | none local | no-plan-files.yml on every pull request; a required check |
-| Fleet tool tests | fleet scripts and workflows, hermetically | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` | fleet-tests.yml on `scripts/**` |
+| Fleet tool tests | fleet scripts/workflows and shell-suite reachability, hermetically | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` | fleet-tests.yml on `scripts/**` and `test/**/*_test.sh` |
 | Positive control | a new fleet suite would have failed before its fix | `fleet-positive-control <test-file> <pre-fix-ref>` | none (authoring-time) |
 | Fleet-test subjects | every out-of-tree file a fleet suite tests is registered in `OUT_OF_TREE_SUBJECTS` and in both `fleet-tests.yml` `paths:` blocks | `python3 scripts/fleet/fleet_test_subjects.py` | fleet-tests.yml |
 | Header conventions | globals/namespaces, Metal/GLSL registries, resolved `<irreden/...>` includes, standalone prefab headers | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake`; `fleet-build --target prefab-header-compile` | header-checks.yml; engine-tests.yml |

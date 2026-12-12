@@ -31,6 +31,7 @@ jobs:
           filters: |
             covered:
               - 'scripts/**'
+              - 'test/**/*_test.sh'
               - '.codex/**'
               - '.claude/rules/**'
               - '.claude/commands/**'
@@ -68,8 +69,11 @@ jobs:
               - 'engine/audio/CMakeLists.txt'
               - 'engine/audio/patches/**'
               - 'engine/tools/bin/ir-perf-grid'
+              - 'engine/tools/bin/ir-host-probe'
               - 'engine/tools/lib/concurrency_helpers.sh'
               - 'engine/tools/lib/quiet_window.py'
+              - 'engine/tools/py/ir_hardware_probe.py'
+              - 'engine/tools/README.md'
               - 'docs/agents/fleet-state-machine.json'
               - 'docs/agents/fleet-labels-reference.md'
               - 'docs/agents/CLAUDE-BASELINE.md'
