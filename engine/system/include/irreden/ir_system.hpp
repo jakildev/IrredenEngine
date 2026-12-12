@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -751,6 +752,13 @@ void appendToPipeline(IRTime::Events event, SystemId system);
 /// relative to an existing system matters.
 void insertIntoPipelineBefore(IRTime::Events event, SystemId system, SystemId anchor);
 void insertIntoPipelineAfter(IRTime::Events event, SystemId system, SystemId anchor);
+
+/// Insert @p system into a list not yet registered, immediately before /
+/// after the system registered under @p anchor. The list-editing sibling of
+/// `insertIntoPipelineBefore` / `After`, for splicing into a list a suite
+/// returned. Asserts when @p anchor is not registered or not in @p list.
+void insertBefore(std::list<SystemId> &list, SystemName anchor, SystemId system);
+void insertAfter(std::list<SystemId> &list, SystemName anchor, SystemId system);
 
 /// Run the cross-system access-conflict validator across every
 /// registered pipeline group. FATALs on the first conflict, naming

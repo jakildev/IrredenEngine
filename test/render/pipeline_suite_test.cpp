@@ -1,0 +1,133 @@
+// The pipeline suites' option resolution and the lit-canvas check. Both are
+// pure, so no render device, World or system is created here.
+
+#include <gtest/gtest.h>
+
+#include <irreden/render/lit_canvas_check.hpp>
+#include <irreden/render/pipeline_suite_create.hpp>
+
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+using IRPrefab::Pipeline::kPresent;
+using IRPrefab::Pipeline::kVoxelUpdate;
+using IRPrefab::Pipeline::kWorldRender;
+using IRPrefab::Pipeline::resolve;
+using IRPrefab::Pipeline::Stage;
+using IRPrefab::Pipeline::StageOptions;
+using IRSystem::SystemName;
+using Names = std::vector<SystemName>;
+
+// `resolve()` never calls a factory, so a null one keeps these tests free of
+// every system header.
+Stage named(SystemName name) {
+    return {name, nullptr};
+}
+
+TEST(PipelineSuite, DefaultsAreTheSharedStages) {
+    EXPECT_EQ(
+        resolve(kPresent, {}),
+        (Names{
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::FRAMEBUFFER_TO_SCREEN,
+            IRSystem::GUI_CANVAS_TO_SCREEN,
+        })
+    );
+    EXPECT_EQ(
+        resolve(kVoxelUpdate, {}),
+        (Names{
+            IRSystem::LOD_UPDATE,
+            IRSystem::PROPAGATE_TRANSFORM,
+            IRSystem::UPDATE_VOXEL_SET_CHILDREN,
+            IRSystem::REBUILD_GRID_VOXELS,
+            IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+        })
+    );
+    EXPECT_EQ(
+        resolve(kWorldRender, {}),
+        (Names{
+            IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
+            IRSystem::VOXEL_TO_TRIXEL_STAGE_1,
+            IRSystem::COMPUTE_VOXEL_AO,
+            IRSystem::BAKE_SUN_SHADOW_MAP,
+            IRSystem::COMPUTE_SUN_SHADOW,
+            IRSystem::COMPUTE_LIGHT_VOLUME,
+            IRSystem::LIGHTING_TO_TRIXEL,
+        })
+    );
+}
+
+TEST(PipelineSuite, WithLandsAtItsTableRow) {
+    EXPECT_EQ(
+        resolve(kPresent, {.with_ = {named(IRSystem::DEBUG_OVERLAY)}}),
+        (Names{
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::DEBUG_OVERLAY,
+            IRSystem::FRAMEBUFFER_TO_SCREEN,
+            IRSystem::GUI_CANVAS_TO_SCREEN,
+        })
+    );
+    // The caller's order of `with_` is not the created order: the table's is.
+    EXPECT_EQ(
+        resolve(
+            kPresent,
+            {.with_ = {named(IRSystem::SCREEN_TEXT), named(IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER)}}
+        ),
+        (Names{
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER,
+            IRSystem::FRAMEBUFFER_TO_SCREEN,
+            IRSystem::GUI_CANVAS_TO_SCREEN,
+            IRSystem::SCREEN_TEXT,
+        })
+    );
+}
+
+TEST(PipelineSuite, OmitDropsADefaultRow) {
+    EXPECT_EQ(
+        resolve(kPresent, {.omit_ = {IRSystem::GUI_CANVAS_TO_SCREEN}}),
+        (Names{IRSystem::TRIXEL_TO_FRAMEBUFFER, IRSystem::FRAMEBUFFER_TO_SCREEN})
+    );
+}
+
+TEST(PipelineSuite, OmittedProviderAsserts) {
+    // LIGHTING_TO_TRIXEL's create() looks up COMPUTE_LIGHT_VOLUME's buffers.
+    EXPECT_THROW(
+        resolve(kWorldRender, {.omit_ = {IRSystem::COMPUTE_LIGHT_VOLUME}}),
+        std::runtime_error
+    );
+    // Omitting the consumer with it leaves no edge pointing backwards.
+    EXPECT_NO_THROW(resolve(
+        kWorldRender,
+        {.omit_ = {IRSystem::COMPUTE_LIGHT_VOLUME, IRSystem::LIGHTING_TO_TRIXEL}}
+    ));
+}
+
+TEST(PipelineSuite, NameOutsideTheTableAsserts) {
+    EXPECT_THROW(resolve(kPresent, {.with_ = {named(IRSystem::LOD_UPDATE)}}), std::runtime_error);
+    EXPECT_THROW(resolve(kPresent, {.omit_ = {IRSystem::LOD_UPDATE}}), std::runtime_error);
+}
+
+TEST(LitCanvasCheck, WarnsOnceForAPassWithNoMatchedCanvas) {
+    IRPrefab::LitCanvas::UnmatchedPassCheck check;
+    check.beginPass();
+    EXPECT_TRUE(check.endPassShouldWarn());
+    check.beginPass();
+    EXPECT_FALSE(check.endPassShouldWarn());
+}
+
+TEST(LitCanvasCheck, SilentForAPassInWhichACanvasMatched) {
+    IRPrefab::LitCanvas::UnmatchedPassCheck check;
+    for (int pass = 0; pass < 3; ++pass) {
+        check.beginPass();
+        check.noteCanvas();
+        EXPECT_FALSE(check.endPassShouldWarn());
+    }
+    // A later unmatched pass still warns: a match does not latch.
+    check.beginPass();
+    EXPECT_TRUE(check.endPassShouldWarn());
+}
+
+} // namespace

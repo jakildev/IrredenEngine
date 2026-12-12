@@ -13,12 +13,13 @@
 
 namespace IRPrefab::Pipeline {
 
-/// Creates `kPresent`'s default-on stages (`TRIXEL_TO_FRAMEBUFFER`,
-/// `FRAMEBUFFER_TO_SCREEN`, `GUI_CANVAS_TO_SCREEN`) in table order and returns
-/// them in that order, for the caller to splice into its RENDER list. Call it
-/// where the stages belong in create order: each stage is created here.
-inline std::list<IRSystem::SystemId> present() {
-    return detail::createDefaultOn<kPresent>();
+/// Creates `kPresent`'s stages that @p options selects (by default
+/// `TRIXEL_TO_FRAMEBUFFER`, `FRAMEBUFFER_TO_SCREEN`, `GUI_CANVAS_TO_SCREEN`) in
+/// table order and returns them in that order, for the caller to splice into
+/// its RENDER list. Call it where the stages belong in create order: each
+/// stage is created here.
+inline std::list<IRSystem::SystemId> present(const StageOptions &options = {}) {
+    return detail::createSuite<kPresent>(options);
 }
 
 } // namespace IRPrefab::Pipeline

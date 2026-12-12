@@ -6,7 +6,10 @@
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/system/system_access.hpp>
 
+#include <list>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 // Two pipeline-group surfaces are under test:
@@ -348,6 +351,54 @@ TEST_F(PipelineGroupsValidatorTest, InsertWithNoPipelineForEventAsserts) {
         m_system_manager.insertIntoPipelineAfter(IRTime::Events::RENDER, sys, anchor),
         std::runtime_error
     );
+}
+
+// ----------------------------------------------------------------------
+// insertBefore / insertAfter — anchors on a list not yet registered
+// ----------------------------------------------------------------------
+
+class PipelineGroupsListAnchorTest : public PipelineGroupsValidatorTest {
+  protected:
+    IRSystem::SystemId named(IRSystem::SystemName name, std::string label) {
+        const auto id = IRSystem::createFrameSystem(std::move(label), []() {});
+        m_system_manager.recordEngineSystemId(name, id);
+        return id;
+    }
+};
+
+TEST_F(PipelineGroupsListAnchorTest, InsertBeforeAndAfterTheNamedAnchor) {
+    const auto first = named(IRSystem::TRIXEL_TO_FRAMEBUFFER, "First");
+    const auto anchor = named(IRSystem::DEBUG_OVERLAY, "Anchor");
+    const auto last = named(IRSystem::FRAMEBUFFER_TO_SCREEN, "Last");
+    std::list<IRSystem::SystemId> list{first, anchor, last};
+
+    const auto before = IRSystem::createFrameSystem("Before", []() {});
+    const auto after = IRSystem::createFrameSystem("After", []() {});
+    IRSystem::insertBefore(list, IRSystem::DEBUG_OVERLAY, before);
+    IRSystem::insertAfter(list, IRSystem::DEBUG_OVERLAY, after);
+
+    EXPECT_EQ(list, (std::list<IRSystem::SystemId>{first, before, anchor, after, last}));
+}
+
+TEST_F(PipelineGroupsListAnchorTest, InsertAfterTheLastEntryAppends) {
+    const auto anchor = named(IRSystem::GUI_CANVAS_TO_SCREEN, "Tail");
+    std::list<IRSystem::SystemId> list{anchor};
+    const auto after = IRSystem::createFrameSystem("AfterTail", []() {});
+    IRSystem::insertAfter(list, IRSystem::GUI_CANVAS_TO_SCREEN, after);
+    EXPECT_EQ(list, (std::list<IRSystem::SystemId>{anchor, after}));
+}
+
+TEST_F(PipelineGroupsListAnchorTest, MissingAnchorAsserts) {
+    const auto present = named(IRSystem::TRIXEL_TO_FRAMEBUFFER, "InList");
+    named(IRSystem::DEBUG_OVERLAY, "NotInList");
+    std::list<IRSystem::SystemId> list{present};
+    const auto system = IRSystem::createFrameSystem("Inserted", []() {});
+
+    // Registered under its name, but absent from this list.
+    EXPECT_THROW(IRSystem::insertBefore(list, IRSystem::DEBUG_OVERLAY, system), std::runtime_error);
+    // Never registered at all.
+    EXPECT_THROW(IRSystem::insertAfter(list, IRSystem::SCREEN_TEXT, system), std::runtime_error);
+    EXPECT_EQ(list, (std::list<IRSystem::SystemId>{present}));
 }
 
 // ----------------------------------------------------------------------
