@@ -9,9 +9,10 @@
 #
 # The pinned commit stays out of the cache: a cached default would hold an
 # existing build directory on the revision it was first configured with.
+include("${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/ir_dependency_pins.cmake")
 set(IR_LUAJIT_GIT_REF "" CACHE STRING
     "LuaJIT commit, branch or tag to build instead of the pinned v2.1 commit")
-set(_luajit_git_tag 96f7b297326e9fd454b7186c6858b2773f94a0dc)
+set(_luajit_git_tag "${IR_PIN_LUAJIT_TAG}")
 
 if(NOT IR_LUAJIT_GIT_REF STREQUAL "")
     set(_luajit_git_tag "${IR_LUAJIT_GIT_REF}")

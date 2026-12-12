@@ -15,6 +15,7 @@ project(enkiTS LANGUAGES CXX)
 # target `enkits` to keep the engine-side link name consistent with the
 # `lua` rename in `engine/script/third_party/luajit/CMakeLists.txt`.
 include(FetchContent)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/ir_dependency_pins.cmake")
 
 set(IR_ENKITS_GIT_REF "" CACHE STRING
     "enkiTS branch or tag to shallow-clone instead of the pinned v1.12 archive")
@@ -31,16 +32,15 @@ set(ENKITS_INSTALL OFF CACHE BOOL "" FORCE)
 if(IR_ENKITS_GIT_REF)
     FetchContent_Declare(
         enkiTS_src
-        GIT_REPOSITORY https://github.com/dougbinks/enkiTS.git
+        GIT_REPOSITORY ${IR_PIN_ENKITS_REPOSITORY}
         GIT_TAG        ${IR_ENKITS_GIT_REF}
         GIT_SHALLOW    TRUE
     )
 else()
-    # v1.12 — 0289cf6ffce86697e1f46cb4eeca1c946bffec71
     FetchContent_Declare(
         enkiTS_src
-        URL      https://github.com/dougbinks/enkiTS/archive/0289cf6ffce86697e1f46cb4eeca1c946bffec71.tar.gz
-        URL_HASH SHA256=c1bcf45e359d2097045d43efa68084b8e0e2d8dc6bfeec532099cc4569e79fb4
+        URL      ${IR_PIN_ENKITS_URL}
+        URL_HASH ${IR_PIN_ENKITS_URL_HASH}
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
 endif()

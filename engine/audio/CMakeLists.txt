@@ -9,6 +9,8 @@ add_library(IrredenEngineAudio STATIC
     src/synthetic_capture_source.cpp
 )
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/ir_dependency_pins.cmake")
+
 # RtAudio
 set(RTAUDIO_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(RTAUDIO_BUILD_MODULES OFF CACHE BOOL "" FORCE)
@@ -36,8 +38,8 @@ set(RTAUDIO_TARGETNAME_UNINSTALL RtAudioUninstall CACHE STRING "" FORCE)
 # from a previous revision recompile.
 FetchContent_Declare(
     rtaudio
-    URL https://github.com/thestk/rtaudio/archive/8dff74cc3f4056f1c147aec85fc95272a1792486.tar.gz
-    URL_HASH SHA256=e5f77928e1890e7523fa771e90619079de362428550e1f145e057273c29d9baf
+    URL ${IR_PIN_RTAUDIO_URL}
+    URL_HASH ${IR_PIN_RTAUDIO_URL_HASH}
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE
     EXCLUDE_FROM_ALL
 )
@@ -67,8 +69,8 @@ endif()
 
 FetchContent_Declare(
     rtmidi
-    URL https://github.com/thestk/rtmidi/archive/00d855f31fbaeb196da2c0a3507d92f0d6051efb.tar.gz
-    URL_HASH SHA256=62f627ff79a19e1acc9717045a48f6d8f525ce5313c10cfc0896b464e4f5a17b
+    URL ${IR_PIN_RTMIDI_URL}
+    URL_HASH ${IR_PIN_RTMIDI_URL_HASH}
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE
     EXCLUDE_FROM_ALL
 )
@@ -99,8 +101,8 @@ IR_copyDLL(IrredenEngineAudio rtmidi)
 # MINIAUDIO_IMPLEMENTATION TU is src/audio_playback.cpp.
 FetchContent_Declare(
     miniaudio
-    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
-    GIT_TAG 0.11.25
+    GIT_REPOSITORY ${IR_PIN_MINIAUDIO_REPOSITORY}
+    GIT_TAG ${IR_PIN_MINIAUDIO_TAG}
     GIT_SHALLOW TRUE
     EXCLUDE_FROM_ALL
 )

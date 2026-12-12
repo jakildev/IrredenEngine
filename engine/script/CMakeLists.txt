@@ -6,6 +6,8 @@ add_library(IrredenEngineScripting STATIC
     src/lua_bindings_prefab.cpp
 )
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/ir_dependency_pins.cmake")
+
 add_subdirectory(third_party/luajit)
 
 # Use sol2 library for C++ binding. Sol2's main branch supports both
@@ -13,8 +15,8 @@ add_subdirectory(third_party/luajit)
 # lua.h and adapts its bindings automatically.
 FetchContent_Declare(
     sol2
-    GIT_REPOSITORY https://github.com/ThePhD/sol2.git
-    GIT_TAG c1f95a773c6f8f4fde8ca3efe872e7286afe4444
+    GIT_REPOSITORY ${IR_PIN_SOL2_REPOSITORY}
+    GIT_TAG ${IR_PIN_SOL2_TAG}
 )
 FetchContent_MakeAvailable(sol2)
 target_link_libraries(

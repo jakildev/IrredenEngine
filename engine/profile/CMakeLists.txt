@@ -6,6 +6,8 @@ add_library(IrredenEngineProfile STATIC
     src/profile_report.cpp
 )
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/ir_dependency_pins.cmake")
+
 option(
     IRREDEN_PROFILE_ENABLE_EASY_PROFILER_GUI
     "Build easy_profiler profiler_gui when Qt5Widgets is available."
@@ -18,8 +20,8 @@ option(
 # under Apple clang 21 and stays fine on gcc-13 / mingw. Paired with spdlog
 # v1.15.3 below — spdlog 1.12 cannot compile against external fmt 11.
 FetchContent_Declare(fmt
-  GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-  GIT_TAG 11.2.0
+  GIT_REPOSITORY ${IR_PIN_FMT_REPOSITORY}
+  GIT_TAG ${IR_PIN_FMT_TAG}
   GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(fmt)
@@ -33,8 +35,8 @@ IR_copyDLL(IrredenEngineProfile fmt)
 # unchanged from 1.12.
 FetchContent_Declare(
     spdlog
-    GIT_REPOSITORY https://github.com/gabime/spdlog
-    GIT_TAG v1.15.3
+    GIT_REPOSITORY ${IR_PIN_SPDLOG_REPOSITORY}
+    GIT_TAG ${IR_PIN_SPDLOG_TAG}
     GIT_SHALLOW TRUE
 )
 option(
@@ -83,8 +85,8 @@ target_compile_definitions(
 
 FetchContent_Declare(
     easy_profiler
-    GIT_REPOSITORY https://github.com/yse/easy_profiler
-    GIT_TAG v2.1.0
+    GIT_REPOSITORY ${IR_PIN_EASY_PROFILER_REPOSITORY}
+    GIT_TAG ${IR_PIN_EASY_PROFILER_TAG}
     GIT_SHALLOW TRUE
 )
 set(EASY_PROFILER_NO_GUI ON CACHE BOOL "" FORCE)
