@@ -184,7 +184,6 @@
 #include <irreden/voxel/components/component_voxel_pool_teardown_hook.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_squash_stretch.hpp>
-#include <irreden/wip/components/component_alarm.hpp>
 
 #include <tuple>
 
@@ -360,7 +359,6 @@ IR_SAVE_OPT_IN(IRComponents::C_Lifetime, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Timer, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Stopwatch, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Cycle, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Alarm, 1)
 IR_SAVE_OPT_IN(IRComponents::C_PeriodicIdle, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SimClock, 1)
 IR_SAVE_OPT_IN(IRComponents::C_AnimationClip, 1)
@@ -635,7 +633,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_Timer,
     IRComponents::C_Stopwatch,
     IRComponents::C_Cycle,
-    IRComponents::C_Alarm,
     IRComponents::C_PeriodicIdle,
     IRComponents::C_SimClock,
     IRComponents::C_AnimationClip,
