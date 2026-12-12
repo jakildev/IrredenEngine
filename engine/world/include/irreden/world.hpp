@@ -16,6 +16,7 @@
 #include <irreden/ir_time.hpp>
 #include <irreden/time/time_manager.hpp>
 #include <irreden/video/video_manager.hpp>
+#include <irreden/world/auto_profile_window.hpp>
 #include <irreden/world/config.hpp>
 #include <irreden/world/hand_off.hpp>
 #include <irreden/world/run_verdict.hpp>
@@ -48,6 +49,9 @@ class World {
     void setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings);
     void runScript(const char *fileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::LOG);
     void enableFrameTiming(bool enabled);
+    void configureAutoProfileWindow(std::uint32_t profileFrames);
+    void holdAutoProfileWindow();
+    void restartAutoProfileWindow();
     int entityCountOverride();
     /// Blocks the main thread in a child run (`IREngine.handOff`); returns
     /// unsupported without a platform. A lost GPU lease ends the loop before
@@ -107,6 +111,7 @@ class World {
     bool m_handOffLeaseLost = false;
     IRWindow::FileDialogPanel m_fileDialogPanel;
     bool m_captureRunRequested = false;
+    AutoProfileWindow m_autoProfileWindow;
 
     // Agent-readable profiling: frame timing accumulation
     bool m_frameTimingEnabled = false;

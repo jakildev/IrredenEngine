@@ -257,6 +257,11 @@ SystemId createFrameSystem(std::string name, std::function<void()> beginTick,
                            std::function<void()> endTick = {});
 void insertBefore(std::list<SystemId> &, SystemName anchor, SystemId);
 void insertAfter(std::list<SystemId> &, SystemName anchor, SystemId);
+
+// engine/include/irreden/ir_engine.hpp and ir_args.hpp
+void IREngine::holdAutoProfileWindow();
+void IREngine::restartAutoProfileWindow();
+bool IRArgs::Parser::wasProvidedBare(const char *name) const;
 ```
 
 | Decision | Reason |
@@ -269,7 +274,7 @@ void insertAfter(std::list<SystemId> &, SystemName anchor, SystemId);
 | `resolve()` is pure and checks edges; a lint re-derives them | `voxelUpdate()` and `present()` accept `omit_`; `resolve()` asserts on a name outside the table and on an omitted provider whose consumer remains. A hermetic lint reads `getNamedResource` in each `create()` against the `createNamedResource` owners and fails when the table and the headers disagree |
 | The suite owns the lit canvas | `worldRender()` ends with `Lighting::attachToCanvas(IRRender::getActiveCanvasEntity())`, which adds each of the four components only when absent, as `Fog::attachToCanvas` does. The main canvas exists once `IREngine::init` returns (`engine/render/src/render_manager.cpp:57-163`). Piece C covers a pipeline listed by hand; the helper stays public for other canvases |
 | A row flips to default-on by its own PR | candidates are stages the code calls idle unless used: the joint pair ("A no-op (no dispatch) unless a voxel set opts in", `creations/demos/shape_debug/main.cpp:4697-4707`) and Hi-Z ("Produces only", `:4731-4733`). Proof is `python3 scripts/render-verify.py --all` with no moved row and Perf gate cells unmoved (**not run**). A stage read by `findSystem` stays opt-in until that branch is data-driven |
-| `--auto-profile` is shadowable | engine-common arguments register in the `Parser` constructor and `Parser::add` asserts on a duplicate name (`engine/ir_args.cpp:150`), so a plain engine declaration would stop every creation that still declares the flag, tracked or not, at startup in a debug build. Instead a creation's declaration replaces the engine's and the engine's close-after-N consumer stands down: a creation that keeps its block behaves as today |
+| `--auto-profile` is shadowable and its window is engine-owned | engine-common arguments register in the `Parser` constructor and `Parser::add` asserts on a duplicate name (`engine/ir_args.cpp::Parser::Parser`), so a plain engine declaration would stop every creation that still declares the flag, tracked or not, at startup in a debug build. Instead a creation's declaration replaces the engine's and the engine's close-after-N consumer stands down. Unshadowed creations can hold the profile window and restart it on the current frame; the Parser's bare-occurrence query distinguishes the bare 300-frame default from an explicit count, while `--exit-after-frames` remains absolute |
 | `appendCaptureSystems` lives in `ir_engine.hpp` | `engine/video` cannot read `IREngine::args()` (`engine/video/include/irreden/video/auto_screenshot.hpp:211-214`), which is why 33 files carry the read-back |
 | Lua lists are outside Tier 1 | two creations compose pipelines in Lua, four files call `registerPrefabSystem<N>()`, and `engine/script/include/irreden/script/lua_pipeline_bindings.hpp:86-92` hand-lists the `SystemName` enum. The data-only table is what makes an `IRPipeline.present{...}` binding cheap later ([`objectives/lua-creation-authoring.md`](objectives/lua-creation-authoring.md)) |
 

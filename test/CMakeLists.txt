@@ -344,6 +344,7 @@ add_executable(IrredenEngineTest
   window/close_guard_test.cpp
   window/file_dialog_test.cpp
   world/chunk_coord_test.cpp
+  world/auto_profile_window_test.cpp
   world/chunk_membership_migration_test.cpp
   world/chunk_persistence_test.cpp
   world/hand_off_test.cpp

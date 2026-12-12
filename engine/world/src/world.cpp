@@ -492,7 +492,7 @@ void World::runScript(const char *fileName, ScriptErrorPolicy errorPolicy) {
 
 int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
     using Clock = std::chrono::steady_clock;
-    std::uint32_t renderFramesRun = 0;
+    m_autoProfileWindow.setExitAfterFrames(exitAfterRenderFrames);
     try {
         start();
         const bool failedBeforeFirstFrame = m_runVerdict.failed();
@@ -550,8 +550,14 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
             if (m_handOffLeaseLost) {
                 break;
             }
-            if (exitAfterRenderFrames != 0 && ++renderFramesRun == exitAfterRenderFrames) {
+            const AutoProfileFrameResult profileFrame = m_autoProfileWindow.onRenderedFrame();
+            if (profileFrame.exitAfterFramesComplete_) {
                 IRE_LOG_INFO("exit-after-frames: reached {} render frames", exitAfterRenderFrames);
+            }
+            if (profileFrame.profileComplete_) {
+                IRE_LOG_INFO("auto-profile: reached its render-frame window");
+            }
+            if (profileFrame.shouldClose()) {
                 IRWindow::closeWindow();
             }
             // Histogram frame boundary. It sits outside render() so render()'s
@@ -726,6 +732,23 @@ void World::enableFrameTiming(bool enabled) {
         IRProfile::cpuFrameHistogram().enabled_ = true;
         IRProfile::cpuFrameHistogram().resetRun();
     }
+}
+
+void World::configureAutoProfileWindow(std::uint32_t profileFrames) {
+    m_autoProfileWindow.configureProfileFrames(profileFrames);
+}
+
+void World::holdAutoProfileWindow() {
+    m_autoProfileWindow.hold();
+}
+
+void World::restartAutoProfileWindow() {
+    const std::uint32_t startFrame = m_autoProfileWindow.restart();
+    if (startFrame == 0) {
+        return;
+    }
+    enableFrameTiming(true);
+    IRE_LOG_INFO("auto-profile: window starting on render frame {}", startFrame);
 }
 
 void World::takeFrameCompletions() {
