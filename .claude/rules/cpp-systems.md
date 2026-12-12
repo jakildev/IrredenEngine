@@ -49,7 +49,7 @@ template <> struct System<MY_NAME> {
 accepts the same `Exclude<...>` markers as `createSystem`; `tick(...)` is
 required (per-component, per-entity-id, or per-archetype batch, picked by
 member detection); `beginTick()`, `endTick()`, `relationTick(RelComps&...)`
-are optional. The instance is owned by the system entity's params slot; read
+are optional. The instance is owned by the system's params slot; read
 it back with `getSystemParams<System<N>>(systemId)`.
 
 ## Explicit: `Params` + `setSystemParams` (escape hatch)

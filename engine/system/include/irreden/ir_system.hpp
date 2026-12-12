@@ -412,7 +412,7 @@ template <typename T> constexpr std::uint32_t cadenceOffsetOf() {
 //
 // The lifetime contract is identical to `setSystemParams`: a single
 // `std::make_unique<System<N>>()` instance is allocated here, owned by
-// the system entity's parameters slot, and freed when the system is
+// the system's parameters slot, and freed when the system is
 // destroyed. The instance pointer is captured by value into the
 // per-tick lambdas — same one-pointer-lookup-per-frame cost as the
 // canonical Params pattern.
@@ -686,7 +686,7 @@ void executeQuery(FunctionTick &&tick) {
 // archetype, `SystemParams`, and pipeline registrations are unchanged.
 // Used by the Lua hot-reload path (`IRSystem.replaceSystemBody`) and by
 // any C++ caller that wants to rebind a dynamic system's body without
-// recreating the system entity.
+// recreating the system.
 //
 // Note: calling this with a plain C++ body on a Lua-registered system's
 // id silently disconnects the Lua `IRSystem.replaceSystemBody`

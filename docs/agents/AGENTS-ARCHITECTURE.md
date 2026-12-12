@@ -78,8 +78,8 @@ member in dependency order (`EntityManager`, `SystemManager`,
    per-index init. `createEntity` always adds `C_LocalTransform` and
    `C_WorldTransform` unless the caller supplies either explicitly.
 
-`SystemId` is an alias for `EntityId` — systems are entities in the ECS
-(with components such as `C_SystemEvent`). `CHILD_OF` is the implemented
+`SystemId` is an alias for `EntityId`, but a system is not an entity: the id
+indexes `SystemManager`'s per-system record. `CHILD_OF` is the implemented
 hierarchy relation; pass a `RelationParams<>` when registering a
 relation-aware system. Per-entity `getComponent` in ticks, deferred entity
 ops, component-method tiers:
