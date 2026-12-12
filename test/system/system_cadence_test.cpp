@@ -1015,4 +1015,127 @@ TEST_F(SystemCadenceTest, ClassCadenceChangeRephasesFromLastDueTick) {
     );
 }
 
+// A classed pass nested in a class hook leaves the outer dispatch intact: the
+// outer system reads its own class after the nested pass returns, and its rows
+// are the ones it ordered, not the nested system's.
+TEST_F(SystemCadenceTest, NestedClassedPassRestoresTheOuterDispatch) {
+    for (int i = 0; i < 3; ++i) {
+        IREntity::createEntity(C_CadA{}, C_CadenceClass<1>{});
+    }
+    IREntity::createEntity(C_CadB{});
+    IREntity::createEntity(C_CadB{}, C_CadenceClass<1>{});
+    IREntity::createEntity(C_CadB{}, C_CadenceClass<2>{});
+    IREntity::createEntity(C_CadB{}, C_CadenceClass<3>{});
+
+    DispatchLog inner;
+    const SystemId innerSys = IRSystem::createSystem<C_CadB>(
+        "NestedInner",
+        [&inner](C_CadB &) { inner.row(); },
+        [&inner]() { inner.begin(); },
+        [&inner]() { inner.end(); }
+    );
+    inner.id_ = innerSys;
+    IRSystem::setSystemCadenceClassed(innerSys, true);
+    m_system_manager.registerPipeline(IRTime::RENDER, {innerSys});
+
+    SystemId outerSys = IRSystem::kNullSystemId;
+    std::vector<CadenceClassId> classAfterNested;
+    int outerClassOneRows = 0;
+    outerSys = IRSystem::createSystem<C_CadA>(
+        "NestedOuter",
+        [&](C_CadA &) {
+            if (IRSystem::dispatchClass(outerSys) == 1) {
+                ++outerClassOneRows;
+            }
+        },
+        [&]() {
+            m_system_manager.executePipeline(IRTime::RENDER);
+            classAfterNested.push_back(IRSystem::dispatchClass(outerSys));
+        }
+    );
+    IRSystem::setSystemCadenceClassed(outerSys, true);
+    m_system_manager.registerPipeline(IRTime::UPDATE, {outerSys});
+    m_system_manager.executePipeline(IRTime::UPDATE);
+
+    EXPECT_EQ(classAfterNested, (std::vector<CadenceClassId>{0, 1}));
+    EXPECT_EQ(outerClassOneRows, 3) << "the outer walks its own class-1 rows";
+    ASSERT_EQ(inner.dispatches_.size(), 8u) << "two nested passes, four classes each";
+    for (const ClassDispatch &d : inner.dispatches_) {
+        EXPECT_EQ(d.rows_, 1);
+        EXPECT_TRUE(d.ended_);
+    }
+    EXPECT_EQ(IRSystem::dispatchClass(outerSys), 0) << "0 outside a dispatch";
+    EXPECT_EQ(IRSystem::dispatchClass(innerSys), 0) << "0 outside a dispatch";
+}
+
+// A class hook that throws leaves no dispatch context behind, and the next pass
+// dispatches every class as usual.
+TEST_F(SystemCadenceTest, ThrowingClassHookLeavesNoDispatchContext) {
+    IREntity::createEntity(C_CadA{});
+    IREntity::createEntity(C_CadA{}, C_CadenceClass<1>{});
+
+    SystemId sys = IRSystem::kNullSystemId;
+    bool armed = true;
+    DispatchLog log;
+    sys = IRSystem::createSystem<C_CadA>(
+        "ThrowingHook",
+        [&log](C_CadA &) { log.row(); },
+        [&]() {
+            if (armed && IRSystem::dispatchClass(sys) == 1) {
+                armed = false;
+                throw std::runtime_error("class hook");
+            }
+            log.begin();
+        }
+    );
+    log.id_ = sys;
+    IRSystem::setSystemCadenceClassed(sys, true);
+    m_system_manager.registerPipeline(IRTime::UPDATE, {sys});
+
+    EXPECT_THROW(m_system_manager.executePipeline(IRTime::UPDATE), std::runtime_error);
+    EXPECT_EQ(IRSystem::dispatchClass(sys), 0) << "0 outside a dispatch";
+
+    log.dispatches_.clear();
+    m_system_manager.executePipeline(IRTime::UPDATE);
+    ASSERT_EQ(log.dispatches_.size(), 2u);
+    EXPECT_EQ(log.dispatches_[0].cls_, 0);
+    EXPECT_EQ(log.dispatches_[0].rows_, 1);
+    EXPECT_EQ(log.dispatches_[1].cls_, 1);
+    EXPECT_EQ(log.dispatches_[1].rows_, 1);
+}
+
+// The class-indexed timing helpers accept classes 0 to 3 and assert above.
+TEST_F(SystemCadenceTest, TimingHelpersRejectAnOutOfRangeClass) {
+    const SystemId sys = IRSystem::createSystem<C_CadA>("TimingRange", [](C_CadA &) {});
+    IRSystem::setSystemCadenceClassed(sys, true);
+    const CadenceClassId top = IRSystem::kCadenceClassCount - 1;
+    EXPECT_EQ(m_system_manager.getTimingAccum(sys, top).callCount_, 0u);
+    EXPECT_EQ(m_system_manager.getTimingRowName(sys, top), "TimingRange[3]");
+    EXPECT_THROW(
+        m_system_manager.getTimingAccum(sys, IRSystem::kCadenceClassCount),
+        std::runtime_error
+    );
+    EXPECT_THROW(
+        m_system_manager.getTimingRowName(sys, IRSystem::kCadenceClassCount),
+        std::runtime_error
+    );
+}
+
+// A row takes at most one class tag; a classed dispatch over a row carrying two
+// asserts (the logged message names both classes), while an unclassed system
+// over the same row dispatches as usual.
+TEST_F(SystemCadenceTest, RowWithTwoClassTagsAsserts) {
+    IREntity::createEntity(C_CadA{}, C_CadenceClass<1>{}, C_CadenceClass<3>{});
+    int rows = 0;
+    const SystemId sys = IRSystem::createSystem<C_CadA>("TwoTags", [&rows](C_CadA &) { ++rows; });
+    IRSystem::setSystemCadenceClassed(sys, true);
+    m_system_manager.registerPipeline(IRTime::UPDATE, {sys});
+    EXPECT_THROW(m_system_manager.executePipeline(IRTime::UPDATE), std::runtime_error);
+    EXPECT_EQ(IRSystem::dispatchClass(sys), 0);
+
+    IRSystem::setSystemCadenceClassed(sys, false);
+    m_system_manager.executePipeline(IRTime::UPDATE);
+    EXPECT_EQ(rows, 1);
+}
+
 } // namespace

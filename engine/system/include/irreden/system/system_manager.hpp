@@ -452,6 +452,7 @@ class SystemManager {
     /// Class `cls`'s dispatches of a classed system. Class 0 is the system's
     /// own accumulator.
     const TimingAccum &getTimingAccum(SystemId id, CadenceClassId cls) const {
+        IR_ASSERT(cls < kCadenceClassCount, "getTimingAccum: class {} out of range", cls);
         const SystemRecord &timed = record(id);
         return cls == kDefaultCadenceClass ? timed.timing_ : timed.classTiming_[cls - 1];
     }

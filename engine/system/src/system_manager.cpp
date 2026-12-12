@@ -65,6 +65,50 @@ struct ExecutingEventScope {
     ExecutingEventScope(const ExecutingEventScope &) = delete;
     ExecutingEventScope &operator=(const ExecutingEventScope &) = delete;
 };
+
+// Names the classed system being dispatched and restores the outer dispatch on
+// every exit, so a classed pass nested in a hook, or a throwing hook, leaves the
+// outer system reading its own class.
+struct DispatchContextScope {
+    SystemId &system_;
+    CadenceClassId &class_;
+    const SystemId outerSystem_;
+    const CadenceClassId outerClass_;
+
+    DispatchContextScope(SystemId &system, CadenceClassId &cls, SystemId dispatching)
+        : system_(system)
+        , class_(cls)
+        , outerSystem_(system)
+        , outerClass_(cls) {
+        system_ = dispatching;
+        class_ = kDefaultCadenceClass;
+    }
+    ~DispatchContextScope() {
+        system_ = outerSystem_;
+        class_ = outerClass_;
+    }
+    DispatchContextScope(const DispatchContextScope &) = delete;
+    DispatchContextScope &operator=(const DispatchContextScope &) = delete;
+};
+
+// Holds a member scratch vector for one dispatch and hands it back on every
+// exit. A dispatch nested in a hook finds the member empty and fills its own
+// buffer, so it never reallocates or overwrites the one the outer is walking.
+template <typename T> struct ScratchLease {
+    std::vector<T> &slot_;
+    std::vector<T> buffer_;
+
+    explicit ScratchLease(std::vector<T> &slot)
+        : slot_(slot)
+        , buffer_(std::move(slot)) {
+        slot_.clear();
+    }
+    ~ScratchLease() {
+        slot_ = std::move(buffer_);
+    }
+    ScratchLease(const ScratchLease &) = delete;
+    ScratchLease &operator=(const ScratchLease &) = delete;
+};
 } // namespace
 
 void SystemManager::reportRowsWalked(std::uint64_t rows) {
@@ -93,6 +137,7 @@ void SystemManager::resetTimingStats() {
 }
 
 std::string SystemManager::getTimingRowName(SystemId id, CadenceClassId cls) const {
+    IR_ASSERT(cls < kCadenceClassCount, "getTimingRowName: class {} out of range", cls);
     if (cls == kDefaultCadenceClass) {
         return getSystemName(id);
     }
@@ -963,30 +1008,44 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
     tagIds[2] = entities.findComponentType<C_CadenceClass<2>>();
     tagIds[3] = entities.findComponentType<C_CadenceClass<3>>();
     static_assert(kCadenceClassCount == 4, "probe one tag per class above 0");
+    ScratchLease<CadenceClassId> nodeClassLease{m_nodeClassScratch};
+    ScratchLease<ArchetypeNode *> classNodeLease{m_classNodeScratch};
+    std::vector<CadenceClassId> &nodeClasses = nodeClassLease.buffer_;
+    std::vector<ArchetypeNode *> &classNodes = classNodeLease.buffer_;
     std::array<std::size_t, kCadenceClassCount + 1> classBegin{};
-    m_nodeClassScratch.resize(nodes.size());
+    nodeClasses.resize(nodes.size());
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         CadenceClassId nodeClass = kDefaultCadenceClass;
         for (CadenceClassId cls = 1; cls < kCadenceClassCount; ++cls) {
-            if (tagIds[cls] != kNullComponent && nodes[i]->type_.contains(tagIds[cls])) {
+            if (tagIds[cls] == kNullComponent || !nodes[i]->type_.contains(tagIds[cls])) {
+                continue;
+            }
+            IR_ASSERT(
+                nodeClass == kDefaultCadenceClass,
+                "{}: a row carries C_CadenceClass<{}> and C_CadenceClass<{}>; a row "
+                "takes at most one class",
+                getSystemName(system),
+                nodeClass,
+                cls
+            );
+            if (nodeClass == kDefaultCadenceClass) {
                 nodeClass = cls;
-                break;
             }
         }
-        m_nodeClassScratch[i] = nodeClass;
+        nodeClasses[i] = nodeClass;
         ++classBegin[nodeClass + 1];
     }
     for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
         classBegin[cls + 1] += classBegin[cls];
     }
-    m_classNodeScratch.resize(nodes.size());
+    classNodes.resize(nodes.size());
     std::array<std::size_t, kCadenceClassCount> cursor{};
     std::copy_n(classBegin.begin(), kCadenceClassCount, cursor.begin());
     for (std::size_t i = 0; i < nodes.size(); ++i) {
-        m_classNodeScratch[cursor[m_nodeClassScratch[i]]++] = nodes[i];
+        classNodes[cursor[nodeClasses[i]]++] = nodes[i];
     }
 
-    m_dispatchingSystem = system;
+    const DispatchContextScope dispatchScope{m_dispatchingSystem, m_dispatchingClass, system};
     for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
         const std::size_t count = classBegin[cls + 1] - classBegin[cls];
         if ((enabledMask & (1u << cls)) == 0 || !cadenceClassDue(event, cls) ||
@@ -1002,7 +1061,7 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
         executed.accumulatedTicks_ = m_classTicks[event][cls];
         executed.beginTick_();
         const std::uint64_t entityCount =
-            tickNodes(executed, m_classNodeScratch.data() + classBegin[cls], count);
+            tickNodes(executed, classNodes.data() + classBegin[cls], count);
         executed.endTick_();
         if (m_timingEnabled) {
             TimingAccum &acc =
@@ -1010,8 +1069,6 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
             recordTiming(acc, t0, entityCount, walkScope.report_, wholeNodeTick);
         }
     }
-    m_dispatchingSystem = kNullSystemId;
-    m_dispatchingClass = kDefaultCadenceClass;
 }
 
 std::vector<ArchetypeNode *> SystemManager::queryMatchedNodes(const SystemRecord &system) {
