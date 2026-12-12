@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from shader_contract_helpers import extract_block, extract_function
+from shader_contract_helpers import extract_block, extract_function, include_directive, read_include
 from test_render_source_face_index import load_shader
 
 SHADERS = Path(__file__).resolve().parents[2] / "engine/render/src/shaders"
@@ -390,8 +390,8 @@ def host_source(suffix, directory, enabled, mutation=None, cases=CASES, query_st
                 include_pcf=False):
     sampler = (SHADERS / directory / f"ir_sun_shadow_sample.{suffix}").read_text()
     layout = (SHADERS / directory / f"ir_sun_face_query_layout.{suffix}").read_text()
-    geometry = (SHADERS / directory / f"ir_projected_face.{suffix}").read_text()
-    layout = layout.replace(f'#include "ir_projected_face.{suffix}"', geometry)
+    geometry = read_include("ir_projected_face", suffix)
+    layout = layout.replace(include_directive("ir_projected_face", suffix), geometry)
     projection = (SHADERS / directory / f"ir_sun_projection.{suffix}").read_text()
     helpers = "\n".join(extract_function(projection, name) for name in (
         "sunWriteIsSurface", "sunVoxelFaceId", "sunVoxelFaceViewAligned", "unpackSunDepth"))

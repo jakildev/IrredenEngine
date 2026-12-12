@@ -325,7 +325,7 @@ def shader_source(spatial=False, diagnostic=True):
     folder = ROOT / "engine/render/src/shaders/metal"
     sorter = ""
     if spatial:
-        sorter = load_shader(folder, "c_per_axis_overflow_sort", "metal")
+        sorter = load_shader(folder, "c_per_axis_overflow_sort", "metal", dialect=True)
         parameter = "constant FrameDataVoxelToTrixel &frameData"
         if sorter.count(parameter) != 1:
             raise ValueError("shared sorter frame adapter no longer matches")
@@ -334,7 +334,7 @@ def shader_source(spatial=False, diagnostic=True):
                   + sorter.replace(parameter, "constant HierarchySortConfig &frameData"))
     return (f"#define IR_HIERARCHY_DIAGNOSTIC {int(diagnostic)}\n"
             + "#define IR_SUN_QUERY_STATS 0\n#include <metal_stdlib>\nusing namespace metal;\n"
-            + "\n".join(load_shader(folder, name, "metal") for name in (
+            + "\n".join(load_shader(folder, name, "metal", dialect=True) for name in (
                 "ir_sun_face_bounds", "ir_sun_face_query_layout")) + KERNEL + sorter)
 
 

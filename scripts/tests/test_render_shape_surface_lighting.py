@@ -183,7 +183,7 @@ class ShapeSurfaceLightingTest(unittest.TestCase):
                 host_body(function_body(source, "shapeSurfaceLighting")) + "}\n"
             )
             tone = read_include("ir_tonemap", suffix)
-            surface = (base / f"ir_surface_lighting.{suffix}").read_text()
+            surface = read_include("ir_surface_lighting", suffix)
             material = (base / f"ir_surface_material.{suffix}").read_text()
             material = re.sub(r"constexpr sampler .*?;", "", material)
             material = material.replace("sampler2D", "int").replace("texture2d<float>", "int")
@@ -192,7 +192,7 @@ class ShapeSurfaceLightingTest(unittest.TestCase):
             material = material.replace(
                 "paletteLUT.sample(paletteSampler, float2(ao, luminance), level(0.0)).rgb",
                 "samplePalette(paletteLUT, ao, luminance)")
-            helpers = tone + surface.replace(include_directive("ir_tonemap", suffix), "") + material
+            helpers = tone + surface.replace(include_directive("ir_tonemap", "glsl"), "") + material
             helpers = helpers.replace("float3", "vec3").replace("float4", "vec4")
             variants = {
                 "production": body,

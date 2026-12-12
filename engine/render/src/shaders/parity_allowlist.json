@@ -39,12 +39,6 @@
   ],
   "twins": [
     {
-      "stem": "ir_canvas_image_command",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
-    },
-    {
       "stem": "ir_canvas_image_sample",
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
@@ -170,12 +164,6 @@
       "follow_up": "#5472"
     },
     {
-      "stem": "ir_projected_face",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
-    },
-    {
       "stem": "ir_resolve_cardinal_emit",
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
@@ -240,18 +228,6 @@
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
       "follow_up": "#5472"
-    },
-    {
-      "stem": "ir_source_face_depth",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
-    },
-    {
-      "stem": "ir_source_face_lighting",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
     },
     {
       "stem": "ir_sun_depth_slab_window",
@@ -324,12 +300,6 @@
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
       "follow_up": "#5472"
-    },
-    {
-      "stem": "ir_surface_lighting",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
     },
     {
       "stem": "ir_surface_material",

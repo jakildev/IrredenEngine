@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from shader_contract_helpers import include_directive, read_include
+
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = shutil.which("c++")
 
@@ -101,8 +103,8 @@ def query_source(suffix, mutation):
     if suffix == "metal":
         directory /= "metal"
     layout = (directory / f"ir_sun_face_query_layout.{suffix}").read_text()
-    geometry = (directory / f"ir_projected_face.{suffix}").read_text()
-    source = layout.replace(f'#include "ir_projected_face.{suffix}"', geometry)
+    geometry = read_include("ir_projected_face", suffix)
+    source = layout.replace(include_directive("ir_projected_face", suffix), geometry)
     source = (source.replace("constant uint", "const uint")
               .replace("constant bool", "const bool")
               .replace("float2", "vec2").replace("float3", "vec3"))

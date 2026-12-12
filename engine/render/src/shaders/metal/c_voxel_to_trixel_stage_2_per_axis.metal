@@ -15,5 +15,6 @@
 #define IR_PER_AXIS_PASS 1
 #define IR_STAGE2_KERNEL_NAME c_voxel_to_trixel_stage_2_per_axis
 #include "ir_voxel_face_select.metal"
-#include "ir_source_face_depth.metal"
+#include "ir_glsl_dialect.metal"
+#include "../ir_source_face_depth.glsl"
 #include "c_voxel_to_trixel_stage_2_body.metal"
