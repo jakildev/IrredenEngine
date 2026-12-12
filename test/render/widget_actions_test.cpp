@@ -12,6 +12,7 @@
 #include <irreden/render/systems/system_widget_input.hpp>
 #include <irreden/render/widget_actions.hpp>
 #include <irreden/render/widgets.hpp>
+#include <irreden/render/systems/system_widget_apply_list.hpp>
 
 #include <list>
 #include <map>
@@ -20,16 +21,17 @@
 #include <vector>
 
 // Controls bound to actions, and the Actions window, driven headlessly through
-// the production INPUT pipeline with synthetic input (no WIDGET_APPLY_LIST: it
-// reads the mouse through the render manager, so rows are selected directly): the badge follows a
+// the production INPUT pipeline with synthetic input: the badge follows a
 // rebind, focus and step actions find their field after it is rebuilt, a
 // click and a chord run one operation, and the window's capture flow settles a
 // conflict.
 
 namespace {
 
-IRMath::vec2 offscreenMouse() {
-    return IRMath::vec2(-1000.0f);
+IRMath::vec2 testMousePosition = IRMath::vec2(-1000.0f);
+
+IRMath::vec2 testMouse() {
+    return testMousePosition;
 }
 
 constexpr IRMath::ivec2 kWindowOrigin{0, 0};
@@ -38,6 +40,7 @@ class WidgetActionsTest : public testing::Test {
   protected:
     void SetUp() override {
         IRWindow::g_irglfwWindow = reinterpret_cast<IRWindow::IRGLFWWindow *>(m_windowSentinel);
+        testMousePosition = IRMath::vec2(-1000.0f);
         m_inputManager.emplace();
         IRInput::beginSyntheticInput();
         m_commandManager.emplace();
@@ -45,11 +48,12 @@ class WidgetActionsTest : public testing::Test {
         auto *params =
             m_systemManager.getSystemParams<IRSystem::System<IRSystem::WIDGET_INPUT>>(input);
         ASSERT_NE(params, nullptr);
-        params->mousePosition_ = &offscreenMouse;
+        params->mousePosition_ = &testMouse;
         m_systemManager.registerPipeline(
             IRTime::Events::INPUT,
             {
                 input,
+                IRSystem::createSystem<IRSystem::WIDGET_APPLY_LIST>(),
                 IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>(),
                 IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>(),
             }
@@ -186,6 +190,23 @@ TEST_F(WidgetActionsTest, FocusAndStepFindARebuiltField) {
     EXPECT_TRUE(IRCommand::invokeAction("test.width.focus"));
     frame();
     EXPECT_EQ(IRPrefab::Widget::focusedWidget(), slider);
+}
+
+TEST_F(WidgetActionsTest, ListScrollUsesTheWidgetInputFrame) {
+    testMousePosition = IRMath::vec2(10.0f, 10.0f);
+    const IREntity::EntityId list = IRPrefab::Widget::makeList(
+        IRMath::ivec2(0, 0),
+        IRMath::ivec2(112, 65),
+        {"ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"},
+        0,
+        13
+    );
+    IREntity::getComponent<IRComponents::C_HitBox2DGui>(list).hovered_ = true;
+
+    IRInput::injectScroll(0.0, -1.0);
+    frame();
+
+    EXPECT_EQ(IREntity::getComponent<IRComponents::C_WidgetList>(list).scrollOffset_, 1);
 }
 
 TEST_F(WidgetActionsTest, WindowSearchesRunsAndSettlesAConflict) {

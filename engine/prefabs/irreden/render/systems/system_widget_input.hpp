@@ -152,6 +152,9 @@ template <> struct System<WIDGET_INPUT> {
         frame_->focusVisible_ = focusVisible_;
         frame_->mouseGuiTrixel_ = mouseGuiTrixel_;
         frame_->guiCanvasSize_ = canvasSize_;
+        frame_->wheelNotches_ = IRInput::scrollDelta();
+        frame_->mouseLeftPressed_ = mouseLeftPressedThisFrame_;
+        frame_->mouseLeftDown_ = mouseLeftDown_;
         frame_->hintsVisible_ = theme_->hintModifier_ != IRInput::kModifierNone &&
                                 (heldModifiers_ & theme_->hintModifier_) == theme_->hintModifier_;
     }

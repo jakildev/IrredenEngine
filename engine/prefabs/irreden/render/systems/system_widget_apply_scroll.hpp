@@ -6,7 +6,7 @@
 
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
-#include <irreden/render/layout.hpp>
+#include <irreden/render/components/component_widget_input_frame.hpp>
 
 namespace IRSystem {
 
@@ -19,7 +19,7 @@ template <> struct System<WIDGET_APPLY_SCROLL> {
     IRMath::vec2 mouseGuiTrixel_ = IRMath::vec2(0.0f);
 
     void beginTick() {
-        mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels();
+        mouseGuiTrixel_ = IREntity::singleton<IRComponents::C_WidgetInputFrame>().mouseGuiTrixel_;
     }
 
     void tick(

@@ -3,13 +3,12 @@
 
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_entity.hpp>
-#include <irreden/ir_input.hpp>
-#include <irreden/ir_render.hpp>
 #include <irreden/ir_math.hpp>
 
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_layout_leaf.hpp>
+#include <irreden/render/components/component_widget_input_frame.hpp>
 #include <irreden/render/layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/widget_text_layout.hpp>
@@ -34,17 +33,10 @@ template <> struct System<WIDGET_INPUT_PANEL_DRAG> {
     IRPrefab::Text::TextSpec themeText_;
 
     void beginTick() {
-        mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels();
-
-        mouseLeftPressedThisFrame_ = IRInput::checkKeyMouseButton(
-            IRInput::KeyMouseButtons::kMouseButtonLeft,
-            IRInput::ButtonStatuses::PRESSED
-        );
-        const bool heldThisFrame = IRInput::checkKeyMouseButton(
-            IRInput::KeyMouseButtons::kMouseButtonLeft,
-            IRInput::ButtonStatuses::HELD
-        );
-        mouseLeftDown_ = heldThisFrame || mouseLeftPressedThisFrame_;
+        const auto &frame = IREntity::singleton<IRComponents::C_WidgetInputFrame>();
+        mouseGuiTrixel_ = frame.mouseGuiTrixel_;
+        mouseLeftPressedThisFrame_ = frame.mouseLeftPressed_;
+        mouseLeftDown_ = frame.mouseLeftDown_;
         theme_ = IRPrefab::Widget::defaultTheme();
         themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }

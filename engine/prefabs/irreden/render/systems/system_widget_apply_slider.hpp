@@ -5,9 +5,9 @@
 #include <irreden/ir_input.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/input/components/component_mouse_scroll.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_widget.hpp>
+#include <irreden/render/components/component_widget_input_frame.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/widgets.hpp>
 
@@ -33,16 +33,8 @@ template <> struct System<WIDGET_APPLY_SLIDER> {
     void beginTick() {
         theme_ = IRPrefab::Widget::defaultTheme();
         themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
-        wheelSteps_ = 0;
-        IREntity::forEachComponent<IRComponents::C_MouseScroll>(
-            [this](IREntity::EntityId &, IRComponents::C_MouseScroll &scroll) {
-                if (scroll.yoffset_ > 0.0) {
-                    ++wheelSteps_;
-                } else if (scroll.yoffset_ < 0.0) {
-                    --wheelSteps_;
-                }
-            }
-        );
+        const auto &frame = IREntity::singleton<IRComponents::C_WidgetInputFrame>();
+        wheelSteps_ = frame.wheelNotches_;
         wheelShiftHeld_ = IRInput::checkKeyMouseModifiers(IRInput::kModifierShift);
         pendingFieldId_.store(IREntity::kNullEntity, std::memory_order_relaxed);
     }
@@ -156,7 +148,6 @@ template <> struct System<WIDGET_APPLY_SLIDER> {
             IRComponents::C_WidgetState,
             IRComponents::C_WidgetSlider,
             IRComponents::C_GuiPosition,
-            AlsoReads<IRComponents::C_MouseScroll>,
             AlsoWrites<IRComponents::C_WidgetFocusRequest>>("WidgetApplySlider");
     }
 };
