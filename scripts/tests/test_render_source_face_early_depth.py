@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from shader_contract_helpers import extract_block, extract_function
+from shader_contract_helpers import extract_block, extract_function, read_include
 
 ROOT = Path(__file__).resolve().parents[2]
 SHADERS = ROOT / "engine/render/src/shaders"
@@ -189,7 +189,7 @@ def ungate_early_tests(body):
 def host_source(suffix, directory):
     base = SHADERS / directory
     common = (base / f"ir_iso_common.{suffix}").read_text()
-    helper = (base / f"ir_source_face_depth.{suffix}").read_text()
+    helper = read_include("ir_source_face_depth", suffix)
     constants = "\n".join(re.search(
         rf"(?:const|constant) (?:int|uint) {name} = [^;]+;", common).group()
         for name in ("kDepthEncodeShift", "kDepthForegroundBandWidth",
@@ -426,9 +426,14 @@ class SourceFaceEarlyDepthTest(unittest.TestCase):
             "drop_alpha_cull": ("face.color.a < 0.1", "false"),
             "inclusive_alpha_cull": ("face.color.a < 0.1", "face.color.a <= 0.1"),
         }
+        shared = read_include("ir_source_face_depth", "glsl")
         for suffix, directory in (("glsl", ""), ("metal", "metal/")):
             production = host_source(suffix, directory)
             for name, (before, after) in mutations.items():
+                # A mutation that lands only in the shared helper already ran
+                # on the GLSL pass against the same text.
+                if suffix == "metal" and production.count(before) == shared.count(before):
+                    continue
                 with self.subTest(backend=suffix, mutation=name):
                     self.assertIn(before, production)
                     run = self.compile_and_run(production.replace(before, after))

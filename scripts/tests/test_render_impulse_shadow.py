@@ -14,10 +14,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from shader_contract_helpers import extract_function, replace_once
+from shader_contract_helpers import extract_function, read_include, replace_once
 from test_render_cardinal_voxel_receiver import CHECKS as GEOMETRY_CHECKS
 from test_render_cardinal_voxel_receiver import harness as geometry_harness
-from test_render_cardinal_voxel_receiver import shader_directory
 from test_render_per_axis_caster_position import cpp
 
 COMPILER = shutil.which("c++")
@@ -152,7 +151,6 @@ class ImpulseShadowTest(unittest.TestCase):
                               ("SUN_BASIS_V", basis_v)):
             checks = checks.replace(token, "vec3(" + ",".join(f"{v:.9f}f" for v in values) + ")")
         for backend in ("glsl", "metal"):
-            shaders = shader_directory(backend)
             source, _ = geometry_harness(backend)
             source = replace_once(source, GEOMETRY_CHECKS, "")
             helpers = """
@@ -168,7 +166,7 @@ float dot(vec3 a,vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
                 ("ir_sun_projection", ("sunSpaceProject",)),
                 ("ir_sun_face_query_layout", ("sourceFaceRaySeparation",)),
             ):
-                shader = (shaders / f"{file}.{backend}").read_text()
+                shader = read_include(file, backend)
                 helpers += "\n".join(extract_function(shader, name) for name in names) + "\n"
             bounds = re.search(
                 r"if \((!projectedFaceContainsClosed[\s\S]*?)\) \{", helpers

@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import test_render_source_face_overflow as receiver
-from shader_contract_helpers import extract_function
+from shader_contract_helpers import extract_function, read_include
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -31,13 +31,12 @@ class SunQueryProbeAssemblyTest(unittest.TestCase):
         self.assertEqual(timed.replace("#define IR_SUN_QUERY_STATS 0", "", 1),
                          diagnostic.replace("#define IR_SUN_QUERY_STATS 1", "", 1))
         self.assertNotRegex(timed, r'#include\s+"')
-        folder = ROOT / "engine/render/src/shaders/metal"
         for filename, function in (
                 ("ir_sun_shadow_sample", "sampleCascadeShadow"),
                 ("ir_sun_face_query_layout", "sourceFaceRaySeparation"),
                 ("ir_projected_face", "sourceFaceWithinProjectedBounds")):
             with self.subTest(function=function):
-                production = (folder / f"{filename}.metal").read_text()
+                production = read_include(filename, "metal")
                 self.assertEqual(extract_function(timed, function),
                                  extract_function(production, function))
         self.assertTrue(timed.endswith(PROBE.KERNEL))

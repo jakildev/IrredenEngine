@@ -4,7 +4,8 @@
 
 #include <metal_stdlib>
 using namespace metal;
-#include "ir_projected_face.metal"
+#include "ir_glsl_dialect.metal"
+#include "../ir_projected_face.glsl"
 
 // Axis-only face indices (X / Y / Z axis, polarity-blind). The 3-face
 // helpers take these; the six-face FaceId constants are the polarity-aware
