@@ -324,6 +324,7 @@ add_executable(IrredenEngineTest
   input/gamepad_input_test.cpp
   input/unmapped_button_test.cpp
   input/key_mouse_button_info_test.cpp
+  input/offscreen_cursor_test.cpp
   job/ir_job_test.cpp
   job/worker_block_queue_test.cpp
   utility/contained_path_test.cpp
