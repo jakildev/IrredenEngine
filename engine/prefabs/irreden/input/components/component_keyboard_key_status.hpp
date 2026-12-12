@@ -26,9 +26,6 @@ struct C_KeyStatus {
     {}
 };
 
-struct C_KeyPressed {};
-struct C_KeyReleased {};
-
 } // namespace IRComponents
 
 #endif /* COMPONENT_KEYBOARD_KEY_STATUS_H */
