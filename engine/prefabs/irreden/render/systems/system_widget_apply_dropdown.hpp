@@ -145,8 +145,8 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             IRPrefab::WidgetText::dropdownHeaderTextRegion(widget, IRMath::ivec2(0), theme)
                 .size_.x -
             IRPrefab::Widget::detail::dropdownHorizontalInset(theme.padding_);
-        const IRPrefab::Text::TextSpec spec =
-            IRPrefab::Widget::detail::widgetTextSpec(themeText, dropdown.textSize_);
+        const IRPrefab::Text::TextSpec &spec =
+            IRPrefab::WidgetText::widgetSpec(themeText, dropdown);
         const int textWidth = IRPrefab::Text::caretOffset(query, query.size(), spec) +
                               IRPrefab::Text::measure(std::string_view(&next, 1), spec).size_.x;
         return textWidth <= IRMath::max(0, regionWidth);

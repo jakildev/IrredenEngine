@@ -7,6 +7,7 @@ target_link_libraries(IRUIWidgetsDemo PUBLIC IrredenEngine)
 irreden_bundle_assets(IRUIWidgetsDemo
     SCRIPTS config.lua
     EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/data data/ui_widgets
+        ${CMAKE_CURRENT_SOURCE_DIR}/configs configs
 )
 
 add_custom_target(IRUIWidgetsDemoRun

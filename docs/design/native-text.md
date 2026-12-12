@@ -287,7 +287,7 @@ lands, a native style falls back to the lattice font in that mode.
 namespace IRPrefab::Text {
 FontId loadFont(std::string_view path);          // .bdf, .ttf, .otf, or a family manifest
 FontId builtinFont();                            // Irreden Mono
-void setDefault(FontId font, int sizePx);        // what a default C_TextStyle resolves to
+void setDefault(FontId font, int sizePx);        // the widget font; a Lua spec's absent keys
 TextExtent measure(std::string_view utf8, const TextSpec &spec);
 int caretOffset(std::string_view utf8, std::size_t byteIndex, const TextSpec &spec);
 }
@@ -301,9 +301,27 @@ IRGui.makeLabel(x, y, "Half extents", color, { font = mono, size = 16 })
 
 - `C_TextStyle` gains `font_` and `sizePx_`. A style with no font keeps the
   lattice path, so existing creations and saves are unchanged.
-- `C_WidgetTheme` gains the same pair as the widget default.
-- Config keys: `gui_font`, `gui_font_size`, `gui_text_scale` (0 = follow the
-  display).
+- `C_WidgetTheme` gains the same pair as the widget default. Each
+  text-bearing widget component carries its own `WidgetFont`, which a Lua font
+  spec fills and which draws over the theme's while the widget draws natively.
+  The builder that sets it records the face (`Text::prepareFace`), which keeps
+  only `(FontId, sizePx)`. Before the per-entity ticks, the widget
+  `beginTick` (`resolveThemeText`) binds every recorded face the way
+  `Text::resolve` binds the theme (`Text::resolvePreparedFaces`: its fallback
+  chain, every strike in it resident) into a table that is readable only
+  until the next queue reset, `addFont` or `replaceFont`. The whole table binds once per
+  queue serial; the other widget systems' `beginTick` calls in that frame
+  bind only faces prepared since. The per-widget lookup
+  (`Text::preparedSpec`) is one hash lookup returning a pointer into that
+  table; it never resolves, rasterizes, grows the face table, allocates or
+  uploads. The widget layout helpers and `WidgetText::TextRun` borrow that
+  spec (or the theme's) rather than copy it, because a native spec owns its
+  fallback chain. A face nothing
+  prepared (a widget restored from a save) draws the theme's spec for one tick
+  and is noted in a fixed-size request list; the next prepass prepares it.
+- Config keys: `gui_font` (empty = lattice, `builtin` = Irreden Mono, else a
+  font file path relative to the run directory), `gui_font_size`,
+  `gui_text_scale` (0 = follow the display).
 - The font registry is a singleton component; nothing is added to
   `IRRender::` or `RenderManager`.
 

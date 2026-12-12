@@ -3884,7 +3884,7 @@ IRPrefab::GuiRect nativeLabelRect(EntityId label, const IRPrefab::Text::TextSpec
     const auto &data = IREntity::getComponent<IRComponents::C_WidgetLabel>(label);
     const ivec2 pos = IREntity::getComponent<C_GuiPosition>(label).pos_;
     const IRPrefab::WidgetText::TextRun run = IRPrefab::WidgetText::label(data, pos, themeText);
-    return {pos, IRPrefab::Text::measure(run.text_, run.spec_).size_};
+    return {pos, IRPrefab::Text::measure(run.text_, *run.spec_).size_};
 }
 
 int coveredLabelInk(const IRPrefab::Text::TextSpec &themeText) {

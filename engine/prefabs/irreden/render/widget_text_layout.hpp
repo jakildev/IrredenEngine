@@ -32,12 +32,32 @@ namespace IRPrefab::WidgetText {
 // frame. The default is the lattice theme, for callers outside a widget tick.
 using ThemeText = IRPrefab::Text::TextSpec;
 
-inline ThemeText latticeThemeText() {
-    return Widget::detail::widgetTextSpec();
+inline const ThemeText &latticeThemeText() {
+    return Widget::detail::latticeWidgetTextSpec(IRRender::TextSize::LARGE);
 }
 
+// The spec parameter of every helper whose result borrows it: a returned run
+// or spec points into it, so it binds only a spec that outlives the call, and
+// a temporary is a compile error rather than a dangling result.
+class BorrowedSpec {
+  public:
+    BorrowedSpec(const Text::TextSpec &spec)
+        : m_spec(&spec) {}
+    BorrowedSpec(Text::TextSpec &&) = delete;
+    BorrowedSpec(const Text::TextSpec &&) = delete;
+
+    const Text::TextSpec &get() const {
+        return *m_spec;
+    }
+
+  private:
+    const Text::TextSpec *m_spec;
+};
+
 // Everything a renderer queues for one run but the colour. `text_` views a
-// string the caller owns for as long as the run is queued.
+// string, and `spec_` a spec, the caller owns for as long as the run is
+// queued. The spec is borrowed because a native one owns its fallback chain,
+// and copying it per widget would allocate.
 struct TextRun {
     std::string_view text_;
     IRMath::ivec2 pos_ = IRMath::ivec2(0);
@@ -45,7 +65,7 @@ struct TextRun {
     IRComponents::TextAlignV alignV_ = IRComponents::TextAlignV::TOP;
     // Alignment box; 0 on an axis aligns against the canvas extent.
     IRMath::ivec2 box_ = IRMath::ivec2(0);
-    Text::TextSpec spec_ = Widget::detail::widgetTextSpec();
+    const Text::TextSpec *spec_ = &latticeThemeText();
 };
 
 // Queues `run`: onto the screen text queue when its spec draws natively,
@@ -60,7 +80,7 @@ inline void queue(
     if (Text::detail::queueResolved(
             run.text_,
             run.pos_,
-            run.spec_,
+            *run.spec_,
             color,
             run.alignH_,
             run.alignV_,
@@ -76,13 +96,13 @@ inline void queue(
         run.pos_,
         canvasSize,
         color,
-        run.spec_.fontSize_,
+        run.spec_->fontSize_,
         run.alignH_,
         run.alignV_,
         run.box_.x,
         run.box_.y,
-        run.spec_.wrapWidth_,
-        run.spec_.size_
+        run.spec_->wrapWidth_,
+        run.spec_->size_
     );
     const std::size_t begin = firstCommand + highlight.begin_;
     const std::size_t end = IRMath::min(begin + highlight.length_, commands.size());
@@ -93,40 +113,48 @@ inline void queue(
 
 // Centred both ways inside `[pos, pos + size)`.
 inline TextRun
-centered(std::string_view text, IRMath::ivec2 pos, IRMath::ivec2 size, const Text::TextSpec &spec) {
+centered(std::string_view text, IRMath::ivec2 pos, IRMath::ivec2 size, BorrowedSpec spec) {
     TextRun run;
     run.text_ = text;
     run.pos_ = pos;
     run.alignH_ = IRComponents::TextAlignH::CENTER;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
     run.box_ = size;
-    run.spec_ = spec;
+    run.spec_ = &spec.get();
     return run;
 }
 
 // Left-aligned at `pos`, centred vertically within `height`.
 inline TextRun
-leftCentered(std::string_view text, IRMath::ivec2 pos, int height, const Text::TextSpec &spec) {
+leftCentered(std::string_view text, IRMath::ivec2 pos, int height, BorrowedSpec spec) {
     TextRun run;
     run.text_ = text;
     run.pos_ = pos;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
     run.box_ = IRMath::ivec2(0, height);
-    run.spec_ = spec;
+    run.spec_ = &spec.get();
     return run;
 }
 
-inline Text::TextSpec widgetSpec(const ThemeText &themeText, IRRender::TextSize size) {
-    return Widget::detail::widgetTextSpec(themeText, size);
+// Borrowed from `themeText` or this tick's prepared faces, never copied (see
+// `Widget::detail::widgetTextSpec`).
+inline const Text::TextSpec &widgetSpec(BorrowedSpec themeText, IRRender::TextSize size) {
+    return Widget::detail::widgetTextSpec(themeText.get(), size);
+}
+
+// The spec of a widget component that carries its own text size and font.
+template <typename WidgetData>
+inline const Text::TextSpec &widgetSpec(BorrowedSpec themeText, const WidgetData &data) {
+    return Widget::detail::widgetTextSpec(themeText.get(), data.textSize_, data.font_);
 }
 
 inline TextRun buttonCaption(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetButton &button,
     IRMath::ivec2 pos,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
-    return centered(button.label_, pos, widget.size_, widgetSpec(themeText, button.textSize_));
+    return centered(button.label_, pos, widget.size_, widgetSpec(themeText, button));
 }
 
 inline TextRun checkboxCaption(
@@ -134,13 +162,13 @@ inline TextRun checkboxCaption(
     const IRComponents::C_WidgetCheckbox &checkbox,
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     return leftCentered(
         checkbox.label_,
         IRMath::ivec2(pos.x + theme.checkboxBoxSize_ + theme.padding_ * 2, pos.y),
         widget.size_.y,
-        widgetSpec(themeText, checkbox.textSize_)
+        widgetSpec(themeText, checkbox)
     );
 }
 
@@ -149,7 +177,7 @@ inline TextRun radioCaption(
     const IRComponents::C_WidgetRadio &radio,
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     return leftCentered(
         radio.label_,
@@ -164,19 +192,19 @@ inline TextRun radioCaption(
 inline int sliderLabelHeight(
     const IRComponents::C_WidgetSlider &slider, const ThemeText &themeText = latticeThemeText()
 ) {
-    return slider.label_.empty() ? 0 : Text::lineHeight(widgetSpec(themeText, slider.textSize_));
+    return slider.label_.empty() ? 0 : Text::lineHeight(widgetSpec(themeText, slider));
 }
 
 inline TextRun sliderLabel(
     const IRComponents::C_WidgetSlider &slider,
     IRMath::ivec2 pos,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     return leftCentered(
         slider.label_,
         pos,
-        sliderLabelHeight(slider, themeText),
-        widgetSpec(themeText, slider.textSize_)
+        sliderLabelHeight(slider, themeText.get()),
+        widgetSpec(themeText, slider)
     );
 }
 
@@ -198,15 +226,15 @@ inline TextRun sliderValue(
     const IRComponents::C_WidgetSlider &slider,
     IRMath::ivec2 pos,
     const SliderValueText &value,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     TextRun run;
     run.text_ = value.text_;
     run.pos_ = pos;
     run.alignH_ = IRComponents::TextAlignH::RIGHT;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
-    run.box_ = IRMath::ivec2(widget.size_.x, sliderLabelHeight(slider, themeText));
-    run.spec_ = widgetSpec(themeText, slider.textSize_);
+    run.box_ = IRMath::ivec2(widget.size_.x, sliderLabelHeight(slider, themeText.get()));
+    run.spec_ = &widgetSpec(themeText, slider);
     return run;
 }
 
@@ -221,12 +249,12 @@ inline TextRun panelTitle(
     const IRComponents::C_WidgetPanel &panel,
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     return centered(
         panel.title_,
         pos,
-        IRMath::ivec2(widget.size_.x, panelTitleBarHeight(theme, themeText)),
+        IRMath::ivec2(widget.size_.x, panelTitleBarHeight(theme, themeText.get())),
         widgetSpec(themeText, IRRender::TextSize::LARGE)
     );
 }
@@ -251,7 +279,7 @@ inline TextRun numberFieldText(
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
     std::string_view shownText,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     const int padding = theme.padding_ * 2;
     TextRun run;
@@ -263,7 +291,7 @@ inline TextRun numberFieldText(
         IRMath::max(0, widget.size_.x - padding * 2 - numberFieldCursorWidth(field, theme)),
         widget.size_.y
     );
-    run.spec_ = widgetSpec(themeText, field.textSize_);
+    run.spec_ = &widgetSpec(themeText, field);
     return run;
 }
 
@@ -278,7 +306,7 @@ inline GuiRect numberFieldCursor(
 ) {
     const int padding = theme.padding_ * 2;
     const int width = numberFieldCursorWidth(field, theme);
-    const int height = Text::measure({}, widgetSpec(themeText, field.textSize_)).size_.y;
+    const int height = Text::measure({}, widgetSpec(themeText, field)).size_.y;
     return {
         IRMath::ivec2(
             pos.x + widget.size_.x - padding - width,
@@ -300,13 +328,13 @@ inline TextInputViewport textInputViewport(
     const IRComponents::C_WidgetTextInput &textInput,
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     const int width = IRMath::max(0, widget.size_.x);
     const int inset = IRMath::min(theme.padding_ * 2, width / 2);
     const int innerWidth = width - inset * 2;
     const int cursorWidth = IRMath::min(theme.textInputCursorWidth_, innerWidth);
-    const Text::TextSpec spec = widgetSpec(themeText, IRRender::TextSize::LARGE);
+    const Text::TextSpec &spec = widgetSpec(themeText, IRRender::TextSize::LARGE);
     const int capacity = (innerWidth - cursorWidth) / Text::advance(spec);
     const int length = static_cast<int>(textInput.text_.size());
     const int cursor = IRMath::clamp(textInput.cursorPos_, 0, length);
@@ -331,7 +359,7 @@ inline TextRun textInputText(
     const IRComponents::C_WidgetTextInput &textInput,
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     return textInputViewport(widget, textInput, pos, theme, themeText).text_;
 }
@@ -343,14 +371,14 @@ inline TextRun listRow(
     const IRPrefab::Widget::WidgetTheme &theme,
     int row,
     int index,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     const int itemH = list.rowHeight();
     return leftCentered(
         list.items_[static_cast<std::size_t>(index)],
         IRMath::ivec2(pos.x + theme.padding_ * 2, pos.y + row * itemH),
         itemH,
-        widgetSpec(themeText, list.textSize_)
+        widgetSpec(themeText, list)
     );
 }
 
@@ -371,7 +399,7 @@ inline TextRun dropdownHeader(
     const IRComponents::C_WidgetDropdown &dd,
     IRMath::ivec2 pos,
     const IRPrefab::Widget::WidgetTheme &theme,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     return leftCentered(
         dropdownHeaderLabel(dd),
@@ -380,7 +408,7 @@ inline TextRun dropdownHeader(
             pos.y
         ),
         widget.size_.y,
-        widgetSpec(themeText, dd.textSize_)
+        widgetSpec(themeText, dd)
     );
 }
 
@@ -416,7 +444,7 @@ inline TextRun dropdownStripRow(
     const IRComponents::C_WidgetDropdown::StripLayout &layout,
     const IRPrefab::Widget::WidgetTheme &theme,
     int index,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     return leftCentered(
         dd.items_[static_cast<std::size_t>(index)],
@@ -425,7 +453,7 @@ inline TextRun dropdownStripRow(
             pos.y + dd.itemTopOffsetY(layout, index)
         ),
         dd.rowHeight(),
-        widgetSpec(themeText, dd.textSize_)
+        widgetSpec(themeText, dd)
     );
 }
 
@@ -456,12 +484,12 @@ inline void queueDropdownStripRow(
 inline TextRun label(
     const IRComponents::C_WidgetLabel &labelData,
     IRMath::ivec2 pos,
-    const ThemeText &themeText = latticeThemeText()
+    BorrowedSpec themeText = latticeThemeText()
 ) {
     TextRun run;
     run.text_ = labelData.text_;
     run.pos_ = pos;
-    run.spec_ = widgetSpec(themeText, labelData.textSize_);
+    run.spec_ = &widgetSpec(themeText, labelData);
     return run;
 }
 

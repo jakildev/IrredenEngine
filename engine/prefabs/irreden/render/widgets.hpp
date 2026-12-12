@@ -172,12 +172,15 @@ inline IREntity::EntityId makeLabel(
     IRMath::ivec2 pos,
     std::string text,
     IRMath::Color colorOverride = IRMath::Color{0, 0, 0, 0},
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetLabel labelData;
     labelData.text_ = std::move(text);
     labelData.colorOverride_ = colorOverride;
     labelData.textSize_ = textSize;
+    labelData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::LABEL, IRMath::ivec2(0, 0)},
         IRComponents::C_GuiPosition{pos},
@@ -190,11 +193,14 @@ inline IREntity::EntityId makeButton(
     IRMath::ivec2 pos,
     IRMath::ivec2 size,
     std::string label,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetButton buttonData;
     buttonData.label_ = std::move(label);
     buttonData.textSize_ = textSize;
+    buttonData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::BUTTON, size},
         IRComponents::C_GuiPosition{pos},
@@ -213,7 +219,8 @@ inline IREntity::EntityId makeSlider(
     float maxValue,
     float initialValue,
     IRRender::TextSize textSize = IRRender::TextSize::LARGE,
-    SliderOptions options = {}
+    SliderOptions options = {},
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetSlider sliderData;
     sliderData.label_ = std::move(label);
@@ -230,6 +237,8 @@ inline IREntity::EntityId makeSlider(
     );
     sliderData.fieldId_ = options.fieldId_;
     sliderData.textSize_ = textSize;
+    sliderData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::SLIDER, size},
         IRComponents::C_GuiPosition{pos},
@@ -259,12 +268,15 @@ inline IREntity::EntityId makeCheckbox(
     IRMath::ivec2 size,
     std::string label,
     bool initialChecked = false,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetCheckbox checkboxData;
     checkboxData.label_ = std::move(label);
     checkboxData.checked_ = initialChecked;
     checkboxData.textSize_ = textSize;
+    checkboxData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::CHECKBOX, size},
         IRComponents::C_GuiPosition{pos},
@@ -462,13 +474,16 @@ inline IREntity::EntityId makeList(
     std::vector<std::string> items,
     int initialSelected = -1,
     int itemHeight = 18,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetList listData;
     listData.items_ = std::move(items);
     listData.selectedIndex_ = initialSelected;
     listData.itemHeight_ = itemHeight;
     listData.textSize_ = textSize;
+    listData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::LIST, size},
         IRComponents::C_GuiPosition{pos},
@@ -485,13 +500,16 @@ inline IREntity::EntityId makeDropdown(
     std::vector<std::string> items,
     int initialSelected = 0,
     int itemHeight = 18,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetDropdown ddData;
     ddData.items_ = std::move(items);
     ddData.selectedIndex_ = initialSelected;
     ddData.itemHeight_ = itemHeight;
     ddData.textSize_ = textSize;
+    ddData.font_ = font;
+    detail::prepareWidgetFont(font);
     IRComponents::C_Widget widget{IRComponents::WidgetKind::DROPDOWN, size};
     widget.coversBelow_ = true;
     return IREntity::createEntity(
@@ -551,13 +569,16 @@ inline IREntity::EntityId makeNumberField(
     float minValue,
     float maxValue,
     float step = 0.0f,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetNumberField field;
     field.minValue_ = minValue;
     field.maxValue_ = maxValue;
     field.step_ = step;
     field.textSize_ = textSize;
+    field.font_ = font;
+    detail::prepareWidgetFont(font);
     field.setValue(value);
     field.defaultValue_ = field.value_;
     return IREntity::createEntity(
