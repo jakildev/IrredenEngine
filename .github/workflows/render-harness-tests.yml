@@ -81,6 +81,7 @@ on:
       - 'engine/render/src/metal/metal_pipeline.cpp'
       - 'creations/demos/*/test/references/manifest.json'
       - 'docs/evidence/authored-lod-scene/finite-face-proof/*.png'
+      - 'requirements-dev.txt'
       - '.github/workflows/render-harness-tests.yml'
   pull_request:
     paths:
@@ -125,6 +126,7 @@ on:
       - 'engine/render/src/metal/metal_pipeline.cpp'
       - 'creations/demos/*/test/references/manifest.json'
       - 'docs/evidence/authored-lod-scene/finite-face-proof/*.png'
+      - 'requirements-dev.txt'
       - '.github/workflows/render-harness-tests.yml'
   workflow_dispatch:
 
@@ -140,14 +142,15 @@ jobs:
 
       # The suites are hermetic — stored/synthetic PNGs and scalar shader helpers,
       # no engine binary or GL context. They use the runner C++ compiler and
-      # pinned Pillow. The gating path (render-verify, the
-      # comparator and the metrics its manifests name) is stdlib-only; Pillow
-      # is for the hand-run metrics and the suite over the shadow-box one, per
-      # the "Harness dependency contract" in docs/agents/VALIDATION.md. The pin
-      # is the version those suites are measured green on: a filter or fill
-      # change in a new Pillow would move an oracle with no diff in this repo.
-      # setup-python, not the runner's system interpreter: Ubuntu marks that
-      # one externally managed (PEP 668), and run_all.sh calls `python3`.
+      # the Pillow requirements-dev.txt pins. The gating path (render-verify,
+      # the comparator and the metrics its manifests name) is stdlib-only;
+      # Pillow is for the hand-run metrics and the suite over the shadow-box
+      # one, per the "Harness dependency contract" in docs/agents/VALIDATION.md.
+      # The pin is the version those suites are measured green on: a filter or
+      # fill change in a new Pillow would move an oracle with no diff in this
+      # repo. The pinned set goes into a venv (the runner's system interpreter
+      # is externally managed, PEP 668) whose bin/ leads PATH for every later
+      # step, because run_all.sh calls a bare `python3`.
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -156,8 +159,11 @@ jobs:
       - name: Prove scalar shader compiler is available
         run: c++ --version
 
-      - name: Install Pillow
-        run: python3 -m pip install pillow==12.2.0
+      - name: Install pinned Pillow
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dev"
+          "$RUNNER_TEMP/dev/bin/pip" install --quiet -r requirements-dev.txt
+          echo "$RUNNER_TEMP/dev/bin" >> "$GITHUB_PATH"
 
       # A failing install reads as the gate not running; this makes it name
       # itself, and proves `python3` is the interpreter that got the package.

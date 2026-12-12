@@ -143,12 +143,11 @@ fleet-build --target IRShapeDebug
 ```
 
 Run it from the worktree root; it configures the tree on first use.
-`fleet-build` wraps `cmake --build build --target <T> -j$(nproc)`; the
-`$(nproc)` substitution trips Claude Code's `command_substitution` gate, so
-fleet agents use the wrapper. Swap `--target` for any executable or library
-(`IRCreationDefault`, `IrredenEngineTest`, a creation target). `gcc-13`,
-`cmake`, `ninja`, `make` are on the normal PATH. First-time Linux issues:
-`docs/AGENT_FLEET_SETUP.md` §10.
+`fleet-build` wraps `cmake --build build --target <T> -j$(nproc)`, whose
+`$(nproc)` trips Claude Code's `command_substitution` gate. Swap `--target`
+for any executable or library (`IRCreationDefault`, `IrredenEngineTest`, a
+creation target). `gcc-13`, `cmake`, `ninja`, `make` are on the normal PATH.
+First-time Linux issues: `docs/AGENT_FLEET_SETUP.md` §10.
 
 Utility targets:
 
@@ -165,32 +164,33 @@ fleet-build --target header-checks   # header-global / namespace bans
 stays out of your diff; brand-new files are formatted in full. Bare `format`
 is for intentional cleanup PRs only.
 
-**Which tree it diffs.** `format-changed` follows the tree the build was
-configured *against*, not the engine tree that owns the CMake project. On a
-downstream-creation build (`-DIRREDEN_USER_PROJECTS=<creation-worktree>` — see
-[§ Downstream-creation worktree builds](#downstream-creation-worktree-builds))
-that is the creation worktree, and the configure announces it:
-`-- format-changed diff root: <path> (user project)`. A run rooted at a tree
-nobody edited comes back clean and exits 0, which reads exactly like a clean
-tree — so both zero-diff results name the root they swept and the count they
-examined: `no diff vs <base> in <root> (0 changed file(s) examined)` and
-`<N> changed file(s) examined, 0 on the quality list`. Read the root and the
-count, not the word "nothing".
+**Which tree it diffs.** `format-changed` diffs the tree the build was
+configured *against*: on a downstream-creation build
+([§ Downstream-creation worktree builds](#downstream-creation-worktree-builds))
+that is the creation worktree, announced as `-- format-changed diff root:
+<path> (user project)`. A run rooted at an unedited tree exits 0 like a clean
+one, so read the root and the count in `no diff vs <base> in <root> (0 changed
+file(s) examined)` / `<N> changed file(s) examined, 0 on the quality list`.
 
-### Python (scripts)
+### Pinned development tools
 
-Everything under `scripts/` is linted by **ruff**
-(CI: `.github/workflows/python-lint.yml`):
+Root `requirements-dev.txt` pins clang-format, ruff and Pillow; CI installs it,
+and every format target refuses another clang-format version (naming the
+selected path and both versions) before touching a file. A set
+`CLANG_FORMAT_BIN` outranks the build cache's binary on every run, so no
+reconfigure is needed. Install into a venv (PEP 668 blocks a system pip),
+export the formatter in the profile fleet panes start from (`~/.zshrc`,
+`~/.bashrc`), and restart the fleet:
 
 ```bash
-ruff check scripts/          # PEP8 + import-order + unused + bare-assert
-ruff check --fix scripts/    # autofix import-order / unused imports
+python3 -m venv ~/.venvs/irreden-dev
+~/.venvs/irreden-dev/bin/python -m pip install -r requirements-dev.txt
+export CLANG_FORMAT_BIN="$HOME/.venvs/irreden-dev/bin/clang-format"
 ```
 
-`ruff.toml` pins the rules and enumerates the extension-less Python
-executables explicitly (the largest `fleet-*` scripts are bash). Install:
-`brew install ruff` (macOS), `pipx install ruff` (Linux),
-`pacman -S mingw-w64-x86_64-ruff` (MSYS2).
+Python under `scripts/` is linted with that ruff (`ruff check [--fix]
+scripts/`; CI: `python-lint.yml`); `ruff.toml` pins the rules and enumerates
+the extension-less Python executables (the largest `fleet-*` scripts are bash).
 
 ## Windows-native build (original environment)
 

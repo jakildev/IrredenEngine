@@ -137,9 +137,13 @@ Notes on what these give you:
 - `ffmpeg` — the CLI binary, separate from the `-dev` headers above;
   `scripts/fleet/fleet-clip` (the `attach-screenshots` skill's clip step)
   shells out to it.
-- `clang-format clang-tidy` — match the Windows toolchain so the
-  `format` / `format-check` / `lint` targets produce identical output
-  across platforms.
+- `clang-format clang-tidy` — clang-tidy backs the `lint` target. The
+  distro clang-format is not the version CI gates on, and the format
+  targets refuse it: once the engine is cloned, install the pinned
+  `requirements-dev.txt` into a venv (`python3-venv` above is what allows
+  that under PEP 668) and export `CLANG_FORMAT_BIN` in `~/.bashrc` (the
+  profile fleet panes start from) — `docs/agents/BUILD.md` §"Pinned development
+  tools" has the three commands. Restart the fleet after adding it.
 
 ### Configure git inside WSL
 
@@ -226,9 +230,14 @@ Notes on what these give you:
   `pkg-config`, same as on Linux. This same package also installs the
   `ffmpeg` CLI binary `scripts/fleet/fleet-clip` (the `attach-screenshots`
   skill's clip step) shells out to — nothing extra to install.
-- `clang-format clang-tidy` — match the Linux/Windows toolchain so
-  the `format` / `format-check` / `lint` targets produce the same
-  output across all three hosts.
+- `clang-format clang-tidy` — clang-tidy backs the `lint` target.
+  Neither Homebrew clang-format is the version CI gates on (configure
+  prefers the `llvm` keg's, which lags), and the format targets refuse
+  both: once the engine is cloned, install the pinned
+  `requirements-dev.txt` into a venv and export `CLANG_FORMAT_BIN` in
+  `~/.zshrc` (the profile fleet panes start from) — `docs/agents/BUILD.md`
+  §"Pinned development tools" has the three commands. Restart the fleet
+  after adding it.
 - `node` — for npm-installing Claude Code later. Skip if you prefer
   nvm (`brew install nvm` and run its post-install instructions).
 - The Metal backend itself doesn't need any brew packages; it links

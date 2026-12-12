@@ -1,8 +1,12 @@
 # Script-mode entry point for the changed-lines clang-format check.
 #
-#   cmake -DPROJECT_ROOT=<repo-root> -DCLANG_FORMAT_BIN=<clang-format> \
+#   cmake -DPROJECT_ROOT=<repo-root> [-DCLANG_FORMAT_BIN=<clang-format>] \
 #         [-DFORMAT_DIFF_BASE=<commit>] \
 #         -P cmake/run_clang_format_changed_standalone.cmake
+#
+# The CLANG_FORMAT_BIN environment variable outranks the -D value, and the
+# selected binary must match requirements-dev.txt
+# (cmake/ir_clang_format_pin.cmake).
 #
 # run_clang_format_changed.cmake hard-requires QUALITY_FILE_LIST — a
 # build-tree artifact (${PROJECT_BINARY_DIR}/irreden_quality_files.cmake,
@@ -47,16 +51,17 @@ endif()
 set(PROJECT_SOURCE_DIR "${PROJECT_ROOT}")
 include("${PROJECT_ROOT}/cmake/ir_quality_tools.cmake")
 
-if(NOT DEFINED CLANG_FORMAT_BIN OR CLANG_FORMAT_BIN STREQUAL "")
+if((NOT DEFINED CLANG_FORMAT_BIN OR CLANG_FORMAT_BIN STREQUAL "")
+        AND "$ENV{CLANG_FORMAT_BIN}" STREQUAL "")
     find_program(_resolved_clang_format NAMES clang-format
         HINTS ${IRREDEN_CLANG_TOOL_HINTS})
-    if(NOT _resolved_clang_format)
-        message(FATAL_ERROR
-            "clang-format not found on PATH. Pass -DCLANG_FORMAT_BIN=<path> "
-            "(CI pins an exact version; see .github/workflows/format-check.yml).")
-    endif()
     set(CLANG_FORMAT_BIN "${_resolved_clang_format}")
 endif()
+# Before the file list below is written into the tree: a refused formatter
+# leaves the tree untouched.
+include("${PROJECT_ROOT}/cmake/ir_clang_format_pin.cmake")
+irreden_select_pinned_clang_format(CLANG_FORMAT_BIN "${CLANG_FORMAT_BIN}"
+    "${PROJECT_ROOT}/requirements-dev.txt")
 
 irreden_collect_quality_files(quality_files)
 if(quality_files STREQUAL "")

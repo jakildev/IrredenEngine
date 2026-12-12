@@ -59,6 +59,8 @@ jobs:
               - '.github/workflows/shader-parity.yml'
               - 'cmake/run_clang_format_changed.cmake'
               - 'cmake/run_clang_format_changed_standalone.cmake'
+              - 'cmake/ir_clang_format_pin.cmake'
+              - 'requirements-dev.txt'
               - 'cmake/ir_quality_tools.cmake'
               - 'cmake/include_resolution_baseline.txt'
               - 'cmake/run_include_resolution_check.cmake'
@@ -147,6 +149,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      # The format suites run their real-formatting arms only with the
+      # clang-format requirements-dev.txt pins, and skip them otherwise.
+      - name: Install pinned clang-format
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dev"
+          "$RUNNER_TEMP/dev/bin/pip" install --quiet -r requirements-dev.txt
+          echo "CLANG_FORMAT_BIN=$RUNNER_TEMP/dev/bin/clang-format" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/dev/bin/clang-format" --version
       - name: Run fleet tool tests
         run: bash scripts/fleet/tests/run_all.sh
 

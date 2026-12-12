@@ -1,0 +1,31 @@
+# Resolves the real clang-format the format suites run their semantic arms
+# with, and grades it against requirements-dev.txt through the production
+# checker (cmake/ir_clang_format_pin.cmake) — the suites never restate the
+# version parse. Sourced, never executed.
+#
+#     source "$(dirname "$0")/lib_clang_format_pin.sh"
+#     if ! resolve_pinned_clang_format "$ENGINE_ROOT"; then
+#         echo "SKIP: $CF_SKIP_REASON" >&2
+#     fi
+#
+# The candidate is $CLANG_FORMAT_BIN when set, else `clang-format` on PATH.
+# On success CF_BIN holds its absolute path and CLANG_FORMAT_BIN is exported
+# to it, so every executor the suite drives selects that same binary over any
+# configured fallback. On failure CF_SKIP_REASON says why.
+
+resolve_pinned_clang_format() {
+    local root="$1" requested="${CLANG_FORMAT_BIN:-clang-format}" out
+    CF_BIN=""
+    CF_SKIP_REASON=""
+    if ! CF_BIN=$(command -v "$requested" 2>/dev/null); then
+        CF_SKIP_REASON="clang-format not available ($requested)"
+        return 1
+    fi
+    if ! out=$(CLANG_FORMAT_BIN="$CF_BIN" \
+            cmake -P "$root/cmake/ir_clang_format_pin.cmake" 2>&1); then
+        CF_SKIP_REASON="$CF_BIN is not the clang-format requirements-dev.txt pins: $(
+            printf '%s' "$out" | tr -s ' \n' ' ' | cut -c1-400)"
+        return 1
+    fi
+    export CLANG_FORMAT_BIN="$CF_BIN"
+}
