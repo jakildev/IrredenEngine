@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <irreden/render/gui_text_batch.hpp>
+#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_font_validation.hpp>
 #include <irreden/render/trixel_text.hpp>
@@ -250,19 +251,25 @@ TEST(TrixelFont, MeasurementsFollowTheSize) {
     EXPECT_EQ(IRPrefab::GuiText::textRunWidth("ABCD", 1, TextSize::SMALL), 22);
     EXPECT_EQ(IRPrefab::GuiText::textRunWidth("ABCD", 1, TextSize::LARGE), 30);
     EXPECT_EQ(IRPrefab::GuiText::textRunWidth("ABCD", 1), 30);
-    EXPECT_EQ(IRRender::measureText("AB\nCD", 0, TextSize::SMALL), IRMath::ivec2(10, 17));
-    EXPECT_EQ(IRRender::measureText("AB\nCD", 0, TextSize::LARGE), IRMath::ivec2(14, 25));
-    EXPECT_EQ(IRRender::measureText("AB\nCD"), IRMath::ivec2(14, 25));
+    EXPECT_EQ(
+        IRPrefab::Text::measure("AB\nCD", {TextSize::SMALL, 1, 0}).size_,
+        IRMath::ivec2(10, 17)
+    );
+    EXPECT_EQ(
+        IRPrefab::Text::measure("AB\nCD", {TextSize::LARGE, 1, 0}).size_,
+        IRMath::ivec2(14, 25)
+    );
+    EXPECT_EQ(IRPrefab::Text::measure("AB\nCD", {}).size_, IRMath::ivec2(14, 25));
 }
 
 // A text block's height is the inter-line steps plus one glyph: the same
-// height `measureText` reports for that many lines, with no trailing gap.
+// height `Text::measure` reports for that many lines, with no trailing gap.
 TEST(TrixelFont, TextBlockHeightMatchesTheMeasuredLinesAndScalesWithFontSize) {
     EXPECT_EQ(IRRender::textBlockHeight(1), IRRender::kGlyphHeight);
-    EXPECT_EQ(IRRender::textBlockHeight(2), IRRender::measureText("AB\nCD").y);
+    EXPECT_EQ(IRRender::textBlockHeight(2), IRPrefab::Text::measure("AB\nCD", {}).size_.y);
     EXPECT_EQ(
         IRRender::textBlockHeight(3, 1, TextSize::SMALL),
-        IRRender::measureText("A\nB\nC", 0, TextSize::SMALL).y
+        IRPrefab::Text::measure("A\nB\nC", {TextSize::SMALL, 1, 0}).size_.y
     );
     EXPECT_EQ(IRRender::textBlockHeight(2, 3), 3 * IRRender::textBlockHeight(2));
 }

@@ -9,11 +9,9 @@
 ### Name identifiers after the rendering effect, not the caller
 
 - Names describe rendering effects, never the first feature or caller.
-- System registration, ordering, and tick contracts live in
-  [`engine/system/CLAUDE.md`](../system/CLAUDE.md).
+- System registration, ordering, and tick contracts live in [`engine/system/CLAUDE.md`](../system/CLAUDE.md).
 - Current feature-API exceptions are tracked in
-  [`.fleet/status/render-api-relocations.md`](../../.fleet/status/render-api-relocations.md);
-  feature PRs do not edit that register.
+  [`.fleet/status/render-api-relocations.md`](../../.fleet/status/render-api-relocations.md); feature PRs do not edit that register.
 
 Commands and validators: [render validators](../../docs/agents/VALIDATION-RENDER.md); per-feature ones in [VALIDATION-RENDER-FEATURES.md](../../docs/agents/VALIDATION-RENDER-FEATURES.md).
 Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.md#rendering-conversations).
@@ -24,12 +22,10 @@ Changes without a visual effect need no captures.
 - Pipeline order is INPUT, UPDATE, then RENDER. Within RENDER, geometry writes
   canvas depth/color/id before AO, shadow, and lighting consume them;
   compositing precedes framebuffer output, which precedes screen output; an enabled [glitch pass](../../docs/design/glitch-pass.md) draws the main framebuffer's twin output image, which the screen blit and the recorder then present in place of the composite, and its subject pass rewrites the main canvas colour just before the composite; enabled [post effects](../../docs/design/post-effects.md) (bloom, blur, grade) then draw their own twin from whichever image is presented, and that is presented instead.
-- Multiple canvases render in registration order. A canvas's geometry stage
-  must finish before another canvas reads its textures.
+- Multiple canvases render in registration order. A canvas's geometry stage must finish before another canvas reads its textures.
 - `C_TriangleCanvasTextures::onDestroy()` frees GPU textures. Never destroy a
   canvas while a registered system can still reference its entity.
-- `QuadVAO` is registered once during initialization and is required by every
-  `*_to_framebuffer` system; scripts must not destroy it.
+- `QuadVAO` is registered once during initialization and is required by every `*_to_framebuffer` system; scripts must not destroy it.
 - Changing subdivision mode, subdivision count, zoom, or the camera's zoom policy mid-frame can desync visibility and
   raster scale: apply at a frame boundary. Display zoom vs raster density, and the continuous policy's placement: [continuous zoom](../../docs/design/continuous-camera-zoom.md).
 
@@ -56,8 +52,7 @@ Changes without a visual effect need no captures.
   source declares an atomic parameter at `kMetalImageAtomicScratchSlot`.
   Header conventions validate both registries.
 - Top-level kernel wrappers are the translation units. Include fragments must
-  use the excluded `*_body.metal` or `ir_*.metal` naming forms. Metal shaders
-  compile from source at runtime.
+  use the excluded `*_body.metal` or `ir_*.metal` naming forms. Metal shaders compile from source at runtime.
 
 ### Metal negates clip `position.y`; GL does not
 
@@ -119,8 +114,7 @@ Changes without a visual effect need no captures.
   having cleared it through `clearTexImage`. A later dispatch consuming a foreign
   canvas's atomic depth resolves it into a main-canvas-layout texture first.
 - Metal `Texture2D::clear()` / `subImage2D()` writes are ordered through the
-  frame command buffer; a same-frame CPU `getBytes` read still needs an
-  explicit commit and wait.
+  frame command buffer; a same-frame CPU `getBytes` read still needs an explicit commit and wait.
 - Both Metal texture-clear APIs share immutable clear-source buffers. A changed
   pattern replaces the source until queued work drains; unchanged patterns reuse
   it. Encoder timing and R32I scratch mirroring remain caller-specific.
@@ -157,8 +151,7 @@ Changes without a visual effect need no captures.
 - A per-axis consumer recovering an absolute world position applies the
   encoded sub-cell fraction: receivers use `perAxisCellToWorld3DSubCell`; the
   sun-shadow cast bridge quantizes in the face-local frame before composing
-  the rotated basis. Lattice recovery suits only relative math that cancels
-  the in-plane offset.
+  the rotated basis. Lattice recovery suits only relative math that cancels the in-plane offset.
 - SDF and voxel-pool silhouettes are bit-identical only at effective
   subdivision one; above it SDFs are analytically smooth and voxel pools keep
   the carved lattice silhouette, intentionally. Representation choice, shared
@@ -198,3 +191,9 @@ Changes without a visual effect need no captures.
 - GUI canvas size defaults to `mainCanvasSize / guiScale` (`setGuiCanvasFullResolution()`: main-framebuffer resolution).
   `getViewport()` is physical framebuffer pixels; cursors are window points until `windowPointsToFramebufferPx`,
   and a GUI or hitbox hover test compares in `getMousePositionMainFramebuffer()` space, never the output view.
+
+## Deprecated
+
+| Surface | Replacement |
+|---|---|
+| `IRRender::measureText` (marked by #5441) | `IRPrefab::Text::measure` (`.claude/rules/cpp-text-metrics.md`) |

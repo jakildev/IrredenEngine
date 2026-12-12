@@ -28,6 +28,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_profile.hpp>
 
+#include <irreden/render/lattice_line_break.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_text.hpp>
 #include <irreden/render/voxel_text.hpp>
@@ -158,15 +159,6 @@ inline GuiRect textBounds(
     };
 }
 
-inline int nextWordWidth(
-    std::string_view text,
-    std::size_t i,
-    int fontSize,
-    IRRender::TextSize size = IRRender::TextSize::LARGE
-) {
-    return IRRender::nextWordWidth(text, i, size) * fontSize;
-}
-
 // Horizontal / vertical offset that places a `width` x `height` block in a
 // `refW` x `refH` box, rounded down to even so the block keeps the lattice
 // parity of its origin.
@@ -211,7 +203,7 @@ inline void expandTextToCommands(
     int fontSize = 2,
     IRRender::TextSize size = IRRender::TextSize::LARGE
 ) {
-    IRMath::ivec2 aligned = IRRender::parityAlignedPosition(position, canvasSize);
+    const IRMath::ivec2 aligned = IRRender::parityAlignedPosition(position, canvasSize);
     IRMath::ivec2 cursor = aligned;
     const int gw = glyphWidth(fontSize, size);
     const int stepX = glyphStepX(fontSize, size);
@@ -220,8 +212,7 @@ inline void expandTextToCommands(
     const int spacY = glyphSpacingY(fontSize, size);
     const std::uint32_t styleFlags =
         static_cast<std::uint32_t>(fontSize) | glyphCellStyleBits(size);
-    const int effectiveWrap =
-        (wrapWidth > 0) ? aligned.x + wrapWidth : (wrapWidth < 0 ? canvasSize.x : 0);
+    const int lineLimit = IRRender::drawnLineLimit(wrapWidth, canvasSize.x, aligned.x);
     std::uint32_t packed = color.toPackedRGBA();
 
     const std::size_t firstCmd = commands.size();
@@ -233,44 +224,28 @@ inline void expandTextToCommands(
     };
     std::vector<LineInfo> lines;
     lines.push_back({firstCmd, 0, 0});
+    // Alignment offsets read a line's inked width: its advance less the trailing glyph gap.
+    const auto closeLine = [&]() {
+        const int advance = cursor.x - aligned.x;
+        lines.back().width_ = advance > 0 ? advance - spacX : 0;
+    };
 
     for (std::size_t i = 0; i < text.size(); ++i) {
-        char c = text[i];
-        if (c == '\n') {
-            lines.back().width_ = cursor.x - aligned.x;
-            if (lines.back().width_ > 0)
-                lines.back().width_ -= spacX;
+        const IRRender::LineBreak lineBreak =
+            IRRender::lineBreakAt(text, i, cursor.x - aligned.x, gw, stepX, lineLimit);
+        if (lineBreak != IRRender::LineBreak::NONE) {
+            closeLine();
             cursor.x = aligned.x;
             cursor.y += stepY;
             lines.push_back({commands.size(), 0, 0});
+        }
+        if (lineBreak == IRRender::LineBreak::CONSUMED) {
             continue;
-        }
-
-        if (effectiveWrap > 0 && c == ' ') {
-            int upcoming = nextWordWidth(text, i + 1, fontSize, size);
-            if (cursor.x + stepX + upcoming > effectiveWrap) {
-                lines.back().width_ = cursor.x - aligned.x;
-                if (lines.back().width_ > 0)
-                    lines.back().width_ -= spacX;
-                cursor.x = aligned.x;
-                cursor.y += stepY;
-                lines.push_back({commands.size(), 0, 0});
-                continue;
-            }
-        }
-
-        if (effectiveWrap > 0 && cursor.x + gw > effectiveWrap && c != ' ') {
-            lines.back().width_ = cursor.x - aligned.x;
-            if (lines.back().width_ > 0)
-                lines.back().width_ -= spacX;
-            cursor.x = aligned.x;
-            cursor.y += stepY;
-            lines.push_back({commands.size(), 0, 0});
         }
 
         IRRender::GlyphDrawCommand cmd;
         cmd.positionPacked = IRRender::packGlyphPosition(cursor);
-        cmd.firstFontRow = firstFontRow(size, c);
+        cmd.firstFontRow = firstFontRow(size, text[i]);
         cmd.colorPacked = packed;
         cmd.distance = static_cast<std::uint32_t>(IRRender::kGuiTextDistance);
         cmd.styleFlags = styleFlags;
@@ -278,10 +253,7 @@ inline void expandTextToCommands(
         lines.back().count_++;
         cursor.x += stepX;
     }
-
-    lines.back().width_ = cursor.x - aligned.x;
-    if (lines.back().width_ > 0)
-        lines.back().width_ -= spacX;
+    closeLine();
 
     if (alignH == IRComponents::TextAlignH::LEFT && alignV == IRComponents::TextAlignV::TOP)
         return;
