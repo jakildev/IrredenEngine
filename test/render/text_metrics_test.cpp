@@ -5,7 +5,6 @@
 #include <irreden/render/trixel_text.hpp>
 
 #include <algorithm>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -210,7 +209,7 @@ TEST(TextMetrics, CaretOffsetEqualsTheLegacyCharacterArithmetic) {
     for (const TextSize size : kSizes) {
         for (const int fontSize : kFontSizes) {
             const TextSpec spec{size, fontSize, 0};
-            const int step = IRPrefab::GuiText::glyphStepX(fontSize, size);
+            const int step = IRRender::glyphMetrics(size).stepX_ * fontSize;
             constexpr std::string_view kLine = "NUMBER 0.50";
             for (std::size_t i = 0; i <= kLine.size(); ++i) {
                 EXPECT_EQ(IRPrefab::Text::caretOffset(kLine, i, spec), static_cast<int>(i) * step);
@@ -271,26 +270,25 @@ TEST(TextMetrics, CaretAfterAWrappingSpaceStartsTheNextLine) {
 
 TEST(TextMetrics, LineHeightAdvanceAndBlockHeightEqualTheGlyphSteps) {
     for (const TextSize size : kSizes) {
+        const IRRender::GlyphMetrics cell = IRRender::glyphMetrics(size);
         for (const int fontSize : kFontSizes) {
             const TextSpec spec{size, fontSize, 0};
-            EXPECT_EQ(IRPrefab::Text::advance(spec), IRPrefab::GuiText::glyphStepX(fontSize, size));
-            EXPECT_EQ(
-                IRPrefab::Text::lineHeight(spec),
-                IRPrefab::GuiText::glyphStepY(fontSize, size)
-            );
+            EXPECT_EQ(IRPrefab::Text::advance(spec), cell.stepX_ * fontSize);
+            EXPECT_EQ(IRPrefab::Text::lineHeight(spec), cell.stepY_ * fontSize);
             for (int lines = 1; lines <= 3; ++lines) {
+                // Inter-line steps plus one glyph row: no trailing line gap.
                 EXPECT_EQ(
                     IRPrefab::Text::blockHeight(lines, spec),
-                    IRRender::textBlockHeight(lines, fontSize, size)
+                    ((lines - 1) * cell.stepY_ + cell.height_) * fontSize
                 );
             }
             EXPECT_EQ(
                 IRPrefab::Text::measure("", spec).size_,
-                IRMath::ivec2(0, IRPrefab::GuiText::glyphHeight(fontSize, size))
+                IRMath::ivec2(0, cell.height_ * fontSize)
             );
             EXPECT_EQ(
                 IRPrefab::Text::measure("ABCD", spec).size_.x,
-                IRPrefab::GuiText::textRunWidth("ABCD", fontSize, size)
+                (4 * cell.stepX_ - cell.spacingX_) * fontSize
             );
         }
     }

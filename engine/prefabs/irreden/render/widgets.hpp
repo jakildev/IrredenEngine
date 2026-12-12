@@ -668,10 +668,6 @@ inline bool radioSelected(IREntity::EntityId widget) {
     return IREntity::getComponent<IRComponents::C_WidgetRadio>(widget).selected_;
 }
 
-inline int radioValue(IREntity::EntityId widget) {
-    return IREntity::getComponent<IRComponents::C_WidgetRadio>(widget).value_;
-}
-
 inline const std::string &textInputValue(IREntity::EntityId widget) {
     return IREntity::getComponent<IRComponents::C_WidgetTextInput>(widget).text_;
 }
@@ -688,10 +684,6 @@ inline float numberFieldValue(IREntity::EntityId widget) {
 
 inline void setNumberFieldValue(IREntity::EntityId widget, float value) {
     IREntity::getComponent<IRComponents::C_WidgetNumberField>(widget).setValue(value);
-}
-
-inline int scrollPosition(IREntity::EntityId widget) {
-    return IREntity::getComponent<IRComponents::C_WidgetScroll>(widget).scrollPos_;
 }
 
 inline void setScrollPosition(IREntity::EntityId widget, int pos) {

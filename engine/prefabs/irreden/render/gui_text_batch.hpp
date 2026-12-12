@@ -41,6 +41,7 @@
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/gui_rect.hpp>
+#include <irreden/render/text_metrics.hpp>
 
 #include <cstdint>
 #include <span>
@@ -117,48 +118,6 @@ inline std::uint32_t glyphCellStyleBits(IRRender::TextSize size) {
            (static_cast<std::uint32_t>(metrics.height_) << IRRender::kGlyphStyleCellHeightShift);
 }
 
-inline int glyphWidth(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).width_ * fontSize;
-}
-inline int glyphHeight(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).height_ * fontSize;
-}
-inline int glyphStepX(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).stepX_ * fontSize;
-}
-inline int glyphStepY(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).stepY_ * fontSize;
-}
-inline int glyphSpacingX(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).spacingX_ * fontSize;
-}
-inline int glyphSpacingY(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).spacingY_ * fontSize;
-}
-
-inline int textRunWidth(
-    std::string_view text, int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE
-) {
-    if (text.empty()) {
-        return 0;
-    }
-    return static_cast<int>(text.size()) * glyphStepX(fontSize, size) -
-           glyphSpacingX(fontSize, size);
-}
-
-inline GuiRect textBounds(
-    IRMath::ivec2 origin,
-    IRMath::ivec2 canvasSize,
-    std::string_view text,
-    int fontSize,
-    IRRender::TextSize size = IRRender::TextSize::LARGE
-) {
-    return {
-        IRRender::parityAlignedPosition(origin, canvasSize),
-        IRMath::ivec2(textRunWidth(text, fontSize, size), glyphHeight(fontSize, size))
-    };
-}
-
 // Horizontal / vertical offset that places a `width` x `height` block in a
 // `refW` x `refH` box, rounded down to even so the block keeps the lattice
 // parity of its origin.
@@ -205,11 +164,16 @@ inline void expandTextToCommands(
 ) {
     const IRMath::ivec2 aligned = IRRender::parityAlignedPosition(position, canvasSize);
     IRMath::ivec2 cursor = aligned;
-    const int gw = glyphWidth(fontSize, size);
-    const int stepX = glyphStepX(fontSize, size);
-    const int stepY = glyphStepY(fontSize, size);
-    const int spacX = glyphSpacingX(fontSize, size);
-    const int spacY = glyphSpacingY(fontSize, size);
+    IRPrefab::Text::TextSpec spec;
+    spec.size_ = size;
+    spec.fontSize_ = fontSize;
+    const IRPrefab::Text::detail::ScaledMetrics metrics =
+        IRPrefab::Text::detail::scaledMetrics(spec);
+    const int gw = metrics.width_;
+    const int stepX = metrics.stepX_;
+    const int stepY = metrics.stepY_;
+    const int spacX = metrics.spacingX_;
+    const int spacY = metrics.spacingY_;
     const std::uint32_t styleFlags =
         static_cast<std::uint32_t>(fontSize) | glyphCellStyleBits(size);
     const int lineLimit = IRRender::drawnLineLimit(wrapWidth, canvasSize.x, aligned.x);
