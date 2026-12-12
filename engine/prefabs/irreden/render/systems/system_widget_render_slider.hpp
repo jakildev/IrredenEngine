@@ -20,17 +20,10 @@
 namespace IRSystem {
 
 template <> struct System<WIDGET_RENDER_SLIDER> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRPrefab::Text::TextSpec themeText_;
-    IRRender::RectFillScratch scratch_;
-    std::vector<IRRender::GlyphDrawCommand> textCmds_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
-        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        painter_.begin();
     }
 
     void tick(
@@ -43,8 +36,8 @@ template <> struct System<WIDGET_RENDER_SLIDER> {
             return;
         }
 
-        if (!canvas_)
-            return;
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
+        const IRPrefab::Text::TextSpec &themeText = painter_.themeText();
 
         const int W = widget.size_.x;
         const int H = widget.size_.y;
@@ -52,58 +45,43 @@ template <> struct System<WIDGET_RENDER_SLIDER> {
             return;
 
         // Top half is the optional label, bottom half is track + thumb.
-        const int labelH = IRPrefab::WidgetText::sliderLabelHeight(slider, themeText_);
-        const int trackY = guiPos.pos_.y + labelH + (H - labelH - theme_.sliderTrackThickness_) / 2;
+        const int labelH = IRPrefab::WidgetText::sliderLabelHeight(slider, themeText);
+        const int trackY = guiPos.pos_.y + labelH + (H - labelH - theme.sliderTrackThickness_) / 2;
         const int trackX = guiPos.pos_.x;
 
-        IRPrefab::WidgetText::queue(
-            textCmds_,
-            IRPrefab::WidgetText::sliderLabel(slider, guiPos.pos_, themeText_),
-            canvas_->size_,
-            IRPrefab::Widget::detail::stateText(theme_, widget)
+        painter_.queue(
+            IRPrefab::WidgetText::sliderLabel(slider, guiPos.pos_, themeText),
+            IRPrefab::Widget::detail::stateText(theme, widget)
         );
 
         // Track
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
+        painter_.fillOpaque(
             IRMath::ivec2(trackX, trackY),
-            IRMath::ivec2(W, theme_.sliderTrackThickness_),
-            theme_.sliderTrack_,
-            IRRender::kWidgetBackgroundDistance,
-            scratch_,
-            themeText_
+            IRMath::ivec2(W, theme.sliderTrackThickness_),
+            theme.sliderTrack_,
+            IRRender::kWidgetBackgroundDistance
         );
 
         // Thumb
         const IRPrefab::GuiRect thumb =
-            IRPrefab::Widget::sliderThumbRect(widget, slider, guiPos, theme_, themeText_);
-        const IRMath::Color thumbColor = widget.disabled_ ? theme_.backgroundDisabled_
-                                         : state.hovered_ ? theme_.sliderThumbHover_
-                                                          : theme_.sliderThumbIdle_;
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
-            thumb.pos_,
-            thumb.size_,
-            thumbColor,
-            IRRender::kWidgetBorderDistance,
-            scratch_,
-            themeText_
-        );
+            IRPrefab::Widget::sliderThumbRect(widget, slider, guiPos, theme, themeText);
+        const IRMath::Color thumbColor = widget.disabled_ ? theme.backgroundDisabled_
+                                         : state.hovered_ ? theme.sliderThumbHover_
+                                                          : theme.sliderThumbIdle_;
+        painter_.fillOpaque(thumb.pos_, thumb.size_, thumbColor, IRRender::kWidgetBorderDistance);
 
         if (!slider.label_.empty()) {
             const IRPrefab::WidgetText::SliderValueText value =
                 IRPrefab::WidgetText::sliderValueText(slider);
-            IRPrefab::WidgetText::queue(
-                textCmds_,
-                IRPrefab::WidgetText::sliderValue(widget, slider, guiPos.pos_, value, themeText_),
-                canvas_->size_,
-                IRPrefab::Widget::detail::stateText(theme_, widget)
+            painter_.queue(
+                IRPrefab::WidgetText::sliderValue(widget, slider, guiPos.pos_, value, themeText),
+                IRPrefab::Widget::detail::stateText(theme, widget)
             );
         }
     }
 
     void endTick() {
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
     }
 
     static SystemId create() {

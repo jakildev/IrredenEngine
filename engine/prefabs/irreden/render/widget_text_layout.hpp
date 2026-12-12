@@ -91,6 +91,15 @@ inline void queue(
     }
 }
 
+} // namespace IRPrefab::WidgetText
+
+inline void
+IRPrefab::Widget::detail::GuiPainter::queue(const WidgetText::TextRun &run, IRMath::Color color) {
+    WidgetText::queue(m_commands, run, m_canvas->size_, color);
+}
+
+namespace IRPrefab::WidgetText {
+
 // Centred both ways inside `[pos, pos + size)`.
 inline TextRun
 centered(std::string_view text, IRMath::ivec2 pos, IRMath::ivec2 size, const Text::TextSpec &spec) {

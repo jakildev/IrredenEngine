@@ -23,14 +23,10 @@ namespace IRSystem {
 // content within the widget's bounds and read scrollPos_ to offset
 // that content.
 template <> struct System<WIDGET_RENDER_SCROLL> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRRender::RectFillScratch scratch_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
+        painter_.begin();
     }
 
     void tick(
@@ -43,13 +39,13 @@ template <> struct System<WIDGET_RENDER_SCROLL> {
             return;
         }
 
-        if (!canvas_)
-            return;
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
+
         if (widget.size_.x <= 0 || widget.size_.y <= 0)
             return;
 
         const bool vertical = (scroll.axis_ == IRComponents::C_WidgetScroll::Axis::VERTICAL);
-        const int bar = IRMath::max(1, theme_.scrollBarThickness_);
+        const int bar = IRMath::max(1, theme.scrollBarThickness_);
 
         IRMath::ivec2 trackPos = guiPos.pos_;
         IRMath::ivec2 trackSize = widget.size_;
@@ -61,14 +57,7 @@ template <> struct System<WIDGET_RENDER_SCROLL> {
             trackSize.y = bar;
         }
 
-        IRRender::fillRect(
-            *canvas_,
-            trackPos,
-            trackSize,
-            theme_.scrollTrack_,
-            IRRender::kWidgetBackgroundDistance,
-            scratch_
-        );
+        painter_.fill(trackPos, trackSize, theme.scrollTrack_, IRRender::kWidgetBackgroundDistance);
 
         const int viewExtent = vertical ? widget.size_.y : widget.size_.x;
         const int contentExtent = IRMath::max(viewExtent, scroll.contentSize_);
@@ -80,7 +69,7 @@ template <> struct System<WIDGET_RENDER_SCROLL> {
         const int thumbExtentRaw =
             (contentExtent > 0) ? (viewExtent * viewExtent) / contentExtent : viewExtent;
         const int thumbExtent =
-            IRMath::clamp(thumbExtentRaw, theme_.scrollThumbMinExtent_, viewExtent);
+            IRMath::clamp(thumbExtentRaw, theme.scrollThumbMinExtent_, viewExtent);
 
         // Thumb offset proportional to scrollPos_ / maxScroll.
         const int thumbOffset =
@@ -96,18 +85,11 @@ template <> struct System<WIDGET_RENDER_SCROLL> {
             thumbSize.x = thumbExtent;
         }
 
-        const IRMath::Color thumbColor = widget.disabled_ ? theme_.backgroundDisabled_
-                                         : state.pressed_ ? theme_.scrollThumbHover_
-                                         : state.hovered_ ? theme_.scrollThumbHover_
-                                                          : theme_.scrollThumb_;
-        IRRender::fillRect(
-            *canvas_,
-            thumbPos,
-            thumbSize,
-            thumbColor,
-            IRRender::kWidgetBorderDistance,
-            scratch_
-        );
+        const IRMath::Color thumbColor = widget.disabled_ ? theme.backgroundDisabled_
+                                         : state.pressed_ ? theme.scrollThumbHover_
+                                         : state.hovered_ ? theme.scrollThumbHover_
+                                                          : theme.scrollThumb_;
+        painter_.fill(thumbPos, thumbSize, thumbColor, IRRender::kWidgetBorderDistance);
     }
 
     static SystemId create() {

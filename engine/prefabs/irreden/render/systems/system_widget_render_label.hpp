@@ -16,16 +16,10 @@
 namespace IRSystem {
 
 template <> struct System<WIDGET_RENDER_LABEL> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRPrefab::Text::TextSpec themeText_;
-    std::vector<IRRender::GlyphDrawCommand> textCmds_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
-        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        painter_.begin();
     }
 
     void tick(
@@ -37,23 +31,20 @@ template <> struct System<WIDGET_RENDER_LABEL> {
             return;
         }
 
-        if (!canvas_)
-            return;
         if (label.text_.empty())
             return;
-        const IRMath::Color color = (label.colorOverride_.alpha_ == 0)
-                                        ? IRPrefab::Widget::detail::stateText(theme_, widget)
-                                        : label.colorOverride_;
-        IRPrefab::WidgetText::queue(
-            textCmds_,
-            IRPrefab::WidgetText::label(label, guiPos.pos_, themeText_),
-            canvas_->size_,
+        const IRMath::Color color =
+            (label.colorOverride_.alpha_ == 0)
+                ? IRPrefab::Widget::detail::stateText(painter_.theme(), widget)
+                : label.colorOverride_;
+        painter_.queue(
+            IRPrefab::WidgetText::label(label, guiPos.pos_, painter_.themeText()),
             color
         );
     }
 
     void endTick() {
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
     }
 
     static SystemId create() {

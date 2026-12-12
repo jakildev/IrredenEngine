@@ -211,19 +211,19 @@ TEST_F(WidgetVisibilityTest, HiddenLabelDoesNotQueueGlyphsAndShowsAgain) {
     IRComponents::C_TriangleCanvasTextures canvas;
     canvas.size_ = IRMath::ivec2(400, 300);
     IRSystem::System<IRSystem::WIDGET_RENDER_LABEL> render;
-    render.canvas_ = &canvas;
+    render.painter_.begin(canvas);
     const auto &widget = IREntity::getComponent<IRComponents::C_Widget>(label);
     const auto &data = IREntity::getComponent<IRComponents::C_WidgetLabel>(label);
     const auto &position = IREntity::getComponent<IRComponents::C_GuiPosition>(label);
     render.tick(widget, data, position);
-    ASSERT_FALSE(render.textCmds_.empty());
-    render.textCmds_.clear();
+    ASSERT_FALSE(render.painter_.commands().empty());
+    render.painter_.commands().clear();
     IRPrefab::Widget::setVisible(label, false);
     render.tick(widget, data, position);
-    EXPECT_TRUE(render.textCmds_.empty());
+    EXPECT_TRUE(render.painter_.commands().empty());
     IRPrefab::Widget::setVisible(label, true);
     render.tick(widget, data, position);
-    EXPECT_FALSE(render.textCmds_.empty());
+    EXPECT_FALSE(render.painter_.commands().empty());
 }
 
 } // namespace

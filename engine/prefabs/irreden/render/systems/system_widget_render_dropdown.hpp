@@ -35,18 +35,11 @@ template <> struct System<WIDGET_RENDER_DROPDOWN> {
         IRMath::ivec2 pos_;
     };
 
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRPrefab::Text::TextSpec themeText_;
-    IRRender::RectFillScratch scratch_;
-    std::vector<IRRender::GlyphDrawCommand> textCmds_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
     std::vector<OpenPanel> openPanels_;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
-        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        painter_.begin();
         openPanels_.clear();
     }
 
@@ -60,39 +53,21 @@ template <> struct System<WIDGET_RENDER_DROPDOWN> {
             return;
         }
 
-        if (!canvas_)
-            return;
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
+        const IRPrefab::Text::TextSpec &themeText = painter_.themeText();
+
         if (widget.size_.x <= 0 || widget.size_.y <= 0)
             return;
 
         const int n = static_cast<int>(dd.items_.size());
 
         // Collapsed header.
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
-            IRRender::kWidgetBackgroundDistance,
-            scratch_,
-            themeText_
-        );
-        IRRender::drawBorder(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            IRPrefab::Widget::detail::stateBorder(theme_, widget, state),
-            IRRender::kWidgetBorderDistance,
-            theme_.borderThickness_,
-            scratch_
-        );
+        painter_.frame(widget, state, guiPos.pos_, widget.size_);
 
-        IRPrefab::WidgetText::queue(
-            textCmds_,
-            IRPrefab::WidgetText::dropdownHeader(widget, dd, guiPos.pos_, theme_, themeText_),
-            canvas_->size_,
-            !dd.activeTypeahead().empty() ? theme_.matchText_
-                                          : IRPrefab::Widget::detail::stateText(theme_, widget)
+        painter_.queue(
+            IRPrefab::WidgetText::dropdownHeader(widget, dd, guiPos.pos_, theme, themeText),
+            !dd.activeTypeahead().empty() ? theme.matchText_
+                                          : IRPrefab::Widget::detail::stateText(theme, widget)
         );
 
         // Dropdown chevron at the right edge: a "v" of lattice diamonds, two
@@ -103,21 +78,18 @@ template <> struct System<WIDGET_RENDER_DROPDOWN> {
         const IRMath::ivec2 chevron = IRRender::parityAlignedPosition(
             IRMath::ivec2(
                 guiPos.pos_.x + widget.size_.x - chevronW -
-                    IRPrefab::Widget::detail::dropdownHorizontalInset(theme_.padding_),
+                    IRPrefab::Widget::detail::dropdownHorizontalInset(theme.padding_),
                 guiPos.pos_.y + (widget.size_.y - chevronH) / 2 + 1
             ),
-            canvas_->size_
+            painter_.canvasSize()
         );
         constexpr IRMath::ivec2 kChevronDiamonds[] = {{0, 0}, {4, 0}, {1, 1}, {3, 1}, {2, 2}};
         for (const IRMath::ivec2 &diamond : kChevronDiamonds) {
-            IRPrefab::Widget::detail::fillOpaque(
-                *canvas_,
+            painter_.fillOpaque(
                 chevron + diamond,
                 IRMath::ivec2(2, 1),
-                IRPrefab::Widget::detail::stateText(theme_, widget),
-                IRRender::kWidgetBorderDistance,
-                scratch_,
-                themeText_
+                IRPrefab::Widget::detail::stateText(theme, widget),
+                IRRender::kWidgetBorderDistance
             );
         }
 
@@ -132,21 +104,20 @@ template <> struct System<WIDGET_RENDER_DROPDOWN> {
         const IRComponents::C_Widget &widget = *panel.widget_;
         const IRComponents::C_WidgetDropdown &dd = *panel.dd_;
         const IRComponents::C_WidgetState &state = *panel.state_;
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
+        const IRPrefab::Text::TextSpec &themeText = painter_.themeText();
         const int itemH = dd.rowHeight();
         const IRComponents::C_WidgetDropdown::StripLayout layout =
-            dd.stripLayout(panel.pos_.y, widget.size_.y, canvas_->size_.y);
+            dd.stripLayout(panel.pos_.y, widget.size_.y, painter_.canvasSize().y);
         const IRPrefab::GuiRect strip =
             IRPrefab::WidgetText::dropdownStripRect(widget, dd, panel.pos_, layout);
         const IRMath::ivec2 panelPos = strip.pos_;
         const IRMath::ivec2 panelSize = strip.size_;
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
+        painter_.fillOpaque(
             panelPos,
             panelSize,
-            theme_.backgroundIdle_,
-            IRRender::kWidgetBorderDistance,
-            scratch_,
-            themeText_
+            theme.backgroundIdle_,
+            IRRender::kWidgetBorderDistance
         );
 
         // Hover-row derived from the cached state.dragValue_ (set by
@@ -161,60 +132,52 @@ template <> struct System<WIDGET_RENDER_DROPDOWN> {
             const IRMath::ivec2 rowPos(panelPos.x, panel.pos_.y + dd.itemTopOffsetY(layout, i));
             const IRMath::ivec2 rowSize(panelSize.x, itemH);
             if (i == dd.selectedIndex_) {
-                IRPrefab::Widget::detail::fillOpaque(
-                    *canvas_,
+                painter_.fillOpaque(
                     rowPos,
                     rowSize,
-                    theme_.listRowSelected_,
-                    IRRender::kWidgetLabelDistance,
-                    scratch_,
-                    themeText_
+                    theme.listRowSelected_,
+                    IRRender::kWidgetLabelDistance
                 );
             } else if (i == hoverRow) {
-                IRPrefab::Widget::detail::fillOpaque(
-                    *canvas_,
+                painter_.fillOpaque(
                     rowPos,
                     rowSize,
-                    theme_.listRowHover_,
-                    IRRender::kWidgetLabelDistance,
-                    scratch_,
-                    themeText_
+                    theme.listRowHover_,
+                    IRRender::kWidgetLabelDistance
                 );
             }
             IRPrefab::WidgetText::queueDropdownStripRow(
-                textCmds_,
+                painter_.commands(),
                 dd,
                 panel.pos_,
                 layout,
-                theme_,
+                theme,
                 i,
-                canvas_->size_,
-                IRPrefab::Widget::detail::stateText(theme_, widget),
-                themeText_
+                painter_.canvasSize(),
+                IRPrefab::Widget::detail::stateText(theme, widget),
+                themeText
             );
         }
 
-        IRRender::drawBorder(
-            *canvas_,
+        painter_.border(
             panelPos,
             panelSize,
-            IRPrefab::Widget::detail::stateBorder(theme_, widget, state),
+            IRPrefab::Widget::detail::stateBorder(theme, widget, state),
             IRRender::kWidgetLabelDistance,
-            theme_.borderThickness_,
-            scratch_
+            theme.borderThickness_
         );
     }
 
     void endTick() {
         // The headers' text first, then the open panels over it, then theirs.
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
         if (openPanels_.empty()) {
             return;
         }
         for (const OpenPanel &panel : openPanels_) {
             paintPanel(panel);
         }
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
     }
 
     static SystemId create() {
