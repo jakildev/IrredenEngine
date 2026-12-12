@@ -12,7 +12,6 @@
 #include <concepts>
 #include <cstdint>
 #include <limits>
-#include <random>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -22,21 +21,6 @@
 // rotation in 3D space
 
 namespace IRMath {
-
-/// Per-thread `std::mt19937` used by every `IRMath::random*` call.
-///
-/// Each OS thread holds its own RNG state (`thread_local`), so concurrent
-/// calls from IRJob workers never race. Threads default to a seed of `0`;
-/// `IRJob::JobManager` calls @ref seedThreadRng on the main thread at
-/// construction and on each worker the first time it enters a task body,
-/// so worker N's RNG is deterministically seeded from `N`. Outside the
-/// job system, callers can call @ref seedThreadRng directly (mirrors
-/// `std::srand` but per-thread).
-std::mt19937 &threadRng();
-
-/// Seeds the calling thread's RNG (see @ref threadRng). Idempotent —
-/// the most recent call wins.
-void seedThreadRng(uint32_t seed);
 
 /// Pi to float precision. Mirrors `glm::pi<float>()` but routes through the
 /// IRMath wrapper so callers don't have to reach for `glm::` directly.
@@ -130,20 +114,6 @@ constexpr vec3 faceOutwardNormal(FaceId f) {
 
 /// Loads a color palette from a file and returns it as a vector of Colors.
 std::vector<Color> createColorPaletteFromFile(const char *filename);
-
-/// Returns a uniformly random bool.
-const bool randomBool();
-/// Returns a uniformly random integer in [min, max].
-const int randomInt(const int min, const int max);
-/// Returns a uniformly random float in [min, max].
-const float randomFloat(const float min, const float max);
-/// Returns a random RGBA color with fully-opaque alpha.
-const Color randomColor();
-/// Returns a random color sampled from @p colorPalette.
-const Color randomColor(const std::vector<Color> &colorPalette);
-
-/// Returns a random vec3 with each component in [min, max].
-const vec3 randomVec(const vec3 min, const vec3 max);
 
 /// Rounds @p value to the nearest integer.
 constexpr int round(float value) {

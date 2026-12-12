@@ -5,6 +5,7 @@
 #define SYSTEM_PARTICLE_SPAWNER_H
 
 #include <irreden/ir_ecs.hpp>
+#include <irreden/math/random.hpp>
 
 #include <irreden/update/components/component_particle_spawner.hpp>
 #include <irreden/common/components/component_world_transform.hpp>

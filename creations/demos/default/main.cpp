@@ -1,6 +1,7 @@
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/math/easing_functions.hpp>
+#include <irreden/math/random.hpp>
 
 // COMPONENTS
 #include <irreden/common/components/component_local_transform.hpp>
