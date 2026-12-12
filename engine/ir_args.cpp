@@ -467,7 +467,11 @@ void Parser::parse(int argc, char **argv) {
                 if (parseIntStrict(argv[i + 1], parsed) && parsed > 0) {
                     e->intValue_ = parsed;
                     ++i;
+                } else {
+                    e->providedBare_ = true;
                 }
+            } else {
+                e->providedBare_ = true;
             }
             break;
         case Type::FLOAT_LIST:
@@ -630,6 +634,15 @@ bool Parser::wasProvided(const char *name) const {
     const Entry *e = findByName(name);
     IR_ASSERT(e != nullptr, "IRArgs: wasProvided on unregistered arg");
     return e != nullptr && e->provided_;
+}
+
+bool Parser::wasProvidedBare(const char *name) const {
+    const Entry *e = findByName(name);
+    IR_ASSERT(
+        e != nullptr && e->type_ == Type::OPTIONAL_INT,
+        "IRArgs: wasProvidedBare on unregistered/non-optional-int arg"
+    );
+    return e != nullptr && e->providedBare_;
 }
 
 bool Parser::isShadowed(const char *name) const {

@@ -399,17 +399,39 @@ TEST(IRArgsAutoProfileTest, EngineSpecificationReadsBareDefaultAndCount) {
     Argv bareArgs({"prog", "--auto-profile"});
     bare.parse(bareArgs.argc(), bareArgs.argv());
     EXPECT_FALSE(bare.isShadowed("--auto-profile"));
+    EXPECT_TRUE(bare.wasProvidedBare("--auto-profile"));
     EXPECT_EQ(bare.autoProfileFrames(), kDefaultAutoProfileFrames);
     EXPECT_EQ(kDefaultAutoProfileFrames, 300);
 
     Parser counted(nullptr, Common::ENGINE);
     Argv countedArgs({"prog", "--auto-profile", "30"});
     counted.parse(countedArgs.argc(), countedArgs.argv());
+    EXPECT_FALSE(counted.wasProvidedBare("--auto-profile"));
     EXPECT_EQ(counted.autoProfileFrames(), 30);
+
+    Parser countedDefault(nullptr, Common::ENGINE);
+    Argv countedDefaultArgs({"prog", "--auto-profile", "300"});
+    countedDefault.parse(countedDefaultArgs.argc(), countedDefaultArgs.argv());
+    EXPECT_FALSE(countedDefault.wasProvidedBare("--auto-profile"));
+    EXPECT_EQ(countedDefault.autoProfileFrames(), 300);
+
+    Parser inlineCounted(nullptr, Common::ENGINE);
+    Argv inlineCountedArgs({"prog", "--auto-profile=300"});
+    inlineCounted.parse(inlineCountedArgs.argc(), inlineCountedArgs.argv());
+    EXPECT_FALSE(inlineCounted.wasProvidedBare("--auto-profile"));
+    EXPECT_EQ(inlineCounted.autoProfileFrames(), 300);
+
+    Parser bareBeforeFlag(nullptr, Common::ENGINE);
+    bareBeforeFlag.integer("--profile-frames", "Creation frame count", 0);
+    Argv bareBeforeFlagArgs({"prog", "--auto-profile", "--profile-frames", "360"});
+    bareBeforeFlag.parse(bareBeforeFlagArgs.argc(), bareBeforeFlagArgs.argv());
+    EXPECT_TRUE(bareBeforeFlag.wasProvidedBare("--auto-profile"));
+    EXPECT_EQ(bareBeforeFlag.autoProfileFrames(), kDefaultAutoProfileFrames);
 
     Parser absent(nullptr, Common::ENGINE);
     Argv absentArgs({"prog"});
     absent.parse(absentArgs.argc(), absentArgs.argv());
+    EXPECT_FALSE(absent.wasProvidedBare("--auto-profile"));
     EXPECT_EQ(absent.autoProfileFrames(), 0);
 }
 
@@ -455,6 +477,15 @@ TEST(IRArgsAutoProfileDeathTest, DuplicateOfAnotherEngineArgStillAsserts) {
 TEST(IRArgsAutoProfileDeathTest, IsShadowedOnAnUnregisteredNameAsserts) {
     Parser p(nullptr, Common::NONE);
     EXPECT_DEBUG_DEATH(p.isShadowed("--auto-profile"), "isShadowed on unregistered arg");
+}
+
+TEST(IRArgsAutoProfileDeathTest, WasProvidedBareOnANonOptionalIntAsserts) {
+    Parser p(nullptr, Common::NONE);
+    p.flag("--toggle", "Not an optional integer");
+    EXPECT_DEBUG_DEATH(
+        p.wasProvidedBare("--toggle"),
+        "wasProvidedBare on unregistered/non-optional-int arg"
+    );
 }
 
 TEST(IRArgsAutoProfileDeathTest, StandaloneParserHasNoAutoProfile) {
