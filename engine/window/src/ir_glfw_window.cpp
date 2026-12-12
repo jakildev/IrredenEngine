@@ -53,6 +53,10 @@ ivec2 framebufferSizeForExtent(ivec2 extentPoints, vec2 framebufferScale) {
     return ivec2(IRMath::roundHalfUp(pixels.x), IRMath::roundHalfUp(pixels.y));
 }
 
+dvec2 cursorPositionForMode(WindowMode mode, dvec2 livePoints) {
+    return mode == WindowMode::OFFSCREEN ? kOffscreenCursorPoints : livePoints;
+}
+
 namespace {
 // GLFW's defaults focus a new window at creation (GLFW_FOCUSED) and again
 // whenever it is shown (GLFW_FOCUS_ON_SHOW). Each platform's focus path is
@@ -377,7 +381,13 @@ void IRGLFWWindow::setWindowSize(ivec2 sizePoints) {
 }
 
 void IRGLFWWindow::getCursorPosition(double &posX, double &posY) {
-    glfwGetCursorPos(m_window, &posX, &posY);
+    dvec2 live{0.0, 0.0};
+    if (m_windowMode != WindowMode::OFFSCREEN) {
+        glfwGetCursorPos(m_window, &live.x, &live.y);
+    }
+    const dvec2 reported = cursorPositionForMode(m_windowMode, live);
+    posX = reported.x;
+    posY = reported.y;
 }
 
 int IRGLFWWindow::getKeyStatus(int key) {

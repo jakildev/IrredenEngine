@@ -30,7 +30,10 @@ void getFramebufferSize(IRMath::ivec2 &size);
 /// @ref getWindowSize. In `offscreen` mode the screen target is resized before
 /// this returns and no OS clamp applies; see `IRGLFWWindow::setWindowSize`.
 void setWindowSize(IRMath::ivec2 sizePoints);
-/// Writes the raw GLFW cursor position in window-space pixels to @p pos.
+/// Writes the cursor position in window points to @p pos: GLFW's live sample,
+/// or the fixed off-window `kOffscreenCursorPoints` in `offscreen` mode.
+/// Synthetic input never reaches this call: `IRInput` substitutes the injected
+/// cursor itself.
 void getCursorPosition(IRMath::dvec2 &pos);
 
 } // namespace IRWindow

@@ -92,6 +92,13 @@ ends the run with a non-zero exit when the size exceeds `GL_MAX_TEXTURE_SIZE`,
 modes keep the OS surface and log a WARN naming both sizes when the OS gave
 less than the request (fullscreen exempt).
 
+An `offscreen` window reports the cursor as `kOffscreenCursorPoints`
+(`(-1, -1)` window points, outside the window) and never reads GLFW's, so a
+capture cannot depend on where the host's mouse sits. Every other mode
+returns the live sample (`cursorPositionForMode`). The rule covers
+`getCursorPosition` and the cursor stamped on scroll and file-drop events.
+Synthetic input bypasses this read entirely (`engine/input/CLAUDE.md`).
+
 Per-OS hooks live in `ir_window_platform.hpp`: on macOS every non-normal mode
 switches the process to the accessory activation policy after `glfwInit` (no
 Dock icon, no Cmd-Tab entry — and AppKit will not order an inactive app's
