@@ -41,11 +41,6 @@
 // COMPONENTS
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
-#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
-#include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 
 // SYSTEMS
@@ -54,23 +49,15 @@
 #include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
-#include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
-#include <irreden/render/systems/system_compute_voxel_ao.hpp>
 #include <irreden/render/systems/system_resolve_per_axis_screen_depth.hpp>
-#include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
-#include <irreden/render/systems/system_compute_sun_shadow.hpp>
-#include <irreden/render/systems/system_compute_light_volume.hpp>
-#include <irreden/render/systems/system_lighting_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_auto_yaw_rotate.hpp>
 
 // COMMAND SUITES
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 
 namespace {
 
@@ -242,34 +229,16 @@ void initSystems() {
             IRConstants::kFPS
         );
     }
-    renderPipeline.insert(
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    // The per-axis resolve gives the bake a screen-space depth of the three
+    // per-axis voxel canvases, so voxels cast sun shadows under continuous yaw.
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            // Lighting feeder: rasterizes the full voxel pool into the
-            // world-space occlusion grid that COMPUTE_LIGHT_VOLUME's
-            // propagate chain reads for point/emissive light LOS.
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            // Lighting stack on the resolved trixel composite:
-            // AO from screen-space neighbour occupancy, sun shadow from the
-            // baked depth map, point/emissive light volume, then the artistic
-            // composite that multiplies canvas color by (AO × shadow) and
-            // adds the light-volume contribution.
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            // Per-axis voxel sun-shadow casting under continuous Z-yaw:
-            // resolves the three per-axis voxel canvases into a screen-space
-            // depth the bake casts through its cardinal path.
-            IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
+        IRPrefab::Pipeline::worldRender(
+            {IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>()}
+        )
     );
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
     if (g_autoWarmupFrames > 0) {
         IRVideo::AutoScreenshotConfig cfg{};
@@ -429,20 +398,6 @@ void initEntities() {
         ivec3(1, 1, 1),
         Color{200, 240, 80, 255}
     ); // back-left
-
-    // Required: activate the trixel-canvas render behavior on the main canvas
-    // so VOXEL_TO_TRIXEL_STAGE_1 / TRIXEL_TO_FRAMEBUFFER archetype filters match.
-    EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
-
-    // Lighting: attach the per-canvas lighting targets so the
-    // AO / sun-shadow / light-volume / lighting-to-trixel systems' archetype
-    // filters match the main canvas — without these the lighting stack
-    // silently skips and the composite renders flat (unlit) color.
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
 
     // Sun: high and slightly off-axis so the wall + staircase + cube cast
     // visible directional shadows across the ground. Dim the directional

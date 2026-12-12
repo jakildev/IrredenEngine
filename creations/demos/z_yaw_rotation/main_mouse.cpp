@@ -12,34 +12,21 @@
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
-#include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/components/component_camera.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 
 // SYSTEMS
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
-#include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
-#include <irreden/render/systems/system_compute_voxel_ao.hpp>
-#include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
-#include <irreden/render/systems/system_compute_sun_shadow.hpp>
-#include <irreden/render/systems/system_compute_light_volume.hpp>
-#include <irreden/render/systems/system_lighting_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 
 // COMMAND SUITES
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 
 #include "common.hpp"
 
@@ -134,23 +121,12 @@ void initSystems() {
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.push_front(mouseYawSystem);
-    renderPipeline.insert(
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
+        IRPrefab::Pipeline::worldRender({IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()})
     );
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
@@ -212,13 +188,6 @@ void initEntities() {
             static_cast<uint8_t>(20)
         }
     );
-
-    EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
-    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
 
     IRRender::setSunDirection(kSunDirNormal);
 }
