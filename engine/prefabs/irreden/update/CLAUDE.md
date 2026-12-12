@@ -66,8 +66,6 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `GRAVITY_3D` — accumulates gravity into velocity.
 - `VELOCITY_DRAG` — applies drag, hover damping, post-hover reset.
 - `ANIMATION_COLOR` — plays an `AnimationClip` on a voxel set via HSV blending.
-- `PARTICLE_SPAWNER` — spawns particles at configured rate via the voxel
-  particle entity builder.
 - `LIFETIME` — decrements `C_Lifetime`; destroys entities at zero.
 - `COLLISION_NOTE_PLATFORM` (collision domain) — broad+narrow-phase AABB
   overlap detector. Marks per-entity `C_ContactEvent` (single contact) AND,
@@ -193,9 +191,6 @@ in the `UPDATE` pipeline unless explicitly noted.
 - **`C_VelocityDrag` hover state is fragile.** The "post-hover reset"
   field zeros velocity once per hover cycle. Don't poke it mid-flight or
   the entity twitches.
-- **Particle spawner allocates voxels.** `entity_voxel_particle` calls
-  `allocateVoxels()` per spawn. At high spawn rates, the voxel pool
-  can exhaust. Check pool capacity before cranking the rate.
 - **`COLLISION_RESPONSE` bodies are root entities.** Velocity and the
   translation delta are world-space; a parented body resolves wrongly.
 - **Lifetime + ephemeral pattern.** The common idiom

@@ -66,9 +66,6 @@ None. MIDI control is entirely entity-driven.
 
 - `entity_midi_device.hpp` — opens an RtMidi port (IN or OUT) and
   names the device entity.
-- `entity_midi_message_out.hpp` — builds a transient out-message
-  (`C_MidiMessage + C_MidiOut + C_Lifetime{1}`). Dies after one frame.
-- `entity_midi_sequence_animated.hpp` — stub.
 
 ## Gotchas
 

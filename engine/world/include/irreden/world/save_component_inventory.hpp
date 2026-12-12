@@ -170,7 +170,6 @@
 #include <irreden/update/components/component_magnitude.hpp>
 #include <irreden/update/components/component_overlap_contact_batch.hpp>
 #include <irreden/update/components/component_particle_burst.hpp>
-#include <irreden/update/components/component_particle_spawner.hpp>
 #include <irreden/update/components/component_periodic_idle.hpp>
 #include <irreden/update/components/component_prefab_parts.hpp>
 #include <irreden/update/components/component_procedural_animation.hpp>
@@ -399,7 +398,6 @@ IR_SAVE_OPT_IN(IRComponents::C_SpriteAnimation, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TextureScrollPosition, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TextureScrollVelocity, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ParticleBurst, 1)
-IR_SAVE_OPT_IN(IRComponents::C_ParticleSpawner, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpawnGlow, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TriggerGlow, 1)
 IR_SAVE_OPT_IN(IRComponents::C_RhythmicLaunch, 1)
@@ -696,7 +694,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_TextureScrollPosition,
     IRComponents::C_TextureScrollVelocity,
     IRComponents::C_ParticleBurst,
-    IRComponents::C_ParticleSpawner,
     IRComponents::C_SpawnGlow,
     IRComponents::C_TriggerGlow,
     IRComponents::C_RhythmicLaunch,
