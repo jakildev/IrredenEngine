@@ -34,6 +34,7 @@ inline bool evaluateViewportScroll(const void *context, std::string &actual) {
     const int phase = shot % 6;
     const float yaw = IRPrefab::Camera::getYaw();
     const float zoom = IRRender::getCameraZoom().x;
+    const bool spatialView = IRPrefab::Camera::isSpatialViewEnabled();
     const bool widgetHovered = IRPrefab::Widget::hoveredWidget() != IREntity::kNullEntity;
     const float expectedYaw = viewportScrollYaw(shot) + (phase == 0   ? .08f
                                                          : phase == 1 ? -.02f
@@ -49,10 +50,12 @@ inline bool evaluateViewportScroll(const void *context, std::string &actual) {
     actual = "yaw=" + std::to_string(yaw) + " expectedYaw=" + std::to_string(expectedYaw) +
              " zoom=" + std::to_string(zoom) + " expectedZoom=" + std::to_string(expectedZoom) +
              " lod=" + std::to_string(static_cast<int>(activeLod)) +
+             " spatial=" + std::to_string(spatialView) +
              " widgetHovered=" + std::to_string(widgetHovered) + " " + plane;
     return IRMath::abs(IRMath::wrapAnglePi(yaw - expectedYaw)) < .0001f &&
            IRMath::abs(zoom - expectedZoom) < .0001f && widgetHovered == (phase == 5) &&
-           markerMatches && activeLod == expectedLod && IRPrefab::Camera::isZoomContinuous();
+           !spatialView && markerMatches && activeLod == expectedLod &&
+           IRPrefab::Camera::isZoomContinuous();
 }
 
 inline Recipe buildViewportScroll() {

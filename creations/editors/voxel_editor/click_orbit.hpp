@@ -43,11 +43,9 @@ inline bool clickOrbitPansAfterRelease(int shot) {
 }
 
 inline IRInput::KeyMouseButtons clickOrbitButton(int shot) {
-    if (!clickOrbitFloor(shot) && clickOrbitYaw(shot) == 30)
-        return IRInput::kMouseButtonLeft;
-    if (!clickOrbitFloor(shot) && clickOrbitYaw(shot) == 67)
+    if (clickOrbitFloor(shot) || clickOrbitYaw(shot) == 67)
         return IRInput::kMouseButtonMiddle;
-    return IRInput::kMouseButtonRight;
+    return IRInput::kMouseButtonLeft;
 }
 
 inline IRInput::KeyMouseButtons clickOrbitModifier(int shot) {
