@@ -1,4 +1,4 @@
-#include "../../creations/editors/voxel_editor/widget_hide_reasons.hpp"
+#include <voxel_editor/widget_hide_reasons.hpp>
 
 #include <gtest/gtest.h>
 #include <irreden/entity/entity_manager.hpp>

@@ -3,7 +3,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/render/picking.hpp>
 
-#include "../../creations/editors/voxel_editor/screen_alignment.hpp"
+#include <voxel_editor/screen_alignment.hpp>
 
 #include <limits>
 #include <optional>

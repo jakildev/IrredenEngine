@@ -1,4 +1,4 @@
-#include "../../creations/editors/voxel_editor/scene_io.hpp"
+#include <voxel_editor/scene_io.hpp>
 
 #include <gtest/gtest.h>
 

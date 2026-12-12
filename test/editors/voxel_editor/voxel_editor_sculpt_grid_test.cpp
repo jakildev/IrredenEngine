@@ -1,6 +1,6 @@
-#include "../../creations/editors/voxel_editor/sculpt_grid.hpp"
-#include "../../creations/editors/voxel_editor/primitive_shapes.hpp"
-#include "../../creations/editors/voxel_editor/editor_picking.hpp"
+#include <voxel_editor/sculpt_grid.hpp>
+#include <voxel_editor/primitive_shapes.hpp>
+#include <voxel_editor/editor_picking.hpp>
 
 #include <irreden/entity/entity_manager.hpp>
 

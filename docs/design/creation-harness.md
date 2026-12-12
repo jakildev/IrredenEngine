@@ -406,7 +406,7 @@ Render regression: 389 shot rows in 13 manifests, 117 extra runs.
 | GUI behaviour | `IRVoxelEditor`, `IRLuaWidgetsDemo`, `IRUIWidgetsDemo`, `IRShapeDebug`, `IRCanvasStress`, `IRFontMaker`, `IRLauncher` |
 | Perf gate | `IRPerfGrid` and `IRLuaPerfGrid` in CI, and the `scripts/perf/*_controls.py` drivers; an added or reordered stage is a measured change even when pixels are identical |
 | Per-voxel occlusion cull, Cull regression, Render metrics | `IRPerfGrid`; `IRShapeDebug`; `IRShapeDebug`, `IRCanvasStress`, `IRZYawCoverage` and `IRSpriteDemo` (the last also in `.github/workflows/engine-tests.yml:85-90`) |
-| Unit tests | 18 files under `test/render/` and `test/script/` include `creations/editors/voxel_editor/*.hpp`; `test/render/font_maker_source_test.cpp:3` includes the font maker's |
+| Unit tests | 16 files under `test/editors/voxel_editor/` include `creations/editors/voxel_editor/*.hpp`; `test/editors/font_maker/font_maker_source_test.cpp:3` includes the font maker's |
 
 21 of the 34 creation directories have no committed reference set. For them
 an `IDENTICAL` listing is the proof, which is why the listing comes first.

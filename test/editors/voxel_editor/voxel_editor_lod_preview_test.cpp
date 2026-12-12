@@ -1,5 +1,5 @@
-#include "../../creations/editors/voxel_editor/lod_preview.hpp"
-#include "../../creations/editors/voxel_editor/lod_comparison_panel.hpp"
+#include <voxel_editor/lod_preview.hpp>
+#include <voxel_editor/lod_comparison_panel.hpp>
 #include <gtest/gtest.h>
 #include <irreden/entity/entity_manager.hpp>
 

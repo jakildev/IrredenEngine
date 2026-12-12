@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "../../creations/editors/voxel_editor/local_part_edit.hpp"
+#include <voxel_editor/local_part_edit.hpp>
 
 namespace {
 class VoxelEditorLocalPartEdit : public testing::Test {
