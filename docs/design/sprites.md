@@ -98,8 +98,8 @@ the runtime animation state; the animation system writes back into
 Each sprite reads `C_PositionGlobal3D` (auto-added on every entity).
 `APPLY_POSITION_OFFSET` has already folded any modifier-driven offset
 into globalPos earlier in the UPDATE tick, so depth =
-`pos3DtoDistance(global)` — exactly what the trixel pipeline uses to
-sort voxels. Sort order is back-to-front; alpha blending requires it.
+`roundHalfUp(pos3DtoDistance(global))`, matching the raster-cell depth used by
+the trixel pipeline. Sort order is back-to-front; alpha blending requires it.
 
 ### Anchor
 

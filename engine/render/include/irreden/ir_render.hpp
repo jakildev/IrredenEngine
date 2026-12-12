@@ -322,8 +322,8 @@ ivec2 mouseTrixelPositionWorld();
 /// follows display identity — `docs/design/trixel-parity-shift-442-investigation.md`).
 ivec2 mouseCanvasTexelWorld();
 /// Canvas-frame iso depth of a world-frame reference point. The world point
-/// is rotated by the raster cardinal yaw before its component sum is rounded
-/// to the nearest integer iso plane.
+/// is rotated by the raster cardinal yaw before returning its exact floating-
+/// point component sum.
 float canvasIsoDepthOfWorldPos(vec3 worldPos);
 /// Mouse position lifted to a 3D world point in the **unrotated world frame**
 /// at the given **canvas-frame** iso depth. The picking inverse is
