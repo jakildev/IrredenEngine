@@ -1017,15 +1017,18 @@ inline std::uint32_t requestedKindsMask(std::initializer_list<Kind> kinds) {
     return mask;
 }
 
-inline std::vector<SystemSpec>
-selectedSystemSpecs(std::initializer_list<Kind> kinds, SuiteEvent event) {
+inline std::vector<SystemSpec> selectedSystemSpecs(
+    std::initializer_list<Kind> kinds, SuiteEvent event, bool includeTextToTrixel = true
+) {
     const std::uint32_t requested = requestedKindsMask(kinds);
     std::vector<SystemSpec> specs;
     if (event == SuiteEvent::INPUT && (requested & kInteractiveKinds) != 0) {
         specs.push_back({IRSystem::WIDGET_INPUT, []() {
                              return IRSystem::createSystem<IRSystem::WIDGET_INPUT>();
                          }});
-    } else if (event == SuiteEvent::RENDER && (requested & kRenderedKinds) != 0) {
+    } else if (
+        event == SuiteEvent::RENDER && includeTextToTrixel && (requested & kRenderedKinds) != 0
+    ) {
         specs.push_back({IRSystem::TEXT_TO_TRIXEL, []() {
                              return IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>();
                          }});
@@ -1047,19 +1050,21 @@ selectedSystemSpecs(std::initializer_list<Kind> kinds, SuiteEvent event) {
     return specs;
 }
 
-inline std::vector<IRSystem::SystemName>
-selectedSystemNames(std::initializer_list<Kind> kinds, SuiteEvent event) {
+inline std::vector<IRSystem::SystemName> selectedSystemNames(
+    std::initializer_list<Kind> kinds, SuiteEvent event, bool includeTextToTrixel = true
+) {
     std::vector<IRSystem::SystemName> names;
-    for (const SystemSpec &spec : selectedSystemSpecs(kinds, event)) {
+    for (const SystemSpec &spec : selectedSystemSpecs(kinds, event, includeTextToTrixel)) {
         names.push_back(spec.name_);
     }
     return names;
 }
 
-inline std::list<IRSystem::SystemId>
-createSelectedSystems(std::initializer_list<Kind> kinds, SuiteEvent event) {
+inline std::list<IRSystem::SystemId> createSelectedSystems(
+    std::initializer_list<Kind> kinds, SuiteEvent event, bool includeTextToTrixel = true
+) {
     std::list<IRSystem::SystemId> systems;
-    for (const SystemSpec &spec : selectedSystemSpecs(kinds, event)) {
+    for (const SystemSpec &spec : selectedSystemSpecs(kinds, event, includeTextToTrixel)) {
         systems.push_back(spec.create_());
     }
     return systems;
@@ -1072,11 +1077,19 @@ inputSystems(std::initializer_list<IRComponents::WidgetKind> kinds) {
     return detail::createSelectedSystems(kinds, detail::SuiteEvent::INPUT);
 }
 
-// TEXT_TO_TRIXEL heads every non-empty render suite. The kind sequence is the
+// TEXT_TO_TRIXEL heads every non-empty render suite because its beginTick clears
+// the GUI canvas before widget renderers paint it. The kind sequence is the
 // painter order, so callers put DROPDOWN after every surface it may cover.
 inline std::list<IRSystem::SystemId>
 renderSystems(std::initializer_list<IRComponents::WidgetKind> kinds) {
     return detail::createSelectedSystems(kinds, detail::SuiteEvent::RENDER);
+}
+
+// For a widget surface spliced after a TEXT_TO_TRIXEL already owned by its
+// surrounding pipeline. The kind sequence retains the same painter order.
+inline std::list<IRSystem::SystemId>
+renderSystemsAfterText(std::initializer_list<IRComponents::WidgetKind> kinds) {
+    return detail::createSelectedSystems(kinds, detail::SuiteEvent::RENDER, false);
 }
 
 } // namespace IRPrefab::Widget

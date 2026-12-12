@@ -41,6 +41,7 @@
 #include <irreden/render/systems/system_widget_render_hints.hpp>
 #include <irreden/render/actions_window.hpp>
 
+#include <iterator>
 #include <list>
 
 namespace IRLuaWidgets {
@@ -141,10 +142,10 @@ void initSystems() {
          IRComponents::WidgetKind::LIST,
          IRComponents::WidgetKind::DROPDOWN}
     );
-    const IRSystem::SystemId dropdownRenderSystem = widgetRenderSystems.back();
-    widgetRenderSystems.pop_back();
-    widgetRenderSystems.push_back(IRSystem::System<IRSystem::WIDGET_RENDER_HINTS>::create());
-    widgetRenderSystems.push_back(dropdownRenderSystem);
+    widgetRenderSystems.insert(
+        std::prev(widgetRenderSystems.end()),
+        IRSystem::System<IRSystem::WIDGET_RENDER_HINTS>::create()
+    );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
     renderPipeline.insert(
         renderPipeline.end(),

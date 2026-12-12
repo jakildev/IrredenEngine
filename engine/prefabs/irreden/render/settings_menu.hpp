@@ -9,7 +9,8 @@
 //   // initSystems() — INPUT, after the creation's own input systems:
 //   inputPipeline.splice(inputPipeline.end(), IRPrefab::SettingsMenu::inputSystems());
 //
-//   // initSystems() — RENDER, before the composite:
+//   // initSystems() — RENDER, after TEXT_TO_TRIXEL and before the composite:
+//   renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
 //   renderPipeline.splice(renderPipeline.end(), IRPrefab::SettingsMenu::renderSystems());
 //   renderPipeline.push_back(IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>());
 //
@@ -106,9 +107,12 @@ inputSystems(const IRSystem::System<IRSystem::SETTINGS_MENU>::Params &params = {
 
 // Splice-ready RENDER-pipeline systems for the menu's widgets.
 //
-// The shared suite owns TEXT_TO_TRIXEL and the dropdown-last painter order.
+// **Precondition: `TEXT_TO_TRIXEL` must already be in this creation's RENDER
+// pipeline, ahead of where this list is spliced.** `Widget::renderSystems()`
+// owns that stage for ordinary widget pipelines; this composite prefab takes
+// the shared after-text variant and retains the dropdown-last painter order.
 inline std::list<IRSystem::SystemId> renderSystems() {
-    return IRPrefab::Widget::renderSystems(
+    return IRPrefab::Widget::renderSystemsAfterText(
         {IRComponents::WidgetKind::PANEL,
          IRComponents::WidgetKind::LABEL,
          IRComponents::WidgetKind::BUTTON,

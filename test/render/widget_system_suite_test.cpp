@@ -24,6 +24,14 @@ Names renderNames(std::initializer_list<Kind> kinds) {
     );
 }
 
+Names renderNamesAfterText(std::initializer_list<Kind> kinds) {
+    return IRPrefab::Widget::detail::selectedSystemNames(
+        kinds,
+        IRPrefab::Widget::detail::SuiteEvent::RENDER,
+        false
+    );
+}
+
 TEST(WidgetSuiteTest, EmptyKindSetCreatesNoSystems) {
     EXPECT_TRUE(inputNames({}).empty());
     EXPECT_TRUE(renderNames({}).empty());
@@ -146,6 +154,14 @@ TEST(WidgetSuiteTest, CombinedKindsFollowRequestedOrderWithoutDuplicates) {
              IRSystem::WIDGET_RENDER_BUTTON}
         )
     );
+}
+
+TEST(WidgetSuiteTest, AfterTextVariantOmitsOnlyTextStage) {
+    EXPECT_EQ(
+        renderNamesAfterText({Kind::PANEL, Kind::DROPDOWN}),
+        Names({IRSystem::WIDGET_RENDER_PANEL, IRSystem::WIDGET_RENDER_DROPDOWN})
+    );
+    EXPECT_TRUE(renderNamesAfterText({Kind::HIT_REGION}).empty());
 }
 
 } // namespace

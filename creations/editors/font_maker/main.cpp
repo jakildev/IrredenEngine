@@ -972,10 +972,10 @@ void initSystems(int warmupFrames) {
          IRComponents::WidgetKind::TEXT_INPUT,
          IRComponents::WidgetKind::DROPDOWN}
     );
-    const IRSystem::SystemId dropdownRenderSystem = widgetRenderSystems.back();
-    widgetRenderSystems.pop_back();
-    widgetRenderSystems.push_back(FontMaker::createRenderSystem(g_app));
-    widgetRenderSystems.push_back(dropdownRenderSystem);
+    widgetRenderSystems.insert(
+        std::prev(widgetRenderSystems.end()),
+        FontMaker::createRenderSystem(g_app)
+    );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
     renderPipeline.insert(
         renderPipeline.end(),
