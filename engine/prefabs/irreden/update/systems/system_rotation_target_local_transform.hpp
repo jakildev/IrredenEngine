@@ -18,6 +18,7 @@
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/update/components/component_rotation_target.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/ir_system.hpp>
 
 using namespace IRComponents;

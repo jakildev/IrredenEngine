@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 namespace {
 

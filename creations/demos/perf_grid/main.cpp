@@ -8,6 +8,7 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/ir_constants.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/profile/scope_timer.hpp>
 #include <irreden/render/camera.hpp>
 

@@ -12,6 +12,7 @@
 // header (see save_trait.hpp).
 
 #include <irreden/world/save_trait.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <irreden/audio/components/component_midi_channel.hpp>
 #include <irreden/audio/components/component_midi_delay.hpp>

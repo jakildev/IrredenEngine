@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_constants.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 using namespace IRMath;
 

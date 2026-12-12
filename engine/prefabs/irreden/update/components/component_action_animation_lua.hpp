@@ -2,6 +2,7 @@
 #define COMPONENT_ACTION_ANIMATION_LUA_H
 
 #include <irreden/update/components/component_action_animation.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/script/ir_script_types.hpp>
 

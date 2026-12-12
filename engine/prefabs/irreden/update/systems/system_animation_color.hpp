@@ -4,6 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/system/ir_assert_main_thread.hpp>
 
 #include <irreden/update/components/component_action_animation.hpp>

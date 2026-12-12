@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <irreden/math/easing_functions.hpp>
 #include <irreden/script/lua_bindings_default.hpp>
 #include <irreden/script/lua_script.hpp>
 
