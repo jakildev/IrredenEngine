@@ -108,6 +108,11 @@ template <typename C> C roundTrip(const C &value) {
     return restored.value_;
 }
 
+void corruptI32(std::vector<std::uint8_t> &bytes, std::size_t offset) {
+    ASSERT_LE(offset + sizeof(std::int32_t), bytes.size());
+    std::fill_n(bytes.begin() + static_cast<std::ptrdiff_t>(offset), sizeof(std::int32_t), 0xFFu);
+}
+
 // Rule #5: a truncated payload is a recoverable error, not a crash or a
 // silently half-filled component. Checked on a representative serializer from
 // each container shape (string, string vector, trivial vector, map).
@@ -1173,6 +1178,15 @@ TEST(SaveSerializers, SpriteAnimationRoundTrips) {
     expectConsumesAllBytes(animation);
 }
 
+TEST(SaveSerializers, SpriteAnimationRejectsAnOutOfRangeLoopMode) {
+    std::vector<std::uint8_t> bytes = serialize(C_SpriteAnimation{});
+    corruptI32(bytes, 20);
+
+    const IRAsset::Result<C_SpriteAnimation> restored = deserialize<C_SpriteAnimation>(bytes);
+    ASSERT_FALSE(restored.ok());
+    EXPECT_EQ(restored.status_.code_, IRAsset::BinaryIOError::UnknownTag);
+}
+
 TEST(SaveSerializers, TrianglesOnlySetRoundTrips) {
     C_TrianglesOnlySet set{IRMath::ivec2(2, 3), IRMath::ivec2(-1, 4)};
     set.setTriangle(IRMath::ivec2(0, 0), IRMath::Color{1, 2, 3, 255});
@@ -1288,6 +1302,35 @@ TEST(SaveSerializers, TriangleCanvasBackgroundRoundTripsDefault) {
     const C_TriangleCanvasBackground background{};
     expectReserializesIdentically(background);
     expectConsumesAllBytes(background);
+}
+
+TEST(SaveSerializers, TriangleCanvasBackgroundRejectsOutOfRangeEnums) {
+    C_TriangleCanvasBackground background{
+        BackgroundTypes::kPulsePattern,
+        std::vector<IRMath::Color>{IRMath::Color{10, 20, 30, 255}, IRMath::Color{40, 50, 60, 255}},
+        IRMath::ivec2(4, 4),
+        2.5f,
+        7
+    };
+    background.setPulseWaveDirectionLinearMotion(
+        1.0f,
+        0.0f,
+        0.0f,
+        1.0f,
+        2.0f,
+        IREasingFunctions::kCubicEaseIn,
+        IREasingFunctions::kCubicEaseOut
+    );
+    std::vector<std::uint8_t> bytes = serialize(background);
+
+    for (const std::size_t offset : {std::size_t{0}, bytes.size() - 8, bytes.size() - 4}) {
+        std::vector<std::uint8_t> corrupted = bytes;
+        corruptI32(corrupted, offset);
+        const IRAsset::Result<C_TriangleCanvasBackground> restored =
+            deserialize<C_TriangleCanvasBackground>(corrupted);
+        ASSERT_FALSE(restored.ok()) << "offset " << offset;
+        EXPECT_EQ(restored.status_.code_, IRAsset::BinaryIOError::UnknownTag);
+    }
 }
 
 TEST(SaveSerializers, WidgetPanelRoundTrips) {
