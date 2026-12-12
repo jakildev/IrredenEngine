@@ -106,7 +106,7 @@ struct GlitchSubjectFixture {
     static constexpr double kPhaseSeconds = 42.0 / 60.0;
     static constexpr double kChoreographyPeriodSeconds = 5.0 / 60.0;
     static constexpr std::uint32_t kSeed = 11u;
-    static constexpr IREntity::EntityId kSubjectEntityIdWatermark = 1024;
+    static constexpr IREntity::EntityId kSubjectEntityIdWatermark = 2048;
     static_assert(kSubjectEntityIdWatermark < IREntity::IR_MAX_ENTITIES);
 
     // Settle frames of a single-shot capture: the shot's zoom lands at engine

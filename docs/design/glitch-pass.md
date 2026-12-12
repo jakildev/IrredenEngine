@@ -515,7 +515,9 @@ before spawning its subjects, the fixture advances the allocator to its fixed
 `kSubjectEntityIdWatermark`; unrelated earlier allocations below that boundary
 therefore do not move the references. Reaching beyond the reserved headroom is
 a fixture assertion rather than a silent reseed. References legitimately move
-when the reservation itself or the subject spawn sequence changes. Rows with no
-active subject (the `off` and `spill_*_off` rows, `yaw22_off`,
+when the reservation itself or the subject spawn sequence changes. Because the
+reservation also fixes the pair hash, changing it requires a full mode sweep
+before the resulting references are re-blessed. Rows with no active subject
+(the `off` and `spill_*_off` rows, `yaw22_off`,
 `choreo_tick_n1`) remain unaffected, and the `split` rows read one salt bit per
 subject, so a given id change may or may not move them.
