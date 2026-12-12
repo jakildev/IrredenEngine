@@ -6,7 +6,6 @@
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
 #include <string>
-#include <string_view>
 
 using namespace IRMath;
 using namespace IRComponents;
