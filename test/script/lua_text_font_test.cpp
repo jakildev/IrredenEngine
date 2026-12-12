@@ -204,7 +204,7 @@ TEST_F(LuaTextFont, AWidgetFontSpecDrawsTheWidgetInItsOwnFace) {
         IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
     ASSERT_TRUE(IRPrefab::Text::isNative(themeText));
     const IRPrefab::Text::TextSpec own =
-        IRPrefab::WidgetText::label(label, IRMath::ivec2(0), themeText).spec_;
+        *IRPrefab::WidgetText::label(label, IRMath::ivec2(0), themeText).spec_;
     ASSERT_TRUE(IRPrefab::Text::isNative(own));
     EXPECT_EQ(own.font_, font);
     EXPECT_EQ(own.sizePx_, 16);
@@ -212,19 +212,19 @@ TEST_F(LuaTextFont, AWidgetFontSpecDrawsTheWidgetInItsOwnFace) {
 
     // The widget's face measures apart from the theme's 12 px one.
     const IRPrefab::Text::TextSpec theme =
-        IRPrefab::WidgetText::label(themed, IRMath::ivec2(0), themeText).spec_;
+        *IRPrefab::WidgetText::label(themed, IRMath::ivec2(0), themeText).spec_;
     EXPECT_EQ(theme.sizePx_, 12);
     EXPECT_NE(IRPrefab::Text::measure("Ag", own).size_, IRPrefab::Text::measure("Ag", theme).size_);
 
     const auto buttonId = eval<IREntity::EntityId>("button");
     const IRPrefab::Text::TextSpec caption =
-        IRPrefab::WidgetText::buttonCaption(
-            IREntity::getComponent<IRComponents::C_Widget>(buttonId),
-            IREntity::getComponent<IRComponents::C_WidgetButton>(buttonId),
-            IRMath::ivec2(0),
-            themeText
+        *IRPrefab::WidgetText::buttonCaption(
+             IREntity::getComponent<IRComponents::C_Widget>(buttonId),
+             IREntity::getComponent<IRComponents::C_WidgetButton>(buttonId),
+             IRMath::ivec2(0),
+             themeText
         )
-            .spec_;
+             .spec_;
     EXPECT_EQ(caption.native_.strike_, own.native_.strike_);
 
     // Drawing a label queues glyphs from its own strike, and no lattice glyphs:
@@ -283,7 +283,7 @@ TEST_F(LuaTextFont, AWidgetBuilderPreparesItsFaceForTheFirstDraw) {
         const IRPrefab::WidgetText::TextRun run =
             IRPrefab::WidgetText::label(data, IRMath::ivec2(0), themeText);
         IRPrefab::WidgetText::queue(lattice, run, queue.canvasSize_, IRMath::IRColors::kWhite);
-        return run.spec_;
+        return *run.spec_;
     };
     const IRPrefab::Text::TextSpec built = queueLabel(
         IREntity::getComponent<IRComponents::C_WidgetLabel>(eval<IREntity::EntityId>("label"))
@@ -352,12 +352,12 @@ TEST_F(LuaTextFont, AWidgetFontSpecWithoutAScreenRouteDrawsTheLatticeLargeSet) {
         IREntity::getComponent<IRComponents::C_WidgetLabel>(eval<IREntity::EntityId>("label"));
     EXPECT_EQ(label.textSize_, IRRender::TextSize::LARGE);
     EXPECT_EQ(label.font_.font_, eval<IRRender::FontId>("mono"));
-    const IRPrefab::Text::TextSpec spec = IRPrefab::WidgetText::label(
-                                              label,
-                                              IRMath::ivec2(0),
-                                              IRPrefab::WidgetText::latticeThemeText()
+    const IRPrefab::Text::TextSpec spec = *IRPrefab::WidgetText::label(
+                                               label,
+                                               IRMath::ivec2(0),
+                                               IRPrefab::WidgetText::latticeThemeText()
     )
-                                              .spec_;
+                                               .spec_;
     EXPECT_FALSE(IRPrefab::Text::isNative(spec));
     EXPECT_EQ(spec.size_, IRRender::TextSize::LARGE);
     EXPECT_EQ(eval<int>("sx"), eval<int>("lx"));

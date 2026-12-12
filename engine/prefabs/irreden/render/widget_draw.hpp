@@ -13,6 +13,8 @@
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/components/component_widget.hpp>
 
+#include <array>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +30,17 @@ constexpr int kWidgetTextFontSize = 1;
 inline IRPrefab::Text::TextSpec
 widgetTextSpec(IRRender::TextSize size = IRRender::TextSize::LARGE) {
     return {size, kWidgetTextFontSize, 0};
+}
+
+// `widgetTextSpec(size)`, held for the process so the per-widget overloads
+// below can return a reference on every path.
+inline const IRPrefab::Text::TextSpec &latticeWidgetTextSpec(IRRender::TextSize size) {
+    static_assert(static_cast<int>(IRRender::TextSize::SMALL) == 1);
+    static const std::array<IRPrefab::Text::TextSpec, 2> specs{
+        widgetTextSpec(IRRender::TextSize::LARGE),
+        widgetTextSpec(IRRender::TextSize::SMALL)
+    };
+    return specs[static_cast<std::size_t>(size)];
 }
 
 // The theme's text spec bound to this frame (`Text::resolve`), with every
@@ -47,23 +60,26 @@ inline IRPrefab::Text::TextSpec resolveThemeText(const WidgetTheme &theme) {
 
 // A widget's spec under the resolved theme spec `themeText`: the theme's font
 // when it draws natively, else the lattice set the widget's own `size` names.
-inline IRPrefab::Text::TextSpec
+// Returned by reference, never copied: a native spec owns its fallback chain,
+// so a copy per widget would allocate. The reference outlives neither
+// `themeText` nor the tick.
+inline const IRPrefab::Text::TextSpec &
 widgetTextSpec(const IRPrefab::Text::TextSpec &themeText, IRRender::TextSize size) {
     if (IRPrefab::Text::isNative(themeText)) {
         return themeText;
     }
-    IRPrefab::Text::TextSpec spec = widgetTextSpec(size);
-    spec.native_ = themeText.native_;
-    return spec;
+    return latticeWidgetTextSpec(size);
 }
+const IRPrefab::Text::TextSpec &
+widgetTextSpec(IRPrefab::Text::TextSpec &&themeText, IRRender::TextSize size) = delete;
 
 // A widget's spec when it names its own `font`: that face while it draws
 // natively on the route `themeText` was resolved on, else the spec the theme
 // gives `size`. The face is the one `resolveThemeText` bound this tick, so
-// this neither reads a singleton nor touches the atlas and is safe per entity;
-// an unprepared one draws the theme's spec until the next `resolveThemeText`
-// prepares it.
-inline IRPrefab::Text::TextSpec widgetTextSpec(
+// this neither reads a singleton nor touches the atlas nor allocates, and is
+// safe per entity; an unprepared one draws the theme's spec until the next
+// `resolveThemeText` prepares it. Borrowed, like the overload above.
+inline const IRPrefab::Text::TextSpec &widgetTextSpec(
     const IRPrefab::Text::TextSpec &themeText,
     IRRender::TextSize size,
     const IRComponents::WidgetFont &font
@@ -74,6 +90,11 @@ inline IRPrefab::Text::TextSpec widgetTextSpec(
     }
     return widgetTextSpec(themeText, size);
 }
+const IRPrefab::Text::TextSpec &widgetTextSpec(
+    IRPrefab::Text::TextSpec &&themeText,
+    IRRender::TextSize size,
+    const IRComponents::WidgetFont &font
+) = delete;
 
 // Prepares the face `font` names for the widget that carries it.
 inline void prepareWidgetFont(const IRComponents::WidgetFont &font) {

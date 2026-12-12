@@ -44,7 +44,7 @@ struct C_FontLibrary {
     std::unordered_map<std::uint64_t, PreparedFace> preparedFaces_;
     // Every prepared face bound to the screen text route, under the same key.
     // Tick-local: readable only while `resolvedSerial_ == queueSerial_`, which
-    // a queue reset or `replaceFont` ends. Node-based, so a rehash moves no
+    // a queue reset, `addFont` or `replaceFont` ends. Node-based, so a rehash moves no
     // spec a lookup returned.
     std::unordered_map<std::uint64_t, IRPrefab::Text::TextSpec> resolvedFaces_;
     std::uint64_t resolvedSerial_ = 0;

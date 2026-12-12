@@ -30,14 +30,18 @@ namespace IRPrefab::WidgetText {
 
 // The theme's text spec as `Widget::detail::resolveThemeText` binds it for a
 // frame. The default is the lattice theme, for callers outside a widget tick.
+// A run or spec these helpers return may borrow it, so keep it alive while the
+// result is used.
 using ThemeText = IRPrefab::Text::TextSpec;
 
-inline ThemeText latticeThemeText() {
-    return Widget::detail::widgetTextSpec();
+inline const ThemeText &latticeThemeText() {
+    return Widget::detail::latticeWidgetTextSpec(IRRender::TextSize::LARGE);
 }
 
 // Everything a renderer queues for one run but the colour. `text_` views a
-// string the caller owns for as long as the run is queued.
+// string, and `spec_` a spec, the caller owns for as long as the run is
+// queued. The spec is borrowed because a native one owns its fallback chain,
+// and copying it per widget would allocate.
 struct TextRun {
     std::string_view text_;
     IRMath::ivec2 pos_ = IRMath::ivec2(0);
@@ -45,7 +49,7 @@ struct TextRun {
     IRComponents::TextAlignV alignV_ = IRComponents::TextAlignV::TOP;
     // Alignment box; 0 on an axis aligns against the canvas extent.
     IRMath::ivec2 box_ = IRMath::ivec2(0);
-    Text::TextSpec spec_ = Widget::detail::widgetTextSpec();
+    const Text::TextSpec *spec_ = &latticeThemeText();
 };
 
 // Queues `run`: onto the screen text queue when its spec draws natively,
@@ -60,7 +64,7 @@ inline void queue(
     if (Text::detail::queueResolved(
             run.text_,
             run.pos_,
-            run.spec_,
+            *run.spec_,
             color,
             run.alignH_,
             run.alignV_,
@@ -76,13 +80,13 @@ inline void queue(
         run.pos_,
         canvasSize,
         color,
-        run.spec_.fontSize_,
+        run.spec_->fontSize_,
         run.alignH_,
         run.alignV_,
         run.box_.x,
         run.box_.y,
-        run.spec_.wrapWidth_,
-        run.spec_.size_
+        run.spec_->wrapWidth_,
+        run.spec_->size_
     );
     const std::size_t begin = firstCommand + highlight.begin_;
     const std::size_t end = IRMath::min(begin + highlight.length_, commands.size());
@@ -100,9 +104,10 @@ centered(std::string_view text, IRMath::ivec2 pos, IRMath::ivec2 size, const Tex
     run.alignH_ = IRComponents::TextAlignH::CENTER;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
     run.box_ = size;
-    run.spec_ = spec;
+    run.spec_ = &spec;
     return run;
 }
+TextRun centered(std::string_view, IRMath::ivec2, IRMath::ivec2, Text::TextSpec &&) = delete;
 
 // Left-aligned at `pos`, centred vertically within `height`.
 inline TextRun
@@ -112,17 +117,20 @@ leftCentered(std::string_view text, IRMath::ivec2 pos, int height, const Text::T
     run.pos_ = pos;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
     run.box_ = IRMath::ivec2(0, height);
-    run.spec_ = spec;
+    run.spec_ = &spec;
     return run;
 }
+TextRun leftCentered(std::string_view, IRMath::ivec2, int, Text::TextSpec &&) = delete;
 
-inline Text::TextSpec widgetSpec(const ThemeText &themeText, IRRender::TextSize size) {
+// Borrowed from `themeText` or this tick's prepared faces, never copied (see
+// `Widget::detail::widgetTextSpec`).
+inline const Text::TextSpec &widgetSpec(const ThemeText &themeText, IRRender::TextSize size) {
     return Widget::detail::widgetTextSpec(themeText, size);
 }
 
 // The spec of a widget component that carries its own text size and font.
 template <typename WidgetData>
-inline Text::TextSpec widgetSpec(const ThemeText &themeText, const WidgetData &data) {
+inline const Text::TextSpec &widgetSpec(const ThemeText &themeText, const WidgetData &data) {
     return Widget::detail::widgetTextSpec(themeText, data.textSize_, data.font_);
 }
 
@@ -212,7 +220,7 @@ inline TextRun sliderValue(
     run.alignH_ = IRComponents::TextAlignH::RIGHT;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
     run.box_ = IRMath::ivec2(widget.size_.x, sliderLabelHeight(slider, themeText));
-    run.spec_ = widgetSpec(themeText, slider);
+    run.spec_ = &widgetSpec(themeText, slider);
     return run;
 }
 
@@ -269,7 +277,7 @@ inline TextRun numberFieldText(
         IRMath::max(0, widget.size_.x - padding * 2 - numberFieldCursorWidth(field, theme)),
         widget.size_.y
     );
-    run.spec_ = widgetSpec(themeText, field);
+    run.spec_ = &widgetSpec(themeText, field);
     return run;
 }
 
@@ -312,7 +320,7 @@ inline TextInputViewport textInputViewport(
     const int inset = IRMath::min(theme.padding_ * 2, width / 2);
     const int innerWidth = width - inset * 2;
     const int cursorWidth = IRMath::min(theme.textInputCursorWidth_, innerWidth);
-    const Text::TextSpec spec = widgetSpec(themeText, IRRender::TextSize::LARGE);
+    const Text::TextSpec &spec = widgetSpec(themeText, IRRender::TextSize::LARGE);
     const int capacity = (innerWidth - cursorWidth) / Text::advance(spec);
     const int length = static_cast<int>(textInput.text_.size());
     const int cursor = IRMath::clamp(textInput.cursorPos_, 0, length);
@@ -467,7 +475,7 @@ inline TextRun label(
     TextRun run;
     run.text_ = labelData.text_;
     run.pos_ = pos;
-    run.spec_ = widgetSpec(themeText, labelData);
+    run.spec_ = &widgetSpec(themeText, labelData);
     return run;
 }
 

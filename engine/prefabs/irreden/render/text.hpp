@@ -28,11 +28,15 @@ inline IRComponents::C_FontLibrary &library() {
 
 namespace detail {
 
+// Prepared faces read as unresolved until the next `resolvePreparedFaces`,
+// which binds them all again: a face prepared under this id, or a font that
+// names it as a fallback, resolves differently now.
 inline IRRender::FontId addFont(IRComponents::C_FontLibrary &fonts, IRRender::FontFamily family) {
     for (auto &strike : family.strikes_) {
         strike.atlasId_ = fonts.nextStrikeId_++;
     }
     fonts.families_.push_back(std::move(family));
+    fonts.resolvedSerial_ = 0;
     return static_cast<IRRender::FontId>(fonts.families_.size());
 }
 
@@ -489,18 +493,31 @@ inline void prepareFace(IRRender::FontId font, int sizePx) {
 
 // Prepares every face a lookup requested since the last call, then binds each
 // prepared face to this frame's screen text route as `resolve` would, making
-// every strike in its fallback chain resident. Call once per tick, before the
-// per-entity ticks that look faces up (`Widget::detail::resolveThemeText`
-// does). Reuses the table's nodes and chain capacity, so a steady frame
-// allocates nothing here.
+// every strike in its fallback chain resident. Call before the per-entity
+// ticks that look faces up (`Widget::detail::resolveThemeText` does, from
+// every widget system's `beginTick`). The first call after a queue reset,
+// `addFont` or `replaceFont` binds the whole table; a later call in the same frame binds
+// only the faces prepared since, and returns at once when there are none.
+// Reuses the table's nodes and chain capacity, so a steady frame allocates
+// nothing here.
 inline void
 resolvePreparedFaces(IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary &fonts) {
     for (std::size_t i = 0; i < fonts.faceRequestCount_; ++i) {
         prepareFace(fonts, fonts.faceRequests_[i].font_, fonts.faceRequests_[i].sizePx_);
     }
     fonts.faceRequestCount_ = 0;
+    // Every resolved key is a prepared one, so equal sizes mean every prepared
+    // face is bound this frame.
+    const bool bound = fonts.resolvedSerial_ == fonts.queueSerial_;
+    if (bound && fonts.resolvedFaces_.size() == fonts.preparedFaces_.size()) {
+        return;
+    }
     for (const auto &[key, face] : fonts.preparedFaces_) {
-        TextSpec &spec = fonts.resolvedFaces_[key];
+        const auto [entry, added] = fonts.resolvedFaces_.try_emplace(key);
+        if (bound && !added) {
+            continue;
+        }
+        TextSpec &spec = entry->second;
         spec.size_ = IRRender::TextSize::LARGE;
         spec.font_ = face.font_;
         spec.sizePx_ = face.sizePx_;

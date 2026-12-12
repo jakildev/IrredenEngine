@@ -357,9 +357,9 @@ TEST_F(NativeTextTest, AWidgetOutlineFontQueuesEachGlyphFromItsSupplyingStrike) 
 
     const IRPrefab::WidgetText::TextRun run =
         IRPrefab::WidgetText::label(label, IRMath::ivec2(10, 20), themeText);
-    ASSERT_TRUE(IRPrefab::Text::isNative(run.spec_));
-    EXPECT_EQ(run.spec_.font_, proggy);
-    EXPECT_EQ(run.spec_.sizePx_, 19);
+    ASSERT_TRUE(IRPrefab::Text::isNative(*run.spec_));
+    EXPECT_EQ(run.spec_->font_, proggy);
+    EXPECT_EQ(run.spec_->sizePx_, 19);
     std::vector<IRRender::GlyphDrawCommand> lattice;
     IRPrefab::WidgetText::queue(lattice, run, m_queue->canvasSize_, IRMath::IRColors::kWhite);
     EXPECT_TRUE(lattice.empty());
@@ -426,10 +426,88 @@ TEST_F(NativeTextTest, APreparedLookupAndASteadyPrepassAllocateNothing) {
 
     IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
     ASSERT_EQ(m_fonts.resolvedFaces_.size(), 2u);
+    // A new frame, so the prepass rebinds the whole table.
+    ++m_fonts.queueSerial_;
     const IRTest::AllocationCounter steady;
     IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
     EXPECT_EQ(steady.allocations(), 0u);
     EXPECT_NE(IRPrefab::Text::preparedSpec(route, primary, 40), nullptr);
+}
+
+// The real widget layout path borrows a prepared fallback-chain face, and the
+// theme's own chain, rather than copying either: laying out a custom-font
+// label, or taking a widget spec from a native theme, allocates nothing.
+TEST_F(NativeTextTest, WidgetLayoutBorrowsItsFallbackChainSpec) {
+    const IRRender::FontStrike *base =
+        IRPrefab::Text::strike(m_fonts, 1, 12, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(base, nullptr);
+    const IRRender::FontId primary = IRPrefab::Text::detail::addFont(
+        m_fonts,
+        {.name_ = "primary", .strikes_ = {*base}, .fallbackFonts_ = {1}}
+    );
+    IRComponents::C_WidgetLabel label;
+    label.text_ = "label";
+    label.font_ = {primary, 12};
+    IRPrefab::Text::prepareFace(m_fonts, primary, 12);
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Text::resolve({.font_ = 1, .sizePx_ = 16}, m_queue, &m_fonts);
+    const IRPrefab::Text::TextSpec chainTheme =
+        IRPrefab::Text::resolve({.font_ = primary, .sizePx_ = 12}, m_queue, &m_fonts);
+    ASSERT_TRUE(IRPrefab::Text::isNative(themeText));
+    ASSERT_EQ(chainTheme.native_.chain_.size(), 2u);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const IRPrefab::Text::TextSpec *face = IRPrefab::Text::preparedSpec(themeText, primary, 12);
+    ASSERT_NE(face, nullptr);
+    ASSERT_EQ(face->native_.chain_.size(), 2u);
+
+    const IRTest::AllocationCounter counter;
+    std::size_t borrowed = 0;
+    for (int i = 0; i < 1000; ++i) {
+        const IRPrefab::WidgetText::TextRun run =
+            IRPrefab::WidgetText::label(label, IRMath::ivec2(10, 20), themeText);
+        borrowed += run.spec_ == face ? 1 : 0;
+        borrowed +=
+            &IRPrefab::Widget::detail::widgetTextSpec(chainTheme, IRRender::TextSize::LARGE) ==
+                    &chainTheme
+                ? 1
+                : 0;
+    }
+    EXPECT_EQ(counter.allocations(), 0u);
+    EXPECT_EQ(borrowed, 2000u);
+}
+
+// Every widget system's `beginTick` runs the prepass, but within one frame
+// only the first binds the whole table; later ones bind only faces prepared
+// since, and the next frame binds it all again.
+TEST_F(NativeTextTest, RepeatedPrepassesInOneFrameBindTheTableOnce) {
+    IRPrefab::Text::prepareFace(m_fonts, 1, 16);
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    // A rebind rewrites the route fields `bindNative` sets; mark one to see it.
+    IRPrefab::Text::TextSpec &bound =
+        m_fonts.resolvedFaces_.at(IRPrefab::Text::detail::faceKey(1, 16));
+    bound.native_.texelPxX_ = -1.0f;
+    for (int system = 0; system < 8; ++system) {
+        IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    }
+    EXPECT_EQ(bound.native_.texelPxX_, -1.0f);
+
+    // A face a lookup requested mid-frame, or a builder prepared, binds at the
+    // frame's next prepass without rebinding the rest.
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 24), nullptr);
+    IRPrefab::Text::prepareFace(m_fonts, 1, 12);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    const IRPrefab::Text::TextSpec *requested = IRPrefab::Text::preparedSpec(route, 1, 24);
+    const IRPrefab::Text::TextSpec *built = IRPrefab::Text::preparedSpec(route, 1, 12);
+    ASSERT_NE(requested, nullptr);
+    ASSERT_NE(built, nullptr);
+    EXPECT_EQ(requested->native_.strike_->pixelSize_, 24);
+    EXPECT_EQ(built->native_.strike_->pixelSize_, 12);
+    EXPECT_EQ(bound.native_.texelPxX_, -1.0f);
+
+    IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+    EXPECT_EQ(bound.native_.texelPxX_, m_queue->texelScreenPx_.x);
 }
 
 // The per-entity lookup of faces nothing prepared, at any number of sizes,
@@ -731,18 +809,19 @@ TEST_F(NativeTextTest, TextInputCaretSitsInTheTexelHoldingTheAdvanceSum) {
     input.text_ = "abc";
     input.cursorPos_ = 3;
     const IRPrefab::Widget::WidgetTheme theme;
+    const IRPrefab::Text::TextSpec themeText = resolved();
     const auto viewport =
-        IRPrefab::WidgetText::textInputViewport(widget, input, {10, 10}, theme, resolved());
+        IRPrefab::WidgetText::textInputViewport(widget, input, {10, 10}, theme, themeText);
     // Three 6 px advances end at 18 px, inside texel 4 of a 4 px texel.
     EXPECT_EQ(viewport.cursor_.pos_.x - viewport.text_.pos_.x, 4);
-    EXPECT_TRUE(IRPrefab::Text::isNative(viewport.text_.spec_));
+    EXPECT_TRUE(IRPrefab::Text::isNative(*viewport.text_.spec_));
     // A label run carries the resolved spec; the default theme stays lattice.
     IRComponents::C_WidgetLabel label;
     label.text_ = "abc";
     EXPECT_TRUE(
-        IRPrefab::Text::isNative(IRPrefab::WidgetText::label(label, {0, 0}, resolved()).spec_)
+        IRPrefab::Text::isNative(*IRPrefab::WidgetText::label(label, {0, 0}, themeText).spec_)
     );
-    EXPECT_FALSE(IRPrefab::Text::isNative(IRPrefab::WidgetText::label(label, {0, 0}).spec_));
+    EXPECT_FALSE(IRPrefab::Text::isNative(*IRPrefab::WidgetText::label(label, {0, 0}).spec_));
 }
 
 } // namespace
