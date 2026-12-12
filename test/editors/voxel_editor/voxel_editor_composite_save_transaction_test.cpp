@@ -1,5 +1,5 @@
-#include "../../creations/editors/voxel_editor/composite_save_transaction.hpp"
-#include "../../creations/editors/voxel_editor/entity_scene.hpp"
+#include <voxel_editor/composite_save_transaction.hpp>
+#include <voxel_editor/entity_scene.hpp>
 
 #include <gtest/gtest.h>
 

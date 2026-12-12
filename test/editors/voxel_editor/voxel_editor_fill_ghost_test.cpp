@@ -2,7 +2,7 @@
 
 #include <irreden/ir_math.hpp>
 
-#include "../../creations/editors/voxel_editor/fill_ghost.hpp"
+#include <voxel_editor/fill_ghost.hpp>
 
 #include <set>
 #include <tuple>

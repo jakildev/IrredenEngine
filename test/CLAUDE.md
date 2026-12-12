@@ -24,6 +24,9 @@ so on). New engine functionality lands with its tests in the matching
 subdirectory — reach for `Glob` to see the current set rather than trusting a
 list here.
 
+Creation-level unit tests live in `test/editors/<editor>/` and remain in the
+single `IrredenEngineTest` executable.
+
 ## Build and run
 
 ```bash

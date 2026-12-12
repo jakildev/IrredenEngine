@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "../../creations/editors/voxel_editor/construction_grid.hpp"
+#include <voxel_editor/construction_grid.hpp>
 
 #include <set>
 #include <tuple>

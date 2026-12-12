@@ -22,7 +22,7 @@
 #include <irreden/voxel/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
-#include "../../creations/editors/voxel_editor/entity_scene.hpp"
+#include <voxel_editor/entity_scene.hpp>
 
 #include <algorithm>
 #include <filesystem>

@@ -1,5 +1,5 @@
-#include "../../creations/editors/voxel_editor/palette_model.hpp"
-#include "../../creations/editors/voxel_editor/palette_panel.hpp"
+#include <voxel_editor/palette_model.hpp>
+#include <voxel_editor/palette_panel.hpp>
 
 #include <gtest/gtest.h>
 #include <irreden/entity/entity_manager.hpp>
