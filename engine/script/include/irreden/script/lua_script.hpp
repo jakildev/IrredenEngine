@@ -61,8 +61,6 @@ class LuaScript {
     sol::table getTable(const char *name);
     std::expected<void, std::string> scriptFile(const char *filename);
 
-    void bindCreateEntityBatchFunction();
-
     // Bind the Lua-driven ECS surface — IRComponent.{register,bindField},
     // IREntity.{addLuaComponent,getLuaComponent,removeLuaComponent,
     // hasLuaComponent}, and IRSystem.registerSystem with archetype-batched

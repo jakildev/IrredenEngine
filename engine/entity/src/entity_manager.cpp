@@ -274,13 +274,6 @@ int EntityManager::workerSlotForCurrentThread() const {
     return wid;
 }
 
-void EntityManager::addNewEntityToBaseNode(EntityId id) {
-    ArchetypeNode *node = m_archetypeGraph.getBaseNode();
-    m_entityIndex.emplace(id & IR_ENTITY_ID_BITS, EntityRecord{node, node->length_});
-    node->entities_.push_back(id);
-    node->length_++;
-}
-
 void EntityManager::returnEntityToPool(EntityId entity) {
     // Entity IDs are monotonic and never recycled; destruction only removes
     // the entity from the index.

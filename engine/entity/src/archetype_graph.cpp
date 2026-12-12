@@ -84,16 +84,6 @@ ArchetypeGraph::sortArchetypeNodesByRelationChildOf(const std::vector<ArchetypeN
     return sortedNodes;
 }
 
-/* ------------Unused functions------------------ */
-
-void ArchetypeGraph::createArchetypeNodeWithArchetype(const Archetype &type) {
-    IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_ENTITY_OPS);
-    IR_ASSERT(findArchetypeNode(type) == nullptr, "Archetype node of this type already exists.");
-    m_nodes.push_back(std::make_unique<ArchetypeNode>(m_nodeCount++, type));
-    ArchetypeNode *newNode = m_nodes.back().get(); // not threadsafe
-    connectNodeToBase(newNode);
-}
-
 void ArchetypeGraph::connectNodeToBase(ArchetypeNode *node) {
     ArchetypeNode *tempNode = m_baseNode;
     Archetype tempType{};
@@ -112,31 +102,6 @@ void ArchetypeGraph::connectNodeToBase(ArchetypeNode *node) {
     }
     tempNode->edges_[*last].add = node;
     node->edges_[*last].remove = tempNode;
-}
-
-ArchetypeNode *ArchetypeGraph::createNodeChainToBase(ArchetypeNode *node, Archetype subtype) {
-    ArchetypeNode *tempNode = m_baseNode;
-    Archetype tempType{};
-
-    for (auto itr = subtype.begin(); itr != subtype.end(); itr++) {
-        tempType.insert(*itr);
-        ArchetypeNodeEdge *edge = &tempNode->edges_[*itr];
-        if (!edge->add) {
-            m_nodes.push_back(std::make_unique<ArchetypeNode>(m_nodeCount++, tempType));
-            edge->add = m_nodes.back().get();
-            // for(auto jtr = tempType.begin(); jtr != tempType.end(); jtr++) {
-            //     edge->add->components.emplace(*jtr, node->components[*jtr]->cloneEmpty());
-            // }
-            edge->add->edges_[*itr].remove = tempNode;
-            IRE_LOG_INFO(
-                "Created archetype node with components HERE: {}, id={}",
-                makeComponentStringInternal(tempType),
-                edge->add->id_
-            );
-        }
-        tempNode = edge->add;
-    }
-    return tempNode;
 }
 
 } // namespace IREntity
