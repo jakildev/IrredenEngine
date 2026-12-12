@@ -164,6 +164,9 @@ add_executable(IrredenEngineTest
   render/glyph_atlas_test.cpp
   render/light_volume_boundary_seed_test.cpp
   render/light_volume_dispatch_test.cpp
+  render/metal_buffer_patch_test.cpp
+  render/metal_device_errors_test.cpp
+  render/metal_frame_overlap_test.cpp
   render/metal_pipeline_key_test.cpp
   render/metal_render_pass_test.cpp
   render/metal_sticky_untrack_test.cpp
@@ -392,14 +395,14 @@ target_link_libraries(IrredenEngineTest PUBLIC
     gtest_main
 )
 
-# Headless GPU compute test (render/gpu_compute_dispatch_test.cpp) compiles a
-# real engine compute shader by absolute path so it resolves regardless of cwd
-# (the engine itself chdir's to the exe dir at boot; the test never does). The
-# shader source tree is engine/render/src/shaders/.
+# The headless-GPU tests (fixtures in common/headless_gpu.hpp) compile real
+# engine shaders by absolute path so they resolve regardless of cwd (the engine
+# itself chdir's to the exe dir at boot; the tests never do). The shader source
+# tree is engine/render/src/shaders/.
 #
 # IR_TEST_GPU_SHADER_DIR points at the test-local shader tree
 # (test/render/shaders/) holding the tiny purpose-built kernels the headless-GPU
-# tests dispatch: `metal/*.metal` repro kernels for the Metal half of that test,
+# tests dispatch: `metal/*.metal` repro kernels for the Metal tests,
 # and `*.glsl` probe kernels for GL-only harnesses such as
 # render/fog_cross_section_test.cpp. A Metal-only kernel needs no `.glsl` twin —
 # the Metal pipeline resolves the `metal/` subdir + `.metal` sibling from a
