@@ -5,7 +5,7 @@
       "id": "irTarget",
       "type": "promptString",
       "description": "CMake target / runnable name (fleet-run --targets lists them)",
-      "default": "IRMidiPolyrhythm"
+      "default": "IRShapeDebug"
     },
     {
       "id": "irRunArgs",

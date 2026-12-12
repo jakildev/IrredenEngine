@@ -29,6 +29,7 @@
 
 namespace IREngine {
 
+[[deprecated("pass your own config path, e.g. \"data/configs/default.irconf\"")]]
 constexpr const char *kTestLuaConfig = "data/configs/default.irconf";
 
 class World {

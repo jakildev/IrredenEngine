@@ -20,7 +20,7 @@ categories and the visibility boundary for local projects.
 
 `engine/include/irreden/ir_engine.hpp` is the single top-level entry point:
 it creates the `World`, sets `cwd` to the exe directory, and derives the
-scripts directory from the exe stem (`IRMidiPolyrhythm/`). Each module
+scripts directory from the exe stem (`IRShapeDebug/`). Each module
 exposes its own `ir_<module>.hpp` (`ir_system.hpp`, `ir_entity.hpp`,
 `ir_math.hpp`, …). Creations prefer those module entry points; public prefab
 component and system headers may be included directly when no umbrella exports
