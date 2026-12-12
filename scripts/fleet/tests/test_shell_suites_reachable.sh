@@ -28,14 +28,32 @@ except subprocess.CalledProcessError:
 workflows = list((root / ".github" / "workflows").glob("*.yml"))
 
 
+def strip_trailing_comment(line):
+    quote = None
+    escaped = False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and index > 0 and line[index - 1].isspace():
+            return line[:index].rstrip()
+    return line
+
+
 def run_blocks(text):
     lines = text.splitlines()
     for index, line in enumerate(lines):
-        match = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", line)
+        match = re.match(r"^(\s*)(?:(-\s+))?run:\s*(.*)$", line)
         if not match:
             continue
-        indent = len(match.group(1))
-        value = match.group(2).strip()
+        indent = len(match.group(1)) + len(match.group(2) or "")
+        value = strip_trailing_comment(match.group(3)).strip()
         if value and not re.fullmatch(r"[|>][-+]?", value):
             if not value.startswith("#"):
                 yield value
@@ -45,7 +63,7 @@ def run_blocks(text):
             if body_line.strip() and len(body_line) - len(body_line.lstrip()) <= indent:
                 break
             if not body_line.lstrip().startswith("#"):
-                block.append(body_line)
+                block.append(strip_trailing_comment(body_line))
         yield "\n".join(block)
 
 
@@ -94,7 +112,13 @@ echo "T5: comments and later list items do not make a suite reachable"
 make_fixture "$TMP_ROOT/comment" "test/comment_only_test.sh" $'name: check\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # bash test/comment_only_test.sh\n      - name: test/comment_only_test.sh\n        run: echo no-suite'
 assert_contains "$(unrun_suites "$TMP_ROOT/comment")" "test/comment_only_test.sh" "comment-only fixture is reported"
 
-echo "T6: nested fleet suites are not reached by the direct-child runner glob"
+echo "T6: sibling keys and trailing comments do not make a suite reachable"
+make_fixture "$TMP_ROOT/sibling" "test/sibling_env_test.sh" $'name: check\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo no-suite\n        env:\n          SUITE: test/sibling_env_test.sh'
+assert_contains "$(unrun_suites "$TMP_ROOT/sibling")" "test/sibling_env_test.sh" "sibling-key-only fixture is reported"
+make_fixture "$TMP_ROOT/trailing" "test/trailing_comment_test.sh" $'name: check\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo no-suite # bash test/trailing_comment_test.sh'
+assert_contains "$(unrun_suites "$TMP_ROOT/trailing")" "test/trailing_comment_test.sh" "trailing-comment-only fixture is reported"
+
+echo "T7: nested fleet suites are not reached by the direct-child runner glob"
 make_fixture "$TMP_ROOT/nested" "scripts/fleet/tests/nested/test_nested_test.sh" $'name: check\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo no-suite'
 assert_contains "$(unrun_suites "$TMP_ROOT/nested")" "scripts/fleet/tests/nested/test_nested_test.sh" "nested fleet suite is reported"
 
