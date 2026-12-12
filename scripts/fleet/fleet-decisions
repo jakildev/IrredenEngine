@@ -236,6 +236,9 @@ WORKFLOW_DIR = ".github/workflows"
 # message is the failed suites, space-separated, each `<name>@<identity>`.
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
+# How many of master's completed runs of a gate `master_run` walks back over
+# skipped-job greens: one REST page.
+MASTER_WALK_LIMIT = 20
 
 class Unreadable(Exception):
     pass
@@ -346,8 +349,8 @@ def pr_gate(text):
 
 
 class GateReader:
-    """One repo's gate set and each workflow's latest master conclusion, read
-    once and shared by every PR in that repo."""
+    """One repo's gate set and each workflow's master reading, read once and
+    shared by every PR in that repo."""
 
     def __init__(self, slug):
         self.slug = slug
@@ -378,14 +381,27 @@ class GateReader:
         self.gates = sorted(gates)
 
     def master_run(self, path):
-        """Master's latest completed run of the workflow at `path`, as GitHub
-        returns it, or None when it never ran."""
+        """Master's latest completed run of the workflow at `path` that carries
+        a reading, as GitHub returns it, or None when there is none.
+
+        A `success` whose path filter skipped a job carries no reading, so the
+        walk steps back over those, one page of MASTER_WALK_LIMIT runs and no
+        further. A jobs read that fails raises: a run that cannot be read is
+        never stepped over. Only a resolved walk is cached, so a miss under
+        `observe` is retried, and held, when `holds` asks again."""
         if path not in self.master:
             name = path.rsplit("/", 1)[-1]
             runs = gh_api(f"repos/{self.slug}/actions/workflows/{name}/runs"
-                          f"?branch={self.branch}&status=completed&per_page=1")
-            latest = (runs or {}).get("workflow_runs") or []
-            self.master[path] = latest[0] if latest else None
+                          f"?branch={self.branch}&status=completed"
+                          f"&per_page={MASTER_WALK_LIMIT}")
+            graded = None
+            for run in ((runs or {}).get("workflow_runs") or [])[:MASTER_WALK_LIMIT]:
+                if run.get("conclusion") != "success" or not any(
+                        job.get("conclusion") == "skipped" for job in gh_api_list(
+                            f"repos/{self.slug}/actions/runs/{run['id']}/jobs", key="jobs")):
+                    graded = run
+                    break
+            self.master[path] = graded
         return self.master[path]
 
     def master_conclusion(self, path):

@@ -1,10 +1,13 @@
 """Tests for the scout's master-CI watch: one standing alert per red workflow.
 
-`gh run list --limit 1` returns the NEWEST master run, which is in flight for
-the first minutes after every push, so only `failure` raises the alert and a
-`success` without skipped jobs clears it; every other conclusion leaves it as
-it was. A read that could not decide (non-zero exit, bad JSON, no workflows) is
-never a green: it writes nothing, clears nothing, and leaves the deadline marker
+`gh run list --limit 20` returns master's newest runs, newest first. The lane
+grades the first one that carries a reading: a `success` whose path filter
+skipped a job is stepped over, so a red run it superseded is still read. Only
+`failure` raises the alert and a `success` without skipped jobs clears it; a
+walk that reaches any other conclusion (the newest run is in flight for the
+first minutes after every push) leaves it as it was. A read that could not
+decide (non-zero exit, bad JSON, a jobs miss mid-walk, no workflows) is never a
+green: it writes nothing, clears nothing, and leaves the deadline marker
 unwritten so the next tick retries and `_spawn_failed` escalates a persistent miss.
 
 The tick harness and the `fleet_github.run` seam are shared with
@@ -25,17 +28,32 @@ CREATED = "2026-10-15T05:37:00Z"
 RUN_ID = 7
 
 
+def _run(conclusion, run_id=RUN_ID, sha=SHA):
+    return {"conclusion": conclusion, "databaseId": run_id, "headSha": sha,
+            "createdAt": CREATED, "url": f"https://example.invalid/runs/{run_id}"}
+
+
 def _run_json(conclusion, sha=SHA):
-    return json.dumps([{"conclusion": conclusion, "databaseId": RUN_ID, "headSha": sha,
-                        "createdAt": CREATED, "url": URL}])
+    return json.dumps([{**_run(conclusion, sha=sha), "url": URL}])
 
 
 def _done(stdout="[]", returncode=0, stderr=""):
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
 
 
+def _jobs(*conclusions):
+    return _done(json.dumps([{"jobs": [{"conclusion": c} for c in conclusions]}]))
+
+
+SKIPPED = _jobs("success", "skipped")
+RAN = _jobs("success", "success")
+
+
 class _FakeGh:
-    """`fleet_github.run` stand-in: per-workflow replies, a miss raises."""
+    """`fleet_github.run` stand-in, a miss raises. A workflow's reply is a
+    CompletedProcess, or the whole newest-first run list, served up to the
+    argv's `--limit` the way GitHub would. `jobs` is one reply for every run,
+    or a reply per run id (an unlisted id has no jobs)."""
 
     def __init__(self, replies):
         self.replies = replies
@@ -44,11 +62,17 @@ class _FakeGh:
     def __call__(self, args, **kwargs):
         self.calls.append(list(args))
         if args[0] == "api":
-            return self.replies.get("jobs", _done("[{\"jobs\": []}]"))
+            jobs = self.replies.get("jobs", _done("[{\"jobs\": []}]"))
+            if isinstance(jobs, dict):
+                run_id = int(args[-1].split("/actions/runs/")[1].split("/")[0])
+                return jobs.get(run_id, _done("[{\"jobs\": []}]"))
+            return jobs
         workflow = args[args.index("--workflow") + 1]
         reply = self.replies[workflow]
         if isinstance(reply, Exception):
             raise reply
+        if isinstance(reply, list):
+            return _done(json.dumps(reply[:int(args[args.index("--limit") + 1])]))
         return reply
 
 
@@ -65,7 +89,8 @@ class _MasterCiCase(_ScoutTickHarness, unittest.TestCase):
         patch_args = ({"side_effect": tracker_result}
                       if isinstance(tracker_result, list)
                       else {"return_value": tracker_result})
-        with patch.object(_mod.fleet_master_ci, "upsert_tracker", **patch_args):
+        with patch.object(_mod.fleet_master_ci, "upsert_tracker", **patch_args) as tracker:
+            self.tracker = tracker
             self._tick(self.tmp.name, [], degraded=False, spawns=[], logs=self.logs,
                        served=served, master_ci=(gh, workflows or sorted(
                            workflow for workflow in replies if workflow != "jobs")))
@@ -99,7 +124,7 @@ class TestAlertLifecycle(_MasterCiCase):
             f"created_at={CREATED}\nurl={URL}\nissue=900\n")
         self.assertEqual(gh.calls, [[
             "run", "list", "--repo", "jakildev/IrredenEngine", "--branch", "master",
-            "--workflow", "ci.yml", "--limit", "1",
+            "--workflow", "ci.yml", "--limit", "20",
             "--json", "conclusion,databaseId,headSha,createdAt,url"], [
             "api", "--paginate", "--slurp",
             "repos/jakildev/IrredenEngine/actions/runs/7/jobs?per_page=100"]])
@@ -149,6 +174,76 @@ class TestAlertLifecycle(_MasterCiCase):
         self.tick({"ci.yml": _done(_run_json("success")),
                    "jobs": _done('[{"jobs": [{"conclusion": "skipped"}]}]')})
         self.assertFalse(self.alert_path("ci.yml").exists())
+
+
+class TestSkippedJobWalk(_MasterCiCase):
+    """A `success` whose path filter skipped a job carries no reading: the
+    lane grades the newest master run behind it that does."""
+
+    def tracker_grades(self):
+        return [(c.args[3], c.args[1]["databaseId"]) for c in self.tracker.call_args_list]
+
+    def standing_red(self):
+        self.tick({"ci.yml": [_run("failure", run_id=5)]})
+        before = self.alert_path("ci.yml").read_text()
+        self.age_marker()
+        return before
+
+    def test_a_red_run_behind_a_skipped_job_green_is_graded_red(self):
+        self.tick({"ci.yml": [_run("success", run_id=8), _run("failure", run_id=7)],
+                   "jobs": {8: SKIPPED}})
+        self.assertEqual(self.tracker_grades(), [("red", 7)])
+        alert = self.alert_path("ci.yml").read_text()
+        self.assertIn("run=7\n", alert)
+        self.assertIn("url=https://example.invalid/runs/7\n", alert)
+
+    def test_a_standing_red_alert_behind_a_skipped_job_green_is_kept(self):
+        self.standing_red()
+        self.tick({"ci.yml": [_run("success", run_id=8), _run("failure", run_id=7)],
+                   "jobs": {8: SKIPPED}})
+        self.assertEqual(self.tracker_grades(), [("red", 7)])
+        self.assertIn("run=7\n", self.alert_path("ci.yml").read_text())
+
+    def test_a_green_run_behind_a_skipped_job_green_clears_the_alert(self):
+        self.standing_red()
+        self.tick({"ci.yml": [_run("success", run_id=8), _run("success", run_id=7)],
+                   "jobs": {8: SKIPPED, 7: RAN}})
+        self.assertEqual(self.tracker_grades(), [("green", 7)])
+        self.assertFalse(self.alert_path("ci.yml").exists())
+
+    def test_a_lone_skipped_job_green_changes_nothing(self):
+        before = self.standing_red()
+        self.tick({"ci.yml": [_run("success", run_id=8)], "jobs": {8: SKIPPED}})
+        self.assertEqual(self.tracker_grades(), [])
+        self.assertEqual(self.alert_path("ci.yml").read_text(), before)
+        self.assertTrue(self.marker().exists())
+
+    def test_an_in_flight_run_ends_the_walk_before_an_older_red(self):
+        gh = self.tick({"ci.yml": [_run("success", run_id=9), _run("", run_id=8),
+                                   _run("failure", run_id=7)],
+                        "jobs": {9: SKIPPED}})
+        self.assertEqual(self.tracker_grades(), [])
+        self.assertFalse(self.alert_path("ci.yml").exists())
+        self.assertEqual(sum(args[0] == "api" for args in gh.calls), 1)
+        self.assertTrue(self.marker().exists())
+
+    def test_the_walk_stops_at_one_page(self):
+        runs = [_run("success", run_id=100 + i) for i in range(_mod.MASTER_CI_WALK_LIMIT)]
+        gh = self.tick({"ci.yml": [*runs, _run("failure", run_id=7)], "jobs": SKIPPED})
+        self.assertEqual(self.tracker_grades(), [])
+        self.assertFalse(self.alert_path("ci.yml").exists())
+        self.assertEqual(sum(args[0] == "api" for args in gh.calls),
+                         _mod.MASTER_CI_WALK_LIMIT)
+        self.assertTrue(self.marker().exists())
+
+    def test_a_jobs_miss_mid_walk_writes_and_clears_nothing(self):
+        before = self.standing_red()
+        self.marker().unlink()
+        self.tick({"ci.yml": [_run("success", run_id=8), _run("success", run_id=7)],
+                   "jobs": {8: SKIPPED, 7: _done("", returncode=1, stderr="HTTP 502")}})
+        self.assertEqual(self.tracker_grades(), [])
+        self.assertEqual(self.alert_path("ci.yml").read_text(), before)
+        self.assertFalse(self.marker().exists())
 
 
 class TestFetchMiss(_MasterCiCase):
