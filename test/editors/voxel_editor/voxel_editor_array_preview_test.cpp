@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "../../creations/editors/voxel_editor/array_preview.hpp"
+#include <voxel_editor/array_preview.hpp>
 #include <irreden/common/array_transforms.hpp>
 
 namespace {

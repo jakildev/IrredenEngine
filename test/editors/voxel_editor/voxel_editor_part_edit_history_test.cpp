@@ -1,4 +1,4 @@
-#include "../../creations/editors/voxel_editor/part_edit_history.hpp"
+#include <voxel_editor/part_edit_history.hpp>
 
 #include <gtest/gtest.h>
 
