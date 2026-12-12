@@ -149,6 +149,7 @@ else
     fleet_repo_ns() { FLEET_NS=(); }
     fleet_target_key() { printf '%s\n' "${1//:/-}"; }
     fleet_pane_worktrees() { :; }
+    fleet_drop_intent_gitlinks() { :; }
     fleet_worktree_registered() { return 0; }
     declare -A FLEET_TARGET_CLAIM=() FLEET_TARGET_RELEASE=() FLEET_TARGET_LABEL=()
     # Self-reload degrades to DISABLED, not to "surface never moves":
@@ -1799,7 +1800,8 @@ expire_abandon_pins() {
 
 # Release an abandoned target and everything that would let a later dispatch
 # trip over the dead session. Each pane worktree is salvaged — a dirty tree to
-# a patch (then reset clean), its unpushed commits named, and a HEAD that no
+# a patch (then reset clean), an untracked nested repository moved beside the
+# patch, its unpushed commits named, and a HEAD that no
 # branch or remote reaches kept by a new fleet-salvage/* branch (the predicate
 # fleet-pr-checkout-detached's orphan guard refuses on) — then the claim, the
 # sidecar, the pin and the abandon counter go, and a handoff names the
@@ -1807,7 +1809,8 @@ expire_abandon_pins() {
 # label to the holder that refused this agent's re-acquire.
 abandon_release() {
     local target="$1" agent="$2" detail="$3" keep_label="${4:-0}"
-    local key salvage="" commits="" wt which patch stamp head unpushed orphaned br branches
+    local key salvage="" commits="" unsalvaged="" wt which patch stamp head unpushed orphaned br branches
+    local nested nested_repos dest index captured moved
     key=$(fleet_target_key "$target")
     stamp=$(date -u '+%Y-%m-%dT%H-%M-%SZ')
     mkdir -p "$STATE_DIR/salvage" "$STATE_DIR/handoff" 2>/dev/null || true
@@ -1816,16 +1819,58 @@ abandon_release() {
         case "$wt" in */creations/game/*) which=game ;; *) which=engine ;; esac
         if [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
             patch="$STATE_DIR/salvage/$key-$which-$stamp.patch"
+            # The capture stages every untracked path, so the index is copied
+            # first. A capture that fails puts the copy back and moves
+            # nothing: the worktree and its index read as they did before.
+            index="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null | tr -d '\r')/index"
+            cp "$index" "$index.salvage" 2>/dev/null || true
             git -C "$wt" add -A --intent-to-add >/dev/null 2>&1 || true
-            if git -C "$wt" diff HEAD > "$patch" 2>/dev/null; then
-                salvage="${salvage:+$salvage }$patch"
+            nested_repos=$(fleet_drop_intent_gitlinks "$wt")
+            # A nested repository cannot ride in a patch and `git clean -fd`
+            # skips it, so once the patch is on disk it moves beside it. A move
+            # that fails fails the capture: the repositories already moved go
+            # back, and the pane is left dirty rather than read as clean.
+            captured=0 moved=""
+            if git -C "$wt" diff --binary HEAD > "$patch" 2>/dev/null; then
+                captured=1
+                while IFS= read -r nested; do
+                    [[ -n "$nested" ]] || continue
+                    dest="${patch%.patch}.nested/$nested"
+                    if mkdir -p "${dest%/*}" 2>/dev/null && mv "$wt/$nested" "$dest" 2>/dev/null; then
+                        moved+="$nested"$'\n'
+                    else
+                        captured=0
+                        break
+                    fi
+                done <<< "$nested_repos"
+            fi
+            if (( captured )); then
+                if [[ -s "$patch" ]]; then
+                    salvage="${salvage:+$salvage }$patch"
+                else
+                    rm -f "$patch"
+                fi
+                while IFS= read -r nested; do
+                    [[ -n "$nested" ]] && salvage="${salvage:+$salvage }${patch%.patch}.nested/$nested"
+                done <<< "$moved"
+                rm -f "$index.salvage" 2>/dev/null || true
                 git -C "$wt" rebase --abort >/dev/null 2>&1 \
                     || git -C "$wt" merge --abort >/dev/null 2>&1 \
                     || true
                 git -C "$wt" reset --hard HEAD >/dev/null 2>&1 || true
                 git -C "$wt" clean -fd >/dev/null 2>&1 || true
             else
-                rm -f "$patch"
+                # A repository that cannot go back stays named in the salvage.
+                while IFS= read -r nested; do
+                    [[ -n "$nested" ]] || continue
+                    dest="${patch%.patch}.nested/$nested"
+                    mv "$dest" "$wt/$nested" 2>/dev/null || salvage="${salvage:+$salvage }$dest"
+                done <<< "$moved"
+                [[ -d "${patch%.patch}.nested" ]] \
+                    && find "${patch%.patch}.nested" -depth -type d -empty -delete 2>/dev/null || true
+                rm -f "$patch" 2>/dev/null || true
+                [[ -f "$index.salvage" ]] && mv -f "$index.salvage" "$index" 2>/dev/null || true
+                unsalvaged="${unsalvaged:+$unsalvaged }$wt"
             fi
         fi
         # Read after the reset: an aborted rebase moves HEAD back to its branch.
@@ -1852,12 +1897,19 @@ abandon_release() {
         fleet_release_assignment "$target" "$agent"
     fi
     rm -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$agent.session.json"
-    printf '# Handoff — %s\n\n- %s by %s on this host (%s); %s\n- salvage: %s%s\n\nApply a patch onto a fresh branch for this target (`git apply <path>`). Cherry-pick a commits line'"'"'s unpushed commits onto it (`git cherry-pick <upstream>..<branch>`), then delete a `fleet-salvage/*` branch (`git branch -D <branch>`). Delete this file once consumed.\n' \
+    # A worktree whose capture failed is left as it was. Naming it
+    # keeps a pane that cannot be cleaned from reading as a clean one.
+    local salvage_note="${salvage:-none (worktrees were clean)}" salvage_log="${salvage:-nothing dirty}"
+    if [[ -n "$unsalvaged" ]]; then
+        salvage_note="${salvage:-none}"$'\n'"- not salvaged, left as it was (the capture failed): $unsalvaged"
+        salvage_log="${salvage:+$salvage; }capture FAILED, left dirty: $unsalvaged"
+    fi
+    printf '# Handoff — %s\n\n- %s by %s on this host (%s); %s\n- salvage: %s%s\n\nApply a patch onto a fresh branch for this target (`git apply <path>`); a `.nested/` directory beside it holds a nested repository the pane carried. Cherry-pick a commits line'"'"'s unpushed commits onto it (`git cherry-pick <upstream>..<branch>`), then delete a `fleet-salvage/*` branch (`git branch -D <branch>`). Delete this file once consumed.\n' \
         "$target" "$detail" "$agent" "$stamp" "$claim_note" \
-        "${salvage:-none (worktrees were clean)}" "$commits" \
+        "$salvage_note" "$commits" \
         > "$STATE_DIR/handoff/$key.md" 2>/dev/null || true
     rm -f "$STATE_DIR/abandoned/$key"
-    log "$target: $detail by $agent — $claim_note, worktrees salvaged (${salvage:-nothing dirty}${commits:+; unpushed commits named}), handoff at $STATE_DIR/handoff/$key.md"
+    log "$target: $detail by $agent — $claim_note, worktrees salvaged ($salvage_log${commits:+; unpushed commits named}), handoff at $STATE_DIR/handoff/$key.md"
 }
 
 # --- Usage-wall verdict --------------------------------------------------------
