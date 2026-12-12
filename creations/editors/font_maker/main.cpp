@@ -943,16 +943,19 @@ int main(int argc, char **argv) {
 }
 
 void initSystems(int warmupFrames) {
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {
-            IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-            IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>(),
-        }
+    std::list<IRSystem::SystemId> inputPipeline = {
+        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
+        IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
+    };
+    inputPipeline.splice(
+        inputPipeline.end(),
+        IRPrefab::Widget::inputSystems(
+            {IRComponents::WidgetKind::BUTTON,
+             IRComponents::WidgetKind::DROPDOWN,
+             IRComponents::WidgetKind::TEXT_INPUT}
+        )
     );
+    IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
     IRSystem::registerPipeline(
         IRTime::Events::UPDATE,
         {FontMaker::createInputSystem(g_app),
@@ -961,21 +964,30 @@ void initSystems(int warmupFrames) {
 
     std::list<IRSystem::SystemId> renderPipeline = {
         IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-        IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>(),
-        FontMaker::createRenderSystem(g_app),
-        // After the editor's images, so an open picker strip covers the table.
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>(),
-        IRSystem::System<IRSystem::PERF_HUD>::create(),
-        IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
-        IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-        IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-        IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
     };
+    auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
+        {IRComponents::WidgetKind::PANEL,
+         IRComponents::WidgetKind::LABEL,
+         IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::TEXT_INPUT,
+         IRComponents::WidgetKind::DROPDOWN}
+    );
+    const IRSystem::SystemId dropdownRenderSystem = widgetRenderSystems.back();
+    widgetRenderSystems.pop_back();
+    widgetRenderSystems.push_back(FontMaker::createRenderSystem(g_app));
+    widgetRenderSystems.push_back(dropdownRenderSystem);
+    renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
+    renderPipeline.insert(
+        renderPipeline.end(),
+        {
+            IRSystem::System<IRSystem::PERF_HUD>::create(),
+            IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
+            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
+            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
+            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
+            IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
+        }
+    );
     if (warmupFrames > 0) {
         const std::span<const IRVideo::GuiTestShot> shots = sessionShots();
         IRVideo::GuiTestConfig config{};
