@@ -1,4 +1,5 @@
 include(GoogleTest)
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/ir_dependency_pins.cmake")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_executable(IrredenEngineTest
@@ -381,8 +382,8 @@ endif()
 
 FetchContent_Declare(
     googletest
-    GIT_REPOSITORY https://github.com/google/googletest.git
-    GIT_TAG        a46a6012a133c7c0929fdae55b321c2fe65f3c5f
+    GIT_REPOSITORY ${IR_PIN_GOOGLETEST_REPOSITORY}
+    GIT_TAG        ${IR_PIN_GOOGLETEST_TAG}
 )
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)

@@ -6,10 +6,10 @@ immutable revision: a release tag or a full commit hash on `GIT_TAG` (never a
 branch name, and a hash without `GIT_SHALLOW`), or a `URL` archive of a fixed
 ref checked by `URL_HASH`. `UPDATE_DISCONNECTED` is rejected outright.
 
-A `GIT_TAG` that names a variable is legal only for a declaration in
-`USER_OVERRIDES`. Its checked-in default must still resolve to one immutable
-pin: a literal `set()` of that variable, or a sibling declaration of the same
-dependency with a literal pin.
+Every pin field is a whole variable reference whose literal value lives in
+`cmake/ir_dependency_pins.cmake`. A `GIT_TAG` that names a registered user
+override is the sole exception; its checked-in default must resolve through
+the manifest or a sibling declaration.
 
 Each dependency maps through `PAGES` to one page under docs/text/dependencies/
 whose `**Version:**` line names that pin. `VENDORED` does the same for a
@@ -29,6 +29,7 @@ from pathlib import Path
 PAGES_DIR = "docs/text/dependencies"
 TEMPLATE_PAGE = "template.md"
 README = "README.md"
+MANIFEST = "cmake/ir_dependency_pins.cmake"
 
 # FetchContent declaration name -> its page under PAGES_DIR.
 PAGES = {
@@ -54,12 +55,16 @@ USER_OVERRIDES = {
     "luajit_src": "_luajit_git_tag",
 }
 
-# Page -> (checked-in header, macro prefix of its _MAJOR/_MINOR/_PATCH defines).
+# Manifest suffix -> (page, checked-in header, macro prefix). A None page means
+# the vendored upstream is recorded but intentionally has no dependency page.
 VENDORED = {
-    "metal-cpp.md": (
+    "METAL_CPP": (
+        "metal-cpp.md",
         "engine/render/third_party/metal-cpp/Metal/MTLVersion.hpp",
         "METALCPP_VERSION",
     ),
+    "GLAD": ("glad.md", None, None),
+    "GLCOREARB": (None, None, None),
 }
 
 MOVING_REFS = {"master", "main", "develop", "development", "dev", "trunk", "head", "latest"}
@@ -70,6 +75,8 @@ VARIABLE_REF = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
 ARCHIVE_REF = re.compile(r"/archive/(?:refs/tags/)?([^/]+?)\.(?:tar\.gz|tgz|tar\.bz2|tar\.xz|zip)$")
 DECLARE = re.compile(r"\bFetchContent_Declare\s*\(", re.IGNORECASE)
 SET_CALL = re.compile(r"\bset\s*\(", re.IGNORECASE)
+MANIFEST_SET = re.compile(r'^\s*set\s*\(\s*([A-Za-z0-9_]+)\s+(?:"([^"]*)"|([^\s()]+))\s*\)\s*$')
+VENDORED_VAR = re.compile(r"IR_VENDORED_(.+)_(SOURCE|VERSION)$")
 VERSION_LINE = re.compile(r"\*\*Version:\*\*(.*)$", re.MULTILINE)
 README_LINK = re.compile(r"\]\(/?" + re.escape(PAGES_DIR) + r"/([^)#\s]+)\)")
 VERSION_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
@@ -91,6 +98,7 @@ KEYWORDS = {
     "GIT_PROGRESS",
     "GIT_SUBMODULES",
 }
+PIN_FIELDS = {"GIT_REPOSITORY", "GIT_TAG", "URL", "URL_HASH", "URL_MD5"}
 
 
 @dataclass
@@ -207,18 +215,80 @@ def parse_declarations(text: str, path: str, problems: list[str]) -> list[Declar
     return found
 
 
-def literal_sets(text: str, variable: str) -> list[str]:
-    """Values of `set(<variable> <literal>)` calls that are neither empty, cached nor derived."""
+def set_values(text: str, variable: str) -> list[str]:
+    """Non-cache values assigned to one variable."""
     code = strip_comments(text)
     values = []
     for match in SET_CALL.finditer(code):
         tokens = call_arguments(code, match.end() - 1)
         if not tokens or tokens[0] != variable or len(tokens) < 2:
             continue
-        if "CACHE" in tokens or "PARENT_SCOPE" in tokens or "${" in tokens[1] or not tokens[1]:
+        if "CACHE" in tokens or "PARENT_SCOPE" in tokens or not tokens[1]:
             continue
         values.append(tokens[1])
     return values
+
+
+def parse_manifest(text: str, problems: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    values: dict[str, str] = {}
+    locations: dict[str, str] = {}
+    for line_no, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = MANIFEST_SET.fullmatch(line)
+        if match is None:
+            problems.append(f"{MANIFEST}:{line_no}: expected one literal set() or a comment")
+            continue
+        name = match.group(1)
+        value = match.group(2) if match.group(2) is not None else match.group(3)
+        if not name.startswith(("IR_PIN_", "IR_VENDORED_")) or "${" in value or not value:
+            problems.append(f"{MANIFEST}:{line_no}: {name}: manifest rows must be literal pin data")
+            continue
+        if name in values:
+            problems.append(f"{MANIFEST}:{line_no}: {name}: duplicate manifest row")
+            continue
+        values[name] = value
+        locations[name] = f"{MANIFEST}:{line_no}"
+    return values, locations
+
+
+def resolve_declaration_fields(
+    declarations: list[Declaration],
+    manifest: dict[str, str],
+    used: set[str],
+    problems: list[str],
+) -> list[Declaration]:
+    resolved = []
+    for decl in declarations:
+        copy = Declaration(
+            decl.name,
+            decl.path,
+            decl.line,
+            {key: list(values) for key, values in decl.args.items()},
+        )
+        for keyword in PIN_FIELDS & copy.args.keys():
+            value = copy.value(keyword) or ""
+            variable = VARIABLE_REF.fullmatch(value)
+            registered_override = variable and USER_OVERRIDES.get(decl.name) == variable.group(1)
+            if keyword == "GIT_TAG" and registered_override:
+                continue
+            if variable is None:
+                problems.append(
+                    f"{decl.where}: {decl.name}: {keyword} must be a whole ${{VAR}} "
+                    f"set by {MANIFEST}"
+                )
+                continue
+            name = variable.group(1)
+            if name not in manifest:
+                problems.append(
+                    f"{decl.where}: {decl.name}: {keyword} names ${{{name}}}, "
+                    f"which {MANIFEST} does not set"
+                )
+                continue
+            used.add(name)
+            copy.args[keyword][0] = manifest[name]
+        resolved.append(copy)
+    return resolved
 
 
 def is_moving(ref: str) -> bool:
@@ -272,7 +342,11 @@ def git_tag_pin(decl: Declaration, tag: str, where: str, problems: list[str]) ->
 
 
 def resolve_pins(
-    declarations: list[Declaration], sources: dict[str, str], problems: list[str]
+    declarations: list[Declaration],
+    sources: dict[str, str],
+    manifest: dict[str, str],
+    used: set[str],
+    problems: list[str],
 ) -> dict[str, Pin]:
     """One effective default pin per dependency name."""
     by_name: dict[str, list[Declaration]] = {}
@@ -309,13 +383,26 @@ def resolve_pins(
             defaults = [
                 (path, value)
                 for path, text in sources.items()
-                for value in literal_sets(text, variable)
+                for value in set_values(text, variable)
             ]
+            resolved_default = False
             for path, value in defaults:
+                default_variable = VARIABLE_REF.fullmatch(value)
+                if default_variable:
+                    default_name = default_variable.group(1)
+                    if default_name not in manifest:
+                        continue
+                    used.add(default_name)
+                    value = manifest[default_name]
+                else:
+                    problems.append(
+                        f"{path} (set {variable}): literal override default must live in {MANIFEST}"
+                    )
+                resolved_default = True
                 pin = git_tag_pin(decl, value, f"{path} (set {variable})", problems)
                 if pin is not None:
                     candidates.append(pin)
-            if not defaults and not candidates:
+            if not resolved_default and not candidates:
                 problems.append(
                     f"{decl.where}: {name}: override ${{{variable}}} has no checked-in default pin "
                     f"(no literal set() and no sibling declaration)"
@@ -357,7 +444,14 @@ def page_version(root: Path, page: str, problems: list[str]) -> str | None:
     return versions[0].strip()
 
 
-def check_pages(root: Path, declared: set[str], pins: dict[str, Pin], problems: list[str]) -> None:
+def check_pages(
+    root: Path,
+    declared: set[str],
+    pins: dict[str, Pin],
+    manifest: dict[str, str],
+    locations: dict[str, str],
+    problems: list[str],
+) -> None:
     for name, pin in sorted(pins.items()):
         page = PAGES.get(name)
         if page is None:
@@ -379,7 +473,36 @@ def check_pages(root: Path, declared: set[str], pins: dict[str, Pin], problems: 
             problems.append(f"PAGES maps both '{seen[page]}' and '{name}' to {page}")
         seen[page] = name
 
-    for page, (header, prefix) in sorted(VENDORED.items()):
+    vendored_rows: dict[str, dict[str, str]] = {}
+    for name, value in manifest.items():
+        match = VENDORED_VAR.fullmatch(name)
+        if match:
+            vendored_rows.setdefault(match.group(1), {})[match.group(2)] = value
+    for suffix in sorted(set(vendored_rows) - set(VENDORED)):
+        row = f"IR_VENDORED_{suffix}_SOURCE"
+        problems.append(f"{locations.get(row, MANIFEST)}: {suffix}: no VENDORED table entry")
+    for suffix, (page, header, prefix) in sorted(VENDORED.items()):
+        rows = vendored_rows.get(suffix, {})
+        for row_kind in ("SOURCE", "VERSION"):
+            if row_kind not in rows:
+                problems.append(f"{MANIFEST}: VENDORED entry {suffix} has no {row_kind} row")
+        if "VERSION" not in rows:
+            continue
+        vendored = rows["VERSION"]
+        if page is not None:
+            version = page_version(root, page, problems)
+            page_matches = suffix == "GLAD" and version == vendored
+            if suffix != "GLAD" and version is not None:
+                location = locations[f"IR_VENDORED_{suffix}_VERSION"]
+                page_matches = version_names_pin(version, Pin(vendored, False, location))
+            if version is not None and not page_matches:
+                problems.append(
+                    f"{PAGES_DIR}/{page}: Version '{version}' does not match manifest value "
+                    f"'{vendored}' (IR_VENDORED_{suffix}_VERSION at "
+                    f"{locations['IR_VENDORED_' + suffix + '_VERSION']})"
+                )
+        if header is None:
+            continue
         header_path = root / header
         if not header_path.is_file():
             problems.append(f"{header}: vendored version header is missing")
@@ -392,11 +515,11 @@ def check_pages(root: Path, declared: set[str], pins: dict[str, Pin], problems: 
         if not all(parts):
             problems.append(f"{header}: no {prefix}_MAJOR/_MINOR/_PATCH defines")
             continue
-        vendored = ".".join(part.group(1) for part in parts)
-        version = page_version(root, page, problems)
-        if version is not None and not version_names_pin(version, Pin(vendored, False, header)):
+        header_version = ".".join(part.group(1) for part in parts)
+        if vendored != header_version:
             problems.append(
-                f"{PAGES_DIR}/{page}: Version '{version}' does not name {vendored} ({header})"
+                f"{locations['IR_VENDORED_' + suffix + '_VERSION']}: value '{vendored}' "
+                f"does not match {header_version} ({header})"
             )
 
 
@@ -461,6 +584,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     problems: list[str] = []
+    if MANIFEST not in sources:
+        print(f"lint_dependency_pins: {MANIFEST} is missing or untracked", file=sys.stderr)
+        return 2
+    manifest, locations = parse_manifest(sources[MANIFEST], problems)
     declarations = []
     for path, text in sorted(sources.items()):
         declarations.extend(parse_declarations(text, path, problems))
@@ -470,8 +597,13 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    pins = resolve_pins(declarations, sources, problems)
-    check_pages(root, {decl.name for decl in declarations}, pins, problems)
+    used: set[str] = set()
+    resolved = resolve_declaration_fields(declarations, manifest, used, problems)
+    pins = resolve_pins(resolved, sources, manifest, used, problems)
+    for name in sorted(set(manifest) - used):
+        if name.startswith("IR_PIN_"):
+            problems.append(f"{locations[name]}: {name}: manifest pin is not read by a declaration")
+    check_pages(root, {decl.name for decl in declarations}, pins, manifest, locations, problems)
     page_count = check_readme(root, problems)
 
     for problem in problems:

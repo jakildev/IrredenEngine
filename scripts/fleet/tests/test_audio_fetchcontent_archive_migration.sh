@@ -29,6 +29,7 @@ source "$SCRIPT_DIR/lib_assert.sh"
 
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 AUDIO_CMAKE="$REPO_ROOT/engine/audio/CMakeLists.txt"
+PIN_MANIFEST="$REPO_ROOT/cmake/ir_dependency_pins.cmake"
 ROOT_CMAKE="$REPO_ROOT/CMakeLists.txt"
 FUNCTIONS_CMAKE="$REPO_ROOT/cmake/ir_functions.cmake"
 PATCH_DIR="$REPO_ROOT/engine/audio/patches"
@@ -67,23 +68,30 @@ echo "== production declarations =="
 audio_text=$(cat "$AUDIO_CMAKE")
 
 check_archive_pin() {
-    local name="$1" commit="$2" sha="$3" block
+    local name="$1" url_var="$2" hash_var="$3" commit="$4" sha="$5" block
     block=$(declare_block "$AUDIO_CMAKE" "$name")
     if [[ -z "$block" ]]; then
         bad "$name: no FetchContent_Declare block found"
         return
     fi
-    assert_contains "$block" "URL https://github.com/thestk/$name/archive/$commit.tar.gz" \
-        "$name: archive URL names the full pinned commit"
-    assert_contains "$block" "URL_HASH SHA256=$sha" \
-        "$name: archive carries the SHA256 of those exact bytes"
+    assert_contains "$block" 'URL ${'"$url_var"'}' \
+        "$name: declaration reads its archive URL from the pin manifest"
+    assert_contains "$block" 'URL_HASH ${'"$hash_var"'}' \
+        "$name: declaration reads its archive hash from the pin manifest"
+    assert_contains "$(cat "$PIN_MANIFEST")" \
+        "set($url_var https://github.com/thestk/$name/archive/$commit.tar.gz)" \
+        "$name: manifest URL names the full pinned commit"
+    assert_contains "$(cat "$PIN_MANIFEST")" "set($hash_var SHA256=$sha)" \
+        "$name: manifest carries the SHA256 of those exact bytes"
     assert_contains "$block" "EXCLUDE_FROM_ALL" \
         "$name: kept out of the default 'all' build"
     assert_absent "$block" "GIT_" \
         "$name: no git checkout keyword left in the declaration"
 }
-check_archive_pin rtaudio "$RTAUDIO_COMMIT" "$RTAUDIO_SHA256"
-check_archive_pin rtmidi "$RTMIDI_COMMIT" "$RTMIDI_SHA256"
+check_archive_pin rtaudio IR_PIN_RTAUDIO_URL IR_PIN_RTAUDIO_URL_HASH \
+    "$RTAUDIO_COMMIT" "$RTAUDIO_SHA256"
+check_archive_pin rtmidi IR_PIN_RTMIDI_URL IR_PIN_RTMIDI_URL_HASH \
+    "$RTMIDI_COMMIT" "$RTMIDI_SHA256"
 
 assert_absent "$audio_text" "UPDATE_DISCONNECTED" \
     "engine/audio/CMakeLists.txt: no UPDATE_DISCONNECTED declaration"

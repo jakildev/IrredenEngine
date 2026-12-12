@@ -1,7 +1,9 @@
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/ir_dependency_pins.cmake")
+
 FetchContent_Declare(
     Catch2
-    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-    GIT_TAG        v3.7.1
+    GIT_REPOSITORY ${IR_PIN_CATCH2_REPOSITORY}
+    GIT_TAG        ${IR_PIN_CATCH2_TAG}
     GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(Catch2)
