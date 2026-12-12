@@ -33,7 +33,7 @@
 // snapshots the pool, runs one producer, and requires every changed element to
 // fall inside a queued range — the predicate the stage's assert-build upload
 // audit applies. The GPU side of the flush is covered by RecordUploadTest in
-// gpu_compute_dispatch_test.cpp.
+// voxel_record_upload_gpu_test.cpp.
 
 namespace {
 
