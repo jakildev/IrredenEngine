@@ -17,6 +17,7 @@
 // with no display / no GPU), so the always-run CPU suite stays green there.
 
 #include <gtest/gtest.h>
+#include <irreden/utility/file_utils.hpp>
 #include <algorithm>
 #include <stdexcept>
 
@@ -4023,8 +4024,7 @@ class SunProbeFixture {
     }
 
     std::string contents() const {
-        std::ifstream input(path_);
-        return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        return IRUtility::readFile(path_).value_or(std::string{});
     }
 
     void seedActiveFile() const {

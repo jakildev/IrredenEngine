@@ -11,6 +11,8 @@ functions for reading files and composing paths. Used by `asset/`,
 
 ## What's here
 
+- `IRUtility::readFile(path)` — load a binary file into a `std::string`.
+  Returns `std::nullopt` when opening or reading fails.
 - `IRUtility::readFileAsString(filepath)` — load a text file into a
   `std::string`. No encoding normalization. On failure: logs fatal +
   asserts in debug builds; returns `{}` silently in release.

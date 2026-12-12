@@ -10,6 +10,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <irreden/utility/file_utils.hpp>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -52,16 +53,11 @@ inline void bindFiles(LuaScript &script, const std::filesystem::path &runDirecto
         if (!resolved) {
             return sol::nullopt;
         }
-        std::ifstream input(*resolved, std::ios::binary);
-        if (!input) {
+        const std::optional<std::string> text = IRUtility::readFile(*resolved);
+        if (!text) {
             return sol::nullopt;
         }
-        std::ostringstream text;
-        text << input.rdbuf();
-        if (input.bad()) {
-            return sol::nullopt;
-        }
-        return text.str();
+        return *text;
     };
     files["writeText"] = [resolvedRunDirectory](const std::string &path, const std::string &text) {
         const auto resolved = resolveRunPath(resolvedRunDirectory, path);

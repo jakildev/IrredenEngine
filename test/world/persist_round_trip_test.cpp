@@ -6,6 +6,7 @@
 
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/ir_entity.hpp>
+#include <irreden/utility/file_utils.hpp>
 
 // Heap-owning round-trip cases register real engine components,
 // so it needs their SaveSerialize<C> specializations in scope — the same
@@ -100,11 +101,8 @@ class PersistRoundTripFixture : public testing::Test {
     }
 
     static std::vector<std::uint8_t> readFileBytes(const std::string &path) {
-        std::ifstream in(path, std::ios::binary);
-        return std::vector<std::uint8_t>(
-            std::istreambuf_iterator<char>(in),
-            std::istreambuf_iterator<char>()
-        );
+        const std::string bytes = IRUtility::readFile(path).value_or(std::string{});
+        return {bytes.begin(), bytes.end()};
     }
 
     // FNV-1a 64-bit digest (W-8) — a compact stand-in for a byte compare in
