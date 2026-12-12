@@ -80,18 +80,22 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {
-            IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-            IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_CHECKBOX>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT_SPLITTER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT_PANEL_DRAG>(),
-        }
+    std::list<IRSystem::SystemId> inputPipeline = {
+        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
+        IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
+    };
+    inputPipeline.splice(
+        inputPipeline.end(),
+        IRPrefab::Widget::inputSystems(
+            {IRComponents::WidgetKind::SLIDER, IRComponents::WidgetKind::CHECKBOX}
+        )
     );
+    inputPipeline.insert(
+        inputPipeline.end(),
+        {IRSystem::System<IRSystem::WIDGET_INPUT_SPLITTER>::create(),
+         IRSystem::System<IRSystem::WIDGET_INPUT_PANEL_DRAG>::create()}
+    );
+    IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.insert(
@@ -99,12 +103,24 @@ void initSystems() {
         {
             IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
             IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_SPLITTER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>(),
+        }
+    );
+    auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
+        {IRComponents::WidgetKind::PANEL, IRComponents::WidgetKind::LABEL}
+    );
+    widgetRenderSystems.insert(
+        std::next(widgetRenderSystems.begin()),
+        IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>()
+    );
+    widgetRenderSystems.insert(
+        widgetRenderSystems.end(),
+        {IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create(),
+         IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create()}
+    );
+    renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
+    renderPipeline.insert(
+        renderPipeline.end(),
+        {
             IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
