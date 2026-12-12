@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -631,10 +632,193 @@ TEST_F(NativeTextTest, EditCaretsAreOneNativeLineTall) {
 
     IRComponents::C_Widget input{IRComponents::WidgetKind::TEXT_INPUT, {100, 22}};
     IRComponents::C_WidgetTextInput text;
+    const IRPrefab::Text::TextSpec themeText = resolved();
     const auto viewport =
-        IRPrefab::WidgetText::textInputViewport(input, text, {10, 10}, theme, resolved());
+        IRPrefab::WidgetText::textInputViewport(input, text, {10, 10}, theme, themeText);
     EXPECT_EQ(viewport.cursor_.size_.y, lineHeight);
 }
+
+// Every layout helper whose result borrows its spec rejects a temporary one:
+// each concept below holds for a spec the caller keeps alive and fails for a
+// prvalue, which would leave the returned run or spec pointing at a dead object.
+using IRPrefab::Text::TextSpec;
+
+struct LayoutArgs {
+    IRMath::ivec2 pos_;
+    IRComponents::C_Widget widget_;
+    IRComponents::C_WidgetButton button_;
+    IRComponents::C_WidgetCheckbox checkbox_;
+    IRComponents::C_WidgetRadio radio_;
+    IRComponents::C_WidgetSlider slider_;
+    IRPrefab::WidgetText::SliderValueText sliderValue_;
+    IRComponents::C_WidgetPanel panel_;
+    IRComponents::C_WidgetNumberField numberField_;
+    IRComponents::C_WidgetTextInput textInput_;
+    IRComponents::C_WidgetList list_;
+    IRComponents::C_WidgetDropdown dropdown_;
+    IRComponents::C_WidgetDropdown::StripLayout stripLayout_;
+    IRComponents::C_WidgetLabel label_;
+    IRComponents::WidgetFont font_;
+    IRPrefab::Widget::WidgetTheme theme_;
+};
+
+template <typename Spec>
+concept CenteredTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::centered("", a.pos_, a.pos_, static_cast<Spec &&>(spec));
+};
+template <typename Spec>
+concept LeftCenteredTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::leftCentered("", a.pos_, 0, static_cast<Spec &&>(spec));
+};
+template <typename Spec>
+concept WidgetSpecBySizeTakes = requires(Spec &&spec) {
+    IRPrefab::WidgetText::widgetSpec(static_cast<Spec &&>(spec), IRRender::TextSize::LARGE);
+};
+template <typename Spec>
+concept WidgetSpecByDataTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::widgetSpec(static_cast<Spec &&>(spec), a.label_);
+};
+template <typename Spec>
+concept WidgetTextSpecBySizeTakes = requires(Spec &&spec) {
+    IRPrefab::Widget::detail::widgetTextSpec(static_cast<Spec &&>(spec), IRRender::TextSize::LARGE);
+};
+template <typename Spec>
+concept WidgetTextSpecByFontTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::Widget::detail::widgetTextSpec(
+        static_cast<Spec &&>(spec),
+        IRRender::TextSize::LARGE,
+        a.font_
+    );
+};
+template <typename Spec>
+concept ButtonCaptionTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::buttonCaption(a.widget_, a.button_, a.pos_, static_cast<Spec &&>(spec));
+};
+template <typename Spec>
+concept CheckboxCaptionTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::checkboxCaption(
+        a.widget_,
+        a.checkbox_,
+        a.pos_,
+        a.theme_,
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept RadioCaptionTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::radioCaption(
+        a.widget_,
+        a.radio_,
+        a.pos_,
+        a.theme_,
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept SliderLabelTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::sliderLabel(a.slider_, a.pos_, static_cast<Spec &&>(spec));
+};
+template <typename Spec>
+concept SliderValueTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::sliderValue(
+        a.widget_,
+        a.slider_,
+        a.pos_,
+        a.sliderValue_,
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept PanelTitleTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::panelTitle(
+        a.widget_,
+        a.panel_,
+        a.pos_,
+        a.theme_,
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept NumberFieldTextTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::numberFieldText(
+        a.widget_,
+        a.numberField_,
+        a.pos_,
+        a.theme_,
+        "",
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept TextInputViewportTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::textInputViewport(
+        a.widget_,
+        a.textInput_,
+        a.pos_,
+        a.theme_,
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept TextInputTextTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::textInputText(
+        a.widget_,
+        a.textInput_,
+        a.pos_,
+        a.theme_,
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept ListRowTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::listRow(a.list_, a.pos_, a.theme_, 0, 0, static_cast<Spec &&>(spec));
+};
+template <typename Spec>
+concept DropdownHeaderTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::dropdownHeader(
+        a.widget_,
+        a.dropdown_,
+        a.pos_,
+        a.theme_,
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept DropdownStripRowTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::dropdownStripRow(
+        a.dropdown_,
+        a.pos_,
+        a.stripLayout_,
+        a.theme_,
+        0,
+        static_cast<Spec &&>(spec)
+    );
+};
+template <typename Spec>
+concept LabelTakes = requires(Spec &&spec, const LayoutArgs &a) {
+    IRPrefab::WidgetText::label(a.label_, a.pos_, static_cast<Spec &&>(spec));
+};
+
+static_assert(CenteredTakes<const TextSpec &> && !CenteredTakes<TextSpec>);
+static_assert(LeftCenteredTakes<const TextSpec &> && !LeftCenteredTakes<TextSpec>);
+static_assert(WidgetSpecBySizeTakes<const TextSpec &> && !WidgetSpecBySizeTakes<TextSpec>);
+static_assert(WidgetSpecByDataTakes<const TextSpec &> && !WidgetSpecByDataTakes<TextSpec>);
+static_assert(WidgetTextSpecBySizeTakes<const TextSpec &> && !WidgetTextSpecBySizeTakes<TextSpec>);
+static_assert(WidgetTextSpecByFontTakes<const TextSpec &> && !WidgetTextSpecByFontTakes<TextSpec>);
+static_assert(ButtonCaptionTakes<const TextSpec &> && !ButtonCaptionTakes<TextSpec>);
+static_assert(CheckboxCaptionTakes<const TextSpec &> && !CheckboxCaptionTakes<TextSpec>);
+static_assert(RadioCaptionTakes<const TextSpec &> && !RadioCaptionTakes<TextSpec>);
+static_assert(SliderLabelTakes<const TextSpec &> && !SliderLabelTakes<TextSpec>);
+static_assert(SliderValueTakes<const TextSpec &> && !SliderValueTakes<TextSpec>);
+static_assert(PanelTitleTakes<const TextSpec &> && !PanelTitleTakes<TextSpec>);
+static_assert(NumberFieldTextTakes<const TextSpec &> && !NumberFieldTextTakes<TextSpec>);
+static_assert(TextInputViewportTakes<const TextSpec &> && !TextInputViewportTakes<TextSpec>);
+static_assert(TextInputTextTakes<const TextSpec &> && !TextInputTextTakes<TextSpec>);
+static_assert(ListRowTakes<const TextSpec &> && !ListRowTakes<TextSpec>);
+static_assert(DropdownHeaderTakes<const TextSpec &> && !DropdownHeaderTakes<TextSpec>);
+static_assert(DropdownStripRowTakes<const TextSpec &> && !DropdownStripRowTakes<TextSpec>);
+static_assert(LabelTakes<const TextSpec &> && !LabelTakes<TextSpec>);
+static_assert(!std::is_constructible_v<IRPrefab::WidgetText::BorrowedSpec, const TextSpec>);
 
 TEST_F(NativeTextTest, QueueStorageNeverGrowsWhileAFrameIsQueued) {
     IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
