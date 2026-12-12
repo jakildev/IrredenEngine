@@ -3,7 +3,8 @@
 #define IR_CANVAS_IMAGE_SAMPLE_METAL_INCLUDED
 
 #include "ir_iso_common.metal"
-#include "ir_canvas_image_command.metal"
+#include "ir_glsl_dialect.metal"
+#include "../ir_canvas_image_command.glsl"
 
 // One image draw's sampling, shared by the canvas kernel
 // (c_canvas_image_to_trixel) and the framebuffer pass (image_to_framebuffer).

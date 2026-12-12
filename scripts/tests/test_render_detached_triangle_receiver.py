@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 import test_render_cardinal_voxel_receiver as card
+from shader_contract_helpers import read_include
 from test_render_per_axis_caster_position import caster_position_expression, cpp, functions
 
 COMPILER = shutil.which("c++")
@@ -246,7 +247,7 @@ def harness(backend):
                                "projectedFaceContainsClosed")),
         ("ir_sun_face_query_layout", ("sourceFaceRaySeparation",)),
     ):
-        text = (shaders / f"{filename}.{backend}").read_text()
+        text = read_include(filename, backend)
         for name in names:
             source += "\n" + cpp(functions(text, name))
     source += CHECKS

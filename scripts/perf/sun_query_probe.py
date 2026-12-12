@@ -195,7 +195,7 @@ def shader_source(diagnostic):
     folder = ROOT / "engine/render/src/shaders/metal"
     return (f"#define IR_SUN_QUERY_STATS {int(diagnostic)}\n"
             + "#include <metal_stdlib>\nusing namespace metal;\n"
-            + "\n".join(load_shader(folder, name, "metal") for name in (
+            + "\n".join(load_shader(folder, name, "metal", dialect=True) for name in (
                 "ir_sun_query_stats", "ir_iso_common", "ir_sun_face_query_layout",
                 "ir_sun_shadow_sample")) + KERNEL)
 

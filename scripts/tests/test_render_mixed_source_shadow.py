@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from shader_contract_helpers import include_directive, read_include
+
 SHADERS = Path(__file__).resolve().parents[2] / "engine/render/src/shaders"
 COMPILER = shutil.which("c++")
 
@@ -114,9 +116,8 @@ class MixedSourceShadowTest(unittest.TestCase):
         for suffix, directory in (("glsl", ""), ("metal", "metal/")):
             projection = (SHADERS / directory / f"ir_sun_projection.{suffix}").read_text()
             layout = (SHADERS / directory / f"ir_sun_face_query_layout.{suffix}").read_text()
-            geometry = (SHADERS / directory /
-                        f"ir_projected_face.{suffix}").read_text()
-            layout = layout.replace(f'#include "ir_projected_face.{suffix}"', geometry)
+            geometry = read_include("ir_projected_face", suffix)
+            layout = layout.replace(include_directive("ir_projected_face", suffix), geometry)
             sampler = (SHADERS / directory / f"ir_sun_shadow_sample.{suffix}").read_text()
             start = sampler.index("for (int layer = 0;")
             end = sampler.index("\n    float slope", start)

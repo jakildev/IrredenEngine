@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from shader_contract_helpers import replace_once
+from shader_contract_helpers import read_include, replace_once
 from test_render_per_axis_caster_position import (
     CHECKS as CASTER_CHECKS,
 )
@@ -364,7 +364,7 @@ def overflow_overlay_harness(suffix, directory, old_gate=False):
     source = source.replace("overflowScratchLayout", "layout")
     if old_gate:
         source = replace_once(source, " && debugOverlayMode != 3", "")
-    lighting = host(functions((root / f"ir_surface_lighting.{suffix}").read_text(),
+    lighting = host(functions(read_include("ir_surface_lighting", suffix),
                               "surfaceShadowDebugColor"))
     dispatch_guard = shader_block(source, r"gid >= entryCount")
     overlay_guard = shader_block(source, r"lightingEnabled == 0 \|\| .*?debugOverlayMode != 8\)")
