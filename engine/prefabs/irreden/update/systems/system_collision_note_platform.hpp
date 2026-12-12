@@ -202,7 +202,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                 const bool otherHasVelocity = otherNode->type_.contains(velocityType);
 
                 for (int j = 0; j < otherNode->length_; ++j) {
-                    if (otherEntities[j] == selfEntity) {
+                    if (otherEntities[j] <= selfEntity) {
                         continue;
                     }
                     const C_CollisionLayer &otherLayer = otherLayers[j];
@@ -225,7 +225,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                         )) {
                         continue;
                     }
-                    const SweptAabbHit hit = detail::narrowPhaseAabbSweptHit(
+                    SweptAabbHit hit = detail::narrowPhaseAabbSweptHit(
                         selfTransform,
                         selfCollider,
                         otherTransform,
@@ -237,8 +237,23 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                         otherMax
                     );
                     if (!hit.hit_) {
+                        hit = sweptAabbHit(otherMin, otherMax, selfMin, selfMax, -motion);
+                        hit.sign_ = -hit.sign_;
+                    }
+                    if (!hit.hit_) {
                         continue;
                     }
+                    buffer_->records_.push_back(
+                        ContactRecord{
+                            otherEntities[j],
+                            selfEntity,
+                            hit.fraction_ - 1.0f,
+                            hit.axis_,
+                            -hit.sign_,
+                            otherLayer.layer_,
+                            selfLayer.layer_
+                        }
+                    );
                     buffer_->records_.push_back(
                         ContactRecord{
                             selfEntity,

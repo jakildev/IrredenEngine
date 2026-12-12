@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
@@ -352,6 +354,53 @@ TEST_F(CollisionSweptTest, StaticFractionalDepthOverlaps) {
     EXPECT_TRUE(contact(block).touching_);
     EXPECT_EQ(contact(block).otherEntity_, platform);
     EXPECT_TRUE(contact(platform).touching_);
+}
+
+TEST_F(CollisionSweptTest, FlushLandingsGiveBothCollidersTheSameContact) {
+    struct Landing {
+        IREntity::EntityId platform_;
+        IREntity::EntityId block_;
+        vec3 end_;
+    };
+    std::vector<Landing> landings;
+    landings.reserve(16 * 9);
+
+    for (int ix = 0; ix < 16; ++ix) {
+        for (int iz = 0; iz < 9; ++iz) {
+            const float plane = 0.5f * static_cast<float>(iz + 1);
+            const float pairX = 10.0f * static_cast<float>(ix * 9 + iz);
+            const vec3 end(pairX + 0.5f, 0.5f, plane);
+            const vec3 motion(
+                0.0123f * static_cast<float>(ix + 1),
+                0.0f,
+                0.0371f * static_cast<float>(iz + 1)
+            );
+            const auto platform =
+                makePlatform(vec3(pairX + 2.5f, 2.5f, plane + 0.5f), vec3(2.5f, 2.5f, 0.5f));
+            const auto block = IREntity::createEntity(
+                C_LocalTransform{end - motion},
+                C_ColliderIso3DAABB{vec3(2.0f), vec3(2.0f, 2.0f, -2.0f)},
+                C_CollisionLayer{kBlock, kPlatform, true},
+                C_ContactEvent{},
+                C_Velocity3D{vec3(0.0f)}
+            );
+            landings.push_back(Landing{platform, block, end});
+        }
+    }
+
+    tick();
+    for (const Landing &landing : landings) {
+        IREntity::getComponent<C_LocalTransform>(landing.block_).translation_ = landing.end_;
+    }
+    tick();
+
+    for (const Landing &landing : landings) {
+        EXPECT_TRUE(contact(landing.block_).touching_);
+        EXPECT_TRUE(contact(landing.platform_).touching_);
+        EXPECT_EQ(contact(landing.block_).otherEntity_, landing.platform_);
+        EXPECT_EQ(contact(landing.platform_).otherEntity_, landing.block_);
+        EXPECT_FLOAT_EQ(contact(landing.block_).time_, contact(landing.platform_).time_);
+    }
 }
 
 TEST_F(CollisionSweptTest, SweepFollowsTheWorldMotionUnderARotatedScaledParent) {
