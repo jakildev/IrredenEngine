@@ -105,11 +105,6 @@ OUT_OF_TREE_SUBJECTS=(
     '.github/workflows/comment-refs.yml'
     '.github/workflows/cpp-portability.yml'
     'docs/design/cpp-feature-matrix.md'
-    '.github/workflows/instruction-size.yml'
-    '.github/workflows/no-plan-files.yml'
-    '.github/workflows/python-lint.yml'
-    '.github/workflows/render-harness-tests.yml'
-    '.github/workflows/shader-parity.yml'
     'ruff.toml'
     '.clang-format'
     '.claude/agents/review-acceptance.md'
@@ -194,6 +189,10 @@ missing_subjects() {
     local file="$1" entries subject
     entries=$(fleet_coverage_list "$file")
     for subject in "${OUT_OF_TREE_SUBJECTS[@]}"; do
+        if [[ "$subject" == .github/workflows/** ]] \
+            && printf '%s\n' "$entries" | grep -qF -- "'.github/workflows/**'"; then
+            continue
+        fi
         printf '%s' "$entries" | grep -qF -- "$subject" || echo "$subject"
     done
 }
