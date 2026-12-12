@@ -60,15 +60,14 @@ namespace detail {
 void applyPreInitLuaConfig(const char *configFile);
 void applyAutoRecordArgs();
 
-// Warns when --auto-screenshot or --auto-record was provided but no creation
-// registered a capture system. An unarmed --auto-screenshot run would
-// otherwise render indefinitely with no diagnostic; an unarmed --auto-record
-// run additionally closes the window so the process exits clean (with no
-// clip) instead of hanging. Out-of-line in engine.cpp for the same reason as
-// applyPreInitLuaConfig: the check reads IRVideo::isAutoCaptureActive(),
-// and inlining it would put ir_video.hpp in this header's include graph —
-// widening every includer of ir_engine.hpp to buy one log line.
-void warnIfAutoCaptureNeverArmed();
+// Fails the run before its first frame when --auto-screenshot or
+// --auto-record was requested and no handler was declared for that verb
+// (IRVideo::declareAutoCaptureHandler; the standard capture creators declare
+// their own): one error line naming every unhandled flag, then g_world is
+// reset and the process exits non-zero. Returns when every requested verb is
+// handled. Out-of-line in engine.cpp so the logging and exit stay out of
+// this header.
+void exitIfAutoCaptureVerbUnhandled();
 
 // The spawn-and-wait half of `IREngine.handOff`: posix_spawn + waitpid, or
 // CreateProcessW + WaitForSingleObject on native Windows, with the GPU drained
@@ -287,6 +286,7 @@ inline std::expected<ToolHandle, std::string> spawnTool(const ToolSpawnRequest &
 // before the manager block so column teardown always unrefs
 // against a live lua_State.
 inline int gameLoop() {
+    detail::exitIfAutoCaptureVerbUnhandled();
     const int requestedExitAfterFrames = args().exitAfterFrames();
     const bool exitAfterFramesProvided = args().wasProvided("--exit-after-frames");
     if (exitAfterFramesProvided && requestedExitAfterFrames < 1) {
@@ -315,7 +315,6 @@ inline int gameLoop() {
             exitAfterRenderFrames = profileFrames;
         }
     }
-    detail::warnIfAutoCaptureNeverArmed();
     const int exitStatus = getWorld().gameLoop(exitAfterRenderFrames);
     g_world.reset();
     return exitStatus;
