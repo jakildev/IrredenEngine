@@ -916,18 +916,22 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
             IR_SAVE_READ(value.periodSeconds_, r.readF32());
             IR_SAVE_READ(value.startDirection_, IRMath::BinaryIO::readVec2(r));
             IR_SAVE_READ(value.endDirection_, IRMath::BinaryIO::readVec2(r));
-        IR_SAVE_READ_STATUS(detail::readEnumI32(
-            r,
-            IRMath::kBounceEaseInOut,
-            "C_TriangleCanvasBackground forward easing",
-            value.forwardEasing_
-        ));
-        IR_SAVE_READ_STATUS(detail::readEnumI32(
-            r,
-            IRMath::kBounceEaseInOut,
-            "C_TriangleCanvasBackground backward easing",
-            value.backwardEasing_
-        ));
+            IR_SAVE_READ_STATUS(
+                detail::readEnumI32(
+                    r,
+                    IRMath::kBounceEaseInOut,
+                    "C_TriangleCanvasBackground forward easing",
+                    value.forwardEasing_
+                )
+            );
+            IR_SAVE_READ_STATUS(
+                detail::readEnumI32(
+                    r,
+                    IRMath::kBounceEaseInOut,
+                    "C_TriangleCanvasBackground backward easing",
+                    value.backwardEasing_
+                )
+            );
             return Res::success(std::move(value));
         }();
         if (!parsed.ok()) {
