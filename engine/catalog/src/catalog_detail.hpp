@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <irreden/utility/file_utils.hpp>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
@@ -12,11 +13,7 @@
 namespace IRCatalog::detail {
 
 inline std::optional<std::string> readText(const std::filesystem::path &path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return std::nullopt;
-    }
-    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    return IRUtility::readFile(path);
 }
 
 inline double modifiedTime(const std::filesystem::path &path) {

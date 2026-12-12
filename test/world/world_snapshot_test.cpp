@@ -7,6 +7,7 @@
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/ir_entity.hpp>
+#include <irreden/utility/file_utils.hpp>
 
 #include <algorithm>
 #include <array>
@@ -140,11 +141,8 @@ class WorldSnapshotTest : public testing::Test {
 };
 
 std::vector<std::uint8_t> readFileBytes(const std::string &path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::vector<std::uint8_t>(
-        std::istreambuf_iterator<char>(in),
-        std::istreambuf_iterator<char>()
-    );
+    const std::string bytes = IRUtility::readFile(path).value_or(std::string{});
+    return {bytes.begin(), bytes.end()};
 }
 
 // Criterion 1: >=100 entities, >=3 saved archetypes (incl. a projection

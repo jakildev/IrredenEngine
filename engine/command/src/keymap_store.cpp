@@ -150,15 +150,13 @@ KeymapLoadResult KeymapStore::attach(std::filesystem::path path, std::string cre
     if (!std::filesystem::exists(m_path, error)) {
         return {KeymapLoadStatus::MISSING, 0, ""};
     }
-    std::ifstream in(m_path, std::ios::binary);
-    if (!in) {
+    const std::optional<std::string> contents = IRUtility::readFile(m_path);
+    if (!contents) {
         m_protected = true;
         return {KeymapLoadStatus::READ_ERROR, 0, "cannot read " + m_path.string()};
     }
-    std::ostringstream contents;
-    contents << in.rdbuf();
     ActionOverrides overrides;
-    KeymapLoadResult result = parseKeymap(contents.str(), overrides);
+    KeymapLoadResult result = parseKeymap(*contents, overrides);
     if (result.status_ != KeymapLoadStatus::LOADED) {
         m_protected = true;
         IRE_LOG_WARN(

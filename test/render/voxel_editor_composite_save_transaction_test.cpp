@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <irreden/entity/entity_manager.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/system/system_manager.hpp>
 
@@ -44,9 +45,9 @@ class VoxelEditorCompositeSave : public testing::Test {
     }
 
     static std::string read(const std::filesystem::path &path) {
-        std::ifstream file(path, std::ios::binary);
-        EXPECT_TRUE(file);
-        return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        const std::optional<std::string> contents = IRUtility::readFile(path);
+        EXPECT_TRUE(contents.has_value());
+        return contents.value_or(std::string{});
     }
 
     static void

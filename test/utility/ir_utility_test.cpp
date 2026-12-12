@@ -114,6 +114,39 @@ TEST(FormatNumberedFilenameTest, SingleDigitIndexWithWidth1) {
 // readFileAsString
 // ─────────────────────────────────────────────
 
+TEST(ReadFileTest, ReturnsNulloptForMissingFile) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "ir_utility_test_missing_file";
+    std::filesystem::remove(path);
+
+    EXPECT_FALSE(IRUtility::readFile(path).has_value());
+}
+
+TEST(ReadFileTest, ReturnsNulloptForDirectory) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "ir_utility_test_directory";
+    std::filesystem::remove_all(path);
+    std::filesystem::create_directory(path);
+
+    EXPECT_FALSE(IRUtility::readFile(path).has_value());
+    std::filesystem::remove(path);
+}
+
+TEST(ReadFileTest, ReadsBinaryBytesUnchanged) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "ir_utility_test_binary_file";
+    const std::string expected{"first\0second\n", 13};
+    {
+        std::ofstream out(path, std::ios::binary);
+        out.write(expected.data(), static_cast<std::streamsize>(expected.size()));
+    }
+
+    const std::optional<std::string> result = IRUtility::readFile(path);
+    std::filesystem::remove(path);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, expected);
+}
+
 TEST(ReadFileAsStringTest, ReadsExistingFileContent) {
     const std::filesystem::path tmp =
         std::filesystem::temp_directory_path() / "ir_utility_test_read.txt";

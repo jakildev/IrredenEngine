@@ -3,12 +3,14 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 
 namespace IRUtility {
 
+std::optional<std::string> readFile(const std::filesystem::path &path);
 std::string readFileAsString(const std::string &filepath);
 
 std::string
