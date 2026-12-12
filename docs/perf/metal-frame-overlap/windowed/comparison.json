@@ -1,0 +1,66 @@
+{
+  "source": "447311c61b976a9cab6deb65e245bb3a97d438e2",
+  "binary_sha256": "70f95dfe6914fe6518dc5f5852faa82b264c95334da0938a1edf0275e5c22752",
+  "host": {
+    "chip": "Apple M4 Max",
+    "cpu_cores": 14,
+    "memory_gb": 36,
+    "os": "macOS 27.2.1",
+    "backend": "Metal",
+    "window_mode": "background"
+  },
+  "rounds_per_arm": 5,
+  "retained_runs": 20,
+  "all_quiet_guarded": true,
+  "all_result_clean": true,
+  "scenes": {
+    "million": {
+      "blocking": {
+        "steady_frame_mean_ms": {"mean": 11.660, "min": 11.590, "max": 11.720},
+        "frame_start_to_submit_mean_ms": {"mean": 0.447, "min": 0.423, "max": 0.477},
+        "input_to_present_mean_ms": {"mean": 15.042, "min": 15.009, "max": 15.078},
+        "input_to_present_p99_ms": {"mean": 23.465, "min": 23.237, "max": 23.620},
+        "steady_gpu_work": {"numerator": 0, "denominator": 1120, "percent": 0.0, "round_min_percent": 0.0, "round_max_percent": 0.0},
+        "frames_in_flight_max": {"max": 0, "round_min": 0, "round_max": 0},
+        "updates_per_rendered_frame": {"mean": 0.700, "min": 0.700, "max": 0.700},
+        "skipped_frames": {"mean": 0.0, "min": 0.0, "max": 0.0}
+      },
+      "overlap": {
+        "steady_frame_mean_ms": {"mean": 11.594, "min": 11.460, "max": 11.790},
+        "frame_start_to_submit_mean_ms": {"mean": 0.907, "min": 0.488, "max": 1.471},
+        "input_to_present_mean_ms": {"mean": 15.457, "min": 15.071, "max": 15.993},
+        "input_to_present_p99_ms": {"mean": 23.968, "min": 23.060, "max": 25.172},
+        "steady_gpu_work": {"numerator": 1120, "denominator": 1120, "percent": 100.0, "round_min_percent": 100.0, "round_max_percent": 100.0},
+        "frames_in_flight_max": {"max": 1, "round_min": 1, "round_max": 1},
+        "updates_per_rendered_frame": {"mean": 0.700, "min": 0.700, "max": 0.700},
+        "skipped_frames": {"mean": 0.0, "min": 0.0, "max": 0.0}
+      },
+      "latency_within_blocking_spread": {"mean": false, "p99": false},
+      "overlap_steady_gpu_work_at_least_90_percent": true
+    },
+    "cpu_bound": {
+      "blocking": {
+        "steady_frame_mean_ms": {"mean": 11.740, "min": 11.260, "max": 12.610},
+        "frame_start_to_submit_mean_ms": {"mean": 8.457, "min": 8.142, "max": 8.914},
+        "input_to_present_mean_ms": {"mean": 15.631, "min": 15.516, "max": 15.837},
+        "input_to_present_p99_ms": {"mean": 21.710, "min": 21.536, "max": 21.987},
+        "steady_gpu_work": {"numerator": 0, "denominator": 1125, "percent": 0.0, "round_min_percent": 0.0, "round_max_percent": 0.0},
+        "frames_in_flight_max": {"max": 0, "round_min": 0, "round_max": 0},
+        "updates_per_rendered_frame": {"mean": 0.740, "min": 0.700, "max": 0.800},
+        "skipped_frames": {"mean": 0.0, "min": 0.0, "max": 0.0}
+      },
+      "overlap": {
+        "steady_frame_mean_ms": {"mean": 11.868, "min": 11.460, "max": 12.890},
+        "frame_start_to_submit_mean_ms": {"mean": 8.566, "min": 8.390, "max": 9.095},
+        "input_to_present_mean_ms": {"mean": 15.663, "min": 15.565, "max": 15.977},
+        "input_to_present_p99_ms": {"mean": 22.040, "min": 21.681, "max": 22.687},
+        "steady_gpu_work": {"numerator": 0, "denominator": 1125, "percent": 0.0, "round_min_percent": 0.0, "round_max_percent": 0.0},
+        "frames_in_flight_max": {"max": 0, "round_min": 0, "round_max": 0},
+        "updates_per_rendered_frame": {"mean": 0.740, "min": 0.700, "max": 0.800},
+        "skipped_frames": {"mean": 0.0, "min": 0.0, "max": 0.0}
+      },
+      "latency_within_blocking_spread": {"mean": true, "p99": false}
+    }
+  },
+  "follow_up": 5734
+}
