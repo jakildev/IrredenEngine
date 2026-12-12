@@ -1,5 +1,4 @@
 # One repo-relative engine/prefabs/**/*.hpp path per GNU compile failure.
-engine/prefabs/irreden/demo/entities/entity_example.hpp
 engine/prefabs/irreden/render/components/component_color_hsva.hpp
 engine/prefabs/irreden/render/components/component_triangles_only_set.hpp
 engine/prefabs/irreden/render/components/component_trixel_canvas_origin.hpp
