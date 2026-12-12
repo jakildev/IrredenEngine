@@ -8,7 +8,6 @@ engine/prefabs/irreden/render/components/component_triangles_only_set.hpp
 engine/prefabs/irreden/render/components/component_trixel_canvas_origin.hpp
 engine/prefabs/irreden/render/components/component_viewport.hpp
 engine/prefabs/irreden/render/lua_sprite_namespace.hpp
-engine/prefabs/irreden/render/systems/system_canvas_draw.hpp
 engine/prefabs/irreden/render/systems/system_fog_subject_exempt_canvas.hpp
 engine/prefabs/irreden/render/systems/system_texture_scroll.hpp
 engine/prefabs/irreden/render/systems/system_update_voxel_positions_gpu.hpp
