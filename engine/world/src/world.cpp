@@ -972,19 +972,24 @@ void World::buildAndWriteProfileReport() {
     const auto &pipelines = m_systemManager.getPipelines();
     for (auto &[event, systemList] : pipelines) {
         for (auto systemId : systemList) {
-            const auto &acc = m_systemManager.getTimingAccum(systemId);
-            if (acc.callCount_ == 0)
-                continue;
-            IRProfile::SystemTimingEntry entry;
-            entry.name_ = m_systemManager.getSystemName(systemId);
-            entry.pipeline_ = pipelineName(event);
-            entry.totalNs_ = acc.totalNs_;
-            entry.minNs_ = acc.minNs_;
-            entry.maxNs_ = acc.maxNs_;
-            entry.callCount_ = acc.callCount_;
-            entry.totalEntityCount_ = acc.totalEntityCount_;
-            entry.totalWalkedCount_ = acc.totalWalkedCount_;
-            report.systemTimings_.push_back(std::move(entry));
+            // A classed system reports one row per class that dispatched.
+            const IRSystem::CadenceClassId classCount =
+                m_systemManager.isSystemCadenceClassed(systemId) ? IRSystem::kCadenceClassCount : 1;
+            for (IRSystem::CadenceClassId cls = 0; cls < classCount; ++cls) {
+                const auto &acc = m_systemManager.getTimingAccum(systemId, cls);
+                if (acc.callCount_ == 0)
+                    continue;
+                IRProfile::SystemTimingEntry entry;
+                entry.name_ = m_systemManager.getTimingRowName(systemId, cls);
+                entry.pipeline_ = pipelineName(event);
+                entry.totalNs_ = acc.totalNs_;
+                entry.minNs_ = acc.minNs_;
+                entry.maxNs_ = acc.maxNs_;
+                entry.callCount_ = acc.callCount_;
+                entry.totalEntityCount_ = acc.totalEntityCount_;
+                entry.totalWalkedCount_ = acc.totalWalkedCount_;
+                report.systemTimings_.push_back(std::move(entry));
+            }
         }
     }
 

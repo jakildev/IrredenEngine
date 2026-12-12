@@ -145,6 +145,7 @@
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/script/component_scene_apply_never.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
+#include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_action_animation.hpp>
@@ -294,6 +295,10 @@ IR_SAVE_OPT_OUT(IRComponents::C_GlobalModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_Settled)
 IR_SAVE_OPT_OUT(IRComponents::C_StaticSettings)
 IR_SAVE_OPT_OUT(IRComponents::C_StaticState)
+// Cadence class tags (docs/design/cadence-classes.md) are derived from the
+// creation's per-chunk policy, which it sets again after a load. Class 1
+// represents the C_CadenceClass<N> family.
+IR_SAVE_OPT_OUT(IRComponents::C_CadenceClass<1>)
 IR_SAVE_OPT_OUT(IRComponents::C_LambdaModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_Modifiers)
 
@@ -769,6 +774,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_Selected,
     IRComponents::C_Persistent,
     IRComponents::C_Locked,
+    IRComponents::C_CadenceClass<1>,
     IRComponents::C_Static,
     IRComponents::C_Settled,
     IRComponents::C_StaticSettings,
