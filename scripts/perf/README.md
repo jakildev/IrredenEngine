@@ -168,6 +168,13 @@ p99, GPU-stage, and CPU-system marks stay raw. A different slug or no baseline
 is informational and exits 0. A perf verdict therefore says nothing about a
 host whose slug has no baseline.
 
+Each cell is graded only against a capture of the same workload. The target
+records its resolved scene as `Workload: <scene and key=value settings>` in the
+cell report. When both reports carry that line and its value differs, the
+comparison lists both values and leaves the cell ungraded for regressions and
+`perf:improved`. If either report predates the line, the cell is graded as
+before.
+
 The `perf:improved` verdict is narrower than regression grading. Only a
 graded frame `avg` cell contributes, and it must clear the improvement
 threshold both raw and after multiplying the head by the capture-to-head
