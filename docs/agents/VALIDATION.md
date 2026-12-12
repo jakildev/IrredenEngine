@@ -39,11 +39,6 @@ Cross-cutting validators, which most tasks run:
 | Dependency pins | FetchContent pins are immutable and match their dependency pages | `python3 scripts/lint_dependency_pins.py` | dependency-pins.yml, unfiltered |
 | Rules sweep | a `.claude/rules/` detector over the tree without the `creations/` walker trap | `fleet-rules-sweep --pattern '<regex>' [--glob '<glob>'] [<scope>]` | none |
 
-Comment refs, Instruction size, PR closes lint and the auto re-review label
-swap are also callable from another repository (`workflow_call`); there the
-two ratchets measure the caller's checkout through `--root <dir>`, the
-instruction-size baselines read from `<dir>/scripts/`.
-
 ## Area pages
 
 Every other validator lives on its area's page beside this file. Open a page
