@@ -60,6 +60,9 @@ When citing a validator:
 - Run validators with no CI at authoring time, record their output, and expect
   the reviewer to re-run them.
 - Create any fixture or scene the criterion needs.
+- For `lint_instruction_size.py`, `lint_instruction_refs.py` and
+  `lint_comment_refs.py`, a plan criterion is `--against origin/master` exit 0
+  plus a flat clause on affected files, never a flat tree-wide exit 0.
 
 ## Harness dependency contract
 
