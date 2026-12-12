@@ -13,7 +13,6 @@ Cross-cutting validators, which most tasks run:
 | Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` | CI builds it; runs are authoring-time |
 | Whitespace | no whitespace error on a line the PR adds | `git diff --check origin/<base>...HEAD` | whitespace.yml on every pull request; a required check |
 | No plan files | no committed plan files or PR screenshot files | none local | no-plan-files.yml on every pull request; a required check |
-| macOS Dock smoke | unattended launches never become Dock apps | `python3 scripts/macos_dock_smoke.py`; needs a macOS GUI session | host-only |
 | Fleet tool tests | fleet scripts and workflows, hermetically | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` | fleet-tests.yml on `scripts/**` |
 | Positive control | a new fleet suite would have failed before its fix | `fleet-positive-control <test-file> <pre-fix-ref>` | none (authoring-time) |
 | Fleet-test subjects | every out-of-tree file a fleet suite tests is registered in `OUT_OF_TREE_SUBJECTS` and in both `fleet-tests.yml` `paths:` blocks | `python3 scripts/fleet/fleet_test_subjects.py` | fleet-tests.yml |
@@ -37,6 +36,7 @@ Cross-cutting validators, which most tasks run:
 | Open-PR overlap | this branch's shared paths with every open PR are trial-merged, upstream PRs told apart by ancestry, a competitor's own conflict with the base this branch carries (`base-conflict`) told apart from one this branch adds, and no unsequenced conflicting competitor or stale stack base remains before publication; clean overlaps, `base-conflict` rows and competitors actively parked behind this branch's closing issues are quoted for semantic review | `fleet-pr-overlap --base <branch> [--repo game]` — quote its rows and `VERDICT:` line; 0 clean, 1 overlap or sequenced, 3 block, 2 could not grade | fleet-tests.yml |
 | Role/skill contract | every role or skill wrapper answers its shared flow's delta keys, with non-empty role and skill lanes | `fleet-validate-roles --strict --repo-root <engine-root>` | `test_fleet_validate_roles.py` via fleet-tests.yml |
 | Label state machine | a label transition is a declared edge | `fleet-transition <edge> <N>` | fleet-tests.yml |
+| macOS Dock smoke | unattended launches never become Dock apps | `python3 scripts/macos_dock_smoke.py`; needs a macOS GUI session | host-only |
 | Dependency pins | FetchContent pins are immutable and match their dependency pages | `python3 scripts/lint_dependency_pins.py` | dependency-pins.yml, unfiltered |
 | Rules sweep | a `.claude/rules/` detector over the tree without the `creations/` walker trap | `fleet-rules-sweep --pattern '<regex>' [--glob '<glob>'] [<scope>]` | none |
 
