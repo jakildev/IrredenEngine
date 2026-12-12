@@ -52,6 +52,8 @@ a gate that silently passes produce the same check mark — so they get arms:
        an input does not resolve; grading and exit codes stay unchanged
     AH ci_compare_step.sh passes HEAD's first parent and the trunk, and the
        workflow hands it the default branch
+    AI changed workloads are listed and excluded from regression and
+       improvement grading; equal and one-sided workload lines grade normally
 
 Stdlib only, no network, no build. Wired into the perf-gate job so it
 executes rather than drifting.
@@ -102,12 +104,14 @@ def check(arm: str, condition: bool, detail: str) -> None:
 
 
 def write_run(run_dir: Path, *, slug: str, avg_ms: float,
-              ref_ms: float = 1.0, ref_target_ms: float = 1.0) -> Path:
+              ref_ms: float = 1.0, ref_target_ms: float = 1.0,
+              workload: str | None = None) -> Path:
     """Minimal but real perf-run directory: manifest + one parseable cell."""
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / f"{CELL_ID}.txt").write_text(
         "=== PROFILE REPORT ===\n"
-        f"Frame time:  avg={avg_ms:.3f}ms p50={avg_ms:.3f}ms p95={avg_ms:.3f}ms "
+        + (f"Workload: {workload}\n" if workload is not None else "")
+        + f"Frame time:  avg={avg_ms:.3f}ms p50={avg_ms:.3f}ms p95={avg_ms:.3f}ms "
         f"p99={avg_ms:.3f}ms min={avg_ms:.3f}ms max={avg_ms:.3f}ms\n"
         "Entity count:  1000 (4 archetypes)\n"
         "=== END REPORT ===\n"
@@ -148,19 +152,22 @@ def write_capture(run_dir: Path, reading: tuple, *, finished_at: str,
                   reportless: bool = False, slug: str = SPLIT_SLUG,
                   stage_ms: float | None = None,
                   system_ms: float | None = None,
-                  git_sha: str | None = None) -> Path:
+                  git_sha: str | None = None,
+                  workloads: tuple[str | None, ...] | None = None) -> Path:
     """A perf-run directory shaped like a real CI capture: two zoom cells and
     the manifest fields the class-matched resolver filters on."""
     ref_ms, *avgs = reading
     run_dir.mkdir(parents=True, exist_ok=True)
     cells = []
-    for cell_id, avg in zip(ZOOM_CELLS, avgs):
+    for index, (cell_id, avg) in enumerate(zip(ZOOM_CELLS, avgs)):
         cells.append({"id": cell_id, "report": f"{cell_id}.txt",
                       "status": "no_report" if reportless else "ok"})
         if not reportless:
             report = (
                 "=== PROFILE REPORT ===\n"
-                f"Frame time:  avg={avg:.3f}ms p50={avg:.3f}ms p95={avg:.3f}ms "
+                + (f"Workload: {workloads[index]}\n"
+                   if workloads is not None and workloads[index] is not None else "")
+                + f"Frame time:  avg={avg:.3f}ms p50={avg:.3f}ms p95={avg:.3f}ms "
                 f"p99={avg:.3f}ms min={avg:.3f}ms max={avg:.3f}ms\n"
             )
             if system_ms is not None:
@@ -1160,6 +1167,58 @@ def arm_af_workflow_wiring(tmp: Path) -> None:
               f"{head}'s non-improving outcome leaves the label absent")
 
 
+def run_workload_case(
+    work: Path, base_workload: str | None, head_workload: str | None, head_avg: float
+) -> tuple[subprocess.CompletedProcess, list[str]]:
+    root = work / "baseline_latest"
+    head = work / "head"
+    write_run(root / HEAD_SLUG, slug=HEAD_SLUG, avg_ms=100.0, workload=base_workload)
+    write_run(head, slug=HEAD_SLUG, avg_ms=head_avg, workload=head_workload)
+    improved = work / "improved.txt"
+    result = subprocess.run(
+        [sys.executable, str(CHECK_REGRESSION), str(root), str(head),
+         "--improved-cells-out", str(improved)],
+        capture_output=True,
+        text=True,
+    )
+    return result, improved.read_text().splitlines()
+
+
+def arm_ai_workload_identity(tmp: Path) -> None:
+    base_workload = "lua_perf_grid grid_size=64 spacing=2"
+    head_workload = "lua_perf_grid grid_size=64 spacing=1"
+
+    changed, improved = run_workload_case(
+        tmp / "ai-changed", base_workload, head_workload, 120.0
+    )
+    check("AI", changed.returncode == 0 and improved == [],
+          f"a 20% slower changed workload is not graded (rc {changed.returncode}, {improved})")
+    check("AI", "## changed-workload cells (informational, not graded)" in changed.stdout
+          and base_workload in changed.stdout and head_workload in changed.stdout
+          and CELL_ID in changed.stderr,
+          "the comment and stderr name the cell and both workloads")
+
+    same, _ = run_workload_case(tmp / "ai-same", base_workload, base_workload, 120.0)
+    check("AI", same.returncode == 1,
+          f"an equal workload keeps the regression graded (rc {same.returncode})")
+
+    older, _ = run_workload_case(tmp / "ai-older", None, head_workload, 120.0)
+    check("AI", older.returncode == 1,
+          f"a baseline without the line keeps the regression graded (rc {older.returncode})")
+
+    faster_changed, improved = run_workload_case(
+        tmp / "ai-faster-changed", base_workload, head_workload, 80.0
+    )
+    check("AI", faster_changed.returncode == 0 and improved == [],
+          f"a faster changed workload cannot earn perf:improved ({improved})")
+
+    faster_same, improved = run_workload_case(
+        tmp / "ai-faster-same", base_workload, base_workload, 80.0
+    )
+    check("AI", faster_same.returncode == 0 and improved == [CELL_ID],
+          f"the equal-workload improvement control is listed ({improved})")
+
+
 # --- Arms AG/AH: master-movement attribution ------------------------------
 
 # The hosted runner has no git identity, and a developer's global config may
@@ -1212,6 +1271,8 @@ def scaled(reading: tuple, factors: tuple, ref_factor: float = 1.0) -> tuple:
 
 def attribution_fixture(work: Path, capture_sha: str, *,
                         step: tuple | None = None,
+                        step_workloads: tuple[tuple[str | None, ...],
+                                              tuple[str | None, ...]] | None = None,
                         head_factors: tuple = FASTER) -> tuple[Path, Path, Path]:
     """The head slug's only capture measured `capture_sha`, and the head reads
     `head_factors` of it. `step` is (before sha, after sha, after reading) on a
@@ -1226,10 +1287,12 @@ def attribution_fixture(work: Path, capture_sha: str, *,
         before, after, reading = step
         write_capture(history / SPLIT_SLUG / "step-before", ATTR_CAPTURE,
                       slug=SPLIT_SLUG, started_at=ATTR_STEP_BEFORE_AT[0],
-                      finished_at=ATTR_STEP_BEFORE_AT[1], git_sha=before[:9])
+                      finished_at=ATTR_STEP_BEFORE_AT[1], git_sha=before[:9],
+                      workloads=step_workloads[0] if step_workloads else None)
         write_capture(history / SPLIT_SLUG / "step-after", reading,
                       slug=SPLIT_SLUG, started_at=ATTR_STEP_AFTER_AT[0],
-                      finished_at=ATTR_STEP_AFTER_AT[1], git_sha=after[:9])
+                      finished_at=ATTR_STEP_AFTER_AT[1], git_sha=after[:9],
+                      workloads=step_workloads[1] if step_workloads else None)
     head = write_capture(work / "head", scaled(ATTR_CAPTURE, head_factors),
                          slug=HEAD_SLUG, started_at=ATTR_HEAD_AT,
                          finished_at=ATTR_HEAD_AT)
@@ -1283,6 +1346,33 @@ def arm_ag_attribution(tmp: Path) -> None:
     r, cells = attributed("one-cell", capture_sha=k,
                           step=(k, x, scaled(ATTR_CAPTURE, (0.70, 1.0))))
     check("AG", cells == both, f"a step that improves one cell does not count ({cells})")
+
+    workload_a = ("scene spacing=2 zoom=1", "scene spacing=2 zoom=4")
+    workload_b = ("scene spacing=1 zoom=1", "scene spacing=1 zoom=4")
+    r, cells = attributed("changed-all", capture_sha=k, step=master_step,
+                          step_workloads=(workload_a, workload_b))
+    check("AG", cells == both and "no measured master improvement" in attribution_line(r.stdout),
+          f"a step whose every workload changed cannot manufacture attribution ({cells})")
+    r, cells = attributed("changed-all-control", capture_sha=k, step=master_step,
+                          step_workloads=(workload_a, workload_a))
+    check("AG", cells == [] and "master improved" in attribution_line(r.stdout),
+          f"the equal-workload control still withholds ({cells})")
+
+    one_changed = (workload_a[0], "scene spacing=1 zoom=4")
+    r, cells = attributed(
+        "changed-blocker", capture_sha=k,
+        step=(k, x, scaled(ATTR_CAPTURE, (0.70, 1.0))),
+        step_workloads=(workload_a, one_changed),
+    )
+    check("AG", cells == [] and "master improved" in attribution_line(r.stdout),
+          f"a changed workload cannot block attribution from the improving cell ({cells})")
+    r, cells = attributed(
+        "changed-blocker-control", capture_sha=k,
+        step=(k, x, scaled(ATTR_CAPTURE, (0.70, 1.0))),
+        step_workloads=(workload_a, workload_a),
+    )
+    check("AG", cells == both and "no measured master improvement" in attribution_line(r.stdout),
+          f"the equal-workload one-cell control does not withhold ({cells})")
 
     r, cells = attributed("outside", capture_sha=k,
                           step=(sha["w"], sha["v"], scaled(ATTR_CAPTURE, FASTER)))
@@ -1417,6 +1507,7 @@ def main() -> int:
         arm_ad_improvement_verdict(tmp)
         arm_ae_label_sync(tmp)
         arm_af_workflow_wiring(tmp)
+        arm_ai_workload_identity(tmp)
         arm_ag_attribution(tmp)
         arm_ah_step_wiring(tmp)
     arm_g_retired_literal()

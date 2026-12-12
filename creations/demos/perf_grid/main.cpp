@@ -70,6 +70,8 @@
 
 #include "perf_grid_state.hpp"
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -1045,15 +1047,17 @@ void createGalleryEntities() {
 
 void createGridEntities() {
     if (g_state.settings_.mode_ == PerfGridMode::Gallery) {
-        IR_LOG_INFO("Creating perf_grid gallery scene (rotated-solidity validation, #2411)");
+        const std::string workload = "perf_grid mode=gallery";
+        IR_LOG_INFO("Creating {}", workload);
+        IREngine::setProfileWorkload(workload);
         createGalleryEntities();
         return;
     }
     const int n = g_state.settings_.gridSize_;
     const int expectedEntities = n * n * n;
-    IR_LOG_INFO(
-        "Creating perf_grid mode={} grid_size={} entity_count={} spacing={} wave_mode={} "
-        "wave_amplitude={} wave_period={}",
+    const std::string workload = fmt::format(
+        "perf_grid mode={} grid_size={} entity_count={} spacing={} wave_mode={} wave_amplitude={} "
+        "wave_period={}",
         modeName(g_state.settings_.mode_),
         n,
         expectedEntities,
@@ -1062,6 +1066,8 @@ void createGridEntities() {
         g_state.settings_.waveAmplitude_,
         g_state.settings_.wavePeriodSeconds_
     );
+    IR_LOG_INFO("Creating {}", workload);
+    IREngine::setProfileWorkload(workload);
     if (g_state.settings_.mode_ == PerfGridMode::Sdf) {
         IR_LOG_INFO(
             "perf_grid sdf: geometry is SDF-only — voxel pool stays empty, so occupancy-driven AO "

@@ -63,6 +63,7 @@ from compare_perf_runs import (  # noqa: E402
     LoadFlag,
     build_host_note,
     calibration_ref_ms,
+    changed_workload_cells,
     class_match_head_scale,
     frame_avg_improved,
     host_slug,
@@ -324,12 +325,20 @@ def main() -> int:
         print(f"check_regression: {len(load_flags)} load-flagged cell(s) informational, "
               f"not graded: {_describe_flags(load_flags)}", file=sys.stderr)
 
+    changed_workloads = changed_workload_cells(base, head)
+    ungraded = {f.cell_id for f in load_flags} | set(changed_workloads)
+    if changed_workloads:
+        print(
+            "check_regression: "
+            f"{len(changed_workloads)} changed-workload cell(s) informational, not graded: "
+            f"{', '.join(changed_workloads)}",
+            file=sys.stderr,
+        )
     regressed = _regressed_cells(
         base, head, args.regress_pct,
         head_scale=head_scale,
-        ungraded={f.cell_id for f in load_flags},
+        ungraded=ungraded,
     )
-    ungraded = {f.cell_id for f in load_flags}
     improved = [
         cell_id
         for cell_id in sorted((set(base) & set(head)) - ungraded)

@@ -728,6 +728,10 @@ void World::enableFrameTiming(bool enabled) {
     }
 }
 
+void World::setProfileWorkload(std::string workload) {
+    m_profileWorkload = std::move(workload);
+}
+
 void World::takeFrameCompletions() {
     IRRender::FrameCompletion completion;
     while (IRRender::device()->pollFrameCompletion(completion)) {
@@ -766,6 +770,7 @@ void World::buildAndWriteProfileReport() {
         return;
 
     IRProfile::ProfileReport report;
+    report.workload_ = m_profileWorkload;
     report.totalFrames_ = static_cast<uint32_t>(m_frameTimesMs.size());
     const auto &gpuFrame = IRRender::device()->gpuFrameTimingStats();
     report.gpuFrameTimingSupported_ = gpuFrame.supported_;
