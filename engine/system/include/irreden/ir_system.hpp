@@ -159,11 +159,9 @@ constexpr SystemId createSystem(
     // Derive access descriptor from the tick signature + component
     // pack. The wrapper passes it through so SystemManager records it
     // alongside the Concurrency for the validator + future cross-system
-    // validation. `deriveAccessFromSignature` can't see the
-    // relation pack — two ambiguous packs in a free-function template,
-    // see the TODO at `InvocableWithOptionalRelations` in
-    // ir_system_types.hpp — so we fold `isRelationForm_` in here where
-    // both packs are in scope.
+    // validation. `deriveAccessFromSignature` cannot see the relation
+    // pack, so we fold `isRelationForm_` in here where both packs are in
+    // scope.
     //
     // TODO: const-qualified relation components. If a caller declares
     // `RelationParams<const RelComp>`, the probe below instantiates as
@@ -698,7 +696,6 @@ replaceSystemBody(SystemId system, std::function<void(IREntity::ArchetypeNode *)
     getSystemManager().replaceSystemBody(system, std::move(body));
 }
 
-// TODO: Make extra param as well
 template <typename ComponentTag> void addSystemTag(SystemId system) {
     getSystemManager().addSystemTag<ComponentTag>(system);
 }

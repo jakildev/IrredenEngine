@@ -315,10 +315,9 @@ struct ProbeSignatureForms<TickFn, TypeList<NonTags...>> {
 ///
 /// `isRelationForm_` is NOT set here — the relation form depends on a
 /// second template pack (`RelationComponents...`) that cannot be
-/// disambiguated alongside `Components...` in a free-function template
-/// (see the TODO at `InvocableWithOptionalRelations` in
-/// ir_system_types.hpp). The createSystem wrapper has both packs in
-/// scope and folds the bit in after the call.
+/// disambiguated alongside `Components...` in a free-function template.
+/// The createSystem wrapper has both packs in scope and folds the bit in
+/// after the call.
 template <typename TickFn, typename... Components>
 constexpr SystemAccess deriveAccessFromSignature() {
     SystemAccess out{};
@@ -349,21 +348,12 @@ constexpr SystemAccess deriveAccessFromSignature() {
 /// write/read, and read/write cases (`nullptr` for the kind-only
 /// `MAIN_THREAD_IN_GROUP` case).
 ///
-/// `TWO_SPAWNERS` is retained for ABI/header stability. Deferred mutation
-/// staging makes the combination safe, so `findPipelineGroupConflict` never
-/// returns this kind anymore. Removing the enum value would break
-/// existing exhaustive switches in downstream code; leave it.
 enum class GroupConflictKind {
     NONE,
     MAIN_THREAD_IN_GROUP,
     WRITE_WRITE,
     WRITE_READ, // A writes, B reads
     READ_WRITE, // A reads, B writes
-    TWO_SPAWNERS,
-    /// Per-worker deferred-mutation buffers make any mutator safe in a parallel
-    /// group. Retained for exhaustive-switch ABI stability (like
-    /// `TWO_SPAWNERS`); `findPipelineGroupConflict` never returns it.
-    MUTATOR_IN_PARALLEL_GROUP,
 };
 
 struct GroupConflict {
@@ -387,8 +377,7 @@ struct GroupConflict {
 ///    callers can render the directional message without re-querying
 ///    the accesses.
 ///
-/// Per-worker deferred-mutation buffers make both `TWO_SPAWNERS` and
-/// `MUTATOR_IN_PARALLEL_GROUP` safe by routing every `setComponentDeferred` /
+/// Per-worker deferred-mutation buffers route every `setComponentDeferred` /
 /// `removeComponentDeferred` / `markEntityForDeletion` /
 /// `createEntity` call into a worker-private slot; the main thread
 /// drains every slot serially at the end of each group via
@@ -410,10 +399,6 @@ inline GroupConflict findPipelineGroupConflict(const SystemAccess *accesses, std
         for (std::size_t j = i + 1; j < n; ++j) {
             const SystemAccess &a = accesses[i];
             const SystemAccess &b = accesses[j];
-            // TWO_SPAWNERS and MUTATOR_IN_PARALLEL_GROUP are
-            // no longer conflict conditions — per-worker deferred-
-            // mutation buffers handle concurrent archetype-graph
-            // mutation. Pairwise read/write conflicts below still apply.
             for (std::size_t wi = 0; wi < a.writeCount_; ++wi) {
                 if (b.writesType(a.writes_[wi])) {
                     return GroupConflict{GroupConflictKind::WRITE_WRITE, i, j, a.writes_[wi]};
