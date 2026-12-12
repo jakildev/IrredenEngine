@@ -24,10 +24,10 @@ behind `text_metrics.hpp` only if no caller multiplies a cell by a count.
 
 | Don't write | Write |
 |-------------|-------|
-| `GuiText::textRunWidth(s, f, size)` / `IRRender::measureText(s, wrap, size)` | `Text::measure(s, {size, f, wrap}).size_` |
-| `GuiText::glyphHeight(f, size)` (one line's height) | `Text::measure({}, spec).size_.y` |
+| `s.size() * glyphMetrics(size).stepX_ * f` / `IRRender::measureText(s, wrap, size)` | `Text::measure(s, {size, f, wrap}).size_` |
+| `glyphMetrics(size).height_ * f` (one line's height) | `Text::measure({}, spec).size_.y` |
 | `glyphMetrics(size).stepY_ * f` / `kGlyphStepY` | `Text::lineHeight(spec)` |
-| `IRRender::textBlockHeight(lines, f, size)` | `Text::blockHeight(lines, spec)` |
+| `((lines - 1) * stepY_ + height_) * f` (a block's height) | `Text::blockHeight(lines, spec)` |
 | `i * glyphStepX(f, size)` (caret, column of byte `i`) | `Text::caretOffset(s, i, spec)` |
 | `width / kGlyphStepX` (a field sized by character count) | `width / Text::advance(spec)` |
 
