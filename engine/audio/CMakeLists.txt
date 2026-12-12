@@ -54,8 +54,6 @@ target_include_directories(IrredenEngineAudio PRIVATE
     ${rtaudio_SOURCE_DIR}
 )
 
-IR_copyDLL(IrredenEngineAudio rtaudio)
-
 # RtMidi
 set(RTMIDI_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(RTMIDI_BUILD_MODULES OFF CACHE BOOL "" FORCE)
@@ -90,8 +88,6 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/engine/assets
 )
-
-IR_copyDLL(IrredenEngineAudio rtmidi)
 
 # miniaudio — single-header, public-domain file playback (the engine API:
 # device init + audio thread + decoding + mixing + sound groups + listener +
