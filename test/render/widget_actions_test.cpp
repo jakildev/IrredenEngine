@@ -7,12 +7,12 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_window.hpp>
 #include <irreden/render/actions_window.hpp>
+#include <irreden/render/systems/system_widget_apply_list.hpp>
 #include <irreden/render/systems/system_widget_apply_slider.hpp>
 #include <irreden/render/systems/system_widget_apply_text_input.hpp>
 #include <irreden/render/systems/system_widget_input.hpp>
 #include <irreden/render/widget_actions.hpp>
 #include <irreden/render/widgets.hpp>
-#include <irreden/render/systems/system_widget_apply_list.hpp>
 
 #include <list>
 #include <map>
@@ -207,6 +207,7 @@ TEST_F(WidgetActionsTest, ListScrollUsesTheWidgetInputFrame) {
     frame();
 
     EXPECT_EQ(IREntity::getComponent<IRComponents::C_WidgetList>(list).scrollOffset_, 1);
+    EXPECT_EQ(IREntity::getComponent<IRComponents::C_WidgetState>(list).dragValue_, 0.0f);
 }
 
 TEST_F(WidgetActionsTest, WindowSearchesRunsAndSettlesAConflict) {

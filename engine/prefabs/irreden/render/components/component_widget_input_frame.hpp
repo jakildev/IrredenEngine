@@ -13,6 +13,7 @@ struct C_WidgetInputFrame {
     bool focusVisible_ = false;
     bool hintsVisible_ = false;
     IRMath::vec2 mouseGuiTrixel_ = IRMath::vec2(0.0f);
+    // Positive notches are wheel-up input.
     int wheelNotches_ = 0;
     bool mouseLeftPressed_ = false;
     bool mouseLeftDown_ = false;
