@@ -39,6 +39,7 @@ FRAME_RE = re.compile(
 )
 UPDATE_TICKS_RE = re.compile(r"Update ticks:\s+avg=([\d.]+)/frame\s+max=(\d+)")
 ENTITY_RE = re.compile(r"Entity count:\s+(\d+)\s+\((\d+)\s+archetypes\)")
+WORKLOAD_RE = re.compile(r"^Workload: (.*)$", re.MULTILINE)
 CULL_AXIS_RE = re.compile(r"^AxisEntries\s+([\d.]+)\s+(\d+)\s+(\d+)")
 CULL_VISIBLE_RE = re.compile(r"^Visible\s+([\d.]+)\s+(\d+)\s+(\d+)")
 CULL_TOTAL_RE = re.compile(r"^Total\s+([\d.]+)\s+(\d+)\s+(\d+)")
@@ -329,6 +330,7 @@ class InputLatency:
 @dataclass
 class CellReport:
     cell_id: str
+    workload: Optional[str] = None
     frame: FrameTiming = field(default_factory=FrameTiming)
     # Frame timing with the leading warm-up frames excluded; None for a report
     # without the line.
@@ -397,6 +399,10 @@ def parse_report(path: Path, cell_id: str) -> CellReport:
         return report
     text = path.read_text()
     report.raw = text
+
+    m = WORKLOAD_RE.search(text)
+    if m:
+        report.workload = m.group(1)
 
     m = FRAME_RE.search(text)
     if m:
@@ -744,6 +750,19 @@ def unmeasured_cell_ids(cells: Dict[str, CellReport]) -> List[str]:
     """Return manifest cells that have no parsed frame measurement."""
     return [cell_id for cell_id, report in cells.items()
             if report.frame.avg <= 0.0]
+
+
+def changed_workload_cells(
+    base: Dict[str, CellReport], head: Dict[str, CellReport]
+) -> Dict[str, Tuple[str, str]]:
+    changed = {}
+    for cell_id in sorted(set(base) & set(head)):
+        base_workload = base[cell_id].workload
+        head_workload = head[cell_id].workload
+        if (base_workload is not None and head_workload is not None
+                and base_workload != head_workload):
+            changed[cell_id] = (base_workload, head_workload)
+    return changed
 
 
 def load_manifest(run_dir: Path) -> Dict:
@@ -1114,8 +1133,10 @@ def _improving_deltas(before: HistoryCapture, after: HistoryCapture,
         return None
     before_cells = load_run(before.path)
     scale = normalize_ms(1.0, after.ref_ms, before.ref_ms)
+    changed_workloads = set(changed_workload_cells(before_cells, after_cells))
     common = sorted(cell_id for cell_id in set(before_cells) & set(after_cells)
-                    if before_cells[cell_id].frame.avg > 0.0)
+                    if before_cells[cell_id].frame.avg > 0.0
+                    and cell_id not in changed_workloads)
     deltas = []
     for cell_id in common:
         b = before_cells[cell_id].frame.avg
@@ -1353,8 +1374,9 @@ def render_markdown(
     frame_avg_head_scale: float = 1.0,
     frame_avg_improvement_scale: float = 1.0,
 ) -> str:
-    """A load-flagged cell keeps its rows but carries no grading mark."""
-    ungraded = {f.cell_id for f in load_flags}
+    """An informational cell keeps its rows but carries no grading mark."""
+    changed_workloads = changed_workload_cells(base, head)
+    ungraded = {f.cell_id for f in load_flags} | set(changed_workloads)
     out: List[str] = []
     out.append(f"# perf comparison: {base_dir.name} → {head_dir.name}")
     out.append("")
@@ -1368,6 +1390,14 @@ def render_markdown(
     out.append("")
     if load_flags:
         out.extend(format_load_flags(load_flags))
+    if changed_workloads:
+        out.append("## changed-workload cells (informational, not graded)")
+        out.append("")
+        for cell_id, (base_workload, head_workload) in changed_workloads.items():
+            out.append(f"- `{cell_id}`")
+            out.append(f"  - baseline: `{base_workload}`")
+            out.append(f"  - head: `{head_workload}`")
+        out.append("")
 
     matched = sorted(set(base) & set(head))
     base_only = sorted(set(base) - set(head))

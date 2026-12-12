@@ -10,10 +10,42 @@ from compare_perf_runs import (
     GPU_STAGE_FORMAT_EXCLUSIVE,
     GPU_STAGE_FORMAT_WINDOW,
     CellReport,
+    changed_workload_cells,
     parse_report,
     render_markdown,
 )
 from repeat_profile import yaw_pose_mismatch
+
+
+class WorkloadParserTest(unittest.TestCase):
+    def parse(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profile.txt"
+            path.write_text(text)
+            return parse_report(path, "fixture")
+
+    def test_workload_is_optional_and_preserves_the_whole_value(self):
+        report = self.parse(
+            "=== PROFILE REPORT ===\n"
+            "Workload: lua_perf_grid grid_size=64 spacing=1 wave_amplitude=6\n"
+        )
+        self.assertEqual(
+            report.workload,
+            "lua_perf_grid grid_size=64 spacing=1 wave_amplitude=6",
+        )
+        self.assertIsNone(self.parse("=== PROFILE REPORT ===\n").workload)
+
+    def test_changed_workload_requires_two_different_values(self):
+        base = {"cell": CellReport("cell", workload="scene spacing=2")}
+        changed = {"cell": CellReport("cell", workload="scene spacing=1")}
+        legacy = {"cell": CellReport("cell")}
+
+        self.assertEqual(
+            changed_workload_cells(base, changed),
+            {"cell": ("scene spacing=2", "scene spacing=1")},
+        )
+        self.assertEqual(changed_workload_cells(base, base), {})
+        self.assertEqual(changed_workload_cells(legacy, changed), {})
 
 
 class GpuReportParserTest(unittest.TestCase):

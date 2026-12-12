@@ -20,6 +20,8 @@
 #include <irreden/ir_constants.hpp>
 #include <irreden/render/camera.hpp>
 
+#include <fmt/format.h>
+
 // Codegen-emitted: C_LuaWaveState struct + Lua binding +
 // IRScript::CodegenRegistry::registerCodegenComponents / kDefaultEcsMode /
 // CodegenSystemIds. Path is wired by irreden_lua_codegen() in CMakeLists.
@@ -262,15 +264,16 @@ C_LuaWaveState makeWaveState(int x, int y, int z) {
 void createGridEntities() {
     const int n = g_settings.gridSize_;
     const int expectedEntities = n * n * n;
-    IR_LOG_INFO(
-        "Creating lua_perf_grid grid_size={} entity_count={} spacing={} wave_amplitude={} "
-        "wave_period={}",
+    const std::string workload = fmt::format(
+        "lua_perf_grid grid_size={} entity_count={} spacing={} wave_amplitude={} wave_period={}",
         n,
         expectedEntities,
         g_settings.spacing_,
         g_settings.waveAmplitude_,
         g_settings.wavePeriodSeconds_
     );
+    IR_LOG_INFO("Creating {}", workload);
+    IREngine::setProfileWorkload(workload);
 
     for (int z = 0; z < n; ++z) {
         for (int y = 0; y < n; ++y) {

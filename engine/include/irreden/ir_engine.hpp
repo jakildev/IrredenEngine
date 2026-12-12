@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace IREngine {
@@ -191,6 +192,10 @@ runScript(const char *scriptFileName, ScriptErrorPolicy errorPolicy = ScriptErro
 
 inline void enableFrameTiming(bool enabled) {
     getWorld().enableFrameTiming(enabled);
+}
+
+inline void setProfileWorkload(std::string workload) {
+    getWorld().setProfileWorkload(std::move(workload));
 }
 
 namespace detail {

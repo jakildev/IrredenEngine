@@ -31,6 +31,17 @@ std::string writeAndRead(const IRProfile::ProfileReport &report) {
     return text.str();
 }
 
+TEST(ProfileReportWorkload, WritesOneLineOnlyWhenTheWorkloadIsSet) {
+    IRProfile::ProfileReport report;
+    report.workload_ = "perf_grid mode=voxel_set spacing=1";
+    const std::string text = writeAndRead(report);
+    const std::string line = "Workload: perf_grid mode=voxel_set spacing=1\n";
+
+    ASSERT_NE(text.find(line), std::string::npos) << text;
+    EXPECT_EQ(text.find(line), text.rfind(line)) << text;
+    EXPECT_EQ(writeAndRead(IRProfile::ProfileReport{}).find("Workload: "), std::string::npos);
+}
+
 IRProfile::GpuStageEntry
 stageEntry(const char *name, float avg, uint32_t samples, float windowAvg, uint32_t windowSamples) {
     IRProfile::GpuStageEntry entry;
