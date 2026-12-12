@@ -186,6 +186,27 @@ std::expected<E, LuaEnumReadError> enumFromLua(const sol::object &object, E lo, 
     return static_cast<E>(*whole);
 }
 
+template <typename E>
+std::expected<E, LuaEnumReadError>
+enumFromLuaExclusive(const sol::object &object, E lo, E hiExclusive) {
+    static_assert(std::is_enum_v<E>, "enumFromLuaExclusive requires an enum type");
+    const std::optional<lua_Integer> whole = wholeNumberFromLua(object);
+    if (!whole) {
+        return std::unexpected(enumReadError(object));
+    }
+    const lua_Integer lower = static_cast<lua_Integer>(lo);
+    const lua_Integer upperExclusive = static_cast<lua_Integer>(hiExclusive);
+    if (*whole < lower || *whole >= upperExclusive) {
+        return std::unexpected(
+            LuaEnumReadError{
+                LuaEnumFailure::OUT_OF_RANGE,
+                static_cast<double>(*whole),
+            }
+        );
+    }
+    return static_cast<E>(*whole);
+}
+
 template <typename E, typename Map>
 std::expected<E, LuaEnumReadError> enumFromLua(const sol::object &object, Map map) {
     static_assert(std::is_enum_v<E>, "enumFromLua requires an enum type");
