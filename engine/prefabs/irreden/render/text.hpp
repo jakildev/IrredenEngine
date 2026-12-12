@@ -16,7 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,24 +28,12 @@ inline IRComponents::C_FontLibrary &library() {
 
 namespace detail {
 
-inline void bindPreparedFace(IRComponents::C_FontLibrary &fonts, IRComponents::PreparedFace &face);
-
-inline void bindPreparedFaces(IRComponents::C_FontLibrary &fonts, IRRender::FontId font) {
-    for (auto &entry : fonts.preparedFaces_) {
-        if (entry.second.font_ == font) {
-            bindPreparedFace(fonts, entry.second);
-        }
-    }
-}
-
 inline IRRender::FontId addFont(IRComponents::C_FontLibrary &fonts, IRRender::FontFamily family) {
     for (auto &strike : family.strikes_) {
         strike.atlasId_ = fonts.nextStrikeId_++;
     }
     fonts.families_.push_back(std::move(family));
-    const auto id = static_cast<IRRender::FontId>(fonts.families_.size());
-    bindPreparedFaces(fonts, id);
-    return id;
+    return static_cast<IRRender::FontId>(fonts.families_.size());
 }
 
 inline std::uint32_t
@@ -69,7 +56,7 @@ findPreparedFace(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font
     return found == fonts.preparedFaces_.end() ? nullptr : &found->second;
 }
 
-// Notes an unprepared face for the next `prepareRequestedFaces`. Writes one
+// Notes an unprepared face for the next `resolvePreparedFaces`. Writes one
 // slot of a fixed array at most: no allocation, no growth, no upload.
 inline void requestFace(IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int sizePx) {
     for (std::size_t i = 0; i < fonts.faceRequestCount_; ++i) {
@@ -109,9 +96,7 @@ inline void replaceFont(
         family.strikes_[strike].atlasId_ = atlasId;
     }
     current = std::move(family);
-    for (auto &entry : fonts.preparedFaces_) {
-        bindPreparedFace(fonts, entry.second);
-    }
+    fonts.resolvedSerial_ = 0;
 }
 
 inline std::filesystem::path normalizedFontPath(const std::filesystem::path &path) {
@@ -188,8 +173,7 @@ inline IRRender::FontId loadFontInternal(
 
 } // namespace detail
 
-// Registers an in-memory family under no path and returns its new id; a face
-// prepared under that id before the font existed binds to it here.
+// Registers an in-memory family under no path and returns its new id.
 inline IRRender::FontId addFont(IRRender::FontFamily family) {
     return detail::addFont(library(), std::move(family));
 }
@@ -199,7 +183,7 @@ inline IRRender::FontId addFont(IRRender::FontFamily family) {
 // reclaimed space. `family` has as many strikes as the font it replaces.
 // Call only while no queued text samples any replaced strike, directly or
 // through a fallback, and no caller retains a pointer or resolved spec from it.
-// Every prepared face rebinds and uploads its strikes here.
+// Prepared faces read as unresolved until the next `resolvePreparedFaces`.
 inline void replaceFont(IRRender::FontId font, IRRender::FontFamily family) {
     detail::replaceFont(library(), font, std::move(family));
 }
@@ -426,35 +410,14 @@ inline ResolvedNativeGlyph resolveGlyph(
     return resolveGlyph(face, codepoint);
 }
 
-// Binds `face` to its font's fallback chain at its size and makes every
-// strike in it resident, so a lookup of it needs neither a library scan nor an
-// upload.
-inline void bindPreparedFace(IRComponents::C_FontLibrary &fonts, IRComponents::PreparedFace &face) {
-    face.chain_.clear();
-    appendFallbackChain(
-        fonts,
-        face.font_,
-        face.sizePx_,
-        IRRender::FontWeight::REGULAR,
-        true,
-        face.chain_
-    );
-    for (const NativeFace::Strike &entry : face.chain_) {
-        makeStrikeResident(fonts, *entry.strike_, entry.strikeId_);
-    }
-}
-
-} // namespace detail
-
-// Binds `spec` to this frame's screen text route. A font spec that can draw
-// natively gets its strike and texel scale; one that cannot falls back to the
-// lattice LARGE set, which is what `queue` would draw for it. Either way the
-// spec carries the queue while native text is drawn, so an opaque fill made
-// with it can queue a cover. Resolving a native spec makes its strike
-// resident in the atlas. Resolve once per tick, not per entity.
-inline TextSpec
-resolve(TextSpec spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary *fonts) {
+// `resolve` in place: reuses the capacity of `spec`'s chain.
+inline void bindNative(
+    TextSpec &spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary *fonts
+) {
+    std::vector<NativeFace::Strike> chain = std::move(spec.native_.chain_);
+    chain.clear();
     spec.native_ = {};
+    spec.native_.chain_ = std::move(chain);
     if (queue != nullptr && fonts != nullptr && queue->nativeEnabled_) {
         spec.native_.queue_ = queue;
         spec.native_.fonts_ = fonts;
@@ -480,6 +443,19 @@ resolve(TextSpec spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_F
         spec.font_ = IRRender::kInvalidFontId;
         spec.size_ = IRRender::TextSize::LARGE;
     }
+}
+
+} // namespace detail
+
+// Binds `spec` to this frame's screen text route. A font spec that can draw
+// natively gets its strike and texel scale; one that cannot falls back to the
+// lattice LARGE set, which is what `queue` would draw for it. Either way the
+// spec carries the queue while native text is drawn, so an opaque fill made
+// with it can queue a cover. Resolving a native spec makes its strike
+// resident in the atlas. Resolve once per tick, not per entity.
+inline TextSpec
+resolve(TextSpec spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary *fonts) {
+    detail::bindNative(spec, queue, fonts);
     return spec;
 }
 
@@ -493,19 +469,15 @@ inline TextSpec resolve(const TextSpec &spec) {
     );
 }
 
-// Prepares `font` at `sizePx` for text queued per entity: binds its fallback
-// chain and makes every strike in it resident now, once, so `preparedSpec`
-// costs neither a library scan nor an atlas upload inside a tick. Call where the face is chosen (a widget
+// Records `font` at `sizePx` as a face per-entity text may draw in, so every
+// `resolvePreparedFaces` binds it. Call where the face is chosen (a widget
 // builder), never per entity.
 inline void prepareFace(IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int sizePx) {
-    if (font == IRRender::kInvalidFontId) {
-        return;
-    }
-    const auto [found, inserted] = fonts.preparedFaces_.try_emplace(detail::faceKey(font, sizePx));
-    if (inserted) {
-        found->second.font_ = font;
-        found->second.sizePx_ = sizePx;
-        detail::bindPreparedFace(fonts, found->second);
+    if (font != IRRender::kInvalidFontId) {
+        fonts.preparedFaces_.try_emplace(
+            detail::faceKey(font, sizePx),
+            IRComponents::PreparedFace{font, sizePx}
+        );
     }
 }
 
@@ -515,53 +487,54 @@ inline void prepareFace(IRRender::FontId font, int sizePx) {
     }
 }
 
-// Prepares every face a per-entity lookup requested since the last call. Call
-// once per tick, before the per-entity ticks (`Widget::detail::resolveThemeText`
-// does).
-inline void prepareRequestedFaces(IRComponents::C_FontLibrary &fonts) {
+// Prepares every face a lookup requested since the last call, then binds each
+// prepared face to this frame's screen text route as `resolve` would, making
+// every strike in its fallback chain resident. Call once per tick, before the
+// per-entity ticks that look faces up (`Widget::detail::resolveThemeText`
+// does). Reuses the table's nodes and chain capacity, so a steady frame
+// allocates nothing here.
+inline void
+resolvePreparedFaces(IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary &fonts) {
     for (std::size_t i = 0; i < fonts.faceRequestCount_; ++i) {
         prepareFace(fonts, fonts.faceRequests_[i].font_, fonts.faceRequests_[i].sizePx_);
     }
     fonts.faceRequestCount_ = 0;
+    for (const auto &[key, face] : fonts.preparedFaces_) {
+        TextSpec &spec = fonts.resolvedFaces_[key];
+        spec.size_ = IRRender::TextSize::LARGE;
+        spec.font_ = face.font_;
+        spec.sizePx_ = face.sizePx_;
+        detail::bindNative(spec, queue, &fonts);
+    }
+    fonts.resolvedSerial_ = fonts.queueSerial_;
 }
 
-// `style` in the prepared face `font` at `sizePx` on the screen text route
-// `route`, or nothing when that route draws no native text or the face has no
-// strike at `sizePx` in its font or fallbacks. Safe per entity: one hash lookup
-// and a copy of the face's fallback chain, never a library scan, a face-table
-// change or an upload. A face nothing prepared (a widget restored from a save)
-// reads as nothing and is requested, so the next `prepareRequestedFaces`
-// prepares it.
-inline std::optional<TextSpec>
-preparedSpec(const TextSpec &style, const NativeFace &route, IRRender::FontId font, int sizePx) {
+// The prepared face `font` at `sizePx` as this tick's `resolvePreparedFaces`
+// bound it on the route `route`, or null when that route draws no native text,
+// the face has no strike at `sizePx` in its font or fallbacks, or no prepass
+// has run since the last queue reset. Safe per entity: one hash lookup, no
+// allocation, library scan, face-table change or upload. The pointer is
+// tick-local. A face nothing prepared (a widget restored from a save) reads as
+// null and is requested, so the next `resolvePreparedFaces` prepares it.
+inline const TextSpec *preparedSpec(const NativeFace &route, IRRender::FontId font, int sizePx) {
     if (font == IRRender::kInvalidFontId || route.queue_ == nullptr || route.fonts_ == nullptr) {
-        return std::nullopt;
+        return nullptr;
     }
     IRComponents::C_FontLibrary &fonts = *route.fonts_;
-    const IRComponents::PreparedFace *face = detail::findPreparedFace(fonts, font, sizePx);
-    if (face == nullptr) {
+    if (fonts.resolvedSerial_ != fonts.queueSerial_) {
+        return nullptr;
+    }
+    const auto found = fonts.resolvedFaces_.find(detail::faceKey(font, sizePx));
+    if (found == fonts.resolvedFaces_.end()) {
         detail::requestFace(fonts, font, sizePx);
-        return std::nullopt;
+        return nullptr;
     }
-    if (face->chain_.empty()) {
-        return std::nullopt;
-    }
-    TextSpec spec{style.size_, style.fontSize_, style.wrapWidth_, font, sizePx};
-    spec.native_.strike_ = face->chain_.front().strike_;
-    spec.native_.strikeId_ = face->chain_.front().strikeId_;
-    spec.native_.chain_ = face->chain_;
-    spec.native_.texelPxX_ = route.texelPxX_;
-    spec.native_.texelPxY_ = route.texelPxY_;
-    spec.native_.queue_ = route.queue_;
-    spec.native_.fonts_ = route.fonts_;
-    return spec;
+    return isNative(found->second) ? &found->second : nullptr;
 }
 
-// `spec` in the prepared face `font` at `sizePx` on the route `spec.native_`
-// was resolved on.
-inline std::optional<TextSpec>
-preparedSpec(const TextSpec &spec, IRRender::FontId font, int sizePx) {
-    return preparedSpec(spec, spec.native_, font, sizePx);
+// The prepared face `font` at `sizePx` on the route `spec` was resolved on.
+inline const TextSpec *preparedSpec(const TextSpec &spec, IRRender::FontId font, int sizePx) {
+    return preparedSpec(spec.native_, font, sizePx);
 }
 
 namespace detail {

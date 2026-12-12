@@ -31,15 +31,16 @@ widgetTextSpec(IRRender::TextSize size = IRRender::TextSize::LARGE) {
 }
 
 // The theme's text spec bound to this frame (`Text::resolve`), with every
-// widget face a lookup asked for since the last call prepared. Widget systems
-// resolve it once in `beginTick` and pass it to every placement helper.
+// prepared widget face bound alongside it (`Text::resolvePreparedFaces`).
+// Widget systems resolve it once in `beginTick` and pass it to every
+// placement helper.
 inline IRPrefab::Text::TextSpec resolveThemeText(const WidgetTheme &theme) {
     IRPrefab::Text::TextSpec spec = widgetTextSpec();
     spec.font_ = theme.font_;
     spec.sizePx_ = theme.sizePx_;
     spec = IRPrefab::Text::resolve(spec);
     if (spec.native_.fonts_ != nullptr) {
-        IRPrefab::Text::prepareRequestedFaces(*spec.native_.fonts_);
+        IRPrefab::Text::resolvePreparedFaces(spec.native_.queue_, *spec.native_.fonts_);
     }
     return spec;
 }
@@ -58,24 +59,18 @@ widgetTextSpec(const IRPrefab::Text::TextSpec &themeText, IRRender::TextSize siz
 
 // A widget's spec when it names its own `font`: that face while it draws
 // natively on the route `themeText` was resolved on, else the spec the theme
-// gives `size`. The face is the one its builder prepared
-// (`Text::prepareFace`), so this neither reads a singleton nor touches the
-// atlas and is safe per entity; an unprepared one draws the theme's spec until
-// the next `resolveThemeText` prepares it.
+// gives `size`. The face is the one `resolveThemeText` bound this tick, so
+// this neither reads a singleton nor touches the atlas and is safe per entity;
+// an unprepared one draws the theme's spec until the next `resolveThemeText`
+// prepares it.
 inline IRPrefab::Text::TextSpec widgetTextSpec(
     const IRPrefab::Text::TextSpec &themeText,
     IRRender::TextSize size,
     const IRComponents::WidgetFont &font
 ) {
-    if (font.font_ != IRRender::kInvalidFontId) {
-        if (const auto spec = IRPrefab::Text::preparedSpec(
-                widgetTextSpec(),
-                themeText.native_,
-                font.font_,
-                font.sizePx_
-            )) {
-            return *spec;
-        }
+    if (const IRPrefab::Text::TextSpec *spec =
+            IRPrefab::Text::preparedSpec(themeText.native_, font.font_, font.sizePx_)) {
+        return *spec;
     }
     return widgetTextSpec(themeText, size);
 }

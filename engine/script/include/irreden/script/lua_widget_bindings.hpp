@@ -434,11 +434,13 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
     // built with it draws; anything else steps by its lattice set.
     gui["glyphStep"] = [](sol::object size) {
         const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.glyphStep");
-        IRPrefab::Widget::detail::prepareWidgetFont(widgetText.font_);
-        const IRPrefab::Text::TextSpec route =
-            IRPrefab::Text::resolve(IRPrefab::Widget::detail::widgetTextSpec());
-        const IRPrefab::Text::TextSpec spec =
-            IRPrefab::Widget::detail::widgetTextSpec(route, widgetText.size_, widgetText.font_);
+        IRPrefab::Text::TextSpec spec = IRPrefab::Widget::detail::widgetTextSpec();
+        spec.font_ = widgetText.font_.font_;
+        spec.sizePx_ = widgetText.font_.sizePx_;
+        spec = IRPrefab::Text::resolve(spec);
+        if (!IRPrefab::Text::isNative(spec)) {
+            spec = IRPrefab::Widget::detail::widgetTextSpec(spec, widgetText.size_);
+        }
         return std::make_tuple(IRPrefab::Text::advance(spec), IRPrefab::Text::lineHeight(spec));
     };
 

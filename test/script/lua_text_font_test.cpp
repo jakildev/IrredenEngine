@@ -254,10 +254,11 @@ TEST_F(LuaTextFont, AWidgetFontSpecDrawsTheWidgetInItsOwnFace) {
     EXPECT_NE(eval<int>("sy"), eval<int>("ly"));
 }
 
-// The first draw of a custom-font widget finds its strike already resident:
-// the builder prepared it, so the per-entity layout neither resolves nor
-// uploads. No `IRGui.glyphStep` runs first.
-TEST_F(LuaTextFont, AWidgetBuilderPreparesItsFaceBeforeTheFirstDraw) {
+// The first draw of a custom-font widget finds its strike resident: the
+// builder prepared the face and the widget beginTick prepass resolved it, so
+// the per-entity layout neither resolves nor uploads. No `IRGui.glyphStep`
+// runs first.
+TEST_F(LuaTextFont, AWidgetBuilderPreparesItsFaceForTheFirstDraw) {
     enableNativeRoute();
     run(R"lua(
         mono = IRText.loadFont(kMonoPath)
@@ -270,10 +271,11 @@ TEST_F(LuaTextFont, AWidgetBuilderPreparesItsFaceBeforeTheFirstDraw) {
         IRPrefab::Text::strike(fonts, font, 24, IRRender::FontWeight::REGULAR);
     ASSERT_NE(builtStrike, nullptr);
     const std::uint32_t builtId = builtStrike->atlasId_;
-    EXPECT_NE(fonts.atlas_.find({builtId, U'A'}), nullptr);
+    EXPECT_NE(IRPrefab::Text::detail::findPreparedFace(fonts, font, 24), nullptr);
 
     IRPrefab::Text::TextSpec themeText =
         IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    EXPECT_NE(fonts.atlas_.find({builtId, U'A'}), nullptr);
     const auto queueLabel = [&](const IRComponents::C_WidgetLabel &data) {
         IRComponents::C_ScreenTextQueue &queue = IRPrefab::Text::screenQueue();
         IRPrefab::Text::resetScreenQueue(queue);
@@ -317,21 +319,26 @@ TEST_F(LuaTextFont, AWidgetBuilderPreparesItsFaceBeforeTheFirstDraw) {
     EXPECT_EQ(prepared.native_.strikeId_, unpreparedId);
 }
 
-// A face prepared under a font id before that font is loaded binds when it is.
-TEST_F(LuaTextFont, AFacePreparedBeforeItsFontLoadsBindsOnLoad) {
+// A face prepared under a font id before that font is loaded resolves at the
+// first prepass after the load.
+TEST_F(LuaTextFont, AFacePreparedBeforeItsFontLoadsResolvesAfterTheLoad) {
+    enableNativeRoute();
     auto &fonts = IRPrefab::Text::library();
     const auto nextId = static_cast<IRRender::FontId>(fonts.families_.size() + 1);
     IRPrefab::Text::prepareFace(fonts, nextId, 16);
-    const IRComponents::PreparedFace *prepared =
-        IRPrefab::Text::detail::findPreparedFace(fonts, nextId, 16);
-    ASSERT_NE(prepared, nullptr);
-    ASSERT_TRUE(prepared->chain_.empty());
+    ASSERT_NE(IRPrefab::Text::detail::findPreparedFace(fonts, nextId, 16), nullptr);
+    IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(themeText, nextId, 16), nullptr);
+
     run("mono = IRText.loadFont(kMonoPath)");
     ASSERT_EQ(eval<IRRender::FontId>("mono"), nextId);
-    const IRComponents::PreparedFace &face = *prepared;
-    ASSERT_EQ(face.chain_.size(), 1u);
-    EXPECT_EQ(face.chain_.front().strike_->pixelSize_, 16);
-    EXPECT_NE(fonts.atlas_.find({face.chain_.front().strikeId_, U'A'}), nullptr);
+    themeText = IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    const IRPrefab::Text::TextSpec *spec = IRPrefab::Text::preparedSpec(themeText, nextId, 16);
+    ASSERT_NE(spec, nullptr);
+    ASSERT_EQ(spec->native_.chain_.size(), 1u);
+    EXPECT_EQ(spec->native_.strike_->pixelSize_, 16);
+    EXPECT_NE(fonts.atlas_.find({spec->native_.strikeId_, U'A'}), nullptr);
 }
 
 TEST_F(LuaTextFont, AWidgetFontSpecWithoutAScreenRouteDrawsTheLatticeLargeSet) {
