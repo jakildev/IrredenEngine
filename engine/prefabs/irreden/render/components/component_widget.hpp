@@ -137,7 +137,9 @@ struct C_WidgetState {
 
 // A widget's own font and pixel size. While the screen text route draws
 // natively its text takes this face over the theme's; kInvalidFontId follows
-// the theme, and so does a face with no strike at `sizePx_`.
+// the theme, and so does a face with no strike at `sizePx_`. A builder
+// prepares the face (`IRPrefab::Text::prepareFace`); one set any other way
+// follows the theme until the next widget `beginTick` prepares it.
 struct WidgetFont {
     IRRender::FontId font_ = IRRender::kInvalidFontId;
     int sizePx_ = 12;

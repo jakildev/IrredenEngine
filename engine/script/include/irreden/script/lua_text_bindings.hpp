@@ -5,7 +5,7 @@
 //
 //   IRText.Size.LARGE, IRText.Size.SMALL
 //   IRText.VoxelFacing.CAMERA, .X_FACE, .Y_FACE  -- C_TextStyle.voxelFacing
-//   local font = IRText.loadFont(path)       -- .bdf or .irfont, run-dir relative
+//   local font = IRText.loadFont(path)       -- .bdf, .ttf, .otf or .irfont, run-dir relative
 //   local mono = IRText.builtin()            -- Irreden Mono
 //   IRText.setDefault(font, sizePx)          -- every widget's text
 //   local w, h = IRText.measure(text, spec?, wrapWidth?)  -- GUI trixels

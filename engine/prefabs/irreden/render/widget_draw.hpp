@@ -30,13 +30,18 @@ widgetTextSpec(IRRender::TextSize size = IRRender::TextSize::LARGE) {
     return {size, kWidgetTextFontSize, 0};
 }
 
-// The theme's text spec bound to this frame (`Text::resolve`). Widget systems
+// The theme's text spec bound to this frame (`Text::resolve`), with every
+// widget face a lookup asked for since the last call prepared. Widget systems
 // resolve it once in `beginTick` and pass it to every placement helper.
 inline IRPrefab::Text::TextSpec resolveThemeText(const WidgetTheme &theme) {
     IRPrefab::Text::TextSpec spec = widgetTextSpec();
     spec.font_ = theme.font_;
     spec.sizePx_ = theme.sizePx_;
-    return IRPrefab::Text::resolve(spec);
+    spec = IRPrefab::Text::resolve(spec);
+    if (spec.native_.fonts_ != nullptr) {
+        IRPrefab::Text::prepareRequestedFaces(*spec.native_.fonts_);
+    }
+    return spec;
 }
 
 // A widget's spec under the resolved theme spec `themeText`: the theme's font
@@ -53,23 +58,31 @@ widgetTextSpec(const IRPrefab::Text::TextSpec &themeText, IRRender::TextSize siz
 
 // A widget's spec when it names its own `font`: that face while it draws
 // natively on the route `themeText` was resolved on, else the spec the theme
-// gives `size`. Resolves against the route `themeText` carries, so no
-// singleton is read per widget.
+// gives `size`. The face is the one its builder prepared
+// (`Text::prepareFace`), so this neither reads a singleton nor touches the
+// atlas and is safe per entity; an unprepared one draws the theme's spec until
+// the next `resolveThemeText` prepares it.
 inline IRPrefab::Text::TextSpec widgetTextSpec(
     const IRPrefab::Text::TextSpec &themeText,
     IRRender::TextSize size,
     const IRComponents::WidgetFont &font
 ) {
-    if (font.font_ != IRRender::kInvalidFontId && themeText.native_.queue_ != nullptr) {
-        IRPrefab::Text::TextSpec spec = widgetTextSpec();
-        spec.font_ = font.font_;
-        spec.sizePx_ = font.sizePx_;
-        spec = IRPrefab::Text::resolve(spec, themeText.native_.queue_, themeText.native_.fonts_);
-        if (IRPrefab::Text::isNative(spec)) {
-            return spec;
+    if (font.font_ != IRRender::kInvalidFontId) {
+        if (const auto spec = IRPrefab::Text::preparedSpec(
+                widgetTextSpec(),
+                themeText.native_,
+                font.font_,
+                font.sizePx_
+            )) {
+            return *spec;
         }
     }
     return widgetTextSpec(themeText, size);
+}
+
+// Prepares the face `font` names for the widget that carries it.
+inline void prepareWidgetFont(const IRComponents::WidgetFont &font) {
+    IRPrefab::Text::prepareFace(font.font_, font.sizePx_);
 }
 
 // `IRRender::fillRect`, plus a cover over any native text queued earlier that

@@ -232,6 +232,127 @@ TEST_F(NativeTextTest, ReplaceRejectsQueuedDirectAndFallbackReferencesUntilFrame
     EXPECT_NO_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 1, replacement));
 }
 
+TEST_F(NativeTextTest, APreparedFaceIsResidentBeforeAnyRunAndRebindsOnReplace) {
+    IRPrefab::Text::prepareFace(m_fonts, 1, 16);
+    IRPrefab::Text::prepareFace(m_fonts, 1, 16);
+    ASSERT_EQ(m_fonts.preparedFaces_.size(), 1u);
+    const IRComponents::PreparedFace *prepared =
+        IRPrefab::Text::detail::findPreparedFace(m_fonts, 1, 16);
+    ASSERT_NE(prepared, nullptr);
+    const IRComponents::PreparedFace &face = *prepared;
+    ASSERT_EQ(face.chain_.size(), 1u);
+    EXPECT_EQ(face.chain_.front().strike_->pixelSize_, 16);
+    EXPECT_NE(m_fonts.atlas_.find({face.chain_.front().strikeId_, U'A'}), nullptr);
+
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    const auto spec = IRPrefab::Text::preparedSpec(route, 1, 16);
+    ASSERT_TRUE(spec.has_value());
+    EXPECT_TRUE(IRPrefab::Text::isNative(*spec));
+    EXPECT_EQ(spec->native_.strike_, face.chain_.front().strike_);
+    ASSERT_EQ(spec->native_.chain_.size(), 1u);
+    EXPECT_EQ(spec->native_.chain_.front().strike_, face.chain_.front().strike_);
+    EXPECT_EQ(spec->native_.queue_, m_queue);
+    EXPECT_FALSE(IRPrefab::Text::preparedSpec(IRPrefab::Text::TextSpec{}, 1, 16).has_value());
+
+    // An unprepared face is no lookup hit; the lookup uploads nothing and
+    // leaves the face table alone, only requesting the face for the prepass.
+    const IRRender::FontStrike *unprepared =
+        IRPrefab::Text::strike(m_fonts, 1, 24, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(unprepared, nullptr);
+    const std::uint32_t unpreparedId = unprepared->atlasId_;
+    EXPECT_FALSE(IRPrefab::Text::preparedSpec(route, 1, 24).has_value());
+    EXPECT_FALSE(IRPrefab::Text::preparedSpec(route, 1, 24).has_value());
+    EXPECT_EQ(m_fonts.atlas_.find({unpreparedId, U'A'}), nullptr);
+    EXPECT_EQ(m_fonts.preparedFaces_.size(), 1u);
+    EXPECT_EQ(m_fonts.faceRequestCount_, 1u);
+    IRPrefab::Text::prepareRequestedFaces(m_fonts);
+    EXPECT_EQ(m_fonts.faceRequestCount_, 0u);
+    EXPECT_EQ(m_fonts.preparedFaces_.size(), 2u);
+    EXPECT_NE(m_fonts.atlas_.find({unpreparedId, U'A'}), nullptr);
+    const auto pending = IRPrefab::Text::preparedSpec(route, 1, 24);
+    ASSERT_TRUE(pending.has_value());
+    EXPECT_EQ(pending->native_.strikeId_, unpreparedId);
+
+    // A size the font has no strike at is prepared but never draws natively.
+    IRPrefab::Text::prepareFace(m_fonts, 1, 13);
+    EXPECT_FALSE(IRPrefab::Text::preparedSpec(route, 1, 13).has_value());
+
+    IRRender::FontFamily same = m_fonts.families_[0];
+    IRPrefab::Text::detail::replaceFont(m_fonts, 1, std::move(same));
+    const IRComponents::PreparedFace &rebound =
+        *IRPrefab::Text::detail::findPreparedFace(m_fonts, 1, 16);
+    ASSERT_EQ(rebound.chain_.size(), 1u);
+    const IRRender::FontStrike *reboundStrike = rebound.chain_.front().strike_;
+    const auto &strikes = m_fonts.families_[0].strikes_;
+    EXPECT_TRUE(std::any_of(strikes.begin(), strikes.end(), [&](const auto &strike) {
+        return &strike == reboundStrike;
+    }));
+    EXPECT_EQ(reboundStrike->pixelSize_, 16);
+    EXPECT_NE(m_fonts.atlas_.find({rebound.chain_.front().strikeId_, U'A'}), nullptr);
+}
+
+// A prepared face carries its font's fallback chain, and replacing a fallback
+// font rebinds the faces that reach it through a fallback.
+TEST_F(NativeTextTest, APreparedFaceCarriesItsFallbackChainAcrossAFallbackReplace) {
+    const IRRender::FontStrike *base =
+        IRPrefab::Text::strike(m_fonts, 1, 12, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(base, nullptr);
+    const IRRender::FontId primary = IRPrefab::Text::detail::addFont(
+        m_fonts,
+        {.name_ = "primary", .strikes_ = {*base}, .fallbackFonts_ = {1}}
+    );
+    IRPrefab::Text::prepareFace(m_fonts, primary, 12);
+    const IRComponents::PreparedFace &face =
+        *IRPrefab::Text::detail::findPreparedFace(m_fonts, primary, 12);
+    ASSERT_EQ(face.chain_.size(), 2u);
+    EXPECT_EQ(face.chain_[0].strike_, &m_fonts.families_[primary - 1].strikes_[0]);
+    EXPECT_EQ(face.chain_[1].strike_, base);
+
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    const auto spec = IRPrefab::Text::preparedSpec(route, primary, 12);
+    ASSERT_TRUE(spec.has_value());
+    ASSERT_EQ(spec->native_.chain_.size(), 2u);
+    EXPECT_EQ(spec->native_.chain_[1].strike_, base);
+
+    IRRender::FontFamily same = m_fonts.families_[0];
+    IRPrefab::Text::detail::replaceFont(m_fonts, 1, std::move(same));
+    const IRRender::FontStrike *replaced =
+        IRPrefab::Text::strike(m_fonts, 1, 12, IRRender::FontWeight::REGULAR);
+    ASSERT_EQ(face.chain_.size(), 2u);
+    EXPECT_EQ(face.chain_[1].strike_, replaced);
+    EXPECT_NE(m_fonts.atlas_.find({face.chain_[1].strikeId_, U'A'}), nullptr);
+}
+
+// The per-entity lookup of faces nothing prepared, at any number of sizes,
+// neither grows nor rehashes the face table, uploads nothing, and notes at
+// most `kMaxFaceRequests` faces for the prepass.
+TEST_F(NativeTextTest, AnUnpreparedLookupNeverGrowsTheFaceTable) {
+    IRPrefab::Text::prepareFace(m_fonts, 1, 16);
+    const IRPrefab::Text::TextSpec route = IRPrefab::Text::resolve({}, m_queue, &m_fonts);
+    const std::size_t faces = m_fonts.preparedFaces_.size();
+    const std::size_t buckets = m_fonts.preparedFaces_.bucket_count();
+    const std::size_t atlasPages = m_fonts.atlas_.pageCount();
+    const IRRender::FontStrike *unprepared =
+        IRPrefab::Text::strike(m_fonts, 1, 24, IRRender::FontWeight::REGULAR);
+    ASSERT_NE(unprepared, nullptr);
+    const std::uint32_t unpreparedId = unprepared->atlasId_;
+
+    for (int sizePx = 1; sizePx <= 1000; ++sizePx) {
+        if (sizePx != 16) {
+            EXPECT_FALSE(IRPrefab::Text::preparedSpec(route, 1, sizePx).has_value());
+        }
+    }
+    EXPECT_EQ(m_fonts.preparedFaces_.size(), faces);
+    EXPECT_EQ(m_fonts.preparedFaces_.bucket_count(), buckets);
+    EXPECT_EQ(m_fonts.atlas_.pageCount(), atlasPages);
+    EXPECT_EQ(m_fonts.atlas_.find({unpreparedId, U'A'}), nullptr);
+    EXPECT_EQ(m_fonts.faceRequestCount_, IRComponents::kMaxFaceRequests);
+
+    IRPrefab::Text::prepareRequestedFaces(m_fonts);
+    EXPECT_EQ(m_fonts.preparedFaces_.size(), faces + IRComponents::kMaxFaceRequests);
+    EXPECT_EQ(m_fonts.faceRequestCount_, 0u);
+}
+
 TEST_F(NativeTextTest, ReplaceRejectsUnknownFontAndChangedStrikeCount) {
     IRRender::FontFamily single{.name_ = "one", .strikes_ = {m_fonts.families_[0].strikes_[0]}};
     EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 2, single), std::runtime_error);

@@ -180,6 +180,7 @@ inline IREntity::EntityId makeLabel(
     labelData.colorOverride_ = colorOverride;
     labelData.textSize_ = textSize;
     labelData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::LABEL, IRMath::ivec2(0, 0)},
         IRComponents::C_GuiPosition{pos},
@@ -199,6 +200,7 @@ inline IREntity::EntityId makeButton(
     buttonData.label_ = std::move(label);
     buttonData.textSize_ = textSize;
     buttonData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::BUTTON, size},
         IRComponents::C_GuiPosition{pos},
@@ -236,6 +238,7 @@ inline IREntity::EntityId makeSlider(
     sliderData.fieldId_ = options.fieldId_;
     sliderData.textSize_ = textSize;
     sliderData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::SLIDER, size},
         IRComponents::C_GuiPosition{pos},
@@ -273,6 +276,7 @@ inline IREntity::EntityId makeCheckbox(
     checkboxData.checked_ = initialChecked;
     checkboxData.textSize_ = textSize;
     checkboxData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::CHECKBOX, size},
         IRComponents::C_GuiPosition{pos},
@@ -479,6 +483,7 @@ inline IREntity::EntityId makeList(
     listData.itemHeight_ = itemHeight;
     listData.textSize_ = textSize;
     listData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::LIST, size},
         IRComponents::C_GuiPosition{pos},
@@ -504,6 +509,7 @@ inline IREntity::EntityId makeDropdown(
     ddData.itemHeight_ = itemHeight;
     ddData.textSize_ = textSize;
     ddData.font_ = font;
+    detail::prepareWidgetFont(font);
     IRComponents::C_Widget widget{IRComponents::WidgetKind::DROPDOWN, size};
     widget.coversBelow_ = true;
     return IREntity::createEntity(
@@ -572,6 +578,7 @@ inline IREntity::EntityId makeNumberField(
     field.step_ = step;
     field.textSize_ = textSize;
     field.font_ = font;
+    detail::prepareWidgetFont(font);
     field.setValue(value);
     field.defaultValue_ = field.value_;
     return IREntity::createEntity(

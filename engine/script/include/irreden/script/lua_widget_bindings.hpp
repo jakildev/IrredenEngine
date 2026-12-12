@@ -434,6 +434,7 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
     // built with it draws; anything else steps by its lattice set.
     gui["glyphStep"] = [](sol::object size) {
         const LuaWidgetText widgetText = widgetTextFromLua(size, "IRGui.glyphStep");
+        IRPrefab::Widget::detail::prepareWidgetFont(widgetText.font_);
         const IRPrefab::Text::TextSpec route =
             IRPrefab::Text::resolve(IRPrefab::Widget::detail::widgetTextSpec());
         const IRPrefab::Text::TextSpec spec =

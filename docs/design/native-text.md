@@ -304,6 +304,13 @@ IRGui.makeLabel(x, y, "Half extents", color, { font = mono, size = 16 })
 - `C_WidgetTheme` gains the same pair as the widget default. Each
   text-bearing widget component carries its own `WidgetFont`, which a Lua font
   spec fills and which draws over the theme's while the widget draws natively.
+  The builder that sets it prepares the face (`Text::prepareFace`: its fallback
+  chain resolved and every strike in it uploaded once, rebound by
+  `replaceFont`), so the per-widget layout only reads the prepared faces (one
+  hash lookup and a copy of the chain, as the theme spec's own copy costs) and
+  never resolves, rasterizes, grows the face table or uploads. A face nothing prepared (a widget restored from a save) draws the
+  theme's spec for one tick and is noted in a fixed-size request list; the next
+  widget `beginTick` (`resolveThemeText`) prepares it.
 - Config keys: `gui_font` (empty = lattice, `builtin` = Irreden Mono, else a
   font file path relative to the run directory), `gui_font_size`,
   `gui_text_scale` (0 = follow the display).
