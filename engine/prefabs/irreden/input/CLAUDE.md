@@ -19,7 +19,6 @@ systems that populate button state. The underlying polling lives in
   camera-transformed iso and the GUI hitbox lives in screen-space
   trixels — mixing the two coordinate systems silently mis-locates hover
   in either path.
-- `C_KeyboardKey` — GLFW key code.
 - `C_KeyMouseButton` — wraps the `KeyMouseButtons` enum value. One entity
   per physical button, created at engine init.
 - `C_KeyStatus` — a button state machine

@@ -6,7 +6,6 @@
 #include <irreden/input/ir_input_types.hpp>
 #include <irreden/input/components/component_keyboard_key_status.hpp>
 #include <irreden/input/components/component_key_mouse_button.hpp>
-#include <irreden/input/components/component_mouse_position.hpp>
 #include <irreden/input/entities/entity_key_mouse_button.hpp>
 #include <irreden/time/ir_time_types.hpp>
 #include <irreden/window/file_drop.hpp>
