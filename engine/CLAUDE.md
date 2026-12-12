@@ -44,9 +44,13 @@ working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realti
   modes"; subdivision names are `none|position|position_only|full`, with both middle spellings
   mapping to `POSITION_ONLY`; `--base-subdivisions` below 1 is ignored; a target setter after
   `init` wins).
-- **`--auto-profile [N]`** (bare = 300, `.autoProfileFrames()`): `IREngine::gameLoop()`
-  enables frame timing and closes after N render frames, which writes
-  `save_files/profile_report.txt`. It is the one **shadowable** arg: a target's
+- **`--auto-profile [N]`** (bare = 300, `.autoProfileFrames()`,
+  `.wasProvidedBare("--auto-profile")` distinguishes the bare form):
+  `IREngine::gameLoop()` enables frame timing and closes after N render frames,
+  which writes `save_files/profile_report.txt`. A creation can hold that count
+  with `IREngine::holdAutoProfileWindow()` and start it from the current frame
+  with `IREngine::restartAutoProfileWindow()`; `--exit-after-frames` remains an
+  independent cap. It is the one **shadowable** arg: a target's
   own declaration of that name replaces the engine's whole (`.isShadowed(...)`),
   `.autoProfileFrames()` reads 0 and the target owns timing and exit. Any other
   duplicate name still asserts.

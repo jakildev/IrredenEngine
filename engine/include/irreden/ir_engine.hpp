@@ -160,6 +160,10 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
         configPreset.c_str(),
         overrides
     );
+    const int autoProfileFrames = args().autoProfileFrames();
+    g_world->configureAutoProfileWindow(
+        autoProfileFrames > 0 ? static_cast<std::uint32_t>(autoProfileFrames) : 0u
+    );
     g_world->setHandOffPlatform(detail::makeProcessHandOffPlatform());
     // A capture run must never block on a modal panel, including one whose
     // capture system has not armed yet.
@@ -191,6 +195,14 @@ runScript(const char *scriptFileName, ScriptErrorPolicy errorPolicy = ScriptErro
 
 inline void enableFrameTiming(bool enabled) {
     getWorld().enableFrameTiming(enabled);
+}
+
+inline void holdAutoProfileWindow() {
+    getWorld().holdAutoProfileWindow();
+}
+
+inline void restartAutoProfileWindow() {
+    getWorld().restartAutoProfileWindow();
 }
 
 namespace detail {
@@ -295,7 +307,7 @@ inline int gameLoop() {
             requestedExitAfterFrames
         );
     }
-    std::uint32_t exitAfterRenderFrames =
+    const std::uint32_t exitAfterRenderFrames =
         requestedExitAfterFrames > 0 ? static_cast<std::uint32_t>(requestedExitAfterFrames) : 0u;
     // A target that shadows --auto-profile owns its timing and its exit;
     // autoProfileFrames() reads 0 for it.
@@ -311,9 +323,6 @@ inline int gameLoop() {
         const auto profileFrames = static_cast<std::uint32_t>(autoProfileFrames);
         IRE_LOG_INFO("auto-profile: timing {} render frames, then exiting", profileFrames);
         enableFrameTiming(true);
-        if (exitAfterRenderFrames == 0 || profileFrames < exitAfterRenderFrames) {
-            exitAfterRenderFrames = profileFrames;
-        }
     }
     detail::warnIfAutoCaptureNeverArmed();
     const int exitStatus = getWorld().gameLoop(exitAfterRenderFrames);
