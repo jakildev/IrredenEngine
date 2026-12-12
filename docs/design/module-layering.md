@@ -170,7 +170,7 @@ include lint cannot see.
 The module graph has two strongly connected components: `engine/common` with
 `engine/math`, and one of 20 modules (the engine root, `audio`, `command`,
 `entity`, `input`, `render`, `script`, `system`, `video`, `world`, and ten
-prefab domains; `wip` is outside it). Seven kernel and service modules
+prefab domains). Seven kernel and service modules
 include prefab headers 66 times: in 23 files, naming 49 prefab headers, 19
 lines in `include/` and 47 in `src/`. Nothing in the build stops an upward
 include: `engine/CMakeLists.txt:3-8` and `CMakeLists.txt:98` put
