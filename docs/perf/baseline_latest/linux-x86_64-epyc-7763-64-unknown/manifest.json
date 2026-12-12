@@ -2,10 +2,10 @@
   "target": "both",
   "matrix": "quick",
   "frames": 60,
-  "git_sha": "1146de459",
+  "git_sha": "def2d2e09",
   "git_dirty": false,
-  "run_name": "1146de459-ci",
-  "started_at": "2026-12-12T22:12:27Z",
+  "run_name": "def2d2e09-ci",
+  "started_at": "2026-12-12T22:32:14Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -17,13 +17,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.606,
+        "before": 102.674,
         "before_samples": [
-          102.652,
-          102.606,
-          102.554
+          102.674,
+          102.688,
+          102.589
         ],
-        "after": 102.792
+        "after": 102.745
       }
     },
     {
@@ -36,13 +36,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.743,
+        "before": 102.715,
         "before_samples": [
-          103.428,
-          102.743,
-          102.555
+          102.715,
+          103.362,
+          102.616
         ],
-        "after": 102.744
+        "after": 104.17
       }
     },
     {
@@ -55,13 +55,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.656,
+        "before": 102.738,
         "before_samples": [
-          102.841,
-          102.656,
-          102.553
+          102.738,
+          102.649,
+          102.907
         ],
-        "after": 102.967
+        "after": 102.936
       }
     },
     {
@@ -74,25 +74,25 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.596,
+        "before": 102.76,
         "before_samples": [
-          102.508,
-          102.993,
-          102.596
+          102.76,
+          102.697,
+          103.221
         ],
-        "after": 102.912
+        "after": 103.403
       }
     }
   ],
-  "finished_at": "2026-12-12T22:16:09Z",
+  "finished_at": "2026-12-12T22:35:57Z",
   "calibration": {
-    "ref_ms": 102.607,
+    "ref_ms": 108.878,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-epyc-7763-64-unknown",
     "host_fingerprint": {
       "cpu": {
         "cores": 2,
-        "mhz": 3235,
+        "mhz": 3074,
         "model": "AMD EPYC 7763 64-Core Processor",
         "threads": 4
       },
