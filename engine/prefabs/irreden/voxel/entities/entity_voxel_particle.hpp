@@ -8,6 +8,7 @@
 #include <irreden/ir_ecs.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/math/easing_functions.hpp>
+#include <irreden/math/random.hpp>
 
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>

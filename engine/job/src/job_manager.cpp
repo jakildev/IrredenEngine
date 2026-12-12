@@ -3,6 +3,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_platform.hpp>
 #include <irreden/ir_profile.hpp>
+#include <irreden/math/random.hpp>
 
 #include <TaskScheduler.h>
 #include <easy/profiler.h>

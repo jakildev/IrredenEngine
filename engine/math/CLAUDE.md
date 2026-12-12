@@ -147,7 +147,9 @@ Stored as `vec4(qx, qy, qz, qw)` — `.w` is the scalar (identity: `(0,0,0,1)`).
 
 ## Random
 
-`randomBool/Int/Float` and `randomVec<T>/randomColor` route through a
+`irreden/math/random.hpp` (not in `ir_math.hpp`; definitions in
+`ir_math.cpp`) owns `randomBool/Int/Float`, `randomVec`, both `randomColor`
+overloads, `threadRng`, and `seedThreadRng`. They route through a
 per-thread `std::mt19937` (`IRMath::threadRng()`), so concurrent calls
 from IRJob workers do not race. Threads default to a seed of `0`;
 `IRJob::JobManager` reseeds the main thread and each worker from its
@@ -187,7 +189,8 @@ here. Locked contract for all of them:
 
 - **Some math leaves are not in `ir_math.hpp`.** Include them directly:
   `irreden/math/easing_functions.hpp` (easing), `irreden/math/edt.hpp`
-  (squared EDT), `irreden/math/rng_pcg32.hpp` (deterministic sampling),
+  (squared EDT), `irreden/math/random.hpp` (thread-local `random*`,
+  `threadRng`), `irreden/math/rng_pcg32.hpp` (deterministic sampling),
   `irreden/math/color.hpp` (`sortBy*`), `irreden/math/physics.hpp`
   (`sweptAabbOverlap` and ballistics), and `irreden/math/sdf.hpp` (all of
   `IRMath::SDF`: `ShapeType`, `SHAPE_FLAG_*`, the fog-body factor constants,
