@@ -155,6 +155,11 @@ add_executable(IrredenEngineTest
   render/gizmo_view_clearance_test.cpp
   render/gui_canvas_routing_test.cpp
   render/gpu_compute_dispatch_test.cpp
+  render/glyph_dispatch_test.cpp
+  render/overflow_sort_bound_test.cpp
+  render/position_upload_test.cpp
+  render/sun_source_face_probe_test.cpp
+  render/voxel_record_upload_gpu_test.cpp
   render/gpu_readback_ring_test.cpp
   render/gpu_submission_fences_test.cpp
   render/input_latency_test.cpp
@@ -165,6 +170,7 @@ add_executable(IrredenEngineTest
   render/light_volume_boundary_seed_test.cpp
   render/light_volume_dispatch_test.cpp
   render/metal_buffer_patch_test.cpp
+  render/metal_clear_upload_test.cpp
   render/metal_device_errors_test.cpp
   render/metal_frame_overlap_test.cpp
   render/metal_pipeline_key_test.cpp
