@@ -4,6 +4,7 @@
 #include <glm/gtx/color_space.hpp>
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/layout.hpp>
 #include <irreden/math/random.hpp>
 #include <algorithm>
 #include <cmath>

@@ -7,6 +7,7 @@
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/common/modifier_field_registry.hpp>
+#include <irreden/math/layout.hpp>
 #include <irreden/script/lua_audio_bindings.hpp>
 #include <irreden/script/lua_canvas_draw_bindings.hpp>
 #include <irreden/script/lua_collision_bindings.hpp>
