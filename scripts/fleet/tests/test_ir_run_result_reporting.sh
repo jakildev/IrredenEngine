@@ -152,11 +152,16 @@ echo "clean exit before timeout:"
 run_ir --timeout 10 clean-exit
 assert_eq "$RC" "0" "clean exit propagates rc 0"
 assert_contains "$OUT" "RESULT=CLEAN exe=clean-exit exit=0" "CLEAN verdict line"
+assert_contains "$OUT" "ir-run: run clock started" \
+    "a no-acquire launch emits the run-clock marker"
 
 echo "guarded benchmark result:"
 run_ir clean-exit --auto-profile 1
 assert_eq "$RC" "0" "guarded auto-profile exits cleanly"
 assert_contains "$OUT" "QUIET=guarded exe=clean-exit" "guarded state is reported"
+assert_contains "$OUT" "benchmark lock granted after" \
+    "a benchmark grant emits the run-clock marker"
+assert_contains "$OUT" "run clock started" "the benchmark marker names the clock boundary"
 
 echo "unguarded benchmark result:"
 "$IR_ACQUIRE" --quiet-disable test
@@ -348,6 +353,8 @@ run_ir --timeout 1 hang --auto-screenshot 1
 assert_eq "$RC" "0" "watchdog kill of a wrapped run stays exit 0"
 assert_contains "$OUT" "RESULT=ALIVE-TIMEOUT exe=hang" \
     "wrapped run that outlives --timeout reports ALIVE-TIMEOUT"
+assert_contains "$OUT" "gpu lock granted after 0s; run clock started" \
+    "a zero-second grant emits the run-clock marker"
 if [[ -d "$IR_LOCK_ROOT/gpu/lock" ]]; then
     bad "gpu lock released after the watchdog kill"
 else
@@ -367,33 +374,50 @@ assert_contains "$OUT" "RESULT=LOCK-FAILED exe=short-run" \
     "LOCK-FAILED verdict, not a watchdog verdict"
 assert_absent "$OUT" "ALIVE-TIMEOUT" "lock failure is not reported as ALIVE-TIMEOUT"
 
-echo "a quiet-window park counts against the lock wait's bound:"
+echo "a quiet-window park does not consume the lock wait's bound:"
 sleep 30 &
 LEASE_PID=$!
 "$IR_ACQUIRE" --quiet-lease irrun-waiter create "$LEASE_PID"
-hold_gpu_lock 15
-"$IR_ACQUIRE" benchmark -- true >/dev/null 2>&1 &
+rm -f "$FAKE_BUILD/quiet-window.started" "$FAKE_BUILD/quiet-window.release"
+"$IR_ACQUIRE" benchmark -- sh -c \
+    "touch '$FAKE_BUILD/quiet-window.started'; while [ ! -f '$FAKE_BUILD/quiet-window.release' ]; do sleep .05; done" \
+    >/dev/null 2>&1 &
 BENCH_PID=$!
 for _attempt in $(seq 1 100); do
-    [[ "$("$IR_ACQUIRE" --quiet-status 2>&1)" == waiting* ]] && break
+    STATE=$("$IR_ACQUIRE" --quiet-status 2>&1)
+    [[ "$STATE" == waiting* || "$STATE" == draining* ]] && break
     sleep 0.05
 done
 WAIT_START=$SECONDS
-OUT="$(IR_QUIET_OWNER=irrun-waiter IR_QUEUE_TIMEOUT=3 "$IR_RUN" --build-dir "$FAKE_BUILD" \
-    --timeout 30 short-run --auto-screenshot 1 2>&1)"
+IR_QUIET_OWNER=irrun-waiter IR_QUEUE_TIMEOUT=1 "$IR_RUN" --build-dir "$FAKE_BUILD" \
+    --timeout 30 short-run --auto-screenshot 1 >"$FAKE_BUILD/quiet-run.out" 2>&1 &
+QUIET_RUN_PID=$!
+for _attempt in $(seq 1 100); do
+    [[ -e "$FAKE_BUILD/quiet-window.started" ]] && break
+    sleep 0.05
+done
+sleep 1.2
+if kill -0 "$QUIET_RUN_PID" 2>/dev/null; then
+    ok "quiet-deferred run remains queued beyond its eligible contention bound"
+else
+    bad "quiet-deferred run remains queued beyond its eligible contention bound"
+fi
+touch "$FAKE_BUILD/quiet-window.release"
+wait "$BENCH_PID"
+BENCH_PID=""
+wait "$QUIET_RUN_PID"
 RC=$?
+OUT=$(cat "$FAKE_BUILD/quiet-run.out")
 WAIT_ELAPSED=$(( SECONDS - WAIT_START ))
-kill "$BENCH_PID" 2>/dev/null; wait "$BENCH_PID" 2>/dev/null
-release_holder
 "$IR_ACQUIRE" --quiet-lease irrun-waiter drop
 kill "$LEASE_PID" 2>/dev/null; wait "$LEASE_PID" 2>/dev/null
-assert_eq "$RC" "1" "parked run that outlives its bound exits 1"
-assert_contains "$OUT" "RESULT=LOCK-FAILED exe=short-run" "parked run reports LOCK-FAILED"
+assert_eq "$RC" "0" "parked run grants after the window closes"
+assert_contains "$OUT" "RESULT=CLEAN exe=short-run exit=0" "parked run subsequently runs"
 assert_contains "$OUT" "queued on the gpu lock" "parked run reports it is queued"
-assert_absent "$(grep 'queued on the' <<<"$OUT" | grep -v 'queue bound IR_QUEUE_TIMEOUT=3s)')" \
-    "queue bound" "every queued line prints the enforced 3s bound"
-assert_eq "$(( WAIT_ELAPSED <= 3 + 5 ))" "1" \
-    "parked run ends within its bound (${WAIT_ELAPSED}s <= 8s)"
+assert_absent "$(grep 'queued on the' <<<"$OUT" | grep -v 'eligible contention bound IR_QUEUE_TIMEOUT=1s; quiet deferral excluded)')" \
+    "eligible contention bound" "queued lines distinguish eligible and quiet time"
+assert_eq "$(( WAIT_ELAPSED > 1 ))" "1" \
+    "parked run wall wait exceeds its eligible bound (${WAIT_ELAPSED}s > 1s)"
 
 echo "the printed and enforced bounds both come from host.toml:"
 HOST_TOML="$FAKE_BUILD/host.toml"
@@ -406,7 +430,8 @@ RC=$?
 WAIT_ELAPSED=$(( SECONDS - WAIT_START ))
 release_holder
 assert_eq "$RC" "1" "host.toml-bounded run exits 1"
-assert_contains "$OUT" "(queue bound IR_QUEUE_TIMEOUT=2s)" "queued line prints the host.toml bound"
+assert_contains "$OUT" "(eligible contention bound IR_QUEUE_TIMEOUT=2s; quiet deferral excluded)" \
+    "queued line prints the host.toml eligible bound"
 assert_contains "$OUT" "timeout waiting for lock lock (gpu, 2s)" "ir-acquire enforces the host.toml bound"
 assert_eq "$(( WAIT_ELAPSED <= 2 + 5 ))" "1" \
     "host.toml-bounded run ends within its bound (${WAIT_ELAPSED}s <= 7s)"

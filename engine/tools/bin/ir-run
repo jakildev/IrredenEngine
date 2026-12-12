@@ -39,10 +39,10 @@
 # --timeout budgets the executable's run time only. When the run is
 # wrapped with ir-acquire, time spent queued on the resource lock does
 # not count: the watchdog starts once the lock is granted. The wait is
-# bounded separately by ir-acquire's own queue timeout (IR_QUEUE_TIMEOUT →
-# host.toml → concurrency.toml, default 600 s; time parked behind a
-# benchmark quiet window counts against it), and a run that never gets its
-# lock reports RESULT=LOCK-FAILED, not a watchdog verdict.
+# bounded separately by ir-acquire's own eligible-contention timeout
+# (IR_QUEUE_TIMEOUT → host.toml → concurrency.toml, default 600 s).
+# Benchmark quiet-window deferral does not consume that bound, and a run that
+# never gets its lock reports RESULT=LOCK-FAILED, not a watchdog verdict.
 #
 # Fleet agents should always use --timeout for interactive (non-
 # auto-screenshot) GUI executables to avoid leaving windows open and
@@ -271,9 +271,10 @@ Run mode
                         opt-out (exec the binary, no watchdog). Omit for the
                         FLEET_RUN_DEFAULT_TIMEOUT default if set, else exec.
                         N covers the executable's run time only: time queued
-                        on an ir-acquire lock is not counted (the lock wait
-                        has its own bound, IR_QUEUE_TIMEOUT, default 600 s,
-                        quiet-window deferral included).
+                        on an ir-acquire lock is not counted. Eligible lock
+                        contention has its own IR_QUEUE_TIMEOUT bound (default
+                        600 s); benchmark quiet-window deferral can extend the
+                        wall-clock wait without consuming that bound.
                         While queued, ir-run prints "ir-run: queued on the
                         <verb> lock ..." every 15 s and "ir-run: <verb> lock
                         granted after Ns" once the run clock starts.
@@ -781,9 +782,14 @@ CAPTURE_PID=""
 # exe's. The pid file is written last and atomically, so its presence implies
 # the start stamp.
 IR_LAUNCH_SHIM="$(declare -f ir_epoch_now)"'
-d="$1"; stamp="$2"; shift 2
+d="$1"; stamp="$2"; marker="$3"; queued_at="$4"; shift 4
 if [[ "$stamp" == 1 ]]; then ir_epoch_now > "$d/start"; fi
 echo "$$" > "$d/pid.tmp" && mv "$d/pid.tmp" "$d/pid"
+if [[ "$marker" == "none" ]]; then
+    echo "ir-run: run clock started"
+elif [[ "$marker" != "-" ]]; then
+    echo "ir-run: $marker lock granted after $(( $(date +%s) - queued_at ))s; run clock started"
+fi
 exec "$@"'
 
 # Runs in the background for the life of the launch: records the native pid
@@ -1150,8 +1156,10 @@ if [[ -z "$TIMEOUT" ]]; then
         cd "$EXE_DIR"
         launch=("${child_cmd[@]}")
         ir_launch_begin
+        [[ -n "$LAUNCH_DIR" ]] || LAUNCH_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ir-run-launch.XXXXXX")"
         if [[ -n "$LAUNCH_DIR" ]]; then
-            launch=(bash -c "$IR_LAUNCH_SHIM" ir-run-launch "$LAUNCH_DIR" 1 "${child_cmd[@]}")
+            launch=(bash -c "$IR_LAUNCH_SHIM" ir-run-launch "$LAUNCH_DIR" 1 \
+                "${acquire_verb:-none}" "$(date +%s)" "${child_cmd[@]}")
         fi
         # Disarm `set -e` around the run so we can inspect the exit code
         # ourselves rather than letting bash bail out on the first non-
@@ -1214,10 +1222,12 @@ if (( ${#acquire_prefix[@]} > 0 )); then
     [[ -n "$LAUNCH_DIR" ]] || LAUNCH_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ir-run-launch.XXXXXX")"
     READY_FILE="$LAUNCH_DIR/pid"
     "${acquire_prefix[@]}" bash -c "$IR_LAUNCH_SHIM" \
-        ir-run-launch "$LAUNCH_DIR" "$HOST_CLOSE" "${child_cmd[@]}" \
+        ir-run-launch "$LAUNCH_DIR" "$HOST_CLOSE" "$acquire_verb" "$(date +%s)" \
+        "${child_cmd[@]}" \
         < /dev/null > "$SCAN_OUT_PIPE" 2> "$SCAN_ERR_PIPE" &
 elif [[ -n "$LAUNCH_DIR" ]]; then
-    bash -c "$IR_LAUNCH_SHIM" ir-run-launch "$LAUNCH_DIR" 1 "${child_cmd[@]}" \
+    READY_FILE="$LAUNCH_DIR/pid"
+    bash -c "$IR_LAUNCH_SHIM" ir-run-launch "$LAUNCH_DIR" 1 none 0 "${child_cmd[@]}" \
         < /dev/null > "$SCAN_OUT_PIPE" 2> "$SCAN_ERR_PIPE" &
 else
     "${child_cmd[@]}" < /dev/null > "$SCAN_OUT_PIPE" 2> "$SCAN_ERR_PIPE" &
@@ -1230,6 +1240,12 @@ elapsed=0
 queue_start=$SECONDS
 queue_note=1
 while true; do
+    if (( queue_note > 0 )) && { [[ -z "$READY_FILE" ]] || [[ -s "$READY_FILE" ]]; }; then
+        if [[ -z "$READY_FILE" ]]; then
+            echo "ir-run: run clock started"
+        fi
+        queue_note=0
+    fi
     if ! kill -0 "$PID" 2>/dev/null; then
         # Process exited before timeout — check if it crashed.
         exit_code=0
@@ -1265,16 +1281,12 @@ while true; do
         if (( SECONDS - queue_start >= queue_note )); then
             echo "ir-run: queued on the $acquire_verb lock for" \
                  "$((SECONDS - queue_start))s; the ${TIMEOUT}s run clock has" \
-                 "not started (queue bound IR_QUEUE_TIMEOUT=${QUEUE_BOUND}s)"
+                 "not started (eligible contention bound IR_QUEUE_TIMEOUT=${QUEUE_BOUND}s;" \
+                 "quiet deferral excluded)"
             queue_note=$((queue_note + 15))
         fi
         sleep 0.2
         continue
-    fi
-    if (( queue_note > 1 )); then
-        echo "ir-run: $acquire_verb lock granted after $((SECONDS - queue_start))s;" \
-             "run clock started"
-        queue_note=0
     fi
     if (( NO_DISPLAY_SEEN < 0 )) && grep -q "Discovered 0 display monitors" "$SCAN_LOG" "$SCAN_ERR_LOG"; then
         NO_DISPLAY_SEEN=$elapsed

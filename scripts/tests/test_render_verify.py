@@ -894,6 +894,7 @@ class HostClosedRetry(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with patch.object(_rv, "_run_pass_process", side_effect=fake_pass), \
                 patch.object(_rv.verify_common, "find_exe", return_value=self.exe), \
+                patch.object(_rv.verify_common, "display_preflight", return_value=None), \
                 redirect_stdout(out), redirect_stderr(err):
             tally = _rv._verify_one(
                 args=args, worktree=self.worktree, build_dir=self.worktree / "build",
@@ -1087,6 +1088,7 @@ import os, signal, subprocess, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child = subprocess.Popen(["sleep", "300"])
 open(sys.argv[1], "w").write(f"{os.getpid()} {child.pid}")
+print("ir-run: run clock started", flush=True)
 print("demo log line", flush=True)
 while True:
     time.sleep(1)
@@ -1097,28 +1099,27 @@ _CLEAN_PASS = """
 import shutil, sys
 shutil.copy(sys.argv[1], sys.argv[2])
 print("ir-run: queued on the gpu lock for 1s; the 60s run clock has not started", flush=True)
+print("ir-run: gpu lock granted after 1s; run clock started", flush=True)
 print("ir-run: RESULT=CLEAN exe=IRFake exit=0", flush=True)
 """
 
 
 class PassBackstopBound(unittest.TestCase):
-    """The backstop stays past ir-run's own worst case: --timeout, the lock
-    queue, and three kill-grace stages, read from the same variables."""
+    """The post-grant backstop stays past ir-run's timeout and kill stages."""
 
-    def test_defaults_cover_the_queue_and_three_kill_graces(self):
+    def test_defaults_cover_three_kill_graces(self):
         with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("IR_QUEUE_TIMEOUT", None)
             os.environ.pop("IR_RUN_KILL_GRACE", None)
-            self.assertGreater(_rv._pass_backstop_seconds(60), 60 + 600 + 3 * 5)
+            self.assertGreater(_rv._pass_backstop_seconds(60), 60 + 3 * 5)
 
     def test_overrides_move_the_bound(self):
         with patch.dict(os.environ, {"IR_QUEUE_TIMEOUT": "30", "IR_RUN_KILL_GRACE": "2"}):
-            self.assertGreater(_rv._pass_backstop_seconds(10), 10 + 30 + 3 * 2)
-            self.assertLess(_rv._pass_backstop_seconds(10), 60 + 600)
+            self.assertGreater(_rv._pass_backstop_seconds(10), 10 + 3 * 2)
+            self.assertLess(_rv._pass_backstop_seconds(10), 100)
 
     def test_malformed_values_fall_back_to_ir_runs_defaults(self):
         with patch.dict(os.environ, {"IR_QUEUE_TIMEOUT": "soon", "IR_RUN_KILL_GRACE": "-1"}):
-            self.assertGreater(_rv._pass_backstop_seconds(60), 60 + 600 + 3 * 5)
+            self.assertGreater(_rv._pass_backstop_seconds(60), 60 + 3 * 5)
 
 
 class QueueBoundResolution(unittest.TestCase):
@@ -1140,7 +1141,7 @@ class QueueBoundResolution(unittest.TestCase):
             self.assertEqual(_rv._export_queue_bound(), 7)
             self.assertEqual(os.environ["IR_QUEUE_TIMEOUT"], "7")
             self.assertEqual(_rv._pass_backstop_seconds(10),
-                             10 + 7 + 3 * 1 + _rv.PASS_BACKSTOP_SLACK)
+                             10 + 3 * 1 + _rv.PASS_BACKSTOP_SLACK)
             with redirect_stdout(io.StringIO()):
                 _, output, fired = _rv._run_pass_process(
                     [sys.executable, "-c",
@@ -1181,7 +1182,8 @@ class LockFailedThroughRealIrRun(unittest.TestCase):
         exe.chmod(0o755)
         self.env = patch.dict(os.environ, {
             "IR_LOCK_ROOT": str(self.root / "locks"),
-            "IR_QUEUE_TIMEOUT": str(self.BOUND), "IR_RUN_KILL_GRACE": "1"})
+            "IR_QUEUE_TIMEOUT": str(self.BOUND), "IR_RUN_KILL_GRACE": "1",
+            "FLEET_DISPLAY_PLATFORM": "linux"})
         self.env.start()
         acquire = _SCRIPTS.parent / "engine" / "tools" / "bin" / "ir-acquire"
         self.holder = _rv.subprocess.Popen(
@@ -1220,6 +1222,7 @@ class LockFailedThroughRealIrRun(unittest.TestCase):
         start = time.monotonic()
         with patch.object(_rv.verify_common, "platform_launch_argv", side_effect=launch_argv), \
                 patch.object(_rv.subprocess, "Popen", side_effect=recording_popen), \
+                patch.object(_rv.verify_common, "display_preflight", return_value=None), \
                 redirect_stdout(out), redirect_stderr(err):
             outcome = _rv._run_capture(
                 worktree=self.root, target="IRFake", shots_dir=self.root / "shots",
@@ -1231,7 +1234,9 @@ class LockFailedThroughRealIrRun(unittest.TestCase):
         self.assertLess(elapsed, self.BOUND + 10)
         self.assertLess(elapsed, _rv._pass_backstop_seconds(30))
         self.assertNotIn("backstop", err.getvalue())
-        self.assertIn(f"(queue bound IR_QUEUE_TIMEOUT={self.BOUND}s)", out.getvalue())
+        self.assertIn(
+            f"(eligible contention bound IR_QUEUE_TIMEOUT={self.BOUND}s; "
+            "quiet deferral excluded)", out.getvalue())
         self.assertEqual(len(launched), 1)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -1325,7 +1330,7 @@ class PassBackstop(unittest.TestCase):
         self.assertNotEqual(tally["rc"], 0)
         self.assertFalse(tally["recordable"])
         self.assertEqual((tally["checked"], tally["timed_out"]), (1, 1))
-        self.assertIn("outlived its 2s backstop", err.getvalue())
+        self.assertIn("outlived its 2s post-grant backstop", err.getvalue())
         self.assertIn("(default) ir-run: queued on the gpu lock", out.getvalue(),
                       "a lock wait is visible while the pass runs")
         self.assertNotIn("demo log line", out.getvalue(),
@@ -1338,6 +1343,64 @@ class PassBackstop(unittest.TestCase):
             time.sleep(0.1)
         self.assertEqual([p for p in pids if self._alive(p)], [],
                          "the pass's whole process tree is gone, grandchild included")
+
+
+@unittest.skipIf(os.name == "nt", "process-group backstop is POSIX; Windows uses taskkill /T")
+class GrantAnchoredBackstop(unittest.TestCase):
+    """A legitimate pre-grant wait does not spend the executable backstop."""
+
+    def test_wait_beyond_backstop_then_grant_still_arms_and_kills(self):
+        script = """
+import signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print("ir-run: queued on the gpu lock", flush=True)
+print("demo: run clock started", flush=True)
+time.sleep(2)
+print("ir-run: gpu lock granted after 2s; run clock started", flush=True)
+while True:
+    time.sleep(1)
+"""
+        started = time.monotonic()
+        with patch.dict(os.environ, {"IR_RUN_KILL_GRACE": "1"}), \
+                redirect_stdout(io.StringIO()):
+            returncode, output, fired = _rv._run_pass_process(
+                [sys.executable, "-c", script], cwd=Path.cwd(),
+                backstop=1, pass_label="delayed-grant")
+        elapsed = time.monotonic() - started
+        self.assertTrue(fired)
+        self.assertLess(returncode, 0)
+        self.assertGreaterEqual(elapsed, 3)
+        self.assertIn("lock granted after 2s; run clock started", output)
+
+    def test_detached_descendant_holding_stdout_does_not_block_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_path = Path(tmp) / "descendant.pid"
+            script = """
+import subprocess, sys
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(300)"],
+    start_new_session=True)
+open(sys.argv[1], "w").write(str(child.pid))
+print("parent exited", flush=True)
+"""
+            started = time.monotonic()
+            try:
+                with patch.dict(os.environ, {"IR_RUN_KILL_GRACE": "1"}), \
+                        redirect_stdout(io.StringIO()):
+                    returncode, output, fired = _rv._run_pass_process(
+                        [sys.executable, "-c", script, str(pid_path)],
+                        cwd=Path(tmp), backstop=10, pass_label="held-pipe")
+                elapsed = time.monotonic() - started
+                self.assertFalse(fired)
+                self.assertEqual(returncode, 0)
+                self.assertIn("parent exited", output)
+                self.assertLess(elapsed, 4)
+            finally:
+                if pid_path.exists():
+                    try:
+                        os.killpg(int(pid_path.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
 
 class ExtraPassSkipPredicate(unittest.TestCase):
@@ -1534,6 +1597,7 @@ class SweepScope(unittest.TestCase):
                 patch.object(_rv.verify_common, "detect_backend", return_value=backend), \
                 patch.object(_rv.verify_common, "find_exe",
                              side_effect=lambda _b, target, _d: self.exes[target]), \
+                patch.object(_rv.verify_common, "display_preflight", return_value=None), \
                 patch.object(_rv, "_verify_one", wraps=_rv._verify_one) as verify, \
                 patch.object(_rv, "_compare_shot", wraps=_rv._compare_shot) as compare, \
                 redirect_stdout(out), redirect_stderr(err):

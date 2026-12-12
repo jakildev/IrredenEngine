@@ -31,6 +31,7 @@ HOLDER_PID=""
 PARK_PID=""
 BENCH_PID=""
 BUILD_PID=""
+GPU_HOLD_PID=""
 HOG_MARKER="$TMP_ROOT/hog"
 HOG_START="$TMP_ROOT/hog.start"
 HOG_END="$TMP_ROOT/hog.end"
@@ -39,10 +40,12 @@ cleanup() {
     [[ -n "$PARK_PID" ]] && kill "$PARK_PID" 2>/dev/null || true
     [[ -n "$BENCH_PID" ]] && kill "$BENCH_PID" 2>/dev/null || true
     [[ -n "$BUILD_PID" ]] && kill "$BUILD_PID" 2>/dev/null || true
+    [[ -n "$GPU_HOLD_PID" ]] && kill "$GPU_HOLD_PID" 2>/dev/null || true
     [[ -n "$HOLDER_PID" ]] && kill "$HOLDER_PID" 2>/dev/null || true
     wait "$PARK_PID" 2>/dev/null || true
     wait "$BENCH_PID" 2>/dev/null || true
     wait "$BUILD_PID" 2>/dev/null || true
+    wait "$GPU_HOLD_PID" 2>/dev/null || true
     wait "$HOLDER_PID" 2>/dev/null || true
     rm -rf "$TMP_ROOT"
 }
@@ -266,8 +269,32 @@ sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease busy-session create "$HOLDER_PID"
 REPORT="$TMP_ROOT/refused.report"
-OUT=$(IR_QUIET_REPORT_FILE="$REPORT" "$IR_ACQUIRE" benchmark -- touch "$TMP_ROOT/ran" 2>&1)
+IR_QUIET_DRAIN=2 IR_QUIET_REPORT_FILE="$REPORT" "$IR_ACQUIRE" benchmark -- \
+    touch "$TMP_ROOT/ran" >"$TMP_ROOT/refused.out" 2>&1 &
+BENCH_PID=$!
+for _attempt in $(seq 1 100); do
+    OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
+    [[ "$OUT" == *'"state": "draining"'* ]] && break
+    sleep 0.02
+done
+assert_contains "$OUT" '"state": "draining"' "busy lease holds the benchmark in its drain"
+env -u IR_QUIET_OWNER "$IR_ACQUIRE" --nonblock gpu -- true
+assert_eq "$?" "0" "a draining benchmark does not own the gpu lock"
+env -u IR_QUIET_OWNER "$IR_ACQUIRE" --nonblock perf -- true
+assert_eq "$?" "0" "a draining benchmark does not own the perf lock"
+SECONDS=0
+IR_QUIET_OWNER=busy-session "$IR_ACQUIRE" --nonblock gpu -- \
+    touch "$TMP_ROOT/nonblock-window.ran" >/dev/null 2>&1
 RC=$?
+assert_eq "$RC" "1" "nonblocking gpu refuses an active quiet window"
+assert_eq "$(( SECONDS < 2 ))" "1" "nonblocking quiet refusal is prompt"
+assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" \
+    "$TMP_ROOT/nonblock-window.ran" "nonblocking quiet refusal runs no command"
+assert_eq "$(find "$IR_LOCK_ROOT/quiet/leases/busy-session/parkers" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')" \
+    "0" "nonblocking quiet refusal leaves no parker"
+wait "$BENCH_PID"
+RC=$?
+BENCH_PID=""
 assert_eq "$RC" "75" "an undrained lease refuses the acquisition"
 assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/ran" \
     "a refused benchmark never runs its command"
@@ -276,6 +303,56 @@ assert_eq "$(head -1 "$REPORT")" "REFUSED" "refusal is machine-readable"
 kill "$HOLDER_PID" 2>/dev/null || true
 wait "$HOLDER_PID" 2>/dev/null || true
 HOLDER_PID=""
+
+# The barrier's held phase covers the benchmark's post-barrier GPU wait.
+"$IR_ACQUIRE" gpu -- sh -c \
+    "while [ ! -f '$TMP_ROOT/post-barrier-holder.release' ]; do sleep .05; done" \
+    >"$TMP_ROOT/post-barrier-holder.out" 2>&1 &
+GPU_HOLD_PID=$!
+for _attempt in $(seq 1 100); do
+    [[ -e "$IR_LOCK_ROOT/gpu/lock/owner" ]] && break
+    sleep 0.02
+done
+REPORT="$TMP_ROOT/post-barrier.report"
+IR_QUEUE_TIMEOUT=3 IR_QUIET_REPORT_FILE="$REPORT" "$IR_ACQUIRE" benchmark -- \
+    touch "$TMP_ROOT/post-barrier.ran" >"$TMP_ROOT/post-barrier.out" 2>&1 &
+BENCH_PID=$!
+for _attempt in $(seq 1 100); do
+    OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
+    [[ "$OUT" == *'"state": "held"'* ]] && break
+    sleep 0.02
+done
+assert_contains "$OUT" '"state": "held"' "post-barrier gpu contention remains in the held phase"
+assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/post-barrier.ran" \
+    "benchmark command waits for its post-barrier gpu grant"
+touch "$TMP_ROOT/post-barrier-holder.release"
+wait "$GPU_HOLD_PID" 2>/dev/null || true
+GPU_HOLD_PID=""
+wait "$BENCH_PID"
+RC=$?
+BENCH_PID=""
+assert_eq "$RC" "0" "benchmark runs once the post-barrier gpu lock is granted"
+assert_eq "$(head -1 "$REPORT")" "GUARDED" "post-barrier gpu wait remains guarded"
+
+"$IR_ACQUIRE" gpu -- sh -c \
+    "while [ ! -f '$TMP_ROOT/post-barrier-timeout-holder.release' ]; do sleep .05; done" \
+    >"$TMP_ROOT/post-barrier-timeout-holder.out" 2>&1 &
+GPU_HOLD_PID=$!
+for _attempt in $(seq 1 100); do
+    [[ -e "$IR_LOCK_ROOT/gpu/lock/owner" ]] && break
+    sleep 0.02
+done
+OUT=$(IR_QUEUE_TIMEOUT=1 "$IR_ACQUIRE" benchmark -- \
+    touch "$TMP_ROOT/post-barrier-timeout.ran" 2>&1)
+RC=$?
+assert_eq "$RC" "1" "post-barrier gpu contention keeps the queue timeout"
+assert_contains "$OUT" "timeout waiting for lock lock (gpu, 1s)" \
+    "bounded post-barrier wait names the gpu timeout"
+assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" \
+    "$TMP_ROOT/post-barrier-timeout.ran" "timed-out post-barrier benchmark never runs"
+touch "$TMP_ROOT/post-barrier-timeout-holder.release"
+wait "$GPU_HOLD_PID" 2>/dev/null || true
+GPU_HOLD_PID=""
 
 # Non-benchmark verbs never publish a quiet request, and dead holders are
 # reaped by the evaluator.
@@ -395,44 +472,115 @@ kill "$HOLDER_PID" 2>/dev/null || true
 wait "$HOLDER_PID" 2>/dev/null || true
 HOLDER_PID=""
 
-# A queued gpu waiter parked behind a benchmark window is charged for the
-# park: it ends at its own queue bound, unlike the cpu waiter above.
+# A queued gpu waiter keeps its contention budget while a benchmark window is
+# held, and can wait longer than that budget in wall time before it runs.
 sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease gpu-waiter create "$HOLDER_PID"
-"$IR_ACQUIRE" gpu -- sleep 15 >"$TMP_ROOT/gpu-holder.out" 2>&1 &
+"$IR_ACQUIRE" benchmark -- sh -c \
+    "touch '$TMP_ROOT/gpu-window.started'; while [ ! -f '$TMP_ROOT/gpu-window.release' ]; do sleep .05; done" \
+    >"$TMP_ROOT/gpu-bench.out" 2>&1 &
+BENCH_PID=$!
+for _attempt in $(seq 1 100); do
+    OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
+    [[ "$OUT" == *'"state": "waiting"'* || "$OUT" == *'"state": "draining"'* ]] && break
+    sleep 0.02
+done
+WAIT_START=$(date +%s)
+IR_QUIET_OWNER=gpu-waiter IR_QUEUE_TIMEOUT=1 "$IR_ACQUIRE" gpu -- \
+    touch "$TMP_ROOT/gpu-waiter.ran" >"$TMP_ROOT/gpu-waiter.out" 2>&1 &
+BUILD_PID=$!
+wait_for_file "$TMP_ROOT/gpu-window.started"
+sleep 1.2
+assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/gpu-waiter.ran" \
+    "gpu waiter remains parked after its contention budget elapses"
+touch "$TMP_ROOT/gpu-window.release"
+wait "$BENCH_PID"
+BENCH_RC=$?
+BENCH_PID=""
+wait "$BUILD_PID"
+RC=$?
+BUILD_PID=""
+WAIT_ELAPSED=$(( $(date +%s) - WAIT_START ))
+assert_eq "$BENCH_RC" "0" "gpu waiter parks without contaminating the benchmark"
+assert_eq "$RC" "0" "gpu waiter runs after the benchmark window closes"
+assert_eq "$(( WAIT_ELAPSED > 1 ))" "1" \
+    "gpu wall wait exceeds its eligible contention bound (${WAIT_ELAPSED}s > 1s)"
+assert_contains "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/gpu-waiter.ran" \
+    "gpu waiter command runs after the window closes"
+assert_eq "$(find "$IR_LOCK_ROOT/quiet/leases/gpu-waiter/parkers" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')" \
+    "0" "completed gpu deferral drops its parker row"
+"$IR_ACQUIRE" --quiet-lease gpu-waiter drop
+kill "$HOLDER_PID" 2>/dev/null || true
+wait "$HOLDER_PID" 2>/dev/null || true
+HOLDER_PID=""
+
+# Eligible contention before and after a window shares one timeout budget.
+sleep 30 &
+HOLDER_PID=$!
+"$IR_ACQUIRE" --quiet-lease budget-waiter create "$HOLDER_PID"
+"$IR_ACQUIRE" gpu -- sh -c \
+    "while [ ! -f '$TMP_ROOT/budget-holder-a.release' ]; do sleep .05; done" \
+    >"$TMP_ROOT/budget-holder-a.out" 2>&1 &
 GPU_HOLD_PID=$!
 for _attempt in $(seq 1 100); do
     [[ -e "$IR_LOCK_ROOT/gpu/lock/owner" ]] && break
     sleep 0.02
 done
-"$IR_ACQUIRE" benchmark -- true >"$TMP_ROOT/gpu-bench.out" 2>&1 &
+ELIGIBLE_START=$(date +%s)
+IR_QUIET_OWNER=budget-waiter IR_QUEUE_TIMEOUT=4 "$IR_ACQUIRE" gpu -- \
+    touch "$TMP_ROOT/budget-waiter.ran" >"$TMP_ROOT/budget-waiter.out" 2>&1 &
+BUILD_PID=$!
+sleep 2.2
+"$IR_ACQUIRE" benchmark -- bash -c \
+    '"$IR_ACQUIRE_TOOL" --lease-release "$IR_RUN_LOCK_TOKEN"; touch "$1"; while [[ ! -e "$2" ]]; do sleep .05; done' \
+    _ "$TMP_ROOT/budget-window.released" "$TMP_ROOT/budget-window.exit" \
+    >"$TMP_ROOT/budget-benchmark.out" 2>&1 &
 BENCH_PID=$!
 for _attempt in $(seq 1 100); do
     OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
-    [[ "$OUT" == *'"state": "waiting"'* ]] && break
+    [[ "$OUT" == *'"state": "held"'* ]] && break
     sleep 0.02
 done
-assert_contains "$OUT" '"state": "waiting"' "benchmark queues behind the gpu holder"
-WAIT_START=$(date +%s)
-OUT=$(IR_QUIET_OWNER=gpu-waiter IR_QUEUE_TIMEOUT=3 "$IR_ACQUIRE" gpu -- \
-    touch "$TMP_ROOT/gpu-waiter.ran" 2>&1)
-RC=$?
-WAIT_ELAPSED=$(( $(date +%s) - WAIT_START ))
-assert_eq "$RC" "1" "parked gpu waiter fails at its queue bound"
-assert_contains "$OUT" "timeout waiting for lock lock (gpu, 3s)" \
-    "parked gpu waiter names the queue timeout"
-assert_eq "$(( WAIT_ELAPSED <= 3 + 5 ))" "1" \
-    "parked gpu waiter ends within its bound (${WAIT_ELAPSED}s <= 8s)"
-assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/gpu-waiter.ran" \
-    "a timed-out gpu waiter never runs its command"
-assert_eq "$(find "$IR_LOCK_ROOT/quiet/leases/gpu-waiter/parkers" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')" \
-    "0" "a deadline-stopped park drops its parker row"
-kill "$GPU_HOLD_PID" "$BENCH_PID" 2>/dev/null || true
+assert_contains "$OUT" '"state": "held"' "budget fixture reaches the held quiet phase"
+touch "$TMP_ROOT/budget-holder-a.release"
 wait "$GPU_HOLD_PID" 2>/dev/null || true
-wait "$BENCH_PID" 2>/dev/null || true
+GPU_HOLD_PID=""
+wait_for_file "$TMP_ROOT/budget-window.released"
+"$IR_ACQUIRE" gpu -- sh -c \
+    "while [ ! -f '$TMP_ROOT/budget-holder-b.release' ]; do sleep .05; done" \
+    >"$TMP_ROOT/budget-holder-b.out" 2>&1 &
+GPU_HOLD_PID=$!
+for _attempt in $(seq 1 100); do
+    owner_pid=$(head -1 "$IR_LOCK_ROOT/gpu/lock/owner" 2>/dev/null || true)
+    [[ "$owner_pid" == "$GPU_HOLD_PID" ]] && break
+    sleep 0.02
+done
+sleep 2.2
+assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/budget-waiter.ran" \
+    "quiet time longer than the remaining budget does not time out the waiter"
+touch "$TMP_ROOT/budget-window.exit"
+wait "$BENCH_PID"
+BENCH_RC=$?
 BENCH_PID=""
-"$IR_ACQUIRE" --quiet-lease gpu-waiter drop
+POST_START=$(date +%s)
+wait "$BUILD_PID"
+RC=$?
+BUILD_PID=""
+POST_ELAPSED=$(( $(date +%s) - POST_START ))
+TOTAL_ELAPSED=$(( $(date +%s) - ELIGIBLE_START ))
+assert_eq "$BENCH_RC" "0" "budget fixture benchmark exits guarded"
+assert_eq "$RC" "1" "pre-window plus post-window contention reaches one budget"
+assert_contains "$(cat "$TMP_ROOT/budget-waiter.out")" \
+    "timeout waiting for lock lock (gpu, 4s)" "combined eligible contention names the timeout"
+assert_eq "$(( POST_ELAPSED < 4 ))" "1" \
+    "pre-window contention is retained after the window (${POST_ELAPSED}s < 4s)"
+assert_eq "$(( TOTAL_ELAPSED > 4 ))" "1" \
+    "quiet time extends wall wait beyond the eligible budget (${TOTAL_ELAPSED}s > 4s)"
+touch "$TMP_ROOT/budget-holder-b.release"
+wait "$GPU_HOLD_PID" 2>/dev/null || true
+GPU_HOLD_PID=""
+"$IR_ACQUIRE" --quiet-lease budget-waiter drop
 kill "$HOLDER_PID" 2>/dev/null || true
 wait "$HOLDER_PID" 2>/dev/null || true
 HOLDER_PID=""
