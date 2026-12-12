@@ -194,6 +194,22 @@ bool isAutoCaptureActive();
 bool isAutoCaptureFixedStep();
 void requestAutoRecordRealTime();
 
+/// Declares that this process installed a handler for @p verb — a path that
+/// services the matching `--auto-*` flag AND closes the window when it is
+/// done. @c IREngine::gameLoop() fails the run, before its first frame, for
+/// every requested verb with no declared handler.
+///
+/// The standard creators declare their own verb, so a target wired through
+/// @c IREngine::appendCaptureSystems (or any @c create*System below) never
+/// calls this. It is the escape hatch for a custom capture path — a Lua or
+/// bindings callback that takes the shots or the clip itself — not an
+/// opt-out: declaring a verb the target does not service brings back the
+/// run that never exits.
+void declareAutoCaptureHandler(AutoCaptureVerb verb);
+
+/// The verbs a handler has been declared for in this process.
+AutoCaptureVerbs declaredAutoCaptureHandlers();
+
 /// Create a system that cycles through @c config.shots_ — one screenshot per
 /// shot with @c settleFrames_ between shots — then calls
 /// @c IRWindow::closeWindow(). The caller must append the returned @c SystemId
