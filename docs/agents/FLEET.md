@@ -272,9 +272,8 @@ Windows children remain outside the guarantee; use `ir-acquire --quiet-disable [
 An unattended launch never takes the host's screen: `fleet-run` and every pane
 mark launches `FLEET_UNATTENDED=1`, an agent harness (Claude Code, Codex CLI)
 marks one the same way, and an unattended `ir-run` defaults to `offscreen`;
-`FLEET_WINDOW_MODE` overrides that default, while a human's bare `ir-run`
-shows its window. Modes and the `--window-mode normal` escape:
-`engine/window/CLAUDE.md`.
+`FLEET_WINDOW_MODE` overrides that default; a human's bare `ir-run` shows its
+window. Modes and the `--window-mode normal` escape: `engine/window/CLAUDE.md`.
 
 ### Worktree identity
 
