@@ -118,19 +118,15 @@ TEST(LuaStandardBindingsTest, EaseUsesEveryRegisteredCurve) {
 
     for (const auto &entry : members) {
         const auto member = static_cast<IRMath::IREasingFunctions>(entry.second.as<lua_Integer>());
-        const auto expectedCurve = IRMath::kEasingFunctions.find(member);
-        ASSERT_NE(expectedCurve, IRMath::kEasingFunctions.end());
-
         for (const float t : kInputs) {
             sol::protected_function_result result = ease(entry.second, t);
             ASSERT_TRUE(result.valid());
-            EXPECT_EQ(result.get<float>(), expectedCurve->second(t));
+            EXPECT_EQ(result.get<float>(), IRMath::ease(member, t));
         }
         ++memberCount;
     }
 
-    EXPECT_GT(memberCount, 0u);
-    EXPECT_EQ(memberCount, IRMath::kEasingFunctions.size());
+    EXPECT_EQ(memberCount, static_cast<std::size_t>(IRMath::kBounceEaseInOut) + 1);
 }
 
 TEST(LuaStandardBindingsTest, EaseRejectsNonMembers) {

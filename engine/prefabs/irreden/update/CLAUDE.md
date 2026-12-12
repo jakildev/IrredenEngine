@@ -35,17 +35,10 @@ in the `UPDATE` pipeline unless explicitly noted.
   which also registers its prefab factory: `components = { C_AutoSpin =
   { axis = { 0, 0, 1 }, radiansPerFrame = r } }`, an omitted field keeping its
   default) on one entity: the steady spin keeps turning while the impulse decays.
-- `C_OverlapContactBatch` (#1817) — **singleton** component holding this
-  frame's confirmed overlap pairs (`std::vector<ContactPair>`, each with both
-  entity ids + both collision layers + a normal). `COLLISION_NOTE_PLATFORM`
-  appends; `DISPATCH_LUA_OVERLAP` reads then clears. It is the producer's
-  **opt-in switch**: emission only happens when the singleton exists, and it is
-  created by `DISPATCH_LUA_OVERLAP::create()` — so creations that only
-  want the per-entity `C_ContactEvent` never pay for pair emission. Reached
-  anywhere via `IREntity::singleton<C_OverlapContactBatch>()` /
-  `singletonOrNull<...>()`, which is how the producer and consumer share the
-  vector without a cross-system SystemId handoff. `ContactPair` is co-located in
-  `component_overlap_contact_batch.hpp`.
+- `C_ContactBuffer` — singleton holding every contact of an update, sorted by
+  listener, time, then other entity. `C_ContactEvent` names its range and the
+  earliest record as its primary; Lua reads the range through
+  `IRCollision.contacts(event)`.
 - `C_CollisionResponse` — marks a moving body for `COLLISION_RESPONSE`:
   restitution and friction (clamped to [0, 1] by the constructors), `restSpeed_`
   (default 2.0 blocks/s), an optional floor plane `floorZ_` (solid side +z,
@@ -70,12 +63,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   particle entity builder.
 - `LIFETIME` — decrements `C_Lifetime`; destroys entities at zero.
 - `COLLISION_NOTE_PLATFORM` (collision domain) — broad+narrow-phase AABB
-  overlap detector. Marks per-entity `C_ContactEvent` (single contact) AND,
-  when the `C_OverlapContactBatch` singleton exists, appends every overlapping
-  pair (canonical `a_ < b_`, both layers stamped) to it. The pair scan drops
-  the first-contact `break` so all overlaps are emitted (D3); the
-  `C_ContactEvent` write stays first-contact-only, so existing consumers are
-  byte-identical and non-opted-in creations keep the fast break path.
+  overlap detector. Appends every contact to `C_ContactBuffer`, then gives
+  each listener the earliest contact (ties to the lower other id) as its
+  `C_ContactEvent` primary and range.
   Contacts are swept: a collider with `C_Velocity3D` is tested over its
   `C_WorldTransform` displacement since the system's previous tick (stored on
   `C_ContactEvent` by its `endTick`) relative to the other box, so a fast body
@@ -91,11 +81,10 @@ in the `UPDATE` pipeline unless explicitly noted.
   such a body is born locked too (`C_SpringPlatform`'s trailing
   `startLocked`): its built pose is its locked pose, so it neither catches
   nor springs at the build (`test/update/rhythmic_launch_rest_test.cpp`).
-- `DISPATCH_LUA_OVERLAP` (#1817) — turns `C_OverlapContactBatch` into
-  Lua `IRCollision.onOverlapEnter/onOverlapExit` callbacks. Owns the
-  pair-level enter/exit state machine (prev/cur pair maps, reused across
-  frames) — accurate when one entity touches several others, unlike the
-  per-entity `C_ContactEvent`. Holds the `sol::protected_function` handler
+- `DISPATCH_LUA_OVERLAP` (#1817) — derives sorted, unique pairs from
+  `C_ContactBuffer` for Lua `IRCollision.onOverlapEnter/onOverlapExit`
+  callbacks. All enters precede all exits; both groups use ascending pair
+  order. Holds the `sol::protected_function` handler
   registry keyed by layer pair (session lifetime, freed before the sol::state
   per `world.hpp`'s manager-block ordering). **Register after
   `COLLISION_NOTE_PLATFORM`** in the pipeline; it consumes + clears the batch
@@ -207,3 +196,5 @@ in the `UPDATE` pipeline unless explicitly noted.
 
 - `System<GRAVITY_3D>::gravity()` — use the `C_Gravity3D` singleton;
   owner-approved removal is tracked by issue #5289.
+- `C_OverlapContactBatch` and `ContactPair` — use `C_ContactBuffer`; removal
+  remains owner-gated and is tracked by issue #5686.
