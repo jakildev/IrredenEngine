@@ -10423,21 +10423,29 @@ void initSystems() {
             );
         }
     );
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-         helpPrepareSystem,
-         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-         IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-         IRVoxelEditor::g_editor.widgetLuaDispatchId_,
-         helpCaptureSystem,
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_LIST>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_NUMBER_FIELD>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_CHECKBOX>(),
-         IRSystem::System<IRSystem::WIDGET_SYNC_ACTION_HINTS>::create(),
+    std::list<IRSystem::SystemId> inputPipeline = {
+        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
+        helpPrepareSystem,
+        IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
+    };
+    auto widgetInputSystems = IRPrefab::Widget::inputSystems(
+        {IRComponents::WidgetKind::SLIDER,
+         IRComponents::WidgetKind::LIST,
+         IRComponents::WidgetKind::DROPDOWN,
+         IRComponents::WidgetKind::TEXT_INPUT,
+         IRComponents::WidgetKind::NUMBER_FIELD,
+         IRComponents::WidgetKind::CHECKBOX,
+         IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::COLOR_SWATCH}
+    );
+    widgetInputSystems.insert(
+        std::next(widgetInputSystems.begin()),
+        {IRVoxelEditor::g_editor.widgetLuaDispatchId_, helpCaptureSystem}
+    );
+    inputPipeline.splice(inputPipeline.end(), widgetInputSystems);
+    inputPipeline.insert(
+        inputPipeline.end(),
+        {IRSystem::System<IRSystem::WIDGET_SYNC_ACTION_HINTS>::create(),
          IRSystem::System<IRSystem::ACTIONS_WINDOW>::create(),
          documentSystem,
          motionPreviewSystem,
@@ -10460,6 +10468,7 @@ void initSystems() {
          jointBindSyncSystem,
          jointTreeSyncSystem}
     );
+    IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     // GPU voxel-position prepass + joint skin-matrix upload +
     // per-voxel bone→slot seeding — the FK live-deform substrate.
@@ -10511,29 +10520,27 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
             IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
             IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-            // TEXT_TO_TRIXEL clears the GUI canvas to transparent in its
-            // beginTick (`canvasTextures_->clear()`). Without this stage,
-            // the GUI canvas keeps stale pixels — when composited over the
-            // main canvas by TRIXEL_TO_FRAMEBUFFER, the result is an
-            // opaque-black overlay that hides the 3D scene. Widget renders
-            // must come AFTER the clear so their pixels survive.
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            loftRenderSystem,
-            dockRenderSystem,
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_IMAGE>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_SLIDER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_CHECKBOX>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LIST>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_NUMBER_FIELD>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_COLOR_SWATCH>(),
-            helpRenderSystem,
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>(),
         }
     );
+    auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
+        {IRComponents::WidgetKind::PANEL,
+         IRComponents::WidgetKind::IMAGE,
+         IRComponents::WidgetKind::LABEL,
+         IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::SLIDER,
+         IRComponents::WidgetKind::CHECKBOX,
+         IRComponents::WidgetKind::LIST,
+         IRComponents::WidgetKind::TEXT_INPUT,
+         IRComponents::WidgetKind::NUMBER_FIELD,
+         IRComponents::WidgetKind::COLOR_SWATCH,
+         IRComponents::WidgetKind::DROPDOWN}
+    );
+    widgetRenderSystems.insert(
+        std::next(widgetRenderSystems.begin()),
+        {loftRenderSystem, dockRenderSystem}
+    );
+    widgetRenderSystems.insert(std::prev(widgetRenderSystems.end()), helpRenderSystem);
+    renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
     // Registry-driven command help overlay: draws every named PRESSED
     // binding, including the ad-hoc lambdas above now that they pass
     // name/description. Must land after TEXT_TO_TRIXEL (already registered
