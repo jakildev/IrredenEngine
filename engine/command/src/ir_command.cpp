@@ -15,8 +15,6 @@
 #include <irreden/render/commands/command_toggle_help_overlay.hpp>
 #include <irreden/render/commands/command_toggle_perf_hud.hpp>
 #include <irreden/render/commands/command_toggle_settings_menu.hpp>
-// command_set_trixel_color.hpp is WIP and includes non-existent ir_ecs.hpp;
-// SET_TRIXEL_COLOR is deliberately absent from PrefabCommands.
 #include <irreden/render/commands/command_toggle_culling_freeze.hpp>
 #include <irreden/render/commands/command_toggle_culling_minimap.hpp>
 #include <irreden/render/commands/command_zoom_in.hpp>

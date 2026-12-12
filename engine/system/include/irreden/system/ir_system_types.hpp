@@ -146,7 +146,6 @@ enum SystemEvent {
     X(LIFETIME)                                                                                    \
     X(VIDEO_ENCODER)                                                                               \
     X(MIDI_SEQUENCE_OUT)                                                                           \
-    X(PARTICLE_SPAWNER)                                                                            \
     X(RHYTHMIC_LAUNCH)                                                                             \
     X(SPAWN_GLOW)                                                                                  \
     X(ACTION_ANIMATION)                                                                            \
