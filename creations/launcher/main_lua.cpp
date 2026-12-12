@@ -1220,11 +1220,11 @@ void initSystems() {
     );
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
         {IRComponents::WidgetKind::PANEL,
-         IRComponents::WidgetKind::IMAGE,
          IRComponents::WidgetKind::LABEL,
          IRComponents::WidgetKind::BUTTON,
          IRComponents::WidgetKind::TEXT_INPUT,
-         IRComponents::WidgetKind::DROPDOWN}
+         IRComponents::WidgetKind::DROPDOWN,
+         IRComponents::WidgetKind::IMAGE}
     );
     widgetRenderSystems.insert(
         std::next(widgetRenderSystems.begin()),

@@ -94,10 +94,10 @@ inputSystems(const IRSystem::System<IRSystem::SETTINGS_MENU>::Params &params = {
     systems.splice(
         systems.end(),
         IRPrefab::Widget::inputSystems(
-            {IRComponents::WidgetKind::BUTTON,
-             IRComponents::WidgetKind::CHECKBOX,
+            {IRComponents::WidgetKind::CHECKBOX,
              IRComponents::WidgetKind::DROPDOWN,
-             IRComponents::WidgetKind::SLIDER}
+             IRComponents::WidgetKind::SLIDER,
+             IRComponents::WidgetKind::BUTTON}
         )
     );
     systems.push_back(IRSystem::System<IRSystem::SETTINGS_MENU>::create(params));

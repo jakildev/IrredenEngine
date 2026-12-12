@@ -13,14 +13,14 @@ using Names = std::vector<IRSystem::SystemName>;
 Names inputNames(std::initializer_list<Kind> kinds) {
     return IRPrefab::Widget::detail::selectedSystemNames(
         kinds,
-        IRPrefab::Widget::detail::kInputSystemSpecs
+        IRPrefab::Widget::detail::SuiteEvent::INPUT
     );
 }
 
 Names renderNames(std::initializer_list<Kind> kinds) {
     return IRPrefab::Widget::detail::selectedSystemNames(
         kinds,
-        IRPrefab::Widget::detail::kRenderSystemSpecs
+        IRPrefab::Widget::detail::SuiteEvent::RENDER
     );
 }
 
@@ -126,24 +126,24 @@ TEST(WidgetSuiteTest, EachKindSelectsItsRenderSystems) {
     );
 }
 
-TEST(WidgetSuiteTest, CombinedKindsUseCanonicalOrderWithoutDuplicates) {
+TEST(WidgetSuiteTest, CombinedKindsFollowRequestedOrderWithoutDuplicates) {
     EXPECT_EQ(
         inputNames({Kind::DROPDOWN, Kind::SLIDER, Kind::CHECKBOX, Kind::SLIDER, Kind::BUTTON}),
         Names(
             {IRSystem::WIDGET_INPUT,
+             IRSystem::WIDGET_APPLY_DROPDOWN,
              IRSystem::WIDGET_APPLY_SLIDER,
-             IRSystem::WIDGET_APPLY_CHECKBOX,
-             IRSystem::WIDGET_APPLY_DROPDOWN}
+             IRSystem::WIDGET_APPLY_CHECKBOX}
         )
     );
     EXPECT_EQ(
         renderNames({Kind::DROPDOWN, Kind::IMAGE, Kind::PANEL, Kind::BUTTON}),
         Names(
             {IRSystem::TEXT_TO_TRIXEL,
-             IRSystem::WIDGET_RENDER_PANEL,
+             IRSystem::WIDGET_RENDER_DROPDOWN,
              IRSystem::WIDGET_RENDER_IMAGE,
-             IRSystem::WIDGET_RENDER_BUTTON,
-             IRSystem::WIDGET_RENDER_DROPDOWN}
+             IRSystem::WIDGET_RENDER_PANEL,
+             IRSystem::WIDGET_RENDER_BUTTON}
         )
     );
 }

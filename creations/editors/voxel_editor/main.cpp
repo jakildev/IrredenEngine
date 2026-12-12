@@ -10429,13 +10429,13 @@ void initSystems() {
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
     };
     auto widgetInputSystems = IRPrefab::Widget::inputSystems(
-        {IRComponents::WidgetKind::BUTTON,
-         IRComponents::WidgetKind::SLIDER,
-         IRComponents::WidgetKind::CHECKBOX,
+        {IRComponents::WidgetKind::SLIDER,
          IRComponents::WidgetKind::LIST,
          IRComponents::WidgetKind::DROPDOWN,
          IRComponents::WidgetKind::TEXT_INPUT,
          IRComponents::WidgetKind::NUMBER_FIELD,
+         IRComponents::WidgetKind::CHECKBOX,
+         IRComponents::WidgetKind::BUTTON,
          IRComponents::WidgetKind::COLOR_SWATCH}
     );
     widgetInputSystems.insert(

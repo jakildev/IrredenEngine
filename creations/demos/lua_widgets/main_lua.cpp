@@ -98,13 +98,13 @@ void initSystems() {
     inputPipeline.splice(
         inputPipeline.end(),
         IRPrefab::Widget::inputSystems(
-            {IRComponents::WidgetKind::BUTTON,
+            {IRComponents::WidgetKind::LIST,
              IRComponents::WidgetKind::SLIDER,
              IRComponents::WidgetKind::CHECKBOX,
-             IRComponents::WidgetKind::LIST,
              IRComponents::WidgetKind::DROPDOWN,
              IRComponents::WidgetKind::RADIO,
-             IRComponents::WidgetKind::NUMBER_FIELD}
+             IRComponents::WidgetKind::NUMBER_FIELD,
+             IRComponents::WidgetKind::BUTTON}
         )
     );
     inputPipeline.insert(
@@ -136,10 +136,10 @@ void initSystems() {
          IRComponents::WidgetKind::BUTTON,
          IRComponents::WidgetKind::SLIDER,
          IRComponents::WidgetKind::CHECKBOX,
-         IRComponents::WidgetKind::LIST,
-         IRComponents::WidgetKind::DROPDOWN,
          IRComponents::WidgetKind::RADIO,
-         IRComponents::WidgetKind::NUMBER_FIELD}
+         IRComponents::WidgetKind::NUMBER_FIELD,
+         IRComponents::WidgetKind::LIST,
+         IRComponents::WidgetKind::DROPDOWN}
     );
     const IRSystem::SystemId dropdownRenderSystem = widgetRenderSystems.back();
     widgetRenderSystems.pop_back();
