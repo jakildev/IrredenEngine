@@ -137,15 +137,6 @@ inline std::string statusText() {
     return system == nullptr ? std::string{} : system->status_;
 }
 
-/// The layout the window builds at the creation's configured origin.
-inline std::optional<Layout> builtLayout() {
-    const auto *system = systemOrNull();
-    if (system == nullptr || !system->built_) {
-        return std::nullopt;
-    }
-    return system->layout_;
-}
-
 } // namespace IRPrefab::ActionsWindow
 
 #endif /* IR_PREFAB_ACTIONS_WINDOW_H */

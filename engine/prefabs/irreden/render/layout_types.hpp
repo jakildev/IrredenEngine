@@ -9,7 +9,7 @@
 
 namespace IRPrefab::Layout {
 
-enum class SizeMode { FIXED_PX, FRACTION, CONTENT };
+enum class SizeMode { FIXED_PX, FRACTION };
 
 struct SizeSpec {
     SizeMode mode_ = SizeMode::FRACTION;
