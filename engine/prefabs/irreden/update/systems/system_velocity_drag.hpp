@@ -4,6 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/math/easing_functions.hpp>
+#include <irreden/math/random.hpp>
 #include <irreden/ir_time.hpp>
 
 #include <irreden/update/components/component_velocity_3d.hpp>

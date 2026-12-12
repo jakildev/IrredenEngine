@@ -3,6 +3,7 @@
 
 #include <irreden/ir_command.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/random.hpp>
 #include <irreden/ir_system.hpp>
 
 #include <irreden/common/components/component_locked.hpp>

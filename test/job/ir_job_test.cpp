@@ -3,6 +3,7 @@
 #include <irreden/ir_job.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/job/job_manager.hpp>
+#include <irreden/math/random.hpp>
 
 #include <atomic>
 #include <mutex>
