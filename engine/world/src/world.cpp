@@ -164,6 +164,9 @@ World::World(
     IRRender::device()->setMaxFramesInFlight(
         static_cast<uint32_t>(IRMath::max(m_worldConfig["max_frames_in_flight"].get_integer(), 0))
     );
+    IRRender::device()->setOverlapCpuBoundFrames(
+        m_worldConfig["metal_cpu_bound_overlap"].get_boolean()
+    );
     m_renderer.setPresentedPickPreviousCompletedFault(
         m_worldConfig["presented_pick_previous_completed_test_fault"].get_boolean()
     );

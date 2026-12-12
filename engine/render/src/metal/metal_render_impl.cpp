@@ -377,6 +377,7 @@ class MetalRenderDevice final : public RenderDevice {
         m_submitToEndSeconds = 0.0;
         m_cpuStartSeconds = 0.0;
         m_longCpuLead = false;
+        m_cpuBound = false;
         m_shortLeadAdjustmentSeconds = 0.0;
         initializeMetalRuntime(device, layer);
         bindMetalDefaultRenderTarget();
@@ -511,6 +512,10 @@ class MetalRenderDevice final : public RenderDevice {
         );
     }
 
+    void setOverlapCpuBoundFrames(bool overlap) override {
+        m_overlapCpuBoundFrames = overlap;
+    }
+
     void prepareCpuFrame(bool overlap) override {
         m_overlap = overlap;
         if (!overlap) {
@@ -580,7 +585,7 @@ class MetalRenderDevice final : public RenderDevice {
 
     void prepareInput() override {
         if (!m_overlap || m_longCpuLead || m_submittedFrame == nullptr ||
-            m_submitToEndSeconds <= 0.0) {
+            m_submitToEndSeconds <= 0.0 || (m_overlapCpuBoundFrames && m_cpuBound)) {
             return;
         }
         const double deadline = m_submitSeconds + m_submitToEndSeconds - kShortInputLeadSeconds;
@@ -621,8 +626,10 @@ class MetalRenderDevice final : public RenderDevice {
         setMetalCommandBuffer(nullptr);
         // A CPU-bound frame keeps the serialized cadence: otherwise more frames
         // reuse the preceding fixed update's input poll and input latency rises.
-        const bool cpuBound = m_submitToEndSeconds > 0.0 && m_cpuSeconds >= m_submitToEndSeconds;
-        if (!m_overlap || cpuBound) {
+        // prepareInput() reads the same classification, so both hooks treat
+        // the frame alike.
+        m_cpuBound = m_submitToEndSeconds > 0.0 && m_cpuSeconds >= m_submitToEndSeconds;
+        if (!m_overlap || (m_cpuBound && !m_overlapCpuBoundFrames)) {
             collectSubmittedFrame(true);
         } else {
             setMetalCommandBuffer(metalCommandQueue()->commandBuffer());
@@ -1544,6 +1551,8 @@ class MetalRenderDevice final : public RenderDevice {
     bool m_overlap = false;
     bool m_timingStarted = false;
     bool m_longCpuLead = false;
+    bool m_cpuBound = false;
+    bool m_overlapCpuBoundFrames = false;
     double m_shortLeadAdjustmentSeconds = 0.0;
     double m_submitSeconds = 0.0;
     double m_cpuStartSeconds = 0.0;

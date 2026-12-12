@@ -58,7 +58,11 @@ updates per rendered frame and made more renders reuse the preceding update's
 input poll. In five guarded pairs that increased mean input latency by 1.638 ms,
 outside the 0.140 ms bound. The CPU-bound fallback preserves the serialized
 cadence; overlap targets frames whose GPU half is longer. Its measurements
-must still pass the same latency gate.
+must still pass the same latency gate. The measurement-only
+`WorldConfig::metal_cpu_bound_overlap` (default false, set only by perf
+presets) skips that fallback's waits in both `present()` and `prepareInput()`
+under the same CPU-bound classification, so a preset arm can measure
+CPU-bound frames kept overlapped.
 
 The frame-time series includes this delay. The input probe's CPU interval
 starts after it, and its GPU interval ends at the command buffer's GPU end,
