@@ -10,7 +10,7 @@
 #include <irreden/ir_platform.hpp>
 
 #include <irreden/common/components/component_tags_all.hpp>
-#include <irreden/render/components/component_camera_position_2d_iso.hpp>
+#include <irreden/common/components/component_position_2d.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
 #include <irreden/voxel/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>

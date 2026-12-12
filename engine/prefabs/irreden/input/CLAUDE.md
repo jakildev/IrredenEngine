@@ -112,7 +112,7 @@ and falls through to the next priority tier.
 ## Gotchas
 
 - **Hover tests need cached camera state.** `HITBOX_MOUSE_TEST`'s
-  `beginTick` caches `C_CameraPosition2DIso + C_ZoomLevel`. Moving
+  `beginTick` caches `IRRender::getEffectiveCameraIso()` and `C_ZoomLevel`. Moving
   the camera inside the same tick with a separate system can desync
   the hover test by one frame.
 - **Mouse scroll is ephemeral by design.** The GLFW scroll callback
