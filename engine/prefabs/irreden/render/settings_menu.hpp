@@ -9,8 +9,7 @@
 //   // initSystems() — INPUT, after the creation's own input systems:
 //   inputPipeline.splice(inputPipeline.end(), IRPrefab::SettingsMenu::inputSystems());
 //
-//   // initSystems() — RENDER, after TEXT_TO_TRIXEL, before the composite:
-//   renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+//   // initSystems() — RENDER, before the composite:
 //   renderPipeline.splice(renderPipeline.end(), IRPrefab::SettingsMenu::renderSystems());
 //   renderPipeline.push_back(IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>());
 //
@@ -42,6 +41,7 @@
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/text_metrics.hpp>
+#include <irreden/render/widgets.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/systems/system_settings_menu.hpp>
 #include <irreden/render/systems/system_widget_apply_checkbox.hpp>
@@ -72,10 +72,8 @@ inline constexpr int kDefaultToggleButton = IRInput::KeyMouseButtons::kKeyButton
 // the cursor state it produces. Every creation that takes keyboard input
 // already registers it.
 //
-// The widget chain is ordered hover-test → state machine → per-kind apply →
-// menu poll, matching `ui_widgets`. Only the three widget kinds the menu
-// actually spawns get an apply system; a creation that wants the rest adds
-// them itself. `SETTINGS_MENU` runs last so it polls state this frame's
+// The widget chain is ordered hover-test → shared per-kind suite → menu poll.
+// `SETTINGS_MENU` runs last so it polls state this frame's
 // clicks already produced rather than last frame's.
 //
 // Like `HelpOverlay::systems()`, this deliberately does not auto-detect what
@@ -90,35 +88,34 @@ inline constexpr int kDefaultToggleButton = IRInput::KeyMouseButtons::kKeyButton
 // on its own instead of splicing this list.
 inline std::list<IRSystem::SystemId>
 inputSystems(const IRSystem::System<IRSystem::SETTINGS_MENU>::Params &params = {}) {
-    return {
+    std::list<IRSystem::SystemId> systems = {
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-        IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-        IRSystem::createSystem<IRSystem::WIDGET_APPLY_CHECKBOX>(),
-        IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>(),
-        IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>(),
-        IRSystem::System<IRSystem::SETTINGS_MENU>::create(params),
     };
+    systems.splice(
+        systems.end(),
+        IRPrefab::Widget::inputSystems(
+            {IRComponents::WidgetKind::BUTTON,
+             IRComponents::WidgetKind::CHECKBOX,
+             IRComponents::WidgetKind::DROPDOWN,
+             IRComponents::WidgetKind::SLIDER}
+        )
+    );
+    systems.push_back(IRSystem::System<IRSystem::SETTINGS_MENU>::create(params));
+    return systems;
 }
 
 // Splice-ready RENDER-pipeline systems for the menu's widgets.
 //
-// **Precondition: `TEXT_TO_TRIXEL` must already be in this creation's RENDER
-// pipeline, ahead of where this list is spliced** — it clears the GUI canvas
-// and owns the shared text GPU resources every widget renderer's label path
-// reuses. Same contract, and same rationale for not probing, as
-// `HelpOverlay::systems()`.
-//
-// Dropdown renders last so its expanded item panel paints over the rows below
-// it — painter order is the only depth the GUI canvas has.
+// The shared suite owns TEXT_TO_TRIXEL and the dropdown-last painter order.
 inline std::list<IRSystem::SystemId> renderSystems() {
-    return {
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_CHECKBOX>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_SLIDER>(),
-        IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>(),
-    };
+    return IRPrefab::Widget::renderSystems(
+        {IRComponents::WidgetKind::PANEL,
+         IRComponents::WidgetKind::LABEL,
+         IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::CHECKBOX,
+         IRComponents::WidgetKind::SLIDER,
+         IRComponents::WidgetKind::DROPDOWN}
+    );
 }
 
 // Binds the menu toggle to @p button (Escape by default). Registers through
