@@ -1372,6 +1372,36 @@ while True:
         self.assertGreaterEqual(elapsed, 3)
         self.assertIn("lock granted after 2s; run clock started", output)
 
+    def test_detached_descendant_holding_stdout_does_not_block_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_path = Path(tmp) / "descendant.pid"
+            script = """
+import subprocess, sys
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(300)"],
+    start_new_session=True)
+open(sys.argv[1], "w").write(str(child.pid))
+print("parent exited", flush=True)
+"""
+            started = time.monotonic()
+            try:
+                with patch.dict(os.environ, {"IR_RUN_KILL_GRACE": "1"}), \
+                        redirect_stdout(io.StringIO()):
+                    returncode, output, fired = _rv._run_pass_process(
+                        [sys.executable, "-c", script, str(pid_path)],
+                        cwd=Path(tmp), backstop=10, pass_label="held-pipe")
+                elapsed = time.monotonic() - started
+                self.assertFalse(fired)
+                self.assertEqual(returncode, 0)
+                self.assertIn("parent exited", output)
+                self.assertLess(elapsed, 4)
+            finally:
+                if pid_path.exists():
+                    try:
+                        os.killpg(int(pid_path.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
 
 class ExtraPassSkipPredicate(unittest.TestCase):
     """An extra pass with no backend pixel references still runs when a gated

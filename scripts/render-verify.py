@@ -1028,12 +1028,16 @@ def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
     run_clock_started = threading.Event()
 
     def pump() -> None:
-        for line in stream or ():
-            lines.append(line)
-            if line.startswith("ir-run: ") and line.rstrip().endswith("run clock started"):
-                run_clock_started.set()
-            if line.startswith(LIVE_LINE_PREFIXES):
-                print(f"    ({pass_label}) {line.rstrip()}", flush=True)
+        try:
+            for line in stream or ():
+                lines.append(line)
+                if line.startswith("ir-run: ") and line.rstrip().endswith("run clock started"):
+                    run_clock_started.set()
+                if line.startswith(LIVE_LINE_PREFIXES):
+                    print(f"    ({pass_label}) {line.rstrip()}", flush=True)
+        finally:
+            if stream is not None:
+                stream.close()
 
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
@@ -1053,8 +1057,6 @@ def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
         raise
     # A descendant outside the process tree can hold the pipe open forever.
     reader.join(timeout=grace)
-    if stream is not None:
-        stream.close()
     return (proc.returncode if proc.returncode is not None else -signal.SIGKILL,
             "".join(lines), fired)
 
