@@ -31,15 +31,11 @@
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/components/component_name.hpp>
 #include <irreden/common/components/component_persistent.hpp>
-#include <irreden/common/components/component_player.hpp>
-#include <irreden/common/components/component_position_2d.hpp>
 #include <irreden/common/components/component_position_2d_iso.hpp>
-#include <irreden/common/components/component_position_int_2d.hpp>
 #include <irreden/common/components/component_position_int_3d.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/component_selected.hpp>
 #include <irreden/common/components/component_sim_clock.hpp>
-#include <irreden/common/components/component_size_int_2d.hpp>
 #include <irreden/common/components/component_size_int_3d.hpp>
 #include <irreden/common/components/component_size_triangles.hpp>
 #include <irreden/common/components/component_static_settings.hpp>
@@ -51,14 +47,11 @@
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/common/settings_registry.hpp>
 #include <irreden/demo/components/component_example.hpp>
-#include <irreden/input/components/component_cursor_position.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
 #include <irreden/input/components/component_hitbox_2d.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/input/components/component_key_mouse_button.hpp>
-#include <irreden/input/components/component_keyboard_key.hpp>
 #include <irreden/input/components/component_keyboard_key_status.hpp>
-#include <irreden/input/components/component_mouse_position.hpp>
 #include <irreden/input/components/component_mouse_scroll.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/render/components/component_actions_window.hpp>
@@ -264,13 +257,8 @@ IR_SAVE_OPT_OUT(IRComponents::C_CameraZoomFrameState)
 // Class C — transient per-frame events / device input
 IR_SAVE_OPT_OUT(IRComponents::C_ContactEvent)
 IR_SAVE_OPT_OUT(IRComponents::C_OverlapContactBatch)
-IR_SAVE_OPT_OUT(IRComponents::C_CursorPosition)
-IR_SAVE_OPT_OUT(IRComponents::C_MousePosition)
 IR_SAVE_OPT_OUT(IRComponents::C_MouseScroll)
-IR_SAVE_OPT_OUT(IRComponents::C_KeyboardKey)
 IR_SAVE_OPT_OUT(IRComponents::C_KeyStatus)
-IR_SAVE_OPT_OUT(IRComponents::C_KeyPressed)
-IR_SAVE_OPT_OUT(IRComponents::C_KeyReleased)
 IR_SAVE_OPT_OUT(IRComponents::C_KeyMouseButton)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessage)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessageData)
@@ -283,8 +271,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_MidiIn)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiOut)
 
 // Class D — engine/ECS-internal plumbing (archetype walk excludes these entities)
-IR_SAVE_OPT_OUT(IRComponents::C_IsNotPure)
-IR_SAVE_OPT_OUT(IRComponents::C_MarkedForDeletion)
 IR_SAVE_OPT_OUT(IRComponents::C_NoGlobalModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_GlobalModifiers)
 // Static residents (docs/design/static-residents.md). C_Settled records that
@@ -335,11 +321,8 @@ IR_SAVE_OPT_OUT(IRComponents::C_JointHierarchy)
 // Class F — plain gameplay data
 IR_SAVE_OPT_IN(IRComponents::C_LocalTransform, 1)
 IR_SAVE_OPT_IN(IRComponents::C_WorldTransform, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Position2D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Position2DIso, 1)
-IR_SAVE_OPT_IN(IRComponents::C_PositionInt2D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_PositionInt3D, 1)
-IR_SAVE_OPT_IN(IRComponents::C_SizeInt2D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SizeInt3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SizeTriangles, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Direction3D, 1)
@@ -362,8 +345,6 @@ IR_SAVE_OPT_IN(IRComponents::C_HasGravity, 1)
 IR_SAVE_OPT_IN(IRComponents::C_GotoEasing3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ReactiveReturn3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpringPlatform, 1)
-IR_SAVE_OPT_IN(IRComponents::C_WallBounce, 1)
-IR_SAVE_OPT_IN(IRComponents::C_WallDeath, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ColliderIso3DAABB, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionLayer, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionResponse, 1)
@@ -375,12 +356,10 @@ IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_HitBox2D, 2)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_HitBox2DGui, 3)
 IR_SAVE_OPT_IN(IRComponents::C_HitboxCircle, 1)
 IR_SAVE_OPT_IN(IRComponents::C_HitboxRect, 1)
-IR_SAVE_OPT_IN(IRComponents::C_ActiveHitbox, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Lifetime, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Timer, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Stopwatch, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Cycle, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Loop, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Alarm, 1)
 IR_SAVE_OPT_IN(IRComponents::C_PeriodicIdle, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SimClock, 1)
@@ -536,7 +515,6 @@ IR_SAVE_OPT_IN(IRComponents::C_VoxelSelectionHighlight, 1)
 // Version 2 appends viewClearance_; version 1 reads back through
 // SaveMigration<C_GizmoHandle> with a clearance of 0.
 IR_SAVE_OPT_IN(IRComponents::C_GizmoHandle, 2)
-IR_SAVE_OPT_IN(IRComponents::C_Player, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ControllableUnit, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Selected, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Persistent, 1)
@@ -546,7 +524,6 @@ IR_SAVE_OPT_IN(IRComponents::C_Locked, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_Static, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Name, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Example, 1)
-IR_SAVE_OPT_IN(IRComponents::C_HelpText, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpatialQueryable, 1)
 
 // C_EntityHoverDetectTag and C_PerfStatsOverlayTag are defined inline in
@@ -604,13 +581,8 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_CameraZoomFrameState,
     IRComponents::C_ContactEvent,
     IRComponents::C_OverlapContactBatch,
-    IRComponents::C_CursorPosition,
-    IRComponents::C_MousePosition,
     IRComponents::C_MouseScroll,
-    IRComponents::C_KeyboardKey,
     IRComponents::C_KeyStatus,
-    IRComponents::C_KeyPressed,
-    IRComponents::C_KeyReleased,
     IRComponents::C_KeyMouseButton,
     IRComponents::C_MidiMessage,
     IRComponents::C_MidiMessageData,
@@ -618,8 +590,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_MidiNoteSpacing,
     IRComponents::C_MidiIn,
     IRComponents::C_MidiOut,
-    IRComponents::C_IsNotPure,
-    IRComponents::C_MarkedForDeletion,
     IRComponents::C_NoGlobalModifiers,
     IRComponents::C_GlobalModifiers,
     IRComponents::C_LambdaModifiers,
@@ -634,11 +604,8 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_JointHierarchy,
     IRComponents::C_LocalTransform,
     IRComponents::C_WorldTransform,
-    IRComponents::C_Position2D,
     IRComponents::C_Position2DIso,
-    IRComponents::C_PositionInt2D,
     IRComponents::C_PositionInt3D,
-    IRComponents::C_SizeInt2D,
     IRComponents::C_SizeInt3D,
     IRComponents::C_SizeTriangles,
     IRComponents::C_Direction3D,
@@ -657,8 +624,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_GotoEasing3D,
     IRComponents::C_ReactiveReturn3D,
     IRComponents::C_SpringPlatform,
-    IRComponents::C_WallBounce,
-    IRComponents::C_WallDeath,
     IRComponents::C_ColliderIso3DAABB,
     IRComponents::C_CollisionLayer,
     IRComponents::C_CollisionResponse,
@@ -666,12 +631,10 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_HitBox2DGui,
     IRComponents::C_HitboxCircle,
     IRComponents::C_HitboxRect,
-    IRComponents::C_ActiveHitbox,
     IRComponents::C_Lifetime,
     IRComponents::C_Timer,
     IRComponents::C_Stopwatch,
     IRComponents::C_Cycle,
-    IRComponents::C_Loop,
     IRComponents::C_Alarm,
     IRComponents::C_PeriodicIdle,
     IRComponents::C_SimClock,
@@ -764,7 +727,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_VoxelSelection,
     IRComponents::C_VoxelSelectionHighlight,
     IRComponents::C_GizmoHandle,
-    IRComponents::C_Player,
     IRComponents::C_ControllableUnit,
     IRComponents::C_Selected,
     IRComponents::C_Persistent,
@@ -775,7 +737,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_StaticState,
     IRComponents::C_Name,
     IRComponents::C_Example,
-    IRComponents::C_HelpText,
     IRComponents::C_SpatialQueryable,
     IRSystem::C_EntityHoverDetectTag,
     IRSystem::C_PerfStatsOverlayTag,

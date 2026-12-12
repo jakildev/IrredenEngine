@@ -189,7 +189,6 @@ Face assignment and per-face trixel placement happen in
 | `C_WorldTransform` | SQT     | Resolved world transform used by consumers   |
 | `C_PositionInt3D`  | `ivec3` | Integer cell / grid position                 |
 | `C_Position2DIso`  | `vec2`  | 2D isometric grid position                   |
-| `C_Position2D`     | `vec2`  | 2D screen / game-resolution position         |
 
 `createEntity` attaches the transform pair. Per-frame additive offsets travel
 through the modifier fields `TRANSFORM_TRANSLATION` and `TRANSFORM_SCALE`;
