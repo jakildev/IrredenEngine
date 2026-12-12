@@ -130,6 +130,7 @@ jobs:
               - 'scripts/cpp_portability_traps.json'
               - 'scripts/lint_comment_refs.py'
               - 'scripts/lint_cpp_portability.py'
+              - 'scripts/macos_dock_smoke.py'
               - 'scripts/ratchet_against.py'
               - 'scripts/package-smoke.py'
               - 'scripts/perf/cross_axis_contact_ao_timing.py'
