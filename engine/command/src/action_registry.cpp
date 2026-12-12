@@ -622,6 +622,16 @@ BindResult ActionRegistry::restoreDefaults(std::string_view id) {
     return {};
 }
 
+void ActionRegistry::restoreAllDefaults() {
+    m_overrides.clear();
+    for (std::size_t index = 0; index < m_actions.size(); ++index) {
+        m_actions[index].chords_ = m_actions[index].spec_.defaultChords_;
+        syncRows(index);
+    }
+    publish();
+    notifyChanged();
+}
+
 void ActionRegistry::setOverrides(ActionOverrides overrides) {
     m_overrides.clear();
     for (auto &[id, chords] : overrides) {
