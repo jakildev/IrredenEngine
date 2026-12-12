@@ -11,6 +11,8 @@
 
 #if defined(IR_GRAPHICS_METAL)
 
+#include "common/headless_gpu.hpp"
+
 #include <irreden/render/buffer.hpp>
 #include <irreden/render/framebuffer.hpp>
 #include <irreden/render/ir_render_enums.hpp>
@@ -118,14 +120,14 @@ TEST(MetalPipelineKey, EachFieldDistinguishesTheKey) {
     EXPECT_EQ(distinct.size(), variants.size());
 }
 
-class MetalPipelineKeyCacheTest : public ::testing::Test {
+class MetalPipelineKeyCacheTest : public IRTest::HeadlessMetalTest {
   protected:
     static constexpr int kTargetDim = 4;
 
     void SetUp() override {
-        m_device = IRRender::bootstrapHeadlessRenderDevice();
-        if (m_device == nullptr) {
-            GTEST_SKIP() << "No Metal device available — headless host without a GPU.";
+        IRTest::HeadlessMetalTest::SetUp();
+        if (device_ == nullptr) {
+            return;
         }
         const std::string vertPath =
             std::string(IR_TEST_RENDER_SHADER_DIR) + "/v_framebuffer_to_screen.glsl";
@@ -155,41 +157,35 @@ class MetalPipelineKeyCacheTest : public ::testing::Test {
         m_target->bind();
         m_program->use();
         m_source->bind(0);
-        m_device->setDepthTest(false);
-        m_device->setDepthWrite(false);
+        device_->setDepthTest(false);
+        device_->setDepthWrite(false);
     }
 
     void TearDown() override {
-        if (m_device == nullptr) {
+        if (device_ == nullptr) {
             return;
         }
-        m_device->setDepthTest(true);
-        m_device->setDepthWrite(true);
+        device_->setDepthTest(true);
+        device_->setDepthWrite(true);
         IRRender::setActiveMetalPipeline(nullptr);
         IRRender::bindMetalDefaultRenderTarget();
         m_quadVertices.reset();
         m_source.reset();
         m_target.reset();
         m_program.reset();
-        MTL::Device *rawDevice = IRRender::metalDevice();
-        IRRender::shutdownMetalRuntime();
-        if (rawDevice != nullptr) {
-            rawDevice->release();
-        }
-        m_device = nullptr;
+        IRTest::HeadlessMetalTest::TearDown();
     }
 
     void drawWith(const IRRender::VertexLayout &layout) {
         layout.bind();
-        m_device->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
-        m_device->finish();
+        device_->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
+        device_->finish();
     }
 
     std::size_t cachedStateCount() const {
         return IRRender::activeMetalPipeline()->renderPipelineStateCount();
     }
 
-    IRRender::RenderDevice *m_device = nullptr;
     std::unique_ptr<IRRender::ShaderProgram> m_program;
     std::unique_ptr<IRRender::Framebuffer> m_target;
     std::unique_ptr<IRRender::Texture2D> m_source;
@@ -237,9 +233,9 @@ TEST_F(MetalPipelineKeyCacheTest, EachBlendSettingHasItsOwnState) {
     const VertexLayout quad{m_quadVertices.get(), nullptr, 2, kAttrList2Float2};
 
     drawWith(quad);
-    m_device->enableBlending();
+    device_->enableBlending();
     drawWith(quad);
-    m_device->disableBlending();
+    device_->disableBlending();
     drawWith(quad);
 
     EXPECT_EQ(cachedStateCount(), 2u);
