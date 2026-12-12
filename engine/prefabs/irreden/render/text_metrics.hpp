@@ -10,6 +10,7 @@
 // device pixels and reported as the whole texels that contain it.
 
 #include <irreden/ir_math.hpp>
+#include <irreden/render/lattice_line_break.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/font_data.hpp>
 #include <irreden/render/native_text_layout.hpp>
@@ -42,7 +43,9 @@ struct TextSpec {
     IRRender::TextSize size_ = IRRender::TextSize::LARGE;
     // Whole-texel upscale of every glyph cell.
     int fontSize_ = 1;
-    // A line breaks before it would pass this many texels; <= 0 never wraps.
+    // A line breaks before it would pass this many texels; 0 never wraps. A
+    // negative wrap is the drawing canvas's right edge: drawing resolves it,
+    // while measure / caretOffset have no canvas and report the run unwrapped.
     int wrapWidth_ = 0;
     IRRender::FontId font_ = IRRender::kInvalidFontId;
     int sizePx_ = 12;
@@ -105,56 +108,10 @@ constexpr ScaledMetrics scaledMetrics(const TextSpec &spec) {
     };
 }
 
-struct LayoutCursor {
-    int x_ = 0;
-    int widestLine_ = 0;
-    int lineCount_ = 1;
-
-    void breakLine() {
-        widestLine_ = IRMath::max(widestLine_, x_);
-        x_ = 0;
-        ++lineCount_;
-    }
-};
-
-// Advance of the word that starts at byte `first`, up to the next space or newline.
-inline int wordAdvance(std::string_view text, std::size_t first, int stepX) {
-    int width = 0;
-    for (std::size_t i = first; i < text.size() && text[i] != ' ' && text[i] != '\n'; ++i) {
-        width += stepX;
-    }
-    return width;
-}
-
-// Whether a drawn glyph `c` starts a new line because its cell would cross the wrap.
-inline bool
-glyphWrapsBefore(const LayoutCursor &cursor, char c, const ScaledMetrics &metrics, int wrap) {
-    return wrap > 0 && c != ' ' && c != '\n' && cursor.x_ + metrics.width_ > wrap;
-}
-
-// Moves `cursor` past byte `i`. A space that would push the next word over
-// the wrap ends the line and is not drawn.
-inline void advancePast(
-    LayoutCursor &cursor,
-    std::string_view text,
-    std::size_t i,
-    const ScaledMetrics &metrics,
-    int wrap
-) {
-    const char c = text[i];
-    if (c == '\n') {
-        cursor.breakLine();
-        return;
-    }
-    if (wrap > 0 && c == ' ' &&
-        cursor.x_ + metrics.stepX_ + wordAdvance(text, i + 1, metrics.stepX_) > wrap) {
-        cursor.breakLine();
-        return;
-    }
-    if (glyphWrapsBefore(cursor, c, metrics, wrap)) {
-        cursor.breakLine();
-    }
-    cursor.x_ += metrics.stepX_;
+// The line limit of a measured run: measuring has no canvas to resolve a
+// negative wrap against, so only a positive one wraps.
+constexpr int measuredLineLimit(const TextSpec &spec) {
+    return spec.wrapWidth_ > 0 ? spec.wrapWidth_ : IRRender::kNoLineLimit;
 }
 
 } // namespace detail
@@ -175,17 +132,20 @@ inline TextExtent measure(std::string_view text, const TextSpec &spec) {
         };
     }
     const detail::ScaledMetrics metrics = detail::scaledMetrics(spec);
-    detail::LayoutCursor cursor;
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        detail::advancePast(cursor, text, i, metrics, spec.wrapWidth_);
-    }
-    const int widest = IRMath::max(cursor.widestLine_, cursor.x_);
+    const IRRender::LatticeLineCursor lines = IRRender::layOutLatticeLines(
+        text,
+        text.size(),
+        metrics.width_,
+        metrics.stepX_,
+        detail::measuredLineLimit(spec)
+    );
+    const int widest = IRMath::max(lines.widestLine_, lines.x_);
     return {
         IRMath::ivec2(
             widest > 0 ? widest - metrics.spacingX_ : 0,
-            cursor.lineCount_ * metrics.stepY_ - metrics.spacingY_
+            lines.lineCount_ * metrics.stepY_ - metrics.spacingY_
         ),
-        cursor.lineCount_
+        lines.lineCount_
     };
 }
 
@@ -205,16 +165,16 @@ inline int caretOffset(std::string_view text, std::size_t byteIndex, const TextS
         );
     }
     const detail::ScaledMetrics metrics = detail::scaledMetrics(spec);
+    const int lineLimit = detail::measuredLineLimit(spec);
     const std::size_t stop = IRMath::min(byteIndex, text.size());
-    detail::LayoutCursor cursor;
-    for (std::size_t i = 0; i < stop; ++i) {
-        detail::advancePast(cursor, text, i, metrics, spec.wrapWidth_);
-    }
+    const IRRender::LatticeLineCursor lines =
+        IRRender::layOutLatticeLines(text, stop, metrics.width_, metrics.stepX_, lineLimit);
     if (stop < text.size() &&
-        detail::glyphWrapsBefore(cursor, text[stop], metrics, spec.wrapWidth_)) {
+        IRRender::lineBreakAt(text, stop, lines.x_, metrics.width_, metrics.stepX_, lineLimit) ==
+            IRRender::LineBreak::BEFORE) {
         return 0;
     }
-    return cursor.x_;
+    return lines.x_;
 }
 
 // Distance between the tops of consecutive lines.

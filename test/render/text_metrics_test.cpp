@@ -16,7 +16,10 @@ using IRRender::TextSize;
 
 constexpr TextSize kSizes[] = {TextSize::LARGE, TextSize::SMALL};
 constexpr int kFontSizes[] = {1, 2};
-constexpr int kWrapWidths[] = {0, 40, 70, 130};
+// A wrap of -1 draws to the canvas's right edge and measures unwrapped. At
+// kParityNeutralCanvas every text below fits on one canvas line, so -1 lays
+// out and measures exactly like 0.
+constexpr int kWrapWidths[] = {0, -1, 40, 70, 130};
 
 constexpr std::string_view kTexts[] = {
     "HELLO WORLD",
@@ -49,25 +52,37 @@ std::vector<IRRender::GlyphDrawCommand> layOut(std::string_view text, const Text
     return commands;
 }
 
-TEST(TextMetrics, MeasureEqualsTheLegacyMeasurementForBothGlyphSets) {
-    for (const TextSize size : kSizes) {
-        for (const int fontSize : kFontSizes) {
-            for (const int wrap : kWrapWidths) {
-                for (const std::string_view text : kTexts) {
-                    const TextSpec spec{size, fontSize, wrap};
-                    const IRPrefab::Text::TextExtent extent = IRPrefab::Text::measure(text, spec);
-                    // A wrap of W texels at an integer scale f breaks where
-                    // the unscaled layout breaks at floor(W / f).
-                    const IRMath::ivec2 legacy =
-                        IRRender::measureText(std::string(text), wrap / fontSize, size) * fontSize;
-                    EXPECT_EQ(extent.size_, legacy)
-                        << '"' << text << "\" size " << static_cast<int>(size) << " font "
-                        << fontSize << " wrap " << wrap;
-                    EXPECT_GT(extent.size_.x, 0);
-                    EXPECT_GT(extent.size_.y, 0);
-                }
-            }
-        }
+struct MeasurePin {
+    std::string_view text_;
+    TextSize size_;
+    int fontSize_;
+    int wrapWidth_;
+    IRMath::ivec2 extent_;
+    int lineCount_;
+};
+
+// Where the lattice layout breaks lines, as literals: measure and draw share
+// one break step, so agreement between them cannot catch a moved break.
+constexpr MeasurePin kMeasurePins[] = {
+    {"HELLO WORLD", TextSize::LARGE, 1, 0, {86, 11}, 1},
+    {"HELLO WORLD", TextSize::LARGE, 1, 40, {38, 25}, 2},
+    {"THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG", TextSize::SMALL, 1, 70, {58, 47}, 5},
+    {"ABCDEFGHIJKLMNOPQRSTUVWXYZ", TextSize::SMALL, 2, 130, {128, 54}, 3},
+    {"WRAP AT SPACES\nAND AT NEWLINES TOO", TextSize::LARGE, 2, 130, {124, 134}, 5},
+    {"  LEADING AND TRAILING  ", TextSize::SMALL, 2, 40, {32, 174}, 9},
+    {"AB\nCDEF\n\nG", TextSize::LARGE, 2, 0, {60, 106}, 4},
+    // A glyph wider than the wrap breaks even at a line's start, opening an empty line.
+    {"AB", TextSize::LARGE, 1, 3, {6, 39}, 3},
+};
+
+TEST(TextMetrics, MeasureMatchesThePinnedLineBreaks) {
+    for (const MeasurePin &pin : kMeasurePins) {
+        const IRPrefab::Text::TextExtent extent =
+            IRPrefab::Text::measure(pin.text_, {pin.size_, pin.fontSize_, pin.wrapWidth_});
+        EXPECT_EQ(extent.size_, pin.extent_)
+            << '"' << pin.text_ << "\" size " << static_cast<int>(pin.size_) << " font "
+            << pin.fontSize_ << " wrap " << pin.wrapWidth_;
+        EXPECT_EQ(extent.lineCount_, pin.lineCount_) << '"' << pin.text_ << '"';
     }
 }
 
@@ -107,6 +122,88 @@ TEST(TextMetrics, MeasureEqualsTheGlyphCommandsTheBatchLaysOut) {
         }
     }
     EXPECT_GT(wrappedRuns, 0) << "no case exercised word wrap";
+}
+
+std::vector<IRMath::ivec2>
+drawnPositions(std::string_view text, IRMath::ivec2 origin, IRMath::ivec2 canvas, int wrapWidth) {
+    std::vector<IRRender::GlyphDrawCommand> commands;
+    IRPrefab::GuiText::expandTextToCommands(
+        commands,
+        text,
+        origin,
+        canvas,
+        IRMath::Color{255, 255, 255, 255},
+        wrapWidth,
+        IRComponents::TextAlignH::LEFT,
+        IRComponents::TextAlignV::TOP,
+        0,
+        0,
+        1,
+        TextSize::LARGE
+    );
+    std::vector<IRMath::ivec2> positions;
+    for (const IRRender::GlyphDrawCommand &cmd : commands) {
+        positions.push_back(IRRender::unpackGlyphPosition(cmd.positionPacked));
+    }
+    return positions;
+}
+
+// A negative wrap draws as a wrap at the canvas's right edge, measured from
+// the run's origin; measuring has no canvas, so it reports the run unwrapped.
+TEST(TextMetrics, NegativeWrapDrawsToTheCanvasEdgeAndMeasuresUnwrapped) {
+    constexpr IRMath::ivec2 kNarrowCanvas{100, 1024};
+    constexpr IRMath::ivec2 kOrigin{10, 0};
+    ASSERT_EQ(IRRender::parityAlignedPosition(kOrigin, kNarrowCanvas), kOrigin);
+    for (const std::string_view text : kTexts) {
+        const std::vector<IRMath::ivec2> edge = drawnPositions(text, kOrigin, kNarrowCanvas, -1);
+        EXPECT_EQ(edge, drawnPositions(text, kOrigin, kNarrowCanvas, kNarrowCanvas.x - kOrigin.x))
+            << '"' << text << '"';
+        for (const TextSize size : kSizes) {
+            for (const int fontSize : kFontSizes) {
+                EXPECT_EQ(
+                    IRPrefab::Text::measure(text, {size, fontSize, -1}).size_,
+                    IRPrefab::Text::measure(text, {size, fontSize, 0}).size_
+                ) << '"'
+                  << text << '"';
+            }
+        }
+    }
+    const std::vector<IRMath::ivec2> wrapped =
+        drawnPositions("ABCDEFGHIJKLMNOPQRSTUVWXYZ", kOrigin, kNarrowCanvas, -1);
+    EXPECT_TRUE(std::any_of(wrapped.begin(), wrapped.end(), [&](IRMath::ivec2 p) {
+        return p.y > kOrigin.y && p.x == kOrigin.x;
+    })) << "the run never wrapped at the canvas edge";
+    for (const IRMath::ivec2 p : wrapped) {
+        EXPECT_LE(p.x + IRRender::kGlyphWidth, kNarrowCanvas.x);
+    }
+}
+
+// A wrap is measured from the run's origin, so a run starting left of the
+// canvas breaks where it would at the canvas's left edge.
+TEST(TextMetrics, ARunStartingLeftOfTheCanvasWrapsWhereItMeasures) {
+    constexpr int kWrap = 40;
+    constexpr IRMath::ivec2 kOffCanvas{-2 * kWrap, 0};
+    ASSERT_EQ(IRRender::parityAlignedPosition(kOffCanvas, kParityNeutralCanvas), kOffCanvas);
+    for (const std::string_view text : kTexts) {
+        // A command packs each coordinate into 16 bits, so compare packed positions.
+        std::vector<IRMath::ivec2> shifted =
+            drawnPositions(text, IRMath::ivec2(0), kParityNeutralCanvas, kWrap);
+        for (IRMath::ivec2 &p : shifted) {
+            p = IRRender::unpackGlyphPosition(IRRender::packGlyphPosition(p + kOffCanvas));
+        }
+        EXPECT_EQ(drawnPositions(text, kOffCanvas, kParityNeutralCanvas, kWrap), shifted)
+            << '"' << text << '"';
+    }
+    const std::string_view kWrapped = "HELLO WORLD";
+    const std::vector<IRMath::ivec2> drawn =
+        drawnPositions(kWrapped, kOffCanvas, kParityNeutralCanvas, kWrap);
+    ASSERT_FALSE(drawn.empty());
+    const int stepY = IRPrefab::Text::lineHeight({TextSize::LARGE, 1, kWrap});
+    EXPECT_EQ(
+        (drawn.back().y - kOffCanvas.y) / stepY + 1,
+        IRPrefab::Text::measure(kWrapped, {TextSize::LARGE, 1, kWrap}).lineCount_
+    );
+    EXPECT_GT(drawn.back().y, kOffCanvas.y) << "the run never wrapped";
 }
 
 TEST(TextMetrics, CaretOffsetEqualsTheLegacyCharacterArithmetic) {
