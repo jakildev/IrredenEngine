@@ -1,21 +1,28 @@
 #include <gtest/gtest.h>
 
+#include <irreden/video/auto_screenshot.hpp>
 #include <irreden/video/ir_video_types.hpp>
 
+#include <cstdio>
+#include <cstdlib>
 #include <initializer_list>
 #include <string_view>
 
 // The check IREngine::gameLoop() runs before its first frame: every requested
-// --auto-* verb needs its own declared handler. Only the pure reducer and the
-// flag-list formatter are exercised here; the declared-handler set is sticky
-// process state, so latching it in this shared binary would make later tests
-// order-dependent. The runtime half is a live run of a target with no capture
-// wiring.
+// --auto-* verb needs its own declared handler. The pure reducer and the
+// flag-list formatter run in this process. The declared-handler set is sticky
+// process state, so the public declare / query path runs only inside a
+// death-test child: latching it here would make later tests in this shared
+// binary order-dependent. The runtime half is a live run of a target with no
+// capture wiring.
 
 namespace {
 
 using IRVideo::autoCaptureFlagList;
+using IRVideo::AutoCaptureVerb;
 using IRVideo::AutoCaptureVerbs;
+using IRVideo::declareAutoCaptureHandler;
+using IRVideo::declaredAutoCaptureHandlers;
 using IRVideo::unhandledAutoCaptureVerbs;
 
 constexpr AutoCaptureVerbs kNone{};
@@ -79,6 +86,73 @@ TEST(AutoCaptureRegistrationTest, MatchingDeclarationsSatisfyTheRequest) {
     EXPECT_FALSE(unhandledAutoCaptureVerbs(kBoth, kBoth).any());
     EXPECT_FALSE(unhandledAutoCaptureVerbs(kScreenshot, kBoth).any());
     EXPECT_FALSE(unhandledAutoCaptureVerbs(kRecord, kBoth).any());
+}
+
+// ─────────────────────────────────────────────
+// Public declare / query path — each test latches the process-lifetime set
+// inside a death-test child, so this process's set stays empty.
+// ─────────────────────────────────────────────
+
+// Exits the child with code 1 and names the step when the declared set is not
+// @p expected; the parent's ExitedWithCode(0) then fails with that stderr.
+void requireDeclared(AutoCaptureVerbs expected, const char *step) {
+    const AutoCaptureVerbs declared = declaredAutoCaptureHandlers();
+    if (declared == expected) {
+        return;
+    }
+    std::fprintf(
+        stderr,
+        "%s: declared {screenshot=%d, record=%d}, expected {screenshot=%d, record=%d}\n",
+        step,
+        declared.screenshot_,
+        declared.record_,
+        expected.screenshot_,
+        expected.record_
+    );
+    std::_Exit(1);
+}
+
+void requireUnhandled(AutoCaptureVerbs expected, const char *step) {
+    if (unhandledAutoCaptureVerbs(kBoth, declaredAutoCaptureHandlers()) == expected) {
+        return;
+    }
+    std::fprintf(stderr, "%s: wrong unhandled set for a request of both verbs\n", step);
+    std::_Exit(1);
+}
+
+void declareScreenshotThenRecord() {
+    requireDeclared(kNone, "fresh process");
+    declareAutoCaptureHandler(AutoCaptureVerb::SCREENSHOT);
+    requireDeclared(kScreenshot, "after SCREENSHOT");
+    requireUnhandled(kRecord, "after SCREENSHOT");
+    declareAutoCaptureHandler(AutoCaptureVerb::SCREENSHOT);
+    requireDeclared(kScreenshot, "after a repeated SCREENSHOT");
+    declareAutoCaptureHandler(AutoCaptureVerb::RECORD);
+    requireDeclared(kBoth, "after RECORD");
+    requireUnhandled(kNone, "after RECORD");
+    std::_Exit(0);
+}
+
+void declareRecordOnly() {
+    requireDeclared(kNone, "fresh process");
+    declareAutoCaptureHandler(AutoCaptureVerb::RECORD);
+    requireDeclared(kRecord, "after RECORD");
+    requireUnhandled(kScreenshot, "after RECORD");
+    std::_Exit(0);
+}
+
+// "threadsafe" re-executes the binary for the child, so the child starts from
+// a fresh declared set even if an earlier test in this process latched one; a
+// forked "fast" child would inherit it. GoogleTest restores the flag after the
+// test.
+TEST(AutoCaptureHandlerDeathTest, ScreenshotDeclarationLatchesOnlyScreenshot) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(declareScreenshotThenRecord(), ::testing::ExitedWithCode(0), "");
+}
+
+TEST(AutoCaptureHandlerDeathTest, RecordDeclarationLatchesOnlyRecord) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(declareRecordOnly(), ::testing::ExitedWithCode(0), "");
 }
 
 } // namespace
