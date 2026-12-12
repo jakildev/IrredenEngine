@@ -64,7 +64,6 @@
 #include <irreden/render/components/component_actions_window.hpp>
 #include <irreden/render/components/component_active_lod_level.hpp>
 #include <irreden/render/components/component_camera.hpp>
-#include <irreden/render/components/component_camera_position_2d_iso.hpp>
 #include <irreden/render/components/component_camera_zoom_frame_state.hpp>
 #include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_camera.hpp>
@@ -78,8 +77,6 @@
 #include <irreden/render/components/component_canvas_residency.hpp>
 #include <irreden/render/components/component_canvas_residency_settings.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
-#include <irreden/render/components/component_canvas_target.hpp>
-#include <irreden/render/components/component_color_hsva.hpp>
 #include <irreden/render/components/component_cull_viewport.hpp>
 #include <irreden/render/components/component_detached_canvas.hpp>
 #include <irreden/render/components/component_detached_revoxelize_buffer.hpp>
@@ -93,7 +90,6 @@
 #include <irreden/render/components/component_font_library.hpp>
 #include <irreden/render/components/component_frame_data_trixel_to_framebuffer.hpp>
 #include <irreden/render/components/component_framebuffer_image_queue.hpp>
-#include <irreden/render/components/component_geometric_shape.hpp>
 #include <irreden/render/components/component_glitch_state.hpp>
 #include <irreden/render/components/component_glitch_subject.hpp>
 #include <irreden/render/components/component_gizmo_handle.hpp>
@@ -112,7 +108,6 @@
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 #include <irreden/render/components/component_perf_hud.hpp>
 #include <irreden/render/components/component_post_effects_state.hpp>
-#include <irreden/render/components/component_render_cache.hpp>
 #include <irreden/render/components/component_screen_space_marker.hpp>
 #include <irreden/render/components/component_screen_text_queue.hpp>
 #include <irreden/render/components/component_settings_menu.hpp>
@@ -127,10 +122,8 @@
 #include <irreden/render/components/component_triangle_canvas_background.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_triangles_only_set.hpp>
-#include <irreden/render/components/component_trixel_canvas_origin.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
-#include <irreden/render/components/component_viewport.hpp>
 #include <irreden/render/components/component_viewport_camera.hpp>
 #include <irreden/render/components/component_viewport_subject.hpp>
 #include <irreden/render/components/component_voxel_selection.hpp>
@@ -225,7 +218,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_VoxelPoolTeardownHook)
 // C_EntityCanvasTeardownHook stores a process-local EntityManager hook id.
 IR_SAVE_OPT_OUT(IRComponents::C_EntityCanvasTeardownHook)
 IR_SAVE_OPT_OUT(IRComponents::C_SpatialIndex)
-IR_SAVE_OPT_OUT(IRComponents::C_RenderCache)
 IR_SAVE_OPT_OUT(IRComponents::C_ActiveLodLevel)
 // A tier pin is the output of a creation's LOD policy, which re-applies it
 // from its own state after a load.
@@ -402,12 +394,6 @@ IR_SAVE_OPT_IN(IRComponents::C_ParticleSpawner, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpawnGlow, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TriggerGlow, 1)
 IR_SAVE_OPT_IN(IRComponents::C_RhythmicLaunch, 1)
-IR_SAVE_OPT_IN(IRComponents::C_ColorHSV, 1)
-// C_GeometricShape is a template with no primary definition — only
-// RECTANGULAR_PRISM and SPHERE specializations exist. SPHERE represents
-// the family (same one-representative-instantiation approach used for
-// any templated component with more than one concrete specialization).
-IR_SAVE_OPT_IN(IRComponents::C_GeometricShape<IRMath::Shape3D::SPHERE>, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_ShapeDescriptor, 2)
 IR_SAVE_OPT_IN(IRComponents::C_TriangleCanvasBackground, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TrianglesOnlySet, 1)
@@ -416,17 +402,13 @@ IR_SAVE_OPT_IN(IRComponents::C_LightBlocker, 1)
 // Version 3 adds the authored spatial-view policy as a second boolean byte.
 // Versions 1 (empty marker) and 2 (zoom policy) migrate with spatial view off.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_Camera, 3)
-IR_SAVE_OPT_IN(IRComponents::C_CameraPosition2DIso, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Viewport, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ZoomLevel, 1)
 // The authored zoom -> tier mapping; the tier history it drives is derived.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_LodZoomProfile, 1)
-IR_SAVE_OPT_IN(IRComponents::C_TrixelCanvasOrigin, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TrixelCanvasRenderBehavior, 1)
 // Versions 1 and 2 were raw struct images. The render serializer owns their
 // direct migrations and the authored-only current layout.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_EntityCanvas, 3)
-IR_SAVE_OPT_IN(IRComponents::C_CanvasTarget, 1)
 IR_SAVE_OPT_IN(IRComponents::C_DetachedCanvas, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Voxel, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Joint, 1)
@@ -589,7 +571,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_VoxelPoolTeardownHook,
     IRComponents::C_EntityCanvasTeardownHook,
     IRComponents::C_SpatialIndex,
-    IRComponents::C_RenderCache,
     IRComponents::C_ActiveLodLevel,
     IRComponents::C_LodTierOverride,
     IRComponents::C_PrefabParts,
@@ -699,22 +680,16 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_SpawnGlow,
     IRComponents::C_TriggerGlow,
     IRComponents::C_RhythmicLaunch,
-    IRComponents::C_ColorHSV,
-    IRComponents::C_GeometricShape<IRMath::Shape3D::SPHERE>,
     IRComponents::C_ShapeDescriptor,
     IRComponents::C_TriangleCanvasBackground,
     IRComponents::C_TrianglesOnlySet,
     IRComponents::C_LightSource,
     IRComponents::C_LightBlocker,
     IRComponents::C_Camera,
-    IRComponents::C_CameraPosition2DIso,
-    IRComponents::C_Viewport,
     IRComponents::C_ZoomLevel,
     IRComponents::C_LodZoomProfile,
-    IRComponents::C_TrixelCanvasOrigin,
     IRComponents::C_TrixelCanvasRenderBehavior,
     IRComponents::C_EntityCanvas,
-    IRComponents::C_CanvasTarget,
     IRComponents::C_DetachedCanvas,
     IRComponents::C_Voxel,
     IRComponents::C_Joint,
