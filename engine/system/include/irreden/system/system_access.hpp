@@ -347,7 +347,6 @@ constexpr SystemAccess deriveAccessFromSignature() {
 /// `typeKey<T>` of the offending component for the write/write,
 /// write/read, and read/write cases (`nullptr` for the kind-only
 /// `MAIN_THREAD_IN_GROUP` case).
-///
 enum class GroupConflictKind {
     NONE,
     MAIN_THREAD_IN_GROUP,
