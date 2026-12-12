@@ -57,7 +57,8 @@ echo "[5] missing-helper resilience"
 stub_dir="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH" "$stub_dir"' EXIT
 touch "$stub_dir/lspci"  # non-executable, mimics the WSL2 PATH stub case
-missing_out="$(PATH="$stub_dir:$PATH" "$IR_PROBE" --refresh)"
+py="$(python3 -c 'import sys; print(sys.executable)')"
+missing_out="$(PATH="$stub_dir" "$py" "$REPO_ROOT/engine/tools/py/ir_hardware_probe.py")"
 rm -rf "$stub_dir"
 trap 'rm -rf "$SCRATCH"' EXIT
 check "valid JSON when lspci is non-executable" \
