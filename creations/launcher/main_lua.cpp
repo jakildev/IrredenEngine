@@ -1185,19 +1185,23 @@ void registerLuaBindings() {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {
-            IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-            IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-            IRLauncher::g_dispatchId,
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT_SPLITTER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT_PANEL_DRAG>(),
-        }
+    std::list<IRSystem::SystemId> inputPipeline = {
+        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
+        IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
+    };
+    auto widgetInputSystems = IRPrefab::Widget::inputSystems(
+        {IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::DROPDOWN,
+         IRComponents::WidgetKind::TEXT_INPUT}
     );
+    widgetInputSystems.insert(std::next(widgetInputSystems.begin()), IRLauncher::g_dispatchId);
+    widgetInputSystems.insert(
+        widgetInputSystems.end(),
+        {IRSystem::System<IRSystem::WIDGET_INPUT_SPLITTER>::create(),
+         IRSystem::System<IRSystem::WIDGET_INPUT_PANEL_DRAG>::create()}
+    );
+    inputPipeline.splice(inputPipeline.end(), widgetInputSystems);
+    IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
     IRSystem::registerPipeline(
         IRTime::Events::UPDATE,
         {
@@ -1212,16 +1216,26 @@ void initSystems() {
         {
             IRSystem::createSystem<IRSystem::SYNC_VIEWPORT_SUBJECTS>(),
             IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_IMAGE>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_SPLITTER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>(),
+        }
+    );
+    auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
+        {IRComponents::WidgetKind::PANEL,
+         IRComponents::WidgetKind::IMAGE,
+         IRComponents::WidgetKind::LABEL,
+         IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::TEXT_INPUT,
+         IRComponents::WidgetKind::DROPDOWN}
+    );
+    widgetRenderSystems.insert(
+        std::next(widgetRenderSystems.begin()),
+        IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>()
+    );
+    renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
+    renderPipeline.insert(
+        renderPipeline.end(),
+        {
+            IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create(),
+            IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create(),
             IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
             IRSystem::createSystem<IRSystem::VIEWPORT_TO_FRAMEBUFFER>(),
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
