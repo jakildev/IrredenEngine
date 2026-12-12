@@ -157,14 +157,8 @@ TEST_F(ParallelSpawnFixture, WorkerDestroyDrainsThroughDestroyMarked) {
 }
 
 TEST_F(ParallelSpawnFixture, ConcurrentSpawnAndDestroyMatchesSerialBaseline) {
-    // Two "groups" exercising T-224's lifted TWO_SPAWNERS rule:
-    // group A spawns N entities, group B (running in parallel under
-    // the multithreading epic's full design) would also spawn another
-    // N. Here we just emulate that by running two parallelFor passes
-    // and counting the resulting live-entity set against the serial
-    // expectation. The point is that every spawn-then-destroy issued
-    // from a worker resolves through the per-worker buffer without
-    // duplicate or lost IDs.
+    // Every worker resolves spawn-then-destroy through its own buffer,
+    // preventing duplicate or lost IDs before the group boundary drains it.
     constexpr int kSpawnPerWorker = 1024;
     const int workerCount = m_jobs->workerCount();
     std::vector<IREntity::EntityId> spawned;
