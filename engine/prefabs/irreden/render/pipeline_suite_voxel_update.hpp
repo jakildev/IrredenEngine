@@ -15,12 +15,12 @@
 
 namespace IRPrefab::Pipeline {
 
-/// Creates `kVoxelUpdate`'s default-on stages (`LOD_UPDATE`,
-/// `PROPAGATE_TRANSFORM`, `UPDATE_VOXEL_SET_CHILDREN`, `REBUILD_GRID_VOXELS`,
-/// `REBUILD_GRID_VOXELS_IMPLICIT`) in table order and returns them in that
-/// order. Each stage is created here.
-inline std::list<IRSystem::SystemId> voxelUpdate() {
-    return detail::createDefaultOn<kVoxelUpdate>();
+/// Creates `kVoxelUpdate`'s stages that @p options selects (by default
+/// `LOD_UPDATE`, `PROPAGATE_TRANSFORM`, `UPDATE_VOXEL_SET_CHILDREN`,
+/// `REBUILD_GRID_VOXELS`, `REBUILD_GRID_VOXELS_IMPLICIT`) in table order and
+/// returns them in that order. Each stage is created here.
+inline std::list<IRSystem::SystemId> voxelUpdate(const StageOptions &options = {}) {
+    return detail::createSuite<kVoxelUpdate>(options);
 }
 
 } // namespace IRPrefab::Pipeline
