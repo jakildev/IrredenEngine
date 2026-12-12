@@ -144,6 +144,7 @@
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
+#include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_direction.hpp>
 #include <irreden/update/components/component_goto_easing_3d.hpp>
@@ -248,6 +249,7 @@ IR_SAVE_OPT_OUT(IRComponents::C_ViewportSubject)
 IR_SAVE_OPT_OUT(IRComponents::C_CameraZoomFrameState)
 
 // Class C — transient per-frame events / device input
+IR_SAVE_OPT_OUT(IRComponents::C_ContactBuffer)
 IR_SAVE_OPT_OUT(IRComponents::C_ContactEvent)
 IR_SAVE_OPT_OUT(IRComponents::C_OverlapContactBatch)
 IR_SAVE_OPT_OUT(IRComponents::C_MouseScroll)
@@ -566,6 +568,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ViewportCamera,
     IRComponents::C_ViewportSubject,
     IRComponents::C_CameraZoomFrameState,
+    IRComponents::C_ContactBuffer,
     IRComponents::C_ContactEvent,
     IRComponents::C_OverlapContactBatch,
     IRComponents::C_MouseScroll,
