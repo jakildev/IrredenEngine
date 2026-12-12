@@ -6,7 +6,6 @@
 #include <irreden/ir_window.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
-#include <irreden/input/components/component_mouse_scroll.hpp>
 #include <irreden/input/input_manager.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_widget.hpp>
@@ -131,9 +130,12 @@ TEST_F(WidgetSliderGestureTest, DragModesUsePressTimeAnchorsAndModifiers) {
 
 TEST_F(WidgetSliderGestureTest, WheelAccumulatesBySignAndHonoursShift) {
     state_.hovered_ = true;
-    IREntity::createEntity(IRComponents::C_MouseScroll{0.0, 0.2});
-    IREntity::createEntity(IRComponents::C_MouseScroll{0.0, 9.0});
-    IREntity::createEntity(IRComponents::C_MouseScroll{0.0, -3.0});
+    IRInput::injectScroll(0.0, 0.2);
+    IRInput::injectScroll(0.0, 9.0);
+    IRInput::injectScroll(0.0, -3.0);
+    inputManager_->tick();
+    inputManager_->advanceInputState(IRTime::Events::INPUT);
+    IREntity::singleton<IRComponents::C_WidgetInputFrame>().wheelNotches_ = IRInput::scrollDelta();
     apply_.beginTick();
     apply_.tick(widget_, state_, slider_, position_);
     EXPECT_FLOAT_EQ(slider_.currentValue_, 60.0f);

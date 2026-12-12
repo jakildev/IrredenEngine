@@ -8,7 +8,6 @@
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_widget_input_frame.hpp>
-#include <irreden/input/components/component_mouse_scroll.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/text_metrics.hpp>
@@ -106,16 +105,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         guiCanvasHeight_ = frame.guiCanvasSize_.y;
         focusedWidget_ = frame.focusedWidget_;
         typedText_ = frame.typedText_;
-        wheelRows_ = 0;
-        IREntity::forEachComponent<IRComponents::C_MouseScroll>(
-            [this](IREntity::EntityId &, IRComponents::C_MouseScroll &scroll) {
-                if (scroll.yoffset_ > 0.0) {
-                    --wheelRows_;
-                } else if (scroll.yoffset_ < 0.0) {
-                    ++wheelRows_;
-                }
-            }
-        );
+        wheelRows_ = -frame.wheelNotches_;
     }
 
     static void closeDropdown(
@@ -348,8 +338,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             IRComponents::C_WidgetState,
             IRComponents::C_WidgetDropdown,
             IRComponents::C_HitBox2DGui,
-            IRComponents::C_GuiPosition,
-            AlsoReads<IRComponents::C_MouseScroll>>("WidgetApplyDropdown");
+            IRComponents::C_GuiPosition>("WidgetApplyDropdown");
     }
 };
 
