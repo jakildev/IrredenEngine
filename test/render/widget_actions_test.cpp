@@ -193,11 +193,11 @@ TEST_F(WidgetActionsTest, FocusAndStepFindARebuiltField) {
 }
 
 TEST_F(WidgetActionsTest, ListScrollUsesTheWidgetInputFrame) {
-    testMousePosition = IRMath::vec2(10.0f, 10.0f);
+    testMousePosition = IRMath::vec2(10.0f, 20.0f);
     const IREntity::EntityId list = IRPrefab::Widget::makeList(
         IRMath::ivec2(0, 0),
         IRMath::ivec2(112, 65),
-        {"ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"},
+        {"ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT"},
         0,
         13
     );
@@ -207,7 +207,7 @@ TEST_F(WidgetActionsTest, ListScrollUsesTheWidgetInputFrame) {
     frame();
 
     EXPECT_EQ(IREntity::getComponent<IRComponents::C_WidgetList>(list).scrollOffset_, 1);
-    EXPECT_EQ(IREntity::getComponent<IRComponents::C_WidgetState>(list).dragValue_, 0.0f);
+    EXPECT_EQ(IREntity::getComponent<IRComponents::C_WidgetState>(list).dragValue_, 1.0f);
 }
 
 TEST_F(WidgetActionsTest, WindowSearchesRunsAndSettlesAConflict) {
