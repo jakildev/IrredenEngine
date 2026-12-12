@@ -6833,6 +6833,7 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
         }
         passed = passed && hasFocus && surface && IRMath::abs(projectionDelta.x) <= 1.0f &&
                  IRMath::abs(projectionDelta.y) <= 1.0f && visibleMarkers == 1 && markerMatches &&
+                 (clickOrbitReanchors(shot) || continuityError < 0.001f) &&
                  IRMath::abs(IRMath::wrapAnglePi(yaw - probe.yaw_)) < 0.0002f;
         probe.focus_ = focus;
         probe.anchorIso_ = clickOrbitAnchorIso(focus);

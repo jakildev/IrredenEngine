@@ -51,9 +51,7 @@ inline IRInput::KeyMouseButtons clickOrbitButton(int shot) {
 inline IRInput::KeyMouseButtons clickOrbitModifier(int shot) {
     if (clickOrbitButton(shot) == IRInput::kMouseButtonLeft)
         return IRInput::kKeyButtonLeftAlt;
-    if (clickOrbitButton(shot) == IRInput::kMouseButtonMiddle)
-        return IRInput::kKeyButtonLeftControl;
-    return IRInput::kNullButton;
+    return IRInput::kKeyButtonLeftControl;
 }
 
 struct ClickOrbitProbe {
@@ -170,8 +168,7 @@ inline Recipe buildClickOrbit(IRMath::ivec3 sceneSize) {
             }
         } else if (phase == ClickOrbitPhase::PRESSED) {
             event(0, Type::MOVE, IRInput::kMouseButtonNull);
-            if (clickOrbitModifier(shot) != IRInput::kNullButton)
-                event(1, Type::PRESS, clickOrbitModifier(shot));
+            event(1, Type::PRESS, clickOrbitModifier(shot));
             event(3, Type::PRESS, clickOrbitButton(shot));
         } else if (phase == ClickOrbitPhase::HELD) {
             event(2, Type::MOVE, IRInput::kMouseButtonNull);
@@ -179,8 +176,7 @@ inline Recipe buildClickOrbit(IRMath::ivec3 sceneSize) {
             event(8, Type::MOVE, IRInput::kMouseButtonNull);
         } else if (phase == ClickOrbitPhase::RELEASED) {
             event(2, Type::RELEASE, clickOrbitButton(shot));
-            if (clickOrbitModifier(shot) != IRInput::kNullButton)
-                event(4, Type::RELEASE, clickOrbitModifier(shot));
+            event(4, Type::RELEASE, clickOrbitModifier(shot));
         } else if (clickOrbitPansAfterRelease(shot)) {
             event(0, Type::MOVE, IRInput::kMouseButtonNull);
             event(1, Type::PRESS, IRInput::kKeyButtonSpace);
@@ -190,12 +186,10 @@ inline Recipe buildClickOrbit(IRMath::ivec3 sceneSize) {
             event(8, Type::RELEASE, IRInput::kKeyButtonSpace);
         } else if (clickOrbitReanchors(shot)) {
             event(0, Type::MOVE, IRInput::kMouseButtonNull);
-            if (clickOrbitModifier(shot) != IRInput::kNullButton)
-                event(1, Type::PRESS, clickOrbitModifier(shot));
+            event(1, Type::PRESS, clickOrbitModifier(shot));
             event(3, Type::PRESS, clickOrbitButton(shot));
             event(7, Type::RELEASE, clickOrbitButton(shot));
-            if (clickOrbitModifier(shot) != IRInput::kNullButton)
-                event(9, Type::RELEASE, clickOrbitModifier(shot));
+            event(9, Type::RELEASE, clickOrbitModifier(shot));
         }
         segment.assertions_.push_back(
             IRPrefab::GuiTest::predicate(
