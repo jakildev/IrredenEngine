@@ -5,11 +5,8 @@ namespace IREntity {
 
 enum PrefabTypes {
     kExample,
-    kPlayer,
     kVoxelSprite,
-    kTestBlock,
     kMidiDevice,
-    kCamera,
     kKeyMouseButton,
     kMouseScroll,
     kVoxelPoolCanvas,
