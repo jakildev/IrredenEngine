@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# jitter_probe_excursion_test.sh — pin the semantics of the per-axis
+# test_jitter_probe_excursion.sh — pin the semantics of the per-axis
 # --max-excursion-x / --max-excursion-y assertions.
 #
 # The default smooth-motion verdict models LINEAR motion, so a large but
@@ -16,10 +16,6 @@
 #   B — the mirror: x fixed, +2px/frame in y
 # stb_image decodes binary PPM, so no PNG encoder is needed.
 #
-# Nothing in CI runs test/tools/ (no CMakeLists, no workflow reference) — this
-# is a hand/review artifact, so it SKIPs cleanly when the binary is absent
-# rather than failing a tree that simply has not built the tool.
-
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

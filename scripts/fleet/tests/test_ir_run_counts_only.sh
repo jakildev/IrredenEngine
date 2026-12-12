@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ir_run_counts_only_test.sh — `ir-run --counts-only` against the live
+# test_ir_run_counts_only.sh — `ir-run --counts-only` against the live
 # ir-acquire.
 #
 # A counts-only profile launch reads the report's counts, never its timing,
@@ -8,12 +8,9 @@
 # what the lock root looks like: the quiet-window state, the held locks, and
 # whether a second gpu acquisition can get in. The same probe under a plain
 # `--auto-profile` launch reads a held window, which proves the probe can see
-# one; that launch is otherwise covered by concurrency_test.sh and
-# ir_run_exit_code_test.sh.
-#
-# Run from a fleet pane as `env -u IR_LOCK_ROOT -u IR_QUIET_OWNER bash …`
-# (engine/tools/README.md "Tests"). FLEET_DISPLAY_PLATFORM=linux skips the
-# macOS display hold every --auto-* launch takes; nothing here draws.
+# one; that launch is otherwise covered by test_ir_acquire_concurrency.sh and
+# test_ir_run_exit_code.sh. FLEET_DISPLAY_PLATFORM=linux skips the macOS
+# display hold every --auto-* launch takes; nothing here draws.
 
 set -uo pipefail
 

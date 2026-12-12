@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ir_run_exit_code_test.sh — assert ir-run validates exit codes for
+# test_ir_run_exit_code.sh — assert ir-run validates exit codes for
 # self-terminating verbs.
 #
 # T-336 fixed a Metal static-destruction segfault that landed AFTER
@@ -72,33 +72,33 @@ check() {
 }
 
 echo "[1] auto-screenshot + clean exit: ir-run returns 0"
-"$IR_RUN" --build-dir "$BUILD_DIR" IRFakeClean --auto-screenshot 1 > /tmp/ir-run-clean.log 2>&1
+"$IR_RUN" --build-dir "$BUILD_DIR" IRFakeClean --auto-screenshot 1 > "$BUILD_DIR/ir-run-clean.log" 2>&1
 rc=$?
 check "exit code 0" "[[ $rc -eq 0 ]]"
 
 echo "[2] auto-screenshot + crash on shutdown: ir-run propagates non-zero"
 set +e
-"$IR_RUN" --build-dir "$BUILD_DIR" IRFakeCrash --auto-screenshot 1 > /tmp/ir-run-crash.log 2>&1
+"$IR_RUN" --build-dir "$BUILD_DIR" IRFakeCrash --auto-screenshot 1 > "$BUILD_DIR/ir-run-crash.log" 2>&1
 rc=$?
 set -e
 check "exit code matches binary (139)" "[[ $rc -eq 139 ]]"
 check "RESULT=CRASH verdict names the propagated code + decoded signal" \
-    "grep -q 'RESULT=CRASH exe=IRFakeCrash exit=139 signal=SIGSEGV' /tmp/ir-run-crash.log"
+    "grep -q 'RESULT=CRASH exe=IRFakeCrash exit=139 signal=SIGSEGV' '$BUILD_DIR/ir-run-crash.log'"
 check "diagnostic cites the clean-exit policy" \
-    "grep -q 'clean-exit policy' /tmp/ir-run-crash.log"
+    "grep -q 'clean-exit policy' '$BUILD_DIR/ir-run-crash.log'"
 
 echo "[3] auto-record is a self-terminating verb too: verdict on both paths"
-"$IR_RUN" --build-dir "$BUILD_DIR" IRFakeClean --auto-record 180 > /tmp/ir-run-record-clean.log 2>&1
+"$IR_RUN" --build-dir "$BUILD_DIR" IRFakeClean --auto-record 180 > "$BUILD_DIR/ir-run-record-clean.log" 2>&1
 rc=$?
 check "auto-record clean exit code 0" "[[ $rc -eq 0 ]]"
 check "auto-record clean reports RESULT=CLEAN" \
-    "grep -q 'RESULT=CLEAN exe=IRFakeClean exit=0' /tmp/ir-run-record-clean.log"
+    "grep -q 'RESULT=CLEAN exe=IRFakeClean exit=0' '$BUILD_DIR/ir-run-record-clean.log'"
 set +e
-"$IR_RUN" --build-dir "$BUILD_DIR" IRFakeCrash --auto-record 180 > /tmp/ir-run-record-crash.log 2>&1
+"$IR_RUN" --build-dir "$BUILD_DIR" IRFakeCrash --auto-record 180 > "$BUILD_DIR/ir-run-record-crash.log" 2>&1
 rc=$?
 set -e
 check "auto-record crash propagates 139" "[[ $rc -eq 139 ]]"
 check "auto-record crash reports RESULT=CRASH" \
-    "grep -q 'RESULT=CRASH exe=IRFakeCrash exit=139 signal=SIGSEGV' /tmp/ir-run-record-crash.log"
+    "grep -q 'RESULT=CRASH exe=IRFakeCrash exit=139 signal=SIGSEGV' '$BUILD_DIR/ir-run-record-crash.log'"
 
 summarize "test_ir_run_exit_code.sh"
