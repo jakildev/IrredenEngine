@@ -7,7 +7,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/lib_assert.sh"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 IR_PROBE="$REPO_ROOT/engine/tools/bin/ir-host-probe"
 
 # Isolate the cache so we don't trample a real fingerprint sidecar.
@@ -15,16 +16,12 @@ export XDG_CACHE_HOME
 XDG_CACHE_HOME="$(mktemp -d)"
 trap 'rm -rf "$XDG_CACHE_HOME"' EXIT
 
-pass=0
-fail=0
 check() {
     local label="$1" cond="$2"
     if eval "$cond"; then
-        echo "  PASS: $label"
-        pass=$(( pass + 1 ))
+        ok "$label"
     else
-        echo "  FAIL: $label"
-        fail=$(( fail + 1 ))
+        bad "$label"
     fi
 }
 
@@ -88,6 +85,4 @@ else
     echo "  SKIP: ir_ref_bench not built (run 'ir-build --target ir_ref_bench' first)"
 fi
 
-echo
-echo "calibration_test.sh: $pass passed, $fail failed"
-exit "$fail"
+summarize "test_ir_host_probe_calibration.sh"

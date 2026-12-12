@@ -18,7 +18,8 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/lib_assert.sh"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 IR_RUN="$REPO_ROOT/engine/tools/bin/ir-run"
 export IR_ACQUIRE_UNDER_TEST="$REPO_ROOT/engine/tools/bin/ir-acquire"
 
@@ -48,16 +49,12 @@ exit 0
 EOF
 chmod +x "$PROBE"
 
-pass=0
-fail=0
 check() {
     local label="$1" expect="$2" actual="$3"
     if [[ "$expect" == "$actual" ]]; then
-        echo "  PASS: $label"
-        pass=$(( pass + 1 ))
+        ok "$label"
     else
-        echo "  FAIL: $label (expected '$expect', got '$actual')"
-        fail=$(( fail + 1 ))
+        bad "$label (expected '$expect', got '$actual')"
     fi
 }
 has() { grep -qF -- "$2" "$1" && echo yes || echo no; }
@@ -115,6 +112,4 @@ check "quiet state held inside the run" "held" "$(quiet_field "$IR_PROBE_OUT.qui
 check "perf lock held" "yes" "$(has "$IR_PROBE_OUT.info" "perf lock: held")"
 check "prints a guarded QUIET line" "yes" "$(has "$SCRATCH/plain.log" "QUIET=guarded exe=IRFakeProbe")"
 
-echo
-echo "ir_run_counts_only_test.sh: $pass passed, $fail failed"
-exit "$fail"
+summarize "test_ir_run_counts_only.sh"

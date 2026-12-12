@@ -27,7 +27,8 @@ Sub-tasks 1–3 of issue #1074 (T-318, T-329, T-330). Lands:
   deterministic, ~50ms target on the calibration host
 - shared library (`lib/concurrency_helpers.sh`) and engine defaults
   (`concurrency.toml`)
-- `test/tools/concurrency_test.sh` / `test/tools/calibration_test.sh` /
+- `scripts/fleet/tests/test_ir_acquire_concurrency.sh` /
+  `scripts/fleet/tests/test_ir_host_probe_calibration.sh` /
   `test/tools/normalization_test.sh`
 
 `scripts/fleet/fleet-build` and `scripts/fleet/fleet-run` are one-line
@@ -207,19 +208,16 @@ ir-acquire --nonblock gpu -- ./tool
 ## Tests
 
 ```sh
-test/tools/concurrency_test.sh     # lock primitives, PID-death recovery
-test/tools/calibration_test.sh     # probe JSON + determinism, ir_ref_bench schema
+scripts/fleet/tests/test_ir_acquire_concurrency.sh     # lock primitives, PID-death recovery
+scripts/fleet/tests/test_ir_host_probe_calibration.sh  # probe JSON + determinism, ir_ref_bench schema
 test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate decisions
-test/tools/ir_run_counts_only_test.sh  # --counts-only: gpu held, no quiet window
+scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
+scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
 ```
 
-The first three isolate via temp `$XDG_RUNTIME_DIR` / `$XDG_CACHE_HOME`, and
-`ir_run_counts_only_test.sh` via a temp `IR_LOCK_ROOT` (it also pins
-`FLEET_DISPLAY_PLATFORM=linux`, so a sleeping macOS display cannot fail it),
-so they don't conflict with a live fleet on the same host. An exported
-`IR_LOCK_ROOT` outranks that temp dir and an exported `IR_QUIET_OWNER` parks
-every acquisition, so run them from a fleet pane as
-`env -u IR_LOCK_ROOT -u IR_QUIET_OWNER bash test/tools/concurrency_test.sh`.
+The moved suites isolate their own cache, lock-root, quiet-window and display
+state, so `bash scripts/fleet/tests/run_all.sh --only test_ir_` is safe from a
+fleet pane.
 
 The lock races themselves (two reclaimers, an unstamped creator, the stale
 sweep, helper copies of two versions on one lock root) run under FIFO

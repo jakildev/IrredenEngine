@@ -60,6 +60,7 @@ fi
 # included. That over-includes on purpose — the cost is an extra CI trigger,
 # and the alternative is a silent false clean.
 OUT_OF_TREE_SUBJECTS=(
+    'test/**/*_test.sh'
     '.codex/**'
     'cmake/run_clang_format_changed.cmake'
     'cmake/run_clang_format_changed_standalone.cmake'
@@ -72,8 +73,11 @@ OUT_OF_TREE_SUBJECTS=(
     'engine/audio/CMakeLists.txt'
     'engine/audio/patches/**'
     'engine/tools/bin/ir-perf-grid'
+    'engine/tools/bin/ir-host-probe'
     'engine/tools/lib/concurrency_helpers.sh'
     'engine/tools/lib/quiet_window.py'
+    'engine/tools/py/ir_hardware_probe.py'
+    'engine/tools/README.md'
     'docs/agents/fleet-state-machine.json'
     'docs/agents/fleet-labels-reference.md'
     'docs/agents/CLAUDE-BASELINE.md'

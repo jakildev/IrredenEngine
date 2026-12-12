@@ -16,7 +16,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/lib_assert.sh"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 IR_RUN="$REPO_ROOT/engine/tools/bin/ir-run"
 
 # Stage a fake build dir holding two scripts pretending to be demo exes.
@@ -31,6 +32,8 @@ trap 'rm -rf "$BUILD_DIR" "$SEAMS"' EXIT
 # host locks and parallel CI jobs don't serialize on this test.
 export IR_LOCK_ROOT
 IR_LOCK_ROOT="$(mktemp -d)"
+export FLEET_DISPLAY_PLATFORM=linux
+unset IR_QUIET_OWNER IR_ACQUIRE_HOLDER_PID IR_ACQUIRE_HELD_VERB
 
 # After a non-zero exit, ir-run's HOST-CLOSED check (native Windows) reads
 # the host's Application log. Pin it to hermetic seams — a fixed identity,
@@ -59,16 +62,12 @@ exit 139
 EOF
 chmod +x "$BUILD_DIR/creations/demos/crash/IRFakeCrash"
 
-pass=0
-fail=0
 check() {
     local label="$1" cond="$2"
     if eval "$cond"; then
-        echo "  PASS: $label"
-        pass=$(( pass + 1 ))
+        ok "$label"
     else
-        echo "  FAIL: $label"
-        fail=$(( fail + 1 ))
+        bad "$label"
     fi
 }
 
@@ -102,6 +101,4 @@ check "auto-record crash propagates 139" "[[ $rc -eq 139 ]]"
 check "auto-record crash reports RESULT=CRASH" \
     "grep -q 'RESULT=CRASH exe=IRFakeCrash exit=139 signal=SIGSEGV' /tmp/ir-run-record-crash.log"
 
-echo
-echo "ir_run_exit_code_test.sh: $pass passed, $fail failed"
-exit "$fail"
+summarize "test_ir_run_exit_code.sh"
