@@ -60,6 +60,11 @@ When citing a validator:
 - Run validators with no CI at authoring time, record their output, and expect
   the reviewer to re-run them.
 - Create any fixture or scene the criterion needs.
+- For a ratchet lint (`lint_instruction_size.py`, `lint_instruction_refs.py`,
+  `lint_comment_refs.py`), a plan criterion requires the run with
+  `--against origin/master` to exit 0, plus a flat clause scoped to the plan's
+  affected files. Never require a flat tree-wide run to exit 0: inherited
+  findings fail it. Do not raise a budget or edit a baseline to pass a criterion.
 
 ## Harness dependency contract
 
