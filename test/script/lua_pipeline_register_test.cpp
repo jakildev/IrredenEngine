@@ -54,51 +54,15 @@ TEST_F(LuaPipelineRegisterTest, IRTimeEventsBound) {
 }
 
 TEST_F(LuaPipelineRegisterTest, SystemNameEnumBound) {
-    auto &lua = m_lua.lua();
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.LIFETIME").get<int>(),
-        static_cast<int>(IRSystem::LIFETIME)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.MODIFIER_DECAY").get<int>(),
-        static_cast<int>(IRSystem::MODIFIER_DECAY)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.FRAMEBUFFER_TO_SCREEN").get<int>(),
-        static_cast<int>(IRSystem::FRAMEBUFFER_TO_SCREEN)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.GUI_CANVAS_TO_SCREEN").get<int>(),
-        static_cast<int>(IRSystem::GUI_CANVAS_TO_SCREEN)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.FRAMEBUFFER_GLITCH").get<int>(),
-        static_cast<int>(IRSystem::FRAMEBUFFER_GLITCH)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.IMAGE_TO_FRAMEBUFFER").get<int>(),
-        static_cast<int>(IRSystem::IMAGE_TO_FRAMEBUFFER)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.TRIXEL_GLITCH").get<int>(),
-        static_cast<int>(IRSystem::TRIXEL_GLITCH)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.FRAMEBUFFER_POST_EFFECTS").get<int>(),
-        static_cast<int>(IRSystem::FRAMEBUFFER_POST_EFFECTS)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.PROPAGATE_CANVAS_PARTS").get<int>(),
-        static_cast<int>(IRSystem::PROPAGATE_CANVAS_PARTS)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.CANVAS_RESIDENCY").get<int>(),
-        static_cast<int>(IRSystem::CANVAS_RESIDENCY)
-    );
-    EXPECT_EQ(
-        lua.script("return IRSystem.SystemName.PERF_HUD").get<int>(),
-        static_cast<int>(IRSystem::PERF_HUD)
-    );
+    sol::table names = m_lua.lua()["IRSystem"]["SystemName"];
+#define IR_ASSERT_SYSTEM_NAME_BOUND(name)                                                          \
+    {                                                                                              \
+        const sol::optional<int> bound = names[#name];                                             \
+        ASSERT_TRUE(bound.has_value()) << #name;                                                   \
+        EXPECT_EQ(*bound, static_cast<int>(IRSystem::name)) << #name;                              \
+    }
+    IR_SYSTEM_NAMES(IR_ASSERT_SYSTEM_NAME_BOUND)
+#undef IR_ASSERT_SYSTEM_NAME_BOUND
 }
 
 TEST_F(LuaPipelineRegisterTest, WidgetRenderSystemNamesBound) {
@@ -256,7 +220,7 @@ TEST_F(LuaPipelineRegisterTest, FindSystemReturnsNilForAnUnregisteredName) {
 
 TEST_F(LuaPipelineRegisterTest, FindSystemRaisesForAValueThatIsNotASystemName) {
     auto &lua = m_lua.lua();
-    lua["g_pastLast"] = static_cast<lua_Integer>(IRSystem::TEST_CADENCE_SPEC_DEFAULT) + 1;
+    lua["g_pastLast"] = static_cast<lua_Integer>(IRSystem::SYSTEM_NAME_COUNT);
     const char *badCalls[] = {
         "IRSystem.findSystem(IRSystem.SystemName.NO_SUCH_SYSTEM)",
         "IRSystem.findSystem(nil)",
@@ -274,9 +238,9 @@ TEST_F(LuaPipelineRegisterTest, FindSystemRaisesForAValueThatIsNotASystemName) {
         EXPECT_NE(message.find("IRSystem.findSystem"), std::string::npos) << message;
     }
 
-    // Positive control: both ends of the range are accepted, so the rejections
-    // above are about the argument rather than the call.
-    lua["g_last"] = static_cast<lua_Integer>(IRSystem::TEST_CADENCE_SPEC_DEFAULT);
+    // Positive control: both ends of the production range are accepted, so the
+    // rejections above are about the argument rather than the call.
+    lua["g_last"] = static_cast<lua_Integer>(IRSystem::SYSTEM_NAME_COUNT) - 1;
     auto last = lua.safe_script(
         "return IRSystem.findSystem(g_last) == nil and IRSystem.findSystem(0) == nil",
         sol::script_pass_on_error
