@@ -177,6 +177,60 @@ IRAsset::BinaryStatus readEnumByte(IRAsset::BinaryReader &r, E last, const char 
     return IRAsset::BinaryStatus::success();
 }
 
+struct RangedValueValidationMessages {
+    const char *minNotFinite_;
+    const char *maxNotFinite_;
+    const char *rangeNotOrdered_;
+    const char *stepNotFinite_;
+    const char *stepOutsidePolicy_;
+    const char *valueNotFinite_;
+    const char *valueOutsideRange_;
+    const char *defaultNotFinite_;
+    const char *defaultOutsideRange_;
+};
+
+inline IRAsset::BinaryStatus validateRangedValue(
+    float minValue,
+    float maxValue,
+    float value,
+    float defaultValue,
+    float step,
+    bool requiresPositiveStep,
+    const RangedValueValidationMessages &messages
+) {
+    const auto error = [](const char *message) {
+        return IRAsset::BinaryStatus::error(IRAsset::BinaryIOError::UnknownTag, message);
+    };
+    if (!IRMath::isFinite(minValue)) {
+        return error(messages.minNotFinite_);
+    }
+    if (!IRMath::isFinite(maxValue)) {
+        return error(messages.maxNotFinite_);
+    }
+    if (!(minValue < maxValue)) {
+        return error(messages.rangeNotOrdered_);
+    }
+    if (!IRMath::isFinite(step)) {
+        return error(messages.stepNotFinite_);
+    }
+    if (requiresPositiveStep ? !(step > 0.0f) : step < 0.0f) {
+        return error(messages.stepOutsidePolicy_);
+    }
+    if (!IRMath::isFinite(value)) {
+        return error(messages.valueNotFinite_);
+    }
+    if (value < minValue || value > maxValue) {
+        return error(messages.valueOutsideRange_);
+    }
+    if (!IRMath::isFinite(defaultValue)) {
+        return error(messages.defaultNotFinite_);
+    }
+    if (defaultValue < minValue || defaultValue > maxValue) {
+        return error(messages.defaultOutsideRange_);
+    }
+    return IRAsset::BinaryStatus::success();
+}
+
 inline void writeTextSize(IRAsset::BinaryWriter &w, IRRender::TextSize size, const char *field) {
     writeEnumByte(w, size, IRRender::TextSize::SMALL, field);
 }
@@ -798,42 +852,26 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
     // same IR_SAVE_READ_STATUS bail-out the container helpers use.
     static IRAsset::BinaryStatus
     readDirectionMotion(IRAsset::BinaryReader &r, DirectionMotion &motion) {
-        IRAsset::Result<std::uint8_t> enabled = r.readU8();
-        if (!enabled.ok()) {
-            return enabled.status_;
+        const IRAsset::Result<DirectionMotion> parsed = [&]() {
+            using Res = IRAsset::Result<DirectionMotion>;
+            DirectionMotion value{};
+            IR_SAVE_READ_BOOL(value.enabled_, r.readU8());
+            IR_SAVE_READ(value.timeSeconds_, r.readF32());
+            IR_SAVE_READ(value.periodSeconds_, r.readF32());
+            IR_SAVE_READ(value.startDirection_, IRMath::BinaryIO::readVec2(r));
+            IR_SAVE_READ(value.endDirection_, IRMath::BinaryIO::readVec2(r));
+            std::int32_t forwardEasing = 0;
+            std::int32_t backwardEasing = 0;
+            IR_SAVE_READ(forwardEasing, r.readI32());
+            IR_SAVE_READ(backwardEasing, r.readI32());
+            value.forwardEasing_ = static_cast<IREasingFunctions>(forwardEasing);
+            value.backwardEasing_ = static_cast<IREasingFunctions>(backwardEasing);
+            return Res::success(std::move(value));
+        }();
+        if (!parsed.ok()) {
+            return parsed.status_;
         }
-        IRAsset::Result<float> timeSeconds = r.readF32();
-        if (!timeSeconds.ok()) {
-            return timeSeconds.status_;
-        }
-        IRAsset::Result<float> periodSeconds = r.readF32();
-        if (!periodSeconds.ok()) {
-            return periodSeconds.status_;
-        }
-        IRAsset::Result<IRMath::vec2> startDirection = IRMath::BinaryIO::readVec2(r);
-        if (!startDirection.ok()) {
-            return startDirection.status_;
-        }
-        IRAsset::Result<IRMath::vec2> endDirection = IRMath::BinaryIO::readVec2(r);
-        if (!endDirection.ok()) {
-            return endDirection.status_;
-        }
-        IRAsset::Result<std::int32_t> forwardEasing = r.readI32();
-        if (!forwardEasing.ok()) {
-            return forwardEasing.status_;
-        }
-        IRAsset::Result<std::int32_t> backwardEasing = r.readI32();
-        if (!backwardEasing.ok()) {
-            return backwardEasing.status_;
-        }
-
-        motion.enabled_ = enabled.value_ != 0;
-        motion.timeSeconds_ = timeSeconds.value_;
-        motion.periodSeconds_ = periodSeconds.value_;
-        motion.startDirection_ = startDirection.value_;
-        motion.endDirection_ = endDirection.value_;
-        motion.forwardEasing_ = static_cast<IREasingFunctions>(forwardEasing.value_);
-        motion.backwardEasing_ = static_cast<IREasingFunctions>(backwardEasing.value_);
+        motion = std::move(parsed.value_);
         return IRAsset::BinaryStatus::success();
     }
 };
@@ -1052,23 +1090,8 @@ template <> struct SaveSerialize<IRComponents::C_WidgetButton> {
 
 template <> struct SaveSerialize<IRComponents::C_WidgetSlider> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_WidgetSlider &value) {
-        IR_ASSERT(IRMath::isFinite(value.minValue_), "C_WidgetSlider min must be finite");
-        IR_ASSERT(IRMath::isFinite(value.maxValue_), "C_WidgetSlider max must be finite");
-        IR_ASSERT(value.minValue_ < value.maxValue_, "C_WidgetSlider range must be ordered");
-        IR_ASSERT(
-            IRMath::isFinite(value.currentValue_) && value.currentValue_ >= value.minValue_ &&
-                value.currentValue_ <= value.maxValue_,
-            "C_WidgetSlider current value must be finite and inside its range"
-        );
-        IR_ASSERT(
-            IRMath::isFinite(value.defaultValue_) && value.defaultValue_ >= value.minValue_ &&
-                value.defaultValue_ <= value.maxValue_,
-            "C_WidgetSlider default value must be finite and inside its range"
-        );
-        IR_ASSERT(
-            IRMath::isFinite(value.step_) && value.step_ > 0.0f,
-            "C_WidgetSlider step must be finite and above zero"
-        );
+        const IRAsset::BinaryStatus status = validate(value);
+        IR_ASSERT(status.ok(), "{}", status.message_);
         w.writeString(value.label_);
         w.writeF32(value.minValue_);
         w.writeF32(value.maxValue_);
@@ -1123,34 +1146,31 @@ template <> struct SaveSerialize<IRComponents::C_WidgetSlider> {
     }
 
     static IRAsset::BinaryStatus validate(const IRComponents::C_WidgetSlider &value) {
-        if (!IRMath::isFinite(value.minValue_) || !IRMath::isFinite(value.maxValue_) ||
-            !(value.minValue_ < value.maxValue_)) {
-            return IRAsset::BinaryStatus::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetSlider range must be finite and ordered"
-            );
-        }
-        if (!IRMath::isFinite(value.currentValue_) || value.currentValue_ < value.minValue_ ||
-            value.currentValue_ > value.maxValue_) {
-            return IRAsset::BinaryStatus::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetSlider current value must be finite and inside its range"
-            );
-        }
-        if (!IRMath::isFinite(value.defaultValue_) || value.defaultValue_ < value.minValue_ ||
-            value.defaultValue_ > value.maxValue_) {
-            return IRAsset::BinaryStatus::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetSlider default value must be finite and inside its range"
-            );
-        }
-        if (!IRMath::isFinite(value.step_) || !(value.step_ > 0.0f)) {
-            return IRAsset::BinaryStatus::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetSlider step must be finite and above zero"
-            );
-        }
-        return IRAsset::BinaryStatus::success();
+        static constexpr char kRangeError[] = "C_WidgetSlider range must be finite and ordered";
+        static constexpr char kCurrentValueError[] =
+            "C_WidgetSlider current value must be finite and inside its range";
+        static constexpr char kDefaultValueError[] =
+            "C_WidgetSlider default value must be finite and inside its range";
+        static constexpr char kStepError[] = "C_WidgetSlider step must be finite and above zero";
+        return detail::validateRangedValue(
+            value.minValue_,
+            value.maxValue_,
+            value.currentValue_,
+            value.defaultValue_,
+            value.step_,
+            true,
+            {
+                kRangeError,
+                kRangeError,
+                kRangeError,
+                kStepError,
+                kStepError,
+                kCurrentValueError,
+                kCurrentValueError,
+                kDefaultValueError,
+                kDefaultValueError,
+            }
+        );
     }
 };
 
@@ -1309,24 +1329,8 @@ template <> struct SaveSerialize<IRComponents::C_WidgetTextInput> {
 
 template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_WidgetNumberField &value) {
-        IR_ASSERT(IRMath::isFinite(value.value_), "C_WidgetNumberField value must be finite");
-        IR_ASSERT(IRMath::isFinite(value.minValue_), "C_WidgetNumberField min must be finite");
-        IR_ASSERT(IRMath::isFinite(value.maxValue_), "C_WidgetNumberField max must be finite");
-        IR_ASSERT(IRMath::isFinite(value.step_), "C_WidgetNumberField step must be finite");
-        IR_ASSERT(
-            IRMath::isFinite(value.defaultValue_),
-            "C_WidgetNumberField default must be finite"
-        );
-        IR_ASSERT(value.minValue_ < value.maxValue_, "C_WidgetNumberField range must be ordered");
-        IR_ASSERT(value.step_ >= 0.0f, "C_WidgetNumberField step must not be negative");
-        IR_ASSERT(
-            value.value_ >= value.minValue_ && value.value_ <= value.maxValue_,
-            "C_WidgetNumberField value must be inside its range"
-        );
-        IR_ASSERT(
-            value.defaultValue_ >= value.minValue_ && value.defaultValue_ <= value.maxValue_,
-            "C_WidgetNumberField default must be inside its range"
-        );
+        const IRAsset::BinaryStatus status = validate(value);
+        IR_ASSERT(status.ok(), "{}", status.message_);
         w.writeF32(value.value_);
         w.writeF32(value.minValue_);
         w.writeF32(value.maxValue_);
@@ -1346,60 +1350,7 @@ template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
         IR_SAVE_READ_STATUS(
             detail::readTextSize(r, "C_WidgetNumberField text size", value.textSize_)
         );
-        if (!IRMath::isFinite(value.minValue_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField min must be finite"
-            );
-        }
-        if (!IRMath::isFinite(value.maxValue_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField max must be finite"
-            );
-        }
-        if (!(value.minValue_ < value.maxValue_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField min must be below max"
-            );
-        }
-        if (!IRMath::isFinite(value.step_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField step must be finite"
-            );
-        }
-        if (value.step_ < 0.0f) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField step must be non-negative"
-            );
-        }
-        if (!IRMath::isFinite(value.value_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField value must be finite"
-            );
-        }
-        if (value.value_ < value.minValue_ || value.value_ > value.maxValue_) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField value must be inside its range"
-            );
-        }
-        if (!IRMath::isFinite(value.defaultValue_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField default must be finite"
-            );
-        }
-        if (value.defaultValue_ < value.minValue_ || value.defaultValue_ > value.maxValue_) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField default must be inside its range"
-            );
-        }
+        IR_SAVE_READ_STATUS(validate(value));
         value.editBuffer_.clear();
         value.editing_ = false;
         return Res::success(std::move(value));
@@ -1416,10 +1367,8 @@ template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
         IR_SAVE_READ_STATUS(
             detail::readTextSize(r, "C_WidgetNumberField text size", value.textSize_)
         );
-        if (!IRMath::isFinite(value.minValue_) || !IRMath::isFinite(value.maxValue_) ||
-            !(value.minValue_ < value.maxValue_) || !IRMath::isFinite(value.step_) ||
-            value.step_ < 0.0f || !IRMath::isFinite(value.value_) ||
-            value.value_ < value.minValue_ || value.value_ > value.maxValue_) {
+        const IRAsset::BinaryStatus status = validate(value);
+        if (!status.ok()) {
             return Res::error(
                 IRAsset::BinaryIOError::UnknownTag,
                 "C_WidgetNumberField version 1 values are invalid"
@@ -1428,6 +1377,29 @@ template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
         value.editBuffer_.clear();
         value.editing_ = false;
         return Res::success(std::move(value));
+    }
+
+  private:
+    static IRAsset::BinaryStatus validate(const IRComponents::C_WidgetNumberField &value) {
+        return detail::validateRangedValue(
+            value.minValue_,
+            value.maxValue_,
+            value.value_,
+            value.defaultValue_,
+            value.step_,
+            false,
+            {
+                "C_WidgetNumberField min must be finite",
+                "C_WidgetNumberField max must be finite",
+                "C_WidgetNumberField min must be below max",
+                "C_WidgetNumberField step must be finite",
+                "C_WidgetNumberField step must be non-negative",
+                "C_WidgetNumberField value must be finite",
+                "C_WidgetNumberField value must be inside its range",
+                "C_WidgetNumberField default must be finite",
+                "C_WidgetNumberField default must be inside its range",
+            }
+        );
     }
 };
 
