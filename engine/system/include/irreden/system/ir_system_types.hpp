@@ -104,7 +104,6 @@ enum SystemName {
     CONTACT_TRIGGER_GLOW,
     VELOCITY_DRAG,
     MIDI_DELAY_PROCESS,
-    PLANT_GROW,
     PROPAGATE_TRANSFORM,
     AUTO_SPIN_LOCAL_TRANSFORM,
     ANGULAR_VELOCITY_DAMPED,
@@ -137,8 +136,6 @@ enum SystemName {
     // region and re-creates them on re-entry, under a live-canvas budget.
     // First in UPDATE, so the transform chain sees the frame's switches.
     CANVAS_RESIDENCY,
-    VOXEL_SET_RESHAPER,
-    VOXEL_POOL,
     LIFETIME,
     VIDEO_ENCODER,
     MIDI_SEQUENCE_OUT,
@@ -179,8 +176,6 @@ enum SystemName {
     MODIFIER_RESOLVE_LAMBDA,
 
     // Render systems
-    RENDERING_SCREEN_VIEW,
-    RENDERING_TILE_SELECTOR,
     RESOLVE_SUN_DIRECTION,
     // Complete voxel→trixel rasterization for every voxel-pool canvas:
     // compact, stage-1, and stage-2 dispatches run in one per-canvas tick.
@@ -188,9 +183,7 @@ enum SystemName {
     // shared voxel SSBOs across multi-canvas scenes — see system_voxel_to_trixel.hpp.)
     VOXEL_TO_TRIXEL_STAGE_1,
     TRIXEL_TO_TRIXEL,
-    TRIXEL_TO_FRAMEBUFFER_FRAME_DATA,
     TRIXEL_TO_FRAMEBUFFER,
-    GUI_TEXT_RENDER,
     TEXT_TO_TRIXEL,
     // Flushes the frame's queued canvas draws (`IRPrefab::CanvasDraw`: text,
     // voxel text, rectangles at a chosen composite depth on any named canvas)
