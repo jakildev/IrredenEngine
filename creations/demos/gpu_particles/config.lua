@@ -7,4 +7,5 @@ config = {
     fullscreen = false,
     monitor_index = -1,
     monitor_name = "",
+    hovered_trixel_visible = false,
 }
