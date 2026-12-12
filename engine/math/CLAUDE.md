@@ -1,7 +1,22 @@
 # engine/math/ — IRMath
 
-GLM aliases, isometric projection, layout, easing, color, ballistic physics, and random
-utilities, all in `IRMath::`. Depends on GLM and, via `ir_platform.hpp`, `IRPlatform::kGfx`.
+GLM aliases, isometric projection, rotation, color, and transform math, all in
+`IRMath::`. Depends on GLM and, via `ir_platform.hpp`, `IRPlatform::kGfx`.
+
+## Leaf headers
+
+`ir_math.hpp` re-exports none of these; include the leaf for each family you name:
+
+| `#include <irreden/math/…>` | Family |
+|---|---|
+| `easing_functions.hpp` | `IREasingFunctions`, `kEasingDispatch`, `ease` |
+| `edt.hpp` | squared EDT: `squaredDistanceTransform1D`, `SquaredEdtScratch` |
+| `physics.hpp` | ballistics, `isTunnelingSafe`, swept-AABB tests |
+| `sdf.hpp` | all of `IRMath::SDF`: `ShapeType`, `SHAPE_FLAG_*`, evaluators, bounds |
+| `rng_pcg32.hpp` | deterministic sampling: `Pcg32`, `uniformBelow` |
+| `color.hpp` | `sortBy*` palette sorts |
+| `random.hpp` | thread-local `random*`, `threadRng`, `seedThreadRng` |
+| `layout.hpp` | `layout*` placement: grid, zigzag, circle, spiral, helix, arc path |
 
 ## GLM alias rule
 
@@ -125,10 +140,6 @@ equivalent and produces byte-identical results to the pre-yaw path.
 
 `ir_math.hpp` holds CPU mirrors of render GLSL/MSL policy: `kSunDepthScale`/`unpackSunDepth` (sun-depth packing), `CameraRasterPhase` and the `cameraRaster*` functions (raster phase and snapping), `trixelCanvasBackingSize`, and per-axis store sizing and anchor (`perAxisStoreAnchor`). They live here so one implementation is shared with the tests in `test/math` (`camera_subpixel_test.cpp`, `ir_math_viewport_helpers_test.cpp`) and is named as `IRMath::` by `docs/design/per-axis-trixel-canvas-rotation.md` and `docs/design/continuous-camera-zoom.md`. New render policy belongs in `engine/render` unless it needs such a CPU mirror.
 
-## Layout helpers
-
-`layout.hpp` — grid, zigzag, circle, spiral, helix, and arc-path placement helpers. Each returns a `vec3` for index `i` in `[0, count)`, called in a loop. Gotcha: most helpers take a `PlaneIso` argument — `XY` vs `YZ` axis swap is the #1 source of wrong depth and is silent at compile time.
-
 ## Color
 
 `ir_math.hpp` keeps the core color API — HSV conversion (`colorToColorHSV`/`colorHSVToColor`), interpolation (`lerpColor`/`lerpHSV`), and `applyHSVOffset`; the `color.hpp` leaf holds only the `sortBy*` palette sorts. Gotcha: `applyHSVOffset` operates on packed u8 RGBA — don't mix with float HSV in the same expression. `IRColors::k*` are canned constants.
@@ -147,14 +158,10 @@ Stored as `vec4(qx, qy, qz, qw)` — `.w` is the scalar (identity: `(0,0,0,1)`).
 
 ## Random
 
-`irreden/math/random.hpp` (not in `ir_math.hpp`; definitions in
-`ir_math.cpp`) owns `randomBool/Int/Float`, `randomVec`, both `randomColor`
-overloads, `threadRng`, and `seedThreadRng`. They route through a
-per-thread `std::mt19937` (`IRMath::threadRng()`), so concurrent calls
-from IRJob workers do not race. Threads default to a seed of `0`;
-`IRJob::JobManager` reseeds the main thread and each worker from its
-enkiTS id so cross-run determinism holds for a fixed worker count.
-Non-job threads can seed explicitly via `IRMath::seedThreadRng(seed)`.
+`random.hpp` routes every call through a per-thread `std::mt19937`
+(`threadRng()`), so IRJob workers never race. Threads default to seed `0`;
+`IRJob::JobManager` reseeds the main thread and each worker from its enkiTS id
+(deterministic for a fixed worker count); other threads call `seedThreadRng`.
 
 **`threadRng()` is not usable where cross-platform reproducibility is the
 requirement.** Two reasons, both structural: its state is `thread_local`, so a
@@ -174,11 +181,9 @@ only the pieces that are useful without a chunk grid live here.
 | `edt.hpp` | 1-D **squared** Euclidean distance transform over a `std::span` (Felzenszwalb–Huttenlocher lower-envelope pass, O(n)). Integer in, integer out — no `sqrt` anywhere; 2D/3D is this kernel run per axis. |
 | `rng_pcg32.hpp` | `IRMath::Pcg32` — explicitly seeded, no thread-local state. Raw-word range mapping is **multiply-shift** (`(uint64(word) * n) >> 32`), one word per bounded value and no rejection, so a call's stream cost is fixed; `%` is portable but is a *different* map and forks the sequence. The deterministic-sampling generator; **not** a replacement for `threadRng()` in gameplay randomness. |
 
-The kit also relies on `IRMath::isqrt` — the exact integer square root, largest
-`n` with `n*n <= x`, no `std::sqrt` — which is a general primitive rather than a
-field kernel and so lives in `ir_math.hpp`, not in a header above. `D6` needs it
-for the placement draw's background-grid width, which is contractually
-`floor(r/√2)` and must be reached without floating point.
+The kit also relies on `ir_math.hpp`'s `IRMath::isqrt` (largest `n` with
+`n*n <= x`, no `std::sqrt`): `D6` needs the placement draw's background-grid
+width, contractually `floor(r/√2)`, without floating point.
 
 Which of those exist yet is tracked in the doc's "Migration status" table, not
 here. Locked contract for all of them:
@@ -187,19 +192,13 @@ here. Locked contract for all of them:
 
 ## Gotchas
 
-- **Some math leaves are not in `ir_math.hpp`.** Include them directly:
-  `irreden/math/easing_functions.hpp` (easing), `irreden/math/edt.hpp`
-  (squared EDT), `irreden/math/random.hpp` (thread-local `random*`,
-  `threadRng`), `irreden/math/rng_pcg32.hpp` (deterministic sampling),
-  `irreden/math/color.hpp` (`sortBy*`), `irreden/math/physics.hpp`
-  (`sweptAabbOverlap` and ballistics), and `irreden/math/sdf.hpp` (all of
-  `IRMath::SDF`: `ShapeType`, `SHAPE_FLAG_*`, the fog-body factor constants,
-  `kSurfaceThreshold`, evaluators, bounds, interior-cell traversal).
+- **`GLM_ENABLE_EXPERIMENTAL` is yours to define** before your first
+  `glm/gtx/*` include; `ir_math_types.hpp` no longer supplies it.
 - **Don't mix 3D and iso coordinates without a helper.** Raw arithmetic on
   `vec3` and `vec2` iso positions is a common bug — always use the named
   conversion.
-- **`PlaneIso` axis swaps are silent.** Swapping `XY` and `YZ` produces a
-  valid render but the depth axis is wrong. Test at zoom 1 to catch it.
+- **`PlaneIso` axis swaps are silent.** Swapping `XY` and `YZ` in a `layout*`
+  call renders validly with the wrong depth axis. Test at zoom 1 to catch it.
 - **Voxel subdivisions matter.** In `SMOOTH` render mode, positions are
   multiplied by `subdivisions`, changing the effective step in iso space.
 - **`IREasingFunctions` enum is not 1:1 with GLM.** Not all GLM easing

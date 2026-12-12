@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/layout.hpp>
 #include <irreden/math/random.hpp>
 
 #include <cstdlib>
