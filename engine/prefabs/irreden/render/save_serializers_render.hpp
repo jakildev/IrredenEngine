@@ -200,9 +200,44 @@ IRAsset::Result<C> readWithTextSize(IRAsset::BinaryReader &r, const char *field)
     return value;
 }
 
+// A widget's own font follows its record: the handle as `C_TextStyle` keeps
+// one, then a pixel size above zero.
+inline void
+writeWidgetFont(IRAsset::BinaryWriter &w, const IRComponents::WidgetFont &font, const char *field) {
+    IR_ASSERT(
+        font.sizePx_ > 0,
+        "{}: saving pixel size {}, which read will reject",
+        field,
+        font.sizePx_
+    );
+    w.writeU32(font.font_);
+    w.writeI32(font.sizePx_);
+}
+
+template <typename C, typename ReadPrevious>
+IRAsset::Result<C>
+readWithWidgetFont(IRAsset::BinaryReader &r, ReadPrevious readPrevious, const char *field) {
+    using Res = IRAsset::Result<C>;
+    Res value = readPrevious(r);
+    if (!value.ok()) {
+        return value;
+    }
+    IRComponents::WidgetFont &font = value.value_.font_;
+    IR_SAVE_READ(font.font_, r.readU32());
+    IR_SAVE_READ(font.sizePx_, r.readI32());
+    if (font.sizePx_ <= 0) {
+        return Res::error(
+            IRAsset::BinaryIOError::UnknownTag,
+            std::string(field) + " pixel size must be positive"
+        );
+    }
+    return value;
+}
+
+// Versions 1 and 2 of a text-bearing widget whose version 3 added its font.
 template <typename C> struct TextSizedWidgetMigration {
     static std::vector<std::pair<std::uint32_t, ColumnMigratorFn<C>>> migrators() {
-        return {{1u, SaveSerialize<C>::readV1}};
+        return {{1u, SaveSerialize<C>::readV1}, {2u, SaveSerialize<C>::readV2}};
     }
 };
 
@@ -1012,9 +1047,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetLabel> {
         w.writeString(value.text_);
         w.writeU32(value.colorOverride_.toPackedRGBA());
         detail::writeTextSize(w, value.textSize_, "C_WidgetLabel text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetLabel font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetLabel> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetLabel>(
+            r,
+            &readV2,
+            "C_WidgetLabel font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetLabel> readV2(IRAsset::BinaryReader &r) {
         return detail::readWithTextSize<IRComponents::C_WidgetLabel>(r, "C_WidgetLabel text size");
     }
 
@@ -1033,9 +1078,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetButton> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_WidgetButton &value) {
         w.writeString(value.label_);
         detail::writeTextSize(w, value.textSize_, "C_WidgetButton text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetButton font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetButton> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetButton>(
+            r,
+            &readV2,
+            "C_WidgetButton font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetButton> readV2(IRAsset::BinaryReader &r) {
         return detail::readWithTextSize<IRComponents::C_WidgetButton>(
             r,
             "C_WidgetButton text size"
@@ -1077,9 +1132,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetSlider> {
         w.writeF32(value.step_);
         w.writeU64(static_cast<std::uint64_t>(value.fieldId_));
         detail::writeTextSize(w, value.textSize_, "C_WidgetSlider text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetSlider font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetSlider> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetSlider>(
+            r,
+            &readV3,
+            "C_WidgetSlider font"
+        );
+    }
+
+    // Frozen at the version-3 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetSlider> readV3(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_WidgetSlider>;
         IRComponents::C_WidgetSlider value{};
         IR_SAVE_READ(value.label_, r.readString());
@@ -1159,9 +1224,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetCheckbox> {
         w.writeString(value.label_);
         w.writeU8(value.checked_ ? 1 : 0);
         detail::writeTextSize(w, value.textSize_, "C_WidgetCheckbox text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetCheckbox font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetCheckbox> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetCheckbox>(
+            r,
+            &readV2,
+            "C_WidgetCheckbox font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetCheckbox> readV2(IRAsset::BinaryReader &r) {
         return detail::readWithTextSize<IRComponents::C_WidgetCheckbox>(
             r,
             "C_WidgetCheckbox text size"
@@ -1184,9 +1259,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetList> {
         w.writeI32(value.scrollOffset_);
         w.writeI32(value.itemHeight_);
         detail::writeTextSize(w, value.textSize_, "C_WidgetList text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetList font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetList> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetList>(
+            r,
+            &readV2,
+            "C_WidgetList font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetList> readV2(IRAsset::BinaryReader &r) {
         return detail::readWithTextSize<IRComponents::C_WidgetList>(r, "C_WidgetList text size");
     }
 
@@ -1209,9 +1294,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetDropdown> {
         w.writeI32(value.itemHeight_);
         detail::writeTextSize(w, value.textSize_, "C_WidgetDropdown text size");
         w.writeI32(value.visibleRows_);
+        detail::writeWidgetFont(w, value.font_, "C_WidgetDropdown font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetDropdown> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetDropdown>(
+            r,
+            &readV3,
+            "C_WidgetDropdown font"
+        );
+    }
+
+    // Frozen at the version-3 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetDropdown> readV3(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_WidgetDropdown>;
         Res value = readV2(r);
         if (!value.ok()) {
@@ -1252,6 +1347,7 @@ template <> struct SaveMigration<IRComponents::C_WidgetSlider> {
         return {
             {1u, SaveSerialize<IRComponents::C_WidgetSlider>::readV1},
             {2u, SaveSerialize<IRComponents::C_WidgetSlider>::readV2},
+            {3u, SaveSerialize<IRComponents::C_WidgetSlider>::readV3},
         };
     }
 };
@@ -1264,6 +1360,7 @@ template <> struct SaveMigration<IRComponents::C_WidgetDropdown> {
         return {
             {1u, SaveSerialize<IRComponents::C_WidgetDropdown>::readV1},
             {2u, SaveSerialize<IRComponents::C_WidgetDropdown>::readV2},
+            {3u, SaveSerialize<IRComponents::C_WidgetDropdown>::readV3},
         };
     }
 };
@@ -1333,9 +1430,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
         w.writeF32(value.step_);
         w.writeF32(value.defaultValue_);
         detail::writeTextSize(w, value.textSize_, "C_WidgetNumberField text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetNumberField font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetNumberField> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetNumberField>(
+            r,
+            &readV2,
+            "C_WidgetNumberField font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetNumberField> readV2(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_WidgetNumberField>;
         IRComponents::C_WidgetNumberField value{};
         IR_SAVE_READ(value.value_, r.readF32());
@@ -1435,7 +1542,10 @@ template <> struct SaveMigration<IRComponents::C_WidgetNumberField> {
     static std::vector<
         std::pair<std::uint32_t, ColumnMigratorFn<IRComponents::C_WidgetNumberField>>>
     migrators() {
-        return {{1u, SaveSerialize<IRComponents::C_WidgetNumberField>::readV1}};
+        return {
+            {1u, SaveSerialize<IRComponents::C_WidgetNumberField>::readV1},
+            {2u, SaveSerialize<IRComponents::C_WidgetNumberField>::readV2},
+        };
     }
 };
 

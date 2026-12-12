@@ -120,13 +120,19 @@ inline Text::TextSpec widgetSpec(const ThemeText &themeText, IRRender::TextSize 
     return Widget::detail::widgetTextSpec(themeText, size);
 }
 
+// The spec of a widget component that carries its own text size and font.
+template <typename WidgetData>
+inline Text::TextSpec widgetSpec(const ThemeText &themeText, const WidgetData &data) {
+    return Widget::detail::widgetTextSpec(themeText, data.textSize_, data.font_);
+}
+
 inline TextRun buttonCaption(
     const IRComponents::C_Widget &widget,
     const IRComponents::C_WidgetButton &button,
     IRMath::ivec2 pos,
     const ThemeText &themeText = latticeThemeText()
 ) {
-    return centered(button.label_, pos, widget.size_, widgetSpec(themeText, button.textSize_));
+    return centered(button.label_, pos, widget.size_, widgetSpec(themeText, button));
 }
 
 inline TextRun checkboxCaption(
@@ -140,7 +146,7 @@ inline TextRun checkboxCaption(
         checkbox.label_,
         IRMath::ivec2(pos.x + theme.checkboxBoxSize_ + theme.padding_ * 2, pos.y),
         widget.size_.y,
-        widgetSpec(themeText, checkbox.textSize_)
+        widgetSpec(themeText, checkbox)
     );
 }
 
@@ -164,7 +170,7 @@ inline TextRun radioCaption(
 inline int sliderLabelHeight(
     const IRComponents::C_WidgetSlider &slider, const ThemeText &themeText = latticeThemeText()
 ) {
-    return slider.label_.empty() ? 0 : Text::lineHeight(widgetSpec(themeText, slider.textSize_));
+    return slider.label_.empty() ? 0 : Text::lineHeight(widgetSpec(themeText, slider));
 }
 
 inline TextRun sliderLabel(
@@ -176,7 +182,7 @@ inline TextRun sliderLabel(
         slider.label_,
         pos,
         sliderLabelHeight(slider, themeText),
-        widgetSpec(themeText, slider.textSize_)
+        widgetSpec(themeText, slider)
     );
 }
 
@@ -206,7 +212,7 @@ inline TextRun sliderValue(
     run.alignH_ = IRComponents::TextAlignH::RIGHT;
     run.alignV_ = IRComponents::TextAlignV::CENTER;
     run.box_ = IRMath::ivec2(widget.size_.x, sliderLabelHeight(slider, themeText));
-    run.spec_ = widgetSpec(themeText, slider.textSize_);
+    run.spec_ = widgetSpec(themeText, slider);
     return run;
 }
 
@@ -263,7 +269,7 @@ inline TextRun numberFieldText(
         IRMath::max(0, widget.size_.x - padding * 2 - numberFieldCursorWidth(field, theme)),
         widget.size_.y
     );
-    run.spec_ = widgetSpec(themeText, field.textSize_);
+    run.spec_ = widgetSpec(themeText, field);
     return run;
 }
 
@@ -278,7 +284,7 @@ inline GuiRect numberFieldCursor(
 ) {
     const int padding = theme.padding_ * 2;
     const int width = numberFieldCursorWidth(field, theme);
-    const int height = Text::measure({}, widgetSpec(themeText, field.textSize_)).size_.y;
+    const int height = Text::measure({}, widgetSpec(themeText, field)).size_.y;
     return {
         IRMath::ivec2(
             pos.x + widget.size_.x - padding - width,
@@ -350,7 +356,7 @@ inline TextRun listRow(
         list.items_[static_cast<std::size_t>(index)],
         IRMath::ivec2(pos.x + theme.padding_ * 2, pos.y + row * itemH),
         itemH,
-        widgetSpec(themeText, list.textSize_)
+        widgetSpec(themeText, list)
     );
 }
 
@@ -380,7 +386,7 @@ inline TextRun dropdownHeader(
             pos.y
         ),
         widget.size_.y,
-        widgetSpec(themeText, dd.textSize_)
+        widgetSpec(themeText, dd)
     );
 }
 
@@ -425,7 +431,7 @@ inline TextRun dropdownStripRow(
             pos.y + dd.itemTopOffsetY(layout, index)
         ),
         dd.rowHeight(),
-        widgetSpec(themeText, dd.textSize_)
+        widgetSpec(themeText, dd)
     );
 }
 
@@ -461,7 +467,7 @@ inline TextRun label(
     TextRun run;
     run.text_ = labelData.text_;
     run.pos_ = pos;
-    run.spec_ = widgetSpec(themeText, labelData.textSize_);
+    run.spec_ = widgetSpec(themeText, labelData);
     return run;
 }
 

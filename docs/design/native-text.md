@@ -301,7 +301,9 @@ IRGui.makeLabel(x, y, "Half extents", color, { font = mono, size = 16 })
 
 - `C_TextStyle` gains `font_` and `sizePx_`. A style with no font keeps the
   lattice path, so existing creations and saves are unchanged.
-- `C_WidgetTheme` gains the same pair as the widget default.
+- `C_WidgetTheme` gains the same pair as the widget default. Each
+  text-bearing widget component carries its own `WidgetFont`, which a Lua font
+  spec fills and which draws over the theme's while the widget draws natively.
 - Config keys: `gui_font` (empty = lattice, `builtin` = Irreden Mono, else a
   font file path relative to the run directory), `gui_font_size`,
   `gui_text_scale` (0 = follow the display).

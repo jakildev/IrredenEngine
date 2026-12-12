@@ -140,9 +140,13 @@ IRAsset::Result<C> migrate(std::uint32_t fromVersion, const std::vector<std::uin
     return restored;
 }
 
-// The current record of a text-bearing component ends in its text-size byte;
-// overwriting it with @p raw must make the reader refuse the record.
-// @p trailingBytes counts the bytes the layout writes after the text size.
+// A text-bearing widget's record ends in its own font: a u32 handle and an
+// i32 pixel size.
+constexpr std::size_t kWidgetFontBytes = sizeof(std::uint32_t) + sizeof(std::int32_t);
+
+// Every text-bearing record holds a text-size byte; overwriting it with @p raw
+// must make the reader refuse the record. @p trailingBytes counts the bytes
+// the layout writes after the text size.
 template <typename C>
 void expectOutOfRangeTextSizeIsRejected(
     const C &value, std::uint8_t raw, std::size_t trailingBytes = 0
@@ -1315,7 +1319,7 @@ TEST(SaveSerializers, WidgetLabelRoundTrips) {
     EXPECT_EQ(roundTrip(C_WidgetLabel{}).textSize_, IRRender::TextSize::LARGE);
     expectConsumesAllBytes(label);
     expectTruncationIsRecoverable(label);
-    expectOutOfRangeTextSizeIsRejected(label, 2);
+    expectOutOfRangeTextSizeIsRejected(label, 2, kWidgetFontBytes);
 }
 
 TEST(SaveSerializers, WidgetButtonRoundTrips) {
@@ -1326,7 +1330,7 @@ TEST(SaveSerializers, WidgetButtonRoundTrips) {
     EXPECT_EQ(restored.label_, "Save");
     EXPECT_EQ(restored.textSize_, IRRender::TextSize::SMALL);
     expectConsumesAllBytes(button);
-    expectOutOfRangeTextSizeIsRejected(button, 2);
+    expectOutOfRangeTextSizeIsRejected(button, 2, kWidgetFontBytes);
 }
 
 TEST(SaveSerializers, WidgetSliderRoundTrips) {
@@ -1349,7 +1353,7 @@ TEST(SaveSerializers, WidgetSliderRoundTrips) {
     EXPECT_EQ(restored.fieldId_, 912u);
     EXPECT_EQ(restored.textSize_, IRRender::TextSize::SMALL);
     expectConsumesAllBytes(slider);
-    expectOutOfRangeTextSizeIsRejected(slider, 2);
+    expectOutOfRangeTextSizeIsRejected(slider, 2, kWidgetFontBytes);
 }
 
 TEST(SaveSerializers, WidgetSliderRejectsInvalidStoredValues) {
@@ -1363,6 +1367,8 @@ TEST(SaveSerializers, WidgetSliderRejectsInvalidStoredValues) {
         writer.writeF32(step);
         writer.writeU64(0);
         writer.writeU8(static_cast<std::uint8_t>(IRRender::TextSize::LARGE));
+        writer.writeU32(IRRender::kInvalidFontId);
+        writer.writeI32(12);
         return deserialize<C_WidgetSlider>(writer.buffer());
     };
     EXPECT_FALSE(invalid(2.0f, 0.5f, 0.1f).ok());
@@ -1454,7 +1460,7 @@ TEST(SaveSerializers, WidgetCheckboxRoundTrips) {
     EXPECT_TRUE(restored.checked_);
     EXPECT_EQ(restored.textSize_, IRRender::TextSize::SMALL);
     expectConsumesAllBytes(checkbox);
-    expectOutOfRangeTextSizeIsRejected(checkbox, 2);
+    expectOutOfRangeTextSizeIsRejected(checkbox, 2, kWidgetFontBytes);
 }
 
 TEST(SaveSerializers, WidgetImageRoundTrips) {
@@ -1518,7 +1524,7 @@ TEST(SaveSerializers, WidgetListRoundTrips) {
     list.textSize_ = IRRender::TextSize::SMALL;
     const C_WidgetList restored = roundTrip(list);
     EXPECT_EQ(restored.textSize_, IRRender::TextSize::SMALL);
-    expectOutOfRangeTextSizeIsRejected(list, 2);
+    expectOutOfRangeTextSizeIsRejected(list, 2, kWidgetFontBytes);
     ASSERT_EQ(restored.items_.size(), 3u);
     EXPECT_EQ(restored.items_[0], "alpha");
     EXPECT_EQ(restored.items_[1], "");
@@ -1556,11 +1562,75 @@ TEST(SaveSerializers, WidgetDropdownRoundTrips) {
     EXPECT_EQ(restored.itemHeight_, 20);
     EXPECT_EQ(restored.textSize_, IRRender::TextSize::SMALL);
     expectConsumesAllBytes(dropdown);
-    expectOutOfRangeTextSizeIsRejected(dropdown, 2, sizeof(std::int32_t));
+    expectOutOfRangeTextSizeIsRejected(dropdown, 2, sizeof(std::int32_t) + kWidgetFontBytes);
 }
 
 // Version 2 is the version-1 record plus the text size; it predates the
 // visible-row cap, which reads back as 0 (`kDropdownMaxVisibleRows`).
+// The record before the font, and the font it reads back as: the theme's.
+template <typename C> void expectPreviousVersionReadsTheThemeFont(std::uint32_t previous, C value) {
+    value.font_ = {7u, 16};
+    std::vector<std::uint8_t> bytes = serialize(value);
+    ASSERT_GT(bytes.size(), kWidgetFontBytes);
+    bytes.resize(bytes.size() - kWidgetFontBytes);
+    const IRAsset::Result<C> restored = migrate<C>(previous, bytes);
+    ASSERT_TRUE(restored.ok()) << restored.status_.message_;
+    EXPECT_EQ(restored.value_.font_.font_, IRRender::kInvalidFontId);
+    EXPECT_EQ(restored.value_.font_.sizePx_, IRComponents::WidgetFont{}.sizePx_);
+    EXPECT_EQ(restored.value_.textSize_, value.textSize_);
+}
+
+template <typename C> void expectWidgetFontRoundTrips(C value) {
+    value.textSize_ = IRRender::TextSize::SMALL;
+    value.font_ = {3u, 16};
+    const C restored = roundTrip(value);
+    EXPECT_EQ(restored.font_.font_, 3u);
+    EXPECT_EQ(restored.font_.sizePx_, 16);
+    EXPECT_EQ(restored.textSize_, IRRender::TextSize::SMALL);
+    EXPECT_EQ(roundTrip(C{}).font_.font_, IRRender::kInvalidFontId);
+    expectConsumesAllBytes(value);
+
+    std::vector<std::uint8_t> bytes = serialize(value);
+    const std::int32_t zero = 0;
+    std::memcpy(bytes.data() + bytes.size() - sizeof(zero), &zero, sizeof(zero));
+    const IRAsset::Result<C> rejected = deserialize<C>(bytes);
+    ASSERT_FALSE(rejected.ok());
+    EXPECT_NE(rejected.status_.message_.find("font pixel size"), std::string::npos)
+        << rejected.status_.message_;
+}
+
+TEST(SaveSerializers, EveryTextBearingWidgetKeepsItsOwnFont) {
+    expectWidgetFontRoundTrips(C_WidgetLabel{});
+    expectWidgetFontRoundTrips(C_WidgetButton{});
+    expectWidgetFontRoundTrips(C_WidgetSlider{});
+    expectWidgetFontRoundTrips(C_WidgetCheckbox{});
+    expectWidgetFontRoundTrips(C_WidgetList{});
+    expectWidgetFontRoundTrips(C_WidgetDropdown{});
+    expectWidgetFontRoundTrips(C_WidgetNumberField{});
+}
+
+#ifndef IR_RELEASE
+TEST(SaveSerializers, AWidgetFontWithANonPositiveSizeIsNotWritten) {
+    IRAsset::MemoryBinaryWriter writer;
+    C_WidgetLabel label{};
+    label.font_.sizePx_ = 0;
+    EXPECT_THROW(IRWorld::SaveSerialize<C_WidgetLabel>::write(writer, label), std::runtime_error);
+}
+#endif
+
+TEST(SaveSerializers, AWidgetSavedBeforeItsFontReadsTheThemeFont) {
+    C_WidgetLabel label{};
+    label.text_ = "L";
+    label.textSize_ = IRRender::TextSize::SMALL;
+    expectPreviousVersionReadsTheThemeFont(2u, label);
+    expectPreviousVersionReadsTheThemeFont(2u, C_WidgetButton{});
+    expectPreviousVersionReadsTheThemeFont(3u, C_WidgetSlider{});
+    expectPreviousVersionReadsTheThemeFont(2u, C_WidgetCheckbox{});
+    expectPreviousVersionReadsTheThemeFont(2u, C_WidgetList{});
+    expectPreviousVersionReadsTheThemeFont(3u, C_WidgetDropdown{});
+    expectPreviousVersionReadsTheThemeFont(2u, C_WidgetNumberField{});
+}
+
 TEST(SaveSerializers, WidgetDropdownV2MigrationReadsTheDefaultVisibleRows) {
     IRAsset::MemoryBinaryWriter v2;
     IRWorld::detail::writeStringVector(v2, {"one", "two", "three"});
@@ -1594,7 +1664,7 @@ TEST(SaveSerializers, WidgetListV1MigrationPreservesEveryFieldAndReadsLarge) {
     EXPECT_EQ(list.value_.scrollOffset_, 1);
     EXPECT_EQ(list.value_.itemHeight_, 13);
     EXPECT_EQ(list.value_.textSize_, IRRender::TextSize::LARGE);
-    EXPECT_EQ(IRWorld::saveVersion<C_WidgetList>(), 2u);
+    EXPECT_EQ(IRWorld::saveVersion<C_WidgetList>(), 3u);
 }
 
 // Each version 1 record below is spelled out field by field in the layout
@@ -1678,11 +1748,11 @@ TEST(SaveSerializers, TextBearingWidgetV1MigrationsPreserveEveryFieldAndReadLarg
         EXPECT_EQ(dropdown.value_.textSize_, IRRender::TextSize::LARGE);
         EXPECT_EQ(dropdown.value_.visibleRows_, 0);
     }
-    EXPECT_EQ(IRWorld::saveVersion<C_WidgetLabel>(), 2u);
-    EXPECT_EQ(IRWorld::saveVersion<C_WidgetButton>(), 2u);
-    EXPECT_EQ(IRWorld::saveVersion<C_WidgetSlider>(), 3u);
-    EXPECT_EQ(IRWorld::saveVersion<C_WidgetCheckbox>(), 2u);
-    EXPECT_EQ(IRWorld::saveVersion<C_WidgetDropdown>(), 3u);
+    EXPECT_EQ(IRWorld::saveVersion<C_WidgetLabel>(), 3u);
+    EXPECT_EQ(IRWorld::saveVersion<C_WidgetButton>(), 3u);
+    EXPECT_EQ(IRWorld::saveVersion<C_WidgetSlider>(), 4u);
+    EXPECT_EQ(IRWorld::saveVersion<C_WidgetCheckbox>(), 3u);
+    EXPECT_EQ(IRWorld::saveVersion<C_WidgetDropdown>(), 4u);
 }
 
 TEST(SaveSerializers, WidgetRadioRoundTrips) {
@@ -1732,7 +1802,7 @@ TEST(SaveSerializers, WidgetNumberFieldRoundTripsAndDropsEditState) {
     EXPECT_TRUE(restored.editBuffer_.empty());
     expectConsumesAllBytes(field);
     expectTruncationIsRecoverable(field);
-    expectOutOfRangeTextSizeIsRejected(field, 2);
+    expectOutOfRangeTextSizeIsRejected(field, 2, kWidgetFontBytes);
 }
 
 TEST(SaveSerializers, WidgetNumberFieldRejectsInvalidStoredValues) {
@@ -1745,6 +1815,8 @@ TEST(SaveSerializers, WidgetNumberFieldRejectsInvalidStoredValues) {
             writer.writeF32(step);
             writer.writeF32(authoredDefault);
             writer.writeU8(static_cast<std::uint8_t>(IRRender::TextSize::LARGE));
+            writer.writeU32(IRRender::kInvalidFontId);
+            writer.writeI32(12);
             return deserialize<C_WidgetNumberField>(writer.buffer());
         };
     EXPECT_FALSE(invalid(0.0f, 1.0f, 1.0f, 0.0f).ok());
@@ -1772,7 +1844,7 @@ TEST(SaveSerializers, WidgetNumberFieldV1MigrationDerivesDefault) {
     EXPECT_FLOAT_EQ(field.value_.defaultValue_, 3.5f);
     EXPECT_FLOAT_EQ(field.value_.step_, 0.5f);
     EXPECT_EQ(field.value_.textSize_, IRRender::TextSize::SMALL);
-    EXPECT_EQ(IRWorld::saveVersion<C_WidgetNumberField>(), 2u);
+    EXPECT_EQ(IRWorld::saveVersion<C_WidgetNumberField>(), 3u);
 }
 
 // --- truncation ------------------------------------------------------------

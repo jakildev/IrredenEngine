@@ -51,6 +51,27 @@ widgetTextSpec(const IRPrefab::Text::TextSpec &themeText, IRRender::TextSize siz
     return spec;
 }
 
+// A widget's spec when it names its own `font`: that face while it draws
+// natively on the route `themeText` was resolved on, else the spec the theme
+// gives `size`. Resolves against the route `themeText` carries, so no
+// singleton is read per widget.
+inline IRPrefab::Text::TextSpec widgetTextSpec(
+    const IRPrefab::Text::TextSpec &themeText,
+    IRRender::TextSize size,
+    const IRComponents::WidgetFont &font
+) {
+    if (font.font_ != IRRender::kInvalidFontId && themeText.native_.queue_ != nullptr) {
+        IRPrefab::Text::TextSpec spec = widgetTextSpec();
+        spec.font_ = font.font_;
+        spec.sizePx_ = font.sizePx_;
+        spec = IRPrefab::Text::resolve(spec, themeText.native_.queue_, themeText.native_.fonts_);
+        if (IRPrefab::Text::isNative(spec)) {
+            return spec;
+        }
+    }
+    return widgetTextSpec(themeText, size);
+}
+
 // `IRRender::fillRect`, plus a cover over any native text queued earlier that
 // the fill hides. Only a fully opaque fill covers.
 inline void fillOpaque(
