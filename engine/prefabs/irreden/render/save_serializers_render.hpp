@@ -177,6 +177,35 @@ IRAsset::BinaryStatus readEnumByte(IRAsset::BinaryReader &r, E last, const char 
     return IRAsset::BinaryStatus::success();
 }
 
+template <typename E>
+void writeEnumI32(IRAsset::BinaryWriter &w, E value, E last, const char *field) {
+    IR_ASSERT(
+        enumInRange(value, last),
+        "{}: saving {}, which read will reject",
+        field,
+        static_cast<int>(value)
+    );
+    w.writeI32(static_cast<std::int32_t>(value));
+}
+
+template <typename E>
+IRAsset::BinaryStatus readEnumI32(IRAsset::BinaryReader &r, E last, const char *field, E &out) {
+    IRAsset::Result<std::int32_t> raw = r.readI32();
+    if (!raw.ok()) {
+        return raw.status_;
+    }
+    const E value = static_cast<E>(raw.value_);
+    if (!enumInRange(value, last)) {
+        return IRAsset::BinaryStatus::error(
+            IRAsset::BinaryIOError::UnknownTag,
+            std::string(field) + " " + std::to_string(raw.value_) + " is outside [0, " +
+                std::to_string(static_cast<int>(last)) + "]"
+        );
+    }
+    out = value;
+    return IRAsset::BinaryStatus::success();
+}
+
 inline void writeTextSize(IRAsset::BinaryWriter &w, IRRender::TextSize size, const char *field) {
     writeEnumByte(w, size, IRRender::TextSize::SMALL, field);
 }
@@ -557,7 +586,12 @@ template <> struct SaveSerialize<IRComponents::C_SpriteAnimation> {
         w.writeI32(value.animationIndex_);
         w.writeI32(value.frameIndex_);
         w.writeF32(value.elapsedInFrame_);
-        w.writeI32(static_cast<std::int32_t>(value.loopMode_));
+        detail::writeEnumI32(
+            w,
+            value.loopMode_,
+            IRComponents::SpriteLoopMode::PING_PONG,
+            "C_SpriteAnimation loop mode"
+        );
         w.writeF32(value.speed_);
         w.writeI32(value.pingPongDirection_);
         w.writeU8(value.terminated_ ? 1 : 0);
@@ -577,9 +611,14 @@ template <> struct SaveSerialize<IRComponents::C_SpriteAnimation> {
         IR_SAVE_READ(value.frameIndex_, r.readI32());
         IR_SAVE_READ(value.elapsedInFrame_, r.readF32());
 
-        std::int32_t loopMode = 0;
-        IR_SAVE_READ(loopMode, r.readI32());
-        value.loopMode_ = static_cast<IRComponents::SpriteLoopMode>(loopMode);
+        IR_SAVE_READ_STATUS(
+            detail::readEnumI32(
+                r,
+                IRComponents::SpriteLoopMode::PING_PONG,
+                "C_SpriteAnimation loop mode",
+                value.loopMode_
+            )
+        );
 
         IR_SAVE_READ(value.speed_, r.readF32());
         IR_SAVE_READ(value.pingPongDirection_, r.readI32());
@@ -709,7 +748,12 @@ template <> struct SaveSerialize<IRComponents::C_TrianglesOnlySet> {
 template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
     static void
     write(IRAsset::BinaryWriter &w, const IRComponents::C_TriangleCanvasBackground &value) {
-        w.writeI32(static_cast<std::int32_t>(value.m_type));
+        detail::writeEnumI32(
+            w,
+            value.m_type,
+            IRComponents::BackgroundTypes::kPulsePattern,
+            "C_TriangleCanvasBackground type"
+        );
         IRMath::BinaryIO::writeIVec2(w, value.m_size);
         detail::writeTrivialVector(w, value.m_colors);
         w.writeF32(value.m_pulseSpeed);
@@ -740,13 +784,20 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
     read(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_TriangleCanvasBackground>;
 
-        std::int32_t type = 0;
+        IRComponents::BackgroundTypes type{};
         IRMath::ivec2 size{0, 0};
         std::vector<IRMath::Color> colors;
         float pulseSpeed = 1.0f;
         std::int32_t patternScale = 10;
 
-        IR_SAVE_READ(type, r.readI32());
+        IR_SAVE_READ_STATUS(
+            detail::readEnumI32(
+                r,
+                IRComponents::BackgroundTypes::kPulsePattern,
+                "C_TriangleCanvasBackground type",
+                type
+            )
+        );
         IR_SAVE_READ(size, IRMath::BinaryIO::readIVec2(r));
         IR_SAVE_READ_STATUS(detail::readTrivialVector(r, colors));
         IR_SAVE_READ(pulseSpeed, r.readF32());
@@ -754,13 +805,8 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
 
         // Through the constructor so both per-frame caches come back sized
         // for `size` by the code that owns that relationship.
-        IRComponents::C_TriangleCanvasBackground value{
-            static_cast<IRComponents::BackgroundTypes>(type),
-            colors,
-            size,
-            pulseSpeed,
-            patternScale
-        };
+        IRComponents::C_TriangleCanvasBackground
+            value{type, colors, size, pulseSpeed, patternScale};
 
         IR_SAVE_READ(value.m_pulsePhase, r.readF32());
         IR_SAVE_READ(value.m_patternZoomMultiplier, r.readF32());
@@ -790,8 +836,18 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
         w.writeF32(motion.periodSeconds_);
         IRMath::BinaryIO::writeVec2(w, motion.startDirection_);
         IRMath::BinaryIO::writeVec2(w, motion.endDirection_);
-        w.writeI32(static_cast<std::int32_t>(motion.forwardEasing_));
-        w.writeI32(static_cast<std::int32_t>(motion.backwardEasing_));
+        detail::writeEnumI32(
+            w,
+            motion.forwardEasing_,
+            IRMath::kBounceEaseInOut,
+            "C_TriangleCanvasBackground forward easing"
+        );
+        detail::writeEnumI32(
+            w,
+            motion.backwardEasing_,
+            IRMath::kBounceEaseInOut,
+            "C_TriangleCanvasBackground backward easing"
+        );
     }
 
     // Reports a bare status rather than a Result so the caller can use the
@@ -818,13 +874,25 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
         if (!endDirection.ok()) {
             return endDirection.status_;
         }
-        IRAsset::Result<std::int32_t> forwardEasing = r.readI32();
-        if (!forwardEasing.ok()) {
-            return forwardEasing.status_;
+        IREasingFunctions forwardEasing{};
+        IRAsset::BinaryStatus forwardEasingStatus = detail::readEnumI32(
+            r,
+            IRMath::kBounceEaseInOut,
+            "C_TriangleCanvasBackground forward easing",
+            forwardEasing
+        );
+        if (!forwardEasingStatus.ok()) {
+            return forwardEasingStatus;
         }
-        IRAsset::Result<std::int32_t> backwardEasing = r.readI32();
-        if (!backwardEasing.ok()) {
-            return backwardEasing.status_;
+        IREasingFunctions backwardEasing{};
+        IRAsset::BinaryStatus backwardEasingStatus = detail::readEnumI32(
+            r,
+            IRMath::kBounceEaseInOut,
+            "C_TriangleCanvasBackground backward easing",
+            backwardEasing
+        );
+        if (!backwardEasingStatus.ok()) {
+            return backwardEasingStatus;
         }
 
         motion.enabled_ = enabled.value_ != 0;
@@ -832,8 +900,8 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
         motion.periodSeconds_ = periodSeconds.value_;
         motion.startDirection_ = startDirection.value_;
         motion.endDirection_ = endDirection.value_;
-        motion.forwardEasing_ = static_cast<IREasingFunctions>(forwardEasing.value_);
-        motion.backwardEasing_ = static_cast<IREasingFunctions>(backwardEasing.value_);
+        motion.forwardEasing_ = forwardEasing;
+        motion.backwardEasing_ = backwardEasing;
         return IRAsset::BinaryStatus::success();
     }
 };
