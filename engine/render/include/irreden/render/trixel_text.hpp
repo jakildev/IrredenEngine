@@ -1,6 +1,7 @@
 #ifndef TRIXEL_TEXT_H
 #define TRIXEL_TEXT_H
 
+#include <irreden/render/lattice_line_break.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
@@ -57,17 +58,6 @@ renderGlyph(C_TriangleCanvasTextures &canvas, const Glyph &glyph, ivec2 position
     renderGlyphRows(canvas, glyph, kGlyphWidth, position, color);
 }
 
-// Measures the width (in trixels) of the next word starting at position i.
-inline int nextWordWidth(std::string_view text, size_t i, TextSize size = TextSize::LARGE) {
-    const int stepX = glyphMetrics(size).stepX_;
-    int width = 0;
-    while (i < text.size() && text[i] != ' ' && text[i] != '\n') {
-        width += stepX;
-        i++;
-    }
-    return width;
-}
-
 // Renders a text string onto a canvas. Supports newlines and word wrapping.
 // wrapWidth: max trixels per line (0 = no wrapping, wraps to canvas edge if negative).
 inline void renderText(
@@ -79,35 +69,21 @@ inline void renderText(
     TextSize size = TextSize::LARGE
 ) {
     const GlyphMetrics metrics = glyphMetrics(size);
-    ivec2 aligned = parityAlignedPosition(position, canvas.size_);
+    const ivec2 aligned = parityAlignedPosition(position, canvas.size_);
+    const int lineLimit = drawnLineLimit(wrapWidth, canvas.size_.x, aligned.x);
     ivec2 cursor = aligned;
-    const int effectiveWrap = (wrapWidth > 0)
-        ? aligned.x + wrapWidth
-        : (wrapWidth < 0 ? canvas.size_.x : 0);
 
     for (size_t i = 0; i < text.size(); ++i) {
-        char c = text[i];
-        if (c == '\n') {
+        const LineBreak lineBreak =
+            lineBreakAt(text, i, cursor.x - aligned.x, metrics.width_, metrics.stepX_, lineLimit);
+        if (lineBreak != LineBreak::NONE) {
             cursor.x = aligned.x;
             cursor.y += metrics.stepY_;
+        }
+        if (lineBreak == LineBreak::CONSUMED) {
             continue;
         }
-
-        if (effectiveWrap > 0 && c == ' ') {
-            int upcoming = nextWordWidth(text, i + 1, size);
-            if (cursor.x + metrics.stepX_ + upcoming > effectiveWrap) {
-                cursor.x = aligned.x;
-                cursor.y += metrics.stepY_;
-                continue;
-            }
-        }
-
-        if (effectiveWrap > 0 && cursor.x + metrics.width_ > effectiveWrap && c != ' ') {
-            cursor.x = aligned.x;
-            cursor.y += metrics.stepY_;
-        }
-
-        renderGlyphRows(canvas, glyphRows(size, c), metrics.width_, cursor, color);
+        renderGlyphRows(canvas, glyphRows(size, text[i]), metrics.width_, cursor, color);
         cursor.x += metrics.stepX_;
     }
 }
@@ -119,46 +95,23 @@ inline int textBlockHeight(int lineCount, int fontSize = 1, TextSize size = Text
     return ((lineCount - 1) * metrics.stepY_ + metrics.height_) * fontSize;
 }
 
-// Measures the size in trixels that a text string would occupy.
-// wrapWidth: max trixels per line (0 = no wrapping).
+// Size in trixels that `text` occupies; wrapWidth > 0 wraps, any other value does not.
+// DEPRECATED — use IRPrefab::Text::measure instead.
 inline ivec2
 measureText(const std::string &text, int wrapWidth = 0, TextSize size = TextSize::LARGE) {
     const GlyphMetrics metrics = glyphMetrics(size);
-    int maxWidth = 0;
-    int currentWidth = 0;
-    int lines = 1;
-
-    for (size_t i = 0; i < text.size(); ++i) {
-        char c = text[i];
-        if (c == '\n') {
-            maxWidth = IRMath::max(maxWidth, currentWidth);
-            currentWidth = 0;
-            lines++;
-        } else {
-            if (wrapWidth > 0 && c == ' ') {
-                int upcoming = nextWordWidth(text, i + 1, size);
-                if (currentWidth + metrics.stepX_ + upcoming > wrapWidth) {
-                    maxWidth = IRMath::max(maxWidth, currentWidth);
-                    currentWidth = 0;
-                    lines++;
-                    continue;
-                }
-            }
-            if (wrapWidth > 0 && currentWidth + metrics.width_ > wrapWidth && c != ' ') {
-                maxWidth = IRMath::max(maxWidth, currentWidth);
-                currentWidth = 0;
-                lines++;
-            }
-            currentWidth += metrics.stepX_;
-        }
-    }
-    maxWidth = IRMath::max(maxWidth, currentWidth);
-
-    if (maxWidth > 0) {
-        maxWidth -= metrics.spacingX_;
-    }
-
-    return ivec2(maxWidth, lines * metrics.stepY_ - metrics.spacingY_);
+    const LatticeLineCursor lines = layOutLatticeLines(
+        text,
+        text.size(),
+        metrics.width_,
+        metrics.stepX_,
+        wrapWidth > 0 ? wrapWidth : kNoLineLimit
+    );
+    const int widest = IRMath::max(lines.widestLine_, lines.x_);
+    return ivec2(
+        widest > 0 ? widest - metrics.spacingX_ : 0,
+        lines.lineCount_ * metrics.stepY_ - metrics.spacingY_
+    );
 }
 
 } // namespace IRRender

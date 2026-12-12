@@ -124,9 +124,8 @@ TEST(TextMetrics, MeasureEqualsTheGlyphCommandsTheBatchLaysOut) {
     EXPECT_GT(wrappedRuns, 0) << "no case exercised word wrap";
 }
 
-std::vector<IRMath::ivec2> drawnPositions(
-    std::string_view text, IRMath::ivec2 origin, IRMath::ivec2 canvas, int wrapWidth
-) {
+std::vector<IRMath::ivec2>
+drawnPositions(std::string_view text, IRMath::ivec2 origin, IRMath::ivec2 canvas, int wrapWidth) {
     std::vector<IRRender::GlyphDrawCommand> commands;
     IRPrefab::GuiText::expandTextToCommands(
         commands,
@@ -164,7 +163,8 @@ TEST(TextMetrics, NegativeWrapDrawsToTheCanvasEdgeAndMeasuresUnwrapped) {
                 EXPECT_EQ(
                     IRPrefab::Text::measure(text, {size, fontSize, -1}).size_,
                     IRPrefab::Text::measure(text, {size, fontSize, 0}).size_
-                ) << '"' << text << '"';
+                ) << '"'
+                  << text << '"';
             }
         }
     }
@@ -176,6 +176,34 @@ TEST(TextMetrics, NegativeWrapDrawsToTheCanvasEdgeAndMeasuresUnwrapped) {
     for (const IRMath::ivec2 p : wrapped) {
         EXPECT_LE(p.x + IRRender::kGlyphWidth, kNarrowCanvas.x);
     }
+}
+
+// A wrap is measured from the run's origin, so a run starting left of the
+// canvas breaks where it would at the canvas's left edge.
+TEST(TextMetrics, ARunStartingLeftOfTheCanvasWrapsWhereItMeasures) {
+    constexpr int kWrap = 40;
+    constexpr IRMath::ivec2 kOffCanvas{-2 * kWrap, 0};
+    ASSERT_EQ(IRRender::parityAlignedPosition(kOffCanvas, kParityNeutralCanvas), kOffCanvas);
+    for (const std::string_view text : kTexts) {
+        // A command packs each coordinate into 16 bits, so compare packed positions.
+        std::vector<IRMath::ivec2> shifted =
+            drawnPositions(text, IRMath::ivec2(0), kParityNeutralCanvas, kWrap);
+        for (IRMath::ivec2 &p : shifted) {
+            p = IRRender::unpackGlyphPosition(IRRender::packGlyphPosition(p + kOffCanvas));
+        }
+        EXPECT_EQ(drawnPositions(text, kOffCanvas, kParityNeutralCanvas, kWrap), shifted)
+            << '"' << text << '"';
+    }
+    const std::string_view kWrapped = "HELLO WORLD";
+    const std::vector<IRMath::ivec2> drawn =
+        drawnPositions(kWrapped, kOffCanvas, kParityNeutralCanvas, kWrap);
+    ASSERT_FALSE(drawn.empty());
+    const int stepY = IRPrefab::Text::lineHeight({TextSize::LARGE, 1, kWrap});
+    EXPECT_EQ(
+        (drawn.back().y - kOffCanvas.y) / stepY + 1,
+        IRPrefab::Text::measure(kWrapped, {TextSize::LARGE, 1, kWrap}).lineCount_
+    );
+    EXPECT_GT(drawn.back().y, kOffCanvas.y) << "the run never wrapped";
 }
 
 TEST(TextMetrics, CaretOffsetEqualsTheLegacyCharacterArithmetic) {
