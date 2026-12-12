@@ -227,6 +227,7 @@ add_executable(IrredenEngineTest
   render/widget_dropdown_window_test.cpp
   render/widget_dropdown_typeahead_test.cpp
   render/widget_theme_singleton_test.cpp
+  render/widget_system_suite_test.cpp
   render/widget_hit_region_test.cpp
   render/widget_image_test.cpp
   render/widget_tab_focus_test.cpp
