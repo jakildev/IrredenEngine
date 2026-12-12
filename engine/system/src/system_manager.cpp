@@ -346,7 +346,7 @@ void SystemManager::stampCadenceJoin(IRTime::Events event, SystemId system) {
         // system is STILL listed in the old event's pipeline, i.e. it would
         // be live in two pipelines at once and thrash lastRunTick_ between
         // two counters that advance at different rates. A never-joined system isn't
-        // listed in any pipeline yet, so the lookup is false
+        // listed in any pipeline yet, so isInPipeline is false
         // and this never false-fires on a genuine first join.
         IR_ASSERT(
             !isInPipeline(joined.cadenceEvent_, system),
