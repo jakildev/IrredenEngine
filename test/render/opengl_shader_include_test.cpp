@@ -8,6 +8,7 @@
 #if defined(IR_GRAPHICS_OPENGL)
 
 #include <irreden/render/opengl/opengl_shader.hpp>
+#include <irreden/utility/file_utils.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -64,10 +65,11 @@ class GlslIncludeResolver : public ::testing::Test {
     // uses, where the caller holds `ShaderStage::getFilepath()`.
     std::string resolveFile(const std::string &relativePath) {
         const std::filesystem::path path = m_dir / relativePath;
-        std::ifstream file(path);
-        std::ostringstream contents;
-        contents << file.rdbuf();
-        return resolveShaderIncludes(contents.str(), path.parent_path(), path);
+        return resolveShaderIncludes(
+            IRUtility::readFile(path).value_or(std::string{}),
+            path.parent_path(),
+            path
+        );
     }
 
     static int countOccurrences(const std::string &haystack, const std::string &needle) {

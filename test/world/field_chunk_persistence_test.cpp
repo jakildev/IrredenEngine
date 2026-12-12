@@ -3,6 +3,7 @@
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/profile/logger_spd.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/spatial/chunked_field.hpp>
 #include <irreden/world/field_chunk_persistence.hpp>
 
@@ -98,8 +99,8 @@ class FieldChunkPersistenceTest : public ::testing::Test {
     }
 
     static std::vector<std::uint8_t> readBytes(const std::string &path) {
-        std::ifstream file{path, std::ios::binary};
-        return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+        const std::string bytes = IRUtility::readFile(path).value_or(std::string{});
+        return {bytes.begin(), bytes.end()};
     }
 
     static std::vector<std::uint8_t> encode(

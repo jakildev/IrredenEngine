@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <irreden/profile/profile_report.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/profile/scope_timer.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 
@@ -22,13 +23,9 @@ std::string writeAndRead(const IRProfile::ProfileReport &report) {
     const auto path = std::filesystem::temp_directory_path() / ("ir_profile_report_" + test) /
                       "profile_report.txt";
     IRProfile::writeProfileReport(report, path.string().c_str());
-    std::stringstream text;
-    {
-        std::ifstream file(path);
-        text << file.rdbuf();
-    }
+    const std::string text = IRUtility::readFile(path).value_or(std::string{});
     std::filesystem::remove_all(path.parent_path());
-    return text.str();
+    return text;
 }
 
 IRProfile::GpuStageEntry

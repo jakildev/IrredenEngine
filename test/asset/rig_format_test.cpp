@@ -3,6 +3,7 @@
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/asset/rig_format.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/voxel/components/component_joint_hierarchy.hpp>
 #include <irreden/voxel/joint_hierarchy_gpu.hpp>
 #include <irreden/voxel/rig_bridge.hpp>
@@ -58,10 +59,7 @@ void expectRigsEqual(const Rig &a, const Rig &b) {
 }
 
 std::string readFileBytes(const std::string &path) {
-    std::ifstream f(path, std::ios::binary);
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
+    return IRUtility::readFile(path).value_or(std::string{});
 }
 
 // ---- Buffer round-trips --------------------------------------------------

@@ -2,6 +2,7 @@
 #define TEST_SHADER_SOURCE_H
 
 #include <gtest/gtest.h>
+#include <irreden/utility/file_utils.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -17,14 +18,12 @@ namespace IRTest {
 // test failure naming the path, never an empty string a negative `find()` could
 // pass against, and never an abort that takes the whole test binary down.
 inline std::string readShaderFile(const std::filesystem::path &path) {
-    std::ifstream file(path);
-    if (!file.is_open()) {
+    const std::optional<std::string> contents = IRUtility::readFile(path);
+    if (!contents) {
         ADD_FAILURE() << "cannot open shader source " << path.string();
         return {};
     }
-    std::ostringstream contents;
-    contents << file.rdbuf();
-    return contents.str();
+    return *contents;
 }
 
 // `relative` is resolved under IR_TEST_RENDER_SHADER_DIR (the render shader

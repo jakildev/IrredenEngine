@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <irreden/utility/file_utils.hpp>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -157,13 +158,11 @@ inline std::uint8_t packedRow(std::string_view row, int width) {
 }
 
 inline bool readFile(const std::filesystem::path &path, std::string &out) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    const std::optional<std::string> contents = IRUtility::readFile(path);
+    if (!contents) {
         return false;
     }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    out = buffer.str();
+    out = *contents;
     return true;
 }
 

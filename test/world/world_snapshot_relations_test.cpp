@@ -8,6 +8,7 @@
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/asset/name_table.hpp>
 #include <irreden/ir_entity.hpp>
+#include <irreden/utility/file_utils.hpp>
 
 #include <algorithm>
 #include <array>
@@ -62,11 +63,8 @@ class WorldSnapshotRelationsTest : public testing::Test {
 };
 
 std::vector<std::uint8_t> readFileBytes(const std::string &path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::vector<std::uint8_t>(
-        std::istreambuf_iterator<char>(in),
-        std::istreambuf_iterator<char>()
-    );
+    const std::string bytes = IRUtility::readFile(path).value_or(std::string{});
+    return {bytes.begin(), bytes.end()};
 }
 
 // One decoded RELN chunk: the name table plus the raw triples.

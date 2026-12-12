@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 #include <irreden/entity/entity_manager.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/voxel/components/component_voxel.hpp>
 
 #include <chrono>
@@ -129,8 +130,7 @@ class VoxelEditorPaletteFile : public testing::Test {
     }
 
     static std::string read(const std::filesystem::path &path) {
-        std::ifstream file(path, std::ios::binary);
-        return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        return IRUtility::readFile(path).value_or(std::string{});
     }
 
     std::filesystem::path m_directory;

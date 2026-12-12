@@ -8,6 +8,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 
 #include <irreden/common/components/component_local_transform.hpp>
@@ -99,11 +100,8 @@ using IREntity::EntityId;
 using IRRender::TextSize;
 
 std::vector<std::uint8_t> readFileBytes(const std::string &path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::vector<std::uint8_t>(
-        std::istreambuf_iterator<char>(in),
-        std::istreambuf_iterator<char>()
-    );
+    const std::string bytes = IRUtility::readFile(path).value_or(std::string{});
+    return {bytes.begin(), bytes.end()};
 }
 
 bool fileExists(const std::string &path) {

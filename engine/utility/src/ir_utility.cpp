@@ -67,6 +67,19 @@ std::string readFileAsString(const std::string &filepath) {
     return {};
 }
 
+std::optional<std::string> readFile(const std::filesystem::path &path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        return std::nullopt;
+    }
+    std::stringstream stream;
+    stream << file.rdbuf();
+    if (file.bad()) {
+        return std::nullopt;
+    }
+    return stream.str();
+}
+
 std::string
 replaceFile(const std::filesystem::path &temporary, const std::filesystem::path &target) {
 #ifdef _WIN32

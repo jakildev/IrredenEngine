@@ -1,6 +1,7 @@
 #include "../../creations/editors/voxel_editor/scene_io.hpp"
 
 #include <gtest/gtest.h>
+#include <irreden/utility/file_utils.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -50,8 +51,7 @@ class VoxelEditorSceneIO : public testing::Test {
         return m_directory / ("named_frame_" + std::to_string(index) + ".vxs");
     }
     static std::string read(const std::filesystem::path &path) {
-        std::ifstream file(path, std::ios::binary);
-        return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        return IRUtility::readFile(path).value_or(std::string{});
     }
     void rewriteMetadata(const std::string &key, const std::string &value) {
         auto loaded = IRAsset::loadDenseVoxelSet(frame(0).string());

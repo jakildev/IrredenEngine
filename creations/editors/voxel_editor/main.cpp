@@ -8122,9 +8122,12 @@ bool evaluateManifestCheck(const void *context, std::string &actual) {
         actual = "manifest predates this run";
         return false;
     }
-    std::ifstream in(path);
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    const bool found = text.find(check.text_) != std::string::npos;
+    const std::optional<std::string> text = IRUtility::readFile(path);
+    if (!text) {
+        actual = "cannot read manifest at " + path.string();
+        return false;
+    }
+    const bool found = text->find(check.text_) != std::string::npos;
     actual = std::string(found ? "found" : "missing") + " in " + path.string();
     return found == check.expectContains_;
 }
