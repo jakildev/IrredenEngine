@@ -45,16 +45,19 @@ name: Auto re-review on push to approved PR
 #   generator. Canon design docs (engine docs/design/**, game GDD/design
 #   tiers) re-review like code: their accuracy is the product.
 #
-# This file and `scripts/fleet/classify-auto-rereview.sh` are kept
-# byte-identical between the engine repo (jakildev/IrredenEngine) and the game
-# repo (jakildev/irreden) so both repos share one re-review flow. Edit both
-# repos (and both files) when changing it. Parity is checked by
-# `scripts/fleet/tests/test_cross_repo_shared_file_parity.sh` on any host
-# with both repos present (#2827) — a diverged edit here fails that suite.
+# Callable from another repository (`workflow_call`, no inputs): a caller job
+# `uses:` this file at `@master` from a `pull_request: types: [synchronize]`
+# workflow and grants at least the `permissions:` below — a called workflow
+# can only narrow what its caller grants. The job-level `if:` reads the
+# caller's PR labels, so an unapproved PR still skips the job. Called that
+# way, the job checks out this repository's master beside the caller's
+# checkout and classifies the caller's push, so a change here reaches every
+# caller on merge.
 
 on:
   pull_request:
     types: [synchronize]
+  workflow_call:
 
 permissions:
   pull-requests: write
@@ -65,11 +68,26 @@ jobs:
   swap-approval-label:
     runs-on: ubuntu-latest
     if: contains(github.event.pull_request.labels.*.name, 'fleet:approved')
+    # A run in this repository executes the PR head's own scripts, so a PR
+    # that changes one tests itself; a caller's run executes this
+    # repository's master from the checkout below.
+    env:
+      SCRIPTS: ${{ github.repository == 'jakildev/IrredenEngine' && 'scripts' || '.irreden-engine-ci/scripts' }}
     steps:
       - name: Checkout with full history
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Check out this repository's scripts for a caller
+        if: github.repository != 'jakildev/IrredenEngine'
+        uses: actions/checkout@v7
+        with:
+          repository: jakildev/IrredenEngine
+          ref: master
+          path: .irreden-engine-ci
+          sparse-checkout: scripts
+          persist-credentials: false
 
       - name: Classify push (mechanical rebase vs real content change)
         id: classify
@@ -80,7 +98,7 @@ jobs:
         run: |
           # The script prints exactly `rebase_only=true|false` on stdout (routed
           # to $GITHUB_OUTPUT); its diagnostics go to stderr (the Actions log).
-          bash scripts/fleet/classify-auto-rereview.sh >> "$GITHUB_OUTPUT"
+          bash "$SCRIPTS/fleet/classify-auto-rereview.sh" >> "$GITHUB_OUTPUT"
 
       # Docs-only delta (rebase_only=false, docs_only=true): every file whose
       # NET content changed is non-canon documentation (plans, screenshots,

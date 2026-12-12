@@ -9,10 +9,18 @@ name: PR Closes Lint
 # A required status check (`closes-lint`); a red run is a needs-fix through
 # REVIEWER-PROTOCOL.md "Nits vs needs-fix". The PR title and body are fetched
 # by the tool over REST, never interpolated into a script here.
+#
+# Callable from another repository (`workflow_call`, no inputs): a caller job
+# `uses:` this file at `@master` from a `pull_request` workflow with the
+# types below and grants at least the `permissions:` below — a called
+# workflow can only narrow what its caller grants. Called that way, the job
+# checks out this repository's master beside the caller's checkout and lints
+# the caller's PR, so a change here reaches every caller on merge.
 
 on:
   pull_request:
     types: [opened, reopened, synchronize, edited]
+  workflow_call:
 
 permissions:
   contents: read
@@ -22,9 +30,24 @@ jobs:
   closes-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # A run in this repository executes the PR head's own scripts, so a PR
+    # that changes one tests itself; a caller's run executes this
+    # repository's master from the checkout below.
+    env:
+      SCRIPTS: ${{ github.repository == 'jakildev/IrredenEngine' && 'scripts' || '.irreden-engine-ci/scripts' }}
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
+
+      - name: Check out this repository's scripts for a caller
+        if: github.repository != 'jakildev/IrredenEngine'
+        uses: actions/checkout@v7
+        with:
+          repository: jakildev/IrredenEngine
+          ref: master
+          path: .irreden-engine-ci
+          sparse-checkout: scripts
           persist-credentials: false
 
       - name: Lint would-close refs
@@ -32,4 +55,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
-        run: python3 scripts/fleet/fleet-pr-closes-lint --pr "$PR_NUMBER" --repo "$REPO"
+        run: python3 "$SCRIPTS/fleet/fleet-pr-closes-lint" --pr "$PR_NUMBER" --repo "$REPO"
