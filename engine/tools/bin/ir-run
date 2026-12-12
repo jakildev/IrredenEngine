@@ -54,9 +54,8 @@
 # fleet-up exports it to every pane) or when an agent harness is in the
 # environment (Claude Code sets CLAUDECODE and AI_AGENT; Codex CLI sets
 # CODEX_SANDBOX / CODEX_THREAD_ID): nobody is at that window's keyboard
-# either way. An unattended launch gets a window-mode default by the run's
-# shape: capture verbs `offscreen`, everything else `background`.
-# FLEET_WINDOW_MODE replaces every default (and counts as the operator's
+# either way. An unattended launch gets an `offscreen` window-mode default.
+# FLEET_WINDOW_MODE replaces the default (and counts as the operator's
 # explicit ask even without a marker); an IR_WINDOW_MODE already set, or
 # --window-mode in the program's args, is the caller's choice. See the
 # "Window mode" block below and engine/window/CLAUDE.md "Window modes".
@@ -290,17 +289,14 @@ Run mode
     exports FLEET_UNATTENDED=1 before exec'ing ir-run; fleet-up exports it
     to every pane) or when an agent harness is in the environment
     (CLAUDECODE / AI_AGENT from Claude Code, CODEX_SANDBOX / CODEX_THREAD_ID
-    from Codex CLI). An unattended launch gets IR_WINDOW_MODE — the
-    engine's --window-mode fallback — by the run's shape, unless it is
-    already set or the program's args carry --window-mode:
-      --auto-screenshot / --auto-record / --auto-profile  → offscreen
-      anything else (watchdog run or plain exec)           → background
-    offscreen never shows a window and renders into an engine-owned screen
-    target (it still injects input and captures); background shows a
-    window that is never focused or activated.
+    from Codex CLI). An unattended launch gets IR_WINDOW_MODE=offscreen —
+    the engine's --window-mode fallback — unless it is already set or the
+    program's args carry --window-mode. Offscreen never shows a window and
+    renders into an engine-owned screen target (it still injects input and
+    captures).
     `--window-mode normal` after the executable, `--env IR_WINDOW_MODE=normal`,
     or IR_WINDOW_MODE=normal,
-    watches a fleet-shaped run.
+    makes a fleet-shaped run visible.
 
   Env vars:
     FLEET_RUN_DEFAULT_TIMEOUT   Default for --timeout when not passed.
@@ -313,7 +309,7 @@ Run mode
                                 Unset in a human's shell; an agent harness
                                 (CLAUDECODE, AI_AGENT, CODEX_SANDBOX,
                                 CODEX_THREAD_ID) marks the launch the same way.
-    FLEET_WINDOW_MODE           Replaces every window-mode default above
+    FLEET_WINDOW_MODE           Replaces the window-mode default above
                                 (normal | background | hidden | offscreen)
                                 and counts as an explicit ask even without
                                 a marker.
@@ -493,26 +489,18 @@ fi
 # operator's own ask) gets a default. The engine's --window-mode reads
 # IR_WINDOW_MODE when the flag is absent (engine/window/CLAUDE.md "Window
 # modes"), so one export here reaches every demo without touching the call
-# sites. Defaults by the run's shape:
-#   capture verb (--auto-screenshot / --auto-record / --auto-profile) → offscreen
-#   anything else: watchdog run or plain exec (a probe, a GUI session)   → background
-# A plain exec is not a human at the keyboard once the launch is unattended:
-# the game's --tier-probe / --input-test probes are plain execs, and left
-# untouched they opened a focused window over the human's screen.
-# FLEET_WINDOW_MODE replaces every default with one value. An IR_WINDOW_MODE
+# sites. Every unattended launch defaults to offscreen. A plain exec is not
+# a human at the keyboard once the launch is unattended: probes and GUI test
+# sessions must stay off the human's screen too.
+# FLEET_WINDOW_MODE replaces the default with one value. An IR_WINDOW_MODE
 # already in the environment, or --window-mode among the program's args, is
 # the caller's explicit choice and is never overridden (the engine ranks the
-# flag above the env anyway). Keyed on capture_verb, not acquire_verb: native
-# Windows takes the gpu lock for every run, which says nothing about shape.
+# flag above the env anyway).
 WINDOW_MODE_NOTE=""
 unattended_marker="${FLEET_UNATTENDED:-}${CLAUDECODE:-}${AI_AGENT:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}"
 if [[ -n "${unattended_marker}${FLEET_WINDOW_MODE:-}" && -z "${IR_WINDOW_MODE:-}" &&
       "$window_mode_given" == "0" ]]; then
-    if (( capture_verb )); then
-        export IR_WINDOW_MODE="${FLEET_WINDOW_MODE:-offscreen}"
-    else
-        export IR_WINDOW_MODE="${FLEET_WINDOW_MODE:-background}"
-    fi
+    export IR_WINDOW_MODE="${FLEET_WINDOW_MODE:-offscreen}"
 fi
 if [[ -n "${IR_WINDOW_MODE:-}" ]]; then
     WINDOW_MODE_NOTE=" (window mode: $IR_WINDOW_MODE)"
