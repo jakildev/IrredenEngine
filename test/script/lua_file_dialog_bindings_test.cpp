@@ -22,7 +22,11 @@ using IRWindow::FileDialogStatus;
 // `beside/c.txt`.
 struct DialogTree {
     DialogTree()
-        : base_{fs::weakly_canonical(fs::path(testing::TempDir()) / "lua_file_dialog")} {
+        : base_{fs::weakly_canonical(
+              fs::path(testing::TempDir()) /
+              ("lua_file_dialog_" +
+               std::string{testing::UnitTest::GetInstance()->current_test_info()->name()})
+          )} {
         fs::remove_all(base_);
         fs::create_directories(base_ / "root");
         fs::create_directories(base_ / "picked" / "sub");

@@ -19,7 +19,10 @@ class WorldConfigGuiPixelatedTest : public testing::Test {
     }
 
     const char *writeConfig(const std::string &line) {
-        m_configFile = std::filesystem::temp_directory_path() / "ir_world_config_gui_pixelated.lua";
+        m_configFile =
+            std::filesystem::temp_directory_path() /
+            ("ir_world_config_gui_pixelated_" +
+             std::string{testing::UnitTest::GetInstance()->current_test_info()->name()} + ".lua");
         std::ofstream out{m_configFile};
         out << "config = {\n" << line << "\n}\n";
         m_configPath = m_configFile.string();
