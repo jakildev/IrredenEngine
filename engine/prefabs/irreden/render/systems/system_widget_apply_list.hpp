@@ -7,8 +7,7 @@
 
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
-#include <irreden/input/components/component_mouse_scroll.hpp>
-#include <irreden/render/layout.hpp>
+#include <irreden/render/components/component_widget_input_frame.hpp>
 
 namespace IRSystem {
 
@@ -29,17 +28,9 @@ template <> struct System<WIDGET_APPLY_LIST> {
     int wheelRows_ = 0;
 
     void beginTick() {
-        mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels();
-        wheelRows_ = 0;
-        IREntity::forEachComponent<IRComponents::C_MouseScroll>(
-            [this](IREntity::EntityId &, IRComponents::C_MouseScroll &scroll) {
-                if (scroll.yoffset_ > 0.0) {
-                    --wheelRows_;
-                } else if (scroll.yoffset_ < 0.0) {
-                    ++wheelRows_;
-                }
-            }
-        );
+        const auto &frame = IREntity::singleton<IRComponents::C_WidgetInputFrame>();
+        mouseGuiTrixel_ = frame.mouseGuiTrixel_;
+        wheelRows_ = -frame.wheelNotches_;
     }
 
     void tick(
@@ -73,8 +64,7 @@ template <> struct System<WIDGET_APPLY_LIST> {
             IRComponents::C_Widget,
             IRComponents::C_WidgetState,
             IRComponents::C_WidgetList,
-            IRComponents::C_GuiPosition,
-            AlsoReads<IRComponents::C_MouseScroll>>("WidgetApplyList");
+            IRComponents::C_GuiPosition>("WidgetApplyList");
     }
 };
 
