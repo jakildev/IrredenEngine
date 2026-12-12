@@ -192,8 +192,9 @@ allocation, lock, or log there. `IRVideo::AudioLevelLog` logs what Lua reads.
 - **No hot-swap.** If a MIDI device is unplugged mid-run, the `RtMidiIn`
   callback stops firing silently. There is no reconnection logic.
 - **RtMidi/RtAudio are stock upstream at a pinned commit.** Both are
-  hash-checked archives in `CMakeLists.txt`; to take an upstream fix, move the
-  commit and its `URL_HASH` together. There are no local patches.
+  hash-checked archives whose URL and hash live in
+  `cmake/ir_dependency_pins.cmake`; change those rows and the matching
+  dependency pages together. There are no local patches.
 - **Single-thread `tick()`.** `MidiIn::tick()` has no mutex; main loop only.
 - **RtMidi input callback constraints.** It runs on the driver thread and
   must not throw, log, or allocate. Copy each message into the port's SPSC

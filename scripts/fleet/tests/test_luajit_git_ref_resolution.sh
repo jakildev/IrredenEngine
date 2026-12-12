@@ -23,6 +23,7 @@ native_path() {
 
 REPO_ROOT=$(native_path "$(cd "$(dirname "$0")/../../.." && pwd)")
 MODULE="$REPO_ROOT/engine/script/third_party/luajit/resolve_git_ref.cmake"
+MANIFEST="$REPO_ROOT/cmake/ir_dependency_pins.cmake"
 
 if [[ ! -f "$MODULE" ]]; then
     echo "SKIP: module under test not found at $MODULE" >&2
@@ -35,9 +36,9 @@ fi
 
 source "$(dirname "$0")/lib_assert.sh"
 
-PIN=$(sed -n 's/^set(_luajit_git_tag \([0-9a-f]\{40\}\))$/\1/p' "$MODULE")
+PIN=$(sed -n 's/^set(IR_PIN_LUAJIT_TAG \([0-9a-f]\{40\}\))$/\1/p' "$MANIFEST")
 if [[ -z "$PIN" ]]; then
-    echo "test setup: no 40-hex pinned commit found in $MODULE" >&2
+    echo "test setup: no 40-hex LuaJIT pin found in $MANIFEST" >&2
     exit 1
 fi
 

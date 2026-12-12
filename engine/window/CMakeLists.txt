@@ -4,6 +4,8 @@ set(COMMON_SRC
     src/ir_window.cpp
 )
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/ir_dependency_pins.cmake")
+
 # Window-mode platform hooks (ir_window_platform.hpp): the Cocoa half needs
 # Objective-C++ for the activation policy, every other host compiles the
 # plain C++ file (Win32 z-order push, X11 no-op).
@@ -34,8 +36,8 @@ endif()
 # GLFW
 FetchContent_Declare(
     glfw
-    GIT_REPOSITORY https://github.com/glfw/glfw
-    GIT_TAG 3.5.1
+    GIT_REPOSITORY ${IR_PIN_GLFW_REPOSITORY}
+    GIT_TAG ${IR_PIN_GLFW_TAG}
     GIT_SHALLOW TRUE
 )
 # Linux is X11-only. GLFW otherwise compiles both backends and picks Wayland

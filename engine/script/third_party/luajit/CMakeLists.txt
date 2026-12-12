@@ -16,12 +16,13 @@ project(luajit LANGUAGES C)
 # (DynASM emits per-arch .S from .dasc inputs through a host-built
 # `buildvm`).
 include(FetchContent)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/ir_dependency_pins.cmake")
 
 include("${CMAKE_CURRENT_LIST_DIR}/resolve_git_ref.cmake")
 
 FetchContent_Declare(
     luajit_src
-    GIT_REPOSITORY https://github.com/LuaJIT/LuaJIT.git
+    GIT_REPOSITORY ${IR_PIN_LUAJIT_REPOSITORY}
     GIT_TAG        ${_luajit_git_tag}
 )
 
