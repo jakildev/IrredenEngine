@@ -1138,4 +1138,16 @@ TEST_F(SystemCadenceTest, RowWithTwoClassTagsAsserts) {
     EXPECT_EQ(rows, 1);
 }
 
+TEST_F(SystemCadenceTest, RowWithClassZeroAndANonzeroTagAsserts) {
+    IREntity::createEntity(C_CadA{}, C_CadenceClass<0>{}, C_CadenceClass<2>{});
+    int rows = 0;
+    const SystemId sys =
+        IRSystem::createSystem<C_CadA>("ZeroAndTwo", [&rows](C_CadA &) { ++rows; });
+    IRSystem::setSystemCadenceClassed(sys, true);
+    m_system_manager.registerPipeline(IRTime::UPDATE, {sys});
+    EXPECT_THROW(m_system_manager.executePipeline(IRTime::UPDATE), std::runtime_error);
+    EXPECT_EQ(IRSystem::dispatchClass(sys), 0);
+    EXPECT_EQ(rows, 0);
+}
+
 } // namespace

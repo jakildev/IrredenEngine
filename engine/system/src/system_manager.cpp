@@ -1004,10 +1004,11 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
     const std::vector<ArchetypeNode *> nodes = queryMatchedNodes(executed);
     std::array<ComponentId, kCadenceClassCount> tagIds{};
     EntityManager &entities = IREntity::getEntityManager();
+    tagIds[0] = entities.findComponentType<C_CadenceClass<0>>();
     tagIds[1] = entities.findComponentType<C_CadenceClass<1>>();
     tagIds[2] = entities.findComponentType<C_CadenceClass<2>>();
     tagIds[3] = entities.findComponentType<C_CadenceClass<3>>();
-    static_assert(kCadenceClassCount == 4, "probe one tag per class above 0");
+    static_assert(kCadenceClassCount == 4, "probe one tag per class");
     ScratchLease<CadenceClassId> nodeClassLease{m_nodeClassScratch};
     ScratchLease<ArchetypeNode *> classNodeLease{m_classNodeScratch};
     std::vector<CadenceClassId> &nodeClasses = nodeClassLease.buffer_;
@@ -1015,21 +1016,25 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
     std::array<std::size_t, kCadenceClassCount + 1> classBegin{};
     nodeClasses.resize(nodes.size());
     for (std::size_t i = 0; i < nodes.size(); ++i) {
+        // No tag and an explicit C_CadenceClass<0> both classify to 0, so
+        // `tagged` rather than nodeClass says whether a tag was already seen.
         CadenceClassId nodeClass = kDefaultCadenceClass;
-        for (CadenceClassId cls = 1; cls < kCadenceClassCount; ++cls) {
+        bool tagged = false;
+        for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
             if (tagIds[cls] == kNullComponent || !nodes[i]->type_.contains(tagIds[cls])) {
                 continue;
             }
             IR_ASSERT(
-                nodeClass == kDefaultCadenceClass,
+                !tagged,
                 "{}: a row carries C_CadenceClass<{}> and C_CadenceClass<{}>; a row "
                 "takes at most one class",
                 getSystemName(system),
                 nodeClass,
                 cls
             );
-            if (nodeClass == kDefaultCadenceClass) {
+            if (!tagged) {
                 nodeClass = cls;
+                tagged = true;
             }
         }
         nodeClasses[i] = nodeClass;
