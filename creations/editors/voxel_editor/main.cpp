@@ -9771,13 +9771,14 @@ void initSystems() {
             }
         }
     );
-    IREntity::getEntityManager().registerPreDestroyHook([rotState](IREntity::EntityId destroyed) {
-        if (rotState->anchor_.pivotIndicator_ == destroyed) {
-            rotState->dragging_ = false;
-            rotState->scrollOrbit_ = false;
+    IRPrefab::CursorPivot::installOrbitAnchorPreDestroyHook(
+        rotState,
+        [](const auto &owner) -> IRPrefab::CursorPivot::OrbitAnchor & { return owner->anchor_; },
+        [](const auto &owner) {
+            owner->dragging_ = false;
+            owner->scrollOrbit_ = false;
         }
-        rotState->anchor_.onEntityDestroyed(destroyed);
-    });
+    );
 
     // Scrubber + FPS sync. Runs in INPUT, after WIDGET_APPLY_SLIDER
     // so the drag value is already committed to C_WidgetSlider::currentValue_.
