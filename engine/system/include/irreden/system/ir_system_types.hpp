@@ -30,8 +30,6 @@ using SystemId = EntityId;
 /// `engine/script/CLAUDE.md`), so this value is never bound.
 constexpr SystemId kNullSystemId = std::numeric_limits<SystemId>::max();
 
-enum SystemTickModifiers { SYSTEM_MODIFIER_NONE = 0, SYSTEM_MODIFIER_WITH_ENTITY = 1 };
-
 /// Per-system dispatch policy. `SERIAL` is the default.
 ///
 /// - `SERIAL`        — run the tick on the main thread, one archetype
@@ -63,8 +61,6 @@ enum SystemEvent {
     TICK,
     END_TICK,
     RELATION_TICK,
-    START,
-    STOP,
 };
 
 enum SystemName {
@@ -427,10 +423,6 @@ template <typename... Pack>
 using PartitionExcludes = PartitionImpl<TypeList<TypeList<>, TypeList<>>, Pack...>;
 
 } // namespace detail
-// // Deduction guide
-// template <typename... RelationComponents>
-// RelationParams(Relation, void (*)(const RelationComponents&...)) ->
-//     RelationParams<void(*)(const RelationComponents&...), RelationComponents...>;
 
 // Acceptable tick function signatures
 template <typename FunctionTick, typename... Components>
@@ -438,20 +430,6 @@ concept InvocableWithComponents = std::is_invocable_v<FunctionTick, Components &
 
 template <typename FunctionTick, typename... Components>
 concept InvocableWithEntityId = std::is_invocable_v<FunctionTick, EntityId &, Components &...>;
-
-// TODO: This doesn't work due to ambiguous parameter packs
-// Probably need some sort of type extractor from RelationParams.
-// Deferring work for now.
-// template <
-//     typename FunctionTick,
-//     typename... Components,
-//     typename... RelationComponents
-// >
-// concept InvocableWithOptionalRelations = std::is_invocable_v<
-//     FunctionTick,
-//     Components&...,
-//     std::optional<RelationComponents*>...
-// >;
 
 template <typename FunctionTick, typename... Components>
 concept InvocableWithNodeVectors = std::is_invocable_v<

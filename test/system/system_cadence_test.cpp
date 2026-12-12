@@ -475,8 +475,8 @@ TEST_F(SystemCadenceTest, RejoinAfterClearingPriorPipelineIsSilent) {
 
 // A system whose FIRST-EVER join is to a non-UPDATE event: m_cadenceEvent still
 // holds the inert UPDATE placeholder from emplaceCadenceState, so the guard's
-// `m_cadenceEvent[system] != event` arm is true and the isStillLiveInPriorPipeline
-// lookup is the only thing keeping it silent. Here UPDATE has no pipeline at all,
+// `m_cadenceEvent[system] != event` arm is true and the pipeline lookup is the
+// only thing keeping it silent. Here UPDATE has no pipeline at all,
 // so the lookup returns via the map-miss arm. A render-only system is a
 // legitimate usage pattern and must never false-assert on its first join.
 TEST_F(SystemCadenceTest, FirstEverJoinToRenderIsSilent) {

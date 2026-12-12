@@ -671,13 +671,6 @@ class SystemManager {
     // binds to the same clock.
     void stampCadenceJoin(IRTime::Events event, SystemId system);
 
-    // True if `system` is still listed in `priorEvent`'s pipeline
-    // groups. Pure lookup (no side effects), so it's safe to call from an
-    // IR_ASSERT condition — used by stampCadenceJoin to guard against a
-    // system live in two event pipelines at once, which would thrash its
-    // cadence clock between two counters that advance at different rates.
-    bool isStillLiveInPriorPipeline(IRTime::Events priorEvent, SystemId system) const;
-
     // Begin / end hooks: a callable, or `nullptr` for none.
     template <typename FunctionHook>
     static std::function<void()> wrapHook(FunctionHook functionHook) {

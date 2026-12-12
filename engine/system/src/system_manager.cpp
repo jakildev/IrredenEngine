@@ -336,10 +336,6 @@ bool SystemManager::isInPipeline(IRTime::Events event, SystemId system) const {
     return it != m_systemPipelineGroups.end() && pipelineGroupsContain(it->second, system);
 }
 
-bool SystemManager::isStillLiveInPriorPipeline(IRTime::Events priorEvent, SystemId system) const {
-    return isInPipeline(priorEvent, system);
-}
-
 void SystemManager::stampCadenceJoin(IRTime::Events event, SystemId system) {
     SystemRecord &joined = record(system);
     if (joined.cadenceEvent_ != event) {
@@ -350,10 +346,10 @@ void SystemManager::stampCadenceJoin(IRTime::Events event, SystemId system) {
         // system is STILL listed in the old event's pipeline, i.e. it would
         // be live in two pipelines at once and thrash lastRunTick_ between
         // two counters that advance at different rates. A never-joined system isn't
-        // listed in any pipeline yet, so isStillLiveInPriorPipeline is false
+        // listed in any pipeline yet, so isInPipeline is false
         // and this never false-fires on a genuine first join.
         IR_ASSERT(
-            !isStillLiveInPriorPipeline(joined.cadenceEvent_, system),
+            !isInPipeline(joined.cadenceEvent_, system),
             "stampCadenceJoin: system '{}' is still registered in its prior event's pipeline "
             "and is now being joined to a different event — listing the same system in two "
             "pipelines simultaneously thrashes its cadence clock between two counters that "
@@ -592,15 +588,6 @@ void SystemManager::validateAllPipelineGroups() const {
                     nameA,
                     gi
                 );
-                break;
-            case GroupConflictKind::TWO_SPAWNERS:
-                // Per-worker deferred-mutation buffers make this kind
-                // unreachable. Keep it as an exhaustive-switch sentinel.
-                break;
-            case GroupConflictKind::MUTATOR_IN_PARALLEL_GROUP:
-                // Per-worker deferred-mutation buffers make mutators safe in
-                // parallel groups.
-                // Kept as exhaustive-switch sentinel; unreachable in practice.
                 break;
             case GroupConflictKind::WRITE_WRITE:
                 IR_ASSERT(
