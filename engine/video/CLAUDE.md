@@ -146,19 +146,19 @@ first and append post-hoc via `IRSystem::appendToPipeline`) also uses
 `IRSystem::appendToPipeline` directly — `appendAutoScreenshotIfRequested`
 assumes a not-yet-registered pipeline vector, which these don't have.
 
-**Creations that compose the RENDER pipeline inside a Lua-bindings
-callback** (`IREngine::registerLuaBindings`) must read the warmup count
-*inside that callback* instead — the callback fires from
-`World::setupLuaBindings` partway through `IREngine::init`, so a step-1 read
-placed after `init` returns lands after the pipeline is already built. The
-failure is total: the `warmupFrames > 0` guard sees 0, no capture system is
-ever created, nothing calls `IRWindow::closeWindow()`, and the run hangs to
-the harness timeout with no screenshot (#2502). It is no longer *silent* —
-`IREngine::gameLoop()` warns when `--auto-screenshot` or `--auto-record` was
-provided and nothing armed a capture (#2941), so the hang is greppable
-instead of mute (the `--auto-record` case also closes the window, so that
-run exits clean with no clip). A creation that instead builds its pipeline
-in `main()` after `init` (the step-1–3 order above) is unaffected.
+**Pipelines composed inside a Lua-bindings callback**
+(`IREngine::registerLuaBindings`) read the warmup count *inside* it: the
+callback fires partway through `IREngine::init`, so a read after `init` sees 0
+and registers nothing — the run would then fail as below.
+
+**A requested verb with no handler fails the run.** `IREngine::gameLoop()`
+checks each of `--auto-screenshot` / `--auto-record` before the first frame.
+The standard creators declare their own verb (screenshot and GUI-test →
+screenshot, auto-record → record); a missing one logs one error naming the
+flag and `IREngine::appendCaptureSystems`, resets the world and exits 1
+(`ir-run` `RESULT=CRASH`) rather than rendering on the gpu lock to the
+watchdog. A custom path (a Lua or bindings callback that captures and closes
+the window itself) calls `IRVideo::declareAutoCaptureHandler(verb)`.
 
 ## Auto-record helper
 

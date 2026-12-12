@@ -125,6 +125,7 @@ bool g_deterministicCaptureActive = false;
 bool g_autoRecordActive = false;
 bool g_autoRecordRealTime = false;
 bool g_autoRecordRealTimeRequested = false;
+AutoCaptureVerbs g_declaredAutoCaptureHandlers{};
 
 detail::AutoCapturePacing currentAutoCapturePacing() {
     return detail::autoCapturePacingFrom(
@@ -164,7 +165,23 @@ void requestAutoRecordRealTime() {
     g_autoRecordRealTimeRequested = true;
 }
 
+void declareAutoCaptureHandler(AutoCaptureVerb verb) {
+    switch (verb) {
+    case AutoCaptureVerb::SCREENSHOT:
+        g_declaredAutoCaptureHandlers.screenshot_ = true;
+        return;
+    case AutoCaptureVerb::RECORD:
+        g_declaredAutoCaptureHandlers.record_ = true;
+        return;
+    }
+}
+
+AutoCaptureVerbs declaredAutoCaptureHandlers() {
+    return g_declaredAutoCaptureHandlers;
+}
+
 IRSystem::SystemId createAutoScreenshotSystem(const AutoScreenshotConfig &config) {
+    declareAutoCaptureHandler(AutoCaptureVerb::SCREENSHOT);
     g_autoCaptureActive = true;
     g_deterministicCaptureActive = true;
     // The shot table's FREEZE / UNFREEZE writes the cull singleton from the
@@ -237,6 +254,7 @@ IRSystem::SystemId createAutoScreenshotSystem(const AutoScreenshotConfig &config
 }
 
 IRSystem::SystemId createAutoRecordSystem(const AutoRecordConfig &config) {
+    declareAutoCaptureHandler(AutoCaptureVerb::RECORD);
     g_autoCaptureActive = true;
     g_autoRecordActive = true;
     g_autoRecordRealTime = config.realTime_;
@@ -333,6 +351,7 @@ IRSystem::SystemId createAutoRecordSystem(const AutoRecordConfig &config) {
 }
 
 IRSystem::SystemId createGuiTestSystem(const GuiTestConfig &config) {
+    declareAutoCaptureHandler(AutoCaptureVerb::SCREENSHOT);
     g_autoCaptureActive = true;
     g_deterministicCaptureActive = true;
     IRInput::beginSyntheticInput();
