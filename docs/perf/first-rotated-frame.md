@@ -66,7 +66,7 @@ per-arm provenance and the patch under
   which the GPU's atomics decide and which changes run to run; that is what
   the two fresh captures show, and what
   `OverflowSortHandlesFirstPopulationAndCountTransitions` in
-  `test/render/gpu_compute_dispatch_test.cpp` records for `count=4097,
+  `test/render/position_upload_test.cpp` records for `count=4097,
   lagged=0`. The 1.2° pair has no fullspan arm and is read by the same
   mechanism, not shown by it; PR 3671's own control at 91.2° on master's
   lifecycle (a sweep frame 77 byte-identical to the settled pose once the
