@@ -304,6 +304,19 @@ class PassingControls(LintCase):
 
 
 class PinPolicy(LintCase):
+    def test_manifest_reassignment_scan_ignores_manifest_and_comments(self):
+        problems = []
+        lint.check_manifest_reassignments(
+            {
+                MANIFEST: "set(IR_PIN_DEP_TAG_TAG v2.4.0)\n",
+                "lib/tag/CMakeLists.txt": (
+                    "# unset(IR_PIN_DEP_TAG_TAG)\nset(OTHER_TAG ${IR_PIN_DEP_TAG_TAG})\n"
+                ),
+            },
+            problems,
+        )
+        self.assertEqual(problems, [])
+
     def test_fail_moving_git_tag(self):
         for branch in ("master", "main", "HEAD"):
             with self.subTest(branch=branch):
@@ -400,6 +413,61 @@ class PinPolicy(LintCase):
         path.write_text(path.read_text().replace("IR_PIN_DEP_TAG_TAG", "IR_PIN_DEP_TAG_TYPO"))
         self.stage()
         self.assert_finding("${IR_PIN_DEP_TAG_TYPO}", "does not set")
+
+    def test_fail_literal_pin_outside_manifest(self):
+        self.build(["dep_tag"])
+        path = self.root / "lib/tag/CMakeLists.txt"
+        path.write_text(
+            path.read_text().replace("${IR_PIN_DEP_TAG_TAG}", "v2.4.0"), encoding="utf-8"
+        )
+        self.stage()
+        self.assert_finding("lib/tag/CMakeLists.txt:5", "GIT_TAG must be a whole ${VAR}")
+
+    def test_fail_literal_override_default_outside_manifest(self):
+        self.build(["dep_jit_src"])
+        path = self.root / "lib/jit/resolve_ref.cmake"
+        path.write_text(
+            path.read_text().replace(
+                "${IR_PIN_DEP_JIT_TAG}", "fedcba9876543210fedcba9876543210fedcba98"
+            ),
+            encoding="utf-8",
+        )
+        self.stage()
+        self.assert_finding(
+            "lib/jit/resolve_ref.cmake (set _dep_jit_tag)",
+            "literal override default must live in",
+        )
+
+    def test_fail_manifest_variable_reassignment(self):
+        cases = {
+            "set": "set(IR_PIN_DEP_TAG_TAG master)",
+            "cache": 'set(IR_PIN_DEP_TAG_TAG master CACHE STRING "override")',
+            "parent_scope": "set(IR_PIN_DEP_TAG_TAG master PARENT_SCOPE)",
+            "unset": "unset(IR_PIN_DEP_TAG_TAG)",
+            "unset_cache": "unset(IR_PIN_DEP_TAG_TAG CACHE)",
+        }
+        for name, assignment in cases.items():
+            with self.subTest(name=name):
+                self.build(["dep_tag"])
+                path = self.root / "lib/tag/CMakeLists.txt"
+                path.write_text(path.read_text() + assignment + "\n", encoding="utf-8")
+                self.stage()
+                self.assert_finding(
+                    "IR_PIN_DEP_TAG_TAG", "manifest variables cannot be reassigned outside"
+                )
+
+    def test_fail_every_pin_field_value_with_its_own_line(self):
+        self.build(["dep_archive"])
+        path = self.root / "cmake/fetch_archive.cmake"
+        path.write_text(
+            path.read_text().replace(
+                "    URL ${IR_PIN_DEP_ARCHIVE_URL}\n",
+                "    URL ${IR_PIN_DEP_ARCHIVE_URL}\n    https://example.invalid/mirror.tar.gz\n",
+            ),
+            encoding="utf-8",
+        )
+        self.stage()
+        self.assert_finding("cmake/fetch_archive.cmake:4", "URL must be a whole ${VAR}")
 
     def test_fail_unread_manifest_pin(self):
         self.build(["dep_tag"])

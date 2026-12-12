@@ -2,6 +2,8 @@
 # docs/text/dependencies/ together; scripts/lint_dependency_pins.py checks both.
 # Fetch declarations include this file directly so standalone module builds see
 # the same values as the engine root.
+# Branch names can change beneath an existing build directory during reconfigure.
+# Full commits omit GIT_SHALLOW because shallow fetches cannot reliably resolve them.
 
 set(IR_PIN_RTAUDIO_URL https://github.com/thestk/rtaudio/archive/8dff74cc3f4056f1c147aec85fc95272a1792486.tar.gz)
 set(IR_PIN_RTAUDIO_URL_HASH SHA256=e5f77928e1890e7523fa771e90619079de362428550e1f145e057273c29d9baf)

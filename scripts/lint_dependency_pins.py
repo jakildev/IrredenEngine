@@ -75,6 +75,7 @@ VARIABLE_REF = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
 ARCHIVE_REF = re.compile(r"/archive/(?:refs/tags/)?([^/]+?)\.(?:tar\.gz|tgz|tar\.bz2|tar\.xz|zip)$")
 DECLARE = re.compile(r"\bFetchContent_Declare\s*\(", re.IGNORECASE)
 SET_CALL = re.compile(r"\bset\s*\(", re.IGNORECASE)
+PIN_ASSIGNMENT = re.compile(r"\b(?:set|unset)\s*\(", re.IGNORECASE)
 MANIFEST_SET = re.compile(r'^\s*set\s*\(\s*([A-Za-z0-9_]+)\s+(?:"([^"]*)"|([^\s()]+))\s*\)\s*$')
 VENDORED_VAR = re.compile(r"IR_VENDORED_(.+)_(SOURCE|VERSION)$")
 VERSION_LINE = re.compile(r"\*\*Version:\*\*(.*)$", re.MULTILINE)
@@ -114,6 +115,7 @@ class Declaration:
     path: str
     line: int
     args: dict[str, list[str]] = field(default_factory=dict)
+    arg_lines: dict[str, list[int]] = field(default_factory=dict)
 
     @property
     def where(self) -> str:
@@ -122,6 +124,9 @@ class Declaration:
     def value(self, keyword: str) -> str | None:
         values = self.args.get(keyword)
         return values[0] if values else None
+
+    def value_where(self, keyword: str, index: int) -> str:
+        return f"{self.path}:{self.arg_lines[keyword][index]}"
 
 
 def strip_comments(text: str) -> str:
@@ -155,9 +160,10 @@ def strip_comments(text: str) -> str:
     return "".join(out)
 
 
-def call_arguments(text: str, open_paren: int) -> list[str] | None:
-    """The arguments of the call whose `(` sits at `open_paren`; None if unbalanced."""
+def call_argument_tokens(text: str, open_paren: int) -> list[tuple[str, int]] | None:
+    """Argument values and offsets for the call whose `(` sits at `open_paren`."""
     tokens, current, depth, quoted = [], [], 1, False
+    token_start = None
     i = open_paren + 1
     while i < len(text):
         c = text[i]
@@ -172,24 +178,37 @@ def call_arguments(text: str, open_paren: int) -> list[str] | None:
                 current.append(c)
         elif c == '"':
             quoted = True
+            if token_start is None:
+                token_start = i
         elif c == "(":
+            if token_start is None:
+                token_start = i
             depth += 1
             current.append(c)
         elif c == ")":
             depth -= 1
             if depth == 0:
                 if current:
-                    tokens.append("".join(current))
+                    tokens.append(("".join(current), token_start))
                 return tokens
             current.append(c)
         elif c.isspace():
             if current:
-                tokens.append("".join(current))
+                tokens.append(("".join(current), token_start))
                 current = []
+                token_start = None
         else:
+            if token_start is None:
+                token_start = i
             current.append(c)
         i += 1
     return None
+
+
+def call_arguments(text: str, open_paren: int) -> list[str] | None:
+    """The arguments of the call whose `(` sits at `open_paren`; None if unbalanced."""
+    tokens = call_argument_tokens(text, open_paren)
+    return None if tokens is None else [value for value, _ in tokens]
 
 
 def parse_declarations(text: str, path: str, problems: list[str]) -> list[Declaration]:
@@ -197,20 +216,22 @@ def parse_declarations(text: str, path: str, problems: list[str]) -> list[Declar
     found = []
     for match in DECLARE.finditer(code):
         line = code.count("\n", 0, match.start()) + 1
-        tokens = call_arguments(code, match.end() - 1)
+        tokens = call_argument_tokens(code, match.end() - 1)
         if not tokens:
             problems.append(
                 f"{path}:{line}: FetchContent_Declare is unbalanced or names no dependency"
             )
             continue
-        decl = Declaration(tokens[0], path, line)
+        decl = Declaration(tokens[0][0], path, line)
         keyword = None
-        for token in tokens[1:]:
+        for token, offset in tokens[1:]:
             if token in KEYWORDS:
                 keyword = token
                 decl.args.setdefault(keyword, [])
+                decl.arg_lines.setdefault(keyword, [])
             elif keyword is not None:
                 decl.args[keyword].append(token)
+                decl.arg_lines[keyword].append(code.count("\n", 0, offset) + 1)
         found.append(decl)
     return found
 
@@ -252,6 +273,22 @@ def parse_manifest(text: str, problems: list[str]) -> tuple[dict[str, str], dict
     return values, locations
 
 
+def check_manifest_reassignments(sources: dict[str, str], problems: list[str]) -> None:
+    for path, text in sorted(sources.items()):
+        if path == MANIFEST:
+            continue
+        code = strip_comments(text)
+        for match in PIN_ASSIGNMENT.finditer(code):
+            tokens = call_arguments(code, match.end() - 1)
+            if not tokens or not tokens[0].startswith(("IR_PIN_", "IR_VENDORED_")):
+                continue
+            line = code.count("\n", 0, match.start()) + 1
+            problems.append(
+                f"{path}:{line}: {tokens[0]}: manifest variables cannot be reassigned "
+                f"outside {MANIFEST}"
+            )
+
+
 def resolve_declaration_fields(
     declarations: list[Declaration],
     manifest: dict[str, str],
@@ -265,28 +302,32 @@ def resolve_declaration_fields(
             decl.path,
             decl.line,
             {key: list(values) for key, values in decl.args.items()},
+            {key: list(lines) for key, lines in decl.arg_lines.items()},
         )
         for keyword in PIN_FIELDS & copy.args.keys():
-            value = copy.value(keyword) or ""
-            variable = VARIABLE_REF.fullmatch(value)
-            registered_override = variable and USER_OVERRIDES.get(decl.name) == variable.group(1)
-            if keyword == "GIT_TAG" and registered_override:
-                continue
-            if variable is None:
-                problems.append(
-                    f"{decl.where}: {decl.name}: {keyword} must be a whole ${{VAR}} "
-                    f"set by {MANIFEST}"
+            for index, value in enumerate(copy.args[keyword]):
+                variable = VARIABLE_REF.fullmatch(value)
+                registered_override = (
+                    variable and USER_OVERRIDES.get(decl.name) == variable.group(1)
                 )
-                continue
-            name = variable.group(1)
-            if name not in manifest:
-                problems.append(
-                    f"{decl.where}: {decl.name}: {keyword} names ${{{name}}}, "
-                    f"which {MANIFEST} does not set"
-                )
-                continue
-            used.add(name)
-            copy.args[keyword][0] = manifest[name]
+                if keyword == "GIT_TAG" and index == 0 and registered_override:
+                    continue
+                where = decl.value_where(keyword, index)
+                if variable is None:
+                    problems.append(
+                        f"{where}: {decl.name}: {keyword} must be a whole ${{VAR}} "
+                        f"set by {MANIFEST}"
+                    )
+                    continue
+                name = variable.group(1)
+                if name not in manifest:
+                    problems.append(
+                        f"{where}: {decl.name}: {keyword} names ${{{name}}}, "
+                        f"which {MANIFEST} does not set"
+                    )
+                    continue
+                used.add(name)
+                copy.args[keyword][index] = manifest[name]
         resolved.append(copy)
     return resolved
 
@@ -588,6 +629,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"lint_dependency_pins: {MANIFEST} is missing or untracked", file=sys.stderr)
         return 2
     manifest, locations = parse_manifest(sources[MANIFEST], problems)
+    check_manifest_reassignments(sources, problems)
     declarations = []
     for path, text in sorted(sources.items()):
         declarations.extend(parse_declarations(text, path, problems))
