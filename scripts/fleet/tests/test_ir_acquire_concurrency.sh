@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# concurrency_test.sh — deterministic lock + budget tests for ir-acquire.
+# test_ir_acquire_concurrency.sh — deterministic lock + budget tests for ir-acquire.
 #
 # Runs against the live ir-acquire binary in engine/tools/bin/. Uses an
 # isolated lock dir so the test doesn't trample a real fleet run on the
