@@ -324,22 +324,25 @@ void initSystems() {
     // INPUT pipeline — hover test then widget state machine then
     // per-kind apply followers, before any system that consumes the
     // result on the same frame.
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {
-            IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-            IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_CHECKBOX>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_LIST>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_RADIO>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_NUMBER_FIELD>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_SCROLL>(),
-        }
+    std::list<IRSystem::SystemId> inputPipeline = {
+        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
+        IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
+    };
+    inputPipeline.splice(
+        inputPipeline.end(),
+        IRPrefab::Widget::inputSystems(
+            {IRComponents::WidgetKind::BUTTON,
+             IRComponents::WidgetKind::SLIDER,
+             IRComponents::WidgetKind::CHECKBOX,
+             IRComponents::WidgetKind::LIST,
+             IRComponents::WidgetKind::DROPDOWN,
+             IRComponents::WidgetKind::RADIO,
+             IRComponents::WidgetKind::TEXT_INPUT,
+             IRComponents::WidgetKind::NUMBER_FIELD,
+             IRComponents::WidgetKind::SCROLL}
+        )
     );
+    IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     // UPDATE pipeline — per-frame creation logic that polls widget
     // state and pushes status text into the status label.
@@ -420,21 +423,28 @@ void initSystems() {
         {
             IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
             IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_IMAGE>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_SLIDER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_CHECKBOX>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LIST>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_RADIO>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_NUMBER_FIELD>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_SCROLL>(),
-            // Dropdown renders LAST among widgets so its open panel paints
-            // over any neighbor it overlaps.
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>(),
+        }
+    );
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Widget::renderSystems(
+            {IRComponents::WidgetKind::PANEL,
+             IRComponents::WidgetKind::IMAGE,
+             IRComponents::WidgetKind::LABEL,
+             IRComponents::WidgetKind::BUTTON,
+             IRComponents::WidgetKind::SLIDER,
+             IRComponents::WidgetKind::CHECKBOX,
+             IRComponents::WidgetKind::LIST,
+             IRComponents::WidgetKind::RADIO,
+             IRComponents::WidgetKind::TEXT_INPUT,
+             IRComponents::WidgetKind::NUMBER_FIELD,
+             IRComponents::WidgetKind::SCROLL,
+             IRComponents::WidgetKind::DROPDOWN}
+        )
+    );
+    renderPipeline.insert(
+        renderPipeline.end(),
+        {
             IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
