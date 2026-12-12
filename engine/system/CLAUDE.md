@@ -4,10 +4,8 @@ A system is a `SystemManager` record, keyed by `SystemId`, whose tick handlers
 run against matching archetypes. The built-in pipelines execute `INPUT` →
 `UPDATE` → `RENDER`; singleton-group pipelines run systems in declaration order.
 
-Cross-cutting ECS rules live in
-[`CLAUDE-BASELINE.md`](../../docs/agents/CLAUDE-BASELINE.md). System-state rules
-and their live-deviation register live in
-[`cpp-systems.md`](../../.claude/rules/cpp-systems.md).
+Cross-cutting ECS rules: [`CLAUDE-BASELINE.md`](../../docs/agents/CLAUDE-BASELINE.md).
+System-state rules and their register: [`cpp-systems.md`](../../.claude/rules/cpp-systems.md).
 
 ## Build and test
 
@@ -55,8 +53,8 @@ So declare a pose component `const` when the tick only reads it. A `GatesSettled
 
 ### Begin, end, and relation ticks
 
-- `beginTick()` and `endTick()` take no arguments and run once per dispatched
-  system, even when no entities match.
+- `beginTick()` and `endTick()` take no arguments and run once per dispatch
+  (per class for a classed system), even when no entities match.
 - `relationTick(RelComps &...)` requires matching `RelationParams<RelComps...>`
   and runs once per parent relation group.
 - Structural edits from any tick use the deferred entity API; pipeline group
@@ -112,10 +110,8 @@ params pointer across system recreation.
 
 ### Don't use function-local `static` for system state
 
-Mutable or system-owned state must use one of the params forms above. Only true
-program constants and reset-on-entry `static thread_local` scratch storage are
-exceptions. The canonical rule and known violations are in
-[`cpp-systems.md`](../../.claude/rules/cpp-systems.md).
+Use a params form above; only constants and reset-on-entry `static thread_local`
+scratch are exempt ([`cpp-systems.md`](../../.claude/rules/cpp-systems.md)).
 
 ## Pipelines and groups
 
@@ -158,11 +154,8 @@ removing a system from a pipeline makes it inert but does not destroy it.
 `Concurrency` is `SERIAL` by default. `MAIN_THREAD` documents a required main
 thread. `PARALLEL_FOR` chunks each matched node by `kGrainSize`; the main thread
 resolves component columns before workers receive range closures. Archetype
-iteration plus begin/end hooks remain serial.
-
-Opt in on `System<N>` with `kConcurrency` and optional `kGrainSize` constexpr
-members, or pass `Concurrency` and `grainSize` as the trailing `createSystem`
-registration arguments.
+iteration plus begin/end hooks remain serial. Opt in with `kConcurrency` /
+`kGrainSize` on `System<N>` or the trailing `createSystem` arguments.
 
 A `PARALLEL_FOR` registration is invalid when it is batch-form, relation-form,
 `MainThread`-tagged, or entity-id-form without an explicit `ParallelSafe` tag.
@@ -170,8 +163,6 @@ The tag is an audit claim: it does not make manager lookups thread-safe.
 If release mode bypasses pipeline-group validation and such a system reaches
 `executeSystem` from a worker, dispatch falls back to serial to avoid nested
 worker-pool fan-out.
-
-### IR_ASSERT_MAIN_THREAD
 
 Use `IR_ASSERT_MAIN_THREAD()` at manager-entry APIs that mutate or traverse
 non-thread-safe global managers and may be reached from a worker tick. It is a
@@ -199,12 +190,19 @@ pass and holds until the event's next pass, so it is the frame identity for
 state one stage publishes and a later stage reads; it never advances for an
 event with no registered pipeline.
 
+### Cadence classes
+
+Contract: [`cadence-classes.md`](../../docs/design/cadence-classes.md).
+`kCadenceClassed` (or `setSystemCadenceClassed`) dispatches a system, hooks
+included, once per due class over its rows tagged `C_CadenceClass<c>`; untagged
+rows are class 0, every pass; a class above 0 with no matched row is skipped.
+`setCadenceClass(c, cadence, offset)` sets classes 1 to 3 on a per-event clock
+every system shares (`cadenceClassDue` / `cadenceClassTicks`); a dispatch reports
+its class's `getAccumulatedTicks`. A classed system keeps cadence 1, is not
+deriving, relation-form, frame or grouped (asserted), and reports `Name[c]` rows.
+
 ## Gotchas
 
-- Never call component lookup APIs per entity; use the dense tick arguments or
-  the alternatives in the baseline ECS rule.
-- A system that changes archetypes directly while iterating can skip or revisit
-  rows. Use deferred mutations.
 - Every enum-named system needs a `SystemName` entry; missing entries usually
   surface as linker failures.
 - Relation callbacks need `RelationParams`; pipeline registration replaces.

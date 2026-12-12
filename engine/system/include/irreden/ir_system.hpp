@@ -403,6 +403,21 @@ template <typename T> constexpr std::uint32_t cadenceOffsetOf() {
     }
 }
 
+// `static constexpr bool kCadenceClassed = true` dispatches the system once
+// per due cadence class. Absent → unclassed.
+template <typename T>
+concept HasCadenceClassedMember = requires {
+    { T::kCadenceClassed } -> std::convertible_to<bool>;
+};
+
+template <typename T> constexpr bool cadenceClassedOf() {
+    if constexpr (HasCadenceClassedMember<T>) {
+        return T::kCadenceClassed;
+    } else {
+        return false;
+    }
+}
+
 } // namespace detail
 
 // Register a system whose state lives as **member fields on the
@@ -486,6 +501,9 @@ registerSystem(std::string name, RelationParams<RelationComponents...> relationP
         cadence,
         cadenceOffset
     );
+    if constexpr (detail::cadenceClassedOf<SystemT>()) {
+        getSystemManager().setSystemCadenceClassed(id, true);
+    }
     setSystemParams(id, std::move(instance));
     getSystemManager().recordEngineSystemId(N, id);
     return id;
@@ -818,6 +836,34 @@ inline std::uint64_t getEventTickCount(IRTime::Events event) {
 inline double accumulatedDeltaTime(SystemId system) {
     return static_cast<double>(getSystemManager().getAccumulatedTicks(system)) *
            IRTime::deltaTime(IRTime::UPDATE);
+}
+
+// Cadence classes (docs/design/cadence-classes.md). A classed system is
+// dispatched once for each due class, over that class's rows, with its hooks;
+// during a class's dispatch `getAccumulatedTicks` / `accumulatedDeltaTime`
+// report that class's interval, and afterwards the last class dispatched.
+// Class 0 is every row without a class tag and is dispatched every pass; a
+// class above 0 is dispatched only when a matched node carries its tag.
+inline void setCadenceClass(CadenceClassId cls, std::uint32_t cadence, std::uint32_t offset = 0) {
+    getSystemManager().setCadenceClass(cls, cadence, offset);
+}
+inline std::uint32_t getCadenceClassCadence(CadenceClassId cls) {
+    return getSystemManager().getCadenceClassCadence(cls);
+}
+inline bool cadenceClassDue(IRTime::Events event, CadenceClassId cls) {
+    return getSystemManager().cadenceClassDue(event, cls);
+}
+inline std::uint64_t cadenceClassTicks(IRTime::Events event, CadenceClassId cls) {
+    return getSystemManager().cadenceClassTicks(event, cls);
+}
+inline void setSystemCadenceClassed(SystemId system, bool classed) {
+    getSystemManager().setSystemCadenceClassed(system, classed);
+}
+inline CadenceClassId dispatchClass(SystemId system) {
+    return getSystemManager().dispatchClass(system);
+}
+inline void setSystemClassEnabled(SystemId system, CadenceClassId cls, bool enabled) {
+    getSystemManager().setSystemClassEnabled(system, cls, enabled);
 }
 
 // Convert a target sub-rate (Hz) to the nearest integer cadence
