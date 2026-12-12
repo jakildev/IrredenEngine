@@ -106,6 +106,8 @@ struct GlitchSubjectFixture {
     static constexpr double kPhaseSeconds = 42.0 / 60.0;
     static constexpr double kChoreographyPeriodSeconds = 5.0 / 60.0;
     static constexpr std::uint32_t kSeed = 11u;
+    static constexpr IREntity::EntityId kSubjectEntityIdWatermark = 1024;
+    static_assert(kSubjectEntityIdWatermark < IREntity::IR_MAX_ENTITIES);
 
     // Settle frames of a single-shot capture: the shot's zoom lands at engine
     // tick 41, and the depth measurement and spill sequence below must run at
@@ -261,6 +263,13 @@ struct GlitchSubjectFixture {
     }
 
     void spawn() {
+        IREntity::EntityManager &entityManager = IREntity::getEntityManager();
+        IR_ASSERT(
+            entityManager.entityIdWatermark() <= kSubjectEntityIdWatermark,
+            "Glitch-subject fixture exhausted its reserved entity-id headroom"
+        );
+        entityManager.advanceEntityIdWatermark(kSubjectEntityIdWatermark);
+
         subjects_[0] = spawnSubject(
             kSubjectA,
             kSubjectSizeA,
