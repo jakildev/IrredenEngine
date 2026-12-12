@@ -53,7 +53,8 @@ Many of these have `_lua.hpp` siblings that bind them into Lua.
   enabled (`IRAudio.setNoteSpacing` refuses).
 - `MIDI_DELAY_PROCESS` — decrements `C_MidiDelay`; when it hits zero,
   emits a `NOTE_OFF` transient entity and marks delay = -1 to prevent
-  re-fire.
+  re-fire. `test/audio/midi_delay_process_test.cpp` validates the zero-crossing
+  emission contract.
 - `MIDI_LUA_DISPATCH` (INPUT) — serial/main-thread dispatch of the audio
   module's ordered same-frame NOTE_ON, NOTE_OFF, and CONTROL_CHANGE view.
   Place it after synthetic input stages whose messages should reach Lua.
