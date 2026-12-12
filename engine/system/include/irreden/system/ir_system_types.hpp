@@ -88,7 +88,6 @@ enum SystemEvent {
     X(HITBOX_MOUSE_TEST_GUI)                                                                       \
     X(SCENE_APPLY)                                                                                 \
     /* Update systems */                                                                           \
-    X(SCREEN_VIEW)                                                                                 \
     X(VELOCITY_3D)                                                                                 \
     X(ACCELERATION_3D)                                                                             \
     X(GRAVITY_3D)                                                                                  \
@@ -141,7 +140,6 @@ enum SystemEvent {
     /* First in UPDATE, so the transform chain sees the frame's switches. */                       \
     X(CANVAS_RESIDENCY)                                                                            \
     X(LIFETIME)                                                                                    \
-    X(VIDEO_ENCODER)                                                                               \
     X(MIDI_SEQUENCE_OUT)                                                                           \
     X(RHYTHMIC_LAUNCH)                                                                             \
     X(SPAWN_GLOW)                                                                                  \
