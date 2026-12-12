@@ -28,6 +28,7 @@
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
 #include <irreden/render/systems/system_compute_light_volume.hpp>
 #include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
@@ -36,14 +37,11 @@
 #include <irreden/render/systems/system_debug_culling_minimap.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
@@ -633,8 +631,13 @@ inline void initSystems(const DemoConfig &config) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>());
     }
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>());
-    renderPipeline.push_back(
+    auto presentTail = IRPrefab::Pipeline::present(
+        {.with_ = {IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>()}}
+    );
+    // The minimap draws through the IRDebug queue; DEBUG_OVERLAY flushes and clears it.
+    IRSystem::insertBefore(
+        presentTail,
+        IRSystem::DEBUG_OVERLAY,
         IRSystem::System<IRSystem::DEBUG_CULLING_MINIMAP>::create({
             // The minimap reads these systems' own state back — per-light
             // gather records and world-placed casters.
@@ -642,14 +645,11 @@ inline void initSystems(const DemoConfig &config) {
             .bakeSunShadowSystemId_ = IRSystem::findSystem(IRSystem::BAKE_SUN_SHADOW_MAP),
         })
     );
-    // The minimap draws through the IRDebug queue; DEBUG_OVERLAY flushes and clears it.
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::DEBUG_OVERLAY>());
+    renderPipeline.splice(renderPipeline.end(), presentTail);
     // Off during --auto-screenshot captures — the minimap is a live debug
     // aid, not part of the render-verify golden image. Interactive runs
     // (sceneState().autoWarmupFrames_ == 0) default it visible; F11 toggles it either way.
     IRRender::setCullingMinimapEnabled(sceneState().autoWarmupFrames_ == 0);
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>());
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>());
 
     if (sceneState().autoProfileFrames_ > 0) {
         IRSystem::SystemId autoProfileId = IRSystem::createFrameSystem("LightingAutoProfile", []() {
