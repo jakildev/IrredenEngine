@@ -23,17 +23,10 @@ namespace IRSystem {
 // overlay text. Lifting that limitation requires extracting the GUI
 // canvas clear into its own system; tracked as a follow-up.
 template <> struct System<WIDGET_RENDER_PANEL> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRPrefab::Text::TextSpec themeText_;
-    IRRender::RectFillScratch scratch_;
-    std::vector<IRRender::GlyphDrawCommand> textCmds_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
-        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        painter_.begin();
     }
 
     void tick(
@@ -46,53 +39,43 @@ template <> struct System<WIDGET_RENDER_PANEL> {
             return;
         }
 
-        if (!canvas_)
-            return;
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
+        const IRPrefab::Text::TextSpec &themeText = painter_.themeText();
 
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
+        painter_.fillOpaque(
             guiPos.pos_,
             widget.size_,
-            theme_.panelBackground_,
-            IRRender::kWidgetBackgroundDistance,
-            scratch_,
-            themeText_
+            theme.panelBackground_,
+            IRRender::kWidgetBackgroundDistance
         );
 
         if (!panel.title_.empty()) {
-            const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme_, themeText_);
-            IRPrefab::Widget::detail::fillOpaque(
-                *canvas_,
+            const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme, themeText);
+            painter_.fillOpaque(
                 guiPos.pos_,
                 IRMath::ivec2(widget.size_.x, titleBarH),
-                theme_.panelTitleBackground_,
-                IRRender::kWidgetBorderDistance,
-                scratch_,
-                themeText_
+                theme.panelTitleBackground_,
+                IRRender::kWidgetBorderDistance
             );
-            IRPrefab::WidgetText::queue(
-                textCmds_,
-                IRPrefab::WidgetText::panelTitle(widget, panel, guiPos.pos_, theme_, themeText_),
-                canvas_->size_,
-                IRPrefab::Widget::detail::stateText(theme_, widget)
+            painter_.queue(
+                IRPrefab::WidgetText::panelTitle(widget, panel, guiPos.pos_, theme, themeText),
+                IRPrefab::Widget::detail::stateText(theme, widget)
             );
         }
 
         if (panel.drawBorder_) {
-            IRRender::drawBorder(
-                *canvas_,
+            painter_.border(
                 guiPos.pos_,
                 widget.size_,
-                IRPrefab::Widget::detail::stateBorder(theme_, widget, state),
+                IRPrefab::Widget::detail::stateBorder(theme, widget, state),
                 IRRender::kWidgetBorderDistance,
-                theme_.borderThickness_,
-                scratch_
+                theme.borderThickness_
             );
         }
     }
 
     void endTick() {
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
     }
 
     static SystemId create() {

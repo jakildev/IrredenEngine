@@ -16,17 +16,10 @@
 namespace IRSystem {
 
 template <> struct System<WIDGET_RENDER_BUTTON> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRPrefab::Text::TextSpec themeText_;
-    IRRender::RectFillScratch scratch_;
-    std::vector<IRRender::GlyphDrawCommand> textCmds_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
-        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        painter_.begin();
     }
 
     void tick(
@@ -39,37 +32,15 @@ template <> struct System<WIDGET_RENDER_BUTTON> {
             return;
         }
 
-        if (!canvas_)
-            return;
-
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
-            IRRender::kWidgetBackgroundDistance,
-            scratch_,
-            themeText_
-        );
-        IRRender::drawBorder(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            IRPrefab::Widget::detail::stateBorder(theme_, widget, state),
-            IRRender::kWidgetBorderDistance,
-            theme_.borderThickness_,
-            scratch_
-        );
-        IRPrefab::WidgetText::queue(
-            textCmds_,
-            IRPrefab::WidgetText::buttonCaption(widget, button, guiPos.pos_, themeText_),
-            canvas_->size_,
-            IRPrefab::Widget::detail::stateText(theme_, widget)
+        painter_.frame(widget, state, guiPos.pos_, widget.size_);
+        painter_.queue(
+            IRPrefab::WidgetText::buttonCaption(widget, button, guiPos.pos_, painter_.themeText()),
+            IRPrefab::Widget::detail::stateText(painter_.theme(), widget)
         );
     }
 
     void endTick() {
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
     }
 
     static SystemId create() {
