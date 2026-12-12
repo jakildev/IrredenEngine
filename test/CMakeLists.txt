@@ -501,12 +501,7 @@ target_compile_definitions(IrredenEngineTest PRIVATE
 )
 
 # Ensure runtime DLL dependencies are available for test discovery/execution.
-add_custom_command(
-    TARGET IrredenEngineTest
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:IrredenEngineTest> $<TARGET_RUNTIME_DLLS:IrredenEngineTest>
-    COMMAND_EXPAND_LISTS
-)
+irreden_stage_runtime_dlls(IrredenEngineTest)
 
 # Discovery runs the freshly linked binary once to list its tests. A cold
 # first load of the 200+ MB mingw executable plus its runtime DLLs can

@@ -218,26 +218,6 @@ function(
     target_include_directories(${target} PRIVATE "${_output_dir}")
 endfunction()
 
-# IR_copyDLL — POST_BUILD-copy a shared dependency target's DLL next to
-# <target>'s own output (inert off-Windows). The dependency's file name
-# comes from the target, so a configuration postfix (libfmtd.dll in Debug,
-# libfmt.dll in Release) never has to be spelled here.
-function(
-    IR_copyDLL
-    target
-    dependencyTarget
-)
-    if(IR_isWindows)
-        add_custom_command(
-            TARGET ${target}
-            POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy
-                "$<TARGET_FILE:${dependencyTarget}>"
-                "$<TARGET_FILE_DIR:${target}>/$<TARGET_FILE_NAME:${dependencyTarget}>"
-        )
-    endif()
-endfunction()
-
 # irreden_stage_runtime_dlls — POST_BUILD-copy <target>'s own runtime DLLs
 # next to its own executable (inert off-Windows). WIN32 (not IR_isWindows):
 # the latter is set PARENT_SCOPE only in scopes that called
