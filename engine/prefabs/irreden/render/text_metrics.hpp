@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace IRComponents {
 struct C_ScreenTextQueue;
@@ -29,8 +30,14 @@ namespace IRPrefab::Text {
 // are set whenever native text is drawn this frame (so opaque fills can queue
 // covers); `strike_` only when the spec itself draws natively.
 struct NativeFace {
-    const IRRender::FontStrike *strike_ = nullptr;
+    struct Strike {
+        IRRender::FontStrike *strike_ = nullptr;
+        std::uint32_t strikeId_ = 0;
+    };
+
+    IRRender::FontStrike *strike_ = nullptr;
     std::uint32_t strikeId_ = 0;
+    std::vector<Strike> chain_;
     // Device pixels per GUI texel.
     float texelPxX_ = 1.0f;
     float texelPxY_ = 1.0f;
@@ -83,7 +90,33 @@ constexpr int nativeLineHeightPx(const TextSpec &spec) {
 }
 
 inline NativeTextLayout nativeLayout(std::string_view text, const TextSpec &spec) {
-    return layoutNativeText(text, *spec.native_.strike_, nativeWrapPx(spec), [](auto &&...) {});
+    return layoutNativeText(
+        text,
+        *spec.native_.strike_,
+        nativeWrapPx(spec),
+        [&](char32_t codepoint) {
+            for (const NativeFace::Strike &entry : spec.native_.chain_) {
+                if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint);
+                    glyph != nullptr) {
+                    return ResolvedNativeGlyph{entry.strike_, glyph, entry.strikeId_};
+                }
+            }
+            if (spec.native_.chain_.empty()) {
+                return ResolvedNativeGlyph{
+                    spec.native_.strike_,
+                    spec.native_.strike_->glyph(codepoint),
+                    spec.native_.strikeId_
+                };
+            }
+            const NativeFace::Strike &primary = spec.native_.chain_.front();
+            return ResolvedNativeGlyph{
+                primary.strike_,
+                &primary.strike_->missingGlyph(),
+                primary.strikeId_
+            };
+        },
+        [](auto &&...) {}
+    );
 }
 
 struct ScaledMetrics {
@@ -199,7 +232,32 @@ inline int caretOffset(std::string_view text, std::size_t byteIndex, const TextS
                 text,
                 byteIndex,
                 *spec.native_.strike_,
-                detail::nativeWrapPx(spec)
+                detail::nativeWrapPx(spec),
+                [&](char32_t codepoint) {
+                    for (const NativeFace::Strike &entry : spec.native_.chain_) {
+                        if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint);
+                            glyph != nullptr) {
+                            return detail::ResolvedNativeGlyph{
+                                entry.strike_,
+                                glyph,
+                                entry.strikeId_
+                            };
+                        }
+                    }
+                    if (spec.native_.chain_.empty()) {
+                        return detail::ResolvedNativeGlyph{
+                            spec.native_.strike_,
+                            spec.native_.strike_->glyph(codepoint),
+                            spec.native_.strikeId_
+                        };
+                    }
+                    const NativeFace::Strike &primary = spec.native_.chain_.front();
+                    return detail::ResolvedNativeGlyph{
+                        primary.strike_,
+                        &primary.strike_->missingGlyph(),
+                        primary.strikeId_
+                    };
+                }
             ) - detail::nativeLayout(text, spec).bounds_.pos_.x,
             spec.native_.texelPxX_
         );

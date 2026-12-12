@@ -1,9 +1,13 @@
 #include <irreden/render/font_data.hpp>
 
 #include <irreden/asset/json_reader.hpp>
+#include <irreden/ir_math.hpp>
 
 #include <charconv>
 #include <fstream>
+
+#define STB_TRUETYPE_IMPLEMENTATION
+#include <stb_truetype.h>
 
 namespace IRRender {
 
@@ -12,6 +16,44 @@ namespace {
 constexpr std::uintmax_t kMaxBdfBytes = 16 * 1024 * 1024;
 constexpr int kMaxGlyphs = 65536;
 constexpr int kMaxGlyphDimension = 256;
+constexpr char32_t kMissingGlyphCodepoint = 0x110000;
+
+std::uint16_t readU16(std::string_view bytes, std::size_t offset) {
+    return static_cast<std::uint16_t>(
+        (static_cast<std::uint8_t>(bytes[offset])) << 8 |
+        static_cast<std::uint8_t>(bytes[offset + 1])
+    );
+}
+
+std::uint32_t readU32(std::string_view bytes, std::size_t offset) {
+    return (static_cast<std::uint32_t>(static_cast<std::uint8_t>(bytes[offset])) << 24) |
+           (static_cast<std::uint32_t>(static_cast<std::uint8_t>(bytes[offset + 1])) << 16) |
+           (static_cast<std::uint32_t>(static_cast<std::uint8_t>(bytes[offset + 2])) << 8) |
+           static_cast<std::uint8_t>(bytes[offset + 3]);
+}
+
+std::expected<void, std::string> validateOutlineDirectory(std::string_view bytes) {
+    if (bytes.size() < 12) {
+        return std::unexpected("outline font is truncated before the table directory");
+    }
+    const std::uint32_t signature = readU32(bytes, 0);
+    if (signature != 0x00010000 && signature != 0x4f54544f && signature != 0x74727565) {
+        return std::unexpected("outline font has an unsupported sfnt signature");
+    }
+    const std::size_t tableCount = readU16(bytes, 4);
+    if (tableCount == 0 || tableCount > (bytes.size() - 12) / 16) {
+        return std::unexpected("outline font table directory is out of bounds");
+    }
+    for (std::size_t table = 0; table < tableCount; ++table) {
+        const std::size_t entry = 12 + table * 16;
+        const std::size_t offset = readU32(bytes, entry + 8);
+        const std::size_t length = readU32(bytes, entry + 12);
+        if (offset > bytes.size() || length > bytes.size() - offset) {
+            return std::unexpected("outline font table is out of bounds");
+        }
+    }
+    return {};
+}
 
 std::expected<std::string, std::string>
 readFile(const std::filesystem::path &path, std::uintmax_t maxBytes = kMaxBdfBytes) {
@@ -125,9 +167,112 @@ std::string jsonLocation(const IRAsset::JsonValue &value) {
 
 } // namespace
 
+struct OutlineFontData {
+    std::string bytes_;
+};
+
+namespace {
+
+bool initializeOutline(const OutlineFontData &outline, stbtt_fontinfo &info) {
+    const auto *bytes = reinterpret_cast<const unsigned char *>(outline.bytes_.data());
+    const int offset = stbtt_GetFontOffsetForIndex(bytes, 0);
+    return offset >= 0 && stbtt_InitFont(&info, bytes, offset) != 0;
+}
+
+FontGlyph *rasterizeGlyph(FontStrike &strike, char32_t codepoint) {
+    stbtt_fontinfo info{};
+    if (!strike.outline_ || !initializeOutline(*strike.outline_, info)) {
+        return nullptr;
+    }
+    const int value = static_cast<int>(codepoint);
+    if (stbtt_FindGlyphIndex(&info, value) == 0) {
+        return nullptr;
+    }
+
+    const float scale =
+        stbtt_ScaleForMappingEmToPixels(&info, static_cast<float>(strike.pixelSize_));
+    int advance = 0;
+    int leftBearing = 0;
+    stbtt_GetCodepointHMetrics(&info, value, &advance, &leftBearing);
+    int x0 = 0;
+    int y0 = 0;
+    int x1 = 0;
+    int y1 = 0;
+    stbtt_GetCodepointBitmapBox(&info, value, scale, scale, &x0, &y0, &x1, &y1);
+    const int width = x1 - x0;
+    const int height = y1 - y0;
+    if (width < 0 || height < 0 || width > kMaxGlyphDimension || height > kMaxGlyphDimension) {
+        return nullptr;
+    }
+
+    FontGlyph glyph{
+        codepoint,
+        width,
+        height,
+        x0,
+        -y0,
+        IRMath::round(static_cast<float>(advance) * scale),
+        static_cast<std::uint32_t>(strike.coverage_.size())
+    };
+    strike.coverage_.resize(strike.coverage_.size() + static_cast<std::size_t>(width) * height);
+    if (width > 0 && height > 0) {
+        stbtt_MakeCodepointBitmap(
+            &info,
+            strike.coverage_.data() + glyph.bitmapOffset_,
+            width,
+            height,
+            width,
+            scale,
+            scale,
+            value
+        );
+    }
+    strike.glyphMap_.emplace(codepoint, strike.glyphs_.size());
+    strike.glyphs_.push_back(glyph);
+    return &strike.glyphs_.back();
+}
+
+} // namespace
+
+FontGlyph *FontStrike::glyph(char32_t codepoint) {
+    const auto found = glyphMap_.find(codepoint);
+    if (found != glyphMap_.end()) {
+        return &glyphs_[found->second];
+    }
+    return rasterizeGlyph(*this, codepoint);
+}
+
 const FontGlyph *FontStrike::glyph(char32_t codepoint) const {
     const auto found = glyphMap_.find(codepoint);
     return found == glyphMap_.end() ? nullptr : &glyphs_[found->second];
+}
+
+FontGlyph &FontStrike::missingGlyph() {
+    if (missingGlyphIndex_ != static_cast<std::size_t>(-1)) {
+        return glyphs_[missingGlyphIndex_];
+    }
+    const int height = IRMath::max(capHeight_, 3);
+    const int width = IRMath::max(height / 2, 3);
+    FontGlyph glyph{
+        kMissingGlyphCodepoint,
+        width,
+        height,
+        0,
+        height,
+        width + 1,
+        static_cast<std::uint32_t>(coverage_.size())
+    };
+    coverage_.resize(coverage_.size() + static_cast<std::size_t>(width) * height, 0);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (x == 0 || y == 0 || x == width - 1 || y == height - 1) {
+                coverage_[glyph.bitmapOffset_ + static_cast<std::size_t>(y * width + x)] = 255;
+            }
+        }
+    }
+    missingGlyphIndex_ = glyphs_.size();
+    glyphs_.push_back(glyph);
+    return glyphs_.back();
 }
 
 std::span<const std::uint8_t> FontStrike::bitmap(const FontGlyph &glyph) const {
@@ -302,6 +447,59 @@ loadBdf(const std::filesystem::path &path, FontWeight weight) {
     return strike;
 }
 
+std::expected<std::shared_ptr<const OutlineFontData>, std::string>
+loadOutlineFont(const std::filesystem::path &path) {
+    auto bytes = readFile(path);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    if (auto valid = validateOutlineDirectory(*bytes); !valid) {
+        return std::unexpected(valid.error());
+    }
+    auto outline = std::make_shared<OutlineFontData>();
+    outline->bytes_ = std::move(*bytes);
+    stbtt_fontinfo info{};
+    if (!initializeOutline(*outline, info)) {
+        return std::unexpected("stb_truetype rejected outline font: " + path.string());
+    }
+    return outline;
+}
+
+std::expected<FontStrike, std::string> rasterizeOutlineStrike(
+    std::shared_ptr<const OutlineFontData> outline, int pixelSize, FontWeight weight
+) {
+    if (!outline) {
+        return std::unexpected("outline font data is missing");
+    }
+    if (pixelSize <= 0 || pixelSize > kMaxGlyphDimension) {
+        return std::unexpected("outline strike pixel size must be between 1 and 256");
+    }
+    stbtt_fontinfo info{};
+    if (!initializeOutline(*outline, info)) {
+        return std::unexpected("stb_truetype rejected outline font data");
+    }
+    const float scale = stbtt_ScaleForMappingEmToPixels(&info, static_cast<float>(pixelSize));
+    int ascent = 0;
+    int descent = 0;
+    int lineGap = 0;
+    stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
+    FontStrike strike;
+    strike.pixelSize_ = pixelSize;
+    strike.ascent_ = IRMath::round(static_cast<float>(ascent) * scale);
+    strike.descent_ = IRMath::round(static_cast<float>(-descent) * scale);
+    strike.capHeight_ = strike.ascent_;
+    strike.xHeight_ = IRMath::max(strike.ascent_ / 2, 1);
+    strike.weight_ = weight;
+    strike.outline_ = std::move(outline);
+    if (FontGlyph *cap = strike.glyph(U'H'); cap != nullptr && cap->bearingY_ > 0) {
+        strike.capHeight_ = cap->bearingY_;
+    }
+    if (FontGlyph *x = strike.glyph(U'x'); x != nullptr && x->bearingY_ > 0) {
+        strike.xHeight_ = x->bearingY_;
+    }
+    return strike;
+}
+
 std::expected<FontFamily, std::string> loadFontFamily(const std::filesystem::path &path) {
     auto textResult = readFile(path);
     if (!textResult) {
@@ -321,19 +519,35 @@ std::expected<FontFamily, std::string> loadFontFamily(const std::filesystem::pat
     const IRAsset::JsonValue *versionValue = json->find("version");
     const IRAsset::JsonValue *familyValue = json->find("family");
     const IRAsset::JsonValue *strikesValue = json->find("strikes");
+    const IRAsset::JsonValue *outlineValue = json->find("outline");
     if (versionValue == nullptr || versionValue->asInt() != 1) {
         return std::unexpected("font manifest version must be 1");
     }
     if (familyValue == nullptr || familyValue->asString() == nullptr) {
         return std::unexpected("font manifest family must be a string");
     }
-    if (strikesValue == nullptr || strikesValue->asArray() == nullptr) {
+    if (strikesValue != nullptr && strikesValue->asArray() == nullptr) {
         return std::unexpected("font manifest strikes must be an array");
+    }
+    if (outlineValue != nullptr && outlineValue->asString() == nullptr) {
+        return std::unexpected("font manifest outline must be a string");
+    }
+    if (strikesValue == nullptr && outlineValue == nullptr) {
+        return std::unexpected("font manifest must name strikes or an outline");
     }
 
     FontFamily family;
     family.name_ = *familyValue->asString();
-    for (const IRAsset::JsonValue &entry : *strikesValue->asArray()) {
+    if (outlineValue != nullptr) {
+        auto outline = loadOutlineFont(path.parent_path() / *outlineValue->asString());
+        if (!outline) {
+            return std::unexpected(*outlineValue->asString() + ": " + outline.error());
+        }
+        family.outline_ = std::move(*outline);
+    }
+    const IRAsset::JsonArray emptyStrikes;
+    const auto &strikes = strikesValue != nullptr ? *strikesValue->asArray() : emptyStrikes;
+    for (const IRAsset::JsonValue &entry : strikes) {
         const IRAsset::JsonValue *fileValue = entry.find("file");
         const IRAsset::JsonValue *sizeValue = entry.find("pixel_size");
         const IRAsset::JsonValue *weightValue = entry.find("weight");

@@ -654,8 +654,12 @@ constexpr IRVideo::AutoScreenshotShot kViewportLodSwapShots[] = {
 // slider with its readout, a checkbox and an open dropdown in that size.
 bool g_textSizeSample = false;
 bool g_nativeTextSample = false;
+bool g_nativeTextFallback = false;
 constexpr IRVideo::AutoScreenshotShot kNativeTextSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "native_text_sample"},
+};
+constexpr IRVideo::AutoScreenshotShot kNativeTextFallbackShots[] = {
+    {1.0f, vec2(0, 0), 0.0f, "native_text_fallback"},
 };
 
 void queueNativeTextSampleCover(IRRender::RectFillScratch &scratch) {
@@ -1937,6 +1941,10 @@ void registerCliArgs() {
         "Draw exact 12/24 px BDF strikes and an opaque-cover ordering fixture"
     );
     args.flag(
+        "--native-text-fallback",
+        "Draw bitmap and outline text through both fallback directions"
+    );
+    args.flag(
         "--voxel-text-sample",
         "Replace the scene + capture table with isometric voxel GUI text in each facing and "
         "face-colour style, over an empty world"
@@ -2043,6 +2051,7 @@ void readCliArgs() {
     g_viewportPortrait = args.getFlag("--viewport-portrait");
     g_textSizeSample = args.getFlag("--text-size-sample");
     g_nativeTextSample = args.getFlag("--native-text-sample");
+    g_nativeTextFallback = args.getFlag("--native-text-fallback");
     g_voxelTextSample = args.getFlag("--voxel-text-sample");
     g_canvasImageSample = args.getFlag("--canvas-image-sample");
     g_canvasImagePan = args.getFlag("--canvas-image-pan");
@@ -5071,7 +5080,7 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
         }
     );
-    if (g_nativeTextSample || g_guiTest) {
+    if (g_nativeTextSample || g_nativeTextFallback || g_guiTest) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
     }
     if (g_gatherFilterFixture || g_lodZoomProfile) {
@@ -5818,6 +5827,8 @@ void initSystems() {
             IRVideo::setAutoScreenshotShots(cfg, kViewportLodSwapShots);
         } else if (g_viewportPortrait) {
             IRVideo::setAutoScreenshotShots(cfg, kViewportPortraitShots);
+        } else if (g_nativeTextFallback) {
+            IRVideo::setAutoScreenshotShots(cfg, kNativeTextFallbackShots);
         } else if (g_nativeTextSample) {
             IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
         } else if (g_textSizeSample) {
@@ -7248,6 +7259,31 @@ void initEntities() {
         add("Agjp 0159 ->", center + ivec2(-80, -80), 12);
         add("Agjp 0159 ->", center + ivec2(-80, -40), 24);
         add("HIDDEN BEFORE", center + ivec2(-80, 40), 24);
+        return;
+    }
+    if (g_nativeTextFallback) {
+        std::string error;
+        const auto bitmapFirst =
+            IRPrefab::Text::loadFont("data/shape_debug/native_text_fallback.irfont", error);
+        IR_ASSERT(bitmapFirst != 0, "Native fallback sample requires the bitmap-first family");
+        const auto outlineFirst =
+            IRPrefab::Text::loadFont("data/shape_debug/proggy_clean/proggy_clean.irfont", error);
+        IR_ASSERT(outlineFirst != 0, "Native fallback sample requires the outline-first family");
+        const ivec2 center =
+            IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui")).size_ / 2;
+        const auto add = [&](const char *text, ivec2 pos, IRRender::FontId font) {
+            C_TextStyle style;
+            style.font_ = font;
+            style.sizePx_ = 16;
+            IREntity::createEntity(
+                C_TextSegment{text},
+                C_GuiPosition{pos.x, pos.y},
+                C_GuiElement{},
+                style
+            );
+        };
+        add("Irreden Mono + outline: Caf\xc3\xa9", center + ivec2(-100, -30), bitmapFirst);
+        add("Outline + Irreden Mono: -> \xe2\x86\x92", center + ivec2(-100, 10), outlineFirst);
         return;
     }
     if (g_textSizeSample) {

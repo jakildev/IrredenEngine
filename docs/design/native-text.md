@@ -72,10 +72,11 @@ Sources are numbered in [Sources](#sources).
 - **Placement rules.** Snap the baseline and, for bitmap or hinted glyphs, the
   x origin to whole device pixels; draw pixel fonts at whole-number multiples
   with nearest sampling; skip LCD subpixel rendering [3][10][36][37].
-- **Atlas rules.** R8, grown on demand, written only into regions never used
-  before so a partial upload cannot race a draw that is already encoded
-  (ImGui 1.92's backend contract, which also sidesteps Metal's unsynchronized
-  `replaceRegion`) [6][40].
+- **Atlas rules.** R8, grown on demand, with each key fixed to one region while
+  it is live. Space is reused only after explicit whole-strike eviction, while
+  no queued instance or retained pointer refers to that strike. Upload ordering
+  against encoded draws belongs to the backend (Metal resource ownership and
+  OpenGL command order) [6][40].
 
 ### Legibility
 
@@ -225,10 +226,17 @@ falls through a per-font fallback list and then to a drawn box.
 
 One R8 atlas page (1024x1024 to start), shelf-packed and keyed by (font,
 strike, codepoint). A strike is uploaded whole the first time a spec resolves
-to it, which happens once per tick before any widget queues text, so
-queueing never inserts into the atlas. A region is written once and never
-rewritten; a full page adds a page. `TextureFormat` has no single-channel
-normalized format today, so `R8` is added to both backends.
+to it, including fallback strikes and their missing-glyph boxes, before any
+widget queues text. Queueing only reads regions already present. A key's
+region is fixed while the key is live; a full page adds a page rather than
+evicting anything. `IRPrefab::Text::replaceFont` is the only eviction caller,
+and it may evict a strike only while no queued instance samples it directly or
+through a fallback chain and no caller retains a pointer or resolved spec from
+it. `FontId` is the only stable font handle; strike, glyph, atlas-region, and
+resolved-face pointers are tick-local. Reused space is uploaded in backend
+command order; filtered sampling would additionally require clearing a reused
+slot. `TextureFormat` has no single-channel normalized format today, so `R8`
+is added to both backends.
 
 ### Drawing
 
