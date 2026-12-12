@@ -10530,10 +10530,10 @@ void initSystems() {
          IRComponents::WidgetKind::SLIDER,
          IRComponents::WidgetKind::CHECKBOX,
          IRComponents::WidgetKind::LIST,
-         IRComponents::WidgetKind::DROPDOWN,
          IRComponents::WidgetKind::TEXT_INPUT,
          IRComponents::WidgetKind::NUMBER_FIELD,
-         IRComponents::WidgetKind::COLOR_SWATCH}
+         IRComponents::WidgetKind::COLOR_SWATCH,
+         IRComponents::WidgetKind::DROPDOWN}
     );
     widgetRenderSystems.insert(
         std::next(widgetRenderSystems.begin()),
