@@ -1,10 +1,4 @@
 # One <repo-relative file>:<irreden/include/path> per unresolved include.
 creations/demos/default/main.cpp:irreden/render/systems/system_gui_elements.hpp
-engine/prefabs/irreden/audio/entities/entity_midi_message_out.hpp:irreden/ir_ecs.hpp
-engine/prefabs/irreden/audio/entities/entity_midi_sequence_animated.hpp:irreden/ir_ecs.hpp
 engine/prefabs/irreden/demo/entities/entity_example.hpp:irreden/ir_ecs.hpp
-engine/prefabs/irreden/render/commands/command_set_trixel_color.hpp:irreden/ir_ecs.hpp
 engine/prefabs/irreden/render/systems/system_texture_scroll.hpp:irreden/ir_ecs.hpp
-engine/prefabs/irreden/update/systems/system_particle_spawner.hpp:irreden/ir_ecs.hpp
-engine/prefabs/irreden/voxel/entities/entity_single_voxel.hpp:irreden/ir_ecs.hpp
-engine/prefabs/irreden/voxel/entities/entity_voxel_particle.hpp:irreden/ir_ecs.hpp
