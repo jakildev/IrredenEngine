@@ -1,0 +1,537 @@
+{
+  "runs": {
+    "blocking1": {
+      "input_to_present": {
+        "mean": 15.065,
+        "p99": 23.768,
+        "max": 24.065
+      },
+      "cursor_to_present": {
+        "mean": 11.619,
+        "p99": 11.98,
+        "max": 11.988
+      },
+      "frame_start_to_submit": {
+        "mean": 0.43,
+        "p99": 0.708,
+        "max": 0.844
+      },
+      "submit_to_present": {
+        "mean": 11.226,
+        "p99": 11.53,
+        "max": 11.591
+      },
+      "presented_drawable_wait": {
+        "mean": 0.01,
+        "p99": 0.022,
+        "max": 0.027
+      },
+      "frame_cpu_work": {
+        "mean": 0.42,
+        "p99": 0.691,
+        "max": 0.827
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 0,
+      "in_flight": [
+        0,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 11.792,
+        "p99": 12.423,
+        "max": 12.478
+      },
+      "staged_bytes_per_frame": 15776.0,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "blocking2": {
+      "input_to_present": {
+        "mean": 15.12,
+        "p99": 23.841,
+        "max": 24.245
+      },
+      "cursor_to_present": {
+        "mean": 11.657,
+        "p99": 11.962,
+        "max": 12.163
+      },
+      "frame_start_to_submit": {
+        "mean": 0.462,
+        "p99": 0.714,
+        "max": 0.738
+      },
+      "submit_to_present": {
+        "mean": 11.236,
+        "p99": 11.529,
+        "max": 11.596
+      },
+      "presented_drawable_wait": {
+        "mean": 0.011,
+        "p99": 0.023,
+        "max": 0.026
+      },
+      "frame_cpu_work": {
+        "mean": 0.45,
+        "p99": 0.701,
+        "max": 0.726
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 0,
+      "in_flight": [
+        0,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 11.79,
+        "p99": 12.249,
+        "max": 12.525
+      },
+      "staged_bytes_per_frame": 15776.0,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "blocking3": {
+      "input_to_present": {
+        "mean": 15.147,
+        "p99": 24.059,
+        "max": 24.597
+      },
+      "cursor_to_present": {
+        "mean": 11.717,
+        "p99": 12.147,
+        "max": 12.338
+      },
+      "frame_start_to_submit": {
+        "mean": 0.543,
+        "p99": 1.026,
+        "max": 1.101
+      },
+      "submit_to_present": {
+        "mean": 11.225,
+        "p99": 11.556,
+        "max": 11.595
+      },
+      "presented_drawable_wait": {
+        "mean": 0.015,
+        "p99": 0.032,
+        "max": 0.105
+      },
+      "frame_cpu_work": {
+        "mean": 0.528,
+        "p99": 1.002,
+        "max": 1.084
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 0,
+      "in_flight": [
+        0,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 11.859,
+        "p99": 12.488,
+        "max": 12.706
+      },
+      "staged_bytes_per_frame": 15776.0,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "blocking4": {
+      "input_to_present": {
+        "mean": 15.125,
+        "p99": 23.73,
+        "max": 23.779
+      },
+      "cursor_to_present": {
+        "mean": 11.635,
+        "p99": 11.961,
+        "max": 12.007
+      },
+      "frame_start_to_submit": {
+        "mean": 0.478,
+        "p99": 0.651,
+        "max": 0.83
+      },
+      "submit_to_present": {
+        "mean": 11.197,
+        "p99": 11.484,
+        "max": 11.552
+      },
+      "presented_drawable_wait": {
+        "mean": 0.011,
+        "p99": 0.02,
+        "max": 0.021
+      },
+      "frame_cpu_work": {
+        "mean": 0.467,
+        "p99": 0.631,
+        "max": 0.814
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 0,
+      "in_flight": [
+        0,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 11.76,
+        "p99": 12.148,
+        "max": 12.281
+      },
+      "staged_bytes_per_frame": 15776.0,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "blocking5": {
+      "input_to_present": {
+        "mean": 15.074,
+        "p99": 23.712,
+        "max": 23.831
+      },
+      "cursor_to_present": {
+        "mean": 11.629,
+        "p99": 11.937,
+        "max": 12.003
+      },
+      "frame_start_to_submit": {
+        "mean": 0.44,
+        "p99": 0.603,
+        "max": 0.73
+      },
+      "submit_to_present": {
+        "mean": 11.223,
+        "p99": 11.55,
+        "max": 11.596
+      },
+      "presented_drawable_wait": {
+        "mean": 0.009,
+        "p99": 0.016,
+        "max": 0.02
+      },
+      "frame_cpu_work": {
+        "mean": 0.43,
+        "p99": 0.59,
+        "max": 0.72
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 0,
+      "in_flight": [
+        0,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 11.768,
+        "p99": 12.122,
+        "max": 12.147
+      },
+      "staged_bytes_per_frame": 15776.0,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "overlap1": {
+      "input_to_present": {
+        "mean": 16.5,
+        "p99": 27.839,
+        "max": 29.772
+      },
+      "cursor_to_present": {
+        "mean": 13.239,
+        "p99": 15.06,
+        "max": 16.955
+      },
+      "frame_start_to_submit": {
+        "mean": 2.012,
+        "p99": 3.684,
+        "max": 4.713
+      },
+      "submit_to_present": {
+        "mean": 11.398,
+        "p99": 12.215,
+        "max": 12.252
+      },
+      "presented_drawable_wait": {
+        "mean": 0.054,
+        "p99": 0.117,
+        "max": 0.155
+      },
+      "frame_cpu_work": {
+        "mean": 1.957,
+        "p99": 3.622,
+        "max": 4.653
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 1,
+      "in_flight": [
+        224,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 24.616,
+        "p99": 26.992,
+        "max": 28.613
+      },
+      "staged_bytes_per_frame": 1617333.493,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "overlap2": {
+      "input_to_present": {
+        "mean": 15.562,
+        "p99": 26.317,
+        "max": 26.729
+      },
+      "cursor_to_present": {
+        "mean": 12.12,
+        "p99": 14.562,
+        "max": 14.909
+      },
+      "frame_start_to_submit": {
+        "mean": 0.959,
+        "p99": 2.89,
+        "max": 3.105
+      },
+      "submit_to_present": {
+        "mean": 11.257,
+        "p99": 11.99,
+        "max": 12.163
+      },
+      "presented_drawable_wait": {
+        "mean": 0.023,
+        "p99": 0.091,
+        "max": 0.169
+      },
+      "frame_cpu_work": {
+        "mean": 0.936,
+        "p99": 2.829,
+        "max": 3.037
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 1,
+      "in_flight": [
+        219,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 22.175,
+        "p99": 25.86,
+        "max": 26.274
+      },
+      "staged_bytes_per_frame": 1243600.676,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "overlap3": {
+      "input_to_present": {
+        "mean": 15.467,
+        "p99": 24.317,
+        "max": 24.756
+      },
+      "cursor_to_present": {
+        "mean": 11.921,
+        "p99": 12.567,
+        "max": 12.606
+      },
+      "frame_start_to_submit": {
+        "mean": 0.74,
+        "p99": 1.537,
+        "max": 1.558
+      },
+      "submit_to_present": {
+        "mean": 11.241,
+        "p99": 11.513,
+        "max": 11.576
+      },
+      "presented_drawable_wait": {
+        "mean": 0.018,
+        "p99": 0.043,
+        "max": 0.047
+      },
+      "frame_cpu_work": {
+        "mean": 0.723,
+        "p99": 1.496,
+        "max": 1.513
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 1,
+      "in_flight": [
+        224,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 23.158,
+        "p99": 24.54,
+        "max": 24.629
+      },
+      "staged_bytes_per_frame": 1786635.004,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "overlap4": {
+      "input_to_present": {
+        "mean": 15.156,
+        "p99": 23.407,
+        "max": 23.663
+      },
+      "cursor_to_present": {
+        "mean": 11.63,
+        "p99": 11.909,
+        "max": 12.17
+      },
+      "frame_start_to_submit": {
+        "mean": 0.498,
+        "p99": 0.786,
+        "max": 0.856
+      },
+      "submit_to_present": {
+        "mean": 11.215,
+        "p99": 11.468,
+        "max": 11.526
+      },
+      "presented_drawable_wait": {
+        "mean": 0.009,
+        "p99": 0.018,
+        "max": 0.021
+      },
+      "frame_cpu_work": {
+        "mean": 0.489,
+        "p99": 0.775,
+        "max": 0.845
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 1,
+      "in_flight": [
+        206,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 19.974,
+        "p99": 23.491,
+        "max": 23.929
+      },
+      "staged_bytes_per_frame": 492870.524,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    },
+    "overlap5": {
+      "input_to_present": {
+        "mean": 15.182,
+        "p99": 23.488,
+        "max": 23.549
+      },
+      "cursor_to_present": {
+        "mean": 11.658,
+        "p99": 12.039,
+        "max": 12.164
+      },
+      "frame_start_to_submit": {
+        "mean": 0.507,
+        "p99": 0.763,
+        "max": 1.069
+      },
+      "submit_to_present": {
+        "mean": 11.231,
+        "p99": 11.481,
+        "max": 11.538
+      },
+      "presented_drawable_wait": {
+        "mean": 0.009,
+        "p99": 0.021,
+        "max": 0.025
+      },
+      "frame_cpu_work": {
+        "mean": 0.498,
+        "p99": 0.742,
+        "max": 1.058
+      },
+      "drawable_samples": 224,
+      "max_in_flight": 1,
+      "in_flight": [
+        205,
+        224
+      ],
+      "pick_age_at_dispatch": {
+        "mean": 20.883,
+        "p99": 26.616,
+        "max": 26.816
+      },
+      "staged_bytes_per_frame": 671145.493,
+      "skipped_frames": 0,
+      "quiet": "guarded",
+      "clean": true,
+      "binary_sha256": "09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572",
+      "head": "f59f51907281eb534717aeb15bc854dccee7c688"
+    }
+  },
+  "verdicts": {
+    "mean": {
+      "blocking": [
+        15.065,
+        15.12,
+        15.147,
+        15.125,
+        15.074
+      ],
+      "overlap": [
+        16.5,
+        15.562,
+        15.467,
+        15.156,
+        15.182
+      ],
+      "blocking_min": 15.065,
+      "blocking_max": 15.147,
+      "overlap_mean": 15.5734,
+      "within": false
+    },
+    "p99": {
+      "blocking": [
+        23.768,
+        23.841,
+        24.059,
+        23.73,
+        23.712
+      ],
+      "overlap": [
+        27.839,
+        26.317,
+        24.317,
+        23.407,
+        23.488
+      ],
+      "blocking_min": 23.712,
+      "blocking_max": 24.059,
+      "overlap_mean": 25.0736,
+      "within": false
+    }
+  },
+  "overlap_gpu_work_share": 0.9625
+}

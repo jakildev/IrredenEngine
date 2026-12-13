@@ -49,8 +49,14 @@ presentation submissions.
 Before input or fixed-update accounting, `prepareCpuFrame` delays the next CPU
 frame toward predicted completion. Exponential means track CPU encoding and
 submit-to-completion durations. The CPU estimate ends before the admission
-wait. A coalesced sleep covers the long part of the delay; an active wait of at
-most two milliseconds avoids sleeping through a short CPU frame.
+wait, and each presented frame's `nextDrawable()` call is subtracted from its
+sample (clamped at zero): that wait is display pacing, not CPU work, so neither
+the lead below nor the CPU-bound classification counts it. The profile report
+keeps the raw interval as `frame_start_to_submit_ms` and adds
+`presented_drawable_wait_ms` and `frame_cpu_work_ms` for presented runs only;
+an OFFSCREEN report has no drawable rows. A coalesced sleep covers the long
+part of the delay; an active wait of at most two milliseconds avoids sleeping
+through a short CPU frame.
 
 The short-CPU mode begins with a 19% CPU lead. Metal's bounded controller adds 5 μs
 after a frame misses the overlap start and removes 0.5 μs after a hit, which

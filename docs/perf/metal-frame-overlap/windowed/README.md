@@ -5,7 +5,8 @@ background window. The million control kept GPU work in flight on every
 eligible steady frame, but its overlap arm's input-latency mean and p99 both
 landed above the blocking arm's five-round spread. The CPU-bound arm kept its
 mean inside the blocking spread while its p99 landed just above it. Follow-up
-#5734 owns the presented `nextDrawable()` wait inside the CPU estimate.
+#5734 owns the presented `nextDrawable()` wait inside the CPU estimate; its
+measurement is in [drawable-wait](../drawable-wait/README.md).
 
 ## Provenance and method
 

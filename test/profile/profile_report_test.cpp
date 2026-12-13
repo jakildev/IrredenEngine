@@ -903,10 +903,8 @@ TEST(InputLatencyReport, APresentedRunReportsDrawableWaitAndTheCpuWorkWithoutIt)
         text.find("presented_drawable_wait_ms: mean=2.167 p99=6.000 max=6.000\n"),
         std::string::npos
     ) << text;
-    EXPECT_NE(
-        text.find("frame_cpu_work_ms: mean=3.200 p99=4.000 max=4.000\n"),
-        std::string::npos
-    ) << text;
+    EXPECT_NE(text.find("frame_cpu_work_ms: mean=3.200 p99=4.000 max=4.000\n"), std::string::npos)
+        << text;
     EXPECT_NE(
         text.find("Presented drawable wait samples: 6 cpu_work_samples=5\n"),
         std::string::npos
