@@ -110,11 +110,6 @@ def _real_rules_fixture(root):
 
     _write(
         root,
-        _path("engine", "prefabs", "irreden", "update", "systems", "system_gravity.hpp"),
-        "struct C_Gravity3D {};\n",
-    )
-    _write(
-        root,
         _path(
             "engine",
             "prefabs",
@@ -221,6 +216,39 @@ class SyntheticControls(TemporaryRepo):
         self.assertEqual(result.returncode, 1)
         self.assertIn("sweep error (exit 2)", result.stderr)
 
+    def test_crashed_sweep_is_an_error(self):
+        self.rule(
+            "## Detection\n\n```\n"
+            "fleet-rules-sweep --glob 'src/*.cpp' --pattern 'BAD' .\n"
+            "```\n\n## Live deviations\n\n**None.**\n"
+        )
+        _write(self.root, "src/clean.cpp", "GOOD\n")
+        _write(
+            self.root,
+            "scripts/fleet/fleet-rules-sweep",
+            "raise RuntimeError('planted sweep crash')\n",
+        )
+        _track_fixture(self.root)
+        result = _run(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("sweep error (exit 1): invalid JSON output", result.stderr)
+
+    def test_successful_sweep_reporting_zero_files_is_an_error(self):
+        self.rule(
+            "## Detection\n\n```\n"
+            "fleet-rules-sweep --glob 'src/*.cpp' --pattern 'BAD' .\n"
+            "```\n\n## Live deviations\n\n**None.**\n"
+        )
+        _write(
+            self.root,
+            "scripts/fleet/fleet-rules-sweep",
+            "print('{\"files_scanned\": 0, \"hits\": []}')\n",
+        )
+        _track_fixture(self.root)
+        result = _run(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("sweep error (exit 0): swept zero files", result.stderr)
+
     def test_candidate_and_manual_markers_do_not_fail(self):
         self.rule(
             "## Detection\n\n"
@@ -258,9 +286,14 @@ class CommittedTree(unittest.TestCase):
     def test_real_tree_passes_with_registered_positive_fires(self):
         result = _run(REPO_ROOT)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for line in result.stdout.splitlines():
+            print(f"EVIDENCE: {line}")
         for rule in ("cpp-systems.md", "cpp-lua-enums.md", "engine-process-launches.md"):
-            line = next(line for line in result.stdout.splitlines() if line.startswith(rule))
-            self.assertNotIn("0 registered hit file(s)", line)
+            line = next(
+                line for line in result.stdout.splitlines() if line.startswith(f"{rule}:")
+            )
+            registered_hits = int(line.rsplit(", ", 1)[1].split()[0])
+            self.assertGreater(registered_hits, 0, line)
 
 
 if __name__ == "__main__":

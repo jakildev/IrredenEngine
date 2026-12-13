@@ -41,6 +41,7 @@ class SweepResult:
     files_scanned: int
     hit_paths: frozenset[str]
     stderr: str
+    output_error: str | None
 
 
 def _join_command(lines, start):
@@ -184,15 +185,26 @@ def run_sweep(repo_root, argv):
         *argv[1:],
     ]
     completed = subprocess.run(command, capture_output=True, text=True)
+    output_error = None
     try:
         payload = json.loads(completed.stdout)
-    except json.JSONDecodeError:
-        payload = {}
+        if not isinstance(payload, dict):
+            raise ValueError("top-level JSON value is not an object")
+        files_scanned = int(payload["files_scanned"])
+        hits = payload["hits"]
+        if not isinstance(hits, list):
+            raise ValueError("hits is not a list")
+        hit_paths = frozenset(hit["path"] for hit in hits)
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        files_scanned = 0
+        hit_paths = frozenset()
+        output_error = f"invalid JSON output: {exc}"
     return SweepResult(
         returncode=completed.returncode,
-        files_scanned=int(payload.get("files_scanned", 0)),
-        hit_paths=frozenset(hit["path"] for hit in payload.get("hits", [])),
+        files_scanned=files_scanned,
+        hit_paths=hit_paths,
         stderr=completed.stderr,
+        output_error=output_error,
     )
 
 
@@ -219,12 +231,11 @@ def check_rule(rule, repo_root, tracked):
             f"{rule.path.name} sweep {sweep_number}: {result.files_scanned} files, "
             f"{len(result.hit_paths)} matching files ({sweep.kind})"
         )
-        if result.returncode not in {0, 1}:
-            detail = (
-                result.stderr.strip().splitlines()[-1]
-                if result.stderr.strip()
-                else "no diagnostic"
-            )
+        if result.output_error or result.files_scanned == 0 or result.returncode not in {0, 1}:
+            diagnostics = [result.output_error] if result.output_error else []
+            if result.stderr.strip():
+                diagnostics.append(result.stderr.strip().splitlines()[-1])
+            detail = "; ".join(diagnostics) or "swept zero files"
             findings.append(
                 f"{rule.path.name}:{sweep.line}: sweep error "
                 f"(exit {result.returncode}): {detail}"
