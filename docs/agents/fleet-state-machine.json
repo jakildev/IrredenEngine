@@ -420,13 +420,15 @@
         "fleet:needs-opus-recheck",
         "fleet:awaiting-upstream-review",
         "fleet:changes-made",
-        "human:re-review"
+        "human:re-review",
+        "fleet:needs-gl-host",
+        "fleet:needs-macos-host"
       ],
       "add": [
         "fleet:approved",
         "fleet:has-nits"
       ],
-      "note": "Reviewer approves with a non-empty Nits section. Keeps has-nits so the author cleans up before merge."
+      "note": "Reviewer approves with a non-empty Nits section. Keeps has-nits so the author cleans up before merge. Drops a host pin: the nits are new work no pane has sized by host yet, and the pane that takes them re-stamps the pin if what is left needs that host."
     },
     {
       "name": "verdict-needs-fix",
@@ -438,12 +440,14 @@
         "fleet:needs-opus-recheck",
         "fleet:awaiting-upstream-review",
         "fleet:changes-made",
-        "human:re-review"
+        "human:re-review",
+        "fleet:needs-gl-host",
+        "fleet:needs-macos-host"
       ],
       "add": [
         "fleet:needs-fix"
       ],
-      "note": "Reviewer flags correctness/quality issues to address before merge."
+      "note": "Reviewer flags correctness/quality issues to address before merge. Drops a host pin: the review is new work no pane has sized by host yet, and the pane that takes it re-stamps the pin if what is left needs that host."
     },
     {
       "name": "verdict-needs-opus-recheck",

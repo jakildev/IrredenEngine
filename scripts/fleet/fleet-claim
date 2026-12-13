@@ -4375,7 +4375,9 @@ cmd_check_stale() {
 # task whose same-repo Blocked-by ref 404s; R12 adds and removes the
 # informational fleet:checks-red on an approved PR whose head failed a check
 # of its own; R13 closes a queued issue a merged PR delivered and a worker
-# declined as delivered by that PR. The periodic scout spawn lives in fleet-state-scout.
+# declined as delivered by that PR; R14 removes a PR's host pin when a
+# feedback tier was applied after it, so any host can take the review. The
+# periodic scout spawn lives in fleet-state-scout.
 
 # reconcile_fs_claims_json
 #   Emit the host-local FS claim set as a JSON array, one object per claim
@@ -4444,7 +4446,7 @@ cmd_reconcile() {
     # Usage: fleet-claim reconcile [--apply] [--repo <owner/repo>] ...
     # Report-only by default (detect + report, mutate nothing). With --apply,
     # perform only the host-local, TTL/corroboration-gated auto-fixes
-    # (R1/R3/R4/R5/R7-R10), R12's live-confirmed label write and R13's
+    # (R1/R3/R4/R5/R7-R10, R14), R12's live-confirmed label write and R13's
     # live-confirmed close; R2, R6 and R11 stay report-only.
     local do_apply=0
     local -a repos=()
@@ -4553,6 +4555,10 @@ reservations = load(res_path, [])
 
 FEEDBACK = {"human:needs-fix", "human:blocker", "fleet:needs-fix",
             "fleet:has-nits", "fleet:design-unblocked"}
+from fleet_task_class import (GL_CAPABLE_HOSTS, GL_HOST_LABEL,
+                              MACOS_HOST_LABEL, METAL_CAPABLE_HOSTS)
+HOST_PIN_ADMITS = {GL_HOST_LABEL: sorted(GL_CAPABLE_HOSTS),
+                   MACOS_HOST_LABEL: sorted(METAL_CAPABLE_HOSTS)}
 
 findings = []
 def add(rule, repo, target, kind, surfaces, action, gated_by, apply=None,
@@ -4846,9 +4852,13 @@ for repo in repos:
             if not claimless(repo, issue_n, issue_labs, discount_unvouched=is_wip):
                 continue
             kind = "WIP" if is_wip else "feedback"
+            pins = sorted(labs & set(HOST_PIN_ADMITS))
+            pin_note = "".join(
+                "; pinned by %s, which admits only %s (this host: %s)"
+                % (p, "/".join(HOST_PIN_ADMITS[p]), host) for p in pins)
             add("R2", repo, pr["number"], "pr", ["pr", "label"],
                 "open %s PR for #%d with no claim/reservation/live claim-label "
-                "(re-adoption is a pickup decision)" % (kind, issue_n),
+                "(re-adoption is a pickup decision)%s" % (kind, issue_n, pin_note),
                 "flag-only (R2)")
 
 # ---- R7 (auto-heal): half-executed design-unblock — stranded WIP, no label --
@@ -5218,6 +5228,32 @@ if (isinstance(snapshot, dict) and snapshot.get("repos")
                        "pr": meta["delivered_pr"], "stamp": meta["updated_at"],
                        "reason": meta["reason"]})
 
+# ---- R14 (auto-heal): a host pin older than the feedback tier beside it ----
+# The verdict edges that add a tier drop the pin themselves; this covers a
+# tier applied by hand (human:needs-fix / human:blocker) or by a raw label
+# edit. A pin and a tier together are also the legitimate state after a pane
+# read the review and stamped the pin for a host-only residual, so detection
+# only names the candidate: the apply arm drops the pin solely when the
+# newest tier `labeled` event is strictly newer than the pin's. Two pins
+# together refuse every host on purpose and are left alone.
+R14_TIERS = ("fleet:needs-fix", "fleet:has-nits", "human:needs-fix", "human:blocker")
+R14_SKIP = ("fleet:design-blocked", "fleet:design-proposed", "fleet:awaiting-infra")
+for repo in repos:
+    for pr in repo_data[repo]["prs"]:
+        labs = labelset(pr)
+        pins = sorted(labs & set(HOST_PIN_ADMITS))
+        tiers = [t for t in R14_TIERS if t in labs]
+        if len(pins) != 1 or not tiers:
+            continue
+        if any(l.startswith("fleet:amending-") for l in labs) or labs & set(R14_SKIP):
+            continue
+        add("R14", repo, pr.get("number"), "pr", ["label"],
+            "%s beside %s; remove the pin if the tier was applied after it, so "
+            "any host can take the review" % (pins[0], "/".join(tiers)),
+            "pin + tier, no amend claim or park",
+            apply={"type": "drop_stale_host_pin", "repo": repo,
+                   "target": pr.get("number"), "pin": pins[0], "tiers": tiers})
+
 for f in findings:
     print(json.dumps(f))
 PYEOF
@@ -5289,6 +5325,33 @@ PYEOF
                         fi
                         gh_release_label "$c_repo" "$c_target" "$older" || true
                         echo "  reconcile --apply: R4a removed older '$older' on $c_repo #$c_target"
+                    fi
+                    ;;
+                drop_stale_host_pin)
+                    # Unlike R4a, ONE unreadable epoch already keeps the pin:
+                    # reading it as 0 would let the tier win by default and
+                    # drop a pin a pane stamped after reading the review.
+                    local h_target h_repo h_pin h_tiers h_tier e_pin e_tier e_newest=0
+                    h_target=$(reconcile_apply_field "$line" target)
+                    h_repo=$(reconcile_apply_field "$line" repo)
+                    h_pin=$(reconcile_apply_field "$line" pin)
+                    h_tiers=$(reconcile_apply_field "$line" tiers)
+                    e_pin=$(label_added_epoch "$h_repo" "$h_target" "$h_pin")
+                    for h_tier in $h_tiers; do
+                        e_tier=$(label_added_epoch "$h_repo" "$h_target" "$h_tier")
+                        if [[ "$e_tier" -eq 0 ]]; then
+                            e_newest=0
+                            break
+                        fi
+                        [[ "$e_tier" -gt "$e_newest" ]] && e_newest="$e_tier"
+                    done
+                    if [[ "$e_pin" -eq 0 || "$e_newest" -eq 0 ]]; then
+                        echo "  reconcile --apply: R14 could not order '$h_pin' against its tier on $h_repo #$h_target; keeping the pin" >&2
+                    elif [[ "$e_newest" -gt "$e_pin" ]]; then
+                        gh_release_label "$h_repo" "$h_target" "$h_pin" || true
+                        echo "  reconcile --apply: R14 removed '$h_pin' on $h_repo #$h_target (a feedback tier was applied after it)"
+                    else
+                        echo "  reconcile --apply: R14 kept '$h_pin' on $h_repo #$h_target (stamped at or after its tier)"
                     fi
                     ;;
                 remove_in_progress)
@@ -7407,9 +7470,16 @@ commands:
                                         with one citing comment and a ledger
                                         line fleet-decisions lists once.
                                         Live-confirmed; only on the host that
-                                        recorded the decline.
+                                        recorded the decline;
+                                  R14   PR carrying one host pin and a
+                                        feedback tier, no amend claim or
+                                        park → remove the pin when the
+                                        newest tier was applied strictly
+                                        after it (a tie or an unreadable
+                                        event keeps it).
                                 R2 (orphaned WIP/feedback PR with no claim,
-                                read as R7 reads it for a WIP PR;
+                                read as R7 reads it for a WIP PR, naming any
+                                host pin that keeps it off this host;
                                 fleet:design-blocked / fleet:design-proposed /
                                 fleet:awaiting-infra PRs exempt — their
                                 no-claim state is
