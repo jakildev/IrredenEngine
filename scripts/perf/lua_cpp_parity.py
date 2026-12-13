@@ -24,7 +24,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 _PARENT = Path(__file__).resolve().parent
 sys.path.insert(0, str(_PARENT))
@@ -52,6 +52,36 @@ def _group_by_target(
     return cpp, lua
 
 
+def _workload_settings(workload: Optional[str]) -> Optional[Dict[str, str]]:
+    """Return the settings stated by a workload, or None for legacy reports."""
+    if workload is None:
+        return None
+    settings: Dict[str, str] = {}
+    for token in workload.split():
+        key, separator, value = token.partition("=")
+        if separator and key:
+            settings[key] = value
+    return settings
+
+
+def _shared_workload_mismatches(
+    cpp_workload: Optional[str], lua_workload: Optional[str]
+) -> Dict[str, Tuple[str, str]]:
+    """Return unequal settings stated by both reports.
+
+    Missing workload lines identify legacy captures, which remain comparable.
+    """
+    cpp_settings = _workload_settings(cpp_workload)
+    lua_settings = _workload_settings(lua_workload)
+    if cpp_settings is None or lua_settings is None:
+        return {}
+    return {
+        key: (cpp_settings[key], lua_settings[key])
+        for key in sorted(set(cpp_settings) & set(lua_settings))
+        if cpp_settings[key] != lua_settings[key]
+    }
+
+
 def render_markdown(
     run_dir: Path,
     cpp: Dict[str, CellReport],
@@ -66,6 +96,12 @@ def render_markdown(
 
     threshold = 1.0 + gap_pct / 100.0
     flagged: List[str] = []
+    not_compared = {
+        key: _shared_workload_mismatches(cpp[key].workload, lua[key].workload)
+        for key in matched
+    }
+    not_compared = {key: mismatches for key, mismatches in not_compared.items() if mismatches}
+    compared = [key for key in matched if key not in not_compared]
 
     lines: List[str] = []
     lines.append(f"# Lua-vs-C++ parity: {run_dir.name}")
@@ -75,6 +111,8 @@ def render_markdown(
     lines.append(f"flag threshold: >{gap_pct:.0f}% overhead (ratio > {threshold:.2f}x)")
     lines.append(
         f"matched cells: {len(matched)}"
+        f"   compared: {len(compared)}"
+        f"   not compared: {len(not_compared)}"
         f"   cpp-only: {len(cpp_only)}"
         f"   lua-only: {len(lua_only)}"
     )
@@ -86,7 +124,7 @@ def render_markdown(
         "|------|------------|------------|-------|------------|---------|---------|"
     )
 
-    for key in matched:
+    for key in compared:
         cpp_cell = cpp[key]
         lua_cell = lua[key]
         cpp_avg = cpp_cell.frame.avg
@@ -112,13 +150,33 @@ def render_markdown(
 
     lines.append("")
 
+    if not_compared:
+        lines.append("## not compared")
+        lines.append("")
+        for key, mismatches in not_compared.items():
+            cpp_cell = cpp[key]
+            lua_cell = lua[key]
+            settings = ", ".join(
+                f"{name}: cpp={cpp_value}, lua={lua_value}"
+                for name, (cpp_value, lua_value) in mismatches.items()
+            )
+            lines.append(f"- `{key}` — conflicting shared settings: {settings}")
+            lines.append(f"  - cpp workload: `{cpp_cell.workload}`")
+            lines.append(f"  - lua workload: `{lua_cell.workload}`")
+        lines.append("")
+
     if flagged:
         lines.append(
             f"**{len(flagged)} cell(s) flagged** — Lua overhead exceeds"
             f" {gap_pct:.0f}% threshold: {', '.join(f'`{k}`' for k in flagged)}"
         )
+    elif not compared:
+        lines.append("No cells compared — no parity verdict.")
     else:
-        lines.append(f"All {len(matched)} cell(s) within {gap_pct:.0f}% parity threshold.")
+        lines.append(
+            f"All {len(compared)} compared cell(s) within"
+            f" {gap_pct:.0f}% parity threshold."
+        )
     lines.append("")
 
     if cpp_only or lua_only:
