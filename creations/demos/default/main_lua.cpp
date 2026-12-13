@@ -28,13 +28,11 @@
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/systems/system_debug_culling_minimap.hpp>
@@ -100,12 +98,23 @@ void initSystems() {
          IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>(),
          IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
          IRSystem::System<IRSystem::PERF_HUD>::create(),
-         IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
-         IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-         IRSystem::createSystem<IRSystem::DEBUG_CULLING_MINIMAP>(),
-         IRSystem::createSystem<IRSystem::DEBUG_OVERLAY>(),
-         IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-         IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>()}
+         IRSystem::System<IRSystem::HELP_OVERLAY>::create()}
+    );
+    // The minimap is created between the tail's stages, so the tail comes from
+    // two calls.
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present(
+            {.omit_ = {IRSystem::FRAMEBUFFER_TO_SCREEN, IRSystem::GUI_CANVAS_TO_SCREEN}}
+        )
+    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::DEBUG_CULLING_MINIMAP>());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present(
+            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>()},
+             .omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER}}
+        )
     );
     IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
