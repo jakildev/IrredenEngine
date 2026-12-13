@@ -55,6 +55,8 @@ class LuaCppParityTest(unittest.TestCase):
         self.assertIn("conflicting shared settings: spacing: cpp=1, lua=2", output)
         self.assertIn("cpp workload: `perf_grid spacing=1 density=8`", output)
         self.assertIn("lua workload: `lua_perf_grid spacing=2 density=8`", output)
+        self.assertIn("No cells compared — no parity verdict.", output)
+        self.assertNotIn("All 0 compared cell(s)", output)
         self.assertNotIn("1.500x", output)
         self.assertNotIn("⚠", output)
 
@@ -62,7 +64,7 @@ class LuaCppParityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = self.parity_output(self.write_run(
                 directory,
-                "perf_grid spacing=1 density=8",
+                "perf_grid spacing=1 density=8 mode=voxel_set",
                 "lua_perf_grid spacing=1 density=8",
             ))
 

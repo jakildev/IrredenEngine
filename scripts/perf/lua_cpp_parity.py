@@ -170,6 +170,8 @@ def render_markdown(
             f"**{len(flagged)} cell(s) flagged** — Lua overhead exceeds"
             f" {gap_pct:.0f}% threshold: {', '.join(f'`{k}`' for k in flagged)}"
         )
+    elif not compared:
+        lines.append("No cells compared — no parity verdict.")
     else:
         lines.append(
             f"All {len(compared)} compared cell(s) within"
