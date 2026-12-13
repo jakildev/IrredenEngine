@@ -2395,6 +2395,7 @@ int main(int argc, char **argv) {
     }
     // After initEntities: the tint setters re-apply over the shapes it created.
     registerDemoSettings();
+    IRPrefab::Text::registerTextScaleSetting();
     if (g_textScale >= 0) {
         IRPrefab::Text::setTextScale(g_textScale);
     }
@@ -4379,7 +4380,7 @@ void setTextScaleThroughSettings(int scale) {
             return;
         }
     }
-    IR_ASSERT(false, "registerDemoSettings registers the text scale setting");
+    IR_ASSERT(false, "main registers the text scale setting after the demo settings");
 }
 
 // The theme's line height at the frame's text scale; `scale` is the setting
@@ -6535,7 +6536,6 @@ void registerDemoSettings() {
             sol::error{luaSetting}.what()
         );
     }
-    IRPrefab::Text::registerTextScaleSetting();
 }
 
 void applyCheckerboard(C_VoxelSetNew &voxelSet, Color baseColor) {
