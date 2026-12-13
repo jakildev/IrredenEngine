@@ -309,7 +309,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_per_axis_cell_finalize.glsl",
     "name": "OverflowControl",
-    "constant": "kBufferIndex_LightOcclusionGrid"
+    "constant": "kBufferIndex_PerAxisResolveScratch"
   },
   {
     "backend": "glsl",
@@ -327,7 +327,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_per_axis_overflow_census.glsl",
     "name": "OverflowLane",
-    "constant": "kBufferIndex_LightOcclusionGrid"
+    "constant": "kBufferIndex_PerAxisResolveScratch"
   },
   {
     "backend": "glsl",
@@ -813,7 +813,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/f_peraxis_query_stats.glsl",
     "name": "ScatterVisibility",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
+    "constant": "kBufferIndex_IndirectDispatchParams"
   },
   {
     "backend": "glsl",
@@ -825,7 +825,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/f_peraxis_query_stats_fog.glsl",
     "name": "ScatterVisibility",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
+    "constant": "kBufferIndex_IndirectDispatchParams"
   },
   {
     "backend": "glsl",
@@ -837,7 +837,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/f_peraxis_visible_lighting.glsl",
     "name": "ScatterVisibility",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
+    "constant": "kBufferIndex_IndirectDispatchParams"
   },
   {
     "backend": "glsl",
@@ -849,13 +849,13 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/f_peraxis_visible_lighting_fog.glsl",
     "name": "ScatterVisibility",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
+    "constant": "kBufferIndex_IndirectDispatchParams"
   },
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/f_screen_text.glsl",
     "name": "ScreenTextFrameData",
-    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
   },
   {
     "backend": "glsl",
@@ -945,7 +945,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/ir_source_face_scatter_vertex.glsl",
     "name": "SourceFaceOrder",
-    "constant": "kBufferIndex_CompactedVoxelIndices"
+    "constant": "kBufferIndex_PerAxisCellCompacted"
   },
   {
     "backend": "glsl",
@@ -1005,7 +1005,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/ir_world_surface_lighting.glsl",
     "name": "SurfaceLightVolumeParams",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
+    "constant": "kBufferIndex_SurfaceLightVolumeParams"
   },
   {
     "backend": "glsl",
@@ -1065,7 +1065,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/v_screen_text.glsl",
     "name": "ScreenTextFrameData",
-    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
   },
   {
     "backend": "glsl",
@@ -1527,7 +1527,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_per_axis_cell_finalize.metal",
     "name": "overflowControl",
-    "constant": "kBufferIndex_LightOcclusionGrid"
+    "constant": "kBufferIndex_PerAxisResolveScratch"
   },
   {
     "backend": "metal",
@@ -1551,7 +1551,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
     "name": "overflowLane",
-    "constant": "kBufferIndex_LightOcclusionGrid"
+    "constant": "kBufferIndex_PerAxisResolveScratch"
   },
   {
     "backend": "metal",
@@ -2163,7 +2163,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/ir_peraxis_scatter_fragment_body.metal",
     "name": "visibilityCodes",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
+    "constant": "kBufferIndex_IndirectDispatchParams"
   },
   {
     "backend": "metal",
@@ -2211,7 +2211,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/ir_source_face_scatter_body.metal",
     "name": "sourceOrder",
-    "constant": "kBufferIndex_CompactedVoxelIndices"
+    "constant": "kBufferIndex_PerAxisCellCompacted"
   },
   {
     "backend": "metal",
@@ -2367,13 +2367,13 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/screen_text.metal",
     "name": "frame",
-    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
   },
   {
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/screen_text.metal",
     "name": "frame",
-    "constant": "kBufferIndex_FramebufferFrameDataUniform"
+    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
   },
   {
     "backend": "metal",
