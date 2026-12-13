@@ -219,6 +219,10 @@ TEST_F(CollisionContactTraceTest, SeededLatticeMatchesPairReferenceFor120Ticks) 
             EXPECT_EQ(event.touching_, touching[i]) << "listener " << i << " tick " << tickIndex;
             EXPECT_EQ(event.entered_, touching[i] && !m_wasTouching[i])
                 << "listener " << i << " tick " << tickIndex;
+            EXPECT_EQ(event.stayed_, touching[i] && m_wasTouching[i])
+                << "listener " << i << " tick " << tickIndex;
+            EXPECT_EQ(event.exited_, !touching[i] && m_wasTouching[i])
+                << "listener " << i << " tick " << tickIndex;
             enters += touching[i] && !m_wasTouching[i] ? 1 : 0;
             stays += touching[i] && m_wasTouching[i] ? 1 : 0;
             exits += !touching[i] && m_wasTouching[i] ? 1 : 0;
