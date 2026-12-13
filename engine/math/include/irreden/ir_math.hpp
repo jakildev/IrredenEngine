@@ -20,6 +20,14 @@
 // TODO: The game engine needs transformations for voxel sets
 // rotation in 3D space
 
+namespace IRPlatform {
+
+/// Screen-space sign vector for the isometric Y axis.  Multiply iso-space
+/// Y displacements by this before submitting to the renderer.
+inline constexpr IRMath::vec2 kIsoToScreenSign{1.0f, kGfx.screenYDirection_};
+
+} // namespace IRPlatform
+
 namespace IRMath {
 
 /// Pi to float precision. Mirrors `glm::pi<float>()` but routes through the
