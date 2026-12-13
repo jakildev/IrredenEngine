@@ -121,16 +121,15 @@ template <> struct System<TEXT_TO_TRIXEL> {
         fontLibrary_ = IREntity::singletonOrNull<C_FontLibrary>();
         if (screenQueue_ != nullptr) {
             IRPrefab::Text::resetScreenQueue(*screenQueue_, fontLibrary_);
-            screenQueue_->canvasSize_ = canvasTextures_->size_;
-            screenQueue_->nativeEnabled_ = IRPrefab::GuiCanvas::compositesOnScreen() &&
-                                           findSystem(GUI_CANVAS_TO_SCREEN) != kNullSystemId &&
-                                           findSystem(SCREEN_TEXT) != kNullSystemId;
-            const auto &framebuffer =
-                IREntity::getComponent<C_TrixelCanvasFramebuffer>("mainFramebuffer");
-            const vec2 quadPixels = vec2(framebuffer.getResolutionPlusBuffer()) *
-                                    vec2(IRRender::getOutputScaleFactor());
-            screenQueue_->canvasOriginPx_ = (vec2(IRRender::getViewport()) - quadPixels) * 0.5f;
-            screenQueue_->texelScreenPx_ = quadPixels / vec2(canvasTextures_->size_);
+            IRPrefab::Text::latchRoute(
+                *screenQueue_,
+                fontLibrary_,
+                canvasTextures_->size_,
+                vec2(
+                    IREntity::getComponent<C_TrixelCanvasFramebuffer>("mainFramebuffer")
+                        .getResolutionPlusBuffer()
+                )
+            );
         }
 
         drawCommands_.clear();

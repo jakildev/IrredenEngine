@@ -30,14 +30,20 @@ namespace IRPrefab::Text {
 // What `Text::resolve` binds a spec to for one frame. `queue_` and `fonts_`
 // are set whenever native text is drawn this frame (so opaque fills can queue
 // covers); `strike_` only when the spec itself draws natively.
+// A strike is drawn at a whole `factor_`: every bitmap, bearing, advance and
+// line metric it supplies is multiplied by it at layout time, while the atlas
+// holds the strike at its own pixel size.
 struct NativeFace {
     struct Strike {
         IRRender::FontStrike *strike_ = nullptr;
         std::uint32_t strikeId_ = 0;
+        int factor_ = 1;
     };
 
+    // The chain's first entry, whose line metrics the run uses.
     IRRender::FontStrike *strike_ = nullptr;
     std::uint32_t strikeId_ = 0;
+    int factor_ = 1;
     std::vector<Strike> chain_;
     // Device pixels per GUI texel.
     float texelPxX_ = 1.0f;
@@ -55,6 +61,8 @@ struct TextSpec {
     // while measure / caretOffset have no canvas and report the run unwrapped.
     int wrapWidth_ = 0;
     IRRender::FontId font_ = IRRender::kInvalidFontId;
+    // Pixels at text scale 1; the run is drawn at `sizePx_` times the frame's
+    // text scale.
     int sizePx_ = 12;
     NativeFace native_{};
 };
@@ -89,35 +97,34 @@ constexpr int nativeWrapPx(const TextSpec &spec) {
 }
 
 constexpr int nativeLineHeightPx(const TextSpec &spec) {
-    return spec.native_.strike_->ascent_ + spec.native_.strike_->descent_;
+    return (spec.native_.strike_->ascent_ + spec.native_.strike_->descent_) * spec.native_.factor_;
+}
+
+// The first chain entry with `codepoint`, else the primary's missing-glyph box.
+// A face with no chain (a spec bound by hand) reads its own strike.
+inline ResolvedNativeGlyph resolveNativeGlyph(const NativeFace &face, char32_t codepoint) {
+    for (const NativeFace::Strike &entry : face.chain_) {
+        if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint); glyph != nullptr) {
+            return {entry.strike_, glyph, entry.strikeId_, entry.factor_};
+        }
+    }
+    if (face.chain_.empty()) {
+        if (face.strike_ == nullptr) {
+            return {};
+        }
+        return {face.strike_, face.strike_->glyph(codepoint), face.strikeId_, face.factor_};
+    }
+    const NativeFace::Strike &primary = face.chain_.front();
+    return {primary.strike_, &primary.strike_->missingGlyph(), primary.strikeId_, primary.factor_};
 }
 
 inline NativeTextLayout nativeLayout(std::string_view text, const TextSpec &spec) {
     return layoutNativeText(
         text,
         *spec.native_.strike_,
+        spec.native_.factor_,
         nativeWrapPx(spec),
-        [&](char32_t codepoint) {
-            for (const NativeFace::Strike &entry : spec.native_.chain_) {
-                if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint);
-                    glyph != nullptr) {
-                    return ResolvedNativeGlyph{entry.strike_, glyph, entry.strikeId_};
-                }
-            }
-            if (spec.native_.chain_.empty()) {
-                return ResolvedNativeGlyph{
-                    spec.native_.strike_,
-                    spec.native_.strike_->glyph(codepoint),
-                    spec.native_.strikeId_
-                };
-            }
-            const NativeFace::Strike &primary = spec.native_.chain_.front();
-            return ResolvedNativeGlyph{
-                primary.strike_,
-                &primary.strike_->missingGlyph(),
-                primary.strikeId_
-            };
-        },
+        [&](char32_t codepoint) { return resolveNativeGlyph(spec.native_, codepoint); },
         [](auto &&...) {}
     );
 }
@@ -192,31 +199,10 @@ inline int caretOffset(std::string_view text, std::size_t byteIndex, const TextS
                 text,
                 byteIndex,
                 *spec.native_.strike_,
+                spec.native_.factor_,
                 detail::nativeWrapPx(spec),
                 [&](char32_t codepoint) {
-                    for (const NativeFace::Strike &entry : spec.native_.chain_) {
-                        if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint);
-                            glyph != nullptr) {
-                            return detail::ResolvedNativeGlyph{
-                                entry.strike_,
-                                glyph,
-                                entry.strikeId_
-                            };
-                        }
-                    }
-                    if (spec.native_.chain_.empty()) {
-                        return detail::ResolvedNativeGlyph{
-                            spec.native_.strike_,
-                            spec.native_.strike_->glyph(codepoint),
-                            spec.native_.strikeId_
-                        };
-                    }
-                    const NativeFace::Strike &primary = spec.native_.chain_.front();
-                    return detail::ResolvedNativeGlyph{
-                        primary.strike_,
-                        &primary.strike_->missingGlyph(),
-                        primary.strikeId_
-                    };
+                    return detail::resolveNativeGlyph(spec.native_, codepoint);
                 }
             ) - detail::nativeLayout(text, spec).bounds_.pos_.x,
             spec.native_.texelPxX_
@@ -259,7 +245,7 @@ constexpr int blockHeight(int lineCount, const TextSpec &spec) {
 constexpr int advance(const TextSpec &spec) {
     if (isNative(spec)) {
         return detail::texelsCovering(
-            detail::nativeCellAdvancePx(*spec.native_.strike_),
+            detail::nativeCellAdvancePx(*spec.native_.strike_, spec.native_.factor_),
             spec.native_.texelPxX_
         );
     }

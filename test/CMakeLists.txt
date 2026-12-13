@@ -130,6 +130,7 @@ add_executable(IrredenEngineTest
   render/outline_font_test.cpp
   render/font_fallback_test.cpp
   render/native_text_test.cpp
+  render/text_scale_test.cpp
   render/fog_cross_section_test.cpp
   render/fog_ghost_policy_test.cpp
   render/fog_line_of_sight_test.cpp

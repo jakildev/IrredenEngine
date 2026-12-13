@@ -241,11 +241,33 @@
     },
     {
       "name": "native_text",
-      "demo_args": ["--native-text-sample"],
+      "demo_args": ["--native-text-sample", "--text-scale", "1"],
       "shots": ["native_text_sample"],
       "capture_offset": 0,
       "structural": {
-        "native_text_sample": [{"metric": "native-text-exact", "max_errors": 0}]
+        "native_text_sample": [{"metric": "native-text-exact", "max_errors": 0, "text_scale": 1}]
+      }
+    },
+    {
+      "name": "native_text_scale2",
+      "demo_args": ["--native-text-sample", "--text-scale", "2"],
+      "shots": ["native_text_sample_scale2"],
+      "capture_offset": 0,
+      "structural": {
+        "native_text_sample_scale2": [
+          {"metric": "native-text-exact", "max_errors": 0, "text_scale": 2}
+        ]
+      }
+    },
+    {
+      "name": "native_text_scale3",
+      "demo_args": ["--native-text-sample", "--text-scale", "3"],
+      "shots": ["native_text_sample_scale3"],
+      "capture_offset": 0,
+      "structural": {
+        "native_text_sample_scale3": [
+          {"metric": "native-text-exact", "max_errors": 0, "text_scale": 3}
+        ]
       }
     },
     {

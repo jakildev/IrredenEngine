@@ -112,7 +112,7 @@ TEST_F(NativeTextTest, DisabledRouteAndMissingStrikeLeaveTheQueueEmpty) {
     m_queue->nativeEnabled_ = false;
     EXPECT_FALSE(queue("A"));
     m_queue->nativeEnabled_ = true;
-    EXPECT_FALSE(queue("A", 13));
+    EXPECT_FALSE(queue("A", 10));
     EXPECT_TRUE(m_queue->instances_.empty());
 }
 
@@ -277,10 +277,10 @@ TEST_F(NativeTextTest, APreparedFaceResolvesEachTickAndKeepsOnlyItsKey) {
     ASSERT_NE(pending, nullptr);
     EXPECT_EQ(pending->native_.strikeId_, unpreparedId);
 
-    // A size the font has no strike at is prepared but never draws natively.
-    IRPrefab::Text::prepareFace(m_fonts, 1, 13);
+    // A size below every strike of the font is prepared but never draws natively.
+    IRPrefab::Text::prepareFace(m_fonts, 1, 10);
     IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
-    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 13), nullptr);
+    EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 10), nullptr);
 
     IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
     EXPECT_EQ(IRPrefab::Text::preparedSpec(route, 1, 16), nullptr);
@@ -941,7 +941,7 @@ TEST_F(NativeTextTest, QueueingAGlyphMissingFromTheAtlasAsserts) {
 }
 
 TEST_F(NativeTextTest, UnresolvableSpecFallsBackToTheLatticeLargeSet) {
-    IRPrefab::Text::TextSpec spec = resolved(13);
+    IRPrefab::Text::TextSpec spec = resolved(10);
     EXPECT_FALSE(IRPrefab::Text::isNative(spec));
     EXPECT_EQ(spec.font_, IRRender::kInvalidFontId);
     EXPECT_EQ(spec.size_, IRRender::TextSize::LARGE);
