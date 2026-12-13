@@ -1,0 +1,284 @@
+Event-cursor pick functional requalification — 2026-12-13
+Runtime/model: Codex / GPT-6
+Host: Apple M4 Max, macOS, native Metal, Debug, offscreen.
+Source: c31d419da32e2b89b1f2daabe52e1cc1a1d4a208 (contains PR #5135).
+No engine source changes were made for these runs.
+Metal frame overlap used its default (enabled).
+
+Completed detached-job evidence (terminal fleet-jobs wait results):
+fleet-jobs: 20261213T202118Z-build-060ce3 succeeded exit=0
+fleet-jobs: 20261213T202341Z-gui-verify-b71c7c succeeded exit=0
+fleet-jobs: 20261213T202413Z-gui-verify-acada8 failed exit=1
+fleet-jobs: 20261213T202456Z-gui-verify-7b2290 succeeded exit=0
+The failed GUI job is the intentional previous-completed-frame fault below.
+
+Build: fleet-build --detach --target IrredenEngineTest IRVoxelEditor IRCanvasStress IRPerfGrid
+fleet-jobs: 20261213T202356Z-build-18e1c9 succeeded exit=0
+
+Unit command: fleet-run --timeout 30 IrredenEngineTest '--gtest_filter=PresentedPick*:GpuReadbackRing*:PickPriority*:EntityHoverDetect*'
+[==========] 20 tests from 4 test suites ran. (1 ms total)
+[  PASSED  ] 20 tests.
+ir-run: RESULT=CLEAN exe=IrredenEngineTest exit=0
+
+The excerpts below preserve every GUI-ASSERT result and actual value.
+The fault run is intentionally failing; it is not a passing GUI session.
+The editor and CanvasStress GUI sessions use the same --auto-screenshot 10
+capture commands as gui-verify, launched through fleet-run while the
+ShapeDebug verifier owns its separate screenshot directory.
+The retained logs were also parsed with verify_common.report_gui_asserts:
+editor-legacy: 14 assertions, 0 failures, hung=False, missing=[]
+editor-gizmo: 24 assertions, 0 failures, hung=False, missing=[]
+editor-default: 14 assertions, 0 failures, hung=False, missing=[]
+canvas-gui: 1 assertion, 0 failures, hung=False, missing=[]
+
+Additional completed checks on the same source:
+python3 scripts/shader_parity_audit.py
+clean: 181 GLSL files, 160 Metal files, 6 allowlisted, 8 shared, 52 twins
+python3 scripts/tests/test_render_scatter_visibility.py
+6 tests passed (GL and Metal depth ordering, early-depth and source-face controls).
+
+Not completed; no performance or render-regression pass is claimed:
+- Fresh interleaved Release parent/head measurements at the three baseline scenes.
+- Full render-verify for ShapeDebug, CanvasStress and PerfGrid.
+- Parent comparison for the nine-yaw CanvasStress captures.
+The ShapeDebug sweep encountered a 639-second GPU queue wait and was cancelled.
+The exact-merge Release rebuild was also cancelled; it is not a qualified binary.
+fleet-jobs: 20261213T202521Z-render-verify-9db2b5 killed exit=143
+fleet-jobs: 20261213T205636Z-build-0a87c0 killed exit=143
+The source checkout was restored to c31d419da after cancelling both jobs.
+
+== ShapeDebug event cursor ==
+ir-run: <engine-clone>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creations/demos/shape_debug/IRShapeDebug --auto-screenshot 10 --gui-test (timeout: 120s) (window mode: offscreen)
+[2026-12-13 12:23:43.791] [EngineLog] [info] EVENT-CURSOR-PICK frame=13 pixel=658,349 delay_ms=8.383
+[2026-12-13 12:23:44.033] [ClientLog] [info] GUI-ASSERT shot=0 label=hover_parity_above_diagonal kind=HOVERED_ENTITY_ID target=496 name=hover_id_above_diagonal_is_raw_texel result=PASS actual=hovered=496
+[2026-12-13 12:23:44.449] [ClientLog] [info] GUI-ASSERT shot=1 label=hover_parity_below_diagonal kind=HOVERED_ENTITY_ID target=496 name=hover_id_below_diagonal_is_voxel result=PASS actual=hovered=496
+[2026-12-13 12:23:44.861] [ClientLog] [info] GUI-ASSERT shot=2 label=hover_parity_row_above_occupied kind=HOVERED_ENTITY_ID target=497 name=hover_id_row_above_occupied_is_stable result=PASS actual=hovered=497,497,497
+[2026-12-13 12:23:45.257] [ClientLog] [info] GUI-ASSERT shot=3 label=presented_pick_current_30_frames kind=PICK_FRAME_CURRENT target=0 name=newest_completed_pick_frame result=PASS actual=current=30/30
+[2026-12-13 12:23:45.257] [ClientLog] [info] GUI-ASSERT shot=3 label=presented_pick_current_30_frames kind=PICK_STALE_CLEAR target=0 name=settled_cursor_is_current result=PASS actual=current=30/30
+[2026-12-13 12:23:45.701] [ClientLog] [info] GUI-ASSERT shot=4 label=presented_pick_stale_same_batch kind=PICK_STALE_CLEAR target=0 name=same_batch_move_press_is_current result=PASS actual=current=3/3
+[2026-12-13 12:23:45.701] [ClientLog] [info] GUI-ASSERT shot=4 label=presented_pick_stale_same_batch kind=PREDICATE target=0 name=same_batch_click_and_hover_target_b result=PASS actual=clicked=499 hover-at-click=499 expected=499 frame=155 stale=false source-verified=true
+[2026-12-13 12:23:45.701] [ClientLog] [info] GUI-ASSERT shot=4 label=presented_pick_stale_same_batch kind=PREDICATE target=0 name=event_cursor_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:23:46.190] [ClientLog] [info] GUI-ASSERT shot=5 label=presented_pick_rotated_same_batch kind=PICK_STALE_CLEAR target=0 name=same_batch_move_press_is_current result=PASS actual=current=3/3
+[2026-12-13 12:23:46.190] [ClientLog] [info] GUI-ASSERT shot=5 label=presented_pick_rotated_same_batch kind=PREDICATE target=0 name=same_batch_click_and_hover_target_b result=PASS actual=clicked=499 hover-at-click=499 expected=499 frame=194 stale=false source-verified=true
+[2026-12-13 12:23:46.190] [ClientLog] [info] GUI-ASSERT shot=5 label=presented_pick_rotated_same_batch kind=PREDICATE target=0 name=event_cursor_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:23:46.635] [ClientLog] [info] GUI-ASSERT shot=6 label=presented_pick_rotated_front_sdf_highlight kind=PICK_STALE_CLEAR target=0 name=same_batch_move_press_is_current result=PASS actual=current=3/3
+[2026-12-13 12:23:46.635] [ClientLog] [info] GUI-ASSERT shot=6 label=presented_pick_rotated_front_sdf_highlight kind=PREDICATE target=0 name=same_batch_click_and_hover_target_b result=PASS actual=clicked=502 hover-at-click=502 expected=502 frame=233 stale=false source-verified=true verified-pixel=(641, 348) click-pixel=(641, 348)
+[2026-12-13 12:23:46.635] [ClientLog] [info] GUI-ASSERT shot=6 label=presented_pick_rotated_front_sdf_highlight kind=PREDICATE target=0 name=event_cursor_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:23:47.079] [ClientLog] [info] GUI-ASSERT shot=7 label=presented_pick_background_same_batch kind=PICK_STALE_CLEAR target=0 name=same_batch_move_press_is_current result=PASS actual=current=3/3
+[2026-12-13 12:23:47.079] [ClientLog] [info] GUI-ASSERT shot=7 label=presented_pick_background_same_batch kind=PREDICATE target=0 name=same_batch_click_and_hover_target_b result=PASS actual=clicked=499 hover-at-click=499 expected=499 frame=272 stale=false source-verified=true
+[2026-12-13 12:23:47.079] [ClientLog] [info] GUI-ASSERT shot=7 label=presented_pick_background_same_batch kind=PREDICATE target=0 name=event_cursor_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:23:47.531] [ClientLog] [info] GUI-ASSERT shot=8 label=presented_pick_delayed_press kind=PICK_STALE_CLEAR target=0 name=delayed_press_pick_is_current result=PASS actual=current=3/3
+[2026-12-13 12:23:47.531] [ClientLog] [info] GUI-ASSERT shot=8 label=presented_pick_delayed_press kind=PREDICATE target=0 name=delayed_press_click_and_hover_target_b result=PASS actual=clicked=499 hover-at-click=499 expected=499 frame=311 stale=false source-verified=true
+[2026-12-13 12:23:47.531] [ClientLog] [info] GUI-ASSERT shot=8 label=presented_pick_delayed_press kind=PREDICATE target=0 name=delayed_press_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:23:47.924] [ClientLog] [info] GUI-ASSERT shot=9 label=presented_pick_cardinal_after_rotation kind=PICK_FRAME_CURRENT target=0 name=newest_completed_pick_frame result=PASS actual=current=30/30
+[2026-12-13 12:23:47.924] [ClientLog] [info] GUI-ASSERT shot=9 label=presented_pick_cardinal_after_rotation kind=PICK_STALE_CLEAR target=0 name=settled_cursor_is_current result=PASS actual=current=30/30
+[2026-12-13 12:23:48.373] [ClientLog] [info] GUI-ASSERT shot=10 label=drag_pan_tracks_cursor kind=HOVERED_ENTITY_ID target=496 name=hover_id_follows_drag_pan result=PASS actual=hovered=496,496
+[2026-12-13 12:23:48.783] [ClientLog] [info] GUI-ASSERT shot=11 label=presented_pick_destroyed_entity kind=PICK_ENTITY_EMPTY target=0 name=destroyed_entity_is_filtered result=PASS actual=entity=0
+[2026-12-13 12:23:49.223] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=overlay_visible result=PASS actual=visible
+[2026-12-13 12:23:49.223] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=glyphs_batched result=PASS actual=872
+[2026-12-13 12:23:49.223] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=camera_entry_described result=PASS actual=found
+[2026-12-13 12:23:49.223] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=overlay_bounds_inside_canvas result=PASS actual=panel=4,6+608x233 canvas=642x722
+[2026-12-13 12:23:49.223] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=first_command_row_on_frame result=PASS actual=text_px=8436 band=44,78+1688x23 target=2560x1440
+[2026-12-13 12:23:49.633] [ClientLog] [info] GUI-ASSERT shot=13 label=help_overlay_closed kind=PREDICATE target=0 name=overlay_hidden result=PASS actual=hidden
+[2026-12-13 12:23:49.633] [ClientLog] [info] GUI-ASSERT shot=13 label=help_overlay_closed kind=PREDICATE target=0 name=no_glyphs_batched result=PASS actual=0
+[2026-12-13 12:23:50.046] [ClientLog] [info] GUI-ASSERT shot=14 label=perf_hud_open kind=PREDICATE target=0 name=perf_hud_visible result=PASS actual=visible
+[2026-12-13 12:23:50.047] [ClientLog] [info] GUI-ASSERT shot=14 label=perf_hud_open kind=PREDICATE target=0 name=perf_hud_glyphs_batched result=PASS actual=28
+[2026-12-13 12:23:50.047] [ClientLog] [info] GUI-ASSERT shot=14 label=perf_hud_open kind=PREDICATE target=0 name=perf_hud_lines_formatted result=PASS actual=FPS 89 MIN 8 MS 8.4 DROP 3
+[2026-12-13 12:23:50.047] [ClientLog] [info] GUI-ASSERT shot=14 label=perf_hud_open kind=PREDICATE target=0 name=perf_hud_bounds_inside_canvas result=PASS actual=panel=497,661+140x53 canvas=642x722
+[2026-12-13 12:23:50.457] [ClientLog] [info] GUI-ASSERT shot=15 label=perf_hud_closed kind=PREDICATE target=0 name=perf_hud_hidden result=PASS actual=hidden
+[2026-12-13 12:23:50.457] [ClientLog] [info] GUI-ASSERT shot=15 label=perf_hud_closed kind=PREDICATE target=0 name=perf_hud_no_glyphs_batched result=PASS actual=0
+[2026-12-13 12:23:50.857] [ClientLog] [info] GUI-ASSERT shot=16 label=native_dropdown_closed kind=PREDICATE target=0 name=native_text_drawn result=PASS actual=native drawn=40 label_ink=359
+[2026-12-13 12:23:51.319] [ClientLog] [info] GUI-ASSERT shot=17 label=native_dropdown_open kind=PREDICATE target=0 name=native_dropdown_cover result=PASS actual=open=1 closed_ink=359 open_ink=0 strip_fill=1496
+[2026-12-13 12:23:51.741] [ClientLog] [info] GUI-ASSERT shot=18 label=native_hidden_widget kind=PREDICATE target=0 name=native_hidden_widget result=PASS actual=hidden=1 open=0 shown=40 drawn=27 label_glyphs=13
+[2026-12-13 12:23:52.218] [ClientLog] [info] GUI-ASSERT shot=19 label=native_caret_offset kind=PREDICATE target=0 name=native_caret_offset result=PASS actual=text=abc advance_px=18 expected=4 caret=4
+[2026-12-13 12:23:52.629] [ClientLog] [info] GUI-ASSERT shot=20 label=settings_menu_open kind=PREDICATE target=0 name=menu_open result=PASS actual=open
+[2026-12-13 12:23:52.629] [ClientLog] [info] GUI-ASSERT shot=20 label=settings_menu_open kind=PREDICATE target=0 name=rows_spawned result=PASS actual=6
+[2026-12-13 12:23:52.629] [ClientLog] [info] GUI-ASSERT shot=20 label=settings_menu_open kind=PREDICATE target=0 name=settings_rows_inside_panel result=PASS actual=stacked=0 panel=131,218+380x286 row0-control=303,256+196x24 row1-control=303,286+196x24 row2-control=143,316+356x24 row3-control=143,346+356x24 row4-control=143,376+356x24 row5-control=143,406+356x24 row0-label=144,262+110x11 row1-label=144,292+102x11
+[2026-12-13 12:23:53.036] [ClientLog] [info] GUI-ASSERT shot=21 label=settings_menu_hover_idle kind=PREDICATE target=0 name=row_pixel_idle_sampled result=PASS actual=rgb=(40,44,56) px=600,774
+[2026-12-13 12:23:53.472] [ClientLog] [info] GUI-ASSERT shot=22 label=settings_menu_hover_row kind=PREDICATE target=0 name=row_pixel_repaints_under_cursor result=PASS actual=rgb=(60,68,88) idle=(40,44,56) px=600,774
+[2026-12-13 12:23:53.893] [ClientLog] [info] GUI-ASSERT shot=23 label=settings_menu_pause_on kind=PREDICATE target=0 name=checkbox_checked result=PASS actual=checked
+[2026-12-13 12:23:53.893] [ClientLog] [info] GUI-ASSERT shot=23 label=settings_menu_pause_on kind=PREDICATE target=0 name=sim_paused result=PASS actual=paused
+[2026-12-13 12:23:54.312] [ClientLog] [info] GUI-ASSERT shot=24 label=settings_menu_pause_off kind=PREDICATE target=0 name=checkbox_unchecked result=PASS actual=unchecked
+[2026-12-13 12:23:54.312] [ClientLog] [info] GUI-ASSERT shot=24 label=settings_menu_pause_off kind=PREDICATE target=0 name=sim_running result=PASS actual=running
+[2026-12-13 12:23:54.726] [ClientLog] [info] GUI-ASSERT shot=25 label=settings_menu_checkerboard_on kind=PREDICATE target=0 name=pause_still_off result=PASS actual=unchecked
+[2026-12-13 12:23:54.726] [ClientLog] [info] GUI-ASSERT shot=25 label=settings_menu_checkerboard_on kind=PREDICATE target=0 name=shapes_checkerboard_flagged result=PASS actual=23/23 flagged
+[2026-12-13 12:23:55.143] [ClientLog] [info] GUI-ASSERT shot=26 label=settings_menu_lua_setting_on kind=PREDICATE target=0 name=lua_setting_toggled result=PASS actual=enabled
+[2026-12-13 12:23:55.579] [ClientLog] [info] GUI-ASSERT shot=27 label=settings_menu_pivot_before kind=PREDICATE target=0 name=pivot_default result=PASS actual=pivot=1
+[2026-12-13 12:23:55.579] [ClientLog] [info] GUI-ASSERT shot=27 label=settings_menu_pivot_before kind=PREDICATE target=0 name=pivot_dropdown_collapsed result=PASS actual=collapsed
+[2026-12-13 12:23:56.004] [ClientLog] [info] GUI-ASSERT shot=28 label=settings_menu_pivot_expand kind=PREDICATE target=0 name=pivot_dropdown_expanded result=PASS actual=expanded
+[2026-12-13 12:23:56.004] [ClientLog] [info] GUI-ASSERT shot=28 label=settings_menu_pivot_expand kind=PREDICATE target=0 name=pivot_unchanged_by_expand result=PASS actual=pivot=1
+[2026-12-13 12:23:56.424] [ClientLog] [info] GUI-ASSERT shot=29 label=settings_menu_pivot_origin kind=PREDICATE target=0 name=pivot_dropdown_origin result=PASS actual=index=0
+[2026-12-13 12:23:56.424] [ClientLog] [info] GUI-ASSERT shot=29 label=settings_menu_pivot_origin kind=PREDICATE target=0 name=pivot_mode_origin result=PASS actual=pivot=0
+[2026-12-13 12:23:56.424] [ClientLog] [info] GUI-ASSERT shot=29 label=settings_menu_pivot_origin kind=PREDICATE target=0 name=pivot_dropdown_collapsed result=PASS actual=collapsed
+[2026-12-13 12:23:56.820] [ClientLog] [info] GUI-ASSERT shot=30 label=settings_menu_overlay_before kind=PREDICATE target=0 name=overlay_default result=PASS actual=overlay=0
+[2026-12-13 12:23:57.238] [ClientLog] [info] GUI-ASSERT shot=31 label=settings_menu_overlay_expand kind=PREDICATE target=0 name=overlay_dropdown_expanded result=PASS actual=expanded
+[2026-12-13 12:23:57.654] [ClientLog] [info] GUI-ASSERT shot=32 label=settings_menu_overlay_ao kind=PREDICATE target=0 name=overlay_dropdown_ao result=PASS actual=index=1
+[2026-12-13 12:23:57.654] [ClientLog] [info] GUI-ASSERT shot=32 label=settings_menu_overlay_ao kind=PREDICATE target=0 name=overlay_mode_ao result=PASS actual=overlay=1
+[2026-12-13 12:23:58.066] [ClientLog] [info] GUI-ASSERT shot=33 label=settings_menu_closed kind=PREDICATE target=0 name=menu_closed result=PASS actual=closed
+[2026-12-13 12:23:58.066] [ClientLog] [info] GUI-ASSERT shot=33 label=settings_menu_closed kind=PREDICATE target=0 name=rows_destroyed result=PASS actual=0
+[2026-12-13 12:23:58.487] [ClientLog] [info] GUI-ASSERT shot=34 label=settings_menu_reopened kind=PREDICATE target=0 name=menu_reopened result=PASS actual=open
+[2026-12-13 12:23:58.487] [ClientLog] [info] GUI-ASSERT shot=34 label=settings_menu_reopened kind=PREDICATE target=0 name=rows_respawned result=PASS actual=6
+[2026-12-13 12:23:58.487] [ClientLog] [info] GUI-ASSERT shot=34 label=settings_menu_reopened kind=PREDICATE target=0 name=pivot_reseeded_from_getter result=PASS actual=index=0
+[2026-12-13 12:23:58.654] [ClientLog] [info] GUI-ASSERT shot=35 label=settings_menu_quit kind=PREDICATE target=0 name=quit_requested_close result=PASS actual=close-requested
+ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0
+[gui-verify] 70/70 assertions passed
+
+== Previous-frame fault (expected failure) ==
+ir-run: <engine-clone>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creations/demos/shape_debug/IRShapeDebug --auto-screenshot 10 --gui-test --config-preset configs/presented-pick-previous.lua (timeout: 120s) (window mode: offscreen)
+[2026-12-13 12:24:16.001] [EngineLog] [info] EVENT-CURSOR-PICK frame=13 pixel=658,349 delay_ms=8.303
+[2026-12-13 12:24:16.244] [ClientLog] [info] GUI-ASSERT shot=0 label=hover_parity_above_diagonal kind=HOVERED_ENTITY_ID target=496 name=hover_id_above_diagonal_is_raw_texel result=PASS actual=hovered=496
+[2026-12-13 12:24:16.660] [ClientLog] [info] GUI-ASSERT shot=1 label=hover_parity_below_diagonal kind=HOVERED_ENTITY_ID target=496 name=hover_id_below_diagonal_is_voxel result=PASS actual=hovered=496
+[2026-12-13 12:24:17.074] [ClientLog] [info] GUI-ASSERT shot=2 label=hover_parity_row_above_occupied kind=HOVERED_ENTITY_ID target=497 name=hover_id_row_above_occupied_is_stable result=PASS actual=hovered=497,497,497
+[2026-12-13 12:24:17.472] [ClientLog] [info] GUI-ASSERT shot=3 label=presented_pick_current_30_frames kind=PICK_FRAME_CURRENT target=0 name=newest_completed_pick_frame result=FAIL actual=current=0/30 first_miss=served:116,newest:117
+[2026-12-13 12:24:17.472] [ClientLog] [info] GUI-ASSERT shot=3 label=presented_pick_current_30_frames kind=PICK_STALE_CLEAR target=0 name=settled_cursor_is_current result=PASS actual=current=30/30
+[2026-12-13 12:24:17.923] [ClientLog] [info] GUI-ASSERT shot=4 label=presented_pick_stale_same_batch kind=PICK_STALE_CLEAR target=0 name=same_batch_move_press_is_current result=PASS actual=current=3/3
+[2026-12-13 12:24:17.923] [ClientLog] [info] GUI-ASSERT shot=4 label=presented_pick_stale_same_batch kind=PREDICATE target=0 name=same_batch_click_and_hover_target_b result=FAIL actual=clicked=499 hover-at-click=499 expected=499 frame=154 stale=true source-verified=true
+[2026-12-13 12:24:17.923] [ClientLog] [info] GUI-ASSERT shot=4 label=presented_pick_stale_same_batch kind=PREDICATE target=0 name=event_cursor_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:24:18.422] [ClientLog] [info] GUI-ASSERT shot=5 label=presented_pick_rotated_same_batch kind=PICK_STALE_CLEAR target=0 name=same_batch_move_press_is_current result=PASS actual=current=3/3
+[2026-12-13 12:24:18.422] [ClientLog] [info] GUI-ASSERT shot=5 label=presented_pick_rotated_same_batch kind=PREDICATE target=0 name=same_batch_click_and_hover_target_b result=FAIL actual=clicked=499 hover-at-click=499 expected=499 frame=193 stale=true source-verified=true
+[2026-12-13 12:24:18.422] [ClientLog] [info] GUI-ASSERT shot=5 label=presented_pick_rotated_same_batch kind=PREDICATE target=0 name=event_cursor_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:24:18.873] [ClientLog] [info] GUI-ASSERT shot=6 label=presented_pick_rotated_front_sdf_highlight kind=PICK_STALE_CLEAR target=0 name=same_batch_move_press_is_current result=PASS actual=current=3/3
+[2026-12-13 12:24:18.873] [ClientLog] [info] GUI-ASSERT shot=6 label=presented_pick_rotated_front_sdf_highlight kind=PREDICATE target=0 name=same_batch_click_and_hover_target_b result=FAIL actual=clicked=502 hover-at-click=502 expected=502 frame=232 stale=true source-verified=true verified-pixel=(641, 348) click-pixel=(641, 348)
+[2026-12-13 12:24:18.873] [ClientLog] [info] GUI-ASSERT shot=6 label=presented_pick_rotated_front_sdf_highlight kind=PREDICATE target=0 name=event_cursor_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:24:19.326] [ClientLog] [info] GUI-ASSERT shot=7 label=presented_pick_background_same_batch kind=PICK_STALE_CLEAR target=0 name=same_batch_move_press_is_current result=PASS actual=current=3/3
+[2026-12-13 12:24:19.326] [ClientLog] [info] GUI-ASSERT shot=7 label=presented_pick_background_same_batch kind=PREDICATE target=0 name=same_batch_click_and_hover_target_b result=FAIL actual=clicked=499 hover-at-click=499 expected=499 frame=271 stale=true source-verified=true
+[2026-12-13 12:24:19.326] [ClientLog] [info] GUI-ASSERT shot=7 label=presented_pick_background_same_batch kind=PREDICATE target=0 name=event_cursor_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:24:19.785] [ClientLog] [info] GUI-ASSERT shot=8 label=presented_pick_delayed_press kind=PICK_STALE_CLEAR target=0 name=delayed_press_pick_is_current result=PASS actual=current=3/3
+[2026-12-13 12:24:19.785] [ClientLog] [info] GUI-ASSERT shot=8 label=presented_pick_delayed_press kind=PREDICATE target=0 name=delayed_press_click_and_hover_target_b result=PASS actual=clicked=499 hover-at-click=499 expected=499 frame=311 stale=false source-verified=true
+[2026-12-13 12:24:19.785] [ClientLog] [info] GUI-ASSERT shot=8 label=presented_pick_delayed_press kind=PREDICATE target=0 name=delayed_press_stale_input_ticks result=PASS actual=stale-input-ticks=0
+[2026-12-13 12:24:20.184] [ClientLog] [info] GUI-ASSERT shot=9 label=presented_pick_cardinal_after_rotation kind=PICK_FRAME_CURRENT target=0 name=newest_completed_pick_frame result=FAIL actual=current=0/30 first_miss=served:345,newest:346
+[2026-12-13 12:24:20.184] [ClientLog] [info] GUI-ASSERT shot=9 label=presented_pick_cardinal_after_rotation kind=PICK_STALE_CLEAR target=0 name=settled_cursor_is_current result=PASS actual=current=30/30
+[2026-12-13 12:24:20.633] [ClientLog] [info] GUI-ASSERT shot=10 label=drag_pan_tracks_cursor kind=HOVERED_ENTITY_ID target=496 name=hover_id_follows_drag_pan result=PASS actual=hovered=496,496
+[2026-12-13 12:24:21.047] [ClientLog] [info] GUI-ASSERT shot=11 label=presented_pick_destroyed_entity kind=PICK_ENTITY_EMPTY target=0 name=destroyed_entity_is_filtered result=PASS actual=entity=0
+[2026-12-13 12:24:21.510] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=overlay_visible result=PASS actual=visible
+[2026-12-13 12:24:21.510] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=glyphs_batched result=PASS actual=872
+[2026-12-13 12:24:21.510] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=camera_entry_described result=PASS actual=found
+[2026-12-13 12:24:21.510] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=overlay_bounds_inside_canvas result=PASS actual=panel=4,6+608x233 canvas=642x722
+[2026-12-13 12:24:21.510] [ClientLog] [info] GUI-ASSERT shot=12 label=help_overlay_open kind=PREDICATE target=0 name=first_command_row_on_frame result=PASS actual=text_px=8436 band=44,78+1688x23 target=2560x1440
+[2026-12-13 12:24:21.924] [ClientLog] [info] GUI-ASSERT shot=13 label=help_overlay_closed kind=PREDICATE target=0 name=overlay_hidden result=PASS actual=hidden
+[2026-12-13 12:24:21.924] [ClientLog] [info] GUI-ASSERT shot=13 label=help_overlay_closed kind=PREDICATE target=0 name=no_glyphs_batched result=PASS actual=0
+[2026-12-13 12:24:22.337] [ClientLog] [info] GUI-ASSERT shot=14 label=perf_hud_open kind=PREDICATE target=0 name=perf_hud_visible result=PASS actual=visible
+[2026-12-13 12:24:22.337] [ClientLog] [info] GUI-ASSERT shot=14 label=perf_hud_open kind=PREDICATE target=0 name=perf_hud_glyphs_batched result=PASS actual=28
+[2026-12-13 12:24:22.337] [ClientLog] [info] GUI-ASSERT shot=14 label=perf_hud_open kind=PREDICATE target=0 name=perf_hud_lines_formatted result=PASS actual=FPS 86 MIN 8 MS 8.3 DROP 3
+[2026-12-13 12:24:22.337] [ClientLog] [info] GUI-ASSERT shot=14 label=perf_hud_open kind=PREDICATE target=0 name=perf_hud_bounds_inside_canvas result=PASS actual=panel=497,661+140x53 canvas=642x722
+[2026-12-13 12:24:22.744] [ClientLog] [info] GUI-ASSERT shot=15 label=perf_hud_closed kind=PREDICATE target=0 name=perf_hud_hidden result=PASS actual=hidden
+[2026-12-13 12:24:22.744] [ClientLog] [info] GUI-ASSERT shot=15 label=perf_hud_closed kind=PREDICATE target=0 name=perf_hud_no_glyphs_batched result=PASS actual=0
+[2026-12-13 12:24:23.176] [ClientLog] [info] GUI-ASSERT shot=16 label=native_dropdown_closed kind=PREDICATE target=0 name=native_text_drawn result=PASS actual=native drawn=40 label_ink=359
+[2026-12-13 12:24:23.642] [ClientLog] [info] GUI-ASSERT shot=17 label=native_dropdown_open kind=PREDICATE target=0 name=native_dropdown_cover result=PASS actual=open=1 closed_ink=359 open_ink=0 strip_fill=1496
+[2026-12-13 12:24:24.066] [ClientLog] [info] GUI-ASSERT shot=18 label=native_hidden_widget kind=PREDICATE target=0 name=native_hidden_widget result=PASS actual=hidden=1 open=0 shown=40 drawn=27 label_glyphs=13
+[2026-12-13 12:24:24.547] [ClientLog] [info] GUI-ASSERT shot=19 label=native_caret_offset kind=PREDICATE target=0 name=native_caret_offset result=PASS actual=text=abc advance_px=18 expected=4 caret=4
+[2026-12-13 12:24:24.964] [ClientLog] [info] GUI-ASSERT shot=20 label=settings_menu_open kind=PREDICATE target=0 name=menu_open result=PASS actual=open
+[2026-12-13 12:24:24.964] [ClientLog] [info] GUI-ASSERT shot=20 label=settings_menu_open kind=PREDICATE target=0 name=rows_spawned result=PASS actual=6
+[2026-12-13 12:24:24.964] [ClientLog] [info] GUI-ASSERT shot=20 label=settings_menu_open kind=PREDICATE target=0 name=settings_rows_inside_panel result=PASS actual=stacked=0 panel=131,218+380x286 row0-control=303,256+196x24 row1-control=303,286+196x24 row2-control=143,316+356x24 row3-control=143,346+356x24 row4-control=143,376+356x24 row5-control=143,406+356x24 row0-label=144,262+110x11 row1-label=144,292+102x11
+[2026-12-13 12:24:25.405] [ClientLog] [info] GUI-ASSERT shot=21 label=settings_menu_hover_idle kind=PREDICATE target=0 name=row_pixel_idle_sampled result=PASS actual=rgb=(40,44,56) px=600,774
+[2026-12-13 12:24:25.859] [ClientLog] [info] GUI-ASSERT shot=22 label=settings_menu_hover_row kind=PREDICATE target=0 name=row_pixel_repaints_under_cursor result=PASS actual=rgb=(60,68,88) idle=(40,44,56) px=600,774
+[2026-12-13 12:24:26.283] [ClientLog] [info] GUI-ASSERT shot=23 label=settings_menu_pause_on kind=PREDICATE target=0 name=checkbox_checked result=PASS actual=checked
+[2026-12-13 12:24:26.283] [ClientLog] [info] GUI-ASSERT shot=23 label=settings_menu_pause_on kind=PREDICATE target=0 name=sim_paused result=PASS actual=paused
+[2026-12-13 12:24:26.704] [ClientLog] [info] GUI-ASSERT shot=24 label=settings_menu_pause_off kind=PREDICATE target=0 name=checkbox_unchecked result=PASS actual=unchecked
+[2026-12-13 12:24:26.704] [ClientLog] [info] GUI-ASSERT shot=24 label=settings_menu_pause_off kind=PREDICATE target=0 name=sim_running result=PASS actual=running
+[2026-12-13 12:24:27.125] [ClientLog] [info] GUI-ASSERT shot=25 label=settings_menu_checkerboard_on kind=PREDICATE target=0 name=pause_still_off result=PASS actual=unchecked
+[2026-12-13 12:24:27.125] [ClientLog] [info] GUI-ASSERT shot=25 label=settings_menu_checkerboard_on kind=PREDICATE target=0 name=shapes_checkerboard_flagged result=PASS actual=23/23 flagged
+[2026-12-13 12:24:27.541] [ClientLog] [info] GUI-ASSERT shot=26 label=settings_menu_lua_setting_on kind=PREDICATE target=0 name=lua_setting_toggled result=PASS actual=enabled
+[2026-12-13 12:24:27.991] [ClientLog] [info] GUI-ASSERT shot=27 label=settings_menu_pivot_before kind=PREDICATE target=0 name=pivot_default result=PASS actual=pivot=1
+[2026-12-13 12:24:27.991] [ClientLog] [info] GUI-ASSERT shot=27 label=settings_menu_pivot_before kind=PREDICATE target=0 name=pivot_dropdown_collapsed result=PASS actual=collapsed
+[2026-12-13 12:24:28.416] [ClientLog] [info] GUI-ASSERT shot=28 label=settings_menu_pivot_expand kind=PREDICATE target=0 name=pivot_dropdown_expanded result=PASS actual=expanded
+[2026-12-13 12:24:28.416] [ClientLog] [info] GUI-ASSERT shot=28 label=settings_menu_pivot_expand kind=PREDICATE target=0 name=pivot_unchanged_by_expand result=PASS actual=pivot=1
+[2026-12-13 12:24:28.844] [ClientLog] [info] GUI-ASSERT shot=29 label=settings_menu_pivot_origin kind=PREDICATE target=0 name=pivot_dropdown_origin result=PASS actual=index=0
+[2026-12-13 12:24:28.844] [ClientLog] [info] GUI-ASSERT shot=29 label=settings_menu_pivot_origin kind=PREDICATE target=0 name=pivot_mode_origin result=PASS actual=pivot=0
+[2026-12-13 12:24:28.844] [ClientLog] [info] GUI-ASSERT shot=29 label=settings_menu_pivot_origin kind=PREDICATE target=0 name=pivot_dropdown_collapsed result=PASS actual=collapsed
+[2026-12-13 12:24:29.243] [ClientLog] [info] GUI-ASSERT shot=30 label=settings_menu_overlay_before kind=PREDICATE target=0 name=overlay_default result=PASS actual=overlay=0
+[2026-12-13 12:24:29.666] [ClientLog] [info] GUI-ASSERT shot=31 label=settings_menu_overlay_expand kind=PREDICATE target=0 name=overlay_dropdown_expanded result=PASS actual=expanded
+[2026-12-13 12:24:30.090] [ClientLog] [info] GUI-ASSERT shot=32 label=settings_menu_overlay_ao kind=PREDICATE target=0 name=overlay_dropdown_ao result=PASS actual=index=1
+[2026-12-13 12:24:30.090] [ClientLog] [info] GUI-ASSERT shot=32 label=settings_menu_overlay_ao kind=PREDICATE target=0 name=overlay_mode_ao result=PASS actual=overlay=1
+[2026-12-13 12:24:30.502] [ClientLog] [info] GUI-ASSERT shot=33 label=settings_menu_closed kind=PREDICATE target=0 name=menu_closed result=PASS actual=closed
+[2026-12-13 12:24:30.502] [ClientLog] [info] GUI-ASSERT shot=33 label=settings_menu_closed kind=PREDICATE target=0 name=rows_destroyed result=PASS actual=0
+[2026-12-13 12:24:30.917] [ClientLog] [info] GUI-ASSERT shot=34 label=settings_menu_reopened kind=PREDICATE target=0 name=menu_reopened result=PASS actual=open
+[2026-12-13 12:24:30.917] [ClientLog] [info] GUI-ASSERT shot=34 label=settings_menu_reopened kind=PREDICATE target=0 name=rows_respawned result=PASS actual=6
+[2026-12-13 12:24:30.917] [ClientLog] [info] GUI-ASSERT shot=34 label=settings_menu_reopened kind=PREDICATE target=0 name=pivot_reseeded_from_getter result=PASS actual=index=0
+[2026-12-13 12:24:31.087] [ClientLog] [info] GUI-ASSERT shot=35 label=settings_menu_quit kind=PREDICATE target=0 name=quit_requested_close result=PASS actual=close-requested
+ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0
+[gui-verify] 64/70 assertions passed
+
+== Rotation owner ==
+ir-run: <engine-clone>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creations/demos/shape_debug/IRShapeDebug --auto-screenshot 10 --rotation-pick-test gui (timeout: 120s) (window mode: offscreen)
+[2026-12-13 12:24:59.525] [ClientLog] [info] GUI-ASSERT shot=0 label=rotation_20 kind=HOVERED_ENTITY_ID target=460 name=rotation_pick_owner result=PASS actual=hovered=460,460,460
+[2026-12-13 12:24:59.719] [ClientLog] [info] GUI-ASSERT shot=1 label=cardinal_0 kind=HOVERED_ENTITY_ID target=460 name=rotation_pick_owner result=PASS actual=hovered=460,460,460
+[2026-12-13 12:24:59.904] [ClientLog] [info] GUI-ASSERT shot=2 label=rotation_70 kind=HOVERED_ENTITY_ID target=460 name=rotation_pick_owner result=PASS actual=hovered=460,460,460
+[2026-12-13 12:25:00.088] [ClientLog] [info] GUI-ASSERT shot=3 label=cardinal_90 kind=HOVERED_ENTITY_ID target=460 name=rotation_pick_owner result=PASS actual=hovered=460,460,460
+[2026-12-13 12:25:00.272] [ClientLog] [info] GUI-ASSERT shot=4 label=rotation_160 kind=HOVERED_ENTITY_ID target=460 name=rotation_pick_owner result=PASS actual=hovered=460,460,460
+[2026-12-13 12:25:00.457] [ClientLog] [info] GUI-ASSERT shot=5 label=cardinal_180 kind=HOVERED_ENTITY_ID target=460 name=rotation_pick_owner result=PASS actual=hovered=460,460,460
+[2026-12-13 12:25:00.641] [ClientLog] [info] GUI-ASSERT shot=6 label=rotation_250 kind=HOVERED_ENTITY_ID target=460 name=rotation_pick_owner result=PASS actual=hovered=460,460,460
+[2026-12-13 12:25:00.826] [ClientLog] [info] GUI-ASSERT shot=7 label=cardinal_270 kind=HOVERED_ENTITY_ID target=460 name=rotation_pick_owner result=PASS actual=hovered=460,460,460
+ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0
+[gui-verify] 8/8 assertions passed
+
+== Editor face_pick --legacy-view ==
+ir-run: <engine-clone>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creations/editors/voxel_editor/IRVoxelEditor --auto-screenshot 10 --gui-session face_pick --legacy-view (timeout: 120s) (window mode: offscreen)
+[2026-12-13 12:44:44.274] [ClientLog] [info] GUI-ASSERT shot=0 label=face_pick_zoom2_anchor kind=PREDICATE target=0 name=zoom2_anchor_placed result=PASS actual=cell=(5,8,14) occupied=yes want=yes
+[2026-12-13 12:44:44.274] [ClientLog] [info] GUI-ASSERT shot=0 label=face_pick_zoom2_anchor kind=PREDICATE target=0 name=face_pick_zoom2_anchor_scene_press_clear_of_ui result=PASS actual=1 scene press(es) clear of editor UI
+[2026-12-13 12:44:44.592] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=zoom2_minus_x_neighbour_placed result=PASS actual=cell=(4,8,14) occupied=yes want=yes
+[2026-12-13 12:44:44.592] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=zoom2_minus_y_neighbour_placed result=PASS actual=cell=(5,7,14) occupied=yes want=yes
+[2026-12-13 12:44:44.592] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=zoom2_minus_z_neighbour_placed result=PASS actual=cell=(5,8,13) occupied=yes want=yes
+[2026-12-13 12:44:44.593] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=zoom2_pick_matches_render result=PASS actual=texels=51 agree=51 worstDepthError=0.250002
+[2026-12-13 12:44:44.593] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=face_pick_zoom2_faces_scene_press_clear_of_ui result=PASS actual=3 scene press(es) clear of editor UI
+[2026-12-13 12:44:44.864] [ClientLog] [info] GUI-ASSERT shot=2 label=face_pick_zoom4_anchor kind=PREDICATE target=0 name=zoom4_anchor_placed result=PASS actual=cell=(11,8,14) occupied=yes want=yes
+[2026-12-13 12:44:44.864] [ClientLog] [info] GUI-ASSERT shot=2 label=face_pick_zoom4_anchor kind=PREDICATE target=0 name=face_pick_zoom4_anchor_scene_press_clear_of_ui result=PASS actual=1 scene press(es) clear of editor UI
+[2026-12-13 12:44:45.183] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=zoom4_minus_x_neighbour_placed result=PASS actual=cell=(10,8,14) occupied=yes want=yes
+[2026-12-13 12:44:45.183] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=zoom4_minus_y_neighbour_placed result=PASS actual=cell=(11,7,14) occupied=yes want=yes
+[2026-12-13 12:44:45.183] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=zoom4_minus_z_neighbour_placed result=PASS actual=cell=(11,8,13) occupied=yes want=yes
+[2026-12-13 12:44:45.185] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=zoom4_pick_matches_render result=PASS actual=texels=448 agree=448 worstDepthError=0.250004
+[2026-12-13 12:44:45.185] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=face_pick_zoom4_faces_scene_press_clear_of_ui result=PASS actual=3 scene press(es) clear of editor UI
+ir-run: RESULT=CLEAN exe=IRVoxelEditor exit=0
+
+== Editor part_gizmo_reach --legacy-view ==
+ir-run: <engine-clone>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creations/editors/voxel_editor/IRVoxelEditor --auto-screenshot 10 --gui-session part_gizmo_reach --legacy-view (timeout: 120s) (window mode: offscreen)
+[2026-12-13 12:45:04.239] [ClientLog] [info] GUI-ASSERT shot=0 label=part_gizmo_reach_bake_center kind=PREDICATE target=0 name=centre_cell_authored result=PASS actual=part=0 cell=(8,8,8) occupied=yes want=yes
+[2026-12-13 12:45:04.239] [ClientLog] [info] GUI-ASSERT shot=0 label=part_gizmo_reach_bake_center kind=PREDICATE target=0 name=baked_part_at_its_pivot result=PASS actual=translation=(-0.500000,-0.500000,-4.500000)
+[2026-12-13 12:45:04.541] [ClientLog] [info] GUI-ASSERT shot=1 label=part_gizmo_reach_drag_x kind=PREDICATE target=0 name=baked_part_moved_by_x_arrow result=PASS actual=translation=(2.166667,-0.500000,-4.500000)
+[2026-12-13 12:45:04.541] [ClientLog] [info] GUI-ASSERT shot=1 label=part_gizmo_reach_drag_x kind=PREDICATE target=0 name=part_gizmo_reach_drag_x_scene_press_clear_of_ui result=PASS actual=1 scene press(es) clear of editor UI
+[2026-12-13 12:45:04.831] [ClientLog] [info] GUI-ASSERT shot=2 label=part_gizmo_reach_undo_x_drag kind=PREDICATE target=0 name=one_undo_restores_whole_x_drag result=PASS actual=translation=(-0.500000,-0.500000,-4.500000)
+[2026-12-13 12:45:04.831] [ClientLog] [info] GUI-ASSERT shot=2 label=part_gizmo_reach_undo_x_drag kind=PREDICATE target=0 name=transform_undo_keeps_authored_voxels result=PASS actual=part=0 cell=(8,8,8) occupied=yes want=yes
+[2026-12-13 12:45:05.116] [ClientLog] [info] GUI-ASSERT shot=3 label=part_gizmo_reach_redo_x_drag kind=PREDICATE target=0 name=one_redo_restores_whole_x_drag result=PASS actual=translation=(2.166667,-0.500000,-4.500000)
+[2026-12-13 12:45:05.424] [ClientLog] [info] GUI-ASSERT shot=4 label=part_gizmo_reach_drag_x_turned kind=PREDICATE target=0 name=baked_part_moved_at_a_turn result=PASS actual=translation=(4.833333,-0.500000,-4.500000)
+[2026-12-13 12:45:05.424] [ClientLog] [info] GUI-ASSERT shot=4 label=part_gizmo_reach_drag_x_turned kind=PREDICATE target=0 name=part_gizmo_reach_drag_x_turned_scene_press_clear_of_ui result=PASS actual=1 scene press(es) clear of editor UI
+[2026-12-13 12:45:05.817] [ClientLog] [info] GUI-ASSERT shot=5 label=part_gizmo_reach_array kind=PREDICATE target=0 name=two_copies_plus_source result=PASS actual=parts=3 want=3
+[2026-12-13 12:45:05.817] [ClientLog] [info] GUI-ASSERT shot=5 label=part_gizmo_reach_array kind=PREDICATE target=0 name=last_copy_turned result=PASS actual=yaw=60.000000 want=60.000000
+[2026-12-13 12:45:05.817] [ClientLog] [info] GUI-ASSERT shot=5 label=part_gizmo_reach_array kind=PREDICATE target=0 name=source_unturned result=PASS actual=yaw=0.000000 want=0.000000
+[2026-12-13 12:45:05.817] [ClientLog] [info] GUI-ASSERT shot=5 label=part_gizmo_reach_array kind=PREDICATE target=0 name=copy_carries_the_blob result=PASS actual=part=1 cell=(8,8,8) occupied=yes want=yes
+[2026-12-13 12:45:05.817] [ClientLog] [info] GUI-ASSERT shot=5 label=part_gizmo_reach_array kind=PREDICATE target=0 name=last_copy_at_its_pivot result=PASS actual=translation=(0.833333,-0.500000,-4.500000)
+[2026-12-13 12:45:06.105] [ClientLog] [info] GUI-ASSERT shot=6 label=part_gizmo_reach_drag_z_turned_part kind=PREDICATE target=0 name=turned_copy_moved_by_z_arrow result=PASS actual=translation=(0.833333,-0.500000,-1.833333)
+[2026-12-13 12:45:06.105] [ClientLog] [info] GUI-ASSERT shot=6 label=part_gizmo_reach_drag_z_turned_part kind=PREDICATE target=0 name=part_gizmo_reach_drag_z_turned_part_scene_press_clear_of_ui result=PASS actual=1 scene press(es) clear of editor UI
+[2026-12-13 12:45:06.377] [ClientLog] [info] GUI-ASSERT shot=7 label=part_gizmo_reach_hold_z_for_cancel kind=PREDICATE target=0 name=cancel_probe_has_live_drag result=PASS actual=drag=720 transformMode=ON
+[2026-12-13 12:45:06.377] [ClientLog] [info] GUI-ASSERT shot=7 label=part_gizmo_reach_hold_z_for_cancel kind=PREDICATE target=0 name=cancel_probe_moved_before_escape result=PASS actual=translation=(0.833333,-0.500000,0.833333)
+[2026-12-13 12:45:06.377] [ClientLog] [info] GUI-ASSERT shot=7 label=part_gizmo_reach_hold_z_for_cancel kind=PREDICATE target=0 name=part_gizmo_reach_hold_z_for_cancel_scene_press_clear_of_ui result=PASS actual=1 scene press(es) clear of editor UI
+[2026-12-13 12:45:06.641] [ClientLog] [info] GUI-ASSERT shot=8 label=part_gizmo_reach_cancel_z_drag kind=PREDICATE target=0 name=escape_ends_transform_drag result=PASS actual=no-drag transformMode=ON
+[2026-12-13 12:45:06.641] [ClientLog] [info] GUI-ASSERT shot=8 label=part_gizmo_reach_cancel_z_drag kind=PREDICATE target=0 name=escape_restores_transform_press_pose result=PASS actual=translation=(0.833333,-0.500000,-1.833333)
+[2026-12-13 12:45:06.891] [ClientLog] [info] GUI-ASSERT shot=9 label=part_gizmo_reach_release_cancelled_z_drag kind=PREDICATE target=0 name=release_does_not_commit_cancelled_drag result=PASS actual=translation=(0.833333,-0.500000,-1.833333)
+[2026-12-13 12:45:07.174] [ClientLog] [info] GUI-ASSERT shot=10 label=part_gizmo_reach_undo_z_after_cancel kind=PREDICATE target=0 name=cancel_added_no_transform_history_entry result=PASS actual=translation=(0.833333,-0.500000,-4.500000)
+[2026-12-13 12:45:07.463] [ClientLog] [info] GUI-ASSERT shot=11 label=part_gizmo_reach_redo_z_after_cancel kind=PREDICATE target=0 name=redo_restores_committed_drag_after_cancel result=PASS actual=translation=(0.833333,-0.500000,-1.833333)
+ir-run: RESULT=CLEAN exe=IRVoxelEditor exit=0
+
+== Editor default face_pick ==
+ir-run: <engine-clone>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creations/editors/voxel_editor/IRVoxelEditor --auto-screenshot 10 --gui-session face_pick (timeout: 120s) (window mode: offscreen)
+[2026-12-13 12:45:24.234] [ClientLog] [info] GUI-ASSERT shot=0 label=face_pick_zoom2_anchor kind=PREDICATE target=0 name=zoom2_anchor_placed result=PASS actual=cell=(5,8,14) occupied=yes want=yes
+[2026-12-13 12:45:24.234] [ClientLog] [info] GUI-ASSERT shot=0 label=face_pick_zoom2_anchor kind=PREDICATE target=0 name=face_pick_zoom2_anchor_scene_press_clear_of_ui result=PASS actual=1 scene press(es) clear of editor UI
+[2026-12-13 12:45:24.562] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=zoom2_minus_x_neighbour_placed result=PASS actual=cell=(4,8,14) occupied=yes want=yes
+[2026-12-13 12:45:24.562] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=zoom2_minus_y_neighbour_placed result=PASS actual=cell=(5,7,14) occupied=yes want=yes
+[2026-12-13 12:45:24.562] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=zoom2_minus_z_neighbour_placed result=PASS actual=cell=(5,8,13) occupied=yes want=yes
+[2026-12-13 12:45:24.570] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=zoom2_pick_matches_render result=PASS actual=texels=83 agree=83 worstDepthError=0.172649 xyzFaces=21/21,24/24,38/38 covered=4365
+[2026-12-13 12:45:24.570] [ClientLog] [info] GUI-ASSERT shot=1 label=face_pick_zoom2_faces kind=PREDICATE target=0 name=face_pick_zoom2_faces_scene_press_clear_of_ui result=PASS actual=3 scene press(es) clear of editor UI
+[2026-12-13 12:45:24.841] [ClientLog] [info] GUI-ASSERT shot=2 label=face_pick_zoom4_anchor kind=PREDICATE target=0 name=zoom4_anchor_placed result=PASS actual=cell=(11,8,14) occupied=yes want=yes
+[2026-12-13 12:45:24.841] [ClientLog] [info] GUI-ASSERT shot=2 label=face_pick_zoom4_anchor kind=PREDICATE target=0 name=face_pick_zoom4_anchor_scene_press_clear_of_ui result=PASS actual=1 scene press(es) clear of editor UI
+[2026-12-13 12:45:25.169] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=zoom4_minus_x_neighbour_placed result=PASS actual=cell=(10,8,14) occupied=yes want=yes
+[2026-12-13 12:45:25.170] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=zoom4_minus_y_neighbour_placed result=PASS actual=cell=(11,7,14) occupied=yes want=yes
+[2026-12-13 12:45:25.170] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=zoom4_minus_z_neighbour_placed result=PASS actual=cell=(11,8,13) occupied=yes want=yes
+[2026-12-13 12:45:25.177] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=zoom4_pick_matches_render result=PASS actual=texels=708 agree=708 worstDepthError=0.173515 xyzFaces=188/188,212/212,308/308 covered=17084
+[2026-12-13 12:45:25.177] [ClientLog] [info] GUI-ASSERT shot=3 label=face_pick_zoom4_faces kind=PREDICATE target=0 name=face_pick_zoom4_faces_scene_press_clear_of_ui result=PASS actual=3 scene press(es) clear of editor UI
+ir-run: RESULT=CLEAN exe=IRVoxelEditor exit=0
+
+== Detached canvas hover_canary ==
+ir-run: <engine-clone>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 10 --gui-session hover_canary (timeout: 120s) (window mode: offscreen)
+[2026-12-13 12:45:51.605] [EngineLog] [info] EVENT-CURSOR-PICK frame=12 pixel=773,266 delay_ms=8.306
+[2026-12-13 12:45:51.630] [ClientLog] [info] GUI-ASSERT shot=0 label=hover_canary kind=PREDICATE target=0 name=detached_owner_from_padding_band result=PASS actual=hovered=442 expected=442
+ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+
