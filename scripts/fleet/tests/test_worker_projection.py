@@ -694,13 +694,19 @@ class SliceWorkerFeedbackPrHostPinLinkage(unittest.TestCase):
         self.assertEqual(record["needs_host"], "linux")
 
     def test_explicit_pr_pin_takes_precedence_over_backing_issue(self):
-        pr = dict(_pr(5347, labels=["fleet:needs-fix"]),
+        pr = dict(_pr(5347, labels=["fleet:needs-fix", "fleet:needs-gl-host"]),
                   closes_issues=[3757], closes_cross_repo=[], refs_issues=[])
         pr["host_field_keys"] = _mod._host_field_keys("**Host:** linux\n")
         tasks = {"open": [], "done": [], "in_progress": [
             {"issue": "#3757", "model": "opus", "needs_host": "windows"}]}
         [record] = slice_worker(_state([pr], tasks=tasks))["feedback_prs"]
         self.assertEqual(record["needs_host"], "linux")
+
+    def test_explicit_pr_pin_is_ignored_after_gl_label_clears(self):
+        pr = _pr(5347, labels=["fleet:needs-fix"])
+        pr["host_field_keys"] = ["linux"]
+        [record] = slice_worker(_state([pr]))["feedback_prs"]
+        self.assertNotIn("needs_host", record)
 
     def test_linux_prose_does_not_override_backing_issue_pin(self):
         pr = dict(_pr(5347, labels=["fleet:needs-fix", "fleet:needs-gl-host"]),

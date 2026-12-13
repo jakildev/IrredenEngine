@@ -4648,10 +4648,10 @@ def _task_required_hosts(repo_state):
 
 
 def _feedback_pr_required_host(pr, task_hosts, repo_key):
-    # An explicit single-host field on the PR describes its residual and takes
-    # precedence over the backing task pin. Otherwise, a feedback PR inherits
-    # the backing issue's `**Host:**` pin: the residual of a macOS-only task
-    # (a Metal re-capture) is no more actionable on Windows than the task was.
+    # An explicit single-host field on a GL-gated PR describes its residual and
+    # takes precedence over the backing task pin. Otherwise, a feedback PR
+    # inherits the backing issue's `**Host:**` pin: the residual of a
+    # macOS-only task (a Metal re-capture) is no more actionable on Windows.
     # The backing issue is any same-repo link:
     # a closing keyword, a `Refs #N` line, or a `claude/<N>-…` branch — the
     # pin is read off this repo's task records. Stamped only when every pinned
@@ -4661,7 +4661,8 @@ def _feedback_pr_required_host(pr, task_hosts, repo_key):
     head = pr.get("headRefName") or ""
     linked |= {n for n in task_hosts if branch_matches_issue(head, n, repo_key)}
     pr_hosts = pr.get("host_field_keys") or []
-    if len(pr_hosts) == 1:
+    if ("fleet:needs-gl-host" in (pr.get("labels") or [])
+            and len(pr_hosts) == 1):
         return pr_hosts[0]
     pinned = {task_hosts[n] for n in linked if n in task_hosts}
     return pinned.pop() if len(pinned) == 1 else None

@@ -260,12 +260,14 @@ profile"):
 | `FLEET_WORKER_HOST_PINNED_ONLY=1` | the worker lane elects only items pinned to this host (`needs_host`, inherited by feedback PRs; `fleet:needs-macos-host` on mac; `fleet:needs-gl-host` / `needs_gl_host` with no OS pin on linux or windows); conflicts and plans are never elected; with nothing pinned it stands down rather than launching an unassigned worker. |
 
 On a Windows satellite, feedback pickup follows the same host pins as task
-pickup. A feedback PR's explicit single-host `**Host:**` field pins the
-residual and takes precedence over an inherited backing-issue pin. Without
-that field, the PR inherits a consistent pin from linked issues. Conflicting
-linked-issue pins remain ungated for human review. `fleet:needs-macos-host`
-still pins the PR residual to macOS. A generic `fleet:needs-gl-host` PR is
-Windows eligible. An explicit Linux pin keeps it on Linux.
+pickup. While a PR carries `fleet:needs-gl-host`, its explicit single-host
+`**Host:**` field pins the residual and takes precedence over an inherited
+backing-issue pin. Removing that label disables the PR-body pin gate, while
+backing-issue pin behavior stays the same. Without an explicit PR field, the
+PR inherits a consistent pin from linked issues. Conflicting linked-issue
+pins remain ungated for human review. `fleet:needs-macos-host` still pins the
+PR residual to macOS. A generic `fleet:needs-gl-host` PR is Windows eligible.
+An explicit Linux pin keeps it on Linux.
 `fleet:needs-fix` is actionable
 feedback even when `fleet:wip` is present, while a plain WIP PR is not elected.
 `fleet:design-unblocked` is the explicit resume signal allowed through WIP;

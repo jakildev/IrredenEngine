@@ -1548,7 +1548,11 @@ check_host_capability() {
             ;;
     esac
 
-    if [[ "$context" == "pr" && -n "$body_b64" ]]; then
+    local gl_residual=0
+    case " $labels " in
+        *" fleet:needs-gl-host "*) gl_residual=1 ;;
+    esac
+    if [[ "$context" == "pr" && "$gl_residual" -eq 1 && -n "$body_b64" ]]; then
         local body_host parse_status script_dir
         script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return 1
         body_host=$(printf '%s' "$body_b64" | python3 -c '

@@ -1170,6 +1170,11 @@ class FeedbackPrHostGate(HostSeamCase):
         self.assertEqual(self._resolve_on("linux", {"feedback_prs": [record]}),
                          "opus high 0 1 0")
 
+    def test_feedback_without_gl_label_remains_available_on_windows(self):
+        record = self._fb(5347, ["fleet:needs-fix"])
+        out = self._resolve_on("windows", {"feedback_prs": [record]})
+        self.assertEqual(out, "opus high 0 1 0")
+
     def test_design_unblocked_wip_gl_pr_remains_actionable(self):
         record = self._fb(5348, ["fleet:design-unblocked", "fleet:wip",
                                  "fleet:needs-gl-host"])
