@@ -191,9 +191,3 @@ Changes without a visual effect need no captures.
 - GUI canvas size defaults to `mainCanvasSize / guiScale` (`setGuiCanvasFullResolution()`: main-framebuffer resolution).
   `getViewport()` is physical framebuffer pixels; cursors are window points until `windowPointsToFramebufferPx`,
   and a GUI or hitbox hover test compares in `getMousePositionMainFramebuffer()` space, never the output view.
-
-## Deprecated
-
-| Surface | Replacement |
-|---|---|
-| `IRRender::measureText` (marked by #5441) | `IRPrefab::Text::measure` (`.claude/rules/cpp-text-metrics.md`) |

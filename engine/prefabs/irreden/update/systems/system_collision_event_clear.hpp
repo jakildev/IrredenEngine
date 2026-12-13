@@ -21,6 +21,10 @@ template <> struct System<COLLISION_EVENT_CLEAR> {
                 contactEvent.touching_ = false;
                 contactEvent.otherEntity_ = IREntity::kNullEntity;
                 contactEvent.normal_ = vec3(0.0f);
+                contactEvent.first_ = 0;
+                contactEvent.count_ = 0;
+                contactEvent.tick_ = 0;
+                contactEvent.time_ = 0.0f;
             }
         );
     }

@@ -180,7 +180,12 @@ comment in a new commit, rebuild and re-smoke (steps 5–6), push and reply.
 | `vec4 / vec3 / vec2 / float` | `float4 / float3 / float2 / float` |
 | `mat4 / mat3` | `float4x4 / float3x3` |
 | `#define FOO 1` | same — MSL accepts the C preprocessor |
-| `#include "ir_iso_common.glsl"` | `#include "ir_iso_common.metal"` (create it if missing) |
+| `#include "ir_iso_common.glsl"` | `#include "ir_iso_common.metal"` where that twin exists; a shared include has none, and Metal includes `../ir_X.glsl` after `ir_glsl_dialect.metal` |
+
+A resource-free include is shared by default, so a port never adds a `.metal`
+include that is missing: a new twin needs a `twins` entry with its reason in
+`engine/render/src/shaders/parity_allowlist.json` (`engine/render/CLAUDE.md`
+§"Shaders and backend parity").
 
 MSL → GLSL inverts each row; the one non-mechanical reversal is dispatch
 sizing — read the threadgroup size at the Metal dispatch call and encode it as

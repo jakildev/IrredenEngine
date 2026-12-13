@@ -130,8 +130,6 @@ add_executable(IrredenEngineTest
   render/outline_font_test.cpp
   render/font_fallback_test.cpp
   render/native_text_test.cpp
-  render/font_maker_bdf_test.cpp
-  render/font_maker_source_test.cpp
   render/fog_cross_section_test.cpp
   render/fog_ghost_policy_test.cpp
   render/fog_line_of_sight_test.cpp
@@ -160,6 +158,11 @@ add_executable(IrredenEngineTest
   render/gizmo_view_clearance_test.cpp
   render/gui_canvas_routing_test.cpp
   render/gpu_compute_dispatch_test.cpp
+  render/glyph_dispatch_test.cpp
+  render/overflow_sort_bound_test.cpp
+  render/position_upload_test.cpp
+  render/sun_source_face_probe_test.cpp
+  render/voxel_record_upload_gpu_test.cpp
   render/gpu_readback_ring_test.cpp
   render/gpu_submission_fences_test.cpp
   render/input_latency_test.cpp
@@ -170,6 +173,7 @@ add_executable(IrredenEngineTest
   render/light_volume_boundary_seed_test.cpp
   render/light_volume_dispatch_test.cpp
   render/metal_buffer_patch_test.cpp
+  render/metal_clear_upload_test.cpp
   render/metal_device_errors_test.cpp
   render/metal_frame_overlap_test.cpp
   render/metal_pipeline_key_test.cpp
@@ -199,26 +203,11 @@ add_executable(IrredenEngineTest
   render/sun_record_pool_layout_test.cpp
   render/viewport_test.cpp
   render/lod_zoom_profile_test.cpp
-  render/voxel_editor_fill_ghost_test.cpp
-  render/voxel_editor_palette_test.cpp
-  render/voxel_editor_navigation_preferences_test.cpp
-  render/voxel_editor_array_preview_test.cpp
-  render/voxel_editor_lod_preview_test.cpp
   render/canvas_draw_image_test.cpp
   render/framebuffer_image_test.cpp
   render/comparison_image_test.cpp
-  render/voxel_editor_sculpt_grid_test.cpp
-  render/voxel_editor_part_edit_history_test.cpp
-  render/voxel_editor_composite_save_transaction_test.cpp
-  render/voxel_editor_motion_preview_test.cpp
-  render/voxel_editor_scene_io_test.cpp
-  render/voxel_editor_document_lifecycle_test.cpp
-  render/voxel_editor_widget_hide_reasons_test.cpp
-  render/voxel_editor_local_part_edit_test.cpp
-  render/voxel_editor_workarea_framing_test.cpp
   render/depth_tested_primitives_test.cpp
   render/camera_gesture_test.cpp
-  render/voxel_editor_recipe_reapply_test.cpp
   render/voxel_pool_config_test.cpp
   render/voxel_pool_capacity_test.cpp
   render/voxel_record_upload_test.cpp
@@ -244,6 +233,24 @@ add_executable(IrredenEngineTest
   render/widget_typed_keys_test.cpp
   render/widget_visibility_test.cpp
   render/gui_layout_audit_test.cpp
+  editors/font_maker/font_maker_bdf_test.cpp
+  editors/font_maker/font_maker_source_test.cpp
+  editors/voxel_editor/lua_editor_session_bindings_test.cpp
+  editors/voxel_editor/voxel_editor_array_preview_test.cpp
+  editors/voxel_editor/voxel_editor_composite_save_transaction_test.cpp
+  editors/voxel_editor/voxel_editor_document_lifecycle_test.cpp
+  editors/voxel_editor/voxel_editor_fill_ghost_test.cpp
+  editors/voxel_editor/voxel_editor_local_part_edit_test.cpp
+  editors/voxel_editor/voxel_editor_lod_preview_test.cpp
+  editors/voxel_editor/voxel_editor_motion_preview_test.cpp
+  editors/voxel_editor/voxel_editor_navigation_preferences_test.cpp
+  editors/voxel_editor/voxel_editor_palette_test.cpp
+  editors/voxel_editor/voxel_editor_part_edit_history_test.cpp
+  editors/voxel_editor/voxel_editor_recipe_reapply_test.cpp
+  editors/voxel_editor/voxel_editor_scene_io_test.cpp
+  editors/voxel_editor/voxel_editor_sculpt_grid_test.cpp
+  editors/voxel_editor/voxel_editor_widget_hide_reasons_test.cpp
+  editors/voxel_editor/voxel_editor_workarea_framing_test.cpp
   script/lua_audio_midi_clock_test.cpp
   script/lua_audio_midi_bindings_test.cpp
   script/lua_audio_midi_observer_test.cpp
@@ -258,7 +265,6 @@ add_executable(IrredenEngineTest
   script/lua_input_bindings_test.cpp
   script/lua_input_enums_test.cpp
   script/lua_intrinsic_parity_test.cpp
-  script/lua_editor_session_bindings_test.cpp
   script/lua_hitbox_2d_test.cpp
   script/lua_component_codegen_test.cpp
   # A second includer proves generated-header definitions are safe across
@@ -305,6 +311,7 @@ add_executable(IrredenEngineTest
   script/lua_midi_note_spacing_test.cpp
   script/lua_widget_color_swatch_test.cpp
   script/lua_script_utils_test.cpp
+  script/lua_settings_test.cpp
   script/lua_standard_bindings_test.cpp
   script/lua_local_transform_lua_test.cpp
   script/lua_world_transform_lua_test.cpp
@@ -506,9 +513,9 @@ target_include_directories(IrredenEngineTest PRIVATE
     ${googletest_SOURCE_DIR}/googlemock/include
 )
 
-# render/font_maker_source_test.cpp drives the font maker's header source
+# editors/font_maker/font_maker_source_test.cpp drives the font maker's header source
 # model on copies of the shipped font headers, then compiles the saved copies;
-# render/font_maker_bdf_test.cpp drives its BDF source model on copies of the
+# editors/font_maker/font_maker_bdf_test.cpp drives its BDF source model on copies of the
 # committed strikes (IR_TEST_FONT_DATA_DIR).
 target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creations/editors)
 target_compile_definitions(IrredenEngineTest PRIVATE

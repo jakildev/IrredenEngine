@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# jitter_probe_excursion_test.sh — pin the semantics of the per-axis
+# test_jitter_probe_excursion.sh — pin the semantics of the per-axis
 # --max-excursion-x / --max-excursion-y assertions.
 #
 # The default smooth-motion verdict models LINEAR motion, so a large but
@@ -16,21 +16,16 @@
 #   B — the mirror: x fixed, +2px/frame in y
 # stb_image decodes binary PPM, so no PNG encoder is needed.
 #
-# Nothing in CI runs test/tools/ (no CMakeLists, no workflow reference) — this
-# is a hand/review artifact, so it SKIPs cleanly when the binary is absent
-# rather than failing a tree that simply has not built the tool.
-
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/lib_assert.sh"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 PROBE="${JITTER_PROBE_BIN:-$REPO_ROOT/build/tools/jitter_probe/jitter_probe}"
 
 if [[ ! -x "$PROBE" ]]; then
-    echo "jitter_probe_excursion_test.sh: SKIP — no jitter_probe binary at '$PROBE'"
-    echo "  build it with: fleet-build --target jitter_probe"
-    echo "  or point JITTER_PROBE_BIN at one."
-    exit 0
+    echo "SKIP: no jitter_probe binary at '$PROBE'" >&2
+    exit 3
 fi
 
 FIXTURE_DIR="$(mktemp -d)"
@@ -73,16 +68,12 @@ PYEOF
 A=("$FIXTURE_DIR"/A/f*.ppm)
 B=("$FIXTURE_DIR"/B/f*.ppm)
 
-pass=0
-fail=0
 check() {
     local label="$1" cond="$2"
     if eval "$cond"; then
-        echo "  PASS: $label"
-        pass=$(( pass + 1 ))
+        ok "$label"
     else
-        echo "  FAIL: $label"
-        fail=$(( fail + 1 ))
+        bad "$label"
     fi
 }
 
@@ -142,6 +133,4 @@ check "summary still carries the max_deviation lines pivot-verify.py regexes" \
 check "no excursion field leaked into the --stationary summary" \
     "! grep -q 'excursion' <<< \"\$OUT\""
 
-echo
-echo "jitter_probe_excursion_test.sh: $pass passed, $fail failed"
-exit "$fail"
+summarize "test_jitter_probe_excursion.sh"

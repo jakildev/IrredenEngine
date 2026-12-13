@@ -1,4 +1,4 @@
-#include "../../creations/editors/voxel_editor/navigation_preferences.hpp"
+#include <voxel_editor/navigation_preferences.hpp>
 
 #include <gtest/gtest.h>
 

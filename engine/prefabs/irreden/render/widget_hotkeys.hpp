@@ -68,14 +68,6 @@ inline std::unordered_map<HotkeyKey, HotkeyEntry> &getHotkeyRegistry() {
     return registry().callbacks_;
 }
 
-inline void clearHotkeyRegistry() {
-    getHotkeyRegistry().clear();
-}
-
-inline void unregisterHotkey(IRInput::KeyModifierMask modifiers, IRInput::KeyMouseButtons key) {
-    getHotkeyRegistry().erase(makeHotkeyKey(modifiers, key));
-}
-
 struct HotkeyConflict {
     IREntity::EntityId widget_ = IREntity::kNullEntity;
     bool callback_ = false;
