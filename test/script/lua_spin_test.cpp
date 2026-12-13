@@ -36,6 +36,10 @@ using IRComponents::C_AutoSpin;
 using IRComponents::C_LocalTransform;
 using IRComponents::C_WorldTransform;
 
+struct CapturedSpawnTag {
+    int value_ = 0;
+};
+
 constexpr float kEps = 1e-4f;
 
 // Drives C_AutoSpin and C_AngularVelocity the way a Lua creation does: the
@@ -172,6 +176,25 @@ TEST_F(LuaSpin, AutoSpinAdvancesRotation) {
     const C_AutoSpin &spin = IREntity::getComponent<C_AutoSpin>(id);
     EXPECT_FLOAT_EQ(spin.radiansPerFrame_, 0.25f);
     expectVec3Near(spin.axis_, IRMath::vec3(1, 0, 0));
+}
+
+TEST_F(LuaSpin, CreateEntityFunctionWithTagsAttachesTheCapturedTag) {
+    m_lua.registerCreateEntityFunctionWithTags<C_LocalTransform, C_AutoSpin>(
+        "createTaggedSpinner",
+        CapturedSpawnTag{7}
+    );
+
+    const IREntity::EntityId id = createFromLua(R"(
+        return IREntity.createTaggedSpinner(
+            C_LocalTransform.new(vec3.new(0, 0, 0)),
+            C_AutoSpin.new(vec3.new(0, 0, 1), 0.05)
+        )
+    )");
+
+    const auto tag = IREntity::getComponentOptional<CapturedSpawnTag>(id);
+    ASSERT_TRUE(tag.has_value());
+    EXPECT_EQ((*tag)->value_, 7);
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_AutoSpin>(id).radiansPerFrame_, 0.05f);
 }
 
 TEST_F(LuaSpin, AngularVelocityColumnPropertiesReadAndWrite) {
