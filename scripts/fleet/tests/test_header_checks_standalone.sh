@@ -117,6 +117,17 @@ fi
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
 
+# $2... are the names of the manifest's generated programs: Metal programs with
+# no file under metal/, which the registry check must still require.
+write_generated_manifest() {
+    local root="$1" name rows=""
+    shift
+    for name in "$@"; do
+        rows="${rows:+$rows, }{\"name\": \"$name\", \"stages\": [{\"glsl\": \"$name.glsl\", \"args\": []}]}"
+    done
+    echo "{\"programs\": [$rows]}" > "$root/engine/render/src/shaders/generated_metal.json"
+}
+
 # Both Metal checks parse metal_pipeline.cpp, so the pipeline fixture is
 # parameterized: $2 is the space-separated kernel list for
 # threadgroupSizeForFunctionName, $3 the list for
@@ -183,17 +194,6 @@ write_pipeline_cpp() {
 # registry check's count pins) yet must still be read through the wrapper's
 # include chain (which the scratch check's consumer count pins), and only
 # splitting them across the two files tests both properties at once.
-# $2... are the names of the manifest's generated programs: Metal programs with
-# no file under metal/, which the registry check must still require.
-write_generated_manifest() {
-    local root="$1" name rows=""
-    shift
-    for name in "$@"; do
-        rows="${rows:+$rows, }{\"name\": \"$name\", \"stages\": [{\"glsl\": \"$name.glsl\", \"args\": []}]}"
-    done
-    echo "{\"programs\": [$rows]}" > "$root/engine/render/src/shaders/generated_metal.json"
-}
-
 make_fixture() {
     local root="$1"
     mkdir -p "$root/cmake" "$root/engine/include/irreden" \
