@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <irreden/render/components/component_font_library.hpp>
 #include <irreden/render/font_data.hpp>
+#include <irreden/render/text.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -28,6 +30,28 @@ TEST(OutlineFont, TruncatedFileFails) {
     const auto outline = IRRender::loadOutlineFont(kOutlineFontRoot / "truncated.ttf");
     ASSERT_FALSE(outline.has_value());
     EXPECT_FALSE(outline.error().empty());
+}
+
+TEST(OutlineFont, ReplaceRejectsOutlineFamiliesBeforeTheyGrowStrikes) {
+    auto currentOutline = IRRender::loadOutlineFont(kOutlineFontRoot / "ProggyClean.ttf");
+    ASSERT_TRUE(currentOutline.has_value()) << currentOutline.error();
+    auto replacementOutline = IRRender::loadOutlineFont(kOutlineFontRoot / "ProggyClean.ttf");
+    ASSERT_TRUE(replacementOutline.has_value()) << replacementOutline.error();
+
+    IRComponents::C_FontLibrary fonts;
+    const IRRender::FontId font = IRPrefab::Text::detail::addFont(
+        fonts,
+        {.name_ = "current", .outline_ = std::move(*currentOutline)}
+    );
+
+    EXPECT_THROW(
+        IRPrefab::Text::detail::replaceFont(
+            fonts,
+            font,
+            {.name_ = "replacement", .outline_ = std::move(*replacementOutline)}
+        ),
+        std::runtime_error
+    );
 }
 
 } // namespace

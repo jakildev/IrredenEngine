@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -31,10 +32,12 @@ class FontFallback : public testing::Test {
     void TearDown() override {
         std::error_code error;
         std::filesystem::remove(m_manifest, error);
+        std::filesystem::remove(m_cycleFallback, error);
     }
 
     IREntity::EntityManager m_entities;
     std::filesystem::path m_manifest;
+    std::filesystem::path m_cycleFallback;
     std::string m_error;
     IRRender::FontId m_font = IRRender::kInvalidFontId;
 };
@@ -67,6 +70,57 @@ TEST_F(FontFallback, MissingEverywhereIsBox) {
     EXPECT_EQ(resolved.glyph_, &resolved.strike_->missingGlyph());
     EXPECT_GT(resolved.glyph_->width_, 0);
     EXPECT_GT(resolved.glyph_->advance_, 0);
+}
+
+TEST_F(FontFallback, RejectsFallbackCycle) {
+    m_cycleFallback = m_manifest.parent_path() / "irreden-font-fallback-cycle.irfont";
+    {
+        std::ofstream stream(m_manifest);
+        stream << "{\n"
+               << "  \"version\": 1,\n"
+               << "  \"family\": \"Cycle first\",\n"
+               << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").string() << "\",\n"
+               << "  \"fallback\": [\"" << m_cycleFallback.filename().string() << "\"]\n"
+               << "}\n";
+    }
+    {
+        std::ofstream stream(m_cycleFallback);
+        stream << "{\n"
+               << "  \"version\": 1,\n"
+               << "  \"family\": \"Cycle second\",\n"
+               << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").string() << "\",\n"
+               << "  \"fallback\": [\"" << m_manifest.filename().string() << "\"]\n"
+               << "}\n";
+    }
+
+    IRComponents::C_FontLibrary fonts;
+    std::string error;
+    std::vector<std::filesystem::path> loading;
+    EXPECT_EQ(
+        IRPrefab::Text::detail::loadFontInternal(fonts, m_manifest, loading, error),
+        IRRender::kInvalidFontId
+    );
+    EXPECT_NE(error.find("font fallback cycle includes"), std::string::npos);
+}
+
+TEST_F(FontFallback, RejectsMissingFallbackManifest) {
+    std::ofstream stream(m_manifest);
+    stream << "{\n"
+           << "  \"version\": 1,\n"
+           << "  \"family\": \"Missing fallback\",\n"
+           << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").string() << "\",\n"
+           << "  \"fallback\": [\"missing-fallback.irfont\"]\n"
+           << "}\n";
+    stream.close();
+
+    IRComponents::C_FontLibrary fonts;
+    std::string error;
+    std::vector<std::filesystem::path> loading;
+    EXPECT_EQ(
+        IRPrefab::Text::detail::loadFontInternal(fonts, m_manifest, loading, error),
+        IRRender::kInvalidFontId
+    );
+    EXPECT_NE(error.find("missing-fallback.irfont"), std::string::npos);
 }
 
 } // namespace
