@@ -20,6 +20,19 @@ TEST(AutoProfileWindowTest, HeldWindowDoesNotCloseAfterFourWindows) {
     }
 }
 
+TEST(AutoProfileWindowTest, RestartEndsTheHold) {
+    AutoProfileWindow window(3);
+    EXPECT_TRUE(window.hold());
+    for (int frame = 0; frame < 4; ++frame) {
+        EXPECT_FALSE(window.onRenderedFrame().profileComplete_);
+    }
+
+    EXPECT_EQ(window.restart(), 5u);
+    EXPECT_FALSE(window.onRenderedFrame().profileComplete_);
+    EXPECT_FALSE(window.onRenderedFrame().profileComplete_);
+    EXPECT_TRUE(window.onRenderedFrame().profileComplete_);
+}
+
 TEST(AutoProfileWindowTest, RestartedFrameIsTheFirstCountedFrame) {
     for (const std::uint32_t restartFrame : {2u, 5u}) {
         AutoProfileWindow window(3);

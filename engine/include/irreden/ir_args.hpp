@@ -233,6 +233,7 @@ class Parser {
         Type type_;
         bool boolValue_ = false;
         int intValue_ = 0;
+        int optionalIntDefault_ = 0;
         float floatValue_ = 0.0f;
         std::string stringValue_;
         std::vector<float> floatValues_;      // FLOAT_LIST values (sized to listCount_)

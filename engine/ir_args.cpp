@@ -272,6 +272,7 @@ Parser &Parser::string(
 Parser &
 Parser::optionalInt(const char *name, const char *help, int defaultIfBare, const char *shortAlias) {
     Entry &e = add(name, help, Type::OPTIONAL_INT, shortAlias);
+    e.optionalIntDefault_ = defaultIfBare;
     e.intValue_ = defaultIfBare;
     return *this;
 }
@@ -462,15 +463,19 @@ void Parser::parse(int argc, char **argv) {
                 if (!parseIntStrict(inlineValue.c_str(), e->intValue_)) {
                     rejectValue("an integer value", inlineValue.c_str());
                 }
+                e->providedBare_ = false;
             } else if (i + 1 < argc) {
                 int parsed = 0;
                 if (parseIntStrict(argv[i + 1], parsed) && parsed > 0) {
                     e->intValue_ = parsed;
+                    e->providedBare_ = false;
                     ++i;
                 } else {
+                    e->intValue_ = e->optionalIntDefault_;
                     e->providedBare_ = true;
                 }
             } else {
+                e->intValue_ = e->optionalIntDefault_;
                 e->providedBare_ = true;
             }
             break;

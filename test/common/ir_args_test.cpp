@@ -421,6 +421,18 @@ TEST(IRArgsAutoProfileTest, EngineSpecificationReadsBareDefaultAndCount) {
     EXPECT_FALSE(inlineCounted.wasProvidedBare("--auto-profile"));
     EXPECT_EQ(inlineCounted.autoProfileFrames(), 300);
 
+    Parser bareThenCounted(nullptr, Common::ENGINE);
+    Argv bareThenCountedArgs({"prog", "--auto-profile", "--auto-profile", "30"});
+    bareThenCounted.parse(bareThenCountedArgs.argc(), bareThenCountedArgs.argv());
+    EXPECT_FALSE(bareThenCounted.wasProvidedBare("--auto-profile"));
+    EXPECT_EQ(bareThenCounted.autoProfileFrames(), 30);
+
+    Parser countedThenBare(nullptr, Common::ENGINE);
+    Argv countedThenBareArgs({"prog", "--auto-profile", "30", "--auto-profile"});
+    countedThenBare.parse(countedThenBareArgs.argc(), countedThenBareArgs.argv());
+    EXPECT_TRUE(countedThenBare.wasProvidedBare("--auto-profile"));
+    EXPECT_EQ(countedThenBare.autoProfileFrames(), kDefaultAutoProfileFrames);
+
     Parser bareBeforeFlag(nullptr, Common::ENGINE);
     bareBeforeFlag.integer("--profile-frames", "Creation frame count", 0);
     Argv bareBeforeFlagArgs({"prog", "--auto-profile", "--profile-frames", "360"});
