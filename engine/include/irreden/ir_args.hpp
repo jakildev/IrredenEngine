@@ -172,6 +172,10 @@ class Parser {
     // --auto-screenshot, where presence alone changes behavior.
     bool wasProvided(const char *name) const;
 
+    // True when an OPTIONAL_INT arg appeared without an inline or trailing
+    // integer value. Asserts when `name` is not an OPTIONAL_INT arg.
+    bool wasProvidedBare(const char *name) const;
+
     // True when the target re-declared the shadowable engine-common arg
     // `name`, so its own specification is in force and the engine's consumer
     // of that arg stands down.
@@ -229,12 +233,14 @@ class Parser {
         Type type_;
         bool boolValue_ = false;
         int intValue_ = 0;
+        int optionalIntDefault_ = 0;
         float floatValue_ = 0.0f;
         std::string stringValue_;
         std::vector<float> floatValues_;      // FLOAT_LIST values (sized to listCount_)
         int listCount_ = 0;                   // FLOAT_LIST arity
         std::vector<std::string> enumValues_; // ENUM: the accepted set
         bool provided_ = false;
+        bool providedBare_ = false;
         bool shadowable_ = false;
         bool shadowed_ = false;
     };

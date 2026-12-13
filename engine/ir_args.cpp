@@ -272,6 +272,7 @@ Parser &Parser::string(
 Parser &
 Parser::optionalInt(const char *name, const char *help, int defaultIfBare, const char *shortAlias) {
     Entry &e = add(name, help, Type::OPTIONAL_INT, shortAlias);
+    e.optionalIntDefault_ = defaultIfBare;
     e.intValue_ = defaultIfBare;
     return *this;
 }
@@ -462,12 +463,20 @@ void Parser::parse(int argc, char **argv) {
                 if (!parseIntStrict(inlineValue.c_str(), e->intValue_)) {
                     rejectValue("an integer value", inlineValue.c_str());
                 }
+                e->providedBare_ = false;
             } else if (i + 1 < argc) {
                 int parsed = 0;
                 if (parseIntStrict(argv[i + 1], parsed) && parsed > 0) {
                     e->intValue_ = parsed;
+                    e->providedBare_ = false;
                     ++i;
+                } else {
+                    e->intValue_ = e->optionalIntDefault_;
+                    e->providedBare_ = true;
                 }
+            } else {
+                e->intValue_ = e->optionalIntDefault_;
+                e->providedBare_ = true;
             }
             break;
         case Type::FLOAT_LIST:
@@ -630,6 +639,15 @@ bool Parser::wasProvided(const char *name) const {
     const Entry *e = findByName(name);
     IR_ASSERT(e != nullptr, "IRArgs: wasProvided on unregistered arg");
     return e != nullptr && e->provided_;
+}
+
+bool Parser::wasProvidedBare(const char *name) const {
+    const Entry *e = findByName(name);
+    IR_ASSERT(
+        e != nullptr && e->type_ == Type::OPTIONAL_INT,
+        "IRArgs: wasProvidedBare on unregistered/non-optional-int arg"
+    );
+    return e != nullptr && e->providedBare_;
 }
 
 bool Parser::isShadowed(const char *name) const {
