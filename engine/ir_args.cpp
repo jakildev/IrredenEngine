@@ -690,6 +690,10 @@ int Parser::autoProfileFrames() const {
                                                                           : 0;
 }
 
+bool Parser::autoProfileBare() const {
+    return !isShadowed("--auto-profile") && wasProvidedBare("--auto-profile");
+}
+
 bool Parser::autoRecordRealTime() const {
     return getFlag("--auto-record-realtime");
 }

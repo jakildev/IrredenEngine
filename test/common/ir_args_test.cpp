@@ -400,6 +400,7 @@ TEST(IRArgsAutoProfileTest, EngineSpecificationReadsBareDefaultAndCount) {
     bare.parse(bareArgs.argc(), bareArgs.argv());
     EXPECT_FALSE(bare.isShadowed("--auto-profile"));
     EXPECT_TRUE(bare.wasProvidedBare("--auto-profile"));
+    EXPECT_TRUE(bare.autoProfileBare());
     EXPECT_EQ(bare.autoProfileFrames(), kDefaultAutoProfileFrames);
     EXPECT_EQ(kDefaultAutoProfileFrames, 300);
 
@@ -407,12 +408,14 @@ TEST(IRArgsAutoProfileTest, EngineSpecificationReadsBareDefaultAndCount) {
     Argv countedArgs({"prog", "--auto-profile", "30"});
     counted.parse(countedArgs.argc(), countedArgs.argv());
     EXPECT_FALSE(counted.wasProvidedBare("--auto-profile"));
+    EXPECT_FALSE(counted.autoProfileBare());
     EXPECT_EQ(counted.autoProfileFrames(), 30);
 
     Parser countedDefault(nullptr, Common::ENGINE);
     Argv countedDefaultArgs({"prog", "--auto-profile", "300"});
     countedDefault.parse(countedDefaultArgs.argc(), countedDefaultArgs.argv());
     EXPECT_FALSE(countedDefault.wasProvidedBare("--auto-profile"));
+    EXPECT_FALSE(countedDefault.autoProfileBare());
     EXPECT_EQ(countedDefault.autoProfileFrames(), 300);
 
     Parser inlineCounted(nullptr, Common::ENGINE);
@@ -438,12 +441,14 @@ TEST(IRArgsAutoProfileTest, EngineSpecificationReadsBareDefaultAndCount) {
     Argv bareBeforeFlagArgs({"prog", "--auto-profile", "--profile-frames", "360"});
     bareBeforeFlag.parse(bareBeforeFlagArgs.argc(), bareBeforeFlagArgs.argv());
     EXPECT_TRUE(bareBeforeFlag.wasProvidedBare("--auto-profile"));
+    EXPECT_TRUE(bareBeforeFlag.autoProfileBare());
     EXPECT_EQ(bareBeforeFlag.autoProfileFrames(), kDefaultAutoProfileFrames);
 
     Parser absent(nullptr, Common::ENGINE);
     Argv absentArgs({"prog"});
     absent.parse(absentArgs.argc(), absentArgs.argv());
     EXPECT_FALSE(absent.wasProvidedBare("--auto-profile"));
+    EXPECT_FALSE(absent.autoProfileBare());
     EXPECT_EQ(absent.autoProfileFrames(), 0);
 }
 
@@ -457,6 +462,7 @@ TEST(IRArgsAutoProfileTest, RedeclarationReplacesTheEngineSpecificationAndShadow
     EXPECT_TRUE(p.getFlag("--auto-profile"));
     EXPECT_EQ(p.getInt("--profile-frames"), 45);
     EXPECT_EQ(p.autoProfileFrames(), 0);
+    EXPECT_FALSE(p.autoProfileBare());
     const std::string text = p.usage();
     EXPECT_NE(text.find("Creation timing switch"), std::string::npos);
     EXPECT_EQ(text.find("--auto-profile [int]"), std::string::npos);
@@ -470,6 +476,7 @@ TEST(IRArgsAutoProfileTest, ShadowingOptionalCountKeepsTheCreationDefault) {
     EXPECT_TRUE(p.isShadowed("--auto-profile"));
     EXPECT_EQ(p.getInt("--auto-profile"), 600);
     EXPECT_EQ(p.autoProfileFrames(), 0);
+    EXPECT_FALSE(p.autoProfileBare());
 }
 
 TEST(IRArgsAutoProfileDeathTest, SecondRedeclarationAsserts) {

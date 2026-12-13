@@ -2519,6 +2519,11 @@ int main(int argc, char **argv) {
         IREngine::enableFrameTiming(true);
         IRRender::gpuStageTiming().enabled_ = !IREngine::args().getFlag("--no-stage-timing");
     }
+    // A bare --auto-profile is a timing switch on this target: --profile-frames,
+    // a capture or the user closes the run, not the engine's 300-frame window.
+    if (IREngine::args().autoProfileBare()) {
+        IREngine::holdAutoProfileWindow();
+    }
 
     initSystems();
     initCommands();
