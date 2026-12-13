@@ -466,6 +466,16 @@ class SignalSemantics(unittest.TestCase):
                     {row["signal"] for row in project_merger(_state(prs))},
                 )
 
+    def test_merger_set_labels_do_not_move_refresh_hash(self):
+        base = _pr(101, labels=["fleet:approved"], checks="red")
+        toggled = _pr(101, labels=[
+            "fleet:approved",
+            "fleet:merger-cooldown",
+            "fleet:changes-made",
+            "fleet:semantic-conflict",
+        ], checks="red")
+        self.assertEqual(_hash(_state([base])), _hash(_state([toggled])))
+
     def test_a_running_check_is_unread_not_red(self):
         pr = _pr(101, labels=["fleet:approved"], checks="unread")
         self.assertEqual(_signal(pr), "checks-unread")

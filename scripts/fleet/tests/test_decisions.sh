@@ -611,7 +611,7 @@ cat > "$TMP/engine-prs-split.json" << 'EOF'
   {"number": 4102, "title": "engine: approved on a red head", "url": "u",
    "headRefOid": "fffffffff4102000000000000000000000000000",
    "headRefName": "feature-4102", "baseRefName": "master",
-   "mergeStateStatus": "MERGEABLE",
+   "mergeable": "MERGEABLE", "mergeStateStatus": "UNSTABLE",
    "labels": [{"name": "fleet:approved"}, {"name": "fleet:checks-red"}]}
 ]
 EOF
@@ -621,15 +621,24 @@ import sys
 
 with open(sys.argv[1], encoding="utf-8") as f:
     spec = json.load(f)
+for run in spec["runs"]["aaaaaaaaa1010000000000000000000000000000"]:
+    run["created_at"] = "2026-01-04T00:00:00Z"
 spec["runs"]["fffffffff4102000000000000000000000000000"] = [
     {"id": 41 + i, "path": f".github/workflows/{name}", "status": "completed",
      "conclusion": conclusion, "created_at": "2026-01-02T00:00:00Z"}
     for i, (name, conclusion) in enumerate((("comment-refs.yml", "success"),
-                                            ("instruction-size.yml", "failure"),
-                                            ("no-plan-files.yml", "success")))]
-spec["master"] = {"instruction-size.yml": {
-    "conclusion": "success", "created_at": "2026-01-03T00:00:00Z",
-}}
+                                            ("instruction-size.yml", "failure")))]
+spec["master"] = {
+    "comment-refs.yml": {
+        "conclusion": "failure", "created_at": "2026-01-03T00:00:00Z",
+    },
+    "instruction-size.yml": {
+        "conclusion": "success", "created_at": "2026-01-03T00:00:00Z",
+    },
+    "no-plan-files.yml": {
+        "conclusion": "success", "created_at": "2026-01-03T00:00:00Z",
+    },
+}
 with open(sys.argv[2], "w", encoding="utf-8") as f:
     json.dump(spec, f)
 PYEOF
@@ -661,8 +670,11 @@ assert_contains "$held_section" "engine PR #4102" "the red PR is held"
 assert_contains "$held_section" \
     "hold: stale failed checks: .github/workflows/instruction-size.yml — tier-0 will refresh the branch" \
     "a covered red head names the fleet refresh instead of Update branch"
+covered_hold_lines=$(grep -c "      hold: " <<< "$held_section")
+assert_eq "$covered_hold_lines" "1" \
+    "the covered red head has only the tier-0 refresh hold"
 assert_absent "$held_section" "Update branch" \
-    "a covered red head never asks the owner to update the branch"
+    "covered stale, passed-then-master-failed, and missing-run holds are replaced"
 assert_absent "$held_section" "#4101" "the clean PR is not listed as held"
 
 python3 - "$TMP/engine-prs-split.json" "$TMP/engine-prs-split-claimed.json" << 'PYEOF'

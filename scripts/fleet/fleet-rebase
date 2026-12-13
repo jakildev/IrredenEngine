@@ -416,7 +416,7 @@ ensure_scratch() {
 # fleet:wip added, PR closed). Refuses unless the PR is still OPEN, still
 # based where we rebased onto, and still skip-label-free.
 preflight_pr() {
-    local repo_slug="$1" pr="$2" expected_base="$3"
+    local repo_slug="$1" pr="$2" expected_base="$3" claim_scope="${4:-shared}"
     local tsv state base labels
     tsv=$(gh pr view "$pr" --repo "$repo_slug" \
         --json state,baseRefName,labels \
@@ -427,6 +427,10 @@ preflight_pr() {
     [[ "$base" == "$expected_base" ]] || return 1
     printf '%s' "$labels" | grep -qE '(^|,)fleet:approved(,|$)' || return 1
     if printf '%s' "$labels" | grep -qE "$SKIP_LABEL_RE"; then
+        return 1
+    fi
+    if [[ "$claim_scope" == "all" ]] \
+            && printf '%s' "$labels" | grep -qE '(^|,)fleet:(resolving|reviewing)-'; then
         return 1
     fi
     return 0
@@ -744,7 +748,7 @@ refresh_unknown() {
 # 1 = needs the LLM pass, 2 = on the human's click (nothing mechanical is
 # left to do for it, and the LLM pass could do no better).
 attempt_pr() {
-    local repo_key="$1" pr="$2" head="$3" base="$4"
+    local repo_key="$1" pr="$2" head="$3" base="$4" claim_scope="${5:-shared}"
     local repo_slug wt
     repo_slug=$(repo_slug_for "$repo_key")
 
@@ -881,7 +885,7 @@ attempt_pr() {
         return 0
     fi
 
-    if ! preflight_pr "$repo_slug" "$pr" "$target"; then
+    if ! preflight_pr "$repo_slug" "$pr" "$target" "$claim_scope"; then
         log "$repo_key#$pr: pre-push re-verify failed (state/base/labels changed since the scout tick); leaving for LLM"
         return 1
     fi
@@ -945,7 +949,7 @@ refresh_one_stale_head() {
             fi
             record_stale_refresh_attempt "$repo_key" "$pr" "$master_sha"
             result=0
-            attempt_pr "$repo_key" "$pr" "$head" master || result=$?
+            attempt_pr "$repo_key" "$pr" "$head" master all || result=$?
             if (( result == 0 )); then
                 log "$repo_key#$pr: stale-check refresh admitted on master $master_sha"
             else

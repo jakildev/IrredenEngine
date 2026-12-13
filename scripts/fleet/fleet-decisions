@@ -303,8 +303,16 @@ def merge_box_holds(pr, holds, notes, refused):
     state = pr.get("mergeStateStatus")
     if state == "BEHIND":
         return ["behind master — Update branch (the branch rule requires it)"]
-    accounted = (notes or refused
-                 or any(" failed on head " in h or "unreadable" in h for h in holds))
+    accounted = (
+        notes
+        or refused
+        or any(
+            " failed on head " in hold
+            or "unreadable" in hold
+            or hold.startswith("stale failed checks:")
+            for hold in holds
+        )
+    )
     if state == "UNSTABLE" and not accounted:
         return ["GitHub reports a check on the head that has not passed (mergeStateStatus "
                 "UNSTABLE: failed or still running) that no completed run above accounts for"]

@@ -27,7 +27,7 @@ CLAIM_PREFIXES = (
 REBASE_SKIP_LABEL_RE = re.compile(
     r"fleet:semantic-conflict|fleet:wip|human:wip|fleet:needs-fix|"
     r"human:needs-fix|human:blocker|human:re-review|fleet:design-blocked|"
-    r"fleet:amending-|fleet:claim-|fleet:resolving-|fleet:reviewing-|"
+    r"fleet:amending-|fleet:claim-|"
     r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human"
 )
 
@@ -170,10 +170,7 @@ class GateReader:
     def load(self):
         if self.gates is not None:
             return
-        info = gh_api(f"repos/{self.slug}")
-        if info is None:
-            raise Unreadable(f"repos/{self.slug} not found")
-        self.branch = info["default_branch"]
+        self.load_branch()
         listing = gh_api(
             f"repos/{self.slug}/contents/{WORKFLOW_DIR}?ref={self.branch}"
         ) or []
@@ -192,6 +189,14 @@ class GateReader:
             if pr_gate(text):
                 gates.append(entry["path"])
         self.gates = sorted(gates)
+
+    def load_branch(self):
+        if self.branch is not None:
+            return
+        info = gh_api(f"repos/{self.slug}")
+        if info is None:
+            raise Unreadable(f"repos/{self.slug} not found")
+        self.branch = info["default_branch"]
 
     def master_run(self, path):
         if path not in self.master:
@@ -372,7 +377,7 @@ class GateReader:
 
     def stale_failures(self, sha):
         """Return stale run descriptions, or an exclusion reason."""
-        self.load()
+        self.load_branch()
         runs = self.all_runs(sha)
         if any(run.get("status") in {"queued", "in_progress"} for run in runs):
             return [], "head has an in-flight run"
@@ -387,6 +392,7 @@ class GateReader:
             ):
                 latest[path] = run
         stale = []
+        inherited = False
         for path, run in sorted(latest.items()):
             if run.get("conclusion") not in FAILED:
                 continue
@@ -402,19 +408,21 @@ class GateReader:
             if master.get("conclusion") == "success":
                 stale.append({"path": path, "suites": []})
                 continue
-            head_suites = self.failed_suites(run["id"])
-            master_suites = self.failed_suites(master["id"])
-            if head_suites is None or master_suites is None:
+            differing = self.own_failures(run, master)
+            if differing is None:
                 return [], f"{path} is red on master without comparable suites"
-            if head_suites and head_suites.isdisjoint(master_suites):
-                stale.append(
-                    {"path": path, "suites": sorted(suite for suite, _ in head_suites)}
-                )
+            if not differing:
+                inherited = True
                 continue
-            if head_suites == master_suites:
-                return [], f"{path} has the same failures as master"
-            return [], f"{path} still has a failure represented on master"
+            master_names = {
+                suite for suite, _ in (self.failed_suites(master["id"]) or set())
+            }
+            if differing & master_names:
+                return [], f"{path} still fails a suite that also fails on master"
+            stale.append({"path": path, "suites": sorted(differing)})
         if not stale:
+            if inherited:
+                return [], "head has only inherited failures"
             return [], "head has no failed run"
         return stale, ""
 
@@ -432,12 +440,12 @@ def eligible_shape(pr, open_prs):
         return "not approved"
     if pr.get("baseRefName") != "master":
         return "base is not master"
-    if pr.get("mergeable", pr.get("mergeStateStatus")) != "MERGEABLE":
+    if pr.get("mergeable") != "MERGEABLE":
         return "not mergeable"
-    if any(REBASE_SKIP_LABEL_RE.search(label) for label in labels):
-        return "skip or claim label"
     if any(label.startswith(CLAIM_PREFIXES) for label in labels):
         return "claim label"
+    if any(REBASE_SKIP_LABEL_RE.search(label) for label in labels):
+        return "skip label"
     head = pr.get("headRefName")
     if any(
         child.get("number") != pr.get("number")
@@ -472,13 +480,16 @@ def classify_pr(reader, pr, open_prs, check_compare=True):
 
 def _live_prs(slug):
     fields = (
-        "number,createdAt,headRefName,headRefOid,baseRefName,mergeable,labels"
+        "number,createdAt,headRefName,headRefOid,baseRefName,mergeable,labels,"
+        "statusCheckRollup"
     )
+    census = gh_api_list(f"repos/{slug}/pulls?state=open")
+    expected = {pr["number"] for pr in census}
     try:
         result = fleet_github.run(
             [
                 "pr", "list", "--repo", slug, "--state", "open",
-                "--json", fields, "--limit", "200",
+                "--json", fields, "--limit", str(max(1, len(expected))),
             ],
             capture_output=True,
             text=True,
@@ -490,9 +501,12 @@ def _live_prs(slug):
         last = result.stderr.strip().splitlines()[-1:] or [f"exit {result.returncode}"]
         raise Unreadable(f"gh pr list: {last[0]}")
     try:
-        return json.loads(result.stdout)
+        prs = json.loads(result.stdout)
     except ValueError as exc:
         raise Unreadable("gh pr list: not JSON") from exc
+    if {pr.get("number") for pr in prs} != expected:
+        raise Unreadable("gh pr list did not match the complete open-PR census")
+    return prs
 
 
 def classify_repo(slug):
@@ -500,6 +514,19 @@ def classify_repo(slug):
     prs = _live_prs(slug)
     rows = []
     for pr in sorted(prs, key=lambda row: (row.get("createdAt", ""), row["number"])):
+        rollup = pr.get("statusCheckRollup")
+        if rollup is not None and not any(
+            str(check.get("conclusion") or check.get("state") or "").lower()
+            in FAILED | {"error"}
+            for check in rollup
+        ):
+            verdict = {
+                "eligible": False,
+                "reason": "head has no failed check",
+                "stale": [],
+            }
+            rows.append({**pr, **verdict})
+            continue
         try:
             verdict = classify_pr(reader, pr, prs)
         except (Unreadable, KeyError, TypeError, ValueError) as exc:
