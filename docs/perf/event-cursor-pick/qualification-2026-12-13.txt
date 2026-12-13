@@ -281,4 +281,3 @@ ir-run: <engine-clone>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creat
 [2026-12-13 12:45:51.605] [EngineLog] [info] EVENT-CURSOR-PICK frame=12 pixel=773,266 delay_ms=8.306
 [2026-12-13 12:45:51.630] [ClientLog] [info] GUI-ASSERT shot=0 label=hover_canary kind=PREDICATE target=0 name=detached_owner_from_padding_band result=PASS actual=hovered=442 expected=442
 ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
-
