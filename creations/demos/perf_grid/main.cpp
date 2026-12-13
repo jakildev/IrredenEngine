@@ -559,11 +559,6 @@ void applyCliOverrides() {
 // every flag and exits before any window/GL/Metal init.
 void registerCliArgs() {
     IRArgs::Parser &args = IREngine::args();
-    args.optionalInt(
-        "--auto-profile",
-        "Run N frames (default 300) collecting CPU+GPU per-stage timing, then exit",
-        300
-    );
     args.flag("--occlusion-cull", "Enable exact current-frame cardinal voxel occlusion culling");
     args.flag("--no-occlusion-cull", "Disable cardinal voxel occlusion culling");
     args.flag("--legacy-depth-shadows", "Benchmark the legacy point-depth shadow caster");
@@ -739,10 +734,6 @@ void readCliArgs() {
     g_state.autoProfile_.warmupFrames_ = args.autoScreenshotWarmupFrames();
     g_state.cliOverrides_.configPreset_ = args.configPreset();
 
-    // --auto-profile: 0 when absent, else the frame count (300 if bare).
-    if (args.wasProvided("--auto-profile")) {
-        g_state.autoProfile_.frames_ = args.getInt("--auto-profile");
-    }
     g_state.render_.occlusionCull_ = args.getFlag("--occlusion-cull");
     g_state.render_.noOverlay_ = args.getFlag("--no-overlay");
     g_state.render_.noSunShadows_ = args.getFlag("--no-sun-shadows");
@@ -1427,13 +1418,12 @@ int main(int argc, char **argv) {
 
     validateSettings();
 
-    if (g_state.autoProfile_.frames_ > 0) {
-        IREngine::enableFrameTiming(true);
-    }
-
     initSystems();
     initCommands();
     initEntities();
+    if (g_state.staticFixture_.staticFixture_) {
+        IREngine::holdAutoProfileWindow();
+    }
 
     auto &fogRevealSettings = IREntity::singleton<IRComponents::C_FogRevealSettings>();
     fogRevealSettings.staggerPeriod_ =
@@ -1658,18 +1648,17 @@ void initSystems() {
         );
     }
 
-    if (g_state.autoProfile_.frames_ > 0) {
+    if (const int autoProfileFrames = IREngine::args().autoProfileFrames(); autoProfileFrames > 0) {
         IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_Name>(
             "AutoProfile",
             [](C_Name &) {},
-            []() {
+            [autoProfileFrames]() {
                 // A static-resident fixture's profile window opens once the
                 // usual warm-up has passed and the fixture is ready, so every
                 // frame the report covers is a settled frame.
                 if (g_state.staticFixture_.staticFixture_ &&
                     !g_state.staticFixture_.staticWindowOpen_) {
-                    if (g_state.staticFixture_.staticFixtureFrames_ <
-                            g_state.autoProfile_.frames_ / 4 ||
+                    if (g_state.staticFixture_.staticFixtureFrames_ < autoProfileFrames / 4 ||
                         !staticFixtureReady()) {
                         if (g_state.staticFixture_.staticFixtureFrames_ >
                             kStaticFixtureMaxWarmupFrames) {
@@ -1696,7 +1685,7 @@ void initSystems() {
                 // all land there. The single-frame dump below was implicitly
                 // post-warmup by reading only the final frame; the mean has to
                 // exclude the cold prefix explicitly to match it.
-                if (g_state.autoProfile_.count_ > g_state.autoProfile_.frames_ / 4) {
+                if (g_state.autoProfile_.count_ > autoProfileFrames / 4) {
                     const auto &cpuThisFrame = IRProfile::cpuFrameHistogram();
                     g_state.autoProfile_.frameTime_.add(IRTime::renderFrameTimeMs());
                     for (std::size_t i = 0; i < kAutoProfileCpuScopeCount; ++i) {
@@ -1717,11 +1706,7 @@ void initSystems() {
                     g_state.autoProfile_.fogEvaluatedMax_ =
                         IRMath::max(g_state.autoProfile_.fogEvaluatedMax_, evaluated);
                 }
-                if (g_state.autoProfile_.count_ >= g_state.autoProfile_.frames_) {
-                    IR_LOG_INFO(
-                        "Auto-profile: {} frames collected, exiting",
-                        g_state.autoProfile_.frames_
-                    );
+                if (g_state.autoProfile_.count_ >= autoProfileFrames) {
                     if (IREngine::args().getFlag("--sun-face-index-probe")) {
                         const std::string path = "sun-face-index-profile.csv";
                         // IR_LOG_INFO compiles out in Release; the write must stay outside it.
@@ -1814,7 +1799,6 @@ void initSystems() {
                         gpu.voxelCardinalElectMs_,
                         gpu.voxelStage2Ms_
                     );
-                    IRWindow::closeWindow();
                 }
             }
         );
@@ -1979,7 +1963,7 @@ void failStaticFixture(const char *what) {
 void watchStaticFixture() {
     if (g_state.staticFixture_.staticWindowOpening_) {
         g_state.staticFixture_.staticWindowOpening_ = false;
-        IREngine::enableFrameTiming(true);
+        IREngine::restartAutoProfileWindow();
     }
     ++g_state.staticFixture_.staticFixtureFrames_;
     if (g_state.staticFixture_.staticBudgetLifted_ && staticFixtureSettled()) {

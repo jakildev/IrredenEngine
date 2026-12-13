@@ -157,7 +157,6 @@ struct YawRampState {
 };
 
 struct AutoProfileState {
-    int frames_ = 0;
     int count_ = 0;
     int warmupFrames_ = 0;
     AutoProfileStat frameTime_;
