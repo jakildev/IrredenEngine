@@ -117,13 +117,15 @@ void query(vec3 c,vec3 u,vec3 v,vec2 p,bool){
 
 
 def shader_source(raw_bounds):
+    from shader_contract_helpers import extract_function
     from test_render_source_face_index import load_shader
 
     folder = ROOT / "engine/render/src/shaders/metal"
     indexer = (folder / "ir_sun_face_index.metal").read_text()
-    start = indexer.index("    const float determinant",
-                          indexer.index("inline void indexSourceSunFace"))
-    bounds = indexer[start:indexer.index("#ifdef IR_SUN_FACE_INDEX_COOPERATIVE", start)]
+    face_indexer = extract_function(indexer, "indexSourceSunFaceAssigned")
+    start = face_indexer.index("    const float determinant")
+    bounds = face_indexer[start:face_indexer.index(
+        "    indexSourceSunGeometryAssigned(", start)]
     bounds = bounds.replace("return;", "return false;")
     if raw_bounds:
         bounds = """
@@ -132,8 +134,10 @@ def shader_source(raw_bounds):
     const float2 high=max(max(corner.xy,corner.xy+edgeU.xy),
                          max(corner.xy+edgeV.xy,corner.xy+edgeU.xy+edgeV.xy));
 """
-    start = indexer.index("        const bool fullCascade")
-    mapping = indexer[start:indexer.index("        if (first.x > last.x", start)]
+    geometry_indexer = extract_function(indexer, "indexSourceSunGeometryAssigned")
+    start = geometry_indexer.index("        const bool fullCascade")
+    mapping = geometry_indexer[start:geometry_indexer.index(
+        "        if (first.x > last.x", start)]
     sampler = (folder / "ir_sun_shadow_sample.metal").read_text()
     tile = re.search(r"const int2 tile = [^;]+;", sampler)
     if tile is None:
