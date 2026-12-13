@@ -746,9 +746,10 @@ refresh_unknown() {
 
 # Attempt one PR. Returns 0 = cleanly rebased+pushed (or nothing to do),
 # 1 = needs the LLM pass, 2 = on the human's click (nothing mechanical is
-# left to do for it, and the LLM pass could do no better).
+# left to do for it, and the LLM pass could do no better), 3 = deferred.
 attempt_pr() {
     local repo_key="$1" pr="$2" head="$3" base="$4" claim_scope="${5:-shared}"
+    local expected_head_sha="${6:-}"
     local repo_slug wt
     repo_slug=$(repo_slug_for "$repo_key")
 
@@ -778,6 +779,10 @@ attempt_pr() {
         log "$repo_key#$pr: cannot resolve fetched head SHA; leaving for LLM"
         return 1
     }
+    if [[ -n "$expected_head_sha" && "$head_sha" != "$expected_head_sha" ]]; then
+        log "$repo_key#$pr: head moved after stale-check classification; deferring refresh"
+        return 3
+    fi
 
     if [[ "$base" != "master" ]]; then
         local orphan_info orphan_state parent_number parent_head_sha parent_merge_sha
@@ -911,7 +916,7 @@ record_stale_refresh_attempt() {
 }
 
 refresh_one_stale_head() {
-    local repo_key repo_slug repo_path queued rows row pr head master_sha memo result
+    local repo_key repo_slug repo_path queued rows row pr head head_sha master_sha memo result
     for repo_key in engine game; do
         repo_slug=$(repo_slug_for "$repo_key")
         repo_path=$(repo_path_for "$repo_key")
@@ -942,6 +947,7 @@ refresh_one_stale_head() {
             [[ -n "$row" ]] || continue
             pr=$(jq -r '.number' <<< "$row")
             head=$(jq -r '.headRefName' <<< "$row")
+            head_sha=$(jq -r '.headRefOid' <<< "$row")
             memo="$STATE_DIR/stale-check-refresh/$repo_key-$pr"
             if [[ "$(cat "$memo" 2>/dev/null || true)" == "$master_sha" ]]; then
                 log "$repo_key#$pr: stale-check refresh already attempted on master $master_sha"
@@ -949,7 +955,7 @@ refresh_one_stale_head() {
             fi
             record_stale_refresh_attempt "$repo_key" "$pr" "$master_sha"
             result=0
-            attempt_pr "$repo_key" "$pr" "$head" master all || result=$?
+            attempt_pr "$repo_key" "$pr" "$head" master all "$head_sha" || result=$?
             if (( result == 0 )); then
                 log "$repo_key#$pr: stale-check refresh admitted on master $master_sha"
             else

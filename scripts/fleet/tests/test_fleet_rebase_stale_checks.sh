@@ -78,6 +78,9 @@ elif [[ "$test_case" == "stale_inherited" ]]; then
 elif [[ "$test_case" == "late_reviewing" ]]; then
     pr=13
     branch=feature-late-reviewing
+elif [[ "$test_case" == "head_moved" ]]; then
+    pr=14
+    branch=feature-head-moved
 elif [[ "$test_case" == leave_* ]]; then
     pr=9
     branch=feature-leave
@@ -117,6 +120,9 @@ if [[ "$1" == "pr" && "$2" == "view" ]]; then
 fi
 if [[ "$1" == "pr" && "$2" == "list" ]]; then
     head=$(git --git-dir="$TEST_REMOTE" rev-parse "refs/heads/$branch")
+    if [[ "$test_case" == head_moved ]]; then
+        head="$TEST_CLASSIFIED_HEAD"
+    fi
     printf '[{"number":%s,"createdAt":"2026-01-01T00:00:00Z","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeable":"MERGEABLE","labels":%s}%s]\n' "$pr" "$branch" "$head" "$base" "$labels" "$child"
     exit 0
 fi
@@ -304,6 +310,26 @@ assert_eq "$late_after" "$late_before" \
     "a reviewing claim added after classification blocks the refresh push"
 assert_contains "$late_refresh" "pre-push re-verify failed" \
     "the refresh-only full-claim guard runs immediately before push"
+
+git -C "$AUTHOR" checkout -q master
+git -C "$AUTHOR" checkout -q -b feature-head-moved
+echo classified > "$AUTHOR/head-moved.txt"
+git -C "$AUTHOR" add head-moved.txt
+git -C "$AUTHOR" commit -q -m classified-head
+git -C "$AUTHOR" push -q origin feature-head-moved
+export TEST_CLASSIFIED_HEAD
+TEST_CLASSIFIED_HEAD=$(git --git-dir="$REMOTE" rev-parse refs/heads/feature-head-moved)
+echo moved >> "$AUTHOR/head-moved.txt"
+git -C "$AUTHOR" commit -q -am moved-head
+git -C "$AUTHOR" push -q origin feature-head-moved
+export TEST_CASE=head_moved
+moved_before=$(git --git-dir="$REMOTE" rev-parse refs/heads/feature-head-moved)
+moved_refresh=$($REBASE --auto 2>&1)
+moved_after=$(git --git-dir="$REMOTE" rev-parse refs/heads/feature-head-moved)
+assert_eq "$moved_after" "$moved_before" \
+    "a head moved after classification is not refreshed"
+assert_contains "$moved_refresh" "head moved after stale-check classification" \
+    "the refresh is bound to the classified head SHA"
 
 git -C "$AUTHOR" checkout -q master
 git -C "$AUTHOR" checkout -q -b feature-leave
