@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace IRRender {
@@ -40,6 +41,9 @@ struct FontStrike {
     FontWeight weight_ = FontWeight::REGULAR;
     std::vector<FontGlyph> glyphs_;
     std::unordered_map<char32_t, std::size_t> glyphMap_;
+    // Codepoints the outline confirmed it lacks; `glyph` returns nullptr for
+    // them without probing the outline again.
+    std::unordered_set<char32_t> absentCodepoints_;
     std::vector<std::uint8_t> coverage_;
     std::shared_ptr<const OutlineFontData> outline_;
     std::uint32_t atlasId_ = 0;

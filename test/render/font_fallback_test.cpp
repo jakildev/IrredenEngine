@@ -3,6 +3,8 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/render/text.hpp>
 
+#include "common/allocation_counter.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -52,6 +54,44 @@ TEST_F(FontFallback, ResolvesFromFallback) {
     EXPECT_EQ(resolved.glyph_->codepoint_, U'\u2192');
     EXPECT_EQ(resolved.strike_->outline_, nullptr);
     EXPECT_EQ(resolved.strike_->pixelSize_, 16);
+}
+
+TEST_F(FontFallback, OutlineMissIsProbedOncePerStrike) {
+    ASSERT_NE(m_font, IRRender::kInvalidFontId) << m_error;
+    auto &fonts = IRPrefab::Text::library();
+    IRPrefab::Text::NativeFace face;
+    IRPrefab::Text::detail::appendFallbackChain(
+        fonts,
+        m_font,
+        19,
+        IRRender::FontWeight::REGULAR,
+        true,
+        face.chain_
+    );
+    ASSERT_EQ(face.chain_.size(), 2u);
+    IRRender::FontStrike &primary = *face.chain_.front().strike_;
+    ASSERT_NE(primary.outline_, nullptr);
+    EXPECT_TRUE(primary.absentCodepoints_.empty());
+
+    const auto first = IRPrefab::Text::detail::resolveGlyph(face, U'\u2192');
+    ASSERT_NE(first.glyph_, nullptr);
+    EXPECT_EQ(first.glyph_->codepoint_, U'\u2192');
+    EXPECT_EQ(first.strike_->outline_, nullptr);
+    EXPECT_EQ(primary.absentCodepoints_.size(), 1u);
+    EXPECT_TRUE(primary.absentCodepoints_.contains(U'\u2192'));
+
+    int fromFallback = 0;
+    {
+        IRTest::AllocationCounter counter;
+        for (int i = 0; i < 1000; ++i) {
+            const auto resolved = IRPrefab::Text::detail::resolveGlyph(face, U'\u2192');
+            fromFallback += resolved.glyph_ == first.glyph_ && resolved.strike_ == first.strike_;
+        }
+        EXPECT_EQ(counter.allocations(), 0u);
+    }
+    EXPECT_EQ(fromFallback, 1000);
+    EXPECT_EQ(primary.absentCodepoints_.size(), 1u);
+    EXPECT_EQ(primary.glyphMap_.count(U'\u2192'), 0u);
 }
 
 TEST_F(FontFallback, MissingEverywhereIsBox) {
