@@ -243,6 +243,102 @@ function(irreden_stage_runtime_dlls target)
     endif()
 endfunction()
 
+# irreden_add_generated_metal — generate the Metal source of every program in
+# engine/render/src/shaders/generated_metal.json from its GLSL, at build time.
+# A migrated program has no hand-written Metal file: ir_glsl_to_msl writes
+# <name>.metal into one build-tree directory, and irreden_stage_generated_metal
+# mirrors that directory into <exedir>/shaders/metal/generated/, where the Metal
+# loader prefers it. Generated text is build output and is never committed.
+#
+# Called once, from engine/render, on a Metal configure. Defines the
+# IrredenEngineGeneratedMetal target, whose IRREDEN_GENERATED_METAL_DIR
+# property names the directory.
+#
+# The directory holds exactly the manifest's programs: each output regenerates
+# when the manifest, the tool, or a GLSL file the tool read last time changes
+# (its depfile lists the include closure), a manifest edit re-runs configure,
+# and configure deletes any file the manifest no longer names.
+function(irreden_add_generated_metal)
+    set(_shader_dir "${PROJECT_SOURCE_DIR}/engine/render/src/shaders")
+    set(_manifest "${_shader_dir}/generated_metal.json")
+    set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/generated_metal")
+    set(_dep_dir "${CMAKE_CURRENT_BINARY_DIR}/generated_metal_deps")
+    file(MAKE_DIRECTORY "${_out_dir}" "${_dep_dir}")
+
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_manifest}")
+    file(READ "${_manifest}" _json)
+    string(JSON _program_count LENGTH "${_json}" programs)
+
+    set(_outputs "")
+    set(_index 0)
+    while(_index LESS _program_count)
+        string(JSON _name GET "${_json}" programs ${_index} name)
+        string(JSON _stage_count LENGTH "${_json}" programs ${_index} stages)
+        if(NOT _stage_count EQUAL 1)
+            message(FATAL_ERROR
+                "${_manifest}: program ${_name} names ${_stage_count} stages; "
+                "bundling more than one stage into a Metal file is not implemented.")
+        endif()
+        string(JSON _glsl GET "${_json}" programs ${_index} stages 0 glsl)
+        string(JSON _arg_count LENGTH "${_json}" programs ${_index} stages 0 args)
+        set(_args "")
+        set(_arg_index 0)
+        while(_arg_index LESS _arg_count)
+            string(JSON _arg GET "${_json}" programs ${_index} stages 0 args ${_arg_index})
+            list(APPEND _args "${_arg}")
+            math(EXPR _arg_index "${_arg_index} + 1")
+        endwhile()
+
+        set(_out "${_out_dir}/${_name}.metal")
+        set(_depfile "${_dep_dir}/${_name}.d")
+        add_custom_command(
+            OUTPUT "${_out}"
+            COMMAND ir_glsl_to_msl --out "${_out}" --depfile "${_depfile}" ${_args}
+                "${_shader_dir}/${_glsl}"
+            DEPENDS ir_glsl_to_msl "${_shader_dir}/${_glsl}" "${_manifest}"
+            DEPFILE "${_depfile}"
+            COMMENT "Generating Metal source ${_name}.metal from ${_glsl}"
+            VERBATIM
+        )
+        list(APPEND _outputs "${_out}")
+        math(EXPR _index "${_index} + 1")
+    endwhile()
+
+    file(GLOB _present "${_out_dir}/*")
+    foreach(_file IN LISTS _present)
+        if(NOT _file IN_LIST _outputs)
+            file(REMOVE_RECURSE "${_file}")
+        endif()
+    endforeach()
+
+    add_custom_target(IrredenEngineGeneratedMetal DEPENDS ${_outputs})
+    set_target_properties(IrredenEngineGeneratedMetal PROPERTIES
+        IRREDEN_GENERATED_METAL_DIR "${_out_dir}")
+endfunction()
+
+# irreden_stage_generated_metal — mirror the build's generated Metal source into
+# <shaders_dir>/metal/generated/ each time <asset_target> builds, and do nothing
+# off the Metal backend. irreden_bundle_assets calls it. A target that stages
+# engine/render/src/shaders with its own copy_directory calls it too, on the
+# custom target that does the copy and with that copy's destination; without it
+# a generated program has no Metal source beside the executable.
+#
+# copy_directory only adds, so the directory is removed first: a program dropped
+# from the manifest must not stay staged, where the loader would still prefer it
+# over a restored hand-written file.
+function(irreden_stage_generated_metal asset_target shaders_dir)
+    if(NOT IRREDEN_GRAPHICS_BACKEND STREQUAL "METAL")
+        return()
+    endif()
+    add_custom_command(TARGET ${asset_target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -rf ${shaders_dir}/metal/generated
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            $<TARGET_PROPERTY:IrredenEngineGeneratedMetal,IRREDEN_GENERATED_METAL_DIR>
+            ${shaders_dir}/metal/generated
+    )
+    add_dependencies(${asset_target} IrredenEngineGeneratedMetal)
+endfunction()
+
 # irreden_bundle_assets — populate the exe-relative runtime asset layout that
 # every creation needs (the engine resolves data/, shaders/, scripts/ from the
 # executable's directory; see IREngine::init). Factors the per-demo asset-copy
@@ -259,6 +355,9 @@ endfunction()
 #   data/    <- engine/render/data + engine/data   (merged)
 #   shaders/ <- engine/render/src/shaders          (.metal/.glsl source the
 #               runtime path actually loads)
+#   shaders/metal/generated/ <- the build's generated Metal source, replaced
+#               whole each build so it holds exactly the current manifest's
+#               programs (Metal backend only; see irreden_add_generated_metal)
 #   scripts/<f> for each SCRIPTS file (resolved from the caller's source dir)
 #   <dst>/   for each EXTRA_DIRS (src dst) pair
 # On Windows it also POST_BUILD-copies $<TARGET_RUNTIME_DLLS:target> next to the
@@ -324,6 +423,7 @@ function(irreden_bundle_assets target)
 
     add_custom_target(${target}Assets ${_asset_cmds})
     add_dependencies(${target} ${target}Assets)
+    irreden_stage_generated_metal(${target}Assets ${_exedir}/shaders)
 endfunction()
 
 # irreden_package_target — assemble a self-contained, per-platform,

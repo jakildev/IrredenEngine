@@ -2,8 +2,13 @@
 
 **Status:** direction approved by the repository owner on 2026-12-09: the
 first slice, the spike with its capture prerequisite, the parity-objective
-rewording and #5323. Which route produces the Metal side is decided from the
-spike's measurements. Nothing here is implemented.
+rewording and #5323. The route that produces the Metal side is selected: on
+2026-12-11 the owner picked the row "(c) holds on all four" of
+[§ The decision the spike must answer](#the-decision-the-spike-must-answer)
+from the [spike's report](single-source-shaders-spike.md). The generator and
+its first migrated program are in the build
+([§ Generated Metal source](#generated-metal-source)); every other program is
+still written twice.
 
 Every shader in the engine exists twice: GLSL for OpenGL in
 `engine/render/src/shaders/`, and Metal Shading Language (MSL) in its `metal/`
@@ -537,10 +542,62 @@ Recommendation 6 among its validators.
 | 6 | Independent of the backend question: collapse the 13 hand-padded `FrameDataVoxelToTrixel` GLSL blocks into one included declaration | none | Shader cold compile on native Windows; Render regression on an OpenGL host |
 | H | Human-cued: correct `.claude/skills/backend-parity/SKILL.md:182` | 1 | Instruction size, Instruction refs |
 
-If the spike picks (c), slices 4 and 5 give way to a sequence designed after
-it: the generator and one migrated program behind a loader that prefers the
-generated file, then programs in batches, with includes deleted last because
-generation is whole-program and `ir_iso_common.metal` has 43 direct includers.
+The spike picked (c), so slices 4 and 5 give way to this sequence: the
+generator and one migrated program behind a loader that prefers the generated
+file (`c_per_axis_cell_compact`), then programs in batches, with includes
+deleted last because generation is whole-program and `ir_iso_common.metal` has
+43 direct includers.
+
+### Generated Metal source
+
+- **What names a migrated program.**
+  `engine/render/src/shaders/generated_metal.json`, one row per Metal file
+  stem: `name`, and `stages`, each a `glsl` file with the generator `args`
+  that program needs (the Metal texture of an image unit, the buffer of an
+  image unit's atomic store, a `constexpr sampler`, a preprocessor definition,
+  the vertex `y` flip). The build, Shader counterpart parity and the kernel
+  registry check all read this file, and no second list exists. A migrated
+  program has no file under `metal/`.
+- **Where the text lives.** In the build directory, never in the tree.
+  `ir_glsl_to_msl` (`engine/render/tools/glsl_to_msl.cpp`: glslang, then
+  SPIRV-Cross, both fetched and built only on a Metal configure) writes
+  `<name>.metal` at build time, and `irreden_bundle_assets` replaces
+  `shaders/metal/generated/` beside each executable with exactly the
+  manifest's programs on every build. A target that stages the shader tree
+  with its own copy gets no generated text, and a migrated program then fails
+  to load there; it calls `irreden_stage_generated_metal`
+  (`cmake/ir_functions.cmake`) on the target that does the copy. A program
+  regenerates when the manifest, the tool or a GLSL file in its include
+  closure changes. Committed
+  text would conflict between any two PRs on one include closure: SPIRV-Cross
+  names temporaries by SPIR-V id, and one statement added to `main` changed
+  621 of 3,676 generated lines of `c_lighting_to_trixel`.
+- **How the loader finds it.** `preferredMetalShaderPath`
+  (`engine/render/src/metal/metal_library.hpp`) maps the hand-written path
+  `shaders/metal/<name>.metal` to `shaders/metal/generated/<name>.metal` when
+  that file exists. The pipeline loader and Metal shader compile both resolve
+  through it, so a hand-written copy left staged in an old build directory is
+  never the text that compiles.
+- **What stays in C++.** The thread-group size
+  (`threadgroupSizeForFunctionName`) and the image-atomic scratch registry
+  (`functionUsesImageAtomicScratch`). The entry point is the GLSL file's stem.
+- **What the generator refuses.** A program for which SPIRV-Cross needs a
+  buffer-size buffer or a swizzle buffer, because the engine binds neither and
+  Metal buffer indices 0 to 30 are occupied. Unmodified, 13 of the 66
+  top-level compute programs need a buffer-size buffer (the sun-shadow,
+  sun-bake, sun-hierarchy and lighting kernels and `c_light_overflow_faces`),
+  so their batch changes GLSL text first.
+- **What each batch owes.** The per-kernel reading of Recommendation 6. The
+  default perf matrix never rotates the camera and so never dispatches a
+  per-axis kernel: such a kernel is read with
+  `--demo-arg --yaw --demo-arg 0.35` on the base and the head alike
+  (`scripts/perf/README.md`). Bundling two raster stages into one Metal file,
+  and the scratch-consumer check for a generated scratch kernel, belong to the
+  batch that first needs them. So does a shader directory for the headless-GPU
+  tests: they compile engine programs from the source tree
+  (`IR_TEST_RENDER_SHADER_DIR`, `test/CMakeLists.txt`), which never holds
+  generated text, so a program one of them compiles cannot migrate until that
+  test reads a staged directory.
 
 Slice 5 is the least provable step and is held to the standard applied to
 option (c). Sharing `ir_iso_common` changes the text of 68 of the 95 Metal

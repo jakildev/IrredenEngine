@@ -129,6 +129,8 @@ For more advanced setups, the root `CMakeLists.txt` still supports `IRREDEN_USER
 | [OpenGL/glsl](https://www.khronos.org/opengl/) | IRRender | Graphics API/shading language. | [Details](/docs/text/dependencies/opengl.md) |
 | [StbImage](https://github.com/nothings/stb) | IRRender | Multi-format image loading. | [Details](/docs/text/dependencies/stb_image.md) |
 | [metal-cpp](https://developer.apple.com/metal/cpp/) | IRRender | C++ interface to Metal for the macOS backend (checked in). | [Details](/docs/text/dependencies/metal-cpp.md) |
+| [glslang](https://github.com/KhronosGroup/glslang) | IRRender (build tool) | GLSL to SPIR-V front end behind generated Metal shader source (Metal builds only). | [Details](/docs/text/dependencies/glslang.md) |
+| [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | IRRender (build tool) | SPIR-V to Metal Shading Language translator behind generated Metal shader source (Metal builds only). | [Details](/docs/text/dependencies/spirv-cross.md) |
 | [enkiTS](https://github.com/dougbinks/enkiTS) | IRJob | Lock-free work-stealing task scheduler for parallel job dispatch. | [Details](/docs/text/dependencies/enkits.md) |
 | [LuaJIT](https://luajit.org/) | IRScript | Lua 5.1 scripting runtime with a JIT compiler. | [Details](/docs/text/dependencies/luajit.md) |
 | [sol2](https://github.com/ThePhD/sol2) | IRScript | C++ bindings for Lua. | [Details](/docs/text/dependencies/sol2.md) |

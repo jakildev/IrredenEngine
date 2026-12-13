@@ -41,6 +41,14 @@ rule reads a Metal twin's text to classify a file. The ratchet:
   false branch is never expanded.
 - No `.metal` file other than the prelude uses a name in `GLSL_TYPE_NAMES`
   outside a comment.
+Generated programs (`docs/design/single-source-shaders.md` § "Migration
+path"). `generated_metal.json` beside the GLSL names each program whose Metal
+source the build writes from GLSL: `name` (the Metal stem) and `stages`, each
+a `glsl` file and its generator `args`. Such a program has no Metal file, and
+its stages are paired by the row. A row fails when its hand-written Metal file
+still exists (the loader would never compile it), when a stage names a GLSL
+file the tree lacks, or when a stage's name does not map to the program's.
+
 - Every `ir_X` pair still written twice needs a `twins` entry (`stem`, `kind`,
   `reason`, `follow_up` for a deferral, optional `blocker`); a stale entry
   fails. With `--against <ref>`, a twin the ref's tree does not hold fails
@@ -63,6 +71,9 @@ import ratchet_against
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_ROOT = REPO / "engine/render/src/shaders"
 DEFAULT_ALLOWLIST = DEFAULT_ROOT / "parity_allowlist.json"
+# Read from the shader root, where the build reads it (cmake/ir_functions.cmake,
+# irreden_add_generated_metal).
+GENERATED_MANIFEST = "generated_metal.json"
 
 SAME_NAME_PREFIXES = ("c_", "ir_")
 RASTER_PREFIXES = ("v_", "f_", "g_")
@@ -215,6 +226,49 @@ def load_allowlist(path):
     return entries, twins, problems + twin_problems
 
 
+def load_generated(root):
+    """Return ({program name: [glsl stage stem, ...]}, [problem, ...]) from the
+    generated-program manifest under `root`. A tree with no manifest generates
+    nothing."""
+    path = Path(root) / GENERATED_MANIFEST
+    if not path.exists():
+        return {}, []
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError) as err:
+        return {}, [f"{GENERATED_MANIFEST}: unreadable ({err})"]
+    rows = raw.get("programs") if isinstance(raw, dict) else None
+    if not isinstance(rows, list):
+        return {}, [f'{GENERATED_MANIFEST}: top level must be {{"programs": [...]}}']
+    programs, problems = {}, []
+    for index, row in enumerate(rows):
+        name = row.get("name") if isinstance(row, dict) else None
+        where = f"{GENERATED_MANIFEST} program {index} ({name})"
+        if not isinstance(name, str) or not name:
+            problems.append(f"{where}: missing name")
+            continue
+        if name in programs:
+            problems.append(f"{where}: duplicate program")
+            continue
+        stages = row.get("stages")
+        if not isinstance(stages, list) or not stages:
+            problems.append(f"{where}: stages must be a non-empty list")
+            continue
+        stems = []
+        for stage in stages:
+            glsl = stage.get("glsl") if isinstance(stage, dict) else None
+            args = stage.get("args") if isinstance(stage, dict) else None
+            if not isinstance(glsl, str) or not glsl.endswith(".glsl") or "/" in glsl:
+                problems.append(f"{where}: each stage needs glsl, a .glsl file name")
+            elif not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+                problems.append(f"{where}: stage {glsl} needs args, a list of strings")
+            else:
+                stems.append(glsl[:-len(".glsl")])
+        if len(stems) == len(stages):
+            programs[name] = stems
+    return programs, problems
+
+
 def resource_names(glsl_texts):
     """Identifiers the GLSL tree declares as a GPU resource: opaque uniforms,
     uniform and buffer blocks (name, instance, and the members of a block with
@@ -263,7 +317,7 @@ def blocker_confirmed(blocker, text, resources, structs):
 
 def audit(root, allowlist_path, base_twins=None):
     """Return `(failures, counts)`. `counts` holds glsl, metal, allowlisted,
-    shared, twins and `added` (the confirmed `twin added:` lines). With
+    shared, twins, generated and `added` (the confirmed `twin added:` lines). With
     `base_twins` (the set of `ir_` stems the base tree writes twice), a twin
     outside it needs a confirmed blocker."""
     root = Path(root)
@@ -274,6 +328,28 @@ def audit(root, allowlist_path, base_twins=None):
     metal_text = {p.stem: p.read_text(errors="replace") for p in metal_dir.glob("*.metal")}
     glsl, metal = set(glsl_text), set(metal_text)
     allow, twin_entries, failures = load_allowlist(allowlist_path)
+    programs, manifest_problems = load_generated(root)
+    failures += manifest_problems
+
+    generated_stems, generated = set(), 0
+    for name, stems in sorted(programs.items()):
+        problems = []
+        if name in metal:
+            problems.append(
+                f"generated program {name}: metal/{name}.metal still exists; delete the "
+                "hand-written file, which the loader no longer compiles"
+            )
+        for stem in stems:
+            if stem not in glsl:
+                problems.append(
+                    f"generated program {name}: names {stem}.glsl, which does not exist")
+            elif stem.startswith("g_") or glsl_expected_metal(stem) != name:
+                problems.append(
+                    f"generated program {name}: {stem}.glsl is not a stage of metal/{name}.metal")
+        failures += problems
+        if not problems:
+            generated += 1
+            generated_stems.update(stems)
 
     roots = set()
     for stem, text in sorted(metal_text.items()):
@@ -336,7 +412,7 @@ def audit(root, allowlist_path, base_twins=None):
             failures.append(
                 f"unrecognised shader name {stem}.glsl: expected a c_, ir_, v_, f_ or g_ prefix"
             )
-        elif expected not in metal and stem not in shared:
+        elif expected not in metal and stem not in shared and stem not in generated_stems:
             unpaired.add(("glsl", stem))
             if ("glsl", stem) not in allow:
                 failures.append(
@@ -382,7 +458,8 @@ def audit(root, allowlist_path, base_twins=None):
                 )
 
     counts = {"glsl": len(glsl), "metal": len(metal), "allowlisted": len(unpaired & set(allow)),
-              "shared": len(shared), "twins": len(twins), "added": added}
+              "shared": len(shared), "twins": len(twins), "generated": generated,
+              "added": added}
     return failures, counts
 
 
@@ -425,7 +502,7 @@ def main(argv=None):
         return 1
     summary = (f"shader_parity_audit: clean, {counts['glsl']} glsl and {counts['metal']} metal "
                f"files, {counts['allowlisted']} allowlisted, {counts['shared']} shared, "
-               f"{counts['twins']} twins")
+               f"{counts['twins']} twins, {counts['generated']} generated")
     if base is not None:
         summary += f", {len(counts['added'])} added against {args.against}"
     print(summary)

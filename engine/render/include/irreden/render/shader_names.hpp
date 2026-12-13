@@ -88,8 +88,9 @@ const char *const kFileFragPerAxisQueryStatsFog = "shaders/f_peraxis_query_stats
 // distance image and atomic-appends every occupied cell's linear index into a
 // per-axis SSBO region + sets the indirect instanced-draw arg count, so the
 // scatter composite draws only non-empty cells instead of the full worst-case
-// grid. Metal mirror in metal/c_per_axis_cell_compact.metal (add to
-// threadgroupSizeForFunctionName).
+// grid. Its Metal source is generated from this file at build time
+// (shaders/generated_metal.json); the kernel keeps its entry in
+// threadgroupSizeForFunctionName.
 const char *const kFileCompPerAxisCellCompact = "shaders/c_per_axis_cell_compact.glsl";
 // Derives per-axis compute-indirect dispatch dimensions from each axis's
 // final occupied count (a cheap 3-thread pass), so the AO / sun-shadow /

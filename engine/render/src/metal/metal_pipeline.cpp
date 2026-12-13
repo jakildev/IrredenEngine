@@ -149,8 +149,10 @@ MTL::Size threadgroupSizeForFunctionName(const std::string &functionName) {
     }
     // Per-axis empty-cell compaction uses one thread per canvas cell, dispatched
     // 2D over the axis grid (matches local_size_{x,y} = 16 in
-    // c_per_axis_cell_compact.glsl). Reads the distance image via imageLoad —
-    // no image-atomic scratch, so it is NOT in functionUsesImageAtomicScratch.
+    // c_per_axis_cell_compact.glsl). Its Metal source is generated, and a
+    // generated kernel still takes its threadgroup size from this table. Reads
+    // the distance image via imageLoad — no image-atomic scratch, so it is NOT
+    // in functionUsesImageAtomicScratch.
     if (functionName == "c_per_axis_cell_compact") {
         return MTL::Size(16, 16, 1);
     }
@@ -265,7 +267,8 @@ class MetalShaderPipelineImpl final : public ShaderPipelineImpl, public MetalPip
     explicit MetalShaderPipelineImpl(const std::vector<ShaderStage> &stages)
         : m_handle(nextMetalPipelineHandle()) {
         for (const ShaderStage &stage : stages) {
-            const std::string metalFile = metalShaderFileForStage(stage);
+            const std::string metalFile =
+                detail::preferredMetalShaderPath(metalShaderFileForStage(stage)).string();
             const std::string functionName = metalFunctionNameForStage(stage);
             MTL::Library *library = loadMetalLibrary(metalFile);
             NS::String *nsFunctionName = NS::String::string(functionName.c_str(), NS::UTF8StringEncoding);

@@ -75,6 +75,28 @@ target_include_directories(
     ${stbimage_SOURCE_DIR}
 )
 
+# Build-time GLSL -> Metal source generation for the programs named in
+# src/shaders/generated_metal.json. Declared before any irreden_bundle_assets
+# call in this file; an OpenGL configure fetches and builds none of it.
+if(IRREDEN_GRAPHICS_BACKEND STREQUAL "METAL")
+    include(${PROJECT_SOURCE_DIR}/cmake/ir_fetch_shader_translators.cmake)
+    irreden_fetch_shader_translators()
+    add_executable(
+        ir_glsl_to_msl
+        tools/glsl_to_msl.cpp
+        ${PROJECT_SOURCE_DIR}/engine/ir_args.cpp
+    )
+    target_include_directories(ir_glsl_to_msl PRIVATE ${PROJECT_SOURCE_DIR}/engine/include)
+    target_link_libraries(
+        ir_glsl_to_msl PRIVATE
+        glslang::glslang
+        glslang::SPIRV
+        glslang::glslang-default-resource-limits
+        spirv-cross-msl
+    )
+    irreden_add_generated_metal()
+endif()
+
 if(IR_isDarwin)
     add_executable(
         IRMetalShaderCompile

@@ -5,6 +5,10 @@
 # every dispatchable compute kernel and fails, naming it, on any kernel the
 # registry does not mention by name.
 #
+# A kernel is a hand-written metal/c_*.metal file or a compute program in
+# generated_metal.json: a generated kernel has no Metal file in the tree, and
+# its threadgroup size still comes from the registry.
+#
 # Membership only, not value parity: confirming the registered MTL::Size
 # equals the GLSL twin's local_size needs to resolve the wrapper -> body
 # include chain, which is a materially bigger checker.
@@ -29,12 +33,28 @@ foreach(kernel_file IN LISTS kernel_files)
     list(APPEND kernel_stems "${stem}")
 endforeach()
 
+set(generated_manifest "${PROJECT_ROOT}/engine/render/src/shaders/generated_metal.json")
+if(NOT EXISTS "${generated_manifest}")
+    message(FATAL_ERROR "Metal kernel registry check: ${generated_manifest} not found.")
+endif()
+file(READ "${generated_manifest}" generated_json)
+string(JSON generated_count LENGTH "${generated_json}" programs)
+set(generated_index 0)
+while(generated_index LESS generated_count)
+    string(JSON generated_name GET "${generated_json}" programs ${generated_index} name)
+    if(generated_name MATCHES "^c_")
+        list(APPEND kernel_stems "${generated_name}")
+    endif()
+    math(EXPR generated_index "${generated_index} + 1")
+endwhile()
+list(REMOVE_DUPLICATES kernel_stems)
+
 list(LENGTH kernel_stems kernel_count)
 if(kernel_count EQUAL 0)
     message(FATAL_ERROR
-        "Metal kernel registry check collected 0 kernel file(s) from "
-        "${kernel_dir} -- the glob is mis-scoped. Fix the path rather than "
-        "trusting a clean result with nothing scanned."
+        "Metal kernel registry check collected 0 kernel(s) from "
+        "${kernel_dir} and ${generated_manifest} -- the glob is mis-scoped. "
+        "Fix the path rather than trusting a clean result with nothing scanned."
     )
 endif()
 

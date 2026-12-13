@@ -3,10 +3,10 @@
 #include <irreden/ir_args.hpp>
 #include <irreden/render/metal/metal_runtime.hpp>
 
-#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -20,10 +20,10 @@ std::string canonicalPath(const std::filesystem::path &path) {
 }
 
 std::vector<std::filesystem::path>
-selectTopLevelPrograms(const std::filesystem::path &shaderDir, std::string &message) {
+listMetalFiles(const std::filesystem::path &directory, std::string &message) {
     std::error_code directoryError;
     std::vector<std::filesystem::path> files;
-    for (std::filesystem::directory_iterator it(shaderDir, directoryError), end;
+    for (std::filesystem::directory_iterator it(directory, directoryError), end;
          !directoryError && it != end;
          it.increment(directoryError)) {
         if (it->is_regular_file() && it->path().extension() == ".metal") {
@@ -31,8 +31,27 @@ selectTopLevelPrograms(const std::filesystem::path &shaderDir, std::string &mess
         }
     }
     if (directoryError) {
-        message = "cannot read shader directory '" + shaderDir.string() +
+        message = "cannot read shader directory '" + directory.string() +
                   "': " + directoryError.message();
+        return {};
+    }
+    return files;
+}
+
+struct Program {
+    // Path relative to the shader directory; a generated program's starts with
+    // the generated directory, which is how the output marks it.
+    std::string label_;
+    std::filesystem::path path_;
+};
+
+// Every program the engine can load from `shaderDir`: the hand-written files
+// no other file includes, joined with the generated directory's files. A name
+// present in both is one program, compiled from the path the loader prefers,
+// so a stale hand-written copy left in a build directory is never counted.
+std::vector<Program> selectPrograms(const std::filesystem::path &shaderDir, std::string &message) {
+    const std::vector<std::filesystem::path> files = listMetalFiles(shaderDir, message);
+    if (!message.empty()) {
         return {};
     }
 
@@ -56,13 +75,31 @@ selectTopLevelPrograms(const std::filesystem::path &shaderDir, std::string &mess
         }
     }
 
-    std::vector<std::filesystem::path> programs;
+    std::set<std::string> names;
     for (const std::filesystem::path &path : files) {
         if (!included.contains(canonicalPath(path))) {
-            programs.push_back(path);
+            names.insert(path.filename().string());
         }
     }
-    std::ranges::sort(programs);
+    const std::filesystem::path generatedDir =
+        shaderDir / IRRender::detail::kGeneratedMetalShaderDirectory;
+    if (std::filesystem::is_directory(generatedDir)) {
+        for (const std::filesystem::path &path : listMetalFiles(generatedDir, message)) {
+            names.insert(path.filename().string());
+        }
+        if (!message.empty()) {
+            return {};
+        }
+    }
+
+    std::vector<Program> programs;
+    for (const std::string &name : names) {
+        const std::filesystem::path handWritten = shaderDir / name;
+        std::filesystem::path preferred = IRRender::detail::preferredMetalShaderPath(handWritten);
+        programs.push_back(
+            {preferred.lexically_relative(shaderDir).generic_string(), std::move(preferred)}
+        );
+    }
     return programs;
 }
 
@@ -70,7 +107,8 @@ selectTopLevelPrograms(const std::filesystem::path &shaderDir, std::string &mess
 
 int main(int argc, char **argv) {
     IRArgs::Parser args(
-        "Compile every top-level Metal shader program through the runtime loader.",
+        "Compile every Metal shader program, hand-written or generated, through the runtime "
+        "loader.",
         IRArgs::Common::NONE
     );
     args.string("--shader-dir", "Metal shader directory", "shaders/metal");
@@ -87,8 +125,7 @@ int main(int argc, char **argv) {
 
     const std::filesystem::path shaderDir(args.getString("--shader-dir"));
     std::string selectionError;
-    const std::vector<std::filesystem::path> programs =
-        selectTopLevelPrograms(shaderDir, selectionError);
+    const std::vector<Program> programs = selectPrograms(shaderDir, selectionError);
     if (!selectionError.empty()) {
         std::cerr << "Metal shader compile: " << selectionError << '\n';
         IRRender::setMetalBootstrapDevice(nullptr);
@@ -106,15 +143,15 @@ int main(int argc, char **argv) {
     }
 
     std::size_t passed = 0;
-    for (const std::filesystem::path &program : programs) {
+    for (const Program &program : programs) {
         IRRender::detail::MetalLibraryCompileResult result =
-            IRRender::detail::compileMetalLibrary(program);
+            IRRender::detail::compileMetalLibrary(program.path_);
         if (result.library_ == nullptr) {
-            std::cout << "FAIL " << program.filename().string() << ": " << result.message_ << '\n';
+            std::cout << "FAIL " << program.label_ << ": " << result.message_ << '\n';
             continue;
         }
         ++passed;
-        std::cout << "OK " << program.filename().string() << '\n';
+        std::cout << "OK " << program.label_ << '\n';
         result.library_->release();
     }
     std::cout << "Metal shader compile: " << passed << '/' << programs.size() << '\n';

@@ -32,7 +32,7 @@ Changes without a visual effect need no captures.
 ## Shaders and backend parity
 
 - GLSL is in `engine/render/src/shaders/`, Metal in `metal/`. A shared `ir_*.glsl` has
-  no twin: Metal includes `../ir_X.glsl` after `ir_glsl_dialect.metal`. Register
+  no twin: Metal includes `../ir_X.glsl` after `ir_glsl_dialect.metal`. A program in `generated_metal.json` has no Metal file: the build writes it from the GLSL and the loader prefers `metal/generated/` ([contract](../../docs/design/single-source-shaders.md#generated-metal-source)). Register
   paths in `render/shader_names.hpp`; [naming](../../docs/agents/CODE-CONVENTIONS.md#naming).
 - A shader fragment may self-include only a macro-free prerequisite.
   Macro-parameterized fragments remain in each wrapper's explicit ordered
@@ -46,7 +46,7 @@ Changes without a visual effect need no captures.
 
 ### Metal compute kernel threadgroup registry
 
-- Every dispatchable `c_*.metal` kernel, excluding `*_body.metal` fragments,
+- Every dispatchable `c_*.metal` kernel, excluding `*_body.metal` fragments, and every generated compute program
   needs its real threadgroup size in `threadgroupSizeForFunctionName`.
   `functionUsesImageAtomicScratch` must exactly match kernels whose resolved
   source declares an atomic parameter at `kMetalImageAtomicScratchSlot`.
