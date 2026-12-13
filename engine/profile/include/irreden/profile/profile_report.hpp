@@ -225,7 +225,9 @@ struct FrameStartPacingSample {
 /// times are then meaningless. `startToSubmitMs_` is the frame's CPU time, from
 /// the start of its loop iteration to its last commit; `submitToEndMs_` its GPU
 /// time. `framesInFlight_` is the submitted frames still unfinished when this
-/// frame started its CPU work.
+/// frame started its CPU work. `drawableWaitMs_` is the frame's presentation
+/// drawable acquisition, inside `startToSubmitMs_`; it is recorded whether or
+/// not the frame ended and is meaningless when `drawableWaited_` is false.
 struct InputLatencyFrame {
     float inputToEndMs_ = 0.0f;
     float cursorToEndMs_ = 0.0f;
@@ -237,8 +239,10 @@ struct InputLatencyFrame {
     std::optional<FrameStartPacingSample> pacing_;
     /// From the end event to the CPU learning of it.
     float endObservedLagMs_ = 0.0f;
+    float drawableWaitMs_ = 0.0f;
     uint32_t framesInFlight_ = 0;
     bool ended_ = false;
+    bool drawableWaited_ = false;
 };
 
 /// The input latency probe's run. `frames_` runs parallel to the report's

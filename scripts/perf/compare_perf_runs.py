@@ -92,6 +92,9 @@ INPUT_LATENCY_STEADY_RE = re.compile(
 INPUT_LATENCY_METRIC_RE = re.compile(
     r"^(\w+)_ms: mean=(-?[\d.]+) p99=(-?[\d.]+) max=(-?[\d.]+)$"
 )
+INPUT_LATENCY_DRAWABLE_SAMPLES_RE = re.compile(
+    r"^Presented drawable wait samples: (\d+) cpu_work_samples=(\d+)$"
+)
 INPUT_LATENCY_IN_FLIGHT_RE = re.compile(
     r"^Frames in flight at frame start: (?:max=(\d+)|not measured)$"
 )
@@ -310,11 +313,17 @@ class InputLatency:
     `end_event` INPUT_LATENCY_NOT_MEASURED and nothing else: every other field
     stays None or empty, never zero. `metrics` is keyed by the row name without
     its `_ms` suffix (input_to_present, cursor_to_present,
-    frame_start_to_submit, submit_to_present). `series` holds input_to_present
-    per recorded frame, None for a frame whose end never arrived."""
+    frame_start_to_submit, submit_to_present, and on a presented run
+    presented_drawable_wait and frame_cpu_work). A run that acquired no
+    drawable (OFFSCREEN, or a report older than those rows) has neither key
+    and None sample counts, never a zero reading. `series` holds
+    input_to_present per recorded frame, None for a frame whose end never
+    arrived."""
     end_event: str
     steady_frames: Optional[int] = None
     samples: Optional[int] = None
+    drawable_wait_samples: Optional[int] = None
+    cpu_work_samples: Optional[int] = None
     metrics: Dict[str, LatencyMetric] = field(default_factory=dict)
     max_frames_in_flight: Optional[int] = None
     observed_lag_mean_ms: Optional[float] = None
@@ -594,6 +603,11 @@ def parse_report(path: Path, cell_id: str) -> CellReport:
                 latency.metrics[m.group(1)] = LatencyMetric(
                     *(float(m.group(i)) for i in range(2, 5))
                 )
+                continue
+            m = INPUT_LATENCY_DRAWABLE_SAMPLES_RE.match(s)
+            if m:
+                latency.drawable_wait_samples, latency.cpu_work_samples = (
+                    int(m.group(1)), int(m.group(2)))
                 continue
             m = INPUT_LATENCY_IN_FLIGHT_RE.match(s)
             if m:

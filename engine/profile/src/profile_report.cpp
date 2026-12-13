@@ -217,6 +217,8 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
     std::vector<float> cpu;
     std::vector<float> submit;
     std::vector<float> observedLag;
+    std::vector<float> drawableWait;
+    std::vector<float> cpuWork;
     uint32_t maxInFlight = 0;
     size_t overlappingFrames = 0;
     for (size_t i = warmup; i < last; ++i) {
@@ -238,6 +240,9 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
         }
         maxInFlight = std::max(maxInFlight, frame.framesInFlight_);
         overlappingFrames += frame.framesInFlight_ > 0;
+        if (frame.drawableWaited_) {
+            drawableWait.push_back(frame.drawableWaitMs_);
+        }
         if (!frame.ended_)
             continue;
         input.push_back(frame.inputToEndMs_);
@@ -245,6 +250,9 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
         cpu.push_back(frame.startToSubmitMs_);
         submit.push_back(frame.submitToEndMs_);
         observedLag.push_back(frame.endObservedLagMs_);
+        if (frame.drawableWaited_) {
+            cpuWork.push_back(std::max(frame.startToSubmitMs_ - frame.drawableWaitMs_, 0.0f));
+        }
     }
     std::fprintf(
         f,
@@ -281,6 +289,24 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
     );
     writeLatencyRow(f, "frame_start_to_submit_ms", cpu);
     writeLatencyRow(f, "submit_to_present_ms", submit);
+    // A frame with no drawable acquisition (OFFSCREEN) contributes no sample;
+    // a run without any writes no drawable rows rather than a zero reading.
+    if (!drawableWait.empty()) {
+        std::fprintf(
+            f,
+            "presented_drawable_wait is the frame's drawable acquisition, inside "
+            "frame_start_to_submit;\n"
+            "frame_cpu_work is frame_start_to_submit with that wait removed.\n"
+        );
+        writeLatencyRow(f, "presented_drawable_wait_ms", drawableWait);
+        writeLatencyRow(f, "frame_cpu_work_ms", cpuWork);
+        std::fprintf(
+            f,
+            "Presented drawable wait samples: %zu cpu_work_samples=%zu\n",
+            drawableWait.size(),
+            cpuWork.size()
+        );
+    }
     std::fprintf(f, "Frames in flight at frame start: max=%u\n", maxInFlight);
     std::fprintf(
         f,

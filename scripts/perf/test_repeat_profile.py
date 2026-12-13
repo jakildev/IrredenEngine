@@ -580,6 +580,17 @@ class InputLatencySummaryTest(SummaryRun, unittest.TestCase):
         self.assertIn("| run-1 | gpu-complete | 90 / 90 | 0 | 0.0005 |", text)
         self.assertIn("| run-2 | not measured | n/a | not measured | n/a |", text)
 
+    def test_drawable_wait_is_listed_only_when_every_run_measured_it(self):
+        presented = [self.row("run-1", 9.0), self.row("run-2", 11.0)]
+        for row, wait in zip(presented, (1.0, 2.0)):
+            row.input_latency.metrics["presented_drawable_wait"] = LatencyMetric(
+                wait, wait + 1, wait + 2)
+        metrics = input_latency_metrics(presented)
+        self.assertEqual(metrics["presented_drawable_wait mean"], [1.0, 2.0])
+        self.assertEqual(metrics["presented_drawable_wait p99"], [2.0, 3.0])
+        mixed = [presented[0], self.row("offscreen", 10.0)]
+        self.assertNotIn("presented_drawable_wait mean", input_latency_metrics(mixed))
+
     def test_reports_without_the_section_add_nothing(self):
         self.assertEqual(input_latency_lines([CellReport(cell_id="old")]), [])
         self.assertEqual(input_latency_metrics([CellReport(cell_id="old")]), {})

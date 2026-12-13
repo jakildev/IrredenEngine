@@ -736,6 +736,7 @@ void World::render() {
     }
     IRRender::device()->setPresentingFrame(frameId);
     m_renderer.beginFrame();
+    m_inputLatency.recordDrawableWait(IRRender::device()->drawableWaitSeconds());
     m_renderer.renderFrame();
     IRPrefab::Static::drain();
     m_videoManager.render();

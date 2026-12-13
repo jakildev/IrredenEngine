@@ -291,6 +291,7 @@ TEST_F(MetalFrameOverlapTest, MissingDrawableKeepsCopiesOrderedAndQueueBounded) 
         device_->prepareCpuFrame(true);
         device_->beginFrame();
         EXPECT_EQ(metalDrawable(), nullptr);
+        EXPECT_FALSE(device_->drawableWaitSeconds().has_value());
         EXPECT_NE(metalCommandBuffer(), nullptr);
         device_->copyBufferSubData(&source, 0, &snapshot, 0, sizeof(bytes));
         device_->setPresentingFrame(frame + 1);
