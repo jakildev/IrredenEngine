@@ -86,13 +86,13 @@ target-bound; each launch carries one `merge:<repo>:<N>` item.
 
 ## Pane health — dispatch preflight and fleet-up self-heal
 
-Before taking a target claim, the dispatcher verifies that each existing pane
-path resolves as its own registered Git worktree. A broken registration is
-skipped, logged once, and recorded at
-`~/.fleet/alerts/dispatch-pane-<worktree>` until the pane becomes healthy.
-`fleet-dispatch-wrap` repeats the check before any wrapper-side state is
-written or a role starts; its one-shot backstop is
-`~/.fleet/alerts/dispatch-wrap-<worktree>` and releases an assigned target.
+Before taking a target claim, the dispatcher skips (logging once) a pane whose
+path is not its own registered Git worktree, alert `~/.fleet/alerts/dispatch-pane-<worktree>`
+until healthy, and a pane the clean-pane gate refused 3 launches running (each
+refusal hands its target back uncharged), alert `dispatch-pane-refused-<worktree>`:
+fix it, delete `~/.fleet/state/pane-refusals/<worktree>`, and a gate pass clears it.
+`fleet-dispatch-wrap` re-checks registration before writing state or starting a
+role; its one-shot backstop `~/.fleet/alerts/dispatch-wrap-<worktree>` releases the target.
 
 On the next `fleet-up`, an existing pane whose `.git` file names a missing
 admin directory under the same clone is registered again in place. The repair

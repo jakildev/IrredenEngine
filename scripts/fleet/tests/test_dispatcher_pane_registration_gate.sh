@@ -79,6 +79,7 @@ case "$sub" in
     send-keys)
         printf '%s\n' "$*" >> "$SEND_LOG"
         [[ "$*" == *"-X cancel"* ]] && : > "$MODE_CANCEL_LOG"
+        [[ -n "${STUB_RM_ON_SEND:-}" ]] && rm -f "$STUB_RM_ON_SEND"
         : > "$TRIGGER"
         ;;
 esac
@@ -161,5 +162,50 @@ assert_eq "$(<"$CLAIM_LOG")" "" "persistent copy modes perform no claim operatio
 assert_contains "$out" "tmux mode persisted after cancel" "persistent copy mode is logged"
 [[ -f "$FLEET_ALERTS_DIR/dispatch-pane-mode-pool-broken" ]] \
     && ok "persistent copy mode writes an operator alert" || bad "persistent copy mode alert missing"
+
+# A pane the completion fold parked after repeated clean-pane refusals: its
+# count file at the limit is the skip, rewritten into a dispatch-pane-refused
+# alert on every skipped tick.
+REFUSALS="$FLEET_STATE_DIR/pane-refusals/pool-broken"
+REFUSED_ALERT="$FLEET_ALERTS_DIR/dispatch-pane-refused-pool-broken"
+mkdir -p "${REFUSALS%/*}"
+
+echo "T7: a refusal-parked pane takes no claim while the healthy pane dispatches"
+: > "$SEND_LOG"; : > "$CLAIM_LOG"
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json "$REFUSED_ALERT"
+printf '3\n2026-12-11T05:45:00Z\ncould not reset to claude/pool-broken-scratch\nnothing dirty\n' > "$REFUSALS"
+# The stub drops the alert when the healthy pane launches, after the first
+# tick's skip wrote it: only the second tick's skip can put it back.
+out=$(STUB_RM_ON_SEND="$REFUSED_ALERT" tick)
+assert_absent "$(<"$SEND_LOG")" "-t %1" "parked pane receives no send-keys"
+assert_contains "$(<"$SEND_LOG")" "-t %2" "healthy pane is dispatched"
+assert_absent "$(<"$CLAIM_LOG")" "pool-broken" "no claim operation for the parked pane"
+skip_count=$(printf '%s\n' "$out" | grep -cF 'skipping pane %1 (pool-broken): 3 consecutive clean-pane refusals' || true)
+assert_eq "$skip_count" "1" "two in-process ticks log the skip once"
+[[ -f "$REFUSED_ALERT" ]] && ok "the second skipped tick rewrites the alert" || bad "alert not rewritten on the second tick"
+assert_absent "$out" "no fresh dispatch" "the refusal skip suppresses generic retry spam"
+
+echo "T8: the alert is on the dispatch-pane-* operator surface"
+[[ -f "$REFUSED_ALERT" && ! -L "$REFUSED_ALERT" ]] && ok "alert is a regular file" || bad "alert is not a regular file"
+case "${REFUSED_ALERT##*/}" in
+    dispatch-pane-*) ok "alert carries the dispatch-pane- prefix" ;;
+    *) bad "alert name: ${REFUSED_ALERT##*/}" ;;
+esac
+alert=$(cat "$REFUSED_ALERT" 2>/dev/null || true)
+assert_eq "$(printf '%s\n' "$alert" | wc -l | tr -d ' ')" "1" "alert is one line"
+for field in "pane=pool-broken" "path=$BROKEN" "error=could not reset to claude/pool-broken-scratch" \
+             "refusals=3" "since=2026-12-11T05:45:00Z" "salvage=nothing dirty" "remedy=fix the worktree, then rm $REFUSALS"; do
+    assert_contains "$alert" "$field" "alert carries $field"
+done
+
+echo "T9: the operator remedy re-enables the pane; a registration pass leaves the alert standing"
+: > "$SEND_LOG"
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json "$REFUSALS"
+tick >/dev/null
+assert_contains "$(<"$SEND_LOG")" "-t %1" "pane dispatches once its count file is gone"
+[[ -f "$REFUSED_ALERT" ]] && ok "registration all-clear leaves the refusal alert standing" \
+    || bad "the refusal alert was cleared without a passed launch"
+[[ ! -e "$FLEET_ALERTS_DIR/dispatch-pane-pool-broken" ]] \
+    && ok "the registration alert is cleared as before" || bad "registration alert survived"
 
 summarize "dispatcher pane registration gate"

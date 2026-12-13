@@ -400,11 +400,20 @@ fi
 # stack target's number is the one `fleet-claim claim` just auto-wrote, and
 # the dirt under it is a prior lane's.
 #
-# When cleanliness cannot be established the wrapper exits before the
-# provider launch with the pre-claim standing: the dispatcher's completion
-# fold reads the target as abandoned, releases it, and salvages the pane
-# (fleet-dispatcher handle_abandoned_target).
+# The gate's outcome goes to launch-gate/<worktree> as
+# `<refused|passed> <wrapper_pid> <epoch> [<reason>]`, written only by a gate
+# that ran: `passed` once it succeeds, `refused` when cleanliness cannot be
+# established, before exiting ahead of the provider launch with the pre-claim
+# standing. The dispatcher's completion fold reads a refusal as a pane event,
+# not a target outcome — it hands the target back, salvages the pane, and
+# parks a pane that keeps refusing (fleet-dispatcher handle_refused_dispatch).
+_launch_gate_write() {
+    mkdir -p "$STATE_DIR/launch-gate" 2>/dev/null || true
+    printf '%s %s %s%s\n' "$1" "$$" "$(date +%s)" "${2:+ $2}" \
+        > "$STATE_DIR/launch-gate/$worktree_name" 2>/dev/null || true
+}
 _clean_pane_fail() {
+    _launch_gate_write refused "$1"
     echo "fleet-dispatch-wrap: $1 — $worktree_name is not clean; not launching $ROLE" >&2
     exit 1
 }
@@ -473,10 +482,11 @@ print("%s\t%s" % (d.get("task_id", ""), d.get("branch", "")))' "$_clean_pane_res
             unset _clean_scratch_branch _leftover_patch _leftovers_dir
         fi
         unset _tracked_dirty
+        _launch_gate_write passed
     fi
     unset _clean_pane_exempt _clean_pane_resv_file
 fi
-unset -f _clean_pane_fail
+unset -f _clean_pane_fail _launch_gate_write
 
 # A resume reloads the prior session and discards this dispatch's fresh config
 # — including the dispatch target. Release the pre-claim now, under the same

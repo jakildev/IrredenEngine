@@ -626,4 +626,127 @@ assert_contains "$out" "dispatch for worker on %1 completed (pane returned to sh
 rm -f "$RL_DIR/pane-1.ts"
 issue ''
 
+# --- Clean-pane refusals -----------------------------------------------------------
+# The wrap writes launch-gate/<worktree> = `<refused|passed> <pid> <epoch>
+# [<reason>]` only from a gate that ran. A fresh `refused` is a pane event:
+# the grant goes back, the claim is released, the pane is salvaged and its
+# consecutive refusals counted; at the limit the pane is parked behind a
+# standing alert, which only a fresh `passed` clears.
+export FLEET_ALERTS_DIR="$TMPROOT/alerts"
+GATE_DIR="$FLEET_STATE_DIR/launch-gate"; mkdir -p "$GATE_DIR"
+REFUSALS="$FLEET_STATE_DIR/pane-refusals/pool-3"
+ALERT="$FLEET_ALERTS_DIR/dispatch-pane-refused-pool-3"
+WPID=4242
+FRESH=$(( DISPATCHED + 5 ))
+gate() { printf '%s %s %s%s\n' "$1" "$2" "$3" "${4:+ $4}" > "$GATE_DIR/pool-3"; }  # verdict pid epoch [reason]
+record_pane() {  # a target-less record naming the pane's worktree; $1 = wrapper pid
+    printf '{"role":"worker","pane":"%%1","class":"opus","dispatched_at":"x","dispatched_epoch":%s,"wrapper_pid":%s,"claim_marker":1,"agent":"pool-3"}\n' \
+        "$DISPATCHED" "${1:-$WPID}" > "$FLEET_STATE_DIR/dispatch/pane-1.json"
+}
+refuse() { record_pane; gate refused "$WPID" "$FRESH" "$1"; complete; }  # $1 = reason
+
+echo "T19: a refused launch hands the grant back, releases the claim, and is not an abandon"
+issue "$CLAIM"                                   # label standing: the contract would say abandoned
+printf '3' > "$COUNTS_DIR/task-engine-42"
+rm -f "$FLEET_STATE_DIR/abandoned/task-engine-42" "$STREAK" "$FLEET_STATE_DIR/handoff/task-engine-42.md" \
+    "$FLEET_STATE_DIR/triggers/worker" "$FLEET_STATE_DIR"/salvage/refused-pool-3-*.patch
+printf '{"session":"abc"}\n' > "$FLEET_SESSIONS_DIR/pool-3.session.json"
+printf 'stray\n' > "$WT/tracked.txt"
+record 1 task:engine:42 "$WPID"; : > "$CLAIM_LOG"
+gate refused "$WPID" "$FRESH" "could not reset to claude/pool-3-scratch"
+out=$(complete)
+assert_contains "$out" "target=task:engine:42, verdict=refused" "verdict=refused logged"
+assert_contains "$out" "launch refused on pool-3 (could not reset to claude/pool-3-scratch)" "the wrapper's reason logged"
+assert_absent "$out" "outcome=" "neither productive nor empty"
+assert_absent "$out" "abandoned" "never read through the contract as abandoned"
+assert_eq "$(cat "$GH_LOG")" "" "the contract's gh reads are skipped"
+assert_eq "$(cat "$CLAIM_LOG")" "release 42" "claim released for another pane"
+assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "2" "the pre-launch grant is handed back (3 -> 2)"
+[[ ! -f "$FLEET_STATE_DIR/abandoned/task-engine-42" ]] && ok "abandon ledger untouched" || bad "abandon ledger bumped"
+[[ ! -f "$STREAK" ]] && ok "empty-exit streak untouched" || bad "empty-exit streak bumped by a pane refusal"
+[[ ! -f "$FLEET_STATE_DIR/handoff/task-engine-42.md" ]] && ok "no target handoff" || bad "a target handoff was written"
+[[ ! -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "sidecar cleared" || bad "sidecar left"
+[[ -f "$FLEET_STATE_DIR/triggers/worker" ]] && ok "role trigger re-armed" || bad "role trigger not re-armed"
+[[ ! -e "$GATE_DIR/pool-3" ]] && ok "gate verdict consumed" || bad "gate verdict left"
+patch=$(ls "$FLEET_STATE_DIR"/salvage/refused-pool-3-engine-*.patch 2>/dev/null | head -n 1 || true)
+[[ -n "$patch" ]] && grep -q '^+stray$' "$patch" && ok "the pane is salvaged to a patch" || bad "salvage patch missing: ${patch:-none}"
+assert_eq "$(git -C "$WT" status --porcelain | tr -d '\r')" "" "worktree reset clean after salvage"
+assert_eq "$(sed -n 1p "$REFUSALS")" "1" "one refusal counted against the pane"
+[[ ! -e "$ALERT" ]] && ok "no alert below the limit" || bad "alert written at refusal 1"
+
+echo "T20: a lone grant is removed; refusal 2 still writes no alert"
+printf '1' > "$COUNTS_DIR/task-engine-42"
+record 1 task:engine:42 "$WPID"; : > "$CLAIM_LOG"
+gate refused "$WPID" "$FRESH" "git status failed"
+out=$(complete)
+[[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "count 1 -> file removed" || bad "dispatch counter left at $(cat "$COUNTS_DIR/task-engine-42")"
+assert_eq "$(sed -n 1p "$REFUSALS")" "2" "a changed reason does not reset the count"
+[[ ! -e "$ALERT" ]] && ok "no alert at refusal 2" || bad "alert written at refusal 2"
+
+echo "T21: a stale or foreign-pid refusal is not this dispatch's verdict"
+for row in "stale|$WPID|$(( DISPATCHED - 60 ))" "foreign pid|4243|$FRESH"; do
+    IFS='|' read -r what pid epoch <<< "$row"
+    printf '3' > "$COUNTS_DIR/task-engine-42"
+    record 1 task:engine:42 "$WPID"; : > "$CLAIM_LOG"
+    gate refused "$pid" "$epoch" "git status failed"
+    out=$(complete)
+    assert_contains "$out" "verdict=abandoned" "$what: the contract runs (label standing -> abandoned)"
+    assert_absent "$out" "verdict=refused" "$what: not folded as a refusal"
+    [[ ! -e "$GATE_DIR/pool-3" ]] && ok "$what: verdict consumed anyway" || bad "$what: verdict left"
+    assert_eq "$(sed -n 1p "$REFUSALS")" "2" "$what: the pane count is untouched"
+    rm -f "$FLEET_STATE_DIR/abandoned/task-engine-42" "$FLEET_STATE_DIR/handoff/task-engine-42.md"
+done
+issue ''
+
+echo "T22: refusal N parks the pane behind one loud line and a standing alert"
+rm -f "$STREAK"
+out=$(refuse "tracked modifications survived the reset")
+assert_contains "$out" "dispatch for worker on %1 completed (pane returned to shell, verdict=refused)" \
+    "a target-less refusal folds as refused"
+assert_eq "$(sed -n 1p "$REFUSALS")" "3" "refusal 3 counted"
+assert_contains "$out" "PANE PARKED: pool-3 refused 3 consecutive launches" "loud line at the limit"
+alert=$(cat "$ALERT" 2>/dev/null || true)
+assert_contains "$alert" "pane=pool-3" "alert names the pane"
+assert_contains "$alert" "error=tracked modifications survived the reset" "alert carries the latest reason"
+assert_contains "$alert" "refusals=3" "alert carries the count"
+assert_contains "$alert" "remedy=fix the worktree, then rm $REFUSALS" "alert names the count file to delete"
+assert_eq "$(wc -l < "$ALERT" | tr -d ' ')" "1" "alert is one line"
+[[ ! -f "$STREAK" ]] && ok "empty-exit streak untouched" || bad "empty-exit streak bumped"
+out=$(refuse "git status failed")
+assert_absent "$out" "PANE PARKED" "a later refusal logs no second loud line"
+assert_contains "$(cat "$ALERT")" "refusals=4" "the alert is rewritten"
+
+echo "T23: a completion without a fresh passed verdict leaves the park standing"
+for row in "no verdict||" "stale passed|$WPID|$(( DISPATCHED - 60 ))" "foreign-pid passed|4243|$FRESH"; do
+    IFS='|' read -r what pid epoch <<< "$row"
+    record_pane
+    [[ -n "$pid" ]] && gate passed "$pid" "$epoch"
+    complete >/dev/null
+    assert_eq "$(sed -n 1p "$REFUSALS" 2>/dev/null)" "4" "$what: count stands"
+    [[ -f "$ALERT" ]] && ok "$what: alert stands" || bad "$what: alert cleared"
+done
+rm -f "$STREAK"
+
+echo "T24: a fresh passed verdict clears the count and the alert"
+record_pane; gate passed "$WPID" "$FRESH"
+complete >/dev/null
+[[ ! -e "$REFUSALS" && ! -e "$ALERT" ]] && ok "count and alert cleared" || bad "count or alert survived a passed launch"
+[[ ! -e "$GATE_DIR/pool-3" ]] && ok "passed verdict consumed" || bad "passed verdict left"
+
+echo "T25: a usage wall after a passed gate is quota, and still clears the park"
+refuse "git status failed" >/dev/null; refuse "git status failed" >/dev/null; refuse "git status failed" >/dev/null
+[[ -f "$ALERT" ]] && ok "fixture: the pane is parked" || bad "fixture: no alert after three refusals"
+record_pane; gate passed "$WPID" "$FRESH"; quota_marker 1
+out=$(complete)
+assert_contains "$out" "verdict=quota" "the wall is the verdict"
+[[ ! -e "$REFUSALS" && ! -e "$ALERT" ]] && ok "count and alert cleared" || bad "count or alert survived"
+rm -f "$RL_DIR/pane-1.ts"
+
+echo "T26: a usage wall outranks a refused verdict"
+record_pane; gate refused "$WPID" "$FRESH" "git status failed"; quota_marker 1
+out=$(complete)
+assert_contains "$out" "verdict=quota" "the wall is the verdict"
+[[ ! -e "$REFUSALS" ]] && ok "no refusal counted" || bad "a refusal was counted under a usage wall"
+rm -f "$RL_DIR/pane-1.ts"
+
 summarize "fleet-dispatcher completion-contract tests"
