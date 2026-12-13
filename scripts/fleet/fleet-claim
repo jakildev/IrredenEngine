@@ -1563,7 +1563,7 @@ body = base64.b64decode(sys.stdin.buffer.read(), validate=True).decode("utf-8")
 hosts = host_field_keys(body)
 if len(hosts) == 1:
     print(hosts[0])
-' "$script_dir/fleet-claim" 2>/dev/null) || {
+' "$script_dir/fleet-claim" 2>/dev/null | tr -d '\r') || {
             parse_status=$?
             echo "fleet-claim: refuse #${issue_num} — could not parse the PR host field" >&2
             return "$parse_status"
