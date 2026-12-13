@@ -23,6 +23,7 @@
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
@@ -449,16 +450,15 @@ void initSystems() {
              IRComponents::WidgetKind::DROPDOWN}
         )
     );
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
-    );
     if (IRWidgetsDemo::g_nativeText) {
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
+        renderPipeline.splice(
+            renderPipeline.end(),
+            IRPrefab::Pipeline::present(
+                {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}}
+            )
+        );
+    } else {
+        renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
     }
 
     if (IRWidgetsDemo::g_autoWarmupFrames > 0) {

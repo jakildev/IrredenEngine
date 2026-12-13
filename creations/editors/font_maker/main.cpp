@@ -7,6 +7,7 @@
 #include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
@@ -982,11 +983,11 @@ void initSystems(int warmupFrames) {
         {
             IRSystem::System<IRSystem::PERF_HUD>::create(),
             IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
         }
+    );
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
     );
     if (warmupFrames > 0) {
         const std::span<const IRVideo::GuiTestShot> shots = sessionShots();

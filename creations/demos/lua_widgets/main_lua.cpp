@@ -13,6 +13,7 @@
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_sync_viewport_subjects.hpp>
 #include <irreden/render/systems/system_viewport_to_framebuffer.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
@@ -147,14 +148,16 @@ void initSystems() {
         IRSystem::System<IRSystem::WIDGET_RENDER_HINTS>::create()
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.insert(
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::VIEWPORT_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
+        IRPrefab::Pipeline::present(
+            {.omit_ = {IRSystem::FRAMEBUFFER_TO_SCREEN, IRSystem::GUI_CANVAS_TO_SCREEN}}
+        )
+    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::VIEWPORT_TO_FRAMEBUFFER>());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present({.omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER}})
     );
     IRLuaWidgets::appendGuiTestSystem(
         renderPipeline,
