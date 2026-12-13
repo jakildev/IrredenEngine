@@ -23,7 +23,9 @@ std::string writeAndRead(const IRProfile::ProfileReport &report) {
     const auto path = std::filesystem::temp_directory_path() / ("ir_profile_report_" + test) /
                       "profile_report.txt";
     IRProfile::writeProfileReport(report, path.string().c_str());
-    const std::string text = IRUtility::readFileAsString(path.string());
+    std::string text = IRUtility::readFile(path).value_or(std::string{});
+    // The byte reader preserves Windows CRLF, while the assertions expect logical lines.
+    std::erase(text, '\r');
     std::filesystem::remove_all(path.parent_path());
     return text;
 }

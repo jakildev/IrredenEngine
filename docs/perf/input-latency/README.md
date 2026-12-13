@@ -241,6 +241,11 @@ leaving **0.045 ms of headroom**. GPU timestamps confirmed that the CPU began
 work before the preceding frame finished in at least 93.75% of steady frames
 in each run. [Scheduling and admission design](../../design/metal-frame-overlap.md)
 
+The [30 run reports, summaries and manifests](opengl/frame-start-pacing/)
+are grouped by round, scene and arm. The manifests retain the binary,
+shader and runtime script fingerprints and identify the checkout as
+`<worktree>`.
+
 ### Setup and reproduction
 
 The thirty runs used one Release `IRPerfGrid` binary, based on `69e1af6e2`
@@ -318,10 +323,13 @@ only to the uncertain count.
 Pacing was active at all 224 steady million starts in every paced run.
 The serialized and unpaced arms recorded zero pacing delay and zero input
 hold. The serialized arm showed zero overlap by both measures. All thirty
-runs reported 300 presented submissions for 300 rendered frames and a
-mid-frame drain counter of zero. The focused fence tests distinguish
-nonblocking availability checks from admission waits. The million scene had 224/224 steady latency readings when serialized and
-223/224 at bound one. The CPU-bound scene had 225/225 and 224/225
+runs reported 300 presented submissions for 300 rendered frames. The
+focused fence tests distinguish nonblocking availability checks from
+admission waits.
+
+Of the 224 recorded steady CPU starts on the million scene, 224 had
+matching GPU completions when serialized and 223 at bound one. Of the
+225 recorded starts on the CPU-bound scene, 225 and 224 had completions,
 respectively. At bound one the last submission can still be in flight at
 shutdown.
 
