@@ -1,8 +1,7 @@
 # VALIDATION.md — what proves a change
 
-The index of every validator the repo runs. Issue and plan acceptance criteria
-name validators here or on an area page and the required reading; PR acceptance
-evidence records each run. A criterion without a validator is not done.
+Index of repository validators. Acceptance criteria name one here or on an area
+page; PR evidence records each run. A criterion without one is not done.
 
 Cross-cutting validators, which most tasks run:
 
@@ -11,10 +10,10 @@ Cross-cutting validators, which most tasks run:
 | Build | the touched target compiles on this host's preset | `fleet-build --target <target>` (`ir-build` canonical; see BUILD.md) | perf-gate.yml builds the perf demos |
 | Unit tests | engine behaviour under `test/`, `LuaIntrinsicParity` (codegen/EVAL) | `ctest --test-dir build -R <pattern>` after building `IrredenEngineTest` | engine-tests.yml (`ctest --preset linux-default-tests`) on engine, creations, test, tools and cmake changes |
 | Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` | CI builds it; runs are authoring-time |
-| Whitespace | no whitespace error on a line the PR adds | `git diff --check origin/<base>...HEAD` | whitespace.yml on every pull request; a required check |
-| No plan files | no committed plan files or PR screenshot files | none local | no-plan-files.yml on every pull request; a required check |
+| Whitespace | no added-line whitespace errors | `git diff --check origin/<base>...HEAD` | required whitespace.yml |
+| No plan files | no committed plans or PR screenshots | none | required no-plan-files.yml |
 | Fleet tool tests | fleet scripts/workflows and shell-suite reachability, hermetically | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` | fleet-tests.yml on `scripts/**` and `test/**/*_test.sh` |
-| Positive control | a new fleet suite would have failed before its fix | `fleet-positive-control <test-file> <pre-fix-ref>` | none (authoring-time) |
+| Positive control | a new fleet suite fails before its fix | `fleet-positive-control <test-file> <pre-fix-ref>` | authoring-time |
 | Fleet-test subjects | every out-of-tree file a fleet suite tests is registered in `OUT_OF_TREE_SUBJECTS` and in both `fleet-tests.yml` `paths:` blocks | `python3 scripts/fleet/fleet_test_subjects.py` | fleet-tests.yml |
 | Header conventions | globals/namespaces, Metal/GLSL registries, resolved `<irreden/...>` includes, standalone prefab headers | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake`; `fleet-build --target prefab-header-compile` | header-checks.yml; engine-tests.yml |
 | Include layering | module edges, orphan engine headers, private includes | `python3 scripts/lint_include_layering.py [--against <ref>]` | include-layering.yml |
