@@ -102,6 +102,7 @@ struct HoveredEntityIdLayout {
     std::uint32_t scatterOwner_{0u};
 };
 static_assert(sizeof(HoveredEntityIdLayout) == 32);
+static_assert(offsetof(HoveredEntityIdLayout, scatterDepth_) == 24);
 static_assert(offsetof(HoveredEntityIdLayout, scatterEntityId_) == 16);
 
 enum class TrixelSampleLayout : int { RECTANGULAR = 0, LOCAL_TRIANGLES = 1, SOURCE_FACES = 2 };

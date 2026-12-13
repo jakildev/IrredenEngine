@@ -23,6 +23,10 @@ float scatterEdgeTieDepth(float depth, vec2 depthSlope, vec2 quadParam) {
     return any(recedingEdge) ? depth + kScatterCellTieBand : depth;
 }
 
+float scatterFragmentDepth(float depth, vec2 depthSlope, vec2 quadParam, float cellTieOffset) {
+    return scatterFinalDepth(scatterEdgeTieDepth(depth, depthSlope, quadParam), cellTieOffset);
+}
+
 // The window depth a face rasterizes at, the same on all four corners: no
 // greater than the depth any of its fragments writes, so the fragment stage
 // can declare gl_FragDepth depth_greater and the rasterizer may reject an

@@ -31,9 +31,13 @@ The render system retains the newest submitted frame's id, draw order, frame-dat
 and canvas resource identities. After INPUT and before UPDATE, a queued query prepares a GPU
 command stream without acquiring the next drawable, clears one compact destination record and
 replays those draws in query mode. Query mode discards every fragment except the event cursor
-pixel, runs the same gather rule, and discards the colour output. The rotating attachment resolve
-uses the same cursor pixel before and after the gather replay. Depth testing and depth writes are
-disabled, so the presented framebuffer is not changed.
+pixel, runs the same gather rule, and discards the colour output. During rotation, it also
+replays the retained compacted scatter faces with their original placement and fragment depth
+rule. The replay reduces the nearest scatter depth into one word of the compact record at the
+event pixel. The existing rotating owner attachment supplies that pixel's entity id. A gather
+in front of the scatter occludes it even where the hover highlight wrote zero to the presented
+depth attachment. Comparison uses the framebuffer's D24 precision on OpenGL and float depth on
+Metal. Scatter drew first and keeps a depth tie. Replay discards colour and disables depth writes.
 
 With serialized frames, the retained source frame is already finished and presented. With frame
 overlap, it may still be executing when INPUT queues the query. Queue order places the query after

@@ -98,7 +98,7 @@ template <> struct System<ENTITY_HOVER_DETECT> {
                 deferredLeftPressed_ = deferredLeftPressed_ || leftPressedThisTick;
                 deferredRightPressed_ = deferredRightPressed_ || rightPressedThisTick;
             } else {
-                if (++queryLogThrottleCounter_ % 600 == 0) {
+                if (++queryLogThrottleCounter_ % 600 == 1) {
                     IRE_LOG_INFO(
                         "EVENT-CURSOR-PICK frame={} pixel={},{} delay_ms={:.3f}",
                         queried.frameId_,
@@ -157,7 +157,7 @@ template <> struct System<ENTITY_HOVER_DETECT> {
         );
 
         const IRRender::MouseTrixelPick trixelPick = IRRender::getMouseTrixelPick();
-        const bool hasLeftClickTarget = guiHovered != IREntity::kNullEntity ||
+        const bool hasLeftClickTarget = trixelPick.stale_ || guiHovered != IREntity::kNullEntity ||
                                         bestPick.entity_ != IREntity::kNullEntity ||
                                         trixelPick.entity_ != IREntity::kNullEntity;
         const bool leftPressedNow =

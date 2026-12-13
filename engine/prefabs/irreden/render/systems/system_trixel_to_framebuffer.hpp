@@ -82,6 +82,7 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
     // single-canvas gather draw on the main canvas while rotating; see
     // drawPerAxisScatter.
     ShaderProgram *scatterProgram_ = nullptr;
+    ShaderProgram *scatterPickDepthProgram_ = nullptr;
     ShaderProgram *scatterProbeProgram_ = nullptr;
     ShaderProgram *scatterLightingProgram_ = nullptr;
     ShaderProgram *visibleLightingProgram_ = nullptr;
@@ -925,11 +926,6 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         IRRender::device()->setDepthWrite(false);
         quadVao_->bind();
 
-        if (presentedPickHasScatter_) {
-            frameData.frameData_ = presentedPickScatterFrame_;
-            resolveScatterHover(framebuffer, frameData, 0, cursorPixel);
-        }
-
         for (const PresentedPickDraw &draw : presentedPickDraws_) {
             auto canvas = IREntity::getComponentOptional<C_TriangleCanvasTextures>(draw.canvas_);
             if (!canvas.has_value()) {
@@ -976,7 +972,19 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
 
         if (presentedPickHasScatter_) {
             frameData.frameData_ = presentedPickScatterFrame_;
-            resolveScatterHover(framebuffer, frameData, 2, cursorPixel);
+            auto axes =
+                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
+            if (axes.has_value() && axes.value()->isAllocated()) {
+                frameData.frameData_.mouseFramebufferPixel_ = cursorPixel;
+                frameData.frameData_.mouseFramebufferPixel_.y = compositeDepthTextureRow(
+                    cursorPixel.y,
+                    framebuffer.getResolutionPlusBuffer().y
+                );
+                scatterPickDepthProgram_->use();
+                drawPerAxisFaces(frameData, *axes.value(), false);
+                restoreVoxelCompactionSlots();
+                resolveScatterHover(framebuffer, frameData, 2, cursorPixel);
+            }
         }
         IRRender::device()->setDepthWrite(true);
         IRRender::device()->setDepthTest(true);
@@ -1169,6 +1177,13 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             }
         );
         IRRender::createNamedResource<ShaderProgram>(
+            "PerAxisPickDepthProgram",
+            std::vector{
+                ShaderStage{IRRender::kFileVertPerAxisScatter, ShaderType::VERTEX},
+                ShaderStage{IRRender::kFileFragPerAxisPickDepth, ShaderType::FRAGMENT}
+            }
+        );
+        IRRender::createNamedResource<ShaderProgram>(
             "PerAxisSurfaceShadowProbeProgram",
             std::vector{
                 ShaderStage{IRRender::kFileVertPerAxisScatter, ShaderType::VERTEX},
@@ -1235,6 +1250,8 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         sys->shapeProbeProgram_ =
             IRRender::getNamedResource<ShaderProgram>("CanvasSurfaceShadowProbeProgram");
         sys->scatterProgram_ = IRRender::getNamedResource<ShaderProgram>("PerAxisScatterProgram");
+        sys->scatterPickDepthProgram_ =
+            IRRender::getNamedResource<ShaderProgram>("PerAxisPickDepthProgram");
         sys->scatterProbeProgram_ =
             IRRender::getNamedResource<ShaderProgram>("PerAxisSurfaceShadowProbeProgram");
         sys->scatterLightingProgram_ =

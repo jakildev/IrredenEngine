@@ -73,6 +73,7 @@ const char *const kFileVertSourceFaceScatterEarly = "shaders/v_source_face_scatt
 const char *const kFileFragSourceFaceScatterEarly = "shaders/f_source_face_scatter_early.glsl";
 const char *const kFileVertPerAxisScatter = "shaders/v_peraxis_scatter.glsl";
 const char *const kFileFragPerAxisScatter = "shaders/f_peraxis_scatter.glsl";
+const char *const kFileFragPerAxisPickDepth = "shaders/f_peraxis_pick_depth.glsl";
 const char *const kFileFragPerAxisSurfaceShadow = "shaders/f_peraxis_surface_shadow.glsl";
 const char *const kFileFragPerAxisSurfaceLighting = "shaders/f_peraxis_surface_lighting.glsl";
 const char *const kFileFragPerAxisVisibleLighting = "shaders/f_peraxis_visible_lighting.glsl";

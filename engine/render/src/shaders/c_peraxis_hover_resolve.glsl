@@ -19,7 +19,7 @@ void main() {
     const ivec2 size = textureSize(compositeDepth, 0);
     const ivec2 pixel = ivec2(mouseFramebufferPixel.x, size.y - 1 - mouseFramebufferPixel.y);
     if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, size))) return;
-    const float depth = texelFetch(compositeDepth, pixel, 0).r;
-    const uvec2 id = hoverResolveMode == 0 ? texelFetch(entityIdAttachment, pixel, 0).rg : uvec2(0);
+    const float depth = hoverResolveMode == 2 ? 1.0 : texelFetch(compositeDepth, pixel, 0).r;
+    const uvec2 id = hoverResolveMode != 1 ? texelFetch(entityIdAttachment, pixel, 0).rg : uvec2(0);
     scatterPick(pick, id, depth, hoverResolveMode);
 }
