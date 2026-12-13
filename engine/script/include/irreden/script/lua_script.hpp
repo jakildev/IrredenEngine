@@ -108,6 +108,10 @@ class LuaScript {
     // State systems are created by the host and only their pipeline lists are swapped.
     void bindLuaScene();
 
+    // Bind the opt-in world-scoped live settings registry. Lua registrations
+    // share the same rows and callbacks used by the C++ settings menu.
+    void bindLuaSettings();
+
     // Bind the opt-in secondary-viewport service onto IRRender
     // (createViewport, setViewportRect/Camera/Focus/Visible/Subject,
     // getViewportSubject, destroyViewport). Extends an existing IRRender
