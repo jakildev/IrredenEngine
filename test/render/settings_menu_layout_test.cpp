@@ -13,10 +13,19 @@ using IRPrefab::SettingsMenu::MenuLayout;
 
 constexpr int kDropdownPadding = 4;
 
+int widgetTextWidth(std::string_view text) {
+    const IRPrefab::Text::TextSpec spec{
+        IRRender::TextSize::LARGE,
+        IRPrefab::Widget::detail::kWidgetTextFontSize,
+        0
+    };
+    return IRPrefab::Text::measure(text, spec).size_.x;
+}
+
 LayoutRowInput enumRow(std::string_view name, std::string_view widestItem) {
     return {
         true,
-        IRPrefab::GuiText::textRunWidth(name, IRPrefab::Widget::detail::kWidgetTextFontSize),
+        widgetTextWidth(name),
         IRPrefab::Widget::detail::dropdownMinimumWidth(widestItem, kDropdownPadding)
     };
 }
@@ -31,10 +40,7 @@ LayoutInput demoInput(IRMath::ivec2 canvasSize) {
         {},
         {},
     };
-    input.hintTextWidth_ = IRPrefab::GuiText::textRunWidth(
-        "CONTROLS: F1",
-        IRPrefab::Widget::detail::kWidgetTextFontSize
-    );
+    input.hintTextWidth_ = widgetTextWidth("CONTROLS: F1");
     return input;
 }
 

@@ -360,9 +360,6 @@ inline bool isDraggingPanel() {
     return getLayout().draggedPanelEntity_ != IREntity::kNullEntity;
 }
 
-inline IREntity::EntityId getDraggedPanelEntity() {
-    return getLayout().draggedPanelEntity_;
-}
 inline int getDraggedPanelNodeIdx() {
     return getLayout().draggedPanelNodeIdx_;
 }

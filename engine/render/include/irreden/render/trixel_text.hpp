@@ -87,32 +87,6 @@ inline void renderText(
     }
 }
 
-// Height in trixels of a block of `lineCount` lines at `fontSize`: the
-// inter-line steps plus one glyph row, so the last row carries no line gap.
-inline int textBlockHeight(int lineCount, int fontSize = 1, TextSize size = TextSize::LARGE) {
-    const GlyphMetrics metrics = glyphMetrics(size);
-    return ((lineCount - 1) * metrics.stepY_ + metrics.height_) * fontSize;
-}
-
-// Size in trixels that `text` occupies; wrapWidth > 0 wraps, any other value does not.
-// DEPRECATED — use IRPrefab::Text::measure instead.
-inline ivec2
-measureText(const std::string &text, int wrapWidth = 0, TextSize size = TextSize::LARGE) {
-    const GlyphMetrics metrics = glyphMetrics(size);
-    const LatticeLineCursor lines = layOutLatticeLines(
-        text,
-        text.size(),
-        metrics.width_,
-        metrics.stepX_,
-        wrapWidth > 0 ? wrapWidth : kNoLineLimit
-    );
-    const int widest = IRMath::max(lines.widestLine_, lines.x_);
-    return ivec2(
-        widest > 0 ? widest - metrics.spacingX_ : 0,
-        lines.lineCount_ * metrics.stepY_ - metrics.spacingY_
-    );
-}
-
 } // namespace IRRender
 
 #endif /* TRIXEL_TEXT_H */

@@ -12,6 +12,7 @@
 #include <utility>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -247,31 +248,27 @@ TEST(TrixelFont, CommandsNameTheirSetsRowsAndCell) {
     EXPECT_EQ(large[0].styleFlags & 0x1FFu, 1u) << "the lattice bit is stamped at dispatch";
 }
 
+IRMath::ivec2 measured(std::string_view text, TextSize size) {
+    return IRPrefab::Text::measure(text, IRPrefab::Text::TextSpec{size, 1, 0}).size_;
+}
+
 TEST(TrixelFont, MeasurementsFollowTheSize) {
-    EXPECT_EQ(IRPrefab::GuiText::textRunWidth("ABCD", 1, TextSize::SMALL), 22);
-    EXPECT_EQ(IRPrefab::GuiText::textRunWidth("ABCD", 1, TextSize::LARGE), 30);
-    EXPECT_EQ(IRPrefab::GuiText::textRunWidth("ABCD", 1), 30);
-    EXPECT_EQ(
-        IRPrefab::Text::measure("AB\nCD", {TextSize::SMALL, 1, 0}).size_,
-        IRMath::ivec2(10, 17)
-    );
-    EXPECT_EQ(
-        IRPrefab::Text::measure("AB\nCD", {TextSize::LARGE, 1, 0}).size_,
-        IRMath::ivec2(14, 25)
-    );
-    EXPECT_EQ(IRPrefab::Text::measure("AB\nCD", {}).size_, IRMath::ivec2(14, 25));
+    EXPECT_EQ(measured("ABCD", TextSize::SMALL).x, 22);
+    EXPECT_EQ(measured("ABCD", TextSize::LARGE).x, 30);
+    EXPECT_EQ(measured("AB\nCD", TextSize::SMALL), IRMath::ivec2(10, 17));
+    EXPECT_EQ(measured("AB\nCD", TextSize::LARGE), IRMath::ivec2(14, 25));
 }
 
 // A text block's height is the inter-line steps plus one glyph: the same
 // height `Text::measure` reports for that many lines, with no trailing gap.
 TEST(TrixelFont, TextBlockHeightMatchesTheMeasuredLinesAndScalesWithFontSize) {
-    EXPECT_EQ(IRRender::textBlockHeight(1), IRRender::kGlyphHeight);
-    EXPECT_EQ(IRRender::textBlockHeight(2), IRPrefab::Text::measure("AB\nCD", {}).size_.y);
-    EXPECT_EQ(
-        IRRender::textBlockHeight(3, 1, TextSize::SMALL),
-        IRPrefab::Text::measure("A\nB\nC", {TextSize::SMALL, 1, 0}).size_.y
-    );
-    EXPECT_EQ(IRRender::textBlockHeight(2, 3), 3 * IRRender::textBlockHeight(2));
+    const IRPrefab::Text::TextSpec large{TextSize::LARGE, 1, 0};
+    const IRPrefab::Text::TextSpec small{TextSize::SMALL, 1, 0};
+    const IRPrefab::Text::TextSpec large3{TextSize::LARGE, 3, 0};
+    EXPECT_EQ(IRPrefab::Text::blockHeight(1, large), IRRender::kGlyphHeight);
+    EXPECT_EQ(IRPrefab::Text::blockHeight(2, large), measured("AB\nCD", TextSize::LARGE).y);
+    EXPECT_EQ(IRPrefab::Text::blockHeight(3, small), measured("A\nB\nC", TextSize::SMALL).y);
+    EXPECT_EQ(IRPrefab::Text::blockHeight(2, large3), 3 * IRPrefab::Text::blockHeight(2, large));
 }
 
 } // namespace
