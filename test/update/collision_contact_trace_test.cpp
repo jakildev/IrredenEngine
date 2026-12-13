@@ -11,7 +11,9 @@
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
+#include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
+#include <irreden/update/components/component_contact_event_lua.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
@@ -23,6 +25,7 @@
 
 #include <cstdint>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -30,6 +33,7 @@ namespace {
 
 using IRComponents::C_ColliderIso3DAABB;
 using IRComponents::C_CollisionLayer;
+using IRComponents::C_ContactBuffer;
 using IRComponents::C_ContactEvent;
 using IRComponents::C_LocalTransform;
 using IRComponents::C_Velocity3D;
@@ -143,8 +147,7 @@ class CollisionContactTraceTest : public testing::Test {
         const auto *dispatch =
             IRSystem::getSystemParams<IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP>>(m_dispatch);
         PairSet pairs;
-        for (const auto &entry : dispatch->previousPairs_) {
-            const auto &pair = entry.second;
+        for (const auto &pair : dispatch->previousPairs_) {
             pairs.emplace(pair.a_, pair.b_);
         }
         return pairs;
@@ -228,21 +231,96 @@ TEST_F(CollisionContactTraceTest, SeededLatticeMatchesPairReferenceFor120Ticks) 
     EXPECT_GT(exits, 0);
 }
 
-TEST_F(CollisionContactTraceTest, TwoOverlapsKeepTheLastVisitedContact) {
+TEST_F(CollisionContactTraceTest, TwoOverlapsChooseTheLowerOtherIdWhenTimesTie) {
     const EntityId listener = makeCollider(vec3(0.0f), false);
-    makeCollider(vec3(-0.25f, 0.0f, 0.0f), false);
-    const EntityId lastCollider = makeCollider(vec3(0.25f, 0.0f, 0.0f), false);
+    const EntityId lowerCollider = makeCollider(vec3(-0.25f, 0.0f, 0.0f), false);
+    makeCollider(vec3(0.25f, 0.0f, 0.0f), false);
 
     tick();
 
     const auto &event = IREntity::getComponent<C_ContactEvent>(listener);
     ASSERT_TRUE(event.entered_);
-    EXPECT_EQ(event.otherEntity_, lastCollider);
+    EXPECT_EQ(event.otherEntity_, lowerCollider);
+    EXPECT_FLOAT_EQ(event.time_, -1.0f);
+    EXPECT_EQ(event.count_, 2u);
 }
 
-class CollisionContactTraceLuaTest : public testing::Test {
+class CollisionContactBufferTest : public testing::Test {
   protected:
-    CollisionContactTraceLuaTest()
+    CollisionContactBufferTest()
+        : m_entityManager{}
+        , m_systemManager{} {
+        m_systemManager.registerPipeline(
+            IRTime::Events::UPDATE,
+            {IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>(),
+             IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()}
+        );
+    }
+
+    EntityId makeCollider(vec3 current, vec3 previous, bool moving) {
+        C_ContactEvent event;
+        event.previousTranslation_ = previous;
+        event.hasPreviousTranslation_ = true;
+        if (moving) {
+            return IREntity::createEntity(
+                C_WorldTransform{current, vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(1.0f)},
+                C_ColliderIso3DAABB{vec3(0.55f)},
+                C_CollisionLayer{kListenerLayer, kListenerLayer, true},
+                event,
+                C_Velocity3D{vec3(0.0f)}
+            );
+        }
+        return IREntity::createEntity(
+            C_WorldTransform{current, vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(1.0f)},
+            C_ColliderIso3DAABB{vec3(0.55f)},
+            C_CollisionLayer{kListenerLayer, kListenerLayer, true},
+            event
+        );
+    }
+
+    void tick() {
+        m_systemManager.executePipeline(IRTime::Events::UPDATE);
+    }
+
+    IREntity::EntityManager m_entityManager;
+    IRSystem::SystemManager m_systemManager;
+};
+
+TEST_F(CollisionContactBufferTest, ContactsSortByTimeBeforeOtherId) {
+    const EntityId listener = makeCollider(vec3(0.0f), vec3(0.0f), false);
+    const EntityId laterLowerId = makeCollider(vec3(0.0f), vec3(-3.0f, 0.0f, 0.0f), true);
+    const EntityId earlierHigherId = makeCollider(vec3(0.0f), vec3(-2.0f, 0.0f, 0.0f), true);
+
+    tick();
+
+    const C_ContactEvent &event = IREntity::getComponent<C_ContactEvent>(listener);
+    ASSERT_EQ(event.count_, 2u);
+    EXPECT_EQ(event.otherEntity_, earlierHigherId);
+    EXPECT_NE(event.otherEntity_, laterLowerId);
+    const C_ContactBuffer &buffer = IREntity::singleton<C_ContactBuffer>();
+    EXPECT_EQ(buffer.records_[event.first_].other_, earlierHigherId);
+    EXPECT_LT(buffer.records_[event.first_].time_, buffer.records_[event.first_ + 1].time_);
+    EXPECT_FLOAT_EQ(event.time_, buffer.records_[event.first_].time_);
+}
+
+TEST_F(CollisionContactBufferTest, PrimaryNormalNamesTheTouchedFace) {
+    const EntityId falling = makeCollider(vec3(0.0f), vec3(0.0f, 0.0f, 3.0f), true);
+    makeCollider(vec3(0.0f), vec3(0.0f), false);
+    const EntityId alreadyOverlapping =
+        makeCollider(vec3(10.0f, 0.0f, 0.0f), vec3(10.0f, 0.0f, 0.0f), false);
+    makeCollider(vec3(10.0f, 0.0f, 0.0f), vec3(10.0f, 0.0f, 0.0f), false);
+
+    tick();
+
+    const C_ContactEvent &landing = IREntity::getComponent<C_ContactEvent>(falling);
+    EXPECT_EQ(landing.normal_, vec3(0.0f, 0.0f, -1.0f));
+    const C_ContactEvent &overlap = IREntity::getComponent<C_ContactEvent>(alreadyOverlapping);
+    EXPECT_EQ(overlap.normal_, vec3(0.0f));
+}
+
+class LuaCollisionContactTraceTest : public testing::Test {
+  protected:
+    LuaCollisionContactTraceTest()
         : m_lua{}
         , m_entityManager{}
         , m_systemManager{} {
@@ -277,11 +355,11 @@ class CollisionContactTraceLuaTest : public testing::Test {
     IRSystem::SystemManager m_systemManager;
 };
 
-TEST_F(CollisionContactTraceLuaTest, ThreeSimultaneousLuaEntersAreASet) {
+TEST_F(LuaCollisionContactTraceTest, ThreeSimultaneousLuaEntersAreInPairOrder) {
     auto result = m_lua.lua().safe_script(R"lua(
         enters = {}
         IRCollision.onOverlapEnter(256, 512, function(listener, other)
-            enters[other] = true
+            table.insert(enters, other)
         end)
     )lua");
     ASSERT_TRUE(result.valid());
@@ -294,17 +372,69 @@ TEST_F(CollisionContactTraceLuaTest, ThreeSimultaneousLuaEntersAreASet) {
     tick();
 
     const sol::table enters = m_lua.lua()["enters"];
-    EXPECT_TRUE(enters[left].get_or(false));
-    EXPECT_TRUE(enters[middle].get_or(false));
-    EXPECT_TRUE(enters[right].get_or(false));
-    std::size_t count = 0;
-    for (const auto &entry : enters) {
-        ++count;
-    }
-    EXPECT_EQ(count, 3u);
+    ASSERT_EQ(enters.size(), 3u);
+    EXPECT_EQ(enters[1].get<EntityId>(), left);
+    EXPECT_EQ(enters[2].get<EntityId>(), middle);
+    EXPECT_EQ(enters[3].get<EntityId>(), right);
 }
 
-TEST_F(CollisionContactTraceLuaTest, DestroyedColliderIdReachesExitHandler) {
+TEST_F(LuaCollisionContactTraceTest, EveryEnterPrecedesEveryExitInOneTick) {
+    auto result = m_lua.lua().safe_script(R"lua(
+        callbacks = {}
+        IRCollision.onOverlapEnter(256, 512, function(listener, other)
+            table.insert(callbacks, "enter")
+        end)
+        IRCollision.onOverlapExit(256, 512, function(listener, other)
+            table.insert(callbacks, "exit")
+        end)
+    )lua");
+    ASSERT_TRUE(result.valid());
+
+    makeCollider(vec3(0.0f), kListenerLayer, kOtherLayer);
+    const EntityId oldOther = makeCollider(vec3(0.0f), kOtherLayer, kListenerLayer);
+    tick();
+    m_lua.lua().script("callbacks = {}");
+    IREntity::getComponent<C_WorldTransform>(oldOther).translation_ = vec3(20.0f, 0.0f, 0.0f);
+    makeCollider(vec3(0.0f), kOtherLayer, kListenerLayer);
+    tick();
+
+    const sol::table callbacks = m_lua.lua()["callbacks"];
+    ASSERT_EQ(callbacks.size(), 2u);
+    EXPECT_EQ(callbacks[1].get<std::string>(), "enter");
+    EXPECT_EQ(callbacks[2].get<std::string>(), "exit");
+}
+
+TEST_F(LuaCollisionContactTraceTest, ContactsReturnsBothListenerRecords) {
+    IRScript::bindLuaType<C_ContactEvent>(m_lua);
+    const EntityId listener = makeCollider(vec3(0.0f), kListenerLayer, kOtherLayer);
+    const EntityId lowerOther = makeCollider(vec3(-0.25f, 0.0f, 0.0f), kOtherLayer, kListenerLayer);
+    const EntityId higherOther = makeCollider(vec3(0.25f, 0.0f, 0.0f), kOtherLayer, kListenerLayer);
+    tick();
+
+    m_lua.lua()["event"] = IREntity::getComponent<C_ContactEvent>(listener);
+    auto result = m_lua.lua().safe_script(R"lua(
+        return event.count, event.first, event.other, event.time,
+            event.entered, event.touching, IRCollision.contacts(event)
+    )lua");
+    ASSERT_TRUE(result.valid());
+    const auto values =
+        result.get<std::tuple<std::size_t, std::size_t, EntityId, float, bool, bool, sol::table>>();
+    EXPECT_EQ(std::get<0>(values), 2u);
+    EXPECT_EQ(std::get<1>(values), IREntity::getComponent<C_ContactEvent>(listener).first_);
+    EXPECT_EQ(std::get<2>(values), lowerOther);
+    EXPECT_FLOAT_EQ(std::get<3>(values), -1.0f);
+    EXPECT_TRUE(std::get<4>(values));
+    EXPECT_TRUE(std::get<5>(values));
+    const sol::table contacts = std::get<6>(values);
+    ASSERT_EQ(contacts.size(), 2u);
+    EXPECT_EQ(contacts[1].get<sol::table>()["other"].get<EntityId>(), lowerOther);
+    EXPECT_EQ(contacts[2].get<sol::table>()["other"].get<EntityId>(), higherOther);
+
+    const auto writeResult = m_lua.lua().safe_script("event.count = 0", sol::script_pass_on_error);
+    EXPECT_FALSE(writeResult.valid());
+}
+
+TEST_F(LuaCollisionContactTraceTest, DestroyedColliderIdReachesExitHandler) {
     auto result = m_lua.lua().safe_script(R"lua(
         exitedListener = 0
         exitedOther = 0
