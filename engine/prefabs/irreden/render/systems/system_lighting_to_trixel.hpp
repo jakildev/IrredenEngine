@@ -765,9 +765,8 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
             IRE_LOG_WARN(
                 "LIT-CANVAS: LightingToTrixel is registered but no canvas carries "
                 "C_TriangleCanvasTextures + C_TrixelCanvasRenderBehavior + C_CanvasAOTexture, "
-                "so the world renders unlit. Attach C_CanvasAOTexture, C_CanvasSunShadow, "
-                "C_CanvasLightVolume and C_TrixelCanvasRenderBehavior to the main canvas, or "
-                "drop the lit stages."
+                "so the world renders unlit. Call IRPrefab::Lighting::attachToCanvas on the "
+                "main canvas (IRPrefab::Pipeline::worldRender() does), or drop the lit stages."
             );
         }
         restoreMainCanvasVoxelFrame(

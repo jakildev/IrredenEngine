@@ -38,7 +38,7 @@ addressed by file seams and a size ratchet, not by sharing.
 | # | Piece | Home | Replaces |
 |---|---|---|---|
 | A | `IRPrefab::Pipeline::present()` and `voxelUpdate()`: bundles over a data-only stage table | `engine/prefabs/irreden/render/pipeline_suite_registry.hpp` (tables) and one creating header per suite | the present tail hand-listed in 33 files; the five-stage voxel UPDATE chain in 12 |
-| B | `IRPrefab::Pipeline::worldRender(with)`: the seven-stage lit core plus optional stages at their table position; it attaches the lit-canvas components itself | `pipeline_suite_lit.hpp` | 18 lit stage lists; 13 hand attaches |
+| B | `IRPrefab::Pipeline::worldRender(with)`: the seven-stage lit core plus optional stages at their table position; it attaches the lit-canvas components itself | `pipeline_suite_world_render.hpp`; the attach in `lighting_canvas.hpp` | 18 lit stage lists; 13 hand attaches |
 | C | Lit-canvas check: `LIGHTING_TO_TRIXEL` warns once when it is registered and matches no canvas | the stage | a silent unlit render (five demos today) |
 | D | `IRSystem::createFrameSystem(name, fn)`; `IRSystem::insertBefore` / `insertAfter(list, SystemName, id)` | `engine/system` | 95 empty-tick pseudo-systems; 15 `std::find` splices; three anchor components in `engine/video` |
 | E | Capture: `--auto-profile` as an engine argument a creation's own declaration can shadow; `IREngine::appendCaptureSystems` | `IRArgs`, `ir_engine.hpp` | 7 declare-and-close blocks; 33 warm-up read-backs; 11 hand-built configs |

@@ -36,6 +36,9 @@ The shared present tail and voxel UPDATE chain are
 `IRPrefab::Pipeline::present()` / `voxelUpdate()`
 (`engine/prefabs/irreden/render/pipeline_suite_*.hpp`); an optional row joins
 through `.with_ = {stage<N>()}` and a default one leaves through `.omit_`.
+The lit world is `worldRender({stage<N>(), ...})`: additions only, and it
+attaches the lit-canvas components to the main canvas itself, so an adopter
+drops its hand attach.
 
 ## Conventions
 

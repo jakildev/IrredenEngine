@@ -15,34 +15,24 @@
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/math/sdf.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_fog_field.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_light_source.hpp>
-#include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/cull_viewport_state.hpp>
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
-#include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
-#include <irreden/render/systems/system_compute_light_volume.hpp>
-#include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
-#include <irreden/render/systems/system_compute_sun_shadow.hpp>
-#include <irreden/render/systems/system_compute_voxel_ao.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_debug_culling_minimap.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
-#include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
@@ -52,6 +42,7 @@
 #include <cstdio>
 #include <functional>
 #include <list>
+#include <vector>
 
 namespace IRLightingDemo {
 
@@ -260,15 +251,8 @@ inline float sdfBottomZOffset(IRRender::ShapeType type, vec4 params) {
 }
 
 inline void configureCanvases(bool enableFog) {
-    EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
-    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
     if (enableFog) {
-        IRPrefab::Fog::attachToCanvas(mainCanvas);
+        IRPrefab::Fog::attachToCanvas(IRRender::getActiveCanvasEntity());
     }
 
     EntityId guiCanvas = IRRender::getCanvas("gui");
@@ -590,23 +574,14 @@ inline void initSystems(const DemoConfig &config) {
     );
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            // BUILD_LIGHT_OCCLUSION_GRID must create() before COMPUTE_LIGHT_VOLUME —
-            // the latter looks up "LightOcclusionGridBuffer" (a named resource the
-            // former creates) at init time.
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    std::vector<IRPrefab::Pipeline::Stage> litStages = {
+        IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+    };
+    if (config.enableFog_) {
+        litStages.push_back(IRPrefab::Pipeline::stage<IRSystem::FOG_TO_TRIXEL>());
+    }
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::worldRender(litStages));
 
     // Demo-supplied tick (e.g. animated sun direction). Runs first in the
     // render pipeline so subsequent systems pick up the updated state.
@@ -614,10 +589,6 @@ inline void initSystems(const DemoConfig &config) {
         IRSystem::SystemId tickId =
             IRSystem::createFrameSystem("LightingDemoTick", [tick = config.tickFn_]() { tick(); });
         renderPipeline.push_front(tickId);
-    }
-
-    if (config.enableFog_) {
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>());
     }
 
     // The perf-stats overlay burns live wall-clock FPS / GPU-stage timings

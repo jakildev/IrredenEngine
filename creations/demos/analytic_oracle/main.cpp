@@ -50,29 +50,17 @@
 // COMPONENTS
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
-#include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 
-// SYSTEMS — the standard render pipeline (mirrors shape_debug's), including the
-// sun-shadow bake/compute stages the oracle depends on.
+// SYSTEMS
 #include <irreden/input/systems/system_input_key_mouse.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
-#include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
-#include <irreden/render/systems/system_compute_voxel_ao.hpp>
 #include <irreden/render/systems/system_resolve_per_axis_screen_depth.hpp>
-#include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
-#include <irreden/render/systems/system_compute_sun_shadow.hpp>
-#include <irreden/render/systems/system_compute_light_volume.hpp>
-#include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 
 namespace {
 
@@ -125,23 +113,13 @@ void initSystems() {
     );
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            // Owns the shared SingleVoxelFrameData UBO (binding 7) that the AO /
-            // shadow / lighting stages below read; a no-op for the geometry
-            // (no voxel sets in this scene) but its frame-data buffer is not.
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-        }
+        IRPrefab::Pipeline::worldRender({
+            IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+            IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
+        })
     );
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
@@ -175,16 +153,6 @@ void initEntities() {
             Color{120, 200, 220, 255}
         }
     );
-
-    // The shape canvas prefab doesn't carry the AO / sun-shadow / light-volume
-    // components, so the lighting systems' archetype filter wouldn't otherwise
-    // match the main canvas and they'd silently skip it.
-    EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
-    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
 
     IRRender::setSunDirection(kSunDirection);
     IRRender::setSunShadowsEnabled(true);

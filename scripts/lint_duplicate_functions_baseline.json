@@ -1,26 +1,6 @@
 [
   {
     "kind": "blind",
-    "count": 5,
-    "members": [
-      "creations/demos/day_cycle/main.cpp:end",
-      "creations/demos/ir_voxel_yaw/main.cpp:end",
-      "creations/demos/scene_reset/main.cpp:end",
-      "creations/demos/stateless_particles/main.cpp:end",
-      "creations/demos/z_yaw_rotation/main_mouse.cpp:end"
-    ]
-  },
-  {
-    "kind": "blind",
-    "count": 3,
-    "members": [
-      "creations/demos/lua_perf_grid/main_lua.cpp:end",
-      "creations/demos/persist_roundtrip/main.cpp:end",
-      "creations/demos/ui_dockspace/main.cpp:end"
-    ]
-  },
-  {
-    "kind": "blind",
     "count": 2,
     "members": [
       "creations/editors/font_maker/bdf_source.hpp:hexValue",
@@ -67,15 +47,6 @@
       "creations/demos/chunk_streaming_smoke/main.cpp:end",
       "creations/demos/reposition_stress/main.cpp:end",
       "creations/demos/z_yaw_rotation/main_static.cpp:end"
-    ]
-  },
-  {
-    "kind": "exact",
-    "count": 3,
-    "members": [
-      "creations/demos/day_cycle/main.cpp:end",
-      "creations/demos/scene_reset/main.cpp:end",
-      "creations/demos/z_yaw_rotation/main_mouse.cpp:end"
     ]
   },
   {

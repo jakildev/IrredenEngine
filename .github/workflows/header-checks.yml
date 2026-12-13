@@ -24,11 +24,14 @@ name: Header Checks
 # the source tree itself — no configure, no FetchContent, no compiler, so this
 # stays a fast job on a bare runner with cmake.
 #
-# One check here is Python, not cmake: scripts/fleet/lint_tick_singletons.py,
-# the ratchet on singleton-accessor calls in prefab system tick/endTick bodies.
-# Like instruction-size.yml it is measured against the tree it was built on —
-# a pull request against its merge commit's first parent, a push against the
-# previous tip — and fails only on a finding it introduced.
+# Two checks here are Python, not cmake. scripts/fleet/lint_tick_singletons.py
+# is the ratchet on singleton-accessor calls in prefab system tick/endTick
+# bodies. Like instruction-size.yml it is measured against the tree it was
+# built on — a pull request against its merge commit's first parent, a push
+# against the previous tip — and fails only on a finding it introduced.
+# scripts/lint_pipeline_create_edges.py re-derives the lit suite's create-order
+# edges from the stage headers and fails when kCreateEdges disagrees; it reads
+# the tree flat, with no baseline.
 #
 # Path-filtered to the C/C++ surface the checks scan plus the cmake files that
 # implement them (same convention as perf-gate.yml and fleet-tests.yml). The two
@@ -48,6 +51,7 @@ on:
       - 'cmake/run_*check*.cmake'
       - 'scripts/fleet/tests/test_header_checks_standalone.sh'
       - 'scripts/fleet/lint_tick_singletons*'
+      - 'scripts/lint_pipeline_create_edges.py'
       - 'scripts/ratchet_against.py'
       - '.github/workflows/header-checks.yml'
   pull_request:
@@ -61,6 +65,7 @@ on:
       - 'cmake/run_*check*.cmake'
       - 'scripts/fleet/tests/test_header_checks_standalone.sh'
       - 'scripts/fleet/lint_tick_singletons*'
+      - 'scripts/lint_pipeline_create_edges.py'
       - 'scripts/ratchet_against.py'
       - '.github/workflows/header-checks.yml'
   workflow_dispatch:
@@ -107,3 +112,6 @@ jobs:
 
       - name: Tick singleton-accessor ratchet
         run: python3 scripts/fleet/lint_tick_singletons.py $AGAINST_ARGS
+
+      - name: Pipeline create-edge lint
+        run: python3 scripts/lint_pipeline_create_edges.py

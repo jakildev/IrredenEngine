@@ -34,13 +34,8 @@
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/modifier.hpp>
 #include <irreden/common/transform_modifier_fields.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_light_source.hpp>
-#include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
@@ -49,18 +44,12 @@
 // shape so visual output matches). Each include is required for the
 // matching `System<NAME>::create()` specialisation to link.
 #include <irreden/input/systems/system_input_key_mouse.hpp>
-#include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
-#include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
-#include <irreden/render/systems/system_compute_light_volume.hpp>
-#include <irreden/render/systems/system_compute_sun_shadow.hpp>
-#include <irreden/render/systems/system_compute_voxel_ao.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
-#include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 
@@ -290,18 +279,13 @@ void createGridEntities() {
 }
 
 void configureLightingAndCanvas() {
-    EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
     // The reveal keeps every grid voxel inside revealed columns: the
     // half-diagonal of the grid's XY extent plus one, never below 128, the
     // same rule perf_grid applies so the parity run compares like with like.
     const float extent = static_cast<float>(g_settings.gridSize_) * g_settings.spacing_;
     const int revealRadius =
         IRMath::max(128, static_cast<int>(IRMath::ceil(IRMath::kSqrt2 * extent * 0.5f)) + 1);
-    IRPrefab::Fog::attachToCanvas(mainCanvas, revealRadius);
+    IRPrefab::Fog::attachToCanvas(IRRender::getActiveCanvasEntity(), revealRadius);
 
     IRRender::setSunDirection(vec3(0.35f, 0.85f, -0.4f));
     IREntity::createEntity(
@@ -432,22 +416,15 @@ void registerLuaBindings() {
         );
 
         std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-        renderPipeline.insert(
+        renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+        // Once per rendered frame, ahead of every reader of pool positions.
+        renderPipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>());
+        renderPipeline.splice(
             renderPipeline.end(),
-            {
-                IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-                // Once per rendered frame, ahead of every reader of pool positions.
-                IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-                IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-                IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-                IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-                IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-                IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-                IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-                IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-                IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-                IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>(),
-            }
+            IRPrefab::Pipeline::worldRender({
+                IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+                IRPrefab::Pipeline::stage<IRSystem::FOG_TO_TRIXEL>(),
+            })
         );
         renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
