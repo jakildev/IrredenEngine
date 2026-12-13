@@ -197,10 +197,10 @@ Readings:
   and the frame mean moves 0.09 ms against spreads of 0.39 and 0.09 ms.
   CPU-bound, the p99 moves 0.18 ms and the frame mean 2.1 ms, against spreads of
   4.2 to 11.7 ms.
-- **The shipped bound does not meet the latency rule at the GPU-bound scene.**
-  Bound 1 still reads 30.2 ms above the serialized arm. A later start for the
-  CPU frame would close that gap, and its policy is a design question shared
-  with the Metal backend.
+- **Before frame-start pacing, bound 1 missed the GPU-bound latency rule.**
+  It read 30.2 ms above the serialized arm. The subsequent pacing measurement
+  uses contemporary serialized and unpaced bound-one controls.
+  [OpenGL frame-start pacing](#opengl-frame-start-pacing)
 - **Clock mapping.** The CPU saw each end 0.10 to 0.12 ms after it (mean) where it
   waits on the fence: arm 0, and every GPU-bound arm. Where the end is
   only read at the next frame's `present()` (CPU-bound arms 1 and 2), the CPU sees
@@ -230,6 +230,105 @@ The extra 9 to 11 ms is the work behind the sleep. The delayed frames run two
 fixed updates each, and their last poll precedes the last update. Also,
 `cursor_to_present_ms` rises from 2.8 to 10.4 ms as `submit_to_present_ms` rises
 from 0.6 to 7.1 ms. Reports: [`opengl/positive-control/`](opengl/positive-control/).
+
+## OpenGL frame-start pacing
+
+On the million-entity scene, pacing reduced mean input-to-GPU-completion
+latency from 36.468 to 19.514 ms at the same one-frame bound. A serialized
+frame averaged 19.064 ms. The paced frame took **0.557 ms longer** than the
+unpaced frame (3.05%). The predeclared throughput allowance was 0.602 ms,
+leaving **0.045 ms of headroom**. GPU timestamps confirmed that the CPU began
+work before the preceding frame finished in at least 93.75% of steady frames
+in each run. [Scheduling and admission design](../../design/metal-frame-overlap.md)
+
+### Setup and reproduction
+
+The thirty runs used one Release `IRPerfGrid` binary, based on `69e1af6e2`
+plus the pacing change, on Windows 10 build 19045 with 32 logical CPUs and
+AC power. Its SHA-256 was
+`1b6adf9f730f95b0526ea3bfea738c6f3a1a81cccac01163427065ea2cc36793`.
+All runs used offscreen OpenGL with CPU stage profiling and GPU stage timing
+disabled. The end event was the GPU timestamp of the frame's existing fence.
+
+Run the following command once per cell, using a distinct output directory
+for each round, scene and arm. The OpenGL backend supplies latency fence
+timestamps and uses the runner's unsupported-GPU-frame option for the
+separate command-buffer timing metric.
+
+```text
+python scripts/perf/repeat_profile.py --release --target IRPerfGrid --allow-unsupported-gpu-frame --repeats 1 --timeout 600 --output <directory> -- --auto-profile 300 --config-preset <preset> --yaw 0 --no-overlay --pivot-origin --window-mode offscreen <scene-args>
+```
+
+| Scene | Preset under `configs/perf/` | Scene arguments |
+|---|---|---|
+| Million, GPU-bound | `million-frames-in-flight-<arm>.lua` | `--wave-freeze` |
+| CPU-bound | `profiling-off-frames-in-flight-<arm>.lua` | `--worker-threads 0` |
+
+The arm suffixes are `0` for serialized, `1-unpaced` for bound one with
+`opengl_frame_pacing = false`, and `1` for the paced default. Run both scenes
+in each of five rounds. The million scene went first in odd rounds and the
+CPU-bound scene first in even rounds. Within each scene the first round used
+serialized, unpaced, paced order. Each subsequent round rotated that list
+one place to the left. Each run acquired the benchmark lease and recorded
+`QUIET=guarded` and `RESULT=CLEAN`.
+
+### Same-binary comparison
+
+Each cell gives the mean of five run statistics. Parentheses contain the
+five-round spread (maximum minus minimum). Wall time and updates per frame
+use the 225 frames after the first 75 of 300. CPU is wall time from the
+post-pacing frame start to submission, including holds before input polls.
+GPU is submission to mapped GPU completion. Both intervals are in ms.
+
+| Scene | Arm | Input mean ms (spread) | Input p99 ms (spread) | Wall mean ms (spread) | CPU ms | GPU ms | Updates/frame | Max in flight |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Million | Serialized | 19.064 (0.718) | 23.165 (1.734) | 19.175 (0.711) | 1.652 | 17.430 | 1.153 | 0 |
+| Million | Unpaced | 36.468 (1.297) | 42.764 (7.656) | 18.246 (0.602) | 1.648 | 34.765 | 1.097 | 1 |
+| Million | Paced | 19.514 (0.625) | 23.594 (2.293) | 18.803 (0.698) | 3.132 | 18.107 | 1.127 | 1 |
+| CPU-bound | Serialized | 57.416 (3.805) | 82.337 (4.525) | 301.492 (9.987) | 287.566 | 13.814 | 8.000 | 0 |
+| CPU-bound | Unpaced | 58.020 (2.422) | 82.569 (7.788) | 286.322 (4.822) | 286.257 | 14.569 | 8.000 | 1 |
+| CPU-bound | Paced | 59.281 (1.889) | 83.773 (15.247) | 285.282 (4.685) | 285.215 | 16.006 | 8.000 | 1 |
+
+The paced million arm exceeded serialized input latency by 0.450 ms at the
+mean and 0.429 ms at p99, within the respective 0.718 and 1.734 ms spreads.
+On the CPU-bound scene the increases were 1.865 and 1.436 ms against
+spreads of 3.805 and 4.525 ms. Its paced wall mean was 1.039 ms below the
+unpaced mean, within the 4.822 ms spread. These differences use unrounded
+run statistics. Every paced CPU-bound run recorded zero frame preparation
+delay and zero input hold, and kept the one-frame admission bound.
+
+### Steady overlap and timing witnesses
+
+The million scene recorded 224 steady CPU starts per run. The table shows
+the frame times of the two bound-one arms and the paced arm's overlap and
+waits. The fence column counts unfinished submissions observed at CPU start.
+The timestamp column counts CPU starts strictly earlier than the preceding
+GPU end after subtracting that end's clock-mapping error bound. A start
+within the uncertainty interval stays in the denominator and contributes
+only to the uncertain count.
+
+| Round | Unpaced wall ms | Paced wall ms | Fence overlap | Timestamp overlap | Uncertain | Preparation mean ms | Input hold mean ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 18.043 | 18.592 | 213/224 | 212/224 | 1 | 15.331 | 1.563 |
+| 2 | 18.029 | 18.602 | 213/224 | 211/224 | 2 | 15.234 | 1.625 |
+| 3 | 18.132 | 18.641 | 211/224 | 210/224 | 1 | 15.444 | 1.512 |
+| 4 | 18.393 | 18.888 | 213/224 | 212/224 | 1 | 15.298 | 1.889 |
+| 5 | 18.631 | 19.290 | 212/224 | 211/224 | 1 | 15.681 | 1.945 |
+
+Pacing was active at all 224 steady million starts in every paced run.
+The serialized and unpaced arms recorded zero pacing delay and zero input
+hold. The serialized arm showed zero overlap by both measures. All thirty
+runs reported 300 presented submissions for 300 rendered frames and a
+mid-frame drain counter of zero. The focused fence tests distinguish
+nonblocking availability checks from admission waits. The million scene had 224/224 steady latency readings when serialized and
+223/224 at bound one. The CPU-bound scene had 225/225 and 224/225
+respectively. At bound one the last submission can still be in flight at
+shutdown.
+
+On the paced million scene the per-run maximum clock-mapping error ranged
+from 0.0571 to 0.5719 ms. The largest single mapping bound in the million
+serialized control was 5.9332 ms in round 4. Each row's spread above comes
+from the five run statistics, independently of that timestamp uncertainty.
 
 ## Not measured here
 

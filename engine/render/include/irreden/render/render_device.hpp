@@ -128,6 +128,12 @@ class RenderDevice {
     std::uint32_t framesInFlight() const {
         return m_frameCompletions.inFlight();
     }
+    std::uint64_t profiledSubmissions() const {
+        return m_frameCompletions.submittedCount();
+    }
+    std::optional<IRProfile::FrameStartPacingSample> frameStartPacingSample() const {
+        return m_frameStartPacingSample;
+    }
     // How many presented frames may still be executing when present()
     // returns. A backend whose present() waits for its frame ignores it.
     virtual void setMaxFramesInFlight(std::uint32_t maxFramesInFlight) {
@@ -324,6 +330,7 @@ class RenderDevice {
   protected:
     GpuFrameTimingAccumulator m_gpuFrameTiming;
     FrameCompletionQueue m_frameCompletions;
+    std::optional<IRProfile::FrameStartPacingSample> m_frameStartPacingSample;
 };
 
 RenderDevice *device();

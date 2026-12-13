@@ -24,11 +24,25 @@ during a later CPU frame. Shutdown collects the final submission and folds any
 late error into the profile's final counter sample before writing the report.
 
 `WorldConfig::metal_frame_overlap` defaults to true. False restores the
-blocking present in the same binary; the PerfGrid blocking presets load the
-same scene preset and change only that field. OpenGL's frame preparation is
-unchanged. The backend-neutral `prepareCpuFrame` hook lets World schedule input
-without depending on Metal types; `prepareInput` lets the backend defer the
-poll independently of the CPU frame's admission point.
+blocking present in the same binary. The PerfGrid blocking presets load the
+same scene and change only that field.
+
+Frame-start scheduling is shared, and each device owns its admission rule.
+OpenGL uses `IRRender::detail::FrameStartPacing` for both `prepareCpuFrame`
+and `prepareInput`. Metal still implements the scheduling locally, pending
+migration in [#5283](https://github.com/jakildev/IrredenEngine/issues/5283).
+OpenGL continues to throttle at the end of `present()`, after swapping
+or flushing the offscreen target. A retired fence supplies its GPU end
+timestamp and the matching CPU submission time. The scheduler polls fence
+availability and reads the timestamp once retirement establishes completion.
+
+`WorldConfig::opengl_frame_pacing` defaults to true at the one-frame
+bound. PerfGrid's `frames-in-flight-1-unpaced` presets disable scheduling
+for comparison. The serialized and bound-two controls use their existing
+admission settings. The steady report counts frames for which the scheduler
+had a live GPU-bound predecessor, measures time spent preparing those frames
+(including zero delay for other steady frames), and counts all profiled
+presentation submissions.
 
 ## Input scheduling and measurement
 
@@ -38,7 +52,7 @@ submit-to-completion durations. The CPU estimate ends before the admission
 wait. A coalesced sleep covers the long part of the delay; an active wait of at
 most two milliseconds avoids sleeping through a short CPU frame.
 
-The short-CPU mode begins with a 19% CPU lead. A bounded controller adds 5 μs
+The short-CPU mode begins with a 19% CPU lead. Metal's bounded controller adds 5 μs
 after a frame misses the overlap start and removes 0.5 μs after a hit, which
 converges just above the 90% positive-fire requirement instead of paying a
 fixed worst-case lead. Immediately before polling events, `prepareInput`
@@ -46,14 +60,30 @@ delays short-mode input until 20 μs before predicted GPU completion. That
 separates the CPU admission point needed for throughput from the later input
 sample needed for latency.
 
-Longer GPU-bound CPU work enters a hysteretic long-lead mode at a 7% CPU/GPU
+On Metal, longer GPU-bound CPU work enters a hysteretic long-lead mode at a 7% CPU/GPU
 ratio and leaves it below 5%. Its lead is 55% of predicted CPU work. The
 hysteresis keeps transient short-frame spikes from changing modes while the
 45° control retains enough overlap to satisfy the longer-half gate. Fixed
 updates still consume input through the same `runMainLoopFrame` sequence.
 
-When the CPU estimate is at least the submit-to-completion estimate, admission
-keeps the blocking present. Always overlapping the CPU-bound fixture reduced
+OpenGL uses 15% entry and 12% exit thresholds for long-lead mode. Its
+short-lead controller adds 0.38 ms on a miss and removes 0.02 ms on a hit,
+up to a 4 ms adjustment. The 19:1 step ratio targets a 95% hit rate when
+the controller operates within its bounds. Both devices use the same 19%
+and 55% lead fractions and 20 μs short-mode input deadline.
+
+On OpenGL the CPU construction estimate excludes the intentional waits
+before event polls. The profiler still records the full interval from CPU
+start to submission and reports the cumulative input hold for each frame.
+The timestamp overlap row compares the same CPU start with the preceding
+frame's GPU end. Its numerator counts only starts earlier than the lower
+bound of that end timestamp. The denominator includes all pairs with usable
+timestamps, including the separately counted ambiguous pairs.
+
+When the CPU estimate reaches the submit-to-completion estimate, OpenGL
+returns immediately from both scheduling hooks. Its admission rule still
+allows one executing submission. On Metal, CPU-bound admission keeps the
+blocking present by default. Always overlapping the CPU-bound fixture reduced
 updates per rendered frame and made more renders reuse the preceding update's
 input poll. In five guarded pairs that increased mean input latency by 1.638 ms,
 outside the 0.140 ms bound. The CPU-bound fallback preserves the serialized

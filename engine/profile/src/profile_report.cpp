@@ -211,12 +211,33 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
     std::vector<float> cpu;
     std::vector<float> submit;
     std::vector<float> observedLag;
+    std::vector<float> preparationDelay;
+    std::vector<float> inputHold;
+    size_t confirmedOverlap = 0;
+    size_t uncertainOverlap = 0;
+    size_t timedPredecessors = 0;
+    size_t pacedFrames = 0;
     uint32_t maxInFlight = 0;
     size_t overlappingFrames = 0;
     for (size_t i = warmup; i < last; ++i) {
         const InputLatencyFrame &frame = latency.frames_[i];
         maxInFlight = std::max(maxInFlight, frame.framesInFlight_);
         overlappingFrames += frame.framesInFlight_ > 0;
+        if (frame.pacing_) {
+            pacedFrames += frame.pacing_->active_;
+            preparationDelay.push_back(frame.pacing_->delayMs_);
+            inputHold.push_back(frame.pacing_->inputHoldMs_);
+            if (i > 0 && latency.frames_[i - 1].ended_ && frame.cpuStartSeconds_ > 0.0) {
+                const auto &previous = latency.frames_[i - 1];
+                const double lead = previous.gpuEndSeconds_ - frame.cpuStartSeconds_;
+                ++timedPredecessors;
+                if (lead > previous.mappingErrorSeconds_) {
+                    ++confirmedOverlap;
+                } else if (lead >= -previous.mappingErrorSeconds_) {
+                    ++uncertainOverlap;
+                }
+            }
+        }
         if (!frame.ended_)
             continue;
         input.push_back(frame.inputToEndMs_);
@@ -235,6 +256,29 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
     );
     writeLatencyRow(f, "input_to_present_ms", input);
     writeLatencyRow(f, "cursor_to_present_ms", cursor);
+    if (!preparationDelay.empty()) {
+        std::fprintf(
+            f,
+            "Frame-start pacing active: %zu/%zu\n",
+            pacedFrames,
+            preparationDelay.size()
+        );
+        writeLatencyRow(f, "frame_preparation_delay_ms", preparationDelay);
+        writeLatencyRow(f, "input_hold_ms", inputHold);
+        std::fprintf(
+            f,
+            "Steady CPU starts before prior GPU end (timestamp): %zu/%zu (%.2f%%), uncertain=%zu\n",
+            confirmedOverlap,
+            timedPredecessors,
+            timedPredecessors ? 100.0 * confirmedOverlap / timedPredecessors : 0.0,
+            uncertainOverlap
+        );
+    }
+    std::fprintf(
+        f,
+        "Presented GPU submissions: %llu\n",
+        static_cast<unsigned long long>(latency.presentedSubmissions_)
+    );
     writeLatencyRow(f, "frame_start_to_submit_ms", cpu);
     writeLatencyRow(f, "submit_to_present_ms", submit);
     std::fprintf(f, "Frames in flight at frame start: max=%u\n", maxInFlight);

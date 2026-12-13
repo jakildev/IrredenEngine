@@ -88,6 +88,7 @@ class FrameCompletionQueue {
         m_enabled = enabled && event != FrameEndEvent::NOT_MEASURED;
         m_inFlight.clear();
         m_finished.clear();
+        m_submittedCount = 0;
     }
     bool enabled() const {
         return m_enabled;
@@ -110,6 +111,7 @@ class FrameCompletionQueue {
         submission.frameId_ = m_frameId;
         submission.submitSeconds_ = now();
         m_inFlight.push(submission);
+        ++m_submittedCount;
     }
     /// The oldest in-flight submission finished.
     void
@@ -134,6 +136,9 @@ class FrameCompletionQueue {
         m_finished.pop();
         return true;
     }
+    std::uint64_t submittedCount() const {
+        return m_submittedCount;
+    }
     std::uint32_t inFlight() const {
         return static_cast<std::uint32_t>(m_inFlight.size());
     }
@@ -142,6 +147,7 @@ class FrameCompletionQueue {
     detail::LatencyRing<FrameCompletion, kCapacity> m_inFlight;
     detail::LatencyRing<FrameCompletion, kCapacity> m_finished;
     std::uint64_t m_frameId = 0;
+    std::uint64_t m_submittedCount = 0;
     FrameEndEvent m_event = FrameEndEvent::NOT_MEASURED;
     bool m_enabled = false;
 };
@@ -188,13 +194,20 @@ class InputLatencyAccumulator {
     }
     /// RENDER sampled the cursor. A frame with no poll of its own keeps the
     /// most recent earlier poll; a frame before any poll records no reading.
-    template <typename Clock> void recordRender(std::uint64_t frameId, const Clock &now) {
+    template <typename Clock>
+    void recordRender(
+        std::uint64_t frameId,
+        const Clock &now,
+        std::optional<IRProfile::FrameStartPacingSample> pacing = std::nullopt
+    ) {
         if (!m_enabled) {
             return;
         }
         const double cursorSeconds = now();
         IRProfile::InputLatencyFrame frame;
         frame.framesInFlight_ = m_framesInFlight;
+        frame.pacing_ = pacing;
+        frame.cpuStartSeconds_ = m_frameStartSeconds;
         m_frames.push_back(frame);
         if (m_hasPoll) {
             m_pending.push(
@@ -229,6 +242,8 @@ class InputLatencyAccumulator {
         frame.startToSubmitMs_ = toMs(completion.submitSeconds_ - pending.frameStartSeconds_);
         frame.endObservedLagMs_ = toMs(completion.observedSeconds_ - completion.endSeconds_);
         frame.ended_ = true;
+        frame.gpuEndSeconds_ = completion.endSeconds_;
+        frame.mappingErrorSeconds_ = completion.mappingErrorSeconds_;
         const double mappingErrorMs = completion.mappingErrorSeconds_ * 1000.0;
         if (mappingErrorMs > m_mappingErrorMs) {
             m_mappingErrorMs = mappingErrorMs;

@@ -23,7 +23,7 @@ std::string writeAndRead(const IRProfile::ProfileReport &report) {
     const auto path = std::filesystem::temp_directory_path() / ("ir_profile_report_" + test) /
                       "profile_report.txt";
     IRProfile::writeProfileReport(report, path.string().c_str());
-    const std::string text = IRUtility::readFile(path).value_or(std::string{});
+    const std::string text = IRUtility::readFileAsString(path.string());
     std::filesystem::remove_all(path.parent_path());
     return text;
 }
@@ -419,12 +419,12 @@ std::vector<DecompositionRow> decompositionRows(const std::string &text) {
     return rows;
 }
 
-const DecompositionRow *findRow(const std::vector<DecompositionRow> &rows, const char *label) {
+const DecompositionRow &requireRow(const std::vector<DecompositionRow> &rows, const char *label) {
     for (const auto &row : rows) {
         if (row.label_ == label)
-            return &row;
+            return row;
     }
-    return nullptr;
+    throw std::runtime_error(std::string{"Missing frame decomposition row: "} + label);
 }
 
 IRProfile::ProfileReport decompositionReport() {
@@ -445,15 +445,15 @@ IRProfile::ProfileReport decompositionReport() {
 TEST(ProfileReportDecomposition, RowsCarryTheExpectedPerFrameFigures) {
     const auto rows = decompositionRows(writeAndRead(decompositionReport()));
     ASSERT_EQ(rows.size(), 7u);
-    EXPECT_NEAR(findRow(rows, "INPUT")->ms_, 0.010, 1e-9);
-    EXPECT_NEAR(findRow(rows, "UPDATE")->ms_, 10.0, 1e-9);
-    EXPECT_NEAR(findRow(rows, "RENDER")->ms_, 6.0, 1e-9);
-    EXPECT_NEAR(findRow(rows, "GPU")->ms_, 20.0, 1e-9);
-    EXPECT_NEAR(findRow(rows, "Pacing")->ms_, 8.33, 1e-9);
-    EXPECT_NEAR(findRow(rows, "Remainder")->ms_, 5.66, 1e-9);
-    EXPECT_NEAR(findRow(rows, "Frame")->ms_, 50.0, 1e-9);
-    EXPECT_NEAR(findRow(rows, "UPDATE")->percent_, 20.0, 1e-9);
-    EXPECT_NEAR(findRow(rows, "Frame")->percent_, 100.0, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "INPUT").ms_, 0.010, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "UPDATE").ms_, 10.0, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "RENDER").ms_, 6.0, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "GPU").ms_, 20.0, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "Pacing").ms_, 8.33, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "Remainder").ms_, 5.66, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "Frame").ms_, 50.0, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "UPDATE").percent_, 20.0, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "Frame").percent_, 100.0, 1e-9);
 }
 
 TEST(ProfileReportDecomposition, RowsAddUpToTheFrameMeanAtThePrintedPrecision) {
@@ -468,15 +468,14 @@ TEST(ProfileReportDecomposition, RowsAddUpToTheFrameMeanAtThePrintedPrecision) {
         if (row.label_ != "Frame")
             sum += row.ms_;
     }
-    EXPECT_NEAR(sum, findRow(rows, "Frame")->ms_, 1e-9);
+    EXPECT_NEAR(sum, requireRow(rows, "Frame").ms_, 1e-9);
 }
 
 TEST(ProfileReportDecomposition, ANegativeRemainderPrintsAsItIs) {
     IRProfile::ProfileReport report = decompositionReport();
     report.gpuFrameTimings_[1] = {"commandBufferSpans", 160.0f, 40.0f, 40.0f, 4};
     const auto rows = decompositionRows(writeAndRead(report));
-    ASSERT_NE(findRow(rows, "Remainder"), nullptr);
-    EXPECT_NEAR(findRow(rows, "Remainder")->ms_, -14.34, 1e-9);
+    EXPECT_NEAR(requireRow(rows, "Remainder").ms_, -14.34, 1e-9);
 }
 
 TEST(ProfileReportDecomposition, UnsupportedGpuTimingMarksTheRowUnavailable) {
@@ -485,9 +484,9 @@ TEST(ProfileReportDecomposition, UnsupportedGpuTimingMarksTheRowUnavailable) {
     report.gpuFrameTimings_.clear();
     const auto rows = decompositionRows(writeAndRead(report));
     ASSERT_EQ(rows.size(), 7u);
-    EXPECT_NE(findRow(rows, "GPU")->line_.find("unavailable"), std::string::npos);
-    EXPECT_NE(findRow(rows, "Remainder")->line_.find("includes GPU time"), std::string::npos);
-    EXPECT_NEAR(findRow(rows, "Remainder")->ms_, 25.66, 1e-9);
+    EXPECT_NE(requireRow(rows, "GPU").line_.find("unavailable"), std::string::npos);
+    EXPECT_NE(requireRow(rows, "Remainder").line_.find("includes GPU time"), std::string::npos);
+    EXPECT_NEAR(requireRow(rows, "Remainder").ms_, 25.66, 1e-9);
 }
 
 TEST(ProfileReportDecomposition, AGpuTimingWithNoValidFrameMarksTheRowUnavailable) {
@@ -495,17 +494,16 @@ TEST(ProfileReportDecomposition, AGpuTimingWithNoValidFrameMarksTheRowUnavailabl
     report.gpuFrameTimings_[0].sampleCount_ = 0;
     report.gpuFrameTimings_[1].sampleCount_ = 0;
     const auto rows = decompositionRows(writeAndRead(report));
-    EXPECT_NE(findRow(rows, "GPU")->line_.find("unavailable"), std::string::npos);
-    EXPECT_NE(findRow(rows, "Remainder")->line_.find("includes GPU time"), std::string::npos);
+    EXPECT_NE(requireRow(rows, "GPU").line_.find("unavailable"), std::string::npos);
+    EXPECT_NE(requireRow(rows, "Remainder").line_.find("includes GPU time"), std::string::npos);
 }
 
 TEST(ProfileReportDecomposition, AMissingPacingSampleReadsZero) {
     IRProfile::ProfileReport report = decompositionReport();
     report.cpuPhases_.clear();
     const auto rows = decompositionRows(writeAndRead(report));
-    ASSERT_NE(findRow(rows, "Pacing"), nullptr);
-    EXPECT_EQ(findRow(rows, "Pacing")->ms_, 0.0);
-    EXPECT_NEAR(findRow(rows, "Remainder")->ms_, 13.99, 1e-9);
+    EXPECT_EQ(requireRow(rows, "Pacing").ms_, 0.0);
+    EXPECT_NEAR(requireRow(rows, "Remainder").ms_, 13.99, 1e-9);
 }
 
 TEST(ProfileReportDecomposition, NoRecordedFrameWritesNoSection) {
@@ -579,8 +577,38 @@ TEST(InputLatencyReport, StatisticsCoverTheSteadyFramesOnly) {
         latencyFrame(10.0f, 6.0f, 2.0f, 0),
         latencyFrame(14.0f, 10.0f, 2.0f, 0),
     };
+    report.inputLatency_.presentedSubmissions_ = 8;
+    for (size_t i = 0; i < report.inputLatency_.frames_.size(); ++i) {
+        auto &frame = report.inputLatency_.frames_[i];
+        frame.pacing_ = IRProfile::FrameStartPacingSample{
+            .active_ = i != 3,
+            .delayMs_ = i < 2 ? 100.0f : (i == 3 ? 0.0f : 6.0f),
+            .inputHoldMs_ = i == 3 ? 0.0f : 3.0f,
+        };
+        frame.cpuStartSeconds_ = static_cast<double>(i) + 1.0;
+        frame.gpuEndSeconds_ = static_cast<double>(i) + 2.25;
+        frame.mappingErrorSeconds_ = 0.05;
+    }
+    // The CPU start following frame 2 is within clock uncertainty. Frame 3
+    // finished before the next start, and frame 4 has no end timestamp.
+    report.inputLatency_.frames_[2].gpuEndSeconds_ = 4.0;
+    report.inputLatency_.frames_[3].gpuEndSeconds_ = 4.75;
     const std::string text = writeAndRead(report);
 
+    EXPECT_NE(text.find("Frame-start pacing active: 5/6\n"), std::string::npos) << text;
+    EXPECT_NE(
+        text.find("frame_preparation_delay_ms: mean=5.000 p99=6.000 max=6.000\n"),
+        std::string::npos
+    ) << text;
+    EXPECT_NE(text.find("input_hold_ms: mean=2.500 p99=3.000 max=3.000\n"), std::string::npos)
+        << text;
+    EXPECT_NE(
+        text.find(
+            "Steady CPU starts before prior GPU end (timestamp): 3/5 (60.00%), uncertain=1\n"
+        ),
+        std::string::npos
+    ) << text;
+    EXPECT_NE(text.find("Presented GPU submissions: 8\n"), std::string::npos) << text;
     EXPECT_NE(text.find("--- Input latency ---\nEnd event: gpu-complete\n"), std::string::npos)
         << text;
     EXPECT_NE(text.find("Stale pick input ticks: 7\n"), std::string::npos) << text;

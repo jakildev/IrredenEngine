@@ -1,0 +1,172 @@
+#include <gtest/gtest.h>
+
+#include <irreden/render/frame_start_pacing.hpp>
+#include <irreden/render/gpu_submission_fences.hpp>
+
+namespace {
+
+using IRRender::detail::FrameStartPacing;
+using IRRender::detail::GpuSubmissionFences;
+
+struct SimulatedFrame {
+    double time_ = 1.0;
+    double completionTime_ = 2.0;
+    double sleepSeconds_ = 0.0;
+    int polls_ = 0;
+    FrameStartPacing pacing_;
+    GpuSubmissionFences<int> submissions_;
+
+    explicit SimulatedFrame(IRRender::detail::FrameStartPacingParameters parameters = {})
+        : pacing_(parameters) {
+        submissions_.endSubmission(1);
+    }
+
+    double now() {
+        time_ += 0.000001;
+        return time_;
+    }
+
+    bool complete() {
+        submissions_.pollCompleted([&](int) {
+            ++polls_;
+            return time_ >= completionTime_;
+        });
+        return submissions_.inFlight() == 0;
+    }
+
+    auto prepareCpu() {
+        return pacing_.prepareCpuFrame(
+            1.0,
+            [this] { return now(); },
+            [this](double seconds) {
+                sleepSeconds_ += seconds;
+                time_ += seconds;
+            },
+            [this] { return complete(); }
+        );
+    }
+
+    double prepareInput() {
+        return pacing_.prepareInput(1.0, [this] { return now(); }, [this] { return complete(); });
+    }
+};
+
+TEST(FrameStartPacing, UnavailableTimingLeavesBothHooksIdle) {
+    SimulatedFrame frame;
+    frame.pacing_.recordCpuTime(0.001);
+    frame.pacing_.recordGpuTime(0.0);
+    EXPECT_FALSE(frame.prepareCpu());
+    frame.prepareInput();
+    EXPECT_EQ(frame.time_, 1.0);
+    EXPECT_EQ(frame.polls_, 0);
+}
+
+TEST(FrameStartPacing, ShortCpuWorkStartsBeforeTheLaterInputDeadline) {
+    SimulatedFrame frame;
+    frame.pacing_.recordCpuTime(0.001);
+    frame.pacing_.recordGpuTime(0.030);
+    const auto delay = frame.prepareCpu();
+    ASSERT_TRUE(delay);
+    EXPECT_NEAR(*delay, 0.030 - 0.19 * 0.001, 0.000003);
+    EXPECT_NEAR(frame.sleepSeconds_, *delay - 0.002, 0.000003);
+    EXPECT_GT(frame.polls_, 0);
+    frame.prepareInput();
+    EXPECT_NEAR(frame.time_, 1.030 - 0.000020, 0.000003);
+    EXPECT_EQ(frame.submissions_.inFlight(), 1u);
+}
+
+TEST(FrameStartPacing, OpenGLShortLeadLearnsEarlyCompletionButKeepsTheLateInputDeadline) {
+    SimulatedFrame frame{IRRender::detail::kOpenGLFrameStartPacing};
+    // Measured wall time includes a three-millisecond input hold. Only the two
+    // milliseconds left are CPU construction, or this enters long-lead mode.
+    frame.pacing_.recordCpuTime(0.005, 0.003);
+    frame.pacing_.recordGpuTime(0.020);
+    for (int miss = 0; miss < 15; ++miss) {
+        frame.time_ = 1.0;
+        frame.completionTime_ = 1.010;
+        frame.submissions_.endSubmission(miss + 2);
+        ASSERT_TRUE(frame.prepareCpu());
+        EXPECT_EQ(frame.submissions_.inFlight(), 0u);
+    }
+    const double baseDelay = 0.020 - 0.002 * 0.19;
+    frame.time_ = 1.0;
+    frame.completionTime_ = 2.0;
+    frame.submissions_.endSubmission(20);
+    const auto atLimit = frame.prepareCpu();
+    ASSERT_TRUE(atLimit);
+    EXPECT_NEAR(*atLimit, baseDelay - 0.004, 0.000003);
+    const double inputHold = frame.prepareInput();
+    EXPECT_NEAR(inputHold, 0.020 - 0.000020 - *atLimit, 0.000005);
+    EXPECT_NEAR(frame.time_, 1.020 - 0.000020, 0.000003);
+
+    frame.time_ = 1.0;
+    const auto afterHit = frame.prepareCpu();
+    ASSERT_TRUE(afterHit);
+    EXPECT_NEAR(*afterHit, *atLimit + 0.000020, 0.000003);
+}
+
+TEST(FrameStartPacing, LongCpuLeadReleasesInputAtFrameStart) {
+    SimulatedFrame frame;
+    frame.pacing_.recordCpuTime(0.005);
+    frame.pacing_.recordGpuTime(0.030);
+    const auto delay = frame.prepareCpu();
+    ASSERT_TRUE(delay);
+    EXPECT_NEAR(*delay, 0.030 - 0.55 * 0.005, 0.000003);
+    const double start = frame.time_;
+    frame.prepareInput();
+    EXPECT_EQ(frame.time_, start);
+}
+
+TEST(FrameStartPacing, CpuAtOrAboveTheGpuEstimateKeepsOneSubmissionWithoutEitherDelay) {
+    for (const double cpuSeconds : {0.030, 0.050}) {
+        SimulatedFrame frame;
+        frame.pacing_.recordCpuTime(cpuSeconds);
+        frame.pacing_.recordGpuTime(0.030);
+        EXPECT_FALSE(frame.prepareCpu());
+        frame.prepareInput();
+        EXPECT_EQ(frame.time_, 1.0);
+        EXPECT_EQ(frame.polls_, 0);
+        EXPECT_EQ(frame.submissions_.inFlight(), 1u);
+    }
+}
+
+TEST(FrameStartPacing, CompletedTimestampReleasesTheSpinBeforeItsDeadline) {
+    SimulatedFrame frame;
+    frame.pacing_.recordCpuTime(0.001);
+    frame.pacing_.recordGpuTime(0.030);
+    frame.completionTime_ = 1.029;
+    ASSERT_TRUE(frame.prepareCpu());
+    EXPECT_NEAR(frame.time_, frame.completionTime_, 0.000003);
+    EXPECT_EQ(frame.submissions_.completedSerial(), 1u);
+    EXPECT_EQ(frame.submissions_.inFlight(), 0u);
+}
+
+TEST(FrameStartPacing, MissingDrawableAcrossFramesDoesNotSubmitOrWaitOnTheFence) {
+    SimulatedFrame frame;
+    frame.pacing_.recordCpuTime(0.001);
+    frame.pacing_.recordGpuTime(0.030);
+    // With no drawable supplied, the outstanding submission stays pending
+    // throughout repeated CPU preparation and input polls.
+    for (int noDrawable = 0; noDrawable < 4; ++noDrawable) {
+        ASSERT_TRUE(frame.prepareCpu());
+        frame.prepareInput();
+        EXPECT_EQ(frame.submissions_.submissionSerial(), 2u);
+        EXPECT_EQ(frame.submissions_.completedSerial(), 0u);
+        EXPECT_EQ(frame.submissions_.inFlight(), 1u);
+    }
+    EXPECT_GT(frame.polls_, 0);
+    int waits = 0;
+    frame.submissions_.endSubmission(2);
+    frame.submissions_.throttle(
+        1,
+        [](int) { return false; },
+        [&](int fence) {
+            EXPECT_EQ(fence, 1);
+            ++waits;
+        }
+    );
+    EXPECT_EQ(waits, 1);
+    EXPECT_EQ(frame.submissions_.inFlight(), 1u);
+}
+
+} // namespace
