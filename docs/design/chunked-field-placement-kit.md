@@ -71,7 +71,7 @@ swept, with a live positive control) at 2026-09-10:
   per-chunk summary rebuilt only when a dirty flag says so. Its "chunk" axis is
   a pool-slot index, not space, and its summary is iso-space bounds rather than
   a value range, so the pattern transfers but the type does not.
-- **`IRMath::threadRng()`** (`engine/math/src/ir_math.cpp:18`) — `std::mt19937`
+- **`IRMath::threadRng()`** (`engine/math/include/irreden/math/random.hpp`) — `std::mt19937`
   behind `thread_local` state. Deliberately **not** used by this kit (D7).
 - The engine has no percolation implementation; it is not prior art for
   anything here.

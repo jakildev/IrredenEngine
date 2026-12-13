@@ -4,6 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/random.hpp>
 
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_particle_burst.hpp>

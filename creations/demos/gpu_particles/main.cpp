@@ -4,6 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
+#include <irreden/math/random.hpp>
 
 #include <irreden/render/components/component_gpu_particle_pool.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
