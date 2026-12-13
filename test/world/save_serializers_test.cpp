@@ -1323,7 +1323,13 @@ TEST(SaveSerializers, TriangleCanvasBackgroundRejectsOutOfRangeEnums) {
     );
     std::vector<std::uint8_t> bytes = serialize(background);
 
-    for (const std::size_t offset : {std::size_t{0}, bytes.size() - 8, bytes.size() - 4}) {
+    for (const std::size_t offset : {
+             std::size_t{0},
+             bytes.size() - 41,
+             bytes.size() - 37,
+             bytes.size() - 8,
+             bytes.size() - 4,
+         }) {
         std::vector<std::uint8_t> corrupted = bytes;
         corruptI32(corrupted, offset);
         const IRAsset::Result<C_TriangleCanvasBackground> restored =

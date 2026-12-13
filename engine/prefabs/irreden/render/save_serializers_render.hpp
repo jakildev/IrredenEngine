@@ -143,9 +143,12 @@ static_assert(sizeof(WidgetStateV1) == 8);
 // An enum whose enumerators run 0..`last` is one byte on disk. Its `int`
 // underlying type admits values no enumerator names, so `read` rejects them:
 // the text draws index the glyph sets and alignment offsets by these values.
-template <typename E> bool enumInRange(E value, E last) {
-    const int raw = static_cast<int>(value);
+template <typename E> bool enumRawInRange(int raw, E last) {
     return raw >= 0 && raw <= static_cast<int>(last);
+}
+
+template <typename E> bool enumInRange(E value, E last) {
+    return enumRawInRange(static_cast<int>(value), last);
 }
 
 template <typename E>
@@ -165,15 +168,14 @@ IRAsset::BinaryStatus readEnumByte(IRAsset::BinaryReader &r, E last, const char 
     if (!raw.ok()) {
         return raw.status_;
     }
-    const E value = static_cast<E>(raw.value_);
-    if (!enumInRange(value, last)) {
+    if (!enumRawInRange(raw.value_, last)) {
         return IRAsset::BinaryStatus::error(
             IRAsset::BinaryIOError::UnknownTag,
             std::string(field) + " " + std::to_string(raw.value_) + " is outside [0, " +
                 std::to_string(static_cast<int>(last)) + "]"
         );
     }
-    out = value;
+    out = static_cast<E>(raw.value_);
     return IRAsset::BinaryStatus::success();
 }
 
@@ -194,15 +196,14 @@ IRAsset::BinaryStatus readEnumI32(IRAsset::BinaryReader &r, E last, const char *
     if (!raw.ok()) {
         return raw.status_;
     }
-    const E value = static_cast<E>(raw.value_);
-    if (!enumInRange(value, last)) {
+    if (!enumRawInRange(raw.value_, last)) {
         return IRAsset::BinaryStatus::error(
             IRAsset::BinaryIOError::UnknownTag,
             std::string(field) + " " + std::to_string(raw.value_) + " is outside [0, " +
                 std::to_string(static_cast<int>(last)) + "]"
         );
     }
-    out = value;
+    out = static_cast<E>(raw.value_);
     return IRAsset::BinaryStatus::success();
 }
 
@@ -239,12 +240,6 @@ inline IRAsset::BinaryStatus validateRangedValue(
     if (!(minValue < maxValue)) {
         return error(messages.rangeNotOrdered_);
     }
-    if (!IRMath::isFinite(step)) {
-        return error(messages.stepNotFinite_);
-    }
-    if (requiresPositiveStep ? !(step > 0.0f) : step < 0.0f) {
-        return error(messages.stepOutsidePolicy_);
-    }
     if (!IRMath::isFinite(value)) {
         return error(messages.valueNotFinite_);
     }
@@ -256,6 +251,12 @@ inline IRAsset::BinaryStatus validateRangedValue(
     }
     if (defaultValue < minValue || defaultValue > maxValue) {
         return error(messages.defaultOutsideRange_);
+    }
+    if (!IRMath::isFinite(step)) {
+        return error(messages.stepNotFinite_);
+    }
+    if (requiresPositiveStep ? !(step > 0.0f) : step < 0.0f) {
+        return error(messages.stepOutsidePolicy_);
     }
     return IRAsset::BinaryStatus::success();
 }
@@ -908,7 +909,7 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
     // same IR_SAVE_READ_STATUS bail-out the container helpers use.
     static IRAsset::BinaryStatus
     readDirectionMotion(IRAsset::BinaryReader &r, DirectionMotion &motion) {
-        const IRAsset::Result<DirectionMotion> parsed = [&]() {
+        IRAsset::Result<DirectionMotion> parsed = [&]() {
             using Res = IRAsset::Result<DirectionMotion>;
             DirectionMotion value{};
             IR_SAVE_READ_BOOL(value.enabled_, r.readU8());
