@@ -64,17 +64,14 @@
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/common/components/component_name.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_fog_exempt.hpp>
 #include <irreden/render/components/component_fog_field.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_joint.hpp>
 #include <irreden/voxel/components/component_skeleton.hpp>
@@ -84,6 +81,9 @@
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/per_axis_surface_lighting.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 
 // Scene systems.
 #include <irreden/input/systems/system_input_key_mouse.hpp>
@@ -4210,19 +4210,11 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    std::list<IRSystem::SystemId> updatePipeline = {
-        IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-    };
-    updatePipeline.splice(updatePipeline.end(), IRPrefab::Fog::revealSystems());
-    updatePipeline.insert(
-        updatePipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-            IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-            IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>(),
-        }
-    );
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate();
+    const std::list<IRSystem::SystemId> revealPipeline = IRPrefab::Fog::revealSystems();
+    for (IRSystem::SystemId system : revealPipeline) {
+        IRSystem::insertBefore(updatePipeline, IRSystem::UPDATE_VOXEL_SET_CHILDREN, system);
+    }
     // --detached-edge adds the world-placed DETACHED_REVOXELIZE path:
     // PROPAGATE_CANVAS_ROTATION publishes worldPlaced_ + worldCellOffset_ onto the
     // canvas (so STAGE_1/2 recover each detached voxel's world column), and
@@ -4272,52 +4264,33 @@ void initSystems() {
                 }
             )
         );
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Camera>(
-                "FogGhostPolicyClock",
-                [](C_Camera &) {},
-                []() {
-                    ++g_fogDemo.ghostPolicy_.frame_;
-                    if (g_fogDemo.ghostPolicy_.frame_ == 21) {
-                        IRPrefab::Fog::setVisionCircle(
-                            kGhostPolicyHiddenObserverX,
-                            0.0f,
-                            14.0f,
-                            kFogVisionEdgeDefault,
-                            kEdgeZCostObserverZ,
-                            0.0f,
-                            0.0f,
-                            0.0f
-                        );
-                    }
-                }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogGhostPolicyClock", []() {
+            ++g_fogDemo.ghostPolicy_.frame_;
+            if (g_fogDemo.ghostPolicy_.frame_ == 21) {
+                IRPrefab::Fog::setVisionCircle(
+                    kGhostPolicyHiddenObserverX,
+                    0.0f,
+                    14.0f,
+                    kFogVisionEdgeDefault,
+                    kEdgeZCostObserverZ,
+                    0.0f,
+                    0.0f,
+                    0.0f
+                );
+            }
+        }));
     }
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            IRSystem::createSystem<IRSystem::FOG_LOS_BUILD>(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    std::vector<IRPrefab::Pipeline::Stage> worldStages = {
+        IRPrefab::Pipeline::stage<IRSystem::FOG_LOS_BUILD>(),
+        IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+        IRPrefab::Pipeline::stage<IRSystem::FOG_TO_TRIXEL>(),
+    };
     if (g_fogDemo.ghostPolicy_.enabled_) {
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_JOINT_MATRICES>());
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>());
+        worldStages.push_back(IRPrefab::Pipeline::stage<IRSystem::UPDATE_JOINT_MATRICES>());
+        worldStages.push_back(IRPrefab::Pipeline::stage<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>());
     }
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-        }
-    );
+    std::list<IRSystem::SystemId> worldPipeline = IRPrefab::Pipeline::worldRender(worldStages);
     // The body and surface probes' "before" snapshot reads the lit composite
     // the fog pass is about to modulate, so it sits between the two.
     const bool occlusionSurfaceProbe = g_fogDemo.occlusion_.scene_ == OcclusionScene::HIGH_GROUND &&
@@ -4327,50 +4300,42 @@ void initSystems() {
     if ((g_fogDemo.entityReveal_.enabled_ || g_fogDemo.ceiling_.treatment_ ||
          occlusionSurfaceProbe || columnTopProbe) &&
         g_fogDemo.capture_.warmupFrames_ > 1) {
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Name>(
-                "FogBodyProbeBeforeSnapshot",
-                [](C_Name &) {},
-                [occlusionSurfaceProbe]() {
-                    snapshotBodyProbeBeforeFog();
-                    if (occlusionSurfaceProbe) {
-                        snapshotOcclusionHoleBefore();
-                    }
+        IRSystem::insertBefore(
+            worldPipeline,
+            IRSystem::FOG_TO_TRIXEL,
+            IRSystem::createFrameSystem("FogBodyProbeBeforeSnapshot", [occlusionSurfaceProbe]() {
+                snapshotBodyProbeBeforeFog();
+                if (occlusionSurfaceProbe) {
+                    snapshotOcclusionHoleBefore();
                 }
-            )
+            })
         );
     }
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), worldPipeline);
     if (g_fogDemo.luaProbe_.selftest_) {
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Name>(
-                "FogLuaBindingProbe",
-                [](C_Name &) {},
-                []() { probeLuaFogUpload(); }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("FogLuaBindingProbe", []() {
+            probeLuaFogUpload();
+        }));
     }
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>());
+    IRPrefab::Pipeline::StageOptions presentOptions{};
     // --detached-edge composites the world-placed detached canvas (with its
     // cross-sectioned voxels from STAGE_1/2) onto the main framebuffer between
     // TRIXEL_TO_FRAMEBUFFER and FRAMEBUFFER_TO_SCREEN. Added only for that
     // scene so the other reveal modes keep their committed refs byte-identical.
     if (g_fogDemo.detached_.edge_ || g_fogDemo.ghostPolicy_.enabled_) {
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>());
+        presentOptions.with_.push_back(
+            IRPrefab::Pipeline::stage<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>()
+        );
     }
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>());
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present(presentOptions));
 
     // --moving-observer: a once-per-frame beginTick hook (same idiom as the
     // day_cycle sun hook) that re-points the analytic vision circle at the
     // advancing float center. Pushed to the front so the new fog is current
     // before VOXEL_TO_TRIXEL / FOG_TO_TRIXEL run this frame.
     if (g_fogDemo.movingObserver_.enabled_) {
-        IRSystem::SystemId observerTickId = IRSystem::createSystem<C_Name>(
-            "FogMovingObserverTick",
-            [](C_Name &) {},
-            []() { driveMovingObserver(); }
-        );
+        IRSystem::SystemId observerTickId =
+            IRSystem::createFrameSystem("FogMovingObserverTick", []() { driveMovingObserver(); });
         renderPipeline.push_front(observerTickId);
     }
 
@@ -4383,128 +4348,79 @@ void initSystems() {
     // C_WorldTransform is refreshed by UPDATE's PROPAGATE_TRANSFORM at most one
     // frame later — invisible at the sub-voxel per-frame step.
     if (g_fogDemo.playerWalk_.enabled_) {
-        IRSystem::SystemId walkTickId = IRSystem::createSystem<C_Name>(
-            "FogPlayerWalkTick",
-            [](C_Name &) {},
-            []() { drivePlayerWalk(); }
-        );
+        IRSystem::SystemId walkTickId =
+            IRSystem::createFrameSystem("FogPlayerWalkTick", []() { drivePlayerWalk(); });
         renderPipeline.push_front(walkTickId);
     }
 
     if (g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE &&
         g_fogDemo.capture_.warmupFrames_ > 0) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogOcclusionLineOfSightProbe",
-                [](C_Name &) {},
-                []() { probeOcclusionLineOfSight(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogOcclusionLineOfSightProbe", []() {
+            probeOcclusionLineOfSight();
+        }));
     }
 
     if (g_fogDemo.losBench_.enabled_) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogLosQueryBench",
-                [](C_Name &) {},
-                []() { runLosQueryBench(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogLosQueryBench", []() {
+            runLosQueryBench();
+        }));
     }
 
     if (g_fogDemo.entityReveal_.enabled_ && !g_fogDemo.ghostPolicy_.enabled_ &&
         g_fogDemo.capture_.warmupFrames_ > 0) {
-        IRSystem::SystemId probeTickId = IRSystem::createSystem<C_Name>(
-            "FogEntityRevealIdProbe",
-            [](C_Name &) {},
-            []() { probeEntityRevealIds(); }
-        );
+        IRSystem::SystemId probeTickId =
+            IRSystem::createFrameSystem("FogEntityRevealIdProbe", []() { probeEntityRevealIds(); });
         renderPipeline.push_front(probeTickId);
-        IRSystem::SystemId bodyProbeTickId = IRSystem::createSystem<C_Name>(
-            "FogBodyProbe",
-            [](C_Name &) {},
-            []() { probeEntityRevealBodies(); }
-        );
+        IRSystem::SystemId bodyProbeTickId =
+            IRSystem::createFrameSystem("FogBodyProbe", []() { probeEntityRevealBodies(); });
         renderPipeline.push_front(bodyProbeTickId);
     }
 
     if (g_fogDemo.ceiling_.treatment_ && !g_fogDemo.ceiling_.shadow_ &&
         g_fogDemo.capture_.warmupFrames_ > 4) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogCeilingSurfaceProbe",
-                [](C_Name &) {},
-                []() { probeCeilingSurface(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogCeilingSurfaceProbe", []() {
+            probeCeilingSurface();
+        }));
     }
     if (g_fogDemo.ceiling_.shadow_ && g_fogDemo.capture_.warmupFrames_ > 0) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogCeilingShadowProbe",
-                [](C_Name &) {},
-                []() { probeCeilingShadow(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogCeilingShadowProbe", []() {
+            probeCeilingShadow();
+        }));
     }
     if (occlusionSurfaceProbe && g_fogDemo.capture_.warmupFrames_ > 1) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogOcclusionSurfaceProbe",
-                [](C_Name &) {},
-                []() {
-                    probeOcclusionSurface();
-                    driveOcclusionHoleControl();
-                }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogOcclusionSurfaceProbe", []() {
+            probeOcclusionSurface();
+            driveOcclusionHoleControl();
+        }));
     }
     if (columnTopProbe && g_fogDemo.capture_.warmupFrames_ > 1) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogColumnTopProbe",
-                [](C_Name &) {},
-                []() { probeColumnTop(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogColumnTopProbe", []() {
+            probeColumnTop();
+        }));
     }
 
     if (g_fogDemo.edge_.zCostCeiling_ && g_fogDemo.misc_.fogDebugColor_ &&
         g_fogDemo.capture_.warmupFrames_ > 0) {
-        IRSystem::SystemId probeTickId = IRSystem::createSystem<C_Name>(
-            "FogPaintProbe",
-            [](C_Name &) {},
-            []() { probeCeilingPillarPaint(); }
-        );
+        IRSystem::SystemId probeTickId =
+            IRSystem::createFrameSystem("FogPaintProbe", []() { probeCeilingPillarPaint(); });
         renderPipeline.push_front(probeTickId);
-        IRSystem::SystemId perAxisProbeTickId = IRSystem::createSystem<C_Name>(
-            "FogPerAxisPaintProbe",
-            [](C_Name &) {},
-            []() { probePerAxisPaint(); }
-        );
+        IRSystem::SystemId perAxisProbeTickId =
+            IRSystem::createFrameSystem("FogPerAxisPaintProbe", []() { probePerAxisPaint(); });
         renderPipeline.push_front(perAxisProbeTickId);
     }
 
     if (g_fogDemo.depthSlab_.enabled_) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogDepthSlabTick",
-                [](C_Name &) {},
-                []() { driveDepthSlab(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogDepthSlabTick", []() {
+            driveDepthSlab();
+        }));
     }
 
     // --explored-decay advances the fog's simulation clock at the render
     // front, a serial phase ahead of the frame's gather and fog readers.
     if (g_fogDemo.exploredDecay_.enabled_) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogExploredDecayClock",
-                [](C_Name &) {},
-                []() { driveExploredDecayClock(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogExploredDecayClock", []() {
+            driveExploredDecayClock();
+        }));
     }
 
     if (g_fogDemo.capture_.warmupFrames_ > 0) {
@@ -5074,16 +4990,7 @@ void initEntities() {
         );
     }
 
-    // Canvas lighting attachments + fog. The voxel-pool canvas prefab doesn't
-    // bundle these, so the AO / sun-shadow / light-volume / fog systems'
-    // archetype filters wouldn't otherwise match the main canvas and they'd
-    // silently skip it. (Copied from shape_debug's canvas-setup block.)
     const IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const IRMath::ivec2 canvasSize =
-        IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
     IRPrefab::Fog::attachToCanvas(mainCanvas);
     if (g_fogDemo.luaProbe_.selftest_) {
         g_fogDemo.luaProbe_.probeEntity_ = IREntity::createEntity(
