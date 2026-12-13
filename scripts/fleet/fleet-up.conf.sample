@@ -578,9 +578,10 @@
 # follows; "sonnet" or "opus" forces every first pass to that class.
 # FLEET_REVIEW_FIRST_PASS_CLASS="auto"
 # FLEET_WORKER_RUNTIME="balanced"
-# The same policy elects target-less epic-steward launches. Merger targets
-# preserve author affinity while Claude is open and fall back to Codex when
-# the Claude gate is closed.
+# The same policy elects target-less epic-steward launches. Targets keep
+# their hashed or author provider while Claude is open; with the Claude gate
+# closed, a target not fixed to Claude (a fleet:runtime-claude pin, a "claude"
+# policy, a Codex-authored review) falls back to Codex.
 # Model classes remain provider-neutral scheduling/capacity classes.
 # FLEET_CODEX_MODEL_FABLE="gpt-6-astra"
 # FLEET_CODEX_MODEL_OPUS="gpt-5.6-sol"

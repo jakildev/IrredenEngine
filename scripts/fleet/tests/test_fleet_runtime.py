@@ -259,15 +259,82 @@ class Routing(unittest.TestCase):
                                        "sonnet", "high", self.env)[0], "claude")
         self.assertEqual(runtime.route(data, "merge:game:77", "merger", "sonnet",
                                        "sonnet", "high", self.env, "closed")[0], "codex")
+        # Author affinity alone is not a fixed choice: a closed gate moves it.
         feedback = {"feedback_prs": [data["merger_candidates"][1]]}
         self.assertEqual(runtime.route(feedback, "feedback:game:77", "worker", "opus",
-                                       "opus", "high", self.env, "closed")[0], "claude")
+                                       "opus", "high", self.env, "closed")[0], "codex")
         claude_only = {**self.env, "FLEET_RUNTIMES": "claude"}
         self.assertEqual(runtime.route(data, "merge:game:77", "merger", "sonnet",
                                        "sonnet", "high", claude_only, "closed")[0], "claude")
         with self.assertRaisesRegex(ValueError, "missing"):
             runtime.route({"prs": data["merger_candidates"]}, "merge:engine:77", "merger",
                           "sonnet", "sonnet", "high", self.env)
+
+    def test_closed_claude_gate_moves_unfixed_targets_to_codex(self):
+        claude_authored = ["fleet:author-claude"]
+        cases = (
+            ("task:engine:5858", "worker", {"tasks_open": [{"issue": "#5858"}]}),
+            ("stack:engine:5858", "worker", {"tasks_open": [{"issue": "#5858"}]}),
+            ("plan:engine:5858", "worker", {"needs_plan": [{"number": 5858}]}),
+            ("feedback:engine:5863", "worker", {"feedback_prs": [
+                {"number": 5863, "labels": claude_authored}]}),
+            ("conflict:engine:5860", "worker", {"semantic_conflict_prs": [
+                {"number": 5860, "labels": claude_authored}]}),
+            ("review:engine:5860", "sonnet-reviewer",
+             {"candidate_prs": [{"number": 5860}]}),
+            ("merge:engine:5862", "merger", {"merger_candidates": [
+                {"number": 5862, "labels": claude_authored}]}),
+        )
+        for target, role, data in cases:
+            with self.subTest(target=target):
+                self.assertEqual(runtime.route(data, target, role, "opus", "opus",
+                                               "high", self.env, "open")[0], "claude")
+                self.assertEqual(runtime.route(data, target, role, "opus", "opus",
+                                               "high", self.env, "closed")[0], "codex")
+        # Author affinity under a codex policy is still unfixed, so it moves too.
+        feedback = cases[3][2]
+        self.assertEqual(runtime.route(feedback, "feedback:engine:5863", "worker", "opus",
+                                       "opus", "high",
+                                       {**self.env, "FLEET_WORKER_RUNTIME": "codex"},
+                                       "closed")[0], "codex")
+
+    def test_closed_claude_gate_holds_fixed_choices(self):
+        task = {"tasks_open": [{"issue": "#5858"}]}
+        claude_policy = {**self.env, "FLEET_WORKER_RUNTIME": "claude"}
+        cases = (
+            ("task:engine:5858", "worker",
+             {"tasks_open": [{"issue": "#5858", "labels": ["fleet:runtime-claude"]}]},
+             self.env),
+            ("task:engine:5858", "worker", task, claude_policy),
+            ("feedback:engine:5863", "worker", {"feedback_prs": [
+                {"number": 5863, "labels": ["fleet:author-claude"]}]}, claude_policy),
+            ("merge:engine:5862", "merger", {"merger_candidates": [
+                {"number": 5862, "labels": ["fleet:author-claude"]}]}, claude_policy),
+            ("merge:engine:5863", "merger", {"merger_candidates": [
+                {"number": 5863, "labels": ["fleet:runtime-claude"]}]}, self.env),
+            ("review:engine:5861", "sonnet-reviewer", {"candidate_prs": [
+                {"number": 5861, "labels": ["fleet:author-codex"]}]}, self.env),
+            ("task:engine:5858", "worker", task, {**self.env, "FLEET_RUNTIMES": "claude"}),
+        )
+        for target, role, data, env in cases:
+            with self.subTest(target=target, env=env, data=data):
+                self.assertEqual(runtime.route(data, target, role, "opus", "opus",
+                                               "high", env, "closed")[0], "claude")
+
+    def test_codex_decline_beats_the_closed_gate_fall_over(self):
+        record = {"issue": "#5858", "repo": "engine",
+                  "updatedAt": "2026-12-13T00:00:00Z"}
+        data = {"tasks_open": [record]}
+        with tempfile.TemporaryDirectory() as temp:
+            declined = Path(temp) / "declined"
+            declined.mkdir()
+            (declined / "task-engine-5858").write_text(
+                f"{record['updatedAt']}\nSandbox policy rejects git push --force-with-lease\n"
+                "worker\nruntime=codex\n")
+            with patch.dict(runtime.os.environ, {"FLEET_STATE_DIR": temp}, clear=False):
+                self.assertEqual(runtime.route(data, "task:engine:5858", "worker", "opus",
+                                               "opus", "high", self.env, "closed")[0],
+                                 "claude")
 
     def test_namespace_collision(self):
         data = {"candidate_prs": [{"number": 8, "repo": "engine"},
