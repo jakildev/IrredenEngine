@@ -835,7 +835,6 @@ class EntityManager {
     EntityId allocateEntityIdAtomic();
     int workerSlotForCurrentThread() const;
     bool isMainThreadForDeferred() const;
-    void addNewEntityToBaseNode(EntityId entity);
     void returnEntityToPool(EntityId entity);
     ComponentId registerComponentImpl(const std::string &typeName, smart_ComponentData impl);
     static std::size_t allocateComponentTypeSlot();
@@ -931,14 +930,6 @@ class EntityManager {
     // whenever a hook changes CHILD_OF or, with `absorbMarkedTrees`, queues a
     // tree, whose members then join the drain.
     void destroyTreeMembers(const std::vector<EntityId> &members, bool absorbMarkedTrees);
-
-    template <typename Component, typename... Args>
-    int emplaceComponent(IComponentData *dest, Args &&...args) {
-        IComponentDataImpl<Component> *d = castComponentDataPointer<Component>(dest);
-        d->dataVector.emplace_back(std::forward<Args>(args)...);
-        int index = d->size() - 1;
-        return index;
-    }
 
     template <typename... Components>
     int

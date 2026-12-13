@@ -1,0 +1,14 @@
+# The exact development-tool versions CI gates on and the local format
+# targets enforce (cmake/ir_clang_format_pin.cmake). Each pin is load-bearing:
+# a formatter or linter release that changes an opinion would red unrelated
+# PRs, so a bump is its own change.
+#
+# Install into a virtual environment, never the system interpreter (Ubuntu
+# and Homebrew Python refuse a system pip install under PEP 668):
+#
+#   python3 -m venv ~/.venvs/irreden-dev
+#   ~/.venvs/irreden-dev/bin/python -m pip install -r requirements-dev.txt
+#   export CLANG_FORMAT_BIN=~/.venvs/irreden-dev/bin/clang-format
+clang-format==22.1.3
+ruff==0.15.20
+pillow==12.2.0

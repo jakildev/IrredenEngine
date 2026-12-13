@@ -2,11 +2,13 @@ add_library(IrredenEngineMath STATIC
     src/ir_math.cpp
 )
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/ir_dependency_pins.cmake")
+
 # GLM
 FetchContent_Declare(
     glm
-    GIT_REPOSITORY https://github.com/g-truc/glm
-    GIT_TAG 6f14f4792a0cde5d0cf2c910506724d61cb95834
+    GIT_REPOSITORY ${IR_PIN_GLM_REPOSITORY}
+    GIT_TAG ${IR_PIN_GLM_TAG}
 )
 FetchContent_MakeAvailable(glm)
 

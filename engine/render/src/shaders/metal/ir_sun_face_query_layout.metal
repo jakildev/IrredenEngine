@@ -1,4 +1,5 @@
-#include "ir_projected_face.metal"
+#include "ir_glsl_dialect.metal"
+#include "../ir_projected_face.glsl"
 #ifndef IR_SUN_FACE_QUERY_LAYOUT_INCLUDED
 #define IR_SUN_FACE_QUERY_LAYOUT_INCLUDED
 

@@ -117,10 +117,7 @@ class ArchetypeGraph {
 
     void createAndConnectNode(ArchetypeNode *prevNode, ComponentId nextType);
 
-    // Unused currently
-    void createArchetypeNodeWithArchetype(const Archetype &type);
     void connectNodeToBase(ArchetypeNode *node);
-    ArchetypeNode *createNodeChainToBase(ArchetypeNode *node, Archetype subtype);
 };
 
 } // namespace IREntity

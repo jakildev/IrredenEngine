@@ -16,17 +16,10 @@
 namespace IRSystem {
 
 template <> struct System<WIDGET_RENDER_CHECKBOX> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRPrefab::Text::TextSpec themeText_;
-    IRRender::RectFillScratch scratch_;
-    std::vector<IRRender::GlyphDrawCommand> textCmds_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
-        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        painter_.begin();
     }
 
     void tick(
@@ -39,60 +32,30 @@ template <> struct System<WIDGET_RENDER_CHECKBOX> {
             return;
         }
 
-        if (!canvas_)
-            return;
-
-        const int boxSize = theme_.checkboxBoxSize_;
-        const int boxY = guiPos.pos_.y + (widget.size_.y - boxSize) / 2;
-
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
-            IRMath::ivec2(guiPos.pos_.x, boxY),
-            IRMath::ivec2(boxSize, boxSize),
-            IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
-            IRRender::kWidgetBackgroundDistance,
-            scratch_,
-            themeText_
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
+        IRPrefab::Widget::detail::paintToggleBox(
+            painter_,
+            widget,
+            state,
+            guiPos.pos_,
+            theme.checkboxBoxSize_,
+            checkbox.checked_,
+            theme.checkboxFill_
         );
-        IRRender::drawBorder(
-            *canvas_,
-            IRMath::ivec2(guiPos.pos_.x, boxY),
-            IRMath::ivec2(boxSize, boxSize),
-            IRPrefab::Widget::detail::stateBorder(theme_, widget, state),
-            IRRender::kWidgetBorderDistance,
-            theme_.borderThickness_,
-            scratch_
-        );
-
-        if (checkbox.checked_) {
-            const int inset = theme_.borderThickness_ + 2;
-            IRPrefab::Widget::detail::fillOpaque(
-                *canvas_,
-                IRMath::ivec2(guiPos.pos_.x + inset, boxY + inset),
-                IRMath::ivec2(boxSize - 2 * inset, boxSize - 2 * inset),
-                theme_.checkboxFill_,
-                IRRender::kWidgetLabelDistance,
-                scratch_,
-                themeText_
-            );
-        }
-
-        IRPrefab::WidgetText::queue(
-            textCmds_,
+        painter_.queue(
             IRPrefab::WidgetText::checkboxCaption(
                 widget,
                 checkbox,
                 guiPos.pos_,
-                theme_,
-                themeText_
+                theme,
+                painter_.themeText()
             ),
-            canvas_->size_,
-            IRPrefab::Widget::detail::stateText(theme_, widget)
+            IRPrefab::Widget::detail::stateText(theme, widget)
         );
     }
 
     void endTick() {
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
     }
 
     static SystemId create() {

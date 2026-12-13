@@ -77,7 +77,7 @@ prototype-phase infixes (`Test`, `New`, `Tmp`) in production function names;
   `simplify` greps new diffs for location narration.
 - **The same rules apply to the Python under `scripts/`.** ruff enforces
   PEP8 spacing, import order, unused imports, and bare-`assert` guards
-  (`ruff check scripts/`, CI-gated — BUILD.md §"Python (scripts)"); the
+  (`ruff check scripts/`, CI-gated — BUILD.md §"Pinned development tools"); the
   comment rule's issue-reference ratchet covers Python and shell too, and
   intent-not-narration stays reviewer-enforced in every language.
 

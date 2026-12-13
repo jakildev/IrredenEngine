@@ -3,6 +3,10 @@
 
 #include <array>
 #include <cstddef>
+
+#ifndef GLM_ENABLE_EXPERIMENTAL
+#define GLM_ENABLE_EXPERIMENTAL
+#endif
 #include <glm/gtx/easing.hpp>
 
 namespace IRMath {

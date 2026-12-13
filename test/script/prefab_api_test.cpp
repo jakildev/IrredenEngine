@@ -10,6 +10,7 @@
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 #include <irreden/render/components/component_zoom_level.hpp>
 #include <irreden/render/components/component_zoom_level_lua.hpp>
@@ -1500,8 +1501,7 @@ TEST_F(PrefabWriter, RoundTripsVoxelPartAnchor) {
     const std::string path = "/tmp/prefab_writer_anchor.prefab.lua";
     ASSERT_FALSE(IRPrefab::Prefab::writeManifest(path, written).has_value());
 
-    std::ifstream in(path);
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::string text = IRUtility::readFile(path).value_or(std::string{});
     EXPECT_NE(text.find("anchor = 1,"), std::string::npos) << text;
     EXPECT_NE(text.find("anchor = 0,"), std::string::npos) << text;
     EXPECT_NE(text.find("anchor = 2,"), std::string::npos) << text;
@@ -1521,11 +1521,7 @@ TEST_F(PrefabWriter, RoundTripsVoxelPartAnchor) {
     shapeOnly.parts_.push_back(shape);
     const std::string shapePath = "/tmp/prefab_writer_anchor_shape.prefab.lua";
     ASSERT_FALSE(IRPrefab::Prefab::writeManifest(shapePath, shapeOnly).has_value());
-    std::ifstream shapeIn(shapePath);
-    const std::string shapeText{
-        std::istreambuf_iterator<char>(shapeIn),
-        std::istreambuf_iterator<char>()
-    };
+    const std::string shapeText = IRUtility::readFile(shapePath).value_or(std::string{});
     EXPECT_EQ(shapeText.find("anchor"), std::string::npos) << shapeText;
     EXPECT_TRUE(IRPrefab::Prefab::readManifest(m_lua, shapePath).ok());
 }
@@ -1553,8 +1549,7 @@ TEST_F(PrefabWriter, ReaderRefusesAnAnchorWithNoVoxelContent) {
     ASSERT_FALSE(IRPrefab::Prefab::writeManifest(controlPath, written).has_value());
     ASSERT_TRUE(IRPrefab::Prefab::readManifest(m_lua, controlPath).ok());
 
-    std::ifstream in(controlPath);
-    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::string text = IRUtility::readFile(controlPath).value_or(std::string{});
     const std::string versionLine = "prefab_version = " + std::to_string(written.version_) + ",";
     const std::size_t at = text.find(versionLine);
     ASSERT_NE(at, std::string::npos) << text;

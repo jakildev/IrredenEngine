@@ -243,6 +243,10 @@ submission. The CPU fallback avoids that rise in the CPU-bound fixture.
   mean latency rose 0.203 ms, beyond the additional pose's 0.118 ms bound.
   The final candidate caps the prediction lead at 0.15 ms. The two-ms active
   pacing tail consumes CPU; power cost has not been measured.
+- [CPU-bound frames that run a fixed update](cpu-bound-updates/README.md):
+  at a fixture running 1.54 updates per frame, keeping overlap cut the
+  steady frame 9.0 ms and raised mean input latency 0.234 ms, outside the
+  blocking range. Scene (c) reproduced the recorded +1.2 ms rise.
 
 These experiments used other binaries and are not mixed into the final matrix.
 

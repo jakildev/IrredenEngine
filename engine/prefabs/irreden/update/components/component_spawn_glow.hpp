@@ -2,6 +2,7 @@
 #define COMPONENT_SPAWN_GLOW_H
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 using namespace IRMath;
 

@@ -31,8 +31,8 @@ constexpr std::size_t kVoxelActiveMaskBits = 32;
 struct ChunkBounds {
     vec2 isoMin_ = vec2(std::numeric_limits<float>::max());
     vec2 isoMax_ = vec2(std::numeric_limits<float>::lowest());
-    // Nearest raw iso depth (x+y+z = pos3DtoDistance) of the chunk's live
-    // voxels, in the same projection as isoMin_/isoMax_. Consumed by the
+    // Nearest raster-cell iso depth (x+y+z = pos3DtoDistance) of the chunk's
+    // live voxels, in the same projection as isoMin_/isoMax_. Consumed by the
     // chunk-occlusion pre-pass as the chunk's front-most
     // depth for the Hi-Z compare. Only the cardinal `rebuildChunkBounds` path
     // fills it (the only path the cull is enabled on); other paths leave the
@@ -1359,17 +1359,22 @@ struct C_VoxelPool {
         for (int i = begin; i < end; ++i) {
             if (m_voxelColors[i].color_.alpha_ == 0)
                 continue;
-            vec3 pos = m_voxelPositionsGlobal[i].pos_;
+            const vec3 rawPos = m_voxelPositionsGlobal[i].pos_;
+            vec3 pos = rawPos;
             if (cardinalIndex != CardinalIndex::k0) {
                 // Plain cardinal rotation — no lower-corner shift;
                 // mirrors the stage-1/2 store cell and the compact cull.
                 pos = IRMath::rotateCardinalZ(pos, cardinalIndex);
             }
             bounds.expand(IRMath::pos3DtoPos2DIso(pos));
-            // Track the chunk's front-most raw iso depth in the same projection,
-            // for the occlusion pre-pass's Hi-Z compare.
-            bounds.minDepth_ =
-                IRMath::min(bounds.minDepth_, static_cast<float>(IRMath::pos3DtoDistance(pos)));
+            // Quantize in world space before the cardinal rotation so negative
+            // half-ties match the raster cell selected by the GPU stages.
+            const ivec3 rasterCell =
+                IRMath::rotateCardinalZ(IRMath::roundVec3HalfUp(rawPos), cardinalIndex);
+            bounds.minDepth_ = IRMath::min(
+                bounds.minDepth_,
+                static_cast<float>(IRMath::pos3DtoDistance(rasterCell))
+            );
         }
         m_chunkBounds[static_cast<std::size_t>(chunk)] = bounds;
     }

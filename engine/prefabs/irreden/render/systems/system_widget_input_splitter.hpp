@@ -3,14 +3,12 @@
 
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_entity.hpp>
-#include <irreden/ir_input.hpp>
-#include <irreden/ir_render.hpp>
 #include <irreden/ir_math.hpp>
 
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_splitter.hpp>
-#include <irreden/input/components/component_hitbox_2d_gui.hpp>
+#include <irreden/render/components/component_widget_input_frame.hpp>
 #include <irreden/render/layout.hpp>
 
 namespace IRSystem {
@@ -26,7 +24,7 @@ template <> struct System<WIDGET_INPUT_SPLITTER> {
     IRMath::vec2 mouseGuiTrixel_ = IRMath::vec2(0.0f);
 
     void beginTick() {
-        mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels();
+        mouseGuiTrixel_ = IREntity::singleton<IRComponents::C_WidgetInputFrame>().mouseGuiTrixel_;
     }
 
     void tick(

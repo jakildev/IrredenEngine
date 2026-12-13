@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <irreden/ir_command.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/command/command_manager.hpp>
 #include <irreden/command/keymap_store.hpp>
 
@@ -31,10 +32,7 @@ constexpr KeyChord kCtrlK{IRInput::kKeyButtonK, IRInput::kModifierControl};
 constexpr KeyChord kShiftL{IRInput::kKeyButtonL, IRInput::kModifierShift};
 
 std::string readFile(const fs::path &path) {
-    std::ifstream in(path, std::ios::binary);
-    std::ostringstream contents;
-    contents << in.rdbuf();
-    return contents.str();
+    return IRUtility::readFile(path).value_or(std::string{});
 }
 
 void writeFile(const fs::path &path, const std::string &text) {

@@ -24,19 +24,12 @@ namespace IRSystem {
 // frame counter on the system itself, painted only when the widget
 // holds keyboard focus.
 template <> struct System<WIDGET_RENDER_TEXT_INPUT> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRPrefab::Text::TextSpec themeText_;
-    IRRender::RectFillScratch scratch_;
-    std::vector<IRRender::GlyphDrawCommand> textCmds_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
     int frameCounter_ = 0;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
+        painter_.begin();
         ++frameCounter_;
-        theme_ = IRPrefab::Widget::defaultTheme();
-        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
     }
 
     void tick(
@@ -49,41 +42,19 @@ template <> struct System<WIDGET_RENDER_TEXT_INPUT> {
             return;
         }
 
-        if (!canvas_)
-            return;
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
+        const IRPrefab::Text::TextSpec &themeText = painter_.themeText();
 
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
-            IRRender::kWidgetBackgroundDistance,
-            scratch_,
-            themeText_
-        );
-        IRRender::drawBorder(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            IRPrefab::Widget::detail::stateBorder(theme_, widget, state),
-            IRRender::kWidgetBorderDistance,
-            theme_.borderThickness_,
-            scratch_
-        );
+        painter_.frame(widget, state, guiPos.pos_, widget.size_);
 
         const auto viewport = IRPrefab::WidgetText::textInputViewport(
             widget,
             textInput,
             guiPos.pos_,
-            theme_,
-            themeText_
+            theme,
+            themeText
         );
-        IRPrefab::WidgetText::queue(
-            textCmds_,
-            viewport.text_,
-            canvas_->size_,
-            IRPrefab::Widget::detail::stateText(theme_, widget)
-        );
+        painter_.queue(viewport.text_, IRPrefab::Widget::detail::stateText(theme, widget));
 
         if (!state.focused_ || widget.disabled_)
             return;
@@ -91,24 +62,21 @@ template <> struct System<WIDGET_RENDER_TEXT_INPUT> {
         // Blink: cursor visible during the first half of each blink
         // period, hidden during the second. textCursorBlinkPeriodFrames_
         // is the FULL period.
-        const int period = IRMath::max(2, theme_.textCursorBlinkPeriodFrames_);
+        const int period = IRMath::max(2, theme.textCursorBlinkPeriodFrames_);
         const bool cursorVisible = (frameCounter_ % period) < (period / 2);
         if (!cursorVisible)
             return;
 
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
+        painter_.fillOpaque(
             viewport.cursor_.pos_,
             viewport.cursor_.size_,
-            theme_.textInputCursor_,
-            IRRender::kWidgetBorderDistance,
-            scratch_,
-            themeText_
+            theme.textInputCursor_,
+            IRRender::kWidgetBorderDistance
         );
     }
 
     void endTick() {
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
     }
 
     static SystemId create() {

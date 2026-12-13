@@ -1,8 +1,0 @@
-enkiTS v1.12
-https://github.com/dougbinks/enkiTS
-zlib license
-
-Pinned to commit 0289cf6ffce86697e1f46cb4eeca1c946bffec71, fetched as a
-SHA256-checked source archive in engine/job/third_party/enkiTS/CMakeLists.txt.
-Set `-DIR_ENKITS_GIT_REF=<branch-or-tag>` at configure time to shallow-clone
-a mutable reference instead.

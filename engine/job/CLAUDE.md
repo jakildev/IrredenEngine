@@ -89,9 +89,9 @@ it; `0` is the arm with a single executor.
 - Mature: doug binks' library has been in production use across
   several engines for a decade.
 
-The vendor wrapper at `engine/job/third_party/enkiTS/` pins the
-upstream revision to the v1.12 commit (`0289cf6f…`), fetched as a
-SHA256-checked source archive so no git history lands in `_deps`.
+The vendor wrapper at `engine/job/third_party/enkiTS/` reads its v1.12
+commit archive and SHA256 from `cmake/ir_dependency_pins.cmake`, so no git
+history lands in `_deps`.
 Set the `IR_ENKITS_GIT_REF` cache variable to a branch/tag at
 configure time to shallow-clone a mutable reference instead. Upstream
 supplies the public include path on its `enkiTS` target and builds under

@@ -3,8 +3,9 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_script.hpp>
 #include <irreden/ir_video.hpp>
-#include <irreden/ir_window.hpp>
 #include <irreden/render/voxel_pool_config.hpp>
+
+#include <cstdlib>
 
 namespace IREngine::detail {
 
@@ -44,27 +45,29 @@ void applyPreInitLuaConfig(const char *configFile) {
     }
 }
 
-void warnIfAutoCaptureNeverArmed() {
-    if (IRVideo::isAutoCaptureActive()) {
+void exitIfAutoCaptureVerbUnhandled() {
+    const IRVideo::AutoCaptureVerbs requested{
+        args().wasProvided("--auto-screenshot"),
+        args().wasProvided("--auto-record")
+    };
+    const IRVideo::AutoCaptureVerbs unhandled =
+        IRVideo::unhandledAutoCaptureVerbs(requested, IRVideo::declaredAutoCaptureHandlers());
+    if (!unhandled.any()) {
         return;
     }
-    if (args().wasProvided("--auto-screenshot")) {
-        IRE_LOG_WARN(
-            "--auto-screenshot was provided but no capture system is registered; "
-            "this creation will not exit through the screenshot path. The creation "
-            "must call IRVideo::createAutoScreenshotSystem (or createGuiTestSystem "
-            "for the GUI-test path) before gameLoop() (see engine/video/CLAUDE.md)."
-        );
-    }
-    if (args().wasProvided("--auto-record")) {
-        IRE_LOG_WARN(
-            "--auto-record was provided but no capture system is registered; "
-            "exiting without a clip. The creation must call "
-            "IRVideo::appendAutoRecordIfRequested (or createAutoRecordSystem) "
-            "before gameLoop() (see engine/video/CLAUDE.md)."
-        );
-        IRWindow::closeWindow();
-    }
+    IRE_LOG_ERROR(
+        "No capture handler registered for {}: this run could never capture or exit, so "
+        "it fails before the first frame. Wire capture with "
+        "IREngine::appendCaptureSystems before registerPipeline (see "
+        "engine/video/CLAUDE.md).",
+        IRVideo::autoCaptureFlagList(unhandled)
+    );
+    // An unhandled verb would render until a watchdog killed it, holding the
+    // launcher's gpu lock throughout. Exit here, not through gameLoop()'s
+    // return: almost every main() ignores that status. The world is reset
+    // first so manager teardown runs while the graphics driver is loaded.
+    g_world.reset();
+    std::exit(EXIT_FAILURE);
 }
 
 } // namespace IREngine::detail

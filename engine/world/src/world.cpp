@@ -8,6 +8,8 @@
 #include <irreden/ir_window.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gui_canvas.hpp>
+#include <irreden/render/text.hpp>
+#include <irreden/render/text_default.hpp>
 #include <irreden/profile/profile_report.hpp>
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
@@ -21,6 +23,7 @@
 
 #include <array>
 #include <chrono>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -102,6 +105,26 @@ void appendCounterEntries(
     }
 }
 
+// The `gui_font` / `gui_font_size` config keys: empty keeps the lattice sets,
+// `builtin` names Irreden Mono, anything else is a font file path relative to
+// the run directory. A font that fails to load keeps the lattice sets.
+void applyGuiFontConfig(const std::string &fontName, int sizePx) {
+    if (fontName.empty()) {
+        return;
+    }
+    if (sizePx <= 0) {
+        IRE_LOG_WARN("gui_font_size must be above zero, not {}; keeping the lattice font", sizePx);
+        return;
+    }
+    const IRRender::FontId font =
+        fontName == "builtin" ? IRPrefab::Text::builtinFont() : IRPrefab::Text::loadFont(fontName);
+    if (font == IRRender::kInvalidFontId) {
+        IRE_LOG_WARN("gui_font '{}' did not load; keeping the lattice font", fontName);
+        return;
+    }
+    IRPrefab::Text::setDefault(font, sizePx);
+}
+
 } // namespace
 
 World::World(
@@ -160,9 +183,16 @@ World::World(
     );
     IRRender::setGuiScale(m_worldConfig["gui_scale"].get_integer());
     IRPrefab::GuiCanvas::setPixelated(m_worldConfig["gui_pixelated"].get_boolean());
+    applyGuiFontConfig(
+        m_worldConfig["gui_font"].get_string(),
+        m_worldConfig["gui_font_size"].get_integer()
+    );
     IRRender::setHoveredTrixelVisible(m_worldConfig["hovered_trixel_visible"].get_boolean());
     IRRender::device()->setMaxFramesInFlight(
         static_cast<uint32_t>(IRMath::max(m_worldConfig["max_frames_in_flight"].get_integer(), 0))
+    );
+    IRRender::device()->setOverlapCpuBoundFrames(
+        m_worldConfig["metal_cpu_bound_overlap"].get_boolean()
     );
     m_renderer.setPresentedPickPreviousCompletedFault(
         m_worldConfig["presented_pick_previous_completed_test_fault"].get_boolean()
@@ -729,6 +759,10 @@ void World::enableFrameTiming(bool enabled) {
     }
 }
 
+void World::setProfileWorkload(std::string workload) {
+    m_profileWorkload = std::move(workload);
+}
+
 void World::takeFrameCompletions() {
     IRRender::FrameCompletion completion;
     while (IRRender::device()->pollFrameCompletion(completion)) {
@@ -767,6 +801,7 @@ void World::buildAndWriteProfileReport() {
         return;
 
     IRProfile::ProfileReport report;
+    report.workload_ = m_profileWorkload;
     report.totalFrames_ = static_cast<uint32_t>(m_frameTimesMs.size());
     const auto &gpuFrame = IRRender::device()->gpuFrameTimingStats();
     report.gpuFrameTimingSupported_ = gpuFrame.supported_;
@@ -973,19 +1008,24 @@ void World::buildAndWriteProfileReport() {
     const auto &pipelines = m_systemManager.getPipelines();
     for (auto &[event, systemList] : pipelines) {
         for (auto systemId : systemList) {
-            const auto &acc = m_systemManager.getTimingAccum(systemId);
-            if (acc.callCount_ == 0)
-                continue;
-            IRProfile::SystemTimingEntry entry;
-            entry.name_ = m_systemManager.getSystemName(systemId);
-            entry.pipeline_ = pipelineName(event);
-            entry.totalNs_ = acc.totalNs_;
-            entry.minNs_ = acc.minNs_;
-            entry.maxNs_ = acc.maxNs_;
-            entry.callCount_ = acc.callCount_;
-            entry.totalEntityCount_ = acc.totalEntityCount_;
-            entry.totalWalkedCount_ = acc.totalWalkedCount_;
-            report.systemTimings_.push_back(std::move(entry));
+            // A classed system reports one row per class that dispatched.
+            const IRSystem::CadenceClassId classCount =
+                m_systemManager.isSystemCadenceClassed(systemId) ? IRSystem::kCadenceClassCount : 1;
+            for (IRSystem::CadenceClassId cls = 0; cls < classCount; ++cls) {
+                const auto &acc = m_systemManager.getTimingAccum(systemId, cls);
+                if (acc.callCount_ == 0)
+                    continue;
+                IRProfile::SystemTimingEntry entry;
+                entry.name_ = m_systemManager.getTimingRowName(systemId, cls);
+                entry.pipeline_ = pipelineName(event);
+                entry.totalNs_ = acc.totalNs_;
+                entry.minNs_ = acc.minNs_;
+                entry.maxNs_ = acc.maxNs_;
+                entry.callCount_ = acc.callCount_;
+                entry.totalEntityCount_ = acc.totalEntityCount_;
+                entry.totalWalkedCount_ = acc.totalWalkedCount_;
+                report.systemTimings_.push_back(std::move(entry));
+            }
         }
     }
 

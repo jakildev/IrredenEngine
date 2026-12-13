@@ -73,13 +73,15 @@ IRComponents::ChunkBounds oracleChunkBounds(const C_VoxelPool &pool, int chunk, 
         if (pool.getColors()[i].color_.alpha_ == 0) {
             continue;
         }
-        vec3 pos = pool.getPositionGlobals()[i].pos_;
+        const vec3 rawPos = pool.getPositionGlobals()[i].pos_;
+        vec3 pos = rawPos;
         if (ci != CardinalIndex::k0) {
             pos = IRMath::rotateCardinalZ(pos, ci);
         }
         bounds.expand(IRMath::pos3DtoPos2DIso(pos));
+        const ivec3 rasterCell = IRMath::rotateCardinalZ(IRMath::roundVec3HalfUp(rawPos), ci);
         bounds.minDepth_ =
-            IRMath::min(bounds.minDepth_, static_cast<float>(IRMath::pos3DtoDistance(pos)));
+            IRMath::min(bounds.minDepth_, static_cast<float>(IRMath::pos3DtoDistance(rasterCell)));
     }
     return bounds;
 }
@@ -760,6 +762,18 @@ TEST_F(ChunkBoundsEvictionTest, CardinalYawCardinalRoundTripAndAllCardinals) {
     EXPECT_EQ(counters.cardinalChunks_, 2u)
         << "returning from continuous yaw must re-derive every cardinal chunk";
     expectBoundsMatchOracle(pool, 0, CardinalIndex::k270);
+}
+
+TEST_F(ChunkBoundsEvictionTest, CardinalDepthRoundsBeforeRotationAtNegativeHalfTie) {
+    C_VoxelPool pool(ivec3(1));
+    pool.allocateVoxels(1);
+    seedSlot(pool, 0, vec3(0.5f, 0.0f, 0.0f), true);
+    pool.resyncActiveMaskFromColors(0, 1);
+
+    pool.rebuildChunkBounds(CardinalIndex::k90, false, 0.0f);
+
+    ASSERT_EQ(pool.getChunkBounds().size(), 1u);
+    EXPECT_FLOAT_EQ(pool.getChunkBounds()[0].minDepth_, -1.0f);
 }
 
 TEST_F(ChunkBoundsEvictionTest, EditsAfterUploadQueueSaturationStillInvalidate) {

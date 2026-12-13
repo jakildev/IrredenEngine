@@ -131,10 +131,10 @@ def lighting_sources(base, suffix):
     constants = "\n".join(re.findall(
         r"(?:constant|const) uint kSourceLighting\w+ = \d+u;", common))
     tone = read_include("ir_tonemap", suffix)
-    compose = (base / f"ir_source_face_lighting.{suffix}").read_text().replace(
-        f'#include "ir_surface_lighting.{suffix}"', "")
-    surface = (base / f"ir_surface_lighting.{suffix}").read_text().replace(
-        include_directive("ir_tonemap", suffix), "")
+    compose = read_include("ir_source_face_lighting", suffix).replace(
+        include_directive("ir_surface_lighting", "glsl"), "")
+    surface = read_include("ir_surface_lighting", suffix).replace(
+        include_directive("ir_tonemap", "glsl"), "")
     return constants, tone, compose, surface
 
 
@@ -167,6 +167,10 @@ class SourceFaceLightingTest(unittest.TestCase):
                 "wrong_sky_hemisphere": (compose, 9),
                 "sky_ignores_ao": (compose, 9),
             }
+            if suffix == "metal":
+                # Every mutation edits text both backends share; only the
+                # kSourceLighting constants are Metal's own.
+                variants = {"production": variants["production"]}
             for variant, (body, expected) in variants.items():
                 with self.subTest(backend=suffix, variant=variant):
                     candidate_surface = surface

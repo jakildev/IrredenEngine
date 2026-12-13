@@ -17,18 +17,11 @@
 namespace IRSystem {
 
 template <> struct System<WIDGET_RENDER_NUMBER_FIELD> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRPrefab::Text::TextSpec themeText_;
-    IRRender::RectFillScratch scratch_;
-    std::vector<IRRender::GlyphDrawCommand> textCmds_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
     std::string formattedText_;
 
     void beginTick() {
-        const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
-        themeText_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        painter_.begin();
         formattedText_.reserve(48);
     }
 
@@ -42,63 +35,41 @@ template <> struct System<WIDGET_RENDER_NUMBER_FIELD> {
             return;
         }
 
-        if (!canvas_) {
-            return;
-        }
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            IRPrefab::Widget::detail::stateBackground(theme_, widget, state),
-            IRRender::kWidgetBackgroundDistance,
-            scratch_,
-            themeText_
-        );
-        IRRender::drawBorder(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            IRPrefab::Widget::detail::stateBorder(theme_, widget, state),
-            IRRender::kWidgetBorderDistance,
-            theme_.borderThickness_,
-            scratch_
-        );
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
+        const IRPrefab::Text::TextSpec &themeText = painter_.themeText();
+
+        painter_.frame(widget, state, guiPos.pos_, widget.size_);
 
         if (!field.editing_) {
             field.formatValue(formattedText_);
         }
-        IRPrefab::WidgetText::queue(
-            textCmds_,
+        painter_.queue(
             IRPrefab::WidgetText::numberFieldText(
                 widget,
                 field,
                 guiPos.pos_,
-                theme_,
+                theme,
                 IRPrefab::WidgetText::numberFieldShownText(field, formattedText_),
-                themeText_
+                themeText
             ),
-            canvas_->size_,
-            IRPrefab::Widget::detail::stateText(theme_, widget)
+            IRPrefab::Widget::detail::stateText(theme, widget)
         );
 
         if (!field.editing_ || widget.disabled_) {
             return;
         }
         const IRPrefab::GuiRect cursor =
-            IRPrefab::WidgetText::numberFieldCursor(widget, field, guiPos.pos_, theme_, themeText_);
-        IRPrefab::Widget::detail::fillOpaque(
-            *canvas_,
+            IRPrefab::WidgetText::numberFieldCursor(widget, field, guiPos.pos_, theme, themeText);
+        painter_.fillOpaque(
             cursor.pos_,
             cursor.size_,
-            theme_.textInputCursor_,
-            IRRender::kWidgetBorderDistance,
-            scratch_,
-            themeText_
+            theme.textInputCursor_,
+            IRRender::kWidgetBorderDistance
         );
     }
 
     void endTick() {
-        IRPrefab::GuiText::dispatchGuiText(textCmds_);
+        painter_.flush();
     }
 
     static SystemId create() {

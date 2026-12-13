@@ -286,6 +286,8 @@ void writeProfileReport(const ProfileReport &report, const char *outputPath) {
 
     // --- Header ---
     std::fprintf(f, "=== PROFILE REPORT (%u frames) ===\n", report.totalFrames_);
+    if (!report.workload_.empty())
+        std::fprintf(f, "Workload: %s\n", report.workload_.c_str());
 
     // --- Frame timing ---
     if (!report.frameTimesMs_.empty()) {

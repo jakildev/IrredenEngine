@@ -123,8 +123,11 @@ holder's exit trap drops it. Contract:
 dispatched fleet session holds a lease; the dispatcher stops launching, tool
 hooks and queued lock users park, and the benchmark waits until every live
 lease has a quiet process tree. Exit 75 means the drain deadline expired and
-the command did not run. Exit 76 means activity resumed during the hold and
-the measurement is contaminated. `ir-run` reports these as
+the command did not run. The benchmark takes its CPU budget before draining,
+then takes GPU and perf after the barrier. The barrier's held phase covers
+that post-barrier lock wait as well as command execution, so snapshotted
+leases must remain parked throughout both. Exit 76 means activity resumed
+during the hold and the measurement is contaminated. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
 `QUIET=guarded|unguarded|breach|refused` for every benchmark run.
 
@@ -138,12 +141,16 @@ timing is therefore unguarded, and it always prints `QUIET=unguarded` (never
 perf readers already reject that token. `--counts-only` without
 `--auto-profile` exits 2 and launches nothing.
 
-A queued `gpu` / `perf` acquisition that parks behind a window is charged for
-the park: it still ends at its queue bound (`ir-acquire: timeout waiting for
-lock …`, `RESULT=LOCK-FAILED` under `ir-run`). A queued `cpu` acquisition
-(`ir-build`) is not; its bound restarts once the window closes. A parker that
-fails (any exit but its deadline status) fails the queued acquisition rather
-than granting it, since a failed park never proves the window closed.
+A blocking `gpu` / `perf` acquisition retains its consumed contention budget
+while parked behind a window, but the park itself does not consume that
+budget. A benchmark batch can therefore extend wall-clock queue time beyond
+`IR_QUEUE_TIMEOUT`; once it ends, contention resumes against the remaining
+budget. With no live window, the same bound and `RESULT=LOCK-FAILED` behavior
+apply. CPU acquisition also excludes quiet deferral from its timeout. A
+nonblocking request never parks: a live window or a contended lock makes it
+fail immediately without leaving a parker. A parker failure fails a blocking
+acquisition rather than granting it, since a failed park never proves the
+window closed.
 
 The `[quiet]` values in `concurrency.toml` are stamped on each request so all
 readers sharing the lock root agree. `ir-acquire --quiet-disable [reason]`

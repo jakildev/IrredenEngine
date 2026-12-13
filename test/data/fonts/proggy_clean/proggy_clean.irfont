@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "family": "Proggy Clean",
+  "outline": "ProggyClean.ttf",
+  "fallback": ["../../fonts/irreden_mono/irreden_mono.irfont"]
+}

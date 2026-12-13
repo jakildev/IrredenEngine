@@ -98,8 +98,8 @@ the runtime animation state; the animation system writes back into
 Each sprite reads `C_PositionGlobal3D` (auto-added on every entity).
 `APPLY_POSITION_OFFSET` has already folded any modifier-driven offset
 into globalPos earlier in the UPDATE tick, so depth =
-`pos3DtoDistance(global)` — exactly what the trixel pipeline uses to
-sort voxels. Sort order is back-to-front; alpha blending requires it.
+`roundHalfUp(pos3DtoDistance(global))`, matching the raster-cell depth used by
+the trixel pipeline. Sort order is back-to-front; alpha blending requires it.
 
 ### Anchor
 
@@ -157,10 +157,10 @@ Future creations may render in a non-isometric projection (e.g. flat 2D
 side-scroller). The seam to that future is documented here so the v1
 implementation doesn't bake the iso projection in:
 
-- A future `C_Position2D` + `C_Depth` pair replaces the
-  `C_PositionGlobal3D` input. The sprite system reads either form and
-  resolves to a `(screenX, screenY, depth)` triple — same downstream
-  sort-key shape, different inputs.
+- A sprite seam would add its own 2D position component, which with
+  `C_Depth` replaces the `C_PositionGlobal3D` input. The sprite system
+  reads either form and resolves to a `(screenX, screenY, depth)` triple —
+  same downstream sort-key shape, different inputs.
 - The animation system, atlas loader, and shader code are **invariant**
   to the choice — they touch UVs, frames, and tints, not screen
   position.

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "family": "Irreden Mono with Proggy Clean fallback",
+  "strikes": [
+    {
+      "file": "../fonts/irreden_mono/irreden_mono_8x16.bdf",
+      "pixel_size": 16,
+      "weight": "regular"
+    }
+  ],
+  "fallback": ["proggy_clean/proggy_clean.irfont"]
+}

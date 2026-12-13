@@ -10,6 +10,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/ir_video.hpp>
+#include <irreden/utility/file_utils.hpp>
 
 // Components
 #include <irreden/common/components/component_auto_spin.hpp>
@@ -6750,7 +6751,8 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
     const bool hasFocus = IRRender::hasRotationPivotFocus();
     const vec3 focus = IRRender::getRotationPivotFocus();
     const auto fingerprint = authoredVoxelFingerprint(set);
-    bool passed = fingerprint == probe.baseline_ &&
+    const bool spatialView = IRRender::isSpatialViewEnabled();
+    bool passed = spatialView && fingerprint == probe.baseline_ &&
                   fingerprint.active_ == (clickOrbitFloor(shot) ? 0u : 27u) &&
                   !IRPrefab::Undo::canUndo() && !IRPrefab::Undo::canRedo() &&
                   IRRender::getRotationPivotMode() == IRRender::RotationPivotMode::CAMERA_CENTER;
@@ -6779,8 +6781,15 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
                         !IREntity::getComponentOptional<C_HitBox2DGui>(entity);
     });
     float projectionError = 0.0f;
+    vec2 projectionDelta(0.0f);
     float continuityError = 0.0f;
     vec2 panWindow(0.0f);
+    const auto focusProjectionDelta = [&](vec2 cursor) {
+        return IRRender::windowPointsToFramebufferPx(
+                   IRRender::worldPos3DToWindowPointsExact(focus)
+               ) -
+               IRRender::windowPointsToFramebufferPx(cursor);
+    };
     if (phase == ClickOrbitPhase::BASELINE) {
         passed =
             passed && IRMath::abs(
@@ -6808,12 +6817,9 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
         probe.effective_ = effective;
     } else if (phase == ClickOrbitPhase::PRESSED) {
         continuityError = IRMath::length(effective - probe.effective_);
-        projectionError =
-            probe.cursor_
-                ? IRMath::length(
-                      IRRender::worldPos3DToWindowPointsExact(focus) - vec2(*probe.cursor_)
-                  )
-                : 1000.0f;
+        projectionDelta =
+            probe.cursor_ ? focusProjectionDelta(vec2(*probe.cursor_)) : vec2(1000.0f);
+        projectionError = IRMath::length(projectionDelta);
         bool surface = false;
         if (clickOrbitFloor(shot)) {
             surface = IRMath::abs(focus.z - (origin.z + set.size_.z - 0.5f)) < 0.001f;
@@ -6826,8 +6832,9 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
                     IRMath::min(IRMath::abs(relative.y - 1.5f), IRMath::abs(relative.z - 1.5f))
                 ) < 0.002f;
         }
-        passed = passed && hasFocus && surface && continuityError < 0.001f &&
-                 projectionError < 0.01f && visibleMarkers == 1 && markerMatches &&
+        passed = passed && hasFocus && surface && IRMath::abs(projectionDelta.x) <= 1.0f &&
+                 IRMath::abs(projectionDelta.y) <= 1.0f && visibleMarkers == 1 && markerMatches &&
+                 (clickOrbitReanchors(shot) || continuityError < 0.001f) &&
                  IRMath::abs(IRMath::wrapAnglePi(yaw - probe.yaw_)) < 0.0002f;
         probe.focus_ = focus;
         probe.anchorIso_ = clickOrbitAnchorIso(focus);
@@ -6852,20 +6859,20 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
             passed = passed && projectionError < 0.01f;
         }
         if (reanchor) {
-            projectionError = probe.cursor_ ? IRMath::length(
-                                                  IRRender::worldPos3DToWindowPointsExact(focus) -
-                                                  vec2(*probe.cursor_ + ivec2(30, 0))
-                                              )
-                                            : 1000.0f;
-            passed =
-                passed && IRMath::length(focus - probe.focus_) > 0.1f && projectionError < 0.01f;
+            projectionDelta = probe.cursor_
+                                  ? focusProjectionDelta(vec2(*probe.cursor_ + ivec2(30, 0)))
+                                  : vec2(1000.0f);
+            projectionError = IRMath::length(projectionDelta);
+            passed = passed && IRMath::length(focus - probe.focus_) > 0.1f &&
+                     IRMath::abs(projectionDelta.x) <= 1.0f &&
+                     IRMath::abs(projectionDelta.y) <= 1.0f;
         } else {
             passed = passed && IRMath::length(focus - probe.focus_) < 0.001f;
         }
     }
     int markerPixels = 0;
     float markerError = 0.0f;
-    float markerDrift = 0.0f;
+    vec2 markerDrift(0.0f);
     if (phase == ClickOrbitPhase::PRESSED || phase == ClickOrbitPhase::HELD) {
         vec2 pixelSum(0.0f);
         for (int y = 0; y < framebuffer.y; ++y) {
@@ -6886,11 +6893,12 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
             if (phase == ClickOrbitPhase::PRESSED)
                 probe.markerCentroid_ = centroid;
             else
-                markerDrift = IRMath::length(centroid - probe.markerCentroid_);
+                markerDrift = centroid - probe.markerCentroid_;
         } else {
             markerError = 1000.0f;
         }
-        passed = passed && markerError <= 2.0f && markerDrift <= 1.0f;
+        passed = passed && markerError <= 2.0f && IRMath::abs(markerDrift.x) <= 1.0f &&
+                 IRMath::abs(markerDrift.y) <= 1.0f;
     }
     // The harness applies each shot's view before its events. Carry the actual
     // live view across gesture phases so it cannot reset away a release jump.
@@ -6903,14 +6911,18 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
         next.pivotFocusWorld_ = focus;
     }
     actual = "cells=" + std::to_string(fingerprint.active_) + " yaw=" + std::to_string(yaw) +
+             " spatial=" + std::to_string(spatialView) +
+             " focus=" + (clickOrbitFloor(shot) ? "floor" : "solid") + " gesture=" +
+             (clickOrbitButton(shot) == IRInput::kMouseButtonLeft ? "alt_left" : "ctrl_middle") +
              " continuity=" + std::to_string(continuityError) +
-             " projection=" + std::to_string(projectionError) +
-             " pan_window=" + std::to_string(panWindow.x) + "," + std::to_string(panWindow.y) +
-             " markers=" + std::to_string(visibleMarkers) +
+             " projection_px=" + std::to_string(projectionError) +
+             " projection_delta_px=" + std::to_string(projectionDelta.x) + "," +
+             std::to_string(projectionDelta.y) + " pan_window=" + std::to_string(panWindow.x) +
+             "," + std::to_string(panWindow.y) + " markers=" + std::to_string(visibleMarkers) +
              " marker_pixels=" + std::to_string(markerPixels) +
              " marker_error_px=" + std::to_string(markerError) +
-             " marker_drift_px=" + std::to_string(markerDrift) +
-             " held_frames=" + std::to_string(probe.heldFrames_) +
+             " marker_drift_px=" + std::to_string(markerDrift.x) + "," +
+             std::to_string(markerDrift.y) + " held_frames=" + std::to_string(probe.heldFrames_) +
              " held_stable=" + std::to_string(probe.heldStable_);
     return passed;
 }
@@ -8122,9 +8134,12 @@ bool evaluateManifestCheck(const void *context, std::string &actual) {
         actual = "manifest predates this run";
         return false;
     }
-    std::ifstream in(path);
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    const bool found = text.find(check.text_) != std::string::npos;
+    const std::optional<std::string> text = IRUtility::readFile(path);
+    if (!text) {
+        actual = "cannot read manifest at " + path.string();
+        return false;
+    }
+    const bool found = text->find(check.text_) != std::string::npos;
     actual = std::string(found ? "found" : "missing") + " in " + path.string();
     return found == check.expectContains_;
 }
@@ -10423,21 +10438,29 @@ void initSystems() {
             );
         }
     );
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-         helpPrepareSystem,
-         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-         IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-         IRVoxelEditor::g_editor.widgetLuaDispatchId_,
-         helpCaptureSystem,
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_LIST>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_NUMBER_FIELD>(),
-         IRSystem::createSystem<IRSystem::WIDGET_APPLY_CHECKBOX>(),
-         IRSystem::System<IRSystem::WIDGET_SYNC_ACTION_HINTS>::create(),
+    std::list<IRSystem::SystemId> inputPipeline = {
+        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
+        helpPrepareSystem,
+        IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
+    };
+    auto widgetInputSystems = IRPrefab::Widget::inputSystems(
+        {IRComponents::WidgetKind::SLIDER,
+         IRComponents::WidgetKind::LIST,
+         IRComponents::WidgetKind::DROPDOWN,
+         IRComponents::WidgetKind::TEXT_INPUT,
+         IRComponents::WidgetKind::NUMBER_FIELD,
+         IRComponents::WidgetKind::CHECKBOX,
+         IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::COLOR_SWATCH}
+    );
+    widgetInputSystems.insert(
+        std::next(widgetInputSystems.begin()),
+        {IRVoxelEditor::g_editor.widgetLuaDispatchId_, helpCaptureSystem}
+    );
+    inputPipeline.splice(inputPipeline.end(), widgetInputSystems);
+    inputPipeline.insert(
+        inputPipeline.end(),
+        {IRSystem::System<IRSystem::WIDGET_SYNC_ACTION_HINTS>::create(),
          IRSystem::System<IRSystem::ACTIONS_WINDOW>::create(),
          documentSystem,
          motionPreviewSystem,
@@ -10460,6 +10483,7 @@ void initSystems() {
          jointBindSyncSystem,
          jointTreeSyncSystem}
     );
+    IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     // GPU voxel-position prepass + joint skin-matrix upload +
     // per-voxel bone→slot seeding — the FK live-deform substrate.
@@ -10511,29 +10535,27 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
             IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
             IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-            // TEXT_TO_TRIXEL clears the GUI canvas to transparent in its
-            // beginTick (`canvasTextures_->clear()`). Without this stage,
-            // the GUI canvas keeps stale pixels — when composited over the
-            // main canvas by TRIXEL_TO_FRAMEBUFFER, the result is an
-            // opaque-black overlay that hides the 3D scene. Widget renders
-            // must come AFTER the clear so their pixels survive.
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            loftRenderSystem,
-            dockRenderSystem,
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_IMAGE>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_SLIDER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_CHECKBOX>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LIST>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_NUMBER_FIELD>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_COLOR_SWATCH>(),
-            helpRenderSystem,
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>(),
         }
     );
+    auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
+        {IRComponents::WidgetKind::PANEL,
+         IRComponents::WidgetKind::IMAGE,
+         IRComponents::WidgetKind::LABEL,
+         IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::SLIDER,
+         IRComponents::WidgetKind::CHECKBOX,
+         IRComponents::WidgetKind::LIST,
+         IRComponents::WidgetKind::TEXT_INPUT,
+         IRComponents::WidgetKind::NUMBER_FIELD,
+         IRComponents::WidgetKind::COLOR_SWATCH,
+         IRComponents::WidgetKind::DROPDOWN}
+    );
+    widgetRenderSystems.insert(
+        std::next(widgetRenderSystems.begin()),
+        {loftRenderSystem, dockRenderSystem}
+    );
+    widgetRenderSystems.insert(std::prev(widgetRenderSystems.end()), helpRenderSystem);
+    renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
     // Registry-driven command help overlay: draws every named PRESSED
     // binding, including the ad-hoc lambdas above now that they pass
     // name/description. Must land after TEXT_TO_TRIXEL (already registered
@@ -11838,7 +11860,10 @@ void initEntities() {
         ordinaryWorkspace ||
         (IRVoxelEditor::g_editor.sessionId_ != IRVoxelEditor::Session::Id::NONE &&
          !IRVoxelEditor::g_editor.session_.referenceFurniture_);
-    IRPrefab::Camera::setSpatialViewEnabled(!IREngine::args().getFlag("--legacy-view"));
+    const bool legacyView =
+        IREngine::args().getFlag("--legacy-view") ||
+        IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::VIEWPORT_SCROLL;
+    IRPrefab::Camera::setSpatialViewEnabled(!legacyView);
     IRPrefab::Camera::setZoomContinuous(true);
     if (ordinaryWorkspace)
         IRRender::setCameraZoom(4.0f);

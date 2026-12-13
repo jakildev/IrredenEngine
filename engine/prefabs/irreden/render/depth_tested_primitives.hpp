@@ -108,10 +108,13 @@ inline float worldPrimitiveDepth(
     // the view frame. Scatter instead subtracts the half-cell anchor before
     // encoding. Restore that anchor only when comparing against the gather.
     const int rasterAnchor =
-        cardinalVoxelRaster ? IRMath::pos3DtoDistance(
-                                  IRMath::vec3(0.5f * subdivisions * IRRender::kDepthEncodeShift)
-                              )
-                            : 0;
+        cardinalVoxelRaster
+            ? IRMath::roundHalfUp(
+                  IRMath::pos3DtoDistance(
+                      IRMath::vec3(0.5f * subdivisions * IRRender::kDepthEncodeShift)
+                  )
+              )
+            : 0;
     const int encoded = IRMath::clamp(
         IRRender::canvasWorldDepthOffset(
             point,

@@ -45,6 +45,9 @@
 #     run, the latest completed run winning over an older failure, a queued
 #     or cancelled run not counting, an API failure printing an unreadable
 #     hold, and the gate derivation over every `on:` spelling
+#   - master's reading steps over a skipped-job green: the hold line and the
+#     inherited note read the run behind it, and a jobs miss mid-walk is an
+#     unreadable hold, never a stepped-over run
 #   - jobs GitHub never started: one uncounted repo line above the merge
 #     queue and no failed / later-failure / missing-run holds, read from every
 #     PR's runs (an unapproved PR's refused run included) whatever the order,
@@ -123,9 +126,12 @@ EOF
 # Each `gh api <path>` response is a file named after the path with `/`, `?`,
 # `&` and `=` mapped to `_`, under $GH_STUB_API (a missing file is GitHub's
 # 404). `write_api.py <dir> <spec.json>` renders a spec — the default
-# branch's workflow files, the runs per head sha, and master's latest
-# conclusion per workflow — into that layout. A list response is paged 100
-# per file, page 1 at the bare path and page N at `&page=N`, as GitHub serves it.
+# branch's workflow files, the runs per head sha, and master's completed runs
+# per workflow (one run, or a newest-first list; each a bare conclusion or a
+# run object, given a default id when it has none) — into that layout. A list
+# response is paged 100 per file, page 1 at the bare path and page N at
+# `&page=N`, as GitHub serves it. `GH_STUB_API_FAIL_PATH` names one translated
+# path the stub answers with a non-404 failure.
 
 cat > "$TMP/write_api.py" << 'PYEOF'
 import base64
@@ -159,10 +165,12 @@ for name, text in spec["workflows"].items():
         {"content": base64.b64encode(text.encode()).decode()})
 for sha, runs in spec["runs"].items():
     put_list(f"repos/{slug}/actions/runs?head_sha={sha}&per_page=100", runs, "workflow_runs")
+default_ids = iter(range(80000, 90000))
 for name, value in spec.get("master", {}).items():
-    run = value if isinstance(value, dict) else {"conclusion": value}
-    put(f"repos/{slug}/actions/workflows/{name}/runs?branch=master&status=completed&per_page=1",
-        {"total_count": 1, "workflow_runs": [run]})
+    runs = [{"id": next(default_ids), **(run if isinstance(run, dict) else {"conclusion": run})}
+            for run in (value if isinstance(value, list) else [value])]
+    put(f"repos/{slug}/actions/workflows/{name}/runs?branch=master&status=completed&per_page=20",
+        {"total_count": len(runs), "workflow_runs": runs})
 for run_id, job_ids in spec.get("jobs", {}).items():
     put_list(f"repos/{slug}/actions/runs/{run_id}/jobs?per_page=100",
              [j if isinstance(j, dict) else {"id": j} for j in job_ids], "jobs")
@@ -241,6 +249,9 @@ if args[:1] == ["api"]:
     translated = args[1]
     for ch in "/?&=":
         translated = translated.replace(ch, "_")
+    if translated == os.environ.get("GH_STUB_API_FAIL_PATH"):
+        sys.stderr.write("gh: Bad Gateway (HTTP 502)\n")
+        sys.exit(1)
     api_dir = os.environ.get("GH_STUB_API") or os.path.join(FIXTURES, "api-default")
     f = os.path.join(api_dir, translated)
     if os.path.isfile(f):
@@ -822,6 +833,85 @@ assert_contains "$out" \
     "UNSTABLE with every run green is held as unread"
 stale_lines=$(grep -c "Update branch to re-run" "$TMP/out.txt")
 assert_eq "$stale_lines" "1" "only the head whose green predates master's failure is held stale"
+
+# --- master's reading steps over skipped-job greens -------------------------
+#
+# A master `success` whose path filter skipped a job carries no reading, so
+# the hold line names the run behind it. fleet-tests.yml's newest
+# master run is such a green in front of a failure: head 760 fails with no
+# suite annotation and reads `(master: failure)`; head 761 fails exactly as
+# that failure did and is the inherited note. other.yml's skipped-job green
+# sits in front of a green that ran its jobs, so head 762's failure reads
+# `(master: success)`. A failed jobs read on other.yml's second run is a
+# miss mid-walk: never stepped over, so every head reads unreadable.
+
+python3 - "$TMP/api-skipped.json" "$TMP/engine-prs-skipped.json" << 'PYEOF'
+import json
+import sys
+
+unfiltered = "on:\n  push:\n    branches: [master]\n  pull_request:\n  workflow_dispatch:\n"
+SKIPPED = [{"id": 1, "conclusion": "success"}, {"id": 2, "conclusion": "skipped"}]
+
+
+def run(i, name, conclusion):
+    return {"id": i, "path": f".github/workflows/{name}", "status": "completed",
+            "conclusion": conclusion, "created_at": "2026-03-01T00:00:00Z"}
+
+
+spec = {
+    "workflows": {"fleet-tests.yml": unfiltered, "other.yml": unfiltered},
+    "runs": {
+        "6" * 40: [run(76, "fleet-tests.yml", "failure"), run(66, "other.yml", "success")],
+        "7" * 40: [run(77, "fleet-tests.yml", "failure"), run(67, "other.yml", "success")],
+        "8" * 40: [run(78, "fleet-tests.yml", "success"), run(68, "other.yml", "failure")],
+    },
+    "master": {"fleet-tests.yml": [{"conclusion": "success", "id": 960},
+                                   {"conclusion": "failure", "id": 961}],
+               "other.yml": [{"conclusion": "success", "id": 970},
+                             {"conclusion": "success", "id": 971}]},
+    "jobs": {"960": SKIPPED, "970": SKIPPED, "77": [7701], "961": [9611]},
+    "annotations": {str(job): [{"title": "fleet-tests failed suites",
+                                "message": "test_validation_index.py@abc"}]
+                    for job in (7701, 9611)},
+}
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump(spec, f)
+prs = [{"number": n, "title": f"engine: head {n}", "url": "u", "headRefOid": sha,
+        "labels": [{"name": "fleet:approved"}]}
+       for n, sha in ((760, "6" * 40), (761, "7" * 40), (762, "8" * 40))]
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(prs, f)
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-skipped" "$TMP/api-skipped.json"
+
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-skipped.json" GH_STUB_API="$TMP/api-skipped" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "skipped-job master run exits 0"
+assert_contains "$out" \
+    "hold: .github/workflows/fleet-tests.yml failed on head 666666666 (master: failure)" \
+    "a failure behind a skipped-job green on master names master's failure"
+assert_contains "$out" \
+    "note: .github/workflows/fleet-tests.yml failed on head 777777777 with the same failures as master — inherited, not this PR's to fix" \
+    "a head failing as the run behind the skipped-job green did is inherited"
+assert_absent "$out" "hold: .github/workflows/fleet-tests.yml failed on head 777777777" \
+    "an inherited red behind a skipped-job green is never a hold"
+assert_contains "$out" \
+    "hold: .github/workflows/other.yml failed on head 888888888 (master: success)" \
+    "a green that ran its jobs behind a skipped-job green reads success"
+assert_absent "$out" "unreadable" "every walk resolved"
+
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-skipped.json" GH_STUB_API="$TMP/api-skipped" \
+    GH_STUB_API_FAIL_PATH="repos_jakildev_IrredenEngine_actions_runs_971_jobs_per_page_100" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "a jobs miss mid-walk is not fatal"
+assert_contains "$out" \
+    "hold: gate coverage unreadable (gh api repos/jakildev/IrredenEngine/actions/runs/971/jobs: gh: Bad Gateway (HTTP 502))" \
+    "a jobs miss mid-walk is an unreadable hold, never a stepped-over run"
+assert_absent "$out" "(master: none)" "the unreadable run is not read as no run"
+unreadable_lines=$(grep -c "gate coverage unreadable" "$TMP/out.txt")
+assert_eq "$unreadable_lines" "3" "every head walks other.yml, so every head is unreadable"
 
 # --- every list read pages ---------------------------------------------------
 #

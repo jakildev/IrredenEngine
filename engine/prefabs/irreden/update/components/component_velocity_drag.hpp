@@ -2,6 +2,7 @@
 #define COMPONENT_VELOCITY_DRAG_H
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 namespace IRComponents {
 

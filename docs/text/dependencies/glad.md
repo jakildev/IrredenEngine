@@ -4,7 +4,7 @@
 -   **Found in modules:** IRRender
 -   **Package type:** Source files
 -   **Precompiled:** No
--   **Version:** 4.6
+-   **Version:** generator 0.1.35, API gl 4.6 core
 -   **License:**
 -   **Url:** https://glad.dav1d.de/
 -   **Source:**

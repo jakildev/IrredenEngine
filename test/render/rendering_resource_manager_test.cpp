@@ -11,6 +11,7 @@
 #include <irreden/ir_render.hpp>
 
 #include <irreden/render/shader.hpp>
+#include <irreden/render/texture.hpp>
 
 #include <cstddef>
 #include <stdexcept>
@@ -95,6 +96,27 @@ TEST(RenderingResourceManager, DestroyUnderTheWrongTypeIsRejected) {
     EXPECT_EQ(manager.freeIdCount(), kCapacity - 1);
     EXPECT_EQ(manager.liveResourceCount(), 1);
     EXPECT_EQ(manager.get<IRRender::ShaderStage>(id), stage);
+}
+
+TEST(RenderingResourceManager, TypedLiveCountTracksOnlyItsResourceType) {
+    IRRender::RenderingResourceManager manager{4};
+
+    const IRRender::ResourceId first = createStage(manager);
+    const IRRender::ResourceId second = createStage(manager);
+    const IRRender::ResourceId third = createStage(manager);
+    manager.destroy<IRRender::ShaderStage>(second);
+
+    EXPECT_EQ(manager.liveResourceCount<IRRender::ShaderStage>(), 2);
+    EXPECT_EQ(manager.liveResourceCount<IRRender::Texture2D>(), 0);
+    EXPECT_EQ(manager.liveResourceCount(), 2);
+
+    manager.destroy<IRRender::Texture2D>(first);
+    EXPECT_EQ(manager.liveResourceCount<IRRender::ShaderStage>(), 2);
+    EXPECT_EQ(manager.liveResourceCount<IRRender::Texture2D>(), 0);
+    EXPECT_EQ(manager.liveResourceCount(), 2);
+
+    manager.destroy<IRRender::ShaderStage>(first);
+    manager.destroy<IRRender::ShaderStage>(third);
 }
 
 // With id reuse, a name surviving its resource would resolve to whichever

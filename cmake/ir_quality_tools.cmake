@@ -407,65 +407,46 @@ function(irreden_add_quality_targets)
         VERBATIM
     )
 
+    # The cached path is only the fallback: each run re-selects through
+    # ir_clang_format_pin.cmake, where a CLANG_FORMAT_BIN environment variable
+    # wins and the version must match requirements-dev.txt. So the targets
+    # exist even when nothing is found here, and a pinned install made after
+    # configure works without editing this cache.
     find_program(IRREDEN_CLANG_FORMAT_BIN NAMES clang-format HINTS ${IRREDEN_CLANG_TOOL_HINTS})
-    if(IRREDEN_CLANG_FORMAT_BIN)
-        add_custom_target(format
-            COMMAND ${CMAKE_COMMAND}
-                -DCLANG_FORMAT_BIN="${IRREDEN_CLANG_FORMAT_BIN}"
-                -DQUALITY_FILE_LIST="${irreden_quality_file_list}"
-                -DFORMAT_MODE=fix
-                -P "${PROJECT_SOURCE_DIR}/cmake/run_clang_format.cmake"
-            COMMENT "Formatting source files with clang-format"
-            VERBATIM
-        )
+    add_custom_target(format
+        COMMAND ${CMAKE_COMMAND}
+            -DCLANG_FORMAT_BIN="${IRREDEN_CLANG_FORMAT_BIN}"
+            -DQUALITY_FILE_LIST="${irreden_quality_file_list}"
+            -DFORMAT_MODE=fix
+            -P "${PROJECT_SOURCE_DIR}/cmake/run_clang_format.cmake"
+        COMMENT "Formatting source files with clang-format"
+        VERBATIM
+    )
 
-        add_custom_target(format-check
-            COMMAND ${CMAKE_COMMAND}
-                -DCLANG_FORMAT_BIN="${IRREDEN_CLANG_FORMAT_BIN}"
-                -DQUALITY_FILE_LIST="${irreden_quality_file_list}"
-                -DFORMAT_MODE=check
-                -P "${PROJECT_SOURCE_DIR}/cmake/run_clang_format.cmake"
-            COMMENT "Checking source formatting with clang-format"
-            VERBATIM
-        )
+    add_custom_target(format-check
+        COMMAND ${CMAKE_COMMAND}
+            -DCLANG_FORMAT_BIN="${IRREDEN_CLANG_FORMAT_BIN}"
+            -DQUALITY_FILE_LIST="${irreden_quality_file_list}"
+            -DFORMAT_MODE=check
+            -P "${PROJECT_SOURCE_DIR}/cmake/run_clang_format.cmake"
+        COMMENT "Checking source formatting with clang-format"
+        VERBATIM
+    )
 
-        # Diff-scoped formatter: only rewrites the lines changed on the
-        # current branch (committed vs upstream + working tree), so a
-        # touched file's pre-existing drift stays out of the diff.
-        # Safe to invoke mid-iteration; the bare `format` target is
-        # whole-tree and should only run on intentional cleanup PRs.
-        add_custom_target(format-changed
-            COMMAND ${CMAKE_COMMAND}
-                -DCLANG_FORMAT_BIN="${IRREDEN_CLANG_FORMAT_BIN}"
-                -DQUALITY_FILE_LIST="${irreden_format_changed_file_list}"
-                -DFORMAT_ROOT="${irreden_format_root}"
-                -P "${PROJECT_SOURCE_DIR}/cmake/run_clang_format_changed.cmake"
-            COMMENT "Formatting branch-changed source files with clang-format"
-            VERBATIM
-        )
-    else()
-        message(STATUS "clang-format not found; format targets will print install guidance.")
-        add_custom_target(format
-            COMMAND ${CMAKE_COMMAND} -E cmake_echo_color --red
-                "clang-format not found. Install LLVM/clang tools and ensure clang-format is on PATH."
-            COMMAND ${CMAKE_COMMAND} -E false
-            VERBATIM
-        )
-
-        add_custom_target(format-check
-            COMMAND ${CMAKE_COMMAND} -E cmake_echo_color --red
-                "clang-format not found. Install LLVM/clang tools and ensure clang-format is on PATH."
-            COMMAND ${CMAKE_COMMAND} -E false
-            VERBATIM
-        )
-
-        add_custom_target(format-changed
-            COMMAND ${CMAKE_COMMAND} -E cmake_echo_color --red
-                "clang-format not found. Install LLVM/clang tools and ensure clang-format is on PATH."
-            COMMAND ${CMAKE_COMMAND} -E false
-            VERBATIM
-        )
-    endif()
+    # Diff-scoped formatter: only rewrites the lines changed on the
+    # current branch (committed vs upstream + working tree), so a
+    # touched file's pre-existing drift stays out of the diff.
+    # Safe to invoke mid-iteration; the bare `format` target is
+    # whole-tree and should only run on intentional cleanup PRs.
+    add_custom_target(format-changed
+        COMMAND ${CMAKE_COMMAND}
+            -DCLANG_FORMAT_BIN="${IRREDEN_CLANG_FORMAT_BIN}"
+            -DQUALITY_FILE_LIST="${irreden_format_changed_file_list}"
+            -DFORMAT_ROOT="${irreden_format_root}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/run_clang_format_changed.cmake"
+        COMMENT "Formatting branch-changed source files with clang-format"
+        VERBATIM
+    )
 
     # Standalone so the header conventions stay runnable without clang-tidy
     # installed — they are pure CMake and have no external tool dependency.

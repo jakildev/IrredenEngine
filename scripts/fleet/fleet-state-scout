@@ -188,12 +188,15 @@ STALLED_SWEEP_INTERVAL_SECONDS = 60 * 60
 STALLED_SWEEP_MARKER_NAME = "stalled-sweep.last-run"
 
 # The master-CI watch reads the newest master run of every checked-in workflow
-# and keeps one standing alert per red workflow. Level-triggered off its own
-# deadline like the sweeps above; one `gh run list` per workflow, so the
-# default 15 minutes bounds the cost while a red master surfaces well inside
-# the hour it would otherwise take someone to read a failing PR check as the
-# cause rather than as their own problem.
+# that carries a reading and keeps one standing alert per red workflow.
+# Level-triggered off its own deadline like the sweeps above; one `gh run list`
+# per workflow, so the default 15 minutes bounds the cost while a red master
+# surfaces well inside the hour it would otherwise take someone to read a
+# failing PR check as the cause rather than as their own problem.
 MASTER_CI_INTERVAL_DEFAULT_SECONDS = 15 * 60
+# A `success` whose path filter skipped a job carries no reading, so the walk
+# steps back over those runs, at most this many (one `gh run list` page).
+MASTER_CI_WALK_LIMIT = 20
 MASTER_CI_MARKER_NAME = "master-ci.last-run"
 MASTER_CI_ALERT_PREFIX = fleet_master_ci.ALERT_PREFIX
 
@@ -5528,14 +5531,23 @@ def _master_ci_alert_path(workflow: str) -> Path:
     return _alerts_dir() / f"{MASTER_CI_ALERT_PREFIX}{workflow}"
 
 
-def _master_ci_latest_run(workflow: str) -> dict | None:
-    """The newest master run of `workflow`, None when it has never run on master.
+def _master_ci_graded_run(workflow: str) -> tuple[dict, dict] | None:
+    """`(run, details)` for the newest master run of `workflow` that carries a
+    reading, None when there is nothing to grade.
 
-    Raises _MasterCiMiss on a transport error, a non-zero exit or unreadable
-    JSON: an unknown result is neither green nor red.
+    Walks back at most MASTER_CI_WALK_LIMIT runs, newest first, over each
+    `success` with a skipped job (its path filter skipped the job that does the
+    work). A `failure`, or a `success` with no skipped job, is the reading. Any
+    other run (in flight, cancelled, skipped, neutral) ends the walk with
+    nothing to grade, so a red is never raised behind a fix still in flight.
+    No run on master, or a page of nothing but skipped-job greens, is None.
+
+    Raises _MasterCiMiss on a transport error, a non-zero exit, unreadable JSON
+    or a jobs read that failed: an unknown result is neither green nor red, and
+    a run that cannot be read is never stepped over.
     """
     args = ["run", "list", "--repo", REPO_SWEEP_SLUGS["engine"], "--branch", "master",
-            "--workflow", workflow, "--limit", "1",
+            "--workflow", workflow, "--limit", str(MASTER_CI_WALK_LIMIT),
             "--json", "conclusion,databaseId,headSha,createdAt,url"]
     try:
         proc = fleet_github.run(args, capture_output=True, text=True,
@@ -5551,7 +5563,20 @@ def _master_ci_latest_run(workflow: str) -> dict | None:
         raise _MasterCiMiss("bad-json", f"{workflow}: {e}")
     if not isinstance(runs, list) or any(not isinstance(r, dict) for r in runs):
         raise _MasterCiMiss("bad-json", f"{workflow}: unexpected shape")
-    return runs[0] if runs else None
+    for run in runs:
+        conclusion = run.get("conclusion")
+        if conclusion not in ("failure", "success"):
+            return None
+        try:
+            run_id = run.get("databaseId")
+            if not isinstance(run_id, int):
+                raise fleet_master_ci.MasterCiError("missing run databaseId")
+            details = fleet_master_ci.failed_run_details(run_id)
+        except fleet_master_ci.MasterCiError as exc:
+            raise _MasterCiMiss("gh-failed", f"{workflow}: {exc}") from exc
+        if conclusion == "failure" or not details["has_skipped_job"]:
+            return run, details
+    return None
 
 
 def _master_ci_mark_red(workflow: str, run: dict, issue: int) -> None:
@@ -5612,10 +5637,13 @@ def run_master_ci_lane() -> None:
 
     Authoritative poller only (the caller gates it), so the alert lives in that
     host's alerts dir: a clean `fleet-health` on a follower host does not mean
-    master is green. A `failure` creates or advances the workflow incident and
-    writes its linked alert. A `success` with no skipped jobs records the
-    transition and clears the alert without closing the incident. Everything
-    else (queued or in-progress runs report an empty conclusion, plus
+    master is green. Each workflow is graded on its newest master run that
+    carries a reading (`_master_ci_graded_run`): a `success` whose path filter
+    skipped a job is stepped over, so a red run it superseded is still read. A
+    `failure` creates or advances the workflow incident and writes its linked
+    alert. A `success` with no skipped jobs records the transition and clears
+    the alert without closing the incident. A walk that reaches anything else
+    (queued or in-progress runs report an empty conclusion, plus
     cancelled/skipped/neutral) leaves both as they were.
     A workflow with no master run (pull_request-only triggers) is a quiet skip.
     A real read miss is fail-closed: nothing written, nothing cleared, the
@@ -5631,20 +5659,11 @@ def run_master_ci_lane() -> None:
             raise _MasterCiMiss("no-workflows",
                                 f"no workflow files under {ENGINE / '.github' / 'workflows'}")
         for workflow in workflows:
-            run = _master_ci_latest_run(workflow)
-            if run is None:
+            graded = _master_ci_graded_run(workflow)
+            if graded is None:
                 continue
-            conclusion = run.get("conclusion")
-            if conclusion not in ("failure", "success"):
-                continue
-            try:
-                run_id = run.get("databaseId")
-                if not isinstance(run_id, int):
-                    raise fleet_master_ci.MasterCiError("missing run databaseId")
-                details = fleet_master_ci.failed_run_details(run_id)
-            except fleet_master_ci.MasterCiError as exc:
-                raise _MasterCiMiss("gh-failed", f"{workflow}: {exc}") from exc
-            if conclusion == "failure":
+            run, details = graded
+            if run["conclusion"] == "failure":
                 try:
                     issue = fleet_master_ci.upsert_tracker(
                         workflow, run, details, "red", ENGINE, logger=log
@@ -5654,7 +5673,7 @@ def run_master_ci_lane() -> None:
                 if issue is None:
                     continue
                 _master_ci_mark_red(workflow, run, issue)
-            elif not details["has_skipped_job"]:
+            else:
                 try:
                     fleet_master_ci.upsert_tracker(
                         workflow, run, details, "green", ENGINE, logger=log

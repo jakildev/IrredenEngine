@@ -338,6 +338,22 @@ fleet_pane_worktrees() {
     return 0
 }
 
+# Remove every intent-to-add gitlink from a worktree's index and print the
+# removed paths, one per line. `git add --intent-to-add` records an untracked
+# nested repository as a gitlink with no object, and while that entry stands
+# `git diff HEAD` exits 128 on a nested repository that has no commit, so no
+# patch of the worktree can be written. The directory itself is not touched.
+# A staged submodule reads `A.`, never `.A`, so it is not matched.
+# $1 = worktree.
+fleet_drop_intent_gitlinks() {
+    local path
+    while IFS= read -r path; do
+        git -C "$1" rm --cached --quiet -- "$path" >/dev/null 2>&1 && printf '%s\n' "$path"
+    done < <(git -C "$1" status --porcelain=v2 2>/dev/null | tr -d '\r' \
+        | sed -n 's/^1 \.A S[^ ]* [0-7]* [0-7]* [0-7]* [0-9a-f]* [0-9a-f]* //p')
+    return 0
+}
+
 # fleet_parse_target <target> — split into FLEET_TARGET_KIND / _REPO / _NUM /
 # _EXTRA. Exit 1 on anything malformed (unknown kind, a repo other than
 # engine|game, a non-numeric N), with all four left EMPTY: a caller must never
