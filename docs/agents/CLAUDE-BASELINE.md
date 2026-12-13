@@ -178,11 +178,41 @@ Fleet publication gates use `scripts/fleet/fleet_public_text.py` to reject agent
 
 ## Engine API removal rule
 
-**Never remove engine-defined systems, components, or entities.** External
-consumers may not be present under `creations/`, so a local grep finding no
-users proves nothing. An engine API that looks unused gets a demo creation
-(living documentation); a genuinely superseded one is escalated to the human
-for removal.
+**Never remove a public engine surface without the owner's decision.** The
+rule covers every engine name code outside the engine can use, from C++ or
+Lua. Its examples are not exhaustive: systems, components, entity prefabs,
+commands, free or member functions, data members, variables, constants,
+enumerators, types or aliases, macros, and Lua bindings. External consumers
+may not be present under `creations/`, so a local grep finding no users proves
+nothing.
+
+A name is deletable on a census alone only when code outside the engine cannot
+hold a working use: it is a private member, or it is declared and never
+defined. Every other public name with a definition needs the owner's decision,
+including one that fails when used and a member of a type whose engine-held
+instances are private. A plan classifies every proposed deletion before it
+lists the name in a sweep criterion.
+
+The record is a comment on an issue the owner approves, naming every surface
+and saying the removal is the owner's decision. The owner writes it, or it is
+recorded at the owner's instruction in an owner-present session. A
+`fleet:agent-approved` stamp, delegated audit approval, census, or review
+verdict is not that decision; fleet panes posting under the owner's account do
+not make the author field proof.
+
+Public engine functionality is exercised by a demo target, or by a test when
+no demo fits. A new public API lands with that use in the same pull request;
+an API kept after a keep-or-remove decision gains its caller in the pull
+request that carries out that decision. A pull request adding or removing a
+public engine name lists each addition with its demo or test caller and each
+removal with its census case or recorded decision. The reviewer confirms that
+list against the diff; an unlisted or uncalled addition, or a removal with
+neither record, is needs-fix. Review is the check because the small changed
+set is known at the diff, while a token census cannot identify visibility or
+which overload a use calls.
+
+An engine API that looks unused gets a demo creation (living documentation);
+a genuinely superseded one is escalated to the owner for removal.
 
 ---
 
