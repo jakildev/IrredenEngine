@@ -47,9 +47,10 @@ _REPO = "jakildev/IrredenEngine"
 
 def _pr(n, mergeable):
     # schema at the current PR_RECORD_SCHEMA ⇒ the reuse gate's cache-desync
-    # marker is satisfied; closes_issues rides along, as the shipped
+    # marker is satisfied; derived PR fields ride along, as the shipped
     # projection emits both together.
     return {"number": n, "mergeable": mergeable, "closes_issues": [],
+            "host_field_keys": [],
             "schema": _mod.PR_RECORD_SCHEMA}
 
 
@@ -236,6 +237,7 @@ def _approved(n, checks, mergeable="MERGEABLE", labels=("fleet:approved",)):
     return {"number": n, "mergeable": mergeable, "checks": checks,
             "labels": list(labels), "baseRefName": "master",
             "headRefOid": f"{n:040d}", "closes_issues": [],
+            "host_field_keys": [],
             "schema": _mod.PR_RECORD_SCHEMA}
 
 

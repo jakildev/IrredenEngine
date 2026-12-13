@@ -161,6 +161,12 @@ case "$1 $2" in
             3006)
                 echo '{"state":"OPEN","labels":[{"name":"fleet:needs-gl-host"},{"name":"fleet:amending-mac-test-agent"}],"body":""}'
                 ;;
+            3007)
+                echo '{"state":"OPEN","labels":[{"name":"fleet:needs-gl-host"},{"name":"fleet:needs-fix"}],"body":"**Host:** linux"}'
+                ;;
+            3008)
+                echo '{"state":"OPEN","labels":[{"name":"fleet:needs-gl-host"},{"name":"fleet:needs-fix"}],"body":"Only runs on a Linux host."}'
+                ;;
             3102)
                 echo '{"state":"OPEN","labels":[{"name":"fleet:semantic-conflict"}],"body":""}'
                 ;;
@@ -343,6 +349,16 @@ assert_no_label_post() {
         sed 's/^/          /' "$GH_POST_LOG"
     fi
 }
+
+echo "T8a: windows host refuses linux-pinned GL feedback PR"
+: > "$GH_POST_LOG"
+actual=0; FLEET_TEST_HOST=windows FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim 3007 test-agent 2>/dev/null || actual=$?
+assert_exit "$actual" 1 "windows + PR **Host:** linux → amending-claim exit 1"
+assert_no_label_post "linux-pinned refusal POSTed no label"
+
+echo "T8b: prose-only Linux requirement does not pin a PR"
+actual=0; FLEET_TEST_HOST=windows FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim 3008 test-agent 2>/dev/null || actual=$?
+assert_exit "$actual" 0 "windows + prose-only Linux requirement → amending-claim exit 0"
 
 # --- T10: another agent's same-host review claim refuses the amend ----------
 echo "T10: amending-claim refused under another agent's fleet:reviewing-*"
