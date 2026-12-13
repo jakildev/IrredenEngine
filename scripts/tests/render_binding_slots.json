@@ -501,7 +501,7 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_shapes_to_trixel_body.glsl",
     "name": "ShapeOwnerBuffer",
-    "constant": "kBufferIndex_AnimationParams"
+    "constant": "kBufferIndex_ShapeSampleOwners"
   },
   {
     "backend": "glsl",
@@ -1077,13 +1077,13 @@
     "backend": "glsl",
     "path": "engine/render/src/shaders/v_sprites_to_screen.glsl",
     "name": "FrameData",
-    "constant": "kBufferIndex_FrameDataLightingToTrixel"
+    "constant": "kBufferIndex_SpritesFrameData"
   },
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/v_sprites_to_screen.glsl",
     "name": "SpriteInstancesBuffer",
-    "constant": "kBufferIndex_CompactedVoxelIndices"
+    "constant": "kBufferIndex_SpritesInstances"
   },
   {
     "backend": "glsl",
@@ -1161,7 +1161,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_bake_voxel_sun_faces.metal",
     "name": "admissionScratch",
-    "constant": "kBufferIndex_IndirectDispatchParams"
+    "constant": "kBufferIndex_SunFaceAdmissionScratch"
   },
   {
     "backend": "metal",
@@ -1353,7 +1353,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_fog_overflow_faces.metal",
     "name": "overflowScratch",
-    "constant": "kBufferIndex_VoxelActiveMask"
+    "constant": "kBufferIndex_OverflowLightingScratch"
   },
   {
     "backend": "metal",
@@ -1389,7 +1389,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
     "name": "lightVolumeParams",
-    "constant": "kBufferIndex_ShapesFrameData"
+    "constant": "kBufferIndex_LightVolumeParams"
   },
   {
     "backend": "metal",
@@ -1401,7 +1401,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
     "name": "overflowScratch",
-    "constant": "kBufferIndex_VoxelActiveMask"
+    "constant": "kBufferIndex_OverflowLightingScratch"
   },
   {
     "backend": "metal",
@@ -1443,7 +1443,7 @@
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
     "name": "lightVolumeParams",
-    "constant": "kBufferIndex_ShapesFrameData"
+    "constant": "kBufferIndex_LightVolumeParams"
   },
   {
     "backend": "metal",

@@ -23,12 +23,16 @@ GLSL_BLOCK = re.compile(
     r"(?:uniform|buffer)\s+(?P<name>[A-Za-z_]\w*)\s*\{",
     re.S,
 )
-BINDING_EXPRESSION = re.compile(r"\bbinding\s*=\s*([^,\s)]+)")
+BINDING_EXPRESSION = re.compile(r"\bbinding\s*=\s*([^,]+?)(?=\s*(?:,|$))")
 METAL_BUFFER = re.compile(
     r"\b(?P<name>[A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?"
-    r"\[\[\s*buffer\s*\(\s*(?P<slot>[^)]+?)\s*\)\s*\]\]"
+    r"\[\[\s*buffer\s*\(\s*(?P<slot>.*?)\s*\)\s*\]\]",
+    re.S,
 )
-PREPROCESSOR_DEFINE = re.compile(r"^\s*#\s*define\s+(?P<name>[A-Za-z_]\w*)\s+(?P<value>\S+)", re.M)
+PREPROCESSOR_DEFINE = re.compile(
+    r"^\s*#\s*define\s+(?P<name>[A-Za-z_]\w*)\s+(?P<value>[^\r\n]+?)\s*$",
+    re.M,
+)
 
 
 class BindingSlotError(RuntimeError):
@@ -130,11 +134,13 @@ def extract_glsl(source, relative_path):
         context = f"glsl {relative_path} {match.group('name')}"
         if expression is None:
             raise BindingSlotError(f"{context}: missing binding expression")
-        value = expression.group(1)
+        value = expression.group(1).strip()
         if value.isdecimal():
             bindings.append(Binding("glsl", relative_path, match.group("name"), int(value)))
-        else:
+        elif re.fullmatch(r"[A-Za-z_]\w*", value):
             symbolic_blocks.append((value, match.group("name")))
+        else:
+            resolve_shader_slot(value, {}, context)
     return bindings, symbolic_blocks
 
 
@@ -393,6 +399,40 @@ class RenderBindingSlotsTest(unittest.TestCase):
             temporary,
             self.assertRaisesRegex(
                 BindingSlotError, r"data: unresolved binding expression kProbeSlot"
+            ),
+        ):
+            check_bindings(header, shaders, manifest, root)
+
+    def test_unsupported_glsl_binding_expression_fails(self):
+        temporary, root, header, shaders, manifest = self.make_fixture(glsl_slot="3 + 1")
+        with (
+            temporary,
+            self.assertRaisesRegex(
+                BindingSlotError, r"FrameBlock: unsupported binding expression 3 \+ 1"
+            ),
+        ):
+            check_bindings(header, shaders, manifest, root)
+
+    def test_unsupported_glsl_define_expression_fails(self):
+        extra = (
+            "#define IR_PROBE_SLOT 3 + 1\n"
+            "layout(binding = IR_PROBE_SLOT) uniform ProbeBlock { vec4 value; };"
+        )
+        temporary, root, header, shaders, manifest = self.make_fixture(extra_glsl=extra)
+        with (
+            temporary,
+            self.assertRaisesRegex(
+                BindingSlotError, r"ProbeBlock: unsupported binding expression 3 \+ 1"
+            ),
+        ):
+            check_bindings(header, shaders, manifest, root)
+
+    def test_unsupported_metal_binding_expression_fails(self):
+        temporary, root, header, shaders, manifest = self.make_fixture(metal_slot="(4)")
+        with (
+            temporary,
+            self.assertRaisesRegex(
+                BindingSlotError, r"data: unsupported binding expression \(4\)"
             ),
         ):
             check_bindings(header, shaders, manifest, root)
