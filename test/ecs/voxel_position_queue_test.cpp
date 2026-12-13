@@ -13,7 +13,7 @@
 // bounded, coalesces repeated and overlapping notifications, keeps every
 // disjoint range it can, and saturates only when the disjoint ranges outgrow
 // half its bound. The upload side is PositionUploadTest in
-// test/render/gpu_compute_dispatch_test.cpp.
+// test/render/position_upload_test.cpp.
 
 namespace {
 
