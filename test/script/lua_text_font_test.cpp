@@ -254,6 +254,33 @@ TEST_F(LuaTextFont, AWidgetFontSpecDrawsTheWidgetInItsOwnFace) {
     EXPECT_NE(eval<int>("sy"), eval<int>("ly"));
 }
 
+TEST_F(LuaTextFont, PanelFontSpecIsValidatedBeforeTheWidgetExists) {
+    run(R"lua(
+        mono = IRText.loadFont(kMonoPath)
+        panel = IRGui.makePanel(0, 0, 80, 40, 'T', nil, nil, { font = mono, size = 16 })
+        plain = IRGui.makePanel(0, 50, 80, 40)
+    )lua");
+    const auto font = eval<IRRender::FontId>("mono");
+    const auto &panel =
+        IREntity::getComponent<IRComponents::C_WidgetPanel>(eval<IREntity::EntityId>("panel"));
+    const auto &plain =
+        IREntity::getComponent<IRComponents::C_WidgetPanel>(eval<IREntity::EntityId>("plain"));
+    EXPECT_EQ(panel.font_.font_, font);
+    EXPECT_EQ(panel.font_.sizePx_, 16);
+    EXPECT_EQ(plain.font_.font_, IRRender::kInvalidFontId);
+
+    const std::size_t before = m_entityManager.getLiveEntityCount();
+    for (const char *call : {
+             "IRGui.makePanel(0, 0, 80, 40, 'T', nil, nil, { font = mono, nope = 1 })",
+             "IRGui.makePanel(0, 0, 80, 40, 'T', nil, nil, { font = mono, size = 0 })",
+             "IRGui.makePanel(0, 0, 80, 40, 'T', nil, nil, IRText.Size.SMALL)",
+         }) {
+        const std::string message = error(call);
+        EXPECT_NE(message.find("IRGui.makePanel"), std::string::npos) << message;
+        EXPECT_EQ(m_entityManager.getLiveEntityCount(), before);
+    }
+}
+
 // The first draw of a custom-font widget finds its strike resident: the
 // builder prepared the face and the widget beginTick prepass resolved it, so
 // the per-entity layout neither resolves nor uploads. No `IRGui.glyphStep`

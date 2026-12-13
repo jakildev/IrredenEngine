@@ -638,6 +638,75 @@ TEST_F(NativeTextTest, EditCaretsAreOneNativeLineTall) {
     EXPECT_EQ(viewport.cursor_.size_.y, lineHeight);
 }
 
+TEST_F(NativeTextTest, PanelTitleUsesItsOwnPreparedFontAndHeight) {
+    const auto bold =
+        IRRender::loadBdf(std::filesystem::path(IR_TEST_FONT_DATA_DIR) / "irreden_mono_10x16b.bdf");
+    ASSERT_TRUE(bold.has_value()) << bold.error();
+    const IRRender::FontId boldFont = IRPrefab::Text::detail::addFont(
+        m_fonts,
+        {.name_ = "Irreden Mono Bold", .strikes_ = {*bold}}
+    );
+    IRPrefab::Text::prepareFace(m_fonts, boldFont, 16);
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Text::resolve({.font_ = 1, .sizePx_ = 12}, m_queue, &m_fonts);
+    ASSERT_TRUE(IRPrefab::Text::isNative(themeText));
+    IRPrefab::Text::resolvePreparedFaces(m_queue, m_fonts);
+
+    const IRPrefab::Widget::WidgetTheme theme;
+    const IRComponents::C_Widget widget{IRComponents::WidgetKind::PANEL, {120, 80}};
+    IRComponents::C_WidgetPanel panel{"TITLE", true, {boldFont, 16}};
+    const IRComponents::C_WidgetPanel plain{"TITLE", true, {}};
+    const IRPrefab::WidgetText::TextRun run =
+        IRPrefab::WidgetText::panelTitle(widget, panel, {0, 0}, theme, themeText);
+    const IRPrefab::WidgetText::TextRun plainRun =
+        IRPrefab::WidgetText::panelTitle(widget, plain, {0, 0}, theme, themeText);
+
+    ASSERT_TRUE(IRPrefab::Text::isNative(*run.spec_));
+    EXPECT_EQ(run.spec_->font_, boldFont);
+    EXPECT_EQ(run.spec_->native_.strike_, &m_fonts.families_[boldFont - 1].strikes_[0]);
+    const int barHeight = IRPrefab::WidgetText::panelTitleBarHeight(panel, theme, themeText);
+    EXPECT_EQ(barHeight, IRPrefab::Text::lineHeight(*run.spec_) + theme.padding_ * 2);
+    EXPECT_GT(barHeight, IRPrefab::WidgetText::panelTitleBarHeight(plain, theme, themeText));
+    EXPECT_EQ(plainRun.spec_, &themeText);
+
+    std::vector<IRRender::GlyphDrawCommand> lattice;
+    IRPrefab::WidgetText::queue(lattice, run, m_queue->canvasSize_, IRMath::IRColors::kWhite);
+    EXPECT_TRUE(lattice.empty());
+    ASSERT_EQ(m_queue->instances_.size(), panel.title_.size());
+    const IRRender::FontStrike &strike = m_fonts.families_[boldFont - 1].strikes_[0];
+    for (std::size_t i = 0; i < panel.title_.size(); ++i) {
+        const auto *region =
+            m_fonts.atlas_.find({strike.atlasId_, static_cast<char32_t>(panel.title_[i])});
+        ASSERT_NE(region, nullptr);
+        EXPECT_EQ(m_queue->instances_[i].atlasOrigin_, IRMath::ivec2(region->x_, region->y_));
+        EXPECT_EQ(m_queue->instances_[i].page_, static_cast<std::uint32_t>(region->page_));
+    }
+
+    const IRPrefab::Text::TextSpec &latticeCustom = *IRPrefab::WidgetText::panelTitle(
+                                                         widget,
+                                                         panel,
+                                                         {0, 0},
+                                                         theme,
+                                                         IRPrefab::WidgetText::latticeThemeText()
+    )
+                                                         .spec_;
+    const IRPrefab::Text::TextSpec &latticePlain = *IRPrefab::WidgetText::panelTitle(
+                                                        widget,
+                                                        plain,
+                                                        {0, 0},
+                                                        theme,
+                                                        IRPrefab::WidgetText::latticeThemeText()
+    )
+                                                        .spec_;
+    EXPECT_FALSE(IRPrefab::Text::isNative(latticeCustom));
+    EXPECT_EQ(latticeCustom.size_, IRRender::TextSize::LARGE);
+    EXPECT_EQ(
+        IRPrefab::WidgetText::panelTitleBarHeight(panel, theme),
+        IRPrefab::WidgetText::panelTitleBarHeight(plain, theme)
+    );
+    EXPECT_EQ(latticeCustom.size_, latticePlain.size_);
+}
+
 // Every layout helper whose result borrows its spec rejects a temporary one:
 // each concept below holds for a spec the caller keeps alive and fails for a
 // prvalue, which would leave the returned run or spec pointing at a dead object.

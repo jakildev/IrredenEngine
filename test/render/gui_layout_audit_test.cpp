@@ -5,8 +5,10 @@
 #include <irreden/render/gui_layout_audit.hpp>
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widgets.hpp>
+#include <irreden/render/text_default.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -406,6 +408,55 @@ TEST_F(GuiLayoutAudit, PanelTitle) {
             )
         )}
     );
+}
+
+TEST_F(GuiLayoutAudit, PanelTitleExtentUsesThePanelsNativeFont) {
+    auto &fonts = IRPrefab::Text::library();
+    fonts.atlas_ = IRRender::GlyphAtlas(1024, false);
+    const IRRender::FontId themeFont = IRPrefab::Text::loadFont(
+        (std::filesystem::path(IR_TEST_FONT_DATA_DIR) / "irreden_mono.irfont").generic_string()
+    );
+    const IRRender::FontId panelFont = IRPrefab::Text::loadFont(
+        (std::filesystem::path(IR_TEST_FONT_DATA_DIR) / "irreden_mono_10x16b.bdf").generic_string()
+    );
+    auto &queue = IRPrefab::Text::screenQueue();
+    queue.nativeEnabled_ = true;
+    queue.canvasSize_ = kCanvas;
+    queue.texelScreenPx_ = {4.0f, 2.0f};
+    IRPrefab::Text::resetScreenQueue(queue);
+    IRPrefab::Text::setDefault(themeFont, 12);
+
+    const IREntity::EntityId fonted =
+        IRPrefab::Widget::makePanel({0, 0}, {200, 100}, "TITLE", true, 0, {panelFont, 16});
+    const IREntity::EntityId plain = IRPrefab::Widget::makePanel({0, 120}, {200, 100}, "TITLE");
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    const auto expectedRun = IRPrefab::WidgetText::panelTitle(
+        data<C_Widget>(fonted),
+        data<IRComponents::C_WidgetPanel>(fonted),
+        {0, 0},
+        theme(),
+        themeText
+    );
+    const IRPrefab::GuiRect expected = IRPrefab::Text::detail::containingTexels(
+        queue,
+        IRPrefab::Text::detail::placeNative(
+            expectedRun.text_,
+            expectedRun.pos_,
+            *expectedRun.spec_,
+            expectedRun.alignH_,
+            expectedRun.alignV_,
+            expectedRun.box_
+        )
+            .ink_
+    );
+
+    expectRuns(fonted, {expected});
+    const auto fontedRuns = auditedRuns(fonted);
+    const auto plainRuns = auditedRuns(plain);
+    ASSERT_EQ(fontedRuns.size(), 1u);
+    ASSERT_EQ(plainRuns.size(), 1u);
+    EXPECT_GT(fontedRuns[0].size_.y, plainRuns[0].size_.y);
 }
 
 TEST_F(GuiLayoutAudit, NumberFieldValueAndEditBuffer) {
