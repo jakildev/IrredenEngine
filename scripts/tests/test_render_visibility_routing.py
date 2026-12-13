@@ -7,11 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from shader_contract_helpers import extract_block
+from shader_contract_helpers import extract_block, extract_function
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = shutil.which("c++")
 SOURCE = ROOT / "engine/prefabs/irreden/render/systems/system_trixel_to_framebuffer.hpp"
+PER_AXIS = ROOT / "engine/prefabs/irreden/render/per_axis_canvas.hpp"
 RENDER_TYPES = ROOT / "engine/render/include/irreden/render/ir_render_types.hpp"
 
 
@@ -159,6 +160,14 @@ void log(const char*,std::uint32_t a,std::uint32_t b,std::uint32_t c,std::uint32
 }
 #define IR_LOG_INFO log
 struct Framebuffer{ivec2 size;ivec2 getResolutionPlusBuffer(){return size;}};
+namespace IRRender{
+using ::BufferTarget;using ::DrawMode;using ::IndexType;
+using ::kBufferIndex_PerAxisCellCompacted;using ::kPerAxisCellIndirectStrideBytes;
+}
+namespace IRComponents{using ::C_PerAxisTrixelCanvases;}
+"""
+
+ADAPTER = r"""
 struct Adapter{
  bool visibilityPrepassEnabled_=false,visibilityStatsEnabled_=false;
  bool scatterLightingEnabled_=false,scatterProbeEnabled_=false,overflowDrawDisabled_=false;
@@ -274,7 +283,14 @@ def harness():
     constants += "\n" + re.search(
         r"constexpr std::uint32_t kFaceSortRecordWords\s*=.*?;", render_types
     )[0].replace("constexpr", "static constexpr", 1)
-    return (PREAMBLE + constants + extract_block(source, "    void ensurePerAxisVisibilityBuffer(")
+    per_axis = PER_AXIS.read_text()
+    cell_draw = re.search(r"template <typename BindAxis>\s*inline void\s*drawPerAxisCells\(",
+                          per_axis)[0]
+    helpers = ("namespace IRPrefab::PerAxisCanvas{\n"
+               + extract_function(per_axis, "bindPerAxisCellList") + "\n"
+               + extract_block(per_axis, cell_draw) + "\n}\n")
+    return (PREAMBLE + helpers + ADAPTER + constants
+            + extract_block(source, "    void ensurePerAxisVisibilityBuffer(")
             + extract_block(source, "    void drawPerAxisFaces(")
             + "void readFlags(const char* visibilityPrepass,const char* visibilityStats){"
             + "auto* sys=this;" + flags + "}\n"
@@ -343,6 +359,9 @@ class VisibilityRoutingTest(unittest.TestCase):
             "inverted-query-validity": (r"counts\[13\] ==", "counts[13] !="),
             "cell-draw-from-live-indirect": (r"axes\.cellIndirectArgs_\.second",
                                              "axes.cellIndirect_.second"),
+            "lost-cell-list-bind": (r"bindPerAxisCellList\(axes, axis\);", ""),
+            "cell-list-axis-zero-region": (
+                r"static_cast<std::ptrdiff_t>\(axis\) \* regionStride", "0"),
             "overflow-draw-from-live-ctrl": (
                 r"axes\.overflowDrawArgs_\.second,\s*0\s*\)",
                 "overflowScratch, static_cast<std::ptrdiff_t>(axes.ctrlBaseUints_)"
