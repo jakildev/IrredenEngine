@@ -3,6 +3,7 @@
 
 #include <irreden/entity/ir_entity_types.hpp>
 
+#include <cstdint>
 #include <limits>
 
 using namespace IREntity;
@@ -30,7 +31,13 @@ using SystemId = EntityId;
 /// `engine/script/CLAUDE.md`), so this value is never bound.
 constexpr SystemId kNullSystemId = std::numeric_limits<SystemId>::max();
 
-enum SystemTickModifiers { SYSTEM_MODIFIER_NONE = 0, SYSTEM_MODIFIER_WITH_ENTITY = 1 };
+/// A cadence class. A classed system is dispatched once for each class that is
+/// due, over the rows of that class (`docs/design/cadence-classes.md`).
+using CadenceClassId = std::uint8_t;
+inline constexpr CadenceClassId kCadenceClassCount = 4;
+/// Rows with no class tag are in this class. Its cadence is 1 and cannot be
+/// changed.
+inline constexpr CadenceClassId kDefaultCadenceClass = 0;
 
 /// Per-system dispatch policy. `SERIAL` is the default.
 ///
@@ -63,8 +70,6 @@ enum SystemEvent {
     TICK,
     END_TICK,
     RELATION_TICK,
-    START,
-    STOP,
 };
 
 enum SystemName {
@@ -355,11 +360,12 @@ enum SystemName {
     TEST_STATIC_POSE_READER,
     TEST_STATIC_DERIVING,
 
-    // Reserved for tests of the kCadence / kCadenceOffset
+    // Reserved for tests of the kCadence / kCadenceOffset / kCadenceClassed
     // spec-member detection path. Do not use from a creation or prefab
     // system.
-    TEST_CADENCE_SPEC_MEMBER, // declares kCadence / kCadenceOffset
-    TEST_CADENCE_SPEC_DEFAULT // declares neither (defaults path)
+    TEST_CADENCE_CLASSED_SPEC, // declares kCadenceClassed
+    TEST_CADENCE_SPEC_MEMBER,  // declares kCadence / kCadenceOffset
+    TEST_CADENCE_SPEC_DEFAULT  // declares neither (defaults path)
 
     // Keep TEST_CADENCE_SPEC_DEFAULT last: the Lua `IRSystem.findSystem`
     // binding range-checks its argument against it. Add new names above the
@@ -427,10 +433,6 @@ template <typename... Pack>
 using PartitionExcludes = PartitionImpl<TypeList<TypeList<>, TypeList<>>, Pack...>;
 
 } // namespace detail
-// // Deduction guide
-// template <typename... RelationComponents>
-// RelationParams(Relation, void (*)(const RelationComponents&...)) ->
-//     RelationParams<void(*)(const RelationComponents&...), RelationComponents...>;
 
 // Acceptable tick function signatures
 template <typename FunctionTick, typename... Components>
@@ -438,20 +440,6 @@ concept InvocableWithComponents = std::is_invocable_v<FunctionTick, Components &
 
 template <typename FunctionTick, typename... Components>
 concept InvocableWithEntityId = std::is_invocable_v<FunctionTick, EntityId &, Components &...>;
-
-// TODO: This doesn't work due to ambiguous parameter packs
-// Probably need some sort of type extractor from RelationParams.
-// Deferring work for now.
-// template <
-//     typename FunctionTick,
-//     typename... Components,
-//     typename... RelationComponents
-// >
-// concept InvocableWithOptionalRelations = std::is_invocable_v<
-//     FunctionTick,
-//     Components&...,
-//     std::optional<RelationComponents*>...
-// >;
 
 template <typename FunctionTick, typename... Components>
 concept InvocableWithNodeVectors = std::is_invocable_v<

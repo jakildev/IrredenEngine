@@ -133,6 +133,12 @@ class RenderDevice {
     virtual void setMaxFramesInFlight(std::uint32_t maxFramesInFlight) {
         static_cast<void>(maxFramesInFlight);
     }
+    // Measurement only: a frame the backend classifies as CPU-bound skips the
+    // waits that keep it serialized and overlaps the GPU frame before it. A
+    // backend without that classification ignores it.
+    virtual void setOverlapCpuBoundFrames(bool overlap) {
+        static_cast<void>(overlap);
+    }
     virtual GpuMemoryStats gpuMemoryStats() const {
         return {};
     }

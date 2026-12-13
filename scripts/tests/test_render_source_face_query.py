@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from shader_contract_helpers import include_directive, read_include
+
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = shutil.which("c++")
 
@@ -18,9 +20,8 @@ class SourceFaceQueryTest(unittest.TestCase):
             with self.subTest(backend=suffix), tempfile.TemporaryDirectory() as directory_name:
                 shader = (ROOT / "engine/render/src/shaders" / directory /
                           f"ir_sun_face_query_layout.{suffix}").read_text()
-                geometry = (ROOT / "engine/render/src/shaders" / directory /
-                            f"ir_projected_face.{suffix}").read_text()
-                shader = shader.replace(f'#include "ir_projected_face.{suffix}"', geometry)
+                geometry = read_include("ir_projected_face", suffix)
+                shader = shader.replace(include_directive("ir_projected_face", suffix), geometry)
                 shader = (shader.replace("constant bool", "const bool")
                           .replace("constant uint", "const uint")
                           .replace("device const uint*", "const uint*")

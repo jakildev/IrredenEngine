@@ -22,6 +22,12 @@ struct NativeTextLayout {
     GuiRect bounds_{};
 };
 
+struct ResolvedNativeGlyph {
+    IRRender::FontStrike *strike_ = nullptr;
+    IRRender::FontGlyph *glyph_ = nullptr;
+    std::uint32_t strikeId_ = 0;
+};
+
 // The glyph a codepoint draws with: its own, else '?', else none.
 inline const IRRender::FontGlyph *
 nativeGlyph(const IRRender::FontStrike &strike, char32_t codepoint) {
@@ -31,9 +37,14 @@ nativeGlyph(const IRRender::FontStrike &strike, char32_t codepoint) {
 
 // Callback coordinates are device pixels relative to the run's top-left;
 // `byteIndex` is the glyph's first byte in `text`.
-template <typename Emit>
-NativeTextLayout
-layoutNativeText(std::string_view text, const IRRender::FontStrike &strike, int wrapPx, Emit emit) {
+template <typename Resolve, typename Emit>
+NativeTextLayout layoutNativeText(
+    std::string_view text,
+    const IRRender::FontStrike &strike,
+    int wrapPx,
+    Resolve resolve,
+    Emit emit
+) {
     IRMath::ivec2 pen(0);
     int widest = 0;
     GuiRect ink{};
@@ -47,8 +58,9 @@ layoutNativeText(std::string_view text, const IRRender::FontStrike &strike, int 
             pen.y += lineHeight;
             continue;
         }
-        const auto *glyph = nativeGlyph(strike, codepoint);
-        if (glyph == nullptr) {
+        const ResolvedNativeGlyph resolved = resolve(codepoint);
+        const auto *glyph = resolved.glyph_;
+        if (glyph == nullptr || resolved.strike_ == nullptr) {
             continue;
         }
         if (wrapPx > 0 && pen.x > 0 && pen.x + glyph->advance_ > wrapPx) {
@@ -59,7 +71,7 @@ layoutNativeText(std::string_view text, const IRRender::FontStrike &strike, int 
         const IRMath::ivec2 glyphPos =
             pen + IRMath::ivec2(glyph->bearingX_, strike.ascent_ - glyph->bearingY_);
         ink = boundingBox(ink, {glyphPos, {glyph->width_, glyph->height_}});
-        emit(*glyph, glyphPos, byteIndex);
+        emit(resolved, glyphPos, byteIndex);
         pen.x += glyph->advance_;
     }
     const IRMath::ivec2 extent(IRMath::max(widest, pen.x), pen.y + lineHeight);
@@ -73,17 +85,38 @@ layoutNativeText(std::string_view text, const IRRender::FontStrike &strike, int 
     return {extent, pen, ink, bounds};
 }
 
+template <typename Emit>
+NativeTextLayout
+layoutNativeText(std::string_view text, IRRender::FontStrike &strike, int wrapPx, Emit emit) {
+    return layoutNativeText(
+        text,
+        strike,
+        wrapPx,
+        [&](char32_t codepoint) {
+            return ResolvedNativeGlyph{&strike, strike.glyph(codepoint), strike.atlasId_};
+        },
+        [&](const ResolvedNativeGlyph &resolved, auto pos, std::size_t byteIndex) {
+            emit(*resolved.glyph_, pos, byteIndex);
+        }
+    );
+}
+
 // Device-pixel offset from its line's start at which the glyph at
 // `byteIndex` is drawn; `byteIndex == text.size()` is the caret after the run.
+template <typename Resolve>
 inline int nativeCaretPx(
-    std::string_view text, std::size_t byteIndex, const IRRender::FontStrike &strike, int wrapPx
+    std::string_view text,
+    std::size_t byteIndex,
+    IRRender::FontStrike &strike,
+    int wrapPx,
+    Resolve resolve
 ) {
     const std::size_t stop = IRMath::min(byteIndex, text.size());
     const IRMath::ivec2 pen =
-        layoutNativeText(text.substr(0, stop), strike, wrapPx, [](auto &&...) {}).pen_;
+        layoutNativeText(text.substr(0, stop), strike, wrapPx, resolve, [](auto &&...) {}).pen_;
     if (wrapPx > 0 && pen.x > 0 && stop < text.size() && text[stop] != '\n') {
         std::size_t next = stop;
-        const auto *glyph = nativeGlyph(strike, IRRender::decodeUtf8(text, next));
+        const auto *glyph = resolve(IRRender::decodeUtf8(text, next)).glyph_;
         if (glyph != nullptr && pen.x + glyph->advance_ > wrapPx) {
             return 0;
         }

@@ -27,7 +27,8 @@ Sub-tasks 1–3 of issue #1074 (T-318, T-329, T-330). Lands:
   deterministic, ~50ms target on the calibration host
 - shared library (`lib/concurrency_helpers.sh`) and engine defaults
   (`concurrency.toml`)
-- `test/tools/concurrency_test.sh` / `test/tools/calibration_test.sh` /
+- `scripts/fleet/tests/test_ir_acquire_concurrency.sh` /
+  `scripts/fleet/tests/test_ir_host_probe_calibration.sh` /
   `test/tools/normalization_test.sh`
 
 `scripts/fleet/fleet-build` and `scripts/fleet/fleet-run` are one-line
@@ -123,8 +124,11 @@ holder's exit trap drops it. Contract:
 dispatched fleet session holds a lease; the dispatcher stops launching, tool
 hooks and queued lock users park, and the benchmark waits until every live
 lease has a quiet process tree. Exit 75 means the drain deadline expired and
-the command did not run. Exit 76 means activity resumed during the hold and
-the measurement is contaminated. `ir-run` reports these as
+the command did not run. The benchmark takes its CPU budget before draining,
+then takes GPU and perf after the barrier. The barrier's held phase covers
+that post-barrier lock wait as well as command execution, so snapshotted
+leases must remain parked throughout both. Exit 76 means activity resumed
+during the hold and the measurement is contaminated. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
 `QUIET=guarded|unguarded|breach|refused` for every benchmark run.
 
@@ -138,12 +142,16 @@ timing is therefore unguarded, and it always prints `QUIET=unguarded` (never
 perf readers already reject that token. `--counts-only` without
 `--auto-profile` exits 2 and launches nothing.
 
-A queued `gpu` / `perf` acquisition that parks behind a window is charged for
-the park: it still ends at its queue bound (`ir-acquire: timeout waiting for
-lock …`, `RESULT=LOCK-FAILED` under `ir-run`). A queued `cpu` acquisition
-(`ir-build`) is not; its bound restarts once the window closes. A parker that
-fails (any exit but its deadline status) fails the queued acquisition rather
-than granting it, since a failed park never proves the window closed.
+A blocking `gpu` / `perf` acquisition retains its consumed contention budget
+while parked behind a window, but the park itself does not consume that
+budget. A benchmark batch can therefore extend wall-clock queue time beyond
+`IR_QUEUE_TIMEOUT`; once it ends, contention resumes against the remaining
+budget. With no live window, the same bound and `RESULT=LOCK-FAILED` behavior
+apply. CPU acquisition also excludes quiet deferral from its timeout. A
+nonblocking request never parks: a live window or a contended lock makes it
+fail immediately without leaving a parker. A parker failure fails a blocking
+acquisition rather than granting it, since a failed park never proves the
+window closed.
 
 The `[quiet]` values in `concurrency.toml` are stamped on each request so all
 readers sharing the lock root agree. `ir-acquire --quiet-disable [reason]`
@@ -207,19 +215,16 @@ ir-acquire --nonblock gpu -- ./tool
 ## Tests
 
 ```sh
-test/tools/concurrency_test.sh     # lock primitives, PID-death recovery
-test/tools/calibration_test.sh     # probe JSON + determinism, ir_ref_bench schema
+scripts/fleet/tests/test_ir_acquire_concurrency.sh     # lock primitives, PID-death recovery
+scripts/fleet/tests/test_ir_host_probe_calibration.sh  # probe JSON + determinism, ir_ref_bench schema
 test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate decisions
-test/tools/ir_run_counts_only_test.sh  # --counts-only: gpu held, no quiet window
+scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
+scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
 ```
 
-The first three isolate via temp `$XDG_RUNTIME_DIR` / `$XDG_CACHE_HOME`, and
-`ir_run_counts_only_test.sh` via a temp `IR_LOCK_ROOT` (it also pins
-`FLEET_DISPLAY_PLATFORM=linux`, so a sleeping macOS display cannot fail it),
-so they don't conflict with a live fleet on the same host. An exported
-`IR_LOCK_ROOT` outranks that temp dir and an exported `IR_QUIET_OWNER` parks
-every acquisition, so run them from a fleet pane as
-`env -u IR_LOCK_ROOT -u IR_QUIET_OWNER bash test/tools/concurrency_test.sh`.
+The moved suites isolate their own cache, lock-root, quiet-window and display
+state, so `bash scripts/fleet/tests/run_all.sh --only test_ir_` is safe from a
+fleet pane.
 
 The lock races themselves (two reclaimers, an unstamped creator, the stale
 sweep, helper copies of two versions on one lock root) run under FIFO

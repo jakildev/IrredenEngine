@@ -20,7 +20,7 @@ categories and the visibility boundary for local projects.
 
 `engine/include/irreden/ir_engine.hpp` is the single top-level entry point:
 it creates the `World`, sets `cwd` to the exe directory, and derives the
-scripts directory from the exe stem (`IRMidiPolyrhythm/`). Each module
+scripts directory from the exe stem (`IRShapeDebug/`). Each module
 exposes its own `ir_<module>.hpp` (`ir_system.hpp`, `ir_entity.hpp`,
 `ir_math.hpp`, …). Creations prefer those module entry points; public prefab
 component and system headers may be included directly when no umbrella exports
@@ -78,8 +78,8 @@ member in dependency order (`EntityManager`, `SystemManager`,
    per-index init. `createEntity` always adds `C_LocalTransform` and
    `C_WorldTransform` unless the caller supplies either explicitly.
 
-`SystemId` is an alias for `EntityId` — systems are entities in the ECS
-(with components such as `C_SystemEvent`). `CHILD_OF` is the implemented
+`SystemId` is an alias for `EntityId`, but a system is not an entity: the id
+indexes `SystemManager`'s per-system record. `CHILD_OF` is the implemented
 hierarchy relation; pass a `RelationParams<>` when registering a
 relation-aware system. Per-entity `getComponent` in ticks, deferred entity
 ops, component-method tiers:
@@ -189,7 +189,6 @@ Face assignment and per-face trixel placement happen in
 | `C_WorldTransform` | SQT     | Resolved world transform used by consumers   |
 | `C_PositionInt3D`  | `ivec3` | Integer cell / grid position                 |
 | `C_Position2DIso`  | `vec2`  | 2D isometric grid position                   |
-| `C_Position2D`     | `vec2`  | 2D screen / game-resolution position         |
 
 `createEntity` attaches the transform pair. Per-frame additive offsets travel
 through the modifier fields `TRANSFORM_TRANSLATION` and `TRANSFORM_SCALE`;

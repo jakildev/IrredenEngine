@@ -6,8 +6,6 @@
 
 #include <irreden/render/components/component_cull_viewport.hpp>
 
-using namespace IRMath;
-
 namespace IRRender {
 
 // Accessors for the world's `C_CullViewport` singleton. They keep the cull
@@ -56,7 +54,10 @@ constexpr int kCullChunkMargin = 8;
 // While live it tracks the passed values; on the freeze transition it
 // captures them once, and later calls while still frozen leave them pinned.
 inline void updateCullViewport(
-    IRComponents::C_CullViewport &cull, vec2 liveCameraIso, vec2 liveZoom, ivec2 liveCanvasSize
+    IRComponents::C_CullViewport &cull,
+    IRMath::vec2 liveCameraIso,
+    IRMath::vec2 liveZoom,
+    IRMath::ivec2 liveCanvasSize
 ) {
     CullViewportState &s = cull.viewport_;
     const bool nowFrozen = cull.freezeRequested_;
@@ -68,7 +69,9 @@ inline void updateCullViewport(
     s.frozen_ = nowFrozen;
 }
 
-inline void updateCullViewport(vec2 liveCameraIso, vec2 liveZoom, ivec2 liveCanvasSize) {
+inline void updateCullViewport(
+    IRMath::vec2 liveCameraIso, IRMath::vec2 liveZoom, IRMath::ivec2 liveCanvasSize
+) {
     updateCullViewport(cullViewportSingleton(), liveCameraIso, liveZoom, liveCanvasSize);
 }
 

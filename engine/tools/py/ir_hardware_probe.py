@@ -56,9 +56,14 @@ def _cpu_linux():
     core_match = re.search(r"^cpu cores\s*:\s*(\d+)", text, re.MULTILINE)
     if core_match:
         info["cores"] = int(core_match.group(1))
-    mhz_match = re.search(r"^cpu MHz\s*:\s*([\d.]+)", text, re.MULTILINE)
-    if mhz_match:
-        info["mhz"] = int(float(mhz_match.group(1)))
+    try:
+        max_freq_khz = Path(
+            "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"
+        ).read_text().strip()
+    except (FileNotFoundError, PermissionError):
+        max_freq_khz = ""
+    if max_freq_khz.isdigit():
+        info["mhz"] = int(max_freq_khz) // 1000
     return info
 
 

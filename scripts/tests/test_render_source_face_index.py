@@ -384,10 +384,21 @@ int main() {
 """
 
 
-def load_shader(shaders, name, suffix):
+def load_shader(shaders, name, suffix, dialect=False):
+    """`name` with every include inlined: a backend include from `shaders`, a
+    shared `../*.glsl` include from its parent. The Metal dialect prelude is
+    inlined only with `dialect`, for a real Metal compile; a C++ host spells
+    the GLSL type names itself and cannot include <metal_stdlib>."""
+    def expand(match):
+        if match["shared"]:
+            return load_shader(shaders.parent, match["shared"], "glsl")
+        if match["own"] == "ir_glsl_dialect" and not dialect:
+            return ""
+        return load_shader(shaders, match["own"], suffix, dialect)
+
     source = (shaders / f"{name}.{suffix}").read_text()
-    return re.sub(r'#include "(\w+)\.' + suffix + r'"',
-                  lambda match: load_shader(shaders, match[1], suffix), source)
+    return re.sub(r'#include "(?:\.\./(?P<shared>\w+)\.glsl|(?P<own>\w+)\.' + suffix + r')"',
+                  expand, source)
 
 
 def shader_to_cpp(source):

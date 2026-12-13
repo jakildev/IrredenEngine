@@ -79,8 +79,8 @@ grid, GPU-side work, and any reduction in the bytes a resident occupies
 ## The mechanism
 
 Two tag components in the system layer,
-`engine/system/include/irreden/system/components/component_static.hpp`
-beside `C_SystemEvent`, give an entity one of three states. They live there
+`engine/system/include/irreden/system/components/component_static.hpp`,
+give an entity one of three states. They live there
 and not in `engine/prefabs/` because the scheduler applies the matching rule
 and has to name them; see [§ The matching policy](#the-matching-policy).
 `IRPrefab::Static` includes them. The state is archetype membership and
@@ -1078,7 +1078,7 @@ startup.
 | `IREntity::kClearedByForeignMove<T>`, `IREntity::kTracksInputChanges<T>`, the tracked-change log | Entity, same header; the log on `EntityManager`. `component_static.hpp` specializes both traits, depending downward. | The archetype-move, parent-change and typed-overwrite rules run inside entity-layer moves, link changes, destruction and `setComponent`. The prefab layer reads the log by calling down, so the entity layer never names `IRPrefab::Static`. |
 | `C_Static`, `C_Settled` | System, `engine/system/include/irreden/system/components/component_static.hpp` | The exclusion adds `C_Static`'s id to effective exclude archetypes and the round tracker reads `C_Settled` in declared ones. The system layer resolves both with `IREntity::getComponentType<…>()`. |
 | The exclusion: one function, `IRSystem::detail::applyStaticExclusion(declaredExclude, writeGuard, deriving)`, which returns the effective exclude archetype. `writeGuard` is the highest `kStaticGuard` over the lane's write set (`INPUT` above `DERIVED` above `NONE`). `deriving` is computed by the caller: a system lane passes "declared set contains `C_Settled`, or `GatesSettled`"; a query lane passes `false`. | System | Every lane below calls it. It is the only implementation. It is a pure function of its arguments, so it can be re-run at any time. |
-| Declared and effective exclusions: `C_SystemEvent<TICK>::declaredExcludeArchetype_` beside the existing `excludeArchetype_`; per system, the `writeGuard` and the `GatesSettled` bit, recorded once at creation | System, `component_system_event.hpp` and `SystemManager` | The policy needs to know which exclusions the author declared. One stored filter cannot tell it (the paragraph after the lanes table). |
+| Declared and effective exclusions: the system record's `declaredExcludeArchetype_` beside the existing `excludeArchetype_`; per system, the `writeGuard` and the `GatesSettled` bit, recorded once at creation | System, `SystemManager` | The policy needs to know which exclusions the author declared. One stored filter cannot tell it (the paragraph after the lanes table). |
 | `IREntity::EngineAttach<T>`, `EngineAttachKey<T>`, the `GenericAttachable` concept, `EntityManager::attachEngineComponentDeferred<T>`, the restricted bit per `ComponentId`, the restricted-bit assert in the archetype-move primitives | Entity, `ir_entity_types.hpp` and `EntityManager`. `component_static.hpp` specializes the trait for `C_Settled`. | Every attach lane is an entity-layer call, so the refusal sits where the lanes are; the key owner and the companion are named by the specialization, which depends downward ([§ The engine-owned boundary](#the-engine-owned-boundary)). |
 | `promoteSettled`, `restampSettling`, `raiseSettleFloor`, `globalFloor_` | System, `IRSystem::detail::SettlePromoter` on `SystemManager` | The promotion check reads the round counters, the floor and the stamp, all system-layer state, so the one call that attaches `C_Settled` can verify the transition rule without trusting its caller |
 | Rounds | System, on `SystemManager` | Membership, the pending sets and the one cursor over the deriving groups of all three pipelines come from pipeline registration, and the cursor moves at each group's join inside `executePipeline` |
@@ -1133,7 +1133,7 @@ write: retained, audited and applied by `resettle`. Only the Lua EVAL
 lane's `setAt` enforces `reads`.
 
 **Declared and effective exclusions.** Today a system has one exclude
-filter, `C_SystemEvent<TICK>::excludeArchetype_`. `SystemManager::addSystemExcludeTag` inserts into it in place
+filter, the system record's `excludeArchetype_`. `SystemManager::addSystemExcludeTag` inserts into it in place
 (`system_manager.hpp`), and `executeSystem` passes it to the node query
 (`system_manager.cpp`). If the policy wrote `C_Static` into that set, a later
 call could not tell whether the entry was the policy's or the author's
@@ -1370,7 +1370,7 @@ attaches no `C_Static` sees no change in behaviour.
 | `IRStatic` Lua table with `freeze`, `thaw`, `resettle`, `isStatic`, `isSettled`, `stats`; `reads = { … }` on Lua `registerSystem` | New Lua surface. |
 | `IRSystem::GatesSettled` access tag; `IRSystem::reportRowsWalked`; `IRSystem::roundsOpened`, `roundsCompleted`; a `readOnly` archetype parameter on `createSystemDynamic` and on `executeQueryDynamic` (defaulting to empty) | New scheduler surface. |
 | One-shot queries exclude `C_Static` when they write pose inputs or derived pose; `GatesSettled` in an `executeQuery` pack is a compile error | New matching rule. A query is never a deriving system. It affects only entities that carry `C_Static`. |
-| `C_SystemEvent<TICK>::declaredExcludeArchetype_`; `addSystemExcludeTag` and `addSystemTag` rebuild `excludeArchetype_` from the declared set | Internal scheduler state. `excludeArchetype_` becomes policy-owned. A system with no pose write sees the same filter as today. |
+| The system record's `declaredExcludeArchetype_`; `addSystemExcludeTag` and `addSystemTag` rebuild `excludeArchetype_` from the declared set | Internal scheduler state. `excludeArchetype_` becomes policy-owned. A system with no pose write sees the same filter as today. |
 | `C_VoxelSetNew::setLodBand`, `C_VoxelSetNew::ownerStatic_`; `IRPrefab::Voxel::adoptOwner` | New method, field and helper. The `lodMin_` / `lodMax_` fields stay public. |
 | `IRPrefab::Fog::setOverride`, `setChannels` | New setters. The fields stay public. |
 | Systems that write pose inputs do not match static archetypes | New matching rule. It affects only entities that carry `C_Static`. |

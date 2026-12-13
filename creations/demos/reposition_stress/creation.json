@@ -16,13 +16,6 @@
         {
           "name": "Interactive",
           "args": []
-        },
-        {
-          "name": "Screenshot",
-          "args": [
-            "--auto-screenshot",
-            "5"
-          ]
         }
       ]
     }

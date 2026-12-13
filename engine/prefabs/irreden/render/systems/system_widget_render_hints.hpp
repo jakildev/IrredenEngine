@@ -12,6 +12,7 @@
 #include <irreden/render/components/component_widget_input_frame.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/trixel_rect.hpp>
+#include <irreden/render/widget_draw.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/widget_keycap.hpp>
 #include <irreden/render/widgets.hpp>
@@ -19,21 +20,15 @@
 namespace IRSystem {
 
 template <> struct System<WIDGET_RENDER_HINTS> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
     IRPrefab::Text::TextSpec keycapText_;
-    IRRender::RectFillScratch scratch_;
-    std::vector<IRRender::GlyphDrawCommand> textCommands_;
     std::size_t lastHintGlyphCommandCount_ = 0;
     IREntity::EntityId lastFocusRingWidget_ = IREntity::kNullEntity;
     bool hintsVisible_ = false;
 
     void beginTick() {
-        const IREntity::EntityId canvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(canvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
-        keycapText_ =
-            IRPrefab::Widget::keycapTextSpec(IRPrefab::Widget::detail::resolveThemeText(theme_));
+        painter_.begin();
+        keycapText_ = IRPrefab::Widget::keycapTextSpec(painter_.themeText());
         lastHintGlyphCommandCount_ = 0;
         lastFocusRingWidget_ = IREntity::kNullEntity;
         const auto *frame = IREntity::singletonOrNull<IRComponents::C_WidgetInputFrame>();
@@ -49,14 +44,12 @@ template <> struct System<WIDGET_RENDER_HINTS> {
         if (!widget || !position) {
             return;
         }
-        IRRender::drawBorder(
-            *canvas_,
+        painter_.border(
             (*position)->pos_ - IRMath::ivec2(1),
             (*widget)->size_ + IRMath::ivec2(2),
-            theme_.focusRing_,
+            painter_.theme().focusRing_,
             IRRender::kWidgetBorderDistance,
-            1,
-            scratch_
+            1
         );
         lastFocusRingWidget_ = frame->focusedWidget_;
     }
@@ -71,27 +64,28 @@ template <> struct System<WIDGET_RENDER_HINTS> {
             return;
         }
 
-        if (canvas_ == nullptr || widget.disabled_) {
+        if (widget.disabled_) {
             return;
         }
         if (!hintsVisible_ || hotkey.hint_.empty()) {
             return;
         }
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
         IRPrefab::Widget::drawKeycap(
-            *canvas_,
-            scratch_,
-            textCommands_,
+            painter_.canvas(),
+            painter_.scratch(),
+            painter_.commands(),
             position.pos_,
             hotkey.hint_,
-            state.focused_ ? theme_.hintFocusedBackground_ : theme_.hintBackground_,
-            theme_.hintText_,
+            state.focused_ ? theme.hintFocusedBackground_ : theme.hintBackground_,
+            theme.hintText_,
             keycapText_
         );
     }
 
     void endTick() {
-        lastHintGlyphCommandCount_ = textCommands_.size();
-        IRPrefab::GuiText::dispatchGuiText(textCommands_);
+        lastHintGlyphCommandCount_ = painter_.commands().size();
+        painter_.flush();
     }
 
     static SystemId create() {

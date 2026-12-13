@@ -22,14 +22,10 @@ namespace IRSystem {
 // Hover and pressed states still tint the border via the theme so
 // click feedback survives selection.
 template <> struct System<WIDGET_RENDER_COLOR_SWATCH> {
-    IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
-    IRPrefab::Widget::WidgetTheme theme_;
-    IRRender::RectFillScratch scratch_;
+    IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
-        IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
+        painter_.begin();
     }
 
     void tick(
@@ -42,17 +38,10 @@ template <> struct System<WIDGET_RENDER_COLOR_SWATCH> {
             return;
         }
 
-        if (!canvas_)
-            return;
+        const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
 
-        IRRender::fillRect(
-            *canvas_,
-            guiPos.pos_,
-            widget.size_,
-            swatch.color_,
-            IRRender::kWidgetBackgroundDistance,
-            scratch_
-        );
+        painter_
+            .fill(guiPos.pos_, widget.size_, swatch.color_, IRRender::kWidgetBackgroundDistance);
 
         // Selected swatches get a thicker, theme-focused-color border so
         // the active palette pick reads at a glance. The hover/pressed
@@ -60,18 +49,16 @@ template <> struct System<WIDGET_RENDER_COLOR_SWATCH> {
         // theme call), which keeps click feedback consistent with the
         // other interactive widgets.
         const IRMath::Color borderColor =
-            swatch.selected_ ? theme_.borderFocused_
-                             : IRPrefab::Widget::detail::stateBorder(theme_, widget, state);
+            swatch.selected_ ? theme.borderFocused_
+                             : IRPrefab::Widget::detail::stateBorder(theme, widget, state);
         const int thickness =
-            swatch.selected_ ? theme_.borderThickness_ + 1 : theme_.borderThickness_;
-        IRRender::drawBorder(
-            *canvas_,
+            swatch.selected_ ? theme.borderThickness_ + 1 : theme.borderThickness_;
+        painter_.border(
             guiPos.pos_,
             widget.size_,
             borderColor,
             IRRender::kWidgetBorderDistance,
-            thickness,
-            scratch_
+            thickness
         );
     }
 

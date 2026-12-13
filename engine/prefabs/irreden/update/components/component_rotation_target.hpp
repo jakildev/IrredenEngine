@@ -25,6 +25,7 @@
 // transform free of the NaN quaternion a zero axis would otherwise yield.
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 using namespace IRMath;
 

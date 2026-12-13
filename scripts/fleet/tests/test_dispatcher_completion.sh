@@ -307,6 +307,109 @@ assert_eq "$(git -C "$WT" for-each-ref --format='%(objectname)' 'refs/heads/flee
     && ok "sidecar and abandon counter cleared" || bad "sidecar or counter left after the release"
 git -C "$WT" checkout -q claude/42-work
 
+echo "T6d: a pane holding an untracked nested repository salvages and comes out clean"
+printf 'edit beside a probe\n' > "$WT/tracked.txt"
+printf '\x00\x01\xff\xfe\x00scratch\x00' > "$WT/scratch.bin"
+git init -q "$WT/.probe"
+mkdir -p "$WT/.probe/sub"
+printf 'probe file\n' > "$WT/.probe/sub/f.txt"
+out=$(handle review:engine:60 pool-3)
+patch=$(ls "$FLEET_STATE_DIR"/salvage/review-engine-60-engine-*.patch 2>/dev/null | head -n 1 || true)
+[[ -n "$patch" ]] && grep -q '^+edit beside a probe$' "$patch" \
+    && ok "the patch is written despite the nested repository" \
+    || bad "salvage patch missing or incomplete: ${patch:-none}"
+[[ -n "$patch" ]] && grep -q 'GIT binary patch' "$patch" \
+    && ok "the patch carries the untracked binary file" || bad "the binary file is not in the patch"
+nested="${patch%.patch}.nested/.probe"
+assert_eq "$(cat "$nested/sub/f.txt" 2>&1 || true)" "probe file" "the nested repository moved beside the patch"
+[[ -d "$nested/.git" ]] && ok "the nested repository keeps its own .git" || bad "the nested .git was lost"
+assert_eq "$(git -C "$WT" status --porcelain | tr -d '\r')" "" "worktree clean after the salvage"
+assert_contains "$out" "$nested" "the log names the moved repository"
+assert_contains "$(cat "$FLEET_STATE_DIR/handoff/review-engine-60.md")" "$nested" "the handoff names the moved repository"
+
+echo "T6e: a patch that cannot be written is reported, and the worktree and its index are left as they were"
+printf 'edit that cannot be captured\n' > "$WT/tracked.txt"
+printf 'untracked that cannot be captured\n' > "$WT/loose.txt"
+git init -q "$WT/.probe"
+mkdir -p "$WT/.probe/sub"
+printf 'probe file\n' > "$WT/.probe/sub/f.txt"
+pane_before=$(git -C "$WT" status --porcelain=v2 --untracked-files=all | tr -d '\r')
+mv "$FLEET_STATE_DIR/salvage" "$TMPROOT/salvage.kept"
+: > "$FLEET_STATE_DIR/salvage"
+out=$(handle review:engine:61 pool-3)
+rm -f "$FLEET_STATE_DIR/salvage"
+mv "$TMPROOT/salvage.kept" "$FLEET_STATE_DIR/salvage"
+assert_contains "$out" "capture FAILED, left dirty: $WT" "the log names the worktree that was not salvaged"
+assert_absent "$out" "nothing dirty" "a failed capture does not read as a clean pane"
+assert_contains "$(cat "$FLEET_STATE_DIR/handoff/review-engine-61.md")" \
+    "not salvaged, left as it was (the capture failed): $WT" "the handoff names it"
+assert_eq "$(cat "$WT/tracked.txt")" "edit that cannot be captured" "the uncaptured edit is still on disk"
+assert_eq "$(cat "$WT/.probe/sub/f.txt" 2>&1 || true)" "probe file" "the nested repository is still in the pane"
+assert_eq "$(git -C "$WT" status --porcelain=v2 --untracked-files=all | tr -d '\r')" "$pane_before" \
+    "status reads as it did before the capture: nothing staged, nothing dropped"
+[[ -z "$(ls "$FLEET_STATE_DIR"/salvage/review-engine-61-* 2>/dev/null || true)" ]] \
+    && ok "nothing was moved to the salvage directory" || bad "a failed capture left salvage behind"
+git -C "$WT" checkout -q -- tracked.txt
+rm -rf "$WT/loose.txt" "$WT/.probe"
+
+echo "T6f: a capture that fails with the salvage directory writable moves nothing out of the pane"
+# A pass-through git that fails only the capture diff, on PATH for this one
+# call: the patch destination is writable, so only the ordering keeps the
+# nested repository in the pane.
+REAL_GIT=$(command -v git)
+mkdir -p "$TMPROOT/diff-down"
+printf '#!/usr/bin/env bash\n[[ " $* " == *" diff --binary HEAD "* ]] && exit 128\nexec "%s" "$@"\n' "$REAL_GIT" \
+    > "$TMPROOT/diff-down/git"
+chmod +x "$TMPROOT/diff-down/git"
+printf 'edit under a failing diff\n' > "$WT/tracked.txt"
+printf 'loose file\n' > "$WT/loose.txt"
+git init -q "$WT/.probe"
+mkdir -p "$WT/.probe/sub"
+printf 'probe file\n' > "$WT/.probe/sub/f.txt"
+pane_before=$(git -C "$WT" status --porcelain=v2 --untracked-files=all | tr -d '\r')
+out=$(PATH="$TMPROOT/diff-down:$PATH" handle review:engine:62 pool-3)
+assert_contains "$out" "capture FAILED, left dirty: $WT" "the failed capture is logged"
+assert_eq "$(cat "$WT/.probe/sub/f.txt" 2>&1 || true)" "probe file" "the nested repository is still in the pane"
+assert_eq "$(git -C "$WT" status --porcelain=v2 --untracked-files=all | tr -d '\r')" "$pane_before" \
+    "status reads as it did before the capture"
+[[ -z "$(ls -d "$FLEET_STATE_DIR"/salvage/review-engine-62-* 2>/dev/null || true)" ]] \
+    && ok "no patch and no nested directory were left in salvage" || bad "a failed capture left salvage behind"
+git -C "$WT" checkout -q -- tracked.txt
+rm -rf "$WT/loose.txt" "$WT/.probe"
+
+echo "T6g: a nested repository that cannot move fails the capture and puts back the ones that did"
+# A pass-through mv that refuses only the second repository's move into the
+# salvage directory: the patch is already on disk and the first repository
+# has already moved, so only the rollback keeps the pane as it was.
+REAL_MV=$(command -v mv)
+mkdir -p "$TMPROOT/mv-down"
+printf '#!/usr/bin/env bash\n[[ "${@: -1}" == *.nested/.probe2 ]] && exit 1\nexec "%s" "$@"\n' "$REAL_MV" \
+    > "$TMPROOT/mv-down/mv"
+chmod +x "$TMPROOT/mv-down/mv"
+printf 'edit beside two probes\n' > "$WT/tracked.txt"
+printf 'loose file\n' > "$WT/loose.txt"
+for probe in .probe .probe2; do
+    git init -q "$WT/$probe"
+    mkdir -p "$WT/$probe/sub"
+    printf '%s file\n' "$probe" > "$WT/$probe/sub/f.txt"
+done
+pane_before=$(git -C "$WT" status --porcelain=v2 --untracked-files=all | tr -d '\r')
+out=$(PATH="$TMPROOT/mv-down:$PATH" handle review:engine:63 pool-3)
+assert_contains "$out" "capture FAILED, left dirty: $WT" "the failed move is logged as a failed capture"
+assert_absent "$out" "nothing dirty" "a failed move does not read as a clean pane"
+assert_contains "$(cat "$FLEET_STATE_DIR/handoff/review-engine-63.md")" \
+    "not salvaged, left as it was (the capture failed): $WT" "the handoff names the worktree"
+assert_eq "$(cat "$WT/.probe/sub/f.txt" 2>&1 || true)" ".probe file" "the repository that moved is back in the pane"
+[[ -d "$WT/.probe/.git" ]] && ok "the returned repository keeps its own .git" || bad "the returned .git was lost"
+assert_eq "$(cat "$WT/.probe2/sub/f.txt" 2>&1 || true)" ".probe2 file" "the repository that could not move is still in the pane"
+assert_eq "$(cat "$WT/tracked.txt")" "edit beside two probes" "the tracked edit was not reset"
+assert_eq "$(git -C "$WT" status --porcelain=v2 --untracked-files=all | tr -d '\r')" "$pane_before" \
+    "status reads as it did before the capture"
+[[ -z "$(ls -d "$FLEET_STATE_DIR"/salvage/review-engine-63-* 2>/dev/null || true)" ]] \
+    && ok "no patch and no nested directory were left in salvage" || bad "a failed move left salvage behind"
+git -C "$WT" checkout -q -- tracked.txt
+rm -rf "$WT/loose.txt" "$WT/.probe" "$WT/.probe2"
+
 # --- The cleanup pass -----------------------------------------------------------
 record() {  # $1 = pane  $2 = target  $3 = optional pid  $4 = optional epoch  $5 = shadow PR  $6 = runtime
     local extra="" pid_extra="" shadow_extra="" runtime_extra="" dispatched_epoch="${4:-$DISPATCHED}"

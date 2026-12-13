@@ -1,56 +1,144 @@
 #ifndef LUA_TEXT_BINDINGS_H
 #define LUA_TEXT_BINDINGS_H
 
-// IRText Lua bindings — the glyph-set enum and text measurement.
+// IRText Lua bindings — the glyph-set enum, fonts and text measurement.
 //
 //   IRText.Size.LARGE, IRText.Size.SMALL
 //   IRText.VoxelFacing.CAMERA, .X_FACE, .Y_FACE  -- C_TextStyle.voxelFacing
-//   local w, h = IRText.measure(text, size?, wrapWidth?)  -- GUI trixels, fontSize 1
+//   local font = IRText.loadFont(path)       -- .bdf, .ttf, .otf or .irfont, run-dir relative
+//   local mono = IRText.builtin()            -- Irreden Mono
+//   IRText.setDefault(font, sizePx)          -- every widget's text
+//   local w, h = IRText.measure(text, spec?, wrapWidth?)  -- GUI trixels
 //
-// Every Lua call that takes a text size reads it through textSizeFromLua, so
-// they share one validation and one error message.
+// A font is an integer handle. A text `spec` is an `IRText.Size` value (absent
+// or nil = LARGE) or a font spec `{ font = <font>, size = <px> }`, where an
+// absent `font` or `size` takes the default `setDefault` set. Every call that
+// takes a spec reads it through textSpecFromLua; in-picture text, which keeps
+// the lattice sets, reads an `IRText.Size` alone through textSizeFromLua.
 
 #define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_math.hpp>
+#include <irreden/script/ir_script_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 
+#include <irreden/render/font_data.hpp>
+#include <irreden/render/text.hpp>
+#include <irreden/render/text_default.hpp>
 #include <irreden/render/trixel_font.hpp>
-#include <irreden/render/text_metrics.hpp>
 #include <irreden/render/voxel_text.hpp>
 
+#include <cstddef>
+#include <limits>
+#include <optional>
 #include <string>
 #include <tuple>
 
 namespace IRScript {
 
+namespace detail {
+
+// Absent or nil reads LARGE; false for anything but an `IRText.Size` value.
+inline bool readTextSize(const sol::object &value, IRRender::TextSize &size) {
+    if (!value.valid() || value.get_type() == sol::type::lua_nil) {
+        size = IRRender::TextSize::LARGE;
+        return true;
+    }
+    const auto read = enumFromLua(value, IRRender::TextSize::LARGE, IRRender::TextSize::SMALL);
+    if (!read) {
+        return false;
+    }
+    size = *read;
+    return true;
+}
+
+// A whole Lua number in [lo, hi].
+inline std::optional<lua_Integer>
+wholeNumberInRange(const sol::object &value, lua_Integer lo, lua_Integer hi) {
+    const std::optional<lua_Integer> whole = wholeNumberFromLua(value);
+    if (!whole || *whole < lo || *whole > hi) {
+        return std::nullopt;
+    }
+    return whole;
+}
+
+} // namespace detail
+
 // Absent or nil reads LARGE; anything else but an `IRText.Size` value raises
 // `<caller>: size must be ...`.
 inline IRRender::TextSize textSizeFromLua(const sol::object &value, const char *caller) {
-    if (!value.valid() || value.get_type() == sol::type::lua_nil) {
-        return IRRender::TextSize::LARGE;
-    }
-    if (value.get_type() == sol::type::number) {
-        const double number = value.as<double>();
-        // Bounded before the cast: converting NaN, an infinity or any double
-        // past lua_Integer's range is undefined behaviour.
-        if (number >= static_cast<double>(IRRender::TextSize::LARGE) &&
-            number <= static_cast<double>(IRRender::TextSize::SMALL)) {
-            const auto integer = static_cast<lua_Integer>(number);
-            if (static_cast<double>(integer) == number) {
-                switch (integer) {
-                case static_cast<lua_Integer>(IRRender::TextSize::LARGE):
-                    return IRRender::TextSize::LARGE;
-                case static_cast<lua_Integer>(IRRender::TextSize::SMALL):
-                    return IRRender::TextSize::SMALL;
-                default:
-                    break;
-                }
-            }
-        }
+    IRRender::TextSize size = IRRender::TextSize::LARGE;
+    if (detail::readTextSize(value, size)) {
+        return size;
     }
     throw sol::error{std::string(caller) + ": size must be IRText.Size.LARGE or IRText.Size.SMALL"};
+}
+
+// A font handle from `IRText.loadFont` or `IRText.builtin`; anything else
+// raises `<caller>: font must be ...`.
+inline IRRender::FontId fontFromLua(const sol::object &value, const char *caller) {
+    const std::optional<lua_Integer> font = detail::wholeNumberInRange(
+        value,
+        1,
+        static_cast<lua_Integer>(IRPrefab::Text::library().families_.size())
+    );
+    if (font) {
+        return static_cast<IRRender::FontId>(*font);
+    }
+    throw sol::error{
+        std::string(caller) + ": font must be a font from IRText.loadFont or IRText.builtin"
+    };
+}
+
+// A whole number of device pixels above zero; anything else raises
+// `<caller>: <what> must be ...`.
+inline int pixelSizeFromLua(const sol::object &value, const char *caller, const char *what) {
+    const std::optional<lua_Integer> pixels =
+        detail::wholeNumberInRange(value, 1, std::numeric_limits<int>::max());
+    if (pixels) {
+        return static_cast<int>(*pixels);
+    }
+    throw sol::error{
+        std::string(caller) + ": " + what + " must be a whole number of pixels above zero"
+    };
+}
+
+// An `IRText.Size` value (absent or nil = LARGE) or a font spec
+// `{ font = <font>, size = <px> }` whose absent keys take the default font
+// and size. The spec is unresolved, at fontSize 1 and no wrap.
+inline IRPrefab::Text::TextSpec textSpecFromLua(const sol::object &value, const char *caller) {
+    if (value.get_type() != sol::type::table) {
+        IRRender::TextSize size = IRRender::TextSize::LARGE;
+        if (!detail::readTextSize(value, size)) {
+            throw sol::error{
+                std::string(caller) +
+                ": size must be IRText.Size.LARGE or IRText.Size.SMALL, or a font spec "
+                "{ font = <font>, size = <px> }"
+            };
+        }
+        return {size, 1, 0};
+    }
+    const sol::table table = value.as<sol::table>();
+    const sol::object font = table["font"];
+    const sol::object size = table["size"];
+    std::size_t entries = 0;
+    for (const auto &entry : table) {
+        static_cast<void>(entry);
+        ++entries;
+    }
+    const std::size_t known = (font.get_type() != sol::type::lua_nil ? 1u : 0u) +
+                              (size.get_type() != sol::type::lua_nil ? 1u : 0u);
+    if (entries != known) {
+        throw sol::error{std::string(caller) + ": a font spec takes only the keys font and size"};
+    }
+    IRPrefab::Text::TextSpec spec{IRRender::TextSize::LARGE, 1, 0};
+    spec.font_ = font.get_type() == sol::type::lua_nil ? IRPrefab::Text::defaultFont()
+                                                       : fontFromLua(font, caller);
+    spec.sizePx_ = size.get_type() == sol::type::lua_nil
+                       ? IRPrefab::Text::defaultSizePx()
+                       : pixelSizeFromLua(size, caller, "a font spec's size");
+    return spec;
 }
 
 // An `IRText.VoxelFacing` value; anything else raises
@@ -101,13 +189,38 @@ inline void bindText(LuaScript &script) {
 #undef IR_BIND_VOXEL_FACING
     text["VoxelFacing"] = facings;
 
-    text["measure"] = [](const std::string &str, sol::object size, sol::optional<int> wrapWidth) {
+    text["loadFont"] = [](const std::string &path) -> lua_Integer {
+        std::string error;
+        const IRRender::FontId font = IRPrefab::Text::loadFont(path, error);
+        if (font == IRRender::kInvalidFontId) {
+            throw sol::error{"IRText.loadFont: " + error};
+        }
+        return static_cast<lua_Integer>(font);
+    };
+
+    text["builtin"] = []() -> lua_Integer {
+        const IRRender::FontId font = IRPrefab::Text::builtinFont();
+        if (font == IRRender::kInvalidFontId) {
+            throw sol::error{"IRText.builtin: the built-in font is missing from the run directory"};
+        }
+        return static_cast<lua_Integer>(font);
+    };
+
+    text["setDefault"] = [](sol::object font, sol::object sizePx) {
+        IRPrefab::Text::setDefault(
+            fontFromLua(font, "IRText.setDefault"),
+            pixelSizeFromLua(sizePx, "IRText.setDefault", "sizePx")
+        );
+    };
+
+    // Measures the spec as it draws this frame (`Text::resolve`): a font with
+    // no live screen text route, or no strike at its size, measures as the
+    // lattice LARGE set.
+    text["measure"] = [](const std::string &str, sol::object spec, sol::optional<int> wrapWidth) {
+        IRPrefab::Text::TextSpec textSpec = textSpecFromLua(spec, "IRText.measure");
+        textSpec.wrapWidth_ = wrapWidth.value_or(0);
         const IRMath::ivec2 extent =
-            IRPrefab::Text::measure(
-                str,
-                {textSizeFromLua(size, "IRText.measure"), 1, wrapWidth.value_or(0)}
-            )
-                .size_;
+            IRPrefab::Text::measure(str, IRPrefab::Text::resolve(textSpec)).size_;
         return std::make_tuple(extent.x, extent.y);
     };
 }

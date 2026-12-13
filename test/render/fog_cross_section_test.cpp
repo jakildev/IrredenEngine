@@ -7,10 +7,10 @@
 //
 // Two halves, matching what a GL host can and cannot prove:
 //
-//   * `FogCrossSection` (GL only) — Tests A-D. Stands up the hidden GL 4.5
-//     context of gpu_compute_dispatch_test.cpp, dispatches a probe kernel that
-//     includes the REAL clip definitions (ir_voxel_face_select.glsl, not a
-//     copy), and asserts A-D against the readback.
+//   * `FogCrossSection` (GL only) — Tests A-D. On a headless GL context,
+//     dispatches a probe kernel that includes the REAL clip definitions
+//     (ir_voxel_face_select.glsl, not a copy), and asserts A-D against the
+//     readback.
 //   * `FogCrossSectionShaderParity` (every backend) — Test E. A GL host cannot
 //     dispatch Metal, so the Metal side is pinned by asserting the two sources
 //     carry the same constants and the same reveal expressions, which is the
@@ -1448,8 +1448,7 @@ TEST(FogCrossSectionShaderParity, CutFaceRuleSkipsBodyVoxelsOnBothBackends) {
 
 #if defined(IR_GRAPHICS_OPENGL)
 
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "common/headless_gpu.hpp"
 
 #include <irreden/math/sdf.hpp>
 #include <irreden/render/buffer.hpp>
@@ -1512,26 +1511,14 @@ bool columnIsKept(const FogColumnProbe &probe) {
     return probe.revealNearest > 0.0f;
 }
 
-// Brings up a hidden OpenGL 4.5 core context and the probe's GPU resources,
-// mirroring gpu_compute_dispatch_test.cpp's fixture (including its clean skip
-// on display-less hosts, so the always-run CPU suite stays green there).
-class FogCrossSectionTest : public ::testing::Test {
+// The probe's GPU resources on a headless GL context.
+class FogCrossSectionTest : public IRTest::HeadlessGlTest {
   protected:
     void SetUp() override {
-        if (!glfwInit()) {
-            GTEST_SKIP() << "glfwInit failed — no display / headless host without a GPU.";
+        IRTest::HeadlessGlTest::SetUp();
+        if (IsSkipped() || HasFatalFailure()) {
+            return;
         }
-        m_glfwInitialized = true;
-        glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
-        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE); // headless: never shown
-        m_window = glfwCreateWindow(16, 16, "ir-fog-cross-section-test", nullptr, nullptr);
-        if (m_window == nullptr) {
-            GTEST_SKIP() << "OpenGL 4.5 core context unavailable on this host.";
-        }
-        glfwMakeContextCurrent(m_window);
 
         using namespace IRRender;
         const std::string probePath =
@@ -1602,14 +1589,7 @@ class FogCrossSectionTest : public ::testing::Test {
         m_observers.reset();
         m_fogGrid.reset();
         m_probeProgram.reset();
-        if (m_window != nullptr) {
-            glfwDestroyWindow(m_window);
-            m_window = nullptr;
-        }
-        if (m_glfwInitialized) {
-            glfwTerminate();
-            m_glfwInitialized = false;
-        }
+        IRTest::HeadlessGlTest::TearDown();
     }
 
     // Uploads one vision circle (centerX, centerY, radius, edgeSoftness) with
@@ -1708,8 +1688,6 @@ class FogCrossSectionTest : public ::testing::Test {
 
     static constexpr FogColumnProbe kUnwrittenProbe{-1.0f, -1.0f, -1.0f, -1.0f};
 
-    GLFWwindow *m_window = nullptr;
-    bool m_glfwInitialized = false;
     std::unique_ptr<IRRender::ShaderProgram> m_probeProgram;
     std::unique_ptr<IRRender::Texture2D> m_fogGrid;
     std::unique_ptr<IRRender::Buffer> m_observers;

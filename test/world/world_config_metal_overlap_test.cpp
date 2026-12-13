@@ -25,3 +25,26 @@ TEST(WorldConfigMetalOverlap, PresetRestoresBlockingPresentWithoutChangingOtherF
     std::filesystem::remove(source);
     std::filesystem::remove(preset);
 }
+
+TEST(WorldConfigMetalOverlap, CpuBoundOverlapIsOffByDefaultAndSetByPresetAlone) {
+    const auto directory = std::filesystem::temp_directory_path();
+    const auto source = directory / "ir_metal_cpu_bound_overlap_config.lua";
+    const auto preset = directory / "ir_metal_cpu_bound_overlap_preset.lua";
+    {
+        std::ofstream out{source};
+        out << "config = { init_window_width = 640 }\n";
+    }
+    {
+        std::ofstream out{preset};
+        out << "config = { metal_cpu_bound_overlap = true }\n";
+    }
+    IREngine::WorldConfig defaults{source.string().c_str()};
+    EXPECT_FALSE(defaults["metal_cpu_bound_overlap"].get_boolean());
+    IREngine::WorldConfig kept{source.string().c_str(), preset.string().c_str()};
+    EXPECT_TRUE(kept["metal_cpu_bound_overlap"].get_boolean());
+    EXPECT_TRUE(kept["metal_frame_overlap"].get_boolean());
+    EXPECT_EQ(kept["max_frames_in_flight"].get_integer(), 1);
+    EXPECT_EQ(kept["init_window_width"].get_integer(), 640);
+    std::filesystem::remove(source);
+    std::filesystem::remove(preset);
+}

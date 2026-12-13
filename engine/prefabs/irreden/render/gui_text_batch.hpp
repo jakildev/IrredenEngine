@@ -28,6 +28,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_profile.hpp>
 
+#include <irreden/render/lattice_line_break.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_text.hpp>
 #include <irreden/render/voxel_text.hpp>
@@ -40,6 +41,7 @@
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/gui_rect.hpp>
+#include <irreden/render/text_metrics.hpp>
 
 #include <cstdint>
 #include <span>
@@ -116,57 +118,6 @@ inline std::uint32_t glyphCellStyleBits(IRRender::TextSize size) {
            (static_cast<std::uint32_t>(metrics.height_) << IRRender::kGlyphStyleCellHeightShift);
 }
 
-inline int glyphWidth(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).width_ * fontSize;
-}
-inline int glyphHeight(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).height_ * fontSize;
-}
-inline int glyphStepX(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).stepX_ * fontSize;
-}
-inline int glyphStepY(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).stepY_ * fontSize;
-}
-inline int glyphSpacingX(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).spacingX_ * fontSize;
-}
-inline int glyphSpacingY(int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE) {
-    return IRRender::glyphMetrics(size).spacingY_ * fontSize;
-}
-
-inline int textRunWidth(
-    std::string_view text, int fontSize, IRRender::TextSize size = IRRender::TextSize::LARGE
-) {
-    if (text.empty()) {
-        return 0;
-    }
-    return static_cast<int>(text.size()) * glyphStepX(fontSize, size) -
-           glyphSpacingX(fontSize, size);
-}
-
-inline GuiRect textBounds(
-    IRMath::ivec2 origin,
-    IRMath::ivec2 canvasSize,
-    std::string_view text,
-    int fontSize,
-    IRRender::TextSize size = IRRender::TextSize::LARGE
-) {
-    return {
-        IRRender::parityAlignedPosition(origin, canvasSize),
-        IRMath::ivec2(textRunWidth(text, fontSize, size), glyphHeight(fontSize, size))
-    };
-}
-
-inline int nextWordWidth(
-    std::string_view text,
-    std::size_t i,
-    int fontSize,
-    IRRender::TextSize size = IRRender::TextSize::LARGE
-) {
-    return IRRender::nextWordWidth(text, i, size) * fontSize;
-}
-
 // Horizontal / vertical offset that places a `width` x `height` block in a
 // `refW` x `refH` box, rounded down to even so the block keeps the lattice
 // parity of its origin.
@@ -211,17 +162,21 @@ inline void expandTextToCommands(
     int fontSize = 2,
     IRRender::TextSize size = IRRender::TextSize::LARGE
 ) {
-    IRMath::ivec2 aligned = IRRender::parityAlignedPosition(position, canvasSize);
+    const IRMath::ivec2 aligned = IRRender::parityAlignedPosition(position, canvasSize);
     IRMath::ivec2 cursor = aligned;
-    const int gw = glyphWidth(fontSize, size);
-    const int stepX = glyphStepX(fontSize, size);
-    const int stepY = glyphStepY(fontSize, size);
-    const int spacX = glyphSpacingX(fontSize, size);
-    const int spacY = glyphSpacingY(fontSize, size);
+    IRPrefab::Text::TextSpec spec;
+    spec.size_ = size;
+    spec.fontSize_ = fontSize;
+    const IRPrefab::Text::detail::ScaledMetrics metrics =
+        IRPrefab::Text::detail::scaledMetrics(spec);
+    const int gw = metrics.width_;
+    const int stepX = metrics.stepX_;
+    const int stepY = metrics.stepY_;
+    const int spacX = metrics.spacingX_;
+    const int spacY = metrics.spacingY_;
     const std::uint32_t styleFlags =
         static_cast<std::uint32_t>(fontSize) | glyphCellStyleBits(size);
-    const int effectiveWrap =
-        (wrapWidth > 0) ? aligned.x + wrapWidth : (wrapWidth < 0 ? canvasSize.x : 0);
+    const int lineLimit = IRRender::drawnLineLimit(wrapWidth, canvasSize.x, aligned.x);
     std::uint32_t packed = color.toPackedRGBA();
 
     const std::size_t firstCmd = commands.size();
@@ -233,44 +188,28 @@ inline void expandTextToCommands(
     };
     std::vector<LineInfo> lines;
     lines.push_back({firstCmd, 0, 0});
+    // Alignment offsets read a line's inked width: its advance less the trailing glyph gap.
+    const auto closeLine = [&]() {
+        const int advance = cursor.x - aligned.x;
+        lines.back().width_ = advance > 0 ? advance - spacX : 0;
+    };
 
     for (std::size_t i = 0; i < text.size(); ++i) {
-        char c = text[i];
-        if (c == '\n') {
-            lines.back().width_ = cursor.x - aligned.x;
-            if (lines.back().width_ > 0)
-                lines.back().width_ -= spacX;
+        const IRRender::LineBreak lineBreak =
+            IRRender::lineBreakAt(text, i, cursor.x - aligned.x, gw, stepX, lineLimit);
+        if (lineBreak != IRRender::LineBreak::NONE) {
+            closeLine();
             cursor.x = aligned.x;
             cursor.y += stepY;
             lines.push_back({commands.size(), 0, 0});
+        }
+        if (lineBreak == IRRender::LineBreak::CONSUMED) {
             continue;
-        }
-
-        if (effectiveWrap > 0 && c == ' ') {
-            int upcoming = nextWordWidth(text, i + 1, fontSize, size);
-            if (cursor.x + stepX + upcoming > effectiveWrap) {
-                lines.back().width_ = cursor.x - aligned.x;
-                if (lines.back().width_ > 0)
-                    lines.back().width_ -= spacX;
-                cursor.x = aligned.x;
-                cursor.y += stepY;
-                lines.push_back({commands.size(), 0, 0});
-                continue;
-            }
-        }
-
-        if (effectiveWrap > 0 && cursor.x + gw > effectiveWrap && c != ' ') {
-            lines.back().width_ = cursor.x - aligned.x;
-            if (lines.back().width_ > 0)
-                lines.back().width_ -= spacX;
-            cursor.x = aligned.x;
-            cursor.y += stepY;
-            lines.push_back({commands.size(), 0, 0});
         }
 
         IRRender::GlyphDrawCommand cmd;
         cmd.positionPacked = IRRender::packGlyphPosition(cursor);
-        cmd.firstFontRow = firstFontRow(size, c);
+        cmd.firstFontRow = firstFontRow(size, text[i]);
         cmd.colorPacked = packed;
         cmd.distance = static_cast<std::uint32_t>(IRRender::kGuiTextDistance);
         cmd.styleFlags = styleFlags;
@@ -278,10 +217,7 @@ inline void expandTextToCommands(
         lines.back().count_++;
         cursor.x += stepX;
     }
-
-    lines.back().width_ = cursor.x - aligned.x;
-    if (lines.back().width_ > 0)
-        lines.back().width_ -= spacX;
+    closeLine();
 
     if (alignH == IRComponents::TextAlignH::LEFT && alignV == IRComponents::TextAlignV::TOP)
         return;

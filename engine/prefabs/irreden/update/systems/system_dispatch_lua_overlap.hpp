@@ -1,8 +1,8 @@
 #ifndef SYSTEM_DISPATCH_LUA_OVERLAP_H
 #define SYSTEM_DISPATCH_LUA_OVERLAP_H
 
-// DISPATCH_LUA_OVERLAP turns the batched overlap pairs that
-// COLLISION_NOTE_PLATFORM emits into Lua-facing enter/exit callbacks.
+// DISPATCH_LUA_OVERLAP turns the contact buffer that
+// COLLISION_NOTE_PLATFORM fills into Lua-facing enter/exit callbacks.
 //
 // Handlers are registered by collision-LAYER PAIR (not per-entity): a creation
 // calls `IRCollision.onOverlapEnter(layerA, layerB, fn)` and the binding stores
@@ -17,19 +17,19 @@
 // while the state is still open. Same lifetime contract the CommandManager
 // relies on (`lua_command_bindings.hpp`).
 //
-// Enter/exit is derived at PAIR granularity: an entity touching several
-// others is tracked correctly, unlike the per-entity single-contact
-// `C_ContactEvent` (which keeps its first-contact-only semantics).
+// Enter/exit is derived at pair granularity, so an entity touching several
+// others is tracked independently of its primary C_ContactEvent contact.
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/update/components/component_overlap_contact_batch.hpp>
+#include <irreden/update/components/component_contact_buffer.hpp>
 
 #define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -49,23 +49,20 @@ inline std::uint64_t overlapLayerPairKey(std::uint32_t layerA, std::uint32_t lay
     return (static_cast<std::uint64_t>(lo) << 32) | static_cast<std::uint64_t>(hi);
 }
 
-// Exact key for an entity pair. `EntityId` is 64-bit so two ids can't pack
-// into one word — use both, with a hash-combine. The pair is always stored
-// canonically (a_ < b_) by the producer, so {a_, b_} is unique per pair.
-struct OverlapEntityPairKey {
+struct OverlapPair {
     IREntity::EntityId a_;
     IREntity::EntityId b_;
-    bool operator==(const OverlapEntityPairKey &other) const {
+    std::uint32_t layerA_;
+    std::uint32_t layerB_;
+
+    bool operator==(const OverlapPair &other) const {
         return a_ == other.a_ && b_ == other.b_;
     }
 };
-struct OverlapEntityPairHash {
-    std::size_t operator()(const OverlapEntityPairKey &key) const {
-        std::size_t h = std::hash<IREntity::EntityId>{}(key.a_);
-        h ^= std::hash<IREntity::EntityId>{}(key.b_) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-        return h;
-    }
-};
+
+inline bool overlapPairLess(const OverlapPair &a, const OverlapPair &b) {
+    return a.a_ < b.a_ || (a.a_ == b.a_ && a.b_ < b.b_);
+}
 
 } // namespace detail
 
@@ -83,16 +80,10 @@ template <> struct System<DISPATCH_LUA_OVERLAP> {
     std::unordered_map<std::uint64_t, std::vector<Handler>> enterHandlers_;
     std::unordered_map<std::uint64_t, std::vector<Handler>> exitHandlers_;
 
-    // Pair-level enter/exit state. The value keeps the full ContactPair
-    // so an EXIT — whose pair is absent from the current frame — still has the
-    // layers it needs to route to the right exit handler. Both maps reuse
-    // their bucket capacity across frames (clear + swap, never reallocate).
-    using PairMap = std::unordered_map<
-        detail::OverlapEntityPairKey,
-        ContactPair,
-        detail::OverlapEntityPairHash>;
-    PairMap previousPairs_;
-    PairMap currentPairs_;
+    // The previous rows retain their layers so an exit can still route after
+    // the entities no longer have a current contact record.
+    std::vector<detail::OverlapPair> previousPairs_;
+    std::vector<detail::OverlapPair> currentPairs_;
 
     void registerEnterHandler(std::uint32_t layer1, std::uint32_t layer2, sol::protected_function fn) {
         addHandler(enterHandlers_, layer1, layer2, std::move(fn));
@@ -101,44 +92,67 @@ template <> struct System<DISPATCH_LUA_OVERLAP> {
         addHandler(exitHandlers_, layer1, layer2, std::move(fn));
     }
 
-    void tick(C_OverlapContactBatch &batch) {
+    void tick(C_ContactBuffer &buffer) {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
 
         currentPairs_.clear();
-        for (const ContactPair &pair : batch.pairs_) {
-            currentPairs_.emplace(detail::OverlapEntityPairKey{pair.a_, pair.b_}, pair);
+        currentPairs_.reserve(buffer.records_.size() / 2);
+        for (const ContactRecord &record : buffer.records_) {
+            if (record.self_ < record.other_) {
+                currentPairs_.push_back(
+                    detail::OverlapPair{
+                        record.self_,
+                        record.other_,
+                        record.selfLayer_,
+                        record.otherLayer_
+                    }
+                );
+            } else {
+                currentPairs_.push_back(
+                    detail::OverlapPair{
+                        record.other_,
+                        record.self_,
+                        record.otherLayer_,
+                        record.selfLayer_
+                    }
+                );
+            }
         }
+        std::sort(currentPairs_.begin(), currentPairs_.end(), detail::overlapPairLess);
+        currentPairs_.erase(
+            std::unique(currentPairs_.begin(), currentPairs_.end()),
+            currentPairs_.end()
+        );
 
-        // ENTER — present this frame, absent last frame.
-        for (const auto &[key, pair] : currentPairs_) {
-            if (previousPairs_.find(key) == previousPairs_.end()) {
+        std::size_t previousIndex = 0;
+        for (const detail::OverlapPair &pair : currentPairs_) {
+            while (previousIndex < previousPairs_.size() &&
+                   detail::overlapPairLess(previousPairs_[previousIndex], pair)) {
+                ++previousIndex;
+            }
+            if (previousIndex == previousPairs_.size() ||
+                detail::overlapPairLess(pair, previousPairs_[previousIndex])) {
                 invokeHandlers(enterHandlers_, pair);
             }
         }
-        // EXIT — present last frame, absent this frame.
-        for (const auto &[key, pair] : previousPairs_) {
-            if (currentPairs_.find(key) == currentPairs_.end()) {
+
+        std::size_t currentIndex = 0;
+        for (const detail::OverlapPair &pair : previousPairs_) {
+            while (currentIndex < currentPairs_.size() &&
+                   detail::overlapPairLess(currentPairs_[currentIndex], pair)) {
+                ++currentIndex;
+            }
+            if (currentIndex == currentPairs_.size() ||
+                detail::overlapPairLess(pair, currentPairs_[currentIndex])) {
                 invokeHandlers(exitHandlers_, pair);
             }
         }
 
         previousPairs_.swap(currentPairs_);
-        // Consume the batch: the producer refills from empty next frame. Owning
-        // the clear here (rather than in COLLISION_EVENT_CLEAR) keeps
-        // produce → consume → clear local to the producer/consumer pair and
-        // leaves the per-entity clear independent of it.
-        batch.pairs_.clear();
     }
 
     static SystemId create() {
-        // Creating the singleton IS the producer's opt-in: COLLISION_NOTE_PLATFORM
-        // emits pairs only when `C_OverlapContactBatch` exists, so registering
-        // this system switches emission on. Done before the first tick so the
-        // producer (which runs earlier in the pipeline) sees it on frame 1.
-        IREntity::singletonEntity<C_OverlapContactBatch>();
-        return registerSystem<DISPATCH_LUA_OVERLAP, C_OverlapContactBatch>(
-            "DispatchLuaOverlap"
-        );
+        return registerSystem<DISPATCH_LUA_OVERLAP, C_ContactBuffer>("DispatchLuaOverlap");
     }
 
   private:
@@ -155,7 +169,7 @@ template <> struct System<DISPATCH_LUA_OVERLAP> {
 
     static void invokeHandlers(
         const std::unordered_map<std::uint64_t, std::vector<Handler>> &handlers,
-        const ContactPair &pair
+        const detail::OverlapPair &pair
     ) {
         auto it = handlers.find(detail::overlapLayerPairKey(pair.layerA_, pair.layerB_));
         if (it == handlers.end()) {

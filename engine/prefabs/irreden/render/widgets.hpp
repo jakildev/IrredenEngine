@@ -23,6 +23,8 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <list>
 #include <optional>
 #include <string>
 #include <utility>
@@ -172,12 +174,15 @@ inline IREntity::EntityId makeLabel(
     IRMath::ivec2 pos,
     std::string text,
     IRMath::Color colorOverride = IRMath::Color{0, 0, 0, 0},
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetLabel labelData;
     labelData.text_ = std::move(text);
     labelData.colorOverride_ = colorOverride;
     labelData.textSize_ = textSize;
+    labelData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::LABEL, IRMath::ivec2(0, 0)},
         IRComponents::C_GuiPosition{pos},
@@ -190,11 +195,14 @@ inline IREntity::EntityId makeButton(
     IRMath::ivec2 pos,
     IRMath::ivec2 size,
     std::string label,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetButton buttonData;
     buttonData.label_ = std::move(label);
     buttonData.textSize_ = textSize;
+    buttonData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::BUTTON, size},
         IRComponents::C_GuiPosition{pos},
@@ -213,7 +221,8 @@ inline IREntity::EntityId makeSlider(
     float maxValue,
     float initialValue,
     IRRender::TextSize textSize = IRRender::TextSize::LARGE,
-    SliderOptions options = {}
+    SliderOptions options = {},
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetSlider sliderData;
     sliderData.label_ = std::move(label);
@@ -230,6 +239,8 @@ inline IREntity::EntityId makeSlider(
     );
     sliderData.fieldId_ = options.fieldId_;
     sliderData.textSize_ = textSize;
+    sliderData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::SLIDER, size},
         IRComponents::C_GuiPosition{pos},
@@ -259,12 +270,15 @@ inline IREntity::EntityId makeCheckbox(
     IRMath::ivec2 size,
     std::string label,
     bool initialChecked = false,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetCheckbox checkboxData;
     checkboxData.label_ = std::move(label);
     checkboxData.checked_ = initialChecked;
     checkboxData.textSize_ = textSize;
+    checkboxData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::CHECKBOX, size},
         IRComponents::C_GuiPosition{pos},
@@ -462,13 +476,16 @@ inline IREntity::EntityId makeList(
     std::vector<std::string> items,
     int initialSelected = -1,
     int itemHeight = 18,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetList listData;
     listData.items_ = std::move(items);
     listData.selectedIndex_ = initialSelected;
     listData.itemHeight_ = itemHeight;
     listData.textSize_ = textSize;
+    listData.font_ = font;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::LIST, size},
         IRComponents::C_GuiPosition{pos},
@@ -485,13 +502,16 @@ inline IREntity::EntityId makeDropdown(
     std::vector<std::string> items,
     int initialSelected = 0,
     int itemHeight = 18,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetDropdown ddData;
     ddData.items_ = std::move(items);
     ddData.selectedIndex_ = initialSelected;
     ddData.itemHeight_ = itemHeight;
     ddData.textSize_ = textSize;
+    ddData.font_ = font;
+    detail::prepareWidgetFont(font);
     IRComponents::C_Widget widget{IRComponents::WidgetKind::DROPDOWN, size};
     widget.coversBelow_ = true;
     return IREntity::createEntity(
@@ -551,13 +571,16 @@ inline IREntity::EntityId makeNumberField(
     float minValue,
     float maxValue,
     float step = 0.0f,
-    IRRender::TextSize textSize = IRRender::TextSize::LARGE
+    IRRender::TextSize textSize = IRRender::TextSize::LARGE,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_WidgetNumberField field;
     field.minValue_ = minValue;
     field.maxValue_ = maxValue;
     field.step_ = step;
     field.textSize_ = textSize;
+    field.font_ = font;
+    detail::prepareWidgetFont(font);
     field.setValue(value);
     field.defaultValue_ = field.value_;
     return IREntity::createEntity(
@@ -668,10 +691,6 @@ inline bool radioSelected(IREntity::EntityId widget) {
     return IREntity::getComponent<IRComponents::C_WidgetRadio>(widget).selected_;
 }
 
-inline int radioValue(IREntity::EntityId widget) {
-    return IREntity::getComponent<IRComponents::C_WidgetRadio>(widget).value_;
-}
-
 inline const std::string &textInputValue(IREntity::EntityId widget) {
     return IREntity::getComponent<IRComponents::C_WidgetTextInput>(widget).text_;
 }
@@ -688,10 +707,6 @@ inline float numberFieldValue(IREntity::EntityId widget) {
 
 inline void setNumberFieldValue(IREntity::EntityId widget, float value) {
     IREntity::getComponent<IRComponents::C_WidgetNumberField>(widget).setValue(value);
-}
-
-inline int scrollPosition(IREntity::EntityId widget) {
-    return IREntity::getComponent<IRComponents::C_WidgetScroll>(widget).scrollPos_;
 }
 
 inline void setScrollPosition(IREntity::EntityId widget, int pos) {
@@ -850,6 +865,244 @@ inline const std::string &imageError(IREntity::EntityId widget) {
 
 inline bool imageLoaded(IREntity::EntityId widget) {
     return IREntity::getComponent<IRComponents::C_WidgetImage>(widget).loaded_;
+}
+
+} // namespace IRPrefab::Widget
+
+#include <irreden/render/systems/system_text_to_trixel.hpp>
+#include <irreden/render/systems/system_widget_apply_checkbox.hpp>
+#include <irreden/render/systems/system_widget_apply_dropdown.hpp>
+#include <irreden/render/systems/system_widget_apply_list.hpp>
+#include <irreden/render/systems/system_widget_apply_number_field.hpp>
+#include <irreden/render/systems/system_widget_apply_radio.hpp>
+#include <irreden/render/systems/system_widget_apply_scroll.hpp>
+#include <irreden/render/systems/system_widget_apply_slider.hpp>
+#include <irreden/render/systems/system_widget_apply_text_input.hpp>
+#include <irreden/render/systems/system_widget_input.hpp>
+#include <irreden/render/systems/system_widget_render_button.hpp>
+#include <irreden/render/systems/system_widget_render_checkbox.hpp>
+#include <irreden/render/systems/system_widget_render_color_swatch.hpp>
+#include <irreden/render/systems/system_widget_render_dropdown.hpp>
+#include <irreden/render/systems/system_widget_render_image.hpp>
+#include <irreden/render/systems/system_widget_render_label.hpp>
+#include <irreden/render/systems/system_widget_render_list.hpp>
+#include <irreden/render/systems/system_widget_render_number_field.hpp>
+#include <irreden/render/systems/system_widget_render_panel.hpp>
+#include <irreden/render/systems/system_widget_render_radio.hpp>
+#include <irreden/render/systems/system_widget_render_scroll.hpp>
+#include <irreden/render/systems/system_widget_render_slider.hpp>
+#include <irreden/render/systems/system_widget_render_text_input.hpp>
+
+namespace IRPrefab::Widget {
+
+namespace detail {
+
+using Kind = IRComponents::WidgetKind;
+using SystemFactory = IRSystem::SystemId (*)();
+
+struct SystemSpec {
+    IRSystem::SystemName name_;
+    SystemFactory create_;
+};
+
+enum class SuiteEvent { INPUT, RENDER };
+
+constexpr std::uint32_t kindMask(Kind kind) {
+    return std::uint32_t{1} << static_cast<int>(kind);
+}
+
+constexpr std::uint32_t kInteractiveKinds =
+    kindMask(Kind::BUTTON) | kindMask(Kind::SLIDER) | kindMask(Kind::CHECKBOX) |
+    kindMask(Kind::LIST) | kindMask(Kind::DROPDOWN) | kindMask(Kind::RADIO) |
+    kindMask(Kind::TEXT_INPUT) | kindMask(Kind::SCROLL) | kindMask(Kind::COLOR_SWATCH) |
+    kindMask(Kind::HIT_REGION) | kindMask(Kind::NUMBER_FIELD);
+
+constexpr std::uint32_t kRenderedKinds =
+    kindMask(Kind::PANEL) | kindMask(Kind::LABEL) | kindMask(Kind::BUTTON) |
+    kindMask(Kind::SLIDER) | kindMask(Kind::CHECKBOX) | kindMask(Kind::LIST) |
+    kindMask(Kind::DROPDOWN) | kindMask(Kind::RADIO) | kindMask(Kind::TEXT_INPUT) |
+    kindMask(Kind::SCROLL) | kindMask(Kind::COLOR_SWATCH) | kindMask(Kind::NUMBER_FIELD) |
+    kindMask(Kind::IMAGE);
+
+inline std::optional<SystemSpec> inputSystemSpec(Kind kind) {
+    switch (kind) {
+    case Kind::SLIDER:
+        return SystemSpec{IRSystem::WIDGET_APPLY_SLIDER, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>();
+                          }};
+    case Kind::CHECKBOX:
+        return SystemSpec{IRSystem::WIDGET_APPLY_CHECKBOX, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_CHECKBOX>();
+                          }};
+    case Kind::LIST:
+        return SystemSpec{IRSystem::WIDGET_APPLY_LIST, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_LIST>();
+                          }};
+    case Kind::DROPDOWN:
+        return SystemSpec{IRSystem::WIDGET_APPLY_DROPDOWN, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>();
+                          }};
+    case Kind::RADIO:
+        return SystemSpec{IRSystem::WIDGET_APPLY_RADIO, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_RADIO>();
+                          }};
+    case Kind::TEXT_INPUT:
+        return SystemSpec{IRSystem::WIDGET_APPLY_TEXT_INPUT, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>();
+                          }};
+    case Kind::NUMBER_FIELD:
+        return SystemSpec{IRSystem::WIDGET_APPLY_NUMBER_FIELD, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_NUMBER_FIELD>();
+                          }};
+    case Kind::SCROLL:
+        return SystemSpec{IRSystem::WIDGET_APPLY_SCROLL, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_SCROLL>();
+                          }};
+    default:
+        return std::nullopt;
+    }
+}
+
+inline std::optional<SystemSpec> renderSystemSpec(Kind kind) {
+    switch (kind) {
+    case Kind::PANEL:
+        return SystemSpec{IRSystem::WIDGET_RENDER_PANEL, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>();
+                          }};
+    case Kind::IMAGE:
+        return SystemSpec{IRSystem::WIDGET_RENDER_IMAGE, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_IMAGE>();
+                          }};
+    case Kind::LABEL:
+        return SystemSpec{IRSystem::WIDGET_RENDER_LABEL, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>();
+                          }};
+    case Kind::BUTTON:
+        return SystemSpec{IRSystem::WIDGET_RENDER_BUTTON, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>();
+                          }};
+    case Kind::SLIDER:
+        return SystemSpec{IRSystem::WIDGET_RENDER_SLIDER, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_SLIDER>();
+                          }};
+    case Kind::CHECKBOX:
+        return SystemSpec{IRSystem::WIDGET_RENDER_CHECKBOX, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_CHECKBOX>();
+                          }};
+    case Kind::LIST:
+        return SystemSpec{IRSystem::WIDGET_RENDER_LIST, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_LIST>();
+                          }};
+    case Kind::RADIO:
+        return SystemSpec{IRSystem::WIDGET_RENDER_RADIO, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_RADIO>();
+                          }};
+    case Kind::TEXT_INPUT:
+        return SystemSpec{IRSystem::WIDGET_RENDER_TEXT_INPUT, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>();
+                          }};
+    case Kind::NUMBER_FIELD:
+        return SystemSpec{IRSystem::WIDGET_RENDER_NUMBER_FIELD, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_NUMBER_FIELD>();
+                          }};
+    case Kind::SCROLL:
+        return SystemSpec{IRSystem::WIDGET_RENDER_SCROLL, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_SCROLL>();
+                          }};
+    case Kind::COLOR_SWATCH:
+        return SystemSpec{IRSystem::WIDGET_RENDER_COLOR_SWATCH, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_COLOR_SWATCH>();
+                          }};
+    case Kind::DROPDOWN:
+        return SystemSpec{IRSystem::WIDGET_RENDER_DROPDOWN, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>();
+                          }};
+    default:
+        return std::nullopt;
+    }
+}
+
+inline std::uint32_t requestedKindsMask(std::initializer_list<Kind> kinds) {
+    std::uint32_t mask = 0;
+    for (const Kind kind : kinds) {
+        mask |= kindMask(kind);
+    }
+    return mask;
+}
+
+inline std::vector<SystemSpec> selectedSystemSpecs(
+    std::initializer_list<Kind> kinds, SuiteEvent event, bool includeTextToTrixel = true
+) {
+    const std::uint32_t requested = requestedKindsMask(kinds);
+    std::vector<SystemSpec> specs;
+    if (event == SuiteEvent::INPUT && (requested & kInteractiveKinds) != 0) {
+        specs.push_back({IRSystem::WIDGET_INPUT, []() {
+                             return IRSystem::createSystem<IRSystem::WIDGET_INPUT>();
+                         }});
+    } else if (
+        event == SuiteEvent::RENDER && includeTextToTrixel && (requested & kRenderedKinds) != 0
+    ) {
+        specs.push_back({IRSystem::TEXT_TO_TRIXEL, []() {
+                             return IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>();
+                         }});
+    }
+
+    std::uint32_t seen = 0;
+    for (const Kind kind : kinds) {
+        const std::uint32_t bit = kindMask(kind);
+        if ((seen & bit) != 0) {
+            continue;
+        }
+        seen |= bit;
+        const std::optional<SystemSpec> spec =
+            event == SuiteEvent::INPUT ? inputSystemSpec(kind) : renderSystemSpec(kind);
+        if (spec) {
+            specs.push_back(*spec);
+        }
+    }
+    return specs;
+}
+
+inline std::vector<IRSystem::SystemName> selectedSystemNames(
+    std::initializer_list<Kind> kinds, SuiteEvent event, bool includeTextToTrixel = true
+) {
+    std::vector<IRSystem::SystemName> names;
+    for (const SystemSpec &spec : selectedSystemSpecs(kinds, event, includeTextToTrixel)) {
+        names.push_back(spec.name_);
+    }
+    return names;
+}
+
+inline std::list<IRSystem::SystemId> createSelectedSystems(
+    std::initializer_list<Kind> kinds, SuiteEvent event, bool includeTextToTrixel = true
+) {
+    std::list<IRSystem::SystemId> systems;
+    for (const SystemSpec &spec : selectedSystemSpecs(kinds, event, includeTextToTrixel)) {
+        systems.push_back(spec.create_());
+    }
+    return systems;
+}
+
+} // namespace detail
+
+inline std::list<IRSystem::SystemId>
+inputSystems(std::initializer_list<IRComponents::WidgetKind> kinds) {
+    return detail::createSelectedSystems(kinds, detail::SuiteEvent::INPUT);
+}
+
+// TEXT_TO_TRIXEL heads every non-empty render suite because its beginTick clears
+// the GUI canvas before widget renderers paint it. The kind sequence is the
+// painter order, so callers put DROPDOWN after every surface it may cover.
+inline std::list<IRSystem::SystemId>
+renderSystems(std::initializer_list<IRComponents::WidgetKind> kinds) {
+    return detail::createSelectedSystems(kinds, detail::SuiteEvent::RENDER);
+}
+
+// For a widget surface spliced after a TEXT_TO_TRIXEL already owned by its
+// surrounding pipeline. The kind sequence retains the same painter order.
+inline std::list<IRSystem::SystemId>
+renderSystemsAfterText(std::initializer_list<IRComponents::WidgetKind> kinds) {
+    return detail::createSelectedSystems(kinds, detail::SuiteEvent::RENDER, false);
 }
 
 } // namespace IRPrefab::Widget

@@ -29,11 +29,15 @@
 #include <sol/sol.hpp>
 
 #include <irreden/ir_system.hpp>
+#include <irreden/script/ir_script_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 
 #include <irreden/update/components/component_collision_layer.hpp>
+#include <irreden/update/components/component_contact_buffer.hpp>
+#include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/systems/system_dispatch_lua_overlap.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -82,6 +86,30 @@ inline void bindCollisionEvents(LuaScript &script) {
 #undef IR_BIND_COLLISION_LAYER
         collision["Layer"] = layer;
     }
+
+    collision["contacts"] =
+        statefulLuaFunction([&script](const IRComponents::C_ContactEvent &event) -> sol::table {
+            sol::state_view state{script.lua().lua_state()};
+            const auto *buffer = IREntity::singletonOrNull<IRComponents::C_ContactBuffer>();
+            if (buffer == nullptr || event.tick_ != buffer->tick_ ||
+                event.first_ > buffer->records_.size() ||
+                event.count_ > buffer->records_.size() - event.first_) {
+                return state.create_table();
+            }
+
+            sol::table result = state.create_table(static_cast<int>(event.count_), 0);
+            for (std::size_t i = 0; i < event.count_; ++i) {
+                const IRComponents::ContactRecord &contact = buffer->records_[event.first_ + i];
+                sol::table record = state.create_table(0, 5);
+                record["other"] = static_cast<lua_Integer>(contact.other_);
+                record["time"] = contact.time_;
+                record["axis"] = contact.axis_;
+                record["sign"] = contact.sign_;
+                record["layer"] = static_cast<lua_Integer>(contact.otherLayer_);
+                result[static_cast<lua_Integer>(i + 1)] = record;
+            }
+            return result;
+        });
 
     collision["onOverlapEnter"] =
         [](lua_Integer layerA, lua_Integer layerB, sol::protected_function fn) {

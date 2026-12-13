@@ -28,7 +28,7 @@ Read it first, then apply the deltas below. Invoke only when asked.
 | **visual-file globs** | `engine/render/`, `engine/prefabs/irreden/render/`, any `*.glsl` / `*.metal`, `creations/demos/*/src/**`, `creations/demos/*/main*.cpp` |
 | **screenshot skill** | `attach-screenshots` (staged under the gitignored `docs/pr-screenshots/<branch>/`, published to the `media` branch) |
 | **capture-exists check** | `fleet-media-push --exists docs/pr-screenshots/<branch>` |
-| **info-isolation check** | [`docs/agents/CLAUDE-BASELINE.md`](../../../docs/agents/CLAUDE-BASELINE.md) §"Cross-repo information isolation" — scan staged paths with `git diff --cached --name-only -- 'creations/game/'` and the body draft for the game-leakage tokens listed there |
+| **info-isolation check** | [`docs/agents/CLAUDE-BASELINE.md`](../../../docs/agents/CLAUDE-BASELINE.md) §"Cross-repo information isolation" — scan staged paths with `git diff --cached --name-only -- 'creations/game/'` and the body draft for the game-leakage tokens listed there. `fleet-pr-body-lint` and `fleet-pr-closes-lint` run the shared check (`scripts/fleet/fleet_public_text.py`) on the title and body; a finding blocks publication |
 | **co-author trailer** | `Co-Authored-By: Claude <noreply@anthropic.com>` (exact model-versioned form per the harness system prompt) |
 | **procedures** | the files in [`procedures/`](procedures/) beside this wrapper |
 

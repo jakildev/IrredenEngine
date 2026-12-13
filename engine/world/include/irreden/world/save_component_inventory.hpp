@@ -12,6 +12,7 @@
 // header (see save_trait.hpp).
 
 #include <irreden/world/save_trait.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <irreden/audio/components/component_midi_channel.hpp>
 #include <irreden/audio/components/component_midi_delay.hpp>
@@ -31,15 +32,11 @@
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/components/component_name.hpp>
 #include <irreden/common/components/component_persistent.hpp>
-#include <irreden/common/components/component_player.hpp>
-#include <irreden/common/components/component_position_2d.hpp>
 #include <irreden/common/components/component_position_2d_iso.hpp>
-#include <irreden/common/components/component_position_int_2d.hpp>
 #include <irreden/common/components/component_position_int_3d.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/component_selected.hpp>
 #include <irreden/common/components/component_sim_clock.hpp>
-#include <irreden/common/components/component_size_int_2d.hpp>
 #include <irreden/common/components/component_size_int_3d.hpp>
 #include <irreden/common/components/component_size_triangles.hpp>
 #include <irreden/common/components/component_static_settings.hpp>
@@ -51,20 +48,16 @@
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/common/settings_registry.hpp>
 #include <irreden/demo/components/component_example.hpp>
-#include <irreden/input/components/component_cursor_position.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
 #include <irreden/input/components/component_hitbox_2d.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/input/components/component_key_mouse_button.hpp>
-#include <irreden/input/components/component_keyboard_key.hpp>
 #include <irreden/input/components/component_keyboard_key_status.hpp>
-#include <irreden/input/components/component_mouse_position.hpp>
 #include <irreden/input/components/component_mouse_scroll.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/render/components/component_actions_window.hpp>
 #include <irreden/render/components/component_active_lod_level.hpp>
 #include <irreden/render/components/component_camera.hpp>
-#include <irreden/render/components/component_camera_position_2d_iso.hpp>
 #include <irreden/render/components/component_camera_zoom_frame_state.hpp>
 #include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_camera.hpp>
@@ -78,8 +71,6 @@
 #include <irreden/render/components/component_canvas_residency.hpp>
 #include <irreden/render/components/component_canvas_residency_settings.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
-#include <irreden/render/components/component_canvas_target.hpp>
-#include <irreden/render/components/component_color_hsva.hpp>
 #include <irreden/render/components/component_cull_viewport.hpp>
 #include <irreden/render/components/component_detached_canvas.hpp>
 #include <irreden/render/components/component_detached_revoxelize_buffer.hpp>
@@ -93,7 +84,6 @@
 #include <irreden/render/components/component_font_library.hpp>
 #include <irreden/render/components/component_frame_data_trixel_to_framebuffer.hpp>
 #include <irreden/render/components/component_framebuffer_image_queue.hpp>
-#include <irreden/render/components/component_geometric_shape.hpp>
 #include <irreden/render/components/component_glitch_state.hpp>
 #include <irreden/render/components/component_glitch_subject.hpp>
 #include <irreden/render/components/component_gizmo_handle.hpp>
@@ -112,7 +102,6 @@
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 #include <irreden/render/components/component_perf_hud.hpp>
 #include <irreden/render/components/component_post_effects_state.hpp>
-#include <irreden/render/components/component_render_cache.hpp>
 #include <irreden/render/components/component_screen_space_marker.hpp>
 #include <irreden/render/components/component_screen_text_queue.hpp>
 #include <irreden/render/components/component_settings_menu.hpp>
@@ -127,10 +116,8 @@
 #include <irreden/render/components/component_triangle_canvas_background.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_triangles_only_set.hpp>
-#include <irreden/render/components/component_trixel_canvas_origin.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
-#include <irreden/render/components/component_viewport.hpp>
 #include <irreden/render/components/component_viewport_camera.hpp>
 #include <irreden/render/components/component_viewport_subject.hpp>
 #include <irreden/render/components/component_voxel_selection.hpp>
@@ -145,9 +132,8 @@
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/script/component_scene_apply_never.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
+#include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/system/components/component_static.hpp>
-#include <irreden/system/components/component_system_event.hpp>
-#include <irreden/system/components/component_system_relation.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_action_animation.hpp>
 #include <irreden/update/components/component_angular_velocity.hpp>
@@ -158,6 +144,7 @@
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
+#include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_direction.hpp>
 #include <irreden/update/components/component_goto_easing_3d.hpp>
@@ -193,7 +180,6 @@
 #include <irreden/voxel/components/component_voxel_pool_teardown_hook.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_squash_stretch.hpp>
-#include <irreden/wip/components/component_alarm.hpp>
 
 #include <tuple>
 
@@ -225,7 +211,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_VoxelPoolTeardownHook)
 // C_EntityCanvasTeardownHook stores a process-local EntityManager hook id.
 IR_SAVE_OPT_OUT(IRComponents::C_EntityCanvasTeardownHook)
 IR_SAVE_OPT_OUT(IRComponents::C_SpatialIndex)
-IR_SAVE_OPT_OUT(IRComponents::C_RenderCache)
 IR_SAVE_OPT_OUT(IRComponents::C_ActiveLodLevel)
 // A tier pin is the output of a creation's LOD policy, which re-applies it
 // from its own state after a load.
@@ -264,15 +249,11 @@ IR_SAVE_OPT_OUT(IRComponents::C_ViewportSubject)
 IR_SAVE_OPT_OUT(IRComponents::C_CameraZoomFrameState)
 
 // Class C — transient per-frame events / device input
+IR_SAVE_OPT_OUT(IRComponents::C_ContactBuffer)
 IR_SAVE_OPT_OUT(IRComponents::C_ContactEvent)
 IR_SAVE_OPT_OUT(IRComponents::C_OverlapContactBatch)
-IR_SAVE_OPT_OUT(IRComponents::C_CursorPosition)
-IR_SAVE_OPT_OUT(IRComponents::C_MousePosition)
 IR_SAVE_OPT_OUT(IRComponents::C_MouseScroll)
-IR_SAVE_OPT_OUT(IRComponents::C_KeyboardKey)
 IR_SAVE_OPT_OUT(IRComponents::C_KeyStatus)
-IR_SAVE_OPT_OUT(IRComponents::C_KeyPressed)
-IR_SAVE_OPT_OUT(IRComponents::C_KeyReleased)
 IR_SAVE_OPT_OUT(IRComponents::C_KeyMouseButton)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessage)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessageData)
@@ -285,9 +266,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_MidiIn)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiOut)
 
 // Class D — engine/ECS-internal plumbing (archetype walk excludes these entities)
-IR_SAVE_OPT_OUT(IRComponents::C_SystemRelation)
-IR_SAVE_OPT_OUT(IRComponents::C_IsNotPure)
-IR_SAVE_OPT_OUT(IRComponents::C_MarkedForDeletion)
 IR_SAVE_OPT_OUT(IRComponents::C_NoGlobalModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_GlobalModifiers)
 // Static residents (docs/design/static-residents.md). C_Settled records that
@@ -297,6 +275,10 @@ IR_SAVE_OPT_OUT(IRComponents::C_GlobalModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_Settled)
 IR_SAVE_OPT_OUT(IRComponents::C_StaticSettings)
 IR_SAVE_OPT_OUT(IRComponents::C_StaticState)
+// Cadence class tags (docs/design/cadence-classes.md) are derived from the
+// creation's per-chunk policy, which it sets again after a load. Class 1
+// represents the C_CadenceClass<N> family.
+IR_SAVE_OPT_OUT(IRComponents::C_CadenceClass<1>)
 IR_SAVE_OPT_OUT(IRComponents::C_LambdaModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_Modifiers)
 
@@ -338,11 +320,8 @@ IR_SAVE_OPT_OUT(IRComponents::C_JointHierarchy)
 // Class F — plain gameplay data
 IR_SAVE_OPT_IN(IRComponents::C_LocalTransform, 1)
 IR_SAVE_OPT_IN(IRComponents::C_WorldTransform, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Position2D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Position2DIso, 1)
-IR_SAVE_OPT_IN(IRComponents::C_PositionInt2D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_PositionInt3D, 1)
-IR_SAVE_OPT_IN(IRComponents::C_SizeInt2D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SizeInt3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SizeTriangles, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Direction3D, 1)
@@ -365,8 +344,6 @@ IR_SAVE_OPT_IN(IRComponents::C_HasGravity, 1)
 IR_SAVE_OPT_IN(IRComponents::C_GotoEasing3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ReactiveReturn3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpringPlatform, 1)
-IR_SAVE_OPT_IN(IRComponents::C_WallBounce, 1)
-IR_SAVE_OPT_IN(IRComponents::C_WallDeath, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ColliderIso3DAABB, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionLayer, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionResponse, 1)
@@ -378,13 +355,10 @@ IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_HitBox2D, 2)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_HitBox2DGui, 3)
 IR_SAVE_OPT_IN(IRComponents::C_HitboxCircle, 1)
 IR_SAVE_OPT_IN(IRComponents::C_HitboxRect, 1)
-IR_SAVE_OPT_IN(IRComponents::C_ActiveHitbox, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Lifetime, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Timer, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Stopwatch, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Cycle, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Loop, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Alarm, 1)
 IR_SAVE_OPT_IN(IRComponents::C_PeriodicIdle, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SimClock, 1)
 IR_SAVE_OPT_IN(IRComponents::C_AnimationClip, 1)
@@ -402,12 +376,6 @@ IR_SAVE_OPT_IN(IRComponents::C_ParticleSpawner, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpawnGlow, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TriggerGlow, 1)
 IR_SAVE_OPT_IN(IRComponents::C_RhythmicLaunch, 1)
-IR_SAVE_OPT_IN(IRComponents::C_ColorHSV, 1)
-// C_GeometricShape is a template with no primary definition — only
-// RECTANGULAR_PRISM and SPHERE specializations exist. SPHERE represents
-// the family (same one-representative-instantiation approach used for
-// any templated component with more than one concrete specialization).
-IR_SAVE_OPT_IN(IRComponents::C_GeometricShape<IRMath::Shape3D::SPHERE>, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_ShapeDescriptor, 2)
 IR_SAVE_OPT_IN(IRComponents::C_TriangleCanvasBackground, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TrianglesOnlySet, 1)
@@ -416,17 +384,13 @@ IR_SAVE_OPT_IN(IRComponents::C_LightBlocker, 1)
 // Version 3 adds the authored spatial-view policy as a second boolean byte.
 // Versions 1 (empty marker) and 2 (zoom policy) migrate with spatial view off.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_Camera, 3)
-IR_SAVE_OPT_IN(IRComponents::C_CameraPosition2DIso, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Viewport, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ZoomLevel, 1)
 // The authored zoom -> tier mapping; the tier history it drives is derived.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_LodZoomProfile, 1)
-IR_SAVE_OPT_IN(IRComponents::C_TrixelCanvasOrigin, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TrixelCanvasRenderBehavior, 1)
 // Versions 1 and 2 were raw struct images. The render serializer owns their
 // direct migrations and the authored-only current layout.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_EntityCanvas, 3)
-IR_SAVE_OPT_IN(IRComponents::C_CanvasTarget, 1)
 IR_SAVE_OPT_IN(IRComponents::C_DetachedCanvas, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Voxel, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Joint, 1)
@@ -450,22 +414,24 @@ IR_SAVE_OPT_OUT(IRComponents::C_ScreenSpaceMarker)
 // Version 1 was the raw struct image, before the layout-audit cover flag.
 // Version 3 adds authored visibility.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_Widget, 3)
-// Version 2 of each text-bearing widget appends the glyph-set size; a version 1
-// row reads back through its SaveMigration as LARGE.
-IR_SAVE_OPT_IN(IRComponents::C_WidgetButton, 2)
-IR_SAVE_OPT_IN(IRComponents::C_WidgetCheckbox, 2)
+// Version 2 of each text-bearing widget appends the glyph-set size and the next
+// version the widget's own font (`WidgetFont`); older rows read back through
+// their SaveMigration as LARGE in the theme's font.
+IR_SAVE_OPT_IN(IRComponents::C_WidgetButton, 3)
+IR_SAVE_OPT_IN(IRComponents::C_WidgetCheckbox, 3)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetColorSwatch, 1)
-// Version 3 appends the authored visible-row cap; versions 1 and 2 read back
-// through the render serializer's migrations with the cap at 0 (the default).
-IR_SAVE_OPT_IN(IRComponents::C_WidgetDropdown, 3)
+// Version 3 appends the authored visible-row cap and version 4 the widget's
+// font; older rows read back through the render serializer's migrations with
+// the cap at 0 (the default) in the theme's font.
+IR_SAVE_OPT_IN(IRComponents::C_WidgetDropdown, 4)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetImage, 1)
-IR_SAVE_OPT_IN(IRComponents::C_WidgetLabel, 2)
-IR_SAVE_OPT_IN(IRComponents::C_WidgetList, 2)
-IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetNumberField, 2)
+IR_SAVE_OPT_IN(IRComponents::C_WidgetLabel, 3)
+IR_SAVE_OPT_IN(IRComponents::C_WidgetList, 3)
+IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetNumberField, 3)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetPanel, 1)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetRadio, 1)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetScroll, 1)
-IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetSlider, 3)
+IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetSlider, 4)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetTextInput, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetState, 2)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetHotkey, 1)
@@ -539,7 +505,6 @@ IR_SAVE_OPT_IN(IRComponents::C_VoxelSelectionHighlight, 1)
 // Version 2 appends viewClearance_; version 1 reads back through
 // SaveMigration<C_GizmoHandle> with a clearance of 0.
 IR_SAVE_OPT_IN(IRComponents::C_GizmoHandle, 2)
-IR_SAVE_OPT_IN(IRComponents::C_Player, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ControllableUnit, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Selected, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Persistent, 1)
@@ -549,7 +514,6 @@ IR_SAVE_OPT_IN(IRComponents::C_Locked, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_Static, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Name, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Example, 1)
-IR_SAVE_OPT_IN(IRComponents::C_HelpText, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpatialQueryable, 1)
 
 // C_EntityHoverDetectTag and C_PerfStatsOverlayTag are defined inline in
@@ -559,13 +523,9 @@ IR_SAVE_OPT_IN(IRComponents::C_SpatialQueryable, 1)
 IR_SAVE_OPT_IN(IRSystem::C_EntityHoverDetectTag, 1)
 IR_SAVE_OPT_IN(IRSystem::C_PerfStatsOverlayTag, 1)
 
-// Class D (cont.) — C_SystemEvent<TICK> represents the C_SystemEvent<…>
-// family (BEGIN_TICK/TICK/END_TICK/RELATION_TICK); the archetype walk
-// excludes system-registration entities entirely (Class D), so the other
-// three specializations are never queried by the walker and do not need
-// their own tuple entries.
+// No entity carries this tag: the scene-apply system filters on it so only
+// its begin hook runs.
 IR_SAVE_OPT_OUT(IRComponents::C_SceneApplyNever)
-IR_SAVE_OPT_OUT(IRComponents::C_SystemEvent<IRSystem::TICK>)
 
 namespace IRWorld {
 
@@ -589,7 +549,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_VoxelPoolTeardownHook,
     IRComponents::C_EntityCanvasTeardownHook,
     IRComponents::C_SpatialIndex,
-    IRComponents::C_RenderCache,
     IRComponents::C_ActiveLodLevel,
     IRComponents::C_LodTierOverride,
     IRComponents::C_PrefabParts,
@@ -609,15 +568,11 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ViewportCamera,
     IRComponents::C_ViewportSubject,
     IRComponents::C_CameraZoomFrameState,
+    IRComponents::C_ContactBuffer,
     IRComponents::C_ContactEvent,
     IRComponents::C_OverlapContactBatch,
-    IRComponents::C_CursorPosition,
-    IRComponents::C_MousePosition,
     IRComponents::C_MouseScroll,
-    IRComponents::C_KeyboardKey,
     IRComponents::C_KeyStatus,
-    IRComponents::C_KeyPressed,
-    IRComponents::C_KeyReleased,
     IRComponents::C_KeyMouseButton,
     IRComponents::C_MidiMessage,
     IRComponents::C_MidiMessageData,
@@ -625,9 +580,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_MidiNoteSpacing,
     IRComponents::C_MidiIn,
     IRComponents::C_MidiOut,
-    IRComponents::C_SystemRelation,
-    IRComponents::C_IsNotPure,
-    IRComponents::C_MarkedForDeletion,
     IRComponents::C_NoGlobalModifiers,
     IRComponents::C_GlobalModifiers,
     IRComponents::C_LambdaModifiers,
@@ -642,11 +594,8 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_JointHierarchy,
     IRComponents::C_LocalTransform,
     IRComponents::C_WorldTransform,
-    IRComponents::C_Position2D,
     IRComponents::C_Position2DIso,
-    IRComponents::C_PositionInt2D,
     IRComponents::C_PositionInt3D,
-    IRComponents::C_SizeInt2D,
     IRComponents::C_SizeInt3D,
     IRComponents::C_SizeTriangles,
     IRComponents::C_Direction3D,
@@ -665,8 +614,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_GotoEasing3D,
     IRComponents::C_ReactiveReturn3D,
     IRComponents::C_SpringPlatform,
-    IRComponents::C_WallBounce,
-    IRComponents::C_WallDeath,
     IRComponents::C_ColliderIso3DAABB,
     IRComponents::C_CollisionLayer,
     IRComponents::C_CollisionResponse,
@@ -674,13 +621,10 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_HitBox2DGui,
     IRComponents::C_HitboxCircle,
     IRComponents::C_HitboxRect,
-    IRComponents::C_ActiveHitbox,
     IRComponents::C_Lifetime,
     IRComponents::C_Timer,
     IRComponents::C_Stopwatch,
     IRComponents::C_Cycle,
-    IRComponents::C_Loop,
-    IRComponents::C_Alarm,
     IRComponents::C_PeriodicIdle,
     IRComponents::C_SimClock,
     IRComponents::C_AnimationClip,
@@ -699,22 +643,16 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_SpawnGlow,
     IRComponents::C_TriggerGlow,
     IRComponents::C_RhythmicLaunch,
-    IRComponents::C_ColorHSV,
-    IRComponents::C_GeometricShape<IRMath::Shape3D::SPHERE>,
     IRComponents::C_ShapeDescriptor,
     IRComponents::C_TriangleCanvasBackground,
     IRComponents::C_TrianglesOnlySet,
     IRComponents::C_LightSource,
     IRComponents::C_LightBlocker,
     IRComponents::C_Camera,
-    IRComponents::C_CameraPosition2DIso,
-    IRComponents::C_Viewport,
     IRComponents::C_ZoomLevel,
     IRComponents::C_LodZoomProfile,
-    IRComponents::C_TrixelCanvasOrigin,
     IRComponents::C_TrixelCanvasRenderBehavior,
     IRComponents::C_EntityCanvas,
-    IRComponents::C_CanvasTarget,
     IRComponents::C_DetachedCanvas,
     IRComponents::C_Voxel,
     IRComponents::C_Joint,
@@ -772,23 +710,21 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_VoxelSelection,
     IRComponents::C_VoxelSelectionHighlight,
     IRComponents::C_GizmoHandle,
-    IRComponents::C_Player,
     IRComponents::C_ControllableUnit,
     IRComponents::C_Selected,
     IRComponents::C_Persistent,
     IRComponents::C_Locked,
+    IRComponents::C_CadenceClass<1>,
     IRComponents::C_Static,
     IRComponents::C_Settled,
     IRComponents::C_StaticSettings,
     IRComponents::C_StaticState,
     IRComponents::C_Name,
     IRComponents::C_Example,
-    IRComponents::C_HelpText,
     IRComponents::C_SpatialQueryable,
     IRSystem::C_EntityHoverDetectTag,
     IRSystem::C_PerfStatsOverlayTag,
-    IRComponents::C_SceneApplyNever,
-    IRComponents::C_SystemEvent<IRSystem::TICK>>;
+    IRComponents::C_SceneApplyNever>;
 
 static_assert(
     detail::allExplicit<AllEngineComponents>(),

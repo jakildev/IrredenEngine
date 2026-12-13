@@ -19,7 +19,6 @@ systems that populate button state. The underlying polling lives in
   camera-transformed iso and the GUI hitbox lives in screen-space
   trixels — mixing the two coordinate systems silently mis-locates hover
   in either path.
-- `C_KeyboardKey` — GLFW key code.
 - `C_KeyMouseButton` — wraps the `KeyMouseButtons` enum value. One entity
   per physical button, created at engine init.
 - `C_KeyStatus` — a button state machine
@@ -113,7 +112,7 @@ and falls through to the next priority tier.
 ## Gotchas
 
 - **Hover tests need cached camera state.** `HITBOX_MOUSE_TEST`'s
-  `beginTick` caches `C_CameraPosition2DIso + C_ZoomLevel`. Moving
+  `beginTick` caches `IRRender::getEffectiveCameraIso()` and `C_ZoomLevel`. Moving
   the camera inside the same tick with a separate system can desync
   the hover test by one frame.
 - **Mouse scroll is ephemeral by design.** The GLFW scroll callback

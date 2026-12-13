@@ -60,7 +60,7 @@ template <> struct System<WIDGET_APPLY_NUMBER_FIELD> {
         IRComponents::C_WidgetNumberField &field
     ) {
         const int characterAdvance = IRPrefab::Text::advance(
-            IRPrefab::Widget::detail::widgetTextSpec(themeText_, field.textSize_)
+            IRPrefab::Widget::detail::widgetTextSpec(themeText_, field.textSize_, field.font_)
         );
         const int innerWidth = IRMath::max(0, widget.size_.x - 4);
         const int maxCharacters = IRMath::clamp(innerWidth / characterAdvance, 0, 16);

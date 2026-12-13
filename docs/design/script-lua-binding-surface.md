@@ -131,7 +131,7 @@ same template-time validator as hand-written systems.
 `IRSystem.replaceSystemBody` on a Lua system reseats the captured
 `sol::protected_function` inside the existing body lambda through a shared
 pointer, keeping the archetype view and column-view setup intact. The C++
-`IRSystem::replaceSystemBody` replaces `functionTick_` directly; both go through
+`IRSystem::replaceSystemBody` replaces the system record's `tick_` directly; both go through
 `SystemManager::replaceSystemBody`. Component schemas are fixed at
 registration, so re-registering a name creates a new system id rather than
 migrating archetypes.

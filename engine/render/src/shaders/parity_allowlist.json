@@ -39,12 +39,6 @@
   ],
   "twins": [
     {
-      "stem": "ir_canvas_image_command",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
-    },
-    {
       "stem": "ir_canvas_image_sample",
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
@@ -110,6 +104,13 @@
       "follow_up": "#5472"
     },
     {
+      "stem": "ir_particle_splat",
+      "kind": "deferred",
+      "reason": "Its GLSL takes the depth minimum with imageAtomicMin on triangleCanvasDistances; Metal has no image atomics, so its twin runs the minimum on the slot-16 scratch buffer and takes that buffer as a parameter. Shares once the epic's route keeps the image-atomic scratch contract.",
+      "follow_up": "#5466",
+      "blocker": "resource:triangleCanvasDistances"
+    },
+    {
       "stem": "ir_per_axis_cell_dispatch",
       "kind": "deferred",
       "reason": "Resource-free, but its GLSL needs a dialect change or a twinned include before Metal can compile it; waits on the spike's route.",
@@ -168,12 +169,6 @@
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
       "follow_up": "#5472"
-    },
-    {
-      "stem": "ir_projected_face",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
     },
     {
       "stem": "ir_resolve_cardinal_emit",
@@ -240,18 +235,6 @@
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
       "follow_up": "#5472"
-    },
-    {
-      "stem": "ir_source_face_depth",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
-    },
-    {
-      "stem": "ir_source_face_lighting",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
     },
     {
       "stem": "ir_sun_depth_slab_window",
@@ -324,12 +307,6 @@
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",
       "follow_up": "#5472"
-    },
-    {
-      "stem": "ir_surface_lighting",
-      "kind": "deferred",
-      "reason": "Resource-free and its includes are already shared; it shares once Metal shader compile gates the programs it reaches.",
-      "follow_up": "#5475"
     },
     {
       "stem": "ir_surface_material",

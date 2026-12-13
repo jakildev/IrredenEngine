@@ -1,4 +1,5 @@
 include(GoogleTest)
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/ir_dependency_pins.cmake")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_executable(IrredenEngineTest
@@ -21,6 +22,7 @@ add_executable(IrredenEngineTest
   audio/midi_clock_test.cpp
   audio/midi_note_spacing_test.cpp
   audio/midi_in_tick_test.cpp
+  audio/midi_delay_process_test.cpp
   audio/midi_hand_off_test.cpp
   audio/midi_message_ring_test.cpp
   audio/midi_multiport_test.cpp
@@ -125,9 +127,9 @@ add_executable(IrredenEngineTest
   render/entity_id_carrier_test.cpp
   render/fog_carrier_policy_test.cpp
   render/font_data_test.cpp
+  render/outline_font_test.cpp
+  render/font_fallback_test.cpp
   render/native_text_test.cpp
-  render/font_maker_bdf_test.cpp
-  render/font_maker_source_test.cpp
   render/fog_cross_section_test.cpp
   render/fog_ghost_policy_test.cpp
   render/fog_line_of_sight_test.cpp
@@ -149,12 +151,18 @@ add_executable(IrredenEngineTest
   render/gl_api_loader_test.cpp
   render/glitch_math_test.cpp
   render/trixel_glitch_math_test.cpp
+  render/pipeline_suite_test.cpp
   render/post_effects_test.cpp
   render/gizmo_drag_reset_test.cpp
   render/gizmo_ring_orientation_test.cpp
   render/gizmo_view_clearance_test.cpp
   render/gui_canvas_routing_test.cpp
   render/gpu_compute_dispatch_test.cpp
+  render/glyph_dispatch_test.cpp
+  render/overflow_sort_bound_test.cpp
+  render/position_upload_test.cpp
+  render/sun_source_face_probe_test.cpp
+  render/voxel_record_upload_gpu_test.cpp
   render/gpu_readback_ring_test.cpp
   render/gpu_submission_fences_test.cpp
   render/input_latency_test.cpp
@@ -164,6 +172,10 @@ add_executable(IrredenEngineTest
   render/glyph_atlas_test.cpp
   render/light_volume_boundary_seed_test.cpp
   render/light_volume_dispatch_test.cpp
+  render/metal_buffer_patch_test.cpp
+  render/metal_clear_upload_test.cpp
+  render/metal_device_errors_test.cpp
+  render/metal_frame_overlap_test.cpp
   render/metal_pipeline_key_test.cpp
   render/metal_render_pass_test.cpp
   render/metal_sticky_untrack_test.cpp
@@ -191,26 +203,11 @@ add_executable(IrredenEngineTest
   render/sun_record_pool_layout_test.cpp
   render/viewport_test.cpp
   render/lod_zoom_profile_test.cpp
-  render/voxel_editor_fill_ghost_test.cpp
-  render/voxel_editor_palette_test.cpp
-  render/voxel_editor_navigation_preferences_test.cpp
-  render/voxel_editor_array_preview_test.cpp
-  render/voxel_editor_lod_preview_test.cpp
   render/canvas_draw_image_test.cpp
   render/framebuffer_image_test.cpp
   render/comparison_image_test.cpp
-  render/voxel_editor_sculpt_grid_test.cpp
-  render/voxel_editor_part_edit_history_test.cpp
-  render/voxel_editor_composite_save_transaction_test.cpp
-  render/voxel_editor_motion_preview_test.cpp
-  render/voxel_editor_scene_io_test.cpp
-  render/voxel_editor_document_lifecycle_test.cpp
-  render/voxel_editor_widget_hide_reasons_test.cpp
-  render/voxel_editor_local_part_edit_test.cpp
-  render/voxel_editor_workarea_framing_test.cpp
   render/depth_tested_primitives_test.cpp
   render/camera_gesture_test.cpp
-  render/voxel_editor_recipe_reapply_test.cpp
   render/voxel_pool_config_test.cpp
   render/voxel_pool_capacity_test.cpp
   render/voxel_record_upload_test.cpp
@@ -227,6 +224,7 @@ add_executable(IrredenEngineTest
   render/widget_dropdown_window_test.cpp
   render/widget_dropdown_typeahead_test.cpp
   render/widget_theme_singleton_test.cpp
+  render/widget_system_suite_test.cpp
   render/widget_hit_region_test.cpp
   render/widget_image_test.cpp
   render/widget_tab_focus_test.cpp
@@ -235,9 +233,28 @@ add_executable(IrredenEngineTest
   render/widget_typed_keys_test.cpp
   render/widget_visibility_test.cpp
   render/gui_layout_audit_test.cpp
+  editors/font_maker/font_maker_bdf_test.cpp
+  editors/font_maker/font_maker_source_test.cpp
+  editors/voxel_editor/lua_editor_session_bindings_test.cpp
+  editors/voxel_editor/voxel_editor_array_preview_test.cpp
+  editors/voxel_editor/voxel_editor_composite_save_transaction_test.cpp
+  editors/voxel_editor/voxel_editor_document_lifecycle_test.cpp
+  editors/voxel_editor/voxel_editor_fill_ghost_test.cpp
+  editors/voxel_editor/voxel_editor_local_part_edit_test.cpp
+  editors/voxel_editor/voxel_editor_lod_preview_test.cpp
+  editors/voxel_editor/voxel_editor_motion_preview_test.cpp
+  editors/voxel_editor/voxel_editor_navigation_preferences_test.cpp
+  editors/voxel_editor/voxel_editor_palette_test.cpp
+  editors/voxel_editor/voxel_editor_part_edit_history_test.cpp
+  editors/voxel_editor/voxel_editor_recipe_reapply_test.cpp
+  editors/voxel_editor/voxel_editor_scene_io_test.cpp
+  editors/voxel_editor/voxel_editor_sculpt_grid_test.cpp
+  editors/voxel_editor/voxel_editor_widget_hide_reasons_test.cpp
+  editors/voxel_editor/voxel_editor_workarea_framing_test.cpp
   script/lua_audio_midi_clock_test.cpp
   script/lua_audio_midi_bindings_test.cpp
   script/lua_audio_midi_observer_test.cpp
+  script/lua_uncompiled_component_bindings_test.cpp
   script/lua_audio_monitor_test.cpp
   script/lua_audio_transport_test.cpp
   script/lua_collision_bindings_test.cpp
@@ -248,7 +265,6 @@ add_executable(IrredenEngineTest
   script/lua_input_bindings_test.cpp
   script/lua_input_enums_test.cpp
   script/lua_intrinsic_parity_test.cpp
-  script/lua_editor_session_bindings_test.cpp
   script/lua_hitbox_2d_test.cpp
   script/lua_component_codegen_test.cpp
   # A second includer proves generated-header definitions are safe across
@@ -265,6 +281,7 @@ add_executable(IrredenEngineTest
   script/lua_widget_image_test.cpp
   script/lua_widget_layout_test.cpp
   script/lua_voxel_seam_test.cpp
+  script/lua_text_font_test.cpp
   script/lua_text_style_voxel_test.cpp
   script/lua_undo_test.cpp
   script/lua_hierarchy_test.cpp
@@ -329,8 +346,10 @@ add_executable(IrredenEngineTest
   utility/contained_path_test.cpp
   utility/file_utils_test.cpp
   utility/ir_utility_test.cpp
+  update/collision_contact_trace_test.cpp
   update/collision_response_test.cpp
   update/gravity_test.cpp
+  update/velocity_drag_test.cpp
   update/rhythmic_launch_rest_test.cpp
   video/auto_screenshot_helpers_test.cpp
   video/auto_record_pacing_test.cpp
@@ -339,6 +358,7 @@ add_executable(IrredenEngineTest
   video/recording_state_test.cpp
   video/video_recorder_queue_test.cpp
   video/capture_source_test.cpp
+  video/auto_capture_registration_test.cpp
   window/window_framebuffer_scale_test.cpp
   window/window_mode_test.cpp
   window/close_guard_test.cpp
@@ -381,8 +401,8 @@ endif()
 
 FetchContent_Declare(
     googletest
-    GIT_REPOSITORY https://github.com/google/googletest.git
-    GIT_TAG        a46a6012a133c7c0929fdae55b321c2fe65f3c5f
+    GIT_REPOSITORY ${IR_PIN_GOOGLETEST_REPOSITORY}
+    GIT_TAG        ${IR_PIN_GOOGLETEST_TAG}
 )
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
@@ -392,14 +412,14 @@ target_link_libraries(IrredenEngineTest PUBLIC
     gtest_main
 )
 
-# Headless GPU compute test (render/gpu_compute_dispatch_test.cpp) compiles a
-# real engine compute shader by absolute path so it resolves regardless of cwd
-# (the engine itself chdir's to the exe dir at boot; the test never does). The
-# shader source tree is engine/render/src/shaders/.
+# The headless-GPU tests (fixtures in common/headless_gpu.hpp) compile real
+# engine shaders by absolute path so they resolve regardless of cwd (the engine
+# itself chdir's to the exe dir at boot; the tests never do). The shader source
+# tree is engine/render/src/shaders/.
 #
 # IR_TEST_GPU_SHADER_DIR points at the test-local shader tree
 # (test/render/shaders/) holding the tiny purpose-built kernels the headless-GPU
-# tests dispatch: `metal/*.metal` repro kernels for the Metal half of that test,
+# tests dispatch: `metal/*.metal` repro kernels for the Metal tests,
 # and `*.glsl` probe kernels for GL-only harnesses such as
 # render/fog_cross_section_test.cpp. A Metal-only kernel needs no `.glsl` twin —
 # the Metal pipeline resolves the `metal/` subdir + `.metal` sibling from a
@@ -409,6 +429,7 @@ target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_RENDER_SHADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/src/shaders"
     IR_TEST_GPU_SHADER_DIR="${CMAKE_SOURCE_DIR}/test/render/shaders"
     IR_TEST_FONT_DATA_DIR="${CMAKE_SOURCE_DIR}/engine/data/fonts/irreden_mono"
+    IR_TEST_OUTLINE_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/proggy_clean"
     IR_TEST_MALFORMED_BDF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/malformed"
     IR_LUA_VOXEL_ASSET_PATH="${CMAKE_SOURCE_DIR}/assets/voxel/entities/rock.vxs"
     IR_FLOWER_PREFAB_PATH="${CMAKE_SOURCE_DIR}/assets/prefabs/flower.prefab.lua"
@@ -490,9 +511,9 @@ target_include_directories(IrredenEngineTest PRIVATE
     ${googletest_SOURCE_DIR}/googlemock/include
 )
 
-# render/font_maker_source_test.cpp drives the font maker's header source
+# editors/font_maker/font_maker_source_test.cpp drives the font maker's header source
 # model on copies of the shipped font headers, then compiles the saved copies;
-# render/font_maker_bdf_test.cpp drives its BDF source model on copies of the
+# editors/font_maker/font_maker_bdf_test.cpp drives its BDF source model on copies of the
 # committed strikes (IR_TEST_FONT_DATA_DIR).
 target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creations/editors)
 target_compile_definitions(IrredenEngineTest PRIVATE
@@ -501,12 +522,7 @@ target_compile_definitions(IrredenEngineTest PRIVATE
 )
 
 # Ensure runtime DLL dependencies are available for test discovery/execution.
-add_custom_command(
-    TARGET IrredenEngineTest
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:IrredenEngineTest> $<TARGET_RUNTIME_DLLS:IrredenEngineTest>
-    COMMAND_EXPAND_LISTS
-)
+irreden_stage_runtime_dlls(IrredenEngineTest)
 
 # Discovery runs the freshly linked binary once to list its tests. A cold
 # first load of the 200+ MB mingw executable plus its runtime DLLs can

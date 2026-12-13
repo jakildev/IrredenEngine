@@ -23,6 +23,7 @@ namespace IRComponents {
 // duplicate. `layerA_` is `a_`'s layer, `layerB_` is `b_`'s — the two stay
 // index-aligned with the entity ids so the dispatcher can map a layer-pair
 // handler's registered arg order back to the right entity.
+// DEPRECATED — use ContactRecord in C_ContactBuffer instead.
 struct ContactPair {
     IREntity::EntityId a_;
     IREntity::EntityId b_;
@@ -43,6 +44,7 @@ struct ContactPair {
 // dispatcher leaves it absent and the producer skips pair emission entirely
 // (`singletonOrNull` returns nullptr) — a COLLISION_NOTE_PLATFORM user
 // without the dispatcher pays nothing.
+// DEPRECATED — use C_ContactBuffer instead.
 struct C_OverlapContactBatch {
     std::vector<ContactPair> pairs_;
 };

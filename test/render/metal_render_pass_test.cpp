@@ -7,6 +7,8 @@
 
 #if defined(IR_GRAPHICS_METAL)
 
+#include "common/headless_gpu.hpp"
+
 #include <irreden/ir_math.hpp>
 #include <irreden/render/buffer.hpp>
 #include <irreden/render/framebuffer.hpp>
@@ -73,12 +75,12 @@ struct DrawScene {
     }};
 };
 
-class MetalRenderPassTest : public ::testing::Test {
+class MetalRenderPassTest : public IRTest::HeadlessMetalTest {
   protected:
     void SetUp() override {
-        device_ = bootstrapHeadlessRenderDevice();
+        IRTest::HeadlessMetalTest::SetUp();
         if (device_ == nullptr) {
-            GTEST_SKIP() << "No Metal device available — headless host without a GPU.";
+            return;
         }
         scene_ = std::make_unique<DrawScene>();
         const std::uint8_t texel[4] = {200, 40, 10, 255};
@@ -99,12 +101,7 @@ class MetalRenderPassTest : public ::testing::Test {
         device_->setDepthWrite(true);
         setActiveMetalPipeline(nullptr);
         scene_.reset();
-        MTL::Device *rawDevice = metalDevice();
-        shutdownMetalRuntime();
-        if (rawDevice != nullptr) {
-            rawDevice->release();
-        }
-        device_ = nullptr;
+        IRTest::HeadlessMetalTest::TearDown();
     }
 
     void useDrawState() {
@@ -132,7 +129,6 @@ class MetalRenderPassTest : public ::testing::Test {
         return after.renderPasses_ - before.renderPasses_;
     }
 
-    RenderDevice *device_ = nullptr;
     std::unique_ptr<DrawScene> scene_;
 };
 

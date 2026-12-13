@@ -30,6 +30,48 @@ using EncodedFrameObserver =
 /// every toggle — a caller that restarts a capture waits for @c IDLE first.
 enum class RecordingState { IDLE, RECORDING, FINALIZING };
 
+/// The engine-common headless capture verbs, `--auto-screenshot` and
+/// `--auto-record`. A launch requests each independently, and each needs its
+/// own handler: one that services the flag and closes the window when done.
+enum class AutoCaptureVerb {
+    SCREENSHOT,
+    RECORD,
+};
+
+/// One flag per @c AutoCaptureVerb, for a set of requested verbs or a set of
+/// verbs a handler was declared for.
+struct AutoCaptureVerbs {
+    bool screenshot_ = false;
+    bool record_ = false;
+
+    constexpr bool any() const {
+        return screenshot_ || record_;
+    }
+    constexpr bool operator==(const AutoCaptureVerbs &) const = default;
+};
+
+/// The requested verbs no handler was declared for. Per verb on purpose: a
+/// handler for one verb never covers a request for the other.
+constexpr AutoCaptureVerbs
+unhandledAutoCaptureVerbs(AutoCaptureVerbs requested, AutoCaptureVerbs declared) {
+    return AutoCaptureVerbs{
+        requested.screenshot_ && !declared.screenshot_,
+        requested.record_ && !declared.record_
+    };
+}
+
+/// The command-line spelling of the verbs in @p verbs, for a diagnostic.
+/// Empty for the empty set.
+constexpr const char *autoCaptureFlagList(AutoCaptureVerbs verbs) {
+    if (verbs.screenshot_ && verbs.record_) {
+        return "--auto-screenshot and --auto-record";
+    }
+    if (verbs.screenshot_) {
+        return "--auto-screenshot";
+    }
+    return verbs.record_ ? "--auto-record" : "";
+}
+
 namespace detail {
 
 enum class AutoCapturePacing {

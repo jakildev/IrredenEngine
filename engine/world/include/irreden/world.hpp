@@ -25,10 +25,12 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace IREngine {
 
+[[deprecated("pass your own config path, e.g. \"data/configs/default.irconf\"")]]
 constexpr const char *kTestLuaConfig = "data/configs/default.irconf";
 
 class World {
@@ -48,6 +50,7 @@ class World {
     void setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings);
     void runScript(const char *fileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::LOG);
     void enableFrameTiming(bool enabled);
+    void setProfileWorkload(std::string workload);
     int entityCountOverride();
     /// Blocks the main thread in a child run (`IREngine.handOff`); returns
     /// unsupported without a platform. A lost GPU lease ends the loop before
@@ -110,6 +113,7 @@ class World {
 
     // Agent-readable profiling: frame timing accumulation
     bool m_frameTimingEnabled = false;
+    std::string m_profileWorkload;
     std::vector<float> m_frameTimesMs;
     std::vector<uint32_t> m_frameUpdateTicks;
     uint32_t m_frameTotalUpdateTicks = 0;
@@ -133,12 +137,6 @@ class World {
 
     void recordDeviceCounters();
     void takeFrameCompletions();
-    void initEngineSystems();
-    void initIROutputSystems();
-    void initIRInputSystems();
-    void initIRUpdateSystems();
-    void initIRRenderSystems();
-    void initEngineCommands();
 
     void input();
     void update();

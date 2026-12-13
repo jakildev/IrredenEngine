@@ -1,4 +1,4 @@
-name: C++ Portability
+name: Cpp Portability
 
 # The C++ features gcc 13 accepts and Apple clang rejects
 # (docs/design/cpp-feature-matrix.md section 4a). Only Linux has CI, so a pull

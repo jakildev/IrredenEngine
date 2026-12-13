@@ -139,8 +139,8 @@ def shader_source(raw_bounds):
     if tile is None:
         raise ValueError("Missing native receiver tile expression")
     return ("#include <metal_stdlib>\nusing namespace metal;\n"
-            + load_shader(folder, "ir_sun_face_query_layout", "metal")
-            + load_shader(folder, "ir_sun_face_bounds", "metal")
+            + load_shader(folder, "ir_sun_face_query_layout", "metal", dialect=True)
+            + load_shader(folder, "ir_sun_face_bounds", "metal", dialect=True)
             + "\nbool indexedTile(float3 corner,float3 edgeU,float3 edgeV,"
             "float2 origin,float2 texelSz,int2 tile){\n" + bounds
             + "const uint type=0u;const float2 cellSize=texelSz*float(kSourceFaceTileEdge);\n"

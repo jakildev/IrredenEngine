@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/entity/ir_entity_types.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <array>
 

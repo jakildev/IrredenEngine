@@ -6,7 +6,8 @@
 // capture serves render-verify (the references and the image-widget probe
 // metric) and gui-verify (the image and number-field assertions).
 // `--native-text` draws every widget's text in the built-in font at 12 px and
-// captures the one `native_widget_sample` shot instead.
+// captures the one `native_widget_sample` shot instead; so does any run whose
+// config sets `gui_font` (`--config-preset configs/native_text.lua`).
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_system.hpp>
@@ -54,6 +55,7 @@
 #include <irreden/render/gui_layout_audit.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/text.hpp>
+#include <irreden/render/text_default.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/render/widget_theme.hpp>
 
@@ -308,7 +310,12 @@ int main(int argc, char **argv) {
         IRPrefab::GuiAudit::kLayoutCheckFlagHelp
     );
     IREngine::init(argc, argv);
-    IRWidgetsDemo::g_nativeText = IREngine::args().getFlag("--native-text");
+    if (IREngine::args().getFlag("--native-text")) {
+        const IRRender::FontId builtin = IRPrefab::Text::builtinFont();
+        IR_ASSERT(builtin != IRRender::kInvalidFontId, "--native-text needs the bundled font");
+        IRPrefab::Text::setDefault(builtin, IRWidgetsDemo::kNativeTextSizePx);
+    }
+    IRWidgetsDemo::g_nativeText = IRPrefab::Text::defaultFont() != IRRender::kInvalidFontId;
     IRWidgetsDemo::g_guiLatch.layoutCheck_ =
         IREngine::args().getFlag(IRPrefab::GuiAudit::kLayoutCheckFlag);
     IRWidgetsDemo::g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
@@ -324,22 +331,25 @@ void initSystems() {
     // INPUT pipeline — hover test then widget state machine then
     // per-kind apply followers, before any system that consumes the
     // result on the same frame.
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {
-            IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-            IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-            IRSystem::createSystem<IRSystem::WIDGET_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_SLIDER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_CHECKBOX>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_LIST>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_DROPDOWN>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_RADIO>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_NUMBER_FIELD>(),
-            IRSystem::createSystem<IRSystem::WIDGET_APPLY_SCROLL>(),
-        }
+    std::list<IRSystem::SystemId> inputPipeline = {
+        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
+        IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
+    };
+    inputPipeline.splice(
+        inputPipeline.end(),
+        IRPrefab::Widget::inputSystems(
+            {IRComponents::WidgetKind::BUTTON,
+             IRComponents::WidgetKind::SLIDER,
+             IRComponents::WidgetKind::CHECKBOX,
+             IRComponents::WidgetKind::LIST,
+             IRComponents::WidgetKind::DROPDOWN,
+             IRComponents::WidgetKind::RADIO,
+             IRComponents::WidgetKind::TEXT_INPUT,
+             IRComponents::WidgetKind::NUMBER_FIELD,
+             IRComponents::WidgetKind::SCROLL}
+        )
     );
+    IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     // UPDATE pipeline — per-frame creation logic that polls widget
     // state and pushes status text into the status label.
@@ -420,21 +430,28 @@ void initSystems() {
         {
             IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
             IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_PANEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_IMAGE>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LABEL>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_BUTTON>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_SLIDER>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_CHECKBOX>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_LIST>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_RADIO>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_NUMBER_FIELD>(),
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_SCROLL>(),
-            // Dropdown renders LAST among widgets so its open panel paints
-            // over any neighbor it overlaps.
-            IRSystem::createSystem<IRSystem::WIDGET_RENDER_DROPDOWN>(),
+        }
+    );
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Widget::renderSystems(
+            {IRComponents::WidgetKind::PANEL,
+             IRComponents::WidgetKind::IMAGE,
+             IRComponents::WidgetKind::LABEL,
+             IRComponents::WidgetKind::BUTTON,
+             IRComponents::WidgetKind::SLIDER,
+             IRComponents::WidgetKind::CHECKBOX,
+             IRComponents::WidgetKind::LIST,
+             IRComponents::WidgetKind::RADIO,
+             IRComponents::WidgetKind::TEXT_INPUT,
+             IRComponents::WidgetKind::NUMBER_FIELD,
+             IRComponents::WidgetKind::SCROLL,
+             IRComponents::WidgetKind::DROPDOWN}
+        )
+    );
+    renderPipeline.insert(
+        renderPipeline.end(),
+        {
             IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
@@ -472,13 +489,6 @@ void initCommands() {
 
 void initEntities() {
     using IRMath::ivec2;
-
-    if (IRWidgetsDemo::g_nativeText) {
-        auto &theme = IRPrefab::Widget::defaultTheme();
-        theme.font_ = IRPrefab::Text::builtinFont();
-        theme.sizePx_ = IRWidgetsDemo::kNativeTextSizePx;
-        IR_ASSERT(theme.font_ != IRRender::kInvalidFontId, "--native-text needs the bundled font");
-    }
 
     // The GUI canvas with the default game resolution (1280x720) at
     // gui_scale=1 measures 640x720 trixels — the panel must fit inside

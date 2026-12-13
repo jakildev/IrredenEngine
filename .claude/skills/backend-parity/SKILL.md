@@ -75,8 +75,9 @@ functions, not files. `metal_runtime.cpp`, `metal_cocoa_bridge.mm`, and
 ### 3. Read the leading side end-to-end
 
 For each gap read the shader or C++ source, its CPU-side feeder / uniform
-struct (`engine/render/include/irreden/render/components/` or a `*_types.hpp`
-there), the shared interface in `renderer_impl.hpp` and `render_manager.hpp`,
+struct (`engine/render/include/irreden/render/ir_render_types.hpp`, or the
+component under `engine/prefabs/irreden/render/components/`), the shared
+interface in `renderer_impl.hpp` and `render_manager.hpp`,
 [`engine/render/CLAUDE.md`](../../../engine/render/CLAUDE.md) for the pipeline
 position, and — for recent features — the introducing PR
 (`gh pr list --state merged --search "<feature>"`, `gh pr view <N> --json body,commits`).
@@ -179,7 +180,12 @@ comment in a new commit, rebuild and re-smoke (steps 5–6), push and reply.
 | `vec4 / vec3 / vec2 / float` | `float4 / float3 / float2 / float` |
 | `mat4 / mat3` | `float4x4 / float3x3` |
 | `#define FOO 1` | same — MSL accepts the C preprocessor |
-| `#include "ir_iso_common.glsl"` | `#include "ir_iso_common.metal"` (create it if missing) |
+| `#include "ir_iso_common.glsl"` | `#include "ir_iso_common.metal"` where that twin exists; a shared include has none, and Metal includes `../ir_X.glsl` after `ir_glsl_dialect.metal` |
+
+A resource-free include is shared by default, so a port never adds a `.metal`
+include that is missing: a new twin needs a `twins` entry with its reason in
+`engine/render/src/shaders/parity_allowlist.json` (`engine/render/CLAUDE.md`
+§"Shaders and backend parity").
 
 MSL → GLSL inverts each row; the one non-mechanical reversal is dispatch
 sizing — read the threadgroup size at the Metal dispatch call and encode it as

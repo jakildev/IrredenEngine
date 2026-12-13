@@ -12,11 +12,13 @@
 #include <irreden/render/native_text_layout.hpp>
 #include <irreden/render/text_metrics.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace IRPrefab::Text {
 
@@ -26,15 +28,50 @@ inline IRComponents::C_FontLibrary &library() {
 
 namespace detail {
 
-// Atlas strike ids number every registered strike in family order from 1, so
-// a family's strikes take the ids after all earlier families' strikes.
+// Prepared faces read as unresolved until the next `resolvePreparedFaces`,
+// which binds them all again: a face prepared under this id, or a font that
+// names it as a fallback, resolves differently now.
+inline IRRender::FontId addFont(IRComponents::C_FontLibrary &fonts, IRRender::FontFamily family) {
+    for (auto &strike : family.strikes_) {
+        strike.atlasId_ = fonts.nextStrikeId_++;
+    }
+    fonts.families_.push_back(std::move(family));
+    fonts.resolvedSerial_ = 0;
+    return static_cast<IRRender::FontId>(fonts.families_.size());
+}
+
 inline std::uint32_t
 firstStrikeId(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font) {
-    std::uint32_t strikeId = 1;
-    for (std::size_t family = 0; family + 1 < font; ++family) {
-        strikeId += static_cast<std::uint32_t>(fonts.families_[family].strikes_.size());
+    IR_ASSERT(
+        font != IRRender::kInvalidFontId && font <= fonts.families_.size() &&
+            !fonts.families_[font - 1].strikes_.empty(),
+        "firstStrikeId needs a registered bitmap strike"
+    );
+    return fonts.families_[font - 1].strikes_.front().atlasId_;
+}
+
+inline std::uint64_t faceKey(IRRender::FontId font, int sizePx) {
+    return (static_cast<std::uint64_t>(font) << 32) | static_cast<std::uint32_t>(sizePx);
+}
+
+inline const IRComponents::PreparedFace *
+findPreparedFace(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int sizePx) {
+    const auto found = fonts.preparedFaces_.find(faceKey(font, sizePx));
+    return found == fonts.preparedFaces_.end() ? nullptr : &found->second;
+}
+
+// Notes an unprepared face for the next `resolvePreparedFaces`. Writes one
+// slot of a fixed array at most: no allocation, no growth, no upload.
+inline void requestFace(IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int sizePx) {
+    for (std::size_t i = 0; i < fonts.faceRequestCount_; ++i) {
+        const IRComponents::FaceRequest &request = fonts.faceRequests_[i];
+        if (request.font_ == font && request.sizePx_ == sizePx) {
+            return;
+        }
     }
-    return strikeId;
+    if (fonts.faceRequestCount_ < fonts.faceRequests_.size()) {
+        fonts.faceRequests_[fonts.faceRequestCount_++] = {font, sizePx};
+    }
 }
 
 inline void replaceFont(
@@ -47,68 +84,118 @@ inline void replaceFont(
     IRRender::FontFamily &current = fonts.families_[font - 1];
     IR_ASSERT(
         family.strikes_.size() == current.strikes_.size(),
-        "A replaced font keeps its strike count, which later fonts' strike ids depend on"
+        "A replaced font keeps its strike count and atlas slots"
     );
-    const std::uint32_t first = firstStrikeId(fonts, font);
-    for (std::uint32_t strike = 0; strike < current.strikes_.size(); ++strike) {
-        fonts.atlas_.evict(first + strike);
-        if (first + strike < fonts.residentStrikes_.size()) {
-            fonts.residentStrikes_[first + strike] = 0;
+    for (std::size_t strike = 0; strike < current.strikes_.size(); ++strike) {
+        IR_ASSERT(
+            current.strikes_[strike].queuedSerial_ != fonts.queueSerial_,
+            "A replaced font has no strike referenced by text queued in the current frame"
+        );
+        const std::uint32_t atlasId = current.strikes_[strike].atlasId_;
+        fonts.atlas_.evict(atlasId);
+        if (atlasId < fonts.residentStrikes_.size()) {
+            fonts.residentStrikes_[atlasId] = 0;
+            fonts.residentGlyphCounts_[atlasId] = 0;
         }
+        family.strikes_[strike].atlasId_ = atlasId;
     }
     current = std::move(family);
+    fonts.resolvedSerial_ = 0;
+}
+
+inline std::filesystem::path normalizedFontPath(const std::filesystem::path &path) {
+    return std::filesystem::absolute(path).lexically_normal();
+}
+
+inline IRRender::FontId loadFontInternal(
+    IRComponents::C_FontLibrary &fontLibrary,
+    const std::filesystem::path &requestedPath,
+    std::vector<std::filesystem::path> &loading,
+    std::string &error
+) {
+    const std::filesystem::path fontPath = normalizedFontPath(requestedPath);
+    const std::string pathString = fontPath.string();
+    if (const auto found = fontLibrary.paths_.find(pathString); found != fontLibrary.paths_.end()) {
+        return found->second;
+    }
+    for (const auto &active : loading) {
+        if (active == fontPath) {
+            error = "font fallback cycle includes " + pathString;
+            return IRRender::kInvalidFontId;
+        }
+    }
+    loading.push_back(fontPath);
+
+    IRRender::FontFamily family;
+    if (fontPath.extension() == ".bdf") {
+        auto strike = IRRender::loadBdf(fontPath);
+        if (!strike) {
+            error = strike.error();
+            loading.pop_back();
+            return IRRender::kInvalidFontId;
+        }
+        family.name_ = fontPath.stem().string();
+        family.strikes_.push_back(std::move(*strike));
+    } else if (fontPath.extension() == ".ttf" || fontPath.extension() == ".otf") {
+        auto outline = IRRender::loadOutlineFont(fontPath);
+        if (!outline) {
+            error = outline.error();
+            loading.pop_back();
+            return IRRender::kInvalidFontId;
+        }
+        family.name_ = fontPath.stem().string();
+        family.outline_ = std::move(*outline);
+    } else if (fontPath.extension() == ".irfont") {
+        auto loaded = IRRender::loadFontFamily(fontPath);
+        if (!loaded) {
+            error = loaded.error();
+            loading.pop_back();
+            return IRRender::kInvalidFontId;
+        }
+        family = std::move(*loaded);
+    } else {
+        error = "unsupported font file extension: " + fontPath.extension().string();
+        loading.pop_back();
+        return IRRender::kInvalidFontId;
+    }
+
+    for (const std::string &fallback : family.fallback_) {
+        const IRRender::FontId fallbackId =
+            loadFontInternal(fontLibrary, fontPath.parent_path() / fallback, loading, error);
+        if (fallbackId == IRRender::kInvalidFontId) {
+            loading.pop_back();
+            return IRRender::kInvalidFontId;
+        }
+        family.fallbackFonts_.push_back(fallbackId);
+    }
+
+    const IRRender::FontId id = addFont(fontLibrary, std::move(family));
+    fontLibrary.paths_.emplace(pathString, id);
+    loading.pop_back();
+    return id;
 }
 
 } // namespace detail
 
 // Registers an in-memory family under no path and returns its new id.
 inline IRRender::FontId addFont(IRRender::FontFamily family) {
-    auto &fontLibrary = library();
-    fontLibrary.families_.push_back(std::move(family));
-    return static_cast<IRRender::FontId>(fontLibrary.families_.size());
+    return detail::addFont(library(), std::move(family));
 }
 
 // Swaps the glyphs of a registered font in place, keeping its id, and
 // releases its atlas regions so the next queue uploads the new pixels into
 // reclaimed space. `family` has as many strikes as the font it replaces.
-// Call before any text in `font` is queued this frame.
+// Call only while no queued text samples any replaced strike, directly or
+// through a fallback, and no caller retains a pointer or resolved spec from it.
+// Prepared faces read as unresolved until the next `resolvePreparedFaces`.
 inline void replaceFont(IRRender::FontId font, IRRender::FontFamily family) {
     detail::replaceFont(library(), font, std::move(family));
 }
 
 inline IRRender::FontId loadFont(std::string_view path, std::string &error) {
     error.clear();
-    auto &fontLibrary = library();
-    const std::string pathString(path);
-    if (const auto found = fontLibrary.paths_.find(pathString); found != fontLibrary.paths_.end()) {
-        return found->second;
-    }
-
-    const std::filesystem::path fontPath(pathString);
-    IRRender::FontFamily family;
-    if (fontPath.extension() == ".bdf") {
-        auto strike = IRRender::loadBdf(fontPath);
-        if (!strike) {
-            error = strike.error();
-            return IRRender::kInvalidFontId;
-        }
-        family.name_ = fontPath.stem().string();
-        family.strikes_.push_back(std::move(*strike));
-    } else if (fontPath.extension() == ".irfont") {
-        auto loaded = IRRender::loadFontFamily(fontPath);
-        if (!loaded) {
-            error = loaded.error();
-            return IRRender::kInvalidFontId;
-        }
-        family = std::move(*loaded);
-    } else {
-        error = "unsupported font file extension: " + fontPath.extension().string();
-        return IRRender::kInvalidFontId;
-    }
-
-    const IRRender::FontId id = addFont(std::move(family));
-    fontLibrary.paths_.emplace(pathString, id);
-    return id;
+    std::vector<std::filesystem::path> loading;
+    return detail::loadFontInternal(library(), std::filesystem::path(path), loading, error);
 }
 
 inline IRRender::FontId loadFont(std::string_view path) {
@@ -128,18 +215,38 @@ inline IRRender::FontId builtinFont() {
     return fontLibrary.builtinFont_;
 }
 
-inline const IRRender::FontStrike *
-strike(IRRender::FontId font, int pixelSize, IRRender::FontWeight weight) {
-    auto &fontLibrary = library();
+inline IRRender::FontStrike *strike(
+    IRComponents::C_FontLibrary &fontLibrary,
+    IRRender::FontId font,
+    int pixelSize,
+    IRRender::FontWeight weight
+) {
     if (font == IRRender::kInvalidFontId || font > fontLibrary.families_.size()) {
         return nullptr;
     }
-    for (const IRRender::FontStrike &candidate : fontLibrary.families_[font - 1].strikes_) {
+    auto &family = fontLibrary.families_[font - 1];
+    for (IRRender::FontStrike &candidate : family.strikes_) {
         if (candidate.pixelSize_ == pixelSize && candidate.weight_ == weight) {
+            if (candidate.atlasId_ == 0) {
+                candidate.atlasId_ = fontLibrary.nextStrikeId_++;
+            }
             return &candidate;
         }
     }
+    if (family.outline_ != nullptr) {
+        auto rasterized = IRRender::rasterizeOutlineStrike(family.outline_, pixelSize, weight);
+        if (rasterized) {
+            rasterized->atlasId_ = fontLibrary.nextStrikeId_++;
+            family.strikes_.push_back(std::move(*rasterized));
+            return &family.strikes_.back();
+        }
+    }
     return nullptr;
+}
+
+inline IRRender::FontStrike *
+strike(IRRender::FontId font, int pixelSize, IRRender::FontWeight weight) {
+    return strike(library(), font, pixelSize, weight);
 }
 
 inline IRComponents::C_ScreenTextQueue &screenQueue() {
@@ -152,7 +259,12 @@ constexpr std::size_t kScreenTextMinRuns = 128;
 // Empties `queue` at a frame boundary and reserves twice the largest demand
 // any frame has made, so the next frame drops nothing unless it more than
 // doubles every earlier one.
-inline void resetScreenQueue(IRComponents::C_ScreenTextQueue &queue) {
+inline void resetScreenQueue(
+    IRComponents::C_ScreenTextQueue &queue, IRComponents::C_FontLibrary *fonts = nullptr
+) {
+    if (fonts != nullptr) {
+        ++fonts->queueSerial_;
+    }
     if (queue.demandInstances_ > queue.instances_.size() ||
         queue.demandRuns_ > queue.runBounds_.size()) {
         IRE_LOG_WARN(
@@ -203,7 +315,8 @@ inline void appendRunBounds(IRComponents::C_ScreenTextQueue &queue, const GuiRec
 inline void makeStrikeResident(
     IRComponents::C_FontLibrary &fonts, const IRRender::FontStrike &strike, std::uint32_t strikeId
 ) {
-    if (strikeId < fonts.residentStrikes_.size() && fonts.residentStrikes_[strikeId] != 0) {
+    if (strikeId < fonts.residentStrikes_.size() && fonts.residentStrikes_[strikeId] != 0 &&
+        fonts.residentGlyphCounts_[strikeId] == strike.glyphs_.size()) {
         return;
     }
     for (const IRRender::FontGlyph &glyph : strike.glyphs_) {
@@ -218,30 +331,122 @@ inline void makeStrikeResident(
     }
     if (strikeId >= fonts.residentStrikes_.size()) {
         fonts.residentStrikes_.resize(strikeId + 1, 0);
+        fonts.residentGlyphCounts_.resize(strikeId + 1, 0);
     }
     fonts.residentStrikes_[strikeId] = 1;
+    fonts.residentGlyphCounts_[strikeId] = strike.glyphs_.size();
 }
 
-// The strike `font` has at exactly `sizePx` and `weight`, and its atlas key id
-// (strikes numbered from 1 across every family in load order).
-inline const IRRender::FontStrike *findStrike(
-    const IRComponents::C_FontLibrary &fonts,
+inline IRRender::FontStrike *fallbackStrike(
+    IRComponents::C_FontLibrary &fonts,
     IRRender::FontId font,
-    int sizePx,
-    IRRender::FontWeight weight,
-    std::uint32_t &strikeId
+    int pixelSize,
+    IRRender::FontWeight weight
 ) {
     if (font == IRRender::kInvalidFontId || font > fonts.families_.size()) {
         return nullptr;
     }
-    strikeId = firstStrikeId(fonts, font);
-    for (const IRRender::FontStrike &candidate : fonts.families_[font - 1].strikes_) {
-        if (candidate.pixelSize_ == sizePx && candidate.weight_ == weight) {
-            return &candidate;
-        }
-        ++strikeId;
+    if (IRRender::FontStrike *exact = strike(fonts, font, pixelSize, weight); exact != nullptr) {
+        return exact;
     }
-    return nullptr;
+    IRRender::FontStrike *selected = nullptr;
+    for (IRRender::FontStrike &candidate : fonts.families_[font - 1].strikes_) {
+        if (candidate.weight_ == weight && candidate.pixelSize_ <= pixelSize &&
+            (selected == nullptr || candidate.pixelSize_ > selected->pixelSize_)) {
+            selected = &candidate;
+        }
+    }
+    if (selected != nullptr && selected->atlasId_ == 0) {
+        selected->atlasId_ = fonts.nextStrikeId_++;
+    }
+    return selected;
+}
+
+inline void appendFallbackChain(
+    IRComponents::C_FontLibrary &fonts,
+    IRRender::FontId font,
+    int pixelSize,
+    IRRender::FontWeight weight,
+    bool exact,
+    std::vector<NativeFace::Strike> &chain
+) {
+    if (font == IRRender::kInvalidFontId || font > fonts.families_.size()) {
+        return;
+    }
+    IRRender::FontStrike *selected = exact ? strike(fonts, font, pixelSize, weight)
+                                           : fallbackStrike(fonts, font, pixelSize, weight);
+    if (selected != nullptr) {
+        const auto present = std::find_if(chain.begin(), chain.end(), [&](const auto &entry) {
+            return entry.strikeId_ == selected->atlasId_;
+        });
+        if (present == chain.end()) {
+            selected->missingGlyph();
+            chain.push_back({selected, selected->atlasId_});
+        }
+    }
+    for (IRRender::FontId fallback : fonts.families_[font - 1].fallbackFonts_) {
+        appendFallbackChain(fonts, fallback, pixelSize, weight, false, chain);
+    }
+}
+
+inline ResolvedNativeGlyph resolveGlyph(const NativeFace &face, char32_t codepoint) {
+    for (const NativeFace::Strike &entry : face.chain_) {
+        if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint); glyph != nullptr) {
+            return {entry.strike_, glyph, entry.strikeId_};
+        }
+    }
+    if (face.chain_.empty()) {
+        return {};
+    }
+    const NativeFace::Strike &primary = face.chain_.front();
+    return {primary.strike_, &primary.strike_->missingGlyph(), primary.strikeId_};
+}
+
+inline ResolvedNativeGlyph resolveGlyph(
+    IRComponents::C_FontLibrary &fonts,
+    IRRender::FontId font,
+    int pixelSize,
+    IRRender::FontWeight weight,
+    char32_t codepoint
+) {
+    NativeFace face;
+    appendFallbackChain(fonts, font, pixelSize, weight, true, face.chain_);
+    return resolveGlyph(face, codepoint);
+}
+
+// `resolve` in place: reuses the capacity of `spec`'s chain.
+inline void bindNative(
+    TextSpec &spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary *fonts
+) {
+    std::vector<NativeFace::Strike> chain = std::move(spec.native_.chain_);
+    chain.clear();
+    spec.native_ = {};
+    spec.native_.chain_ = std::move(chain);
+    if (queue != nullptr && fonts != nullptr && queue->nativeEnabled_) {
+        spec.native_.queue_ = queue;
+        spec.native_.fonts_ = fonts;
+        spec.native_.texelPxX_ = queue->texelScreenPx_.x;
+        spec.native_.texelPxY_ = queue->texelScreenPx_.y;
+        detail::appendFallbackChain(
+            *fonts,
+            spec.font_,
+            spec.sizePx_,
+            IRRender::FontWeight::REGULAR,
+            true,
+            spec.native_.chain_
+        );
+        if (!spec.native_.chain_.empty()) {
+            spec.native_.strike_ = spec.native_.chain_.front().strike_;
+            spec.native_.strikeId_ = spec.native_.chain_.front().strikeId_;
+            for (const NativeFace::Strike &entry : spec.native_.chain_) {
+                detail::makeStrikeResident(*fonts, *entry.strike_, entry.strikeId_);
+            }
+        }
+    }
+    if (spec.font_ != IRRender::kInvalidFontId && !isNative(spec)) {
+        spec.font_ = IRRender::kInvalidFontId;
+        spec.size_ = IRRender::TextSize::LARGE;
+    }
 }
 
 } // namespace detail
@@ -254,27 +459,7 @@ inline const IRRender::FontStrike *findStrike(
 // resident in the atlas. Resolve once per tick, not per entity.
 inline TextSpec
 resolve(TextSpec spec, IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary *fonts) {
-    spec.native_ = {};
-    if (queue != nullptr && fonts != nullptr && queue->nativeEnabled_) {
-        spec.native_.queue_ = queue;
-        spec.native_.fonts_ = fonts;
-        spec.native_.texelPxX_ = queue->texelScreenPx_.x;
-        spec.native_.texelPxY_ = queue->texelScreenPx_.y;
-        spec.native_.strike_ = detail::findStrike(
-            *fonts,
-            spec.font_,
-            spec.sizePx_,
-            IRRender::FontWeight::REGULAR,
-            spec.native_.strikeId_
-        );
-        if (spec.native_.strike_ != nullptr) {
-            detail::makeStrikeResident(*fonts, *spec.native_.strike_, spec.native_.strikeId_);
-        }
-    }
-    if (spec.font_ != IRRender::kInvalidFontId && !isNative(spec)) {
-        spec.font_ = IRRender::kInvalidFontId;
-        spec.size_ = IRRender::TextSize::LARGE;
-    }
+    detail::bindNative(spec, queue, fonts);
     return spec;
 }
 
@@ -286,6 +471,87 @@ inline TextSpec resolve(const TextSpec &spec) {
         IREntity::singletonOrNull<IRComponents::C_ScreenTextQueue>(),
         IREntity::singletonOrNull<IRComponents::C_FontLibrary>()
     );
+}
+
+// Records `font` at `sizePx` as a face per-entity text may draw in, so every
+// `resolvePreparedFaces` binds it. Call where the face is chosen (a widget
+// builder), never per entity.
+inline void prepareFace(IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int sizePx) {
+    if (font != IRRender::kInvalidFontId) {
+        fonts.preparedFaces_.try_emplace(
+            detail::faceKey(font, sizePx),
+            IRComponents::PreparedFace{font, sizePx}
+        );
+    }
+}
+
+inline void prepareFace(IRRender::FontId font, int sizePx) {
+    if (font != IRRender::kInvalidFontId) {
+        prepareFace(library(), font, sizePx);
+    }
+}
+
+// Prepares every face a lookup requested since the last call, then binds each
+// prepared face to this frame's screen text route as `resolve` would, making
+// every strike in its fallback chain resident. Call before the per-entity
+// ticks that look faces up (`Widget::detail::resolveThemeText` does, from
+// every widget system's `beginTick`). The first call after a queue reset,
+// `addFont` or `replaceFont` binds the whole table; a later call in the same frame binds
+// only the faces prepared since, and returns at once when there are none.
+// Reuses the table's nodes and chain capacity, so a steady frame allocates
+// nothing here.
+inline void
+resolvePreparedFaces(IRComponents::C_ScreenTextQueue *queue, IRComponents::C_FontLibrary &fonts) {
+    for (std::size_t i = 0; i < fonts.faceRequestCount_; ++i) {
+        prepareFace(fonts, fonts.faceRequests_[i].font_, fonts.faceRequests_[i].sizePx_);
+    }
+    fonts.faceRequestCount_ = 0;
+    // Every resolved key is a prepared one, so equal sizes mean every prepared
+    // face is bound this frame.
+    const bool bound = fonts.resolvedSerial_ == fonts.queueSerial_;
+    if (bound && fonts.resolvedFaces_.size() == fonts.preparedFaces_.size()) {
+        return;
+    }
+    for (const auto &[key, face] : fonts.preparedFaces_) {
+        const auto [entry, added] = fonts.resolvedFaces_.try_emplace(key);
+        if (bound && !added) {
+            continue;
+        }
+        TextSpec &spec = entry->second;
+        spec.size_ = IRRender::TextSize::LARGE;
+        spec.font_ = face.font_;
+        spec.sizePx_ = face.sizePx_;
+        detail::bindNative(spec, queue, &fonts);
+    }
+    fonts.resolvedSerial_ = fonts.queueSerial_;
+}
+
+// The prepared face `font` at `sizePx` as this tick's `resolvePreparedFaces`
+// bound it on the route `route`, or null when that route draws no native text,
+// the face has no strike at `sizePx` in its font or fallbacks, or no prepass
+// has run since the last queue reset. Safe per entity: one hash lookup, no
+// allocation, library scan, face-table change or upload. The pointer is
+// tick-local. A face nothing prepared (a widget restored from a save) reads as
+// null and is requested, so the next `resolvePreparedFaces` prepares it.
+inline const TextSpec *preparedSpec(const NativeFace &route, IRRender::FontId font, int sizePx) {
+    if (font == IRRender::kInvalidFontId || route.queue_ == nullptr || route.fonts_ == nullptr) {
+        return nullptr;
+    }
+    IRComponents::C_FontLibrary &fonts = *route.fonts_;
+    if (fonts.resolvedSerial_ != fonts.queueSerial_) {
+        return nullptr;
+    }
+    const auto found = fonts.resolvedFaces_.find(detail::faceKey(font, sizePx));
+    if (found == fonts.resolvedFaces_.end()) {
+        detail::requestFace(fonts, font, sizePx);
+        return nullptr;
+    }
+    return isNative(found->second) ? &found->second : nullptr;
+}
+
+// The prepared face `font` at `sizePx` on the route `spec` was resolved on.
+inline const TextSpec *preparedSpec(const TextSpec &spec, IRRender::FontId font, int sizePx) {
+    return preparedSpec(spec.native_, font, sizePx);
 }
 
 namespace detail {
@@ -387,7 +653,17 @@ inline bool queueResolved(
     }
     auto &queue = *spec.native_.queue_;
     auto &fonts = *spec.native_.fonts_;
-    const auto &strike = *spec.native_.strike_;
+    auto &strike = *spec.native_.strike_;
+    for (std::size_t index = 0; index < text.size();) {
+        const char32_t codepoint = IRRender::decodeUtf8(text, index);
+        if (codepoint == U'\n') {
+            continue;
+        }
+        resolveGlyph(spec.native_, codepoint);
+    }
+    for (const NativeFace::Strike &entry : spec.native_.chain_) {
+        makeStrikeResident(fonts, *entry.strike_, entry.strikeId_);
+    }
     const std::size_t first = queue.instances_.size();
     const std::uint32_t packed = color.toPackedRGBA();
     const std::uint32_t highlightPacked = highlight.color_.toPackedRGBA();
@@ -396,15 +672,18 @@ inline bool queueResolved(
             text,
             strike,
             nativeWrapPx(spec),
-            [&](const auto &glyph, auto pos, std::size_t byte) {
+            [&](char32_t codepoint) { return resolveGlyph(spec.native_, codepoint); },
+            [&](const ResolvedNativeGlyph &resolved, auto pos, std::size_t byte) {
+                const auto &glyph = *resolved.glyph_;
                 if (glyph.width_ == 0 || glyph.height_ == 0) {
                     return;
                 }
-                const auto *region = fonts.atlas_.find({spec.native_.strikeId_, glyph.codepoint_});
+                const auto *region = fonts.atlas_.find({resolved.strikeId_, glyph.codepoint_});
                 IR_ASSERT(region != nullptr, "resolve makes a native strike resident");
                 if (region == nullptr) {
                     return;
                 }
+                resolved.strike_->queuedSerial_ = fonts.queueSerial_;
                 const bool highlighted =
                     byte >= highlight.begin_ && byte < highlight.begin_ + highlight.length_;
                 appendInstance(

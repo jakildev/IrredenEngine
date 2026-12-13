@@ -82,7 +82,7 @@ These are the **only** in-tree call sites where `C_ShapeDescriptor` is consumed 
 |---|---|---|
 | `C_ShapeDescriptor` definition | `engine/prefabs/irreden/voxel/components/component_shape_descriptor.hpp:31-47` | Component definition |
 | Lua binding | `engine/prefabs/irreden/voxel/components/component_shape_descriptor_lua.hpp:1-29` | Lua surface (used by `unit_movement` etc.) |
-| `C_CanvasTarget` (WIP, unused) | `engine/prefabs/irreden/render/components/component_canvas_target.hpp:5-14` | Future refactor target — intended to absorb the `canvasEntity_` field that currently sits on `C_ShapeDescriptor`. Orthogonal to the D1/D2 decision. |
+| Canvas target | `C_ShapeDescriptor::canvasEntity_` | The unused `C_CanvasTarget` stub was removed; the canvas reference remains on `C_ShapeDescriptor`. Orthogonal to the D1/D2 decision. |
 | `prefab_api_test.cpp` | `test/script/prefab_api_test.cpp` | Test asserting the SHAPES-mode `.vxs` spawn path. Migration would update or retire these cases. |
 
 ## Categorized counts
@@ -149,6 +149,6 @@ The **engine consumes `C_ShapeDescriptor` in five distinct roles** even though o
 
 ## Out of scope (for D1 and D2)
 
-- The `C_CanvasTarget` migration (`engine/prefabs/irreden/render/components/component_canvas_target.hpp` is WIP for moving the `canvasEntity_` field off `C_ShapeDescriptor` and onto a dedicated component). Orthogonal to the SDF restriction decision.
+- The removed `C_CanvasTarget` stub does not change the `C_ShapeDescriptor::canvasEntity_` reference. That reference remains outside the SDF restriction decision.
 - The `C_VoxelPool::C_VoxelPool` `m_voxelPoolSize3D` initialization gap noted in the PR [#975](https://github.com/jakildev/IrredenEngine/pull/975) review. Separate follow-up.
 - T-189 / T-190 (SDF→trixel half-voxel discrepancy investigations). D4 covers their disposition under the new restriction shape.

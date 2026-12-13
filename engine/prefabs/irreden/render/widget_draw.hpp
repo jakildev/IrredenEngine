@@ -1,6 +1,9 @@
 #ifndef WIDGET_DRAW_H
 #define WIDGET_DRAW_H
 
+#include <irreden/ir_entity.hpp>
+#include <irreden/ir_render.hpp>
+
 #include <irreden/render/trixel_rect.hpp>
 #include <irreden/render/trixel_text.hpp>
 #include <irreden/render/trixel_font.hpp>
@@ -13,9 +16,15 @@
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/components/component_widget.hpp>
 
+#include <array>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace IRPrefab::WidgetText {
+struct TextRun;
+} // namespace IRPrefab::WidgetText
 
 namespace IRPrefab::Widget::detail {
 
@@ -30,25 +39,73 @@ widgetTextSpec(IRRender::TextSize size = IRRender::TextSize::LARGE) {
     return {size, kWidgetTextFontSize, 0};
 }
 
-// The theme's text spec bound to this frame (`Text::resolve`). Widget systems
-// resolve it once in `beginTick` and pass it to every placement helper.
+// `widgetTextSpec(size)`, held for the process so the per-widget overloads
+// below can return a reference on every path.
+inline const IRPrefab::Text::TextSpec &latticeWidgetTextSpec(IRRender::TextSize size) {
+    static_assert(static_cast<int>(IRRender::TextSize::SMALL) == 1);
+    static const std::array<IRPrefab::Text::TextSpec, 2> specs{
+        widgetTextSpec(IRRender::TextSize::LARGE),
+        widgetTextSpec(IRRender::TextSize::SMALL)
+    };
+    return specs[static_cast<std::size_t>(size)];
+}
+
+// The theme's text spec bound to this frame (`Text::resolve`), with every
+// prepared widget face bound alongside it (`Text::resolvePreparedFaces`).
+// Widget systems resolve it once in `beginTick` and pass it to every
+// placement helper.
 inline IRPrefab::Text::TextSpec resolveThemeText(const WidgetTheme &theme) {
     IRPrefab::Text::TextSpec spec = widgetTextSpec();
     spec.font_ = theme.font_;
     spec.sizePx_ = theme.sizePx_;
-    return IRPrefab::Text::resolve(spec);
+    spec = IRPrefab::Text::resolve(spec);
+    if (spec.native_.fonts_ != nullptr) {
+        IRPrefab::Text::resolvePreparedFaces(spec.native_.queue_, *spec.native_.fonts_);
+    }
+    return spec;
 }
 
 // A widget's spec under the resolved theme spec `themeText`: the theme's font
 // when it draws natively, else the lattice set the widget's own `size` names.
-inline IRPrefab::Text::TextSpec
+// Returned by reference, never copied: a native spec owns its fallback chain,
+// so a copy per widget would allocate. The reference outlives neither
+// `themeText` nor the tick.
+inline const IRPrefab::Text::TextSpec &
 widgetTextSpec(const IRPrefab::Text::TextSpec &themeText, IRRender::TextSize size) {
     if (IRPrefab::Text::isNative(themeText)) {
         return themeText;
     }
-    IRPrefab::Text::TextSpec spec = widgetTextSpec(size);
-    spec.native_ = themeText.native_;
-    return spec;
+    return latticeWidgetTextSpec(size);
+}
+const IRPrefab::Text::TextSpec &
+widgetTextSpec(IRPrefab::Text::TextSpec &&themeText, IRRender::TextSize size) = delete;
+
+// A widget's spec when it names its own `font`: that face while it draws
+// natively on the route `themeText` was resolved on, else the spec the theme
+// gives `size`. The face is the one `resolveThemeText` bound this tick, so
+// this neither reads a singleton nor touches the atlas nor allocates, and is
+// safe per entity; an unprepared one draws the theme's spec until the next
+// `resolveThemeText` prepares it. Borrowed, like the overload above.
+inline const IRPrefab::Text::TextSpec &widgetTextSpec(
+    const IRPrefab::Text::TextSpec &themeText,
+    IRRender::TextSize size,
+    const IRComponents::WidgetFont &font
+) {
+    if (const IRPrefab::Text::TextSpec *spec =
+            IRPrefab::Text::preparedSpec(themeText.native_, font.font_, font.sizePx_)) {
+        return *spec;
+    }
+    return widgetTextSpec(themeText, size);
+}
+const IRPrefab::Text::TextSpec &widgetTextSpec(
+    IRPrefab::Text::TextSpec &&themeText,
+    IRRender::TextSize size,
+    const IRComponents::WidgetFont &font
+) = delete;
+
+// Prepares the face `font` names for the widget that carries it.
+inline void prepareWidgetFont(const IRComponents::WidgetFont &font) {
+    IRPrefab::Text::prepareFace(font.font_, font.sizePx_);
 }
 
 // `IRRender::fillRect`, plus a cover over any native text queued earlier that
@@ -120,6 +177,128 @@ inline IRMath::Color stateBorder(
 
 inline IRMath::Color stateText(const WidgetTheme &theme, const IRComponents::C_Widget &widget) {
     return widget.disabled_ ? theme.textDisabled_ : theme.textIdle_;
+}
+
+// One widget render system's GUI painting state, reused frame to frame: the
+// GUI canvas, the theme (the `C_WidgetTheme` singleton, never a copy) with its
+// text spec resolved for the frame, rect scratch, and the glyph commands the
+// system's ticks queue. `begin` from `beginTick`, so no tick looks anything
+// up; `flush` from `endTick`. A system may flush more than once a frame to
+// order its text against later fills (the dropdown's open panels).
+class GuiPainter {
+  public:
+    void begin() {
+        begin(
+            IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(
+                IRRender::getCanvas("gui")
+            )
+        );
+    }
+
+    void begin(IRComponents::C_TriangleCanvasTextures &canvas) {
+        m_canvas = &canvas;
+        m_theme = &defaultTheme();
+        m_themeText = resolveThemeText(*m_theme);
+    }
+
+    IRComponents::C_TriangleCanvasTextures &canvas() const {
+        return *m_canvas;
+    }
+    IRMath::ivec2 canvasSize() const {
+        return m_canvas->size_;
+    }
+    const WidgetTheme &theme() const {
+        return *m_theme;
+    }
+    const IRPrefab::Text::TextSpec &themeText() const {
+        return m_themeText;
+    }
+    IRRender::RectFillScratch &scratch() {
+        return m_scratch;
+    }
+    std::vector<IRRender::GlyphDrawCommand> &commands() {
+        return m_commands;
+    }
+
+    // A plain `IRRender::fillRect`: queues no native-text cover.
+    void fill(IRMath::ivec2 pos, IRMath::ivec2 size, IRMath::Color color, int distance) {
+        IRRender::fillRect(*m_canvas, pos, size, color, distance, m_scratch);
+    }
+
+    void fillOpaque(IRMath::ivec2 pos, IRMath::ivec2 size, IRMath::Color color, int distance) {
+        detail::fillOpaque(*m_canvas, pos, size, color, distance, m_scratch, m_themeText);
+    }
+
+    void border(
+        IRMath::ivec2 pos, IRMath::ivec2 size, IRMath::Color color, int distance, int thickness
+    ) {
+        IRRender::drawBorder(*m_canvas, pos, size, color, distance, thickness, m_scratch);
+    }
+
+    // The standard interactive frame: the state background, then the state
+    // border at the theme's thickness.
+    void frame(
+        const IRComponents::C_Widget &widget,
+        const IRComponents::C_WidgetState &state,
+        IRMath::ivec2 pos,
+        IRMath::ivec2 size
+    ) {
+        fillOpaque(
+            pos,
+            size,
+            stateBackground(*m_theme, widget, state),
+            IRRender::kWidgetBackgroundDistance
+        );
+        border(
+            pos,
+            size,
+            stateBorder(*m_theme, widget, state),
+            IRRender::kWidgetBorderDistance,
+            m_theme->borderThickness_
+        );
+    }
+
+    // `WidgetText::queue` into this painter's commands; defined beside
+    // `TextRun` in widget_text_layout.hpp, the header every caller builds
+    // its run from.
+    void queue(const IRPrefab::WidgetText::TextRun &run, IRMath::Color color);
+
+    void flush() {
+        IRPrefab::GuiText::dispatchGuiText(m_commands);
+    }
+
+  private:
+    IRComponents::C_TriangleCanvasTextures *m_canvas = nullptr;
+    const WidgetTheme *m_theme = nullptr;
+    IRPrefab::Text::TextSpec m_themeText;
+    IRRender::RectFillScratch m_scratch;
+    std::vector<IRRender::GlyphDrawCommand> m_commands;
+};
+
+// The checkbox / radio indicator: a `boxSize` square at the widget's left
+// edge, vertically centred, in the standard frame, with an inset `fill`
+// square when `on`.
+inline void paintToggleBox(
+    GuiPainter &painter,
+    const IRComponents::C_Widget &widget,
+    const IRComponents::C_WidgetState &state,
+    IRMath::ivec2 pos,
+    int boxSize,
+    bool on,
+    IRMath::Color fill
+) {
+    const IRMath::ivec2 boxPos(pos.x, pos.y + (widget.size_.y - boxSize) / 2);
+    painter.frame(widget, state, boxPos, IRMath::ivec2(boxSize));
+    if (!on) {
+        return;
+    }
+    const int inset = painter.theme().borderThickness_ + 2;
+    painter.fillOpaque(
+        boxPos + IRMath::ivec2(inset),
+        IRMath::ivec2(boxSize - 2 * inset),
+        fill,
+        IRRender::kWidgetLabelDistance
+    );
 }
 
 } // namespace IRPrefab::Widget::detail

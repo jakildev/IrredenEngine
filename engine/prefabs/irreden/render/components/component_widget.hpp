@@ -4,6 +4,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
+#include <irreden/render/font_data.hpp>
 #include <irreden/render/trixel_font.hpp>
 
 #include <charconv>
@@ -134,6 +135,16 @@ struct C_WidgetState {
     SliderPressRegion sliderFirstClickRegion_ = SliderPressRegion::NONE;
 };
 
+// A widget's own font and pixel size. While the screen text route draws
+// natively its text takes this face over the theme's; kInvalidFontId follows
+// the theme, and so does a face with no strike at `sizePx_`. A builder
+// prepares the face (`IRPrefab::Text::prepareFace`); one set any other way
+// follows the theme until the next widget `beginTick` prepares it.
+struct WidgetFont {
+    IRRender::FontId font_ = IRRender::kInvalidFontId;
+    int sizePx_ = 12;
+};
+
 // PANEL — bounded rectangle container with an optional title bar.
 struct C_WidgetPanel {
     std::string title_; // empty = no title bar
@@ -148,6 +159,7 @@ struct C_WidgetLabel {
     std::string text_;
     IRMath::Color colorOverride_ = IRMath::Color{0, 0, 0, 0}; // alpha=0 means "use theme"
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE;
+    WidgetFont font_{};
 };
 
 // BUTTON — clickable rect with a label. The click signal lives on
@@ -156,6 +168,7 @@ struct C_WidgetLabel {
 struct C_WidgetButton {
     std::string label_;
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE;
+    WidgetFont font_{};
 };
 
 // SLIDER — horizontal numeric slider. minValue_ / maxValue_ define
@@ -172,6 +185,7 @@ struct C_WidgetSlider {
     IREntity::EntityId fieldId_ = IREntity::kNullEntity;
     // The label row is one line of this size; label and value readout share it.
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE;
+    WidgetFont font_{};
 };
 
 // CHECKBOX — toggle. checked_ flips on click-release inside the
@@ -180,6 +194,7 @@ struct C_WidgetCheckbox {
     std::string label_;
     bool checked_ = false;
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE;
+    WidgetFont font_{};
 };
 
 // LIST — vertical selectable item list that scrolls by whole rows.
@@ -193,6 +208,7 @@ struct C_WidgetList {
     int itemHeight_ = 18;
     // Row text; row geometry stays itemHeight_.
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE;
+    WidgetFont font_{};
 
     /// Passive position thumb, in GUI-canvas trixels below the widget's top
     /// edge. `height_` is zero when every item fits the view.
@@ -313,6 +329,7 @@ struct C_WidgetDropdown {
     int itemHeight_ = 18;
     // Header and item text; row geometry stays itemHeight_.
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE;
+    WidgetFont font_{};
     // Most rows the open strip asks for; 0 = `kDropdownMaxVisibleRows`. The
     // canvas can grant fewer (`stripLayout`).
     int visibleRows_ = 0;
@@ -563,6 +580,7 @@ struct C_WidgetNumberField {
     float maxValue_ = 1.0f;
     float step_ = 0.0f;
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE;
+    WidgetFont font_{};
     std::string editBuffer_;
     bool editing_ = false;
 

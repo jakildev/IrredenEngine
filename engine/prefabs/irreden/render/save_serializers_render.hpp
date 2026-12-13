@@ -35,6 +35,7 @@
 #include <irreden/asset/math_binary_io.hpp>
 
 #include <irreden/ir_profile.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <cstdint>
 #include <string>
@@ -143,9 +144,12 @@ static_assert(sizeof(WidgetStateV1) == 8);
 // An enum whose enumerators run 0..`last` is one byte on disk. Its `int`
 // underlying type admits values no enumerator names, so `read` rejects them:
 // the text draws index the glyph sets and alignment offsets by these values.
-template <typename E> bool enumInRange(E value, E last) {
-    const int raw = static_cast<int>(value);
+template <typename E> bool enumRawInRange(int raw, E last) {
     return raw >= 0 && raw <= static_cast<int>(last);
+}
+
+template <typename E> bool enumInRange(E value, E last) {
+    return enumRawInRange(static_cast<int>(value), last);
 }
 
 template <typename E>
@@ -165,15 +169,96 @@ IRAsset::BinaryStatus readEnumByte(IRAsset::BinaryReader &r, E last, const char 
     if (!raw.ok()) {
         return raw.status_;
     }
-    const E value = static_cast<E>(raw.value_);
-    if (!enumInRange(value, last)) {
+    if (!enumRawInRange(raw.value_, last)) {
         return IRAsset::BinaryStatus::error(
             IRAsset::BinaryIOError::UnknownTag,
             std::string(field) + " " + std::to_string(raw.value_) + " is outside [0, " +
                 std::to_string(static_cast<int>(last)) + "]"
         );
     }
-    out = value;
+    out = static_cast<E>(raw.value_);
+    return IRAsset::BinaryStatus::success();
+}
+
+template <typename E>
+void writeEnumI32(IRAsset::BinaryWriter &w, E value, E last, const char *field) {
+    IR_ASSERT(
+        enumInRange(value, last),
+        "{}: saving {}, which read will reject",
+        field,
+        static_cast<int>(value)
+    );
+    w.writeI32(static_cast<std::int32_t>(value));
+}
+
+template <typename E>
+IRAsset::BinaryStatus readEnumI32(IRAsset::BinaryReader &r, E last, const char *field, E &out) {
+    IRAsset::Result<std::int32_t> raw = r.readI32();
+    if (!raw.ok()) {
+        return raw.status_;
+    }
+    if (!enumRawInRange(raw.value_, last)) {
+        return IRAsset::BinaryStatus::error(
+            IRAsset::BinaryIOError::UnknownTag,
+            std::string(field) + " " + std::to_string(raw.value_) + " is outside [0, " +
+                std::to_string(static_cast<int>(last)) + "]"
+        );
+    }
+    out = static_cast<E>(raw.value_);
+    return IRAsset::BinaryStatus::success();
+}
+
+struct RangedValueValidationMessages {
+    const char *minNotFinite_;
+    const char *maxNotFinite_;
+    const char *rangeNotOrdered_;
+    const char *stepNotFinite_;
+    const char *stepOutsidePolicy_;
+    const char *valueNotFinite_;
+    const char *valueOutsideRange_;
+    const char *defaultNotFinite_;
+    const char *defaultOutsideRange_;
+};
+
+inline IRAsset::BinaryStatus validateRangedValue(
+    float minValue,
+    float maxValue,
+    float value,
+    float defaultValue,
+    float step,
+    bool requiresPositiveStep,
+    const RangedValueValidationMessages &messages
+) {
+    const auto error = [](const char *message) {
+        return IRAsset::BinaryStatus::error(IRAsset::BinaryIOError::UnknownTag, message);
+    };
+    if (!IRMath::isFinite(minValue)) {
+        return error(messages.minNotFinite_);
+    }
+    if (!IRMath::isFinite(maxValue)) {
+        return error(messages.maxNotFinite_);
+    }
+    if (!(minValue < maxValue)) {
+        return error(messages.rangeNotOrdered_);
+    }
+    if (!IRMath::isFinite(value)) {
+        return error(messages.valueNotFinite_);
+    }
+    if (value < minValue || value > maxValue) {
+        return error(messages.valueOutsideRange_);
+    }
+    if (!IRMath::isFinite(defaultValue)) {
+        return error(messages.defaultNotFinite_);
+    }
+    if (defaultValue < minValue || defaultValue > maxValue) {
+        return error(messages.defaultOutsideRange_);
+    }
+    if (!IRMath::isFinite(step)) {
+        return error(messages.stepNotFinite_);
+    }
+    if (requiresPositiveStep ? !(step > 0.0f) : step < 0.0f) {
+        return error(messages.stepOutsidePolicy_);
+    }
     return IRAsset::BinaryStatus::success();
 }
 
@@ -200,9 +285,44 @@ IRAsset::Result<C> readWithTextSize(IRAsset::BinaryReader &r, const char *field)
     return value;
 }
 
+// A widget's own font follows its record: the handle as `C_TextStyle` keeps
+// one, then a pixel size above zero.
+inline void
+writeWidgetFont(IRAsset::BinaryWriter &w, const IRComponents::WidgetFont &font, const char *field) {
+    IR_ASSERT(
+        font.sizePx_ > 0,
+        "{}: saving pixel size {}, which read will reject",
+        field,
+        font.sizePx_
+    );
+    w.writeU32(font.font_);
+    w.writeI32(font.sizePx_);
+}
+
+template <typename C, typename ReadPrevious>
+IRAsset::Result<C>
+readWithWidgetFont(IRAsset::BinaryReader &r, ReadPrevious readPrevious, const char *field) {
+    using Res = IRAsset::Result<C>;
+    Res value = readPrevious(r);
+    if (!value.ok()) {
+        return value;
+    }
+    IRComponents::WidgetFont &font = value.value_.font_;
+    IR_SAVE_READ(font.font_, r.readU32());
+    IR_SAVE_READ(font.sizePx_, r.readI32());
+    if (font.sizePx_ <= 0) {
+        return Res::error(
+            IRAsset::BinaryIOError::UnknownTag,
+            std::string(field) + " pixel size must be positive"
+        );
+    }
+    return value;
+}
+
+// Versions 1 and 2 of a text-bearing widget whose version 3 added its font.
 template <typename C> struct TextSizedWidgetMigration {
     static std::vector<std::pair<std::uint32_t, ColumnMigratorFn<C>>> migrators() {
-        return {{1u, SaveSerialize<C>::readV1}};
+        return {{1u, SaveSerialize<C>::readV1}, {2u, SaveSerialize<C>::readV2}};
     }
 };
 
@@ -557,7 +677,12 @@ template <> struct SaveSerialize<IRComponents::C_SpriteAnimation> {
         w.writeI32(value.animationIndex_);
         w.writeI32(value.frameIndex_);
         w.writeF32(value.elapsedInFrame_);
-        w.writeI32(static_cast<std::int32_t>(value.loopMode_));
+        detail::writeEnumI32(
+            w,
+            value.loopMode_,
+            IRComponents::SpriteLoopMode::PING_PONG,
+            "C_SpriteAnimation loop mode"
+        );
         w.writeF32(value.speed_);
         w.writeI32(value.pingPongDirection_);
         w.writeU8(value.terminated_ ? 1 : 0);
@@ -577,9 +702,14 @@ template <> struct SaveSerialize<IRComponents::C_SpriteAnimation> {
         IR_SAVE_READ(value.frameIndex_, r.readI32());
         IR_SAVE_READ(value.elapsedInFrame_, r.readF32());
 
-        std::int32_t loopMode = 0;
-        IR_SAVE_READ(loopMode, r.readI32());
-        value.loopMode_ = static_cast<IRComponents::SpriteLoopMode>(loopMode);
+        IR_SAVE_READ_STATUS(
+            detail::readEnumI32(
+                r,
+                IRComponents::SpriteLoopMode::PING_PONG,
+                "C_SpriteAnimation loop mode",
+                value.loopMode_
+            )
+        );
 
         IR_SAVE_READ(value.speed_, r.readF32());
         IR_SAVE_READ(value.pingPongDirection_, r.readI32());
@@ -709,7 +839,12 @@ template <> struct SaveSerialize<IRComponents::C_TrianglesOnlySet> {
 template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
     static void
     write(IRAsset::BinaryWriter &w, const IRComponents::C_TriangleCanvasBackground &value) {
-        w.writeI32(static_cast<std::int32_t>(value.m_type));
+        detail::writeEnumI32(
+            w,
+            value.m_type,
+            IRComponents::BackgroundTypes::kPulsePattern,
+            "C_TriangleCanvasBackground type"
+        );
         IRMath::BinaryIO::writeIVec2(w, value.m_size);
         detail::writeTrivialVector(w, value.m_colors);
         w.writeF32(value.m_pulseSpeed);
@@ -740,13 +875,20 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
     read(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_TriangleCanvasBackground>;
 
-        std::int32_t type = 0;
+        IRComponents::BackgroundTypes type{};
         IRMath::ivec2 size{0, 0};
         std::vector<IRMath::Color> colors;
         float pulseSpeed = 1.0f;
         std::int32_t patternScale = 10;
 
-        IR_SAVE_READ(type, r.readI32());
+        IR_SAVE_READ_STATUS(
+            detail::readEnumI32(
+                r,
+                IRComponents::BackgroundTypes::kPulsePattern,
+                "C_TriangleCanvasBackground type",
+                type
+            )
+        );
         IR_SAVE_READ(size, IRMath::BinaryIO::readIVec2(r));
         IR_SAVE_READ_STATUS(detail::readTrivialVector(r, colors));
         IR_SAVE_READ(pulseSpeed, r.readF32());
@@ -754,13 +896,8 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
 
         // Through the constructor so both per-frame caches come back sized
         // for `size` by the code that owns that relationship.
-        IRComponents::C_TriangleCanvasBackground value{
-            static_cast<IRComponents::BackgroundTypes>(type),
-            colors,
-            size,
-            pulseSpeed,
-            patternScale
-        };
+        IRComponents::C_TriangleCanvasBackground
+            value{type, colors, size, pulseSpeed, patternScale};
 
         IR_SAVE_READ(value.m_pulsePhase, r.readF32());
         IR_SAVE_READ(value.m_patternZoomMultiplier, r.readF32());
@@ -790,50 +927,54 @@ template <> struct SaveSerialize<IRComponents::C_TriangleCanvasBackground> {
         w.writeF32(motion.periodSeconds_);
         IRMath::BinaryIO::writeVec2(w, motion.startDirection_);
         IRMath::BinaryIO::writeVec2(w, motion.endDirection_);
-        w.writeI32(static_cast<std::int32_t>(motion.forwardEasing_));
-        w.writeI32(static_cast<std::int32_t>(motion.backwardEasing_));
+        detail::writeEnumI32(
+            w,
+            motion.forwardEasing_,
+            IRMath::kBounceEaseInOut,
+            "C_TriangleCanvasBackground forward easing"
+        );
+        detail::writeEnumI32(
+            w,
+            motion.backwardEasing_,
+            IRMath::kBounceEaseInOut,
+            "C_TriangleCanvasBackground backward easing"
+        );
     }
 
     // Reports a bare status rather than a Result so the caller can use the
     // same IR_SAVE_READ_STATUS bail-out the container helpers use.
     static IRAsset::BinaryStatus
     readDirectionMotion(IRAsset::BinaryReader &r, DirectionMotion &motion) {
-        IRAsset::Result<std::uint8_t> enabled = r.readU8();
-        if (!enabled.ok()) {
-            return enabled.status_;
+        IRAsset::Result<DirectionMotion> parsed = [&]() {
+            using Res = IRAsset::Result<DirectionMotion>;
+            DirectionMotion value{};
+            IR_SAVE_READ_BOOL(value.enabled_, r.readU8());
+            IR_SAVE_READ(value.timeSeconds_, r.readF32());
+            IR_SAVE_READ(value.periodSeconds_, r.readF32());
+            IR_SAVE_READ(value.startDirection_, IRMath::BinaryIO::readVec2(r));
+            IR_SAVE_READ(value.endDirection_, IRMath::BinaryIO::readVec2(r));
+            IR_SAVE_READ_STATUS(
+                detail::readEnumI32(
+                    r,
+                    IRMath::kBounceEaseInOut,
+                    "C_TriangleCanvasBackground forward easing",
+                    value.forwardEasing_
+                )
+            );
+            IR_SAVE_READ_STATUS(
+                detail::readEnumI32(
+                    r,
+                    IRMath::kBounceEaseInOut,
+                    "C_TriangleCanvasBackground backward easing",
+                    value.backwardEasing_
+                )
+            );
+            return Res::success(std::move(value));
+        }();
+        if (!parsed.ok()) {
+            return parsed.status_;
         }
-        IRAsset::Result<float> timeSeconds = r.readF32();
-        if (!timeSeconds.ok()) {
-            return timeSeconds.status_;
-        }
-        IRAsset::Result<float> periodSeconds = r.readF32();
-        if (!periodSeconds.ok()) {
-            return periodSeconds.status_;
-        }
-        IRAsset::Result<IRMath::vec2> startDirection = IRMath::BinaryIO::readVec2(r);
-        if (!startDirection.ok()) {
-            return startDirection.status_;
-        }
-        IRAsset::Result<IRMath::vec2> endDirection = IRMath::BinaryIO::readVec2(r);
-        if (!endDirection.ok()) {
-            return endDirection.status_;
-        }
-        IRAsset::Result<std::int32_t> forwardEasing = r.readI32();
-        if (!forwardEasing.ok()) {
-            return forwardEasing.status_;
-        }
-        IRAsset::Result<std::int32_t> backwardEasing = r.readI32();
-        if (!backwardEasing.ok()) {
-            return backwardEasing.status_;
-        }
-
-        motion.enabled_ = enabled.value_ != 0;
-        motion.timeSeconds_ = timeSeconds.value_;
-        motion.periodSeconds_ = periodSeconds.value_;
-        motion.startDirection_ = startDirection.value_;
-        motion.endDirection_ = endDirection.value_;
-        motion.forwardEasing_ = static_cast<IREasingFunctions>(forwardEasing.value_);
-        motion.backwardEasing_ = static_cast<IREasingFunctions>(backwardEasing.value_);
+        motion = std::move(parsed.value_);
         return IRAsset::BinaryStatus::success();
     }
 };
@@ -1012,9 +1153,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetLabel> {
         w.writeString(value.text_);
         w.writeU32(value.colorOverride_.toPackedRGBA());
         detail::writeTextSize(w, value.textSize_, "C_WidgetLabel text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetLabel font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetLabel> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetLabel>(
+            r,
+            &readV2,
+            "C_WidgetLabel font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetLabel> readV2(IRAsset::BinaryReader &r) {
         return detail::readWithTextSize<IRComponents::C_WidgetLabel>(r, "C_WidgetLabel text size");
     }
 
@@ -1033,9 +1184,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetButton> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_WidgetButton &value) {
         w.writeString(value.label_);
         detail::writeTextSize(w, value.textSize_, "C_WidgetButton text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetButton font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetButton> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetButton>(
+            r,
+            &readV2,
+            "C_WidgetButton font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetButton> readV2(IRAsset::BinaryReader &r) {
         return detail::readWithTextSize<IRComponents::C_WidgetButton>(
             r,
             "C_WidgetButton text size"
@@ -1052,23 +1213,8 @@ template <> struct SaveSerialize<IRComponents::C_WidgetButton> {
 
 template <> struct SaveSerialize<IRComponents::C_WidgetSlider> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_WidgetSlider &value) {
-        IR_ASSERT(IRMath::isFinite(value.minValue_), "C_WidgetSlider min must be finite");
-        IR_ASSERT(IRMath::isFinite(value.maxValue_), "C_WidgetSlider max must be finite");
-        IR_ASSERT(value.minValue_ < value.maxValue_, "C_WidgetSlider range must be ordered");
-        IR_ASSERT(
-            IRMath::isFinite(value.currentValue_) && value.currentValue_ >= value.minValue_ &&
-                value.currentValue_ <= value.maxValue_,
-            "C_WidgetSlider current value must be finite and inside its range"
-        );
-        IR_ASSERT(
-            IRMath::isFinite(value.defaultValue_) && value.defaultValue_ >= value.minValue_ &&
-                value.defaultValue_ <= value.maxValue_,
-            "C_WidgetSlider default value must be finite and inside its range"
-        );
-        IR_ASSERT(
-            IRMath::isFinite(value.step_) && value.step_ > 0.0f,
-            "C_WidgetSlider step must be finite and above zero"
-        );
+        const IRAsset::BinaryStatus status = validate(value);
+        IR_ASSERT(status.ok(), "{}", status.message_);
         w.writeString(value.label_);
         w.writeF32(value.minValue_);
         w.writeF32(value.maxValue_);
@@ -1077,9 +1223,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetSlider> {
         w.writeF32(value.step_);
         w.writeU64(static_cast<std::uint64_t>(value.fieldId_));
         detail::writeTextSize(w, value.textSize_, "C_WidgetSlider text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetSlider font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetSlider> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetSlider>(
+            r,
+            &readV3,
+            "C_WidgetSlider font"
+        );
+    }
+
+    // Frozen at the version-3 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetSlider> readV3(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_WidgetSlider>;
         IRComponents::C_WidgetSlider value{};
         IR_SAVE_READ(value.label_, r.readString());
@@ -1123,34 +1279,31 @@ template <> struct SaveSerialize<IRComponents::C_WidgetSlider> {
     }
 
     static IRAsset::BinaryStatus validate(const IRComponents::C_WidgetSlider &value) {
-        if (!IRMath::isFinite(value.minValue_) || !IRMath::isFinite(value.maxValue_) ||
-            !(value.minValue_ < value.maxValue_)) {
-            return IRAsset::BinaryStatus::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetSlider range must be finite and ordered"
-            );
-        }
-        if (!IRMath::isFinite(value.currentValue_) || value.currentValue_ < value.minValue_ ||
-            value.currentValue_ > value.maxValue_) {
-            return IRAsset::BinaryStatus::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetSlider current value must be finite and inside its range"
-            );
-        }
-        if (!IRMath::isFinite(value.defaultValue_) || value.defaultValue_ < value.minValue_ ||
-            value.defaultValue_ > value.maxValue_) {
-            return IRAsset::BinaryStatus::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetSlider default value must be finite and inside its range"
-            );
-        }
-        if (!IRMath::isFinite(value.step_) || !(value.step_ > 0.0f)) {
-            return IRAsset::BinaryStatus::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetSlider step must be finite and above zero"
-            );
-        }
-        return IRAsset::BinaryStatus::success();
+        static constexpr char kRangeError[] = "C_WidgetSlider range must be finite and ordered";
+        static constexpr char kCurrentValueError[] =
+            "C_WidgetSlider current value must be finite and inside its range";
+        static constexpr char kDefaultValueError[] =
+            "C_WidgetSlider default value must be finite and inside its range";
+        static constexpr char kStepError[] = "C_WidgetSlider step must be finite and above zero";
+        return detail::validateRangedValue(
+            value.minValue_,
+            value.maxValue_,
+            value.currentValue_,
+            value.defaultValue_,
+            value.step_,
+            true,
+            {
+                kRangeError,
+                kRangeError,
+                kRangeError,
+                kStepError,
+                kStepError,
+                kCurrentValueError,
+                kCurrentValueError,
+                kDefaultValueError,
+                kDefaultValueError,
+            }
+        );
     }
 };
 
@@ -1159,9 +1312,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetCheckbox> {
         w.writeString(value.label_);
         w.writeU8(value.checked_ ? 1 : 0);
         detail::writeTextSize(w, value.textSize_, "C_WidgetCheckbox text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetCheckbox font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetCheckbox> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetCheckbox>(
+            r,
+            &readV2,
+            "C_WidgetCheckbox font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetCheckbox> readV2(IRAsset::BinaryReader &r) {
         return detail::readWithTextSize<IRComponents::C_WidgetCheckbox>(
             r,
             "C_WidgetCheckbox text size"
@@ -1184,9 +1347,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetList> {
         w.writeI32(value.scrollOffset_);
         w.writeI32(value.itemHeight_);
         detail::writeTextSize(w, value.textSize_, "C_WidgetList text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetList font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetList> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetList>(
+            r,
+            &readV2,
+            "C_WidgetList font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetList> readV2(IRAsset::BinaryReader &r) {
         return detail::readWithTextSize<IRComponents::C_WidgetList>(r, "C_WidgetList text size");
     }
 
@@ -1209,9 +1382,19 @@ template <> struct SaveSerialize<IRComponents::C_WidgetDropdown> {
         w.writeI32(value.itemHeight_);
         detail::writeTextSize(w, value.textSize_, "C_WidgetDropdown text size");
         w.writeI32(value.visibleRows_);
+        detail::writeWidgetFont(w, value.font_, "C_WidgetDropdown font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetDropdown> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetDropdown>(
+            r,
+            &readV3,
+            "C_WidgetDropdown font"
+        );
+    }
+
+    // Frozen at the version-3 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetDropdown> readV3(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_WidgetDropdown>;
         Res value = readV2(r);
         if (!value.ok()) {
@@ -1252,6 +1435,7 @@ template <> struct SaveMigration<IRComponents::C_WidgetSlider> {
         return {
             {1u, SaveSerialize<IRComponents::C_WidgetSlider>::readV1},
             {2u, SaveSerialize<IRComponents::C_WidgetSlider>::readV2},
+            {3u, SaveSerialize<IRComponents::C_WidgetSlider>::readV3},
         };
     }
 };
@@ -1264,6 +1448,7 @@ template <> struct SaveMigration<IRComponents::C_WidgetDropdown> {
         return {
             {1u, SaveSerialize<IRComponents::C_WidgetDropdown>::readV1},
             {2u, SaveSerialize<IRComponents::C_WidgetDropdown>::readV2},
+            {3u, SaveSerialize<IRComponents::C_WidgetDropdown>::readV3},
         };
     }
 };
@@ -1309,33 +1494,27 @@ template <> struct SaveSerialize<IRComponents::C_WidgetTextInput> {
 
 template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_WidgetNumberField &value) {
-        IR_ASSERT(IRMath::isFinite(value.value_), "C_WidgetNumberField value must be finite");
-        IR_ASSERT(IRMath::isFinite(value.minValue_), "C_WidgetNumberField min must be finite");
-        IR_ASSERT(IRMath::isFinite(value.maxValue_), "C_WidgetNumberField max must be finite");
-        IR_ASSERT(IRMath::isFinite(value.step_), "C_WidgetNumberField step must be finite");
-        IR_ASSERT(
-            IRMath::isFinite(value.defaultValue_),
-            "C_WidgetNumberField default must be finite"
-        );
-        IR_ASSERT(value.minValue_ < value.maxValue_, "C_WidgetNumberField range must be ordered");
-        IR_ASSERT(value.step_ >= 0.0f, "C_WidgetNumberField step must not be negative");
-        IR_ASSERT(
-            value.value_ >= value.minValue_ && value.value_ <= value.maxValue_,
-            "C_WidgetNumberField value must be inside its range"
-        );
-        IR_ASSERT(
-            value.defaultValue_ >= value.minValue_ && value.defaultValue_ <= value.maxValue_,
-            "C_WidgetNumberField default must be inside its range"
-        );
+        const IRAsset::BinaryStatus status = validate(value);
+        IR_ASSERT(status.ok(), "{}", status.message_);
         w.writeF32(value.value_);
         w.writeF32(value.minValue_);
         w.writeF32(value.maxValue_);
         w.writeF32(value.step_);
         w.writeF32(value.defaultValue_);
         detail::writeTextSize(w, value.textSize_, "C_WidgetNumberField text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetNumberField font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetNumberField> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetNumberField>(
+            r,
+            &readV2,
+            "C_WidgetNumberField font"
+        );
+    }
+
+    // Frozen at the version-2 layout: the migration reads old rows through it.
+    static IRAsset::Result<IRComponents::C_WidgetNumberField> readV2(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_WidgetNumberField>;
         IRComponents::C_WidgetNumberField value{};
         IR_SAVE_READ(value.value_, r.readF32());
@@ -1346,60 +1525,7 @@ template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
         IR_SAVE_READ_STATUS(
             detail::readTextSize(r, "C_WidgetNumberField text size", value.textSize_)
         );
-        if (!IRMath::isFinite(value.minValue_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField min must be finite"
-            );
-        }
-        if (!IRMath::isFinite(value.maxValue_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField max must be finite"
-            );
-        }
-        if (!(value.minValue_ < value.maxValue_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField min must be below max"
-            );
-        }
-        if (!IRMath::isFinite(value.step_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField step must be finite"
-            );
-        }
-        if (value.step_ < 0.0f) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField step must be non-negative"
-            );
-        }
-        if (!IRMath::isFinite(value.value_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField value must be finite"
-            );
-        }
-        if (value.value_ < value.minValue_ || value.value_ > value.maxValue_) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField value must be inside its range"
-            );
-        }
-        if (!IRMath::isFinite(value.defaultValue_)) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField default must be finite"
-            );
-        }
-        if (value.defaultValue_ < value.minValue_ || value.defaultValue_ > value.maxValue_) {
-            return Res::error(
-                IRAsset::BinaryIOError::UnknownTag,
-                "C_WidgetNumberField default must be inside its range"
-            );
-        }
+        IR_SAVE_READ_STATUS(validate(value));
         value.editBuffer_.clear();
         value.editing_ = false;
         return Res::success(std::move(value));
@@ -1416,10 +1542,8 @@ template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
         IR_SAVE_READ_STATUS(
             detail::readTextSize(r, "C_WidgetNumberField text size", value.textSize_)
         );
-        if (!IRMath::isFinite(value.minValue_) || !IRMath::isFinite(value.maxValue_) ||
-            !(value.minValue_ < value.maxValue_) || !IRMath::isFinite(value.step_) ||
-            value.step_ < 0.0f || !IRMath::isFinite(value.value_) ||
-            value.value_ < value.minValue_ || value.value_ > value.maxValue_) {
+        const IRAsset::BinaryStatus status = validate(value);
+        if (!status.ok()) {
             return Res::error(
                 IRAsset::BinaryIOError::UnknownTag,
                 "C_WidgetNumberField version 1 values are invalid"
@@ -1429,13 +1553,39 @@ template <> struct SaveSerialize<IRComponents::C_WidgetNumberField> {
         value.editing_ = false;
         return Res::success(std::move(value));
     }
+
+  private:
+    static IRAsset::BinaryStatus validate(const IRComponents::C_WidgetNumberField &value) {
+        return detail::validateRangedValue(
+            value.minValue_,
+            value.maxValue_,
+            value.value_,
+            value.defaultValue_,
+            value.step_,
+            false,
+            {
+                "C_WidgetNumberField min must be finite",
+                "C_WidgetNumberField max must be finite",
+                "C_WidgetNumberField min must be below max",
+                "C_WidgetNumberField step must be finite",
+                "C_WidgetNumberField step must be non-negative",
+                "C_WidgetNumberField value must be finite",
+                "C_WidgetNumberField value must be inside its range",
+                "C_WidgetNumberField default must be finite",
+                "C_WidgetNumberField default must be inside its range",
+            }
+        );
+    }
 };
 
 template <> struct SaveMigration<IRComponents::C_WidgetNumberField> {
     static std::vector<
         std::pair<std::uint32_t, ColumnMigratorFn<IRComponents::C_WidgetNumberField>>>
     migrators() {
-        return {{1u, SaveSerialize<IRComponents::C_WidgetNumberField>::readV1}};
+        return {
+            {1u, SaveSerialize<IRComponents::C_WidgetNumberField>::readV1},
+            {2u, SaveSerialize<IRComponents::C_WidgetNumberField>::readV2},
+        };
     }
 };
 

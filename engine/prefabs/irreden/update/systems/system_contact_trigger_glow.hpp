@@ -2,6 +2,7 @@
 #define SYSTEM_CONTACT_TRIGGER_GLOW_H
 
 #include <irreden/ir_system.hpp>
+#include <irreden/math/easing_functions.hpp>
 
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_trigger_glow.hpp>

@@ -182,11 +182,9 @@ TEST(SystemConcurrencyValidator, RelationFormRejected) {
     // `getComponentOptional` on `EntityManager` inside the per-row
     // loop, which would race on the manager from worker threads.
     //
-    // The trait CANNOT see the second pack (`RelationComponents...`)
-    // because the two packs collide in a free-function template form
-    // (see the TODO at `InvocableWithOptionalRelations` in
-    // ir_system_types.hpp). createSystem folds the bit in via a
-    // constexpr lambda where both packs are in scope, so we exercise
+    // The trait cannot see the second pack (`RelationComponents...`), so
+    // createSystem folds the bit in via a constexpr lambda where both
+    // packs are in scope. We exercise
     // the validator's contract here by constructing the descriptor
     // directly — same shape as PerEntityIdFormAcceptedWithParallelSafe.
     SystemAccess access{};

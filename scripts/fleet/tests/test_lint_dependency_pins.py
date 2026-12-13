@@ -28,6 +28,7 @@ if SUBJECT.is_file():
     _spec.loader.exec_module(lint)
 
 PAGES_DIR = "docs/text/dependencies"
+MANIFEST = "cmake/ir_dependency_pins.cmake"
 
 TAG_DECL = """\
 include(FetchContent)
@@ -111,7 +112,52 @@ FIXTURE_DEPS = {
         "DEP_SCHED_REF",
     ),
 }
-VENDORED_FIXTURE = {"vendored.md": ("third_party/vendored/version.hpp", "VENDORED_VERSION")}
+DEP_MANIFEST_ROWS = {
+    "dep_tag": {
+        "IR_PIN_DEP_TAG_REPOSITORY": "https://example.invalid/dep_tag.git",
+        "IR_PIN_DEP_TAG_TAG": "v2.4.0",
+    },
+    "dep_hash": {
+        "IR_PIN_DEP_HASH_REPOSITORY": "https://example.invalid/dep_hash.git",
+        "IR_PIN_DEP_HASH_TAG": "0123456789abcdef0123456789abcdef01234567",
+    },
+    "dep_archive": {
+        "IR_PIN_DEP_ARCHIVE_URL": (
+            "https://example.invalid/dep_archive/archive/"
+            "89abcdef0123456789abcdef0123456789abcdef.tar.gz"
+        ),
+        "IR_PIN_DEP_ARCHIVE_URL_HASH": (
+            "SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ),
+    },
+    "dep_jit_src": {
+        "IR_PIN_DEP_JIT_REPOSITORY": "https://example.invalid/dep_jit.git",
+        "IR_PIN_DEP_JIT_TAG": "fedcba9876543210fedcba9876543210fedcba98",
+    },
+    "dep_sched_src": {
+        "IR_PIN_DEP_SCHED_REPOSITORY": "https://example.invalid/dep_sched.git",
+        "IR_PIN_DEP_SCHED_URL": (
+            "https://example.invalid/dep_sched/archive/"
+            "13579bdf13579bdf13579bdf13579bdf13579bdf.tar.gz"
+        ),
+        "IR_PIN_DEP_SCHED_URL_HASH": (
+            "SHA256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ),
+    },
+}
+VENDORED_ROWS = {
+    "IR_VENDORED_FIXTURE_SOURCE": "https://example.invalid/vendored",
+    "IR_VENDORED_FIXTURE_VERSION": "3.1.4",
+}
+VENDORED_FIXTURE = {
+    "FIXTURE": ("vendored.md", "third_party/vendored/version.hpp", "VENDORED_VERSION")
+}
+
+
+def manifestize(text, rows):
+    for variable, value in sorted(rows.items(), key=lambda item: len(item[1]), reverse=True):
+        text = text.replace(value, "${" + variable + "}")
+    return text
 
 
 def page_text(version):
@@ -149,14 +195,21 @@ class LintCase(unittest.TestCase):
     ):
         """Write a tree holding `deps`; `cmake` and `versions` replace single files after."""
         pages = {}
+        manifest_rows = {}
         for name in deps:
+            manifest_rows.update(DEP_MANIFEST_ROWS[name])
             files, page, version, _ = FIXTURE_DEPS[name]
             for rel, text in files.items():
-                self.write(rel, text)
+                self.write(rel, manifestize(text, DEP_MANIFEST_ROWS[name]))
             pages[page] = version
         if vendored:
             self.write("third_party/vendored/version.hpp", VENDORED_HEADER)
-            pages["vendored.md"] = "3.1.4 (`VENDORED_VERSION_*`)"
+            pages["vendored.md"] = "3.1.4"
+            manifest_rows.update(VENDORED_ROWS)
+        self.write(
+            MANIFEST,
+            "".join(f"set({name} {value})\n" for name, value in sorted(manifest_rows.items())),
+        )
         pages.update(versions or {})
         for page, version in pages.items():
             self.write(
@@ -234,13 +287,14 @@ class PassingControls(LintCase):
         self.assertIn("6 declaration(s) of 5 pinned dependency(ies) in 5 file(s), 6 page(s)", out)
 
     def test_pass_commented_out_moving_declaration_is_ignored(self):
-        self.build(
-            ["dep_tag"],
-            cmake={
-                "lib/tag/CMakeLists.txt": TAG_DECL
-                + "# FetchContent_Declare(dep_tag GIT_REPOSITORY x GIT_TAG master)\n",
-            },
+        self.build(["dep_tag"])
+        path = self.root / "lib/tag/CMakeLists.txt"
+        path.write_text(
+            path.read_text(encoding="utf-8")
+            + "# FetchContent_Declare(dep_tag GIT_REPOSITORY x GIT_TAG master)\n",
+            encoding="utf-8",
         )
+        self.stage()
         self.assert_clean()
 
     def test_pass_template_page_needs_no_readme_row(self):
@@ -250,6 +304,19 @@ class PassingControls(LintCase):
 
 
 class PinPolicy(LintCase):
+    def test_manifest_reassignment_scan_ignores_manifest_and_comments(self):
+        problems = []
+        lint.check_manifest_reassignments(
+            {
+                MANIFEST: "set(IR_PIN_DEP_TAG_TAG v2.4.0)\n",
+                "lib/tag/CMakeLists.txt": (
+                    "# unset(IR_PIN_DEP_TAG_TAG)\nset(OTHER_TAG ${IR_PIN_DEP_TAG_TAG})\n"
+                ),
+            },
+            problems,
+        )
+        self.assertEqual(problems, [])
+
     def test_fail_moving_git_tag(self):
         for branch in ("master", "main", "HEAD"):
             with self.subTest(branch=branch):
@@ -340,6 +407,82 @@ class PinPolicy(LintCase):
             "lib/tag/CMakeLists.txt:2", "dep_tag", "${SOME_REF}", "not its registered user override"
         )
 
+    def test_fail_variable_missing_from_manifest(self):
+        self.build(["dep_tag"])
+        path = self.root / "lib/tag/CMakeLists.txt"
+        path.write_text(path.read_text().replace("IR_PIN_DEP_TAG_TAG", "IR_PIN_DEP_TAG_TYPO"))
+        self.stage()
+        self.assert_finding("${IR_PIN_DEP_TAG_TYPO}", "does not set")
+
+    def test_fail_literal_pin_outside_manifest(self):
+        self.build(["dep_tag"])
+        path = self.root / "lib/tag/CMakeLists.txt"
+        path.write_text(
+            path.read_text().replace("${IR_PIN_DEP_TAG_TAG}", "v2.4.0"), encoding="utf-8"
+        )
+        self.stage()
+        self.assert_finding("lib/tag/CMakeLists.txt:5", "GIT_TAG must be a whole ${VAR}")
+
+    def test_fail_literal_override_default_outside_manifest(self):
+        self.build(["dep_jit_src"])
+        path = self.root / "lib/jit/resolve_ref.cmake"
+        path.write_text(
+            path.read_text().replace(
+                "${IR_PIN_DEP_JIT_TAG}", "fedcba9876543210fedcba9876543210fedcba98"
+            ),
+            encoding="utf-8",
+        )
+        self.stage()
+        self.assert_finding(
+            "lib/jit/resolve_ref.cmake (set _dep_jit_tag)",
+            "literal override default must live in",
+        )
+
+    def test_fail_manifest_variable_reassignment(self):
+        cases = {
+            "set": "set(IR_PIN_DEP_TAG_TAG master)",
+            "cache": 'set(IR_PIN_DEP_TAG_TAG master CACHE STRING "override")',
+            "parent_scope": "set(IR_PIN_DEP_TAG_TAG master PARENT_SCOPE)",
+            "unset": "unset(IR_PIN_DEP_TAG_TAG)",
+            "unset_cache": "unset(IR_PIN_DEP_TAG_TAG CACHE)",
+        }
+        for name, assignment in cases.items():
+            with self.subTest(name=name):
+                self.build(["dep_tag"])
+                path = self.root / "lib/tag/CMakeLists.txt"
+                path.write_text(path.read_text() + assignment + "\n", encoding="utf-8")
+                self.stage()
+                self.assert_finding(
+                    "IR_PIN_DEP_TAG_TAG", "manifest variables cannot be reassigned outside"
+                )
+
+    def test_fail_every_pin_field_value_with_its_own_line(self):
+        self.build(["dep_archive"])
+        path = self.root / "cmake/fetch_archive.cmake"
+        path.write_text(
+            path.read_text().replace(
+                "    URL ${IR_PIN_DEP_ARCHIVE_URL}\n",
+                "    URL ${IR_PIN_DEP_ARCHIVE_URL}\n    https://example.invalid/mirror.tar.gz\n",
+            ),
+            encoding="utf-8",
+        )
+        self.stage()
+        self.assert_finding("cmake/fetch_archive.cmake:4", "URL must be a whole ${VAR}")
+
+    def test_fail_unread_manifest_pin(self):
+        self.build(["dep_tag"])
+        with (self.root / MANIFEST).open("a", encoding="utf-8") as manifest:
+            manifest.write("set(IR_PIN_UNUSED v9.9.9)\n")
+        self.stage()
+        self.assert_finding("IR_PIN_UNUSED", "not read by a declaration")
+
+    def test_fail_non_data_manifest_line(self):
+        self.build(["dep_tag"])
+        with (self.root / MANIFEST).open("a", encoding="utf-8") as manifest:
+            manifest.write("if(WIN32)\n")
+        self.stage()
+        self.assert_finding(MANIFEST, "expected one literal set() or a comment")
+
     def test_fail_override_whose_literal_default_moves(self):
         self.build(
             ["dep_jit_src"],
@@ -427,7 +570,7 @@ class Documentation(LintCase):
 
     def test_fail_vendored_version_mismatch(self):
         self.build(["dep_tag"], vendored=True, versions={"vendored.md": "3.1.3"})
-        self.assert_finding(f"{PAGES_DIR}/vendored.md", "3.1.4", "third_party/vendored/version.hpp")
+        self.assert_finding(f"{PAGES_DIR}/vendored.md", "3.1.4", "IR_VENDORED_FIXTURE_VERSION")
 
     def test_fail_missing_readme_link(self):
         self.build(["dep_tag", "dep_hash"], readme_pages=["dep_tag.md"])

@@ -17,10 +17,8 @@
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 
 namespace {
 
@@ -41,13 +39,8 @@ void initSystems() {
     );
 
     auto renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-         IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-         IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-         IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>()}
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 

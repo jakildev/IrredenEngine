@@ -20,10 +20,10 @@
 #
 # Flags (before the resource verb):
 #   --nonblock        fail fast if any required lock is contended
-#   --timeout SECS    wait at most SECS for each lock (default: the
-#                     IR_QUEUE_TIMEOUT → host.toml → concurrency.toml bound,
-#                     600). A gpu/perf wait parked behind a benchmark quiet
-#                     window counts against it; a cpu-slot wait does not.
+#   --timeout SECS    wait at most SECS of eligible contention for each lock
+#                     (default: IR_QUEUE_TIMEOUT → host.toml →
+#                     concurrency.toml, 600). Time parked behind a benchmark
+#                     quiet window does not consume this bound.
 #
 # Reservation semantics — "acquire-late, release-early":
 #   Hold a lock for the operation that needs it and nothing more. The script
@@ -193,15 +193,11 @@ case "$verb" in
         fi
         # The canonical heavy-measurement lock. cpu = budget-1 leaves one
         # core for the OS / shell / responsiveness so a runaway worker
-        # doesn't lock up the whole box. The order matters: take cpu first
-        # (most contended), then gpu, then perf — releases happen in
-        # reverse via the trap.
+        # doesn't lock up the whole box.
         budget="$(ir_cpu_budget)"
         cpu_take=$(( budget - 1 ))
         (( cpu_take < 1 )) && cpu_take=1
         ir_acquire_cpu "$cpu_take" ${acquire_args[@]+"${acquire_args[@]}"}
-        ir_acquire_exclusive lock gpu ${acquire_args[@]+"${acquire_args[@]}"}
-        ir_acquire_exclusive lock perf ${acquire_args[@]+"${acquire_args[@]}"}
         if [[ -n "$quiet_record" && "$quiet_record" != "disabled" ]]; then
             set +e
             python3 "$IR_QUIET_HELPER" barrier "$quiet_record"
@@ -220,6 +216,8 @@ case "$verb" in
                 [[ -n "${IR_QUIET_REPORT_FILE:-}" ]] && printf 'UNGUARDED\n' > "$IR_QUIET_REPORT_FILE"
             fi
         fi
+        ir_acquire_exclusive lock gpu ${acquire_args[@]+"${acquire_args[@]}"}
+        ir_acquire_exclusive lock perf ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     *)
         echo "ir-acquire: unknown verb '$verb' (cpu|gpu|perf|benchmark|--info)" >&2
