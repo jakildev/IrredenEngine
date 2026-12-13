@@ -157,10 +157,10 @@ inline void bindRegisterPipelineAndSystemId(LuaScript &script) {
     //     local anchor = IRSystem.findSystem(IRSystem.SystemName.WIDGET_RENDER_DROPDOWN)
     //     IRSystem.insertSystemBefore(IRTime.RENDER, luaSysId, anchor)
     lua["IRSystem"]["findSystem"] = [](sol::object name) -> sol::optional<lua_Integer> {
-        const auto systemName = enumFromLuaExclusive<IRSystem::SystemName>(
+        const auto systemName = enumFromLua<IRSystem::SystemName>(
             name,
             IRSystem::NULL_SYSTEM,
-            IRSystem::SYSTEM_NAME_COUNT
+            static_cast<IRSystem::SystemName>(IRSystem::SYSTEM_NAME_COUNT - 1)
         );
         if (!systemName && name.get_type() != sol::type::number) {
             throw sol::error{

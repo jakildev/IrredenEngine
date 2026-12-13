@@ -464,7 +464,7 @@ The system name is a midi-origin artifact; the implementation is
 fully generic. Worth renaming for clarity and to make the Lua spelling
 descriptive (`IRSystem.SystemName.COLLISION_AABB_ISO3D` reads better
 than the current name), but it's a cross-cutting rename that touches
-the enum entry, the IR_BIND_SYS line, the system definition, every
+the `IR_SYSTEM_NAMES` entry, the system definition, every
 demo that registers it, and (if any) creation Lua files. Separate
 task.
 

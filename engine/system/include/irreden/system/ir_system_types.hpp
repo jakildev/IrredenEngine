@@ -76,6 +76,7 @@ enum SystemEvent {
     STOP,
 };
 
+// Add every production SystemName here so the C++ enum and Lua bindings stay aligned.
 #define IR_SYSTEM_NAMES(X)                                                                         \
     X(NULL_SYSTEM)                                                                                 \
     X(EXAMPLE)                                                                                     \

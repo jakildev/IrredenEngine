@@ -82,10 +82,10 @@ target — every engine arg goes through `IRArgs`.
 ## `SystemName` enum is authoritative
 
 Every prefab system that uses the `System<NAME>::create()` template pattern
-must have its `NAME` added to the `SystemName` enum in
+must have its `NAME` added to `IR_SYSTEM_NAMES` in
 `engine/system/include/irreden/system/ir_system_types.hpp`. If you add a new prefab
 system under `engine/prefabs/**/systems/` and the enum value doesn't exist,
-the specialization won't link. Add the enum value **first**.
+the specialization won't link. Add the name **first**.
 
 ## System-owned state lives on `System<N>` itself
 
