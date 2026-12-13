@@ -380,14 +380,20 @@ print("\x1f".join(str(d.get(k, "")) for k in ("wrapper_pid", "role", "runtime", 
 fi
 unset _dispatch_record
 
-# Per-iteration scratch bodies (gitignored; consumed by the gh call that
-# posts them) carry nothing a later iteration can use, and a stale one breaks
-# a fresh Codex launch: apply_patch has no overwrite, and Delete + Add of one
-# path inside a single call is rejected. A resume keeps them — the prior
-# session may be mid-draft.
+# Per-iteration scratch files (gitignored; consumed by the gh call that
+# posts them, or read once by the flow that wrote them) carry nothing a later
+# iteration can use, and a stale one breaks a fresh Codex launch: apply_patch
+# has no overwrite, and Delete + Add of one path inside a single call is
+# rejected. A resume keeps them — the prior session may be mid-draft. The
+# list is the "fleet agent temp files" block of .gitignore: a name removed
+# here and not ignored there would dirty the tree for the iteration that
+# writes it.
 if (( CLEANUP_AUTHORIZED )); then
     rm -f "$PWD"/.review-body.md "$PWD"/.review-body-*.md "$PWD"/.pr-body.md \
-        "$PWD"/.merger-body.md "$PWD"/.coding-improvement-body.md
+        "$PWD"/.merger-body.md "$PWD"/.coding-improvement-body.md \
+        "$PWD"/.issue-*.json "$PWD"/.pr*.diff "$PWD"/.feedback-comment*.md \
+        "$PWD"/.followup-*.md "$PWD"/.overlap-*.md "$PWD"/.pr-comment*.md \
+        "$PWD"/.plan-body*.md
 fi
 
 # An authorized launch starts from a clean pane or does not start: back up
