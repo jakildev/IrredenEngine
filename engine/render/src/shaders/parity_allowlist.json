@@ -158,11 +158,6 @@
       "follow_up": "#5472"
     },
     {
-      "stem": "ir_particle_splat",
-      "kind": "by-design",
-      "reason": "OpenGL uses imageAtomicMin on the distance image; Metal has no image atomics and uses its slot-16 atomic scratch buffer before mirroring winning depths into the texture."
-    },
-    {
       "stem": "ir_pick_record",
       "kind": "by-design",
       "reason": "The pick SSBO record uses GLSL inout parameters and Metal device references; CPU layout assertions and the parity audit keep the 32-byte fields aligned.",

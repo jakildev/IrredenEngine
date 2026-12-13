@@ -256,6 +256,14 @@ bool RenderManager::requestMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cur
     if (!m_presentedPickQueryCallback || frameId == 0) {
         return false;
     }
+    if (m_presentedPickQuery.cancelled_ && m_presentedPickQuery.submitted_ &&
+        IRRender::device()->completedSubmissionSerial() >= m_presentedPickQuery.submissionSerial_) {
+        m_presentedPickQuery.submitted_ = false;
+        m_presentedPickQuery.cancelled_ = false;
+    }
+    if (m_presentedPickQuery.cancelled_) {
+        return false;
+    }
     if ((m_presentedPickQuery.queued_ || m_presentedPickQuery.submitted_ ||
          m_presentedPickQuery.ready_) &&
         m_presentedPickQuery.frameId_ == frameId &&
@@ -281,11 +289,25 @@ bool RenderManager::requestMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cur
     m_presentedPickQuery.queued_ = true;
     m_presentedPickQuery.submitted_ = false;
     m_presentedPickQuery.ready_ = false;
+    m_presentedPickQuery.cancelled_ = false;
     IRInput::InputManager &input = IRInput::getInputManager();
     if (m_lastStalePickInputTick == input.inputTick() && m_stalePickInputTicks > 0) {
         --m_stalePickInputTicks;
     }
     return true;
+}
+
+void RenderManager::cancelMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cursorPixel) {
+    if (m_presentedPickQuery.frameId_ != frameId ||
+        m_presentedPickQuery.cursorPixel_ != cursorPixel) {
+        return;
+    }
+    m_presentedPickQuery.ready_ = false;
+    if (m_presentedPickQuery.queued_) {
+        m_presentedPickQuery.queued_ = false;
+        return;
+    }
+    m_presentedPickQuery.cancelled_ = m_presentedPickQuery.submitted_;
 }
 
 void RenderManager::prepareMouseTrixelPickQuery() {
@@ -304,6 +326,11 @@ bool RenderManager::takeMouseTrixelPickQuery(
 ) {
     if (m_presentedPickQuery.submitted_ &&
         IRRender::device()->completedSubmissionSerial() >= m_presentedPickQuery.submissionSerial_) {
+        if (m_presentedPickQuery.cancelled_) {
+            m_presentedPickQuery.submitted_ = false;
+            m_presentedPickQuery.cancelled_ = false;
+            return false;
+        }
         m_presentedPickQuery.buffer_->getSubData(
             0,
             sizeof(m_presentedPickQuery.record_.layout_),

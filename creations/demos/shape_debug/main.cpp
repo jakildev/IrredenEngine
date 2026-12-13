@@ -2813,7 +2813,8 @@ HoverParityFixture g_hoverParity;
 constexpr int kPresentedPickCurrentShotIndex = kNumHoverParityShots;
 constexpr int kPresentedPickStaleShotIndex = kPresentedPickCurrentShotIndex + 1;
 constexpr int kEventCursorRotatedShotIndex = kPresentedPickStaleShotIndex + 1;
-constexpr int kPresentedPickAfterRotationShotIndex = kEventCursorRotatedShotIndex + 1;
+constexpr int kEventCursorDelayedPressShotIndex = kEventCursorRotatedShotIndex + 1;
+constexpr int kPresentedPickAfterRotationShotIndex = kEventCursorDelayedPressShotIndex + 1;
 constexpr int kHelpDragPanShotIndex = kPresentedPickAfterRotationShotIndex + 1;
 constexpr int kPresentedPickDestroyedShotIndex = kHelpDragPanShotIndex + 1;
 
@@ -2832,11 +2833,26 @@ struct PresentedPickFixture {
          vec2(0.0f),
          IRInput::kMouseButtonLeft},
     };
+    IRVideo::GuiInputEvent delayedPressEvents_[4]{
+        {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {4, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {5,
+         IRVideo::GuiInputEvent::Type::PRESS,
+         IRMath::ivec2(0),
+         vec2(0.0f),
+         IRInput::kMouseButtonLeft},
+        {6,
+         IRVideo::GuiInputEvent::Type::RELEASE,
+         IRMath::ivec2(0),
+         vec2(0.0f),
+         IRInput::kMouseButtonLeft},
+    };
     IRVideo::GuiInputEvent destroyedEvents_[1]{
         {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
     };
     IRPrefab::GuiTest::Assertion currentAssertions_[2];
     IRPrefab::GuiTest::Assertion staleAssertions_[3];
+    IRPrefab::GuiTest::Assertion delayedPressAssertions_[3];
     IRPrefab::GuiTest::Assertion destroyedAssertions_[1];
     bool destroyAimed_ = false;
     bool destroyArmed_ = false;
@@ -2852,6 +2868,7 @@ struct PresentedPickFixture {
 };
 PresentedPickFixture g_presentedPick;
 constexpr vec3 kEventCursorTargetWorld = kHoverParityVoxelWorld + vec3(4.0f, 0.0f, 0.0f);
+constexpr vec3 kEventCursorOccluderWorld = kEventCursorTargetWorld + vec3(0.5f, 0.5f, -0.25f);
 
 bool eventCursorPickPredicate(const void *, std::string &actual) {
     actual = fmt::format(
@@ -2970,6 +2987,10 @@ void initHoverParityFixture() {
     if (g_guiTest) {
         g_presentedPick.target_ =
             createCornerVoxel(kEventCursorTargetWorld, kHoverParityNeighbourColor);
+        IREntity::createEntity(
+            C_LocalTransform{kEventCursorOccluderWorld},
+            C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(1.0f), Color{220, 110, 80, 255}}
+        );
     }
     g_hoverParity.shots_[0].assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
         g_hoverParity.voxelEntity_,
@@ -3005,6 +3026,18 @@ void initHoverParityFixture() {
         nullptr,
         "event_cursor_stale_input_ticks"
     );
+    g_presentedPick.delayedPressAssertions_[0] =
+        IRPrefab::GuiTest::pickStaleClear(3, "delayed_press_pick_is_current");
+    g_presentedPick.delayedPressAssertions_[1] = IRPrefab::GuiTest::predicate(
+        &eventCursorPickPredicate,
+        nullptr,
+        "delayed_press_click_and_hover_target_b"
+    );
+    g_presentedPick.delayedPressAssertions_[2] = IRPrefab::GuiTest::predicate(
+        &eventCursorStaleTicksPredicate,
+        nullptr,
+        "delayed_press_stale_input_ticks"
+    );
     g_presentedPick.destroyedAssertions_[0] =
         IRPrefab::GuiTest::pickEntityEmpty("destroyed_entity_is_filtered");
     IR_LOG_INFO(
@@ -3026,7 +3059,8 @@ void onPresentedPickAssertFrame(int shotIndex) {
     const ivec2 target = IRRender::worldPos3DToMouseScreenPx(
         kHoverParityVoxelWorld + vec3(0.0f, 0.0f, kHoverParityBelowDiagonalZ)
     );
-    if ((shotIndex == kPresentedPickStaleShotIndex || shotIndex == kEventCursorRotatedShotIndex) &&
+    if ((shotIndex == kPresentedPickStaleShotIndex || shotIndex == kEventCursorRotatedShotIndex ||
+         shotIndex == kEventCursorDelayedPressShotIndex) &&
         shotIndex != g_presentedPick.activeShot_) {
         g_presentedPick.activeShot_ = shotIndex;
         g_presentedPick.clicked_ = IREntity::kNullEntity;
@@ -3036,11 +3070,14 @@ void onPresentedPickAssertFrame(int shotIndex) {
             IRRender::getRenderManager().staleMouseTrixelPickInputTicks();
         const ivec2 first =
             IRRender::worldPos3DToMouseScreenPx(kHoverParityVoxelWorld + vec3(0.0f, 0.0f, -0.5f));
-        const ivec2 second =
-            IRRender::worldPos3DToMouseScreenPx(kEventCursorTargetWorld + vec3(0.0f, 0.0f, -0.5f));
+        const ivec2 second = IRRender::worldPos3DToMouseScreenPx(kEventCursorOccluderWorld);
         g_presentedPick.staleEvents_[0].screenPx_ = first;
         for (int i = 1; i < 4; ++i) {
             g_presentedPick.staleEvents_[i].screenPx_ = second;
+        }
+        g_presentedPick.delayedPressEvents_[0].screenPx_ = first;
+        for (int i = 1; i < 4; ++i) {
+            g_presentedPick.delayedPressEvents_[i].screenPx_ = second;
         }
     }
     if (shotIndex == kPresentedPickDestroyedShotIndex && !g_presentedPick.destroyAimed_) {
@@ -3568,6 +3605,12 @@ constexpr IRVideo::GuiTestShot kHelpOverlayGuiShots[] = {
       kHoverParityVoxelWorld,
       true},
      g_presentedPick.staleEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      0.0f,
+      "presented_pick_delayed_press"},
+     g_presentedPick.delayedPressEvents_,
      4},
     {{kHoverParityZoom,
       -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
@@ -4380,6 +4423,7 @@ const ShotAssertions kShotAssertions[] = {
     shotAssertions(g_presentedPick.currentAssertions_),
     shotAssertions(g_presentedPick.staleAssertions_),
     shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.delayedPressAssertions_),
     shotAssertions(g_presentedPick.currentAssertions_),
     shotAssertions(g_dragPan.assertions_),
     shotAssertions(g_presentedPick.destroyedAssertions_),

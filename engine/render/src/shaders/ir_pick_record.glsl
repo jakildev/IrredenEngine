@@ -20,7 +20,9 @@ void scatterPick(inout PickRecord pick, uvec2 id, float depth, int mode) {
         pick.scatterEntityId = id;
         pick.scatterDepth = depth;
     } else if (pick.scatterOwner != 0u &&
-               floatBitsToUint(depth) == floatBitsToUint(pick.scatterDepth)) {
+               ((mode == 1 && floatBitsToUint(depth) == floatBitsToUint(pick.scatterDepth)) ||
+                (mode == 2 &&
+                 (all(equal(pick.entityId, uvec2(0))) || pick.depth > depth)))) {
         pick.entityId = pick.scatterEntityId;
         pick.depth = depth;
     }

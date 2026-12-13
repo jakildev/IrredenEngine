@@ -923,6 +923,7 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         framebuffer.bindFramebuffer();
         IRRender::device()->setDepthTest(false);
         IRRender::device()->setDepthWrite(false);
+        quadVao_->bind();
 
         if (presentedPickHasScatter_) {
             frameData.frameData_ = presentedPickScatterFrame_;
@@ -975,7 +976,7 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
 
         if (presentedPickHasScatter_) {
             frameData.frameData_ = presentedPickScatterFrame_;
-            resolveScatterHover(framebuffer, frameData, 1, cursorPixel);
+            resolveScatterHover(framebuffer, frameData, 2, cursorPixel);
         }
         IRRender::device()->setDepthWrite(true);
         IRRender::device()->setDepthTest(true);

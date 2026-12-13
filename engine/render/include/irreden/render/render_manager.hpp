@@ -128,6 +128,7 @@ class RenderManager {
     void publishMouseTrixelPick(Buffer *hoverBuffer);
     void setMouseTrixelPickQuery(std::function<void(ivec2, Buffer *)> query);
     bool requestMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cursorPixel);
+    void cancelMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cursorPixel);
     void prepareMouseTrixelPickQuery();
     bool takeMouseTrixelPickQuery(
         std::uint64_t frameId, ivec2 cursorPixel, MouseTrixelPick &result, double &delayMs
@@ -258,6 +259,7 @@ class RenderManager {
         bool queued_ = false;
         bool submitted_ = false;
         bool ready_ = false;
+        bool cancelled_ = false;
         std::uint64_t submissionSerial_ = 0;
         PresentedPickRecord record_{};
     };

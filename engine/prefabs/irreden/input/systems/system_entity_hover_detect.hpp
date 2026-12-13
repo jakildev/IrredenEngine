@@ -33,20 +33,33 @@ struct C_EntityHoverDetectTag {};
 template <> struct System<ENTITY_HOVER_DETECT> {
     IREntity::EntityId previousHoveredEntity_ = IREntity::kNullEntity;
     int logThrottleCounter_ = 0;
+    static constexpr int kPendingPickTickLimit = 4;
     struct PendingPickDispatch {
         std::uint64_t frameId_ = 0;
         IRMath::ivec2 cursorPixel_{};
         IRPrefab::PickPriority::Candidate hitboxPick_{};
+        IRPrefab::PickPriority::Candidate fallbackPick_{};
         IREntity::EntityId guiHovered_ = IREntity::kNullEntity;
         bool leftPressed_ = false;
         bool rightPressed_ = false;
+        int waitTicks_ = 0;
         bool active_ = false;
     };
     PendingPickDispatch pendingPick_;
+    bool deferredLeftPressed_ = false;
+    bool deferredRightPressed_ = false;
 
     void tick(C_EntityHoverDetectTag &) {}
 
     void beginTick() {
+        const bool rightPressedThisTick = IRInput::checkKeyMouseButton(
+            KeyMouseButtons::kMouseButtonRight,
+            ButtonStatuses::PRESSED
+        );
+        const bool leftPressedThisTick = IRInput::checkKeyMouseButton(
+            KeyMouseButtons::kMouseButtonLeft,
+            ButtonStatuses::PRESSED
+        );
         if (pendingPick_.active_) {
             IRRender::MouseTrixelPick queried;
             double delayMs = 0.0;
@@ -56,29 +69,54 @@ template <> struct System<ENTITY_HOVER_DETECT> {
                     queried,
                     delayMs
                 )) {
-                return;
-            }
-            IRE_LOG_INFO(
-                "EVENT-CURSOR-PICK frame={} pixel={},{} delay_ms={:.3f}",
-                queried.frameId_,
-                queried.renderedCursorPixel_.x,
-                queried.renderedCursorPixel_.y,
-                delayMs
-            );
-            if (queried.entity_ != IREntity::kNullEntity) {
-                IRPrefab::PickPriority::select(
-                    pendingPick_.hitboxPick_,
-                    {queried.entity_, queried.priority_, queried.isoDepth_}
+                if (++pendingPick_.waitTicks_ < kPendingPickTickLimit) {
+                    deferredLeftPressed_ = deferredLeftPressed_ || leftPressedThisTick;
+                    deferredRightPressed_ = deferredRightPressed_ || rightPressedThisTick;
+                    return;
+                }
+                IRRender::getRenderManager().cancelMouseTrixelPickQuery(
+                    pendingPick_.frameId_,
+                    pendingPick_.cursorPixel_
                 );
+                const IREntity::EntityId currentHovered =
+                    pendingPick_.guiHovered_ != IREntity::kNullEntity
+                        ? pendingPick_.guiHovered_
+                        : pendingPick_.fallbackPick_.entity_;
+                applyHoverTransition(currentHovered);
+                dispatchClicks(
+                    currentHovered,
+                    pendingPick_.leftPressed_ || deferredLeftPressed_,
+                    pendingPick_.rightPressed_ || deferredRightPressed_
+                );
+                pendingPick_ = {};
+                deferredLeftPressed_ = false;
+                deferredRightPressed_ = false;
+            } else {
+                IRE_LOG_INFO(
+                    "EVENT-CURSOR-PICK frame={} pixel={},{} delay_ms={:.3f}",
+                    queried.frameId_,
+                    queried.renderedCursorPixel_.x,
+                    queried.renderedCursorPixel_.y,
+                    delayMs
+                );
+                if (queried.entity_ != IREntity::kNullEntity) {
+                    IRPrefab::PickPriority::select(
+                        pendingPick_.hitboxPick_,
+                        {queried.entity_, queried.priority_, queried.isoDepth_}
+                    );
+                }
+                const IREntity::EntityId currentHovered =
+                    pendingPick_.guiHovered_ != IREntity::kNullEntity
+                        ? pendingPick_.guiHovered_
+                        : pendingPick_.hitboxPick_.entity_;
+                applyHoverTransition(currentHovered);
+                dispatchClicks(
+                    currentHovered,
+                    pendingPick_.leftPressed_,
+                    pendingPick_.rightPressed_
+                );
+                pendingPick_ = {};
             }
-            const IREntity::EntityId currentHovered =
-                pendingPick_.guiHovered_ != IREntity::kNullEntity
-                    ? pendingPick_.guiHovered_
-                    : pendingPick_.hitboxPick_.entity_;
-            applyHoverTransition(currentHovered);
-            dispatchClicks(currentHovered, pendingPick_.leftPressed_, pendingPick_.rightPressed_);
-            pendingPick_ = {};
-            return;
         }
 
         // GUI hitboxes always own the cursor. World hitboxes and the trixel
@@ -111,28 +149,29 @@ template <> struct System<ENTITY_HOVER_DETECT> {
         );
 
         const IRRender::MouseTrixelPick trixelPick = IRRender::getMouseTrixelPick();
-        const bool rightPressed = IRInput::checkKeyMouseButton(
-            KeyMouseButtons::kMouseButtonRight,
-            ButtonStatuses::PRESSED
-        );
-        const bool leftPressed = IRInput::checkKeyMouseButton(
-            KeyMouseButtons::kMouseButtonLeft,
-            ButtonStatuses::PRESSED
-        );
-        if (trixelPick.stale_) {
+        const bool rightPressed = rightPressedThisTick || deferredRightPressed_;
+        const bool leftPressed = leftPressedThisTick || deferredLeftPressed_;
+        deferredRightPressed_ = false;
+        deferredLeftPressed_ = false;
+        if (trixelPick.stale_ && guiHovered == IREntity::kNullEntity) {
             const IRMath::ivec2 cursorPixel = IRRender::mouseMainFramebufferPixel();
             const std::uint64_t queryFrameId = IRRender::device()->presentingFrameId();
             if (IRRender::getRenderManager()
                     .requestMouseTrixelPickQuery(queryFrameId, cursorPixel)) {
-                pendingPick_ = {
-                    queryFrameId,
-                    cursorPixel,
-                    bestPick,
-                    guiHovered,
-                    leftPressed,
-                    rightPressed,
-                    true
-                };
+                pendingPick_.frameId_ = queryFrameId;
+                pendingPick_.cursorPixel_ = cursorPixel;
+                pendingPick_.hitboxPick_ = bestPick;
+                pendingPick_.fallbackPick_ = bestPick;
+                if (trixelPick.entity_ != IREntity::kNullEntity) {
+                    IRPrefab::PickPriority::select(
+                        pendingPick_.fallbackPick_,
+                        {trixelPick.entity_, trixelPick.priority_, trixelPick.isoDepth_}
+                    );
+                }
+                pendingPick_.guiHovered_ = guiHovered;
+                pendingPick_.leftPressed_ = leftPressed;
+                pendingPick_.rightPressed_ = rightPressed;
+                pendingPick_.active_ = true;
                 return;
             }
         }
