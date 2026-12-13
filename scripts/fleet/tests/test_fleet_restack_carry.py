@@ -1,6 +1,6 @@
 """Hermetic tests for fleet_restack_carry.py: the strict restack proof over
-real git sandboxes, and the check-run publisher against a fail-closed GitHub
-stub. No network: every API call the stub does not model raises."""
+real git sandboxes, and the provenance-check writer against a fail-closed
+GitHub stub. No network: every API call the stub does not model raises."""
 import contextlib
 import copy
 import importlib
@@ -25,6 +25,7 @@ APP = 15368
 BEFORE = "b" * 40
 AFTER = "a" * 40
 CONTEXTS = ("comment-refs", "instruction-size", "no-plan-files", "closes-lint", "whitespace")
+MARKER = "restack-carry"
 PARENT_REF = "claude/1-parent"
 
 
@@ -132,14 +133,13 @@ def cascade_graphql(before, after):
 
 
 class FakeGitHub:
-    """Serves branch protection and check runs; any other call raises."""
+    """Serves check runs by name; any other call raises."""
 
-    def __init__(self, runs=None, protection=None, graphql=None, fail_write_at=None):
+    def __init__(self, runs=None, graphql=None, fail_write_at=None):
         self.runs = copy.deepcopy(runs or {})
-        self.protection = protection if protection is not None else [
-            {"context": c, "app_id": APP} for c in CONTEXTS]
         self.answer = graphql
         self.fail_write_at = fail_write_at
+        self.reads = []
         self.writes = []
         self.graphql_calls = 0
         self.next_id = 1000
@@ -151,16 +151,13 @@ class FakeGitHub:
         return self.answer(query, variables)
 
     def rest(self, method, path, body=None):
-        if method == "GET" and path == f"repos/{REPO}/branches/master":
-            if isinstance(self.protection, Exception):
-                raise self.protection
-            return {"protection": {"required_status_checks": {"checks": self.protection}}}
         prefix = f"repos/{REPO}/commits/"
         if method == "GET" and path.startswith(prefix) and "/check-runs?check_name=" in path:
             sha, _, query = path[len(prefix):].partition("/check-runs?")
             params = dict(p.split("=", 1) for p in query.split("&"))
             if params != {"check_name": params["check_name"], "filter": "all", "per_page": "100"}:
                 raise AssertionError(f"unmodelled check-runs query {query}")
+            self.reads.append((sha, params["check_name"]))
             return {"check_runs": [r for r in self.runs.get(sha, [])
                                    if r["name"] == params["check_name"]]}
         if method in ("POST", "PATCH"):
@@ -187,14 +184,9 @@ def ok_run(name, run_id, conclusion="success", app=APP, status="completed", exte
             "external_id": external_id, "html_url": f"https://example.invalid/run/{run_id}"}
 
 
-def source_runs(**overrides):
-    runs = []
-    for i, name in enumerate(CONTEXTS):
-        if name in overrides:
-            runs.extend(overrides[name])
-        else:
-            runs.append(ok_run(name, 100 + i))
-    return {BEFORE: runs}
+def old_head_runs(conclusion="success"):
+    return {BEFORE: [ok_run(name, 100 + i, conclusion=conclusion)
+                     for i, name in enumerate((*CONTEXTS, "fleet-tests"))]}
 
 
 PROOF = {"before": BEFORE, "after": AFTER, "old_base": "c" * 40, "new_base": "d" * 40,
@@ -358,76 +350,44 @@ class Publish(Subject):
     def publish(self, api, proof=PROOF):
         return carry.publish(api, REPO, proof)
 
-    def test_five_passes_become_five_linked_copies_then_one_marker(self):
-        api = FakeGitHub(runs=source_runs())
+    def test_proof_writes_one_marker_and_no_other_check(self):
+        api = FakeGitHub(runs=old_head_runs())
         carried, reason = self.publish(api)
         self.assertTrue(carried, reason)
-        self.assertEqual([w[0] for w in api.writes], ["POST"] * 6)
-        bodies = [w[2] for w in api.writes]
-        self.assertEqual([b["name"] for b in bodies], [*CONTEXTS, "restack-carry"])
-        for i, body in enumerate(bodies[:5]):
-            self.assertEqual((body["head_sha"], body["status"], body["conclusion"]),
-                             (AFTER, "completed", "success"))
-            self.assertEqual(body["external_id"], f"restack-carry:{CONTEXTS[i]}:{BEFORE}")
-            self.assertEqual(body["details_url"], f"https://example.invalid/run/{100 + i}")
-            self.assertIn(BEFORE, body["output"]["summary"])
-        marker = bodies[5]
-        self.assertEqual(marker["external_id"], f"restack-carry:{BEFORE}")
-        self.assertIn(f"source-head: {BEFORE}", marker["output"]["summary"])
+        self.assertEqual(len(api.writes), 1)
+        method, path, body = api.writes[0]
+        self.assertEqual((method, path), ("POST", f"repos/{REPO}/check-runs"))
+        self.assertEqual((body["name"], body["head_sha"], body["status"], body["conclusion"]),
+                         (MARKER, AFTER, "completed", "success"))
+        self.assertEqual(body["external_id"], f"restack-carry:{BEFORE}")
+        self.assertIn(f"source-head: {BEFORE}", body["output"]["summary"])
+        self.assertEqual([r["name"] for r in api.runs[AFTER]], [MARKER])
+        for name in CONTEXTS:
+            self.assertNotIn(name, [w[2]["name"] for w in api.writes])
 
-    def test_failed_missing_or_wrong_app_source_writes_nothing(self):
-        cases = {
-            "failed": source_runs(whitespace=[ok_run("whitespace", 104, conclusion="failure")]),
-            "missing": source_runs(**{"closes-lint": []}),
-            "wrong app": source_runs(**{"comment-refs": [ok_run("comment-refs", 100, app=99)]}),
-            "still running": source_runs(**{"no-plan-files": [
-                ok_run("no-plan-files", 102, status="in_progress")]}),
-        }
-        for label, runs in cases.items():
-            with self.subTest(label):
-                api = FakeGitHub(runs=runs)
-                carried, _ = self.publish(api)
-                self.assertFalse(carried)
-                self.assertEqual(api.writes, [])
+    def test_reads_no_check_result_of_either_head(self):
+        api = FakeGitHub(runs=old_head_runs())
+        self.assertTrue(self.publish(api)[0])
+        self.assertEqual(api.reads, [(AFTER, MARKER)])
 
-    def test_protection_drift_or_unreadable_writes_nothing(self):
-        drifted = [{"context": c, "app_id": APP} for c in CONTEXTS[:4]] + [
-            {"context": "whitespace", "app_id": 1}]
-        extra = [{"context": c, "app_id": APP} for c in (*CONTEXTS, "fleet-tests")]
-        for label, protection in {"app drift": drifted, "extra context": extra,
-                                  "unreadable": carry.ApiError("HTTP 403")}.items():
-            with self.subTest(label):
-                api = FakeGitHub(runs=source_runs(), protection=protection)
-                carried, _ = self.publish(api)
-                self.assertFalse(carried)
-                self.assertEqual(api.writes, [])
+    def test_old_head_failures_do_not_withhold_the_marker(self):
+        api = FakeGitHub(runs=old_head_runs(conclusion="failure"))
+        self.assertTrue(self.publish(api)[0])
+        self.assertEqual([w[2]["name"] for w in api.writes], [MARKER])
 
-    def test_partial_write_never_reaches_the_marker(self):
-        api = FakeGitHub(runs=source_runs(), fail_write_at=3)
+    def test_failed_write_leaves_no_marker(self):
+        api = FakeGitHub(fail_write_at=1)
         carried, reason = self.publish(api)
         self.assertFalse(carried)
         self.assertIn("HTTP 502", reason)
-        self.assertNotIn("restack-carry", [w[2]["name"] for w in api.writes])
+        self.assertNotIn(AFTER, api.runs)
 
     def test_retry_updates_rather_than_duplicates(self):
-        api = FakeGitHub(runs=source_runs())
+        api = FakeGitHub()
         self.assertTrue(self.publish(api)[0])
         self.assertTrue(self.publish(api)[0])
-        self.assertEqual([w[0] for w in api.writes], ["POST"] * 6 + ["PATCH"] * 6)
-        self.assertEqual(len(api.runs[AFTER]), 6)
-
-    def test_completed_own_run_supersedes_an_older_carried_copy(self):
-        carried_copy = ok_run("whitespace", 900, external_id=f"restack-carry:whitespace:{'c' * 40}")
-        fresh_failure = ok_run("whitespace", 104, conclusion="failure")
-        api = FakeGitHub(runs=source_runs(whitespace=[fresh_failure, carried_copy]))
-        self.assertFalse(self.publish(api)[0])
-        self.assertEqual(api.writes, [])
-
-    def test_carried_copy_on_a_head_whose_own_run_is_pending_chains(self):
-        carried_copy = ok_run("whitespace", 900, external_id=f"restack-carry:whitespace:{'c' * 40}")
-        pending = ok_run("whitespace", 104, status="queued")
-        api = FakeGitHub(runs=source_runs(whitespace=[pending, carried_copy]))
-        self.assertTrue(self.publish(api)[0])
+        self.assertEqual([w[0] for w in api.writes], ["POST", "PATCH"])
+        self.assertEqual(len(api.runs[AFTER]), 1)
 
 
 class EndToEnd(Subject):
@@ -439,24 +399,21 @@ class EndToEnd(Subject):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def runs_for(self, before):
-        return {before: [ok_run(name, 100 + i) for i, name in enumerate(CONTEXTS)]}
-
     def test_identical_restack_carries_onto_the_new_head(self):
         case = build_merged_parent(self.box)
-        api = FakeGitHub(runs=self.runs_for(case["before"]),
-                         graphql=merged_parent_graphql(case["p1"]))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
         carried, reason = carry.run("carry", env_for(case), api, self.tmp.name,
                                     sleep=lambda s: None)
         self.assertTrue(carried, reason)
-        self.assertEqual({w[2]["head_sha"] for w in api.writes}, {case["after"]})
+        self.assertEqual([(w[2]["name"], w[2]["head_sha"], w[2]["external_id"])
+                          for w in api.writes],
+                         [(MARKER, case["after"], f"restack-carry:{case['before']}")])
 
     def test_changed_restack_writes_nothing(self):
         case = build_merged_parent(self.box)
         self.box.at(case["base"])
         case["after"] = self.box.commit({"c0.txt": "edited\n"}, "child 0")
-        api = FakeGitHub(runs=self.runs_for(case["before"]),
-                         graphql=merged_parent_graphql(case["p1"]))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
         carried, _ = carry.run("carry", env_for(case), api, self.tmp.name, sleep=lambda s: None)
         self.assertFalse(carried)
         self.assertEqual(api.writes, [])

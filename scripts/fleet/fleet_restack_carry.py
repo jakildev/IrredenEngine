@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Carry required-check results onto a stacked PR head whose patch did not change.
+"""Mark a stacked PR head whose restack changed no patch.
 
 When a native stack's parent merges, GitHub retargets the child and rebases it
 server-side: the child gets a new head commit with no check runs, although its
-own commits are byte-for-byte the patches that already passed. Branch
-protection reads required checks by head commit, so the child waits for every
-required workflow to run again.
+own commits are byte-for-byte the patches that already passed.
 
 `carry` (run by `.github/workflows/restack-carry.yml` on `synchronize`) proves
-the push replayed the child's commits unchanged, then copies the old head's
-passing required checks onto the new head as completed check runs created
-with the workflow's own GitHub Actions token — the app branch protection
-requires them from — and writes one `restack-carry` provenance check last.
-`fleet-decisions` follows that provenance check to the old head's runs.
+the push replayed the child's commits unchanged, then writes one check run on
+the new head: `restack-carry`, external id `restack-carry:<old head sha>`,
+created with the workflow's own GitHub Actions token. It certifies patch
+equality and nothing else; it reads no check results and copies none.
+`fleet-decisions` follows it to the old head's runs for gates the new head has
+not run yet.
+
+No check is copied under a required context's name: GitHub keeps a required
+context closed while the workflow's own run of that name is pending on the
+head, whatever passing same-app copy sits beside it, so the five required
+contexts still run on every new head (docs/design/fleet-tooling-contracts.md
+§"Restack carry: what a patch-equal restack keeps").
 
 The proof, every arm of which carries nothing when it fails:
   * the push is not a fast-forward and BEFORE is readable;
@@ -29,7 +34,7 @@ The proof, every arm of which carries nothing when it fails:
 
 Usage (environment from the synchronize payload):
   REPO HEAD_REPO PR_NUMBER BEFORE AFTER BASE_SHA BASE_REF GH_TOKEN
-  fleet_restack_carry.py carry     # prove, then publish; prints carried=true|false
+  fleet_restack_carry.py carry     # prove, then mark; prints carried=true|false
   fleet_restack_carry.py prove     # proof only, no API writes beyond reads
 
 Exit 0 on every decided path (the decision is stdout); 2 on a malformed
@@ -47,9 +52,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fleet_github  # noqa: E402
 
 ACTIONS_APP_ID = 15368
-REQUIRED_CONTEXTS = ("comment-refs", "instruction-size", "no-plan-files",
-                     "closes-lint", "whitespace")
-PROTECTED_BRANCH = "master"
 MARKER_NAME = "restack-carry"
 EXTERNAL_PREFIX = "restack-carry:"
 ANCHOR_ATTEMPTS = 3
@@ -231,14 +233,6 @@ def prove(api, cwd, env, sleep=time.sleep):
             "commits": n, "anchor": anchor}, reason
 
 
-def protection_matches(api, repo):
-    branch = api.rest("GET", f"repos/{repo}/branches/{PROTECTED_BRANCH}") or {}
-    checks = (((branch.get("protection") or {}).get("required_status_checks") or {})
-              .get("checks")) or []
-    live = {(c.get("context"), c.get("app_id")) for c in checks}
-    return live == {(context, ACTIONS_APP_ID) for context in REQUIRED_CONTEXTS}
-
-
 def check_runs(api, repo, sha, name):
     body = api.rest("GET", f"repos/{repo}/commits/{sha}/check-runs"
                            f"?check_name={name}&filter=all&per_page=100") or {}
@@ -246,31 +240,9 @@ def check_runs(api, repo, sha, name):
             if (run.get("app") or {}).get("id") == ACTIONS_APP_ID and run.get("name") == name]
 
 
-def source_run(api, repo, sha, context):
-    """The run that is `context`'s reading on `sha`, or None when it is not a pass.
-
-    A workflow's own run supersedes a carried copy once it completes: a fresh
-    failure on that head is never masked by the copy created after it."""
-    runs = check_runs(api, repo, sha, context)
-    own = [r for r in runs if not (r.get("external_id") or "").startswith(EXTERNAL_PREFIX)]
-    carried = [r for r in runs if r not in own]
-    own_done = [r for r in own if r.get("status") == "completed"]
-    if own_done:
-        pick = max(own_done, key=lambda r: r["id"])
-    elif carried:
-        pick = max(carried, key=lambda r: r["id"])
-    else:
-        return None
-    if pick.get("status") != "completed" or pick.get("conclusion") != "success":
-        return None
-    return pick
-
-
-def upsert(api, repo, after, name, external_id, details_url, title, summary):
+def upsert(api, repo, after, name, external_id, title, summary):
     body = {"name": name, "head_sha": after, "status": "completed", "conclusion": "success",
             "external_id": external_id, "output": {"title": title, "summary": summary}}
-    if details_url:
-        body["details_url"] = details_url
     existing = [r for r in check_runs(api, repo, after, name)
                 if r.get("external_id") == external_id]
     if existing:
@@ -281,38 +253,21 @@ def upsert(api, repo, after, name, external_id, details_url, title, summary):
 
 
 def publish(api, repo, proof):
-    """`(carried, reason)`. Reads every source before the first write; the
-    provenance marker is written only after every context copy succeeded."""
+    """`(carried, reason)`: write the one `restack-carry` check on the new head,
+    or update the one an earlier run of the same proof wrote."""
     before, after = proof["before"], proof["after"]
+    summary = "\n".join([
+        f"source-head: {before}",
+        f"old-base: {proof['old_base']}",
+        f"new-base: {proof['new_base']}",
+        f"anchor: {proof['anchor']}",
+        f"commits: {proof['commits']}"])
     try:
-        if not protection_matches(api, repo):
-            return False, (f"{PROTECTED_BRANCH} protection no longer requires exactly "
-                           f"{', '.join(REQUIRED_CONTEXTS)} from app {ACTIONS_APP_ID}")
-        sources = {}
-        for context in REQUIRED_CONTEXTS:
-            run = source_run(api, repo, before, context)
-            if run is None:
-                return False, f"{context} has no passing app-{ACTIONS_APP_ID} run on {before[:9]}"
-            sources[context] = run
-        for context, run in sources.items():
-            upsert(api, repo, after, context, f"{EXTERNAL_PREFIX}{context}:{before}",
-                   run.get("html_url") or run.get("details_url"),
-                   f"Carried from {before[:9]}",
-                   f"Patch-equal restack of {before} ({proof['commits']} commit(s), every "
-                   f"range-diff row `=`). Source run: {run.get('html_url') or run['id']}.")
-        summary = "\n".join([
-            f"source-head: {before}",
-            f"old-base: {proof['old_base']}",
-            f"new-base: {proof['new_base']}",
-            f"anchor: {proof['anchor']}",
-            f"commits: {proof['commits']}",
-            *(f"carried: {c} <- {sources[c].get('html_url') or sources[c]['id']}"
-              for c in REQUIRED_CONTEXTS)])
-        upsert(api, repo, after, MARKER_NAME, f"{EXTERNAL_PREFIX}{before}", None,
-               f"Required checks carried from {before[:9]}", summary)
+        upsert(api, repo, after, MARKER_NAME, f"{EXTERNAL_PREFIX}{before}",
+               f"Patch-equal restack of {before[:9]}", summary)
     except ApiError as e:
         return False, f"GitHub API: {e}"
-    return True, f"carried {len(REQUIRED_CONTEXTS)} context(s) from {before[:9]}"
+    return True, f"marked {after[:9]} as a patch-equal restack of {before[:9]}"
 
 
 REQUIRED_ENV = ("REPO", "PR_NUMBER", "BEFORE", "AFTER", "BASE_SHA", "BASE_REF")

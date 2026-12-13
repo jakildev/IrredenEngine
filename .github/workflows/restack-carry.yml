@@ -4,14 +4,16 @@ name: Restack carry
 # merges, giving the child a new head with no check runs although its own
 # patches are unchanged. This job proves the push replayed every child commit
 # unchanged (range-diff, anchored to the previous base GitHub recorded) and
-# copies the old head's passing required checks onto the new head, so the
-# child is mergeable without waiting for the queue. Logic and the full proof:
-# scripts/fleet/fleet_restack_carry.py.
+# writes one `restack-carry` check naming the old head. fleet-decisions follows
+# it to the old head's runs for the gates GitHub does not require. Logic and
+# the full proof: scripts/fleet/fleet_restack_carry.py.
 #
-# The copies must come from the app branch protection requires the contexts
-# from (GitHub Actions), so they are written with this job's GITHUB_TOKEN.
-# The write scope is job-level and gated to approved same-repository PRs; a
-# fork's token cannot write checks.
+# The required contexts still run on the new head: GitHub holds a required
+# context while the workflow's own run of that name is pending, so no copy is
+# written under their names. The marker is written with this job's
+# GITHUB_TOKEN so fleet-decisions can trust its app. The write scope is
+# job-level and gated to approved same-repository PRs; a fork's token cannot
+# write checks.
 #
 # A workflow of its own rather than a step in auto-rereview.yml: that file is
 # kept byte-identical with the game repository's copy, and this job is
@@ -40,7 +42,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Carry required checks across a patch-equal restack
+      - name: Mark a patch-equal restack
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}

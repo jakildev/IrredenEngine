@@ -344,3 +344,54 @@ Each admitted attempt records the current master SHA before branch work. A
 mechanical conflict, file-set drift, refused lease, or failed live preflight
 therefore cannot loop against the same master head. Unreadable classification,
 child/compare reads, and the repository queue gate do not consume that memo.
+
+## Restack carry: what a patch-equal restack keeps
+
+When a native stack's parent merges, GitHub retargets the child and rebases it
+server-side. The child's patch is unchanged, but its head has a new id and no
+check runs. `restack-carry.yml` proves the patch equal (see
+`fleet_restack_carry.py` for the proof) and writes one check on the new head,
+`restack-carry`, whose external id names the old head. That check certifies
+patch equality and nothing else.
+
+**GitHub keeps a required context closed while that workflow's own run is
+pending.** Measured on two probe restacks in December 2026: a completed,
+passing check run with the same name and from the same app (GitHub Actions,
+the app master's protection requires) sat on the new head for every one of
+the five required contexts. `mergeStateStatus` stayed `BLOCKED` until the
+workflow's own run of the last one finished, 75 s in the longer probe. The
+copies had higher check-run ids than the pending runs, so the newest id does
+not decide. A pending run in its own check suite holds the context.
+
+So nothing re-posts a check under a required context's name. Such a copy buys
+nothing in the merge box. It also outranks the workflow's own run in readers
+that take the newest run per name (`fleet_checks_aggregate.py`), so a fresh
+failure could read green there. No other carry gets around the rule while
+protection stays as it is. Only an Actions job can write a context required
+from the Actions app. The proof needs git, so it needs a runner, and that job
+waits in the same queue as the lints it would stand in for.
+
+**The wait that remains** after a restack is queue wait plus the five required
+lints on the new head: 57–82 s measured on an empty queue. Only a change to
+branch protection removes it. Queue depth is a separate problem. Merging a
+higher pull request of a native stack merges everything below it in one
+action, with no restack in between, so it has no wait.
+
+**What `fleet-decisions` carries.** For a gate with no completed run on the
+head, it follows trusted `restack-carry` checks back through earlier restacks
+and reads the first head that ran the gate. Trusted means: from the Actions
+app, passing, and naming a full sha. The walk is bounded at 16 markers,
+because the child at position p is restacked p−1 times before its turn.
+Failures carry as failures, and every carried reading names its source head.
+The carry saves the wait on the gates GitHub does not require. `fleet-tests`
+alone runs about 20 minutes when it is not path-skipped.
+
+**What it never carries.**
+- It never replaces a completed run on the head itself.
+- It never follows a marker from another app, a failed marker, or a malformed
+  one.
+- It never treats a carried reading as clearing the merge box. With a carried
+  reading in play, `BLOCKED` (the head's own required runs are pending) and
+  `UNKNOWN` (GitHub has not computed the state) are holds that name the
+  restacked head and say there is nothing to trigger. `UNSTABLE` is accounted
+  for by the carry note, and `CLEAN` passes as it would anyway.
