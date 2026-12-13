@@ -35,6 +35,9 @@ RENDER) so each stage sees the state relevant to its tick.
   the cursor and press buttons. Run-scoped (mirrors
   `IRVideo::isAutoCaptureActive()`'s fixed-step flip); inactive path stays
   byte-identical to GLFW-only. `isSyntheticInputActive()` reports the flag.
+  The injected cursor wins in every window mode; without synthetic input an
+  `offscreen` run reads the fixed off-window cursor (`engine/window/CLAUDE.md`
+  "Window modes"), never the host's.
 - `injectMouseMove(screenPx)` (window points) / `injectButton(button, status)` /
   `injectGamepadButton(button, status, id)` /
   `injectGamepadAxis(axis, value, id)` / `injectScroll(dx, dy)` /

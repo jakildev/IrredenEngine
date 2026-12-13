@@ -67,6 +67,15 @@ vec2 measureFramebufferScale(ivec2 windowSize, ivec2 framebufferSize);
 /// points across at @p framebufferScale (round half up per axis).
 ivec2 framebufferSizeForExtent(ivec2 extentPoints, vec2 framebufferScale);
 
+/// The cursor an OFFSCREEN window reports, in window points: just outside
+/// the top-left corner, so no hover or hit test lands on it.
+inline constexpr dvec2 kOffscreenCursorPoints{-1.0, -1.0};
+/// The cursor position a window in @p mode reports when GLFW's live sample
+/// is @p livePoints: the live sample in every presented or OS-surface mode,
+/// @ref kOffscreenCursorPoints in OFFSCREEN, where nothing is on screen for a
+/// pointer to be over and the host cursor would leak into captures.
+dvec2 cursorPositionForMode(WindowMode mode, dvec2 livePoints);
+
 /// GLFW window hints for Metal / Vulkan backends (no GL context).
 inline constexpr std::pair<int, int> kNoApiWindowHints[] = {
     {GLFW_CLIENT_API, GLFW_NO_API},
@@ -135,7 +144,9 @@ class IRGLFWWindow {
     /// the new size on return. A raw `glfwSetWindowSize` on @ref getRawWindow
     /// does not resize an OFFSCREEN surface.
     void setWindowSize(ivec2 sizePoints);
-    /// Raw GLFW cursor position in window-space pixels.
+    /// Cursor position in window points: GLFW's live sample, except in
+    /// OFFSCREEN, which reports @ref kOffscreenCursorPoints without reading
+    /// the host cursor (see @ref cursorPositionForMode).
     void getCursorPosition(double &posX, double &posY);
     /// Full GLFW gamepad state snapshot for @p gamepad (axes + buttons).
     GLFWgamepadstate getGamepadState(int gamepad);
