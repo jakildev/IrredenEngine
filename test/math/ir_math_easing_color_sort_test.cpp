@@ -1,7 +1,14 @@
 #include <stdexcept>
 
 #include <gtest/gtest.h>
+
+#ifndef GLM_ENABLE_EXPERIMENTAL
+#define GLM_ENABLE_EXPERIMENTAL
+#endif
+#include <glm/gtx/color_space.hpp>
+
 #include <irreden/ir_math.hpp>
+#include <irreden/math/color.hpp>
 #include <irreden/math/easing_functions.hpp>
 
 namespace {

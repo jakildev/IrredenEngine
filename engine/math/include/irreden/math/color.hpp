@@ -1,10 +1,15 @@
 #ifndef IR_MATH_COLOR_H
 #define IR_MATH_COLOR_H
 
-#include <irreden/math/ir_math_types.hpp>
-
 #include <algorithm>
 #include <vector>
+
+#ifndef GLM_ENABLE_EXPERIMENTAL
+#define GLM_ENABLE_EXPERIMENTAL
+#endif
+#include <glm/gtx/color_space.hpp>
+
+#include <irreden/math/ir_math_types.hpp>
 
 namespace IRMath {
 
