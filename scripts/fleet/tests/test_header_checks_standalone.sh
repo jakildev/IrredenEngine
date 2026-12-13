@@ -117,17 +117,6 @@ fi
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
 
-# $2... are the names of the manifest's generated programs: Metal programs with
-# no file under metal/, which the registry check must still require.
-write_generated_manifest() {
-    local root="$1" name rows=""
-    shift
-    for name in "$@"; do
-        rows="${rows:+$rows, }{\"name\": \"$name\", \"stages\": [{\"glsl\": \"$name.glsl\", \"args\": []}]}"
-    done
-    echo "{\"programs\": [$rows]}" > "$root/engine/render/src/shaders/generated_metal.json"
-}
-
 # Both Metal checks parse metal_pipeline.cpp, so the pipeline fixture is
 # parameterized: $2 is the space-separated kernel list for
 # threadgroupSizeForFunctionName, $3 the list for
@@ -262,7 +251,7 @@ void main() {
     uint activeBits = 0u;
 }
 EOF
-    write_generated_manifest "$root"
+    echo '{"programs": []}' > "$root/engine/render/src/shaders/generated_metal.json"
     write_pipeline_cpp "$root" "c_fixture_kernel" "c_fixture_kernel"
 }
 
@@ -437,6 +426,17 @@ assert_absent "$metal_out" "c_fixture_kernel" \
     "registered kernel is not flagged as missing"
 
 # --- a generated kernel has no Metal file, and still needs a registry entry --
+# $2... are the names of the manifest's generated programs: Metal programs with
+# no file under metal/, which the registry check must still require.
+write_generated_manifest() {
+    local root="$1" name rows=""
+    shift
+    for name in "$@"; do
+        rows="${rows:+$rows, }{\"name\": \"$name\", \"stages\": [{\"glsl\": \"$name.glsl\", \"args\": []}]}"
+    done
+    echo "{\"programs\": [$rows]}" > "$root/engine/render/src/shaders/generated_metal.json"
+}
+
 GENERATED_DIRTY="$TMPROOT/generated-dirty"
 make_fixture "$GENERATED_DIRTY"
 write_generated_manifest "$GENERATED_DIRTY" "c_generated_kernel"
