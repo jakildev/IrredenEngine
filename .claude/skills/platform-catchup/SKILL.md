@@ -68,14 +68,18 @@ Built but not run-gated:
 - `IRZYawInteractive` — mouse-driven, no `--auto-screenshot`.
 - `DemoMidiDevice` — needs a USB MIDI controller.
 
-Run-gated on an exit-code contract, not a screenshot:
+Run-gated on an exit-code contract, not a screenshot. Neither services a
+capture flag, and `--auto-screenshot` fails such a target at once
+(`engine/video/CLAUDE.md`), so each runs with its own invocation and the
+no-shots bucket below does not apply:
 
-- `IRRepositionStress` — registers no capture system (the engine logs a
-  warning when `--auto-screenshot` is passed) and runs a 3600-tick horizon,
-  about 60 s, before exiting. Pass = `ir-run: RESULT=CLEAN exit=0` plus its
-  own `[reposition_stress] PASSED <N> ticks clean` line; the no-shots bucket
-  below does not apply to it. Run it with `--timeout 120`; at the 30 s
-  smoke budget it is always `ALIVE-TIMEOUT`.
+- `IRRepositionStress` — `fleet-run --timeout 120 IRRepositionStress`. It
+  runs a 3600-tick horizon, about 60 s, before exiting; at the 30 s smoke
+  budget it is always `ALIVE-TIMEOUT`. Pass = `ir-run: RESULT=CLEAN exit=0`
+  plus its own `[reposition_stress] PASSED <N> ticks clean` line.
+- `IRRunVerdict` — `fleet-run --timeout 120 IRRunVerdict --verdict-case pass`.
+  It ends on its own Lua verdict. Pass = `ir-run: RESULT=CLEAN exit=0` plus
+  `[run-verdict] PASS`.
 
 A single-target smoke (`IRShapeDebug` alone) is not a catch-up: a broken
 include chain surfaces only in the demos that include it.
@@ -246,7 +250,9 @@ timeout --kill-after=10 <hard-budget> \
 
 `fleet-run --timeout` precedes the exe name — `ir-run` stops option parsing at
 the first positional and passes the rest to the demo. The bash `timeout` is the
-backstop for a demo whose argv loop never arms `--auto-screenshot`. `<budget>` =
+backstop for a hang: a target that never arms `--auto-screenshot` exits at once
+with an error. The exit-code-contract targets of §"Per-repo configuration" run
+with their own invocation in place of this form, here and on `windows-x86_64`. `<budget>` =
 30 s (lighting demos and `IRLuaPerfGrid` legitimately run 13–25 s);
 `<hard-budget>` = `<budget> + 15` = 45 s.
 
