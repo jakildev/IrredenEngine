@@ -20,6 +20,10 @@ on:
       - '.github/workflows/include-layering.yml'
   workflow_dispatch:
 
+concurrency:
+  group: include-layering-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

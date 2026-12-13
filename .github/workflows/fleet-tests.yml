@@ -11,6 +11,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: fleet-tests-${{ github.event_name }}-${{ github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -45,6 +49,7 @@ jobs:
               - 'docs/agents/**'
               - 'engine/layers.json'
               - 'scripts/lint_include_layering_baseline.json'
+              - '.github/workflows/**'
               - '.github/workflows/engine-tests.yml'
               - '.github/workflows/fleet-tests.yml'
               - '.github/workflows/format-check.yml'
@@ -156,6 +161,9 @@ jobs:
   fleet-tests:
     needs: changes
     if: needs.changes.outputs.covered == 'true'
+    concurrency:
+      group: fleet-tests-suite-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

@@ -5568,10 +5568,10 @@ def _master_ci_graded_run(workflow: str) -> tuple[dict, dict] | None:
 
     Walks back at most MASTER_CI_WALK_LIMIT runs, newest first, over each
     `success` with a skipped job (its path filter skipped the job that does the
-    work). A `failure`, or a `success` with no skipped job, is the reading. Any
-    other run (in flight, cancelled, skipped, neutral) ends the walk with
-    nothing to grade, so a red is never raised behind a fix still in flight.
-    No run on master, or a page of nothing but skipped-job greens, is None.
+    work), and over cancelled runs. A `failure`, or a `success` with no skipped
+    job, is the reading. Any other run (in flight, skipped, neutral) ends the
+    walk with nothing to grade, so a red is never raised behind a fix still in
+    flight. No run on master, or a page of transparent runs, is None.
 
     Raises _MasterCiMiss on a transport error, a non-zero exit, unreadable JSON
     or a jobs read that failed: an unknown result is neither green nor red, and
@@ -5596,6 +5596,8 @@ def _master_ci_graded_run(workflow: str) -> tuple[dict, dict] | None:
         raise _MasterCiMiss("bad-json", f"{workflow}: unexpected shape")
     for run in runs:
         conclusion = run.get("conclusion")
+        if conclusion == "cancelled":
+            continue
         if conclusion not in ("failure", "success"):
             return None
         try:

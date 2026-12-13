@@ -93,6 +93,7 @@ OUT_OF_TREE_SUBJECTS=(
     'docs/agents/**'
     'engine/layers.json'
     'scripts/lint_include_layering_baseline.json'
+    '.github/workflows/**'
     '.github/workflows/engine-tests.yml'
     '.github/workflows/format-check.yml'
     '.github/workflows/glsl-front-end.yml'
@@ -223,6 +224,40 @@ detector_setup_errors() {
     fi
 }
 
+replacement_setup_errors() {
+    local file="$1" trigger_block suite_block needs_line if_line concurrency_line
+    trigger_block=$(awk '
+        /^on:$/ { in_triggers=1 }
+        /^concurrency:$/ { exit }
+        in_triggers { print }
+    ' "$file")
+    if printf '%s\n' "$trigger_block" | awk '
+        /^  push:$/ { in_push=1; next }
+        in_push && /^  [A-Za-z0-9_-]+:/ { exit }
+        in_push && /^    paths:$/ { found=1 }
+        END { exit !found }
+    '; then
+        echo "push-paths"
+    fi
+
+    suite_block=$(awk '
+        /^  fleet-tests:$/ { in_job=1 }
+        in_job && /^  [A-Za-z0-9_-]+:$/ && $0 != "  fleet-tests:" { exit }
+        in_job { print }
+    ' "$file")
+    needs_line=$(printf '%s\n' "$suite_block" | grep -n '^    needs: changes$' | cut -d: -f1)
+    if_line=$(printf '%s\n' "$suite_block" | grep -n "^    if: needs.changes.outputs.covered == 'true'$" | cut -d: -f1)
+    concurrency_line=$(printf '%s\n' "$suite_block" | grep -n '^    concurrency:$' | cut -d: -f1)
+    if [[ -z "$needs_line" || -z "$if_line" || -z "$concurrency_line" \
+          || "$needs_line" -ge "$if_line" || "$if_line" -ge "$concurrency_line" ]]; then
+        echo "detector-admission"
+    fi
+    printf '%s\n' "$suite_block" | grep -q '^      group: fleet-tests-suite-' \
+        || echo "suite-group"
+    printf '%s\n' "$suite_block" | grep -q '^      cancel-in-progress: true$' \
+        || echo "suite-cancellation"
+}
+
 echo "T0: the detector can inspect both pull requests and checked-out push refs"
 setup_errors=$(detector_setup_errors "$WORKFLOW")
 assert_eq "$setup_errors" "" "changes job grants read permissions and checks out before filtering"
@@ -234,6 +269,24 @@ assert_contains "$mutated_setup_errors" "pull-requests" \
 assert_contains "$mutated_setup_errors" "checkout-before-filter" \
     "control fires: missing checkout before the filter is reported"
 rm -f "$SETUP_MUTATED"
+
+echo "T0b: suite replacement happens only after the unfiltered detector admits it"
+replacement_errors=$(replacement_setup_errors "$WORKFLOW")
+assert_eq "$replacement_errors" "" \
+    "unfiltered triggers feed detector-qualified Fleet Tests suite replacement"
+TRIGGER_MUTATED=$(mktemp -t fleet-tests-trigger-filtered.XXXXXX.yml)
+awk '
+    { print }
+    /^  push:$/ { print "    paths:"; print "      - scripts/**" }
+' "$WORKFLOW" > "$TRIGGER_MUTATED"
+assert_contains "$(replacement_setup_errors "$TRIGGER_MUTATED")" "push-paths" \
+    "control fires: an event-level push path filter is rejected"
+rm -f "$TRIGGER_MUTATED"
+ADMISSION_MUTATED=$(mktemp -t fleet-tests-admission-bypassed.XXXXXX.yml)
+grep -v "^    if: needs.changes.outputs.covered == 'true'$" "$WORKFLOW" > "$ADMISSION_MUTATED"
+assert_contains "$(replacement_setup_errors "$ADMISSION_MUTATED")" "detector-admission" \
+    "control fires: suite replacement cannot bypass detector admission"
+rm -f "$ADMISSION_MUTATED"
 
 echo "T1: the real workflow lists every out-of-tree subject in the detector"
 real_missing=$(missing_subjects "$WORKFLOW")
