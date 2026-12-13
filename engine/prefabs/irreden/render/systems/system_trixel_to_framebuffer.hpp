@@ -972,16 +972,14 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
 
         if (presentedPickHasScatter_) {
             frameData.frameData_ = presentedPickScatterFrame_;
-            auto axes =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (axes.has_value() && axes.value()->isAllocated()) {
+            if (perAxisCanvases_ != nullptr && perAxisCanvases_->isAllocated()) {
                 frameData.frameData_.mouseFramebufferPixel_ = cursorPixel;
                 frameData.frameData_.mouseFramebufferPixel_.y = compositeDepthTextureRow(
                     cursorPixel.y,
                     framebuffer.getResolutionPlusBuffer().y
                 );
                 scatterPickDepthProgram_->use();
-                drawPerAxisFaces(frameData, *axes.value(), false);
+                drawPerAxisFaces(frameData, *perAxisCanvases_, false);
                 restoreVoxelCompactionSlots();
                 resolveScatterHover(framebuffer, frameData, 2, cursorPixel);
             }
