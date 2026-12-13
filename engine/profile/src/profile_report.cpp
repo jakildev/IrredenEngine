@@ -206,23 +206,21 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
     const size_t recorded = report.frameTimesMs_.size();
     const size_t warmup = recorded / kProfileWarmupDivisor;
     const size_t last = std::min(recorded, latency.frames_.size());
-    std::vector<float> input;
-    std::vector<float> cursor;
-    std::vector<float> cpu;
-    std::vector<float> submit;
-    std::vector<float> observedLag;
     std::vector<float> preparationDelay;
     std::vector<float> inputHold;
     size_t confirmedOverlap = 0;
     size_t uncertainOverlap = 0;
     size_t timedPredecessors = 0;
     size_t pacedFrames = 0;
+    std::vector<float> input;
+    std::vector<float> cursor;
+    std::vector<float> cpu;
+    std::vector<float> submit;
+    std::vector<float> observedLag;
     uint32_t maxInFlight = 0;
     size_t overlappingFrames = 0;
     for (size_t i = warmup; i < last; ++i) {
         const InputLatencyFrame &frame = latency.frames_[i];
-        maxInFlight = std::max(maxInFlight, frame.framesInFlight_);
-        overlappingFrames += frame.framesInFlight_ > 0;
         if (frame.pacing_) {
             pacedFrames += frame.pacing_->active_;
             preparationDelay.push_back(frame.pacing_->delayMs_);
@@ -238,6 +236,8 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
                 }
             }
         }
+        maxInFlight = std::max(maxInFlight, frame.framesInFlight_);
+        overlappingFrames += frame.framesInFlight_ > 0;
         if (!frame.ended_)
             continue;
         input.push_back(frame.inputToEndMs_);

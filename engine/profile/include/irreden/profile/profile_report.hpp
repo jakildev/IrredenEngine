@@ -231,14 +231,14 @@ struct InputLatencyFrame {
     float cursorToEndMs_ = 0.0f;
     float startToSubmitMs_ = 0.0f;
     float submitToEndMs_ = 0.0f;
-    /// From the end event to the CPU learning of it.
-    float endObservedLagMs_ = 0.0f;
-    uint32_t framesInFlight_ = 0;
-    bool ended_ = false;
     double cpuStartSeconds_ = 0.0;
     double gpuEndSeconds_ = 0.0;
     double mappingErrorSeconds_ = 0.0;
     std::optional<FrameStartPacingSample> pacing_;
+    /// From the end event to the CPU learning of it.
+    float endObservedLagMs_ = 0.0f;
+    uint32_t framesInFlight_ = 0;
+    bool ended_ = false;
 };
 
 /// The input latency probe's run. `frames_` runs parallel to the report's
