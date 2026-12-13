@@ -269,8 +269,9 @@ DISTANCE_MEMBER = "m_textureTriangleDistances"
 CPU_DISTANCE_WRITERS = (
     "engine/render/include/irreden/render/trixel_rect.hpp",
     "engine/render/include/irreden/render/mask_grid_painter.hpp",
-    "creations/editors/font_maker/systems/system_font_maker.hpp",
 )
+# The component spells these types with or without the IRRender:: qualifier.
+_RENDER_NS = r"(?:IRRender::)?"
 
 
 def distance_write_census(component, texture, outside):
@@ -281,11 +282,15 @@ def distance_write_census(component, texture, outside):
     private and the public accessor hands out a texture with no const CPU writer.
     """
     violations = []
-    declaration = component.index(f"std::pair<ResourceId, Texture2D *> {DISTANCE_MEMBER};")
-    access = re.findall(r"^  (public|private):", component[:declaration], re.MULTILINE)
+    declaration = re.search(
+        rf"std::pair<{_RENDER_NS}ResourceId, {_RENDER_NS}Texture2D \*> {DISTANCE_MEMBER};",
+        component)
+    if declaration is None:
+        return ["distance texture member declaration not found"]
+    access = re.findall(r"^  (public|private):", component[:declaration.start()], re.MULTILINE)
     if not access or access[-1] != "private":
         violations.append("distance texture member is not private")
-    if not re.search(r"const Texture2D \*getTextureDistances\(\) const", component):
+    if not re.search(rf"const {_RENDER_NS}Texture2D \*getTextureDistances\(\) const", component):
         violations.append("getTextureDistances hands out a mutable texture")
     start = texture.index("class Texture2D {")
     texture_class = texture[start:texture.index("class Texture3D {", start)]
@@ -473,8 +478,8 @@ class CardinalSurfaceLightingTest(unittest.TestCase):
                 replace_once(component, "  private:\n    // Private so every distance",
                              "  public:\n    // Private so every distance"), texture, {}),
             "mutable accessor": (
-                replace_once(component, "const Texture2D *getTextureDistances() const",
-                             "Texture2D *getTextureDistances() const"), texture, {}),
+                replace_once(component, "const IRRender::Texture2D *getTextureDistances() const",
+                             "IRRender::Texture2D *getTextureDistances() const"), texture, {}),
             "const CPU writer": (
                 component, replace_once(
                     texture, "PixelDataType type, const void *data);",
