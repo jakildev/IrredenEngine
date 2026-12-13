@@ -184,7 +184,7 @@ template <> struct System<SCREEN_TEXT> {
             "ScreenText"
         );
         getSystemParams<System<SCREEN_TEXT>>(id)->pass_ = pass;
-        tagGpuStage(id, "screenText");
+        IRRender::tagGpuStage(id, "screenText");
         return id;
     }
 };

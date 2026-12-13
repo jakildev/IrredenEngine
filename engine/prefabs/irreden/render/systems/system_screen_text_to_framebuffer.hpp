@@ -69,7 +69,7 @@ template <> struct System<SCREEN_TEXT_TO_FRAMEBUFFER> {
                 IRComponents::C_TriangleCanvasTextures,
                 IRComponents::C_TrixelCanvasFramebuffer>>("ScreenTextToFramebuffer");
         getSystemParams<System<SCREEN_TEXT_TO_FRAMEBUFFER>>(id)->pass_ = pass;
-        tagGpuStage(id, "screenTextToFb");
+        IRRender::tagGpuStage(id, "screenTextToFb");
         return id;
     }
 };
