@@ -127,6 +127,7 @@ OUT_OF_TREE_SUBJECTS=(
     '.github/workflows/all-checks.yml'
     '.github/workflows/auto-rereview.yml'
     '.github/workflows/fleet-tests.yml'
+    '.github/workflows/restack-carry.yml'
     '.gitignore'
     'AGENTS.md'
     'CLAUDE.md'

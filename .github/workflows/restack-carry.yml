@@ -1,0 +1,53 @@
+name: Restack carry
+
+# A native stack retargets and rebases a child server-side when its parent
+# merges, giving the child a new head with no check runs although its own
+# patches are unchanged. This job proves the push replayed every child commit
+# unchanged (range-diff, anchored to the previous base GitHub recorded) and
+# copies the old head's passing required checks onto the new head, so the
+# child is mergeable without waiting for the queue. Logic and the full proof:
+# scripts/fleet/fleet_restack_carry.py.
+#
+# The copies must come from the app branch protection requires the contexts
+# from (GitHub Actions), so they are written with this job's GITHUB_TOKEN.
+# The write scope is job-level and gated to approved same-repository PRs; a
+# fork's token cannot write checks.
+#
+# A workflow of its own rather than a step in auto-rereview.yml: that file is
+# kept byte-identical with the game repository's copy, and this job is
+# engine-only.
+
+on:
+  pull_request:
+    types: [synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  carry:
+    runs-on: ubuntu-latest
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'fleet:approved')
+      && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout with full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Carry required checks across a patch-equal restack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: python3 scripts/fleet/fleet_restack_carry.py carry

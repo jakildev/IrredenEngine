@@ -48,6 +48,11 @@
 #   - master's reading steps over a skipped-job green: the hold line and the
 #     inherited note read the run behind it, and a jobs miss mid-walk is an
 #     unreadable hold, never a stepped-over run
+#   - restack carry: a trusted restack-carry check on a head with no runs
+#     reads the old head's runs (green and red), names its source, follows a
+#     bounded chain, and accounts for UNSTABLE; a wrong-app, malformed or
+#     failed marker never substitutes, a partial source leaves the gate it
+#     lacks held, and the head's own completed run supersedes a carried one
 #   - jobs GitHub never started: one uncounted repo line above the merge
 #     queue and no failed / later-failure / missing-run holds, read from every
 #     PR's runs (an unapproved PR's refused run included) whatever the order,
@@ -176,6 +181,9 @@ for run_id, job_ids in spec.get("jobs", {}).items():
              [j if isinstance(j, dict) else {"id": j} for j in job_ids], "jobs")
 for job_id, annotations in spec.get("annotations", {}).items():
     put_list(f"repos/{slug}/check-runs/{job_id}/annotations?per_page=100", annotations)
+for sha, checks in spec.get("carry_checks", {}).items():
+    put(f"repos/{slug}/commits/{sha}/check-runs?check_name=restack-carry&filter=all&per_page=100",
+        {"total_count": len(checks), "check_runs": checks})
 PYEOF
 
 # The default fixture: three gates and two path-filtered workflows; every
@@ -878,6 +886,113 @@ assert_contains "$out" \
     "UNSTABLE with every run green is held as unread"
 stale_lines=$(grep -c "Update branch to re-run" "$TMP/out.txt")
 assert_eq "$stale_lines" "1" "only the head whose green predates master's failure is held stale"
+
+# --- restack carry: a patch-equal restacked head reads its old head's runs ----
+#
+# Every head below has no runs of its own unless noted, and GitHub reports
+# UNSTABLE for each. A trusted restack-carry check (GitHub Actions app,
+# success, external id naming a full sha) on head 62.. makes it read 61..'s
+# green runs: a note names the source and neither the missing-run nor the
+# unexplained-UNSTABLE hold appears. 64.. carries 63..'s failure as a failure.
+# 65.. (wrong app), 66.. (malformed external id) and 67.. (failed marker)
+# never substitute. 69.. carries from 68.., which lacks instruction-size, so
+# that gate stays a missing-run hold. 6a..'s own completed failure wins over
+# the carried green. 6b.. follows a two-hop chain through 6c.. to 61...
+
+python3 - "$TMP/api-carry.json" "$TMP/engine-prs-carry.json" << 'PYEOF'
+import json
+import sys
+
+unfiltered = "on:\n  push:\n    branches: [master]\n  pull_request:\n  workflow_dispatch:\n"
+OLD, NEW, FAIL_OLD, FAIL_NEW = "61" * 20, "62" * 20, "63" * 20, "64" * 20
+WRONG_APP, MALFORMED, MARKER_FAILED = "65" * 20, "66" * 20, "67" * 20
+PART_OLD, PART_NEW, FRESH, CHAIN, HOP = "68" * 20, "69" * 20, "6a" * 20, "6b" * 20, "6c" * 20
+
+
+def run(i, name, conclusion):
+    return {"id": i, "path": f".github/workflows/{name}", "status": "completed",
+            "conclusion": conclusion, "created_at": "2026-03-01T00:00:00Z"}
+
+
+def marker(source, app=15368, conclusion="success", run_id=7000):
+    return [{"id": run_id, "name": "restack-carry", "app": {"id": app}, "status": "completed",
+             "conclusion": conclusion, "external_id": f"restack-carry:{source}"}]
+
+
+spec = {
+    "workflows": {"comment-refs.yml": unfiltered, "instruction-size.yml": unfiltered},
+    "master": {"comment-refs.yml": "success", "instruction-size.yml": "success"},
+    "runs": {
+        OLD: [run(61, "comment-refs.yml", "success"), run(62, "instruction-size.yml", "success")],
+        FAIL_OLD: [run(63, "comment-refs.yml", "failure"),
+                   run(64, "instruction-size.yml", "success")],
+        PART_OLD: [run(68, "comment-refs.yml", "success")],
+        FRESH: [run(69, "instruction-size.yml", "failure")],
+    },
+    "carry_checks": {
+        NEW: [{"id": 6999, "name": "restack-carry", "app": {"id": 15368}, "status": "completed",
+               "conclusion": "success", "external_id": "restack-carry:" + "0" * 40}]
+             + marker(OLD),
+        FAIL_NEW: marker(FAIL_OLD),
+        WRONG_APP: marker(OLD, app=99),
+        MALFORMED: [{**marker(OLD)[0], "external_id": "restack-carry:not-a-sha"}],
+        MARKER_FAILED: marker(OLD, conclusion="failure"),
+        PART_NEW: marker(PART_OLD),
+        FRESH: marker(OLD),
+        CHAIN: marker(HOP),
+        HOP: marker(OLD),
+    },
+}
+titles = {NEW: "carried green", FAIL_NEW: "carried red", WRONG_APP: "wrong-app marker",
+          MALFORMED: "malformed marker", MARKER_FAILED: "failed marker",
+          PART_NEW: "partial carry", FRESH: "fresh run wins", CHAIN: "two-hop carry"}
+prs = [{"number": 750 + i, "title": f"engine: {title}", "url": "u", "headRefOid": sha,
+        "mergeStateStatus": "UNSTABLE", "labels": [{"name": "fleet:approved"}]}
+       for i, (sha, title) in enumerate(titles.items())]
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump(spec, f)
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(prs, f)
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-carry" "$TMP/api-carry.json"
+
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-carry.json" GH_STUB_API="$TMP/api-carry" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "restack-carry run exits 0"
+assert_contains "$out" \
+    "note: 2 workflow reading(s) carried from 616161616: a restack-carry check on head 626262626 proves its patch equals that head's" \
+    "a trusted marker reads the old head's runs and names the head they came from"
+assert_absent "$out" "has no completed run on head 626262626" \
+    "a carried head is not held for its missing runs"
+assert_contains "$out" \
+    "hold: .github/workflows/comment-refs.yml failed on head 646464646 (carried from 636363636) (master: success)" \
+    "an old-head failure is carried as a failure, naming its source"
+for head in 656565656 666666666 676767676; do
+    assert_contains "$out" \
+        "hold: .github/workflows/comment-refs.yml has no completed run on head $head — Update branch to trigger it" \
+        "untrusted carry evidence on $head never substitutes for a run"
+done
+assert_absent "$out" "carried from 616161616: a restack-carry check on head 65" \
+    "a wrong-app marker is not followed"
+assert_contains "$out" \
+    "note: 1 workflow reading(s) carried from 686868686: a restack-carry check on head 696969696" \
+    "a partial source carries only what it has"
+assert_contains "$out" \
+    "hold: .github/workflows/instruction-size.yml has no completed run on head 696969696 — Update branch to trigger it" \
+    "a gate the source lacks stays a missing-run hold"
+assert_contains "$out" \
+    "hold: .github/workflows/instruction-size.yml failed on head 6a6a6a6a6 (master: success)" \
+    "the head's own completed run supersedes the carried reading"
+assert_contains "$out" \
+    "note: 1 workflow reading(s) carried from 616161616: a restack-carry check on head 6a6a6a6a6" \
+    "only the missing gate is carried beside a fresh run"
+assert_contains "$out" \
+    "note: 2 workflow reading(s) carried from 616161616: a restack-carry check on head 6b6b6b6b6" \
+    "a two-hop chain of trusted markers reaches the head that ran"
+unstable_lines=$(grep -c "mergeStateStatus UNSTABLE" "$TMP/out.txt")
+assert_eq "$unstable_lines" "3" \
+    "a carry note accounts for UNSTABLE; only the three untrusted-marker heads keep the unread hold"
 
 # --- master's reading steps over skipped-job greens -------------------------
 #
