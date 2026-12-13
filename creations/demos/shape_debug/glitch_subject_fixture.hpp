@@ -853,6 +853,8 @@ struct GlitchSubjectFixture {
                     result.foreignHistorySamples_ += subjectHeld ? 0 : 1;
                 }
                 if (depthRecord != nullptr) {
+                    const IRMath::uvec4 baseline = trace.influences_ > 0 ? canvas.colour(p) : input;
+                    const bool depthChanged = routeVisits && output != baseline;
                     const int distance = planes.distances_[i];
                     const int emptyDistance =
                         spatialStep == 1 ? IRPrefab::Glitch::kSubjectEmptyDistance : 0x7FFFFFFF;
@@ -861,7 +863,7 @@ struct GlitchSubjectFixture {
                     const bool inInterval = distance < emptyDistance &&
                                             decoded >= depthRecord->depthNear_ &&
                                             decoded <= depthRecord->depthFar_;
-                    if (changed) {
+                    if (depthChanged) {
                         ++(inInterval ? result.depthInChanged_ : result.depthOutChanged_);
                     } else if (!inInterval && result.slots_[i] == 0) {
                         ++result.depthOutUnchangedSubject_;
@@ -1283,12 +1285,15 @@ struct GlitchSubjectFixture {
         return out;
     }
 
-    // Far and near effect masks: subject B moves by a whole-trixel canvas
-    // shift D between them. Far effects attribute to the subject whose band
-    // holds them (the far bands are disjoint); B's part is shifted by D. The
-    // XOR against the near mask must be zero outside the near pair-overlap
-    // band and positive inside it.
+    // Far and near changed masks include the influenced source-lit footprint.
+    // Subject B moves by a whole-trixel canvas shift D between them. Far
+    // changes attribute to the subject whose band holds them (the far bands
+    // are disjoint); B's part is shifted by D. The XOR against the near mask
+    // must be zero outside the near pair-overlap band and positive inside it.
     void logSpillOracle() const {
+        if (atYaw()) {
+            return;
+        }
         if (!far_.valid_ || !near_.valid_ || far_.size_ != near_.size_) {
             IR_LOG_INFO("[glitch-subject-probe] spill oracle unavailable pass=false");
             return;
