@@ -28,6 +28,10 @@ EXCLUDED = (
 )
 INCLUDE_RE = re.compile(r"^\s*#\s*include\s*([<\"])([^>\"]+)[>\"]", re.MULTILINE)
 FORWARD_RE = re.compile(r"^// DEPRECATED — use <([^>]+)> instead\.\s*$")
+COMMENT_OR_LITERAL_RE = re.compile(
+    r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*.*?\*/',
+    re.DOTALL,
+)
 
 
 class ConfigError(Exception):
@@ -55,8 +59,13 @@ def git_files():
 
 
 def strip_comments(text):
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
-    return re.sub(r"//[^\n]*", "", text)
+    def replace(match):
+        value = match.group(0)
+        if value.startswith(('"', "'")):
+            return value
+        return "".join("\n" if char == "\n" else " " for char in value)
+
+    return COMMENT_OR_LITERAL_RE.sub(replace, text)
 
 
 def includes(text):
@@ -97,7 +106,7 @@ def load_layers():
 
 def _glob(path, pattern):
     return (fnmatch.fnmatchcase(path, pattern)
-            or fnmatch.fnmatchcase(path, pattern.replace("/**/", "/*/")))
+            or fnmatch.fnmatchcase(path, pattern.replace("/**/", "/")))
 
 
 class LayerMap:
@@ -162,10 +171,11 @@ def _roots(paths):
 
 
 def _resolve(source, quote, spelling, paths, roots):
-    candidates = []
     if quote == '"':
-        candidates.append(posixpath.normpath((Path(source).parent / spelling).as_posix()))
-    candidates.extend(posixpath.normpath((Path(root) / spelling).as_posix()) for root in roots)
+        sibling = posixpath.normpath((Path(source).parent / spelling).as_posix())
+        if sibling in paths:
+            return [sibling]
+    candidates = [posixpath.normpath((Path(root) / spelling).as_posix()) for root in roots]
     return sorted({candidate for candidate in candidates if candidate in paths})
 
 

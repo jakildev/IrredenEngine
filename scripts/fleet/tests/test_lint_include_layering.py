@@ -139,6 +139,29 @@ class IncludeLayeringTest(unittest.TestCase):
         self.assertIn("engine/low/include/irreden/dup.hpp", out)
         self.assertIn("engine/high/include/irreden/dup.hpp", out)
 
+    def test_quoted_include_prefers_sibling_over_roots(self):
+        self.write("creations/demo/main.cpp", '#include "helpers.hpp"\n')
+        self.write("creations/demo/helpers.hpp", "#pragma once\n")
+        self.write("test/helpers.hpp", "#pragma once\n")
+        self.track()
+        rc, out = self.run_lint()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("ambiguous include", out)
+
+    def test_comment_markers_in_line_comments_do_not_hide_includes(self):
+        self.write("engine/prefabs/irreden/render/a.hpp", "#pragma once\n")
+        self.write(
+            "engine/high/src/main.cpp",
+            '// see engine/prefabs/*\n'
+            'const char *url = "https://example.invalid/*";\n'
+            "#include <irreden/render/a.hpp>\n"
+            "/** trailing block */\n",
+        )
+        self.track()
+        rc, out = self.run_lint()
+        self.assertEqual(rc, 1)
+        self.assertIn("engine/high -> engine/prefabs/irreden/render", out)
+
     def test_glue_requires_token_and_unplaced_directory_fails_closed(self):
         self.write("engine/script/include/irreden/script.hpp", "#pragma once\n")
         self.write("engine/prefabs/irreden/demo/components/component_bad_lua.hpp",
@@ -179,9 +202,6 @@ class IncludeLayeringTest(unittest.TestCase):
         self.write("engine/high/include/irreden/old.hpp",
                    "// DEPRECATED — use <irreden/low.hpp> instead.\n"
                    "#include <irreden/low.hpp>\n")
-        self.track()
-        self.baseline_head()
-        self.git("commit", "-qm", "forwarder")
         self.write("creations/demo/main.cpp", "#include <irreden/old.hpp>\n")
         self.track()
         rc, out = self.run_lint("--against", "HEAD")
@@ -249,6 +269,10 @@ class IncludeLayeringTest(unittest.TestCase):
         rc, out = self.run_lint()
         self.assertEqual(rc, 2)
         self.assertIn("malformed layer file", out)
+
+    def test_recursive_glob_matches_zero_directories(self):
+        self.assertTrue(lint._glob(
+            "engine/world/chunk_a.hpp", "engine/world/**/chunk_*.hpp"))
 
 
 if __name__ == "__main__":
