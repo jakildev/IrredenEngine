@@ -55,7 +55,7 @@ void main() {
         discard;
     }
     const float finalDepth =
-        scatterFinalDepth(scatterEdgeTieDepth(vDepth, vDepthSlope, vQuadParam), vCellTieOffset);
+        scatterFragmentDepth(vDepth, vDepthSlope, vQuadParam, vCellTieOffset);
 #if IR_PER_AXIS_VISIBILITY
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
     if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, vVisibilityExtent.xy))) discard;

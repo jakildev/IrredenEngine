@@ -456,8 +456,8 @@ def depth_helpers(root, suffix):
         re.search(r"(?:const|constant) float " + name + r"\s*=[^;]+;", common)[0]
         for name in ("kScatterCellTieStep", "kScatterCellTieBand", "kScatterEdgeTieWidth"))
     source = (root / f"ir_scatter_depth.{suffix}").read_text()
-    depth = "\n".join(functions(source, name)
-                      for name in ("scatterFinalDepth", "scatterEdgeTieDepth"))
+    names = ("scatterFinalDepth", "scatterEdgeTieDepth", "scatterFragmentDepth")
+    depth = "\n".join(functions(source, name) for name in names)
     return constants, depth
 
 
@@ -529,6 +529,27 @@ class ScatterVisibilityTest(unittest.TestCase):
             "#include <limits>\nusing uint=unsigned;\n"
             "float clamp(float d,float a,float b){return std::clamp(d,a,b);}\n"
             + candidate + NUMERIC + "\nint main(){return numericControls();}\n"))
+
+    def test_pick_replay_matches_the_attachment_depth_format(self):
+        for suffix, folder in (("glsl", ""), ("metal", "metal/")):
+            root = ROOT / "engine/render/src/shaders" / folder
+            source = (root / f"ir_pick_record.{suffix}").read_text()
+            helpers = functions(source, "replayScatterWins")
+            if suffix == "glsl":
+                helpers = functions(source, "pickDepth24").replace("lf", "") + "\n" + helpers
+            quantized_tie = "true" if suffix == "glsl" else "false"
+            self.check_variants(suffix, {
+                "production": helpers,
+                "gather-wins-tie": helpers.replace("<=", "<"),
+            }, "pick-depth", lambda candidate: (
+                "#include <algorithm>\n#include <cmath>\nusing uint=unsigned;\n"
+                "float clamp(float d,float lo,float hi){return std::clamp(d,lo,hi);}\n"
+                + candidate + "\nint main(){\n"
+                "    if(!replayScatterWins(.25f,.75f) || replayScatterWins(.75f,.25f)) return 1;\n"
+                "    if(!replayScatterWins(.25f,.25f) || replayScatterWins(1.f,1.f)) return 2;\n"
+                "    const float farther=std::nextafter(.25f,1.f);\n"
+                f"    return replayScatterWins(farther,.25f) == {quantized_tie} ? 0 : 3;\n"
+                "}\n"))
 
     def test_edge_tie_yields_receding_face(self):
         for suffix, folder in (("glsl", ""), ("metal", "metal/")):

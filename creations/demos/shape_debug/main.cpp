@@ -77,6 +77,7 @@
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
+#include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
@@ -759,6 +760,7 @@ constexpr IRVideo::AutoScreenshotShot kImageRotationSampleShots[] = {
 std::string g_loadPrefabPath;
 IRScript::LuaScript *g_prefabLua = nullptr;
 IRScript::LuaScript *g_settingsLua = nullptr;
+void bindEventCursorPickProbe(IRScript::LuaScript &lua);
 std::vector<IRVideo::AutoScreenshotShot> g_loadPrefabShots;
 std::vector<std::array<char, 40>> g_loadPrefabShotLabels;
 // cursor-latch runs the same poses through the GUI-test cycler; its shots wrap
@@ -2317,6 +2319,9 @@ int main(int argc, char **argv) {
     IREngine::registerLuaBindings([](IRScript::LuaScript &lua) {
         lua.bindLuaSettings();
         g_settingsLua = &lua;
+        if (g_guiTest) {
+            bindEventCursorPickProbe(lua);
+        }
         if (IREngine::args().wasProvided("--load-prefab") || g_lodScene) {
             lua.bindLuaDrivenEcs();
             // The engine components a manifest's `components` may name.
@@ -2823,18 +2828,38 @@ HoverParityFixture g_hoverParity;
 
 constexpr int kPresentedPickCurrentShotIndex = kNumHoverParityShots;
 constexpr int kPresentedPickStaleShotIndex = kPresentedPickCurrentShotIndex + 1;
-constexpr int kHelpDragPanShotIndex = kPresentedPickStaleShotIndex + 1;
+constexpr int kEventCursorRotatedShotIndex = kPresentedPickStaleShotIndex + 1;
+constexpr int kEventCursorFrontSdfShotIndex = kEventCursorRotatedShotIndex + 1;
+constexpr int kEventCursorBackgroundShotIndex = kEventCursorFrontSdfShotIndex + 1;
+constexpr int kEventCursorDelayedPressShotIndex = kEventCursorBackgroundShotIndex + 1;
+constexpr int kPresentedPickAfterRotationShotIndex = kEventCursorDelayedPressShotIndex + 1;
+constexpr int kHelpDragPanShotIndex = kPresentedPickAfterRotationShotIndex + 1;
 constexpr int kPresentedPickDestroyedShotIndex = kHelpDragPanShotIndex + 1;
 
 struct PresentedPickFixture {
-    IRVideo::GuiInputEvent staleEvents_[3]{
+    IRVideo::GuiInputEvent staleEvents_[4]{
         {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-        {1,
+        {4, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {4,
          IRVideo::GuiInputEvent::Type::PRESS,
          IRMath::ivec2(0),
          vec2(0.0f),
          IRInput::kMouseButtonLeft},
-        {2,
+        {5,
+         IRVideo::GuiInputEvent::Type::RELEASE,
+         IRMath::ivec2(0),
+         vec2(0.0f),
+         IRInput::kMouseButtonLeft},
+    };
+    IRVideo::GuiInputEvent delayedPressEvents_[4]{
+        {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {4, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {5,
+         IRVideo::GuiInputEvent::Type::PRESS,
+         IRMath::ivec2(0),
+         vec2(0.0f),
+         IRInput::kMouseButtonLeft},
+        {6,
          IRVideo::GuiInputEvent::Type::RELEASE,
          IRMath::ivec2(0),
          vec2(0.0f),
@@ -2844,14 +2869,91 @@ struct PresentedPickFixture {
         {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
     };
     IRPrefab::GuiTest::Assertion currentAssertions_[2];
-    IRPrefab::GuiTest::Assertion staleAssertions_[1];
+    IRPrefab::GuiTest::Assertion staleAssertions_[3];
+    IRPrefab::GuiTest::Assertion delayedPressAssertions_[3];
     IRPrefab::GuiTest::Assertion destroyedAssertions_[1];
-    bool aimed_ = false;
     bool destroyAimed_ = false;
     bool destroyArmed_ = false;
     bool destroyIssued_ = false;
+    IREntity::EntityId target_ = IREntity::kNullEntity;
+    IREntity::EntityId coveredVoxel_ = IREntity::kNullEntity;
+    IREntity::EntityId frontSdf_ = IREntity::kNullEntity;
+    bool sourceVerified_ = false;
+    bool restoreHighlight_ = false;
+    IRRender::SubdivisionMode restoreSubdivision_ = IRRender::SubdivisionMode::FULL;
+    ivec2 verifiedPixel_{-1, -1};
+    ivec2 clickedPixel_{-1, -1};
+    int shotFrame_ = 0;
+    IREntity::EntityId clicked_ = IREntity::kNullEntity;
+    IREntity::EntityId hovered_ = IREntity::kNullEntity;
+    IREntity::EntityId hoveredAtClick_ = IREntity::kNullEntity;
+    std::uint64_t staleTicksAtStart_ = 0;
+    std::uint64_t clickFrame_ = 0;
+    bool staleAtClick_ = false;
+    int activeShot_ = -1;
 };
 PresentedPickFixture g_presentedPick;
+constexpr vec3 kEventCursorTargetWorld = kHoverParityVoxelWorld + vec3(4.0f, 0.0f, 0.0f);
+constexpr vec3 kEventCursorOccluderWorld = kEventCursorTargetWorld + vec3(0.5f, 0.5f, -0.25f);
+
+constexpr float kEventCursorYaw = 0.35f;
+constexpr vec3 kCoveredVoxelWorld = kHoverParityVoxelWorld - vec3(8.0f, 0.0f, 0.0f);
+constexpr vec3 kCoveredVoxelAim = kCoveredVoxelWorld + vec3(0.0f, 0.0f, -0.375f);
+
+bool eventCursorPickPredicate(const void *, std::string &actual) {
+    const auto expected = g_presentedPick.activeShot_ == kEventCursorFrontSdfShotIndex
+                              ? g_presentedPick.frontSdf_
+                              : g_presentedPick.target_;
+    actual = fmt::format(
+        "clicked={} hover-at-click={} expected={} frame={} stale={} source-verified={}",
+        g_presentedPick.clicked_,
+        g_presentedPick.hoveredAtClick_,
+        expected,
+        g_presentedPick.clickFrame_,
+        g_presentedPick.staleAtClick_,
+        g_presentedPick.sourceVerified_
+    );
+    if (g_presentedPick.activeShot_ == kEventCursorFrontSdfShotIndex) {
+        actual += fmt::format(
+            " verified-pixel=({}, {}) click-pixel=({}, {})",
+            g_presentedPick.verifiedPixel_.x,
+            g_presentedPick.verifiedPixel_.y,
+            g_presentedPick.clickedPixel_.x,
+            g_presentedPick.clickedPixel_.y
+        );
+        if (g_presentedPick.clickedPixel_ != g_presentedPick.verifiedPixel_)
+            return false;
+    }
+    return g_presentedPick.sourceVerified_ && g_presentedPick.clicked_ == expected &&
+           g_presentedPick.hoveredAtClick_ == expected && g_presentedPick.clickFrame_ != 0 &&
+           !g_presentedPick.staleAtClick_;
+}
+
+bool eventCursorStaleTicksPredicate(const void *, std::string &actual) {
+    const auto count = IRRender::getRenderManager().staleMouseTrixelPickInputTicks() -
+                       g_presentedPick.staleTicksAtStart_;
+    actual = fmt::format("stale-input-ticks={}", count);
+    return count == 0;
+}
+
+void bindEventCursorPickProbe(IRScript::LuaScript &lua) {
+    lua.lua().set_function("eventCursorHovered", [](IREntity::EntityId entity) {
+        g_presentedPick.hovered_ = entity;
+    });
+    lua.lua().set_function("eventCursorClicked", [](IREntity::EntityId entity, int button) {
+        if (button != static_cast<int>(IRComponents::EntityClickButton::LEFT))
+            return;
+        g_presentedPick.clicked_ = entity;
+        g_presentedPick.clickedPixel_ = IRRender::mouseMainFramebufferPixel();
+        g_presentedPick.hoveredAtClick_ = g_presentedPick.hovered_;
+        const auto pick = IRRender::getMouseTrixelPick();
+        g_presentedPick.clickFrame_ = pick.frameId_;
+        g_presentedPick.staleAtClick_ = pick.stale_;
+    });
+    auto &handlers = IRSystem::getEntityEventHandlers();
+    handlers.addOnHovered(lua.lua()["eventCursorHovered"]);
+    handlers.addOnClicked(lua.lua()["eventCursorClicked"]);
+}
 
 // ---------------------------------------------------------------------------
 // Drag-pan tracking fixture (--gui-test)
@@ -2928,6 +3030,30 @@ void initHoverParityFixture() {
         kHoverParityStackedVoxelWorld + kHoverParityNeighbourOffset,
         kHoverParityNeighbourColor
     );
+    if (g_guiTest) {
+        // The empty background can draw before scatter. Its own hover highlight would
+        // write zero depth and reject the voxel before the SDF gather gets to cover it.
+        C_TrixelCanvasRenderBehavior backgroundBehavior{};
+        backgroundBehavior.mouseHoverEnabled_ = false;
+        IREntity::setComponent(IRRender::getCanvas("background"), backgroundBehavior);
+
+        g_presentedPick.target_ =
+            createCornerVoxel(kEventCursorTargetWorld, kHoverParityNeighbourColor);
+        IREntity::createEntity(
+            C_LocalTransform{kEventCursorOccluderWorld},
+            C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(1.0f), Color{220, 110, 80, 255}}
+        );
+        // The yawed scatter must back the whole highlighted gather texel, including its corners.
+        g_presentedPick.coveredVoxel_ = IREntity::createEntity(
+            C_LocalTransform{kCoveredVoxelWorld},
+            C_VoxelSetNew{ivec3(5, 5, 1), kHoverParityColor, IRComponents::EntityAnchor::CENTER}
+        );
+        const vec3 towardsCamera = IRMath::isoPixelToPos3DYawed(vec2(0), -6.0f, kEventCursorYaw);
+        g_presentedPick.frontSdf_ = IREntity::createEntity(
+            C_LocalTransform{kCoveredVoxelAim + towardsCamera},
+            C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(3.0f), Color{220, 110, 80, 255}}
+        );
+    }
     g_hoverParity.shots_[0].assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
         g_hoverParity.voxelEntity_,
         "hover_id_above_diagonal_is_raw_texel"
@@ -2951,7 +3077,29 @@ void initHoverParityFixture() {
     g_presentedPick.currentAssertions_[1] =
         IRPrefab::GuiTest::pickStaleClear(30, "settled_cursor_is_current");
     g_presentedPick.staleAssertions_[0] =
-        IRPrefab::GuiTest::pickStaleSeen("same_batch_move_press_is_stale");
+        IRPrefab::GuiTest::pickStaleClear(3, "same_batch_move_press_is_current");
+    g_presentedPick.staleAssertions_[1] = IRPrefab::GuiTest::predicate(
+        &eventCursorPickPredicate,
+        nullptr,
+        "same_batch_click_and_hover_target_b"
+    );
+    g_presentedPick.staleAssertions_[2] = IRPrefab::GuiTest::predicate(
+        &eventCursorStaleTicksPredicate,
+        nullptr,
+        "event_cursor_stale_input_ticks"
+    );
+    g_presentedPick.delayedPressAssertions_[0] =
+        IRPrefab::GuiTest::pickStaleClear(3, "delayed_press_pick_is_current");
+    g_presentedPick.delayedPressAssertions_[1] = IRPrefab::GuiTest::predicate(
+        &eventCursorPickPredicate,
+        nullptr,
+        "delayed_press_click_and_hover_target_b"
+    );
+    g_presentedPick.delayedPressAssertions_[2] = IRPrefab::GuiTest::predicate(
+        &eventCursorStaleTicksPredicate,
+        nullptr,
+        "delayed_press_stale_input_ticks"
+    );
     g_presentedPick.destroyedAssertions_[0] =
         IRPrefab::GuiTest::pickEntityEmpty("destroyed_entity_is_filtered");
     IR_LOG_INFO(
@@ -2969,14 +3117,151 @@ void initHoverParityFixture() {
     );
 }
 
+// Select a different event pixel whose presented depth was overwritten by the highlight
+// and whose retained scatter owner is the voxel behind the SDF.
+bool aimHighlightedOcclusionClick() {
+    const auto &framebuffer = IREntity::getComponent<C_TrixelCanvasFramebuffer>("mainFramebuffer");
+    const ivec2 size = framebuffer.getResolutionPlusBuffer();
+    const ivec2 origin = IRRender::mouseMainFramebufferPixel();
+    g_presentedPick.verifiedPixel_ = ivec2(-1);
+    const ivec2 radius(static_cast<int>(2 * kHoverParityZoom));
+    const ivec2 lo = IRMath::max(origin - radius, ivec2(0));
+    const ivec2 hi = IRMath::min(origin + radius + ivec2(1), size);
+    const ivec2 extent = hi - lo;
+    if (extent.x <= 0 || extent.y <= 0)
+        return false;
+    const int firstRow = IRRender::compositeDepthTextureRow(hi.y - 1, size.y);
+    std::vector<float> depths(extent.x * extent.y);
+    std::vector<uvec2> owners(depths.size());
+    IRRender::device()->finish();
+    framebuffer.getTextureDepth().getSubImage2D(
+        lo.x,
+        firstRow,
+        extent.x,
+        extent.y,
+        IRRender::PixelDataFormat::DEPTH_COMPONENT,
+        IRRender::PixelDataType::FLOAT32,
+        depths.data()
+    );
+    framebuffer.framebuffer_.second->getTextureEntityIds().getSubImage2D(
+        lo.x,
+        firstRow,
+        extent.x,
+        extent.y,
+        IRRender::PixelDataFormat::RG_INTEGER,
+        IRRender::PixelDataType::UINT32,
+        owners.data()
+    );
+    int highlighted = 0;
+    IREntity::EntityId firstHighlightedOwner = IREntity::kNullEntity;
+    int covered = 0;
+    int overlapping = 0;
+    int nearestDistance = extent.x * extent.x + extent.y * extent.y;
+    ivec2 clickAim{};
+    for (int y = lo.y; y < hi.y; ++y) {
+        const int row = IRRender::compositeDepthTextureRow(y, size.y) - firstRow;
+        for (int x = lo.x; x < hi.x; ++x) {
+            const int index = row * extent.x + (x - lo.x);
+            const auto owner = IRRender::decodeCarrierEntityId(owners[index]);
+            const bool voxel = owner == g_presentedPick.coveredVoxel_;
+            if (depths[index] == 0.0f) {
+                if (highlighted == 0)
+                    firstHighlightedOwner = owner;
+                ++highlighted;
+            }
+            covered += voxel;
+            const ivec2 pixel(x, y);
+            if (depths[index] != 0.0f || !voxel)
+                continue;
+            ++overlapping;
+            const ivec2 delta = pixel - origin;
+            const int distance = delta.x * delta.x + delta.y * delta.y;
+            if (distance == 0 || distance >= nearestDistance)
+                continue;
+            const vec2 lower = IRRender::mainFramebufferPixelToWindowPoints(vec2(pixel));
+            const vec2 upper = IRRender::mainFramebufferPixelToWindowPoints(vec2(pixel + ivec2(1)));
+            const ivec2 aim(IRMath::ceil(lower));
+            if (float(aim.x) >= upper.x || float(aim.y) >= upper.y)
+                continue;
+            nearestDistance = distance;
+            g_presentedPick.verifiedPixel_ = pixel;
+            clickAim = aim;
+        }
+    }
+    IR_LOG_INFO(
+        "PICK-OCCLUSION origin=({}, {}) highlighted={} covered={} overlap={} target=({}, {}) "
+        "owner={} first-highlighted-owner={}",
+        origin.x,
+        origin.y,
+        highlighted,
+        covered,
+        overlapping,
+        g_presentedPick.verifiedPixel_.x,
+        g_presentedPick.verifiedPixel_.y,
+        g_presentedPick.coveredVoxel_,
+        firstHighlightedOwner
+    );
+    if (g_presentedPick.verifiedPixel_.x < 0)
+        return false;
+    for (int i = 1; i < 4; ++i)
+        g_presentedPick.staleEvents_[i].screenPx_ = clickAim;
+    return true;
+}
+
 void onPresentedPickAssertFrame(int shotIndex) {
     const ivec2 target = IRRender::worldPos3DToMouseScreenPx(
         kHoverParityVoxelWorld + vec3(0.0f, 0.0f, kHoverParityBelowDiagonalZ)
     );
-    if (shotIndex == kPresentedPickStaleShotIndex && !g_presentedPick.aimed_) {
-        g_presentedPick.aimed_ = true;
-        for (IRVideo::GuiInputEvent &event : g_presentedPick.staleEvents_) {
-            event.screenPx_ = target + ivec2(96, 0);
+    if ((shotIndex >= kPresentedPickStaleShotIndex &&
+         shotIndex <= kEventCursorDelayedPressShotIndex) &&
+        shotIndex != g_presentedPick.activeShot_) {
+        if (g_presentedPick.activeShot_ == kEventCursorFrontSdfShotIndex) {
+            IRRender::setHoveredTrixelVisible(g_presentedPick.restoreHighlight_);
+            IRRender::setSubdivisionMode(g_presentedPick.restoreSubdivision_);
+        }
+        if (shotIndex == kEventCursorFrontSdfShotIndex) {
+            g_presentedPick.restoreHighlight_ = IRRender::isHoveredTrixelVisible();
+            g_presentedPick.restoreSubdivision_ = IRRender::getSubdivisionMode();
+            IRRender::setHoveredTrixelVisible(true);
+            IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
+        }
+        g_presentedPick.activeShot_ = shotIndex;
+        g_presentedPick.shotFrame_ = 0;
+        g_presentedPick.sourceVerified_ = shotIndex != kEventCursorFrontSdfShotIndex &&
+                                          shotIndex != kEventCursorBackgroundShotIndex;
+        g_presentedPick.clicked_ = IREntity::kNullEntity;
+        g_presentedPick.hoveredAtClick_ = IREntity::kNullEntity;
+        g_presentedPick.clickFrame_ = 0;
+        g_presentedPick.staleTicksAtStart_ =
+            IRRender::getRenderManager().staleMouseTrixelPickInputTicks();
+        vec3 start = kHoverParityVoxelWorld + vec3(0.0f, 0.0f, -0.5f);
+        if (shotIndex == kEventCursorFrontSdfShotIndex)
+            start = kCoveredVoxelAim;
+        if (shotIndex == kEventCursorBackgroundShotIndex)
+            start = kHoverParityVoxelWorld + vec3(0.0f, 5.0f, 0.0f);
+        const ivec2 first = IRRender::worldPos3DToMouseScreenPx(start);
+        const ivec2 second = shotIndex == kEventCursorFrontSdfShotIndex
+                                 ? first
+                                 : IRRender::worldPos3DToMouseScreenPx(kEventCursorOccluderWorld);
+        g_presentedPick.staleEvents_[0].screenPx_ = first;
+        for (int i = 1; i < 4; ++i) {
+            g_presentedPick.staleEvents_[i].screenPx_ = second;
+        }
+        g_presentedPick.delayedPressEvents_[0].screenPx_ = first;
+        for (int i = 1; i < 4; ++i) {
+            g_presentedPick.delayedPressEvents_[i].screenPx_ = second;
+        }
+    }
+    if (shotIndex == g_presentedPick.activeShot_ &&
+        g_presentedPick.shotFrame_++ == g_presentedPick.staleEvents_[1].frameOffset_) {
+        if (shotIndex == kEventCursorBackgroundShotIndex) {
+            const auto old = IRRender::getMouseTrixelPick();
+            g_presentedPick.sourceVerified_ = old.frameId_ != 0 && !old.stale_ &&
+                                              old.entity_ == IREntity::kNullEntity &&
+                                              IRMath::roundVec(IRInput::getMousePosition()) ==
+                                                  g_presentedPick.staleEvents_[0].screenPx_;
+        } else if (shotIndex == kEventCursorFrontSdfShotIndex) {
+            g_presentedPick.sourceVerified_ = aimHighlightedOcclusionClick();
         }
     }
     if (shotIndex == kPresentedPickDestroyedShotIndex && !g_presentedPick.destroyAimed_) {
@@ -3493,7 +3778,47 @@ constexpr IRVideo::GuiTestShot kHelpOverlayGuiShots[] = {
       0.0f,
       "presented_pick_stale_same_batch"},
      g_presentedPick.staleEvents_,
-     3},
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      kEventCursorYaw,
+      "presented_pick_rotated_same_batch",
+      nullptr,
+      0,
+      IRVideo::CullAction::NONE,
+      kHoverParityVoxelWorld,
+      true},
+     g_presentedPick.staleEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kCoveredVoxelWorld),
+      kEventCursorYaw,
+      "presented_pick_rotated_front_sdf_highlight",
+      nullptr,
+      0,
+      IRVideo::CullAction::NONE,
+      kCoveredVoxelWorld,
+      true},
+     g_presentedPick.staleEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      0.0f,
+      "presented_pick_background_same_batch"},
+     g_presentedPick.staleEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      0.0f,
+      "presented_pick_delayed_press"},
+     g_presentedPick.delayedPressEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      0.0f,
+      "presented_pick_cardinal_after_rotation"},
+     nullptr,
+     0},
     {{kHoverParityZoom,
       -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
       0.0f,
@@ -4311,6 +4636,11 @@ const ShotAssertions kShotAssertions[] = {
     shotAssertions(g_hoverParity.shots_[2].assertions_),
     shotAssertions(g_presentedPick.currentAssertions_),
     shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.delayedPressAssertions_),
+    shotAssertions(g_presentedPick.currentAssertions_),
     shotAssertions(g_dragPan.assertions_),
     shotAssertions(g_presentedPick.destroyedAssertions_),
     shotAssertions(kHelpOpenAssertions, true),
@@ -4990,6 +5320,7 @@ void initSystems() {
     };
     inputPipeline.splice(inputPipeline.end(), IRPrefab::SettingsMenu::inputSystems());
     if (g_guiTest) {
+        inputPipeline.push_back(IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>());
         inputPipeline.push_back(IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>());
     }
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
