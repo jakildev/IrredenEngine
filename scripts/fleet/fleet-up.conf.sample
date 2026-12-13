@@ -403,13 +403,10 @@
 # fleet-up marks every pane's launches unattended (FLEET_UNATTENDED=1, also
 # set by fleet-run; an agent harness in the environment — Claude Code's
 # CLAUDECODE / AI_AGENT, Codex CLI's CODEX_SANDBOX / CODEX_THREAD_ID — marks
-# a launch the same way), and ir-run then exports IR_WINDOW_MODE (the
-# engine's --window-mode fallback) by the run's shape so a demo never
-# activates over the human's windows: capture verbs (--auto-screenshot /
-# --auto-record / --auto-profile) get `offscreen`; everything else — a
-# watchdog run or a plain `fleet-run <demo> --some-probe` — gets
-# `background`. Only a bare ir-run in a human's own shell is left alone.
-# FLEET_WINDOW_MODE replaces every default with one value (normal |
+# a launch the same way), and ir-run then exports IR_WINDOW_MODE=offscreen
+# (the engine's --window-mode fallback) so a demo never activates over the
+# human's windows. Only a bare ir-run in a human's own shell is left alone.
+# FLEET_WINDOW_MODE replaces that default with one value (normal |
 # background | hidden | offscreen) and applies marker or not;
 # engine/window/CLAUDE.md "Window modes" has the per-mode behavior. Exported
 # to every pane.
