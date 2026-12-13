@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <irreden/common/components/component_static_lua.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/asset/rig_format.hpp>
 #include <irreden/asset/voxel_set_format.hpp>

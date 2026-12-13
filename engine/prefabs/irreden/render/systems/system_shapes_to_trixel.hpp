@@ -6,6 +6,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_constants.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/common/components/component_world_transform.hpp>

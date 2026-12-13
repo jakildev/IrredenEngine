@@ -13,6 +13,7 @@
 #include <irreden/render/widget_typed_keys.hpp>
 #include <irreden/voxel/sdf_fill.hpp>
 #include <irreden/common/array_transforms.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include "anim_panel.hpp"
 #include "array_panel.hpp"

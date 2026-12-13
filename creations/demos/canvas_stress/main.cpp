@@ -11,6 +11,7 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/math/sdf.hpp>
 #include "canvas_stress_state.hpp"
 #include <irreden/render/camera.hpp>
 

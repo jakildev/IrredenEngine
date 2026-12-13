@@ -14,6 +14,7 @@
 #include <irreden/common/static_notes.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/job/worker_block_queue.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <algorithm>
 #include <cstdint>

@@ -2,6 +2,7 @@
 #define VOXEL_FIXTURES_H
 
 #include <irreden/asset/voxel_set_format.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <vector>
 

@@ -3,6 +3,7 @@
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/asset/voxel_set_format.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <cstdio>
 #include <cstring>
