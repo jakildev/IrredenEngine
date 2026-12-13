@@ -56,10 +56,10 @@ class FrameStartPacing {
         const double deadline = submittedAt + m_submitToEndSeconds - lead;
         const double start = now();
         const double delay = deadline - start;
-        // A coalesced sleep can overshoot a short frame. Poll through the
-        // final two milliseconds and release immediately on completion.
-        if (delay > kSpinSeconds) {
-            sleep(delay - kSpinSeconds);
+        double current = start;
+        while (deadline - current > kSpinSeconds && !completed()) {
+            sleep(IRMath::min(deadline - current - kSpinSeconds, kSleepSliceSeconds));
+            current = now();
         }
         while (now() < deadline && !completed()) {
         }
@@ -94,6 +94,7 @@ class FrameStartPacing {
     static constexpr double kShortFraction = 0.19;
     static constexpr double kLongFraction = 0.55;
     static constexpr double kInputLeadSeconds = 0.00002;
+    static constexpr double kSleepSliceSeconds = 0.001;
     static constexpr double kSpinSeconds = 0.002;
 
     static void updateEstimate(double &estimate, double sample) {

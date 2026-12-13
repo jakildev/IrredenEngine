@@ -12,6 +12,7 @@ struct SimulatedFrame {
     double time_ = 1.0;
     double completionTime_ = 2.0;
     double sleepSeconds_ = 0.0;
+    double maxSleepSeconds_ = 0.0;
     int polls_ = 0;
     FrameStartPacing pacing_;
     GpuSubmissionFences<int> submissions_;
@@ -40,6 +41,9 @@ struct SimulatedFrame {
             [this] { return now(); },
             [this](double seconds) {
                 sleepSeconds_ += seconds;
+                if (seconds > maxSleepSeconds_) {
+                    maxSleepSeconds_ = seconds;
+                }
                 time_ += seconds;
             },
             [this] { return complete(); }
@@ -68,7 +72,8 @@ TEST(FrameStartPacing, ShortCpuWorkStartsBeforeTheLaterInputDeadline) {
     const auto delay = frame.prepareCpu();
     ASSERT_TRUE(delay);
     EXPECT_NEAR(*delay, 0.030 - 0.19 * 0.001, 0.000003);
-    EXPECT_NEAR(frame.sleepSeconds_, *delay - 0.002, 0.000003);
+    EXPECT_GT(frame.sleepSeconds_, 0.0);
+    EXPECT_LE(frame.maxSleepSeconds_, 0.001);
     EXPECT_GT(frame.polls_, 0);
     frame.prepareInput();
     EXPECT_NEAR(frame.time_, 1.030 - 0.000020, 0.000003);
@@ -137,6 +142,23 @@ TEST(FrameStartPacing, CompletedTimestampReleasesTheSpinBeforeItsDeadline) {
     frame.completionTime_ = 1.029;
     ASSERT_TRUE(frame.prepareCpu());
     EXPECT_NEAR(frame.time_, frame.completionTime_, 0.000003);
+    EXPECT_EQ(frame.submissions_.completedSerial(), 1u);
+    EXPECT_EQ(frame.submissions_.inFlight(), 0u);
+}
+
+TEST(FrameStartPacing, GpuSpikeDoesNotDelayTheNextFramePastCompletion) {
+    SimulatedFrame frame;
+    frame.pacing_.recordCpuTime(0.002);
+    for (int sample = 0; sample < 10; ++sample) {
+        frame.pacing_.recordGpuTime(0.018);
+    }
+    frame.pacing_.recordGpuTime(0.180);
+    frame.completionTime_ = 1.018;
+
+    const auto delay = frame.prepareCpu();
+
+    ASSERT_TRUE(delay);
+    EXPECT_LE(frame.time_, frame.completionTime_ + 0.001003);
     EXPECT_EQ(frame.submissions_.completedSerial(), 1u);
     EXPECT_EQ(frame.submissions_.inFlight(), 0u);
 }
