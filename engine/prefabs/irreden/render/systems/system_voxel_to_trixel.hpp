@@ -1147,7 +1147,6 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         GpuSubStageScope compactScope("perAxisCellCompact");
         IR_PROFILE_SCOPE("vs1_pa_cells");
         const ivec2 axisSize = axes.size_;
-        const int regionStride = axes.cellRegionStride_;
 
         // Reset each axis's 256 B indirect region to zero (clears instanceCount and
         // the compute-indirect dispatch dims), then set the fixed draw-command
@@ -1167,19 +1166,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         const int groupsX = IRMath::divCeil(axisSize.x, kPerAxisCellCompactGroupSize);
         const int groupsY = IRMath::divCeil(axisSize.y, kPerAxisCellCompactGroupSize);
         for (int axis = 0; axis < C_PerAxisTrixelCanvases::kAxisCount; ++axis) {
-            cellCompacted->bindRange(
-                BufferTarget::SHADER_STORAGE,
-                kBufferIndex_PerAxisCellCompacted,
-                static_cast<std::ptrdiff_t>(axis) * regionStride *
-                    static_cast<int>(sizeof(std::uint32_t)),
-                static_cast<size_t>(regionStride) * sizeof(std::uint32_t)
-            );
-            cellIndirect->bindRange(
-                BufferTarget::SHADER_STORAGE,
-                kBufferIndex_PerAxisCellIndirect,
-                static_cast<std::ptrdiff_t>(axis) * kPerAxisCellIndirectStrideBytes,
-                kPerAxisCellIndirectStrideBytes
-            );
+            IRPrefab::PerAxisCanvas::bindPerAxisCellRegion(axes, axis);
             axes.axes_[axis]
                 .distances_.second->bindAsImage(0, TextureAccess::READ_ONLY, TextureFormat::R32I);
             IRRender::device()->dispatchCompute(groupsX, groupsY, 1);
@@ -1324,27 +1311,12 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         quadVao_->bind();
         scatterProgram_->use();
         IRRender::device()->setPolygonMode(PolygonMode::FILL);
-        Buffer *cellCompacted = axes.cellCompacted_.second;
-        const int regionStride = axes.cellRegionStride_;
-        for (int axis = 0; axis < C_PerAxisTrixelCanvases::kAxisCount; ++axis) {
+        IRPrefab::PerAxisCanvas::drawPerAxisCells(axes, [&axes](int axis) {
             const C_PerAxisTrixelCanvases::AxisTextures &tex = axes.axes_[axis];
             tex.colors_.second->bind(0);
             tex.distances_.second->bind(1);
             tex.entityIds_.second->bind(2);
-            cellCompacted->bindRange(
-                BufferTarget::SHADER_STORAGE,
-                kBufferIndex_PerAxisCellCompacted,
-                static_cast<std::ptrdiff_t>(axis) * regionStride *
-                    static_cast<int>(sizeof(std::uint32_t)),
-                static_cast<size_t>(regionStride) * sizeof(std::uint32_t)
-            );
-            IRRender::device()->drawElementsInstancedIndirect(
-                DrawMode::TRIANGLES,
-                IndexType::UNSIGNED_SHORT,
-                axes.cellIndirectArgs_.second,
-                static_cast<std::ptrdiff_t>(axis) * kPerAxisCellIndirectStrideBytes
-            );
-        }
+        });
         mainFramebuffer_->framebuffer_.second->unbind();
         IRRender::device()->memoryBarrier(BarrierType::ALL);
 
