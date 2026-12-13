@@ -5,17 +5,16 @@
 #include <irreden/common/components/component_name.hpp>
 #include <irreden/common/components/component_size_triangles.hpp>
 
-using namespace IRComponents;
-
 namespace IREntity {
 
 template <> struct Prefab<PrefabTypes::kTrixelCanvas> {
-    static EntityId
-    create(std::string canvasName, ivec2 triangleCanvasSize, EntityId framebuffer = kNullEntity) {
+    static EntityId create(
+        std::string canvasName, IRMath::ivec2 triangleCanvasSize, EntityId framebuffer = kNullEntity
+    ) {
         EntityId canvas = IREntity::createEntity(
-            C_SizeTriangles{triangleCanvasSize},
-            C_TriangleCanvasTextures{triangleCanvasSize},
-            C_Name{canvasName}
+            IRComponents::C_SizeTriangles{triangleCanvasSize},
+            IRComponents::C_TriangleCanvasTextures{triangleCanvasSize},
+            IRComponents::C_Name{canvasName}
         );
         if (framebuffer == kNullEntity) {
             setParent(canvas, getEntity("mainFramebuffer"));
@@ -32,8 +31,10 @@ template <> struct Prefab<PrefabTypes::kTrixelCanvas> {
         return canvas;
     }
 
-    static void setColor(EntityId canvas, Color color) {
-        IREntity::getComponent<C_TriangleCanvasTextures>(canvas).clearWithColor(color);
+    static void setColor(EntityId canvas, IRMath::Color color) {
+        IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(canvas).clearWithColor(
+            color
+        );
     }
 };
 } // namespace IREntity
