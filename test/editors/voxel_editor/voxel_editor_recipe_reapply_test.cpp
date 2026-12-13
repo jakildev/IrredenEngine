@@ -1,5 +1,5 @@
-#include "../../creations/editors/voxel_editor/recipe_reapply.hpp"
-#include "../../creations/editors/voxel_editor/session_builder.hpp"
+#include <voxel_editor/recipe_reapply.hpp>
+#include <voxel_editor/session_builder.hpp>
 
 #include <gtest/gtest.h>
 

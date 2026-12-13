@@ -1,5 +1,5 @@
-#include "../../creations/editors/voxel_editor/document_lifecycle.hpp"
-#include "../../creations/editors/voxel_editor/document_panel.hpp"
+#include <voxel_editor/document_lifecycle.hpp>
+#include <voxel_editor/document_panel.hpp>
 
 #include <gtest/gtest.h>
 #include <irreden/entity/entity_manager.hpp>

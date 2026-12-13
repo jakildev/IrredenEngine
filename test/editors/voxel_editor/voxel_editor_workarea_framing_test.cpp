@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "../../creations/editors/voxel_editor/workarea_framing.hpp"
+#include <voxel_editor/workarea_framing.hpp>
 
 #include <array>
 

@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "../../creations/editors/voxel_editor/editor_lua_host.hpp"
+#include <voxel_editor/editor_lua_host.hpp>
 
 #include <bit>
 #include <filesystem>
