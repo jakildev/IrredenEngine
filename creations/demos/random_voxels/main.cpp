@@ -30,6 +30,9 @@
 #include <irreden/ir_command.hpp>
 #include <irreden/ir_input.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_constants.hpp>
@@ -39,11 +42,6 @@
 #include <irreden/common/components/component_locked.hpp>
 #include <irreden/voxel/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
-#include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 
 // SYSTEMS
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -156,7 +154,6 @@ void registerVoxelRecolor(
 
 void initSystems();
 void initCommands();
-void attachMainCanvasLighting();
 void initEntities();
 
 int main(int argc, char **argv) {
@@ -181,51 +178,27 @@ int main(int argc, char **argv) {
 // INPUT feeds key/mouse state; UPDATE keeps the voxel sets bound to the canvas
 // pool (UPDATE_VOXEL_SET_CHILDREN sets each set's canvasEntity_ and uploads
 // positions, which RANDOMIZE_VOXELS' `editVoxels` resync writes back into);
-// RENDER is the full lighting stack over the canvas attachMainCanvasLighting
-// equips, with TEXT_TO_TRIXEL inserted before the framebuffer composite so the
-// overlay lands on screen.
+// RENDER is the full lighting stack, with TEXT_TO_TRIXEL inserted before the
+// framebuffer composite so the overlay lands on screen.
 void initSystems() {
     IRSystem::registerPipeline(
         IRTime::Events::INPUT,
         {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
     );
 
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {
-            IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-            IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-            IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-            IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>(),
-        }
-    );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, IRPrefab::Pipeline::voxelUpdate());
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-            // Overlay text -> gui canvas -> composite: TEXT_TO_TRIXEL clears
-            // the gui canvas and owns the shared text resources HELP_OVERLAY
-            // batches into, and both must precede TRIXEL_TO_FRAMEBUFFER for
-            // the HUD to land on screen.
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            IRSystem::System<IRSystem::PERF_HUD>::create(),
-            IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
+        IRPrefab::Pipeline::worldRender({IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()})
     );
+    // TEXT_TO_TRIXEL owns the shared text resources HELP_OVERLAY batches into.
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.push_back(IRSystem::System<IRSystem::PERF_HUD>::create());
+    renderPipeline.push_back(IRSystem::System<IRSystem::HELP_OVERLAY>::create());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
     IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
 
@@ -268,24 +241,10 @@ void initCommands() {
     IRPrefab::Camera::registerStandardKeyboardCommands();
 }
 
-// The voxel-pool canvas prefab carries none of the lighting resources, so
-// without these the lighting systems' archetype filter skips the main canvas
-// and the scene renders flat. LIGHTING_TO_TRIXEL binds all three textures.
-void attachMainCanvasLighting() {
-    const IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const IRMath::ivec2 canvasSize =
-        IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
-    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
-}
-
 // A gridN x gridN carpet of gradient-colored cubes. The four corners are taller
 // pillars tagged C_Locked, so RANDOMIZE_VOXELS' `Exclude<C_Locked>` skips them
 // and they stay white while the rest of the field reshuffles.
 void initEntities() {
-    attachMainCanvasLighting();
 
     const float half = (kGridN - 1) * 0.5f;
     // Two-axis gradient so the initial field reads as intentional and the
