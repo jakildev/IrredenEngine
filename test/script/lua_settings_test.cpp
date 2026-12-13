@@ -130,6 +130,21 @@ TEST_F(LuaSettingsTest, RejectsUnknownNamesAndInvalidTypedValues) {
     ));
 }
 
+TEST_F(LuaSettingsTest, AcceptsFloatRangeEndpointsAfterNarrowing) {
+    auto endpoints = run(R"lua(
+        endpointValue = 0.7
+        IRSettings.registerFloat('ENDPOINTS', 0.1, 0.7,
+            function() return endpointValue end, function(value) endpointValue = value end)
+        assert(math.abs(IRSettings.get('ENDPOINTS') - 0.7) < 0.000001)
+        IRSettings.set('ENDPOINTS', 0.1)
+        assert(math.abs(IRSettings.get('ENDPOINTS') - 0.1) < 0.000001)
+        IRSettings.set('ENDPOINTS', 0.7)
+        return IRSettings.get('ENDPOINTS')
+    )lua");
+    ASSERT_TRUE(endpoints.valid()) << sol::error{endpoints}.what();
+    EXPECT_NEAR(endpoints.get<double>(), 0.7, 0.000001);
+}
+
 TEST_F(LuaSettingsTest, CallbackErrorsAreLoggedAndDoNotBlockOtherSettings) {
     auto registered = run(R"lua(
         healthy = false
@@ -194,14 +209,22 @@ TEST(LuaSettingsLifetimeTest, RegistryReleasesLuaClosuresBeforeStateCloses) {
     auto registered = lua.lua().safe_script(
         R"lua(
         released = 0
-        local token = newproxy(true)
-        getmetatable(token).__gc = function() released = released + 1 end
-        IRSettings.registerBool('LIFETIME', function() return token ~= nil end, function() end)
-        token = nil
+        do
+            local token = newproxy(true)
+            getmetatable(token).__gc = function() released = released + 1 end
+            IRSettings.registerBool('LIFETIME', function() return token ~= nil end, function() end)
+        end
     )lua",
         sol::script_pass_on_error
     );
     ASSERT_TRUE(registered.valid()) << sol::error{registered}.what();
+
+    auto retained = lua.lua().safe_script(
+        "collectgarbage('collect'); collectgarbage('collect'); return released",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(retained.valid()) << sol::error{retained}.what();
+    EXPECT_EQ(retained.get<int>(), 0);
 
     entityManager.reset();
     auto collected = lua.lua().safe_script(

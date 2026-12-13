@@ -39,11 +39,11 @@ settingValueFromLua(const IRComponents::SettingEntry &entry, const sol::object &
         if (value.get_type() != sol::type::number) {
             throw std::invalid_argument("FLOAT setting value must be a number");
         }
-        const double number = value.as<double>();
-        if (!IRMath::isFinite(number) || number < entry.min_ || number > entry.max_) {
+        const float narrowed = static_cast<float>(value.as<double>());
+        if (!IRMath::isFinite(narrowed) || narrowed < entry.min_ || narrowed > entry.max_) {
             throw std::out_of_range("FLOAT setting value is outside its range");
         }
-        return static_cast<float>(number);
+        return narrowed;
     }
     }
     throw std::logic_error("unknown setting kind");
