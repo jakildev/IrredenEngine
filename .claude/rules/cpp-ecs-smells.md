@@ -53,7 +53,8 @@ In any system `tick` function:
 
 - **New prefab system not in `SystemName`**
   (`engine/system/include/irreden/system/ir_system_types.hpp`). Add a
-  `SCREAMING_SNAKE_CASE` entry under the right group comment.
+  `SCREAMING_SNAKE_CASE` entry to `IR_SYSTEM_NAMES` under the right group
+  comment.
 - **`SystemName` entry with a `SYSTEM_` prefix.** Entries are action-first
   (`DISPATCH_LUA_OVERLAP`, not `SYSTEM_DISPATCH_LUA_OVERLAP`).
 
@@ -83,7 +84,8 @@ component params), and both fire on an empty archetype — `endTick` indexing
   `IRSystem.registerSystem`; bare strings for Lua-defined components (no
   `C_` prefix) are fine.
 - **Hand-written `IRTime` / `SystemName` string keys in C++ binding code**
-  (`t["NAME"] = ...`). Use `IR_BIND_TIME(NAME)` / `IR_BIND_SYS(NAME)`.
+  (`t["NAME"] = ...`). Use `IR_BIND_TIME(NAME)` for time bindings; system
+  bindings derive from `IR_SYSTEM_NAMES`.
 - **C++ binding code checking a Lua string against a fixed value set.**
   Expose the enum as a Lua integer table — [`cpp-lua-enums.md`](cpp-lua-enums.md).
 - **A Lua `createEntityBatch*` call whose factory count differs from the

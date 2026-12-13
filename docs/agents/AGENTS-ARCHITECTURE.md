@@ -53,7 +53,7 @@ member in dependency order (`EntityManager`, `SystemManager`,
 2. **Systems** — `IRSystem::System<SYSTEM_NAME>` specializations with named
    member hooks and a static `create()` returning `SystemId`, at
    `engine/prefabs/irreden/<domain>/systems/system_*.hpp`. A new prefab
-   system first adds its name to the `SystemName` enum in
+   system first adds its name to `IR_SYSTEM_NAMES` in
    `ir_system_types.hpp`. Three tick signatures — per-component,
    per-entity-id (`EntityId id, C_A&, C_B&`), and per-archetype batch
    (`const Archetype&, std::vector<EntityId>&, std::vector<C_A>&`); the

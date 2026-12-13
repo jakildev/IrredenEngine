@@ -120,14 +120,13 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
 
 ## Pipeline composition (`IRSystem.registerPipeline`, `IRSystem.SystemName`)
 
-`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the
-`SystemManager` registry, so either finds any `createSystem<X>` stage with no mirror call.
+`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the `SystemManager` registry, so either finds any `createSystem<X>` stage with no mirror call.
 `systemId` raises on a miss; `findSystem` returns nil on a miss and raises on a typo.
 
 - `registerPipeline` / `registerPipelineGroups` **replace** the event's list; extend one with
   `appendSystem` / `insertSystemBefore/After` ([pipeline docs](../system/CLAUDE.md#live-pipeline-composition)).
 - Throttled systems use `setSystemCadence`, `getAccumulatedTicks`, and `accumulatedDeltaTime`.
-- Bind names/events with `IR_BIND_SYS` / `IR_BIND_TIME`.
+- `IRSystem.SystemName` bindings derive from `IR_SYSTEM_NAMES`; bind new time events with `IR_BIND_TIME`.
 
 ## Engine service bindings
 
