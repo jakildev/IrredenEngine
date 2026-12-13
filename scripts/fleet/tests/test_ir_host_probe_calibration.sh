@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# calibration_test.sh — sanity-check ir-host-probe.
+# test_ir_host_probe_calibration.sh — sanity-check ir-host-probe.
 #
 # Two requirements: parseable JSON, deterministic across consecutive calls.
 # The actual host values aren't asserted — they vary per machine.
@@ -7,24 +7,22 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/lib_assert.sh"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 IR_PROBE="$REPO_ROOT/engine/tools/bin/ir-host-probe"
 
-# Isolate the cache so we don't trample a real fingerprint sidecar.
-export XDG_CACHE_HOME
-XDG_CACHE_HOME="$(mktemp -d)"
-trap 'rm -rf "$XDG_CACHE_HOME"' EXIT
+# Isolate the cache and locks from concurrent fleet work.
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$SCRATCH"' EXIT
+export XDG_CACHE_HOME="$SCRATCH/cache"
+export IR_LOCK_ROOT="$SCRATCH/locks"
 
-pass=0
-fail=0
 check() {
     local label="$1" cond="$2"
     if eval "$cond"; then
-        echo "  PASS: $label"
-        pass=$(( pass + 1 ))
+        ok "$label"
     else
-        echo "  FAIL: $label"
-        fail=$(( fail + 1 ))
+        bad "$label"
     fi
 }
 
@@ -57,11 +55,12 @@ check "--slug matches the JSON 'slug' field" '[[ "$slug" == "$expected_slug" ]]'
 # See engine/tools/py/ir_hardware_probe.py::_run.
 echo "[5] missing-helper resilience"
 stub_dir="$(mktemp -d)"
-trap 'rm -rf "$XDG_CACHE_HOME" "$stub_dir"' EXIT  # also clean stub_dir on early exit
+trap 'rm -rf "$SCRATCH" "$stub_dir"' EXIT
 touch "$stub_dir/lspci"  # non-executable, mimics the WSL2 PATH stub case
-missing_out="$(PATH="$stub_dir:$PATH" "$IR_PROBE" --refresh)"
+py="$(python3 -c 'import sys; print(sys.executable)')"
+missing_out="$(PATH="$stub_dir" "$py" "$REPO_ROOT/engine/tools/py/ir_hardware_probe.py")"
 rm -rf "$stub_dir"
-trap 'rm -rf "$XDG_CACHE_HOME"' EXIT  # restore original (stub_dir already gone)
+trap 'rm -rf "$SCRATCH"' EXIT
 check "valid JSON when lspci is non-executable" \
     'python3 -c "import json,sys; json.loads(sys.argv[1])" "$missing_out"'
 gpu_model="$(echo "$missing_out" | python3 -c "import json,sys; print(json.load(sys.stdin)[\"gpu\"][\"model\"])")"
@@ -88,6 +87,4 @@ else
     echo "  SKIP: ir_ref_bench not built (run 'ir-build --target ir_ref_bench' first)"
 fi
 
-echo
-echo "calibration_test.sh: $pass passed, $fail failed"
-exit "$fail"
+summarize "test_ir_host_probe_calibration.sh"
