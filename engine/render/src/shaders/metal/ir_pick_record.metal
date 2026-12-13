@@ -1,16 +1,19 @@
 struct PickRecord {
     uint2 entityId;
     float depth;
-    float pad;
+    float gatherDepth;
     uint2 scatterEntityId;
     float scatterDepth;
     uint scatterOwner;
 };
 
 static void gatherPick(device PickRecord &pick, uint2 id, float depth, float alpha) {
-    if (alpha >= 0.1f && depth <= pick.depth && any(id != uint2(0))) {
-        pick.entityId = id;
-        pick.depth = depth;
+    if (alpha >= 0.1f) {
+        pick.gatherDepth = min(pick.gatherDepth, depth);
+        if (depth <= pick.depth && any(id != uint2(0))) {
+            pick.entityId = id;
+            pick.depth = depth;
+        }
     }
 }
 
@@ -21,8 +24,8 @@ static void scatterPick(device PickRecord &pick, uint2 id, float depth, int mode
         pick.scatterDepth = depth;
     } else if (pick.scatterOwner != 0u &&
                ((mode == 1 && as_type<uint>(depth) == as_type<uint>(pick.scatterDepth)) ||
-                (mode == 2 && (all(pick.entityId == uint2(0)) || pick.depth > depth)))) {
+                (mode == 2 && pick.scatterDepth <= pick.gatherDepth))) {
         pick.entityId = pick.scatterEntityId;
-        pick.depth = depth;
+        pick.depth = pick.scatterDepth;
     }
 }

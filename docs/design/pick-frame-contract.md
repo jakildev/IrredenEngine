@@ -49,6 +49,11 @@ event: GUI hitboxes still have precedence, and world hitboxes still share the au
 priority/depth comparison with the queried trixel. The measured request-to-dispatch delay is
 reported as `EVENT-CURSOR-PICK` evidence.
 
+Press edges that arrive while a query is pending are retained for the next input batch. They use
+that batch's cursor snapshot rather than the earlier press-time pixel; callers that need sub-frame
+pointer history must supply timestamped input events, which this fixed-update input contract does
+not retain.
+
 Still-cursor frames never enter query mode. Their steady path retains the existing compact record,
 one 32-byte timeline copy and completion-gated ring drain; it has no framebuffer-sized pick
 allocation, clear, write or copy. An event-cursor query adds GPU work only for a stale input batch.

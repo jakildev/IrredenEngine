@@ -33,7 +33,8 @@ struct C_EntityHoverDetectTag {};
 template <> struct System<ENTITY_HOVER_DETECT> {
     IREntity::EntityId previousHoveredEntity_ = IREntity::kNullEntity;
     int logThrottleCounter_ = 0;
-    static constexpr int kPendingPickTickLimit = 4;
+    int queryLogThrottleCounter_ = 0;
+    static constexpr int kPendingPickFrameLimit = 4;
     struct PendingPickDispatch {
         std::uint64_t frameId_ = 0;
         IRMath::ivec2 cursorPixel_{};
@@ -42,8 +43,12 @@ template <> struct System<ENTITY_HOVER_DETECT> {
         IREntity::EntityId guiHovered_ = IREntity::kNullEntity;
         bool leftPressed_ = false;
         bool rightPressed_ = false;
-        int waitTicks_ = 0;
         bool active_ = false;
+
+        bool waitExpired(std::uint64_t presentingFrameId) const {
+            return presentingFrameId >= frameId_ &&
+                   presentingFrameId - frameId_ >= kPendingPickFrameLimit;
+        }
     };
     PendingPickDispatch pendingPick_;
     bool deferredLeftPressed_ = false;
@@ -56,10 +61,11 @@ template <> struct System<ENTITY_HOVER_DETECT> {
             KeyMouseButtons::kMouseButtonRight,
             ButtonStatuses::PRESSED
         );
-        const bool leftPressedThisTick = IRInput::checkKeyMouseButton(
-            KeyMouseButtons::kMouseButtonLeft,
-            ButtonStatuses::PRESSED
-        );
+        const bool leftPressedRead = pendingPick_.active_;
+        const bool leftPressedThisTick = leftPressedRead && IRInput::checkKeyMouseButton(
+                                                                KeyMouseButtons::kMouseButtonLeft,
+                                                                ButtonStatuses::PRESSED
+                                                            );
         if (pendingPick_.active_) {
             IRRender::MouseTrixelPick queried;
             double delayMs = 0.0;
@@ -69,7 +75,7 @@ template <> struct System<ENTITY_HOVER_DETECT> {
                     queried,
                     delayMs
                 )) {
-                if (++pendingPick_.waitTicks_ < kPendingPickTickLimit) {
+                if (!pendingPick_.waitExpired(IRRender::device()->presentingFrameId())) {
                     deferredLeftPressed_ = deferredLeftPressed_ || leftPressedThisTick;
                     deferredRightPressed_ = deferredRightPressed_ || rightPressedThisTick;
                     return;
@@ -85,20 +91,22 @@ template <> struct System<ENTITY_HOVER_DETECT> {
                 applyHoverTransition(currentHovered);
                 dispatchClicks(
                     currentHovered,
-                    pendingPick_.leftPressed_ || deferredLeftPressed_,
-                    pendingPick_.rightPressed_ || deferredRightPressed_
+                    pendingPick_.leftPressed_,
+                    pendingPick_.rightPressed_
                 );
                 pendingPick_ = {};
-                deferredLeftPressed_ = false;
-                deferredRightPressed_ = false;
+                deferredLeftPressed_ = deferredLeftPressed_ || leftPressedThisTick;
+                deferredRightPressed_ = deferredRightPressed_ || rightPressedThisTick;
             } else {
-                IRE_LOG_INFO(
-                    "EVENT-CURSOR-PICK frame={} pixel={},{} delay_ms={:.3f}",
-                    queried.frameId_,
-                    queried.renderedCursorPixel_.x,
-                    queried.renderedCursorPixel_.y,
-                    delayMs
-                );
+                if (++queryLogThrottleCounter_ % 600 == 0) {
+                    IRE_LOG_INFO(
+                        "EVENT-CURSOR-PICK frame={} pixel={},{} delay_ms={:.3f}",
+                        queried.frameId_,
+                        queried.renderedCursorPixel_.x,
+                        queried.renderedCursorPixel_.y,
+                        delayMs
+                    );
+                }
                 if (queried.entity_ != IREntity::kNullEntity) {
                     IRPrefab::PickPriority::select(
                         pendingPick_.hitboxPick_,
@@ -149,8 +157,17 @@ template <> struct System<ENTITY_HOVER_DETECT> {
         );
 
         const IRRender::MouseTrixelPick trixelPick = IRRender::getMouseTrixelPick();
+        const bool hasLeftClickTarget = guiHovered != IREntity::kNullEntity ||
+                                        bestPick.entity_ != IREntity::kNullEntity ||
+                                        trixelPick.entity_ != IREntity::kNullEntity;
+        const bool leftPressedNow =
+            leftPressedThisTick || (!leftPressedRead && hasLeftClickTarget &&
+                                    IRInput::checkKeyMouseButton(
+                                        KeyMouseButtons::kMouseButtonLeft,
+                                        ButtonStatuses::PRESSED
+                                    ));
         const bool rightPressed = rightPressedThisTick || deferredRightPressed_;
-        const bool leftPressed = leftPressedThisTick || deferredLeftPressed_;
+        const bool leftPressed = leftPressedNow || deferredLeftPressed_;
         deferredRightPressed_ = false;
         deferredLeftPressed_ = false;
         if (trixelPick.stale_ && guiHovered == IREntity::kNullEntity) {
@@ -224,6 +241,21 @@ template <> struct System<ENTITY_HOVER_DETECT> {
         return previousHoveredEntity_;
     }
 
+    void forgetDestroyedEntity(IREntity::EntityId destroyed) {
+        if (previousHoveredEntity_ == destroyed) {
+            previousHoveredEntity_ = IREntity::kNullEntity;
+        }
+        if (pendingPick_.hitboxPick_.entity_ == destroyed) {
+            pendingPick_.hitboxPick_ = {};
+        }
+        if (pendingPick_.fallbackPick_.entity_ == destroyed) {
+            pendingPick_.fallbackPick_ = {};
+        }
+        if (pendingPick_.guiHovered_ == destroyed) {
+            pendingPick_.guiHovered_ = IREntity::kNullEntity;
+        }
+    }
+
     static SystemId create() {
         SystemId id =
             registerSystem<ENTITY_HOVER_DETECT, C_EntityHoverDetectTag>("EntityHoverDetect");
@@ -237,15 +269,7 @@ template <> struct System<ENTITY_HOVER_DETECT> {
         // input/CLAUDE.md.
         auto *params = getSystemParams<System<ENTITY_HOVER_DETECT>>(id);
         IREntity::getEntityManager().registerPreDestroyHook([params](IREntity::EntityId destroyed) {
-            if (params->previousHoveredEntity_ == destroyed) {
-                params->previousHoveredEntity_ = IREntity::kNullEntity;
-            }
-            if (params->pendingPick_.hitboxPick_.entity_ == destroyed) {
-                params->pendingPick_.hitboxPick_ = {};
-            }
-            if (params->pendingPick_.guiHovered_ == destroyed) {
-                params->pendingPick_.guiHovered_ = IREntity::kNullEntity;
-            }
+            params->forgetDestroyedEntity(destroyed);
         });
         return id;
     }

@@ -96,7 +96,7 @@ struct SpriteRenderEntry {
 struct HoveredEntityIdLayout {
     uvec2 entityId_{0u, 0u};
     float depth_{1.0f};
-    float _pad_{0.0f};
+    float gatherDepth_{1.0f};
     uvec2 scatterEntityId_{0u, 0u};
     float scatterDepth_{1.0f};
     std::uint32_t scatterOwner_{0u};
