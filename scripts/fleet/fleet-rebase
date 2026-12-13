@@ -48,6 +48,9 @@
 #     takes it and continues.
 #   - A rebase range containing a merge commit goes to the LLM pass: a plain
 #     rebase drops merge-only content.
+#   - An approved, mergeable, master-based PR whose failed checks are all
+#     stale is refreshed after live eligibility checks. At most one branch is
+#     refreshed per pass, and no repository with queued Actions work is used.
 #
 # Stale-label cleanup — two label shapes that no longer describe the PR they
 # sit on, and that would otherwise park it outside every automated lane
@@ -215,9 +218,9 @@ LOCK_CONTENDED_RETRY_SECONDS="${FLEET_REBASE_LOCK_RETRY_SECONDS:-60}"
 # CONFLICTING one re-arms the LLM merger pass to resolve, and the
 # worker drops the label on resolution.
 #
-# Single source: the python triage below reads this via
-# FLEET_REBASE_SKIP_RE and the pre-push re-verify greps it directly.
-SKIP_LABEL_RE='fleet:semantic-conflict|fleet:wip|human:wip|fleet:needs-fix|human:needs-fix|human:blocker|human:re-review|fleet:design-blocked|fleet:amending-|fleet:claim-|fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human'
+# The shared reader owns this set because both its live classifier and the
+# pre-push re-verify must refuse exactly the same branch owners and parks.
+SKIP_LABEL_RE=$(python3 "$FLEET_LIB_DIR/fleet_gate_reader.py" skip-regex)
 export FLEET_REBASE_SKIP_RE="$SKIP_LABEL_RE"
 
 # Paths that no longer exist on master by policy — a plan lives on its issue
@@ -422,6 +425,7 @@ preflight_pr() {
     IFS=$'\t' read -r state base labels <<< "$tsv"
     [[ "$state" == "OPEN" ]] || return 1
     [[ "$base" == "$expected_base" ]] || return 1
+    printf '%s' "$labels" | grep -qE '(^|,)fleet:approved(,|$)' || return 1
     if printf '%s' "$labels" | grep -qE "$SKIP_LABEL_RE"; then
         return 1
     fi
@@ -891,10 +895,74 @@ attempt_pr() {
     return 1
 }
 
+record_stale_refresh_attempt() {
+    local repo_key="$1" pr="$2" master_sha="$3" memo_dir memo tmp
+    (( DRY_RUN )) && return 0
+    memo_dir="$STATE_DIR/stale-check-refresh"
+    memo="$memo_dir/$repo_key-$pr"
+    mkdir -p "$memo_dir"
+    tmp=$(mktemp "$memo_dir/.attempt.XXXXXX")
+    printf '%s\n' "$master_sha" > "$tmp"
+    mv "$tmp" "$memo"
+}
+
+refresh_one_stale_head() {
+    local repo_key repo_slug repo_path queued rows row pr head master_sha memo result
+    for repo_key in engine game; do
+        repo_slug=$(repo_slug_for "$repo_key")
+        repo_path=$(repo_path_for "$repo_key")
+        [[ -e "$repo_path/.git" ]] || continue
+        if ! queued=$(gh api "repos/$repo_slug/actions/runs?status=queued&per_page=1" \
+                --jq '.total_count' 2>/dev/null); then
+            log "$repo_key: stale-check refresh queue reading unreadable; skipping"
+            continue
+        fi
+        if ! [[ "$queued" =~ ^[0-9]+$ ]]; then
+            log "$repo_key: stale-check refresh queue reading malformed; skipping"
+            continue
+        fi
+        if (( queued > 0 )); then
+            log "$repo_key: stale-check refresh skipped; repository has $queued queued run(s)"
+            continue
+        fi
+        if ! rows=$(python3 "$FLEET_LIB_DIR/fleet_gate_reader.py" classify \
+                --repo "$repo_slug" --eligible-only 2>/dev/null); then
+            log "$repo_key: stale-check classifier unreadable; skipping"
+            continue
+        fi
+        if ! master_sha=$(gh api "repos/$repo_slug/commits/master" --jq '.sha' 2>/dev/null); then
+            log "$repo_key: stale-check master head unreadable; skipping"
+            continue
+        fi
+        while IFS= read -r row; do
+            [[ -n "$row" ]] || continue
+            pr=$(jq -r '.number' <<< "$row")
+            head=$(jq -r '.headRefName' <<< "$row")
+            memo="$STATE_DIR/stale-check-refresh/$repo_key-$pr"
+            if [[ "$(cat "$memo" 2>/dev/null || true)" == "$master_sha" ]]; then
+                log "$repo_key#$pr: stale-check refresh already attempted on master $master_sha"
+                continue
+            fi
+            record_stale_refresh_attempt "$repo_key" "$pr" "$master_sha"
+            result=0
+            attempt_pr "$repo_key" "$pr" "$head" master || result=$?
+            if (( result == 0 )); then
+                log "$repo_key#$pr: stale-check refresh admitted on master $master_sha"
+            else
+                log "$repo_key#$pr: stale-check refresh attempt failed mechanically (exit $result); memo retained"
+            fi
+            return 0
+        done < <(jq -c '.[]' <<< "$rows")
+        log "$repo_key: no stale-check refresh candidate admitted"
+    done
+}
+
 if [[ ! -f "$SLICE" ]]; then
     log "no merger slice at $SLICE; nothing to do"
     exit 0
 fi
+
+refresh_one_stale_head
 
 # Triage the slice. One line per PR:
 #   <repo> <number> <head> <base> <verdict>

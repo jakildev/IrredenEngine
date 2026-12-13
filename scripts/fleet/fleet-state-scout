@@ -4117,6 +4117,9 @@ def _merger_action_signal(labels, mergeable, base_ref, checks=None):
 # is merger-set state and must not move its hash.
 _MERGER_LLM_SKIP_LABELS = frozenset({"fleet:semantic-conflict"})
 _MERGER_LLM_SKIP_PREFIXES = ("fleet:amending-", "fleet:claim-")
+_STALE_REFRESH_CLAIM_PREFIXES = (
+    "fleet:claim-", "fleet:amending-", "fleet:resolving-", "fleet:reviewing-",
+)
 
 
 def project_merger(state):
@@ -4148,7 +4151,23 @@ def project_merger(state):
                 labels, pr.get("mergeable"), pr.get("baseRefName", "master"),
                 pr.get("checks"),
             )
+            stale_refresh_wake = (
+                "fleet:approved" in labels
+                and pr.get("mergeable") == "MERGEABLE"
+                and pr.get("baseRefName", "master") == "master"
+                and pr.get("checks") == "red"
+                and not pr.get("not_started")
+                and not labels & _MERGER_PROJECTION_SKIP_LABELS
+                and not any(label.startswith(_STALE_REFRESH_CLAIM_PREFIXES)
+                            for label in labels)
+                and pr.get("headRefName") not in open_child_bases
+            )
+            if stale_refresh_wake:
+                signal = "stale-check-refresh"
             if signal != "needs-resolve":
+                if signal == "stale-check-refresh":
+                    items.append({"repo": repo, "pr": pr["number"], "signal": signal})
+                    continue
                 base_ref = pr.get("baseRefName", "master")
                 unapproved_conflict = (
                     pr.get("mergeable") == "CONFLICTING"

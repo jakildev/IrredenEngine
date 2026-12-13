@@ -321,3 +321,26 @@ resolution the competitor later writes; it shows that today's conflicts are
 the base's and that the head's edits lie outside them. It is an argument
 about git's built-in text merge: a host that defines a custom merge driver,
 `merge.default` or `merge.renormalize` is outside it.
+
+## Refreshing stale failed checks
+
+An approved, mergeable pull request may be red only because master fixed the
+failure after the head ran. The comparison anchor is the failed head run's
+creation time, not the merge base: a pull-request workflow tests the head
+merged with master as it stood when the push started, so a master success
+older than that run was already represented and cannot make the failure stale.
+For suite-annotated runs, every failed suite identity on the head must be absent
+from master's newer failed set; an unitemized red remains the pull request's.
+
+Tier-0 refreshes only a master-based branch with no active claim, skip label,
+merge commit, in-flight run, or open child. Force-pushing a parent does not
+cascade into native-stack children; admitting one would leave their histories
+on the old parent until a separate stack sync. A repository with queued Actions
+work is also withheld, and one pass refreshes at most one oldest candidate.
+The queue gate is the rate bound because a successful push immediately changes
+the scout projection and can arm another pass.
+
+Each admitted attempt records the current master SHA before branch work. A
+mechanical conflict, file-set drift, refused lease, or failed live preflight
+therefore cannot loop against the same master head. Unreadable classification,
+child/compare reads, and the repository queue gate do not consume that memo.

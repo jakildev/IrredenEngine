@@ -21,6 +21,7 @@ producer is exercised against both consumers with no test edit.
 import importlib.machinery
 import importlib.util
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -32,18 +33,12 @@ _loader.exec_module(_scout)
 _SMOKE_PENDING_LABELS = _scout._SMOKE_PENDING_LABELS
 _merger_action_signal = _scout._merger_action_signal
 
-_REBASE_PATH = Path(__file__).parent.parent / "fleet-rebase"
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from fleet_gate_reader import REBASE_SKIP_LABEL_RE  # noqa: E402
 
 
 def _fleet_rebase_skip_label_re():
-    """Lift `SKIP_LABEL_RE`'s value out of `fleet-rebase` without sourcing
-    the script — it runs its full bootstrap/main path when invoked, so
-    execution is not a safe way to read one constant out of it."""
-    for line in _REBASE_PATH.read_text().splitlines():
-        m = re.match(r"^SKIP_LABEL_RE='(.*)'$", line)
-        if m:
-            return m.group(1)
-    raise AssertionError(f"SKIP_LABEL_RE= assignment not found in {_REBASE_PATH}")
+    return REBASE_SKIP_LABEL_RE.pattern
 
 
 class MergerKeepsEverySmokeLabelOffMergeReady(unittest.TestCase):

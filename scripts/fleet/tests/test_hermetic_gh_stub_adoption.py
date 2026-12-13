@@ -44,6 +44,15 @@ KNOWN_SUBJECTS = [
 ]
 
 
+def _subject_text(name):
+    text = (FLEET_DIR / name).read_text(encoding="utf-8", errors="replace")
+    if name == "fleet-decisions":
+        text += (FLEET_DIR / "fleet_gate_reader.py").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    return text
+
+
 def _stub_suites():
     for f in sorted(TESTS_DIR.glob("test_*.sh")):
         text = f.read_text(encoding="utf-8", errors="replace")
@@ -67,7 +76,7 @@ class HermeticGhStubAdoption(unittest.TestCase):
         for name in KNOWN_SUBJECTS:
             path = FLEET_DIR / name
             self.assertTrue(path.is_file(), f"subject {name} not found under {FLEET_DIR}")
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = _subject_text(name)
             reaches_gh = GH_SUBPROCESS_RE.search(text) or GH_RESOLVED_RE.search(text)
             self.assertTrue(
                 reaches_gh,

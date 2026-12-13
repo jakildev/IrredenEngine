@@ -610,6 +610,8 @@ cat > "$TMP/engine-prs-split.json" << 'EOF'
    "labels": [{"name": "fleet:approved"}]},
   {"number": 4102, "title": "engine: approved on a red head", "url": "u",
    "headRefOid": "fffffffff4102000000000000000000000000000",
+   "headRefName": "feature-4102", "baseRefName": "master",
+   "mergeStateStatus": "MERGEABLE",
    "labels": [{"name": "fleet:approved"}, {"name": "fleet:checks-red"}]}
 ]
 EOF
@@ -625,11 +627,24 @@ spec["runs"]["fffffffff4102000000000000000000000000000"] = [
     for i, (name, conclusion) in enumerate((("comment-refs.yml", "success"),
                                             ("instruction-size.yml", "failure"),
                                             ("no-plan-files.yml", "success")))]
-spec["master"] = {"instruction-size.yml": "success"}
+spec["master"] = {"instruction-size.yml": {
+    "conclusion": "success", "created_at": "2026-01-03T00:00:00Z",
+}}
 with open(sys.argv[2], "w", encoding="utf-8") as f:
     json.dump(spec, f)
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/api-split" "$TMP/api-split.json"
+python3 - "$TMP/api-split" << 'PYEOF'
+import json
+import re
+import sys
+from pathlib import Path
+
+path = "repos/jakildev/IrredenEngine/compare/master...feature-4102"
+(Path(sys.argv[1]) / re.sub(r"[/?&=]", "_", path)).write_text(
+    json.dumps({"status": "ahead", "commits": [{"parents": [{}]}]})
+)
+PYEOF
 
 status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-split.json" GH_STUB_API="$TMP/api-split" \
     run_decisions --repo=engine)
@@ -644,9 +659,27 @@ assert_absent "$ready_section" "#4102" "the red PR is not listed as ready"
 assert_contains "$held_section" "## Merge queue: held (1)" "the held section carries its count"
 assert_contains "$held_section" "engine PR #4102" "the red PR is held"
 assert_contains "$held_section" \
-    "hold: .github/workflows/instruction-size.yml failed on head fffffffff (master: success)" \
-    "the held PR keeps its hold line"
+    "hold: stale failed checks: .github/workflows/instruction-size.yml — tier-0 will refresh the branch" \
+    "a covered red head names the fleet refresh instead of Update branch"
+assert_absent "$held_section" "Update branch" \
+    "a covered red head never asks the owner to update the branch"
 assert_absent "$held_section" "#4101" "the clean PR is not listed as held"
+
+python3 - "$TMP/engine-prs-split.json" "$TMP/engine-prs-split-claimed.json" << 'PYEOF'
+import json
+import sys
+
+prs = json.load(open(sys.argv[1], encoding="utf-8"))
+prs[1]["labels"].append({"name": "fleet:reviewing-mac-pool-1"})
+json.dump(prs, open(sys.argv[2], "w", encoding="utf-8"))
+PYEOF
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-split-claimed.json" GH_STUB_API="$TMP/api-split" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "claimed stale-head control exits 0"
+assert_contains "$out" \
+    "hold: .github/workflows/instruction-size.yml failed on head fffffffff (master: success)" \
+    "an uncovered red head keeps the pre-fix hold text"
 
 # --- CI gate derivation over every `on:` spelling ---------------------------
 #

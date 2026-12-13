@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+"""Read pull-request workflow gates and classify stale failed runs."""
+
+import argparse
+import base64
+import json
+import os
+import re
+import subprocess
+
+import fleet_github
+import fleet_not_started
+
+FAILED = {"failure", "timed_out", "startup_failure"}
+PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
+DEFAULT_PR_TYPES = {"opened", "synchronize", "reopened"}
+WORKFLOW_DIR = ".github/workflows"
+SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
+UNITEMIZED = "?"
+MASTER_WALK_LIMIT = 20
+CLAIM_PREFIXES = (
+    "fleet:claim-",
+    "fleet:amending-",
+    "fleet:resolving-",
+    "fleet:reviewing-",
+)
+REBASE_SKIP_LABEL_RE = re.compile(
+    r"fleet:semantic-conflict|fleet:wip|human:wip|fleet:needs-fix|"
+    r"human:needs-fix|human:blocker|human:re-review|fleet:design-blocked|"
+    r"fleet:amending-|fleet:claim-|fleet:resolving-|fleet:reviewing-|"
+    r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human"
+)
+
+
+class Unreadable(Exception):
+    pass
+
+
+def gh_api(path):
+    """Return JSON from a REST path; a 404 is None."""
+    try:
+        run = fleet_github.run(
+            ["api", path], capture_output=True, text=True, timeout=60
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unreadable(f"gh api {path.split('?')[0]}: {exc}") from exc
+    if run.returncode != 0:
+        if "HTTP 404" in run.stderr:
+            return None
+        last = run.stderr.strip().splitlines()[-1:] or [f"exit {run.returncode}"]
+        raise Unreadable(f"gh api {path.split('?')[0]}: {last[0]}")
+    try:
+        return json.loads(run.stdout)
+    except ValueError as exc:
+        raise Unreadable(f"gh api {path.split('?')[0]}: not JSON") from exc
+
+
+def gh_api_list(path, key=None, per_page=100, max_pages=3):
+    """Read a complete REST list, failing closed on a truncated tail."""
+    items = []
+    separator = "&" if "?" in path else "?"
+    for page in range(1, max_pages + 1):
+        query = f"{separator}per_page={per_page}"
+        if page > 1:
+            query += f"&page={page}"
+        body = gh_api(path + query)
+        page_items = ((body or {}).get(key) if key else body) or []
+        items.extend(page_items)
+        if len(page_items) < per_page:
+            return items
+    raise Unreadable(f"gh api {path}: more than {per_page * max_pages} items")
+
+
+def _flow_items(value):
+    return re.findall(r"[A-Za-z_][\w-]*", value)
+
+
+def _block(lines, start):
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    end = start + 1
+    while end < len(lines) and (
+        not lines[end].strip()
+        or len(lines[end]) - len(lines[end].lstrip()) > indent
+    ):
+        end += 1
+    return lines[start + 1 : end], end
+
+
+def _mapping(lines):
+    body = [line for line in lines if line.strip()]
+    if not body:
+        return {}
+    if body[0].lstrip().startswith("- "):
+        return None
+    indent = min(len(line) - len(line.lstrip()) for line in body)
+    keys = {}
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.strip() and len(line) - len(line.lstrip()) == indent:
+            key, _, value = line.strip().partition(":")
+            children, index = _block(lines, index)
+            keys[key.strip().strip("'\"")] = (value.strip(), children)
+        else:
+            index += 1
+    return keys
+
+
+def pr_gate(text):
+    """Whether a workflow's pull_request trigger fires on every head push."""
+    lines = [re.sub(r"(^|\s)#.*", "", line).rstrip() for line in text.splitlines()]
+    at = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"""^["']?on["']?\s*:""", line)
+        ),
+        None,
+    )
+    if at is None:
+        return False
+    inline = lines[at].split(":", 1)[1].strip()
+    if inline:
+        return "pull_request" in _flow_items(inline)
+    block, _ = _block(lines, at)
+    events = _mapping(block)
+    if events is None:
+        return "pull_request" in [
+            line.strip()[2:].strip().strip("'\"")
+            for line in block
+            if line.strip().startswith("- ")
+        ]
+    if "pull_request" not in events:
+        return False
+    value, children = events["pull_request"]
+    if value.startswith("{"):
+        filters = {
+            key.strip(): item
+            for key, _, item in (
+                part.partition(":")
+                for part in re.split(r",\s*(?![^\[]*\])", value.strip("{}"))
+            )
+        }
+    elif value and value not in ("~", "null"):
+        return False
+    else:
+        filters = {
+            key: item if item else " ".join(child.strip() for child in nested)
+            for key, (item, nested) in (_mapping(children) or {}).items()
+        }
+    if PR_FILTER_KEYS & set(filters):
+        return False
+    return "types" not in filters or DEFAULT_PR_TYPES <= set(
+        _flow_items(filters["types"])
+    )
+
+
+class GateReader:
+    """One repository's workflow and master-run readings."""
+
+    def __init__(self, slug):
+        self.slug = slug
+        self.branch = None
+        self.gates = None
+        self.master = {}
+        self.suites = {}
+        self.started = {}
+        self.not_started = {}
+
+    def load(self):
+        if self.gates is not None:
+            return
+        info = gh_api(f"repos/{self.slug}")
+        if info is None:
+            raise Unreadable(f"repos/{self.slug} not found")
+        self.branch = info["default_branch"]
+        listing = gh_api(
+            f"repos/{self.slug}/contents/{WORKFLOW_DIR}?ref={self.branch}"
+        ) or []
+        gates = []
+        for entry in listing:
+            if entry.get("type") != "file" or not entry["name"].endswith(
+                (".yml", ".yaml")
+            ):
+                continue
+            blob = gh_api(
+                f"repos/{self.slug}/contents/{entry['path']}?ref={self.branch}"
+            )
+            if blob is None:
+                raise Unreadable(f"{entry['path']} vanished mid-read")
+            text = base64.b64decode(blob["content"]).decode("utf-8", "replace")
+            if pr_gate(text):
+                gates.append(entry["path"])
+        self.gates = sorted(gates)
+
+    def master_run(self, path):
+        if path not in self.master:
+            name = path.rsplit("/", 1)[-1]
+            runs = gh_api(
+                f"repos/{self.slug}/actions/workflows/{name}/runs"
+                f"?branch={self.branch}&status=completed"
+                f"&per_page={MASTER_WALK_LIMIT}"
+            )
+            graded = None
+            for run in ((runs or {}).get("workflow_runs") or [])[
+                :MASTER_WALK_LIMIT
+            ]:
+                if run.get("conclusion") != "success":
+                    graded = run
+                    break
+                jobs = gh_api_list(
+                    f"repos/{self.slug}/actions/runs/{run['id']}/jobs", key="jobs"
+                )
+                if not any(job.get("conclusion") == "skipped" for job in jobs):
+                    graded = run
+                    break
+            self.master[path] = graded
+        return self.master[path]
+
+    def master_conclusion(self, path):
+        run = self.master_run(path)
+        if run and self.never_started(run):
+            return "not started"
+        return run["conclusion"] if run else "none"
+
+    def job_annotations(self, job_id):
+        try:
+            return gh_api_list(
+                f"repos/{self.slug}/check-runs/{job_id}/annotations"
+            )
+        except Unreadable:
+            return None
+
+    def never_started(self, run):
+        if run["conclusion"] != "failure":
+            return False
+        run_id = run["id"]
+        if run_id not in self.started:
+            try:
+                jobs = gh_api_list(
+                    f"repos/{self.slug}/actions/runs/{run_id}/jobs", key="jobs"
+                )
+                text = fleet_not_started.run_not_started_text(
+                    jobs, self.job_annotations
+                )
+            except Unreadable:
+                text = None
+            self.started[run_id] = text
+            if text is not None:
+                self.not_started[run_id] = (run.get("created_at") or "", text)
+        return self.started[run_id] is not None
+
+    def not_starting_since(self):
+        if not self.not_started:
+            return None
+        run_id = min(self.not_started, key=lambda item: (self.not_started[item][0], item))
+        return self.not_started[run_id]
+
+    def failed_suites(self, run_id):
+        if run_id in self.suites:
+            return self.suites[run_id]
+        found = None
+        jobs = gh_api_list(
+            f"repos/{self.slug}/actions/runs/{run_id}/jobs", key="jobs"
+        )
+        for job in jobs:
+            annotations = gh_api_list(
+                f"repos/{self.slug}/check-runs/{job['id']}/annotations"
+            )
+            for annotation in annotations:
+                if annotation.get("title") != SUITES_ANNOTATION_TITLE:
+                    continue
+                found = found or set()
+                for token in (annotation.get("message") or "").split():
+                    suite, _, identity = token.partition("@")
+                    found.add((suite, identity or UNITEMIZED))
+        self.suites[run_id] = found
+        return found
+
+    def own_failures(self, head_run, master_run):
+        head = self.failed_suites(head_run["id"])
+        master = self.failed_suites(master_run["id"])
+        if head is None or master is None:
+            return None
+        return {
+            suite
+            for suite, identity in head
+            if identity == UNITEMIZED or (suite, identity) not in master
+        }
+
+    def all_runs(self, sha):
+        return gh_api_list(
+            f"repos/{self.slug}/actions/runs?head_sha={sha}", key="workflow_runs"
+        )
+
+    def latest_runs(self, sha):
+        latest = {}
+        for run in self.all_runs(sha):
+            if run.get("status") != "completed" or run.get("conclusion") == "cancelled":
+                continue
+            path = run.get("path", "").split("@", 1)[0]
+            if path not in latest or (run["created_at"], run["id"]) > (
+                latest[path]["created_at"],
+                latest[path]["id"],
+            ):
+                latest[path] = run
+        return latest
+
+    def observe(self, sha):
+        self.load()
+        for path in self.gates:
+            master = self.master_run(path)
+            if master is not None:
+                self.never_started(master)
+        for run in self.latest_runs(sha).values():
+            self.never_started(run)
+
+    def holds(self, sha):
+        self.load()
+        latest = self.latest_runs(sha)
+        short = sha[:9]
+        awaiting = [
+            f"{path} has no completed run on head {short} — Update branch to trigger it"
+            for path in self.gates
+            if path not in latest
+        ]
+        for path in self.gates:
+            if path not in latest:
+                master = self.master_run(path)
+                if master is not None:
+                    self.never_started(master)
+        holds = []
+        notes = []
+        head_not_started = False
+        for path, run in sorted(latest.items()):
+            master = self.master_run(path)
+            master_failed = (
+                master is not None
+                and master.get("conclusion") in FAILED
+                and not self.never_started(master)
+            )
+            if run["conclusion"] in FAILED:
+                if self.never_started(run):
+                    head_not_started = True
+                    continue
+                line = (
+                    f"{path} failed on head {short} "
+                    f"(master: {self.master_conclusion(path)})"
+                )
+                own = self.own_failures(run, master) if master_failed else None
+                if own is not None and not own:
+                    notes.append(
+                        f"{path} failed on head {short} with the same failures as "
+                        "master — inherited, not this PR's to fix"
+                    )
+                    continue
+                if own:
+                    line += (
+                        f" — {len(own)} suite(s) not failing this way on master: "
+                        f"{' '.join(sorted(own))}"
+                    )
+                holds.append(line)
+            elif master_failed and (master.get("created_at") or "") > (
+                run.get("created_at") or ""
+            ):
+                holds.append(
+                    f"{path} passed on head {short} at {run.get('created_at')}, but "
+                    f"master's later run ({master.get('created_at')}) failed — "
+                    "Update branch to re-run before merging"
+                )
+        return holds, notes, awaiting, head_not_started
+
+    def stale_failures(self, sha):
+        """Return stale run descriptions, or an exclusion reason."""
+        self.load()
+        runs = self.all_runs(sha)
+        if any(run.get("status") in {"queued", "in_progress"} for run in runs):
+            return [], "head has an in-flight run"
+        latest = {}
+        for run in runs:
+            if run.get("status") != "completed" or run.get("conclusion") == "cancelled":
+                continue
+            path = run.get("path", "").split("@", 1)[0]
+            if path not in latest or (run["created_at"], run["id"]) > (
+                latest[path]["created_at"],
+                latest[path]["id"],
+            ):
+                latest[path] = run
+        stale = []
+        for path, run in sorted(latest.items()):
+            if run.get("conclusion") not in FAILED:
+                continue
+            if self.never_started(run):
+                return [], f"{path} did not start"
+            master = self.master_run(path)
+            if (
+                master is None
+                or self.never_started(master)
+                or (master.get("created_at") or "") <= (run.get("created_at") or "")
+            ):
+                return [], f"{path} is not stale"
+            if master.get("conclusion") == "success":
+                stale.append({"path": path, "suites": []})
+                continue
+            head_suites = self.failed_suites(run["id"])
+            master_suites = self.failed_suites(master["id"])
+            if head_suites is None or master_suites is None:
+                return [], f"{path} is red on master without comparable suites"
+            if head_suites and head_suites.isdisjoint(master_suites):
+                stale.append(
+                    {"path": path, "suites": sorted(suite for suite, _ in head_suites)}
+                )
+                continue
+            if head_suites == master_suites:
+                return [], f"{path} has the same failures as master"
+            return [], f"{path} still has a failure represented on master"
+        if not stale:
+            return [], "head has no failed run"
+        return stale, ""
+
+
+def label_names(pr):
+    labels = pr.get("labels") or []
+    return {
+        label if isinstance(label, str) else label.get("name", "") for label in labels
+    }
+
+
+def eligible_shape(pr, open_prs):
+    labels = label_names(pr)
+    if "fleet:approved" not in labels:
+        return "not approved"
+    if pr.get("baseRefName") != "master":
+        return "base is not master"
+    if pr.get("mergeable", pr.get("mergeStateStatus")) != "MERGEABLE":
+        return "not mergeable"
+    if any(REBASE_SKIP_LABEL_RE.search(label) for label in labels):
+        return "skip or claim label"
+    if any(label.startswith(CLAIM_PREFIXES) for label in labels):
+        return "claim label"
+    head = pr.get("headRefName")
+    if any(
+        child.get("number") != pr.get("number")
+        and child.get("baseRefName") == head
+        for child in open_prs
+    ):
+        return "open child"
+    return ""
+
+
+def classify_pr(reader, pr, open_prs, check_compare=True):
+    reason = eligible_shape(pr, open_prs)
+    if reason:
+        return {"eligible": False, "reason": reason, "stale": []}
+    if check_compare:
+        comparison = gh_api(
+            f"repos/{reader.slug}/compare/master...{pr['headRefName']}"
+        )
+        if comparison is None or comparison.get("status") is None:
+            raise Unreadable("compare result missing")
+        commits = comparison.get("commits", [])
+        if comparison.get("total_commits", len(commits)) != len(commits):
+            raise Unreadable("compare result truncated")
+        if any(
+            commit.get("parents") and len(commit["parents"]) > 1
+            for commit in commits
+        ):
+            return {"eligible": False, "reason": "merge commit in range", "stale": []}
+    stale, reason = reader.stale_failures(pr["headRefOid"])
+    return {"eligible": bool(stale), "reason": reason, "stale": stale}
+
+
+def _live_prs(slug):
+    fields = (
+        "number,createdAt,headRefName,headRefOid,baseRefName,mergeable,labels"
+    )
+    try:
+        result = fleet_github.run(
+            [
+                "pr", "list", "--repo", slug, "--state", "open",
+                "--json", fields, "--limit", "200",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unreadable(f"gh pr list: {exc}") from exc
+    if result.returncode != 0:
+        last = result.stderr.strip().splitlines()[-1:] or [f"exit {result.returncode}"]
+        raise Unreadable(f"gh pr list: {last[0]}")
+    try:
+        return json.loads(result.stdout)
+    except ValueError as exc:
+        raise Unreadable("gh pr list: not JSON") from exc
+
+
+def classify_repo(slug):
+    reader = GateReader(slug)
+    prs = _live_prs(slug)
+    rows = []
+    for pr in sorted(prs, key=lambda row: (row.get("createdAt", ""), row["number"])):
+        try:
+            verdict = classify_pr(reader, pr, prs)
+        except (Unreadable, KeyError, TypeError, ValueError) as exc:
+            verdict = {"eligible": False, "reason": f"unreadable: {exc}", "stale": []}
+        rows.append({**pr, **verdict})
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("classify", "skip-regex"))
+    parser.add_argument("--repo")
+    parser.add_argument("--eligible-only", action="store_true")
+    args = parser.parse_args()
+    if args.command == "skip-regex":
+        print(REBASE_SKIP_LABEL_RE.pattern)
+        return
+    if not args.repo:
+        parser.error("classify requires --repo")
+    rows = classify_repo(args.repo)
+    if args.eligible_only:
+        rows = [row for row in rows if row["eligible"]]
+    json.dump(rows, os.sys.stdout, separators=(",", ":"))
+    os.sys.stdout.write("\n")
+
+
+if __name__ == "__main__":
+    main()

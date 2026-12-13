@@ -17,11 +17,11 @@ if not (ROOT / "fleet_merge_class.py").is_file():
     print("SKIP: fleet_merge_class.py subject absent", file=sys.stderr)
     sys.exit(3)
 sys.path.insert(0, str(ROOT))
+import fleet_gate_reader  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "merge_class_profile.json"
 SCOUT = ROOT / "fleet-state-scout"
-REBASE = ROOT / "fleet-rebase"
 
 # The eight-row profile of the fixture's 100 PRs: the 100 most recently
 # CREATED engine PRs that had merged by 2026-10-13T18:17Z (gh pr list's
@@ -217,11 +217,7 @@ def scout_tuple(name):
 
 
 def rebase_skip_tokens():
-    text = REBASE.read_text(encoding="utf-8")
-    m = re.search(r"^SKIP_LABEL_RE='([^']+)'", text, re.M)
-    if not m:
-        raise AssertionError(f"SKIP_LABEL_RE not found in {REBASE}")
-    return m.group(1).split("|")
+    return fleet_gate_reader.REBASE_SKIP_LABEL_RE.pattern.split("|")
 
 
 class ParkSetDrift(unittest.TestCase):
