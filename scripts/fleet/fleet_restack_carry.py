@@ -5,11 +5,12 @@ When a native stack's parent merges, GitHub retargets the child and rebases it
 server-side: the child gets a new head commit with no check runs, although its
 own commits are byte-for-byte the patches that already passed.
 
-`carry` (run by `.github/workflows/restack-carry.yml` on `synchronize`) proves
-the push replayed the child's commits unchanged, then writes one check run on
-the new head: `restack-carry`, external id `restack-carry:<old head sha>`,
-created with the workflow's own GitHub Actions token. It certifies patch
-equality and nothing else; it reads no check results and copies none.
+`carry` (run by `.github/workflows/restack-carry.yml` on `synchronize`, from a
+checkout of the default branch) proves the push replayed the child's commits
+unchanged, then writes one check run on the new head: `restack-carry`,
+external id `restack-carry:<old head sha>`, created with the workflow's own
+GitHub Actions token. It certifies patch equality and nothing else; it reads
+no check results and copies none.
 `fleet-decisions` follows it to the old head's runs for gates the new head has
 not run yet.
 
@@ -36,6 +37,10 @@ Usage (environment from the synchronize payload):
   REPO HEAD_REPO PR_NUMBER BEFORE AFTER BASE_SHA BASE_REF GH_TOKEN
   fleet_restack_carry.py carry     # prove, then mark; prints carried=true|false
   fleet_restack_carry.py prove     # proof only, no API writes beyond reads
+
+The PR's commits are data: they are fetched by sha and read with git, never
+checked out, run or sourced, because this process holds a `checks: write`
+token.
 
 Exit 0 on every decided path (the decision is stdout); 2 on a malformed
 environment.
@@ -157,9 +162,9 @@ def parse_range_diff(text, count):
 
 def recover_old_base(cwd, before, after, base_sha):
     """`(old_base, n, reason)`; old_base is None when the push is no restack."""
-    if not git_ok(cwd, "cat-file", "-e", f"{before}^{{commit}}"):
-        git(cwd, "fetch", "--no-tags", "--quiet", "origin", before)
     for sha, label in ((before, "BEFORE"), (after, "AFTER"), (base_sha, "BASE_SHA")):
+        if not git_ok(cwd, "cat-file", "-e", f"{sha}^{{commit}}"):
+            git(cwd, "fetch", "--no-tags", "--quiet", "origin", sha)
         if not git_ok(cwd, "cat-file", "-e", f"{sha}^{{commit}}"):
             return None, None, f"{label} {sha} unavailable"
     if git_ok(cwd, "merge-base", "--is-ancestor", before, after):

@@ -6,6 +6,7 @@ import copy
 import importlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -317,6 +318,25 @@ class StrictProof(Subject):
         self.assertIsNone(proof)
         self.assertIn("fast-forward", reason)
 
+    def test_default_branch_clone_fetches_pr_commits_as_data(self):
+        case = build_merged_parent(self.box)
+        self.box.git("branch", "-f", "default", case["m0"])
+        self.box.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        with tempfile.TemporaryDirectory() as work:
+            subprocess.run(["git", "clone", "-q", "--no-tags", "--single-branch",
+                            "--branch", "default", f"file://{self.tmp.name}", work],
+                           check=True, capture_output=True)
+            for sha in (case["before"], case["after"], case["base"]):
+                self.assertFalse(carry.git_ok(work, "cat-file", "-e", f"{sha}^{{commit}}"),
+                                 "control: the PR commits are absent from the checkout")
+            api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
+            proof, reason = carry.prove(api, work, env_for(case), sleep=self.sleeps.append)
+            self.assertIsNotNone(proof, reason)
+            self.assertEqual(carry.git(work, "rev-parse", "HEAD").stdout.strip(), case["m0"])
+            self.assertEqual(carry.git(work, "status", "--porcelain").stdout, "")
+            self.assertFalse(Path(work, "c0.txt").exists(),
+                             "a PR file reached the working tree the helper runs from")
+
     def test_unavailable_before_carries_nothing(self):
         case = build_merged_parent(self.box)
         proof, reason = self.prove(env_for({**case, "before": "e" * 40}), FakeGitHub())
@@ -457,6 +477,24 @@ class WorkflowGate(Subject):
         self.assertIn("contains(github.event.pull_request.labels.*.name, 'fleet:approved')", job)
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job)
         self.assertIn("python3 scripts/fleet/fleet_restack_carry.py carry", job)
+
+    def test_write_token_runs_only_default_branch_bytes(self):
+        top, _, job = self.text.partition("\njobs:\n")
+        on_block = top.partition("\non:\n")[2].partition("\n\n")[0]
+        triggers = re.findall(r"^  ([A-Za-z_]+):", on_block, re.M)
+        self.assertEqual(triggers, ["pull_request_target"],
+                         "a pull_request trigger takes the definition from the pushed head")
+        steps = re.split(r"\n      - ", job)[1:]
+        checkouts = [s for s in steps if "uses: actions/checkout@" in s]
+        self.assertEqual(len(checkouts), 1)
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}", checkouts[0])
+        self.assertIn("persist-credentials: false", checkouts[0])
+        self.assertEqual(re.findall(r"^\s*ref:.*$", job, re.M),
+                         ["          ref: ${{ github.event.repository.default_branch }}"])
+        runs = re.findall(r"^\s*run:(.*)$", job, re.M)
+        self.assertEqual([r.strip() for r in runs],
+                         ["python3 scripts/fleet/fleet_restack_carry.py carry"],
+                         "a run step is the only way pull-request bytes could execute")
 
     def test_shared_auto_rereview_pair_gains_no_write_scope(self):
         shared = (_ROOT / ".github/workflows/auto-rereview.yml").read_text()

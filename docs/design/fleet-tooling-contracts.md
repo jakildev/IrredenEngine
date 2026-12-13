@@ -354,6 +354,19 @@ check runs. `restack-carry.yml` proves the patch equal (see
 `restack-carry`, whose external id names the old head. That check certifies
 patch equality and nothing else.
 
+**The token that writes the marker never runs pull-request bytes.** The
+workflow triggers on `pull_request_target`, so its definition comes from the
+base branch, and it checks out the default branch, so the helper is master's
+reviewed copy. The PR's commits are fetched by sha and read with git. A
+`pull_request` trigger would take both the definition and the helper from the
+pushed head: a PR could change either and run it with `checks: write` while
+the `fleet:approved` label in the event still read as approval. The label gate
+saves runner time and nothing more; the proof is the gate. One limit stays.
+Any account that can push a branch to this repository can write an Actions-app
+check from a workflow on that branch, so the marker is as trustworthy as the
+required checks and no more. A stacked child's run also reads its base
+branch's copy of the definition, which is another PR's head.
+
 **GitHub keeps a required context closed while that workflow's own run is
 pending.** Measured on two probe restacks in December 2026: a completed,
 passing check run with the same name and from the same app (GitHub Actions,
