@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from collider_controls import (
     MIN_CALLS,
@@ -18,6 +19,7 @@ from collider_controls import (
     record_build,
     resummarize,
     rule1_verdict,
+    run_cell,
     scale_line,
     summarize_cell,
 )
@@ -162,6 +164,11 @@ class VerdictTest(unittest.TestCase):
         summary = summarize_cell(cell, [run])
         self.assertEqual(summary["counters"]["CollisionNotePlatform.pairs"], 9999900000)
 
+    def test_an_over_cap_line_from_a_contaminated_run_is_an_error(self):
+        cell = parse_cell("events-all-n100000-m10000-static-wauto")
+        with self.assertRaisesRegex(ValueError, "RESULT=CONTAMINATED"):
+            classify_run(cell, OVER_CAP_LINE + "\nir-run: RESULT=CONTAMINATED\n", None)
+
     def test_a_scene_that_built_another_cell_is_an_error(self):
         self.write_report(600)
         with self.assertRaisesRegex(ValueError, "built"):
@@ -288,6 +295,16 @@ class ResumeTest(unittest.TestCase):
             self.assertIsNone(kept_run(cell, contaminated))
             self.assertTrue((Path(temporary) / "round-1.rejected-1").is_dir())
 
+    def test_a_contaminated_over_cap_round_is_set_aside(self):
+        cell = parse_cell("events-all-n100000-m10000-static-wauto")
+        with tempfile.TemporaryDirectory() as temporary:
+            contaminated = Path(temporary) / "round-1"
+            contaminated.mkdir()
+            (contaminated / "run-1.log").write_text(
+                OVER_CAP_LINE + "\nir-run: QUIET=breach\nir-run: RESULT=CONTAMINATED\n")
+            self.assertIsNone(kept_run(cell, contaminated))
+            self.assertTrue((Path(temporary) / "round-1.rejected-1").is_dir())
+
     def test_every_run_must_measure_one_release_binary(self):
         header = {"build_type": None, "commit": None, "binary_sha256": None}
         manifest = {"build_type": "Release", "binary_sha256": "a", "head": "0123456789abc",
@@ -298,6 +315,29 @@ class ResumeTest(unittest.TestCase):
             record_build(header, {**manifest, "binary_sha256": "b"}, "cell")
         with self.assertRaisesRegex(ValueError, "Release"):
             record_build(header, {**manifest, "build_type": "Debug"}, "cell")
+
+
+class RunCellTest(unittest.TestCase):
+    def test_a_contaminated_over_cap_run_is_retried_and_set_aside(self):
+        cell = parse_cell("events-all-n100000-m10000-static-wauto")
+        logs = [OVER_CAP_LINE + "\nir-run: QUIET=breach\nir-run: RESULT=CONTAMINATED\n",
+                OVER_CAP_LINE + "\nir-run: QUIET=guarded\nir-run: RESULT=CLEAN\n"]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary) / "round-1"
+
+            def fake_run(command):
+                directory.mkdir()
+                (directory / "run-1.log").write_text(logs.pop(0))
+                return subprocess.CompletedProcess(command, 76 if logs else 1)
+
+            with mock.patch("collider_controls.subprocess.run", side_effect=fake_run), \
+                    mock.patch("collider_controls.time.sleep"):
+                run = run_cell(cell, directory, [])
+            self.assertEqual(run["kind"], "over-cap")
+            self.assertEqual(logs, [])
+            self.assertIn("RESULT=CONTAMINATED",
+                          (Path(temporary) / "round-1.rejected-1" / "run-1.log").read_text())
+            self.assertIn("RESULT=CLEAN", (directory / "run-1.log").read_text())
 
 
 if __name__ == "__main__":

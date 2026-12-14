@@ -11,9 +11,11 @@ quiet window.
 A cell counts only when its counted system's row reaches MIN_CALLS calls and
 the log carries the scene's SCALE_STRESS line. A cell whose line carries the
 over-cap marker is recorded once, with its `pairs=`, and not repeated. A cell
-with no report, no marker and too few calls is an error. Each system row gets
-the mean, min and max of `Avg(ms)` over the runs and its one-sided 95% upper
-bound (`upper_bound_95`); `Entities` is a run total, read over `Calls`.
+with no report, no marker and too few calls is an error. A run ir-run reports
+HOST-NOT-QUIET, LOCK-FAILED or CONTAMINATED never counts, over-cap or not: its
+round is set aside and run again. Each system row gets the mean, min and max
+of `Avg(ms)` over the runs and its one-sided 95% upper bound (`upper_bound_95`);
+`Entities` is a run total, read over `Calls`.
 
 The design is docs/design/collision-broad-phase.md, "The measurement slice".
 """
@@ -172,11 +174,12 @@ def scale_line(log_text: str) -> dict | None:
 
 def classify_run(cell: Cell, log_text: str, report_path: Path | None) -> dict:
     """A run's verdict: measured, over-cap, or a ValueError."""
+    result = run_result(log_text)
+    if result in RETRY_RESULTS:
+        raise ValueError(f"{cell.name}: ir-run reported RESULT={result}")
     line = scale_line(log_text)
     if line is not None and line["over_cap_ms"] is not None:
         return {"kind": "over-cap", "line": line}
-    if run_result(log_text) in RETRY_RESULTS:
-        raise ValueError(f"{cell.name}: ir-run reported RESULT={run_result(log_text)}")
     if report_path is None or not report_path.exists():
         raise ValueError(f"{cell.name}: no profile report and no over-cap marker")
     report = parse_report(report_path, cell.name)
@@ -226,12 +229,13 @@ def run_cell(cell: Cell, directory: Path, runner_options: list[str]) -> dict:
         log_path = directory / "run-1.log"
         log_text = log_path.read_text() if log_path.exists() else ""
         report_path = directory / "run-1.txt"
-        if completed.returncode == 0:
-            return classify_run(cell, log_text, report_path)
-        line = scale_line(log_text)
-        if line is not None and line["over_cap_ms"] is not None:
-            return classify_run(cell, log_text, None)
         retry = run_result(log_text) in RETRY_RESULTS
+        if not retry:
+            if completed.returncode == 0:
+                return classify_run(cell, log_text, report_path)
+            line = scale_line(log_text)
+            if line is not None and line["over_cap_ms"] is not None:
+                return classify_run(cell, log_text, None)
         if (not allow_unsupported and report_path.exists()
                 and parse_report(report_path, cell.name).gpu_frame.supported is False):
             allow_unsupported = True
