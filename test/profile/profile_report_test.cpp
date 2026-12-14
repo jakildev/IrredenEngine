@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <irreden/ir_entity.hpp>
 #include <irreden/profile/profile_report.hpp>
 #include <irreden/utility/file_utils.hpp>
 #include <irreden/profile/scope_timer.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
+#include <irreden/render/run_profile.hpp>
 
 #include <cstdio>
 #include <filesystem>
@@ -75,6 +77,212 @@ TEST(VoxelCullAccumulator, RejectsMoreWinnersThanAdmittedCandidates) {
     IRRender::VoxelCullAccumulator counts;
     EXPECT_THROW(counts.recordWinners(101, 100), std::runtime_error);
     EXPECT_EQ(counts.winnerSampleCount_, 0u);
+}
+
+class RunProfileTest : public testing::Test {
+  protected:
+    RunProfileTest() {
+        IRRender::gpuStageTiming().enabled_ = false;
+        IRRender::resetRunProfile();
+    }
+
+    ~RunProfileTest() override {
+        IRRender::resetRunProfile();
+        IRRender::gpuStageTiming().enabled_ = false;
+    }
+
+    IREntity::EntityManager m_entityManager;
+};
+
+TEST_F(RunProfileTest, AppendsEveryRenderAccumulatorAndResetsTheRun) {
+    auto &cull = IRRender::voxelCullAccumulator();
+    cull.record(7, 11, 3, 5, 13);
+    cull.record(17, 19, 2, 23, 11);
+    cull.recordWinners(2, 4);
+    cull.recordWinners(3, 8);
+
+    auto &occlusion = IRRender::buildLightOcclusionGridTiming();
+    occlusion.recordChunks(6, 9, 2, 1);
+    occlusion.recordChunks(4, 12, 3, 5);
+    occlusion.clear_.record(1.0);
+    occlusion.refresh_.record(2.0);
+    occlusion.visit_.record(3.0);
+    occlusion.upload_.record(4.0);
+    auto &lightVolume = IRRender::computeLightVolumeTiming();
+    lightVolume.clear_.record(5.0);
+    lightVolume.populate_.record(6.0);
+    lightVolume.upload_.record(7.0);
+    IRRender::fogLosBuildTiming().build_.record(8.0);
+    IRRender::fogLosBuildTiming().upload_.record(9.0);
+    IRRender::fogWindowGatherTiming().gather_.record(10.0);
+
+    auto &witness = IRRender::renderRunWitness();
+    witness.perAxisAllocate_.record(11.0);
+    witness.perAxisRelease_.record(12.0);
+    witness.perAxisPark_.record(13.0);
+    witness.perAxisUnpark_.record(14.0);
+    witness.recordPose(IRMath::kHalfPi, 3.0f, true);
+    witness.recordVoxelUploads(100, 50);
+    witness.recordVoxelUploads(20, 10);
+    witness.recordOverflow(31, 2, 1, 64);
+    witness.recordOverflowRejection(29, 2, 3, 5);
+    witness.recordOverflowCensus(37, 17, 13, 7);
+    witness.openPoolFrame();
+    witness.framePositionBytes_ = 101;
+    witness.frameCullSlots_ = 102;
+    witness.frameCullWholeCacheSlots_ = 103;
+    witness.frameCullWriteNotifications_ = 104;
+
+    m_entityManager.getComponentType<IRComponents::C_Static>();
+    auto &staticCounters = IREntity::singleton<IRComponents::C_StaticState>().counters_;
+    staticCounters.promoted_ = 21;
+    staticCounters.thawed_ = 22;
+    staticCounters.resettled_ = 23;
+    staticCounters.restarted_ = 24;
+    staticCounters.held_ = 25;
+    staticCounters.heldByGlobal_ = 26;
+    staticCounters.refused_ = 27;
+    staticCounters.promotionMsMax_ = 28.0;
+    staticCounters.drainMsMax_ = 29.0;
+
+    IRRender::gpuStageTiming().enabled_ = true;
+    IRRender::gpuStageAccumulators().front().record({1.25f, 2.5f, true});
+
+    IRProfile::ProfileReport report;
+    report.totalFrames_ = 1;
+    IRRender::appendRunProfile(report);
+    IRProfile::CpuFrameHistogram histogram;
+    histogram.enabled_ = true;
+    histogram.record("Histogram", 15.0);
+    IRProfile::appendCpuScopePhases(report, histogram);
+
+    const auto &cullSummary = report.voxelCullStats_;
+    EXPECT_EQ(cullSummary.winnersSum_, 5u);
+    EXPECT_EQ(cullSummary.winnerCandidatesSum_, 12u);
+    EXPECT_EQ(cullSummary.maxWinners_, 3u);
+    EXPECT_EQ(cullSummary.winnerSampleCount_, 2u);
+    EXPECT_EQ(cullSummary.visibleSum_, 24u);
+    EXPECT_EQ(cullSummary.totalSum_, 30u);
+    EXPECT_EQ(cullSummary.feederSum_, 5u);
+    EXPECT_EQ(cullSummary.axisEntrySum_, 28u);
+    EXPECT_EQ(cullSummary.sunFaceAdmittedSum_, 24u);
+    EXPECT_EQ(cullSummary.maxAxisEntries_, 23u);
+    EXPECT_EQ(cullSummary.maxSunFaceAdmitted_, 13u);
+    EXPECT_EQ(cullSummary.maxVisible_, 17u);
+    EXPECT_EQ(cullSummary.maxTotal_, 19u);
+    EXPECT_EQ(cullSummary.maxFeeder_, 3u);
+    EXPECT_EQ(cullSummary.sampleCount_, 2u);
+
+    const auto &chunkSummary = report.lightOcclusionChunkStats_;
+    EXPECT_EQ(chunkSummary.visitedSum_, 10u);
+    EXPECT_EQ(chunkSummary.totalSum_, 21u);
+    EXPECT_EQ(chunkSummary.staleVisitedSum_, 5u);
+    EXPECT_EQ(chunkSummary.worldBoundsRebuiltSum_, 6u);
+    EXPECT_EQ(chunkSummary.maxVisited_, 6u);
+    EXPECT_EQ(chunkSummary.maxTotal_, 12u);
+    EXPECT_EQ(chunkSummary.maxStaleVisited_, 3u);
+    EXPECT_EQ(chunkSummary.maxWorldBoundsRebuilt_, 5u);
+    EXPECT_EQ(chunkSummary.sampleCount_, 2u);
+
+    const std::vector<std::string> expectedPhases{
+        "BuildLightOcclusionGrid::Clear",
+        "BuildLightOcclusionGrid::Refresh",
+        "BuildLightOcclusionGrid::Visit",
+        "BuildLightOcclusionGrid::Upload",
+        "ComputeLightVolume::Clear",
+        "ComputeLightVolume::Populate",
+        "ComputeLightVolume::Upload",
+        "FogLosBuild::Build",
+        "FogLosBuild::Upload",
+        "FogWindowGather",
+        "PerAxisCanvas::Allocate",
+        "PerAxisCanvas::Release",
+        "PerAxisCanvas::Park",
+        "PerAxisCanvas::Unpark",
+        "Histogram",
+    };
+    ASSERT_EQ(report.cpuPhases_.size(), expectedPhases.size());
+    for (std::size_t i = 0; i < expectedPhases.size(); ++i) {
+        EXPECT_EQ(report.cpuPhases_[i].name_, expectedPhases[i]);
+    }
+
+    EXPECT_FLOAT_EQ(report.witness_.yawFirstDeg_, 90.0f);
+    EXPECT_FLOAT_EQ(report.witness_.yawLastDeg_, 90.0f);
+    EXPECT_EQ(report.witness_.poseSamples_, 1u);
+    EXPECT_EQ(report.witness_.explicitPivotSamples_, 1u);
+    EXPECT_EQ(report.witness_.recordUploads_.firstFrameBytes_, 100u);
+    EXPECT_DOUBLE_EQ(report.witness_.recordUploads_.laterMeanBytes_, 20.0);
+    EXPECT_EQ(report.witness_.recordUploads_.laterMaxBytes_, 20u);
+    EXPECT_EQ(report.witness_.recordUploads_.frames_, 2u);
+    EXPECT_EQ(report.witness_.maskUploads_.firstFrameBytes_, 50u);
+    EXPECT_DOUBLE_EQ(report.witness_.maskUploads_.laterMeanBytes_, 10.0);
+    EXPECT_EQ(report.witness_.maskUploads_.laterMaxBytes_, 10u);
+    EXPECT_EQ(report.witness_.maskUploads_.frames_, 2u);
+    EXPECT_EQ(report.witness_.overflowSamples_, 1u);
+    EXPECT_EQ(report.witness_.maxOverflowEntries_, 31u);
+    EXPECT_EQ(report.witness_.maxOverflowDropped_, 2u);
+    EXPECT_EQ(report.witness_.maxStoreDropped_, 1u);
+    EXPECT_EQ(report.witness_.overflowCap_, 64u);
+    EXPECT_EQ(report.witness_.rejectionCandidates_, 39u);
+    EXPECT_EQ(report.witness_.rejectionUnsampled_, 3u);
+    EXPECT_EQ(report.witness_.rejectionHidden_, 5u);
+    EXPECT_EQ(report.witness_.rejectionSurviving_, 29u);
+    EXPECT_EQ(report.witness_.censusSamples_, 1u);
+    EXPECT_EQ(report.witness_.censusRecords_, 37u);
+    EXPECT_EQ(report.witness_.censusOwners_, 17u);
+    EXPECT_EQ(report.witness_.censusInterior_, 13u);
+    EXPECT_EQ(report.witness_.censusUnsampled_, 7u);
+
+    EXPECT_EQ(report.staticResidents_.promoted_, 21u);
+    EXPECT_EQ(report.staticResidents_.thawed_, 22u);
+    EXPECT_EQ(report.staticResidents_.resettled_, 23u);
+    EXPECT_EQ(report.staticResidents_.restarted_, 24u);
+    EXPECT_EQ(report.staticResidents_.held_, 25u);
+    EXPECT_EQ(report.staticResidents_.heldByGlobal_, 26u);
+    EXPECT_EQ(report.staticResidents_.refused_, 27u);
+    EXPECT_DOUBLE_EQ(report.staticResidents_.promotionMsMax_, 28.0);
+    EXPECT_DOUBLE_EQ(report.staticResidents_.drainMsMax_, 29.0);
+    EXPECT_EQ(report.staticResidents_.positionBytes_, 101u);
+    EXPECT_EQ(report.staticResidents_.maxFramePositionBytes_, 101u);
+    EXPECT_EQ(report.staticResidents_.positionUploadFrames_, 1u);
+    EXPECT_EQ(report.staticResidents_.cullSlots_, 102u);
+    EXPECT_EQ(report.staticResidents_.maxFrameCullSlots_, 102u);
+    EXPECT_EQ(report.staticResidents_.cullRebuildFrames_, 1u);
+    EXPECT_EQ(report.staticResidents_.cullWholeCacheSlots_, 103u);
+    EXPECT_EQ(report.staticResidents_.cullWholeCacheFrames_, 1u);
+    EXPECT_EQ(report.staticResidents_.cullWriteNotifications_, 104u);
+    EXPECT_EQ(report.staticResidents_.cullWriteFrames_, 1u);
+    EXPECT_EQ(report.staticResidents_.poolFrames_, 1u);
+
+    ASSERT_EQ(report.gpuStages_.size(), IRRender::gpuStageRegistry().size());
+    EXPECT_EQ(report.gpuStages_.front().name_, IRRender::gpuStageRegistry().front().name_);
+    EXPECT_FLOAT_EQ(report.gpuStages_.front().totalMs_, 1.25f);
+    EXPECT_FLOAT_EQ(report.gpuStages_.front().minMs_, 1.25f);
+    EXPECT_FLOAT_EQ(report.gpuStages_.front().maxMs_, 1.25f);
+    EXPECT_EQ(report.gpuStages_.front().sampleCount_, 1u);
+    EXPECT_FLOAT_EQ(report.gpuStages_.front().windowTotalMs_, 2.5f);
+    EXPECT_EQ(report.gpuStages_.front().windowSampleCount_, 1u);
+
+    IRRender::resetRunProfile();
+    IRProfile::ProfileReport resetReport;
+    resetReport.totalFrames_ = 1;
+    IRRender::appendRunProfile(resetReport);
+    EXPECT_EQ(resetReport.voxelCullStats_.sampleCount_, 0u);
+    EXPECT_EQ(resetReport.voxelCullStats_.winnerSampleCount_, 0u);
+    EXPECT_EQ(resetReport.lightOcclusionChunkStats_.sampleCount_, 0u);
+    EXPECT_EQ(resetReport.witness_.poseSamples_, 0u);
+    EXPECT_EQ(resetReport.witness_.overflowSamples_, 0u);
+    EXPECT_EQ(resetReport.witness_.censusSamples_, 0u);
+    EXPECT_EQ(resetReport.witness_.recordUploads_.frames_, 0u);
+    EXPECT_EQ(resetReport.witness_.maskUploads_.frames_, 0u);
+    EXPECT_EQ(resetReport.staticResidents_.poolFrames_, 0u);
+    for (const auto &phase : resetReport.cpuPhases_) {
+        EXPECT_EQ(phase.sampleCount_, 0u);
+    }
+    for (const auto &stage : resetReport.gpuStages_) {
+        EXPECT_EQ(stage.sampleCount_, 0u);
+        EXPECT_EQ(stage.windowSampleCount_, 0u);
+    }
 }
 
 TEST(ProfileReportVoxelWinners, UsesOnlyTheCandidatesPairedWithWinnerSamples) {

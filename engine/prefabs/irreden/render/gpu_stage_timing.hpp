@@ -8,6 +8,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
+#include <irreden/profile/profile_report.hpp>
 #include <irreden/render/render_device.hpp>
 
 namespace IRRender {
@@ -174,36 +175,26 @@ inline ComputeLightVolumeTiming &computeLightVolumeTiming() {
     return instance;
 }
 
-struct BuildLightOcclusionGridTiming {
+struct BuildLightOcclusionGridTiming : IRProfile::LightOcclusionChunkStatsSummary {
     CpuPhaseTiming clear_;
     CpuPhaseTiming refresh_;
     CpuPhaseTiming visit_;
     CpuPhaseTiming upload_;
-    std::uint64_t chunksVisitedSum_ = 0;
-    std::uint64_t chunksTotalSum_ = 0;
-    std::uint64_t chunksStaleVisitedSum_ = 0;
-    std::uint64_t worldBoundsRebuiltSum_ = 0;
-    std::uint32_t chunksVisitedMax_ = 0;
-    std::uint32_t chunksTotalMax_ = 0;
-    std::uint32_t chunksStaleVisitedMax_ = 0;
-    std::uint32_t worldBoundsRebuiltMax_ = 0;
-    std::uint32_t chunkSampleCount_ = 0;
-
     void recordChunks(
         std::uint32_t visited,
         std::uint32_t total,
         std::uint32_t staleVisited = 0,
         std::uint32_t worldBoundsRebuilt = 0
     ) {
-        chunksVisitedSum_ += visited;
-        chunksTotalSum_ += total;
-        chunksStaleVisitedSum_ += staleVisited;
+        visitedSum_ += visited;
+        totalSum_ += total;
+        staleVisitedSum_ += staleVisited;
         worldBoundsRebuiltSum_ += worldBoundsRebuilt;
-        chunksVisitedMax_ = IRMath::max(chunksVisitedMax_, visited);
-        chunksTotalMax_ = IRMath::max(chunksTotalMax_, total);
-        chunksStaleVisitedMax_ = IRMath::max(chunksStaleVisitedMax_, staleVisited);
-        worldBoundsRebuiltMax_ = IRMath::max(worldBoundsRebuiltMax_, worldBoundsRebuilt);
-        ++chunkSampleCount_;
+        maxVisited_ = IRMath::max(maxVisited_, visited);
+        maxTotal_ = IRMath::max(maxTotal_, total);
+        maxStaleVisited_ = IRMath::max(maxStaleVisited_, staleVisited);
+        maxWorldBoundsRebuilt_ = IRMath::max(maxWorldBoundsRebuilt_, worldBoundsRebuilt);
+        ++sampleCount_;
     }
 
     void reset() {
@@ -270,23 +261,7 @@ class ScopedCpuPhaseTimer {
 // Samples are compact dispatches, not frame totals: shared buffers can pass
 // between canvases within a frame. Visible and feeder are disjoint source
 // candidates; axis entries count repeated per-axis list work.
-struct VoxelCullAccumulator {
-    std::uint64_t winnersSum_ = 0;
-    std::uint64_t winnerCandidatesSum_ = 0;
-    std::uint32_t maxWinners_ = 0;
-    std::uint32_t winnerSampleCount_ = 0;
-    std::uint64_t visibleSum_ = 0;
-    std::uint64_t totalSum_ = 0;
-    std::uint64_t feederSum_ = 0;
-    std::uint64_t axisEntrySum_ = 0;
-    std::uint64_t sunFaceAdmittedSum_ = 0;
-    std::uint32_t maxVisible_ = 0;
-    std::uint32_t maxTotal_ = 0;
-    std::uint32_t maxFeeder_ = 0;
-    std::uint32_t maxAxisEntries_ = 0;
-    std::uint32_t maxSunFaceAdmitted_ = 0;
-    std::uint32_t sampleCount_ = 0;
-
+struct VoxelCullAccumulator : IRProfile::VoxelCullStatsSummary {
     void record(
         std::uint32_t visible,
         std::uint32_t total,
@@ -316,21 +291,7 @@ struct VoxelCullAccumulator {
     }
 
     void reset() {
-        winnersSum_ = 0;
-        winnerCandidatesSum_ = 0;
-        maxWinners_ = 0;
-        winnerSampleCount_ = 0;
-        visibleSum_ = 0;
-        totalSum_ = 0;
-        feederSum_ = 0;
-        axisEntrySum_ = 0;
-        sunFaceAdmittedSum_ = 0;
-        maxAxisEntries_ = 0;
-        maxSunFaceAdmitted_ = 0;
-        maxVisible_ = 0;
-        maxTotal_ = 0;
-        maxFeeder_ = 0;
-        sampleCount_ = 0;
+        *this = VoxelCullAccumulator{};
     }
 };
 

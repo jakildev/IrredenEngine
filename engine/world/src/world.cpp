@@ -8,6 +8,7 @@
 #include <irreden/ir_window.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gui_canvas.hpp>
+#include <irreden/render/run_profile.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_default.hpp>
 #include <irreden/profile/profile_report.hpp>
@@ -751,13 +752,7 @@ void World::enableFrameTiming(bool enabled) {
         m_deviceErrorsAtLastFrame = deviceStats.errors_;
         m_gpuProcessPeakBytes = 0;
         m_systemManager.resetTimingStats();
-        IRRender::buildLightOcclusionGridTiming().reset();
-        IRRender::computeLightVolumeTiming().reset();
-        IRRender::fogLosBuildTiming().reset();
-        IRRender::fogWindowGatherTiming().reset();
-        IRRender::voxelCullAccumulator().reset();
-        IRRender::renderRunWitness().reset();
-        IRRender::resetGpuStageAccumulators();
+        IRRender::resetRunProfile();
         // The profiled window owns the IR_PROFILE_SCOPE histogram so its rows
         // reach the report without the HUD. Disabling leaves `enabled_` alone.
         IRProfile::cpuFrameHistogram().enabled_ = true;
@@ -858,161 +853,13 @@ void World::buildAndWriteProfileReport() {
     report.maxUpdateTicksPerFrame_ = m_frameMaxUpdateTicksPerFrame;
     report.entityCount_ = IREntity::getLiveEntityCount();
     report.archetypeCount_ = static_cast<uint32_t>(m_entityManager.getArchetypeNodes().size());
-    const auto &occlusionGridTiming = IRRender::buildLightOcclusionGridTiming();
     takeFrameCompletions();
     report.inputLatency_ = m_inputLatency.takeSummary(IRRender::device()->frameEndEvent());
     report.inputLatency_.stalePickInputTicks_ = m_renderer.staleMouseTrixelPickInputTicks();
     report.inputLatency_.midFrameGpuDrains_ = IRRender::device()->deviceStats().midFrameDrains_;
     report.inputLatency_.pickAgeMs_ = m_renderer.pickAgeAtDispatchMs();
-    report.cpuPhases_.push_back(
-        {"BuildLightOcclusionGrid::Clear",
-         occlusionGridTiming.clear_.totalMs_,
-         occlusionGridTiming.clear_.maxMs_,
-         occlusionGridTiming.clear_.sampleCount_}
-    );
-    report.cpuPhases_.push_back(
-        {"BuildLightOcclusionGrid::Refresh",
-         occlusionGridTiming.refresh_.totalMs_,
-         occlusionGridTiming.refresh_.maxMs_,
-         occlusionGridTiming.refresh_.sampleCount_}
-    );
-    report.cpuPhases_.push_back(
-        {"BuildLightOcclusionGrid::Visit",
-         occlusionGridTiming.visit_.totalMs_,
-         occlusionGridTiming.visit_.maxMs_,
-         occlusionGridTiming.visit_.sampleCount_}
-    );
-    report.cpuPhases_.push_back(
-        {"BuildLightOcclusionGrid::Upload",
-         occlusionGridTiming.upload_.totalMs_,
-         occlusionGridTiming.upload_.maxMs_,
-         occlusionGridTiming.upload_.sampleCount_}
-    );
-    const auto &lightVolumeTiming = IRRender::computeLightVolumeTiming();
-    report.cpuPhases_.push_back(
-        {"ComputeLightVolume::Clear",
-         lightVolumeTiming.clear_.totalMs_,
-         lightVolumeTiming.clear_.maxMs_,
-         lightVolumeTiming.clear_.sampleCount_}
-    );
-    report.cpuPhases_.push_back(
-        {"ComputeLightVolume::Populate",
-         lightVolumeTiming.populate_.totalMs_,
-         lightVolumeTiming.populate_.maxMs_,
-         lightVolumeTiming.populate_.sampleCount_}
-    );
-    report.cpuPhases_.push_back(
-        {"ComputeLightVolume::Upload",
-         lightVolumeTiming.upload_.totalMs_,
-         lightVolumeTiming.upload_.maxMs_,
-         lightVolumeTiming.upload_.sampleCount_}
-    );
-
-    for (const auto &[name, phase] :
-         {std::pair{"FogLosBuild::Build", IRRender::fogLosBuildTiming().build_},
-          std::pair{"FogLosBuild::Upload", IRRender::fogLosBuildTiming().upload_},
-          std::pair{"FogWindowGather", IRRender::fogWindowGatherTiming().gather_},
-          std::pair{"PerAxisCanvas::Allocate", IRRender::renderRunWitness().perAxisAllocate_},
-          std::pair{"PerAxisCanvas::Release", IRRender::renderRunWitness().perAxisRelease_},
-          std::pair{"PerAxisCanvas::Park", IRRender::renderRunWitness().perAxisPark_},
-          std::pair{"PerAxisCanvas::Unpark", IRRender::renderRunWitness().perAxisUnpark_}}) {
-        report.cpuPhases_.push_back({name, phase.totalMs_, phase.maxMs_, phase.sampleCount_});
-    }
+    IRRender::appendRunProfile(report);
     IRProfile::appendCpuScopePhases(report, IRProfile::cpuFrameHistogram());
-
-    const auto &cull = IRRender::voxelCullAccumulator();
-    report.voxelCullStats_.winnersSum_ = cull.winnersSum_;
-    report.voxelCullStats_.winnerCandidatesSum_ = cull.winnerCandidatesSum_;
-    report.voxelCullStats_.maxWinners_ = cull.maxWinners_;
-    report.voxelCullStats_.winnerSampleCount_ = cull.winnerSampleCount_;
-    report.voxelCullStats_.visibleSum_ = cull.visibleSum_;
-    report.voxelCullStats_.totalSum_ = cull.totalSum_;
-    report.voxelCullStats_.feederSum_ = cull.feederSum_;
-    report.voxelCullStats_.axisEntrySum_ = cull.axisEntrySum_;
-    report.voxelCullStats_.sunFaceAdmittedSum_ = cull.sunFaceAdmittedSum_;
-    report.voxelCullStats_.maxAxisEntries_ = cull.maxAxisEntries_;
-    report.voxelCullStats_.maxSunFaceAdmitted_ = cull.maxSunFaceAdmitted_;
-    report.voxelCullStats_.maxVisible_ = cull.maxVisible_;
-    report.voxelCullStats_.maxTotal_ = cull.maxTotal_;
-    report.voxelCullStats_.maxFeeder_ = cull.maxFeeder_;
-    report.voxelCullStats_.sampleCount_ = cull.sampleCount_;
-
-    const auto &occlusionChunks = IRRender::buildLightOcclusionGridTiming();
-    report.lightOcclusionChunkStats_.visitedSum_ = occlusionChunks.chunksVisitedSum_;
-    report.lightOcclusionChunkStats_.totalSum_ = occlusionChunks.chunksTotalSum_;
-    report.lightOcclusionChunkStats_.staleVisitedSum_ = occlusionChunks.chunksStaleVisitedSum_;
-    report.lightOcclusionChunkStats_.worldBoundsRebuiltSum_ =
-        occlusionChunks.worldBoundsRebuiltSum_;
-    report.lightOcclusionChunkStats_.maxVisited_ = occlusionChunks.chunksVisitedMax_;
-    report.lightOcclusionChunkStats_.maxTotal_ = occlusionChunks.chunksTotalMax_;
-    report.lightOcclusionChunkStats_.maxStaleVisited_ = occlusionChunks.chunksStaleVisitedMax_;
-    report.lightOcclusionChunkStats_.maxWorldBoundsRebuilt_ =
-        occlusionChunks.worldBoundsRebuiltMax_;
-    report.lightOcclusionChunkStats_.sampleCount_ = occlusionChunks.chunkSampleCount_;
-
-    const auto &witness = IRRender::renderRunWitness();
-    constexpr float kDegreesPerRadian = 180.0f / IRMath::kPi;
-    report.witness_.yawFirstDeg_ = witness.yawFirst_ * kDegreesPerRadian;
-    report.witness_.yawLastDeg_ = witness.yawLast_ * kDegreesPerRadian;
-    report.witness_.yawTravelDeg_ = witness.yawTravel_ * kDegreesPerRadian;
-    report.witness_.zoomFirst_ = witness.zoomFirst_;
-    report.witness_.zoomLast_ = witness.zoomLast_;
-    report.witness_.zoomMin_ = witness.zoomMin_;
-    report.witness_.zoomMax_ = witness.zoomMax_;
-    report.witness_.poseSamples_ = witness.poseSamples_;
-    report.witness_.explicitPivotSamples_ = witness.explicitPivotSamples_;
-    report.witness_.rejectionCandidates_ = witness.rejectionCandidates_;
-    report.witness_.rejectionUnsampled_ = witness.rejectionUnsampled_;
-    report.witness_.rejectionHidden_ = witness.rejectionHidden_;
-    report.witness_.rejectionSurviving_ = witness.rejectionSurviving_;
-    report.witness_.censusSamples_ = witness.censusSamples_;
-    report.witness_.censusRecords_ = witness.censusRecords_;
-    report.witness_.censusOwners_ = witness.censusOwners_;
-    report.witness_.censusInterior_ = witness.censusInterior_;
-    report.witness_.censusUnsampled_ = witness.censusUnsampled_;
-    report.witness_.overflowSamples_ = witness.overflowSamples_;
-    report.witness_.maxOverflowEntries_ = witness.maxOverflowEntries_;
-    report.witness_.maxOverflowDropped_ = witness.maxOverflowDropped_;
-    report.witness_.maxStoreDropped_ = witness.maxStoreDropped_;
-    report.witness_.overflowCap_ = witness.overflowCap_;
-    const auto summarizeUploads = [](const IRRender::VoxelUploadBytes &uploads) {
-        IRProfile::VoxelUploadSummary summary;
-        summary.firstFrameBytes_ = uploads.firstFrame_;
-        summary.laterMeanBytes_ = uploads.frames_ > 1 ? static_cast<double>(uploads.laterSum_) /
-                                                            static_cast<double>(uploads.frames_ - 1)
-                                                      : 0.0;
-        summary.laterMaxBytes_ = uploads.laterMax_;
-        summary.frames_ = uploads.frames_;
-        return summary;
-    };
-    report.witness_.recordUploads_ = summarizeUploads(witness.recordUploads_);
-    report.witness_.maskUploads_ = summarizeUploads(witness.maskUploads_);
-
-    IRRender::renderRunWitness().closePoolFrame();
-    const IRPrefab::Static::Stats residents = IRPrefab::Static::stats();
-    report.staticResidents_.static_ = residents.static_;
-    report.staticResidents_.settling_ = residents.settling_;
-    report.staticResidents_.settled_ = residents.settled_;
-    report.staticResidents_.promoted_ = residents.counters_.promoted_;
-    report.staticResidents_.thawed_ = residents.counters_.thawed_;
-    report.staticResidents_.resettled_ = residents.counters_.resettled_;
-    report.staticResidents_.restarted_ = residents.counters_.restarted_;
-    report.staticResidents_.held_ = residents.counters_.held_;
-    report.staticResidents_.heldByGlobal_ = residents.counters_.heldByGlobal_;
-    report.staticResidents_.refused_ = residents.counters_.refused_;
-    report.staticResidents_.promotionMsMax_ = residents.counters_.promotionMsMax_;
-    report.staticResidents_.drainMsMax_ = residents.counters_.drainMsMax_;
-    report.staticResidents_.positionBytes_ = witness.positionBytes_;
-    report.staticResidents_.maxFramePositionBytes_ = witness.maxFramePositionBytes_;
-    report.staticResidents_.positionUploadFrames_ = witness.positionUploadFrames_;
-    report.staticResidents_.cullSlots_ = witness.cullSlots_;
-    report.staticResidents_.maxFrameCullSlots_ = witness.maxFrameCullSlots_;
-    report.staticResidents_.cullRebuildFrames_ = witness.cullRebuildFrames_;
-    report.staticResidents_.cullWholeCacheSlots_ = witness.cullWholeCacheSlots_;
-    report.staticResidents_.cullWholeCacheFrames_ = witness.cullWholeCacheFrames_;
-    report.staticResidents_.cullWriteNotifications_ = witness.cullWriteNotifications_;
-    report.staticResidents_.cullWriteFrames_ = witness.cullWriteFrames_;
-    report.staticResidents_.poolFrames_ = witness.poolFrames_;
 
     // Collect per-system timing, grouped by pipeline
     auto pipelineName = [](IRTime::Events e) -> const char * {
@@ -1049,33 +896,6 @@ void World::buildAndWriteProfileReport() {
                 entry.totalWalkedCount_ = acc.totalWalkedCount_;
                 report.systemTimings_.push_back(std::move(entry));
             }
-        }
-    }
-
-    auto &gpu = IRRender::gpuStageTiming();
-    if (gpu.enabled_ && report.totalFrames_ > 0) {
-        // Drain the per-stage accumulator filled by `gpu_stage_timing_observer`
-        // each frame (indexed parallel to `gpuStageRegistry()`). This is a real
-        // running sum / min / max across every sampled frame — not the old
-        // last-frame-snapshot approximation, which reported Avg == Max on every
-        // stage because `GpuStageTiming::*Ms_` only retains the latest sample
-        // Stages with no resolved invocation (no writer, or readback never
-        // ready) stay at windowSampleCount_ == 0 and are skipped by the report writer.
-        const auto &accumulators = IRRender::gpuStageAccumulators();
-        const auto &registry = IRRender::gpuStageRegistry();
-        for (std::size_t i = 0; i < registry.size(); ++i) {
-            const auto &acc = accumulators[i];
-            IRProfile::GpuStageEntry stage;
-            stage.name_ = std::string(registry[i].name_);
-            stage.totalMs_ = static_cast<float>(acc.sumMs_);
-            stage.minMs_ = acc.minMs_;
-            stage.maxMs_ = acc.maxMs_;
-            stage.sampleCount_ = acc.sampleCount_;
-            stage.windowTotalMs_ = static_cast<float>(acc.window_.sumMs_);
-            stage.windowMinMs_ = acc.window_.minMs_;
-            stage.windowMaxMs_ = acc.window_.maxMs_;
-            stage.windowSampleCount_ = acc.window_.sampleCount_;
-            report.gpuStages_.push_back(std::move(stage));
         }
     }
 
