@@ -203,6 +203,21 @@ TEST_F(ColliderIndexTest, ResettleFilesTheColliderAgainFromItsNewBox) {
     EXPECT_TRUE(filedAt(collider, moved));
 }
 
+TEST_F(ColliderIndexTest, ResettleWithANewLayerFilesTheColliderAgainUnderIt) {
+    const EntityId collider = makeStatic(kStart);
+    settle(collider);
+    IREntity::getComponent<C_CollisionLayer>(collider) = C_CollisionLayer{4u, 6u, false};
+    Static::resettle(collider);
+    frame();
+
+    EXPECT_EQ(staticEntries(), 1u);
+    const std::vector<ColliderHit> hits = collidersIn(kStart - vec3(0.5f), kStart + vec3(0.5f));
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits.front().record_.layer_, 4u);
+    EXPECT_EQ(hits.front().record_.mask_, 6u);
+    EXPECT_EQ(hits.front().record_.flags_ & ColliderIndex::kSolid, 0u);
+}
+
 TEST_F(ColliderIndexTest, LaterAttachmentReturnsTheColliderToSettlingAndRefilesIt) {
     const EntityId collider = makeStatic(kStart);
     settle(collider);

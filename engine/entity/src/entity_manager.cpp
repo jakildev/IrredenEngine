@@ -201,11 +201,8 @@ bool EntityManager::moveNodeForAddedComponent(
         record->archetypeNode = toNode;
         record->row = firstRow + static_cast<int>(i);
     }
-    toNode->entities_.insert(
-        toNode->entities_.end(),
-        fromNode->entities_.begin(),
-        fromNode->entities_.end()
-    );
+    toNode->entities_
+        .insert(toNode->entities_.end(), fromNode->entities_.begin(), fromNode->entities_.end());
     fromNode->entities_.clear();
     toNode->length_ += fromNode->length_;
     fromNode->length_ = 0;

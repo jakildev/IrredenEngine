@@ -164,8 +164,11 @@ with non-movers declared static. The bound is the wauto upper bound.
 Re-read a subset on a release tree, on a quiet host:
 
 ```
-python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported] [--cell <name>]...
+python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst] [--cell <name>]... [--baseline docs/perf/collider-scaling/table.md]
 ```
+
+`--baseline` compares each cell's `SCALE_STRESS` line with this table's
+recorded line for the same cell, ignoring the index build's counters.
 
 `--list` prints the full grid of 204 cells. `--resume` continues a directory
 and keeps every round it finished. `--resummarize` rebuilds `summary.md` from

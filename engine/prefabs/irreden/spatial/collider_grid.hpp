@@ -154,11 +154,7 @@ class ColliderGrid {
                 partition.staticTail_.clear();
                 ++staticBuilt;
             }
-            if (partition.moverPending_.empty()) {
-                partition.moverEntries_.clear();
-            } else {
-                countingSortMovers(partition);
-            }
+            sortMovers(partition);
         }
         return staticBuilt;
     }
@@ -244,6 +240,7 @@ class ColliderGrid {
     static constexpr std::uint16_t kCoarseSlotOffset = kFineSlotCount;
     static constexpr std::uint16_t kChunkSlot = kCoarseSlotOffset + 8;
     static constexpr std::size_t kSlotCount = kChunkSlot + 1;
+    static constexpr std::size_t kInsertionSortMovers = 32;
     static constexpr int kChunkEdge = static_cast<int>(IRConstants::kChunkSize.x);
     static_assert(kChunkEdge % kFineCellEdge == 0 && kChunkEdge % kCoarseCellEdge == 0);
 
@@ -416,6 +413,26 @@ class ColliderGrid {
                 );
             });
         });
+    }
+
+    // Orders a partition's movers by slot, keeping insertion order within a
+    // slot. A partition holding few movers takes an insertion sort, which
+    // gives the same order without the counting sort's per-slot arrays.
+    static void sortMovers(Partition &partition) {
+        if (partition.moverPending_.size() > kInsertionSortMovers) {
+            countingSortMovers(partition);
+            return;
+        }
+        std::vector<Entry> &entries = partition.moverEntries_;
+        entries.assign(partition.moverPending_.begin(), partition.moverPending_.end());
+        for (std::size_t i = 1; i < entries.size(); ++i) {
+            const Entry entry = entries[i];
+            std::size_t j = i;
+            for (; j > 0 && entries[j - 1].slot_ > entry.slot_; --j) {
+                entries[j] = entries[j - 1];
+            }
+            entries[j] = entry;
+        }
     }
 
     static void countingSortMovers(Partition &partition) {

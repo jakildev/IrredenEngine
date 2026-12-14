@@ -188,7 +188,8 @@ After reset:
   its canvas's `C_VoxelPool`) survives. A component that others view this way
   must stay nothrow-move-constructible, or column growth copies it.
 - `removeComponentsSimple()` performs one archetype mutation per entity; use
-  deferred removal and one flush for bulk work.
+  deferred removal and one flush for bulk work. `setComponentForNodeDeferred`
+  attaches one component to every row of a node in one move, rows in order.
 - Component registration is lazy. Register explicitly before creation only
   when stable registration order is required.
 - Manager access is valid only during `World`'s lifetime; the canonical

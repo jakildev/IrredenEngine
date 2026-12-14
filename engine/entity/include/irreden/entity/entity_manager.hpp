@@ -576,15 +576,18 @@ class EntityManager {
         m_workerStaging[slot].structuralChanges_.push_back(
             [this, entities = node.entities_, values = std::move(values)]() mutable {
                 const ComponentId componentType = getComponentType<Component>();
-                const bool moved =
-                    moveNodeForAddedComponent(entities, componentType, [&values](IComponentData *column) {
+                const bool moved = moveNodeForAddedComponent(
+                    entities,
+                    componentType,
+                    [&values](IComponentData *column) {
                         std::vector<Component> &data =
                             castComponentDataPointer<Component>(column)->dataVector;
                         data.reserve(data.size() + values.size());
                         for (Component &value : values) {
                             data.push_back(std::move(value));
                         }
-                    });
+                    }
+                );
                 if (moved) {
                     return;
                 }

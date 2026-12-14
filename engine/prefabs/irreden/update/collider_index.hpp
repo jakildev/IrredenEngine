@@ -93,6 +93,24 @@ inline Spatial::ColliderRecord record(
     };
 }
 
+inline IRComponents::C_ColliderIndexed membershipOf(const Spatial::ColliderRecord &filed) {
+    return IRComponents::C_ColliderIndexed{
+        filed.box_.min_,
+        filed.box_.max_,
+        filed.layer_,
+        filed.mask_,
+        filed.flags_
+    };
+}
+
+inline bool filedFrom(
+    const IRComponents::C_ColliderIndexed &membership, const Spatial::ColliderRecord &current
+) {
+    return membership.filedMin_ == current.box_.min_ && membership.filedMax_ == current.box_.max_ &&
+           membership.filedLayer_ == current.layer_ && membership.filedMask_ == current.mask_ &&
+           membership.filedFlags_ == current.flags_;
+}
+
 inline bool nodeHas(const IREntity::ArchetypeNode *node, IREntity::ComponentId component) {
     return component != IREntity::kNullComponent && node->type_.contains(component);
 }
@@ -177,10 +195,11 @@ inline std::uint64_t evict(IRComponents::C_ColliderIndex &index) {
     return rows;
 }
 
-/// Adopt: every settling collider is filed again from its current box and
-/// layer, as a deriving system must until the row is promoted. The
-/// membership is attached on the first build that sees the row, while it is
-/// still settling, so the move costs the row no settling round.
+/// Adopt: every settling collider is read again on every build, as a deriving
+/// system must until the row is promoted, and filed again when its record no
+/// longer matches the one its entries were filed from. The membership is
+/// attached on the first build that sees the row, while it is still
+/// settling, so the move costs the row no settling round.
 inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
     IREntity::EntityManager &entities = IREntity::getEntityManager();
     const IREntity::ComponentId staticTag = entities.findComponentType<IRComponents::C_Static>();
@@ -217,21 +236,25 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
         }
         for (int row = 0; row < node->length_; ++row) {
             const IREntity::EntityId entity = rowEntity(node, row);
-            const Spatial::ColliderBox box = worldBox(transforms[row], colliders[row]);
-            index.adopted_.push_back(record(entity, box, layers[row], flags));
+            const Spatial::ColliderRecord current =
+                record(entity, worldBox(transforms[row], colliders[row]), layers[row], flags);
             if (indexed == nullptr) {
-                memberships.push_back(IRComponents::C_ColliderIndexed{box.min_, box.max_});
+                index.adopted_.push_back(current);
+                memberships.push_back(membershipOf(current));
                 continue;
             }
             IRComponents::C_ColliderIndexed &membership = (*indexed)[row];
+            if (filedFrom(membership, current)) {
+                continue;
+            }
+            index.adopted_.push_back(current);
             index.removals_.push_back(
                 Spatial::ColliderGridRemoval{
                     entity,
                     Spatial::ColliderBox{membership.filedMin_, membership.filedMax_}
                 }
             );
-            membership.filedMin_ = box.min_;
-            membership.filedMax_ = box.max_;
+            membership = membershipOf(current);
         }
         if (indexed == nullptr) {
             IREntity::setComponentForNodeDeferred(*node, std::move(memberships));

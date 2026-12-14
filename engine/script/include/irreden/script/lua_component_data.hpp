@@ -197,7 +197,11 @@ inline void columnMoveAll(LuaFieldColumn &src, LuaFieldColumn &dest) {
             using S = std::decay_t<decltype(s)>;
             using D = std::decay_t<decltype(d)>;
             if constexpr (std::is_same_v<S, D>) {
-                d.insert(d.end(), std::make_move_iterator(s.begin()), std::make_move_iterator(s.end()));
+                d.insert(
+                    d.end(),
+                    std::make_move_iterator(s.begin()),
+                    std::make_move_iterator(s.end())
+                );
                 s.clear();
             }
         },

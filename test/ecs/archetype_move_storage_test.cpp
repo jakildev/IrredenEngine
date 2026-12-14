@@ -60,10 +60,12 @@ class ArchetypeMoveStorage : public ::testing::Test {
     static std::vector<IREntity::EntityId> makeTaggedProbes(int count) {
         std::vector<IREntity::EntityId> entities;
         for (int i = 0; i < count; ++i) {
-            entities.push_back(IREntity::createEntity(
-                C_HeapStorageProbe{std::vector<int>(kProbeValues, i)},
-                C_ArchetypeMoveTag{i}
-            ));
+            entities.push_back(
+                IREntity::createEntity(
+                    C_HeapStorageProbe{std::vector<int>(kProbeValues, i)},
+                    C_ArchetypeMoveTag{i}
+                )
+            );
         }
         return entities;
     }
@@ -184,7 +186,9 @@ TEST_F(ArchetypeMoveStorage, WholeNodeAttachDropsAForeignClearedComponentLikeASi
     for (int i = 0; i < 3; ++i) {
         EXPECT_EQ(IREntity::getComponent<C_NodeAttachValue>(entities[i]).value_, 100 + i);
         EXPECT_EQ(IREntity::getComponent<C_ArchetypeMoveTag>(entities[i]).value_, i);
-        EXPECT_FALSE(IREntity::getComponentOptional<C_ForeignClearedProbe>(entities[i]).has_value());
+        EXPECT_FALSE(
+            IREntity::getComponentOptional<C_ForeignClearedProbe>(entities[i]).has_value()
+        );
     }
 }
 
