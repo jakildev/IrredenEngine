@@ -90,14 +90,17 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `COLLISION_RESPONSE` — bounces, slides and rests bodies on solid AABBs and
   their floor plane. Body: `C_LocalTransform`, `C_WorldTransform`,
   `C_Velocity3D`, `C_ColliderIso3DAABB`, `C_CollisionLayer`,
-  `C_CollisionResponse`, no `C_ContactEvent` needed. Solid: any solid
-  collider without `C_CollisionResponse`, snapshotted in `beginTick`; only
-  the body's mask is read. Slot: after `VELOCITY_3D` and
-  `PROPAGATE_TRANSFORM` (and `COLLISION_NOTE_PLATFORM`), with **no
+  `C_CollisionResponse`, no `C_ContactEvent` needed. Solid: any indexed solid
+  collider without `C_CollisionResponse`; only the body's mask is read. At no
+  more than 64 response solids, one bounded list of index records feeds every
+  body in the dispatch; above that limit the bodies query the grid. Tests may
+  lower the limit to zero to force the grid path. Slot: after `VELOCITY_3D`
+  and `PROPAGATE_TRANSFORM` (and
+  `COLLISION_NOTE_PLATFORM`), with **no
   `C_Velocity3D` writer between** — the sweep start is `world − v·dt`.
   Resolves z, x, y, each axis stopping exactly on the nearest face; an
   upward contact slower than `restSpeed_` rests, so rest needs
-  `g·dt < restSpeed_`. `contactTolUlps_` (8) only classifies contacts.
+  `g·dt < restSpeed_`. `contactTolUlps_` (8) only classifies contacts; resolved listener contacts join the next batch without duplication.
 - `BUILD_COLLIDER_INDEX` (collision domain) — keeps the `C_ColliderIndex`
   singleton through `IRPrefab::ColliderIndex::build` (`collider_index.hpp`,
   [design](../../../../docs/design/collision-broad-phase.md)). A `C_Static`
@@ -109,7 +112,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   a second build in one update is a no-op, and the system asserts on it.
 - The collision scans and the build count one dispatch's work in `rows_` and
   `pairs_` (read with `getSystemParams`; the response sums per-worker slots in
-  `endTick`). `scripts/perf/collider_controls.py` reads them.
+  `endTick`). The response direct path adds its bounded solid list to `rows_`
+  once and counts every body-solid test in `pairs_`.
+  `scripts/perf/collider_controls.py` reads them.
 - `PERIODIC_IDLE` — advances per-entity `C_PeriodicIdle` timer.
 - `PERIODIC_IDLE_POSITION_OFFSET` — upserts the resolved bob value as a
   vec3 ADD modifier on the entity's `C_Modifiers` each tick via

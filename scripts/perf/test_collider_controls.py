@@ -21,8 +21,11 @@ from collider_controls import (
     parse_cell,
     read_baseline,
     record_build,
+    response_rule3_verdicts,
     resummarize,
     rule1_verdict,
+    rule4_reading,
+    rule4_verdict,
     run_cell,
     scale_line,
     summarize_cell,
@@ -43,6 +46,21 @@ CLEAN = "\nir-run: QUIET=guarded\nir-run: RESULT=CLEAN exe=IRCollisionOverlapDem
 CRASH = "\nir-run: RESULT=CRASH exe=IRCollisionOverlapDemo exit=134 signal=SIGABRT\n"
 CONTROL_LOG = CONTROL_LINE + CLEAN
 OVER_CAP_LOG = OVER_CAP_LINE + CLEAN
+
+
+class ResponseRule4Test(unittest.TestCase):
+    def test_five_low_reading_requires_a_tight_spread(self):
+        reading = rule4_reading([0.12, 0.10, 0.11, 0.09, 0.095, 0.50])
+        self.assertEqual(reading["kept"], [0.09, 0.095, 0.10, 0.11, 0.12])
+        self.assertFalse(reading["stable"])
+
+    def test_slice_mean_passes_at_master_upper_bound(self):
+        verdict = rule4_verdict(
+            [1.00, 1.01, 1.02, 1.03, 1.04],
+            [1.00, 1.01, 1.02, 1.03, 1.04],
+        )
+        self.assertTrue(verdict["comparable"])
+        self.assertTrue(verdict["passed"])
 
 BUILD_LINE = (
     "SCALE_STRESS colliders=100000 movers=10000 touching=1000 resting=0 hash=0123456789abcdef "
@@ -237,7 +255,7 @@ class BuildVerdictTest(unittest.TestCase):
         cell = parse_cell("events-movers-n100000-m10000-static-wauto")
         summaries = {cell.name: self.summary(cell, BUILD_LOG)}
         recorded = {cell.name: [without_system(BUILD_LINE, "BuildColliderIndex")]}
-        self.assertIn("identical apart from the build's counters",
+        self.assertIn("identical apart from converted counters",
                       baseline_verdicts([cell], summaries, recorded)[0])
         recorded = {cell.name: [recorded[cell.name][0].replace("touching=1000", "touching=999")]}
         self.assertIn("DIFFERS", baseline_verdicts([cell], summaries, recorded)[0])
@@ -350,6 +368,32 @@ class VerdictTest(unittest.TestCase):
                       "| response-n10000-m1000-dynamic | 5.00 |", lines)
         self.assertIn("identical", lines)
         self.assertIn("10.00 ns a row", lines)
+
+    def test_response_keep_rule_3_compares_the_two_static_counts(self):
+        small = parse_cell("response-n100000-m10000-static-wauto")
+        big = parse_cell("response-n300000-m10000-static-wauto")
+        summaries = {}
+        for cell, avg in ((small, 0.50), (big, 0.60)):
+            line = CONTROL_LINE.replace(
+                "colliders=10000 movers=1000",
+                f"colliders={cell.colliders} movers={cell.movers}")
+            self.report.write_text(report_text({
+                "CollisionResponse": (avg, avg, 600, 600 * cell.movers)}))
+            runs = [classify_run(cell, line + CLEAN, self.report) for _ in range(2)]
+            summaries[cell.name] = summarize_cell(cell, runs)
+        verdict = response_rule3_verdicts([small, big], summaries)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("1.20, passes", verdict[0])
+
+    def test_response_baseline_ignores_only_converted_counters(self):
+        cell = parse_cell("response-n10000-m1000-dynamic-w0")
+        self.write_report(600)
+        summary = summarize_cell(cell, [classify_run(cell, CONTROL_LOG, self.report)])
+        previous = CONTROL_LINE.replace(
+            "CollisionResponse.rows=10000", "CollisionResponse.rows=1"
+        ).replace("CollisionResponse.pairs=9000000", "CollisionResponse.pairs=2")
+        verdict = baseline_verdicts([cell], {cell.name: summary}, {cell.name: [previous]})
+        self.assertIn("identical apart from converted counters", verdict[0])
 
     def test_an_over_cap_setting_is_not_compared_with_a_measured_one(self):
         serial = parse_cell("response-n100000-m10000-static-w0")

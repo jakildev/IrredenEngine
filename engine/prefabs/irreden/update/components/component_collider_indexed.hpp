@@ -17,6 +17,7 @@ struct C_ColliderIndexed {
     std::uint32_t filedLayer_ = 0;
     std::uint32_t filedMask_ = 0;
     std::uint32_t filedFlags_ = 0;
+    float filedContactMagnitude_ = 0.0f;
 };
 
 } // namespace IRComponents

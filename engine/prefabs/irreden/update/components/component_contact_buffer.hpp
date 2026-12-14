@@ -20,6 +20,7 @@ struct ContactRecord {
 
 struct C_ContactBuffer {
     std::vector<ContactRecord> records_;
+    std::vector<ContactRecord> responsePending_;
     std::uint64_t tick_ = 0;
 };
 

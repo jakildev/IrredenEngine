@@ -13,6 +13,7 @@ IRSystem.registerPipeline(IRTime.UPDATE, {
     IRSystem.systemId(SystemName.ACCELERATION_3D),
     IRSystem.systemId(SystemName.VELOCITY_3D),
     IRSystem.systemId(SystemName.PROPAGATE_TRANSFORM),
+    IRSystem.systemId(SystemName.BUILD_COLLIDER_INDEX),
     IRSystem.systemId(SystemName.COLLISION_RESPONSE),
 })
 
