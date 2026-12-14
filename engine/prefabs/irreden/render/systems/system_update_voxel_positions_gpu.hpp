@@ -62,8 +62,7 @@ namespace IRSystem {
 template <> struct System<UPDATE_VOXEL_POSITIONS_GPU> {
     ShaderProgram *program_ = nullptr;
     // binding 17 — entity-local positions, with the per-voxel transform slot
-    // bit-packed into each entry's `.w` lane (see kVoxelTransformStatic doc;
-    // Metal has no free buffer index for a dedicated slot SSBO).
+    // bit-packed into each entry's `.w` lane (see kVoxelTransformStatic doc).
     Buffer *localPosBuf_ = nullptr;
     Buffer *transformBuf_ = nullptr; // binding 18 — per-slot SO(3)+translation
     Buffer *paramsBuf_ = nullptr;    // binding 19 — voxelCount

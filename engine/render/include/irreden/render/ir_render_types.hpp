@@ -1530,7 +1530,7 @@ constexpr std::uint32_t kBufferIndex_VoxelEntityIds = 13;
 constexpr std::uint32_t kBufferIndex_HoveredEntityId = 14;
 constexpr std::uint32_t kBufferIndex_DebugOverlayData = 15;
 // Per-frame params (canvas quat + voxel count) for the detached re-voxelize GPU
-// scatter compute. Slot 16 is the available index in the Metal 0–30 range; the
+// scatter compute. Slot 16 is this buffer's index in the Metal 0–30 range; the
 // compute reuses slot 17 (LocalVoxelPositions)
 // for its per-pool resident locals SSBO, bound per-canvas before dispatch.
 // On Metal, slot 16 ALSO carries the R32I image-atomic scratch
@@ -1584,8 +1584,7 @@ constexpr std::uint32_t kBufferIndex_ShapeTileDescriptors = 30;
 // 2), which carries only the coarse explored/voxelized memory. Uploaded every
 // frame (small, unconditional) so no dirty flag is needed.
 //
-// ALIASES slot 27 (FrameDataLightingToTrixel): the Metal 0-30 buffer table is
-// full, so a new pass must reuse a slot. FOG_TO_TRIXEL is documented to run
+// ALIASES slot 27 (FrameDataLightingToTrixel). FOG_TO_TRIXEL is documented to run
 // immediately after LIGHTING_TO_TRIXEL (it masks the *lit* canvas), so by the
 // time fog dispatches, lighting has finished consuming slot 27 this frame; no
 // stage between fog and next-frame lighting reads it, and lighting rebinds 27

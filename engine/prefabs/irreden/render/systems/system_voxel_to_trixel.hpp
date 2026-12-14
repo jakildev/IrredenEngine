@@ -215,9 +215,9 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
     Buffer *winnerSeenBuf_ = nullptr;
     // Current-frame chunk-occlusion pass. The query
     // buffer is bound transiently on kBufferIndex_CompactedVoxelIndices (25) for
-    // the pre-pass and the compacted-index buffer restored afterward — the Metal
-    // 0-30 buffer table has no free index. `chunkOcclusionScratch_` holds the
-    // per-frame CPU query upload (header at [0], one record per chunk after).
+    // the pre-pass and the compacted-index buffer restored afterward.
+    // `chunkOcclusionScratch_` holds the per-frame CPU query upload (header at
+    // [0], one record per chunk after).
     ShaderProgram *occlusionProgram_ = nullptr;
     Buffer *chunkOcclusionQueryBuf_ = nullptr;
     std::vector<ChunkOcclusionQuery> chunkOcclusionScratch_;

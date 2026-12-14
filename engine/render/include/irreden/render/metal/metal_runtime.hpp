@@ -309,9 +309,8 @@ bool wasMetalBufferSubmitted(MTL::Buffer *buffer);
 // the target for `device atomic_int*` min ops because MSL has no portable
 // image-atomic syntax across macOS versions. See metal_runtime.cpp.
 //
-// Slot 16 deliberately ALIASES kBufferIndex_RevoxelizeDetachedParams: the
-// Metal 0-30 buffer table has no free index, and on Metal UNIFORM and
-// SHADER_STORAGE share one index space (unlike GL's separate bind-point
+// Slot 16 deliberately ALIASES kBufferIndex_RevoxelizeDetachedParams. On Metal,
+// UNIFORM and SHADER_STORAGE share one index space (unlike GL's separate bind-point
 // spaces). The alias is safe ONLY because the scratch is bound per-kernel:
 // bindComputeResources consults
 // MetalPipelineStateProvider::usesImageAtomicScratch(), resolved from the
