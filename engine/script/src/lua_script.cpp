@@ -276,6 +276,7 @@ LuaScript::LuaScript()
         sol::lib::bit32
     );
     m_lua.safe_script("if bit == nil and bit32 ~= nil then bit = bit32 end");
+    captureApiBaseline();
 
     // `print` emits through the engine's ScriptLog sink instead of C stdout:
     // the sink flushes every line, so script output survives a signal death (a
@@ -1087,6 +1088,7 @@ void LuaScript::bindLuaDrivenSystems() {
         "length",
         &LuaCppColumnView::length
     );
+    recordUsertypeMetadata<LuaCppColumnView>("_IRLuaCppColumnView");
     m_lua.new_usertype<LuaTypedColumnView>(
         "_IRLuaTypedColumnView",
         sol::no_constructor,
@@ -1101,6 +1103,7 @@ void LuaScript::bindLuaDrivenSystems() {
         "length",
         &LuaTypedColumnView::length
     );
+    recordUsertypeMetadata<LuaTypedColumnView>("_IRLuaTypedColumnView");
 
     m_lua["IRSystem"] = m_lua.create_table();
 
