@@ -274,6 +274,14 @@ class Parser {
 
 namespace IREngine {
 
+// The process-global engine argument parser, pre-loaded with the engine-common
+// args (--auto-screenshot, --auto-record, --exit-after-frames,
+// --config-preset, --worker-threads, --window-mode, --help/-h) by the
+// IRArgs::Parser ctor. A launch target registers its own flags on this parser
+// BEFORE calling init(argc, argv) — init parses it as its first action — then
+// reads results back via args(). See engine/CLAUDE.md "CLI args go through
+// IRArgs" for the no-custom-flags / custom-flags patterns. Inline so the
+// function-local static is one shared instance across every translation unit.
 inline IRArgs::Parser &args() {
     static IRArgs::Parser parser;
     return parser;
