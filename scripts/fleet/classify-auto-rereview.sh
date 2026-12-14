@@ -59,9 +59,9 @@ emit_docs() { echo "docs_only=$1"; }    # second decision line (false-paths only
 # Non-canon documentation predicate for the docs-only delta class. Canon design
 # docs re-review like code — their accuracy IS the product: the engine's
 # docs/design/**, and the game repo's design tiers (GDD.md and irreden/docs/*
-# outside irreden/docs/dev/). This script is byte-identical across both repos,
-# so both repos' canon paths are listed here; each pattern is inert in the repo
-# that doesn't have it.
+# outside irreden/docs/dev/). The auto re-review workflow runs this script for
+# callers in other repositories too, so every caller's canon paths are listed
+# here; each pattern is inert in a repo that doesn't have it.
 is_docs_path() {  # $1 = repo-relative path
   case "$1" in
     docs/design/*) return 1 ;;

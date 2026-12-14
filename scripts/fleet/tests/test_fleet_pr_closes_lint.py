@@ -370,7 +370,8 @@ class WorkflowShape(unittest.TestCase):
         self.assertNotRegex(self.text, r"github\.event\.pull_request\.(title|body)")
 
     def test_invokes_the_tool_by_path_in_pr_mode(self):
-        self.assertIn("scripts/fleet/fleet-pr-closes-lint --pr", self.text)
+        self.assertIn('"$SCRIPTS/fleet/fleet-pr-closes-lint" --pr', self.text)
+        self.assertIn("github.repository == 'jakildev/IrredenEngine' && 'scripts'", self.text)
 
 
 if __name__ == "__main__":

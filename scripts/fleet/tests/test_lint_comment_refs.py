@@ -483,6 +483,76 @@ class CommandWord(unittest.TestCase):
             self.assertEqual(lines(line, "shell"), [], line)
 
 
+class RootFlag(unittest.TestCase):
+    """`--root`: the script, run as a process from its own checkout, measures
+    a foreign git tree and names nothing from the checkout holding it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.git("init", "-q")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        (self.root / "src").mkdir()
+        (self.root / "src" / "a.cpp").write_text("int x;\n")
+        (self.root / "CLAUDE.md").write_text("".join(f"line {i}\n" for i in range(201)))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True,
+                       capture_output=True)
+
+    def run_lint(self, *argv):
+        proc = subprocess.run([sys.executable, str(SUBJECT), "--root", str(self.root), *argv],
+                              cwd=SUBJECT.parent, capture_output=True, text=True)
+        return proc.returncode, proc.stdout, proc.stderr
+
+    def add_reference(self):
+        (self.root / "src" / "a.cpp").write_text("int x;  // see #1234\n")
+        self.git("commit", "-qam", "head")
+
+    def named_paths(self, out):
+        return {m.group(1) for m in re.finditer(r"^\s*(?:-> )?([^\s:]+):", out, re.M)
+                if m.group(1) not in ("introduced", "inherited")}
+
+    def test_a_clean_foreign_tree_passes(self):
+        rc, out, _ = self.run_lint()
+        self.assertEqual(rc, 0)
+        self.assertIn("ok: 0 reference line(s) across 0 file(s)", out)
+
+    def test_the_foreign_offender_fails_and_is_the_only_path_named(self):
+        self.add_reference()
+        rc, out, _ = self.run_lint()
+        self.assertEqual(rc, 1)
+        self.assertIn("src/a.cpp:1: int x;  // see #1234", out)
+        self.assertEqual(self.named_paths(out), {"src/a.cpp"})
+
+    def test_against_reads_the_ref_from_the_foreign_tree(self):
+        self.add_reference()
+        rc, out, _ = self.run_lint("--against", "HEAD^")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.after(out, "introduced:"), "src/a.cpp:1: int x;  // see #1234")
+        self.assertEqual(self.named_paths(out), {"src/a.cpp"})
+        rc, out, _ = self.run_lint("--against", "HEAD")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.after(out, "inherited:"), "src/a.cpp:1: int x;  // see #1234")
+
+    @staticmethod
+    def after(out, header):
+        lines = out.splitlines()
+        return lines[lines.index(header) + 1]
+
+    def test_a_root_that_is_not_a_directory_is_a_usage_error(self):
+        proc =subprocess.run([sys.executable, str(SUBJECT), "--root",
+                               str(self.root / "absent")], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("is not a directory", proc.stderr)
+
+
 class Check07Scope(unittest.TestCase):
     """The executed ratchet and `simplify` Check 7 are the two halves of one
     rule, so they must cover the same population. Not hermetic by design: the

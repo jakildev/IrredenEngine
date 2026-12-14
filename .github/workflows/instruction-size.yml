@@ -22,12 +22,21 @@ name: Instruction Size
 # warning band is a ::warning annotation, not a failure: a few lines on a
 # file at its cap is a signal to trim. The flat tree reading is
 # `workflow_dispatch`, or the script run with no flag.
+#
+# Callable from another repository (`workflow_call`, no inputs): a caller job
+# `uses:` this file at `@master` from its own `push` / `pull_request`
+# workflow and grants at least the `permissions:` below — a called workflow
+# can only narrow what its caller grants. Called that way, the job checks out
+# this repository's master beside the caller's checkout and measures the
+# caller's tree through `--root`, against the baselines in the caller's own
+# `scripts/`, so a change here reaches every caller on merge.
 
 on:
   push:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -35,11 +44,26 @@ permissions:
 jobs:
   instruction-size:
     runs-on: ubuntu-latest
+    # A run in this repository executes the PR head's own scripts, so a PR
+    # that changes one tests itself; a caller's run executes this
+    # repository's master from the checkout below.
+    env:
+      SCRIPTS: ${{ github.repository == 'jakildev/IrredenEngine' && 'scripts' || '.irreden-engine-ci/scripts' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 2
+
+      - name: Check out this repository's scripts for a caller
+        if: github.repository != 'jakildev/IrredenEngine'
+        uses: actions/checkout@v7
+        with:
+          repository: jakildev/IrredenEngine
+          ref: master
+          path: .irreden-engine-ci
+          sparse-checkout: scripts
+          persist-credentials: false
 
       # A push of several commits reaches back further than fetch-depth 2, so
       # the previous tip is fetched by sha. A branch's first push has no
@@ -60,4 +84,4 @@ jobs:
           fi
 
       - name: Instruction size ratchet
-        run: python3 scripts/lint_instruction_size.py $AGAINST_ARGS
+        run: python3 "$SCRIPTS/lint_instruction_size.py" --root . $AGAINST_ARGS

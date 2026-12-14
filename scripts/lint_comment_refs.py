@@ -39,6 +39,11 @@ ones this tree introduced and the ones it inherited from `ref`
 under an `introduced:` line or an `inherited:` line, and the run exits 1 only
 when something was introduced, so a pull request built on a red base goes red
 on its own regression and on nothing else. Exit 2: `ref` cannot be read.
+
+`--root <dir>` measures the git tree at `dir` instead of the checkout holding
+this script: its tracked files, and with `--against`, `ref` read from its
+object store. Another repository's CI runs this copy against its own checkout
+that way.
 """
 import argparse
 import re
@@ -665,7 +670,15 @@ def main(argv):
     ap.add_argument("--against", metavar="REF",
                     help="split the offenders into those introduced relative to REF's tree "
                          "and those inherited from it; exit 1 only on an introduced one")
+    ap.add_argument("--root", metavar="DIR", type=Path,
+                    help="measure the git tree at DIR (default: the checkout holding this "
+                         "script)")
     args = ap.parse_args(argv)
+    if args.root is not None:
+        if not args.root.is_dir():
+            ap.error(f"--root {args.root} is not a directory")
+        global REPO
+        REPO = args.root.resolve()
     counts, details = scan_tree()
 
     if args.against:

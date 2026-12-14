@@ -6,6 +6,7 @@ since the base side is read from a ref's tree."""
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -505,6 +506,78 @@ class AgainstRef(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("inherited bytes:", out)
         self.assertIn(f"{self.FLEET}: 32001 bytes, budget 32000", out)
+
+
+class RootFlag(unittest.TestCase):
+    """`--root`: the script, run as a process from its own checkout, measures
+    a foreign git tree against the baselines under that tree's `scripts/`,
+    and names nothing from the checkout holding it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.git("init", "-q")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        (self.root / "src").mkdir()
+        (self.root / "src" / "a.cpp").write_text("int x;  // see #1234\n")
+        self.write_claude_md(150)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True,
+                       capture_output=True)
+
+    def write_claude_md(self, n):
+        (self.root / "CLAUDE.md").write_text("".join(f"line {i}\n" for i in range(n)))
+
+    def grow(self, n, baseline=None):
+        self.write_claude_md(n)
+        if baseline is not None:
+            (self.root / "scripts").mkdir(exist_ok=True)
+            (self.root / "scripts" / lint.BASELINE.name).write_text(json.dumps(baseline))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "head")
+
+    def run_lint(self, *argv):
+        proc = subprocess.run([sys.executable, str(SUBJECT), "--root", str(self.root), *argv],
+                              cwd=SUBJECT.parent, capture_output=True, text=True)
+        return proc.returncode, proc.stdout, proc.stderr
+
+    @staticmethod
+    def named_paths(out):
+        """Every path an offender line or a workflow annotation names."""
+        return set(re.findall(r"^\s*([^\s:]+): \d+ (?:lines|bytes), budget", out, re.M)
+                   + re.findall(r"::\w+ file=([^:,]+)", out))
+
+    def test_the_foreign_offender_fails_and_is_the_only_path_named(self):
+        self.grow(230)
+        rc, out, _ = self.run_lint()
+        self.assertEqual(rc, 1)
+        self.assertIn("CLAUDE.md: 230 lines, budget 200", out)
+        self.assertEqual(self.named_paths(out), {"CLAUDE.md"})
+        rc, out, _ = self.run_lint("--against", "HEAD^")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.named_paths(out), {"CLAUDE.md"})
+
+    def test_a_baseline_under_the_foreign_scripts_is_honoured(self):
+        self.grow(230, baseline={"CLAUDE.md": 230})
+        rc, out, _ = self.run_lint()
+        self.assertEqual(rc, 0)
+        self.assertIn("1 above the class cap under a recorded budget", out)
+        rc, out, _ = self.run_lint("--against", "HEAD^")
+        self.assertEqual(rc, 0)
+        self.assertIn("budget raised: CLAUDE.md: 200 -> 230", out)
+
+    def test_a_root_that_is_not_a_directory_is_a_usage_error(self):
+        proc = subprocess.run([sys.executable, str(SUBJECT), "--root",
+                               str(self.root / "absent")], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("is not a directory", proc.stderr)
 
 
 class Split(unittest.TestCase):
