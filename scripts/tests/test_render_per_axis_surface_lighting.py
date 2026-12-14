@@ -164,6 +164,7 @@ ROUTING_ADAPTER = r"""
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <string>
 enum System {COMPUTE_SUN_SHADOW,TRIXEL_TO_FRAMEBUFFER,FOG_TO_TRIXEL,
              TRIXEL_GLITCH,LIGHTING_TO_TRIXEL};
 constexpr int kNullSystemId=-1;
@@ -220,7 +221,8 @@ int main(){
         const std::optional<bool> expected=
             !value?std::nullopt:std::strcmp(value,"0")==0?std::optional<bool>(false):
             std::strcmp(value,"1")==0?std::optional<bool>(true):std::nullopt;
-        if(enabledFromEnv(value)!=expected){std::fprintf(stderr,"explicit switch\n");return 1;}
+        if(enabledFromEnv(value&&*value?std::optional<std::string>(value):std::nullopt)
+           !=expected){std::fprintf(stderr,"explicit switch\n");return 1;}
     }
     int resource=1;
     for(bool glitch:{false,true})for(bool voxelPool:{false,true})
@@ -348,7 +350,7 @@ def routing_harness(variant):
     consume = re.search(r"scatterLightingEnabled_\s*=\s*[^;]+;",
                         functions(consumer, "beginTick"))[0]
     recognised, requested = re.search(
-        r"if\s*\((surfaceLighting\s*!=\s*nullptr\s*&&[^{};]*)\)"
+        r"if\s*\((surfaceLighting\s*&&[^{};]*)\)"
         r"\s*\{\s*IRPrefab::PerAxisSurfaceLighting::setEnabled\(([^;]*)\);", producer).groups()
     default = re.search(
         r"std::optional<bool> enabled_(?:\{([^}]*)\})?;",
@@ -366,7 +368,7 @@ def routing_harness(variant):
     elif variant == "relight-eligible":
         publish = re.sub(r"if\s*\(perAxisSurfaceLightingEligible_\)", "if (false)", publish)
     elif variant == "presence-disables":
-        recognised, requested = "surfaceLighting != nullptr", "false"
+        recognised, requested = "surfaceLighting.has_value()", "false"
     elif variant == "default-off":
         default = "false"
     elif variant == "unset-follows-fog-pass":
@@ -421,7 +423,8 @@ struct ShadowProducer {
             "const auto& behavior=IREntity::behavior;" + skip_detached + publish + "}\n};\n"
             "bool consume(const Producer* lighting_){bool scatterLightingEnabled_=false;"
             + consume + "return scatterLightingEnabled_;}\n" + shadow_adapter +
-            "std::optional<bool> enabledFromEnv(const char* surfaceLighting){return ("
+            "std::optional<bool> enabledFromEnv("
+            "const std::optional<std::string>& surfaceLighting){return ("
             + recognised + ") ? std::optional<bool>(" + requested + ") : std::optional<bool>("
             + default + ");}\n"
             + ROUTING_CASES)
