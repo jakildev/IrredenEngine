@@ -65,7 +65,6 @@ TEST_F(FontFallback, OutlineMissIsProbedOncePerStrike) {
         m_font,
         19,
         IRRender::FontWeight::REGULAR,
-        true,
         face.chain_
     );
     ASSERT_EQ(face.chain_.size(), 2u);
