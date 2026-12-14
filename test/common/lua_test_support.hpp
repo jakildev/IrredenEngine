@@ -26,8 +26,9 @@ inline std::string scriptError(sol::state &lua, std::string_view source) {
 inline std::filesystem::path makeUniqueTempDirectory(std::string_view name) {
     namespace fs = std::filesystem;
     for (;;) {
-        const fs::path directory = fs::path(testing::TempDir()) /
-                                   (std::string(name) + "_" + std::to_string(std::random_device{}()));
+        const fs::path directory =
+            fs::path(testing::TempDir()) /
+            (std::string(name) + "_" + std::to_string(std::random_device{}()));
         std::error_code error;
         if (fs::create_directory(directory, error)) {
             return fs::weakly_canonical(directory);
