@@ -62,6 +62,8 @@
 #include <irreden/voxel/components/component_voxel_set_lua.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/widget_theme.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_sync_viewport_subjects.hpp>
@@ -319,23 +321,23 @@ std::optional<std::string> runDirectoryUnderRoot(const std::filesystem::path &ro
 using Event = IRVideo::GuiInputEvent;
 using EventType = IRVideo::GuiInputEvent::Type;
 
-constexpr IRMath::ivec2 kTreeRow0{200, 78};
-constexpr int kTreeRowStep = 12;
+constexpr IRMath::ivec2 kTreeRow0{200, 129};
+constexpr int kTreeRowStep = 26;
 constexpr IRMath::ivec2 treeRow(int row) {
     return IRMath::ivec2(kTreeRow0.x, kTreeRow0.y + row * kTreeRowStep);
 }
-constexpr IRMath::ivec2 kFilter{200, 56};
-constexpr IRMath::ivec2 kBuildFirstTarget{776, 208};
-constexpr IRMath::ivec2 kRunFirstTarget{864, 208};
-constexpr IRMath::ivec2 kPackageFirstTarget{950, 208};
-constexpr IRMath::ivec2 kFavourite{928, 54};
-constexpr IRMath::ivec2 kSettings{1202, 14};
-constexpr IRMath::ivec2 kEditorHeader{704, 89};
-constexpr IRMath::ivec2 kEditorItem1{704, 103};
-constexpr IRMath::ivec2 kEditorItem2{704, 117};
-constexpr IRMath::ivec2 kSettingsSave{476, 168};
-constexpr IRMath::ivec2 kSettingsRevert{592, 168};
-constexpr IRMath::ivec2 kSettingsClose{714, 168};
+constexpr IRMath::ivec2 kFilter{200, 90};
+constexpr IRMath::ivec2 kBuildFirstTarget{776, 365};
+constexpr IRMath::ivec2 kRunFirstTarget{864, 365};
+constexpr IRMath::ivec2 kPackageFirstTarget{950, 365};
+constexpr IRMath::ivec2 kFavourite{928, 90};
+constexpr IRMath::ivec2 kSettings{1202, 23};
+constexpr IRMath::ivec2 kEditorHeader{704, 150};
+constexpr IRMath::ivec2 kEditorItem1{704, 178};
+constexpr IRMath::ivec2 kEditorItem2{704, 206};
+constexpr IRMath::ivec2 kSettingsSave{476, 252};
+constexpr IRMath::ivec2 kSettingsRevert{592, 252};
+constexpr IRMath::ivec2 kSettingsClose{714, 252};
 
 constexpr Event move(int frame, IRMath::ivec2 at) {
     return {frame, EventType::MOVE, at};
@@ -396,11 +398,11 @@ constexpr Event kFavouriteEvents[] = {
     IR_LAUNCHER_CLICK(0, treeRow(2)),
     IR_LAUNCHER_CLICK(6, kFavourite),
 };
-constexpr IRMath::ivec2 kAssetVoxelTab{1048, 55};
-constexpr IRMath::ivec2 kAssetPrefabTab{1106, 55};
-constexpr IRMath::ivec2 kAssetPngTab{1164, 55};
-constexpr IRMath::ivec2 kAssetRow0{1140, 75};
-constexpr IRMath::ivec2 kAssetRow1{1140, 91};
+constexpr IRMath::ivec2 kAssetVoxelTab{1048, 90};
+constexpr IRMath::ivec2 kAssetPrefabTab{1106, 90};
+constexpr IRMath::ivec2 kAssetPngTab{1164, 90};
+constexpr IRMath::ivec2 kAssetRow0{1140, 124};
+constexpr IRMath::ivec2 kAssetRow1{1140, 152};
 constexpr Event kAssetPreviewEvents[] = {
     IR_LAUNCHER_CLICK(0, kAssetPngTab),
     IR_LAUNCHER_CLICK(8, kAssetRow0),
@@ -432,10 +434,10 @@ constexpr Event kRevertEvents[] = {
 constexpr IRMath::ivec2 kCatalogSplitter{406, 240};
 constexpr IRMath::ivec2 kCatalogSplitterSaved{466, 240};
 constexpr IRMath::ivec2 kCatalogSplitterMutated{506, 240};
-constexpr IRMath::ivec2 kAssetsTitle{1140, 38};
-constexpr IRMath::ivec2 kDetailsDockTarget{734, 253};
-constexpr IRMath::ivec2 kDockSettingsSave{536, 168};
-constexpr IRMath::ivec2 kDockSettingsRevert{652, 168};
+constexpr IRMath::ivec2 kAssetsTitle{1140, 59};
+constexpr IRMath::ivec2 kDetailsDockTarget{764, 294};
+constexpr IRMath::ivec2 kDockSettingsSave{536, 252};
+constexpr IRMath::ivec2 kDockSettingsRevert{652, 252};
 constexpr Event kDockSaveEvents[] = {
     move(0, kCatalogSplitter),
     press(1, kCatalogSplitter, IRInput::kMouseButtonLeft),
@@ -473,12 +475,12 @@ constexpr Event kDockSwapEvents[] = {
 };
 // multi_root: with both roots configured the tree rows are `.`, its `multi`
 // group, Base One, the worktree, its `multi` group, Second One.
-constexpr IRMath::ivec2 kAddFirstWorktree{472, 204};
-constexpr IRMath::ivec2 kPickerHeader{480, 14};
-constexpr IRMath::ivec2 kPickerItem2{480, 42};
-constexpr IRMath::ivec2 kPresetHeader{860, 189};
-constexpr IRMath::ivec2 kPresetItem2{860, 217};
-constexpr IRMath::ivec2 kPresetItem3{860, 231};
+constexpr IRMath::ivec2 kAddFirstWorktree{472, 326};
+constexpr IRMath::ivec2 kPickerHeader{480, 23};
+constexpr IRMath::ivec2 kPickerItem2{480, 79};
+constexpr IRMath::ivec2 kPresetHeader{860, 329};
+constexpr IRMath::ivec2 kPresetItem2{860, 385};
+constexpr IRMath::ivec2 kPresetItem3{860, 413};
 constexpr int kBaseOneRow = 2;
 constexpr int kSecondGroupRow = 4;
 constexpr int kSecondOneRow = 5;
@@ -758,8 +760,9 @@ const ReportCheck kAssetHasViewport{"assetHasViewport", "true"};
 const ReportCheck kThumbnailChain{
     "thumbnailChain", "manifest.png|reference.png|recent.png|missing-thumbnail.png", true
 };
+// The second fixture composites half-transparent grey over the launcher's idle surface.
 const ReportCheck kThumbnailProbes{
-    "thumbnailProbes", "230,140,40,255|84,86,92,255|56,71,77,255|120,124,132,255"
+    "thumbnailProbes", "230,140,40,255|82,90,99,255|56,71,77,255|120,124,132,255"
 };
 const ReportCheck kDockInitial{"layoutWidths", "200"};
 const ReportCheck kDockDefaultReverted{"layoutWidths", "200|230|200"};
@@ -768,7 +771,7 @@ const ReportCheck kDockReverted{"layoutWidths", "200|230|200|230|249|230"};
 const ReportCheck kDockRestored{"layoutRestored", "true"};
 const ReportCheck kDockSwapped{"layoutPanelXs", "236|534"};
 const ReportCheck kDockContained{"layoutContained", "true"};
-const ReportCheck kDockPreviewRect{"layoutPreviewRect", "242,230,280,176"};
+const ReportCheck kDockPreviewRect{"layoutPreviewRect", "242,322,280,146"};
 
 #undef IR_LAUNCHER_FAVOURITE
 
@@ -1034,6 +1037,20 @@ int main(int argc, char **argv) {
     );
     registerLuaBindings();
     IREngine::init(argc, argv, "config.lua");
+    auto &theme = IRPrefab::Widget::defaultTheme();
+    theme.borderThickness_ = 1;
+    theme.panelBackground_ = IRMath::Color{22, 31, 43, 208};
+    theme.panelTitleBackground_ = IRMath::Color{32, 47, 62, 255};
+    theme.backgroundIdle_ = IRMath::Color{36, 52, 69, 255};
+    theme.backgroundHover_ = IRMath::Color{41, 85, 98, 255};
+    theme.backgroundPressed_ = IRMath::Color{25, 101, 104, 255};
+    theme.borderIdle_ = IRMath::Color{69, 87, 105, 255};
+    theme.borderHover_ = IRMath::Color{108, 218, 207, 255};
+    theme.textIdle_ = IRMath::Color{231, 239, 247, 255};
+    theme.listRowSelected_ = IRMath::Color{28, 94, 101, 255};
+    theme.borderFocused_ = theme.borderHover_;
+    theme.focusRing_ = theme.borderFocused_;
+    theme.listRowHover_ = theme.backgroundHover_;
     IRLauncher::g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     if (IRLauncher::g_session == IRLauncher::Session::DETAILS_BUILD) {
         IRLauncher::useStubBuildTool();
@@ -1249,6 +1266,7 @@ void initSystems() {
         renderPipeline.end(),
         IRPrefab::Pipeline::present({.omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER}})
     );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
 
     if (IRLauncher::g_autoWarmupFrames > 0) {
         const std::span<const IRVideo::GuiTestShot> shots =

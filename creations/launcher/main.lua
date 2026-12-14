@@ -91,12 +91,12 @@ end
 local root = IRLayout.makeRow(nil, fraction(1), "launcher")
 IRLayout.makeLeaf(root, fixed(200, 140, 320), app.tree.panel, "catalog")
 local right = IRLayout.makeColumn(root, fraction(1), "right")
-local top = IRLayout.makeRow(right, fraction(1, 180), "top")
-IRLayout.makeLeaf(top, fraction(1, 180), app.details.panel, "details")
+local top = IRLayout.makeRow(right, fraction(1, 456), "top")
+IRLayout.makeLeaf(top, fraction(1, 250), app.details.panel, "details")
 IRLayout.makeLeaf(top, fixed(136, 110, 240), app.assetBrowser.panel, "assets")
-IRLayout.makeLeaf(right, fixed(238, 100, 360), app.logView.panel, "log")
+IRLayout.makeLeaf(right, fixed(176, 130, 208), app.logView.panel, "log")
 IRLayout.buildSplitters()
-IRLayout.setRoot(root, 0, 30, 640, 690)
+IRLayout.setRoot(root, 0, 50, 640, 670)
 if app.settings.layout ~= "" then
     IRLayout.deserialize(app.settings.layout)
 end
@@ -521,19 +521,23 @@ end
 -- Header: title, settings, the supervised-only update button, and the banner
 -- a failed update relaunches with.
 IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
-IRGui.makeLabel(8, 9, "IRREDEN LAUNCHER")
+IRGui.makeLabel(10, 11, "Irreden", L.accent, L.title)
+IRGui.makeLabel(60, 13, "Launcher", nil, L.heading)
+if not IRLauncher.updateFailedLog() then
+    IRGui.makeLabel(350, 15, "/ Search    B Build    Enter Run", L.muted, L.body)
+end
 local hs = L.header.settings
-IRGui.makeButton(hs.x, hs.y, hs.w, hs.h, "SETTINGS", function() app.openSettings() end, SMALL)
+IRGui.makeButton(hs.x, hs.y, hs.w, hs.h, "Settings", function() app.openSettings() end, SMALL)
 if IRLauncher.requestUpdate then
     local hu = L.header.update
-    IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, "UPDATE", function()
+    IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, "Update", function()
         settingsModule.save(app.settings)
         IRLauncher.requestUpdate()
     end, SMALL)
 end
 local failedLog = IRLauncher.updateFailedLog()
 if failedLog then
-    IRGui.makeLabel(L.header.banner.x, L.header.banner.y, "UPDATE FAILED - PREVIOUS LAUNCHER", nil,
+    IRGui.makeLabel(L.header.banner.x, L.header.banner.y, "Update failed. Previous version", L.warning,
         SMALL)
     local ho = L.header.openLog
     IRGui.makeButton(ho.x, ho.y, ho.w, ho.h, "UPDATE LOG", function()
@@ -676,6 +680,14 @@ if not app.confirmRoot(app.settings.activeRoot, "ROOT") then
 end
 assetsModule.report(app.assetBrowser)
 app.rescan()
+for _, row in ipairs(app.tree.rows) do
+    local creation = row.creation
+    if creation and creation.root == app.settings.activeRoot and creation.manifest and
+        (row.pinned or creation.dir == "creations/editors/voxel_editor") then
+        app.select(creation.dir)
+        break
+    end
+end
 app.refreshPicker()
 if IRLauncher.session() == "asset_preview" or IRLauncher.session() == "dockspace_roundtrip" then
     assetsModule.previewIndex(app.assetBrowser, "voxel_set", 1)

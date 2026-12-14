@@ -28,5 +28,7 @@ config = {
     start_recording_on_first_key_press = false,
     profiling_enabled = false,
     gui_scale = 1,
+    gui_font = "builtin",
+    gui_font_size = 16,
     hovered_trixel_visible = false,
 }

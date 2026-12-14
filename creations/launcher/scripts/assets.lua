@@ -99,7 +99,7 @@ local function addMetadata(browser, asset)
     for index = 1, math.min(#metadata, L.assets.metadataRows) do
         addPreview(browser, IRGui.makeLabel(
             L.assets.left, L.assets.metadataTop + (index - 1) * L.assets.metadataStep,
-            metadata[index], nil, SMALL))
+            L.fit(metadata[index], L.assets.listWidth), L.muted, SMALL))
     end
 end
 
@@ -109,8 +109,9 @@ local function placeViewport(browser)
     IRRender.setViewportRect(slot.viewport, p.x, p.y, p.w, p.h)
     slot.drag = IRGui.makeHitRegion(p.x, p.y, p.w, p.h, {})
     slot.placed = { x = p.x, y = p.y, w = p.w, h = p.h }
+    local step = math.floor((p.w + 2) / 3)
     for index, zoom in ipairs({ 4, 8, 16 }) do
-        addPreview(browser, IRGui.makeButton(p.x + (index - 1) * 40, p.y + p.h + 3, 36, 14,
+        addPreview(browser, IRGui.makeButton(p.x + (index - 1) * step, p.y + p.h + 3, step - 2, 24,
             tostring(zoom) .. "X", function()
                 slot.zoom = zoom
                 IRRender.setViewportCamera(slot.viewport, slot.zoom, slot.yaw)
@@ -202,8 +203,8 @@ function M.rebuild(browser, keepPreview)
             break
         end
         local y = L.assets.rowTop + (slot - 1) * L.assets.rowStep
-        add(browser, IRGui.makeButton(L.assets.left, y, L.assets.listWidth, 14,
-            basename(asset.path), function() preview(browser, asset) end, SMALL))
+        add(browser, IRGui.makeButton(L.assets.left, y, L.assets.listWidth, 24,
+            L.fit(basename(asset.path), L.assets.listWidth - 8), function() preview(browser, asset) end, SMALL))
     end
     if #assets == 0 then
         add(browser, IRGui.makeLabel(L.assets.left, L.assets.rowTop, "NO ASSETS", nil, SMALL))
@@ -226,7 +227,7 @@ function M.new(app)
         preview = { zoom = 8, yaw = 0, widgets = {} },
         sequence = {},
     }
-    browser.panel = IRGui.makePanel(L.assets.x, L.assets.y, L.assets.w, L.assets.h, "ASSETS")
+    browser.panel = IRGui.makePanel(L.assets.x, L.assets.y, L.assets.w, L.assets.h, "Assets")
     M.reflow(browser)
     return browser
 end
@@ -235,20 +236,20 @@ local function buildChrome(browser)
     for index, kind in ipairs(KINDS) do
         local x = L.assets.left + (index - 1) * L.assets.tabStep
         browser.chrome[#browser.chrome + 1] =
-            IRGui.makeButton(x, L.assets.tabY, L.assets.tabWidth, 14, kind.label, function()
+            IRGui.makeButton(x, L.assets.tabY, L.assets.tabWidth, 28, kind.label, function()
             browser.kind = index
             browser.scroll = 0
             M.rebuild(browser)
         end, SMALL)
     end
     browser.chrome[#browser.chrome + 1] = IRGui.makeButton(
-        L.assets.up.x, L.assets.up.y, L.assets.up.w, L.assets.up.h, "UP", function()
+        L.assets.up.x, L.assets.up.y, L.assets.up.w, L.assets.up.h, "Prev", function()
         browser.scroll = math.max(0, browser.scroll - L.assets.rows + 1)
         M.rebuild(browser, true)
     end, SMALL)
     browser.chrome[#browser.chrome + 1] = IRGui.makeButton(
         L.assets.down.x, L.assets.down.y, L.assets.down.w, L.assets.down.h,
-        "DN", function()
+        "Next", function()
             local assets = assetsOfKind(browser)
             browser.scroll = math.min(browser.scroll + L.assets.rows - 1,
                 math.max(0, #assets - L.assets.rows))
@@ -258,7 +259,7 @@ local function buildChrome(browser)
     browser.chrome[#browser.chrome + 1] = browser.countLabel
     browser.chrome[#browser.chrome + 1] = IRGui.makeButton(
         L.assets.ide.x, L.assets.ide.y, L.assets.ide.w, L.assets.ide.h,
-        "IDE", function() M.openSelected(browser) end, SMALL)
+        "Open in IDE", function() M.openSelected(browser) end, SMALL)
 end
 
 function M.reflow(browser)

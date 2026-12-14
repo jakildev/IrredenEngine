@@ -24,6 +24,19 @@ Created by and maintained by [jakildev](https://github.com/jakildev).
 -   Build all targets.
 -   Launch a demo creation.
 
+### Windows launcher
+
+With Git for Windows and the [Windows build tools](docs/agents/BUILD.md#windows-native-build-original-environment)
+installed, double-click `Irreden.cmd` or run `.\Irreden.cmd` in PowerShell.
+It builds IRLauncher on first use and reuses the checkout's `build/` directory.
+To refresh after source changes, run `engine/tools/bin/ir-build --target IRLauncher` in Git Bash.
+
+Choose **Voxel editor → Interactive → Run** or press **Enter** with the editor selected.
+Run builds a missing target. Close the editor to return to the launcher.
+Press **/** to search for a demo, editor or project by name, kind, tag or CMake target.
+Projects need a [creation.json manifest](docs/design/engine-launcher.md) and a target in
+the checkout's CMake build. Save favourites in Settings to pin them above the catalog.
+
 ### macOS quick start
 
 1. Bootstrap dependencies:

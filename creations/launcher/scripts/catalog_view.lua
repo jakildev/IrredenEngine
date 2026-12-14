@@ -3,8 +3,7 @@
 -- manifest-less directories to a trailing Unsorted group, so nothing on disk
 -- is hidden. With two or more configured roots each root is a top-level group
 -- holding its own groups and Unsorted; with one, the tree has no root tier.
--- The filter matches name, tags and description (the directory for an
--- Unsorted row) and keeps the matched rows' ancestors open.
+-- A filter keeps matching rows' ancestors open without changing saved folds.
 
 local L = require("launcher_layout")
 local WidgetList = require("widget_list")
@@ -38,8 +37,14 @@ local function matches(creation, needle)
     local manifest = creation.manifest
     local haystack
     if manifest then
-        haystack = manifest.name .. "\n" .. manifest.description .. "\n" ..
-            table.concat(manifest.tags, " ")
+        haystack = table.concat({ manifest.name, manifest.description, manifest.kind,
+            manifest.group, creation.dir, table.concat(manifest.tags, " ") }, "\n")
+        for _, target in ipairs(manifest.targets) do
+            if lower(target.name):find(needle, 1, true) or
+                lower(target.display):find(needle, 1, true) then
+                return true
+            end
+        end
     else
         haystack = creation.dir
     end
@@ -84,10 +89,19 @@ local function countMatching(node, needle)
     return count
 end
 
+local groupOrder = { editors = 1, projects = 2 }
+local function byGroup(a, b)
+    local left, right = groupOrder[a] or 3, groupOrder[b] or 3
+    if left ~= right then
+        return left < right
+    end
+    return a < b
+end
+
 -- Appends the visible rows of @p node's subtree at @p depth; @p root
 -- qualifies each group's fold key.
 local function emit(view, rows, node, depth, needle, root)
-    table.sort(node.groupNames)
+    table.sort(node.groupNames, node.path == "" and byGroup or nil)
     for _, name in ipairs(node.groupNames) do
         local child = node.groups[name]
         if countMatching(child, needle) > 0 then
@@ -212,7 +226,7 @@ end
 
 function M.new(app)
     local view = { rows = {}, widgets = {}, chrome = {}, collapsed = {}, scroll = 0, needle = "" }
-    view.panel = IRGui.makePanel(L.tree.x, L.tree.y, L.tree.w, L.tree.h, "CREATIONS")
+    view.panel = IRGui.makePanel(L.tree.x, L.tree.y, L.tree.w, L.tree.h, "Creations")
     M.reflow(app, view)
     return view
 end
@@ -221,21 +235,23 @@ function M.reflow(app, view)
     local current = view.filter and IRGui.textInputValue(view.filter) or view.needle
     WidgetList.clear(view.chrome)
     local f = L.tree.filter
+    view.chrome[#view.chrome + 1] = IRGui.makeLabel(
+        L.tree.x + 8, f.y + 6, "Search", L.muted, L.body)
     view.filter = IRGui.makeTextInput(f.x, f.y, f.w, f.h, "", 40)
     view.placed = { x = f.x, y = f.y, w = f.w, h = f.h }
     view.chrome[#view.chrome + 1] = view.filter
     IRGui.setTextInputValue(view.filter, current)
     view.chrome[#view.chrome + 1] = IRGui.makeButton(
-        L.tree.up.x, L.tree.up.y, L.tree.up.w, L.tree.up.h, "UP", function()
+        L.tree.up.x, L.tree.up.y, L.tree.up.w, L.tree.up.h, "Prev", function()
         view.scroll = math.max(0, view.scroll - L.tree.rows + 1)
         M.rebuild(app, view)
     end, SMALL)
     view.chrome[#view.chrome + 1] = IRGui.makeButton(
-        L.tree.down.x, L.tree.down.y, L.tree.down.w, L.tree.down.h, "DN", function()
+        L.tree.down.x, L.tree.down.y, L.tree.down.w, L.tree.down.h, "Next", function()
         view.scroll = math.min(view.scroll + L.tree.rows - 1, math.max(0, #view.rows - L.tree.rows))
         M.rebuild(app, view)
     end, SMALL)
-    view.countLabel = IRGui.makeLabel(L.tree.count.x, L.tree.count.y, "", nil, SMALL)
+    view.countLabel = IRGui.makeLabel(L.tree.count.x, L.tree.count.y, "", L.muted, SMALL)
     view.chrome[#view.chrome + 1] = view.countLabel
     M.rebuild(app, view)
 end
@@ -267,10 +283,16 @@ function M.rebuild(app, view)
             break
         end
         local y = L.tree.rowTop + (slot - 1) * L.tree.rowStep
-        view.widgets[#view.widgets + 1] =
-            IRGui.makeLabel(L.tree.x + L.tree.indent, y + 1, rowText(app, row), nil, SMALL)
+        local group = row.kind == "group"
+        local selected = not group and app.selectedDir == row.creation.dir
+        local text = L.fit(rowText(app, row), L.tree.w - 20, L.heading)
+        local color = group and L.section or (selected and L.accent or nil)
+        local label = IRGui.makeLabel(L.tree.x + L.tree.indent, y + 3, text, color, L.heading)
+        view.widgets[#view.widgets + 1] = label
         view.widgets[#view.widgets + 1] = IRGui.makeHitRegion(
             L.tree.x + 2, y, L.tree.w - 4, L.tree.rowStep, {
+                onHover = function() IRGui.setLabelText(label, text .. " <") end,
+                onUnhover = function() IRGui.setLabelText(label, text) end,
                 onClick = function()
                     if row.kind == "group" then
                         view.collapsed[row.path] = not view.collapsed[row.path] or nil
@@ -281,8 +303,12 @@ function M.rebuild(app, view)
                 end,
             })
     end
+    if #view.rows == 0 then
+        view.widgets[#view.widgets + 1] = IRGui.makeLabel(
+            L.tree.x + L.tree.indent, L.tree.rowTop, "No matching creations", L.muted, L.body)
+    end
     local shown = math.min(#view.rows, L.tree.rows)
-    IRGui.setLabelText(view.countLabel, string.format("%d-%d OF %d",
+    IRGui.setLabelText(view.countLabel, string.format("%d-%d of %d",
         #view.rows == 0 and 0 or view.scroll + 1, view.scroll + shown, #view.rows))
     report(app, view)
 end

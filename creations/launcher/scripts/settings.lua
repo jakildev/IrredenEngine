@@ -212,7 +212,7 @@ local function showWorktrees(app, settings)
     local pages = math.ceil(#worktrees / r.rows)
     settings.rootsPage = (settings.rootsPage or 0) % pages
     local first = settings.rootsPage * r.rows
-    add(settings, IRGui.makeLabel(r.title.x, r.title.y, string.format("WORKTREES %d-%d OF %d",
+    add(settings, IRGui.makeLabel(r.title.x, r.title.y, L.details.compact and "Roots" or string.format("WORKTREES %d-%d OF %d",
         first + 1, math.min(first + r.rows, #worktrees), #worktrees), nil, SMALL))
     if pages > 1 then
         add(settings, IRGui.makeButton(r.more.x, r.more.y, r.more.w, r.more.h, "MORE", function()
@@ -227,16 +227,16 @@ local function showWorktrees(app, settings)
             settings.roots[root] and "DROP" or "ADD", function()
                 app.toggleRoot(root)
             end, SMALL))
-        add(settings, IRGui.makeLabel(r.x + r.labelDx, y + 4, root, nil, SMALL))
+        add(settings, IRGui.makeLabel(r.x + r.labelDx, y + 6, L.fit(root, L.details.w - r.labelDx - 20), nil, SMALL))
     end
 end
 
 function M.show(app, settings)
     M.close(settings)
     settings.open = true
-    add(settings, IRGui.makeLabel(L.settings.title.x, L.settings.title.y, "SETTINGS"))
+    add(settings, IRGui.makeLabel(L.settings.title.x, L.settings.title.y, "Settings", L.accent, L.title))
     add(settings, IRGui.makeLabel(L.settings.editorLabel.x, L.settings.editorLabel.y,
-        "EDITOR FOR OPEN IN IDE", nil, SMALL))
+        "Preferred editor", L.section, SMALL))
     settings.editors = IREngine.toolEditors()
     local items = {}
     for index, entry in ipairs(settings.editors) do
@@ -257,13 +257,13 @@ function M.show(app, settings)
     M.refreshFavourites(settings)
     showWorktrees(app, settings)
     local s, r, c = L.settings.save, L.settings.revert, L.settings.close
-    add(settings, IRGui.makeButton(s.x, s.y, s.w, s.h, "SAVE", function()
+    add(settings, IRGui.makeButton(s.x, s.y, s.w, s.h, "Save", function()
         app.log(M.save(settings) and "settings saved" or "settings could not be saved")
     end, SMALL))
-    add(settings, IRGui.makeButton(r.x, r.y, r.w, r.h, "REVERT", function()
+    add(settings, IRGui.makeButton(r.x, r.y, r.w, r.h, "Revert", function()
         app.revertSettings()
     end, SMALL))
-    add(settings, IRGui.makeButton(c.x, c.y, c.w, c.h, "CLOSE", function()
+    add(settings, IRGui.makeButton(c.x, c.y, c.w, c.h, "Close", function()
         app.closeSettings()
     end, SMALL))
     M.report(settings)
@@ -272,7 +272,7 @@ end
 function M.refreshFavourites(settings)
     if settings.favouritesLabel then
         IRGui.setLabelText(settings.favouritesLabel,
-            string.format("FAVOURITES: %d", #sortedKeys(settings.favourites)))
+            string.format("Favourites   %d", #sortedKeys(settings.favourites)))
     end
 end
 

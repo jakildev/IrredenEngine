@@ -26,7 +26,7 @@ function M.new(app)
     local log = {
         lines = {}, head = 0, count = 0, scroll = 0, labels = {}, widgets = {}, dirty = true,
     }
-    log.panel = IRGui.makePanel(L.log.x, L.log.y, L.log.w, L.log.h, "LOG")
+    log.panel = IRGui.makePanel(L.log.x, L.log.y, L.log.w, L.log.h, "Activity")
     M.reflow(log, app)
     return log
 end
@@ -34,32 +34,32 @@ end
 function M.reflow(log, app)
     WidgetList.clear(log.widgets)
     log.labels = {}
-    log.result = IRGui.makeLabel(L.log.result.x, L.log.result.y, "LAST RUN: -", nil, SMALL)
+    log.result = IRGui.makeLabel(L.log.result.x, L.log.result.y, "Ready", L.accent, SMALL)
     log.widgets[#log.widgets + 1] = log.result
     for row = 1, L.log.rows do
         log.labels[row] = IRGui.makeLabel(
-            L.log.result.x, L.log.lineTop + (row - 1) * L.log.lineStep, "", nil, SMALL)
+            L.log.result.x, L.log.lineTop + (row - 1) * L.log.lineStep, "", L.muted, SMALL)
         log.widgets[#log.widgets + 1] = log.labels[row]
     end
     local half = math.floor(L.log.rows / 2)
     log.widgets[#log.widgets + 1] = IRGui.makeButton(
-        L.log.up.x, L.log.up.y, L.log.up.w, L.log.up.h, "UP", function()
+        L.log.up.x, L.log.up.y, L.log.up.w, L.log.up.h, "Up", function()
         log.scroll = math.min(log.scroll + half, maxScroll(log))
         log.dirty = true
     end, SMALL)
     log.widgets[#log.widgets + 1] = IRGui.makeButton(
-        L.log.down.x, L.log.down.y, L.log.down.w, L.log.down.h, "DN", function()
+        L.log.down.x, L.log.down.y, L.log.down.w, L.log.down.h, "Down", function()
         log.scroll = math.max(0, log.scroll - half)
         log.dirty = true
     end, SMALL)
     log.widgets[#log.widgets + 1] = IRGui.makeButton(
-        L.log.tail.x, L.log.tail.y, L.log.tail.w, L.log.tail.h, "TAIL", function()
+        L.log.tail.x, L.log.tail.y, L.log.tail.w, L.log.tail.h, "Latest", function()
         log.scroll = 0
         log.dirty = true
     end, SMALL)
     local open = L.log.open
     log.widgets[#log.widgets + 1] = IRGui.makeButton(
-        open.x, open.y, open.w, open.h, "OPEN LOG",
+        open.x, open.y, open.w, open.h, "Open log",
         function() app.openLogInEditor() end, SMALL)
     log.placed = { x = open.x, y = open.y, w = open.w, h = open.h }
     log.dirty = true
@@ -91,7 +91,7 @@ function M.text(log)
 end
 
 function M.setResult(log, text)
-    IRGui.setLabelText(log.result, clip("LAST RUN: " .. text, L.log.cols))
+    IRGui.setLabelText(log.result, clip("Last run   " .. text, L.log.cols))
 end
 
 function M.render(log)
