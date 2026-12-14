@@ -94,7 +94,7 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
 
 ## MIDI model
 
-- **`MidiChannel`** is the map key. Merged queries omit the port; port-scoped
+- `C_MidiMessage` carries status, channel and data bytes; its helpers expose note, velocity and CC values. **`MidiChannel`** is the map key. Merged queries omit the port; port-scoped
   queries disambiguate same-channel traffic. Open calls return session-local
   logical handles used by targeted sends and queries; open-port lists return
   only live handles. Handles are never recycled during an `AudioManager`

@@ -1,6 +1,5 @@
 {
   "violations": {
-    "engine/audio -> engine/prefabs/irreden/audio": 5,
     "engine/command -> engine/prefabs/irreden/audio": 1,
     "engine/command -> engine/prefabs/irreden/common": 1,
     "engine/command -> engine/prefabs/irreden/input": 2,

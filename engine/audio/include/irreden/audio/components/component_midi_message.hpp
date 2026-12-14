@@ -5,8 +5,6 @@
 
 #include <vector>
 
-using namespace IRAudio;
-
 namespace IRComponents {
 
 struct C_MidiMessageData {
@@ -42,25 +40,25 @@ struct C_MidiMessageStatus {
     unsigned char status_;
 
     C_MidiMessageStatus(unsigned char status, unsigned char channel)
-        : status_(buildMidiStatus(status, channel)) {}
+        : status_(IRAudio::buildMidiStatus(status, channel)) {}
 
     C_MidiMessageStatus()
         : status_(0) {}
 
     const unsigned char getChannelBits() const {
-        return normalizeMidiChannel(status_);
+        return IRAudio::normalizeMidiChannel(status_);
     }
 
     const unsigned char getStatusBits() const {
-        return normalizeMidiStatus(status_);
+        return IRAudio::normalizeMidiStatus(status_);
     }
 
     void setChannel(unsigned char channel) {
-        status_ = buildMidiStatus(getStatusBits(), channel);
+        status_ = IRAudio::buildMidiStatus(getStatusBits(), channel);
     }
 
     void setStatus(unsigned char status) {
-        status_ = buildMidiStatus(status, getChannelBits());
+        status_ = IRAudio::buildMidiStatus(status, getChannelBits());
     }
 };
 
@@ -83,19 +81,19 @@ struct C_MidiMessage {
         , data2_(0) {}
 
     const unsigned char getChannelBits() const {
-        return normalizeMidiChannel(status_);
+        return IRAudio::normalizeMidiChannel(status_);
     }
 
     const unsigned char getStatusBits() const {
-        return normalizeMidiStatus(status_);
+        return IRAudio::normalizeMidiStatus(status_);
     }
 
     void setChannel(unsigned char channel) {
-        status_ = buildMidiStatus(getStatusBits(), channel);
+        status_ = IRAudio::buildMidiStatus(getStatusBits(), channel);
     }
 
     void setStatus(unsigned char status) {
-        status_ = buildMidiStatus(status, getChannelBits());
+        status_ = IRAudio::buildMidiStatus(status, getChannelBits());
     }
 
     const unsigned char getMidiNoteNumber() const {
@@ -115,8 +113,8 @@ struct C_MidiMessage {
     }
 
     std::vector<unsigned char> toRtMidiMessage() const {
-        if (getStatusBits() == kMidiStatus_PROGRAM_CHANGE ||
-            getStatusBits() == kMidiStatus_CHANNEL_PRESSURE) {
+        if (getStatusBits() == IRAudio::kMidiStatus_PROGRAM_CHANGE ||
+            getStatusBits() == IRAudio::kMidiStatus_CHANNEL_PRESSURE) {
             return std::vector<unsigned char>{status_, data1_};
         }
         return std::vector<unsigned char>{status_, data1_, data2_};

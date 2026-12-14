@@ -98,9 +98,12 @@ struct C_MidiSequence {
             "Attempted to insert note on outside of sequence"
         );
 
-        messageSequence_.push_back({startTick, C_MidiMessage{kMidiStatus_NOTE_ON, note, velocity}});
         messageSequence_.push_back(
-            {startTick + holdDurationTicks, C_MidiMessage{kMidiStatus_NOTE_OFF, note, velocity}}
+            {startTick, C_MidiMessage{IRAudio::kMidiStatus_NOTE_ON, note, velocity}}
+        );
+        messageSequence_.push_back(
+            {startTick + holdDurationTicks,
+             C_MidiMessage{IRAudio::kMidiStatus_NOTE_OFF, note, velocity}}
         );
         sortSequence();
     }

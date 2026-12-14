@@ -6,8 +6,6 @@ creation composes MIDI behavior by adding components to entities.
 
 ## Key components
 
-- `C_MidiMessage` — status + channel + data1/data2. Helpers for note
-  number, velocity, CC value.
 - `C_MidiSourcePort` — deprecated source identity for synthetic inbound
   message entities. Hardware input now retains its port identity while
   `MidiIn::tick()` drains the callback queues directly.
