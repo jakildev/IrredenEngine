@@ -141,6 +141,15 @@ SUBSETS = {
         "events-all-n100000-m10000-static",
     ),
     "control": both_workers("response-n10000-m1000-dynamic"),
+    # The cells around the 1.0 ms soft target, for the largest awake-mover
+    # count that reads under it.
+    "supported": both_workers(
+        "response-n100000-m0-static",
+        "response-n100000-m1000-static",
+        "response-n10000-m100-static",
+        "events-movers-n100000-m1000-static",
+        "events-movers-n10000-m100-static",
+    ),
 }
 
 
@@ -194,6 +203,14 @@ def run_result(log_text: str) -> str | None:
     return match[-1] if match else None
 
 
+def set_aside(directory: Path) -> None:
+    """Keep a round that did not count beside the rounds that did, as `.rejected-<n>`."""
+    index = 1
+    while directory.with_name(f"{directory.name}.rejected-{index}").exists():
+        index += 1
+    shutil.move(str(directory), str(directory.with_name(f"{directory.name}.rejected-{index}")))
+
+
 def run_cell(cell: Cell, directory: Path, runner_options: list[str]) -> dict:
     """One run of a cell through repeat_profile.py, retried on a busy host."""
     runner = Path(__file__).with_name("repeat_profile.py")
@@ -212,7 +229,6 @@ def run_cell(cell: Cell, directory: Path, runner_options: list[str]) -> dict:
         line = scale_line(log_text)
         if line is not None and line["over_cap_ms"] is not None:
             return classify_run(cell, log_text, None)
-        rejected = directory.with_name(f"{directory.name}.rejected-{attempt + 1}")
         retry = run_result(log_text) in RETRY_RESULTS
         if (not allow_unsupported and report_path.exists()
                 and parse_report(report_path, cell.name).gpu_frame.supported is False):
@@ -220,7 +236,7 @@ def run_cell(cell: Cell, directory: Path, runner_options: list[str]) -> dict:
             retry = True
         if not retry or attempt == RETRIES:
             raise ValueError(f"{cell.name}: repeat_profile.py failed; inspect {log_path}")
-        shutil.move(str(directory), str(rejected))
+        set_aside(directory)
         print(f"{cell.name}: retrying after {run_result(log_text) or 'GPU coverage'}",
               flush=True)
         if run_result(log_text) in RETRY_RESULTS:
@@ -233,7 +249,8 @@ def summarize_cell(cell: Cell, runs: list[dict]) -> dict:
     if over_cap:
         line = over_cap[0]["line"]
         return {"cell": cell.name, "kind": "over-cap", "line": line["text"],
-                "over_cap_ms": line["over_cap_ms"], "counters": line["counters"]}
+                "over_cap_ms": line["over_cap_ms"], "counters": line["counters"],
+                "touching": line["touching"]}
     lines = sorted({run["line"]["text"] for run in runs})
     systems = {}
     for name in SYSTEMS:
@@ -273,8 +290,12 @@ def rule1_verdict(cell: Cell, summary: dict) -> str:
     return "fails: " + ", ".join(fails) if fails else "passes"
 
 
+SOFT_TARGET_MS = 1.0
+
+
 def derived_readings(cells: list[Cell], summaries: dict[str, dict]) -> list[str]:
-    """The design's three "reading on master" rows and the worker comparison."""
+    """The design's "reading on master" rows, the worker comparison and the
+    keep-rule readings."""
     lines = ["| Reading | Cell | Value |", "|---|---|---|"]
     by_name = {cell.name: cell for cell in cells}
     for cell in cells:
@@ -282,7 +303,7 @@ def derived_readings(cells: list[Cell], summaries: dict[str, dict]) -> list[str]
             continue
         serial = summaries.get(cell.name)
         parallel = summaries.get(f"{cell.base}-wauto")
-        if not serial or not parallel or "measured" not in (serial["kind"], parallel["kind"]):
+        if not serial or not parallel:
             continue
         if serial["kind"] == parallel["kind"] == "measured":
             for system in ("CollisionResponse", "Velocity3D"):
@@ -292,25 +313,48 @@ def derived_readings(cells: list[Cell], summaries: dict[str, dict]) -> list[str]
                     lines.append(f"| Speedup S, {system} Avg(ms) w0 / wauto | {cell.base} "
                                  f"| {ratio:.2f} |")
             same = serial["lines"] == parallel["lines"]
-            lines.append(f"| SCALE_STRESS line, w0 against wauto | {cell.base} "
-                         f"| {'identical' if same else 'DIFFERS'} |")
+            value = "identical" if same else "DIFFERS"
+        elif serial["kind"] == parallel["kind"] == "over-cap":
+            same = serial["line"].split(" over_cap")[0] == parallel["line"].split(" over_cap")[0]
+            value = ("identical at the first update" if same
+                     else "DIFFERS at the first update")
+        else:
+            over = serial if serial["kind"] == "over-cap" else parallel
+            value = (f"not comparable: one setting is over the cap at its first update "
+                     f"({over['over_cap_ms']} ms), the other prints at tick 100")
+        lines.append(f"| SCALE_STRESS line, w0 against wauto | {cell.base} | {value} |")
+    supported: dict[str, Cell] = {}
     for name, summary in summaries.items():
         cell = by_name[name]
-        if summary["kind"] != "measured" or cell.workers != "wauto":
-            continue
-        velocity = summary["systems"].get("Velocity3D")
-        if velocity and velocity["entities_per_call"] > 0 and cell.movers >= 1000:
-            per_row = velocity["mean_ms"] / velocity["entities_per_call"] * 1e6
-            lines.append(f"| Row floor, Velocity3D Avg(ms) / (Entities / Calls) | {cell.base} "
-                         f"| {per_row:.2f} ns a row |")
-        if cell.declared and velocity:
-            lines.append(f"| Velocity3D Entities / Calls against the movers ({cell.movers}) "
-                         f"| {cell.base} | {velocity['entities_per_call']:.1f} |")
-            propagate = summary["systems"].get("PropagateTransform")
-            if propagate:
-                lines.append(f"| PropagateTransform Entities / Calls | {cell.base} "
-                             f"| {propagate['entities_per_call']:.1f} |")
-        lines.append(f"| Keep rule 1 on master | {cell.base} | {rule1_verdict(cell, summary)} |")
+        if summary["kind"] == "measured":
+            velocity = summary["systems"].get("Velocity3D")
+            if velocity and velocity["entities_per_call"] >= 1000:
+                per_row = velocity["mean_ms"] / velocity["entities_per_call"] * 1e6
+                lines.append(f"| Row floor, Velocity3D Avg(ms) / (Entities / Calls) "
+                             f"| {cell.name} | {per_row:.2f} ns a row |")
+            if cell.declared and velocity and cell.workers == "wauto":
+                lines.append(f"| Velocity3D Entities / Calls against the movers ({cell.movers}) "
+                             f"| {cell.base} | {velocity['entities_per_call']:.1f} |")
+                propagate = summary["systems"].get("PropagateTransform")
+                if propagate:
+                    lines.append(f"| PropagateTransform Entities / Calls | {cell.base} "
+                                 f"| {propagate['entities_per_call']:.1f} |")
+            counted = summary["systems"].get(cell.counted_system)
+            if counted and cell.workers == "wauto" and counted["upper_bound_95_ms"] is not None:
+                bound = counted["upper_bound_95_ms"]
+                side = "under" if bound <= SOFT_TARGET_MS else "over"
+                lines.append(f"| {cell.counted_system} upper bound against the "
+                             f"{SOFT_TARGET_MS} ms soft target | {cell.base} "
+                             f"| {bound:.4f} ms, {side} |")
+                best = supported.get(cell.mode)
+                if bound <= SOFT_TARGET_MS and (best is None or cell.movers > best.movers):
+                    supported[cell.mode] = cell
+        if cell.workers == "wauto":
+            lines.append(f"| Keep rule 1 on master | {cell.base} "
+                         f"| {rule1_verdict(cell, summary)} |")
+    for mode, cell in sorted(supported.items()):
+        lines.append(f"| Largest {mode} cell under {SOFT_TARGET_MS} ms | {cell.base} "
+                     f"| {cell.movers} awake movers |")
     return lines
 
 
@@ -352,6 +396,50 @@ def host_slug() -> str:
     return completed.stdout.strip() or "unknown"
 
 
+def resummarize(output: Path) -> None:
+    """Rebuild summary.md and summary.json from the runs an earlier pass kept."""
+    cells = [parse_cell(name) for name in json.loads((output / "cells.json").read_text())["cells"]]
+    header = json.loads((output / "summary.json").read_text())["header"]
+    summaries = {}
+    for cell in cells:
+        rounds = sorted(
+            (path for path in (output / cell.name).glob("round-*")
+             if re.fullmatch(r"round-\d+", path.name)),
+            key=lambda path: int(path.name.split("-")[1]))
+        runs = [classify_run(cell, (path / "run-1.log").read_text(), path / "run-1.txt")
+                for path in rounds]
+        if runs:
+            summaries[cell.name] = summarize_cell(cell, runs)
+    write_summary(output, cells, summaries, header)
+
+
+def record_build(header: dict, manifest: dict, name: str) -> None:
+    """Every run measures one Release binary; the header names it and its commit."""
+    if manifest["build_type"] != "Release":
+        raise ValueError(f"{name}: not a Release tree")
+    if header["binary_sha256"] not in (None, manifest["binary_sha256"]):
+        raise ValueError(f"{name}: ran a different binary from the earlier runs")
+    header["build_type"] = manifest["build_type"]
+    header["binary_sha256"] = manifest["binary_sha256"]
+    header["commit"] = manifest["head"][:9] + (" (dirty)" if manifest["changes"].strip() else "")
+
+
+def resumed_cells(output: Path) -> list[Cell]:
+    return [parse_cell(name) for name in json.loads((output / "cells.json").read_text())["cells"]]
+
+
+def kept_run(cell: Cell, directory: Path) -> dict | None:
+    """A round an earlier pass finished, or None after setting aside one it did not."""
+    if not directory.exists():
+        return None
+    try:
+        return classify_run(cell, (directory / "run-1.log").read_text(),
+                            directory / "run-1.txt")
+    except (OSError, ValueError):
+        set_aside(directory)
+        return None
+
+
 def selected_cells(subset: str, names: list[str]) -> list[Cell]:
     if names:
         return [parse_cell(name) for name in names]
@@ -361,7 +449,7 @@ def selected_cells(subset: str, names: list[str]) -> list[Cell]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    build = parser.add_mutually_exclusive_group(required=True)
+    build = parser.add_mutually_exclusive_group()
     build.add_argument("--release", action="store_true", help="the worktree's build-release")
     build.add_argument("--build-dir", type=Path, help="an explicit release tree")
     parser.add_argument("--subset", choices=SUBSETS, default="table")
@@ -370,25 +458,33 @@ def main() -> int:
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=600, help="fleet-run seconds per run")
     parser.add_argument("--list", action="store_true", help="print the full grid and exit")
+    parser.add_argument("--resume", action="store_true",
+                        help="continue --output's cells, keeping every round it finished")
+    parser.add_argument("--resummarize", action="store_true",
+                        help="rebuild --output's summary from its kept runs; runs nothing")
     args = parser.parse_args()
     if args.list:
         print("\n".join(cell.name for cell in grid()))
         return 0
+    if args.resummarize:
+        resummarize(args.output.resolve())
+        print(args.output.resolve() / "summary.md")
+        return 0
+    if not args.release and args.build_dir is None:
+        parser.error("one of --release or --build-dir is required")
     if args.repeats < 2:
         parser.error("the upper bound needs at least two repeats")
-    try:
-        cells = selected_cells(args.subset, args.cell)
-    except ValueError as error:
-        parser.error(str(error))
     output = args.output.resolve()
-    output.mkdir(parents=True, exist_ok=False)
+    try:
+        cells = (resumed_cells(output) if args.resume
+                 else selected_cells(args.subset, args.cell))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    output.mkdir(parents=True, exist_ok=args.resume)
     runner_options = ["--timeout", str(args.timeout),
                       *(["--release"] if args.release else []),
                       *(["--build-dir", str(args.build_dir.resolve())] if args.build_dir else [])]
-    root = Path(__file__).resolve().parents[2]
-    header = {"host": host_slug(), "build_type": None,
-              "commit": subprocess.check_output(
-                  ["git", "rev-parse", "--short=9", "HEAD"], cwd=root, text=True).strip()}
+    header = {"host": host_slug(), "build_type": None, "commit": None, "binary_sha256": None}
     (output / "cells.json").write_text(json.dumps(
         {"cells": [cell.name for cell in cells], "repeats": args.repeats,
          "order": "forward on odd rounds; reverse on even rounds"}, indent=2) + "\n")
@@ -398,13 +494,14 @@ def main() -> int:
         for cell in order:
             if any(run["kind"] == "over-cap" for run in runs[cell.name]):
                 continue
-            print(f"round {round_index}/{args.repeats}: {cell.name}", flush=True)
             directory = output / cell.name / f"round-{round_index}"
-            runs[cell.name].append(run_cell(cell, directory, runner_options))
-            manifest = json.loads((directory / "manifest.json").read_text())
-            if manifest["build_type"] != "Release":
-                raise ValueError(f"{cell.name}: not a Release tree")
-            header["build_type"] = manifest["build_type"]
+            kept = kept_run(cell, directory) if args.resume else None
+            if kept is None:
+                print(f"round {round_index}/{args.repeats}: {cell.name}", flush=True)
+                kept = run_cell(cell, directory, runner_options)
+            runs[cell.name].append(kept)
+            record_build(header, json.loads((directory / "manifest.json").read_text()),
+                         cell.name)
         summaries = {cell.name: summarize_cell(cell, runs[cell.name]) for cell in cells
                      if runs[cell.name]}
         write_summary(output, cells, summaries, header)

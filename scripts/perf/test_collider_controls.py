@@ -1,5 +1,6 @@
 """Validate the collider scaling controls' grid, line parser and cell verdicts."""
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,10 @@ from collider_controls import (
     classify_run,
     derived_readings,
     grid,
+    kept_run,
     parse_cell,
+    record_build,
+    resummarize,
     rule1_verdict,
     scale_line,
     summarize_cell,
@@ -198,6 +202,90 @@ class VerdictTest(unittest.TestCase):
                       "| response-n10000-m1000-dynamic | 5.00 |", lines)
         self.assertIn("identical", lines)
         self.assertIn("10.00 ns a row", lines)
+
+    def test_an_over_cap_setting_is_not_compared_with_a_measured_one(self):
+        serial = parse_cell("response-n100000-m10000-static-w0")
+        parallel = parse_cell("response-n100000-m10000-static-wauto")
+        self.write_report(600)
+        over = summarize_cell(serial, [classify_run(serial, OVER_CAP_LINE, self.report)])
+        line = CONTROL_LINE.replace("colliders=10000 movers=1000",
+                                    "colliders=100000 movers=10000")
+        measured = summarize_cell(parallel, [classify_run(parallel, line, self.report)])
+        lines = "\n".join(derived_readings([serial, parallel],
+                                           {serial.name: over, parallel.name: measured}))
+        self.assertIn("not comparable", lines)
+        self.assertNotIn("Speedup", lines)
+
+    def test_the_soft_target_names_the_largest_cell_under_it(self):
+        cells = [parse_cell("response-n10000-m100-static-wauto"),
+                 parse_cell("response-n10000-m1000-static-wauto")]
+        summaries = {}
+        for cell, avg in zip(cells, (0.5, 4.0)):
+            line = CONTROL_LINE.replace("movers=1000", f"movers={cell.movers}")
+            runs = []
+            for jitter in (0.0, 0.01):
+                self.report.write_text(report_text({
+                    "CollisionResponse": (avg + jitter, avg, 600, 600 * cell.movers)}))
+                runs.append(classify_run(cell, line, self.report))
+            summaries[cell.name] = summarize_cell(cell, runs)
+        lines = "\n".join(derived_readings(cells, summaries))
+        self.assertIn("| response-n10000-m1000-static | 4.0", lines)
+        self.assertIn("ms, over |", lines)
+        self.assertIn("| Largest response cell under 1.0 ms | response-n10000-m100-static "
+                      "| 100 awake movers |", lines)
+
+
+class ResummarizeTest(unittest.TestCase):
+    def test_rebuilds_the_summary_from_kept_rounds_and_skips_rejected_ones(self):
+        cell = parse_cell("response-n10000-m1000-dynamic-w0")
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            (output / "cells.json").write_text(json.dumps({"cells": [cell.name]}))
+            (output / "summary.json").write_text(json.dumps({"header": {
+                "host": "test-host", "build_type": "Release", "commit": "abc"}}))
+            for name, avg in (("round-1", 4.0), ("round-2", 6.0), ("round-2.rejected-1", 99.0)):
+                directory = output / cell.name / name
+                directory.mkdir(parents=True)
+                (directory / "run-1.log").write_text(CONTROL_LINE + "\n")
+                (directory / "run-1.txt").write_text(report_text({
+                    "CollisionResponse": (avg, avg, 600, 600000)}))
+            resummarize(output)
+            summary = json.loads((output / "summary.json").read_text())
+            row = summary["cells"][cell.name]["systems"]["CollisionResponse"]
+            self.assertEqual(summary["cells"][cell.name]["runs"], 2)
+            self.assertAlmostEqual(row["mean_ms"], 5.0)
+            self.assertIn("`test-host`", (output / "summary.md").read_text())
+
+
+class ResumeTest(unittest.TestCase):
+    def test_a_finished_round_is_kept_and_an_unfinished_one_set_aside(self):
+        cell = parse_cell("response-n10000-m1000-dynamic-w0")
+        with tempfile.TemporaryDirectory() as temporary:
+            finished = Path(temporary) / "round-1"
+            finished.mkdir()
+            (finished / "run-1.log").write_text(CONTROL_LINE + "\n")
+            (finished / "run-1.txt").write_text(report_text({
+                "CollisionResponse": (5.0, 5.0, 600, 600000)}))
+            self.assertEqual(kept_run(cell, finished)["kind"], "measured")
+
+            unfinished = Path(temporary) / "round-2"
+            unfinished.mkdir()
+            (unfinished / "run-1.log").write_text("ir-run: RESULT=CONTAMINATED\n")
+            self.assertIsNone(kept_run(cell, unfinished))
+            self.assertFalse(unfinished.exists())
+            self.assertTrue((Path(temporary) / "round-2.rejected-1").is_dir())
+            self.assertIsNone(kept_run(cell, Path(temporary) / "round-3"))
+
+    def test_every_run_must_measure_one_release_binary(self):
+        header = {"build_type": None, "commit": None, "binary_sha256": None}
+        manifest = {"build_type": "Release", "binary_sha256": "a", "head": "0123456789abc",
+                    "changes": ""}
+        record_build(header, manifest, "cell")
+        self.assertEqual(header["commit"], "012345678")
+        with self.assertRaisesRegex(ValueError, "different binary"):
+            record_build(header, {**manifest, "binary_sha256": "b"}, "cell")
+        with self.assertRaisesRegex(ValueError, "Release"):
+            record_build(header, {**manifest, "build_type": "Debug"}, "cell")
 
 
 if __name__ == "__main__":

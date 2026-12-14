@@ -169,8 +169,8 @@ void printSummary(const char *overCap) {
     IREntity::forEachComponent<C_ContactEvent>([&](const C_ContactEvent &event) {
         touching += event.touching_ ? 1 : 0;
         hash.add(
-            (event.touching_ ? 1u : 0u) | (event.entered_ ? 2u : 0u) |
-            (event.stayed_ ? 4u : 0u) | (event.exited_ ? 8u : 0u)
+            (event.touching_ ? 1u : 0u) | (event.entered_ ? 2u : 0u) | (event.stayed_ ? 4u : 0u) |
+            (event.exited_ ? 8u : 0u)
         );
         hash.add(event.otherEntity_);
         hash.add(event.count_);
