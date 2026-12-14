@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -34,6 +35,12 @@ struct ColliderHit {
     IRMath::vec3 displacement_{};
 };
 
+// A static collider to take out of the grid, with the box it was filed with.
+struct ColliderGridRemoval {
+    IREntity::EntityId id_;
+    ColliderBox box_;
+};
+
 struct ColliderGridCapacity {
     std::size_t partitions_{};
     std::size_t freePartitions_{};
@@ -42,6 +49,7 @@ struct ColliderGridCapacity {
     std::size_t staticTail_{};
     std::size_t moverPending_{};
     std::size_t moverEntries_{};
+    std::size_t staticRemovals_{};
 
     bool operator==(const ColliderGridCapacity &) const = default;
 };
@@ -67,6 +75,62 @@ class ColliderGrid {
             partition.moverPending_.clear();
             partition.moverEntries_.clear();
         }
+    }
+
+    // Removes every static entry of each listed collider, in one pass over
+    // each partition the removals touch. An entry is reached only through the
+    // box its collider was filed with. Sorted partitions stay sorted.
+    void removeStatics(std::span<const ColliderGridRemoval> removals) {
+        for (const ColliderGridRemoval &removal : removals) {
+            forEachChunk(removal.box_, [&](IRMath::ivec3, IRWorld::Chunk::ChunkKey key) {
+                const auto found = m_chunks.find(key);
+                if (found == m_chunks.end()) {
+                    return;
+                }
+                Partition &partition = m_partitions[found->second];
+                if (partition.removing_.empty()) {
+                    m_removingPartitions.push_back(found->second);
+                }
+                partition.removing_.push_back(removal.id_);
+            });
+        }
+        for (const std::size_t index : m_removingPartitions) {
+            Partition &partition = m_partitions[index];
+            std::sort(partition.removing_.begin(), partition.removing_.end());
+            const auto removed = [&](const Entry &entry) {
+                return std::binary_search(
+                    partition.removing_.begin(),
+                    partition.removing_.end(),
+                    entry.hit_.record_.id_
+                );
+            };
+            std::erase_if(partition.staticEntries_, removed);
+            std::erase_if(partition.staticTail_, removed);
+            partition.removing_.clear();
+        }
+        m_removingPartitions.clear();
+    }
+
+    // Static entries, sorted and in tails, across every live partition. A
+    // collider is one entry per cell or chunk list it is filed in.
+    std::size_t staticEntryCount() const {
+        std::size_t count = 0;
+        for (const auto &[key, index] : m_chunks) {
+            (void)key;
+            count +=
+                m_partitions[index].staticEntries_.size() + m_partitions[index].staticTail_.size();
+        }
+        return count;
+    }
+
+    // Mover entries filed since the last clearMovers.
+    std::size_t moverEntryCount() const {
+        std::size_t count = 0;
+        for (const auto &[key, index] : m_chunks) {
+            (void)key;
+            count += m_partitions[index].moverPending_.size();
+        }
+        return count;
     }
 
     // Re-sorts at most maxStaticPartitions changed static partitions and
@@ -140,7 +204,10 @@ class ColliderGrid {
     }
 
     // Releases one live chunk back to the partition pool without releasing
-    // any vector capacity.
+    // any vector capacity. A box that straddles chunks keeps its entries in
+    // the others, but a query reports a pair only from the chunk holding the
+    // minimum corner of the two boxes' intersection: an overlap whose
+    // minimum corner lies in the dropped chunk is no longer found.
     void dropChunk(IRWorld::Chunk::ChunkKey key) {
         const auto it = m_chunks.find(key);
         if (it == m_chunks.end()) {
@@ -163,6 +230,7 @@ class ColliderGrid {
             result.staticTail_ += partition.staticTail_.capacity();
             result.moverPending_ += partition.moverPending_.capacity();
             result.moverEntries_ += partition.moverEntries_.capacity();
+            result.staticRemovals_ += partition.removing_.capacity();
         }
         return result;
     }
@@ -187,11 +255,13 @@ class ColliderGrid {
         std::vector<Entry> staticTail_;
         std::vector<Entry> moverPending_;
         std::vector<Entry> moverEntries_;
+        std::vector<IREntity::EntityId> removing_;
     };
 
     std::unordered_map<IRWorld::Chunk::ChunkKey, std::size_t> m_chunks;
     std::vector<Partition> m_partitions;
     std::vector<std::size_t> m_freePartitions;
+    std::vector<std::size_t> m_removingPartitions;
 
     static bool entryLess(const Entry &left, const Entry &right) {
         return left.slot_ < right.slot_;
@@ -440,6 +510,7 @@ class ColliderGrid {
         partition.staticTail_.clear();
         partition.moverPending_.clear();
         partition.moverEntries_.clear();
+        partition.removing_.clear();
     }
 };
 

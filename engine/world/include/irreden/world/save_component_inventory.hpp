@@ -141,7 +141,10 @@
 #include <irreden/update/components/component_anim_color_state.hpp>
 #include <irreden/update/components/component_anim_motion_color_shift.hpp>
 #include <irreden/update/components/component_animation_clip.hpp>
+#include <irreden/update/components/component_collider_index.hpp>
+#include <irreden/update/components/component_collider_indexed.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
+#include <irreden/update/components/component_collider_mover.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
@@ -278,6 +281,12 @@ IR_SAVE_OPT_OUT(IRComponents::C_StaticState)
 // creation's per-chunk policy, which it sets again after a load. Class 1
 // represents the C_CadenceClass<N> family.
 IR_SAVE_OPT_OUT(IRComponents::C_CadenceClass<1>)
+// The collider index (docs/design/collision-broad-phase.md) is derived from
+// the colliders: a load restores a static collider as settling, and the next
+// build files it and every awake collider again.
+IR_SAVE_OPT_OUT(IRComponents::C_ColliderIndex)
+IR_SAVE_OPT_OUT(IRComponents::C_ColliderIndexed)
+IR_SAVE_OPT_OUT(IRComponents::C_ColliderMover)
 IR_SAVE_OPT_OUT(IRComponents::C_LambdaModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_Modifiers)
 
@@ -712,6 +721,9 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_Persistent,
     IRComponents::C_Locked,
     IRComponents::C_CadenceClass<1>,
+    IRComponents::C_ColliderIndex,
+    IRComponents::C_ColliderIndexed,
+    IRComponents::C_ColliderMover,
     IRComponents::C_Static,
     IRComponents::C_Settled,
     IRComponents::C_StaticSettings,

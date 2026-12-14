@@ -100,8 +100,17 @@ in the `UPDATE` pipeline unless explicitly noted.
   Resolves z, x, y, each axis stopping exactly on the nearest face; an
   upward contact slower than `restSpeed_` rests, so rest needs
   `g·dt < restSpeed_`. `contactTolUlps_` (8) only classifies contacts.
-- Both collision scans count one dispatch's work in `rows_` and `pairs_`
-  (read with `getSystemParams`; the response sums per-worker slots in
+- `BUILD_COLLIDER_INDEX` (collision domain) — keeps the `C_ColliderIndex`
+  singleton through `IRPrefab::ColliderIndex::build` (`collider_index.hpp`,
+  [design](../../../../docs/design/collision-broad-phase.md)). A `C_Static`
+  collider is filed while it settles (`C_ColliderIndexed` holds the box it was
+  filed from) and not visited once settled; a thaw, a stripped collider or its
+  destruction takes it out. Every other collider is an awake mover, re-binned
+  each build; `C_ColliderMover` holds its sweep start and record index, valid
+  while its `tick_` is the index's. Slot: right after `PROPAGATE_TRANSFORM`;
+  a second build in one update is a no-op, and the system asserts on it.
+- The collision scans and the build count one dispatch's work in `rows_` and
+  `pairs_` (read with `getSystemParams`; the response sums per-worker slots in
   `endTick`). `scripts/perf/collider_controls.py` reads them.
 - `PERIODIC_IDLE` — advances per-entity `C_PeriodicIdle` timer.
 - `PERIODIC_IDLE_POSITION_OFFSET` — upserts the resolved bob value as a
@@ -133,29 +142,14 @@ in the `UPDATE` pipeline unless explicitly noted.
   A zero `axis_` is a no-op (guards the NaN quaternion).
 - `PROPAGATE_TRANSFORM` — walks the `CHILD_OF` parent chain in
   topological order and writes `C_WorldTransform` from each entity's
-  `C_LocalTransform` composed with the parent chain. Modifier-resolved
-  `TRANSFORM_TRANSLATION` / `TRANSFORM_SCALE` (vec3) fold into the
-  world transform per the SQT formula in
-  `engine/prefabs/irreden/common/CLAUDE.md` "SQT transform pair +
-  propagation". Place after the modifier resolver pipeline and before
-  any consumer (render, gizmo, physics) that reads
-  `C_WorldTransform`. T-378 partitions the archetype set into
-  per-depth levels (cached across frames; the partition rebuilds only
-  on archetype-graph changes); within each level composition fans out
-  to IRJob workers. #1804 made the per-level dispatch split by **row
-  range**, not just by archetype: a level is flattened into row-chunks
-  so a single dominant archetype (e.g. a 262K-entity grid in one node)
-  splits across workers instead of composing serially on one. #1900
-  hoisted that fan-out / chunk-sizing / serial-fallback policy out of
-  the system and into `IRJob::parallelChunks` (tuned via
-  `IRJob::ParallelTuning`, whose defaults *are* this system's original
-  hand-tuned constants); the system now just mirrors each level's
-  per-node row counts into a reused buffer and hands them to the
-  planner. Output is bit-identical to the serial path (disjoint rows,
-  each entity writes only its own `C_WorldTransform[i]`). Cost is O(N)
-  total compose work with O(passes × archetypes) topology bookkeeping,
-  where passes is bounded by the deepest parent chain. See
-  `docs/perf-reports/threading_propagate_transform.md`.
+  `C_LocalTransform` composed with the parent chain; modifier-resolved
+  `TRANSFORM_TRANSLATION` / `TRANSFORM_SCALE` fold in per the SQT formula
+  in `engine/prefabs/irreden/common/CLAUDE.md`. Place after the modifier
+  resolver pipeline and before any consumer of `C_WorldTransform`. The
+  per-depth partition is cached until the archetype graph changes; each
+  level splits into row-range chunks through `IRJob::parallelChunks`,
+  bit-identical to the serial path
+  (`docs/perf-reports/threading_propagate_transform.md`).
 
 ## Commands
 
