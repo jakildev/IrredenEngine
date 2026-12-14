@@ -560,7 +560,7 @@ def binding_harness():
     variants = (helper.replace(image, "").replace("bindSurfaceLightingResources", "omitImage"),
                 helper.replace(texture, "").replace("bindSurfaceLightingResources", "omitTexture"),
                 reversed_helper.replace("bindSurfaceLightingResources", "reverseOrder"))
-    types = (ROOT / "engine/render/include/irreden/render/ir_render_types.hpp").read_text()
+    types = (ROOT / "engine/render/include/irreden/render/gpu_binding_slots.hpp").read_text()
     constants = "\n".join(re.search(r"constexpr std::uint32_t " + name + r"\s*=[^;]+;", types)[0]
                           for name in ("kBufferIndex_FrameDataVoxelToCanvas",
                                        "kBufferIndex_SurfaceLightVolumeParams",

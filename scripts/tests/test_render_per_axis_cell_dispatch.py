@@ -65,7 +65,7 @@ def shader_cpp(suffix: str) -> str:
               f"ir_per_axis_cell_dispatch.{suffix}").read_text()
     source = re.sub(r"^#.*$", "", source, flags=re.MULTILINE)
     source = source.replace("using namespace metal;", "").replace("constant uint", "const uint")
-    cpu = (ROOT / "engine/render/include/irreden/render/ir_render_types.hpp").read_text()
+    cpu = (ROOT / "engine/render/include/irreden/render/gpu_indirect_dispatch.hpp").read_text()
 
     def constant(name: str) -> int:
         return int(re.search(r"constexpr [\w:]+ " + name + r" = (\d+);", cpu)[1])
