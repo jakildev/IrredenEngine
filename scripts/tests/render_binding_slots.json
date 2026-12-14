@@ -1507,18 +1507,6 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_cell_compact.metal",
-    "name": "compactedCells",
-    "constant": "kBufferIndex_PerAxisCellCompacted"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_cell_compact.metal",
-    "name": "drawArgs",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_per_axis_cell_finalize.metal",
     "name": "drawArgs",
     "constant": "kBufferIndex_PerAxisCellIndirect"
