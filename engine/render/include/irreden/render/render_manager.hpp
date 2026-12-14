@@ -9,6 +9,7 @@
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/gpu_readback_ring.hpp>
 #include <irreden/render/presented_pick.hpp>
+#include <irreden/render/render_settings.hpp>
 #include <irreden/render/renderer_impl.hpp>
 #include <irreden/render/spatial_pivot_state.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
@@ -150,36 +151,9 @@ class RenderManager {
     const std::vector<float> &pickAgeAtDispatchMs() const;
     std::uint64_t staleMouseTrixelPickInputTicks() const;
 
-    void setSunDirection(vec3 dir);
-    vec3 getSunDirection() const;
-    void setSunIntensity(float intensity);
-    float getSunIntensity() const;
-    void setSunAmbient(float ambient);
-    float getSunAmbient() const;
-    void setSunShadowsEnabled(bool enabled);
-    bool getSunShadowsEnabled() const;
-    void setAOEnabled(bool enabled);
-    bool getAOEnabled() const;
-    void setVoxelOcclusionCullEnabled(bool enabled);
-    bool getVoxelOcclusionCullEnabled() const;
-    void setVoxelPerVoxelOcclusionEnabled(bool enabled);
-    bool getVoxelPerVoxelOcclusionEnabled() const;
-
-    void setDebugOverlay(DebugOverlayMode mode);
-    DebugOverlayMode getDebugOverlay() const;
-
-    void setDepthColorDebug(bool on, float extent);
-    bool getDepthColorDebugMode() const;
-    float getDepthColorDebugExtent() const;
-
-    void setHDREnabled(bool enabled);
-    bool getHDREnabled() const;
-    void setExposure(float exposure);
-    float getExposure() const;
-    void setSkyIntensity(float intensity);
-    float getSkyIntensity() const;
-    void setSkyColor(vec3 color);
-    vec3 getSkyColor() const;
+    RenderSettings &settings() {
+        return m_settings;
+    }
 
     void beginFrame();
     void renderFrame();
@@ -275,35 +249,7 @@ class RenderManager {
     std::vector<float> m_pickAgeMs;
     void drainCompletedMouseTrixelPicks();
     int m_voxelRenderSubdivisions = 1;
-    // Unit vector pointing from surfaces toward the sun. Default is a
-    // mostly-overhead pose with a small -X / -Y tilt: those are the
-    // outward-normal directions of the visible X_FACE / Y_FACE in iso
-    // view (see `faceOutwardNormal` in ir_iso_common.glsl), so the dot
-    // product produces brightness Z > X > Y, recovering the visual feel
-    // of the old hardcoded per-face brightness multiplier (Z=1.25, X=1.0,
-    // Y=0.75). Creations override via setSunDirection() per frame or at
-    // init. Consumed by the COMPUTE_SUN_SHADOW pass each frame.
-    // Component breakdown after normalize: |z|≈0.93 (top brightest),
-    // |x|≈0.30, |y|≈0.20 — every face has at least 0.4 ambient floor.
-    vec3 m_sunDirection = vec3(-0.3f, -0.2f, -0.93f);
-    float m_sunIntensity = 1.0f;
-    float m_sunAmbient = 0.4f;
-    bool m_sunShadowsEnabled = true;
-    bool m_aoEnabled = true;
-    bool m_voxelOcclusionCullEnabled = true;
-    // Per-voxel Hi-Z occlusion refine, layered on the chunk pre-pass above. On
-    // by default, but only active when the chunk cull is enabled (the
-    // per-voxel test shares getVoxelOcclusionCullEnabled()'s gate). Flip it off
-    // (--no-per-voxel-occlusion) to isolate the chunk cull's contribution for the
-    // cull-with-per-voxel versus cull-without-per-voxel comparison.
-    bool m_voxelPerVoxelOcclusionEnabled = true;
-    DebugOverlayMode m_debugOverlayMode = DebugOverlayMode::NONE;
-    bool m_depthColorDebugOn = false;
-    float m_depthColorDebugExtent = 0.0f;
-    bool m_hdrEnabled = false;
-    float m_hdrExposure = 1.0f;
-    float m_skyIntensity = 0.0f;
-    vec3 m_skyColor = vec3(0.5f, 0.7f, 1.0f);
+    RenderSettings m_settings;
 
     void initRenderingSystems();
     void initRenderingResources();

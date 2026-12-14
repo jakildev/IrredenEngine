@@ -656,111 +656,113 @@ void setSunDirection(vec3 dir) {
         dir.z <= 0.0f,
         "Sun direction points from the world toward the sun; +Z is down, so z must be <= 0"
     );
-    getRenderManager().setSunDirection(dir);
+    getRenderManager().settings().sunDirection_ = normalizedSunDirection(dir);
 }
 
 vec3 getSunDirection() {
-    return getRenderManager().getSunDirection();
+    return getRenderManager().settings().sunDirection_;
 }
 
 void setSunIntensity(float intensity) {
-    getRenderManager().setSunIntensity(intensity);
+    getRenderManager().settings().sunIntensity_ = IRMath::max(0.0f, intensity);
 }
 
 float getSunIntensity() {
-    return getRenderManager().getSunIntensity();
+    return getRenderManager().settings().sunIntensity_;
 }
 
 void setSunAmbient(float ambient) {
-    getRenderManager().setSunAmbient(ambient);
+    getRenderManager().settings().sunAmbient_ = IRMath::clamp(ambient, 0.0f, 1.0f);
 }
 
 float getSunAmbient() {
-    return getRenderManager().getSunAmbient();
+    return getRenderManager().settings().sunAmbient_;
 }
 
 void setSunShadowsEnabled(bool enabled) {
-    getRenderManager().setSunShadowsEnabled(enabled);
+    getRenderManager().settings().sunShadowsEnabled_ = enabled;
 }
 
 bool getSunShadowsEnabled() {
-    return getRenderManager().getSunShadowsEnabled();
+    return getRenderManager().settings().sunShadowsEnabled_;
 }
 
 void setVoxelOcclusionCullEnabled(bool enabled) {
-    getRenderManager().setVoxelOcclusionCullEnabled(enabled);
+    getRenderManager().settings().voxelOcclusionCullEnabled_ = enabled;
 }
 
 bool getVoxelOcclusionCullEnabled() {
-    return getRenderManager().getVoxelOcclusionCullEnabled();
+    return getRenderManager().settings().voxelOcclusionCullEnabled_;
 }
 
 void setVoxelPerVoxelOcclusionEnabled(bool enabled) {
-    getRenderManager().setVoxelPerVoxelOcclusionEnabled(enabled);
+    getRenderManager().settings().voxelPerVoxelOcclusionEnabled_ = enabled;
 }
 
 bool getVoxelPerVoxelOcclusionEnabled() {
-    return getRenderManager().getVoxelPerVoxelOcclusionEnabled();
+    return getRenderManager().settings().voxelPerVoxelOcclusionEnabled_;
 }
 
 void setAOEnabled(bool enabled) {
-    getRenderManager().setAOEnabled(enabled);
+    getRenderManager().settings().aoEnabled_ = enabled;
 }
 
 bool getAOEnabled() {
-    return getRenderManager().getAOEnabled();
+    return getRenderManager().settings().aoEnabled_;
 }
 
 void setDebugOverlay(DebugOverlayMode mode) {
-    getRenderManager().setDebugOverlay(mode);
+    getRenderManager().settings().debugOverlayMode_ = mode;
 }
 
 DebugOverlayMode getDebugOverlay() {
-    return getRenderManager().getDebugOverlay();
+    return getRenderManager().settings().debugOverlayMode_;
 }
 
 void setDepthColorDebug(bool on, float extent) {
-    getRenderManager().setDepthColorDebug(on, extent);
+    RenderSettings &settings = getRenderManager().settings();
+    settings.depthColorDebugOn_ = on;
+    settings.depthColorDebugExtent_ = extent;
 }
 
 bool getDepthColorDebugMode() {
-    return getRenderManager().getDepthColorDebugMode();
+    return getRenderManager().settings().depthColorDebugOn_;
 }
 
 float getDepthColorDebugExtent() {
-    return getRenderManager().getDepthColorDebugExtent();
+    return getRenderManager().settings().depthColorDebugExtent_;
 }
 
 void setHDREnabled(bool enabled) {
-    getRenderManager().setHDREnabled(enabled);
+    getRenderManager().settings().hdrEnabled_ = enabled;
 }
 
 bool getHDREnabled() {
-    return getRenderManager().getHDREnabled();
+    return getRenderManager().settings().hdrEnabled_;
 }
 
 void setExposure(float exposure) {
-    getRenderManager().setExposure(exposure);
+    getRenderManager().settings().hdrExposure_ = IRMath::max(0.0f, exposure);
 }
 
 float getExposure() {
-    return getRenderManager().getExposure();
+    return getRenderManager().settings().hdrExposure_;
 }
 
 void setSkyIntensity(float intensity) {
-    getRenderManager().setSkyIntensity(intensity);
+    getRenderManager().settings().skyIntensity_ = IRMath::max(0.0f, intensity);
 }
 
 float getSkyIntensity() {
-    return getRenderManager().getSkyIntensity();
+    return getRenderManager().settings().skyIntensity_;
 }
 
 void setSkyColor(vec3 color) {
-    getRenderManager().setSkyColor(color);
+    getRenderManager().settings().skyColor_ = color;
 }
 
 vec3 getSkyColor() {
-    return getRenderManager().getSkyColor();
+    return getRenderManager().settings().skyColor_;
 }
 
 namespace {
