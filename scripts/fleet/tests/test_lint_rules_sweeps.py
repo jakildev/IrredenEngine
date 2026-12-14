@@ -12,6 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SUBJECT = REPO_ROOT / "scripts/fleet/lint_rules_sweeps.py"
 SWEEP_TOOL = REPO_ROOT / "scripts/fleet/fleet-rules-sweep"
 RULE_NAMES = (
+    "cpp-environment.md",
     "cpp-lua-enums.md",
     "cpp-math.md",
     "cpp-systems.md",
@@ -19,6 +20,10 @@ RULE_NAMES = (
     "engine-process-launches.md",
 )
 PLANTED = {
+    ("cpp-environment.md", 0): (
+        "engine/planted_env.cpp",
+        'auto value = std::getenv("IR_PLANTED");\n',
+    ),
     ("cpp-lua-enums.md", 0): (
         "engine/script/src/lua_planted.cpp",
         'if (mode == "planted") {}\n',
