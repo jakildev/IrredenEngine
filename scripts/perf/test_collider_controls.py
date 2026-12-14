@@ -49,7 +49,7 @@ BUILD_LINE = (
     "CollisionNotePlatform.rows=10000 CollisionNotePlatform.pairs=99990000 "
     "BuildColliderIndex.rows=10000 BuildColliderIndex.pairs=0"
 )
-BUILD_LOG = "SCALE_STRESS_SETTLED updates=12\n" + BUILD_LINE + "\n"
+BUILD_LOG = "SCALE_STRESS_SETTLED updates=12\n" + BUILD_LINE + CLEAN
 
 
 def report_text(rows: dict[str, tuple[float, float, int, int]]) -> str:
@@ -211,7 +211,8 @@ class BuildVerdictTest(unittest.TestCase):
 
     def test_a_declared_cell_without_the_settled_line_is_not_judged(self):
         cell = parse_cell("events-movers-n100000-m10000-static-wauto")
-        self.assertIn("no settled line", build_rule1_verdict(cell, self.summary(cell, BUILD_LINE)))
+        summary = self.summary(cell, BUILD_LINE + CLEAN)
+        self.assertIn("no settled line", build_rule1_verdict(cell, summary))
 
     def test_keep_rule_3_compares_the_two_static_counts(self):
         small = parse_cell("events-movers-n100000-m10000-static-wauto")
