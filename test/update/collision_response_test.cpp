@@ -646,6 +646,53 @@ TEST_F(CollisionResponseSweptTest, GridForcedBodyLandsOnADeclaredStaticBox) {
     EXPECT_EQ(z(body), flushZ(boxTop(m_box_at, m_box_half), spec));
 }
 
+class CollisionResponseIndexedSolidModesTest : public CollisionResponseTest,
+                                               public testing::WithParamInterface<bool> {
+  protected:
+    void configurePath() {
+        if (GetParam()) {
+            setDirectSolidLimit(0u);
+        }
+    }
+
+    EntityId makeStaticBox(vec3 translation, vec3 halfExtents) {
+        return IREntity::createEntity(
+            C_LocalTransform{translation},
+            C_ColliderIso3DAABB{halfExtents},
+            C_CollisionLayer{kBoxLayer, 0u, true},
+            IRComponents::C_Static{}
+        );
+    }
+};
+
+TEST_P(CollisionResponseIndexedSolidModesTest, DeclaredStaticBounceRetainsExistingBehavior) {
+    configurePath();
+    const vec3 boxAt(0.0f, 0.0f, 1.0f);
+    const vec3 boxHalf(5.0f, 5.0f, 0.5f);
+    makeStaticBox(boxAt, boxHalf);
+    BodySpec spec;
+    spec.position_ = vec3(0.0f, 0.0f, -8.0f);
+    spec.response_ = C_CollisionResponse{0.5f, 0.0f, true};
+    const EntityId body = makeBody(spec);
+
+    expectBounceToRest(body, flushZ(boxTop(boxAt, boxHalf), spec));
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, DeclaredStaticFrictionRetainsExistingBehavior) {
+    configurePath();
+    makeStaticBox(vec3(0.0f, 0.0f, 1.0f), vec3(100.0f, 100.0f, 0.5f));
+    BodySpec spec;
+    spec.position_ = vec3(0.0f);
+    spec.velocity_ = vec3(16.0f, 0.0f, 0.0f);
+    spec.response_ = C_CollisionResponse{0.0f, 0.25f, true};
+
+    expectSlideDecaysThenStops(makeBody(spec));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    DirectAndGrid, CollisionResponseIndexedSolidModesTest, testing::Values(false, true)
+);
+
 TEST_F(CollisionResponseTest, DirectLimitAndGridPathCountEveryTestedPair) {
     const vec3 boxHalf(1.0f, 1.0f, 0.5f);
     for (std::size_t i = 0; i < 64u; ++i) {
@@ -851,6 +898,44 @@ TEST(CollisionResponsePathsTest, DirectAndGridPathsMatchIncludingAppendedContact
     }
 }
 
+TEST(CollisionResponsePathsTest, GridQueryIncludesWallsReachedAfterFloorClamp) {
+    const auto run = [](std::size_t directLimit) {
+        IRTime::TimeManager time;
+        IREntity::EntityManager entities;
+        IRSystem::SystemManager systems;
+        const IRSystem::SystemId response = IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>();
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(response)
+            ->directSolidLimit_ = directLimit;
+        systems.registerPipeline(
+            IRTime::Events::UPDATE,
+            {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+             response}
+        );
+        IREntity::createEntity(
+            C_LocalTransform{vec3(1.25f, 0.0f, -0.5f)},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kBoxLayer, 0u, true}
+        );
+        const EntityId body = IREntity::createEntity(
+            C_LocalTransform{vec3(0.0f, 0.0f, 3.0f)},
+            C_Velocity3D{vec3(60.0f, 0.0f, 0.0f)},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kBodyLayer, kBoxLayer, true},
+            C_CollisionResponse{0.0f, 0.0f, false, 0.0f}
+        );
+
+        systems.executePipeline(IRTime::Events::UPDATE);
+        return IREntity::getComponent<C_WorldTransform>(body).translation_;
+    };
+
+    const vec3 direct = run(IRSystem::System<IRSystem::COLLISION_RESPONSE>::kMaxDirectSolidLimit);
+    const vec3 grid = run(0u);
+
+    EXPECT_EQ(direct, vec3(0.25f, 0.0f, -0.5f));
+    EXPECT_EQ(grid, direct);
+}
+
 class CollisionResponseContactTest : public testing::Test {
   protected:
     CollisionResponseContactTest() {
@@ -876,7 +961,8 @@ TEST_F(CollisionResponseContactTest, RestContactWithFaceReachesListenerOnFollowi
     const EntityId support = IREntity::createEntity(
         C_LocalTransform{vec3(0.0f, 0.0f, 1.0f)},
         C_ColliderIso3DAABB{vec3(5.0f, 5.0f, 0.5f)},
-        C_CollisionLayer{kBoxLayer, 0u, true}
+        C_CollisionLayer{kBoxLayer, kBodyLayer, true},
+        C_ContactEvent{}
     );
     const EntityId body = IREntity::createEntity(
         C_LocalTransform{vec3(0.0f, 0.0f, -0.01f)},
@@ -889,7 +975,7 @@ TEST_F(CollisionResponseContactTest, RestContactWithFaceReachesListenerOnFollowi
 
     tick();
     EXPECT_TRUE(IREntity::getComponent<C_CollisionResponse>(body).resting_);
-    EXPECT_EQ(IREntity::getComponent<C_ContactEvent>(body).count_, 0u);
+    EXPECT_EQ(IREntity::getComponent<C_ContactEvent>(body).count_, 1u);
 
     tick();
 
@@ -900,6 +986,29 @@ TEST_F(CollisionResponseContactTest, RestContactWithFaceReachesListenerOnFollowi
     const C_ContactBuffer &buffer = IREntity::singleton<C_ContactBuffer>();
     ASSERT_LT(event.first_, buffer.records_.size());
     EXPECT_EQ(buffer.records_[event.first_].other_, support);
+}
+
+TEST_F(CollisionResponseContactTest, DestroyedListenerDropsItsPendingResponseContact) {
+    IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f, 0.0f, 1.0f)},
+        C_ColliderIso3DAABB{vec3(5.0f, 5.0f, 0.5f)},
+        C_CollisionLayer{kBoxLayer, 0u, true}
+    );
+    const EntityId body = IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f, 0.0f, -0.01f)},
+        C_Velocity3D{vec3(0.0f, 0.0f, 1.0f)},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{kBodyLayer, kBoxLayer, true},
+        C_CollisionResponse{0.0f, 0.0f, true},
+        C_ContactEvent{}
+    );
+    tick();
+    ASSERT_FALSE(IREntity::singleton<C_ContactBuffer>().responsePending_.empty());
+
+    IREntity::getEntityManager().destroyEntity(body);
+
+    EXPECT_NO_THROW(tick());
+    EXPECT_TRUE(IREntity::singleton<C_ContactBuffer>().records_.empty());
 }
 
 TEST_F(CollisionResponseTest, TwoFrameRatesLandOnTheSameFace) {

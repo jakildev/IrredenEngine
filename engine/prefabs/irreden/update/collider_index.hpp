@@ -171,6 +171,9 @@ removeStaticResponseSolid(IRComponents::C_ColliderIndex &index, IREntity::Entity
         index.rebuildStaticResponseSolids_ = index.staticSolidCount_ <= kMaxDirectResponseSolids;
         return;
     }
+    if (index.rebuildStaticResponseSolids_) {
+        return;
+    }
     const auto found = std::find_if(
         index.staticResponseSolids_.begin(),
         index.staticResponseSolids_.end(),
@@ -473,13 +476,15 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
 
 inline bool
 removedThisBuild(const IRComponents::C_ColliderIndex &index, IREntity::EntityId entity) {
-    return std::find_if(
-               index.removals_.begin(),
-               index.removals_.end(),
-               [entity](const Spatial::ColliderGridRemoval &removal) {
-                   return removal.id_ == entity;
-               }
-           ) != index.removals_.end();
+    const auto found = std::lower_bound(
+        index.removals_.begin(),
+        index.removals_.end(),
+        entity,
+        [](const Spatial::ColliderGridRemoval &removal, IREntity::EntityId id) {
+            return removal.id_ < id;
+        }
+    );
+    return found != index.removals_.end() && found->id_ == entity;
 }
 
 inline void rebuildStaticResponseSolids(IRComponents::C_ColliderIndex &index) {
@@ -542,6 +547,13 @@ inline BuildCounts build() {
         index.firstSight_.begin(),
         index.firstSight_.end(),
         [](const Spatial::ColliderRecord &a, const Spatial::ColliderRecord &b) {
+            return a.id_ < b.id_;
+        }
+    );
+    std::sort(
+        index.removals_.begin(),
+        index.removals_.end(),
+        [](const Spatial::ColliderGridRemoval &a, const Spatial::ColliderGridRemoval &b) {
             return a.id_ < b.id_;
         }
     );

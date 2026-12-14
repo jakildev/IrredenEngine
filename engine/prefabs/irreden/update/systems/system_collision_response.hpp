@@ -452,10 +452,24 @@ template <> struct System<COLLISION_RESPONSE> {
         const vec3 integrated = worldTransform.translation_;
         const IRPrefab::Spatial::ColliderBox bodyBox =
             IRPrefab::ColliderIndex::detail::worldBox(worldTransform, collider);
+        IRPrefab::Spatial::ColliderBox queryBox = bodyBox;
+        if (response.hasFloor_) {
+            queryBox.min_.z =
+                IRMath::min(queryBox.min_.z, response.floorZ_ - 2.0f * collider.halfExtents_.z);
+        }
+        const vec3 start = integrated - velocity.velocity_ * vec3(deltaTime_);
+        const float queryMagnitude =
+            IRMath::max(detail::maxAbsComponent(start), detail::maxAbsComponent(integrated)) +
+            detail::maxAbsComponent(collider.centerOffset_) +
+            detail::maxAbsComponent(collider.halfExtents_);
+        const float queryPad =
+            3.0f * detail::collisionContactTolerance(queryMagnitude, contactTolUlps_);
+        queryBox.min_ -= vec3(queryPad);
+        queryBox.max_ += vec3(queryPad);
         const IRPrefab::Spatial::ColliderHit query{
             IRPrefab::Spatial::ColliderRecord{
                 entity,
-                bodyBox,
+                queryBox,
                 layer.layer_,
                 layer.collidesWithMask_,
                 0u,

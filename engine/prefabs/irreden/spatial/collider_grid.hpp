@@ -161,7 +161,9 @@ class ColliderGrid {
     }
 
     // Returns spatial overlaps accepted by the query record's layer mask.
-    // The output is cleared first and each candidate appears at most once.
+    // requiredFlags and excludedFlags skip mover partitions whose aggregate
+    // flags cannot match; callers still filter individual results. The output
+    // is cleared first and each candidate appears at most once.
     void query(
         const ColliderHit &queryHit,
         std::vector<ColliderHit> &out,

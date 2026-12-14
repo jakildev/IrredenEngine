@@ -341,14 +341,16 @@ def run_rule4_arm(name: str, build_dir: Path, directory: Path, timeout: int) -> 
             report = parse_report(directory / "run-1.txt", f"rule4-{name}")
             response = report.system_by_name(RESPONSE_SYSTEM)
             build = report.system_by_name(BUILD_SYSTEM)
-            if response is None or build is None or response.calls == 0 or build.calls == 0:
-                raise ValueError(f"rule4-{name}: response or build row has no calls")
+            if response is None or response.calls == 0:
+                raise ValueError(f"rule4-{name}: response row has no calls")
+            if name == "slice" and (build is None or build.calls == 0):
+                raise ValueError("rule4-slice: build row has no calls")
             manifest = json.loads((directory / "manifest.json").read_text())
             if manifest["build_type"] != "Release":
                 raise ValueError(f"rule4-{name}: not a Release tree")
             return {
                 "response_ms": response.total_ms / response.calls,
-                "build_ms": build.total_ms / build.calls,
+                "build_ms": None if build is None else build.total_ms / build.calls,
                 "binary_sha256": manifest["binary_sha256"],
                 "commit": manifest["head"],
             }
@@ -373,9 +375,11 @@ def write_rule4_summary(output: Path, host: str, runs: list[dict]) -> dict:
         "|---:|---|---:|---:|---:|---:|",
     ]
     for run in runs:
+        master_build = run["master"]["build_ms"]
         lines.append(
             f"| {run['round']} | {run['first']} | {run['master']['response_ms']:.6f} "
-            f"| {run['master']['build_ms']:.6f} | {run['slice']['response_ms']:.6f} "
+            f"| {'—' if master_build is None else f'{master_build:.6f}'} "
+            f"| {run['slice']['response_ms']:.6f} "
             f"| {run['slice']['build_ms']:.6f} |"
         )
     lines += [

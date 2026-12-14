@@ -169,6 +169,11 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
 
     void beginTick() {
         buffer_ = &IREntity::singleton<C_ContactBuffer>();
+        std::erase_if(buffer_->responsePending_, [](const ContactRecord &record) {
+            return !IREntity::entityExists(record.self_) ||
+                   !IREntity::getComponentOptional<C_ContactEvent>(record.self_) ||
+                   !IREntity::entityExists(record.other_);
+        });
         buffer_->records_.assign(
             buffer_->responsePending_.begin(),
             buffer_->responsePending_.end()
