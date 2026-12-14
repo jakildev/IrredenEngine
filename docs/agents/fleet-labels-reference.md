@@ -334,14 +334,14 @@ Protocol: [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md).
   `fleet:amending-*` (the lane force-pushes; both namespaces are disjoint,
   so each is excluded explicitly); stacked children defer to their base. Counts as one opus
   item in the class election, ranked ahead of feedback and task pickup.
-- `fleet:needs-gl-host` / `fleet:needs-macos-host` — issue and PR.
-  **Human/architect** signal (GL also has a precision-first scout body
-  backstop: an explicit Linux / Windows / OpenGL requirement or a
-  `src/opengl/` file, never `.glsl` or `src/metal/`). Each names the host
-  (GL 4.5, or macOS) the task (issue) or remaining work needs — on a PR,
-  stamped at unblock or by a worker parking that residual, removed by the
-  finishing pane; swapped, never carried together. The macOS label beats an
-  inherited `**Host:**` pin. Enforced by dispatch, `claim`, `amending-claim`.
+- `fleet:needs-gl-host` / `fleet:needs-macos-host` — issue and PR. **Human/architect** signal
+  (GL scout backstop, precision-first: an explicit Linux / Windows / OpenGL need or a
+  `src/opengl/` file, never `.glsl` or `src/metal/`) naming the host (GL 4.5, or macOS) the
+  task or remaining work needs; swapped, never carried together; the macOS one beats an
+  inherited `**Host:**` pin. Enforced by dispatch, `claim`, `amending-claim`. On a PR: stamped
+  at unblock or for a host-only residual, removed by the finishing pane, dropped by a new tier
+  (`verdict-needs-fix` / `verdict-approve-nits`; R14 if hand-applied later). The pane taking
+  that review re-stamps it if the review or host-only evidence still needs that host.
 - `fleet:backend-symmetric` — issue only. **Human/architect** (scout
   backstop: the body cites a real `.glsl` and a real `.metal`). Paired with
   `fleet:needs-gl-host` it narrows the issue-claim refusal to hosts that
@@ -407,17 +407,17 @@ treat it as skip/handoff, never re-apply.
 ## Reconcile
 
 `fleet-claim reconcile` cross-checks the four claim surfaces (labels, open-PR state,
-host-local FS claims, worktree reservations). Report-only by default; `--apply` performs
-R1 (stale claim), R3 (reservation mismatch), R4 (contradictory / orphaned labels), R7
-(re-add `fleet:design-unblocked` to a stranded `fleet:wip` PR — neither design label,
-`fleet:queued` issue, no claim or only own-host claim labels no FS claim / reservation /
-dispatch record vouches for — after the drift-tick threshold; skips `fleet:blocked`,
-`fleet:design-proposed`, `fleet:awaiting-infra`), R8 (un-park), R9 (re-tag a
-`fleet:sonnet` backing issue to `fleet:opus` while any of its PRs carries a design-lane
-label, so the opus+-only resume tier has a class to dispatch), R10 (remove this host's
-`fleet:amending-*` label whose owner is dead or unvouched past the TTL, through `cleanup
---gh`'s locked sweep), R12 (`fleet:checks-red`, live-confirmed, engine PRs only, on the
-host whose master-CI watch is fresh), and R13 (close a queued issue whose worker decline
-and branch match name one merged PR). R2 (same claim reading on a wip PR), R6, and R11
-(a same-repo `Blocked by:` ref that 404s) stay flag-only. Runs at `fleet-up` boot and on
-each queue-manager edge.
+host-local FS claims, worktree reservations). Report-only by default; `--apply` performs R1
+(stale claim), R3 (reservation mismatch), R4 (contradictory / orphaned labels), R7 (re-add
+`fleet:design-unblocked` to a stranded `fleet:wip` PR — neither design label, `fleet:queued`
+issue, no claim or only own-host claim labels no FS claim / reservation / dispatch record
+vouches for — after the drift-tick threshold; skips `fleet:blocked`,
+`fleet:design-proposed`, `fleet:awaiting-infra`), R8 (un-park), R9 (re-tag a `fleet:sonnet`
+backing issue to `fleet:opus` while any of its PRs carries a design-lane label, so the
+opus+-only resume tier has a class to dispatch), R10 (remove this host's `fleet:amending-*`
+label whose owner is dead or unvouched past the TTL, through `cleanup --gh`'s locked sweep),
+R12 (`fleet:checks-red`, live-confirmed, engine PRs only, on the host whose master-CI watch
+is fresh), R13 (close a queued issue whose worker decline and branch match name one merged
+PR), and R14 (drop a PR's host pin under a feedback tier applied after it). R2 (same claim
+reading on a wip PR), R6, and R11 (a same-repo `Blocked by:` ref that 404s) stay flag-only.
+Runs at `fleet-up` boot and on each queue-manager edge.

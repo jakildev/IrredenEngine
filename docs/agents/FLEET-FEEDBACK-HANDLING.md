@@ -37,11 +37,12 @@ lane, `role-worker.md` step 1c; its escalation to `human:needs-fix`
 re-enters tier 1); a `fleet:amending-*` label (another worker's claim; the
 Step a claim is the real mutex); `fleet:needs-gl-host` unless this host is
 GL-capable (`{linux, windows}`); `fleet:needs-macos-host` unless this host
-is macOS; a `fleet:reviewing-*` or `fleet:resolving-*`
-label held by another agent (a review is mid-flight and your force-push
-would land its verdict on a diff nobody read; a conflict resolution
-force-pushes the same head); `fleet:needs-opus-recheck` (`fleet:has-nits`
-beside it is not a verdict — the pending opus pass owns the PR); a live
+is macOS (a new tier lifts the pin: § "Host pins and new reviews"); a
+`fleet:reviewing-*` or `fleet:resolving-*` label held by another agent (a
+review is mid-flight and your force-push would land its verdict on a diff
+nobody read; a conflict resolution force-pushes the same head);
+`fleet:needs-opus-recheck` (`fleet:has-nits` beside it is not a verdict —
+the pending opus pass owns the PR); a live
 `fleet:design-blocked` / `fleet:design-proposed` park still carrying
 `fleet:needs-fix` or `fleet:has-nits` (whichever lane parked it, the fleet
 tier is stale until `fleet:design-unblocked` re-arms it); a live
@@ -177,6 +178,19 @@ or when the residual is host-class-only (`fleet:needs-gl-host` or
 PR lacks it, drop the other, and leave it for a capable pane). Semantics:
 [`fleet-labels-reference.md`](fleet-labels-reference.md)
 §`fleet:awaiting-infra`.
+
+### Host pins and new reviews
+
+A tier is new work no pane has sized by host, so it lifts the pin: the
+`verdict-needs-fix` and `verdict-approve-nits` edges drop it, and
+`fleet-claim reconcile` R14 drops it under a `human:needs-fix` /
+`human:blocker` (or any tier) applied after it. The pane that takes the
+review sizes the residual from two sources — the review's items, and the
+PR's evidence rows or pin-stamping comment (the timeline's `unlabeled`
+event under the verdict) that still need the host. Every item needs it:
+stamp the pin now, leave the tier, release (the host-class-only branch
+above); the fresh stamp outranks the tier, so R14 keeps it. Otherwise fix
+what this host can and re-stamp at release only for host-only work left.
 
 ## AMEND vs ESCALATE (human-label paths only)
 
