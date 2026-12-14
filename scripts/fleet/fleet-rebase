@@ -486,8 +486,23 @@ print("\t".join((
 PYEOF
 }
 
+# A park is a claim about the PR's base, so it is made against a live read: the
+# candidate listing can trail a repair or retarget that has already landed.
 park_orphaned_base() {
-    local repo_key="$1" repo_slug="$2" pr="$3" reason="$4"
+    local repo_key="$1" repo_slug="$2" pr="$3" base="$4" reason="$5" live_base
+    if ! live_base=$(gh pr view "$pr" --repo "$repo_slug" \
+            --json baseRefName --jq '.baseRefName' 2>/dev/null); then
+        log "$repo_key#$pr: orphan park could not read the live base; deferring"
+        return 3
+    fi
+    if [[ "$live_base" == "master" ]]; then
+        log "$repo_key#$pr: live base is already master; nothing to park"
+        return 0
+    fi
+    if [[ "$live_base" != "$base" ]]; then
+        log "$repo_key#$pr: live base moved from '$base' to '$live_base'; deferring orphan park"
+        return 3
+    fi
     if (( DRY_RUN )); then
         log "$repo_key#$pr: orphaned merged base — would park: $reason (dry-run)"
         return 0
@@ -522,7 +537,7 @@ attempt_orphaned_base() {
     fi
     if [[ -z "$parent_merge_sha" ]] || ! git -C "$wt" merge-base --is-ancestor \
             "$parent_merge_sha" origin/master 2>/dev/null; then
-        park_orphaned_base "$repo_key" "$repo_slug" "$pr" \
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}, but that parent's merge commit is not on master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, push, then gh pr edit --base master."
         return $?
     fi
@@ -532,7 +547,7 @@ attempt_orphaned_base() {
         fork_point=$(git -C "$wt" merge-base "$head_sha" "$parent_head_sha" 2>/dev/null || true)
         if [[ -z "$fork_point" ]] || git -C "$wt" merge-base --is-ancestor \
                 "$fork_point" origin/master 2>/dev/null; then
-            park_orphaned_base "$repo_key" "$repo_slug" "$pr" \
+            park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
                 "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe boundary off master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, push, then gh pr edit --base master."
             return $?
         fi
@@ -549,13 +564,13 @@ attempt_orphaned_base() {
     git -C "$wt" checkout --detach "$head_sha" >/dev/null 2>&1 || return 3
     if ! git -C "$wt" rebase --onto origin/master "$boundary" >/dev/null 2>&1; then
         git -C "$wt" rebase --abort >/dev/null 2>&1 || true
-        park_orphaned_base "$repo_key" "$repo_slug" "$pr" \
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}; the child conflicts while replaying onto master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, push, then gh pr edit --base master."
         return $?
     fi
     post_files=$(git -C "$wt" diff --name-only origin/master..HEAD | sort)
     if [[ "$pre_files" != "$post_files" ]]; then
-        park_orphaned_base "$repo_key" "$repo_slug" "$pr" \
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}; the changed-file set drifted during replay. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, push, then gh pr edit --base master."
         return $?
     fi
@@ -569,7 +584,7 @@ attempt_orphaned_base() {
         return 3
     fi
     if ! gh pr edit "$pr" --repo "$repo_slug" --base master >/dev/null 2>&1; then
-        park_orphaned_base "$repo_key" "$repo_slug" "$pr" \
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "The orphaned child head is already rebased onto master, but retargeting failed. Only gh pr edit --base master remains. The format, instruction-size, or whitespace check may reflect the old base until retargeting completes."
         return $?
     fi
