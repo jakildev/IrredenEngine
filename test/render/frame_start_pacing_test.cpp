@@ -72,7 +72,7 @@ TEST(FrameStartPacing, ShortCpuWorkStartsBeforeTheLaterInputDeadline) {
     const auto delay = frame.prepareCpu();
     ASSERT_TRUE(delay);
     EXPECT_NEAR(*delay, 0.030 - 0.19 * 0.001, 0.000003);
-    EXPECT_GT(frame.sleepSeconds_, 0.0);
+    EXPECT_NEAR(frame.sleepSeconds_, *delay - 0.002, 0.0001);
     EXPECT_LE(frame.maxSleepSeconds_, 0.001);
     EXPECT_GT(frame.polls_, 0);
     frame.prepareInput();
@@ -132,6 +132,25 @@ TEST(FrameStartPacing, CpuAtOrAboveTheGpuEstimateKeepsOneSubmissionWithoutEither
         EXPECT_EQ(frame.time_, 1.0);
         EXPECT_EQ(frame.polls_, 0);
         EXPECT_EQ(frame.submissions_.inFlight(), 1u);
+    }
+}
+
+TEST(FrameStartPacing, CpuBoundNeedsAGpuEstimateAndCpuAtOrAboveIt) {
+    FrameStartPacing unavailable;
+    EXPECT_FALSE(unavailable.cpuBound());
+    unavailable.recordCpuTime(0.050);
+    EXPECT_FALSE(unavailable.cpuBound());
+
+    FrameStartPacing gpuBound;
+    gpuBound.recordCpuTime(0.010);
+    gpuBound.recordGpuTime(0.030);
+    EXPECT_FALSE(gpuBound.cpuBound());
+
+    for (const double cpuSeconds : {0.030, 0.050}) {
+        FrameStartPacing cpuBound;
+        cpuBound.recordGpuTime(0.030);
+        cpuBound.recordCpuTime(cpuSeconds);
+        EXPECT_TRUE(cpuBound.cpuBound());
     }
 }
 

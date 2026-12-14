@@ -90,11 +90,20 @@ class FrameStartPacing {
         return now() - start;
     }
 
+    // The device's admission rule: CPU work at or above a measured GPU frame.
+    // Without a GPU estimate the frame is not CPU-bound, so startup keeps its
+    // first submission in flight.
+    bool cpuBound() const {
+        return m_submitToEndSeconds > 0.0 && m_cpuSeconds >= m_submitToEndSeconds;
+    }
+
   private:
     static constexpr double kShortFraction = 0.19;
     static constexpr double kLongFraction = 0.55;
     static constexpr double kInputLeadSeconds = 0.00002;
     static constexpr double kSleepSliceSeconds = 0.001;
+    // A coalesced sleep can overshoot a sub-millisecond CPU frame, so the last
+    // 2 ms before the deadline spin instead.
     static constexpr double kSpinSeconds = 0.002;
 
     static void updateEstimate(double &estimate, double sample) {

@@ -27,11 +27,11 @@ late error into the profile's final counter sample before writing the report.
 blocking present in the same binary. The PerfGrid blocking presets load the
 same scene and change only that field.
 
-Frame-start scheduling is shared, and each device owns its admission rule.
-OpenGL uses `IRRender::detail::FrameStartPacing` for both `prepareCpuFrame`
-and `prepareInput`. Metal still implements the scheduling locally, pending
-migration in [#5283](https://github.com/jakildev/IrredenEngine/issues/5283).
-OpenGL continues to throttle at the end of `present()`, after swapping
+Frame-start scheduling is one policy with two consumers, and each device owns
+its admission rule. OpenGL and Metal both delegate `prepareCpuFrame` and
+`prepareInput` to `IRRender::detail::FrameStartPacing` and feed it their CPU
+and submit-to-completion samples. Metal constructs it with the default
+parameters; OpenGL passes `kOpenGLFrameStartPacing`. OpenGL continues to throttle at the end of `present()`, after swapping
 or flushing the offscreen target. A retired fence supplies its GPU end
 timestamp and the matching CPU submission time. The scheduler polls fence
 availability and reads the timestamp once retirement establishes completion.
@@ -52,7 +52,7 @@ submit-to-completion durations. The CPU estimate ends before the admission
 wait. A coalesced sleep covers the long part of the delay; an active wait of at
 most two milliseconds avoids sleeping through a short CPU frame.
 
-The short-CPU mode begins with a 19% CPU lead. Metal's bounded controller adds 5 μs
+The short-CPU mode begins with a 19% CPU lead. The default (Metal) bounded controller adds 5 μs
 after a frame misses the overlap start and removes 0.5 μs after a hit, which
 converges just above the 90% positive-fire requirement instead of paying a
 fixed worst-case lead. Immediately before polling events, `prepareInput`
@@ -60,7 +60,7 @@ delays short-mode input until 20 μs before predicted GPU completion. That
 separates the CPU admission point needed for throughput from the later input
 sample needed for latency.
 
-On Metal, longer GPU-bound CPU work enters a hysteretic long-lead mode at a 7% CPU/GPU
+With the default parameters, longer GPU-bound CPU work enters a hysteretic long-lead mode at a 7% CPU/GPU
 ratio and leaves it below 5%. Its lead is 55% of predicted CPU work. The
 hysteresis keeps transient short-frame spikes from changing modes while the
 45° control retains enough overlap to satisfy the longer-half gate. Fixed
@@ -73,26 +73,30 @@ the controller operates within its bounds. Both devices use the same 19%
 and 55% lead fractions and 20 μs short-mode input deadline.
 
 On OpenGL the CPU construction estimate excludes the intentional waits
-before event polls. The profiler still records the full interval from CPU
+before event polls. Metal's estimate keeps them, and in a presented window
+also the `nextDrawable()` wait. The profiler still records the full interval from CPU
 start to submission and reports the cumulative input hold for each frame.
 The timestamp overlap row compares the same CPU start with the preceding
 frame's GPU end. Its numerator counts only starts earlier than the lower
 bound of that end timestamp. The denominator includes all pairs with usable
 timestamps, including the separately counted ambiguous pairs.
 
-When the CPU estimate reaches the submit-to-completion estimate, OpenGL
-returns immediately from both scheduling hooks. Its admission rule still
-allows one executing submission. On Metal, CPU-bound admission keeps the
-blocking present by default. Always overlapping the CPU-bound fixture reduced
+When the CPU estimate reaches the submit-to-completion estimate, the policy
+returns immediately from both scheduling hooks on either backend. OpenGL's
+admission rule still allows one executing submission. Metal classifies the
+frame with `FrameStartPacing::cpuBound()`: a GPU estimate exists and the CPU
+estimate is at least that long, so the first overlapped frame, which has no
+GPU estimate, stays in flight. A CPU-bound frame keeps the blocking present
+by default. Always overlapping the CPU-bound fixture reduced
 updates per rendered frame and made more renders reuse the preceding update's
 input poll. In five guarded pairs that increased mean input latency by 1.638 ms,
 outside the 0.140 ms bound. The CPU-bound fallback preserves the serialized
 cadence; overlap targets frames whose GPU half is longer. Its measurements
 must still pass the same latency gate. The measurement-only
 `WorldConfig::metal_cpu_bound_overlap` (default false, set only by perf
-presets) skips that fallback's waits in both `present()` and `prepareInput()`
-under the same CPU-bound classification, so a preset arm can measure
-CPU-bound frames kept overlapped.
+presets) skips that join in `present()`, so a preset arm can measure
+CPU-bound frames kept overlapped. The scheduling hooks add no delay to those
+frames under either setting.
 
 The frame-time series includes this delay. The input probe's CPU interval
 starts after it, and its GPU interval ends at the command buffer's GPU end,
