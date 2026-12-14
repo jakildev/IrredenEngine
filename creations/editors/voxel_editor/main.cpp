@@ -78,6 +78,8 @@
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
+#include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
@@ -1002,7 +1004,6 @@ void stepLodTierPin(int delta) {
     setLodTierPin(static_cast<IRRender::LodLevel>(stepped));
 }
 
-
 // Whether @p part may enter DETACHED_REVOXELIZE: the resample rotates about
 // the set's local origin, so the set's box has to be centred on it.
 bool partCanRevoxelize(const EditorPart &part) {
@@ -1645,7 +1646,8 @@ void toggleRotationalSymmetry() {
 // is populated in initEntities once the widgets exist; the smallest hovered
 // hitbox wins so a control reads more specifically than the panel under it.
 constexpr ivec2 kHelpPanelPos{484, 112};
-constexpr ivec2 kHelpPanelSize{506, 58};
+constexpr ivec2 kHelpPanelSize{506, 78};
+constexpr std::array kWorkspaceLabels{"Sculpt", "Assemble", "Generate", "Animate", "All tools"};
 
 void logLayerState() {
     for (const auto &r : g_editor.layerManager_.layers()) {
@@ -3458,7 +3460,6 @@ constexpr vec3 kJointSpawnLocalOffset{10.0f, 0.0f, 0.0f};
 // sun-shadow / light volume coverage ends and markers read near-black).
 constexpr vec3 kJointRigOrigin{-12.0f, 16.0f, -4.0f};
 
-
 void disableJointAuthoringForLocalEdit() {
     g_editor.jointTool_.active_ = false;
 }
@@ -3852,7 +3853,6 @@ bool reapplyRecipe(
 // GIZMO_HOVER flags it from the entity-id readback and updateRecipeHandleDrag
 // runs the gesture.
 constexpr Color kRecipeHandleColor{235, 90, 200, 255};
-
 
 void setPartGizmoClearance(IREntity::EntityId part, float clearance) {
     IREntity::forEachComponent<C_GizmoHandle>([&](IREntity::EntityId, C_GizmoHandle &handle) {
@@ -5614,7 +5614,7 @@ void stopMotionPreview() {
     g_editor.motionPanel_.setVisible(false);
     g_editor.widgetHideReasons_.removeEverywhere(HideReason::MOTION_PREVIEW);
     g_editor.motionView_.restore();
-    IRPrefab::Widget::setButtonLabel(g_editor.motionButton_, "PREVIEW");
+    IRPrefab::Widget::setButtonLabel(g_editor.motionButton_, "Preview");
     g_editor.documentStatus_ = "Motion preview closed; authored poses unchanged.";
 }
 
@@ -5655,7 +5655,7 @@ void toggleMotionPreview() {
     g_editor.motionPanel_.update(0, false);
     // Clone world transforms become available after the next transform pipeline.
     g_editor.motionFocusDelay_ = 2;
-    IRPrefab::Widget::setButtonLabel(g_editor.motionButton_, "DONE PREVIEW");
+    IRPrefab::Widget::setButtonLabel(g_editor.motionButton_, "Done preview");
     g_editor.documentStatus_ = "AUTO SPIN PREVIEW: seek, play, reset; save keeps authored poses.";
 }
 
@@ -5922,7 +5922,7 @@ void updateWorkspaces() {
         );
         IRPrefab::Widget::setButtonLabel(
             g_editor.localEditButton_,
-            g_editor.localEdit_.active() ? "DONE EDIT" : "LOCAL EDIT"
+            g_editor.localEdit_.active() ? "Done edit" : "Local edit"
         );
     }
     if (g_editor.documentStatusLabel_ != IREntity::kNullEntity) {
@@ -5939,11 +5939,10 @@ void updateWorkspaces() {
     for (std::size_t i = 0; i < g_editor.workspaceButtons_.size(); ++i) {
         if (IRPrefab::Widget::wasClicked(g_editor.workspaceButtons_[i]))
             IRCommand::invokeAction(kWorkspaceActions[i].id_);
-        constexpr const char *labels[] = {"SCULPT", "ASSEMBLE", "GENERATE", "ANIMATE", "ALL TOOLS"};
         const bool selected = static_cast<std::size_t>(g_editor.workspace_) == i;
         IRPrefab::Widget::setButtonLabel(
             g_editor.workspaceButtons_[i],
-            selected ? "[" + std::string(labels[i]) + "]" : labels[i]
+            selected ? ">" + std::string(kWorkspaceLabels[i]) : kWorkspaceLabels[i]
         );
     }
     IREntity::forEachComponent<C_Widget>([](IREntity::EntityId id, C_Widget &widget) {
@@ -9093,6 +9092,7 @@ void initSystems() {
     // over the HELP panel background; reuses the batched GUI-text path.
     struct HelpRenderParams {
         C_TriangleCanvasTextures *canvas_ = nullptr;
+        IRPrefab::Text::TextSpec text_;
         std::vector<IRRender::GlyphDrawCommand> textCmds_;
     };
     auto dockRenderSystem = IRSystem::createSystem<C_GuiElement>(
@@ -9111,6 +9111,11 @@ void initSystems() {
         "EditorHelpRender",
         [](const C_GuiElement &) {},
         [hrp]() {
+            IRPrefab::Text::TextSpec helpText;
+            helpText.font_ = IRPrefab::Widget::defaultTheme().font_;
+            helpText.sizePx_ = 16;
+            helpText.wrapWidth_ = IRVoxelEditor::kHelpPanelSize.x - 16;
+            hrp->text_ = IRPrefab::Text::resolve(helpText);
             hrp->canvas_ =
                 &IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
         },
@@ -9142,14 +9147,13 @@ void initSystems() {
                 IRPlatform::kIsMacOS
                     ? "Swipe: orbit / pinch: zoom. Option+drag: pivot; +Shift: roll. "
                       "Space+drag: pan. Cmd+0: reset. Backtick: keys."
-                    : "Right-drag: orbit / wheel: zoom. Alt+drag: pivot; +Shift: roll. "
-                      "Space+drag: pan. Home: reset. Backtick: keys.",
-                "Select a part. Set its parent or LOD band. Preview radial/linear copies before "
-                "Apply.",
-                "Choose a shape or recipe. Set its parameters, then apply to the selected part.",
-                "Scrub frames or pose joints. Motion Preview plays component animation without "
-                "editing.",
-                "All tools: advanced layout. Use the workflow tabs for a focused workspace."
+                    : "Right drag to orbit. Scroll to zoom. Space + drag to pan.\n"
+                      "Home resets the view. Hold Alt for shortcuts. F1 opens help.",
+                "Select a part to set its parent or LOD range.\nPreview array copies before "
+                "applying them.",
+                "Choose a shape or recipe and adjust its settings.\nApply it to the selected part.",
+                "Scrub frames or pose joints.\nUse Preview to play motion without editing.",
+                "All tools are visible.\nChoose a workspace above to focus on one task."
             };
             const char *shown = help != nullptr
                                     ? help
@@ -9158,19 +9162,14 @@ void initSystems() {
                 shown =
                     IRPlatform::kIsMacOS
                         ? "Release Option to use a key. Unlabeled controls have no shortcut yet."
-                        : "Release Alt to use a key. Unlabeled controls have no shortcut yet.";
-            IRPrefab::GuiText::queueGuiText(
+                        : "Release Alt, then press the key shown above a control.";
+            IRPrefab::WidgetText::queue(
                 hrp->textCmds_,
-                shown,
-                IRVoxelEditor::kHelpPanelPos + ivec2(6, 22),
+                {.text_ = shown,
+                 .pos_ = IRVoxelEditor::kHelpPanelPos + ivec2(8, 22),
+                 .spec_ = &hrp->text_},
                 hrp->canvas_->size_,
-                Color{180, 200, 220, 255},
-                1,
-                IRComponents::TextAlignH::LEFT,
-                IRComponents::TextAlignV::TOP,
-                0,
-                0,
-                IRVoxelEditor::kHelpPanelSize.x - 12
+                Color{187, 211, 233, 255}
             );
             IRPrefab::GuiText::dispatchGuiText(hrp->textCmds_);
         }
@@ -10604,6 +10603,7 @@ void initSystems() {
             ),
             IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
+            IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
         }
     );
 
@@ -12022,12 +12022,20 @@ void initEntities() {
     IRRender::setGuiCanvasFullResolution();
     auto &theme = IRPrefab::Widget::defaultTheme();
     theme.borderThickness_ = 1;
-    theme.backgroundIdle_ = Color{36, 43, 53, 255};
-    theme.panelBackground_ = Color{23, 29, 37, 245};
-    theme.panelTitleBackground_ = Color{30, 38, 48, 255};
-    theme.borderIdle_ = Color{58, 70, 84, 255};
-    theme.borderFocused_ = Color{91, 201, 191, 255};
-    theme.listRowSelected_ = Color{45, 85, 91, 255};
+    theme.backgroundIdle_ = Color{36, 52, 69, 255};
+    theme.backgroundHover_ = Color{41, 85, 98, 255};
+    theme.backgroundPressed_ = Color{25, 101, 104, 255};
+    theme.panelBackground_ = Color{18, 25, 35, 248};
+    theme.panelTitleBackground_ = Color{32, 47, 62, 255};
+    theme.borderIdle_ = Color{69, 87, 105, 255};
+    theme.borderHover_ = Color{108, 218, 207, 255};
+    theme.borderFocused_ = theme.borderHover_;
+    theme.focusRing_ = theme.borderFocused_;
+    theme.textIdle_ = Color{231, 239, 247, 255};
+    theme.textDisabled_ = Color{148, 166, 185, 255};
+    theme.listRowSelected_ = Color{28, 94, 101, 255};
+    theme.listRowHover_ = theme.backgroundHover_;
+    const IRComponents::WidgetFont toolbarFont{theme.font_, 16};
 
     IRRender::setSunDirection(vec3(0.35f, 0.85f, -0.4f));
 
@@ -12347,14 +12355,15 @@ void initEntities() {
         IRVoxelEditor::g_editor.partSizePanel_,
         IRComponents::C_HitBox2DGui{IRVoxelEditor::kPartSizePanelSize}
     );
-    constexpr const char *axisLabels[] = {"LENGTH (X)", "WIDTH (Y)", "HEIGHT (Z)"};
+    constexpr const char *axisLabels[] = {"Length (X)", "Width (Y)", "Height (Z)"};
     for (int axis = 0; axis < IRVoxelEditor::kPartSizeAxisCount; ++axis) {
         const auto row = IRVoxelEditor::partSizeRowPos(axis);
         IRPrefab::Widget::makeLabel(
-            {IRVoxelEditor::kPartSizePanelPos.x + 8, row.y + 4},
+            {IRVoxelEditor::kPartSizePanelPos.x + 8, row.y + 1},
             axisLabels[axis],
-            {},
-            IRRender::TextSize::SMALL
+            Color{173, 203, 230, 255},
+            IRRender::TextSize::SMALL,
+            toolbarFont
         );
         IRVoxelEditor::g_editor.partDimensions_[axis].create(
             row,
@@ -12366,8 +12375,9 @@ void initEntities() {
     IRVoxelEditor::g_editor.createSizedPart_ = IRPrefab::Widget::makeButton(
         IRVoxelEditor::kPartSizeCreatePos,
         IRVoxelEditor::kPartSizeCreateSize,
-        "CREATE PART",
-        IRRender::TextSize::SMALL
+        "Create part",
+        IRRender::TextSize::SMALL,
+        toolbarFont
     );
     IRVoxelEditor::g_editor.partSizeReadout_ = IRPrefab::Widget::makeLabel(
         IRVoxelEditor::kPartSizeReadoutPos,
@@ -12540,7 +12550,7 @@ void initEntities() {
     g_editor.helpPanel_ = IRPrefab::Widget::makePanel(
         IRVoxelEditor::kHelpPanelPos,
         IRVoxelEditor::kHelpPanelSize,
-        "HELP"
+        "Quick help"
     );
     IRVoxelEditor::g_editor.helpEntries_ = {
         {g_editor.palettePanel_,
@@ -12604,15 +12614,21 @@ void initEntities() {
     // Fill-mode status label. Updated each frame
     // by placeEraseSystem to show the active mode (BOX / LINE / FACE) and which
     // symmetry axes are active so the user can see modifier state at a glance.
-    IRVoxelEditor::g_editor.fillModeLabel_ =
-        IRPrefab::Widget::makeLabel(ivec2(642, 36), "BOX", {}, IRRender::TextSize::SMALL);
+    IRVoxelEditor::g_editor.fillModeLabel_ = IRPrefab::Widget::makeLabel(
+        ivec2(650, 34),
+        "Box",
+        theme.borderFocused_,
+        IRRender::TextSize::SMALL,
+        toolbarFont
+    );
     for (std::size_t i = 0; i < IRVoxelEditor::kSculptButtons.size(); ++i) {
         const auto &tool = IRVoxelEditor::kSculptButtons[i];
         const auto button = IRPrefab::Widget::makeButton(
             IRVoxelEditor::sculptButtonPos(static_cast<int>(i)),
             IRVoxelEditor::sculptButtonSize(static_cast<int>(i)),
             tool.label_,
-            IRRender::TextSize::SMALL
+            IRRender::TextSize::SMALL,
+            i == 3 ? IRComponents::WidgetFont{} : toolbarFont
         );
         IRVoxelEditor::g_editor.sculpt_.buttons_.push_back(button);
         IRVoxelEditor::g_editor.helpEntries_.push_back({button, tool.help_});
@@ -12626,51 +12642,63 @@ void initEntities() {
         IRVoxelEditor::DockSide::RIGHT,
         g_editor.shapesPanel_.widgets()
     );
-    constexpr const char *workspaceLabels[] =
-        {"SCULPT", "ASSEMBLE", "GENERATE", "ANIMATE", "ALL TOOLS"};
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < static_cast<int>(IRVoxelEditor::kWorkspaceLabels.size()); ++i) {
         g_editor.workspaceButtons_.push_back(
             IRPrefab::Widget::makeButton(
-                ivec2(4 + i * 84, 34),
-                ivec2(80, 18),
-                workspaceLabels[i],
-                IRRender::TextSize::SMALL
+                ivec2(4 + i * 84, 31),
+                ivec2(i == 4 ? 100 : 80, 23),
+                IRVoxelEditor::kWorkspaceLabels[i],
+                IRRender::TextSize::SMALL,
+                toolbarFont
             )
         );
     }
     g_editor.localEditButton_ = IRPrefab::Widget::makeButton(
         IRVoxelEditor::kLocalEditButtonPos,
         IRVoxelEditor::kLocalEditButtonSize,
-        "LOCAL EDIT",
-        IRRender::TextSize::SMALL
+        "Local edit",
+        IRRender::TextSize::SMALL,
+        toolbarFont
     );
     g_editor.motionButton_ = IRPrefab::Widget::makeButton(
         IRVoxelEditor::kMotionPreviewButtonPos,
         IRVoxelEditor::kMotionPreviewButtonSize,
-        "PREVIEW",
-        IRRender::TextSize::SMALL
+        "Preview",
+        IRRender::TextSize::SMALL,
+        toolbarFont
     );
     g_editor.motionPanel_.create();
     g_editor.focusButton_ = IRPrefab::Widget::makeButton(
         IRVoxelEditor::kFocusButtonPos,
         IRVoxelEditor::kFocusButtonSize,
-        "FOCUS",
-        IRRender::TextSize::SMALL
+        "Focus",
+        IRRender::TextSize::SMALL,
+        toolbarFont
     );
-    g_editor.resetViewButton_ =
-        IRPrefab::Widget::makeButton({964, 60}, {96, 18}, "RESET VIEW", IRRender::TextSize::SMALL);
+    g_editor.resetViewButton_ = IRPrefab::Widget::makeButton(
+        {964, 58},
+        {96, 24},
+        "Reset view",
+        IRRender::TextSize::SMALL,
+        toolbarFont
+    );
     g_editor.resetLayoutButton_ = IRPrefab::Widget::makeButton(
-        {1064, 60},
-        {104, 18},
-        "RESET LAYOUT",
-        IRRender::TextSize::SMALL
+        {1064, 58},
+        {108, 24},
+        "Reset layout",
+        IRRender::TextSize::SMALL,
+        toolbarFont
     );
     IRVoxelEditor::g_editor.helpEntries_.push_back(
         {g_editor.resetLayoutButton_, "Restore the default panel slots and save the layout."}
     );
     IRVoxelEditor::bindEditorActionWidgets();
-    g_editor.documentStatusLabel_ =
-        IRPrefab::Widget::makeLabel(ivec2(4, 88), "", {}, IRRender::TextSize::SMALL);
+    g_editor.documentStatusLabel_ = IRPrefab::Widget::makeLabel(
+        ivec2(4, 88),
+        "",
+        theme.borderFocused_,
+        IRRender::TextSize::SMALL
+    );
     if (g_editor.documentsEnabled_) {
         const bool fixture =
             IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::DOCUMENT_WORKFLOW;

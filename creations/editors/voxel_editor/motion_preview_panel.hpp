@@ -9,8 +9,8 @@
 
 namespace IRVoxelEditor {
 
-constexpr IRMath::ivec2 kMotionPreviewButtonPos{756, 60};
-constexpr IRMath::ivec2 kMotionPreviewButtonSize{100, 18};
+constexpr IRMath::ivec2 kMotionPreviewButtonPos{756, 58};
+constexpr IRMath::ivec2 kMotionPreviewButtonSize{100, 24};
 constexpr int kMotionPreviewLastTick = 600;
 constexpr float kMotionPreviewTicksPerSecond = 60.0f;
 

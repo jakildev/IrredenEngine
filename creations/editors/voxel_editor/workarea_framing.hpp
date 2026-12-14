@@ -11,8 +11,8 @@
 
 namespace IRVoxelEditor {
 
-constexpr IRMath::ivec2 kFocusButtonPos{862, 60};
-constexpr IRMath::ivec2 kFocusButtonSize{96, 18};
+constexpr IRMath::ivec2 kFocusButtonPos{862, 58};
+constexpr IRMath::ivec2 kFocusButtonSize{96, 24};
 constexpr float kWorkareaTop = 106.0f;
 constexpr float kWorkareaGutter = 12.0f;
 constexpr float kWorkareaFitFraction = 0.85f;
