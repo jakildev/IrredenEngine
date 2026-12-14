@@ -132,7 +132,22 @@ inline IREntity::EntityId rowEntity(const IREntity::ArchetypeNode *node, int row
     return node->entities_[row] & IREntity::IR_ENTITY_ID_BITS;
 }
 
-/// Takes a destroyed static collider's entries out at once. Hooks do not
+/// The first-sight filing of `entity` by the last build, or null.
+inline const Spatial::ColliderGridRemoval *
+firstSightOf(const IRComponents::C_ColliderIndex &index, IREntity::EntityId entity) {
+    const auto found = std::lower_bound(
+        index.firstSight_.begin(),
+        index.firstSight_.end(),
+        entity,
+        [](const Spatial::ColliderGridRemoval &filed, IREntity::EntityId id) {
+            return filed.id_ < id;
+        }
+    );
+    return found != index.firstSight_.end() && found->id_ == entity ? &*found : nullptr;
+}
+
+/// Takes a destroyed static collider's entries out at once, including one
+/// filed by a build whose membership attach has not flushed yet. Hooks do not
 /// fire during `destroyAllEntities`, where the index dies with the world.
 inline void ensureDestroyHook(IRComponents::C_ColliderIndex &index) {
     if (index.destroyHook_ != IREntity::kInvalidPreDestroyHookId) {
@@ -140,20 +155,23 @@ inline void ensureDestroyHook(IRComponents::C_ColliderIndex &index) {
     }
     index.destroyHook_ =
         IREntity::getEntityManager().registerPreDestroyHook([](IREntity::EntityId destroyed) {
-            const auto indexed =
-                IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(destroyed);
-            if (!indexed) {
-                return;
-            }
             IRComponents::C_ColliderIndex *live =
                 IREntity::singletonOrNull<IRComponents::C_ColliderIndex>();
             if (live == nullptr) {
                 return;
             }
-            const Spatial::ColliderGridRemoval removal{
-                destroyed,
-                Spatial::ColliderBox{indexed.value()->filedMin_, indexed.value()->filedMax_}
-            };
+            const IREntity::EntityId id = destroyed & IREntity::IR_ENTITY_ID_BITS;
+            const auto indexed =
+                IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(destroyed);
+            Spatial::ColliderGridRemoval removal{id, {}};
+            if (indexed) {
+                removal.box_ =
+                    Spatial::ColliderBox{indexed.value()->filedMin_, indexed.value()->filedMax_};
+            } else if (const Spatial::ColliderGridRemoval *filed = firstSightOf(*live, id)) {
+                removal = *filed;
+            } else {
+                return;
+            }
             live->grid_.removeStatics(std::span<const Spatial::ColliderGridRemoval>(&removal, 1));
         });
 }
@@ -240,6 +258,7 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                 record(entity, worldBox(transforms[row], colliders[row]), layers[row], flags);
             if (indexed == nullptr) {
                 index.adopted_.push_back(current);
+                index.firstSight_.push_back(Spatial::ColliderGridRemoval{entity, current.box_});
                 memberships.push_back(membershipOf(current));
                 continue;
             }
@@ -400,8 +419,16 @@ inline BuildCounts build() {
     counts.built_ = true;
     index.removals_.clear();
     index.adopted_.clear();
+    index.firstSight_.clear();
     counts.rows_ += detail::evict(index);
     counts.rows_ += detail::adopt(index);
+    std::sort(
+        index.firstSight_.begin(),
+        index.firstSight_.end(),
+        [](const Spatial::ColliderGridRemoval &a, const Spatial::ColliderGridRemoval &b) {
+            return a.id_ < b.id_;
+        }
+    );
     index.grid_.removeStatics(index.removals_);
     for (const Spatial::ColliderRecord &adopted : index.adopted_) {
         index.grid_.insertStatic(adopted);

@@ -186,6 +186,34 @@ TEST_F(ColliderIndexTest, DestroyRemovesTheEntryAtOnce) {
     EXPECT_EQ(staticEntries(), 0u);
 }
 
+// A consumer's lazy build files a first-seen static at once, but its
+// membership waits for the structural flush; a destroy in between must still
+// take the entry out.
+TEST_F(ColliderIndexTest, DestroyBeforeTheMembershipFlushRemovesTheEntry) {
+    const EntityId eager = makeStatic(kStart);
+    const EntityId marked = makeStatic(kStart + vec3(8.0f));
+    const EntityId kept = makeStatic(kStart + vec3(16.0f));
+    m_systemManager.executeSystem(m_propagate);
+    ASSERT_TRUE(ColliderIndex::build().built_);
+    ASSERT_EQ(staticEntries(), 3u);
+    ASSERT_FALSE(IREntity::getComponentOptional<C_ColliderIndexed>(eager).has_value());
+
+    IREntity::getEntityManager().destroyEntity(eager);
+    IREntity::destroyEntity(marked);
+    IREntity::getEntityManager().destroyMarkedEntities();
+    IREntity::flushStructuralChanges();
+
+    EXPECT_EQ(staticEntries(), 1u);
+    for (const ColliderHit &hit : collidersIn(vec3(-64.0f), vec3(64.0f))) {
+        EXPECT_NE(hit.record_.id_, eager);
+        EXPECT_NE(hit.record_.id_, marked);
+    }
+    EXPECT_TRUE(IREntity::getComponentOptional<C_ColliderIndexed>(kept).has_value());
+
+    frame();
+    EXPECT_EQ(staticEntries(), 1u);
+}
+
 TEST_F(ColliderIndexTest, ResettleFilesTheColliderAgainFromItsNewBox) {
     const EntityId collider = makeStatic(kStart);
     settle(collider);

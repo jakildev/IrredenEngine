@@ -44,6 +44,10 @@ struct C_ColliderIndex {
     std::uint64_t tick_ = kNeverBuilt;
     std::uint64_t previousTick_ = kNeverBuilt;
     IREntity::PreDestroyHookId destroyHook_ = IREntity::kInvalidPreDestroyHookId;
+    // The statics the last build filed for the first time, sorted by id. Their
+    // memberships attach at the next structural flush, so until then this is
+    // the destroy hook's only record of the boxes they were filed under.
+    std::vector<IRPrefab::Spatial::ColliderGridRemoval> firstSight_;
 
     // Build scratch, kept for its capacity.
     std::vector<IRPrefab::Spatial::ColliderGridRemoval> removals_;
