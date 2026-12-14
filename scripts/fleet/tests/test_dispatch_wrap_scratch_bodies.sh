@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Tests for fleet-dispatch-wrap's pre-launch removal of the gitignored
-# per-iteration scratch bodies (.review-body.md and its siblings).
+# per-iteration scratch files (.review-body.md and its siblings, the
+# .issue-<N>.json the commit flow writes, and the comment drafts and diffs
+# agents leave beside them).
 #
 # A fresh dispatcher launch into a pool worktree — any runtime, any role,
 # with or without a target — starts with none of them; a resume, and a direct
@@ -13,6 +15,9 @@ SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
 WRAP="$SCRIPT_DIR/fleet-dispatch-wrap"
 [[ -x "$WRAP" ]] || { echo "test setup: $WRAP not found"; exit 1; }
+# Resolved before the PATH stub shadows it: T6 asks the real git.
+REAL_GIT=$(command -v git)
+REPO_ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 
 # Hermeticity: a planning-assigned dispatch exports these into every child
 # shell; the wrap only ever sets them from its own argv, never clears them.
@@ -61,7 +66,9 @@ SIDECAR="$FLEET_SESSIONS_DIR/pool-4.session.json"
 RECORD="$FLEET_STATE_DIR/dispatch/pane-4.json"
 mkdir -p "$FLEET_STATE_DIR/dispatch"
 
-BODIES=(.review-body.md .review-body-3421.md .pr-body.md .merger-body.md .coding-improvement-body.md)
+BODIES=(.review-body.md .review-body-3421.md .pr-body.md .merger-body.md .coding-improvement-body.md
+  .issue-3421.json .pr3421.diff .feedback-comment-3421.md .followup-3421.md
+  .overlap-comment.md .overlap-3421.md .pr-comment.md .plan-body.md)
 
 seed_bodies() {
   local f
@@ -101,7 +108,7 @@ echo "T1: fresh targetless claude worker launch removes every scratch body, keep
 rm -f "$SIDECAR"; seed_bodies
 out=$(launch sonnet high worker "" live)
 [[ "$out" == resumed=0* ]] && ok "T1: fresh launch decision" || bad "T1: launch decision: $out"
-bodies_absent && ok "T1: all five scratch bodies removed" || bad "T1: a scratch body survived: $(ls -A "$WT" | tr '\n' ' ')"
+bodies_absent && ok "T1: every scratch file removed" || bad "T1: a scratch body survived: $(ls -A "$WT" | tr '\n' ' ')"
 [[ -f "$WT/notes.txt" ]] && ok "T1: unrelated untracked file kept" || bad "T1: notes.txt removed"
 
 echo "T2: fresh target-bound codex reviewer launch removes them too"
@@ -133,5 +140,13 @@ for target in "" "target=review:engine:3421"; do
   [[ "$out" == resumed=0* ]] && ok "T5 (${target:-targetless}): fresh launch decision" || bad "T5: launch decision: $out"
   bodies_present && ok "T5 (${target:-targetless}): scratch bodies untouched" || bad "T5 (${target:-targetless}): a scratch body was removed"
 done
+
+echo "T6: every scratch file the wrap removes is gitignored, so a kept one never dirties the tree"
+for f in "${BODIES[@]}"; do
+  "$REAL_GIT" -C "$REPO_ROOT" check-ignore -q --no-index "$f" \
+    && ok "T6: $f is ignored" || bad "T6: $f is not in .gitignore"
+done
+"$REAL_GIT" -C "$REPO_ROOT" check-ignore -q --no-index notes.txt \
+  && bad "T6: control file notes.txt reads as ignored" || ok "T6: control file notes.txt is not ignored"
 
 summarize "fleet-dispatch-wrap scratch-body cleanup"
