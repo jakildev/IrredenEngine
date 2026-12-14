@@ -146,7 +146,7 @@ int main(){
 @unittest.skipUnless(COMPILER, "C++ host compiler required")
 class SourceFaceOrderTest(unittest.TestCase):
     def test_shared_allocation_emission_sort_and_reader(self):
-        types = (ROOT / "engine/render/include/irreden/render/ir_render_types.hpp").read_text()
+        types = (ROOT / "engine/render/include/irreden/render/gpu_frame_data.hpp").read_text()
         self.assertRegex(types, r"constexpr std::uint32_t kFaceSortRecordWords = 4;")
         system_path = ROOT / "engine/prefabs/irreden/render/systems/system_voxel_to_trixel.hpp"
         system = system_path.read_text()

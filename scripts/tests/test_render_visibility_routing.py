@@ -12,7 +12,7 @@ from shader_contract_helpers import extract_block
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = shutil.which("c++")
 SOURCE = ROOT / "engine/prefabs/irreden/render/systems/system_trixel_to_framebuffer.hpp"
-RENDER_TYPES = ROOT / "engine/render/include/irreden/render/ir_render_types.hpp"
+RENDER_TYPES = ROOT / "engine/render/include/irreden/render/gpu_frame_data.hpp"
 
 
 PREAMBLE = r"""
