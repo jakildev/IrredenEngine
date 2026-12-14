@@ -45,7 +45,7 @@ working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realti
   mapping to `POSITION_ONLY`; `--base-subdivisions` below 1 is ignored; a target setter after
   `init` wins).
 - **`--auto-profile [N]`** (bare = 300, `.autoProfileFrames()`,
-  `.wasProvidedBare("--auto-profile")` distinguishes the bare form):
+  `.autoProfileBare()` distinguishes the bare form):
   `IREngine::gameLoop()` enables frame timing and closes after N render frames,
   which writes `save_files/profile_report.txt`. A creation can hold that count
   with `IREngine::holdAutoProfileWindow()` and start it from the current frame

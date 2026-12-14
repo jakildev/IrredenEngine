@@ -2228,7 +2228,6 @@ void registerArgs() {
         "Focused capture: <n> identical-camera shots <settle> frames apart (self-spin phase sweep)",
         2
     );
-    args.flag("--auto-profile", "CPU and GPU timing; write save_files/profile_report.txt on exit");
     args.integer("--profile-frames", "Profile N frames and exit without captures", 0);
     args.flag(
         "--no-stage-timing",
@@ -2346,7 +2345,7 @@ void applyArgs() {
     }
     g_state.settings_.profileFrames_ = args.getInt("--profile-frames");
     g_state.settings_.autoProfile_ =
-        args.getFlag("--auto-profile") || g_state.settings_.profileFrames_ > 0;
+        args.autoProfileFrames() > 0 || g_state.settings_.profileFrames_ > 0;
     if (args.wasProvided("--debug-overlay")) {
         g_state.settings_.debugOverlay_ =
             IRRender::debugOverlayModeFromString(args.getEnum("--debug-overlay").c_str());
@@ -2519,6 +2518,11 @@ int main(int argc, char **argv) {
     if (g_state.settings_.autoProfile_) {
         IREngine::enableFrameTiming(true);
         IRRender::gpuStageTiming().enabled_ = !IREngine::args().getFlag("--no-stage-timing");
+    }
+    // A bare --auto-profile is a timing switch on this target: --profile-frames,
+    // a capture or the user closes the run, not the engine's 300-frame window.
+    if (IREngine::args().autoProfileBare()) {
+        IREngine::holdAutoProfileWindow();
     }
 
     initSystems();

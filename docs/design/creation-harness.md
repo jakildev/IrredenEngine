@@ -262,6 +262,7 @@ void insertAfter(std::list<SystemId> &, SystemName anchor, SystemId);
 void IREngine::holdAutoProfileWindow();
 void IREngine::restartAutoProfileWindow();
 bool IRArgs::Parser::wasProvidedBare(const char *name) const;
+bool IRArgs::Parser::autoProfileBare() const;
 ```
 
 | Decision | Reason |
