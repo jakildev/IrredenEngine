@@ -12,6 +12,7 @@ add_executable(IrredenEngineTest
   asset/name_table_test.cpp
   asset/rig_format_test.cpp
   asset/sprite_sheet_test.cpp
+  asset/voxel_animation_frames_test.cpp
   asset/voxel_set_dense_test.cpp
   asset/voxel_set_hybrid_test.cpp
   asset/voxel_set_rle_test.cpp

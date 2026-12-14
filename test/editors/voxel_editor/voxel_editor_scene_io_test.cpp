@@ -252,6 +252,33 @@ TEST_F(VoxelEditorSceneIO, MissingOrDifferentSizedLaterFrameReturnsNoPartialDocu
     EXPECT_TRUE(result.frameSnapshots_.empty());
 }
 
+TEST_F(VoxelEditorSceneIO, ShorterResaveAtNewGridSizeIgnoresTheStaleFrame) {
+    m_animation.frames_.resize(3);
+    m_frames.push_back({IRComponents::C_Voxel{IRMath::Color{90, 90, 90, 255}}});
+    ASSERT_TRUE(save().ok_);
+    m_animation.frames_.resize(2);
+    m_frames = {
+        std::vector<IRComponents::C_Voxel>(2, IRComponents::C_Voxel{IRMath::Color{1, 2, 3, 255}}),
+        std::vector<IRComponents::C_Voxel>(2, IRComponents::C_Voxel{IRMath::Color{4, 5, 6, 255}})
+    };
+    ASSERT_TRUE(saveEditorScene(
+                    m_directory.string(),
+                    "named",
+                    m_frames,
+                    {2, 1, 1},
+                    m_layers,
+                    m_animation,
+                    m_symmetry
+    )
+                    .ok_);
+    ASSERT_TRUE(std::filesystem::exists(frame(2)));
+    const auto result = load();
+    ASSERT_TRUE(result.ok_) << result.errorMsg_;
+    EXPECT_EQ(result.gridSize_, IRMath::ivec3(2, 1, 1));
+    ASSERT_EQ(result.frameSnapshots_.size(), 2u);
+    EXPECT_EQ(result.frameSnapshots_[1][0].color_.red_, 4);
+}
+
 TEST_F(VoxelEditorSceneIO, MissingMetadataLoadsRawVoxelsWithDefaultLayer) {
     IRAsset::DenseVoxelSet raw;
     raw.boundsMax_ = {1, 1, 1};
