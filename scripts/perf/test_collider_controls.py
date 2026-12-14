@@ -29,7 +29,7 @@ CONTROL_LINE = (
 )
 OVER_CAP_LINE = (
     "SCALE_STRESS colliders=100000 movers=10000 touching=2000 resting=0 hash=4febd4b00142a880 "
-    "CollisionNotePlatform.rows=100000 CollisionNotePlatform.pairs=9999900000 "
+    "CollisionNotePlatform.rows=202000 CollisionNotePlatform.pairs=9999900000 "
     "over_cap ms=17416.7"
 )
 

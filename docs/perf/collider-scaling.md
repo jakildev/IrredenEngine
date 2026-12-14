@@ -11,10 +11,10 @@ from that host.
 | | |
 |---|---|
 | Host | `darwin-arm64-m4-max-m4-max` (`ir-host-probe --slug`): Apple M4 Max, 14 hardware threads, 10 performance cores, AC power |
-| Build | Release (`build-release`), one binary for every run (`binary_sha256` `abf094c8…22cc2`) |
-| Source | master `be5ce5404` plus this slice's counters and scale scene. The binary was built from this slice's first commit `60f571d17`. The tree's later changes are scripts, docs and formatting |
+| Build | Release (`build-release`). One binary for every response cell (`binary_sha256` `abf094c8…22cc2`) and one for every event-scan cell (`a138c3f1…987a8`) |
+| Source | master `be5ce5404` plus this slice's counters and scale scene. The response cells' binary was built from `60f571d17` and the event-scan cells' from `5b0bb4af2`, which adds `endTick`'s rows to the event scan's `rows` counter. The response's source is the same in both |
 | Scans read | The contact-buffer event scan (`b9f211c89` and later) and the response's per-body solid scan |
-| Command | `python3 scripts/perf/collider_controls.py --release --output <dir>` (subset `table`), then `--subset supported` |
+| Command | `python3 scripts/perf/collider_controls.py --release --output <dir>` (subset `table`), then `--subset supported`; the event-scan cells of both subsets as one `--cell` list |
 | Runs | 5 per cell, one run per cell per round, forward on odd rounds and reverse on even. Each run is `--auto-profile 600` under its own guarded benchmark quiet window (`QUIET=guarded`); a breached or refused window is set aside and rerun |
 
 ## The scene
@@ -55,7 +55,7 @@ updates takes longer than 250 ms, the line is printed then with
 **Counters.** Both are held on the system and reset in its `beginTick`.
 
 - The event scan:
-  - `rows` is each listener row walked as the near side of the scan. Its `endTick` revisits only those rows.
+  - `rows` counts a row once per hook that touches it: each listener row walked as the near side of the scan, each listener whose event `endTick` writes, and each listener row `endTick` walks to refresh its previous translation. That is 2L plus the touching listeners.
   - `pairs` is each far row visited for a near row, including those the lower-id rule then drops: L(L-1) for L listeners.
 - The response:
   - `rows` is each row its `beginTick` snapshot reads, plus each body.
@@ -76,12 +76,12 @@ largest single dispatch in any run. Every measured cell ran 600 calls.
 | response-n100000-m10000-static-wauto | CollisionResponse | 67.644 | 65.971–69.387 | 69.120 | 83.55 |
 | response-n100000-m10000-dynamic-wauto | CollisionResponse | 69.184 | 66.171–73.445 | 72.002 | 90.57 |
 | response-n300000-m10000-static-wauto | CollisionResponse | 228.168 | 222.888–235.444 | 233.149 | 275.58 |
-| events-all-n1000-m1000-dynamic-w0 | CollisionNotePlatform | 2.635 | 2.406–2.733 | 2.761 | 3.56 |
-| events-all-n1000-m1000-dynamic-wauto | CollisionNotePlatform | 2.666 | 2.553–2.800 | 2.763 | 3.50 |
-| events-movers-n100000-m10000-static-w0 | CollisionNotePlatform | 178.653 | 178.365–178.763 | 178.810 | 188.22 |
-| events-movers-n100000-m10000-static-wauto | CollisionNotePlatform | 178.933 | 178.392–179.946 | 179.508 | 190.13 |
-| events-movers-n300000-m10000-static-w0 | CollisionNotePlatform | 178.521 | 178.399–178.651 | 178.617 | 186.36 |
-| events-movers-n300000-m10000-static-wauto | CollisionNotePlatform | 178.523 | 178.272–178.796 | 178.729 | 186.25 |
+| events-all-n1000-m1000-dynamic-w0 | CollisionNotePlatform | 2.569 | 2.155–2.977 | 2.922 | 3.54 |
+| events-all-n1000-m1000-dynamic-wauto | CollisionNotePlatform | 2.458 | 2.104–2.878 | 2.763 | 3.22 |
+| events-movers-n100000-m10000-static-w0 | CollisionNotePlatform | 179.153 | 178.543–180.190 | 179.762 | 186.76 |
+| events-movers-n100000-m10000-static-wauto | CollisionNotePlatform | 178.865 | 178.635–179.082 | 179.044 | 187.48 |
+| events-movers-n300000-m10000-static-w0 | CollisionNotePlatform | 178.861 | 178.456–179.893 | 179.418 | 185.05 |
+| events-movers-n300000-m10000-static-wauto | CollisionNotePlatform | 178.503 | 178.290–178.830 | 178.714 | 191.95 |
 
 Over the cap. Each of these ran once: the marker closes the run after its
 first update.
@@ -91,19 +91,21 @@ first update.
 | response-n100000-m10000-static-w0 | 500.9 | `rows=100000 pairs=900000000` |
 | response-n100000-m10000-dynamic-w0 | 510.6 | `rows=100000 pairs=900000000` |
 | response-n300000-m10000-static-w0 | 1597.0 | `rows=300000 pairs=2900000000` |
-| events-all-n100000-m10000-static-w0 | 17073.4 | `rows=100000 pairs=9999900000` |
-| events-all-n100000-m10000-static-wauto | 17220.3 | `rows=100000 pairs=9999900000` |
+| events-all-n100000-m10000-static-w0 | 17104.5 | `rows=202000 pairs=9999900000` |
+| events-all-n100000-m10000-static-wauto | 17118.0 | `rows=202000 pairs=9999900000` |
 
 `events-all` at 10,000 colliders scans the same L(L-1) pairs as
 `events-movers` at 100,000 with a tenth moving, so the table times only the
 second.
 
 [`collider-scaling/table.md`](collider-scaling/table.md) is the script's full
-output for the `table` subset. It holds every system row
+output for the `table` subset's response cells. It holds every system row
 (`Velocity3D`, `PropagateTransform`, `DispatchLuaOverlap`), each cell's
 `SCALE_STRESS` lines and the derived readings.
 [`collider-scaling/supported.md`](collider-scaling/supported.md) is the same
-for the `supported` subset.
+for the `supported` subset's response cells.
+[`collider-scaling/events.md`](collider-scaling/events.md) is the output for
+the event-scan cells of both subsets.
 
 ## Readings on master
 
@@ -113,8 +115,8 @@ These fill the design's "Reading on master" column.
 |---|---|---|
 | S of at least 5 | `CollisionResponse` `Avg(ms)` w0 over wauto at rule 1's control cell (`response-n10000-m1000-dynamic`) | **1.34** (5.190 / 3.867) |
 | | The same at rule 1's cell (`response-n100000-m10000-static`). w0 is over the cap, so this is its first update against wauto's mean | about 7.4 (500.9 / 67.644), one first-update reading |
-| | `Velocity3D` w0 over wauto, which bounds the ratio from above only | 0.18 to 0.82: a parallel `Velocity3D` is slower than a serial one in every measured cell |
-| A row can be touched inside p | `Velocity3D` `Avg(ms)` over its `Entities` / `Calls` | 1.60 to 3.64 ns a row at 10,000 rows (w0) and 0.92 ns at 100,000 (wauto). At 1,000 rows the fixed dispatch cost dominates: 5.2 ns (w0), 28.8 ns (wauto) |
+| | `Velocity3D` w0 over wauto, which bounds the ratio from above only | 0.20 to 0.82: a parallel `Velocity3D` is slower than a serial one in every measured cell |
+| A row can be touched inside p | `Velocity3D` `Avg(ms)` over its `Entities` / `Calls` | 1.62 to 3.64 ns a row at 10,000 rows (w0) and 0.92 ns at 100,000 (wauto). At 1,000 rows the fixed dispatch cost dominates: 5.4 ns (w0), 27.0 ns (wauto) |
 | Static rows cost nothing | With non-movers declared, `Velocity3D` `Entities` / `Calls` | 10,000.0 for 10,000 movers, at 100,000 and at 300,000 colliders, in both modes |
 | | `PropagateTransform` `Entities` / `Calls` | 11,029.1 at 100,000 and 18,928.4 at 300,000. The settling rounds account for the excess over the movers |
 
@@ -129,9 +131,9 @@ into 20 chunks.
 |---|---|---|
 | 1 (positive control) | `response-n10000-m1000-dynamic` | **Fails, as required**: `CollisionResponse.rows=10000` for 1,000 movers, `pairs=9000000` against a placeholder bound of 64,000 |
 | 1 | `response-n100000-m10000-static` | Fails: `rows=100000`, `pairs=900000000` for 10,000 movers |
-| 1 | `events-movers-n100000-m10000-static` | Fails: `pairs=99990000`. `rows=10000` is within the bound, because master's scan never sees a non-listener |
-| 2 (soft) | `response-n100000-m10000-static`, wauto | Upper bound **69.120 ms**, over the 1.0 ms soft target. The event scan's is 179.508 ms at `events-movers-n100000-m10000-static`. The supported counts are below |
-| 3 | `response-n300000-m10000-static`, wauto | 233.149 ms against rule 2's 69.120 ms: 3.37 times, which grows with the static count. The event scan reads 178.729 ms against 179.508 ms (1.00 times), for the same reason as rule 1's row count |
+| 1 | `events-movers-n100000-m10000-static` | Fails: `rows=22000` against a bound of 12,000, because `endTick` walks every listener again, and `pairs=99990000`. Master's scan never sees a non-listener, so the static colliders add no rows |
+| 2 (soft) | `response-n100000-m10000-static`, wauto | Upper bound **69.120 ms**, over the 1.0 ms soft target. The event scan's is 179.044 ms at `events-movers-n100000-m10000-static`. The supported counts are below |
+| 3 | `response-n300000-m10000-static`, wauto | 233.149 ms against rule 2's 69.120 ms: 3.37 times, which grows with the static count. The event scan reads 178.714 ms against 179.044 ms (1.00 times), for the same reason as rule 1's row count |
 | 4 | `events-all-n1000-m1000-dynamic`, wauto | Upper bound 2.763 ms. The response half of rule 4 is the `--response-stress` scene (2,000 bodies on 40 solids), which this table does not time |
 | 5 | every cell | Every pair of lines that can be compared is identical at w0 and wauto (`events-all-n100000-m10000-static` at its first update). The three response pairs above 10,000 colliders cannot be compared: w0 goes over the cap at tick 1 while wauto prints at tick 100 |
 
@@ -143,8 +145,8 @@ with non-movers declared static. The bound is the wauto upper bound.
 
 | Cell | System | Upper bound ms | Under 1.0 ms |
 |---|---|---:|---|
-| `events-movers-n10000-m100-static` | `CollisionNotePlatform` | 0.112 | yes |
-| `events-movers-n100000-m1000-static` | `CollisionNotePlatform` | 2.861 | no |
+| `events-movers-n10000-m100-static` | `CollisionNotePlatform` | 0.111 | yes |
+| `events-movers-n100000-m1000-static` | `CollisionNotePlatform` | 2.899 | no |
 | `response-n10000-m100-static` | `CollisionResponse` | 1.817 | no |
 | `response-n100000-m1000-static` | `CollisionResponse` | 36.085 | no |
 | `response-n100000-m0-static` | `CollisionResponse` | 1.233 | no |
