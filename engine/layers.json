@@ -9,4 +9,5 @@
   {"module": "glue", "contains": "kHasLuaBinding", "globs": ["engine/prefabs/irreden/*/components/component_*_lua.hpp"]},
   {"module": "glue", "contains": "SaveSerialize", "globs": ["engine/prefabs/irreden/*/save_serializers_*.hpp", "engine/prefabs/irreden/voxel/voxel_set_serialize.hpp"]},
   {"module": "glue", "globs": ["engine/prefabs/irreden/render/lua_sprite_namespace.hpp"]},
-  {"module": "engine/world:chunks", "globs": ["engine/world/**/chunk_*", "engine/world/**/field_chunk_persistence.*"]}]}
+  {"module": "engine/world:chunks", "globs": ["engine/world/**/chunk_*", "engine/world/**/field_chunk_persistence.*"]},
+  {"module": "engine/tools", "globs": ["engine/render/tools/*"]}]}
