@@ -157,10 +157,11 @@ inline vec3 contactNormal(int axis, int sign) {
 //
 // `rows_` and `pairs_` count one dispatch's work, read after it through
 // getSystemParams (docs/design/collision-broad-phase.md, "The measurement
-// slice"). `rows_` is each collider row walked as the near side of the scan;
-// endTick revisits only those rows. `pairs_` is each far row the scan visits
-// for a near row, including those the lower-id rule then drops: L(L-1) for L
-// colliders.
+// slice"). `rows_` counts a row once per hook visit: each collider row
+// walked as the near side of the scan, each listener whose event endTick
+// writes, and each collider row endTick walks to refresh its previous
+// translation. `pairs_` is each far row the scan visits for a near row,
+// including those the lower-id rule then drops: L(L-1) for L colliders.
 template <> struct System<COLLISION_NOTE_PLATFORM> {
     C_ContactBuffer *buffer_ = nullptr;
     std::uint64_t rows_ = 0;
@@ -321,6 +322,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             event.tick_ = buffer_->tick_;
             event.time_ = records[first].time_;
             first = end;
+            ++rows_;
         }
 
         auto colliderNodes = IREntity::queryArchetypeNodesSimple(
@@ -333,6 +335,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         for (auto *node : colliderNodes) {
             auto &transforms = IREntity::getComponentData<C_WorldTransform>(node);
             auto &events = IREntity::getComponentData<C_ContactEvent>(node);
+            rows_ += static_cast<std::uint64_t>(node->length_);
             for (int i = 0; i < node->length_; ++i) {
                 events[i].previousTranslation_ = transforms[i].translation_;
                 events[i].hasPreviousTranslation_ = true;
