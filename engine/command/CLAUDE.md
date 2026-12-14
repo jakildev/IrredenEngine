@@ -73,12 +73,10 @@ Lua parity is `IRCommand.{Suite, suiteDefaults, registerSuite}` —
 
 ## `CommandManager`
 
-Owns three registries: button commands, MIDI note commands keyed by
-`(device, note)`, and MIDI CC commands keyed by `(device, cc)`. It does not
-poll — the input systems look up matching commands each tick and invoke them.
+Owns the button-command registry and dispatches it once per input update.
 
 - `setKeyboardCaptured(true)` suppresses every keyboard row; `setCapturedButtons`
-  suppresses only named keys. Mouse rows, MIDI, and direct
+  suppresses only named keys. Mouse rows and direct
   `fireUserCommand` / `fire` calls remain live. A bare pair admitted before
   capture may dispatch only its `RELEASED` row while captured, so its state is
   balanced; a pair pressed during capture is never admitted.
@@ -105,7 +103,6 @@ declaration in `command/command_manager.hpp`):
   whether some exact type/trigger/button row accepts that held mask.
 - Data, not policy: `createCommand` still appends unconditionally; collision
   policy is the caller's.
-- MIDI note/CC bindings live in their own per-device maps and report false.
 - O(bindings) — a registration-time query, not a per-tick call.
 - **The query is type-exact; the dispatcher is not.** `isButtonBound` matches
   on `getType()`, but `executeUserKeyboardCommandsAll` never consults it, so

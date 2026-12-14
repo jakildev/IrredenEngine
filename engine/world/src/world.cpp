@@ -703,8 +703,6 @@ void World::update() {
 
     m_inputManager.advanceInputState(IRTime::Events::UPDATE);
     m_commandManager.executeUserKeyboardCommandsAll();
-    m_commandManager.executeDeviceMidiCCCommandsAll();
-    m_commandManager.executeDeviceMidiNoteCommandsAll();
     m_systemManager.executePipeline(IRTime::Events::UPDATE);
     IRPrefab::Static::drain();
     IRPrefab::Static::audit();

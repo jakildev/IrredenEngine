@@ -2,7 +2,6 @@
 #define COMMAND_MANAGER_H
 
 #include <irreden/ir_input.hpp>
-#include <irreden/ir_audio.hpp>
 
 #include <irreden/command/action_registry.hpp>
 #include <irreden/command/command.hpp>
@@ -22,7 +21,6 @@
 #include <vector>
 
 using namespace IRInput;
-using namespace IRAudio;
 
 namespace IRCommand {
 
@@ -190,12 +188,6 @@ class CommandManager {
     /// type check stays because it is the contract a `GAMEPAD` dispatch loop
     /// would need; the missing filter is on the dispatcher's side.
     ///
-    /// MIDI note/CC bindings are registered through `registerMidiNoteCommand`
-    /// / `registerMidiCCCommand` into their own per-device maps, never into
-    /// `m_userCommands`, so `MIDI_NOTE` / `MIDI_CC` report false. That holds
-    /// by *population*, not by construction — `createCommand(MIDI_NOTE, …)`
-    /// would land a button row like any other — but nothing makes one.
-    ///
     /// Cost: O(bindings) linear scan — an init/registration-time guard query,
     /// not a per-tick call.
     bool isButtonBound(InputTypes inputType, ButtonStatuses triggerStatus, int button) const;
@@ -220,43 +212,13 @@ class CommandManager {
         return m_registrationGeneration;
     }
 
-    template <typename Function, typename... Args>
-    int
-    registerMidiNoteCommand(int device, InputTypes InputType, Function command, Args... fixedArgs) {
-        if (!m_midiCCDeviceCommands.contains(device)) {
-            m_midiNoteDeviceCommands.emplace(
-                device,
-                std::vector<CommandStruct<COMMAND_MIDI_NOTE>>{}
-            );
-        }
-        m_midiNoteDeviceCommands[device].emplace_back(
-            CommandStruct<COMMAND_MIDI_NOTE>{InputType, command, fixedArgs...}
-        );
-        return m_midiNoteDeviceCommands[device].size() - 1;
-    }
-
-    template <typename Function>
-    int registerMidiCCCommand(
-        int device, InputTypes InputType, unsigned char ccMessage, Function command
-    ) {
-        if (!m_midiCCDeviceCommands.contains(device)) {
-            m_midiCCDeviceCommands.emplace(device, std::vector<CommandStruct<COMMAND_MIDI_CC>>{});
-        }
-        m_midiCCDeviceCommands[device].emplace_back(
-            CommandStruct<COMMAND_MIDI_CC>{InputType, ccMessage, command}
-        );
-        return m_midiCCDeviceCommands[device].size() - 1;
-    }
-
-    void executeDeviceMidiCCCommandsAll();
-    void executeDeviceMidiNoteCommandsAll();
     /// Per-frame keyboard/mouse dispatch: reads live input and fires every
     /// binding whose trigger matches. Thin wrapper over the evaluator below,
     /// bound to the real `IRInput` predicates.
     void executeUserKeyboardCommandsAll();
 
     /// Suppresses keyboard-valued bindings during the regular input dispatch
-    /// path. Mouse bindings, MIDI dispatch, and imperative command firing are
+    /// path. Mouse bindings and imperative command firing are
     /// unaffected. An admitted keyboard pair may still dispatch its RELEASED
     /// row so state begun before capture can clean up.
     void setKeyboardCaptured(bool captured) {
@@ -308,18 +270,7 @@ class CommandManager {
     /// here would let the group set and the dispatch set disagree, and a row
     /// that fires on both edges but never latches is the defect again.
     void executeUserKeyboardCommands(const KeyMouseInputProbe &input);
-    void executeDeviceMidiCCCommands(
-        int device, std::vector<CommandStruct<CommandTypes::COMMAND_MIDI_CC>> &commands
-    );
-    void executeDeviceMidiCCCommand(int device, CommandStruct<COMMAND_MIDI_CC> &command);
-    void executeDeviceMidiNoteCommands(
-        int device, std::vector<CommandStruct<COMMAND_MIDI_NOTE>> &commands
-    );
-    void executeDeviceMidiNoteCommand(int device, CommandStruct<COMMAND_MIDI_NOTE> &command);
-
   private:
-    std::unordered_map<int, std::vector<CommandStruct<COMMAND_MIDI_NOTE>>> m_midiNoteDeviceCommands;
-    std::unordered_map<int, std::vector<CommandStruct<COMMAND_MIDI_CC>>> m_midiCCDeviceCommands;
     std::vector<CommandStruct<COMMAND_BUTTON>> m_userCommands;
     std::vector<CommandRegistration> m_legacyRegistrations;
     std::vector<CommandRegistration> m_actionRegistrations;

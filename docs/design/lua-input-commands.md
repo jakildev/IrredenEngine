@@ -626,11 +626,6 @@ to land later when a creation needs it.
   query helpers.** Useful for systems that want to poll input state
   outside the command framework, but distinct from "bind commands."
   File a follow-up.
-- **MIDI command bindings (`registerMidiNoteCommand` /
-  `registerMidiCCCommand`)** — different parameter shape (the command
-  body takes `(note, velocity)` or `(ccValue)` rather than no
-  arguments). The `IRInput.InputType.MIDI_*` enum values are exposed
-  so a follow-up Lua surface can build on top.
 - **Lua-defined gamepad axis-to-value bindings** — gamepad axes are
   continuous, not button-status events. They are not currently routed
   through the command system from any path (C++ or Lua); they're
