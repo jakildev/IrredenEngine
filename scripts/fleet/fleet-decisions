@@ -112,7 +112,7 @@ for repo in "${REPOS[@]}"; do
     prs_f="$workdir/$idx-prs.json"
     issues_f="$workdir/$idx-issues.json"
     if gh pr list --repo "$repo" --state open \
-            --json number,title,labels,url,headRefOid,mergeStateStatus,body,updatedAt,headRefName,baseRefName,isDraft --limit 200 > "$prs_f" 2>/dev/null \
+            --json number,title,labels,url,headRefOid,mergeable,mergeStateStatus,body,updatedAt,headRefName,baseRefName,isDraft --limit 200 > "$prs_f" 2>/dev/null \
         && gh issue list --repo "$repo" --state open \
             --json number,title,labels,url,body,createdAt,updatedAt --limit 200 > "$issues_f" 2>/dev/null; then
         # Only the repo slug and artifact index go in the manifest — never a
@@ -240,304 +240,13 @@ UNITEMIZED = "?"
 # skipped-job greens: one REST page.
 MASTER_WALK_LIMIT = 20
 
-class Unreadable(Exception):
-    pass
-
-
-def gh_api(path):
-    """The JSON at REST `path`; None on a 404."""
-    try:
-        run = fleet_github.run(["api", path], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise Unreadable(f"gh api {path.split('?')[0]}: {e}") from e
-    if run.returncode != 0:
-        if "HTTP 404" in run.stderr:
-            return None
-        last = run.stderr.strip().splitlines()[-1:] or [f"exit {run.returncode}"]
-        raise Unreadable(f"gh api {path.split('?')[0]}: {last[0]}")
-    try:
-        return json.loads(run.stdout)
-    except ValueError as e:
-        raise Unreadable(f"gh api {path.split('?')[0]}: not JSON") from e
-
-
-def gh_api_list(path, key=None, per_page=100, max_pages=3):
-    """Every item of the REST list at `path`, `key` naming the list inside an
-    object response. A 404 is an empty list. A list still full at
-    `max_pages` is Unreadable: its tail was never read."""
-    items = []
-    sep = "&" if "?" in path else "?"
-    for page in range(1, max_pages + 1):
-        query = f"{sep}per_page={per_page}" + (f"&page={page}" if page > 1 else "")
-        body = gh_api(path + query)
-        page_items = ((body or {}).get(key) if key else body) or []
-        items.extend(page_items)
-        if len(page_items) < per_page:
-            return items
-    raise Unreadable(f"gh api {path}: more than {per_page * max_pages} items")
-
-
-def _flow_items(value):
-    """The words of a flow sequence or scalar: `[a, 'b']` or `a`."""
-    return re.findall(r"[A-Za-z_][\w-]*", value)
-
-
-def _block(lines, start):
-    """The lines after `lines[start]` indented deeper than it, and the index
-    past them. Blank lines ride along."""
-    indent = len(lines[start]) - len(lines[start].lstrip())
-    end = start + 1
-    while end < len(lines) and (not lines[end].strip()
-                                or len(lines[end]) - len(lines[end].lstrip()) > indent):
-        end += 1
-    return lines[start + 1:end], end
-
-
-def _mapping(lines):
-    """`{key: (inline value, child lines)}` for the shallowest keys of a block,
-    or None when the block is a sequence."""
-    body = [line for line in lines if line.strip()]
-    if not body:
-        return {}
-    if body[0].lstrip().startswith("- "):
-        return None
-    indent = min(len(line) - len(line.lstrip()) for line in body)
-    keys, i = {}, 0
-    while i < len(lines):
-        line = lines[i]
-        if line.strip() and len(line) - len(line.lstrip()) == indent:
-            key, _, value = line.strip().partition(":")
-            children, i = _block(lines, i)
-            keys[key.strip().strip("'\"")] = (value.strip(), children)
-        else:
-            i += 1
-    return keys
-
-
-def pr_gate(text):
-    """True when the workflow's pull_request trigger fires on every head push.
-    Parsed without a YAML library: `on:` has a scalar, a list, and a mapping
-    form, and the mapping's pull_request entry may carry filter keys."""
-    lines = [re.sub(r"(^|\s)#.*", "", line).rstrip() for line in text.splitlines()]
-    at = next((i for i, line in enumerate(lines)
-               if re.match(r"""^["']?on["']?\s*:""", line)), None)
-    if at is None:
-        return False
-    inline = lines[at].split(":", 1)[1].strip()
-    if inline:
-        return "pull_request" in _flow_items(inline)
-    block, _ = _block(lines, at)
-    events = _mapping(block)
-    if events is None:
-        return "pull_request" in [line.strip()[2:].strip().strip("'\"")
-                                  for line in block if line.strip().startswith("- ")]
-    if "pull_request" not in events:
-        return False
-    value, children = events["pull_request"]
-    if value.startswith("{"):
-        filters = {k.strip(): v for k, _, v in
-                   (part.partition(":") for part in re.split(r",\s*(?![^\[]*\])",
-                                                             value.strip("{}")))}
-    elif value and value not in ("~", "null"):
-        return False
-    else:
-        filters = {k: v if v else " ".join(c.strip() for c in ch)
-                   for k, (v, ch) in (_mapping(children) or {}).items()}
-    if PR_FILTER_KEYS & set(filters):
-        return False
-    return "types" not in filters or DEFAULT_PR_TYPES <= set(_flow_items(filters["types"]))
-
-
-class GateReader:
-    """One repo's gate set and each workflow's master reading, read once and
-    shared by every PR in that repo."""
-
-    def __init__(self, slug):
-        self.slug = slug
-        self.branch = None
-        self.gates = None
-        self.master = {}
-        self.suites = {}
-        self.started = {}
-        self.not_started = {}
-
-    def load(self):
-        if self.gates is not None:
-            return
-        info = gh_api(f"repos/{self.slug}")
-        if info is None:
-            raise Unreadable(f"repos/{self.slug} not found")
-        self.branch = info["default_branch"]
-        listing = gh_api(f"repos/{self.slug}/contents/{WORKFLOW_DIR}?ref={self.branch}") or []
-        gates = []
-        for entry in listing:
-            if entry.get("type") != "file" or not entry["name"].endswith((".yml", ".yaml")):
-                continue
-            blob = gh_api(f"repos/{self.slug}/contents/{entry['path']}?ref={self.branch}")
-            if blob is None:
-                raise Unreadable(f"{entry['path']} vanished mid-read")
-            if pr_gate(base64.b64decode(blob["content"]).decode("utf-8", "replace")):
-                gates.append(entry["path"])
-        self.gates = sorted(gates)
-
-    def master_run(self, path):
-        """Master's latest completed run of the workflow at `path` that carries
-        a reading, as GitHub returns it, or None when there is none.
-
-        A `success` whose path filter skipped a job carries no reading, so the
-        walk steps back over those, one page of MASTER_WALK_LIMIT runs and no
-        further. A jobs read that fails raises: a run that cannot be read is
-        never stepped over. Only a resolved walk is cached, so a miss under
-        `observe` is retried, and held, when `holds` asks again."""
-        if path not in self.master:
-            name = path.rsplit("/", 1)[-1]
-            runs = gh_api(f"repos/{self.slug}/actions/workflows/{name}/runs"
-                          f"?branch={self.branch}&status=completed"
-                          f"&per_page={MASTER_WALK_LIMIT}")
-            graded = None
-            for run in ((runs or {}).get("workflow_runs") or [])[:MASTER_WALK_LIMIT]:
-                if run.get("conclusion") != "success" or not any(
-                        job.get("conclusion") == "skipped" for job in gh_api_list(
-                            f"repos/{self.slug}/actions/runs/{run['id']}/jobs", key="jobs")):
-                    graded = run
-                    break
-            self.master[path] = graded
-        return self.master[path]
-
-    def master_conclusion(self, path):
-        run = self.master_run(path)
-        if run and self.never_started(run):
-            return "not started"
-        return run["conclusion"] if run else "none"
-
-    def never_started(self, run):
-        """True when GitHub refused to start every job of `run` (fleet_not_started),
-        recording the run in `not_started`. A run whose jobs or annotations
-        cannot be read is an ordinary failure, never a suppressed one."""
-        if run["conclusion"] != "failure":
-            return False
-        run_id = run["id"]
-        if run_id not in self.started:
-            try:
-                jobs = gh_api_list(f"repos/{self.slug}/actions/runs/{run_id}/jobs", key="jobs")
-                text = fleet_not_started.run_not_started_text(jobs, self.job_annotations)
-            except Unreadable:
-                text = None
-            self.started[run_id] = text
-            if text is not None:
-                self.not_started[run_id] = (run.get("created_at") or "", text)
-        return self.started[run_id] is not None
-
-    def job_annotations(self, job_id):
-        try:
-            return gh_api_list(f"repos/{self.slug}/check-runs/{job_id}/annotations")
-        except Unreadable:
-            return None
-
-    def not_starting_since(self):
-        """`(first created_at, annotation)` of the earliest never-started run
-        observed so far, or None."""
-        if not self.not_started:
-            return None
-        run_id = min(self.not_started, key=lambda r: (self.not_started[r][0], r))
-        return self.not_started[run_id]
-
-    def failed_suites(self, run_id):
-        """The `(suite, identity)` pairs a run's jobs annotated as failed, or
-        None when no job left the annotation — an older run, or a workflow
-        that does not emit it. A bare suite name reads as unitemized. A job's
-        id is its check-run id."""
-        if run_id in self.suites:
-            return self.suites[run_id]
-        found = None
-        for job in gh_api_list(f"repos/{self.slug}/actions/runs/{run_id}/jobs", key="jobs"):
-            for annotation in gh_api_list(f"repos/{self.slug}/check-runs/{job['id']}/annotations"):
-                if annotation.get("title") == SUITES_ANNOTATION_TITLE:
-                    found = found or set()
-                    for token in (annotation.get("message") or "").split():
-                        suite, _, identity = token.partition("@")
-                        found.add((suite, identity or UNITEMIZED))
-        self.suites[run_id] = found
-        return found
-
-    def own_failures(self, head_run, master_run):
-        """The suites failing on the head run with no identical failure on
-        master's, or None when either run carries no suite annotation."""
-        head = self.failed_suites(head_run["id"])
-        master = self.failed_suites(master_run["id"])
-        if head is None or master is None:
-            return None
-        return {suite for suite, identity in head
-                if identity == UNITEMIZED or (suite, identity) not in master}
-
-    def latest_runs(self, sha):
-        """Each workflow path's latest completed, uncancelled run on head `sha`."""
-        runs = gh_api_list(f"repos/{self.slug}/actions/runs?head_sha={sha}", key="workflow_runs")
-        latest = {}
-        for run in runs:
-            if run.get("status") != "completed" or run.get("conclusion") == "cancelled":
-                continue
-            path = run.get("path", "").split("@", 1)[0]
-            if path not in latest or (run["created_at"], run["id"]) > (
-                    latest[path]["created_at"], latest[path]["id"]):
-                latest[path] = run
-        return latest
-
-    def observe(self, sha):
-        """Classify head `sha`'s runs and every gate's master run as started or
-        not, computing no holds: a PR outside the merge queue still shows
-        whether the repo's jobs start."""
-        self.load()
-        for path in self.gates:
-            master = self.master_run(path)
-            if master is not None:
-                self.never_started(master)
-        for run in self.latest_runs(sha).values():
-            self.never_started(run)
-
-    def holds(self, sha):
-        """`(holds, notes, awaiting, head_not_started)` for head `sha`. A run is
-        read by head sha, never by branch: a branch with any green run reads
-        green even when its latest push triggered none. A cancelled run is no
-        reading. `awaiting` is the no-completed-run holds, kept apart because
-        they are moot once the repo shows its jobs never start;
-        `head_not_started` says a failed head run was one of those."""
-        self.load()
-        latest = self.latest_runs(sha)
-        short = sha[:9]
-        awaiting = [f"{path} has no completed run on head {short} — Update branch to trigger it"
-                    for path in self.gates if path not in latest]
-        for path in self.gates:
-            if path not in latest:
-                master = self.master_run(path)
-                if master is not None:
-                    self.never_started(master)
-        holds = []
-        notes = []
-        head_not_started = False
-        for path, run in sorted(latest.items()):
-            master = self.master_run(path)
-            master_failed = (master is not None and master.get("conclusion") in FAILED
-                             and not self.never_started(master))
-            if run["conclusion"] in FAILED:
-                if self.never_started(run):
-                    head_not_started = True
-                    continue
-                line = f"{path} failed on head {short} (master: {self.master_conclusion(path)})"
-                own = self.own_failures(run, master) if master_failed else None
-                if own is not None and not own:
-                    notes.append(f"{path} failed on head {short} with the same failures as "
-                                 "master — inherited, not this PR's to fix")
-                    continue
-                if own:
-                    line += (f" — {len(own)} suite(s) not failing this way on master: "
-                             f"{' '.join(sorted(own))}")
-                holds.append(line)
-            elif master_failed and (master.get("created_at") or "") > (run.get("created_at") or ""):
-                holds.append(f"{path} passed on head {short} at {run.get('created_at')}, but "
-                             f"master's later run ({master.get('created_at')}) failed — "
-                             "Update branch to re-run before merging")
-        return holds, notes, awaiting, head_not_started
+from fleet_gate_reader import (  # noqa: E402
+    GateReader,
+    Unreadable,
+    classify_pr,
+    gh_api,
+    gh_api_list,
+)
 
 
 def gate_holds(reader, pr):
@@ -550,6 +259,30 @@ def gate_holds(reader, pr):
         return reader.holds(sha)
     except (Unreadable, KeyError, TypeError, ValueError) as e:
         return [f"gate coverage unreadable ({e})"], [], [], False
+
+
+def stale_refresh_holds(reader, pr, prs, reading):
+    """Replace new-head remedies when tier-0 owns the refresh."""
+    if not any(" failed on head " in hold for hold in reading[0]):
+        return reading
+    try:
+        verdict = classify_pr(reader, pr, prs)
+    except (Unreadable, KeyError, TypeError, ValueError):
+        return reading
+    if not verdict["eligible"]:
+        return reading
+    stale = []
+    for workflow in verdict["stale"]:
+        suites = workflow["suites"]
+        stale.append(
+            f"{workflow['path']} ({', '.join(suites)})" if suites else workflow["path"]
+        )
+    return (
+        [f"stale failed checks: {'; '.join(stale)} — tier-0 will refresh the branch"],
+        reading[1],
+        [],
+        reading[3],
+    )
 
 
 def observe_runs(reader, pr):
@@ -570,8 +303,16 @@ def merge_box_holds(pr, holds, notes, refused):
     state = pr.get("mergeStateStatus")
     if state == "BEHIND":
         return ["behind master — Update branch (the branch rule requires it)"]
-    accounted = (notes or refused
-                 or any(" failed on head " in h or "unreadable" in h for h in holds))
+    accounted = (
+        notes
+        or refused
+        or any(
+            " failed on head " in hold
+            or "unreadable" in hold
+            or hold.startswith("stale failed checks:")
+            for hold in holds
+        )
+    )
     if state == "UNSTABLE" and not accounted:
         return ["GitHub reports a check on the head that has not passed (mergeStateStatus "
                 "UNSTABLE: failed or still running) that no completed run above accounts for"]
@@ -620,7 +361,9 @@ for repo, prs, issues, reader in repos:
     for pr in prs:
         labels = names(pr)
         if "fleet:approved" in labels:
-            gate, notes, awaiting, head_not_started = gate_holds(reader, pr)
+            gate, notes, awaiting, head_not_started = stale_refresh_holds(
+                reader, pr, prs, gate_holds(reader, pr)
+            )
             # A smoke label is smoke debt that rides onto the merged PR, not
             # a merge hold (FLEET-CROSS-HOST-SMOKE.md § "Ledger, not a gate").
             smoke_debt = [
