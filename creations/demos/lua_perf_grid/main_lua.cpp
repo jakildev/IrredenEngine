@@ -15,7 +15,6 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_script.hpp>
 #include <irreden/ir_video.hpp>
-#include <irreden/ir_window.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_constants.hpp>
 #include <irreden/render/camera.hpp>
@@ -88,8 +87,6 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
 
 LuaPerfGridSettings g_settings{};
 CliOverrides g_cliOverrides{};
-int g_autoProfileFrames = 0;
-int g_autoProfileCount = 0;
 int g_autoWarmupFrames = 0;
 
 template <typename T> void readLuaValue(sol::table table, const char *key, T &out) {
@@ -129,21 +126,14 @@ void applyCliOverrides() {
 // IRArgs").
 void registerArgs() {
     IRArgs::Parser &args = IREngine::args();
-    args.optionalInt(
-        "--auto-profile",
-        "Per-system frame timing for N frames (default 300 when bare); writes the profile report "
-        "on exit",
-        300
-    );
     args.integer("--grid-size", "Override the grid edge in cells (> 0)", 0);
     args.number("--zoom", "Override the initial camera zoom (> 0)", 0.0f);
     args.number("--wave-amplitude", "Per-frame idle wave amplitude (0 = static scene)", 0.0f);
 }
 
-// Read the parsed flags into g_autoWarmupFrames + g_autoProfileFrames +
-// g_cliOverrides. Runs inside the lua-bindings callback (which fires during
-// init, after the parse) so g_cliOverrides is populated before
-// applyCliOverrides() consumes it.
+// Read the parsed flags into g_autoWarmupFrames + g_cliOverrides. Runs inside
+// the lua-bindings callback (which fires during init, after the parse) so
+// g_cliOverrides is populated before applyCliOverrides() consumes it.
 void applyArgs() {
     const IRArgs::Parser &args = IREngine::args();
     // registerLuaBindings() builds the RENDER pipeline — including the
@@ -153,9 +143,6 @@ void applyArgs() {
     // --auto-screenshot then hangs forever with no capture system to call
     // closeWindow() and no diagnostic.
     g_autoWarmupFrames = args.autoScreenshotWarmupFrames();
-    if (args.wasProvided("--auto-profile")) {
-        g_autoProfileFrames = args.getInt("--auto-profile");
-    }
     if (args.wasProvided("--grid-size")) {
         const int gridSize = args.getInt("--grid-size");
         if (gridSize > 0) {
@@ -428,24 +415,6 @@ void registerLuaBindings() {
         );
         renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
-        if (g_autoProfileFrames > 0) {
-            IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_Name>(
-                "AutoProfile",
-                [](C_Name &) {},
-                []() {
-                    ++g_autoProfileCount;
-                    if (g_autoProfileCount >= g_autoProfileFrames) {
-                        IR_LOG_INFO(
-                            "Auto-profile: {} frames collected, exiting",
-                            g_autoProfileFrames
-                        );
-                        IRWindow::closeWindow();
-                    }
-                }
-            );
-            renderPipeline.push_back(autoProfileId);
-        }
-
         IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
 
         IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
@@ -475,9 +444,6 @@ int main(int argc, char **argv) {
     );
     registerLuaBindings();
     IREngine::init(argc, argv);
-    if (g_autoProfileFrames > 0) {
-        IREngine::enableFrameTiming(true);
-    }
     IREngine::gameLoop();
     return 0;
 }

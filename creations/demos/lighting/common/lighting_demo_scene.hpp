@@ -7,7 +7,6 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_video.hpp>
-#include <irreden/ir_window.hpp>
 
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/render/camera_controls.hpp>
@@ -132,8 +131,6 @@ inline constexpr IRVideo::AutoScreenshotShot kShots[] = {
 // stash a handle at registration time.
 struct SceneState {
     int autoWarmupFrames_ = 0;
-    int autoProfileFrames_ = 0;
-    int autoProfileCount_ = 0;
     float initialZoom_ = 0.0f;
     // `--light-boundary-sweep`: replaces kShots with a
     // runtime-computed series that pans the camera anchor away from the emissive
@@ -170,7 +167,6 @@ inline SceneState &sceneState() {
 }
 
 inline void registerArgs() {
-    IREngine::args().optionalInt("--auto-profile", "Run for N frames then exit (default 300)", 300);
     IREngine::args().number("--zoom", "Initial camera zoom", 0.0f);
     IREngine::args().string(
         "--debug-overlay",
@@ -204,8 +200,6 @@ inline void registerArgs() {
 
 inline void readArgs() {
     sceneState().autoWarmupFrames_ = IREngine::args().autoScreenshotWarmupFrames();
-    if (IREngine::args().wasProvided("--auto-profile"))
-        sceneState().autoProfileFrames_ = IREngine::args().getInt("--auto-profile");
     float zoom = IREngine::args().getFloat("--zoom");
     if (zoom > 0.0f)
         sceneState().initialZoom_ = zoom;
@@ -596,8 +590,8 @@ inline void initSystems(const DemoConfig &config) {
     // the GPU timer queries are wall-clock), so leaving the overlay on during an
     // --auto-screenshot capture would pollute a render-verify baseline and flake
     // its pixel-diff run-to-run. Suppress it only while capturing; interactive
-    // and --auto-profile runs (sceneState().autoWarmupFrames_ == 0) still get it. Mirrors
-    // fog_demo, which omits the overlay entirely.
+    // and other headless timing runs (sceneState().autoWarmupFrames_ == 0)
+    // still get it. Mirrors fog_demo, which omits the overlay entirely.
     if (sceneState().autoWarmupFrames_ == 0) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>());
     }
@@ -621,16 +615,6 @@ inline void initSystems(const DemoConfig &config) {
     // aid, not part of the render-verify golden image. Interactive runs
     // (sceneState().autoWarmupFrames_ == 0) default it visible; F11 toggles it either way.
     IRRender::setCullingMinimapEnabled(sceneState().autoWarmupFrames_ == 0);
-
-    if (sceneState().autoProfileFrames_ > 0) {
-        IRSystem::SystemId autoProfileId = IRSystem::createFrameSystem("LightingAutoProfile", []() {
-            ++sceneState().autoProfileCount_;
-            if (sceneState().autoProfileCount_ >= sceneState().autoProfileFrames_) {
-                IRWindow::closeWindow();
-            }
-        });
-        renderPipeline.push_back(autoProfileId);
-    }
 
     if (sceneState().autoWarmupFrames_ > 0) {
         IRVideo::AutoScreenshotConfig screenshotConfig{};
