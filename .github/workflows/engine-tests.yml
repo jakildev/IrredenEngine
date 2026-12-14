@@ -87,17 +87,6 @@ jobs:
       - name: Run tests
         run: ctest --preset linux-default-tests
 
-      - name: Check LuaLS API definitions
-        run: |
-          python3 scripts/tests/test_lua_api_definitions.py
-          cmake --build build --target IRLuaApiDump --parallel 2
-          dump_path="$GITHUB_WORKSPACE/build/lua-api.json"
-          (cd build/engine/script && IR_LUA_API_DUMP="$dump_path" \
-            xvfb-run --auto-servernum -- ./IRLuaApiDump)
-          python3 scripts/lua_api_definitions.py "$dump_path" \
-            --out engine/script/lua_definitions --check \
-            --binder-source engine/script/src/lua_api_dump_main.cpp
-
       - name: Exercise native OpenGL sun-index readback
         run: |
           xvfb-run --auto-servernum build/IrredenEngineTest \
@@ -133,3 +122,14 @@ jobs:
             exit 1
           fi
           python3 scripts/render-sprite-orientation-metric.py "${captures[@]}"
+
+      - name: Check LuaLS API definitions
+        run: |
+          python3 scripts/tests/test_lua_api_definitions.py
+          cmake --build build --target IRLuaApiDump --parallel 2
+          dump_path="$GITHUB_WORKSPACE/build/lua-api.json"
+          (cd build/engine/script && IR_LUA_API_DUMP="$dump_path" \
+            xvfb-run --auto-servernum -- ./IRLuaApiDump)
+          python3 scripts/lua_api_definitions.py "$dump_path" \
+            --out engine/script/lua_definitions --check \
+            --binder-source engine/script/src/lua_api_dump_main.cpp

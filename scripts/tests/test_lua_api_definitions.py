@@ -113,17 +113,69 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         out = self.root / "defs"
         out.mkdir()
         hand_written = out / "main.lua"
-        hand_written.write_text("return {}\n", encoding="utf-8")
+        hand_written.write_text("---@meta\n\nreturn {}\n", encoding="utf-8")
         stale_generated = out / "stale.lua"
-        stale_generated.write_text("---@meta\n\nstale = {}\n", encoding="utf-8")
+        stale_generated.write_text(
+            f"---@meta\n{self.generator.GENERATED_MARKER}\n\nstale = {{}}\n",
+            encoding="utf-8",
+        )
 
         result = subprocess.run(
             [sys.executable, GENERATOR, dump_path, "--out", out], check=False
         )
 
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(hand_written.read_text(encoding="utf-8"), "return {}\n")
+        self.assertEqual(hand_written.read_text(encoding="utf-8"), "---@meta\n\nreturn {}\n")
         self.assertFalse(stale_generated.exists())
+
+    def test_check_ignores_hand_written_meta_file(self):
+        dump_path = self.write_json("dump.json", self.sample_dump())
+        out = self.root / "defs"
+        luarc = self.write_json(
+            "luarc.json", {"workspace": {"library": [out.as_posix()]}, "diagnostics": {}}
+        )
+        subprocess.run(
+            [sys.executable, GENERATOR, dump_path, "--out", out], check=True
+        )
+        (out / "hand_written.lua").write_text(
+            "---@meta\n\nHandWritten = {}\n", encoding="utf-8"
+        )
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                GENERATOR,
+                dump_path,
+                "--out",
+                out,
+                "--check",
+                "--luarc",
+                luarc,
+            ],
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0)
+
+    def test_generate_refuses_hand_written_meta_name_collision(self):
+        dump_path = self.write_json("dump.json", self.sample_dump())
+        out = self.root / "defs"
+        out.mkdir()
+        hand_written = out / "IRAudio.lua"
+        hand_written.write_text("---@meta\n\nIRAudio = {}\n", encoding="utf-8")
+
+        result = subprocess.run(
+            [sys.executable, GENERATOR, dump_path, "--out", out],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("refusing to overwrite non-generated Lua file", result.stderr)
+        self.assertEqual(
+            hand_written.read_text(encoding="utf-8"), "---@meta\n\nIRAudio = {}\n"
+        )
 
     def test_check_fails_after_binding_is_added(self):
         original = self.sample_dump()
@@ -160,7 +212,10 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         dump_path = self.write_json("dump.json", self.sample_dump())
         out = self.root / "defs"
         out.mkdir()
-        (out / "stale.lua").write_text("stale", encoding="utf-8")
+        (out / "stale.lua").write_text(
+            f"---@meta\n{self.generator.GENERATED_MARKER}\n\nstale = {{}}\n",
+            encoding="utf-8",
+        )
         luarc = self.write_json(
             "luarc.json", {"workspace": {"library": [out.as_posix()]}, "diagnostics": {}}
         )
