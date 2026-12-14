@@ -342,7 +342,7 @@ class LuaScript {
     // not applied, and the returned handle is the existing registration.
     // Letting it through would strip `T`'s metatables at the next GC cycle
     // — see engine/script/CLAUDE.md "Usertype ownership". A `T` registered
-    // through raw `lua().new_usertype` asserts here instead.
+    // through raw `lua().new_usertype` asserts here unless its metadata was recorded.
     template <typename T, typename... Constructors, typename... KeyValuePairs>
     sol::usertype<T> registerType(const std::string &name, KeyValuePairs... keyValuePairs) {
         IR_ASSERT(sizeof...(Constructors) > 0, "At least one constructor must be specified");
