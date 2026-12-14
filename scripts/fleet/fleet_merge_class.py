@@ -61,13 +61,28 @@ def rereview_state(workflow_name, status, conclusion):
     None for a run of any other workflow. "pending" until the run completes,
     then "kept" (success), "skipped", or "unsettled" for every other
     conclusion. Status and conclusion match in either case: the check rollup
-    spells them upper, the runs API lower."""
+    spells them upper, the runs API lower.
+
+    A run is skipped when `fleet:approved` was absent at the push, so it reads
+    as a head with no run: it neither holds an approval (`rereview_holds`) nor
+    vouches for one stamped later (`rereview_vouches`)."""
     if not str(workflow_name or "").startswith(REREVIEW_WORKFLOW_PREFIX):
         return None
     if str(status or "").lower() != "completed":
         return "pending"
     return {"success": "kept", "skipped": "skipped"}.get(
         str(conclusion or "").lower(), "unsettled")
+
+
+def rereview_holds(state):
+    """The approval may be stripped by a run that has not finished, or is
+    still owed by one that ended without looking."""
+    return state in ("pending", "unsettled")
+
+
+def rereview_vouches(state):
+    """The run looked at the pushed head and kept the approval."""
+    return state == "kept"
 
 
 def is_rebless_path(path):

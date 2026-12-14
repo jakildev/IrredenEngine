@@ -221,6 +221,14 @@ class RereviewState(unittest.TestCase):
                     self.assertEqual(mc.rereview_state(
                         self.NAME, spell(status), conclusion and spell(conclusion)), expected)
 
+    def test_skipped_neither_holds_nor_vouches(self):
+        rows = [("pending", True, False), ("unsettled", True, False),
+                ("kept", False, True), ("skipped", False, False), (None, False, False)]
+        for state, holds, vouches in rows:
+            with self.subTest(state=state):
+                self.assertEqual(mc.rereview_holds(state), holds)
+                self.assertEqual(mc.rereview_vouches(state), vouches)
+
     def test_another_workflow_says_nothing(self):
         for name in ("Comment Refs", "", None):
             with self.subTest(name=name):
