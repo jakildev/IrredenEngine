@@ -21,8 +21,8 @@ name: Restack carry
 # a checkout of the PR head, a step run from it, or `ref:` naming any
 # pull-request sha — that would hand the token to unreviewed code.
 #
-# A workflow of its own rather than a step in auto-rereview.yml: that file is
-# kept byte-identical with the game repository's copy, and this job is
+# A workflow of its own rather than a step in auto-rereview.yml: other
+# repositories call that file through workflow_call, and this job is
 # engine-only.
 
 on:
