@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Executed control for perf_grid_matrix.sh's per-cell load brackets: the
 # three-sample `before` median, the single `after`, abort on a failed probe,
-# and no bracket when the IR_PERF_CELL_REF_EXE seam is unset.
+# and no bracket when the IR_PERF_CELL_REF_EXE seam is unset. Also covers
+# --demo-arg: every matrix-mode cell's argv ends with the values in order, the
+# manifest records them, and the other modes reject the flag.
 #
 # Drives the real matrix script from a scratch engine root, with a stub
 # fleet-run on PATH and a scripted reference probe. No build, no GPU.
@@ -43,6 +45,7 @@ export STUB_ENGINE_ROOT="$ROOT"
 # where the matrix script collects it.
 cat > "$LAB/bin/fleet-run" <<'STUB'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_ARGV_LOG"
 dir="$STUB_ENGINE_ROOT/build/stub/save_files"
 mkdir -p "$dir"
 printf 'Frame time: avg=1.0ms p50=1.0ms p95=1.0ms p99=1.0ms min=1.0ms max=1.0ms\n' \
@@ -50,6 +53,7 @@ printf 'Frame time: avg=1.0ms p50=1.0ms p95=1.0ms p99=1.0ms min=1.0ms max=1.0ms\
 STUB
 chmod +x "$LAB/bin/fleet-run"
 export PATH="$LAB/bin:$PATH"
+export STUB_ARGV_LOG="$LAB/fleet-run.argv"
 
 # The reference probe: line N of $PROBE_SEQ on its Nth call, as ir_ref_bench's
 # JSON; a `fail` line exits nonzero.
@@ -74,6 +78,19 @@ run_matrix () { # $1=label  $2=probe seam ("" = unset)  $3...=readings in call o
   rm -f "$PROBE_COUNT"
   ( cd "$ROOT" && IR_PERF_CELL_REF_EXE="$seam" \
       "$MATRIX" --quick --frames 1 --label "$label" ) > "$LAB/$label.out" 2>&1
+}
+
+run_unbracketed () { # $1=label  $2...=extra matrix arguments
+  local label="$1"
+  shift
+  : > "$STUB_ARGV_LOG"
+  ( cd "$ROOT" && IR_PERF_CELL_REF_EXE="" \
+      "$MATRIX" --frames 1 --label "$label" "$@" ) > "$LAB/$label.out" 2>&1
+}
+
+demo_args () { # manifest's demo_args as compact JSON
+  python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))["demo_args"]))' \
+    "$1" | tr -d '\r'
 }
 
 manifest () { echo "$ROOT/save_files/perf/$SHA-$1/manifest.json"; }
@@ -132,6 +149,38 @@ check C $? "the probe never runs ($(probe_calls) calls)"
 mapfile -t GOT < <(brackets "$(manifest unbracketed)" 2>&1)
 [[ "${GOT[*]:-}" == "none none" ]]
 check C $? "both cells carry no load_ref_ms (got ${GOT[*]:-nothing})"
+
+# --- D: --demo-arg reaches every matrix-mode cell and the manifest ----------
+run_unbracketed demo-arg --quick --demo-arg --yaw --demo-arg 0.35; rc=$?
+check D $rc "a --quick matrix with --demo-arg exits 0"
+[[ "$(wc -l < "$STUB_ARGV_LOG" | tr -d ' ')" == 2 ]]
+check D $? "both cells launch"
+[[ "$(grep -c -- ' --yaw 0\.35$' "$STUB_ARGV_LOG")" == 2 ]]
+check D $? "each cell's argv ends with the values in order ($(tail -1 "$STUB_ARGV_LOG"))"
+[[ "$(demo_args "$(manifest demo-arg)")" == '["--yaw", "0.35"]' ]]
+check D $? "the manifest records demo_args ($(demo_args "$(manifest demo-arg)"))"
+
+# --- E: without the flag no cell gains an argument --------------------------
+run_unbracketed no-demo-arg --quick; rc=$?
+check E $rc "a --quick matrix without --demo-arg exits 0"
+if grep -q -- '--yaw' "$STUB_ARGV_LOG"; then
+  check E 1 "no cell carries --yaw"
+else
+  check E 0 "no cell carries --yaw"
+fi
+[[ "$(demo_args "$(manifest no-demo-arg)")" == '[]' ]]
+check E $? "the manifest records an empty demo_args"
+
+# --- F: the modes that would drop the values reject the flag ----------------
+run_unbracketed demo-arg-threading --threading-baseline --demo-arg --yaw; rc=$?
+[[ $rc -eq 2 ]]
+check F $? "--threading-baseline with --demo-arg is a usage error (rc=$rc)"
+[[ ! -s "$STUB_ARGV_LOG" ]]
+check F $? "no cell launches"
+mkdir -p "$LAB/presets"
+run_unbracketed demo-arg-presets --presets "$LAB/presets" --demo-arg --yaw; rc=$?
+[[ $rc -eq 2 ]]
+check F $? "--presets with --demo-arg is a usage error (rc=$rc)"
 
 echo
 if [[ $FAILURES -gt 0 ]]; then

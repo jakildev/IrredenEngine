@@ -1,0 +1,10 @@
+{
+  "programs": [
+    {
+      "name": "c_per_axis_cell_compact",
+      "stages": [
+        {"glsl": "c_per_axis_cell_compact.glsl", "args": []}
+      ]
+    }
+  ]
+}

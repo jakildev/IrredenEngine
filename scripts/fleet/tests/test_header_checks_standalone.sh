@@ -29,6 +29,10 @@
 #   - a decided component missing from the tuple    → exit 1, names the type
 #   - a missing save-inventory anchor               → exit 1 (anchor guard)
 #   - an unregistered Metal compute kernel          → exit 1, names the kernel
+#   - a generated kernel absent from the registry   → exit 1, names the kernel
+#   - a registered generated kernel                 → exit 0, counted as a kernel
+#   - a non-compute generated program               → exit 0, not a kernel
+#   - a tree with no generated-program manifest     → exit 1 (anchor guard)
 #   - a line- or block-commented registry entry     → exit 1, names the kernel
 #     (a commented-out entry never reaches the compiled binary, so it must
 #     read as absent, not present — both comment forms)
@@ -278,6 +282,7 @@ void main() {
     uint activeBits = 0u;
 }
 EOF
+    echo '{"programs": []}' > "$root/engine/render/src/shaders/generated_metal.json"
     write_pipeline_cpp "$root" "c_fixture_kernel" "c_fixture_kernel"
     git init -q "$root"
 }
@@ -649,6 +654,46 @@ assert_contains "$metal_out" "c_unregistered_kernel" \
     "failure names the unregistered kernel"
 assert_absent "$metal_out" "c_fixture_kernel" \
     "registered kernel is not flagged as missing"
+
+# --- a generated kernel has no Metal file, and still needs a registry entry --
+# $2... are the names of the manifest's generated programs: Metal programs with
+# no file under metal/, which the registry check must still require.
+write_generated_manifest() {
+    local root="$1" name rows=""
+    shift
+    for name in "$@"; do
+        rows="${rows:+$rows, }{\"name\": \"$name\", \"stages\": [{\"glsl\": \"$name.glsl\", \"args\": []}]}"
+    done
+    echo "{\"programs\": [$rows]}" > "$root/engine/render/src/shaders/generated_metal.json"
+}
+
+GENERATED_DIRTY="$TMPROOT/generated-dirty"
+make_fixture "$GENERATED_DIRTY"
+write_generated_manifest "$GENERATED_DIRTY" "c_generated_kernel"
+generated_out=$(run_checker "$GENERATED_DIRTY")
+generated_rc=$?
+assert_eq "1" "$generated_rc" "unregistered generated kernel makes the checker exit 1"
+assert_contains "$generated_out" "c_generated_kernel" \
+    "failure names the unregistered generated kernel"
+
+GENERATED_CLEAN="$TMPROOT/generated-clean"
+make_fixture "$GENERATED_CLEAN"
+write_generated_manifest "$GENERATED_CLEAN" "c_generated_kernel" "fixture_raster"
+write_pipeline_cpp "$GENERATED_CLEAN" "c_fixture_kernel c_generated_kernel" "c_fixture_kernel"
+generated_clean_out=$(run_checker "$GENERATED_CLEAN")
+generated_clean_rc=$?
+assert_eq "0" "$generated_clean_rc" "registered generated kernel exits 0"
+assert_contains "$generated_clean_out" "Metal kernel registry check scanned 2 compute kernel(s)" \
+    "the generated kernel is counted and the generated raster program is not"
+
+GENERATED_NO_MANIFEST="$TMPROOT/generated-no-manifest"
+make_fixture "$GENERATED_NO_MANIFEST"
+rm "$GENERATED_NO_MANIFEST/engine/render/src/shaders/generated_metal.json"
+no_manifest_out=$(run_checker "$GENERATED_NO_MANIFEST")
+no_manifest_rc=$?
+assert_eq "1" "$no_manifest_rc" "a missing generated-program manifest exits 1"
+assert_contains "$no_manifest_out" "generated_metal.json" \
+    "the missing manifest is named"
 
 # --- a line-commented (//) registry entry reads as absent, not present -------
 # A kernel absent from threadgroupSizeForFunctionName silently falls through to

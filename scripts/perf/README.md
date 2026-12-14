@@ -22,6 +22,14 @@ it holds `ir-acquire benchmark` around the whole matrix, captures an
 `ir-host-probe` fingerprint (`host_slug`) — into the manifest.
 `compare_perf_runs.py` diffs two runs; `check_regression.py` is the gate.
 
+`--demo-arg <arg>` (repeatable) appends its values, in order, to every
+matrix-mode cell's demo arguments and records them in the manifest as
+`demo_args`; `--presets` and `--threading-baseline` reject it. The default scene
+never rotates the camera, so a per-axis kernel is idle in it: a reading for one
+needs `--demo-arg --yaw --demo-arg 0.35` on both runs. The comparison tools
+match two runs on `(matrix, frames)` and do not read `demo_args`, so compare
+only runs whose manifests carry the same list.
+
 ## Surface-lighting scene controls
 
 ```bash

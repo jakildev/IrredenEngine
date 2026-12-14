@@ -15,9 +15,10 @@ import shader_parity_audit as audit  # noqa: E402
 
 class Tree:
     """A throwaway shader tree with an optional allowlist. `glsl` and `metal`
-    are stems (empty files) or a `{stem: text}` mapping."""
+    are stems (empty files) or a `{stem: text}` mapping. `generated` is the
+    generated-program manifest's content: a list of rows, or raw text."""
 
-    def __init__(self, glsl=(), metal=(), entries=None, twins=None):
+    def __init__(self, glsl=(), metal=(), entries=None, twins=None, generated=None):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "shaders"
         (self.root / "metal").mkdir(parents=True)
@@ -29,6 +30,10 @@ class Tree:
             (self.root / "metal" / f"{name}.metal").write_text(text)
         self.allowlist = Path(self._tmp.name) / "allow.json"
         self.allowlist.write_text(json.dumps({"entries": entries or [], "twins": twins or []}))
+        if generated is not None:
+            (self.root / audit.GENERATED_MANIFEST).write_text(
+                generated if isinstance(generated, str) else json.dumps({"programs": generated})
+            )
 
     def run(self, base_twins=None):
         return audit.audit(self.root, self.allowlist, base_twins)[0]
@@ -39,6 +44,10 @@ class Tree:
 
 def entry(stem, side, kind="by-design", reason="bundled elsewhere", **extra):
     return {"stem": stem, "side": side, "kind": kind, "reason": reason, **extra}
+
+
+def program(name, *glsl_stems):
+    return {"name": name, "stages": [{"glsl": f"{s}.glsl", "args": []} for s in glsl_stems]}
 
 
 class AuditCase(unittest.TestCase):
@@ -367,6 +376,93 @@ class AgainstBaseTest(AuditCase):
         self.assertEqual(len(failures), 1)
 
 
+class GeneratedProgramTest(AuditCase):
+    def test_generated_program_without_a_metal_file_is_paired(self):
+        tree = Tree(glsl=["c_a", "c_b"], metal=["c_b"], generated=[program("c_a", "c_a")])
+        self.addCleanup(tree.close)
+        failures, counts = audit.audit(tree.root, tree.allowlist)
+        self.assertEqual(failures, [])
+        self.assertEqual(counts["generated"], 1)
+
+    def test_tree_without_a_manifest_generates_nothing(self):
+        tree = Tree(glsl=["c_a"], metal=["c_a"])
+        self.addCleanup(tree.close)
+        self.assertEqual(audit.audit(tree.root, tree.allowlist)[1]["generated"], 0)
+
+    def test_generated_program_whose_metal_file_exists_fails(self):
+        self.check(
+            Tree(glsl=["c_a"], metal=["c_a"], generated=[program("c_a", "c_a")]),
+            ["generated program c_a: metal/c_a.metal still exists"],
+        )
+
+    def test_generated_program_naming_a_missing_glsl_file_fails(self):
+        self.check(
+            Tree(generated=[program("c_gone", "c_gone")]),
+            ["generated program c_gone: names c_gone.glsl, which does not exist"],
+        )
+
+    def test_failing_row_does_not_pair_its_glsl(self):
+        tree = Tree(glsl=["c_a"], metal=["c_a"], generated=[program("c_a", "c_a")])
+        self.addCleanup(tree.close)
+        self.assertEqual(audit.audit(tree.root, tree.allowlist)[1]["generated"], 0)
+
+    def test_twinless_compute_file_in_neither_list_still_fails(self):
+        self.check(
+            Tree(glsl=["c_a", "c_probe"], generated=[program("c_a", "c_a")]),
+            ["missing Metal counterpart: c_probe.glsl"],
+        )
+
+    def test_raster_bundle_pairs_each_named_stage(self):
+        self.check(
+            Tree(glsl=["v_blit", "f_blit"], generated=[program("blit", "v_blit", "f_blit")]), []
+        )
+
+    def test_raster_stage_the_row_omits_is_still_missing(self):
+        self.check(
+            Tree(glsl=["v_blit", "f_blit"], generated=[program("blit", "v_blit")]),
+            ["missing Metal counterpart: f_blit.glsl"],
+        )
+
+    def test_stage_of_another_program_fails(self):
+        self.check(
+            Tree(glsl=["c_a", "c_b"], metal=["c_b"], generated=[program("c_a", "c_b")]),
+            ["c_b.glsl is not a stage of metal/c_a.metal", "missing Metal counterpart: c_a.glsl"],
+        )
+
+    def test_geometry_stage_cannot_be_generated(self):
+        self.check(
+            Tree(glsl=["g_fan"], generated=[program("fan", "g_fan")]),
+            ["g_fan.glsl is not a stage of metal/fan.metal",
+             "missing Metal counterpart: g_fan.glsl"],
+        )
+
+    def test_allowlist_entry_for_a_generated_stage_is_stale(self):
+        self.check(
+            Tree(glsl=["c_a"], generated=[program("c_a", "c_a")], entries=[entry("c_a", "glsl")]),
+            ["stale allowlist entry glsl:c_a"],
+        )
+
+    def test_malformed_manifest_fails(self):
+        cases = {
+            "{": "unreadable",
+            "[]": "top level must be",
+            json.dumps({"programs": [{"stages": []}]}): "missing name",
+            json.dumps({"programs": [{"name": "c_a", "stages": []}]}): "non-empty list",
+            json.dumps({"programs": [{"name": "c_a", "stages": [{"glsl": "c_a"}]}]}):
+                "a .glsl file name",
+            json.dumps({"programs": [{"name": "c_a", "stages": [{"glsl": "c_a.glsl"}]}]}):
+                "a list of strings",
+            json.dumps({"programs": [program("c_b", "c_b"), program("c_b", "c_b")]}):
+                "duplicate program",
+        }
+        for text, fragment in cases.items():
+            with self.subTest(text=text):
+                tree = Tree(glsl=["c_b"], metal=["c_x"], generated=text)
+                self.addCleanup(tree.close)
+                failures = tree.run()
+                self.assertTrue(any(fragment in f for f in failures), (fragment, failures))
+
+
 class CommandLineTest(unittest.TestCase):
     def test_exit_codes(self):
         clean = Tree(glsl=["c_a"], metal=["c_a"])
@@ -416,6 +512,7 @@ class CheckedInTreeTest(unittest.TestCase):
         self.assertGreater(counts["metal"], 0)
         self.assertGreater(counts["shared"], 0)
         self.assertGreater(counts["twins"], 0)
+        self.assertGreater(counts["generated"], 0)
 
 
 if __name__ == "__main__":

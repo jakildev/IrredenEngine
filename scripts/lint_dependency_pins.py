@@ -39,6 +39,7 @@ PAGES = {
     "fmt": "fmt.md",
     "glfw": "glfw.md",
     "glm": "glm.md",
+    "glslang": "glslang.md",
     "googletest": "googletest.md",
     "luajit_src": "luajit.md",
     "miniaudio": "miniaudio.md",
@@ -46,6 +47,7 @@ PAGES = {
     "rtmidi": "rtmidi.md",
     "sol2": "sol2.md",
     "spdlog": "spdlog.md",
+    "spirv_cross": "spirv-cross.md",
     "stbimage": "stb_image.md",
 }
 

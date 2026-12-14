@@ -15,6 +15,10 @@
 #   scripts/perf/perf_grid_matrix.sh --quick             # smoke matrix (2 cells)
 #   scripts/perf/perf_grid_matrix.sh --grid-size 32      # smaller grid (default 64)
 #   scripts/perf/perf_grid_matrix.sh --presets <dir>     # sweep *.lua preset files
+#   scripts/perf/perf_grid_matrix.sh --demo-arg --yaw --demo-arg 0.35
+#       # Repeatable; each value is appended, in order, to every matrix-mode
+#       # cell's demo arguments and recorded in the manifest as "demo_args".
+#       # Rejected with --presets and --threading-baseline.
 #   scripts/perf/perf_grid_matrix.sh --threading-baseline
 #       # 9-cell threading baseline: {4K,32K,262K} entities × {0,1,hw-2} worker_threads.
 #       # 0 is inline-serial (no pool, dispatches on the calling thread) — the
@@ -71,6 +75,7 @@ MATRIX="default"
 PRESETS_DIR=""
 THREADING_BASELINE=false
 CELL_REF_EXE="${IR_PERF_CELL_REF_EXE:-}"
+EXTRA_DEMO_ARGS=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -90,6 +95,12 @@ while [[ $# -gt 0 ]]; do
         --default) MATRIX="default"; shift ;;
         --presets) PRESETS_DIR="$2"; shift 2 ;;
         --threading-baseline) THREADING_BASELINE=true; shift ;;
+        --demo-arg)
+            if [[ $# -lt 2 ]]; then
+                echo "perf_grid_matrix.sh: --demo-arg needs a value" >&2
+                exit 2
+            fi
+            EXTRA_DEMO_ARGS+=("$2"); shift 2 ;;
         -h|--help)
             awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0"
             exit 0
@@ -100,6 +111,11 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ ${#EXTRA_DEMO_ARGS[@]} -gt 0 ]] && { $THREADING_BASELINE || [[ -n "$PRESETS_DIR" ]]; }; then
+    echo "perf_grid_matrix.sh: --demo-arg applies to matrix-mode cells only" >&2
+    exit 2
+fi
 
 if $TARGET_BOTH; then
     TARGETS=("IRPerfGrid" "IRLuaPerfGrid")
@@ -188,6 +204,8 @@ find_latest_report() {
 
 # manifest.json header — we append cell entries inside the loop.
 MANIFEST="$OUT_DIR/manifest.json"
+DEMO_ARGS_JSON="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
+    ${EXTRA_DEMO_ARGS[@]+"${EXTRA_DEMO_ARGS[@]}"} | tr -d '\r')"
 _MATRIX_KEY="$($THREADING_BASELINE && echo "threading_baseline" || echo "$MATRIX")"
 FAILED_CELLS=0
 {
@@ -195,6 +213,7 @@ FAILED_CELLS=0
     echo "  \"target\": \"$TARGET_LABEL\","
     echo "  \"matrix\": \"$_MATRIX_KEY\","
     echo "  \"frames\": $FRAMES,"
+    echo "  \"demo_args\": $DEMO_ARGS_JSON,"
     echo "  \"git_sha\": \"$SHA\","
     echo "  \"git_dirty\": $([[ -n "$DIRTY" ]] && echo true || echo false),"
     echo "  \"run_name\": \"$RUN_NAME\","
@@ -344,6 +363,7 @@ else
                     if [[ -n "$GRID_SIZE" ]]; then
                         CELL_ARGS+=(--grid-size "$GRID_SIZE")
                     fi
+                    CELL_ARGS+=(${EXTRA_DEMO_ARGS[@]+"${EXTRA_DEMO_ARGS[@]}"})
                     run_cell "$RUN_TARGET" "$CELL_ID" \
                         "\"zoom\": $ZOOM, \"sub_mode\": \"$SUB_MODE\", \"sub_base\": $SUB_BASE" \
                         "${CELL_ARGS[@]}"
