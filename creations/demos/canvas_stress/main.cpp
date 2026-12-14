@@ -2638,10 +2638,9 @@ void initSystems() {
 
     if (g_state.settings_.fullRotate_) {
         // SO(3) camera driver — composes per-frame X/Y/Z spins into the
-        // camera's C_LocalTransform.rotation_ via setRotationQuat. C_Camera
-        // anchors the singleton tick; GRID canvases see only the Z-component
-        // (via IRPrefab::Camera::getYaw); DETACHED canvases pick up the full
-        // quat through PROPAGATE_CANVAS_ROTATION.
+        // camera's C_LocalTransform.rotation_ via setRotationQuat. GRID canvases
+        // see only the Z-component (via IRPrefab::Camera::getYaw); DETACHED canvases
+        // pick up the full quat through PROPAGATE_CANVAS_ROTATION.
         renderPipeline.push_back(IRSystem::createFrameSystem("AutoFullRotate", []() {
             const vec4 delta = IRMath::quatMul(
                 IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), kFullRotateYawPerFrame),
@@ -2657,6 +2656,8 @@ void initSystems() {
     }
 
     if (g_state.settings_.noLighting_) {
+        const IRSystem::SystemId voxelStage =
+            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>();
         if (IREngine::args().getFlag("--probe-no-voxel-pass")) {
             renderPipeline.push_back(
                 IRSystem::createSystem<C_TriangleCanvasTextures>(
@@ -2668,11 +2669,13 @@ void initSystems() {
                 )
             );
         } else {
-            renderPipeline.push_back(IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>());
+            renderPipeline.push_back(voxelStage);
         }
     } else {
         std::vector<IRPrefab::Pipeline::Stage> worldStages = {
             IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+            // Per-axis depth must resolve before lighting so voxel cubes cast shadows
+            // at non-cardinal camera yaw.
             IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
         };
         if (IREngine::args().getFlag("--probe-particle-raster")) {
@@ -2714,8 +2717,7 @@ void initSystems() {
     // TRIXEL_TO_FRAMEBUFFER. WORLD-ANCHORED (projected through the live camera
     // yaw, mirroring the voxel raster's `trixelFrameOffset` mapping) so only the
     // compare_* shots capture them; a screen-locked overlay would paint every
-    // shot and break the so3_* canary. C_Camera anchors the singleton tick; the
-    // draw runs in beginTick (once per frame).
+    // shot and break the so3_* canary.
     if (!g_state.settings_.soloRevox_ && groupRequested(kGroupCompare)) {
         renderPipeline.push_back(IRSystem::createFrameSystem("CompareRegionLabels", []() {
             C_TriangleCanvasTextures &canvas =
