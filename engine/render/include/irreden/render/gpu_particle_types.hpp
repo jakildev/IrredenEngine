@@ -1,5 +1,5 @@
-#ifndef GPU_PARTICLES_H
-#define GPU_PARTICLES_H
+#ifndef GPU_PARTICLE_TYPES_H
+#define GPU_PARTICLE_TYPES_H
 
 #include <irreden/ir_math.hpp>
 #include <cstdint>
@@ -131,4 +131,4 @@ static_assert(
 
 } // namespace IRRender
 
-#endif /* GPU_PARTICLES_H */
+#endif /* GPU_PARTICLE_TYPES_H */

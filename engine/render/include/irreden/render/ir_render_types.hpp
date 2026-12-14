@@ -13,7 +13,7 @@
 #include "gpu_frame_data.hpp"
 #include "gpu_shapes.hpp"
 #include "gpu_light_volume.hpp"
-#include "gpu_particles.hpp"
+#include <irreden/render/gpu_particle_types.hpp>
 #include "gpu_indirect_dispatch.hpp"
 
 #include <array>
