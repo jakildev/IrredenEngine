@@ -12,7 +12,6 @@
     "engine/input -> engine/prefabs/irreden/input": 4,
     "engine/math -> engine/common": 1,
     "engine/prefabs/irreden/render -> engine": 1,
-    "engine/prefabs/irreden/update -> engine/script": 1,
     "engine/render -> engine": 1,
     "engine/render -> engine/prefabs/irreden/common": 4,
     "engine/render -> engine/prefabs/irreden/input": 1,

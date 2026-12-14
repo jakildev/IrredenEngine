@@ -163,10 +163,8 @@ in the `UPDATE` pipeline unless explicitly noted.
 
 ## Free functions
 
-- None in this domain currently. The domain-root free-function pattern (a
-  set of pure functions, not a component/system/command, living in the
-  domain root) is exemplified by
-  `engine/prefabs/irreden/spatial/spatial_query.hpp`.
+- `prefab_part_runtime.hpp` — declarations for the part lifecycle operations
+  used by `PREFAB_LOD_PARTS`; their definitions link from `engine/script`.
 
 ## Gotchas
 
