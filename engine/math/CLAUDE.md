@@ -1,7 +1,7 @@
 # engine/math/ — IRMath
 
 GLM aliases, isometric projection, rotation, color, and transform math, all in
-`IRMath::`. Depends on GLM and, via `ir_platform.hpp`, `IRPlatform::kGfx`.
+`IRMath::`. Depends on GLM and `engine/platform/`; defines `IRPlatform::kIsoToScreenSign`.
 
 ## Leaf headers
 

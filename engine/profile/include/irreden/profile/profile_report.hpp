@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -213,6 +214,12 @@ enum class FrameEndEvent : uint8_t {
     PRESENTED,
 };
 
+struct FrameStartPacingSample {
+    bool active_ = false;
+    float delayMs_ = 0.0f;
+    float inputHoldMs_ = 0.0f;
+};
+
 /// One recorded frame's input-to-present reading, in milliseconds on the
 /// steady clock. `ended_` is false for a frame whose end never arrived; its
 /// times are then meaningless. `startToSubmitMs_` is the frame's CPU time, from
@@ -224,6 +231,10 @@ struct InputLatencyFrame {
     float cursorToEndMs_ = 0.0f;
     float startToSubmitMs_ = 0.0f;
     float submitToEndMs_ = 0.0f;
+    double cpuStartSeconds_ = 0.0;
+    double gpuEndSeconds_ = 0.0;
+    double mappingErrorSeconds_ = 0.0;
+    std::optional<FrameStartPacingSample> pacing_;
     /// From the end event to the CPU learning of it.
     float endObservedLagMs_ = 0.0f;
     uint32_t framesInFlight_ = 0;
@@ -240,6 +251,7 @@ struct InputLatencySummary {
     uint64_t stalePickInputTicks_ = 0;
     uint64_t midFrameGpuDrains_ = 0;
     std::vector<float> pickAgeMs_;
+    uint64_t presentedSubmissions_ = 0;
 };
 
 /// Aggregated data for a profile report, populated by World at shutdown.

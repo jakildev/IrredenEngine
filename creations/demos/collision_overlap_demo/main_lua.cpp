@@ -11,13 +11,12 @@
 //
 // `--response-stress` runs `response_stress.lua` instead: 2000 collider-only
 // bodies under COLLISION_RESPONSE drop onto 40 static boxes and a floor plane.
-// `--auto-profile [N]` turns on frame timing and closes after N UPDATE ticks,
-// printing `RESPONSE_STRESS bodies=<b> solids=<s> resting=<n>` in the stress
-// scene; the per-system rows land in save_files/profile_report.txt.
+// A profile run prints `RESPONSE_STRESS bodies=<b> solids=<s> resting=<n>` on
+// its final render frame in the stress scene; the per-system rows land in
+// save_files/profile_report.txt.
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_video.hpp>
-#include <irreden/ir_window.hpp>
 
 // Components the demo spawns from Lua (the *_lua.hpp headers pull in the base
 // component + the kHasLuaBinding trait).
@@ -60,7 +59,6 @@ constexpr float kStressFloorZ = 0.0f;
 // Rest needs gravity * dt < restSpeed_: 60 * (1/60) = 1 < 2.
 constexpr float kStressGravity = 60.0f;
 
-int g_autoProfileTicks = 0;
 int g_autoProfileCount = 0;
 bool g_responseStress = false;
 
@@ -69,12 +67,6 @@ void registerArgs() {
     args.flag(
         "--response-stress",
         "Run the COLLISION_RESPONSE stress scene (2000 bodies, 40 boxes) instead of main.lua"
-    );
-    args.optionalInt(
-        "--auto-profile",
-        "Per-system frame timing for N UPDATE ticks (default 300 when bare); writes the profile "
-        "report on exit",
-        300
     );
 }
 
@@ -142,23 +134,12 @@ void printResponseStressSummary() {
     std::fflush(stdout);
 }
 
-// Counts UPDATE ticks, not render frames, so N is the number of profiled
-// UPDATE calls whatever the render rate.
-IRSystem::SystemId createAutoProfileCloser() {
-    return IRSystem::createSystem<IRComponents::C_Name>(
-        "AutoProfile",
-        [](IRComponents::C_Name &) {},
-        []() {
-            if (++g_autoProfileCount != g_autoProfileTicks) {
-                return;
-            }
-            IR_LOG_INFO("Auto-profile: {} UPDATE ticks collected, exiting", g_autoProfileTicks);
-            if (g_responseStress) {
-                printResponseStressSummary();
-            }
-            IRWindow::closeWindow();
+IRSystem::SystemId createResponseStressSummaryObserver(int profileFrames) {
+    return IRSystem::createFrameSystem("ResponseStressSummary", [profileFrames]() {
+        if (++g_autoProfileCount == profileFrames) {
+            printResponseStressSummary();
         }
-    );
+    });
 }
 
 void registerLuaBindings() {
@@ -222,14 +203,14 @@ int main(int argc, char **argv) {
     const IRArgs::Parser &args = IREngine::args();
     autoWarmupFrames = args.autoScreenshotWarmupFrames();
     g_responseStress = args.getFlag("--response-stress");
-    if (args.wasProvided("--auto-profile")) {
-        g_autoProfileTicks = args.getInt("--auto-profile");
-    }
     IREngine::runScript(g_responseStress ? "response_stress.lua" : "main.lua");
 
-    if (g_autoProfileTicks > 0) {
-        IREngine::enableFrameTiming(true);
-        IRSystem::appendToPipeline(IRTime::Events::UPDATE, createAutoProfileCloser());
+    const int autoProfileFrames = args.autoProfileFrames();
+    if (g_responseStress && autoProfileFrames > 0) {
+        IRSystem::appendToPipeline(
+            IRTime::Events::RENDER,
+            createResponseStressSummaryObserver(autoProfileFrames)
+        );
     }
 
     if (autoWarmupFrames > 0) {

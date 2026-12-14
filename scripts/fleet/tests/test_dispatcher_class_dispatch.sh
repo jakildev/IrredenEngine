@@ -1167,4 +1167,52 @@ out=$(tick worker 1)
 [[ ! -s "$SEND_LOG" && ! -s "$FLEET_CLAIM_LOG" ]]     && ok "pin is not silently replaced by Claude" || bad "pin bypassed"
 unset FLEET_RUNTIMES
 
+echo "T39: a closed Claude gate moves an unfixed Claude-hashed target to Codex"
+# task:engine:5858 and review:engine:5860 hash to Claude; the open-gate
+# control below proves it. The account window is fresh (no retest), and the
+# GitHub pools are healthy, so only the Claude gate is closed.
+export FLEET_RUNTIMES=claude,codex
+GATE_NOW=$(date +%s)
+mkdir -p "$FLEET_STATE_DIR/usage"
+printf '{"rateLimitType":"seven_day","utilization":1,"resetsAt":%s,"observed_at":%s,"status":"rejected"}\n' \
+    "$((GATE_NOW + 3 * 86400))" "$GATE_NOW" > "$FLEET_STATE_DIR/usage/seven_day.rejected.json"
+for pool in core graphql; do
+    printf '{"identity":"user","rateLimitType":"github_%s","utilization":0.1,"observed_at":%s,"resetsAt":%s}\n' \
+        "$pool" "$GATE_NOW" "$((GATE_NOW + 3600))" \
+        > "$FLEET_STATE_DIR/usage/github-user-$pool.json"
+done
+CLAUDE_HASHED_TASK='{"tasks_open":[{"issue":"#5858","model":"opus","effort":null,"owner":"free","blocked":false,"repo":"engine"}],"feedback_prs":[],"needs_plan":[]}'
+write_slice worker "$CLAUDE_HASHED_TASK"
+out=$(tick worker 1 FLEET_DISPATCHER_TEST_USAGE_GATE_OPEN=1)
+assert_contains "$out" "target=task:engine:5858] runtime=codex" \
+    "the Claude-hashed task launches on Codex while the Claude gate is closed"
+assert_contains "$(cat "$FLEET_CLAIM_LOG")" "claim 5858 pool-1" "the task is claimed before launch"
+assert_contains "$(cat "$SEND_LOG")" "target=task:engine:5858 codex opus" \
+    "target, provider and class reach the wrapper"
+assert_absent "$out" "claude-quota-closed" "the fall-over is not recorded as a quota wait"
+
+echo "T39b: a fleet:runtime-claude pin still waits at the closed gate"
+write_slice worker '{"tasks_open":[{"issue":"#5858","model":"opus","effort":null,"owner":"free","blocked":false,"repo":"engine","labels":["fleet:runtime-claude"]}],"feedback_prs":[],"needs_plan":[]}'
+out=$(tick worker 1 FLEET_DISPATCHER_TEST_USAGE_GATE_OPEN=1)
+assert_eq "$(count_dispatches "$out")" "0" "the pinned task does not launch"
+[[ ! -s "$SEND_LOG" && ! -s "$FLEET_CLAIM_LOG" ]] \
+    && ok "the pinned task is neither claimed nor sent" || bad "the pin was claimed or sent"
+assert_contains "$out" "claude-quota-closed" "the pinned wait is recorded as a quota wait"
+
+echo "T39c: a non-worker lane falls over too"
+write_slice sonnet-reviewer '{"candidate_prs":[{"number":5860,"repo":"engine","labels":[]}]}'
+out=$(tick sonnet-reviewer 1 FLEET_DISPATCHER_TEST_USAGE_GATE_OPEN=1)
+assert_contains "$out" "target=review:engine:5860] runtime=codex" \
+    "an unstamped review hashed to Claude launches on Codex"
+
+echo "T39d: with the gate open the same task routes to Claude again"
+rm -f "$FLEET_STATE_DIR/usage/seven_day.rejected.json"
+write_slice worker "$CLAUDE_HASHED_TASK"
+out=$(tick worker 1 FLEET_DISPATCHER_TEST_USAGE_GATE_OPEN=1)
+assert_contains "$out" "target=task:engine:5858] runtime=claude" \
+    "the open gate restores the hashed provider"
+rm -f "$FLEET_STATE_DIR/usage/github-user-core.json" \
+    "$FLEET_STATE_DIR/usage/github-user-graphql.json"
+unset FLEET_RUNTIMES
+
 summarize "fleet-dispatcher class-dispatch tests"

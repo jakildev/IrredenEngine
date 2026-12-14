@@ -4,10 +4,11 @@
 # Hermetic: every scenario runs inside a sandbox clone whose `origin` is a
 # bare repository in $TMP, with `refs/pull/<N>/head` refs pushed by hand and
 # the origin URL rewritten through `url.<path>.insteadOf` so the slug parses
-# as a GitHub repository. `gh` is a PATH stub that models `pr list` and
-# `api graphql` argument parsing, honours --limit the way the binary does
-# (newest 30 by number when absent), serves successive `pr list` calls from
-# numbered fixtures through a call counter, and exits 99 on anything else.
+# as a GitHub repository. `gh` is a PATH stub that models `pr list`,
+# `issue view` and `api graphql` argument parsing, honours --limit the way the
+# binary does (newest 30 by number when absent), serves successive `pr list`
+# and `issue view` calls from numbered fixtures through one call counter
+# each, and exits 99 on anything else.
 #
 # Covers:
 #   1  two shared files whose only conflicting regions are adjacent lines and
@@ -35,6 +36,11 @@
 #      is a base-conflict row, overlap, exit 1; a head that adds a conflict,
 #      edits inside or beside an inherited one, or cannot be proven clear of
 #      it still blocks; same grades under every host merge.conflictStyle
+#   15 a branch closing an open fleet:master-red issue is sequenced ahead of
+#      a conflicting competitor without fleet:approved, from the self PR's
+#      body or from --body-file before the PR exists; an approved competitor,
+#      an ordinary or closed issue, and a foreign ref still block; moved
+#      issue or approval inputs and unreadable issues exit 2
 
 set -uo pipefail
 
@@ -84,6 +90,16 @@ API_FLAGS = {
     "--preview": True, "-f": True, "--raw-field": True, "--silent": False,
     "--slurp": False, "-t": True, "--template": True, "--verbose": False,
 }
+# Transcribed from `gh issue view --help`.
+ISSUE_VIEW_FLAGS = {
+    "-c": False, "--comments": False, "-q": True, "--jq": True, "--json": True,
+    "-t": True, "--template": True, "-w": False, "--web": False, "-R": True, "--repo": True,
+}
+ISSUE_VIEW_JSON_FIELDS = set(
+    "assignees author body closed closedAt closedByPullRequestsReferences comments "
+    "createdAt id isPinned labels milestone number projectCards projectItems "
+    "reactionGroups state stateReason title updatedAt url".split()
+)
 PR_LIST_JSON_FIELDS = set(
     "additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles "
     "closed closedAt closingIssuesReferences comments commits createdAt deletions files "
@@ -122,8 +138,8 @@ def parse(argv, spec, command):
     return opts, positional
 
 
-def bump_counter():
-    path = os.path.join(FIX, "calls")
+def bump_counter(name="calls"):
+    path = os.path.join(FIX, name)
     count = int(open(path).read()) if os.path.exists(path) else 0
     count += 1
     with open(path, "w") as handle:
@@ -160,6 +176,41 @@ def pr_list(argv):
     json.dump(rows[:limit], sys.stdout)
 
 
+def issue_view(argv):
+    opts, positional = parse(argv, ISSUE_VIEW_FLAGS, "issue view")
+    if len(positional) != 1 or not positional[0].isdigit():
+        print(f"gh stub: issue view takes one issue number: {positional}", file=sys.stderr)
+        sys.exit(99)
+    repo = (opts.get("--repo") or opts.get("-R") or [None])[-1]
+    if repo != SLUG:
+        print(f"gh stub: unexpected repo {repo!r}", file=sys.stderr)
+        sys.exit(99)
+    fields = [f for value in opts.get("--json", []) for f in value.split(",")]
+    if not fields or set(opts) - {"--json", "--repo", "-R"}:
+        print(f"gh stub: unmodelled issue view shape: {argv}", file=sys.stderr)
+        sys.exit(99)
+    for field in fields:
+        if field not in ISSUE_VIEW_JSON_FIELDS:
+            print(f'Unknown JSON field: "{field}"', file=sys.stderr)
+            sys.exit(1)
+    call = bump_counter("issue-calls")
+    numbered = os.path.join(FIX, f"issues.{call}.json")
+    path = numbered if os.path.exists(numbered) else os.path.join(FIX, "issues.json")
+    if not os.path.exists(path):
+        print("gh stub: no issue fixture", file=sys.stderr)
+        sys.exit(99)
+    with open(path) as handle:
+        issues = {str(issue["number"]): issue for issue in json.load(handle)}
+    number = positional[0]
+    if number not in issues:
+        print(
+            f"GraphQL: Could not resolve to an issue or pull request with the number of {number}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    json.dump({f: issues[number][f] for f in fields if f in issues[number]}, sys.stdout)
+
+
 def api(argv):
     if not argv or argv[0] != "graphql":
         print(f"gh stub: unexpected invocation: api {argv}", file=sys.stderr)
@@ -183,6 +234,8 @@ def api(argv):
 argv = sys.argv[1:]
 if argv[:2] == ["pr", "list"]:
     pr_list(argv[2:])
+elif argv[:2] == ["issue", "view"]:
+    issue_view(argv[2:])
 elif argv[:1] == ["api"]:
     api(argv[1:])
 else:
@@ -244,7 +297,25 @@ pr_json() {
 }
 
 reset_stub() {
-    rm -f "$GH_STUB_DIR"/prs*.json "$GH_STUB_DIR/calls" "$GH_STUB_DIR/totalcount"
+    rm -f "$GH_STUB_DIR"/prs*.json "$GH_STUB_DIR"/issues*.json \
+        "$GH_STUB_DIR/calls" "$GH_STUB_DIR/issue-calls" "$GH_STUB_DIR/totalcount"
+}
+
+# issue_row <N> <OPEN|CLOSED> [label]... — one `gh issue view` record.
+issue_row() {
+    local n="$1" state="$2" labels="" label
+    shift 2
+    for label in "$@"; do
+        labels+="${labels:+,}{\"name\":\"$label\"}"
+    done
+    printf '{"number":%s,"state":"%s","labels":[%s]}' "$n" "$state" "$labels"
+}
+
+# stub_fixtures <prs-file> <issues-file> — a fresh stub serving both files to every call.
+stub_fixtures() {
+    reset_stub
+    cp "$1" "$GH_STUB_DIR/prs.json"
+    cp "$2" "$GH_STUB_DIR/issues.json"
 }
 
 # run_tool [args] — runs the subject inside the sandbox clone; OUT/ERR/RC.
@@ -434,6 +505,16 @@ stub_err=$(GH_STUB_DIR="$GH_STUB_DIR" GH_STUB_SLUG="$SLUG" "$TMP/bin/gh" pr view
 assert_eq "$stub_rc" "99" "stub: an unmodelled command fails closed"
 stub_err=$(GH_STUB_DIR="$GH_STUB_DIR" GH_STUB_SLUG="$SLUG" "$TMP/bin/gh" pr list --repo "$SLUG" --json nosuchfield 2>&1 >/dev/null); stub_rc=$?
 assert_eq "$stub_rc" "1" "stub: an unknown --json field fails the way gh fails"
+pr_json "$GH_STUB_DIR/issues.json" "$(issue_row 7 OPEN)"
+stub_err=$(GH_STUB_DIR="$GH_STUB_DIR" GH_STUB_SLUG="$SLUG" "$TMP/bin/gh" issue view 7 --repo "$SLUG" --json number,stateReasonx 2>&1 >/dev/null); stub_rc=$?
+assert_eq "$stub_rc" "1" "stub: issue view rejects an unknown --json field"
+stub_err=$(GH_STUB_DIR="$GH_STUB_DIR" GH_STUB_SLUG="$SLUG" "$TMP/bin/gh" issue view 7 --repo "$SLUG" --state open --json number 2>&1 >/dev/null); stub_rc=$?
+assert_eq "$stub_rc" "1" "stub: issue view rejects a pr-list-only flag"
+assert_contains "$stub_err" "unknown flag: --state" "stub: the issue view rejection names the flag"
+stub_err=$(GH_STUB_DIR="$GH_STUB_DIR" GH_STUB_SLUG="$SLUG" "$TMP/bin/gh" issue view 8 --repo "$SLUG" --json number 2>&1 >/dev/null); stub_rc=$?
+assert_eq "$stub_rc" "1" "stub: an issue absent from the fixture fails the way gh fails"
+stub_err=$(GH_STUB_DIR="$GH_STUB_DIR" GH_STUB_SLUG="$SLUG" "$TMP/bin/gh" issue view 7 --repo "$SLUG" --comments --json number 2>&1 >/dev/null); stub_rc=$?
+assert_eq "$stub_rc" "99" "stub: an unmodelled issue view shape fails closed"
 
 echo "=== 6: self-identification and the same-head inversion ==="
 branch_from feature-6 master
@@ -712,9 +793,13 @@ WRONG_ISSUE_12=9999
 SELF_12_BODY="\"Closes #${BACKING_ISSUE_12}\""
 SEQUENCED_12_BODY="\"Parked-until: #${EARLY_ISSUE_12}\\nParked-until: #${BACKING_ISSUE_12}, #${EXTRA_ISSUE_12} (later)\""
 SELF_12="$(PR_ROW_BODY_JSON="$SELF_12_BODY" pr_row 401 feature-12 master false - src/y.txt)"
+# The self issue is open and ordinary: no master-red priority applies.
+ISSUES_12="$TMP/issues-12.json"
+pr_json "$ISSUES_12" "$(issue_row "$BACKING_ISSUE_12" OPEN)"
 SEQUENCED_12="$(PR_ROW_BODY_JSON="$SEQUENCED_12_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
 pr_json "$TMP/prs-12a.json" "$SELF_12" "$SEQUENCED_12"
-run_tool --pr-json "$TMP/prs-12a.json"
+stub_fixtures "$TMP/prs-12a.json" "$ISSUES_12"
+run_tool
 assert_rc 1 "T12a a conflicting descendant parked behind self exits 1"
 assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #3988)" "T12a the matching self issue is named"
 assert_eq "$(verdict_line)" "VERDICT: sequenced" "T12a verdict sequenced"
@@ -722,7 +807,8 @@ assert_eq "$(verdict_line)" "VERDICT: sequenced" "T12a verdict sequenced"
 NO_LABEL_12_BODY="\"Parked-until: #${BACKING_ISSUE_12}\""
 NO_LABEL_12="$(PR_ROW_BODY_JSON="$NO_LABEL_12_BODY" pr_row 402 pr-402 master false - src/y.txt)"
 pr_json "$TMP/prs-12b.json" "$SELF_12" "$NO_LABEL_12"
-run_tool --pr-json "$TMP/prs-12b.json"
+stub_fixtures "$TMP/prs-12b.json" "$ISSUES_12"
+run_tool
 assert_rc 3 "T12b a stale marker without the active label blocks"
 assert_contains "$OUT" "#402 src/y.txt conflicts" "T12b the stale marker stays an ordinary conflict"
 
@@ -731,7 +817,8 @@ assert_contains "$OUT" "#402 src/y.txt conflicts" "T12b the stale marker stays a
 EARLIER_SELF_12_BODY="\"Parked-until: #${BACKING_ISSUE_12}\\nParked-until: #${WRONG_ISSUE_12}\""
 EARLIER_SELF_12="$(PR_ROW_BODY_JSON="$EARLIER_SELF_12_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
 pr_json "$TMP/prs-12c.json" "$SELF_12" "$EARLIER_SELF_12"
-run_tool --pr-json "$TMP/prs-12c.json"
+stub_fixtures "$TMP/prs-12c.json" "$ISSUES_12"
+run_tool
 assert_rc 1 "T12c an earlier marker naming self still sequences"
 assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #3988)" "T12c the self issue is named from the earlier line"
 
@@ -740,24 +827,28 @@ assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #3988)" "T12c th
 FOREIGN_12_BODY="\"Parked-until: irreden#${BACKING_ISSUE_12}\""
 FOREIGN_12="$(PR_ROW_BODY_JSON="$FOREIGN_12_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
 pr_json "$TMP/prs-12e.json" "$SELF_12" "$FOREIGN_12"
-run_tool --pr-json "$TMP/prs-12e.json"
+stub_fixtures "$TMP/prs-12e.json" "$ISSUES_12"
+run_tool
 assert_rc 3 "T12e a cross-repo marker with the same number does not sequence"
 
 NO_CLOSE_12_BODY="\"Refs #${BACKING_ISSUE_12}\""
 NO_CLOSE_12="$(PR_ROW_BODY_JSON="$NO_CLOSE_12_BODY" pr_row 401 feature-12 master false - src/y.txt)"
 pr_json "$TMP/prs-12d.json" "$NO_CLOSE_12" "$SEQUENCED_12"
-run_tool --pr-json "$TMP/prs-12d.json"
+stub_fixtures "$TMP/prs-12d.json" "$ISSUES_12"
+run_tool
 assert_rc 3 "T12d self without a closing reference blocks"
 
 MALFORMED_12_BODY="\"Parked-until: later #${BACKING_ISSUE_12}\""
 MALFORMED_12="$(PR_ROW_BODY_JSON="$MALFORMED_12_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
 pr_json "$TMP/prs-12e.json" "$SELF_12" "$MALFORMED_12"
-run_tool --pr-json "$TMP/prs-12e.json"
+stub_fixtures "$TMP/prs-12e.json" "$ISSUES_12"
+run_tool
 assert_rc 3 "T12e a malformed marker blocks"
 
 ORDINARY_12="$(pr_row 403 pr-403 master false - src/y.txt)"
 pr_json "$TMP/prs-12f.json" "$SELF_12" "$SEQUENCED_12" "$ORDINARY_12"
-run_tool --pr-json "$TMP/prs-12f.json"
+stub_fixtures "$TMP/prs-12f.json" "$ISSUES_12"
+run_tool
 assert_rc 3 "T12f an unrelated conflict retains block priority"
 assert_contains "$OUT" "#402 src/y.txt sequenced" "T12f the parked descendant remains visible"
 assert_contains "$OUT" "#403 src/y.txt conflicts" "T12f the unrelated conflict remains visible"
@@ -765,12 +856,13 @@ assert_eq "$(verdict_line)" "VERDICT: block" "T12f verdict block"
 
 CLEAN_12="$(pr_row 404 pr-404 master false - src/y.txt)"
 pr_json "$TMP/prs-12g.json" "$SELF_12" "$SEQUENCED_12" "$CLEAN_12"
-run_tool --pr-json "$TMP/prs-12g.json"
+stub_fixtures "$TMP/prs-12g.json" "$ISSUES_12"
+run_tool
 assert_rc 1 "T12g sequenced plus ordinary clean overlap exits 1"
 assert_contains "$OUT" "#404 src/y.txt clean" "T12g the ordinary overlap remains visible"
 assert_eq "$(verdict_line)" "VERDICT: overlap" "T12g overlap outranks sequenced"
 
-# Placed above 13 so the missing-subject guard stays the suite's last section.
+# 14 and 15 sit above 13 so the missing-subject guard stays the suite's last section.
 echo "=== 14: a conflict the competitor already has with the base the head carries ==="
 stanza() { seq 1 12 | sed "s/^/stanza line /" | sed '6s/.*/value=0/'; }
 short_stanza() { printf '%s\n' s0 s1 value=0 s2 s3; }
@@ -1052,6 +1144,170 @@ g checkout -q feature-14
 run_tool --pr-json "$TMP/prs-14-501.json"
 assert_rc 1 "T14t a base that moved again after the head took it exits 1"
 assert_contains "$OUT" "$BASE_ROW_14" "T14t the row names the carried commit, not the tip"
+
+echo "=== 15: a fix for a red master lands ahead of an unapproved competitor ==="
+g fetch -q origin
+branch_from feature-15 origin/master
+edit_line src/y.txt 3 "y line 3 fix-15"
+commit_all fix-15
+publish_pr 601 feature-15
+branch_from pr-602 origin/master
+edit_line src/y.txt 3 "y line 3 unfinished-602"
+commit_all unfinished-602
+publish_pr 602 pr-602
+branch_from pr-603 origin/master
+edit_line src/y.txt 3 "y line 3 approved-603"
+commit_all approved-603
+publish_pr 603 pr-603
+branch_from pr-604 origin/master
+edit_line src/y.txt 20 "y line 20 clean-604"
+commit_all clean-604
+publish_pr 604 pr-604
+g checkout -q feature-15
+RED_15=7001
+ORDINARY_15=7002
+CLOSED_15=7003
+APPROVED='[{"name":"fleet:approved"}]'
+ISSUES_15="$TMP/issues-15.json"
+pr_json "$ISSUES_15" "$(issue_row "$RED_15" OPEN fleet:master-red fleet:queued)" \
+    "$(issue_row "$ORDINARY_15" OPEN fleet:queued)" "$(issue_row "$CLOSED_15" CLOSED fleet:master-red)"
+self_15() { PR_ROW_BODY_JSON="\"$1\"" pr_row 601 feature-15 master false - src/y.txt; }
+UNFINISHED_15="$(PR_ROW_LABELS_JSON='[{"name":"fleet:wip"}]' pr_row 602 pr-602 master false - src/y.txt)"
+APPROVED_602_15="$(PR_ROW_LABELS_JSON="$APPROVED" pr_row 602 pr-602 master false - src/y.txt)"
+APPROVED_603_15="$(PR_ROW_LABELS_JSON="$APPROVED" pr_row 603 pr-603 master false - src/y.txt)"
+CLEAN_15="$(pr_row 604 pr-604 master false - src/y.txt)"
+SEQUENCED_ROW_15="#602 src/y.txt sequenced (fleet:master-red: #${RED_15})"
+
+pr_json "$TMP/prs-15a.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15"
+stub_fixtures "$TMP/prs-15a.json" "$ISSUES_15"
+run_tool
+assert_rc 1 "T15a a master-red fix conflicting with an unapproved PR exits 1"
+assert_contains "$OUT" "$SEQUENCED_ROW_15" "T15a the competitor is sequenced and the incident named"
+assert_eq "$(verdict_line)" "VERDICT: sequenced" "T15a verdict sequenced"
+assert_eq "$(cat "$GH_STUB_DIR/issue-calls")" "2" "T15a the issue is read at both snapshots"
+
+pr_json "$TMP/prs-15b.json" "$(self_15 "Closes #${RED_15}")" "$APPROVED_602_15"
+stub_fixtures "$TMP/prs-15b.json" "$ISSUES_15"
+run_tool
+assert_rc 3 "T15b the same conflict with an approved PR exits 3"
+assert_contains "$OUT" "#602 src/y.txt conflicts" "T15b the approved competitor still conflicts"
+assert_eq "$(verdict_line)" "VERDICT: block" "T15b verdict block"
+
+pr_json "$TMP/prs-15c.json" "$(self_15 "Closes #${ORDINARY_15}")" "$UNFINISHED_15"
+stub_fixtures "$TMP/prs-15c.json" "$ISSUES_15"
+run_tool
+assert_rc 3 "T15c an ordinary closing issue still blocks"
+assert_contains "$OUT" "#602 src/y.txt conflicts" "T15c the row conflicts"
+
+pr_json "$TMP/prs-15d.json" "$(self_15 "Closes #${CLOSED_15}")" "$UNFINISHED_15"
+stub_fixtures "$TMP/prs-15d.json" "$ISSUES_15"
+run_tool
+assert_rc 3 "T15d a closed issue still labelled master-red grants nothing"
+
+pr_json "$TMP/prs-15e.json" "$(self_15 "Closes other/repo#${RED_15}")" "$UNFINISHED_15"
+stub_fixtures "$TMP/prs-15e.json" "$ISSUES_15"
+run_tool
+assert_rc 3 "T15e a same-number ref in another repository grants nothing"
+assert_eq "$(cat "$GH_STUB_DIR/issue-calls" 2>/dev/null || echo 0)" "0" "T15e no issue is read for a foreign ref"
+
+# The first publication: step 8a runs before `gh pr create`, so no open PR is self.
+printf 'Fixes the red master.\n\nCloses #%s\n' "$RED_15" > "$TMP/body-15.md"
+pr_json "$TMP/prs-15f.json" "$UNFINISHED_15"
+stub_fixtures "$TMP/prs-15f.json" "$ISSUES_15"
+run_tool --body-file "$TMP/body-15.md"
+assert_rc 1 "T15f with no self PR, a drafted body closing a master-red issue exits 1"
+assert_contains "$OUT" "$SEQUENCED_ROW_15" "T15f the competitor is sequenced from the drafted body"
+stub_fixtures "$TMP/prs-15f.json" "$ISSUES_15"
+run_tool
+assert_rc 3 "T15f the same run without --body-file exits 3"
+stub_fixtures "$TMP/prs-15f.json" "$ISSUES_15"
+run_tool --no-self --body-file "$TMP/body-15.md"
+assert_rc 1 "T15f --no-self takes the closing set from the drafted body"
+
+# An open self PR stays the source: a drafted body cannot widen its closing set.
+pr_json "$TMP/prs-15g.json" "$(self_15 "Closes #${ORDINARY_15}")" "$UNFINISHED_15"
+stub_fixtures "$TMP/prs-15g.json" "$ISSUES_15"
+run_tool --body-file "$TMP/body-15.md"
+assert_rc 3 "T15g a resolved self PR's body outranks --body-file"
+run_tool --self-pr 601 --body-file "$TMP/body-15.md"
+assert_rc 2 "T15g --self-pr with --body-file is a usage error"
+assert_contains "$ERR" "--self-pr and --body-file are mutually exclusive" "T15g the usage error names both flags"
+run_tool --body-file "$TMP/no-such-body.md"
+assert_rc 2 "T15g an unreadable --body-file exits 2"
+assert_contains "$ERR" "cannot read --body-file" "T15g the error names the flag"
+
+pr_json "$TMP/prs-15h.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15" "$APPROVED_603_15"
+stub_fixtures "$TMP/prs-15h.json" "$ISSUES_15"
+run_tool
+assert_rc 3 "T15h an approved conflict beside a sequenced one retains block priority"
+assert_contains "$OUT" "$SEQUENCED_ROW_15" "T15h the sequenced competitor remains visible"
+assert_contains "$OUT" "#603 src/y.txt conflicts" "T15h the approved conflict remains visible"
+assert_eq "$(verdict_line)" "VERDICT: block" "T15h verdict block"
+
+pr_json "$TMP/prs-15i.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15" "$CLEAN_15"
+stub_fixtures "$TMP/prs-15i.json" "$ISSUES_15"
+run_tool
+assert_rc 1 "T15i a sequenced competitor beside a clean overlap exits 1"
+assert_contains "$OUT" "#604 src/y.txt clean" "T15i the clean overlap remains visible"
+assert_eq "$(verdict_line)" "VERDICT: overlap" "T15i overlap outranks sequenced"
+
+# Snapshot coherence: master-red status and approval are verdict inputs.
+reset_stub
+pr_json "$GH_STUB_DIR/prs.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15"
+pr_json "$GH_STUB_DIR/issues.1.json" "$(issue_row "$RED_15" OPEN fleet:master-red)"
+pr_json "$GH_STUB_DIR/issues.2.json" "$(issue_row "$RED_15" OPEN)"
+run_tool
+assert_rc 2 "T15j master-red removed mid-run exits 2"
+assert_contains "$ERR" "issue #${RED_15} fleet:master-red changed" "T15j the delta names the issue and label"
+assert_absent "$OUT" "VERDICT:" "T15j no verdict"
+reset_stub
+pr_json "$GH_STUB_DIR/prs.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15"
+pr_json "$GH_STUB_DIR/issues.1.json" "$(issue_row "$RED_15" OPEN fleet:master-red)"
+pr_json "$GH_STUB_DIR/issues.2.json" "$(issue_row "$RED_15" CLOSED fleet:master-red)"
+run_tool
+assert_rc 2 "T15k the issue closed mid-run exits 2"
+assert_contains "$ERR" "issue #${RED_15} state changed (OPEN → CLOSED)" "T15k the delta names the state change"
+reset_stub
+pr_json "$GH_STUB_DIR/prs.1.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15"
+pr_json "$GH_STUB_DIR/prs.2.json" "$(self_15 "Closes #${RED_15}")" "$APPROVED_602_15"
+cp "$ISSUES_15" "$GH_STUB_DIR/issues.json"
+run_tool
+assert_rc 2 "T15l a competitor approved mid-run exits 2"
+assert_contains "$ERR" "#602 fleet:approved changed" "T15l the delta names the PR and label"
+assert_absent "$OUT" "VERDICT:" "T15l no verdict"
+reset_stub
+pr_json "$GH_STUB_DIR/prs.1.json" "$(self_15 "Closes #${ORDINARY_15}")" "$UNFINISHED_15"
+pr_json "$GH_STUB_DIR/prs.2.json" "$(self_15 "Closes #${ORDINARY_15}")" "$APPROVED_602_15"
+cp "$ISSUES_15" "$GH_STUB_DIR/issues.json"
+run_tool
+assert_rc 3 "T15m an approval edge in a run without master-red priority is not a moved input"
+
+# Unreadable issue data fails closed.
+pr_json "$TMP/issues-15-missing.json" "$(issue_row "$ORDINARY_15" OPEN)"
+stub_fixtures "$TMP/prs-15a.json" "$TMP/issues-15-missing.json"
+run_tool
+assert_rc 2 "T15n an issue the read cannot resolve exits 2"
+assert_contains "$ERR" "Could not resolve to an issue" "T15n the error quotes gh"
+pr_json "$TMP/issues-15-bad.json" '{"number":7001,"state":"MERGED","labels":[]}'
+stub_fixtures "$TMP/prs-15a.json" "$TMP/issues-15-bad.json"
+run_tool
+assert_rc 2 "T15n a malformed issue record exits 2"
+assert_contains "$ERR" "issue #${RED_15} read returned an unexpected record" "T15n the error names the issue"
+run_tool --pr-json "$TMP/prs-15a.json"
+assert_rc 2 "T15n --pr-json refuses the issue read"
+assert_contains "$ERR" "gh call under --pr-json: gh issue view ${RED_15}" "T15n the refusal names the read"
+
+# A chain head's first publication grades its parked descendants from the drafted body.
+g checkout -q feature-12
+printf 'Closes #%s\n' "$BACKING_ISSUE_12" > "$TMP/body-12.md"
+pr_json "$TMP/prs-15o.json" "$SEQUENCED_12"
+stub_fixtures "$TMP/prs-15o.json" "$ISSUES_12"
+run_tool --body-file "$TMP/body-12.md"
+assert_rc 1 "T15o with no self PR, a drafted body sequences a parked descendant"
+assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #${BACKING_ISSUE_12})" "T15o the self issue comes from the drafted body"
+stub_fixtures "$TMP/prs-15o.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T15o the same run without --body-file exits 3"
 
 echo "=== 13: the missing-subject guard ==="
 STAGE="$TMP/stage/tests"

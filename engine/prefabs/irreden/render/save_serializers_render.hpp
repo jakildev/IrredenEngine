@@ -1137,14 +1137,30 @@ template <> struct SaveSerialize<IRComponents::C_WidgetPanel> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_WidgetPanel &value) {
         w.writeString(value.title_);
         w.writeU8(value.drawBorder_ ? 1 : 0);
+        detail::writeWidgetFont(w, value.font_, "C_WidgetPanel font");
     }
 
     static IRAsset::Result<IRComponents::C_WidgetPanel> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetPanel>(
+            r,
+            &readV1,
+            "C_WidgetPanel font"
+        );
+    }
+
+    static IRAsset::Result<IRComponents::C_WidgetPanel> readV1(IRAsset::BinaryReader &r) {
         using Res = IRAsset::Result<IRComponents::C_WidgetPanel>;
         IRComponents::C_WidgetPanel value{};
         IR_SAVE_READ(value.title_, r.readString());
         IR_SAVE_READ_BOOL(value.drawBorder_, r.readU8());
         return Res::success(std::move(value));
+    }
+};
+
+template <> struct SaveMigration<IRComponents::C_WidgetPanel> {
+    static std::vector<std::pair<std::uint32_t, ColumnMigratorFn<IRComponents::C_WidgetPanel>>>
+    migrators() {
+        return {{1u, SaveSerialize<IRComponents::C_WidgetPanel>::readV1}};
     }
 };
 

@@ -68,7 +68,7 @@ TEST(InputLatencyAccumulator, PairsTheEndWithItsFrame) {
     ScriptedClock clock{{0.995, 1.000, 1.004}};
     latency.beginFrame(0, read(clock));
     latency.recordPoll(read(clock));
-    latency.recordRender(7, read(clock));
+    latency.recordRender(7, read(clock), IRProfile::FrameStartPacingSample{true, 1.25f, 0.5f});
     FrameCompletion end = completion(7, 1.010, 1.020, 1.0201);
     end.mappingErrorSeconds_ = 0.000002;
     latency.addCompletion(end);
@@ -80,6 +80,13 @@ TEST(InputLatencyAccumulator, PairsTheEndWithItsFrame) {
     EXPECT_NEAR(frame.cursorToEndMs_, 16.0f, 1e-3f);
     EXPECT_NEAR(frame.submitToEndMs_, 10.0f, 1e-3f);
     EXPECT_NEAR(frame.startToSubmitMs_, 15.0f, 1e-3f);
+    ASSERT_TRUE(frame.pacing_);
+    EXPECT_TRUE(frame.pacing_->active_);
+    EXPECT_EQ(frame.pacing_->delayMs_, 1.25f);
+    EXPECT_EQ(frame.pacing_->inputHoldMs_, 0.5f);
+    EXPECT_DOUBLE_EQ(frame.cpuStartSeconds_, 0.995);
+    EXPECT_DOUBLE_EQ(frame.gpuEndSeconds_, end.endSeconds_);
+    EXPECT_DOUBLE_EQ(frame.mappingErrorSeconds_, end.mappingErrorSeconds_);
     EXPECT_NEAR(frame.endObservedLagMs_, 0.1f, 1e-3f);
     EXPECT_EQ(frame.framesInFlight_, 0u);
 
@@ -183,6 +190,7 @@ TEST(InputLatencyFrameCompletionQueue, SubmissionsFinishInOrderUnderTheirFrameId
     queue.setFrameId(11);
     queue.submitted(read(clock));
     EXPECT_EQ(queue.inFlight(), 2u);
+    EXPECT_EQ(queue.submittedCount(), 2u);
 
     queue.finished(1.5, 1.6, 0.001, true);
     EXPECT_EQ(queue.inFlight(), 1u);
@@ -201,6 +209,9 @@ TEST(InputLatencyFrameCompletionQueue, SubmissionsFinishInOrderUnderTheirFrameId
     EXPECT_EQ(out.frameId_, 11u);
     EXPECT_FALSE(out.valid_);
     EXPECT_EQ(queue.inFlight(), 0u);
+    EXPECT_EQ(queue.submittedCount(), 2u);
+    queue.reset(true, FrameEndEvent::GPU_COMPLETE);
+    EXPECT_EQ(queue.submittedCount(), 0u);
 }
 
 TEST(InputLatencyFrameCompletionQueue, AFinishWithNothingInFlightIsIgnored) {

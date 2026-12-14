@@ -50,7 +50,8 @@ template <> struct System<WIDGET_RENDER_PANEL> {
         );
 
         if (!panel.title_.empty()) {
-            const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme, themeText);
+            const int titleBarH =
+                IRPrefab::WidgetText::panelTitleBarHeight(panel, theme, themeText);
             painter_.fillOpaque(
                 guiPos.pos_,
                 IRMath::ivec2(widget.size_.x, titleBarH),

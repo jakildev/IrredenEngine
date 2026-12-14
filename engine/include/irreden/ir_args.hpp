@@ -199,6 +199,9 @@ class Parser {
     //   - 0 when --auto-profile is absent or shadowed, else the profile window
     //     in render frames (kDefaultAutoProfileFrames for the bare switch). A
     //     target that shadows the arg reads its own declaration back instead.
+    //   - autoProfileBare(): true only when the engine's --auto-profile is in
+    //     force and its last occurrence carried no count; false when absent,
+    //     counted (including an explicit 300), or shadowed.
     //   - empty string when --config-preset is absent, else the path.
     //   - kWorkerThreadsUnset when --worker-threads is absent, else the
     //     requested worker count: -1 for auto, 0 for inline-serial, N for an
@@ -215,6 +218,7 @@ class Parser {
     int autoRecordFrames() const;
     int exitAfterFrames() const;
     int autoProfileFrames() const;
+    bool autoProfileBare() const;
     bool autoRecordRealTime() const;
     std::string configPreset() const;
     int workerThreads() const;

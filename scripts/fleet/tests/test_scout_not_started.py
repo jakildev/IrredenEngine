@@ -115,7 +115,7 @@ class TestPrRecord(_ReadingCase):
         prs, _ = self.fetch([_pr(1, [_check(555)])], self.refused(555))
         self.assertEqual(prs[0]["checks"], "red")
         self.assertEqual(prs[0]["not_started"], BILLING_TEXT)
-        self.assertEqual(prs[0]["schema"], 9)
+        self.assertEqual(prs[0]["schema"], _mod.PR_RECORD_SCHEMA)
 
     def test_red_pr_whose_job_ran_a_step_has_no_not_started_key(self):
         api = {_job_path(555): {"id": 555, "conclusion": "failure",
@@ -237,8 +237,9 @@ class TestSchemaGate(_ReadingCase):
             result = _mod.fetch_prs(REPO, prev=[stale])
         self.assertEqual(result, [])
 
-    def test_a_schema_9_record_is_reused_without_a_list_fetch(self):
-        current = {"number": 1, "schema": 9, "labels": [], "checks": "green",
+    def test_a_current_schema_record_is_reused_without_a_list_fetch(self):
+        current = {"number": 1, "schema": _mod.PR_RECORD_SCHEMA,
+                   "labels": [], "checks": "green",
                    "headRefOid": SHA, "baseRefName": "master", "mergeable": "MERGEABLE"}
         gh = _FakeGh([], {})
         body = json.dumps([{"number": 1}])

@@ -1,22 +1,46 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN 1
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX 1
+#endif
+#include <windows.h>
+#endif
+
 #include <irreden/render/opengl/opengl_render_impl.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/render/buffer.hpp>
+#include <irreden/render/frame_start_pacing.hpp>
 #include <irreden/render/gpu_submission_fences.hpp>
 #include <irreden/render/ir_gl_api.hpp>
 #include <irreden/render/render_device.hpp>
 #include <irreden/render/texture.hpp>
 #include <irreden/render/opengl/opengl_types.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <optional>
+#include <ratio>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 namespace IRRender {
 
 namespace {
+#ifdef _WIN32
+struct CloseFrameTimer {
+    void operator()(HANDLE timer) const {
+        CloseHandle(timer);
+    }
+};
+#endif
+
 struct OpenGLTimestampPair {
     GLuint startQuery_ = 0;
     GLuint endQuery_ = 0;
@@ -65,9 +89,46 @@ class OpenGLRenderDevice final : public RenderDevice {
         };
     }
 
+    void prepareCpuFrame(bool pacing) override {
+        m_pacingEnabled = pacing && m_maxFramesInFlight == 1;
+        IRProfile::FrameStartPacingSample sample;
+        if (m_pacingEnabled) {
+            const auto delay = m_pacing.prepareCpuFrame(
+                m_lastSubmitSeconds,
+                steadyClockSeconds,
+                [this](double seconds) { sleepForFrame(seconds); },
+                [this] { return previousFrameCompleted(); }
+            );
+            sample.active_ = delay.has_value();
+            sample.delayMs_ = static_cast<float>(delay.value_or(0.0) * 1000.0);
+        }
+        if (m_frameCompletions.enabled()) {
+            completedSubmissionSerial();
+            m_frameStartPacingSample = sample;
+        }
+        m_inputHoldSeconds = 0.0;
+        m_cpuStartSeconds = m_pacingEnabled ? steadyClockSeconds() : 0.0;
+    }
+
+    void prepareInput() override {
+        if (m_pacingEnabled && m_submissions.inFlight() > 0) {
+            m_inputHoldSeconds +=
+                m_pacing.prepareInput(m_lastSubmitSeconds, steadyClockSeconds, [this] {
+                    return previousFrameCompleted();
+                });
+            if (m_frameCompletions.enabled() && m_frameStartPacingSample) {
+                m_frameStartPacingSample->inputHoldMs_ =
+                    static_cast<float>(m_inputHoldSeconds * 1000.0);
+            }
+        }
+    }
+
     void beginFrame() override {}
 
     void present() override {
+        if (m_pacingEnabled) {
+            m_pacing.recordCpuTime(steadyClockSeconds() - m_cpuStartSeconds, m_inputHoldSeconds);
+        }
         endSubmission();
         if (isOffscreen()) {
             // Nothing to show. A flush keeps the submission cadence of an
@@ -414,6 +475,8 @@ class OpenGLRenderDevice final : public RenderDevice {
     }
 
     void setMaxFramesInFlight(std::uint32_t maxFramesInFlight) override {
+        m_pacing = detail::FrameStartPacing{detail::kOpenGLFrameStartPacing};
+        m_pacingEnabled = false;
         m_maxFramesInFlight =
             IRMath::min<std::size_t>(maxFramesInFlight, detail::kMaxSelectableSubmissionsInFlight);
     }
@@ -563,42 +626,93 @@ class OpenGLRenderDevice final : public RenderDevice {
     }
 
   private:
+    void sleepForFrame(double seconds) {
+        using namespace std::chrono;
+        const auto deadline = steady_clock::now() + duration<double>(seconds);
+#ifdef _WIN32
+        // A coarse Windows sleep can overrun the scheduler's entire spin tail.
+        // A one-shot high-resolution timer needs no system timer period change.
+        if (!m_frameSleepTimer) {
+            m_frameSleepTimer.emplace(CreateWaitableTimerExW(
+                nullptr,
+                nullptr,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_MODIFY_STATE | SYNCHRONIZE
+            ));
+        }
+        if (const HANDLE timer = m_frameSleepTimer->get()) {
+            const auto remaining = deadline - steady_clock::now();
+            if (remaining <= remaining.zero()) {
+                return;
+            }
+            using TimerTicks = duration<std::int64_t, std::ratio<1, 10000000>>;
+            LARGE_INTEGER dueTime{};
+            dueTime.QuadPart = -ceil<TimerTicks>(remaining).count();
+            if (SetWaitableTimer(timer, &dueTime, 0, nullptr, nullptr, FALSE)) {
+                const auto timeout =
+                    IRMath::min<std::int64_t>(ceil<milliseconds>(remaining).count(), INFINITE - 1);
+                if (WaitForSingleObject(timer, static_cast<DWORD>(timeout)) == WAIT_OBJECT_0) {
+                    return;
+                }
+            }
+        }
+#endif
+        std::this_thread::sleep_until(deadline);
+    }
+
+    struct SubmissionFence {
+        GLuint query_ = 0;
+        double submitSeconds_ = 0.0;
+    };
+
+    bool previousFrameCompleted() {
+        completedSubmissionSerial();
+        return m_submissions.inFlight() == 0;
+    }
+
     // A timestamp query becomes available only once every command issued
     // before it has completed, so it fences a submission without a sync
     // object. Polling before each new fence keeps the queue bounded when no
     // reader asks for the completed serial.
     void endSubmission() {
         completedSubmissionSerial();
-        GLuint query = m_submissions.takeRetiredFence().value_or(0);
-        if (query == 0) {
-            ENG_API->glGenQueries(1, &query);
+        SubmissionFence fence = m_submissions.takeRetiredFence().value_or(SubmissionFence{});
+        if (fence.query_ == 0) {
+            ENG_API->glGenQueries(1, &fence.query_);
         }
-        m_frameCompletions.submitted(steadyClockSeconds);
-        ENG_API->glQueryCounter(query, GL_TIMESTAMP);
-        m_submissions.endSubmission(query);
+        fence.submitSeconds_ =
+            m_pacingEnabled || m_frameCompletions.enabled() ? steadyClockSeconds() : 0.0;
+        m_lastSubmitSeconds = fence.submitSeconds_;
+        m_frameCompletions.submitted([&] { return fence.submitSeconds_; });
+        ENG_API->glQueryCounter(fence.query_, GL_TIMESTAMP);
+        m_submissions.endSubmission(fence);
     }
 
     // Called only for a fence whose submission has finished, so reading its
     // result does not block.
-    void reportFrameEnd(GLuint query, std::uint64_t serial) {
-        if (!m_frameCompletions.enabled() || serial < m_firstProbedSerial) {
+    void reportFrameEnd(const SubmissionFence &fence, std::uint64_t serial) {
+        const bool probed = m_frameCompletions.enabled() && serial >= m_firstProbedSerial;
+        const bool paced = m_pacingEnabled && fence.submitSeconds_ > 0.0;
+        if (!paced && !probed) {
             return;
         }
         GLuint64 endNs = 0;
-        ENG_API->glGetQueryObjectui64v(query, GL_QUERY_RESULT, &endNs);
+        ENG_API->glGetQueryObjectui64v(fence.query_, GL_QUERY_RESULT, &endNs);
         const GlClockOffset offset = glClockOffset();
-        m_frameCompletions.finished(
-            static_cast<double>(endNs) * 1e-9 + offset.glToSteadySeconds_,
-            offset.steadyNowSeconds_,
-            offset.errorSeconds_,
-            endNs != 0
-        );
+        const double endSeconds = static_cast<double>(endNs) * 1e-9 + offset.glToSteadySeconds_;
+        if (paced && endNs != 0) {
+            m_pacing.recordGpuTime(endSeconds - fence.submitSeconds_);
+        }
+        if (probed) {
+            m_frameCompletions
+                .finished(endSeconds, offset.steadyNowSeconds_, offset.errorSeconds_, endNs != 0);
+        }
     }
 
     struct FrameEndReporter {
         OpenGLRenderDevice *device_;
-        void operator()(GLuint query, std::uint64_t serial) const {
-            device_->reportFrameEnd(query, serial);
+        void operator()(const SubmissionFence &fence, std::uint64_t serial) const {
+            device_->reportFrameEnd(fence, serial);
         }
     };
 
@@ -628,20 +742,29 @@ class OpenGLRenderDevice final : public RenderDevice {
         };
     }
 
-    static bool isFenceAvailable(GLuint query) {
+    static bool isFenceAvailable(const SubmissionFence &fence) {
         GLint available = GL_FALSE;
-        ENG_API->glGetQueryObjectiv(query, GL_QUERY_RESULT_AVAILABLE, &available);
+        ENG_API->glGetQueryObjectiv(fence.query_, GL_QUERY_RESULT_AVAILABLE, &available);
         return available == GL_TRUE;
     }
 
     // GL_QUERY_RESULT blocks until every command issued before the query has
     // completed.
-    static void waitForFence(GLuint query) {
+    static void waitForFence(const SubmissionFence &fence) {
         GLuint64 ignored = 0;
-        ENG_API->glGetQueryObjectui64v(query, GL_QUERY_RESULT, &ignored);
+        ENG_API->glGetQueryObjectui64v(fence.query_, GL_QUERY_RESULT, &ignored);
     }
 
-    detail::GpuSubmissionFences<GLuint> m_submissions;
+#ifdef _WIN32
+    // Disengaged until first use. An empty handle caches an unsupported timer.
+    std::optional<std::unique_ptr<void, CloseFrameTimer>> m_frameSleepTimer;
+#endif
+    detail::GpuSubmissionFences<SubmissionFence> m_submissions;
+    detail::FrameStartPacing m_pacing{detail::kOpenGLFrameStartPacing};
+    double m_inputHoldSeconds = 0.0;
+    double m_cpuStartSeconds = 0.0;
+    double m_lastSubmitSeconds = 0.0;
+    bool m_pacingEnabled = false;
     std::size_t m_maxFramesInFlight = detail::kMaxPresentedSubmissionsInFlight;
     std::uint64_t m_firstProbedSerial = 0;
     GpuTimestampHandle m_nextTimestampHandle = 1;

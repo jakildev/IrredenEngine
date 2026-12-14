@@ -165,6 +165,7 @@ add_executable(IrredenEngineTest
   render/sun_source_face_probe_test.cpp
   render/voxel_record_upload_gpu_test.cpp
   render/gpu_readback_ring_test.cpp
+  render/frame_start_pacing_test.cpp
   render/gpu_submission_fences_test.cpp
   render/input_latency_test.cpp
   render/offscreen_frame_pacer_test.cpp
@@ -233,6 +234,7 @@ add_executable(IrredenEngineTest
   render/widget_keyboard_test.cpp
   render/widget_typed_keys_test.cpp
   render/widget_visibility_test.cpp
+  render/widget_panel_drag_test.cpp
   render/gui_layout_audit_test.cpp
   editors/font_maker/font_maker_bdf_test.cpp
   editors/font_maker/font_maker_source_test.cpp

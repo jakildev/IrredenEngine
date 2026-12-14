@@ -248,9 +248,22 @@ inline TextRun sliderValue(
 }
 
 inline int panelTitleBarHeight(
-    const IRPrefab::Widget::WidgetTheme &theme, const ThemeText &themeText = latticeThemeText()
+    const IRComponents::WidgetFont &font,
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
 ) {
-    return Text::lineHeight(widgetSpec(themeText, IRRender::TextSize::LARGE)) + theme.padding_ * 2;
+    return Text::lineHeight(
+               Widget::detail::widgetTextSpec(themeText, IRRender::TextSize::LARGE, font)
+           ) +
+           theme.padding_ * 2;
+}
+
+inline int panelTitleBarHeight(
+    const IRComponents::C_WidgetPanel &panel,
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const ThemeText &themeText = latticeThemeText()
+) {
+    return panelTitleBarHeight(panel.font_, theme, themeText);
 }
 
 inline TextRun panelTitle(
@@ -263,8 +276,8 @@ inline TextRun panelTitle(
     return centered(
         panel.title_,
         pos,
-        IRMath::ivec2(widget.size_.x, panelTitleBarHeight(theme, themeText.get())),
-        widgetSpec(themeText, IRRender::TextSize::LARGE)
+        IRMath::ivec2(widget.size_.x, panelTitleBarHeight(panel, theme, themeText.get())),
+        Widget::detail::widgetTextSpec(themeText.get(), IRRender::TextSize::LARGE, panel.font_)
     );
 }
 

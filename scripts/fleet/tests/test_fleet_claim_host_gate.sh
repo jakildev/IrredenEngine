@@ -30,6 +30,9 @@
 #   - fleet:needs-macos-host: claim and amending-claim refuse off mac with
 #     no label POST, pass on mac; review-claim passes on windows; a PR
 #     carrying both host labels refuses everywhere
+#   - a verdict that adds a feedback tier drops the host pin, so a host the
+#     pin refused can take the review; a pin with no verdict after it still
+#     refuses
 #
 # These arms assert the PR's label set is untouched, not just the
 # exit code: _acquire_label_on POSTs the fleet:amending-* / fleet:resolving-*
@@ -110,6 +113,10 @@ mkdir -p "$FLEET_CLAIMS_DIR" "$FLEET_HEARTBEATS_DIR" "$FLEET_RESERVATIONS_DIR"
 #   3202 — PR carrying both host labels (contradictory; refused everywhere)
 #   3301-3311 — live amend-tier and park-precedence fixtures
 #   3312 — failed live-label fetch
+#   3401/3402/3404 — stateful (\$LABEL_STORE): host-pinned PRs a verdict edge
+#     runs against before the amend
+#   3403 — GL pin beside fleet:needs-fix with no verdict edge since (a pane
+#     stamped the pin after reading the review)
 # Every label-mutating `gh api ... --method POST` is appended to $GH_POST_LOG
 # so a test can assert the refuse path mutated nothing.
 # The `api` arm emulates the cross-host fleet:claim-* lock acquire so a
@@ -130,6 +137,32 @@ export GL_ONLY_BODY="The regression lives in src/opengl/opengl_render_impl.cpp a
 
 cat >"$STUB_DIR/gh" <<'GHSTUB'
 #!/usr/bin/env bash
+# A number with a file under $LABEL_STORE is stateful: one label per line,
+# read by `issue view` (fetch_issue_info) and `pr view --json labels`
+# (fleet-transition), written by `pr edit --add-label/--remove-label`.
+store="${LABEL_STORE:-/nonexistent}/${3:-}"
+if [[ -n "${3:-}" && -f "$store" ]]; then
+    case "$1 $2" in
+        "issue view")
+            python3 -c 'import json,sys; print(json.dumps({"state":"OPEN","body":"","labels":[{"name":l} for l in open(sys.argv[1]).read().split()]}))' "$store"
+            exit 0 ;;
+        "pr view")
+            case " $* " in
+                *" --json labels "*) grep -v '^$' "$store" || true ;;
+            esac
+            exit 0 ;;
+        "pr edit")
+            shift 3
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --add-label) grep -Fxq -- "$2" "$store" || echo "$2" >> "$store"; shift 2 ;;
+                    --remove-label) { grep -Fxv -- "$2" "$store" || true; } > "$store.tmp"; mv "$store.tmp" "$store"; shift 2 ;;
+                    *) shift ;;
+                esac
+            done
+            exit 0 ;;
+    esac
+fi
 case "$1 $2" in
     "issue view")
         issue_num="$3"
@@ -160,6 +193,15 @@ case "$1 $2" in
                 ;;
             3006)
                 echo '{"state":"OPEN","labels":[{"name":"fleet:needs-gl-host"},{"name":"fleet:amending-mac-test-agent"}],"body":""}'
+                ;;
+            3007)
+                echo '{"state":"OPEN","labels":[{"name":"fleet:needs-gl-host"},{"name":"fleet:needs-fix"}],"body":"**Host:** linux"}'
+                ;;
+            3008)
+                echo '{"state":"OPEN","labels":[{"name":"fleet:needs-gl-host"},{"name":"fleet:needs-fix"}],"body":"Only runs on a Linux host."}'
+                ;;
+            3009)
+                echo '{"state":"OPEN","labels":[{"name":"fleet:needs-fix"}],"body":"**Host:** linux"}'
                 ;;
             3102)
                 echo '{"state":"OPEN","labels":[{"name":"fleet:semantic-conflict"}],"body":""}'
@@ -229,6 +271,9 @@ case "$1 $2" in
                 ;;
             3312)
                 exit 1
+                ;;
+            3403)
+                echo '{"state":"OPEN","labels":[{"name":"fleet:needs-gl-host"},{"name":"fleet:needs-fix"}],"body":""}'
                 ;;
             *)
                 echo '{"state":"OPEN","labels":[],"body":""}'
@@ -343,6 +388,20 @@ assert_no_label_post() {
         sed 's/^/          /' "$GH_POST_LOG"
     fi
 }
+
+echo "T8a: windows host refuses linux-pinned GL feedback PR"
+: > "$GH_POST_LOG"
+actual=0; FLEET_TEST_HOST=windows FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim 3007 test-agent 2>/dev/null || actual=$?
+assert_exit "$actual" 1 "windows + PR **Host:** linux → amending-claim exit 1"
+assert_no_label_post "linux-pinned refusal POSTed no label"
+
+echo "T8b: prose-only Linux requirement does not pin a PR"
+actual=0; FLEET_TEST_HOST=windows FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim 3008 test-agent 2>/dev/null || actual=$?
+assert_exit "$actual" 0 "windows + prose-only Linux requirement → amending-claim exit 0"
+
+echo "T8c: host field no longer gates ordinary feedback"
+actual=0; FLEET_TEST_HOST=windows FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim 3009 test-agent 2>/dev/null || actual=$?
+assert_exit "$actual" 0 "windows + needs-fix + Host linux without needs-gl-host → exit 0"
 
 # --- T10: another agent's same-host review claim refuses the amend ----------
 echo "T10: amending-claim refused under another agent's fleet:reviewing-*"
@@ -623,5 +682,49 @@ assert_exit "$actual" 1 "failed live-label fetch → exit 1"
 assert_contains "$output" "live labels unavailable" "fetch failure is distinct from a stale no-tier dispatch"
 assert_absent "$output" "no live worker feedback tier" "fetch failure does not masquerade as no-tier"
 assert_no_label_post "failed live-label fetch POSTed no label"
+
+# --- a new feedback tier lifts the host pin --------------------------------
+# The reviewer's verdict runs through fleet-transition against the same label
+# store amending-claim reads, so these arms pin the state-machine edge and the
+# claim gate together. FLEET_STATE_MACHINE stays unset: fleet-transition reads
+# the tree's own JSON, which is what a positive control swaps.
+
+FLEET_TRANSITION="$SCRIPT_DIR/fleet-transition"
+export LABEL_STORE="$TMPROOT/labels"
+mkdir -p "$LABEL_STORE"
+store_labels() { sort "$LABEL_STORE/$1" | tr '\n' ' ' | sed 's/ $//'; }
+
+pin_lift_arm() {  # <pr> <pin> <edge> <host> <tier>
+    local pr="$1" pin="$2" edge="$3" host="$4" tier="$5" rc
+    printf '%s\n' "$pin" "fleet:changes-made" > "$LABEL_STORE/$pr"
+    rc=0; (unset FLEET_STATE_MACHINE; "$FLEET_TRANSITION" "$edge" "$pr" >/dev/null 2>&1) || rc=$?
+    assert_exit "$rc" 0 "$edge applies on pinned PR #$pr"
+    assert_absent " $(store_labels "$pr") " " $pin " "$edge removed $pin"
+    assert_contains " $(store_labels "$pr") " " $tier " "$edge added $tier"
+    : > "$GH_POST_LOG"
+    rc=0; FLEET_TEST_HOST="$host" FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim "$pr" test-agent 2>/dev/null || rc=$?
+    assert_exit "$rc" 0 "$host + $pin PR after $edge → amending-claim exit 0"
+    if grep -q '^fleet:amending-'"$host"'-test-agent$' "$GH_POST_LOG" 2>/dev/null; then
+        ok "the $host grant POSTed its amend label"
+    else
+        bad "the $host grant did not POST its amend label"
+    fi
+}
+
+echo "T44: verdict-needs-fix lifts fleet:needs-gl-host; a mac pane takes the review"
+pin_lift_arm 3401 fleet:needs-gl-host verdict-needs-fix mac fleet:needs-fix
+
+echo "T45: verdict-needs-fix lifts fleet:needs-macos-host; a linux pane takes the review"
+pin_lift_arm 3402 fleet:needs-macos-host verdict-needs-fix linux fleet:needs-fix
+
+echo "T46: verdict-approve-nits lifts fleet:needs-gl-host too"
+pin_lift_arm 3404 fleet:needs-gl-host verdict-approve-nits mac fleet:has-nits
+
+echo "T47: a pin with no verdict after it still refuses a mac pane"
+: > "$GH_POST_LOG"
+actual=0; output=$(FLEET_TEST_HOST=mac FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim 3403 test-agent 2>&1) || actual=$?
+assert_exit "$actual" 1 "mac + fleet:needs-gl-host + fleet:needs-fix, no verdict since → amending-claim exit 1"
+assert_contains "$output" "fleet:needs-gl-host" "the refusal names the pin"
+assert_no_label_post "pinned refusal POSTed no label"
 
 summarize "fleet-claim pre-acquire gates"

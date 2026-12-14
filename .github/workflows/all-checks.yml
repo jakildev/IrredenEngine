@@ -39,6 +39,7 @@ on:
       - Format Check
       - GLSL Front End
       - Header Checks
+      - Include Layering
       - Instruction Refs
       - Instruction Size
       - No Plan Files
@@ -46,6 +47,7 @@ on:
       - PR Closes Lint
       - Python Lint
       - Render Harness Tests
+      - Restack carry
       - Rules Sweep
       - Shader Parity
       - Whitespace

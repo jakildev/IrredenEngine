@@ -433,13 +433,48 @@ class SignalSemantics(unittest.TestCase):
         self.assertEqual(project_merger(_state([pr])), [])
 
     def test_failing_checks_withhold_merge_ready(self):
-        # `mergeable` stays MERGEABLE under a failed check; only the reduced
-        # rollup carries it.
+        # The cache-only row conservatively wakes tier-0. It does not claim
+        # that the red is stale and never enters the LLM candidate slice.
         pr = _pr(101, labels=["fleet:approved"], checks="red")
         self.assertEqual(_signal(pr), "checks-red")
-        self.assertEqual(project_merger(_state([pr])), [],
-                         "a red check is the human's reading, not merger work")
+        self.assertEqual(project_merger(_state([pr])), [{
+            "repo": "engine", "pr": 101, "signal": "stale-check-refresh",
+        }])
         self.assertEqual(slice_merger(_state([pr]))["merger_candidates"], [])
+
+    def test_refresh_wake_exclusions(self):
+        cases = {
+            "green": _pr(101, labels=["fleet:approved"], checks="green"),
+            "unread": _pr(101, labels=["fleet:approved"], checks="unread"),
+            "claim": _pr(101, labels=[
+                "fleet:approved", "fleet:reviewing-mac-pool-1",
+            ], checks="red"),
+            "stacked": _pr(101, labels=["fleet:approved"], base="parent", checks="red"),
+            "unapproved": _pr(101, checks="red"),
+        }
+        cases["not-started"] = _pr(101, labels=["fleet:approved"], checks="red")
+        cases["not-started"]["not_started"] = True
+        cases["open-child"] = [
+            _pr(101, labels=["fleet:approved"], head="parent", checks="red"),
+            _pr(102, base="parent", head="child"),
+        ]
+        for name, value in cases.items():
+            with self.subTest(name=name):
+                prs = value if isinstance(value, list) else [value]
+                self.assertNotIn(
+                    "stale-check-refresh",
+                    {row["signal"] for row in project_merger(_state(prs))},
+                )
+
+    def test_merger_set_labels_do_not_move_refresh_hash(self):
+        base = _pr(101, labels=["fleet:approved"], checks="red")
+        toggled = _pr(101, labels=[
+            "fleet:approved",
+            "fleet:merger-cooldown",
+            "fleet:changes-made",
+            "fleet:semantic-conflict",
+        ], checks="red")
+        self.assertEqual(_hash(_state([base])), _hash(_state([toggled])))
 
     def test_a_running_check_is_unread_not_red(self):
         pr = _pr(101, labels=["fleet:approved"], checks="unread")
@@ -459,7 +494,7 @@ class SignalSemantics(unittest.TestCase):
         conflict = _pr(102, labels=["fleet:approved"], mergeable="CONFLICTING")
         hashes = {_hash(_state([_pr(101, labels=["fleet:approved"], checks=checks), conflict]))
                   for checks in ("red", "unread", "green")}
-        self.assertEqual(len(hashes), 1)
+        self.assertEqual(len(hashes), 2)
 
     def test_approved_needs_fix_not_merge_ready(self):
         # fleet:approved + human:needs-fix must yield no signal (not

@@ -42,45 +42,69 @@ template <> struct System<WIDGET_INPUT_PANEL_DRAG> {
     }
 
     void tick(
-        IREntity::EntityId entityId,
-        const IRComponents::C_Widget &widget,
-        const IRComponents::C_GuiPosition &guiPos,
-        const IRComponents::C_LayoutLeaf &leaf
+        const IREntity::Archetype &type,
+        std::vector<IREntity::EntityId> &entities,
+        std::vector<IRComponents::C_Widget> &widgets,
+        std::vector<IRComponents::C_GuiPosition> &guiPositions,
+        std::vector<IRComponents::C_LayoutLeaf> &leaves
     ) {
-        const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(theme_, themeText_);
-
         const IRMath::ivec2 mouseI =
             IRMath::ivec2(static_cast<int>(mouseGuiTrixel_.x), static_cast<int>(mouseGuiTrixel_.y));
+        const IREntity::ComponentId panelComponent =
+            IREntity::getComponentType<IRComponents::C_WidgetPanel>();
+        const std::vector<IRComponents::C_WidgetPanel> *panels = nullptr;
+        if (type.contains(panelComponent)) {
+            IREntity::ArchetypeNode *node = IREntity::getEntityManager().findArchetypeNode(type);
+            panels = &IREntity::getComponentData<IRComponents::C_WidgetPanel>(node);
+        }
+        const IRComponents::WidgetFont themeFont{};
 
-        const bool isDraggingThis = IRPrefab::Layout::isDraggingPanel() &&
-                                    IRPrefab::Layout::getDraggedPanelNodeIdx() == leaf.nodeIdx_;
+        for (std::size_t i = 0; i < entities.size(); ++i) {
+            const auto &widget = widgets[i];
+            const auto &guiPos = guiPositions[i];
+            const auto &leaf = leaves[i];
+            const int titleBarH = IRPrefab::WidgetText::panelTitleBarHeight(
+                panels == nullptr ? themeFont : (*panels)[i].font_,
+                theme_,
+                themeText_
+            );
 
-        if (!widget.visible_) {
+            const bool isDraggingThis = IRPrefab::Layout::isDraggingPanel() &&
+                                        IRPrefab::Layout::getDraggedPanelNodeIdx() == leaf.nodeIdx_;
+
+            if (!widget.visible_) {
+                if (isDraggingThis) {
+                    IRPrefab::Layout::cancelPanelDrag();
+                }
+                continue;
+            }
+
             if (isDraggingThis) {
-                IRPrefab::Layout::cancelPanelDrag();
+                if (!mouseLeftDown_) {
+                    IRPrefab::Layout::endPanelDrag(mouseI);
+                } else {
+                    IRPrefab::Layout::updatePanelDrag(mouseI);
+                }
+                continue;
             }
-            return;
-        }
 
-        if (isDraggingThis) {
-            if (!mouseLeftDown_) {
-                IRPrefab::Layout::endPanelDrag(mouseI);
-            } else {
-                IRPrefab::Layout::updatePanelDrag(mouseI);
+            if (IRPrefab::Layout::isDraggingPanel()) {
+                continue;
             }
-            return;
-        }
 
-        if (IRPrefab::Layout::isDraggingPanel())
-            return;
+            if (mouseLeftPressedThisFrame_) {
+                const bool inTitleBar =
+                    mouseI.x >= guiPos.pos_.x && mouseI.x < guiPos.pos_.x + widget.size_.x &&
+                    mouseI.y >= guiPos.pos_.y && mouseI.y < guiPos.pos_.y + titleBarH;
 
-        if (mouseLeftPressedThisFrame_) {
-            const bool inTitleBar =
-                mouseI.x >= guiPos.pos_.x && mouseI.x < guiPos.pos_.x + widget.size_.x &&
-                mouseI.y >= guiPos.pos_.y && mouseI.y < guiPos.pos_.y + titleBarH;
-
-            if (inTitleBar) {
-                IRPrefab::Layout::beginPanelDrag(leaf.nodeIdx_, entityId, mouseI, guiPos.pos_);
+                if (inTitleBar) {
+                    IRPrefab::Layout::beginPanelDrag(
+                        leaf.nodeIdx_,
+                        entities[i],
+                        mouseI,
+                        guiPos.pos_
+                    );
+                }
             }
         }
     }
@@ -91,7 +115,8 @@ template <> struct System<WIDGET_INPUT_PANEL_DRAG> {
             WIDGET_INPUT_PANEL_DRAG,
             IRComponents::C_Widget,
             IRComponents::C_GuiPosition,
-            IRComponents::C_LayoutLeaf>("WidgetInputPanelDrag");
+            IRComponents::C_LayoutLeaf,
+            AlsoReads<IRComponents::C_WidgetPanel>>("WidgetInputPanelDrag");
     }
 };
 

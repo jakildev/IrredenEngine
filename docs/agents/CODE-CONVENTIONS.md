@@ -146,8 +146,9 @@ places: `// DEPRECATED — use <X> instead.` above the declaration; a
 replacement, and the marking PR or issue; and a flag in any new design doc
 that proposes to extend the surface. A task that proposes to extend a
 deprecated surface escalates to the human (the usual answer is to redirect
-to the replacement). Removal of ECS surface still needs human sign-off per
-the Engine API removal rule; deprecation is the slower "going away" signal.
+to the replacement). Removal of a public engine surface follows the
+[Engine API removal rule](CLAUDE-BASELINE.md#engine-api-removal-rule);
+deprecation is the slower "going away" signal.
 
 Transition shims — code intentionally dead once a known milestone lands
 (compatibility aliases, legacy-artifact cleaners, deprecated-knob

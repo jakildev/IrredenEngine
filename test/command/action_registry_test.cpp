@@ -241,6 +241,30 @@ TEST_F(ActionRegistryTest, ClearSecondChordAndRestoreDefaults) {
     EXPECT_FALSE(actions().firstChord("test.missing"));
 }
 
+TEST_F(ActionRegistryTest, RestoreAllDefaultsResetsEveryOverrideInOneChange) {
+    registerCounter("test.stamp", {kK});
+    registerCounter("test.brush", {kJ});
+    ASSERT_TRUE(actions().replaceChord("test.stamp", kK, kL).ok());
+    ASSERT_TRUE(actions().clearChords("test.brush").ok());
+    int notifications = 0;
+    actions().setOnBindingsChanged([&notifications]() { ++notifications; });
+    const std::uint32_t before = m_commands.getRegistrationGeneration();
+
+    actions().restoreAllDefaults();
+
+    EXPECT_EQ(notifications, 1);
+    EXPECT_EQ(m_commands.getRegistrationGeneration(), before + 1);
+    EXPECT_TRUE(actions().overrides().empty());
+    EXPECT_EQ(actions().findAction("test.stamp")->chords_, std::vector<KeyChord>{kK});
+    EXPECT_EQ(actions().findAction("test.brush")->chords_, std::vector<KeyChord>{kJ});
+    tap(IRInput::kKeyButtonL);
+    EXPECT_EQ(fired("test.stamp"), 0) << "the replaced chord is gone";
+    tap(IRInput::kKeyButtonK);
+    tap(IRInput::kKeyButtonJ);
+    EXPECT_EQ(fired("test.stamp"), 1);
+    EXPECT_EQ(fired("test.brush"), 1);
+}
+
 TEST_F(ActionRegistryTest, ChordMaskIsExact) {
     registerCounter("test.plain", {kK});
     registerCounter("test.ctrl", {kCtrlK});

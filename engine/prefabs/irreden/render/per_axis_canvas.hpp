@@ -586,34 +586,64 @@ class LightingRouteScope {
     IRMath::ivec2 m_mainCanvasSize;
 };
 
-// One indirect compute dispatch per axis over that axis's compacted OCCUPIED
-// cell list: calls @p bindAxis(axis) for the pass-specific image
-// bindings, binds the axis's region of the component-owned compacted-cell +
-// dispatch-args buffers onto slots 25/26 (borrowing them — the caller restores
-// via restoreVoxelCompactionSlots / LightingRouteScope), then issues the
-// indirect dispatch from the axis's region of the args copy. One definition of the loop
-// the per-axis AO / sun-shadow / lighting / screen-depth-resolve dispatches
-// each hand-rolled.
-template <typename BindAxis>
-inline void dispatchPerAxisCells(IRComponents::C_PerAxisTrixelCanvases &axes, BindAxis &&bindAxis) {
-    IRRender::Buffer *cellCompacted = axes.cellCompacted_.second;
-    IRRender::Buffer *cellIndirect = axes.cellIndirect_.second;
+// The per-axis cell-list helpers. Each borrows SSBO slot 25 (and, for the
+// compute helpers, 26) for axis @p axis's region of the component-owned
+// compacted-cell list and indirect record; none restores them — the caller
+// owns that (restoreVoxelCompactionSlots / LightingRouteScope / its own
+// bindBase). All assume the cell buffers are allocated.
+
+// Slot 25 only: what a cell-instanced draw reads. The draw takes its
+// arguments from cellIndirectArgs_, so slot 26 stays untouched.
+inline void bindPerAxisCellList(const IRComponents::C_PerAxisTrixelCanvases &axes, int axis) {
     const int regionStride = axes.cellRegionStride_;
+    axes.cellCompacted_.second->bindRange(
+        IRRender::BufferTarget::SHADER_STORAGE,
+        IRRender::kBufferIndex_PerAxisCellCompacted,
+        static_cast<std::ptrdiff_t>(axis) * regionStride * static_cast<int>(sizeof(std::uint32_t)),
+        static_cast<size_t>(regionStride) * sizeof(std::uint32_t)
+    );
+}
+
+// Slots 25 then 26: what a compute pass over the cell list reads (the list
+// and its live count / dispatch record).
+inline void bindPerAxisCellRegion(const IRComponents::C_PerAxisTrixelCanvases &axes, int axis) {
+    bindPerAxisCellList(axes, axis);
+    axes.cellIndirect_.second->bindRange(
+        IRRender::BufferTarget::SHADER_STORAGE,
+        IRRender::kBufferIndex_PerAxisCellIndirect,
+        static_cast<std::ptrdiff_t>(axis) * IRRender::kPerAxisCellIndirectStrideBytes,
+        IRRender::kPerAxisCellIndirectStrideBytes
+    );
+}
+
+// One instanced indirect draw of the cell quad per axis over that axis's
+// OCCUPIED cells: @p bindAxis(axis) binds the pass's textures, then slot 25
+// gets the axis's cell list. The caller owns the program, framebuffer, VAO
+// and slot restore.
+template <typename BindAxis>
+inline void
+drawPerAxisCells(const IRComponents::C_PerAxisTrixelCanvases &axes, BindAxis &&bindAxis) {
     for (int axis = 0; axis < IRComponents::C_PerAxisTrixelCanvases::kAxisCount; ++axis) {
         bindAxis(axis);
-        cellCompacted->bindRange(
-            IRRender::BufferTarget::SHADER_STORAGE,
-            IRRender::kBufferIndex_PerAxisCellCompacted,
-            static_cast<std::ptrdiff_t>(axis) * regionStride *
-                static_cast<int>(sizeof(std::uint32_t)),
-            static_cast<size_t>(regionStride) * sizeof(std::uint32_t)
+        bindPerAxisCellList(axes, axis);
+        IRRender::device()->drawElementsInstancedIndirect(
+            IRRender::DrawMode::TRIANGLES,
+            IRRender::IndexType::UNSIGNED_SHORT,
+            axes.cellIndirectArgs_.second,
+            static_cast<std::ptrdiff_t>(axis) * IRRender::kPerAxisCellIndirectStrideBytes
         );
-        cellIndirect->bindRange(
-            IRRender::BufferTarget::SHADER_STORAGE,
-            IRRender::kBufferIndex_PerAxisCellIndirect,
-            static_cast<std::ptrdiff_t>(axis) * IRRender::kPerAxisCellIndirectStrideBytes,
-            IRRender::kPerAxisCellIndirectStrideBytes
-        );
+    }
+}
+
+// One indirect compute dispatch per axis over that axis's OCCUPIED cells:
+// @p bindAxis(axis) binds the pass's images, then slots 25/26 get the axis's
+// region, then the dispatch reads its grid from the axis's region of the
+// args copy.
+template <typename BindAxis>
+inline void dispatchPerAxisCells(IRComponents::C_PerAxisTrixelCanvases &axes, BindAxis &&bindAxis) {
+    for (int axis = 0; axis < IRComponents::C_PerAxisTrixelCanvases::kAxisCount; ++axis) {
+        bindAxis(axis);
+        bindPerAxisCellRegion(axes, axis);
         IRRender::device()->dispatchComputeIndirect(
             axes.cellIndirectArgs_.second,
             static_cast<std::ptrdiff_t>(axis) * IRRender::kPerAxisCellIndirectStrideBytes +

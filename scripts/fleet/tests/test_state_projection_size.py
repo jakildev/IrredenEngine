@@ -518,6 +518,52 @@ class TestReuseGuardSchemaMarker(unittest.TestCase):
         self.assertEqual(record["refs_issues"], [41])
         self.assertEqual(record["closes_issues"], [42])
 
+    def test_host_field_survives_fetch_body_drop_and_worker_slice(self):
+        raw = _pr(5347, labels=["fleet:needs-fix", "fleet:needs-gl-host"])
+        raw["body"] = "**Host:** linux\n"
+        (record,) = _project([raw])
+        state = {"repos": {"engine": {"prs": [record], "tasks": {
+            "open": [], "in_progress": [], "done": []}}}}
+        _mod._drop_pr_bodies(state)
+        self.assertNotIn("body", record)
+        [feedback] = _mod.slice_worker(state)["feedback_prs"]
+        self.assertEqual(feedback["needs_host"], "linux")
+
+        edited = _pr(5347, labels=["fleet:needs-fix", "fleet:needs-gl-host"])
+        (updated,) = _project([edited])
+        updated_state = {"repos": {"engine": {"prs": [updated], "tasks": {
+            "open": [], "in_progress": [], "done": []}}}}
+        _mod._drop_pr_bodies(updated_state)
+        [feedback] = _mod.slice_worker(updated_state)["feedback_prs"]
+        self.assertNotIn("needs_host", feedback)
+
+    def test_body_edit_refetch_clears_cached_host_field(self):
+        old = _pr(5347, labels=["fleet:needs-fix", "fleet:needs-gl-host"])
+        old["body"] = "**Host:** linux\n"
+        (cached,) = _project([old])
+        edited = _pr(5347, labels=["fleet:needs-fix", "fleet:needs-gl-host"])
+
+        def detector(_repo, path, **_kwargs):
+            if path == "pulls":
+                return True, json.dumps([{"number": 5347}])
+            if path.endswith("/check-runs"):
+                return False, json.dumps({"total_count": 0, "check_runs": []})
+            if path.endswith("/status"):
+                return False, json.dumps({"total_count": 0, "statuses": []})
+            return False, None
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(_mod, "HEAD_CHECKS_ETAG_DIR", Path(tmp)), \
+                patch.object(_mod, "conditional_get", side_effect=detector), \
+                patch.object(_mod, "run_capture", return_value=json.dumps([edited])):
+            (updated,) = _mod.fetch_prs(_REPO, prev=[cached])
+        self.assertEqual(updated["host_field_keys"], [])
+        state = {"repos": {"engine": {"prs": [updated], "tasks": {
+            "open": [], "in_progress": [], "done": []}}}}
+        _mod._drop_pr_bodies(state)
+        [feedback] = _mod.slice_worker(state)["feedback_prs"]
+        self.assertNotIn("needs_host", feedback)
+
     def test_pre_trim_prev_is_refetched_and_comes_back_trimmed(self):
         """Acceptance 1: stale records + 304 ⇒ fall through, trimmed output."""
         prev = [self._stale_record(n)
@@ -542,6 +588,7 @@ class TestReuseGuardSchemaMarker(unittest.TestCase):
         """Acceptance 2: the fast path is preserved — a wrong guard here would
         re-fetch both repos every 30 s on every host."""
         prev = _project([_pr(n) for n in range(_FIRST_PR, _FIRST_PR + 3)])
+        self.assertIn("host_field_keys", prev[0])
         out = self._fetch_on_304(prev)
         self.assertIs(out, prev, "an up-to-date prev must be reused verbatim")
         self.assertEqual(self.graphql_calls, 0,

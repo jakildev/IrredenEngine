@@ -157,16 +157,18 @@ inline IREntity::EntityId makePanel(
     IRMath::ivec2 size,
     std::string title = "",
     bool drawBorder = true,
-    int zOrder = 0
+    int zOrder = 0,
+    IRComponents::WidgetFont font = {}
 ) {
     IRComponents::C_Widget widget{IRComponents::WidgetKind::PANEL, size, zOrder};
     widget.coversBelow_ = true;
+    detail::prepareWidgetFont(font);
     return IREntity::createEntity(
         widget,
         IRComponents::C_GuiPosition{pos},
         IRComponents::C_GuiElement{},
         IRComponents::C_WidgetState{},
-        IRComponents::C_WidgetPanel{std::move(title), drawBorder}
+        IRComponents::C_WidgetPanel{std::move(title), drawBorder, font}
     );
 }
 

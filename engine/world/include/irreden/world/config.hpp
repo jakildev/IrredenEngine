@@ -266,6 +266,10 @@ class WorldConfig {
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(1)
         );
         m_config.addEntry(
+            "opengl_frame_pacing",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(true)
+        );
+        m_config.addEntry(
             "metal_frame_overlap",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(true)
         );

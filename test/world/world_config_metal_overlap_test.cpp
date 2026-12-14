@@ -5,6 +5,28 @@
 #include <filesystem>
 #include <fstream>
 
+TEST(WorldConfigOpenGLFramePacing, UnpacedPresetPreservesTheOneFrameBound) {
+    const auto directory = std::filesystem::temp_directory_path();
+    const auto source = directory / "ir_gl_pacing_config.lua";
+    const auto preset = directory / "ir_gl_pacing_preset.lua";
+    {
+        std::ofstream out{source};
+        out << "config = {}\n";
+    }
+    {
+        std::ofstream out{preset};
+        out << "config = { opengl_frame_pacing = false }\n";
+    }
+    IREngine::WorldConfig defaults{source.string().c_str()};
+    EXPECT_TRUE(defaults["opengl_frame_pacing"].get_boolean());
+    IREngine::WorldConfig unpaced{source.string().c_str(), preset.string().c_str()};
+    EXPECT_FALSE(unpaced["opengl_frame_pacing"].get_boolean());
+    EXPECT_TRUE(unpaced["metal_frame_overlap"].get_boolean());
+    EXPECT_EQ(unpaced["max_frames_in_flight"].get_integer(), 1);
+    std::filesystem::remove(source);
+    std::filesystem::remove(preset);
+}
+
 TEST(WorldConfigMetalOverlap, PresetRestoresBlockingPresentWithoutChangingOtherFields) {
     const auto directory = std::filesystem::temp_directory_path();
     const auto source = directory / "ir_metal_overlap_config.lua";

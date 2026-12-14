@@ -40,7 +40,7 @@ One frame is `runMainLoopFrame` (`world/main_loop_frame.hpp`); a hand-off that l
 `RunVerdict` is World-owned state: `gameLoop()` finalizes it before `end()` shuts
 logging down and returns zero-or-one; verdict calls during `end()` log but cannot change it.
 
-Metal's `metal_frame_overlap` config controls submission overlap and pacing before INPUT ([contract](../../docs/design/metal-frame-overlap.md)).
+Metal's `metal_frame_overlap` controls submission overlap and pacing before INPUT. OpenGL's `opengl_frame_pacing` controls frame preparation and input timing while admission stays in `present()` ([contract](../../docs/design/metal-frame-overlap.md)).
 
 ## Lua wiring
 

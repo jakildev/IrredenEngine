@@ -61,39 +61,6 @@ CommandManager::~CommandManager() {
     }
 }
 
-void CommandManager::executeDeviceMidiCCCommandsAll() {
-    IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_COMMANDS);
-    for (auto &[device, commands] : m_midiCCDeviceCommands) {
-        executeDeviceMidiCCCommands(device, commands);
-    }
-}
-
-void CommandManager::executeDeviceMidiCCCommands(
-    int device, std::vector<CommandStruct<COMMAND_MIDI_CC>> &commands
-) {
-    IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_COMMANDS);
-    for (int i = 0; i < commands.size(); ++i) {
-        executeDeviceMidiCCCommand(device, commands[i]);
-    }
-}
-
-void CommandManager::executeDeviceMidiCCCommand(
-    int device, CommandStruct<COMMAND_MIDI_CC> &command
-) {
-    IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_COMMANDS);
-    CCData ccData = checkCCMessage(device, command.getCCMessage());
-    if (ccData != kCCFalse) {
-        command.execute(ccData);
-    }
-}
-
-void CommandManager::executeDeviceMidiNoteCommandsAll() {
-    IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_COMMANDS);
-    for (auto &[device, commands] : m_midiNoteDeviceCommands) {
-        executeDeviceMidiNoteCommands(device, commands);
-    }
-}
-
 void CommandManager::executeUserKeyboardCommandsAll() {
     executeUserKeyboardCommands(
         KeyMouseInputProbe{&IRInput::checkKeyMouseButton, &IRInput::checkKeyMouseModifiers}
@@ -254,15 +221,6 @@ void CommandManager::executeUserKeyboardCommands(const KeyMouseInputProbe &input
     });
 }
 
-void CommandManager::executeDeviceMidiNoteCommands(
-    int device, std::vector<CommandStruct<COMMAND_MIDI_NOTE>> &commands
-) {
-    IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_COMMANDS);
-    for (int i = 0; i < commands.size(); ++i) {
-        executeDeviceMidiNoteCommand(device, commands[i]);
-    }
-}
-
 void CommandManager::fireUserCommand(CommandId id) {
     if (id >= m_userCommands.size()) {
         IRE_LOG_ERROR(
@@ -403,24 +361,6 @@ bool CommandManager::isButtonBound(
         }
     }
     return false;
-}
-
-void CommandManager::executeDeviceMidiNoteCommand(
-    int device, CommandStruct<COMMAND_MIDI_NOTE> &command
-) {
-    if (command.getType() == MIDI_NOTE && command.getTriggerStatus() == PRESSED) {
-        auto &notes = IRAudio::getMidiNotesOnThisFrame(device);
-        for (int i = 0; i < notes.size(); ++i) {
-            command.execute(notes[i].getMidiNoteNumber(), notes[i].getMidiNoteVelocity());
-        }
-    }
-
-    if (command.getType() == MIDI_NOTE && command.getTriggerStatus() == RELEASED) {
-        auto &notes = IRAudio::getMidiNotesOffThisFrame(device);
-        for (int i = 0; i < notes.size(); ++i) {
-            command.execute(notes[i].getMidiNoteNumber(), notes[i].getMidiNoteVelocity());
-        }
-    }
 }
 
 } // namespace IRCommand

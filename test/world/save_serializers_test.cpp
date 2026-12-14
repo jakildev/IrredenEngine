@@ -1349,10 +1349,26 @@ TEST(SaveSerializers, WidgetPanelRoundTrips) {
     C_WidgetPanel panel{};
     panel.title_ = "Inspector";
     panel.drawBorder_ = false;
+    panel.font_ = {3u, 16};
     const C_WidgetPanel restored = roundTrip(panel);
     EXPECT_EQ(restored.title_, "Inspector");
     EXPECT_FALSE(restored.drawBorder_);
+    EXPECT_EQ(restored.font_.font_, 3u);
+    EXPECT_EQ(restored.font_.sizePx_, 16);
     expectConsumesAllBytes(panel);
+    EXPECT_EQ(IRWorld::saveVersion<C_WidgetPanel>(), 2u);
+}
+
+TEST(SaveSerializers, WidgetPanelV1MigrationReadsTheThemeFont) {
+    IRAsset::MemoryBinaryWriter v1;
+    v1.writeString("Inspector");
+    v1.writeU8(0);
+    const IRAsset::Result<C_WidgetPanel> restored = migrate<C_WidgetPanel>(1u, v1.buffer());
+    ASSERT_TRUE(restored.ok()) << restored.status_.message_;
+    EXPECT_EQ(restored.value_.title_, "Inspector");
+    EXPECT_FALSE(restored.value_.drawBorder_);
+    EXPECT_EQ(restored.value_.font_.font_, IRRender::kInvalidFontId);
+    EXPECT_EQ(restored.value_.font_.sizePx_, IRComponents::WidgetFont{}.sizePx_);
 }
 
 TEST(SaveSerializers, WidgetLabelRoundTrips) {

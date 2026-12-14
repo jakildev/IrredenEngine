@@ -120,6 +120,12 @@ class RenderDevice {
     std::uint64_t presentingFrameId() const {
         return m_frameCompletions.frameId();
     }
+    std::uint64_t profiledSubmissions() const {
+        return m_frameCompletions.submittedCount();
+    }
+    std::optional<IRProfile::FrameStartPacingSample> frameStartPacingSample() const {
+        return m_frameStartPacingSample;
+    }
     // Never blocks: false when no finished frame is waiting.
     bool pollFrameCompletion(FrameCompletion &out) {
         return m_frameCompletions.poll(out);
@@ -325,6 +331,7 @@ class RenderDevice {
     virtual void endFirstClaimReplay() {}
 
   protected:
+    std::optional<IRProfile::FrameStartPacingSample> m_frameStartPacingSample;
     GpuFrameTimingAccumulator m_gpuFrameTiming;
     FrameCompletionQueue m_frameCompletions;
 };

@@ -17,7 +17,8 @@ _REPO = "jakildev/IrredenEngine"
 
 def _record(number):
     return {"number": number, "mergeable": "MERGEABLE",
-            "labels": [], "schema": _mod.PR_RECORD_SCHEMA}
+            "labels": [], "host_field_keys": [],
+            "schema": _mod.PR_RECORD_SCHEMA}
 
 
 class FetchPrStackPosition(unittest.TestCase):

@@ -9,6 +9,7 @@
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
 
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -68,6 +69,18 @@ class IREntityTest : public testing::Test {
 TEST_F(IREntityTest, CreateEntity) {
     IREntity::EntityId newEntity = m_entity_manager.createEntity();
     EXPECT_NE(newEntity, IREntity::kNullEntity);
+}
+
+TEST_F(IREntityTest, MakeComponentStringListsTheArchetypeComponentIds) {
+    const IREntity::ComponentId marker = IREntity::getComponentType<TestMarker>();
+    const IREntity::ComponentId removable = IREntity::getComponentType<TestRemovable>();
+    ASSERT_LT(marker, removable);
+
+    EXPECT_EQ(
+        IREntity::makeComponentString(IREntity::getArchetype<TestMarker, TestRemovable>()),
+        "[ " + std::to_string(marker) + " " + std::to_string(removable) + " ]"
+    );
+    EXPECT_EQ(IREntity::makeComponentString(IREntity::Archetype{}), "[ ]");
 }
 
 TEST_F(IREntityTest, RemoveComponentDeferredWaitsForFlush) {

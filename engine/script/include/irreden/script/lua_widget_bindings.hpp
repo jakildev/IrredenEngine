@@ -5,7 +5,7 @@
 // (IRPrefab::Widget) entirely from Lua, with a Lua `onClick` that fires on
 // click and a polling `wasClicked`.
 //
-//   local panel  = IRGui.makePanel(x, y, w, h, title?, drawBorder?, zOrder?)
+//   local panel  = IRGui.makePanel(x, y, w, h, title?, drawBorder?, zOrder?, font?)
 //   local label  = IRGui.makeLabel(x, y, text, color?, size?)
 //   IRGui.setLabelText(label, text)
 //   local button = IRGui.makeButton(x, y, w, h, label, onClick?, size?)   -- onClick(id)
@@ -274,13 +274,23 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
                           int h,
                           sol::optional<std::string> title,
                           sol::optional<bool> drawBorder,
-                          sol::optional<int> zOrder) -> lua_Integer {
+                          sol::optional<int> zOrder,
+                          sol::object font) -> lua_Integer {
+        IRComponents::WidgetFont widgetFont{};
+        if (font.valid() && font.get_type() != sol::type::lua_nil) {
+            if (font.get_type() != sol::type::table) {
+                throw sol::error{"IRGui.makePanel: font must be a font spec table"};
+            }
+            const LuaWidgetText widgetText = widgetTextFromLua(font, "IRGui.makePanel");
+            widgetFont = widgetText.font_;
+        }
         const IREntity::EntityId id = IRPrefab::Widget::makePanel(
             IRMath::ivec2(x, y),
             IRMath::ivec2(w, h),
             title.value_or(std::string{}),
             drawBorder.value_or(true),
-            clampWidgetZOrder(zOrder.value_or(0), "IRGui.makePanel")
+            clampWidgetZOrder(zOrder.value_or(0), "IRGui.makePanel"),
+            widgetFont
         );
         return static_cast<lua_Integer>(id);
     };

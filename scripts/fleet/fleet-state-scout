@@ -66,6 +66,7 @@ from fleet_branch_match import (
     split_closed_issue_refs,
 )
 from fleet_epic_membership import epic_refs
+from fleet_gate_reader import CLAIM_PREFIXES as STALE_REFRESH_CLAIM_PREFIXES
 
 # Conditional-REST polling core — see the fetcher section below.
 # ETAG_DIR aliases the module's shared etag-cache default so the two never
@@ -714,7 +715,11 @@ def derive_closes_refs(body, repo):
 # 8 -> 9: not_started added (key omitted when absent). The never-started
 # alert lane reads it; a schema-8 record lacks it and would keep the alert
 # quiet on a red PR until the next ETag flip.
-PR_RECORD_SCHEMA = 9
+#
+# 9 -> 10: host_field_keys added. Worker feedback slicing reads it after the
+# PR body is stripped, and a schema-9 record would leave explicit PR host pins
+# invisible until the next ETag flip.
+PR_RECORD_SCHEMA = 10
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -1000,14 +1005,14 @@ def _fetch_prs_graphql(repo, keep=None):
         ]
         # Derive here, while body is live, so the signals survive both the
         # post-enrich body-pop and fetch_prs's 304 reuse of body-stripped
-        # records. Their presence is also fetch_prs's cache-desync
-        # marker.
+        # records. Their presence is also fetch_prs's cache-desync marker.
         pr["closes_issues"], pr["closes_cross_repo"] = derive_closes_refs(
             pr.get("body", "") or "", repo
         )
         pr["refs_issues"] = body_referenced_issue_numbers(
             pr.get("body", "") or "", repo
         )
+        pr["host_field_keys"] = _host_field_keys(pr.get("body", "") or "")
         # The reuse marker fetch_prs gates the 304 fast path on. Stamped last so
         # a record only claims the current shape once every field above is set.
         pr["schema"] = PR_RECORD_SCHEMA
@@ -4117,8 +4122,6 @@ def _merger_action_signal(labels, mergeable, base_ref, checks=None):
 # is merger-set state and must not move its hash.
 _MERGER_LLM_SKIP_LABELS = frozenset({"fleet:semantic-conflict"})
 _MERGER_LLM_SKIP_PREFIXES = ("fleet:amending-", "fleet:claim-")
-
-
 def project_merger(state):
     """Stable hash-input rows that represent work requiring a merger tick.
 
@@ -4148,7 +4151,23 @@ def project_merger(state):
                 labels, pr.get("mergeable"), pr.get("baseRefName", "master"),
                 pr.get("checks"),
             )
+            stale_refresh_wake = (
+                "fleet:approved" in labels
+                and pr.get("mergeable") == "MERGEABLE"
+                and pr.get("baseRefName", "master") == "master"
+                and pr.get("checks") == "red"
+                and not pr.get("not_started")
+                and not labels & _MERGER_PROJECTION_SKIP_LABELS
+                and not any(label.startswith(STALE_REFRESH_CLAIM_PREFIXES)
+                            for label in labels)
+                and pr.get("headRefName") not in open_child_bases
+            )
+            if stale_refresh_wake:
+                signal = "stale-check-refresh"
             if signal != "needs-resolve":
+                if signal == "stale-check-refresh":
+                    items.append({"repo": repo, "pr": pr["number"], "signal": signal})
+                    continue
                 base_ref = pr.get("baseRefName", "master")
                 unapproved_conflict = (
                     pr.get("mergeable") == "CONFLICTING"
@@ -4644,18 +4663,30 @@ def _task_required_hosts(repo_state):
 
 
 def _feedback_pr_required_host(pr, task_hosts, repo_key):
-    # A feedback PR inherits its backing issue's `**Host:**` pin: the residual
-    # of a macOS-only task (a Metal re-capture) is no more actionable on a
-    # Windows pane than the task was. The backing issue is any same-repo link:
+    # An explicit single-host field on a GL-gated PR describes its residual and
+    # takes precedence over the backing task pin. Otherwise, a feedback PR
+    # inherits the backing issue's `**Host:**` pin: the residual of a
+    # macOS-only task (a Metal re-capture) is no more actionable on Windows.
+    # The backing issue is any same-repo link:
     # a closing keyword, a `Refs #N` line, or a `claude/<N>-…` branch — the
     # pin is read off this repo's task records. Stamped only when every pinned
-    # linked issue agrees; unpinned links don't veto, and disagreeing pins
+    # linked issue agrees; unpinned links don't veto, and disagreeing issue pins
     # leave the PR ungated (today's behaviour) rather than guess a host.
     linked = set(pr.get("closes_issues") or []) | set(pr.get("refs_issues") or [])
     head = pr.get("headRefName") or ""
     linked |= {n for n in task_hosts if branch_matches_issue(head, n, repo_key)}
+    pr_hosts = pr.get("host_field_keys") or []
+    if ("fleet:needs-gl-host" in (pr.get("labels") or [])
+            and len(pr_hosts) == 1):
+        return pr_hosts[0]
     pinned = {task_hosts[n] for n in linked if n in task_hosts}
     return pinned.pop() if len(pinned) == 1 else None
+
+
+def _drop_pr_bodies(state):
+    for repo_state in state.get("repos", {}).values():
+        for pr in repo_state.get("prs", []):
+            pr.pop("body", None)
 
 
 def slice_worker(state):
@@ -6436,16 +6467,8 @@ def tick_once():
         # After enrich_inflight_pr_tasks: its log line skips rows already tagged
         # in-flight.
         enrich_shadow_merged_pr_tasks(state)
-        # Drop PR bodies so they don't bloat state.json or the per-role slices
-        # — mirrors resolve_human_approved_blockers popping issue bodies. Safe
-        # because the Closes stack-base and in-flight signals were already
-        # derived into pr["closes_issues"] / pr["closes_cross_repo"] at fetch
-        # time (see derive_closes_refs); nothing downstream reads pr["body"].
-        # Popping here after deriving there is what lets the signals survive
-        # the 304-reuse of these stripped records.
-        for _repo_state in state["repos"].values():
-            for _pr in _repo_state.get("prs", []):
-                _pr.pop("body", None)
+        # Parsed PR links and host pins survive body removal in the record.
+        _drop_pr_bodies(state)
     emit_state(state)
 
     if authoritative:

@@ -496,11 +496,15 @@ effect plus far/near spill controls and a two-shot choreography. On each
 capture frame `[glitch-subject-probe]` reads the canvas back (glitched colour,
 the pre-glitch input left in the scratch plane, ids, distances, history),
 replays the kernel through the CPU twin and reports `cpuMismatch` (zero on
-every mode) and the per-effect counts. The spill modes pose subject B far and
+every mode) and the per-effect counts. On the cardinal presentation route,
+the depth verdict compares influenced texels against their source-lit colour,
+which is the colour the kernel writes when no effect applies; other texels use
+the pre-glitch input as their baseline. The spill modes pose subject B far and
 near on two earlier frames of the same tick, a pure horizontal canvas shift at
-unchanged depth, and the oracle checks that the far and near effect masks,
-B's part shifted by its measured displacement, differ only inside the near
-pair-overlap band.
+unchanged depth. On cardinal rows, the spill oracle reads the main canvas and
+checks that the far and near changed masks, which include the influenced
+source-lit footprint, differ only inside the near pair-overlap band after B's
+part is shifted by its measured displacement.
 
 Adding `--glitch-subject-yaw 22.5` poses both screenshot and profile runs
 inside one cardinal bracket. The yaw rows read all three axis stores, replay
@@ -508,7 +512,9 @@ the step-2 CPU twin with uploaded store/history origins and depth map, census
 the subject's expected X/Y/Z face cells, and report mismatches, changed
 subject cells, odd displacements, foreign reads, history, depth, pair,
 dispatch/copy and overflow evidence. The yaw `off` row is the visual control;
-the cardinal rows and labels are unchanged.
+the per-axis spill lines carry the yaw interference evidence, so the main-canvas
+spill oracle runs only on cardinal rows. The cardinal rows and labels are
+unchanged.
 
 Subject salts (`subjectSalt`) and the pair hash read raw entity ids. Immediately
 before spawning its subjects, the fixture advances the allocator to its fixed

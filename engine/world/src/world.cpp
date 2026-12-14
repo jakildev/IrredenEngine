@@ -1,4 +1,5 @@
 #include <irreden/ir_profile.hpp>
+#include <irreden/ir_platform.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_entity.hpp>
@@ -574,9 +575,12 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
             // Prime render-facing state so paused mode shows initialized voxels.
             update();
         }
+        constexpr auto pacingSetting =
+            IRPlatform::kIsOpenGL ? "opengl_frame_pacing" : "metal_frame_overlap";
+        const bool paceFrames = m_worldConfig[pacingSetting].get_boolean();
         while (!failedBeforeFirstFrame && !m_IRGLFWWindow.shouldClose()) {
             const auto iterationStart = Clock::now();
-            IRRender::device()->prepareCpuFrame(m_worldConfig["metal_frame_overlap"].get_boolean());
+            IRRender::device()->prepareCpuFrame(paceFrames);
             m_toolService.tick();
             m_timeManager.beginMainLoop();
             m_timeManager.clampUpdateLag(m_maxUpdateTicksPerFrame);
@@ -703,8 +707,6 @@ void World::update() {
 
     m_inputManager.advanceInputState(IRTime::Events::UPDATE);
     m_commandManager.executeUserKeyboardCommandsAll();
-    m_commandManager.executeDeviceMidiCCCommandsAll();
-    m_commandManager.executeDeviceMidiNoteCommandsAll();
     m_systemManager.executePipeline(IRTime::Events::UPDATE);
     IRPrefab::Static::drain();
     IRPrefab::Static::audit();
@@ -720,7 +722,13 @@ void World::render() {
 
     m_inputManager.advanceInputState(IRTime::Events::RENDER);
     const uint64_t frameId = ++m_renderFrameId;
-    m_inputLatency.recordRender(frameId, IRRender::steadyClockSeconds);
+    if (m_inputLatency.enabled()) {
+        m_inputLatency.recordRender(
+            frameId,
+            IRRender::steadyClockSeconds,
+            IRRender::device()->frameStartPacingSample()
+        );
+    }
     IRRender::device()->setPresentingFrame(frameId);
     m_renderer.beginFrame();
     m_renderer.renderFrame();
@@ -875,6 +883,7 @@ void World::buildAndWriteProfileReport() {
     takeFrameCompletions();
     report.inputLatency_ = m_inputLatency.takeSummary(IRRender::device()->frameEndEvent());
     report.inputLatency_.stalePickInputTicks_ = m_renderer.staleMouseTrixelPickInputTicks();
+    report.inputLatency_.presentedSubmissions_ = IRRender::device()->profiledSubmissions();
     report.inputLatency_.midFrameGpuDrains_ = IRRender::device()->deviceStats().midFrameDrains_;
     report.inputLatency_.pickAgeMs_ = m_renderer.pickAgeAtDispatchMs();
     report.cpuPhases_.push_back(

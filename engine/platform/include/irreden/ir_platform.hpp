@@ -1,26 +1,17 @@
 #ifndef IR_PLATFORM_H
 #define IR_PLATFORM_H
 
-#include <irreden/math/ir_math_types.hpp>
-
 namespace IRPlatform {
 
 /// Graphics backend compiled into this binary.
-enum class GraphicsBackend {
-    OPENGL,
-    METAL,
-    VULKAN
-};
+enum class GraphicsBackend { OPENGL, METAL, VULKAN };
 
 /// Operating system detected at compile time.
-enum class OperatingSystem {
-    LINUX,
-    MACOS,
-    WINDOWS
-};
+enum class OperatingSystem { LINUX, MACOS, WINDOWS };
 
-/// Compile-time graphics backend, selected by the CMake-injected
-/// IR_GRAPHICS_METAL / IR_GRAPHICS_VULKAN / (default) preprocessor macro.
+/// Compile-time graphics backend, selected by the IR_GRAPHICS_METAL /
+/// IR_GRAPHICS_VULKAN / (default) macro that the IrredenEnginePlatform target
+/// gives every target linking it.
 /// Branch on this to differ behaviour across backends.  For a quick
 /// boolean test, @see kIsOpenGL — but note that no corresponding
 /// kIsMetal or kIsVulkan bools exist; check kGraphicsBackend directly
@@ -75,12 +66,12 @@ struct GraphicsConventions {
 /// call sites.
 constexpr GraphicsConventions conventionsFor(GraphicsBackend backend) {
     switch (backend) {
-        case GraphicsBackend::OPENGL:
-            return GraphicsConventions{-1.0f, true, false};
-        case GraphicsBackend::METAL:
-            return GraphicsConventions{1.0f, false, true};
-        case GraphicsBackend::VULKAN:
-            return GraphicsConventions{1.0f, false, true};
+    case GraphicsBackend::OPENGL:
+        return GraphicsConventions{-1.0f, true, false};
+    case GraphicsBackend::METAL:
+        return GraphicsConventions{1.0f, false, true};
+    case GraphicsBackend::VULKAN:
+        return GraphicsConventions{1.0f, false, true};
     }
 
     return GraphicsConventions{-1.0f, true, false};
@@ -91,10 +82,6 @@ constexpr GraphicsConventions conventionsFor(GraphicsBackend backend) {
 /// and kGfx.ndcDepthZeroToOne_ instead of #ifdefs.  All fields are constexpr;
 /// branching on them is optimised away per build.
 inline constexpr GraphicsConventions kGfx = conventionsFor(kGraphicsBackend);
-
-/// Screen-space sign vector for the isometric Y axis.  Multiply iso-space
-/// Y displacements by this before submitting to the renderer.
-inline constexpr IRMath::vec2 kIsoToScreenSign{1.0f, kGfx.screenYDirection_};
 
 } // namespace IRPlatform
 

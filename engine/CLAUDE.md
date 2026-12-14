@@ -15,8 +15,9 @@ Before editing code here, read [`docs/agents/CODE-CONVENTIONS.md`](../docs/agent
   Private engine implementation headers remain off limits to creations.
 - Inside the engine itself, modules may freely include each other's
   internal headers, but keep dependency direction clear: low-level
-  modules (`common/`, `math/`, `profile/`) do not depend on high-level
-  ones (`render/`, `world/`).
+  modules (`platform/`, `common/`, `math/`, `profile/`) do not depend on
+  high-level ones (`render/`, `world/`). `engine/layers.json` is the
+  order; `scripts/lint_include_layering.py` ratchets it.
 
 ## CLI args go through `IRArgs`, never a hand-rolled `strcmp` loop
 
@@ -45,7 +46,7 @@ working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realti
   mapping to `POSITION_ONLY`; `--base-subdivisions` below 1 is ignored; a target setter after
   `init` wins).
 - **`--auto-profile [N]`** (bare = 300, `.autoProfileFrames()`,
-  `.wasProvidedBare("--auto-profile")` distinguishes the bare form):
+  `.autoProfileBare()` distinguishes the bare form):
   `IREngine::gameLoop()` enables frame timing and closes after N render frames,
   which writes `save_files/profile_report.txt`. A creation can hold that count
   with `IREngine::holdAutoProfileWindow()` and start it from the current frame

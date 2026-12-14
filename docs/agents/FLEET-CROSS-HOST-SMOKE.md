@@ -259,6 +259,24 @@ profile"):
 | `FLEET_DISPATCH_ROLES="smoke-worker worker"` | the exact set of roles the dispatcher serves; replaces the default list and the `FLEET_SMOKE_WORKER` / `FLEET_EPIC_STEWARD` / `FLEET_DESIGN_ANSWERER` knobs. The only way to switch a lane off — a zero cap means *uncapped*. |
 | `FLEET_WORKER_HOST_PINNED_ONLY=1` | the worker lane elects only items pinned to this host (`needs_host`, inherited by feedback PRs; `fleet:needs-macos-host` on mac; `fleet:needs-gl-host` / `needs_gl_host` with no OS pin on linux or windows); conflicts and plans are never elected; with nothing pinned it stands down rather than launching an unassigned worker. |
 
+On a Windows satellite, feedback pickup follows the same host pins as task
+pickup. While a PR carries `fleet:needs-gl-host`, its explicit single-host
+`**Host:**` field pins the residual and takes precedence over an inherited
+backing-issue pin. Removing that label disables the PR-body pin gate, while
+backing-issue pin behavior stays the same. Without an explicit PR field, the
+PR inherits a consistent pin from linked issues. Conflicting linked-issue
+pins remain ungated for human review. `fleet:needs-macos-host` still pins the
+PR residual to macOS. A generic `fleet:needs-gl-host` PR is Windows eligible.
+An explicit Linux pin keeps it on Linux.
+`fleet:needs-fix` is actionable
+feedback even when `fleet:wip` is present, while a plain WIP PR is not elected.
+`fleet:design-unblocked` is the explicit resume signal allowed through WIP;
+reconcile R7 re-arms that label for stale stranded WIP after its ownership
+checks. Smoke labels record build/run debt and do not make a PR actionable
+feedback or parity work. A Linux-only proof stays
+with Linux and does not discharge Windows smoke debt or a Windows parity
+comparison. Those remain separate host results.
+
 `fleet-up` writes the profile to `~/.fleet/state/host-profile` (`full` or
 `satellite`; `fleet-down` removes it), which the architect panes read at
 startup ([`architect-protocol.md`](architect-protocol.md) § "Startup
