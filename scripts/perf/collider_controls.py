@@ -359,13 +359,16 @@ def build_rule1_verdict(cell: Cell, summary: dict) -> str:
 
 def build_rule3_verdicts(cells: list[Cell], summaries: dict[str, dict]) -> list[str]:
     """Keep rule 3 for the index build: at 300,000 colliders with 10,000
-    moving, the wauto upper bound within 1.25 times the 100,000-collider cell
-    of the same mode, whatever that reading is."""
+    moving, the wauto upper bound within 1.25 times rule 2's reading, the
+    100,000-collider cell with 10,000 moving of the same mode, whatever that
+    reading is. A cell with no movers times only the settling burst, which
+    rule 3 does not judge."""
     lines = []
     for cell in cells:
-        if cell.colliders != 300_000 or cell.workers != "wauto" or not cell.declared:
+        if cell.colliders != 300_000 or cell.movers != 10_000 or cell.workers != "wauto" \
+                or not cell.declared:
             continue
-        reference = Cell(cell.mode, 100_000, cell.movers, True, "wauto")
+        reference = Cell(cell.mode, 100_000, 10_000, True, "wauto")
         big = summaries.get(cell.name, {}).get("systems", {}).get(BUILD_SYSTEM)
         small = summaries.get(reference.name, {}).get("systems", {}).get(BUILD_SYSTEM)
         if not big or not small or big["upper_bound_95_ms"] is None \

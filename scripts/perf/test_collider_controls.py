@@ -223,6 +223,15 @@ class BuildVerdictTest(unittest.TestCase):
         summaries[big.name] = self.summary(big, big_log, (1.5, 1.5))
         self.assertIn("3.00, fails", build_rule3_verdicts([small, big], summaries)[0])
 
+    def test_keep_rule_3_does_not_judge_the_burst_cells(self):
+        small = parse_cell("events-movers-n100000-m0-static-wauto")
+        big = parse_cell("events-movers-n300000-m0-static-wauto")
+        small_log = BUILD_LOG.replace("movers=10000", "movers=0")
+        big_log = small_log.replace("colliders=100000", "colliders=300000")
+        summaries = {small.name: self.summary(small, small_log, (0.05, 0.05)),
+                     big.name: self.summary(big, big_log, (0.15, 0.15))}
+        self.assertEqual(build_rule3_verdicts([small, big], summaries), [])
+
     def test_keep_rule_5_ignores_only_the_build_counters(self):
         cell = parse_cell("events-movers-n100000-m10000-static-wauto")
         summaries = {cell.name: self.summary(cell, BUILD_LOG)}
