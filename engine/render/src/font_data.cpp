@@ -2,6 +2,7 @@
 
 #include <irreden/asset/json_reader.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/system/ir_assert_main_thread.hpp>
 
 #include <charconv>
 #include <fstream>
@@ -184,6 +185,7 @@ FontGlyph *rasterizeGlyph(FontStrike &strike, char32_t codepoint) {
     if (!strike.outline_ || !initializeOutline(*strike.outline_, info)) {
         return nullptr;
     }
+    IR_ASSERT_MAIN_THREAD();
     const int value = static_cast<int>(codepoint);
     if (stbtt_FindGlyphIndex(&info, value) == 0) {
         strike.absentCodepoints_.insert(codepoint);

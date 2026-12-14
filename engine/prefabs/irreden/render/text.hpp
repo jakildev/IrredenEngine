@@ -40,16 +40,6 @@ inline IRRender::FontId addFont(IRComponents::C_FontLibrary &fonts, IRRender::Fo
     return static_cast<IRRender::FontId>(fonts.families_.size());
 }
 
-inline std::uint32_t
-firstStrikeId(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font) {
-    IR_ASSERT(
-        font != IRRender::kInvalidFontId && font <= fonts.families_.size() &&
-            !fonts.families_[font - 1].strikes_.empty(),
-        "firstStrikeId needs a registered bitmap strike"
-    );
-    return fonts.families_[font - 1].strikes_.front().atlasId_;
-}
-
 inline std::uint64_t faceKey(IRRender::FontId font, int sizePx) {
     return (static_cast<std::uint64_t>(font) << 32) | static_cast<std::uint32_t>(sizePx);
 }
@@ -82,6 +72,10 @@ inline void replaceFont(
         "replaceFont needs a registered font"
     );
     IRRender::FontFamily &current = fonts.families_[font - 1];
+    IR_ASSERT(
+        current.outline_ == nullptr && family.outline_ == nullptr,
+        "replaceFont supports bitmap font families only"
+    );
     IR_ASSERT(
         family.strikes_.size() == current.strikes_.size(),
         "A replaced font keeps its strike count and atlas slots"
@@ -182,9 +176,10 @@ inline IRRender::FontId addFont(IRRender::FontFamily family) {
     return detail::addFont(library(), std::move(family));
 }
 
-// Swaps the glyphs of a registered font in place, keeping its id, and
-// releases its atlas regions so the next queue uploads the new pixels into
-// reclaimed space. `family` has as many strikes as the font it replaces.
+// Swaps a bitmap font family in place, keeping its id and atlas slots. The
+// replacement lists its strikes in the same order as the font it replaces.
+// It releases the atlas regions so the next queue uploads the new pixels into
+// reclaimed space.
 // Call only while no queued text samples any replaced strike, directly or
 // through a fallback, and no caller retains a pointer or resolved spec from it.
 // Prepared faces read as unresolved until the next `resolvePreparedFaces`.
@@ -733,7 +728,7 @@ inline bool queueResolved(
         if (codepoint == U'\n') {
             continue;
         }
-        resolveGlyph(spec.native_, codepoint);
+        resolveNativeGlyph(spec.native_, codepoint);
     }
     for (const NativeFace::Strike &entry : spec.native_.chain_) {
         makeStrikeResident(fonts, *entry.strike_, entry.strikeId_);
@@ -747,7 +742,7 @@ inline bool queueResolved(
             *spec.native_.strike_,
             spec.native_.factor_,
             nativeWrapPx(spec),
-            [&](char32_t codepoint) { return resolveGlyph(spec.native_, codepoint); },
+            [&](char32_t codepoint) { return resolveNativeGlyph(spec.native_, codepoint); },
             [&](const ResolvedNativeGlyph &resolved, auto pos, std::size_t byte) {
                 const auto &glyph = *resolved.glyph_;
                 if (glyph.width_ == 0 || glyph.height_ == 0) {
