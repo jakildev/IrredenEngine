@@ -408,3 +408,6 @@ alone runs about 20 minutes when it is not path-skipped.
   `UNKNOWN` (GitHub has not computed the state) are holds that name the
   restacked head and say there is nothing to trigger. `UNSTABLE` is accounted
   for by the carry note, and `CLEAN` passes as it would anyway.
+- It never makes a carried failure a stale-refresh candidate. Tier-0's
+  stale classification reads only the head's own runs, so a carried red stays
+  a hold until the head runs the gate itself.

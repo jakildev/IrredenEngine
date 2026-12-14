@@ -18,6 +18,16 @@ WORKFLOW_DIR = ".github/workflows"
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
 MASTER_WALK_LIMIT = 20
+# The provenance check fleet_restack_carry.py writes on a patch-equal restacked
+# head. Its external id is CARRY_PREFIX + the old head's full sha.
+CARRY_CHECK = "restack-carry"
+CARRY_PREFIX = "restack-carry:"
+ACTIONS_APP_ID = 15368
+# The child at position p from a stack's bottom is restacked p-1 times before
+# its turn, and the long gates rarely finish on the heads in between. Two reads
+# per hop, taken only while a gate still lacks a reading.
+CARRY_HOPS = 16
+FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 CLAIM_PREFIXES = (
     "fleet:claim-",
     "fleet:amending-",
@@ -311,6 +321,57 @@ class GateReader:
                 latest[path] = run
         return latest
 
+    def carry_source(self, sha):
+        """The head a trusted restack-carry check on `sha` names, or None.
+
+        Trusted means GitHub Actions created it (the app branch protection
+        requires checks from; nothing outside this repository's workflows can
+        write as that app), it passed, and its external id names a full sha
+        other than `sha`. The newest such check wins."""
+        body = (
+            gh_api(
+                f"repos/{self.slug}/commits/{sha}/check-runs"
+                f"?check_name={CARRY_CHECK}&filter=all&per_page=100"
+            )
+            or {}
+        )
+        trusted = [
+            run
+            for run in body.get("check_runs") or []
+            if run.get("name") == CARRY_CHECK
+            and (run.get("app") or {}).get("id") == ACTIONS_APP_ID
+            and run.get("status") == "completed"
+            and run.get("conclusion") == "success"
+        ]
+        if not trusted:
+            return None
+        external = max(trusted, key=lambda run: run["id"]).get("external_id") or ""
+        source = (
+            external[len(CARRY_PREFIX):] if external.startswith(CARRY_PREFIX) else ""
+        )
+        return source if FULL_SHA_RE.match(source) and source != sha else None
+
+    def carry_missing(self, sha, latest):
+        """Fill `latest`'s missing workflows from the head a restack-carry check
+        names, following up to CARRY_HOPS checks back; `{path: source sha}` for
+        each filled path. A workflow with a completed run on `sha` is never
+        replaced, so a fresh reading always supersedes a carried one."""
+        carried = {}
+        seen = {sha}
+        source = sha
+        for _ in range(CARRY_HOPS):
+            if all(path in latest for path in self.gates):
+                break
+            source = self.carry_source(source)
+            if source is None or source in seen:
+                break
+            seen.add(source)
+            for path, run in self.latest_runs(source).items():
+                if path not in latest:
+                    latest[path] = run
+                    carried[path] = source
+        return carried
+
     def observe(self, sha):
         self.load()
         for path in self.gates:
@@ -321,9 +382,15 @@ class GateReader:
             self.never_started(run)
 
     def holds(self, sha):
+        """`(holds, notes, awaiting, head_not_started, carried)` for head `sha`.
+        `awaiting` is the no-completed-run holds, kept apart because they are
+        moot once the repo shows its jobs never start; `head_not_started` says
+        a failed head run was one of those; `carried` is `{path: source sha}`
+        for each reading a restack-carry chain filled."""
         self.load()
         latest = self.latest_runs(sha)
         short = sha[:9]
+        carried = self.carry_missing(sha, latest)
         awaiting = [
             f"{path} has no completed run on head {short} — Update branch to trigger it"
             for path in self.gates
@@ -335,9 +402,16 @@ class GateReader:
                 if master is not None:
                     self.never_started(master)
         holds = []
-        notes = []
+        notes = [
+            f"{len(paths)} workflow reading(s) carried from {source[:9]}: a "
+            f"restack-carry check on head {short} proves its patch equals that head's"
+            for source, paths in carried_by_source(carried)
+        ]
         head_not_started = False
         for path, run in sorted(latest.items()):
+            on = f"head {short}" + (
+                f" (carried from {carried[path][:9]})" if path in carried else ""
+            )
             master = self.master_run(path)
             master_failed = (
                 master is not None
@@ -349,13 +423,13 @@ class GateReader:
                     head_not_started = True
                     continue
                 line = (
-                    f"{path} failed on head {short} "
+                    f"{path} failed on {on} "
                     f"(master: {self.master_conclusion(path)})"
                 )
                 own = self.own_failures(run, master) if master_failed else None
                 if own is not None and not own:
                     notes.append(
-                        f"{path} failed on head {short} with the same failures as "
+                        f"{path} failed on {on} with the same failures as "
                         "master — inherited, not this PR's to fix"
                     )
                     continue
@@ -369,11 +443,11 @@ class GateReader:
                 run.get("created_at") or ""
             ):
                 holds.append(
-                    f"{path} passed on head {short} at {run.get('created_at')}, but "
+                    f"{path} passed on {on} at {run.get('created_at')}, but "
                     f"master's later run ({master.get('created_at')}) failed — "
                     "Update branch to re-run before merging"
                 )
-        return holds, notes, awaiting, head_not_started
+        return holds, notes, awaiting, head_not_started, carried
 
     def stale_failures(self, sha):
         """Return stale run descriptions, or an exclusion reason."""
@@ -425,6 +499,14 @@ class GateReader:
                 return [], "head has only inherited failures"
             return [], "head has no failed run"
         return stale, ""
+
+
+def carried_by_source(carried):
+    """`[(source sha, [paths])]` in first-carried order."""
+    groups = {}
+    for path, source in carried.items():
+        groups.setdefault(source, []).append(path)
+    return list(groups.items())
 
 
 def label_names(pr):

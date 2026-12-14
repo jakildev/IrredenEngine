@@ -34,9 +34,25 @@
 # unitemized identity (`?`)
 # never matches. A head whose run passed before master's later run of the same
 # workflow failed is held to re-run: its green predates the break, and a
-# merge on it can land a second red behind the first. GitHub's own merge-box
-# state rides along from `gh pr list`: BEHIND is an Update-branch hold, and
-# UNSTABLE with no failed run above accounts for it is held as unread.
+# merge on it can land a second red behind the first.
+#
+# A stacked head that GitHub restacked without changing its patch carries no
+# runs of its own yet. When fleet_restack_carry.py proved the patch equal, it
+# left a `restack-carry` check (GitHub Actions app, external id naming the old
+# head) on the new head; a workflow with no completed run on the head is then
+# read from the old head's latest run instead, failures included, following
+# the chain of markers back through earlier restacks, and the reading names
+# the head it came from (`carried from <sha>`). A completed run on the head
+# itself always wins. The required contexts still run on the new head (GitHub
+# keeps a required context closed while its own run is pending), so a carried
+# reading never clears a PR GitHub's merge box still holds.
+#
+# GitHub's own merge-box state rides along from `gh pr list`: BEHIND is an
+# Update-branch hold, and UNSTABLE with no failed run above accounts for it is
+# held as unread. With a carried reading in play, a carry note accounts for
+# UNSTABLE, while BLOCKED (the head's own required runs are pending) and
+# UNKNOWN (GitHub has not computed the state) are holds naming the restacked
+# head and its source, with nothing to trigger.
 #
 # A job GitHub refused to start (a billing or spending-limit refusal: `failure`,
 # no steps, a failure-level annotation) is no reading of the PR's code. A run
@@ -243,6 +259,7 @@ MASTER_WALK_LIMIT = 20
 from fleet_gate_reader import (  # noqa: E402
     GateReader,
     Unreadable,
+    carried_by_source,
     classify_pr,
     gh_api,
     gh_api_list,
@@ -250,15 +267,15 @@ from fleet_gate_reader import (  # noqa: E402
 
 
 def gate_holds(reader, pr):
-    """`(holds, notes, awaiting, head_not_started)` for `pr`; an unreadable
-    answer is a hold of its own."""
+    """`(holds, notes, awaiting, head_not_started, carried)` for `pr`; an
+    unreadable answer is a hold of its own."""
     sha = pr.get("headRefOid")
     if not sha:
-        return ["gate coverage unreadable (no head sha)"], [], [], False
+        return ["gate coverage unreadable (no head sha)"], [], [], False, {}
     try:
         return reader.holds(sha)
     except (Unreadable, KeyError, TypeError, ValueError) as e:
-        return [f"gate coverage unreadable ({e})"], [], [], False
+        return [f"gate coverage unreadable ({e})"], [], [], False, {}
 
 
 def stale_refresh_holds(reader, pr, prs, reading):
@@ -282,6 +299,7 @@ def stale_refresh_holds(reader, pr, prs, reading):
         reading[1],
         [],
         reading[3],
+        reading[4],
     )
 
 
@@ -297,12 +315,19 @@ def observe_runs(reader, pr):
         pass
 
 
-def merge_box_holds(pr, holds, notes, refused):
+def merge_box_holds(pr, holds, notes, refused, carried):
     """Holds from GitHub's own merge-box state that the run reading above did
     not already account for."""
     state = pr.get("mergeStateStatus")
     if state == "BEHIND":
         return ["behind master — Update branch (the branch rule requires it)"]
+    if carried and state in ("BLOCKED", "UNKNOWN"):
+        sources = ", ".join(source[:9] for source, _ in carried_by_source(carried))
+        why = ("the head's own required runs have not all finished" if state == "BLOCKED"
+               else "GitHub has not computed the merge state yet")
+        return [f"GitHub's merge box is {state} on restacked head {pr['headRefOid'][:9]} "
+                f"(readings carried from {sources}): {why} — nothing to trigger, "
+                "the next read settles it"]
     accounted = (
         notes
         or refused
@@ -357,11 +382,11 @@ master_red = []    # (repo, issue, newest_event_or_error)
 
 for repo, prs, issues, reader in repos:
     queued = needs_plan = 0
-    approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, smoke_debt, wip)
+    approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt, wip)
     for pr in prs:
         labels = names(pr)
         if "fleet:approved" in labels:
-            gate, notes, awaiting, head_not_started = stale_refresh_holds(
+            gate, notes, awaiting, head_not_started, carried = stale_refresh_holds(
                 reader, pr, prs, gate_holds(reader, pr)
             )
             # A smoke label is smoke debt that rides onto the merged PR, not
@@ -373,7 +398,7 @@ for repo, prs, issues, reader in repos:
             ]
             wip_mismatch = bool(WIP_TITLE_RE.search(pr["title"])) and "fleet:wip" not in labels
             approved.append((pr, "fleet:has-nits" in labels, gate, notes, awaiting,
-                             head_not_started, smoke_debt, wip_mismatch))
+                             head_not_started, carried, smoke_debt, wip_mismatch))
         else:
             observe_runs(reader, pr)
         tags = [DECISION_TAGS[label] for label in labels if label in DECISION_TAGS]
@@ -391,12 +416,13 @@ for repo, prs, issues, reader in repos:
     first_not_started = reader.not_starting_since()
     if first_not_started:
         not_starting.append((repo, *first_not_started))
-    for pr, has_nits, gate, notes, awaiting, head_not_started, smoke_debt, wip_mismatch in approved:
+    for (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt,
+         wip_mismatch) in approved:
         holds = (gate if first_not_started else awaiting + gate)
         # A run that never started, or one the repo cannot start, is what
         # GitHub's UNSTABLE is reporting.
         refused = head_not_started or bool(first_not_started and awaiting)
-        holds += merge_box_holds(pr, holds, notes, refused)
+        holds += merge_box_holds(pr, holds, notes, refused, carried)
         merge_queue.append((repo, pr, has_nits, holds, list(notes) + smoke_debt, wip_mismatch))
     for issue in issues:
         labels = names(issue)
