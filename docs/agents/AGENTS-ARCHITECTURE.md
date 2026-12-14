@@ -30,16 +30,17 @@ them, while private implementation headers remain off limits.
 
 `engine/world/include/irreden/world.hpp` — the runtime root, constructed as
 a `unique_ptr<World>` by `IREngine::init()`. It owns every manager as a
-member in dependency order (`EntityManager`, `SystemManager`,
-`InputManager`, `CommandManager`, `RenderManager`,
-`RenderingResourceManager`, `AudioManager`, `TimeManager`, `VideoManager`,
-`IRGLFWWindow`, `LuaScript`); all subsystem access flows through it.
+member in dependency order: the member list in `world.hpp` is that order,
+and `engine/world/CLAUDE.md` §"Manager lifetime" says why its fixed points
+sit where they do. All subsystem access flows through it.
 
 ## ECS: components, systems, entities
 
 1. **Components** — plain data structs, `C_` prefix, `IRComponents`
    namespace, public members with trailing `_`, at
-   `engine/prefabs/irreden/<domain>/components/component_*.hpp`:
+   `engine/prefabs/irreden/<domain>/components/component_*.hpp` — or under
+   the include root of the kernel or service module that creates it
+   unconditionally (`engine/system/include/irreden/system/components/`):
    ```cpp
    namespace IRComponents {
    struct C_PositionInt3D {
@@ -86,8 +87,9 @@ ops, component-method tiers:
 [`CLAUDE-BASELINE.md`](CLAUDE-BASELINE.md),
 [`.claude/rules/cpp-ecs.md`](../../.claude/rules/cpp-ecs.md).
 
-Prefabs are header-only (compiled when a creation includes them) and grouped
-by domain under `engine/prefabs/irreden/`. Each domain's `CLAUDE.md` owns its
+Prefabs are header-only, compiled in each translation unit that includes them
+(engine sources too; `engine/CLAUDE.md` has the layer rule), and grouped by
+domain under `engine/prefabs/irreden/`. Each domain's `CLAUDE.md` owns its
 catalog and local patterns; the common file patterns are:
 
 | Kind       | Path pattern                   |

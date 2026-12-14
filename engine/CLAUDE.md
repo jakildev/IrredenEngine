@@ -13,11 +13,15 @@ Before editing code here, read [`docs/agents/CODE-CONVENTIONS.md`](../docs/agent
   [`creations/CLAUDE.md` Gotchas](../creations/CLAUDE.md#gotchas): prefer module
   entry points and keep the documented public-header exceptions narrow.
   Private engine implementation headers remain off limits to creations.
-- Inside the engine itself, modules may freely include each other's
-  internal headers, but keep dependency direction clear: low-level
-  modules (`platform/`, `common/`, `math/`, `profile/`) do not depend on
-  high-level ones (`render/`, `world/`). `engine/layers.json` is the
-  order; `scripts/lint_include_layering.py` ratchets it.
+- Dependency direction is the six layers of `engine/layers.json`, lowest
+  first: foundation, kernel, service, prefab, composition, app. An include
+  targets its own layer or a lower one, and inside an ordered layer only a
+  module listed before it; `scripts/lint_include_layering.py` ratchets it
+  ([design](../docs/design/module-layering.md)).
+- **A module below the prefab layer includes no prefab header**, in
+  `include/` or in `src/`; a `.cpp` is not exempt. A break takes one of the
+  design's five remedies (§"The rule for a prefab include"): move the type
+  down, move the code up, invert through a hook, split the header, or drop.
 
 ## CLI args go through `IRArgs`, never a hand-rolled `strcmp` loop
 

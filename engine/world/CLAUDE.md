@@ -16,7 +16,7 @@ streaming design: [`docs/design/world-streaming.md`](../../docs/design/world-str
   follows. Pattern catalog:
   [`.claude/rules/cpp-globals.md`](../../.claude/rules/cpp-globals.md);
   creation-side contract: [`engine/CLAUDE.md`](../CLAUDE.md) §"Manager globals".
-- `LuaScript` leads the manager block so `sol::state` outlives
+- `LuaScript` follows only the window so `sol::state` outlives
   `EntityManager` (archetype columns can hold `sol::object` refs).
   `JobManager` follows `SystemManager` and consumes only `WorldConfig`
   ([`engine/job/CLAUDE.md`](../job/CLAUDE.md)).
@@ -117,7 +117,7 @@ Three author-facing contracts:
 - **GPU state:** `loadWorld` restores CPU data only. The caller registers
   `SEED_STAGED_VOXELS` in its UPDATE pipeline (or calls `attachToCanvas`) to
   move loaded `C_VoxelSetNew`s from staged mode into pool spans;
-  `engine/world` does not depend on the voxel/render prefabs.
+  `loadWorld` itself allocates no pool span and uploads nothing.
   `creations/demos/persist_roundtrip` is the reference.
 - **Debug dump:** `IR_PERSIST_DUMP` (env flag) emits a `.json.txt` after the
   binary; the binary is byte-identical flag-on or flag-off.
