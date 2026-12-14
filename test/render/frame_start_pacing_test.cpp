@@ -7,12 +7,14 @@ namespace {
 
 using IRRender::detail::FrameStartPacing;
 using IRRender::detail::GpuSubmissionFences;
+using IRRender::detail::kMetalFrameStartPacing;
 
 struct SimulatedFrame {
     double time_ = 1.0;
     double completionTime_ = 2.0;
     double sleepSeconds_ = 0.0;
     double maxSleepSeconds_ = 0.0;
+    int sleeps_ = 0;
     int polls_ = 0;
     FrameStartPacing pacing_;
     GpuSubmissionFences<int> submissions_;
@@ -40,6 +42,7 @@ struct SimulatedFrame {
             1.0,
             [this] { return now(); },
             [this](double seconds) {
+                ++sleeps_;
                 sleepSeconds_ += seconds;
                 if (seconds > maxSleepSeconds_) {
                     maxSleepSeconds_ = seconds;
@@ -72,7 +75,7 @@ TEST(FrameStartPacing, ShortCpuWorkStartsBeforeTheLaterInputDeadline) {
     const auto delay = frame.prepareCpu();
     ASSERT_TRUE(delay);
     EXPECT_NEAR(*delay, 0.030 - 0.19 * 0.001, 0.000003);
-    EXPECT_GT(frame.sleepSeconds_, 0.0);
+    EXPECT_NEAR(frame.sleepSeconds_, *delay - 0.002, 0.0001);
     EXPECT_LE(frame.maxSleepSeconds_, 0.001);
     EXPECT_GT(frame.polls_, 0);
     frame.prepareInput();
@@ -135,6 +138,25 @@ TEST(FrameStartPacing, CpuAtOrAboveTheGpuEstimateKeepsOneSubmissionWithoutEither
     }
 }
 
+TEST(FrameStartPacing, CpuBoundNeedsAGpuEstimateAndCpuAtOrAboveIt) {
+    FrameStartPacing unavailable;
+    EXPECT_FALSE(unavailable.cpuBound());
+    unavailable.recordCpuTime(0.050);
+    EXPECT_FALSE(unavailable.cpuBound());
+
+    FrameStartPacing gpuBound;
+    gpuBound.recordCpuTime(0.010);
+    gpuBound.recordGpuTime(0.030);
+    EXPECT_FALSE(gpuBound.cpuBound());
+
+    for (const double cpuSeconds : {0.030, 0.050}) {
+        FrameStartPacing cpuBound;
+        cpuBound.recordGpuTime(0.030);
+        cpuBound.recordCpuTime(cpuSeconds);
+        EXPECT_TRUE(cpuBound.cpuBound());
+    }
+}
+
 TEST(FrameStartPacing, CompletedTimestampReleasesTheSpinBeforeItsDeadline) {
     SimulatedFrame frame;
     frame.pacing_.recordCpuTime(0.001);
@@ -161,6 +183,63 @@ TEST(FrameStartPacing, GpuSpikeDoesNotDelayTheNextFramePastCompletion) {
     EXPECT_LE(frame.time_, frame.completionTime_ + 0.001003);
     EXPECT_EQ(frame.submissions_.completedSerial(), 1u);
     EXPECT_EQ(frame.submissions_.inFlight(), 0u);
+}
+
+TEST(FrameStartPacing, TheSleepSliceSetsHowSoonAnEarlyCompletionEndsTheWait) {
+    constexpr double kCompletedAt = 1.010;
+    SimulatedFrame sliced;
+    SimulatedFrame metal{kMetalFrameStartPacing};
+    for (SimulatedFrame *frame : {&sliced, &metal}) {
+        frame->pacing_.recordCpuTime(0.001);
+        frame->pacing_.recordGpuTime(0.030);
+        frame->completionTime_ = kCompletedAt;
+        ASSERT_TRUE(frame->prepareCpu());
+        EXPECT_TRUE(frame->pacing_.latestStart().endedByCompletion_);
+    }
+    EXPECT_GT(sliced.sleeps_, 1);
+    EXPECT_LE(sliced.maxSleepSeconds_, 0.001);
+    EXPECT_LE(sliced.time_, kCompletedAt + 0.001003);
+
+    EXPECT_EQ(metal.sleeps_, 1);
+    EXPECT_NEAR(metal.sleepSeconds_, 0.030 - 0.19 * 0.001 - 0.002, 0.000003);
+    EXPECT_NEAR(metal.time_, 1.0 + metal.sleepSeconds_, 0.000005);
+}
+
+TEST(FrameStartPacing, OnlyMetalNeedsTheLatestSampleToKeepLongLead) {
+    SimulatedFrame estimateOnly;
+    SimulatedFrame metal{kMetalFrameStartPacing};
+    for (SimulatedFrame *frame : {&estimateOnly, &metal}) {
+        frame->pacing_.recordCpuTime(0.005);
+        frame->pacing_.recordGpuTime(0.030);
+        ASSERT_TRUE(frame->prepareCpu());
+        EXPECT_TRUE(frame->pacing_.latestStart().longLead_);
+        // The estimate stays at 4.51 ms, 15% of the GPU frame.
+        frame->pacing_.recordCpuTime(0.0001);
+        frame->time_ = 1.0;
+        ASSERT_TRUE(frame->prepareCpu());
+    }
+    EXPECT_TRUE(estimateOnly.pacing_.latestStart().longLead_);
+    EXPECT_FALSE(metal.pacing_.latestStart().longLead_);
+    EXPECT_NEAR(metal.pacing_.latestStart().leadSeconds_, 0.19 * 0.00451, 0.000001);
+
+    // Both values are back over the entry ratio.
+    metal.pacing_.recordCpuTime(0.005);
+    metal.time_ = 1.0;
+    ASSERT_TRUE(metal.prepareCpu());
+    EXPECT_TRUE(metal.pacing_.latestStart().longLead_);
+}
+
+TEST(FrameStartPacing, APinnedLeadIgnoresTheEstimatesUntilItIsReleased) {
+    SimulatedFrame frame{kMetalFrameStartPacing};
+    frame.pacing_.recordCpuTime(0.001);
+    frame.pacing_.recordGpuTime(0.030);
+    frame.pacing_.pinLongLead(true);
+    ASSERT_TRUE(frame.prepareCpu());
+    EXPECT_TRUE(frame.pacing_.latestStart().longLead_);
+    frame.pacing_.pinLongLead(std::nullopt);
+    frame.time_ = 1.0;
+    ASSERT_TRUE(frame.prepareCpu());
+    EXPECT_FALSE(frame.pacing_.latestStart().longLead_);
 }
 
 TEST(FrameStartPacing, MissingDrawableAcrossFramesDoesNotSubmitOrWaitOnTheFence) {
