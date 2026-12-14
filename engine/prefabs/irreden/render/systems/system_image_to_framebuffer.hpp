@@ -38,8 +38,8 @@
 
 namespace IRSystem {
 
-// std140 twin of `FrameDataImageToFramebuffer` in `v_image_to_framebuffer.glsl`,
-// `f_image_to_framebuffer.glsl` and `image_to_framebuffer.metal`.
+// std140 twin of `FrameDataImageToFramebuffer` in
+// `ir_image_to_framebuffer_frame_data.glsl` and `image_to_framebuffer.metal`.
 struct FrameDataImageToFramebuffer {
     IRMath::ivec2 targetSize_ = IRMath::ivec2(1);
     IRMath::ivec2 padding_ = IRMath::ivec2(0);

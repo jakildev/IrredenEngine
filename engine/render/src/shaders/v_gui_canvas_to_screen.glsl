@@ -5,15 +5,7 @@ out vec2 CanvasPositionFromCenter;
 
 layout (binding = 0) uniform sampler2D canvasColors;
 
-// Declared identically in f_gui_canvas_to_screen.glsl: a uniform block shared
-// by name across stages must be member-identical or the program fails to link
-// on strict drivers.
-layout (std140, binding = 2) uniform FrameDataGuiCanvasToScreen {
-    mat4 mpMatrix;
-    vec2 texelScreenPx;
-    int sampleLayout;
-    int _pad;
-};
+#include "ir_gui_canvas_to_screen_frame_data.glsl"
 
 void main() {
     ivec2 canvasSize = textureSize(canvasColors, 0);

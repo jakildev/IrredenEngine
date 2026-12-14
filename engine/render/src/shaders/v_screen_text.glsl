@@ -14,17 +14,7 @@ struct ScreenTextInstance {
 layout(std430, binding = 12) readonly buffer ScreenTextInstances {
     ScreenTextInstance instances[];
 };
-layout(std140, binding = 2) uniform ScreenTextFrameData {
-    vec2 viewport;
-    vec2 canvasOrigin;
-    vec2 texelScreenPx;
-    int sampleLayout;
-    uint firstInstance;
-    int framebufferTarget;
-    int padding0;
-    int padding1;
-    int padding2;
-};
+#include "ir_screen_text_frame_data.glsl"
 
 out vec2 PixelPosition;
 out vec2 AtlasPosition;

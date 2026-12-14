@@ -787,30 +787,6 @@
   },
   {
     "backend": "glsl",
-    "path": "engine/render/src/shaders/f_framebuffer_glitch.glsl",
-    "name": "FrameDataFramebufferGlitch",
-    "constant": "kBufferIndex_FramebufferGlitchFrameData"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/f_gui_canvas_to_screen.glsl",
-    "name": "FrameDataGuiCanvasToScreen",
-    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/f_image_to_framebuffer.glsl",
-    "name": "FrameDataImageToFramebuffer",
-    "constant": "kBufferIndex_ImageToFramebufferFrameData"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/f_image_to_framebuffer.glsl",
-    "name": "GlobalConstants",
-    "constant": "kBufferIndex_GlobalConstantsGLSL"
-  },
-  {
-    "backend": "glsl",
     "path": "engine/render/src/shaders/f_peraxis_pick_depth.glsl",
     "name": "HoveredEntityIdBuffer",
     "constant": "kBufferIndex_HoveredEntityId"
@@ -865,12 +841,6 @@
   },
   {
     "backend": "glsl",
-    "path": "engine/render/src/shaders/f_screen_text.glsl",
-    "name": "ScreenTextFrameData",
-    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
-  },
-  {
-    "backend": "glsl",
     "path": "engine/render/src/shaders/ir_fog_common.glsl",
     "name": "FogObserverData",
     "constant": "kBufferIndex_FogObservers"
@@ -880,6 +850,30 @@
     "path": "engine/render/src/shaders/ir_fog_shadow_caster.glsl",
     "name": "FogShadowObserverData",
     "constant": "kBufferIndex_FogObservers"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_framebuffer_glitch_frame_data.glsl",
+    "name": "FrameDataFramebufferGlitch",
+    "constant": "kBufferIndex_FramebufferGlitchFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_global_constants.glsl",
+    "name": "GlobalConstants",
+    "constant": "kBufferIndex_GlobalConstantsGLSL"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_gui_canvas_to_screen_frame_data.glsl",
+    "name": "FrameDataGuiCanvasToScreen",
+    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_image_to_framebuffer_frame_data.glsl",
+    "name": "FrameDataImageToFramebuffer",
+    "constant": "kBufferIndex_ImageToFramebufferFrameData"
   },
   {
     "backend": "glsl",
@@ -904,6 +898,12 @@
     "path": "engine/render/src/shaders/ir_post_effects_common.glsl",
     "name": "FrameDataPostEffects",
     "constant": "kBufferIndex_FramebufferPostEffectsFrameData"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_screen_text_frame_data.glsl",
+    "name": "ScreenTextFrameData",
+    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
   },
   {
     "backend": "glsl",
@@ -937,21 +937,9 @@
   },
   {
     "backend": "glsl",
-    "path": "engine/render/src/shaders/ir_source_face_scatter_fragment.glsl",
-    "name": "GlobalConstants",
-    "constant": "kBufferIndex_GlobalConstantsGLSL"
-  },
-  {
-    "backend": "glsl",
     "path": "engine/render/src/shaders/ir_source_face_scatter_vertex.glsl",
     "name": "FrameDataIsoTriangles",
     "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/ir_source_face_scatter_vertex.glsl",
-    "name": "GlobalConstants",
-    "constant": "kBufferIndex_GlobalConstantsGLSL"
   },
   {
     "backend": "glsl",
@@ -992,12 +980,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/ir_trixel_to_framebuffer_body.glsl",
-    "name": "GlobalConstants",
-    "constant": "kBufferIndex_GlobalConstantsGLSL"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/ir_trixel_to_framebuffer_body.glsl",
     "name": "HoveredEntityIdBuffer",
     "constant": "kBufferIndex_HoveredEntityId"
   },
@@ -1027,27 +1009,9 @@
   },
   {
     "backend": "glsl",
-    "path": "engine/render/src/shaders/v_framebuffer_glitch.glsl",
-    "name": "FrameDataFramebufferGlitch",
-    "constant": "kBufferIndex_FramebufferGlitchFrameData"
-  },
-  {
-    "backend": "glsl",
     "path": "engine/render/src/shaders/v_framebuffer_to_screen.glsl",
     "name": "FrameData",
     "constant": "kBufferIndex_FramebufferFrameDataUniform"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/v_gui_canvas_to_screen.glsl",
-    "name": "FrameDataGuiCanvasToScreen",
-    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/v_image_to_framebuffer.glsl",
-    "name": "FrameDataImageToFramebuffer",
-    "constant": "kBufferIndex_ImageToFramebufferFrameData"
   },
   {
     "backend": "glsl",
@@ -1064,20 +1028,8 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/v_peraxis_scatter.glsl",
-    "name": "GlobalConstants",
-    "constant": "kBufferIndex_GlobalConstantsGLSL"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/v_peraxis_scatter.glsl",
     "name": "PerAxisCellCompacted",
     "constant": "kBufferIndex_PerAxisCellCompacted"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/v_screen_text.glsl",
-    "name": "ScreenTextFrameData",
-    "constant": "kBufferIndex_GuiCanvasToScreenFrameData"
   },
   {
     "backend": "glsl",

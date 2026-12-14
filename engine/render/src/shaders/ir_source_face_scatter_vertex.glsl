@@ -1,8 +1,6 @@
 #include "ir_iso_common.glsl"
 #include "ir_source_face_depth.glsl"
-layout(std140, binding = 1) uniform GlobalConstants {
-    int kMinTriangleDistance; int kMaxTriangleDistance;
-};
+#include "ir_global_constants.glsl"
 layout(location = 0) in vec2 aPos;
 layout(binding = 0) uniform sampler2D triangleColors;
 layout(std430, binding = 8) readonly buffer SourceVoxelFaces {

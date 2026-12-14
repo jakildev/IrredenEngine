@@ -8,11 +8,7 @@
 
 layout (location = 0) in vec2 aPos;
 
-layout (std140, binding = 2) uniform FrameDataImageToFramebuffer {
-    ivec2 targetSize;
-    ivec2 padding;
-    CanvasImageCommand command;
-};
+#include "ir_image_to_framebuffer_frame_data.glsl"
 
 void main() {
     vec2 corner = mix(vec2(command.clipLo), vec2(command.clipHi), aPos + 0.5);
