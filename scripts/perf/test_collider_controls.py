@@ -27,6 +27,7 @@ from collider_controls import (
     rule4_reading,
     rule4_verdict,
     run_cell,
+    run_rule4_arm,
     scale_line,
     summarize_cell,
     without_system,
@@ -61,6 +62,26 @@ class ResponseRule4Test(unittest.TestCase):
         )
         self.assertTrue(verdict["comparable"])
         self.assertTrue(verdict["passed"])
+
+    def test_master_arm_accepts_a_profile_without_a_build_row(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            (directory / "run-1.log").write_text(CLEAN)
+            (directory / "run-1.txt").write_text(report_text({
+                "CollisionResponse": (0.1, 0.2, 600, 1200000),
+            }))
+            (directory / "manifest.json").write_text(json.dumps({
+                "build_type": "Release",
+                "binary_sha256": "abc123",
+                "head": "master-head",
+            }))
+
+            with mock.patch("collider_controls.subprocess.run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0)
+                result = run_rule4_arm("master", Path("master-build"), directory, 30)
+
+        self.assertEqual(result["response_ms"], 0.1)
+        self.assertIsNone(result["build_ms"])
 
 BUILD_LINE = (
     "SCALE_STRESS colliders=100000 movers=10000 touching=1000 resting=0 hash=0123456789abcdef "

@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <memory>
 #include <span>
+#include <tuple>
 #include <vector>
 
 // COLLISION_RESPONSE end to end behind ACCELERATION_3D, VELOCITY_3D and
@@ -646,30 +647,34 @@ TEST_F(CollisionResponseSweptTest, GridForcedBodyLandsOnADeclaredStaticBox) {
     EXPECT_EQ(z(body), flushZ(boxTop(m_box_at, m_box_half), spec));
 }
 
-class CollisionResponseIndexedSolidModesTest : public CollisionResponseTest,
-                                               public testing::WithParamInterface<bool> {
+class CollisionResponseIndexedSolidModesTest
+    : public CollisionResponseTest,
+      public testing::WithParamInterface<std::tuple<bool, bool>> {
   protected:
     void configurePath() {
-        if (GetParam()) {
+        if (std::get<1>(GetParam())) {
             setDirectSolidLimit(0u);
         }
     }
 
-    EntityId makeStaticBox(vec3 translation, vec3 halfExtents) {
+    EntityId makeIndexedBox(vec3 translation, vec3 halfExtents, vec3 centerOffset = vec3(0.0f)) {
+        if (!std::get<0>(GetParam())) {
+            return makeBox(translation, halfExtents, centerOffset);
+        }
         return IREntity::createEntity(
             C_LocalTransform{translation},
-            C_ColliderIso3DAABB{halfExtents},
+            C_ColliderIso3DAABB{halfExtents, centerOffset},
             C_CollisionLayer{kBoxLayer, 0u, true},
             IRComponents::C_Static{}
         );
     }
 };
 
-TEST_P(CollisionResponseIndexedSolidModesTest, DeclaredStaticBounceRetainsExistingBehavior) {
+TEST_P(CollisionResponseIndexedSolidModesTest, BounceRetainsExistingBehavior) {
     configurePath();
     const vec3 boxAt(0.0f, 0.0f, 1.0f);
     const vec3 boxHalf(5.0f, 5.0f, 0.5f);
-    makeStaticBox(boxAt, boxHalf);
+    makeIndexedBox(boxAt, boxHalf);
     BodySpec spec;
     spec.position_ = vec3(0.0f, 0.0f, -8.0f);
     spec.response_ = C_CollisionResponse{0.5f, 0.0f, true};
@@ -678,9 +683,9 @@ TEST_P(CollisionResponseIndexedSolidModesTest, DeclaredStaticBounceRetainsExisti
     expectBounceToRest(body, flushZ(boxTop(boxAt, boxHalf), spec));
 }
 
-TEST_P(CollisionResponseIndexedSolidModesTest, DeclaredStaticFrictionRetainsExistingBehavior) {
+TEST_P(CollisionResponseIndexedSolidModesTest, FrictionRetainsExistingBehavior) {
     configurePath();
-    makeStaticBox(vec3(0.0f, 0.0f, 1.0f), vec3(100.0f, 100.0f, 0.5f));
+    makeIndexedBox(vec3(0.0f, 0.0f, 1.0f), vec3(100.0f, 100.0f, 0.5f));
     BodySpec spec;
     spec.position_ = vec3(0.0f);
     spec.velocity_ = vec3(16.0f, 0.0f, 0.0f);
@@ -689,8 +694,124 @@ TEST_P(CollisionResponseIndexedSolidModesTest, DeclaredStaticFrictionRetainsExis
     expectSlideDecaysThenStops(makeBody(spec));
 }
 
+TEST_P(CollisionResponseIndexedSolidModesTest, FrictionlessSlideRetainsExistingBehavior) {
+    configurePath();
+    const vec3 boxAt(0.0f, 0.0f, 1.0f);
+    const vec3 boxHalf(50.0f, 5.0f, 0.5f);
+    makeIndexedBox(boxAt, boxHalf);
+    BodySpec spec;
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true};
+    const float flush = flushZ(boxTop(boxAt, boxHalf), spec);
+    spec.position_ = vec3(0.0f, 0.0f, flush);
+    spec.velocity_ = vec3(16.0f, 0.0f, 0.0f);
+    const EntityId body = makeBody(spec);
+
+    for (int k = 0; k < 60; ++k) {
+        tick();
+        EXPECT_EQ(velocity(body).x, 16.0f) << "tick " << k;
+        EXPECT_EQ(z(body), flush) << "tick " << k;
+    }
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, LayerMaskRetainsExistingBehavior) {
+    configurePath();
+    const vec3 boxAt(0.0f, 0.0f, 1.0f);
+    const vec3 boxHalf(5.0f, 5.0f, 0.5f);
+    makeIndexedBox(boxAt, boxHalf);
+
+    BodySpec included;
+    included.position_ = vec3(-1.0f, 0.0f, flushZ(boxTop(boxAt, boxHalf), included) - 2.0f);
+    const EntityId landingBody = makeBody(included);
+    BodySpec excluded = included;
+    excluded.position_.x = 1.0f;
+    excluded.mask_ = 0u;
+    const EntityId fallingBody = makeBody(excluded);
+
+    for (int k = 0; k < 120; ++k) {
+        tick();
+    }
+    EXPECT_TRUE(resting(landingBody));
+    EXPECT_EQ(z(landingBody), boxTop(boxAt, boxHalf) - 0.5f);
+    EXPECT_GT(topOf(excluded, fallingBody), boxBottom(boxAt, boxHalf));
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, FlushSeamRetainsExistingBehavior) {
+    configurePath();
+    const vec3 boxHalfA(2.0f, 2.0f, 0.5f);
+    const vec3 boxHalfB(4.0f, 2.0f, 0.5f);
+    makeIndexedBox(vec3(0.0f, 0.0f, 1.0f), boxHalfA);
+    makeIndexedBox(vec3(6.0f, 0.0f, 1.0f), boxHalfB);
+    BodySpec spec;
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true};
+    const float flush = flushZ(boxTop(vec3(0.0f, 0.0f, 1.0f), boxHalfA), spec);
+    spec.position_ = vec3(0.0f, 0.0f, flush);
+    spec.velocity_ = vec3(6.0f, 0.0f, 0.0f);
+    const EntityId body = makeBody(spec);
+
+    for (int k = 0; k < 60; ++k) {
+        tick();
+        EXPECT_EQ(velocity(body).x, 6.0f) << "tick " << k;
+        EXPECT_EQ(z(body), flush) << "tick " << k;
+    }
+    EXPECT_GT(translation(body).x - 0.5f, 2.0f);
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, RestingBodyStaysBitIdentical) {
+    configurePath();
+    const vec3 boxHalf(2.0f, 2.0f, 0.3f);
+    const vec3 boxOffset(0.0f, 0.0f, 0.13f);
+    const vec3 boxAt(0.0f, 0.0f, 8.47f);
+    makeIndexedBox(boxAt, boxHalf, boxOffset);
+    BodySpec spec;
+    spec.halfExtents_ = vec3(0.3f);
+    spec.centerOffset_ = vec3(0.0f, 0.0f, 0.07f);
+    const float flush = flushZ(boxTop(boxAt, boxHalf, boxOffset), spec);
+    spec.position_ = vec3(0.0f, 0.0f, flush);
+    const EntityId body = makeBody(spec);
+
+    for (int k = 0; k < 600; ++k) {
+        tick();
+        EXPECT_TRUE(resting(body)) << "tick " << k;
+        EXPECT_EQ(z(body), flush) << "tick " << k;
+    }
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, FloorLiftRetainsExistingBehavior) {
+    configurePath();
+    makeIndexedBox(vec3(100.0f, 100.0f, 1.0f), vec3(1.0f));
+    BodySpec spec;
+    spec.halfExtents_ = vec3(0.3f, 0.3f, 0.45f);
+    spec.centerOffset_ = vec3(0.0f, 0.0f, 0.11f);
+    constexpr float kFloorZ = 4.7f;
+    spec.response_ = C_CollisionResponse{0.5f, 0.0f, true, kFloorZ};
+    spec.position_ = vec3(0.0f, 0.0f, flushZ(kFloorZ, spec) + 3.0f);
+    const EntityId body = makeBody(spec);
+
+    tick();
+
+    EXPECT_EQ(z(body), kFloorZ - (spec.centerOffset_.z + spec.halfExtents_.z));
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, ThinBoxSweepRetainsExistingBehavior) {
+    configurePath();
+    const vec3 boxAt(0.0f, 0.0f, 1.0f);
+    const vec3 boxHalf(5.0f, 5.0f, 0.5f);
+    makeIndexedBox(boxAt, boxHalf);
+    BodySpec spec;
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true};
+    spec.position_ = vec3(0.0f, 0.0f, flushZ(boxTop(boxAt, boxHalf), spec) - 0.5f);
+    spec.velocity_ = vec3(0.0f, 0.0f, 600.0f);
+    const EntityId body = makeBody(spec);
+
+    tick();
+
+    EXPECT_EQ(z(body), flushZ(boxTop(boxAt, boxHalf), spec));
+}
+
 INSTANTIATE_TEST_SUITE_P(
-    DirectAndGrid, CollisionResponseIndexedSolidModesTest, testing::Values(false, true)
+    IndexedSolidModes,
+    CollisionResponseIndexedSolidModesTest,
+    testing::Combine(testing::Bool(), testing::Bool())
 );
 
 TEST_F(CollisionResponseTest, DirectLimitAndGridPathCountEveryTestedPair) {
