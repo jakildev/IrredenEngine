@@ -728,6 +728,42 @@ TEST_F(LuaComponentTest, ArchetypeMovePreservesLuaTypedColumnValues) {
     EXPECT_EQ((*intCol)[row], 75);
 }
 
+TEST_F(LuaComponentTest, WholeNodeAttachPreservesLuaTypedColumnValuesInRowOrder) {
+    auto &lua = m_lua.lua();
+    ASSERT_TRUE(
+        lua.safe_script("C_Hp = IRComponent.register('HpNodeMove', { current = 100 })").valid()
+    );
+    const IREntity::ComponentId componentId = m_entity_manager.getComponentTypeByName("HpNodeMove");
+
+    std::vector<IREntity::EntityId> entities;
+    for (int i = 0; i < 3; ++i) {
+        const IREntity::EntityId e = IREntity::createEntity();
+        m_entity_manager.addComponentDynamic(e, componentId);
+        auto [data, row] = m_entity_manager.getComponentDataAndRow(e, componentId);
+        auto *typed = static_cast<IRScript::IComponentDataLuaTyped *>(data);
+        typed->writeFieldAt(row, typed->findFieldIndex("current"), sol::make_object(lua, 10 + i));
+        entities.push_back(e);
+    }
+
+    IREntity::setComponentForNodeDeferred(
+        *m_entity_manager.findRecord(entities[0])->archetypeNode,
+        std::vector<ArchetypeMoveMarker>(entities.size())
+    );
+    IREntity::flushStructuralChanges();
+
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(IREntity::getComponentOptional<ArchetypeMoveMarker>(entities[i]).has_value());
+        auto [data, row] = m_entity_manager.getComponentDataAndRow(entities[i], componentId);
+        ASSERT_NE(data, nullptr);
+        EXPECT_EQ(row, i);
+        auto *typed = static_cast<IRScript::IComponentDataLuaTyped *>(data);
+        const auto &col = typed->columnAt(typed->findFieldIndex("current"));
+        const auto *intCol = std::get_if<std::vector<std::int32_t>>(&col);
+        ASSERT_NE(intCol, nullptr);
+        EXPECT_EQ((*intCol)[row], 10 + i);
+    }
+}
+
 TEST_F(LuaComponentTest, RemoveLuaComponentDropsFromArchetype) {
     auto &lua = m_lua.lua();
     ASSERT_TRUE(

@@ -558,6 +558,46 @@ class EntityManager {
         });
     }
 
+    /// Stages an attach of `Component` to every row `node` holds now, row
+    /// `i` taking `values[i]`. If at the flush the node still holds exactly
+    /// those entities in that order, lacks `Component` and carries no
+    /// cleared-by-foreign-move component, its rows move to the destination
+    /// node in one pass, keeping their order; otherwise each entity is set
+    /// as `setComponentDeferred` would set it.
+    template <typename Component>
+        requires GenericAttachable<Component>
+    void setComponentForNodeDeferred(const ArchetypeNode &node, std::vector<Component> values) {
+        IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_ENTITY_OPS);
+        IR_ASSERT(
+            values.size() == node.entities_.size(),
+            "setComponentForNodeDeferred: one value per row of the node"
+        );
+        int slot = workerSlotForCurrentThread();
+        m_workerStaging[slot].structuralChanges_.push_back(
+            [this, entities = node.entities_, values = std::move(values)]() mutable {
+                const ComponentId componentType = getComponentType<Component>();
+                const bool moved =
+                    moveNodeForAddedComponent(entities, componentType, [&values](IComponentData *column) {
+                        std::vector<Component> &data =
+                            castComponentDataPointer<Component>(column)->dataVector;
+                        data.reserve(data.size() + values.size());
+                        for (Component &value : values) {
+                            data.push_back(std::move(value));
+                        }
+                    });
+                if (moved) {
+                    return;
+                }
+                for (std::size_t i = 0; i < entities.size(); ++i) {
+                    const EntityRecord *record = findRecord(entities[i]);
+                    if (record != nullptr && record->archetypeNode != nullptr) {
+                        setComponent<Component>(entities[i], values[i]);
+                    }
+                }
+            }
+        );
+    }
+
     // Stage an arbitrary structural mutation to run at the next
     // `flushStructuralChanges`, in the current thread's staging slot (slot 0
     // == main thread). The templated `setComponentDeferred` /
@@ -884,6 +924,16 @@ class EntityManager {
     // Moves the entity to the node that adds `componentType`, without
     // filling the new column's row.
     ArchetypeNode *moveForAddedComponent(EntityRecord &record, ComponentId componentType);
+    /// Moves every row of the node `entities` names, in row order, to the
+    /// node with `componentType` added; `appendColumn` then fills the added
+    /// column. False, moving nothing, unless `entities` is exactly that
+    /// node's entity list, the node lacks `componentType` and it carries no
+    /// cleared-by-foreign-move component.
+    bool moveNodeForAddedComponent(
+        std::span<const EntityId> entities,
+        ComponentId componentType,
+        const std::function<void(IComponentData *)> &appendColumn
+    );
 
     template <typename Component> static std::size_t componentTypeSlot() {
         static const std::size_t slot = allocateComponentTypeSlot();

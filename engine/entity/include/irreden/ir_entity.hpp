@@ -284,6 +284,14 @@ void setComponentDeferred(EntityId entity, const Component &component) {
     getEntityManager().setComponentDeferred<Component>(entity, component);
 }
 
+/// One staged attach to every row a node holds now; see
+/// `EntityManager::setComponentForNodeDeferred`.
+template <typename Component>
+    requires GenericAttachable<Component>
+void setComponentForNodeDeferred(const ArchetypeNode &node, std::vector<Component> values) {
+    getEntityManager().setComponentForNodeDeferred<Component>(node, std::move(values));
+}
+
 inline void flushStructuralChanges() {
     getEntityManager().flushStructuralChanges();
 }

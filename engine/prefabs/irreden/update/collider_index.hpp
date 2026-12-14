@@ -200,6 +200,9 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                                             : IREntity::Archetype{settledTag};
     std::uint64_t rows = 0;
     for (IREntity::ArchetypeNode *node : IREntity::queryArchetypeNodesSimple(include, exclude)) {
+        if (node->length_ == 0) {
+            continue;
+        }
         const auto &transforms = IREntity::getComponentData<IRComponents::C_WorldTransform>(node);
         const auto &colliders = IREntity::getComponentData<IRComponents::C_ColliderIso3DAABB>(node);
         const auto &layers = IREntity::getComponentData<IRComponents::C_CollisionLayer>(node);
@@ -208,26 +211,30 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                 ? &IREntity::getComponentData<IRComponents::C_ColliderIndexed>(node)
                 : nullptr;
         const std::uint32_t flags = nodeFlags(node);
+        std::vector<IRComponents::C_ColliderIndexed> memberships;
+        if (indexed == nullptr) {
+            memberships.reserve(static_cast<std::size_t>(node->length_));
+        }
         for (int row = 0; row < node->length_; ++row) {
             const IREntity::EntityId entity = rowEntity(node, row);
             const Spatial::ColliderBox box = worldBox(transforms[row], colliders[row]);
             index.adopted_.push_back(record(entity, box, layers[row], flags));
-            if (indexed != nullptr) {
-                IRComponents::C_ColliderIndexed &membership = (*indexed)[row];
-                index.removals_.push_back(
-                    Spatial::ColliderGridRemoval{
-                        entity,
-                        Spatial::ColliderBox{membership.filedMin_, membership.filedMax_}
-                    }
-                );
-                membership.filedMin_ = box.min_;
-                membership.filedMax_ = box.max_;
-            } else {
-                IREntity::setComponentDeferred(
-                    entity,
-                    IRComponents::C_ColliderIndexed{box.min_, box.max_}
-                );
+            if (indexed == nullptr) {
+                memberships.push_back(IRComponents::C_ColliderIndexed{box.min_, box.max_});
+                continue;
             }
+            IRComponents::C_ColliderIndexed &membership = (*indexed)[row];
+            index.removals_.push_back(
+                Spatial::ColliderGridRemoval{
+                    entity,
+                    Spatial::ColliderBox{membership.filedMin_, membership.filedMax_}
+                }
+            );
+            membership.filedMin_ = box.min_;
+            membership.filedMax_ = box.max_;
+        }
+        if (indexed == nullptr) {
+            IREntity::setComponentForNodeDeferred(*node, std::move(memberships));
         }
         rows += static_cast<std::uint64_t>(node->length_);
     }
@@ -315,19 +322,25 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
         }
     );
 
-    // First sight attaches the sweep state, in node and row order so the
-    // archetype order the attach produces does not depend on the workers.
+    // First sight attaches the sweep state, one staged attach per node from
+    // the main thread, so the archetype order it produces does not depend on
+    // the workers.
     for (const IRComponents::ColliderIndexMoverNode &mover : index.moverNodes_) {
-        if (mover.movers_ != nullptr) {
+        if (mover.movers_ != nullptr || mover.node_->length_ == 0) {
             continue;
         }
+        std::vector<IRComponents::C_ColliderMover> states;
+        states.reserve(static_cast<std::size_t>(mover.node_->length_));
         for (int row = 0; row < mover.node_->length_; ++row) {
-            const std::uint32_t slot = mover.firstRecord_ + static_cast<std::uint32_t>(row);
-            IREntity::setComponentDeferred(
-                rowEntity(mover.node_, row),
-                IRComponents::C_ColliderMover{(*mover.transforms_)[row].translation_, slot, tick}
+            states.push_back(
+                IRComponents::C_ColliderMover{
+                    (*mover.transforms_)[row].translation_,
+                    mover.firstRecord_ + static_cast<std::uint32_t>(row),
+                    tick
+                }
             );
         }
+        IREntity::setComponentForNodeDeferred(*mover.node_, std::move(states));
     }
 
     index.grid_.clearMovers();

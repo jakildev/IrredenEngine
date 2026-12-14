@@ -154,7 +154,11 @@ class ColliderGrid {
                 partition.staticTail_.clear();
                 ++staticBuilt;
             }
-            countingSortMovers(partition);
+            if (partition.moverPending_.empty()) {
+                partition.moverEntries_.clear();
+            } else {
+                countingSortMovers(partition);
+            }
         }
         return staticBuilt;
     }

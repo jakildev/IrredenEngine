@@ -2,7 +2,8 @@
 // an archetype move and the swap-and-pop that fills a removed row both move
 // the row rather than copy it. `C_VoxelSetNew` relies on it — its spans alias
 // its canvas's `C_VoxelPool` vectors, and a canvas changes archetype whenever a
-// component is added to it after its sets have seeded.
+// component is added to it after its sets have seeded. A whole-node attach
+// moves every row of a node at once and keeps the rows in order.
 
 #include <gtest/gtest.h>
 
@@ -15,6 +16,14 @@
 #include <cstddef>
 #include <utility>
 #include <vector>
+
+namespace {
+struct C_ForeignClearedProbe {
+    int value_ = 0;
+};
+} // namespace
+
+template <> inline constexpr bool IREntity::kClearedByForeignMove<C_ForeignClearedProbe> = true;
 
 namespace {
 
@@ -31,6 +40,10 @@ struct C_ArchetypeMoveTag {
     int value_ = 0;
 };
 
+struct C_NodeAttachValue {
+    int value_ = 0;
+};
+
 constexpr std::size_t kProbeValues = 4096;
 
 class ArchetypeMoveStorage : public ::testing::Test {
@@ -41,6 +54,30 @@ class ArchetypeMoveStorage : public ::testing::Test {
 
     static const int *storageOf(IREntity::EntityId entity) {
         return IREntity::getComponent<C_HeapStorageProbe>(entity).values_.data();
+    }
+
+    // Probes with tag values 0, 1, ... in one archetype node, in row order.
+    static std::vector<IREntity::EntityId> makeTaggedProbes(int count) {
+        std::vector<IREntity::EntityId> entities;
+        for (int i = 0; i < count; ++i) {
+            entities.push_back(IREntity::createEntity(
+                C_HeapStorageProbe{std::vector<int>(kProbeValues, i)},
+                C_ArchetypeMoveTag{i}
+            ));
+        }
+        return entities;
+    }
+
+    const IREntity::EntityRecord &recordOf(IREntity::EntityId entity) {
+        return *m_entityManager.findRecord(entity);
+    }
+
+    static std::vector<C_NodeAttachValue> attachValues(int count) {
+        std::vector<C_NodeAttachValue> values;
+        for (int i = 0; i < count; ++i) {
+            values.push_back(C_NodeAttachValue{100 + i});
+        }
+        return values;
     }
 
     IREntity::EntityManager m_entityManager;
@@ -76,6 +113,79 @@ TEST_F(ArchetypeMoveStorage, RowPackedIntoAHoleKeepsStorageAddress) {
 
     EXPECT_EQ(storageOf(packed), before);
     EXPECT_EQ(IREntity::getComponent<C_HeapStorageProbe>(packed).values_.size(), kProbeValues);
+}
+
+TEST_F(ArchetypeMoveStorage, WholeNodeAttachMovesEveryRowInRowOrder) {
+    const std::vector<IREntity::EntityId> entities = makeTaggedProbes(4);
+    const IREntity::ArchetypeNode &from = *recordOf(entities[0]).archetypeNode;
+    const int *storage = storageOf(entities[2]);
+
+    IREntity::setComponentForNodeDeferred(from, attachValues(4));
+    EXPECT_FALSE(IREntity::getComponentOptional<C_NodeAttachValue>(entities[0]).has_value());
+    IREntity::flushStructuralChanges();
+
+    EXPECT_EQ(from.length_, 0);
+    EXPECT_TRUE(from.entities_.empty());
+    const IREntity::ArchetypeNode *to = recordOf(entities[0]).archetypeNode;
+    ASSERT_NE(to, &from);
+    for (int i = 0; i < 4; ++i) {
+        const IREntity::EntityRecord &record = recordOf(entities[i]);
+        EXPECT_EQ(record.archetypeNode, to);
+        EXPECT_EQ(record.row, i);
+        EXPECT_EQ(IREntity::getComponent<C_NodeAttachValue>(entities[i]).value_, 100 + i);
+        EXPECT_EQ(IREntity::getComponent<C_ArchetypeMoveTag>(entities[i]).value_, i);
+    }
+    EXPECT_EQ(storageOf(entities[2]), storage);
+}
+
+TEST_F(ArchetypeMoveStorage, WholeNodeAttachAppendsBehindRowsTheDestinationHolds) {
+    const IREntity::EntityId earlier = makeTaggedProbes(1).front();
+    IREntity::setComponent(earlier, C_NodeAttachValue{7});
+    const std::vector<IREntity::EntityId> entities = makeTaggedProbes(3);
+
+    IREntity::setComponentForNodeDeferred(*recordOf(entities[0]).archetypeNode, attachValues(3));
+    IREntity::flushStructuralChanges();
+
+    EXPECT_EQ(recordOf(earlier).row, 0);
+    EXPECT_EQ(IREntity::getComponent<C_NodeAttachValue>(earlier).value_, 7);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(recordOf(entities[i]).archetypeNode, recordOf(earlier).archetypeNode);
+        EXPECT_EQ(recordOf(entities[i]).row, i + 1);
+        EXPECT_EQ(IREntity::getComponent<C_NodeAttachValue>(entities[i]).value_, 100 + i);
+        EXPECT_EQ(IREntity::getComponent<C_ArchetypeMoveTag>(entities[i]).value_, i);
+    }
+}
+
+TEST_F(ArchetypeMoveStorage, WholeNodeAttachSetsEachEntityWhenTheNodeChangedBeforeTheFlush) {
+    std::vector<IREntity::EntityId> entities = makeTaggedProbes(4);
+    IREntity::setComponentForNodeDeferred(*recordOf(entities[0]).archetypeNode, attachValues(4));
+    m_entityManager.destroyEntity(entities[1]);
+    const IREntity::EntityId joined = makeTaggedProbes(1).front();
+
+    IREntity::flushStructuralChanges();
+
+    EXPECT_FALSE(IREntity::entityExists(entities[1]));
+    for (const int i : {0, 2, 3}) {
+        EXPECT_EQ(IREntity::getComponent<C_NodeAttachValue>(entities[i]).value_, 100 + i);
+        EXPECT_EQ(IREntity::getComponent<C_ArchetypeMoveTag>(entities[i]).value_, i);
+    }
+    EXPECT_FALSE(IREntity::getComponentOptional<C_NodeAttachValue>(joined).has_value());
+}
+
+TEST_F(ArchetypeMoveStorage, WholeNodeAttachDropsAForeignClearedComponentLikeASingleAttach) {
+    std::vector<IREntity::EntityId> entities;
+    for (int i = 0; i < 3; ++i) {
+        entities.push_back(IREntity::createEntity(C_ArchetypeMoveTag{i}, C_ForeignClearedProbe{i}));
+    }
+
+    IREntity::setComponentForNodeDeferred(*recordOf(entities[0]).archetypeNode, attachValues(3));
+    IREntity::flushStructuralChanges();
+
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(IREntity::getComponent<C_NodeAttachValue>(entities[i]).value_, 100 + i);
+        EXPECT_EQ(IREntity::getComponent<C_ArchetypeMoveTag>(entities[i]).value_, i);
+        EXPECT_FALSE(IREntity::getComponentOptional<C_ForeignClearedProbe>(entities[i]).has_value());
+    }
 }
 
 // Two canvases join the same archetype one after the other, so the second
