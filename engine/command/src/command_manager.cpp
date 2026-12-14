@@ -2,7 +2,6 @@
 #include <irreden/ir_command.hpp>
 #include <irreden/command/command_manager.hpp>
 
-#include <irreden/input/systems/system_input_gamepad.hpp>
 #include <irreden/audio/systems/system_audio_midi_message_in.hpp>
 #include <algorithm>
 #include <cstdint>

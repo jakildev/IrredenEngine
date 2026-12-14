@@ -7,7 +7,6 @@
 #include <irreden/command/command.hpp>
 #include <irreden/command/ir_command_types.hpp>
 #include <irreden/command/keymap_store.hpp>
-#include <irreden/common/components/component_tags_all.hpp>
 
 #include <cstdint>
 #include <algorithm>

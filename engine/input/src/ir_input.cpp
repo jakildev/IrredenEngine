@@ -5,8 +5,6 @@
 #include <irreden/ir_platform.hpp>
 #include <irreden/ir_window.hpp>
 
-#include <irreden/input/systems/system_input_key_mouse.hpp>
-
 namespace IRInput {
 
 InputManager *g_inputManager = nullptr;
