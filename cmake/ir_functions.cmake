@@ -373,13 +373,14 @@ function(irreden_bundle_assets target)
     irreden_stage_runtime_dlls(${target})
 
     # Two sequential copy_directory calls merge engine/render/data and
-    # engine/data into one data/ directory; the shader source tree copies
-    # into shaders/.
+    # engine/data into one data/ directory. Shaders are a source mirror, so
+    # clear their target-local staging directory before copying it again.
     set(_asset_cmds
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${PROJECT_SOURCE_DIR}/engine/render/data ${_exedir}/data
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${PROJECT_SOURCE_DIR}/engine/data ${_exedir}/data
+        COMMAND ${CMAKE_COMMAND} -E rm -rf ${_exedir}/shaders
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${PROJECT_SOURCE_DIR}/engine/render/src/shaders ${_exedir}/shaders
     )
