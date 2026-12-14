@@ -165,6 +165,7 @@ add_executable(IrredenEngineTest
   render/sun_source_face_probe_test.cpp
   render/voxel_record_upload_gpu_test.cpp
   render/gpu_readback_ring_test.cpp
+  render/frame_start_pacing_test.cpp
   render/gpu_submission_fences_test.cpp
   render/input_latency_test.cpp
   render/offscreen_frame_pacer_test.cpp
