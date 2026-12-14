@@ -42,7 +42,7 @@ of the batched-foreign-entity rule in
 |------|------|
 | `spatial_grid.hpp` | `IRPrefab::Spatial::SpatialGrid` — world-3D uniform cell hash + `SpatialHit{id_, pos_}`. Header-only data structure; allocation-disciplined (Pattern B). |
 | `spatial_cell.hpp` | Shared packed 3D cell key used by both spatial indexes. |
-| `collider_grid.hpp` | `IRPrefab::Spatial::ColliderGrid` — pooled per-chunk collider partitions with fixed 4/16/chunk levels, static tails and counting-sorted movers. `removeStatics` reaches a static collider's entries through the box it was filed with. Its one builder is `engine/prefabs/irreden/update/collider_index.hpp`. |
+| `collider_grid.hpp` | `IRPrefab::Spatial::ColliderGrid` — pooled per-chunk collider partitions with fixed 4/16/chunk levels, static tails and slot-sorted movers. `removeStatics` reaches a static collider's entries through the box it was filed with. Its one builder is `engine/prefabs/irreden/update/collider_index.hpp`. |
 | `components/component_spatial_index.hpp` | `C_SpatialIndex` (singleton owning the grid) + `C_SpatialQueryable` (opt-in tag). |
 | `systems/system_build_spatial_index.hpp` | `BUILD_SPATIAL_INDEX` — rebuilds the singleton each frame. |
 | `spatial_query.hpp` | `IRPrefab::Spatial::queryRadius` / `queryAabb` free functions over the singleton (C++ surface). |

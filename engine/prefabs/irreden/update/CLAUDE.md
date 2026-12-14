@@ -103,9 +103,9 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `BUILD_COLLIDER_INDEX` (collision domain) — keeps the `C_ColliderIndex`
   singleton through `IRPrefab::ColliderIndex::build` (`collider_index.hpp`,
   [design](../../../../docs/design/collision-broad-phase.md)). A `C_Static`
-  collider is filed while it settles (`C_ColliderIndexed` holds the box it was
-  filed from) and not visited once settled; a thaw, a stripped collider or its
-  destruction takes it out. Every other collider is an awake mover, re-binned
+  collider is filed while it settles (`C_ColliderIndexed` holds the record
+  it was filed from) and not visited once settled; a thaw, a stripped
+  collider or its destruction takes it out. Every other collider is an awake mover, re-binned
   each build; `C_ColliderMover` holds its sweep start and record index, valid
   while its `tick_` is the index's. Slot: right after `PROPAGATE_TRANSFORM`;
   a second build in one update is a no-op, and the system asserts on it.
