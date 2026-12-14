@@ -97,9 +97,6 @@ IRCommand.CommandName.SCREENSHOT = nil
 IRCommand.CommandName.SCREENSHOT_CANVAS = nil
 
 ---@type integer
-IRCommand.CommandName.SET_TRIXEL_COLOR = nil
-
----@type integer
 IRCommand.CommandName.SPAWN_PARTICLE_MOUSE_POSITION = nil
 
 ---@type integer

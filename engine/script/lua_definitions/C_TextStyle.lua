@@ -9,8 +9,10 @@
 ---@field faceX any
 ---@field faceY any
 ---@field faceZ any
+---@field font any
 ---@field fontSize any
 ---@field shadeFaces any
+---@field sizePx any
 ---@field textSize any
 ---@field voxelDepth any
 ---@field voxelFacing any

@@ -16,6 +16,8 @@ IRCollision.Layer.COLLISION_LAYER_NOTE_PLATFORM = nil
 ---@type integer
 IRCollision.Layer.COLLISION_LAYER_PARTICLE = nil
 
+function IRCollision.contacts(...) end
+
 function IRCollision.onOverlapEnter(...) end
 
 function IRCollision.onOverlapExit(...) end

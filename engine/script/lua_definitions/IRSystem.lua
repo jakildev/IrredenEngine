@@ -37,6 +37,9 @@ IRSystem.SystemName.ANIMATION_MOTION_COLOR_SHIFT = nil
 IRSystem.SystemName.AUTO_SPIN_LOCAL_TRANSFORM = nil
 
 ---@type integer
+IRSystem.SystemName.AUTO_YAW_ROTATE = nil
+
+---@type integer
 IRSystem.SystemName.BAKE_SUN_SHADOW_MAP = nil
 
 ---@type integer
@@ -46,7 +49,19 @@ IRSystem.SystemName.BUILD_LIGHT_OCCLUSION_GRID = nil
 IRSystem.SystemName.BUILD_SPATIAL_INDEX = nil
 
 ---@type integer
+IRSystem.SystemName.CAMERA_KEY_DRAG_PAN = nil
+
+---@type integer
+IRSystem.SystemName.CAMERA_KEY_DRAG_ROTATE = nil
+
+---@type integer
 IRSystem.SystemName.CAMERA_MOUSE_PAN = nil
+
+---@type integer
+IRSystem.SystemName.CAMERA_MOUSE_ROTATE = nil
+
+---@type integer
+IRSystem.SystemName.CAMERA_SCROLL_ZOOM = nil
 
 ---@type integer
 IRSystem.SystemName.CANVAS_DRAW = nil
@@ -62,6 +77,9 @@ IRSystem.SystemName.COLLISION_NOTE_PLATFORM = nil
 
 ---@type integer
 IRSystem.SystemName.COLLISION_RESPONSE = nil
+
+---@type integer
+IRSystem.SystemName.COMPUTE_DISTANCE_HIZ = nil
 
 ---@type integer
 IRSystem.SystemName.COMPUTE_LIGHT_VOLUME = nil
@@ -80,6 +98,9 @@ IRSystem.SystemName.CONTACT_NOTE_BURST = nil
 
 ---@type integer
 IRSystem.SystemName.CONTACT_TRIGGER_GLOW = nil
+
+---@type integer
+IRSystem.SystemName.CYCLE_BOUNDARY_DETECT = nil
 
 ---@type integer
 IRSystem.SystemName.DEBUG_CULLING_MINIMAP = nil
@@ -151,6 +172,18 @@ IRSystem.SystemName.FRAMEBUFFER_POST_EFFECTS = nil
 IRSystem.SystemName.FRAMEBUFFER_TO_SCREEN = nil
 
 ---@type integer
+IRSystem.SystemName.GATE_VOXEL_SETS_BY_LOD = nil
+
+---@type integer
+IRSystem.SystemName.GIZMO_DRAG = nil
+
+---@type integer
+IRSystem.SystemName.GIZMO_HOVER = nil
+
+---@type integer
+IRSystem.SystemName.GIZMO_SCREEN_SPACE_SIZE = nil
+
+---@type integer
 IRSystem.SystemName.GLOBAL_MODIFIER_DECAY = nil
 
 ---@type integer
@@ -190,10 +223,16 @@ IRSystem.SystemName.INPUT_MIDI_MESSAGE_IN = nil
 IRSystem.SystemName.LAMBDA_MODIFIER_DECAY = nil
 
 ---@type integer
+IRSystem.SystemName.LAYOUT_COMPUTE = nil
+
+---@type integer
 IRSystem.SystemName.LIFETIME = nil
 
 ---@type integer
 IRSystem.SystemName.LIGHTING_TO_TRIXEL = nil
+
+---@type integer
+IRSystem.SystemName.LOD_UPDATE = nil
 
 ---@type integer
 IRSystem.SystemName.MIDI_DELAY_PROCESS = nil
@@ -226,9 +265,6 @@ IRSystem.SystemName.NULL_SYSTEM = nil
 IRSystem.SystemName.OUTPUT_MIDI_MESSAGE_OUT = nil
 
 ---@type integer
-IRSystem.SystemName.PARTICLE_SPAWNER = nil
-
----@type integer
 IRSystem.SystemName.PERF_HUD = nil
 
 ---@type integer
@@ -250,6 +286,9 @@ IRSystem.SystemName.PERIODIC_IDLE_POSITION_OFFSET = nil
 IRSystem.SystemName.PLANT_GROW = nil
 
 ---@type integer
+IRSystem.SystemName.PREFAB_LOD_PARTS = nil
+
+---@type integer
 IRSystem.SystemName.PROPAGATE_CANVAS_PARTS = nil
 
 ---@type integer
@@ -263,6 +302,9 @@ IRSystem.SystemName.PROPAGATE_TRANSFORM = nil
 
 ---@type integer
 IRSystem.SystemName.REACTIVE_RETURN_3D = nil
+
+---@type integer
+IRSystem.SystemName.REBUILD_DETACHED_VOXELS = nil
 
 ---@type integer
 IRSystem.SystemName.REBUILD_GRID_VOXELS = nil
@@ -283,19 +325,43 @@ IRSystem.SystemName.RENDERING_VELOCITY_2D_ISO = nil
 IRSystem.SystemName.RENDER_GPU_PARTICLES_TO_TRIXEL = nil
 
 ---@type integer
+IRSystem.SystemName.RENDER_STATELESS_PARTICLES_TO_TRIXEL = nil
+
+---@type integer
 IRSystem.SystemName.RESOLVE_PER_AXIS_SCREEN_DEPTH = nil
+
+---@type integer
+IRSystem.SystemName.RESOLVE_SUN_DIRECTION = nil
 
 ---@type integer
 IRSystem.SystemName.RHYTHMIC_LAUNCH = nil
 
 ---@type integer
+IRSystem.SystemName.ROTATION_TARGET_LOCAL_TRANSFORM = nil
+
+---@type integer
 IRSystem.SystemName.SCENE_APPLY = nil
+
+---@type integer
+IRSystem.SystemName.SCREEN_TEXT = nil
+
+---@type integer
+IRSystem.SystemName.SCREEN_TEXT_TO_FRAMEBUFFER = nil
 
 ---@type integer
 IRSystem.SystemName.SCREEN_VIEW = nil
 
 ---@type integer
+IRSystem.SystemName.SEED_STAGED_VOXELS = nil
+
+---@type integer
+IRSystem.SystemName.SETTINGS_MENU = nil
+
+---@type integer
 IRSystem.SystemName.SHAPES_TO_TRIXEL = nil
+
+---@type integer
+IRSystem.SystemName.SIM_CLOCK_ADVANCE = nil
 
 ---@type integer
 IRSystem.SystemName.SPAWN_GLOW = nil
@@ -322,6 +388,9 @@ IRSystem.SystemName.TEXTURE_SCROLL = nil
 IRSystem.SystemName.TEXT_TO_TRIXEL = nil
 
 ---@type integer
+IRSystem.SystemName.TIMER_FIRE = nil
+
+---@type integer
 IRSystem.SystemName.TRIXEL_GLITCH = nil
 
 ---@type integer
@@ -335,6 +404,9 @@ IRSystem.SystemName.TRIXEL_TO_TRIXEL = nil
 
 ---@type integer
 IRSystem.SystemName.UPDATE_GPU_PARTICLES = nil
+
+---@type integer
+IRSystem.SystemName.UPDATE_JOINT_MATRICES = nil
 
 ---@type integer
 IRSystem.SystemName.UPDATE_VOXEL_POSITIONS_GPU = nil
@@ -355,6 +427,9 @@ IRSystem.SystemName.VIDEO_ENCODER = nil
 IRSystem.SystemName.VIEWPORT_TO_FRAMEBUFFER = nil
 
 ---@type integer
+IRSystem.SystemName.VOXEL_PICKING = nil
+
+---@type integer
 IRSystem.SystemName.VOXEL_POOL = nil
 
 ---@type integer
@@ -365,6 +440,39 @@ IRSystem.SystemName.VOXEL_SQUASH_STRETCH = nil
 
 ---@type integer
 IRSystem.SystemName.VOXEL_TO_TRIXEL_STAGE_1 = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_APPLY_CHECKBOX = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_APPLY_DROPDOWN = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_APPLY_LIST = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_APPLY_NUMBER_FIELD = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_APPLY_RADIO = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_APPLY_SCROLL = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_APPLY_SLIDER = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_APPLY_TEXT_INPUT = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_INPUT = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_INPUT_PANEL_DRAG = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_INPUT_SPLITTER = nil
 
 ---@type integer
 IRSystem.SystemName.WIDGET_LUA_DISPATCH = nil

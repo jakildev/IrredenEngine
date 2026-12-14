@@ -2,6 +2,8 @@
 
 IRMath = {}
 
+function IRMath.clamp(...) end
+
 function IRMath.clamp01(...) end
 
 function IRMath.ease(...) end

@@ -79,8 +79,8 @@ bindCreateEntityBatchFunction bindCursorPosition bindDebugOverlay bindEntityEven
 bindEntityHierarchy bindFileDialog bindFileDrops bindFiles bindFog bindIRTimeEvents bindInputEnums
 bindKeyMouseButtonEnum bindLayout bindLuaCanvasDraw bindLuaCatalog bindLuaCommands
 bindLuaDrivenEcs bindLuaDrivenSystems bindLuaFileDialog bindLuaFiles bindLuaFog bindLuaInput
-bindLuaInputEnums bindLuaSave bindLuaScene bindLuaText bindLuaType bindLuaUndo bindLuaViewport
-bindModifierFramework bindScene
+bindLuaInputEnums bindLuaSave bindLuaScene bindLuaSettings bindLuaText bindLuaType bindLuaUndo
+bindLuaViewport bindModifierFramework bindScene bindSettings
 bindPersistenceApi bindPrefabApi bindRegisterPipelineAndSystemId bindRenderGlue bindSimApi
 bindSpatialApi bindSyntheticInput bindSystemNameEnum bindText bindUndo bindViewport bindWidgets
 bindWorldSnapshotApi
@@ -164,6 +164,7 @@ void registerEngineBindings(IRScript::LuaScript &script) {
     script.bindLuaCommands();
     script.bindLuaFog();
     script.bindLuaScene();
+    script.bindLuaSettings();
     script.bindLuaUndo();
     script.bindLuaViewport();
     script.bindLuaCanvasDraw();
@@ -178,7 +179,7 @@ void registerEngineBindings(IRScript::LuaScript &script) {
 
 int main(int argc, char **argv) {
     IREngine::registerLuaBindings(registerEngineBindings);
-    IREngine::init(argc, argv, IREngine::kTestLuaConfig);
+    IREngine::init(argc, argv, "data/configs/default.irconf");
     IREngine::gameLoop();
     return 0;
 }

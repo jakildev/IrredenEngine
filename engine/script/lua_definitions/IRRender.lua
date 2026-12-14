@@ -57,6 +57,8 @@ function IRRender.setCameraZoom(...) end
 
 function IRRender.setCameraZoomContinuous(...) end
 
+function IRRender.setExposure(...) end
+
 function IRRender.setGlitch(...) end
 
 function IRRender.setGlitchSubject(...) end
