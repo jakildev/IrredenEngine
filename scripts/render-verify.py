@@ -70,6 +70,11 @@ crops) over the reference set for the current backend (after explicit
 confirmation unless ``--force`` is given). It blesses the default pass and
 every ``extra_runs`` pass, so a first run on a new host bootstraps all of them.
 
+``--capture-dir PATH`` preserves every clean pass's captures, including crops,
+under ``PATH/<target>/<pass>`` before the next pass clears the live screenshot
+directory. The target archive must be new and outside that live directory;
+the archive does not change reference comparisons or bless references.
+
 ``--all`` sweeps every demo whose manifest declares a ``target``, in one run
 with one aggregate tally. That is the first-class spelling of "verify the whole
 reference set": a hand-rolled shell loop over target names reports each demo
@@ -1063,7 +1068,8 @@ def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
 
 def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
                  timeout: int, demo_args: list[str],
-                 pass_label: str) -> tuple[int, str, str] | None:
+                 pass_label: str, build_dir: Path | None = None,
+                 capture_dir: Path | None = None) -> tuple[int, str, str] | None:
     """Clear ``shots_dir`` and run one ``--auto-screenshot`` capture pass.
 
     Returns ``None`` only for exit 0 with ``RESULT=CLEAN``, else
@@ -1080,8 +1086,10 @@ def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
         shutil.rmtree(shots_dir)
     shots_dir.mkdir(parents=True, exist_ok=True)
 
-    run_cmd = [verify_common.resolve_fleet_run(), "--timeout", str(timeout), target,
-               "--auto-screenshot", str(warmup)]
+    run_cmd = [verify_common.resolve_fleet_run()]
+    if build_dir is not None:
+        run_cmd.extend(["--build-dir", str(build_dir.resolve())])
+    run_cmd.extend(["--timeout", str(timeout), target, "--auto-screenshot", str(warmup)])
     run_cmd.extend(demo_args)
     print("+ " + " ".join(run_cmd), flush=True)
     backstop = _pass_backstop_seconds(timeout)
@@ -1104,6 +1112,9 @@ def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
                                         verify_common.LOCK_FAILED, *TIMEOUT_VERDICTS)
                    else "CRASH")
         return (returncode, "\n".join(tail), verdict)
+    if capture_dir is not None:
+        # Preserve this clean pass before the next pass clears shots_dir.
+        shutil.copytree(shots_dir, capture_dir / pass_label)
     return None
 
 
@@ -1267,10 +1278,22 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         return tally(verify_common.EXIT_ENV_FAIL)
 
     if not args.no_build:
-        verify_common.run(["fleet-build", "--target", target], cwd=worktree)
+        verify_common.run(["fleet-build", "--target", target], cwd=worktree,
+                          env={**os.environ, "IRREDEN_BUILD_DIR": str(build_dir.resolve())})
 
     exe = verify_common.find_exe(build_dir, target, demo_name)
     shots_dir = exe.parent / screenshot_subdir
+    capture_dir = getattr(args, "capture_dir", None)
+    if capture_dir is not None:
+        capture_dir = (capture_dir / target).resolve()
+        if capture_dir.is_relative_to(shots_dir.resolve()):
+            raise SystemExit("--capture-dir must be outside the live screenshot directory")
+        if capture_dir.exists():
+            raise SystemExit(f"capture archive already exists: {capture_dir}")
+        if any(Path(e["name"]).name != e["name"] or e["name"] in (".", "..")
+               for e in extra_runs):
+            raise SystemExit("capture archive pass names must be single path components")
+        capture_dir.mkdir(parents=True)
     ref_dir = demo_dir / REFERENCES_SUBDIR / backend
     # Single-pass runs keep diffs in shots_dir/diffs (the original location,
     # cleared along with shots_dir each run). With extra_runs, each pass
@@ -1296,9 +1319,9 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     # teardown crash must still block a passing verdict and reference updates.
     crashes: list[tuple[int, str]] = []
     main_outcome = _capture_pass(
-        worktree=worktree, target=target, shots_dir=shots_dir,
+        worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
         warmup=warmup, timeout=args.timeout, demo_args=default_demo_args,
-        pass_label="default")
+        pass_label="default", capture_dir=capture_dir)
     if main_outcome is not None and main_outcome[2] == verify_common.NO_DISPLAY:
         verify_common.report_no_display("[render-verify] ")
         return tally(verify_common.EXIT_ENV_FAIL)
@@ -1327,10 +1350,10 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         # this is exactly how those references get blessed for the first time.
         for extra in extra_runs:
             outcome = _capture_pass(
-                worktree=worktree, target=target, shots_dir=shots_dir,
+                worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
                 warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                 timeout=args.timeout, demo_args=extra["demo_args"],
-                pass_label=extra["name"])
+                pass_label=extra["name"], capture_dir=capture_dir)
             if outcome is not None:
                 closed = outcome[2] == verify_common.HOST_CLOSED
                 timed_out = outcome[2] in TIMEOUT_VERDICTS
@@ -1411,10 +1434,10 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         print(f"[render-verify] extra run '{extra['name']}': "
               f"{' '.join(extra['demo_args'])}")
         outcome = _capture_pass(
-            worktree=worktree, target=target, shots_dir=shots_dir,
+            worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
             warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
             timeout=args.timeout, demo_args=extra["demo_args"],
-            pass_label=extra["name"])
+            pass_label=extra["name"], capture_dir=capture_dir)
         extra_row = _outcome_row(extra["name"], outcome, args.timeout)
         if extra_row is not None:
             rows.append(extra_row)
@@ -1627,6 +1650,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="Skip `fleet-build`; assume the target is already built.")
     ap.add_argument("--json-out", type=Path, default=None, metavar="PATH",
                     help="Write the run's per-row result record as JSON.")
+    ap.add_argument("--capture-dir", type=Path, default=None, metavar="PATH",
+                    help="Archive each clean capture pass under PATH/target/pass. "
+                         "The target archive must not already exist.")
     ap.add_argument("--record-control", action="store_true",
                     help="Cache this --all run as an origin/master control.")
     ap.add_argument("--against-control", action="store_true",

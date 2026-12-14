@@ -1,0 +1,407 @@
+{
+  "parent": "69a990038e67b436f013ea77b079e691d33315e5",
+  "head": "75d9d3e2edb990c5ccc0655b34999275dd5d7d74",
+  "runtime": "codex",
+  "model": "gpt-6-astra",
+  "host": "Apple M4 Max, macOS 27.2.1, Metal, offscreen",
+  "build_type": "Release",
+  "metal_frame_overlap": "default (true)",
+  "retained_runs": [
+    "parent-light-1",
+    "parent-light-2",
+    "parent-light-3",
+    "parent-light-4",
+    "parent-light-5",
+    "head-light-1",
+    "head-light-2",
+    "head-light-3",
+    "head-light-4",
+    "head-light-5",
+    "parent-million-1",
+    "parent-million-2",
+    "parent-million-3-retry",
+    "parent-million-4",
+    "parent-million-5",
+    "head-million-1",
+    "head-million-2",
+    "head-million-3-retry",
+    "head-million-4",
+    "head-million-5",
+    "parent-cpu-1",
+    "parent-cpu-2",
+    "parent-cpu-3",
+    "parent-cpu-4",
+    "parent-cpu-5",
+    "head-cpu-1",
+    "head-cpu-2",
+    "head-cpu-3",
+    "head-cpu-4",
+    "head-cpu-5"
+  ],
+  "excluded_runs": {
+    "parent-million-3": "QUIET=breach, RESULT=CONTAMINATED, exit=76",
+    "head-million-3": "paired with contaminated parent; entire pair replaced"
+  },
+  "metrics": {
+    "light": {
+      "steady frame avg": {
+        "parent": [
+          8.33,
+          8.33,
+          8.33,
+          8.33,
+          8.33
+        ],
+        "head": [
+          8.33,
+          8.33,
+          8.33,
+          8.33,
+          8.33
+        ],
+        "parent_mean": 8.33,
+        "head_mean": 8.33,
+        "delta": 0.0,
+        "parent_spread": 0.0
+      },
+      "GPU frame commandBufferSpans": {
+        "parent": [
+          5.006,
+          4.974,
+          4.89,
+          3.921,
+          4.562
+        ],
+        "head": [
+          3.245,
+          4.973,
+          4.664,
+          3.53,
+          4.858
+        ],
+        "parent_mean": 4.6706,
+        "head_mean": 4.254,
+        "delta": -0.41660000000000075,
+        "parent_spread": 1.0850000000000004
+      },
+      "input_to_present mean": {
+        "parent": [
+          11.77,
+          10.778,
+          11.462,
+          10.442,
+          10.367
+        ],
+        "head": [
+          9.728,
+          10.712,
+          10.696,
+          10.106,
+          11.532
+        ],
+        "parent_mean": 10.9638,
+        "head_mean": 10.5548,
+        "delta": -0.4090000000000007,
+        "parent_spread": 1.4029999999999987
+      },
+      "input_to_present p99": {
+        "parent": [
+          17.028,
+          17.052,
+          16.973,
+          15.429,
+          15.587
+        ],
+        "head": [
+          14.226,
+          16.729,
+          15.989,
+          14.896,
+          16.085
+        ],
+        "parent_mean": 16.4138,
+        "head_mean": 15.585,
+        "delta": -0.8287999999999975,
+        "parent_spread": 1.6229999999999993
+      },
+      "parent_cpu_mean_ms": 1.838,
+      "parent_latency_samples": [
+        225,
+        225,
+        225,
+        225,
+        225
+      ],
+      "head_cpu_mean_ms": 1.8776,
+      "head_latency_samples": [
+        225,
+        225,
+        225,
+        225,
+        225
+      ]
+    },
+    "million": {
+      "steady frame avg": {
+        "parent": [
+          11.81,
+          11.49,
+          11.56,
+          11.47,
+          12.5
+        ],
+        "head": [
+          11.52,
+          11.46,
+          11.53,
+          11.57,
+          12.06
+        ],
+        "parent_mean": 11.766,
+        "head_mean": 11.628,
+        "delta": -0.1379999999999999,
+        "parent_spread": 1.0299999999999994
+      },
+      "GPU frame commandBufferSpans": {
+        "parent": [
+          11.076,
+          11.045,
+          11.065,
+          11.047,
+          11.076
+        ],
+        "head": [
+          11.049,
+          11.058,
+          11.054,
+          11.065,
+          11.059
+        ],
+        "parent_mean": 11.0618,
+        "head_mean": 11.057,
+        "delta": -0.004799999999999471,
+        "parent_spread": 0.031000000000000583
+      },
+      "input_to_present mean": {
+        "parent": [
+          15.967,
+          15.181,
+          15.147,
+          15.086,
+          16.979
+        ],
+        "head": [
+          15.125,
+          15.07,
+          15.109,
+          15.193,
+          16.146
+        ],
+        "parent_mean": 15.672,
+        "head_mean": 15.3286,
+        "delta": -0.3434000000000008,
+        "parent_spread": 1.892999999999999
+      },
+      "input_to_present p99": {
+        "parent": [
+          26.727,
+          23.601,
+          23.657,
+          23.445,
+          27.47
+        ],
+        "head": [
+          23.636,
+          23.158,
+          23.503,
+          23.701,
+          27.119
+        ],
+        "parent_mean": 24.98,
+        "head_mean": 24.2234,
+        "delta": -0.7565999999999988,
+        "parent_spread": 4.024999999999999
+      },
+      "parent_cpu_mean_ms": 1.114,
+      "parent_latency_samples": [
+        224,
+        224,
+        224,
+        224,
+        224
+      ],
+      "head_cpu_mean_ms": 0.737,
+      "head_latency_samples": [
+        224,
+        224,
+        224,
+        224,
+        224
+      ]
+    },
+    "cpu": {
+      "steady frame avg": {
+        "parent": [
+          12.73,
+          13.14,
+          13.14,
+          12.53,
+          12.64
+        ],
+        "head": [
+          12.47,
+          14.0,
+          13.8,
+          12.18,
+          12.31
+        ],
+        "parent_mean": 12.836,
+        "head_mean": 12.952,
+        "delta": 0.11599999999999966,
+        "parent_spread": 0.6100000000000012
+      },
+      "GPU frame commandBufferSpans": {
+        "parent": [
+          3.16,
+          3.04,
+          3.1,
+          2.838,
+          2.795
+        ],
+        "head": [
+          3.198,
+          3.435,
+          3.416,
+          2.788,
+          2.761
+        ],
+        "parent_mean": 2.9866,
+        "head_mean": 3.1196,
+        "delta": 0.133,
+        "parent_spread": 0.3650000000000002
+      },
+      "input_to_present mean": {
+        "parent": [
+          15.348,
+          15.494,
+          15.553,
+          15.218,
+          15.406
+        ],
+        "head": [
+          15.168,
+          15.896,
+          15.692,
+          15.014,
+          15.228
+        ],
+        "parent_mean": 15.4038,
+        "head_mean": 15.3996,
+        "delta": -0.00420000000000087,
+        "parent_spread": 0.33500000000000085
+      },
+      "input_to_present p99": {
+        "parent": [
+          21.731,
+          22.875,
+          22.173,
+          21.374,
+          22.081
+        ],
+        "head": [
+          20.736,
+          23.15,
+          23.041,
+          20.64,
+          23.017
+        ],
+        "parent_mean": 22.0468,
+        "head_mean": 22.1168,
+        "delta": 0.07000000000000028,
+        "parent_spread": 1.5010000000000012
+      },
+      "parent_cpu_mean_ms": 8.8258,
+      "parent_latency_samples": [
+        225,
+        225,
+        225,
+        225,
+        225
+      ],
+      "head_cpu_mean_ms": 8.8362,
+      "head_latency_samples": [
+        225,
+        225,
+        225,
+        225,
+        225
+      ]
+    }
+  },
+  "gates": [
+    {
+      "criterion": 4,
+      "scene": "light",
+      "metric": "input_to_present mean",
+      "delta_ms": -0.409,
+      "allowed_regression_ms": 1.098,
+      "pass": true
+    },
+    {
+      "criterion": 4,
+      "scene": "light",
+      "metric": "input_to_present p99",
+      "delta_ms": -0.8288,
+      "allowed_regression_ms": 1.7,
+      "pass": true
+    },
+    {
+      "criterion": 4,
+      "scene": "million",
+      "metric": "input_to_present mean",
+      "delta_ms": -0.3434,
+      "allowed_regression_ms": 0.118,
+      "pass": true
+    },
+    {
+      "criterion": 4,
+      "scene": "million",
+      "metric": "input_to_present p99",
+      "delta_ms": -0.7566,
+      "allowed_regression_ms": 0.361,
+      "pass": true
+    },
+    {
+      "criterion": 4,
+      "scene": "cpu",
+      "metric": "input_to_present mean",
+      "delta_ms": -0.0042,
+      "allowed_regression_ms": 0.14,
+      "pass": true
+    },
+    {
+      "criterion": 4,
+      "scene": "cpu",
+      "metric": "input_to_present p99",
+      "delta_ms": 0.07,
+      "allowed_regression_ms": 2.119,
+      "pass": true
+    },
+    {
+      "criterion": 5,
+      "scene": "million",
+      "metric": "steady frame avg",
+      "delta_ms": -0.138,
+      "allowed_regression_ms": 0.16,
+      "pass": true
+    },
+    {
+      "criterion": 5,
+      "scene": "million",
+      "metric": "GPU frame commandBufferSpans",
+      "delta_ms": -0.0048,
+      "allowed_regression_ms": 0.031,
+      "pass": true
+    }
+  ]
+}

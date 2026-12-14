@@ -1,0 +1,178 @@
+Command (absolute paths): python3 <head-worktree>/scripts/render-verify.py --target IRPerfGrid --no-build --build-dir <parent-worktree>/build-release --capture-dir <evidence>/complete-captures/parent --json-out <evidence>/parent-perf-complete.json
+[render-verify] target=IRPerfGrid demo=perf_grid backend=macos-debug warmup=10
+[render-verify] 7 shots: fit_grid, zoom1_origin, profiler_overlay, zoom1_rot, zoom4_rot, zoom4_pan, zoom4_rot_pan
+[render-verify] default pass demo args: --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --no-occlusion-cull
+[render-verify] 8 extra run(s): cull_on, chunk_only, full_cull_off, full_cull_on, position_only_cull_off, position_only_cull_on, static_cycle, static_cycle_dynamic
+[render-verify] display before wake: CoreGraphics online=1 awake=1 NSScreen=1
+[render-verify] display wake requested: /usr/bin/caffeinate -d -u -w 10514 (pid 10542) holds PreventUserIdleDisplaySleep for the run
+[render-verify] display ready after 0.1s: CoreGraphics online=1 awake=1 NSScreen=1
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --no-occlusion-cull
+    (default) ir-run: running debug tree <parent-worktree>/build-release
+    (default) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (default) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --no-occlusion-cull (timeout: 60s) (window mode: offscreen)
+    (default) ir-run: gpu lock granted after 0s; run clock started
+    (default) ir-run: IRPerfGrid exited cleanly after 3s
+    (default) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+[render-verify] extra run 'cull_on': --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --occlusion-cull
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --occlusion-cull
+    (cull_on) ir-run: running debug tree <parent-worktree>/build-release
+    (cull_on) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (cull_on) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --occlusion-cull (timeout: 60s) (window mode: offscreen)
+    (cull_on) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 16s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 31s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 46s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 61s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 76s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 91s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 106s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 121s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 136s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 151s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 166s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 181s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 196s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 211s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 226s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 241s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 256s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 271s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 286s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 301s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 316s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 331s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 346s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 361s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 376s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 391s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: queued on the gpu lock for 406s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cull_on) ir-run: gpu lock granted after 419s; run clock started
+    (cull_on) ir-run: IRPerfGrid exited cleanly after 3s
+    (cull_on) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+[render-verify] extra run 'chunk_only': --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --occlusion-cull --no-per-voxel-occlusion
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --occlusion-cull --no-per-voxel-occlusion
+    (chunk_only) ir-run: running debug tree <parent-worktree>/build-release
+    (chunk_only) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (chunk_only) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode none --occlusion-cull --no-per-voxel-occlusion (timeout: 60s) (window mode: offscreen)
+    (chunk_only) ir-run: gpu lock granted after 0s; run clock started
+    (chunk_only) ir-run: IRPerfGrid exited cleanly after 3s
+    (chunk_only) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+[render-verify] extra run 'full_cull_off': --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode full --no-occlusion-cull
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode full --no-occlusion-cull
+    (full_cull_off) ir-run: running debug tree <parent-worktree>/build-release
+    (full_cull_off) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (full_cull_off) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode full --no-occlusion-cull (timeout: 60s) (window mode: offscreen)
+    (full_cull_off) ir-run: gpu lock granted after 1s; run clock started
+    (full_cull_off) ir-run: IRPerfGrid exited cleanly after 2s
+    (full_cull_off) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+[render-verify] extra run 'full_cull_on': --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode full --occlusion-cull
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode full --occlusion-cull
+    (full_cull_on) ir-run: running debug tree <parent-worktree>/build-release
+    (full_cull_on) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (full_cull_on) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode full --occlusion-cull (timeout: 60s) (window mode: offscreen)
+    (full_cull_on) ir-run: gpu lock granted after 0s; run clock started
+    (full_cull_on) ir-run: IRPerfGrid exited cleanly after 3s
+    (full_cull_on) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+[render-verify] extra run 'position_only_cull_off': --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode position_only --no-occlusion-cull
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode position_only --no-occlusion-cull
+    (position_only_cull_off) ir-run: running debug tree <parent-worktree>/build-release
+    (position_only_cull_off) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (position_only_cull_off) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode position_only --no-occlusion-cull (timeout: 60s) (window mode: offscreen)
+    (position_only_cull_off) ir-run: gpu lock granted after 0s; run clock started
+    (position_only_cull_off) ir-run: IRPerfGrid exited cleanly after 3s
+    (position_only_cull_off) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+[render-verify] extra run 'position_only_cull_on': --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode position_only --occlusion-cull
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode position_only --occlusion-cull
+    (position_only_cull_on) ir-run: running debug tree <parent-worktree>/build-release
+    (position_only_cull_on) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (position_only_cull_on) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 10 --mode voxel_set --no-overlay --wave-amplitude 0 --subdivision-mode position_only --occlusion-cull (timeout: 60s) (window mode: offscreen)
+    (position_only_cull_on) ir-run: gpu lock granted after 0s; run clock started
+    (position_only_cull_on) ir-run: IRPerfGrid exited cleanly after 3s
+    (position_only_cull_on) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+[render-verify] extra run 'static_cycle': --mode voxel_set --no-overlay --subdivision-mode none --wave-freeze --static-cycle
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 48 --mode voxel_set --no-overlay --subdivision-mode none --wave-freeze --static-cycle
+    (static_cycle) ir-run: running debug tree <parent-worktree>/build-release
+    (static_cycle) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (static_cycle) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 48 --mode voxel_set --no-overlay --subdivision-mode none --wave-freeze --static-cycle (timeout: 60s) (window mode: offscreen)
+    (static_cycle) ir-run: gpu lock granted after 0s; run clock started
+    (static_cycle) ir-run: IRPerfGrid exited cleanly after 3s
+    (static_cycle) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+[render-verify] extra run 'static_cycle_dynamic': --mode voxel_set --no-overlay --subdivision-mode none --wave-freeze --static-cycle --no-static
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <parent-worktree>/build-release --timeout 60 IRPerfGrid --auto-screenshot 48 --mode voxel_set --no-overlay --subdivision-mode none --wave-freeze --static-cycle --no-static
+    (static_cycle_dynamic) ir-run: running debug tree <parent-worktree>/build-release
+    (static_cycle_dynamic) ir-run: display held by the outer run (caffeinate pid 10542): CoreGraphics online=1 awake=1 NSScreen=1
+    (static_cycle_dynamic) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <parent-worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --auto-screenshot 48 --mode voxel_set --no-overlay --subdivision-mode none --wave-freeze --static-cycle --no-static (timeout: 60s) (window mode: offscreen)
+    (static_cycle_dynamic) ir-run: gpu lock granted after 0s; run clock started
+    (static_cycle_dynamic) ir-run: IRPerfGrid exited cleanly after 4s
+    (static_cycle_dynamic) ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
+
+shot                                     result     match%  max_d     psnr
+----------------------------------------------------------------------------
+fit_grid                                 PASS        100.0      0      inf
+zoom1_origin                             PASS        100.0      0      inf
+profiler_overlay                         PASS        100.0      0      inf
+zoom1_rot                                PASS        100.0      0      inf
+zoom4_rot                                PASS        100.0      0      inf
+zoom4_pan                                PASS        100.0      0      inf
+zoom4_rot_pan                            PASS        100.0      0      inf
+cull_on:fit_grid                         PASS        100.0      0      inf
+cull_on:zoom1_origin                     PASS        100.0      0      inf
+cull_on:profiler_overlay                 PASS        100.0      0      inf
+cull_on:zoom1_rot                        PASS        100.0      0      inf
+cull_on:zoom4_rot                        PASS        100.0      0      inf
+cull_on:zoom4_pan                        PASS        100.0      0      inf
+cull_on:zoom4_rot_pan                    PASS        100.0      0      inf
+chunk_only:fit_grid                      PASS        100.0      0      inf
+chunk_only:zoom1_origin                  PASS        100.0      0      inf
+chunk_only:profiler_overlay              PASS        100.0      0      inf
+chunk_only:zoom1_rot                     PASS        100.0      0      inf
+chunk_only:zoom4_rot                     PASS        100.0      0      inf
+chunk_only:zoom4_pan                     PASS        100.0      0      inf
+chunk_only:zoom4_rot_pan                 PASS        100.0      0      inf
+full_cull_off:full_fit_grid              PASS        100.0      0      inf
+full_cull_off:full_zoom1_origin          PASS        100.0      0      inf
+full_cull_off:full_profiler_overlay      PASS        100.0      0      inf
+full_cull_off:full_zoom1_rot             PASS        100.0      0      inf
+full_cull_off:full_zoom4_rot             PASS        100.0      0      inf
+full_cull_off:full_zoom4_pan             PASS        100.0      0      inf
+full_cull_off:full_zoom4_rot_pan         PASS        100.0      0      inf
+full_cull_on:full_fit_grid               PASS        100.0      0      inf
+full_cull_on:full_zoom1_origin           PASS        100.0      0      inf
+full_cull_on:full_profiler_overlay       PASS        100.0      0      inf
+full_cull_on:full_zoom1_rot              PASS        100.0      0      inf
+full_cull_on:full_zoom4_rot              PASS        100.0      0      inf
+full_cull_on:full_zoom4_pan              PASS        100.0      0      inf
+full_cull_on:full_zoom4_rot_pan          PASS        100.0      0      inf
+position_only_cull_off:fit_grid          PASS        100.0      0      inf
+position_only_cull_off:zoom1_origin      PASS        100.0      0      inf
+position_only_cull_off:profiler_overlay  PASS        100.0      0      inf
+position_only_cull_off:zoom1_rot         PASS        100.0      0      inf
+position_only_cull_off:zoom4_rot         PASS        100.0      0      inf
+position_only_cull_off:zoom4_pan         PASS        100.0      0      inf
+position_only_cull_off:zoom4_rot_pan     PASS        100.0      0      inf
+position_only_cull_on:fit_grid           PASS        100.0      0      inf
+position_only_cull_on:zoom1_origin       PASS        100.0      0      inf
+position_only_cull_on:profiler_overlay   PASS        100.0      0      inf
+position_only_cull_on:zoom1_rot          PASS        100.0      0      inf
+position_only_cull_on:zoom4_rot          PASS        100.0      0      inf
+position_only_cull_on:zoom4_pan          PASS        100.0      0      inf
+position_only_cull_on:zoom4_rot_pan      PASS        100.0      0      inf
+static_cycle:cycle_fit_grid              PASS        100.0      0      inf
+static_cycle:cycle_zoom1_origin          PASS        100.0      0      inf
+static_cycle:cycle_profiler_overlay      PASS        100.0      0      inf
+static_cycle:cycle_zoom1_rot             PASS        100.0      0      inf
+static_cycle:cycle_zoom4_rot             PASS        100.0      0      inf
+static_cycle:cycle_zoom4_pan             PASS        100.0      0      inf
+static_cycle:cycle_zoom4_rot_pan         PASS        100.0      0      inf
+static_cycle_dynamic:cycle_fit_grid      PASS        100.0      0      inf
+static_cycle_dynamic:cycle_zoom1_origin  PASS        100.0      0      inf
+static_cycle_dynamic:cycle_profiler_overlay PASS        100.0      0      inf
+static_cycle_dynamic:cycle_zoom1_rot     PASS        100.0      0      inf
+static_cycle_dynamic:cycle_zoom4_rot     PASS        100.0      0      inf
+static_cycle_dynamic:cycle_zoom4_pan     PASS        100.0      0      inf
+static_cycle_dynamic:cycle_zoom4_rot_pan PASS        100.0      0      inf
+
+[render-verify] all 63 checks PASS
+[render-verify] wrote result record <evidence>/parent-perf-complete.json
+
+Exit: 0

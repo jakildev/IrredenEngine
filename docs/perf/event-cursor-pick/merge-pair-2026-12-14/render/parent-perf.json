@@ -1,0 +1,702 @@
+{
+  "build_type": "Release",
+  "commit": "69a990038e67b436f013ea77b079e691d33315e5",
+  "generated_at": "2026-12-14T11:31:43.909444+00:00",
+  "preset": "macos-debug",
+  "rows": [
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_rot_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cull_on:fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cull_on:zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cull_on:profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cull_on:zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cull_on:zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cull_on:zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cull_on:zoom4_rot_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "chunk_only:fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "chunk_only:zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "chunk_only:profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "chunk_only:zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "chunk_only:zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "chunk_only:zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "chunk_only:zoom4_rot_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_off:full_fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_off:full_zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_off:full_profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_off:full_zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_off:full_zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_off:full_zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_off:full_zoom4_rot_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_on:full_fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_on:full_zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_on:full_profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_on:full_zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_on:full_zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_on:full_zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "full_cull_on:full_zoom4_rot_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_off:fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_off:zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_off:profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_off:zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_off:zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_off:zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_off:zoom4_rot_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_on:fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_on:zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_on:profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_on:zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_on:zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_on:zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "position_only_cull_on:zoom4_rot_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle:cycle_fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle:cycle_zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle:cycle_profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle:cycle_zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle:cycle_zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle:cycle_zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle:cycle_zoom4_rot_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle_dynamic:cycle_fit_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle_dynamic:cycle_zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle_dynamic:cycle_profiler_overlay",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle_dynamic:cycle_zoom1_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle_dynamic:cycle_zoom4_rot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle_dynamic:cycle_zoom4_pan",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "perf_grid",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "static_cycle_dynamic:cycle_zoom4_rot_pan",
+      "verdict": "PASS"
+    }
+  ],
+  "version": 1
+}

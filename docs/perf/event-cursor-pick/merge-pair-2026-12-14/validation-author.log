@@ -1,0 +1,17 @@
+Ruff
+Command: ruff check --fix scripts/
+Exit: 0
+All checks passed!
+Command: ruff check scripts/
+Exit: 0
+All checks passed!
+
+Lighting trigger
+Command: fleet-jobs wait --timeout 1 20261214T113519Z-light-verify-ebd965
+Exit: 0
+[fleet-jobs] display: 1 online CoreGraphics display(s), awake=1, NSScreen=1
+[fleet-jobs] display before wake: CoreGraphics online=1 awake=1 NSScreen=1
+[fleet-jobs] display wake requested: /usr/bin/caffeinate -d -u -w 31285 (pid 31315) holds PreventUserIdleDisplaySleep for the run
+[fleet-jobs] display ready after 0.0s: CoreGraphics online=1 awake=1 NSScreen=1
+[light-verify] --if-changed: 0 of 149 changed path(s) in the trigger surface; not required
+fleet-jobs: 20261214T113519Z-light-verify-ebd965 succeeded exit=0

@@ -1,0 +1,6 @@
+{
+  "exit_code": 130,
+  "status": "cancelled duplicate sweep after missing clean captures were archived",
+  "graded_full_sweep": "render/head-shape.json",
+  "note": "The partial repeat is not counted as a completed verifier run."
+}

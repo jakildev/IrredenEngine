@@ -6,6 +6,17 @@ GPU re-query only when the INPUT cursor differs from the rendered cursor. The re
 retained a 32-byte record for every framebuffer pixel. The mechanism and completion contract are
 described in [the pick contract](../../design/pick-frame-contract.md).
 
+## Pinned merge-pair qualification — 2026-12-14
+
+[The paired record](merge-pair-2026-12-14/README.md) qualifies the final
+implementation at parent `69a990038` and head `75d9d3e2e`, as required by
+issue #5002's A6 correction. Both independent Release trees use default Metal
+frame overlap on the same M4 Max host. The latency and million-scene cost
+gates pass; all six render suites pass, and all 281 paired frame rows plus
+the nine-yaw capture pairs have maximum parent/head delta 0. The record keeps
+the raw attempts, fixed bounds, excluded contaminated pair, hashes and images.
+It completes criteria 4, 5 and 8 while retaining the functional record below.
+
 ## Native Metal requalification — 2026-12-13
 
 [The functional record](qualification-2026-12-13.txt) tests
@@ -27,12 +38,11 @@ Recorded by Codex (GPT-6).
 | Request-to-dispatch sample | ShapeDebug logged 8.383 ms; one sample, not a latency distribution |
 | Shader parity and scatter controls | Audit clean; six scatter visibility tests pass |
 
-This is functional qualification only. The final implementation still needs the
-paired Release latency/GPU measurements and the complete render/pixel comparisons
-required by [issue #5002](https://github.com/jakildev/IrredenEngine/issues/5002).
-The render sweep and exact-merge Release build were stopped after sustained resource
-contention (one GPU queue wait was 639 seconds); neither is a completed check.
-The nine-yaw head captures were produced, but no parent comparison was completed.
+This functional record is retained by A6 on
+[issue #5002](https://github.com/jakildev/IrredenEngine/issues/5002).
+The [pinned merge-pair record](merge-pair-2026-12-14/README.md) supplies the
+completed Release timing and pixel checks. The interrupted build and partial
+captures described in the earlier transcript are not graded as completed checks.
 
 ## Historical qualification
 

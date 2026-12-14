@@ -1,0 +1,1274 @@
+{
+  "build_type": "Release",
+  "commit": "69a990038e67b436f013ea77b079e691d33315e5",
+  "generated_at": "2026-12-14T08:49:38.118171+00:00",
+  "preset": "macos-debug",
+  "rows": [
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "so3_smooth_sweep",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "so3_offsnap_disc",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "so3_wide_parity",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "so3_grid_cross",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "so3_offsnap_wide",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "revoxelize_solids",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "modeswitch:modeswitch_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "modeswitch:modeswitch_detached",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "modeswitch:modeswitch_revox",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "modeswitch:modeswitch_grid_return",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            1264,
+            666,
+            1265,
+            667
+          ],
+          [
+            1256,
+            668,
+            1257,
+            669
+          ],
+          [
+            1256,
+            676,
+            1257,
+            677
+          ],
+          [
+            1272,
+            676,
+            1273,
+            677
+          ],
+          [
+            1238,
+            684,
+            1239,
+            685
+          ],
+          [
+            1288,
+            694,
+            1289,
+            695
+          ],
+          [
+            1280,
+            696,
+            1281,
+            697
+          ],
+          [
+            1304,
+            702,
+            1305,
+            703
+          ]
+        ],
+        "edge_speckles": 24,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000001.png",
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 387,
+        "speckles": 26,
+        "trixel_px": 2
+      },
+      "shot": "modeswitch:modeswitch_grid:shadow-speckle",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            1264,
+            666,
+            1265,
+            667
+          ],
+          [
+            1256,
+            668,
+            1257,
+            669
+          ],
+          [
+            1256,
+            676,
+            1257,
+            677
+          ],
+          [
+            1272,
+            676,
+            1273,
+            677
+          ],
+          [
+            1238,
+            684,
+            1239,
+            685
+          ],
+          [
+            1288,
+            694,
+            1289,
+            695
+          ],
+          [
+            1280,
+            696,
+            1281,
+            697
+          ],
+          [
+            1304,
+            702,
+            1305,
+            703
+          ]
+        ],
+        "edge_speckles": 24,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000004.png",
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 387,
+        "speckles": 26,
+        "trixel_px": 2
+      },
+      "shot": "modeswitch:modeswitch_grid_return:shadow-speckle",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sharedparts:sharedparts_spin_a",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sharedparts:sharedparts_spin_b",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sharedparts:sharedparts_yaw",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "detach:detach_hosted",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "detach:detach_own_canvas",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "detach:detach_grid",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            1646,
+            600,
+            1647,
+            601
+          ],
+          [
+            1630,
+            608,
+            1631,
+            609
+          ],
+          [
+            1728,
+            608,
+            1729,
+            609
+          ],
+          [
+            1614,
+            616,
+            1615,
+            617
+          ],
+          [
+            1630,
+            624,
+            1631,
+            625
+          ],
+          [
+            1614,
+            632,
+            1615,
+            633
+          ],
+          [
+            1630,
+            640,
+            1631,
+            641
+          ],
+          [
+            1614,
+            648,
+            1615,
+            649
+          ]
+        ],
+        "edge_speckles": 21,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000003.png",
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 407,
+        "speckles": 21,
+        "trixel_px": 2
+      },
+      "shot": "detach:detach_grid:shadow-speckle",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "compare:compare_yaw0",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "compare:compare_yaw_q",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "impulse:impulse_midspin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "impulse:impulse_settled",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            670,
+            368,
+            671,
+            369
+          ],
+          [
+            638,
+            400,
+            639,
+            401
+          ],
+          [
+            622,
+            424,
+            623,
+            425
+          ],
+          [
+            606,
+            432,
+            607,
+            433
+          ],
+          [
+            638,
+            432,
+            639,
+            433
+          ],
+          [
+            622,
+            440,
+            623,
+            441
+          ],
+          [
+            606,
+            448,
+            607,
+            449
+          ],
+          [
+            590,
+            456,
+            591,
+            457
+          ]
+        ],
+        "edge_speckles": 57,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000001.png",
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 847,
+        "speckles": 57,
+        "trixel_px": 2
+      },
+      "shot": "impulse:impulse_midspin:shadow-speckle",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            832,
+            480,
+            833,
+            481
+          ],
+          [
+            848,
+            504,
+            849,
+            505
+          ],
+          [
+            590,
+            552,
+            591,
+            553
+          ],
+          [
+            696,
+            564,
+            697,
+            565
+          ],
+          [
+            766,
+            576,
+            767,
+            577
+          ],
+          [
+            856,
+            580,
+            857,
+            581
+          ],
+          [
+            672,
+            584,
+            673,
+            585
+          ],
+          [
+            776,
+            604,
+            777,
+            605
+          ]
+        ],
+        "edge_speckles": 10,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000002.png",
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 1623,
+        "speckles": 10,
+        "trixel_px": 2
+      },
+      "shot": "impulse:impulse_settled:shadow-speckle",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "classified_frac": 1.0,
+        "hole_ratio": 1.0,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000005.png",
+        "lit_px": 3686400,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_frac": 0.0,
+        "shadow_px": 0
+      },
+      "shot": "floor_selfshadow:floor_selfshadow_offwide:shadow",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "classified_frac": 1.0,
+        "hole_ratio": 1.0,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000009.png",
+        "lit_px": 112500,
+        "roi": [
+          1010,
+          540,
+          450,
+          250
+        ],
+        "shadow_frac": 0.0,
+        "shadow_px": 0
+      },
+      "shot": "shadow_overlay_floor:shadow_overlay_floor:shadow",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "classified_frac": 1.0,
+        "components": 15,
+        "hole_ratio": 0.9986,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000009.png",
+        "largest_frac": 0.3357,
+        "lit_px": 3681300,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_frac": 0.0014,
+        "shadow_px": 5100
+      },
+      "shot": "world_placed_cast:shadow_overlay_floor:shadow",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "classified_frac": 1.0,
+        "components": 8,
+        "hole_ratio": 0.9606,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000001.png",
+        "largest_frac": 0.3192,
+        "lit_px": 161384,
+        "roi": [
+          1900,
+          150,
+          350,
+          480
+        ],
+        "shadow_frac": 0.0394,
+        "shadow_px": 6616
+      },
+      "shot": "gridspin_shadow_palette:gridspin_shadow_palette:shadow",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "back_facing": 0,
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000001.png",
+        "invalid_normals": 0,
+        "occupied": 76704,
+        "yaw": 135.0
+      },
+      "shot": "grid_orbit_facing:grid_orbit_facing:normal-facing",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-135-zoom4-normals",
+        "game_window": [
+          564,
+          705,
+          293,
+          439
+        ],
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000001.png",
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 82344,
+        "wrong_face_or_color": 0
+      },
+      "shot": "grid_orbit_facing:grid_orbit_facing:orbit-geometry",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-0-zoom4-normals",
+        "game_window": [
+          500,
+          780,
+          210,
+          510
+        ],
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000001.png",
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 336000,
+        "wrong_face_or_color": 0
+      },
+      "shot": "grid_orbit_cardinals:grid_orbit_cardinal_0:orbit-geometry",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-90-zoom4-normals",
+        "game_window": [
+          500,
+          780,
+          210,
+          510
+        ],
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000002.png",
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 336000,
+        "wrong_face_or_color": 0
+      },
+      "shot": "grid_orbit_cardinals:grid_orbit_cardinal_90:orbit-geometry",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-180-zoom4-normals",
+        "game_window": [
+          500,
+          780,
+          210,
+          510
+        ],
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000003.png",
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 336000,
+        "wrong_face_or_color": 0
+      },
+      "shot": "grid_orbit_cardinals:grid_orbit_cardinal_180:orbit-geometry",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-270-zoom4-normals",
+        "game_window": [
+          500,
+          780,
+          210,
+          510
+        ],
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000004.png",
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 336000,
+        "wrong_face_or_color": 0
+      },
+      "shot": "grid_orbit_cardinals:grid_orbit_cardinal_270:orbit-geometry",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          10966,
+          145782,
+          10696
+        ],
+        "fixture": "plate",
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000001.png",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_faces",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 0.0
+      },
+      "shot": "grid_capacity_plate_normals:grid_capacity_plate_normals_0:grid-cell",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          145782,
+          10966,
+          10696
+        ],
+        "fixture": "plate",
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000002.png",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_faces",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 90.0
+      },
+      "shot": "grid_capacity_plate_normals:grid_capacity_plate_normals_90:grid-cell",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          10966,
+          145782,
+          10696
+        ],
+        "fixture": "plate",
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000003.png",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_faces",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 180.0
+      },
+      "shot": "grid_capacity_plate_normals:grid_capacity_plate_normals_180:grid-cell",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          145782,
+          10966,
+          10696
+        ],
+        "fixture": "plate",
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000004.png",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_faces",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 270.0
+      },
+      "shot": "grid_capacity_plate_normals:grid_capacity_plate_normals_270:grid-cell",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          10966,
+          145782,
+          10696
+        ],
+        "fixture": "plate",
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000001.png",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_silhouette",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 0.0
+      },
+      "shot": "grid_capacity_plate_beauty:grid_capacity_plate_beauty_0:grid-cell",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          145782,
+          10966,
+          10696
+        ],
+        "fixture": "plate",
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000002.png",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_silhouette",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 90.0
+      },
+      "shot": "grid_capacity_plate_beauty:grid_capacity_plate_beauty_90:grid-cell",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          10966,
+          145782,
+          10696
+        ],
+        "fixture": "plate",
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000003.png",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_silhouette",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 180.0
+      },
+      "shot": "grid_capacity_plate_beauty:grid_capacity_plate_beauty_180:grid-cell",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "struct",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          145782,
+          10966,
+          10696
+        ],
+        "fixture": "plate",
+        "image": "<parent-worktree>/build-release/creations/demos/canvas_stress/save_files/screenshots/screenshot_000004.png",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_silhouette",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 270.0
+      },
+      "shot": "grid_capacity_plate_beauty:grid_capacity_plate_beauty_270:grid-cell",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver:cylinder_receiver_000",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver:cylinder_receiver_045",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver:cylinder_receiver_090",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver:cylinder_receiver_135",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver:cylinder_receiver_180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver:cylinder_receiver_225",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver:cylinder_receiver_270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver:cylinder_receiver_315",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_000",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_045",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_090",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_135",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_225",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "canvas_stress",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_315",
+      "verdict": "PASS"
+    }
+  ],
+  "version": 1
+}

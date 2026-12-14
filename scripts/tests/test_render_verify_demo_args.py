@@ -13,12 +13,17 @@ manifest, because a flag that lives only on the CLI gates nothing under
     committed manifest that omits it is unaffected;
   * ``extra_runs`` passes keep their own declared ``demo_args`` and do NOT
     inherit the top-level list;
+  * a selected build directory reaches the build and every capture pass,
+    including reference updates;
+  * capture archives preserve each pass's full frames and crops outside the
+    live screenshot directory;
   * a malformed key is rejected loudly rather than silently ignored.
 
-No build, no demo launch: ``fleet-run`` is stubbed at ``_run_pass_process`` so the
-real ``_run_capture`` composes the command, and ``evaluate_shots`` is stubbed
-so no comparator runs. Import the dashed-name subject via importlib, matching
-test_render_verify.py.
+No real build or demo launch: the build stub creates an executable in the
+requested directory, and the ``_run_pass_process`` stub writes captures where
+``fleet-run`` would. The real ``_run_capture`` composes the command, while
+``evaluate_shots`` is stubbed so no comparator runs. Import the dashed-name
+subject via importlib, matching test_render_verify.py.
 
 Positive control: with the ``default_demo_args`` threading in
 ``_verify_one`` reverted to ``demo_args=args.demo_arg``, the manifest-key
@@ -60,7 +65,10 @@ FIXTURE = ["--mode", "voxel_set", "--no-overlay"]
 CLEAN_OUT = "ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0\n"
 
 
-def _drive(manifest: dict, demo_arg: list[str]) -> list[list[str]]:
+def _drive(manifest: dict, demo_arg: list[str], *, build_name: str = "build",
+           no_build: bool = True, update_references: bool = False,
+           archive: dict[str, bytes] | None = None,
+           archive_name: str = "captures") -> list[list[str]]:
     """Run ``_verify_one`` against ``manifest``; return every fleet-run argv.
 
     The stub stands in for ``_run_pass_process``: it records the argv and writes
@@ -76,29 +84,57 @@ def _drive(manifest: dict, demo_arg: list[str]) -> list[list[str]]:
         (ref_dir / "fit_grid.png").touch()  # satisfies the missing-reference guard
         (demo_dir / _rv.REFERENCES_SUBDIR / _rv.MANIFEST_NAME).write_text(
             json.dumps(manifest))
-        exe = root / "build" / "creations" / "demos" / "perf_grid" / TARGET
-        exe.parent.mkdir(parents=True)
-        exe.touch()
+        build_dir = root / build_name
+        exe = build_dir / "creations" / "demos" / "perf_grid" / TARGET
+        if no_build:
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            exe.chmod(0o755)
+
+        def fake_build(argv, *, cwd, env=None):
+            selected = Path(env["IRREDEN_BUILD_DIR"]) if env else cwd / "build"
+            built = selected / "creations" / "demos" / "perf_grid" / TARGET
+            built.parent.mkdir(parents=True, exist_ok=True)
+            built.touch()
+            built.chmod(0o755)
+            return 0
 
         def fake_run(argv, **kwargs):
-            commands.append(list(argv))
-            shots_dir = exe.parent / "save_files" / "screenshots"
+            command = list(argv)
+            selected = root / "build"
+            if "--build-dir" in command:
+                index = command.index("--build-dir") + 1
+                selected = Path(command[index])
+                command[index] = "<build>"
+            commands.append(command)
+            shots_dir = (selected / "creations" / "demos" / "perf_grid"
+                         / "save_files" / "screenshots")
             shots_dir.mkdir(parents=True, exist_ok=True)
             for i in range(1, len(SHOTS) + 1):
-                (shots_dir / f"screenshot_{i:06d}.png").touch()
+                (shots_dir / f"screenshot_{i:06d}.png").write_bytes(
+                    kwargs["pass_label"].encode())
+            (shots_dir / "screenshot_000001_fit_grid__crop_detail.png").write_bytes(b"crop")
             return 0, CLEAN_OUT, False
 
         args = argparse.Namespace(
-            warmup=None, timeout=60, update_references=False, force=False,
-            no_build=True, demo_arg=demo_arg)
+            warmup=None, timeout=60, update_references=update_references, force=True,
+            no_build=no_build, demo_arg=demo_arg,
+            capture_dir=root / archive_name if archive is not None else None)
         with patch.object(_rv, "_run_pass_process", side_effect=fake_run), \
-                patch.object(_rv.verify_common, "find_exe", return_value=exe), \
+                patch.object(_rv.verify_common, "resolve_fleet_run", return_value="fleet-run"), \
+                patch.object(_rv.verify_common, "platform_launch_argv",
+                             side_effect=lambda cmd: cmd), \
+                patch.object(_rv.verify_common, "run", side_effect=fake_build), \
+                patch.object(_rv.verify_common, "display_preflight", return_value=None), \
                 patch.object(_rv, "evaluate_shots", return_value=[]), \
                 redirect_stdout(io.StringIO()):
             tally = _rv._verify_one(
-                args=args, worktree=root, build_dir=root / "build",
+                args=args, worktree=root, build_dir=build_dir,
                 backend="test-debug", target=TARGET, demo_dir=demo_dir)
         assert tally["rc"] == 0, tally
+        if archive is not None:
+            archive.update({p.relative_to(args.capture_dir / TARGET).as_posix(): p.read_bytes()
+                            for p in (args.capture_dir / TARGET).rglob("*.png")})
     return commands
 
 
@@ -108,12 +144,39 @@ def _manifest(**extra) -> dict:
     return m
 
 
-# render-verify launches this checkout's wrapper, not the fleet-run on PATH.
-BARE_DEFAULT = [_rv.verify_common.resolve_fleet_run(), "--timeout", "60", TARGET,
+BARE_DEFAULT = ["fleet-run", "--build-dir", "<build>", "--timeout", "60", TARGET,
                 "--auto-screenshot", "10"]
 
 
 class DefaultPassDemoArgs(unittest.TestCase):
+    def test_capture_archive_preserves_each_pass_and_crop(self):
+        for update_references in (False, True):
+            with self.subTest(update_references=update_references):
+                archive = {}
+                _drive(_manifest(extra_runs=[{"name": "cull_on",
+                       "demo_args": ["--occlusion-cull"], "shots": SHOTS}]),
+                       demo_arg=[], update_references=update_references, archive=archive)
+                self.assertEqual(archive["default/screenshot_000001.png"], b"default")
+                self.assertEqual(archive["cull_on/screenshot_000001.png"], b"cull_on")
+                self.assertEqual(len(archive), 6)
+                self.assertEqual(archive["default/screenshot_000001_fit_grid__crop_detail.png"],
+                                 b"crop")
+
+    def test_capture_archive_cannot_be_cleared_by_next_pass(self):
+        with self.assertRaisesRegex(SystemExit, "outside the live screenshot directory"):
+            _drive(_manifest(), demo_arg=[], archive={},
+                   archive_name="build/creations/demos/perf_grid/save_files/screenshots")
+
+    def test_explicit_build_directory_reaches_build_and_all_capture_passes(self):
+        for no_build in (False, True):
+            for update_references in (False, True):
+                with self.subTest(no_build=no_build, update_references=update_references):
+                    cmds = _drive(_manifest(
+                        extra_runs=[{"name": "cull_on", "demo_args": ["--occlusion-cull"],
+                                     "shots": SHOTS}]), demo_arg=[], build_name="release build",
+                        no_build=no_build, update_references=update_references)
+                    self.assertEqual(cmds, [BARE_DEFAULT, BARE_DEFAULT + ["--occlusion-cull"]])
+
     def test_manifest_key_reaches_default_pass(self):
         cmds = _drive(_manifest(demo_args=FIXTURE), demo_arg=[])
         self.assertEqual(cmds, [BARE_DEFAULT + FIXTURE])
