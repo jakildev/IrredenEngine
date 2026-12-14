@@ -16,7 +16,6 @@ target_link_libraries(
     IrredenEngineCommand PUBLIC
     IrredenEngineInput
     IrredenEngineEntity
-    IrredenEngineAudio
 )
 
 # PRIVATE: ir_command.cpp's fireByName dispatcher needs every prefab command
@@ -33,4 +32,6 @@ target_link_libraries(
     IrredenEngineWindow
     IrredenEngineSystem
     IrredenEngineUtility
+    # Retained until command_manager.cpp no longer needs the MIDI input system header.
+    IrredenEngineAudio
 )

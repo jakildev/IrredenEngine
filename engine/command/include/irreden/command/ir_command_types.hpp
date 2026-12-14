@@ -114,9 +114,8 @@ struct BindingOverrides {
 /// that returns the `std::function<void()>` for that command.
 template <CommandNames command> struct Command;
 
-/// Internal binding category used by `CommandManager` to route events to the
-/// right registry (button, MIDI note, or MIDI CC).
-enum CommandTypes { IR_COMMAND_NULL, COMMAND_BUTTON, COMMAND_MIDI_NOTE, COMMAND_MIDI_CC };
+/// Internal binding category used by `CommandManager` for button commands.
+enum CommandTypes { IR_COMMAND_NULL, COMMAND_BUTTON };
 
 } // namespace IRCommand
 

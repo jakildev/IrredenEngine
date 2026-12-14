@@ -55,8 +55,8 @@ CommandId bindPrefabCommand(
 
 /// Reports whether the (@p inputType, @p triggerStatus, @p button) triple
 /// already has a binding. Forwards to @ref CommandManager::isButtonBound —
-/// see it for the scan target, the deliberate modifier-blindness, the MIDI
-/// carve-out, and the cost contract.
+/// see it for the scan target, the deliberate modifier-blindness, and the cost
+/// contract.
 ///
 /// The point of the query is to let creation code guard an ad-hoc bind
 /// against what the engine already registered, instead of mirroring the
