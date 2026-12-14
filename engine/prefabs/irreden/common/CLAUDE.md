@@ -4,6 +4,18 @@ Foundation prefab types for transforms, identity, tags, simulation time, and
 generic modifiers. Simulation writers live in `../update/`; this directory
 owns data types and header-only service APIs.
 
+## Deprecated
+
+- `components/component_local_transform.hpp` forwards to
+  `engine/entity/include/irreden/entity/components/component_local_transform.hpp`
+  during the module-layering migration (epic #5698).
+- `components/component_world_transform.hpp` forwards to
+  `engine/entity/include/irreden/entity/components/component_world_transform.hpp`
+  during the module-layering migration (epic #5698).
+- `components/component_persistent.hpp` forwards to
+  `engine/entity/include/irreden/entity/components/component_persistent.hpp`
+  during the module-layering migration (epic #5698).
+
 ## SQT transform pair + propagation
 
 `IREntity::createEntity(...)` always attaches `C_LocalTransform` and

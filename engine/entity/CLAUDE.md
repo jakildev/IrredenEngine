@@ -6,6 +6,10 @@ The public creation-facing boundary is
 [`ir_entity.hpp`](include/irreden/ir_entity.hpp); internal code may use
 `EntityManager` directly when it deliberately needs eager behavior.
 
+`components/component_local_transform.hpp`,
+`components/component_world_transform.hpp`, and
+`components/component_persistent.hpp` are entity-owned public components.
+
 ## Structural mutation and iteration
 
 `forEachComponent` supports per-component, entity-plus-component, and

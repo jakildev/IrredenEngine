@@ -8,7 +8,6 @@
     "engine/command -> engine/prefabs/irreden/update": 1,
     "engine/command -> engine/prefabs/irreden/video": 3,
     "engine/command -> engine/prefabs/irreden/voxel": 2,
-    "engine/entity -> engine/prefabs/irreden/common": 3,
     "engine/input -> engine/prefabs/irreden/input": 4,
     "engine/prefabs/irreden/render -> engine": 1,
     "engine/prefabs/irreden/update -> engine/script": 1,

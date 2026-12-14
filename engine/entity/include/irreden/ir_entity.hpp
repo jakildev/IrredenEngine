@@ -7,9 +7,9 @@
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/entity/prefabs.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
-#include <irreden/common/components/component_persistent.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_persistent.hpp>
 
 #include <tuple>
 #include <type_traits>
