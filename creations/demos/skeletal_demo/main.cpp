@@ -40,7 +40,6 @@
 #include <irreden/voxel/components/component_skeleton.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
-#include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
 // SYSTEMS
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -127,11 +126,7 @@ void initSystems() {
         IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
         updateJointMatricesId
     );
-    IRSystem::insertAfter(
-        renderPipeline,
-        IRSystem::UPDATE_JOINT_MATRICES,
-        updateVoxelPositionsId
-    );
+    IRSystem::insertAfter(renderPipeline, IRSystem::UPDATE_JOINT_MATRICES, updateVoxelPositionsId);
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present(
@@ -488,7 +483,6 @@ void initEntities() {
 
     // Canvas setup: fog of war.
     IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
     IRPrefab::Fog::attachToCanvas(mainCanvas, 80);
 
     IRRender::setSunDirection(vec3(0.35f, 0.85f, -0.4f));

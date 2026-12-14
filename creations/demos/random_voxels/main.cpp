@@ -245,7 +245,6 @@ void initCommands() {
 // pillars tagged C_Locked, so RANDOMIZE_VOXELS' `Exclude<C_Locked>` skips them
 // and they stay white while the rest of the field reshuffles.
 void initEntities() {
-
     const float half = (kGridN - 1) * 0.5f;
     // Two-axis gradient so the initial field reads as intentional and the
     // recolor is an obvious shuffle away from it.
