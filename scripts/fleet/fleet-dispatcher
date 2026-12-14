@@ -3369,8 +3369,11 @@ assign_for_pane() {
     local refusal_key claim_rc
     local claude_only_gate="" claude_only_scope="scoped"
     local route_class="$DISPATCH_CLASS" route_claude_gate="open"
-    if [[ -n "${FLEET_RUNTIMES:-}" && "$role" == "merger" ]]; then
-        if [[ -z "$route_class" ]]; then
+    # Every role routes against the gate that binds its launch model (account
+    # windows plus that model's family windows): a closed reading moves each
+    # unfixed Claude choice to Codex rather than holding it at the gate.
+    if [[ -n "${FLEET_RUNTIMES:-}" ]]; then
+        if [[ "$role" == "merger" && -z "$route_class" ]]; then
             route_class=$(class_of_model "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}")
         fi
         claude_gate_model="${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}"

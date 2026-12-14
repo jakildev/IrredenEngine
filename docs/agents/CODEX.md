@@ -264,10 +264,21 @@ PR last amended by Codex goes to Claude and vice versa.
 The target-less `epic-steward` and `design-answerer` stay on Claude while the
 Claude usage gate is open and fall back to Codex when it closes.
 `FLEET_WORKER_RUNTIME=claude` pins them to Claude and makes them wait at a
-closed gate; `codex` moves them to Codex even while Claude is available. The
-target-bound merger normally keeps the PR author's provider, but a merge target
-assigned to Claude falls back to Codex while the Claude gate is closed. None of
-them stamps author provenance: a rebase is not authorship; neither batch role opens a PR.
+closed gate; `codex` moves them to Codex even while Claude is available.
+Target-bound work follows the same gate: while the Claude gate binding the
+lane's launch model is closed, any target routed to Claude (task, stack, plan,
+feedback, conflict, merge, unstamped review) goes to Codex unless its Claude
+choice is fixed. Fixed is a `fleet:runtime-claude` pin, `FLEET_WORKER_RUNTIME=claude`
+(which also holds a feedback, conflict or merge target its author label sent
+to Claude), or cross-provider review of a Codex-authored PR; a fixed target
+waits. A live Codex sandbox decline beats the fall-over: that target waits for
+Claude rather than going to the provider that refused it. When the gate
+reopens, an unclaimed target routes by hash or author again; one launched on
+Codex keeps Codex through its claim, reservation or sidecar. The fall-over
+writes no label: a Codex session amending a PR it took over stamps
+`fleet:author-codex` as on any Codex amend, so the next review goes to Claude.
+The steward, answerer and merger stamp no author provenance: a rebase is not
+authorship; neither batch role opens a PR.
 
 Claims stay the cross-host authority; provider choice precedes claim and
 launch. Reservations resume the original Codex target, model, effort, and

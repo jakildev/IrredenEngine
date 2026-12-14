@@ -190,6 +190,7 @@ def choose_runtime(kind, record, target, env, claude_gate="open", declined_runti
         chosen = ("claude" if authors == ["codex"] else "codex") if authors \
             else _balanced(available, target)
         fixed = bool(authors)
+        gate_fixed = fixed
     else:
         pins = [x for x in RUNTIMES if f"fleet:runtime-{x}" in labels]
         if len(pins) > 1:
@@ -207,6 +208,10 @@ def choose_runtime(kind, record, target, env, claude_gate="open", declined_runti
             chosen = _balanced(available, target)
         else:
             raise ValueError("FLEET_WORKER_RUNTIME must be balanced, claude, or codex")
+        # Whether a closed Claude gate holds a Claude choice instead of moving
+        # it to Codex. Wider than `fixed`: a `claude` policy holds a target
+        # author affinity sent to Claude, as `route_role` holds its roles.
+        gate_fixed = fixed or policy == "claude"
     if declined_runtime in RUNTIMES:
         if fixed:
             if chosen == declined_runtime:
@@ -218,8 +223,11 @@ def choose_runtime(kind, record, target, env, claude_gate="open", declined_runti
                 raise DeclinedRuntimeWithheld(
                     f"withheld by {declined_runtime} decline memory")
             chosen = _balanced(alternatives, target)
-    if kind == "merge" and chosen == "claude" and claude_gate == "closed" \
-            and "codex" in available:
+    # A closed Claude gate moves every unfixed Claude choice to Codex, until
+    # the gate reopens; a Codex decline wins, so the target waits on Claude
+    # instead of being offered to the provider that refused it.
+    if chosen == "claude" and claude_gate == "closed" and "codex" in available \
+            and not gate_fixed and declined_runtime != "codex":
         chosen = "codex"
     if chosen == declined_runtime:
         raise DeclinedRuntimeWithheld(f"withheld by {declined_runtime} decline memory")
