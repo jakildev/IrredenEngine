@@ -76,6 +76,10 @@ on:
       - '.github/workflows/header-checks.yml'
   workflow_dispatch:
 
+concurrency:
+  group: header-checks-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

@@ -72,6 +72,10 @@ on:
       - '.github/workflows/format-check.yml'
   workflow_dispatch:
 
+concurrency:
+  group: format-check-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

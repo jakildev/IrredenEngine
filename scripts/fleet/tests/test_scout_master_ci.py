@@ -1,14 +1,15 @@
 """Tests for the scout's master-CI watch: one standing alert per red workflow.
 
 `gh run list --limit 20` returns master's newest runs, newest first. The lane
-grades the first one that carries a reading: a `success` whose path filter
-skipped a job is stepped over, so a red run it superseded is still read. Only
-`failure` raises the alert and a `success` without skipped jobs clears it; a
-walk that reaches any other conclusion (the newest run is in flight for the
-first minutes after every push) leaves it as it was. A read that could not
-decide (non-zero exit, bad JSON, a jobs miss mid-walk, no workflows) is never a
-green: it writes nothing, clears nothing, and leaves the deadline marker
-unwritten so the next tick retries and `_spawn_failed` escalates a persistent miss.
+grades the first one that carries a reading: a cancelled run or a `success`
+whose path filter skipped a job is stepped over, so a red run it superseded is
+still read. Only `failure` raises the alert and a `success` without skipped
+jobs clears it; a walk that reaches any other conclusion (the newest run is in
+flight for the first minutes after every push) leaves it as it was. A read that
+could not decide (non-zero exit, bad JSON, a jobs miss mid-walk, no workflows)
+is never a green: it writes nothing, clears nothing, and leaves the deadline
+marker unwritten so the next tick retries and `_spawn_failed` escalates a
+persistent miss.
 
 The tick harness and the `fleet_github.run` seam are shared with
 test_scout_degraded_fetch; every mocked miss raises rather than reaching `gh`.
@@ -177,8 +178,8 @@ class TestAlertLifecycle(_MasterCiCase):
 
 
 class TestSkippedJobWalk(_MasterCiCase):
-    """A `success` whose path filter skipped a job carries no reading: the
-    lane grades the newest master run behind it that does."""
+    """Transparent runs carry no reading; the lane grades the newest master
+    run behind them that does."""
 
     def tracker_grades(self):
         return [(c.args[3], c.args[1]["databaseId"]) for c in self.tracker.call_args_list]
@@ -196,6 +197,34 @@ class TestSkippedJobWalk(_MasterCiCase):
         alert = self.alert_path("ci.yml").read_text()
         self.assertIn("run=7\n", alert)
         self.assertIn("url=https://example.invalid/runs/7\n", alert)
+
+    def test_cancelled_runs_between_a_skipped_head_and_red_are_transparent(self):
+        gh = self.tick({
+            "ci.yml": [
+                _run("success", run_id=10),
+                _run("cancelled", run_id=9),
+                _run("cancelled", run_id=8),
+                _run("failure", run_id=7),
+            ],
+            "jobs": {10: SKIPPED},
+        })
+        self.assertEqual(self.tracker_grades(), [("red", 7)])
+        self.assertIn("run=7\n", self.alert_path("ci.yml").read_text())
+        api_run_ids = [
+            int(args[-1].split("/actions/runs/")[1].split("/")[0])
+            for args in gh.calls if args[0] == "api"
+        ]
+        self.assertEqual(api_run_ids, [10, 7])
+
+    def test_cancelled_runs_never_clear_a_standing_alert(self):
+        before = self.standing_red()
+        gh = self.tick({"ci.yml": [
+            _run("cancelled", run_id=9),
+            _run("cancelled", run_id=8),
+        ]})
+        self.assertEqual(self.tracker_grades(), [])
+        self.assertEqual(self.alert_path("ci.yml").read_text(), before)
+        self.assertFalse(any(args[0] == "api" for args in gh.calls))
 
     def test_a_standing_red_alert_behind_a_skipped_job_green_is_kept(self):
         self.standing_red()

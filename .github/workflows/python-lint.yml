@@ -45,6 +45,10 @@ on:
       - '.github/workflows/python-lint.yml'
   workflow_dispatch:
 
+concurrency:
+  group: python-lint-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
