@@ -272,4 +272,13 @@ class Parser {
 
 } // namespace IRArgs
 
+namespace IREngine {
+
+inline IRArgs::Parser &args() {
+    static IRArgs::Parser parser;
+    return parser;
+}
+
+} // namespace IREngine
+
 #endif /* IR_ARGS_H */
