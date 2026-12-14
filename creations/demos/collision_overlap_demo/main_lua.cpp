@@ -14,6 +14,9 @@
 // A profile run prints `RESPONSE_STRESS bodies=<b> solids=<s> resting=<n>` on
 // its final render frame in the stress scene; the per-system rows land in
 // save_files/profile_report.txt.
+//
+// `--scale-stress` runs `scale_stress.lua`: the collider scaling scene of
+// scale_stress.cpp, read by scripts/perf/collider_controls.py.
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_video.hpp>
@@ -42,6 +45,8 @@
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
+
+#include "scale_stress.hpp"
 
 #include <cstdio>
 
@@ -174,6 +179,13 @@ void registerLuaBindings() {
             spawnStressBodies();
         };
 
+        sol::table scaleStress = script.lua().create_table();
+        scaleStress["spawn"] = &ScaleStress::spawn;
+        scaleStress["responseMode"] = &ScaleStress::responseMode;
+        scaleStress["startSystem"] = &ScaleStress::startSystem;
+        scaleStress["summarySystem"] = &ScaleStress::summarySystem;
+        script.lua()["IRScaleStress"] = scaleStress;
+
         // Prefab systems main.lua composes via IRSystem.systemId(SystemName.X).
         // Registering DISPATCH_LUA_OVERLAP creates the C_OverlapContactBatch
         // singleton, which is what switches pair emission on in the producer.
@@ -198,12 +210,17 @@ int main(int argc, char **argv) {
 
     int autoWarmupFrames = 0;
     registerArgs();
+    ScaleStress::registerArgs();
     registerLuaBindings();
     IREngine::init(argc, argv, "config.lua");
     const IRArgs::Parser &args = IREngine::args();
     autoWarmupFrames = args.autoScreenshotWarmupFrames();
     g_responseStress = args.getFlag("--response-stress");
-    IREngine::runScript(g_responseStress ? "response_stress.lua" : "main.lua");
+    IREngine::runScript(
+        ScaleStress::requested() ? "scale_stress.lua"
+        : g_responseStress       ? "response_stress.lua"
+                                 : "main.lua"
+    );
 
     const int autoProfileFrames = args.autoProfileFrames();
     if (g_responseStress && autoProfileFrames > 0) {

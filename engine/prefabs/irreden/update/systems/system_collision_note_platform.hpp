@@ -14,6 +14,7 @@
 #include <irreden/update/components/component_velocity_3d.hpp>
 
 #include <algorithm>
+#include <cstdint>
 
 using namespace IRComponents;
 using namespace IRMath;
@@ -153,13 +154,24 @@ inline vec3 contactNormal(int axis, int sign) {
 // velocity are static here, and a collider's first tick is not swept. A
 // velocity-bearing collider moved by a direct write (a teleport) is swept
 // along the jump.
+//
+// `rows_` and `pairs_` count one dispatch's work, read after it through
+// getSystemParams (docs/design/collision-broad-phase.md, "The measurement
+// slice"). `rows_` is each collider row walked as the near side of the scan;
+// endTick revisits only those rows. `pairs_` is each far row the scan visits
+// for a near row, including those the lower-id rule then drops: L(L-1) for L
+// colliders.
 template <> struct System<COLLISION_NOTE_PLATFORM> {
     C_ContactBuffer *buffer_ = nullptr;
+    std::uint64_t rows_ = 0;
+    std::uint64_t pairs_ = 0;
 
     void beginTick() {
         buffer_ = &IREntity::singleton<C_ContactBuffer>();
         buffer_->records_.clear();
         ++buffer_->tick_;
+        rows_ = 0;
+        pairs_ = 0;
     }
 
     void tick(
@@ -180,6 +192,12 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         );
         const IREntity::ComponentId velocityType = IREntity::getComponentType<C_Velocity3D>();
         const bool selfHasVelocity = selfArchetype.contains(velocityType);
+        std::uint64_t colliderRows = 0;
+        for (const auto *otherNode : allColliderNodes) {
+            colliderRows += static_cast<std::uint64_t>(otherNode->length_);
+        }
+        rows_ += entities.size();
+        pairs_ += entities.size() * (colliderRows - 1u);
 
         for (int i = 0; i < static_cast<int>(entities.size()); ++i) {
             IR_PROFILE_BLOCK("CollisionBlockScan", IR_PROFILER_COLOR_UPDATE);

@@ -251,21 +251,37 @@ inline void resolveCollisionBody(
 // Place after VELOCITY_3D and PROPAGATE_TRANSFORM (and after
 // COLLISION_NOTE_PLATFORM when registered), with no C_Velocity3D writer in
 // between: the sweep start is recovered from this tick's velocity.
+//
+// `rows_` and `pairs_` count one dispatch's work, read after it through
+// getSystemParams (docs/design/collision-broad-phase.md, "The measurement
+// slice"). `rows_` is each row beginTick reads for the solid snapshot plus
+// each body; `pairs_` is each solid a solid body is tested against.
 template <> struct System<COLLISION_RESPONSE> {
     static constexpr Concurrency kConcurrency = Concurrency::PARALLEL_FOR;
 
+    // One executor's counts, padded to its own cache line.
+    struct alignas(64) WorkerCounts {
+        std::uint64_t rows_ = 0;
+        std::uint64_t pairs_ = 0;
+    };
+
     float contactTolUlps_ = kCollisionContactTolUlps;
     float deltaTime_ = 0.0f;
+    std::uint64_t rows_ = 0;
+    std::uint64_t pairs_ = 0;
     std::vector<detail::CollisionSolid> solids_;
     // Candidate scratch per executor, indexed by IRJob::workerId() (0 = main
     // thread). A body's candidates are a subset of solids_, so beginTick
     // reserving solids_.size() in every slot keeps the tick allocation-free.
     std::vector<std::vector<detail::CollisionCandidate>> candidatesByWorker_;
+    std::vector<WorkerCounts> countsByWorker_;
 
     void beginTick() {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
         deltaTime_ = static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
         solids_.clear();
+        rows_ = 0;
+        pairs_ = 0;
         const auto nodes = IREntity::queryArchetypeNodesSimple(
             IREntity::getArchetype<C_WorldTransform, C_ColliderIso3DAABB, C_CollisionLayer>(),
             IREntity::getArchetype<C_CollisionResponse>()
@@ -274,6 +290,7 @@ template <> struct System<COLLISION_RESPONSE> {
             const auto &transforms = IREntity::getComponentData<C_WorldTransform>(node);
             const auto &colliders = IREntity::getComponentData<C_ColliderIso3DAABB>(node);
             const auto &layers = IREntity::getComponentData<C_CollisionLayer>(node);
+            rows_ += static_cast<std::uint64_t>(node->length_);
             for (int i = 0; i < node->length_; ++i) {
                 if (!layers[i].isSolid_) {
                     continue;
@@ -294,6 +311,12 @@ template <> struct System<COLLISION_RESPONSE> {
         for (std::vector<detail::CollisionCandidate> &candidates : candidatesByWorker_) {
             candidates.reserve(solids_.size());
         }
+        if (countsByWorker_.size() < slots) {
+            countsByWorker_.resize(slots);
+        }
+        for (WorkerCounts &counts : countsByWorker_) {
+            counts = WorkerCounts{};
+        }
     }
 
     void tick(
@@ -304,8 +327,11 @@ template <> struct System<COLLISION_RESPONSE> {
         const C_CollisionLayer &layer,
         C_CollisionResponse &response
     ) {
-        std::vector<detail::CollisionCandidate> &candidates =
-            candidatesByWorker_[static_cast<std::size_t>(IRJob::workerId())];
+        const auto worker = static_cast<std::size_t>(IRJob::workerId());
+        std::vector<detail::CollisionCandidate> &candidates = candidatesByWorker_[worker];
+        WorkerCounts &counts = countsByWorker_[worker];
+        ++counts.rows_;
+        counts.pairs_ += layer.isSolid_ ? solids_.size() : 0u;
         const vec3 integrated = worldTransform.translation_;
         detail::resolveCollisionBody(
             worldTransform.translation_,
@@ -319,6 +345,13 @@ template <> struct System<COLLISION_RESPONSE> {
             candidates
         );
         localTransform.translation_ += worldTransform.translation_ - integrated;
+    }
+
+    void endTick() {
+        for (const WorkerCounts &counts : countsByWorker_) {
+            rows_ += counts.rows_;
+            pairs_ += counts.pairs_;
+        }
     }
 
     std::size_t solidCount() const {
