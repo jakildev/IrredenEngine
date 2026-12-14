@@ -5,6 +5,9 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader.hpp>
+#include <irreden/render/shader_names.hpp>
+#include <irreden/render/vao.hpp>
 #include <irreden/ir_system.hpp>
 
 #include <irreden/render/components/component_post_effects_state.hpp>

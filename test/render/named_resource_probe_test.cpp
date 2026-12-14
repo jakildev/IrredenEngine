@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader.hpp>
 
 #include <stdexcept>
 

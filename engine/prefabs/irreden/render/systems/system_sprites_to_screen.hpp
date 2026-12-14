@@ -4,6 +4,9 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader.hpp>
+#include <irreden/render/shader_names.hpp>
+#include <irreden/render/vao.hpp>
 
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/render/camera.hpp>

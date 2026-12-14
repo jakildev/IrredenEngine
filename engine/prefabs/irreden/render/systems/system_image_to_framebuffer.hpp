@@ -21,6 +21,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/vao.hpp>
 #include <irreden/ir_system.hpp>
 
 #include <irreden/common/components/component_name.hpp>

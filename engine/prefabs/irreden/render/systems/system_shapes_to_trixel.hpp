@@ -2,6 +2,8 @@
 #define SYSTEM_SHAPES_TO_TRIXEL_H
 
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader.hpp>
+#include <irreden/render/shader_names.hpp>
 #include <irreden/render/canvas_coverage.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>

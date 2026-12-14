@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
 namespace IRPrefab::OcclusionCull::detail {

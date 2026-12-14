@@ -2,6 +2,8 @@
 #define SYSTEM_LIGHTING_TO_TRIXEL_H
 
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader.hpp>
+#include <irreden/render/shader_names.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_platform.hpp>

@@ -2,6 +2,7 @@
 #define ENTITY_SPRITE_SHEET_H
 
 #include <irreden/ir_render.hpp>
+#include <irreden/render/image_data.hpp>
 #include <irreden/ir_utility.hpp>
 #include <irreden/render/texture.hpp>
 #include <irreden/ir_asset.hpp>

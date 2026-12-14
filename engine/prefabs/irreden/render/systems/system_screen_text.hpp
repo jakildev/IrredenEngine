@@ -2,6 +2,9 @@
 #define SYSTEM_SCREEN_TEXT_H
 
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader_names.hpp>
+#include <irreden/render/shapes_2d.hpp>
+#include <irreden/render/vao.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/gpu_stage_timing_observer.hpp>
