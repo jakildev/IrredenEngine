@@ -39,6 +39,7 @@ on:
       - Format Check
       - GLSL Front End
       - Header Checks
+      - Include Layering
       - Instruction Refs
       - Instruction Size
       - No Plan Files
