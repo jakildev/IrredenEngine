@@ -186,6 +186,7 @@ FontGlyph *rasterizeGlyph(FontStrike &strike, char32_t codepoint) {
     }
     const int value = static_cast<int>(codepoint);
     if (stbtt_FindGlyphIndex(&info, value) == 0) {
+        strike.absentCodepoints_.insert(codepoint);
         return nullptr;
     }
 
@@ -238,6 +239,9 @@ FontGlyph *FontStrike::glyph(char32_t codepoint) {
     const auto found = glyphMap_.find(codepoint);
     if (found != glyphMap_.end()) {
         return &glyphs_[found->second];
+    }
+    if (absentCodepoints_.contains(codepoint)) {
+        return nullptr;
     }
     return rasterizeGlyph(*this, codepoint);
 }
