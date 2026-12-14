@@ -108,7 +108,6 @@ enum SystemEvent {
     X(CONTACT_TRIGGER_GLOW)                                                                        \
     X(VELOCITY_DRAG)                                                                               \
     X(MIDI_DELAY_PROCESS)                                                                          \
-    X(PLANT_GROW)                                                                                  \
     X(PROPAGATE_TRANSFORM)                                                                         \
     X(AUTO_SPIN_LOCAL_TRANSFORM)                                                                   \
     X(ANGULAR_VELOCITY_DAMPED)                                                                     \
@@ -141,8 +140,6 @@ enum SystemEvent {
     /* region and re-creates them on re-entry, under a live-canvas budget. */                      \
     /* First in UPDATE, so the transform chain sees the frame's switches. */                       \
     X(CANVAS_RESIDENCY)                                                                            \
-    X(VOXEL_SET_RESHAPER)                                                                          \
-    X(VOXEL_POOL)                                                                                  \
     X(LIFETIME)                                                                                    \
     X(VIDEO_ENCODER)                                                                               \
     X(MIDI_SEQUENCE_OUT)                                                                           \
@@ -180,8 +177,6 @@ enum SystemEvent {
     X(MODIFIER_RESOLVE_EXEMPT)                                                                     \
     X(MODIFIER_RESOLVE_LAMBDA)                                                                     \
     /* Render systems */                                                                           \
-    X(RENDERING_SCREEN_VIEW)                                                                       \
-    X(RENDERING_TILE_SELECTOR)                                                                     \
     X(RESOLVE_SUN_DIRECTION)                                                                       \
     /* Complete voxel→trixel rasterization for every voxel-pool canvas: */                         \
     /* compact, stage-1, and stage-2 dispatches run in one per-canvas tick. */                     \
@@ -189,9 +184,7 @@ enum SystemEvent {
     /* shared voxel SSBOs across multi-canvas scenes — see system_voxel_to_trixel.hpp.) */         \
     X(VOXEL_TO_TRIXEL_STAGE_1)                                                                     \
     X(TRIXEL_TO_TRIXEL)                                                                            \
-    X(TRIXEL_TO_FRAMEBUFFER_FRAME_DATA)                                                            \
     X(TRIXEL_TO_FRAMEBUFFER)                                                                       \
-    X(GUI_TEXT_RENDER)                                                                             \
     X(TEXT_TO_TRIXEL)                                                                              \
     /* Flushes the frame's queued canvas draws (`IRPrefab::CanvasDraw`: text, */                   \
     /* voxel text, rectangles at a chosen composite depth on any named canvas) */                  \
