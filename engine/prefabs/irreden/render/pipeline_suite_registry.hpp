@@ -59,6 +59,7 @@ inline constexpr StageRow kWorldRender[] = {
 inline constexpr StageRow kPresent[] = {
     {IRSystem::TRIXEL_TO_FRAMEBUFFER, true},
     {IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER, false},
+    {IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER, false},
     {IRSystem::DEBUG_OVERLAY, false},
     {IRSystem::FRAMEBUFFER_TO_SCREEN, true},
     {IRSystem::SPRITE_TO_SCREEN, false},

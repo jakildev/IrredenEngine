@@ -228,6 +228,10 @@ class WorldConfig {
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(12)
         );
         m_config.addEntry(
+            "gui_text_scale",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(0)
+        );
+        m_config.addEntry(
             "gpu_stage_timing",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)
         );

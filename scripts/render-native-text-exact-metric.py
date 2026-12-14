@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compare the native-text fixture with the committed BDF coverage, without tolerance."""
+"""Compare the native-text fixture with the committed BDF coverage, without tolerance.
+
+At a text scale above 1 each run is the strike the selection rule picks for
+its device size, every pixel replicated by the strike's whole factor."""
 
 from __future__ import annotations
 
@@ -10,16 +13,32 @@ from pathlib import Path
 import render_metric_util as util
 
 FONT_ROOT = Path(__file__).resolve().parents[1] / "engine/data/fonts/irreden_mono"
+# Irreden Mono's regular strikes by pixel size.
+STRIKES = {11: "6x11", 12: "6x12", 16: "8x16", 20: "10x20", 24: "12x24", 36: "18x36",
+           48: "24x48"}
 SAMPLE = "Agjp 0159 ->"
+HIDDEN = "HIDDEN BEFORE"
 LATER = "After gj 09"
 WHITE = (255, 255, 255)
 GREEN = (20, 255, 80)
 
 
-def bdf_ink(path: Path, text: str) -> set[tuple[int, int]]:
-    """Rasterize BBX/bearing/advance independently of the engine's loader."""
+def select_strike(target: int) -> tuple[int, int]:
+    """The strike S and whole factor k with S * k <= target that maximize the
+    product, then S: an independent statement of the engine's selection rule."""
+    fits = [(size * (target // size), size) for size in STRIKES if size <= target]
+    if not fits:
+        raise ValueError(f"no Irreden Mono strike at or below {target} px")
+    _, size = max(fits)
+    return size, target // size
+
+
+def bdf_run(path: Path, text: str, factor: int):
+    """Rasterize BBX/bearing/advance independently of the engine's loader, each
+    pixel replicated by `factor`. Returns the ink and the run's bounds (the
+    advance box by the line height, united with the ink)."""
     glyphs = {}
-    ascent = 0
+    ascent = descent = 0
     lines = iter(path.read_text().splitlines())
     for line in lines:
         words = line.split()
@@ -27,6 +46,8 @@ def bdf_ink(path: Path, text: str) -> set[tuple[int, int]]:
             continue
         if words[0] == "FONT_ASCENT":
             ascent = int(words[1])
+        elif words[0] == "FONT_DESCENT":
+            descent = int(words[1])
         elif words[0] == "STARTCHAR":
             codepoint = advance = 0
             width = height = x_offset = y_offset = 0
@@ -48,42 +69,60 @@ def bdf_ink(path: Path, text: str) -> set[tuple[int, int]]:
                 elif values[0] == "ENDCHAR":
                     break
     pen = 0
-    result = set()
+    unit = set()
     for char in text:
         advance, ink = glyphs[ord(char)]
-        result.update((pen + x, y) for x, y in ink)
+        unit.update((pen + x, y) for x, y in ink)
         pen += advance
-    if not result:
+    if not unit:
         raise ValueError("BDF fixture has no ink")
-    return result
+    result = {(x * factor + i, y * factor + j)
+              for x, y in unit for j in range(factor) for i in range(factor)}
+    left = min(0, min(x for x, _ in result))
+    top = min(0, min(y for _, y in result))
+    right = max(pen * factor, max(x for x, _ in result) + 1)
+    bottom = max((ascent + descent) * factor, max(y for _, y in result) + 1)
+    return result, (right - left, bottom - top)
 
 
-def fixture(width: int, height: int) -> dict:
-    # The fixture uses the default 1280x720 game resolution and GUI scale 1.
+def run_at(text: str, size: int, text_scale: int):
+    strike, factor = select_strike(size * text_scale)
+    return bdf_run(FONT_ROOT / f"irreden_mono_{STRIKES[strike]}.bdf", text, factor)
+
+
+def fixture(width: int, height: int, text_scale: int = 1) -> dict:
+    # The fixture uses the default 1280x720 game resolution and GUI scale 1:
+    # a GUI texel is 2x1 game pixels.
     scale_x, scale_y = width / 1280, height / 720
     if scale_x != scale_y or scale_x not in (1, 2, 3):
         raise ValueError("native-text fixture requires a 1280x720 window at integer content scale")
+    texel_x, texel_y = 2 * scale_x, scale_y
 
     def origin(x, y):
-        return (math.floor(width / 2 + x * 2 * scale_x + .5),
-                math.floor(height / 2 + y * scale_y + .5))
+        return (math.floor(width / 2 + x * texel_x + .5),
+                math.floor(height / 2 + y * texel_y + .5))
 
     blocks = {}
-    for size, y, filename in ((12, -80, "6x12"), (24, -40, "12x24")):
+    for size, y in ((12, -80), (24, -40)):
         ox, oy = origin(-80, y)
-        ink = bdf_ink(FONT_ROOT / f"irreden_mono_{filename}.bdf", SAMPLE)
+        ink, _ = run_at(SAMPLE, size, text_scale)
         blocks[str(size)] = {"ink": {(ox + x, oy + y) for x, y in ink},
-                             "rect": (ox - 2, oy - 2, 12 * len(SAMPLE) + 4, size + 4)}
+                             "rect": (ox - 2, oy - 2, 12 * len(SAMPLE) * text_scale + 4,
+                                      size * text_scale + 4)}
     ox, oy = origin(-79, 41)
-    later = {(ox + x, oy + y)
-             for x, y in bdf_ink(FONT_ROOT / "irreden_mono_6x12.bdf", LATER)}
+    later = {(ox + x, oy + y) for x, y in run_at(LATER, 12, text_scale)[0]}
+    # The cover keeps a 2-texel margin round the hidden run, and is never
+    # smaller than 100x30 texels.
+    _, (hidden_w, hidden_h) = run_at(HIDDEN, 24, text_scale)
+    cover_w = max(100, math.ceil(hidden_w / texel_x) + 4)
+    cover_h = max(30, math.ceil(hidden_h / texel_y) + 4)
     left, top = origin(-82, 38)
-    right, bottom = origin(18, 68)
+    right, bottom = origin(-82 + cover_w, 38 + cover_h)
     return {"blocks": blocks, "later": later, "cover": (left, top, right - left, bottom - top)}
 
 
-def score(width: int, height: int, bpp: int, pixels: bytes) -> dict:
-    expected = fixture(width, height)
+def score(width: int, height: int, bpp: int, pixels: bytes, text_scale: int = 1) -> dict:
+    expected = fixture(width, height, text_scale)
 
     def rgb(point):
         x, y = point
@@ -123,8 +162,11 @@ def main() -> int:
     parser.add_argument("image")
     parser.add_argument("--max-errors", type=int, choices=[0], default=0,
                         help="Exact equality requires zero pixel errors")
+    parser.add_argument("--text-scale", type=int, choices=[1, 2, 3, 4], default=1,
+                        help="The --text-scale the sample was captured at")
     args = parser.parse_args()
-    return util.run_sweep_metric(lambda: score(*util.read_png(args.image)))
+    return util.run_sweep_metric(
+        lambda: score(*util.read_png(args.image), text_scale=args.text_scale))
 
 
 if __name__ == "__main__":

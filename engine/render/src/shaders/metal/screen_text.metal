@@ -19,6 +19,10 @@ struct ScreenTextFrameData {
     float2 texelScreenPx;
     int sampleLayout;
     uint firstInstance;
+    int framebufferTarget;
+    int padding0;
+    int padding1;
+    int padding2;
 };
 struct VertexIn {
     float2 position [[attribute(0)]];
@@ -45,8 +49,11 @@ vertex VertexOut v_screen_text(
         (instance.color >> 16u) & 255u, instance.color >> 24u) / 255.0f;
     out.kind = instance.kind;
     // The shared quad convention uses bottom-up clip coordinates before the Metal adapter.
+    // The main framebuffer's rows run up the screen, so a draw into it keeps them.
     out.position = float4(out.pixelPosition / frame.viewport * 2.0f - 1.0f, 0.0f, 1.0f);
-    out.position.y = -out.position.y;
+    if (frame.framebufferTarget == 0) {
+        out.position.y = -out.position.y;
+    }
     return out;
 }
 

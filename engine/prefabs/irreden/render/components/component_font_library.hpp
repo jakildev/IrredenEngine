@@ -51,6 +51,8 @@ struct C_FontLibrary {
     std::array<FaceRequest, kMaxFaceRequests> faceRequests_{};
     std::size_t faceRequestCount_ = 0;
     IRRender::FontId builtinFont_ = IRRender::kInvalidFontId;
+    // The user's text scale; 0 follows the display's content scale.
+    int textScaleSetting_ = 0;
     std::uint32_t nextStrikeId_ = 1;
     std::uint64_t queueSerial_ = 1;
 

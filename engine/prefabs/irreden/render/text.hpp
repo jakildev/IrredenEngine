@@ -286,6 +286,70 @@ inline void resetScreenQueue(
     queue.runBounds_.reserve(IRMath::max(kScreenTextMinRuns, queue.peakRuns_ * 2));
 }
 
+// The text scale a frame draws at: `setting` when above 0, else the display's
+// content scale rounded to a whole number, at least 1.
+constexpr int resolveTextScale(int setting, float contentScale) {
+    return setting > 0 ? setting : IRMath::max(1, IRMath::roundHalfUp(contentScale));
+}
+
+// The user's text scale, 0 to follow the display (the `gui_text_scale` config
+// key). Takes effect at the next frame boundary.
+inline void setTextScale(int scale) {
+    IR_ASSERT(scale >= 0, "setTextScale needs 0 (follow the display) or a positive scale");
+    library().textScaleSetting_ = IRMath::max(0, scale);
+}
+
+inline int textScaleSetting() {
+    const auto *fonts = IREntity::singletonOrNull<IRComponents::C_FontLibrary>();
+    return fonts == nullptr ? 0 : fonts->textScaleSetting_;
+}
+
+// Framebuffer pixels per window point; 1 with no window.
+inline float displayContentScale() {
+    if (IRRender::g_renderManager == nullptr) {
+        return 1.0f;
+    }
+    const IRMath::vec2 scale = IRRender::windowPointsToFramebufferPx(IRMath::vec2(1.0f));
+    return IRMath::max(scale.x, scale.y);
+}
+
+// Latches this frame's native text route, text scale and texel geometry at the
+// frame boundary, before any text is queued (TEXT_TO_TRIXEL's `beginTick`).
+// The GUI canvas's composite picks the route. On screen, SCREEN_TEXT draws in
+// device pixels at the text scale. Through the main framebuffer of
+// `framebufferPx` pixels, SCREEN_TEXT_TO_FRAMEBUFFER draws in its pixels at
+// scale 1. Native text is off while the route's pass is not registered.
+inline void latchRoute(
+    IRComponents::C_ScreenTextQueue &queue,
+    const IRComponents::C_FontLibrary *fonts,
+    IRMath::ivec2 canvasSize,
+    IRMath::vec2 framebufferPx
+) {
+    const bool onScreen = IRPrefab::GuiCanvas::compositesOnScreen();
+    const IRMath::vec2 texels = IRMath::vec2(IRMath::max(canvasSize, IRMath::ivec2(1)));
+    queue.canvasSize_ = canvasSize;
+    queue.drawsToFramebuffer_ = !onScreen;
+    queue.nativeEnabled_ =
+        IRSystem::findSystem(
+            onScreen ? IRSystem::SCREEN_TEXT : IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER
+        ) != IRSystem::kNullSystemId;
+    if (!onScreen) {
+        queue.canvasOriginPx_ = IRMath::vec2(0.0f);
+        queue.texelScreenPx_ = framebufferPx / texels;
+        queue.textScale_ = 1;
+        return;
+    }
+    const bool window = IRRender::g_renderManager != nullptr;
+    const IRMath::vec2 quadPixels =
+        framebufferPx *
+        (window ? IRMath::vec2(IRRender::getOutputScaleFactor()) : IRMath::vec2(1.0f));
+    const IRMath::vec2 viewport = window ? IRMath::vec2(IRRender::getViewport()) : quadPixels;
+    queue.canvasOriginPx_ = (viewport - quadPixels) * 0.5f;
+    queue.texelScreenPx_ = quadPixels / texels;
+    queue.textScale_ =
+        resolveTextScale(fonts == nullptr ? 0 : fonts->textScaleSetting_, displayContentScale());
+}
+
 namespace detail {
 
 // Appends within the reserved capacity only; an instance past it is dropped
@@ -337,80 +401,91 @@ inline void makeStrikeResident(
     fonts.residentGlyphCounts_[strikeId] = strike.glyphs_.size();
 }
 
-inline IRRender::FontStrike *fallbackStrike(
+// The strike a run at `targetPx` device pixels draws `font` from, and the whole
+// factor it is drawn at. A family with an outline source uses its strike of
+// exactly `targetPx` (listed, else rasterized) at factor 1. A bitmap-only
+// family uses the strike S and factor k of `weight` with
+// `S.pixelSize_ * k <= targetPx` that maximize the product, then S. Null when
+// no strike fits.
+inline NativeFace::Strike selectStrike(
     IRComponents::C_FontLibrary &fonts,
     IRRender::FontId font,
-    int pixelSize,
+    int targetPx,
     IRRender::FontWeight weight
 ) {
     if (font == IRRender::kInvalidFontId || font > fonts.families_.size()) {
-        return nullptr;
+        return {};
     }
-    if (IRRender::FontStrike *exact = strike(fonts, font, pixelSize, weight); exact != nullptr) {
-        return exact;
+    IRRender::FontFamily &family = fonts.families_[font - 1];
+    if (family.outline_ != nullptr) {
+        IRRender::FontStrike *exact = strike(fonts, font, targetPx, weight);
+        return exact == nullptr ? NativeFace::Strike{}
+                                : NativeFace::Strike{exact, exact->atlasId_, 1};
     }
     IRRender::FontStrike *selected = nullptr;
-    for (IRRender::FontStrike &candidate : fonts.families_[font - 1].strikes_) {
-        if (candidate.weight_ == weight && candidate.pixelSize_ <= pixelSize &&
-            (selected == nullptr || candidate.pixelSize_ > selected->pixelSize_)) {
+    int selectedFactor = 0;
+    for (IRRender::FontStrike &candidate : family.strikes_) {
+        if (candidate.weight_ != weight || candidate.pixelSize_ <= 0 ||
+            candidate.pixelSize_ > targetPx) {
+            continue;
+        }
+        const int factor = targetPx / candidate.pixelSize_;
+        const int product = candidate.pixelSize_ * factor;
+        const int best = selected == nullptr ? 0 : selected->pixelSize_ * selectedFactor;
+        if (product > best || (product == best && candidate.pixelSize_ > selected->pixelSize_)) {
             selected = &candidate;
+            selectedFactor = factor;
         }
     }
-    if (selected != nullptr && selected->atlasId_ == 0) {
+    if (selected == nullptr) {
+        return {};
+    }
+    if (selected->atlasId_ == 0) {
         selected->atlasId_ = fonts.nextStrikeId_++;
     }
-    return selected;
+    return {selected, selected->atlasId_, selectedFactor};
 }
 
+// `font`'s entry, then each fallback's in manifest order, every one selected
+// at `targetPx`; a strike already in the chain is not added again.
 inline void appendFallbackChain(
     IRComponents::C_FontLibrary &fonts,
     IRRender::FontId font,
-    int pixelSize,
+    int targetPx,
     IRRender::FontWeight weight,
-    bool exact,
     std::vector<NativeFace::Strike> &chain
 ) {
     if (font == IRRender::kInvalidFontId || font > fonts.families_.size()) {
         return;
     }
-    IRRender::FontStrike *selected = exact ? strike(fonts, font, pixelSize, weight)
-                                           : fallbackStrike(fonts, font, pixelSize, weight);
-    if (selected != nullptr) {
+    const NativeFace::Strike selected = selectStrike(fonts, font, targetPx, weight);
+    if (selected.strike_ != nullptr) {
         const auto present = std::find_if(chain.begin(), chain.end(), [&](const auto &entry) {
-            return entry.strikeId_ == selected->atlasId_;
+            return entry.strikeId_ == selected.strikeId_;
         });
         if (present == chain.end()) {
-            selected->missingGlyph();
-            chain.push_back({selected, selected->atlasId_});
+            selected.strike_->missingGlyph();
+            chain.push_back(selected);
         }
     }
     for (IRRender::FontId fallback : fonts.families_[font - 1].fallbackFonts_) {
-        appendFallbackChain(fonts, fallback, pixelSize, weight, false, chain);
+        appendFallbackChain(fonts, fallback, targetPx, weight, chain);
     }
 }
 
 inline ResolvedNativeGlyph resolveGlyph(const NativeFace &face, char32_t codepoint) {
-    for (const NativeFace::Strike &entry : face.chain_) {
-        if (IRRender::FontGlyph *glyph = entry.strike_->glyph(codepoint); glyph != nullptr) {
-            return {entry.strike_, glyph, entry.strikeId_};
-        }
-    }
-    if (face.chain_.empty()) {
-        return {};
-    }
-    const NativeFace::Strike &primary = face.chain_.front();
-    return {primary.strike_, &primary.strike_->missingGlyph(), primary.strikeId_};
+    return resolveNativeGlyph(face, codepoint);
 }
 
 inline ResolvedNativeGlyph resolveGlyph(
     IRComponents::C_FontLibrary &fonts,
     IRRender::FontId font,
-    int pixelSize,
+    int targetPx,
     IRRender::FontWeight weight,
     char32_t codepoint
 ) {
     NativeFace face;
-    appendFallbackChain(fonts, font, pixelSize, weight, true, face.chain_);
+    appendFallbackChain(fonts, font, targetPx, weight, face.chain_);
     return resolveGlyph(face, codepoint);
 }
 
@@ -430,14 +505,14 @@ inline void bindNative(
         detail::appendFallbackChain(
             *fonts,
             spec.font_,
-            spec.sizePx_,
+            spec.sizePx_ * queue->textScale_,
             IRRender::FontWeight::REGULAR,
-            true,
             spec.native_.chain_
         );
         if (!spec.native_.chain_.empty()) {
             spec.native_.strike_ = spec.native_.chain_.front().strike_;
             spec.native_.strikeId_ = spec.native_.chain_.front().strikeId_;
+            spec.native_.factor_ = spec.native_.chain_.front().factor_;
             for (const NativeFace::Strike &entry : spec.native_.chain_) {
                 detail::makeStrikeResident(*fonts, *entry.strike_, entry.strikeId_);
             }
@@ -653,7 +728,6 @@ inline bool queueResolved(
     }
     auto &queue = *spec.native_.queue_;
     auto &fonts = *spec.native_.fonts_;
-    auto &strike = *spec.native_.strike_;
     for (std::size_t index = 0; index < text.size();) {
         const char32_t codepoint = IRRender::decodeUtf8(text, index);
         if (codepoint == U'\n') {
@@ -670,7 +744,8 @@ inline bool queueResolved(
     const GuiRect runBounds =
         layoutNativeText(
             text,
-            strike,
+            *spec.native_.strike_,
+            spec.native_.factor_,
             nativeWrapPx(spec),
             [&](char32_t codepoint) { return resolveGlyph(spec.native_, codepoint); },
             [&](const ResolvedNativeGlyph &resolved, auto pos, std::size_t byte) {
@@ -689,12 +764,12 @@ inline bool queueResolved(
                 appendInstance(
                     queue,
                     {pos,
-                     {glyph.width_, glyph.height_},
+                     IRMath::ivec2(glyph.width_, glyph.height_) * resolved.factor_,
                      {region->x_, region->y_},
                      {region->width_, region->height_},
                      highlighted ? highlightPacked : packed,
                      IRComponents::ScreenTextKind::GLYPH,
-                     1,
+                     static_cast<std::uint32_t>(resolved.factor_),
                      static_cast<std::uint32_t>(region->page_)}
                 );
             }
@@ -737,8 +812,8 @@ inline bool queueNative(
 inline void warnFallback(bool &warned) {
     if (!warned) {
         IRE_LOG_WARN(
-            "Native text unavailable: using lattice LARGE (requires SCREEN_TEXT, screen GUI "
-            "composite and an exact font strike)"
+            "Native text unavailable: using lattice LARGE (requires the native text pass for "
+            "the GUI route and a font strike at or below the requested size)"
         );
         warned = true;
     }

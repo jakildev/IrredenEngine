@@ -15,10 +15,10 @@ spec.loader.exec_module(metric)
 
 
 class NativeTextExactMetricTest(unittest.TestCase):
-    def image(self, scale=1, shift=0):
+    def image(self, scale=1, shift=0, text_scale=1):
         width, height = 1280 * scale, 720 * scale
         data = bytearray(width * height * 3)
-        fixture = metric.fixture(width, height)
+        fixture = metric.fixture(width, height, text_scale)
 
         def paint(points, color):
             for x, y in points:
@@ -39,6 +39,38 @@ class NativeTextExactMetricTest(unittest.TestCase):
             self.assertGreater(result["12"]["expected_lit"], 0)
             self.assertGreater(result["24"]["expected_lit"], 0)
             self.assertGreater(result["cover"]["later_text_expected"], 0)
+
+    def test_selection_table_matches_the_engine_rule(self):
+        self.assertEqual(metric.select_strike(12), (12, 1))
+        self.assertEqual(metric.select_strike(24), (24, 1))
+        self.assertEqual(metric.select_strike(36), (36, 1))
+        self.assertEqual(metric.select_strike(32), (16, 2))
+        self.assertEqual(metric.select_strike(22), (11, 2))
+        self.assertEqual(metric.select_strike(72), (36, 2))
+        with self.assertRaises(ValueError):
+            metric.select_strike(10)
+
+    def test_exact_at_each_text_scale(self):
+        for text_scale in (1, 2, 3):
+            result = metric.score(*self.image(2, text_scale=text_scale), text_scale=text_scale)
+            self.assertTrue(result["pass"], (text_scale, result))
+
+    def test_scaled_ink_is_the_strike_replicated(self):
+        unit, _ = metric.run_at(metric.SAMPLE, 16, 1)
+        doubled, _ = metric.run_at(metric.SAMPLE, 16, 2)
+        self.assertEqual(len(doubled), 4 * len(unit))
+        self.assertTrue(all((2 * x, 2 * y) in doubled for x, y in unit))
+
+    def test_wrong_text_scale_fails(self):
+        result = metric.score(*self.image(2, text_scale=2), text_scale=3)
+        self.assertFalse(result["pass"])
+
+    def test_cover_grows_round_the_hidden_run_at_scale_three(self):
+        at_one = metric.fixture(2560, 1440, 1)["cover"]
+        at_three = metric.fixture(2560, 1440, 3)["cover"]
+        self.assertEqual(at_one[2:], (400, 60))
+        self.assertGreater(at_three[2], at_one[2])
+        self.assertGreater(at_three[3], at_one[3])
 
     def test_one_pixel_shift_fails(self):
         result = metric.score(*self.image(shift=1))

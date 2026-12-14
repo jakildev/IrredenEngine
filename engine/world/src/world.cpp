@@ -125,6 +125,18 @@ void applyGuiFontConfig(const std::string &fontName, int sizePx) {
     IRPrefab::Text::setDefault(font, sizePx);
 }
 
+// The `gui_text_scale` config key: 0 follows the display's content scale, a
+// positive value pins native text at that whole scale.
+void applyGuiTextScaleConfig(int scale) {
+    if (scale < 0) {
+        IRE_LOG_WARN("gui_text_scale must be 0 or above, not {}; following the display", scale);
+        return;
+    }
+    if (scale > 0) {
+        IRPrefab::Text::setTextScale(scale);
+    }
+}
+
 } // namespace
 
 World::World(
@@ -187,6 +199,7 @@ World::World(
         m_worldConfig["gui_font"].get_string(),
         m_worldConfig["gui_font_size"].get_integer()
     );
+    applyGuiTextScaleConfig(m_worldConfig["gui_text_scale"].get_integer());
     IRRender::setHoveredTrixelVisible(m_worldConfig["hovered_trixel_visible"].get_boolean());
     IRRender::device()->setMaxFramesInFlight(
         static_cast<uint32_t>(IRMath::max(m_worldConfig["max_frames_in_flight"].get_integer(), 0))

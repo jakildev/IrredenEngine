@@ -262,9 +262,14 @@ own instance type; the plan lists it as an open point.
 On Metal the pass binds its instance buffer through the glyph command slot the
 text system already owns, since indices 0 to 30 are taken.
 
-When `gui_pixelated` routes the GUI through the game framebuffer, native text
-is drawn in game pixels at the same stage as `IMAGE_TO_FRAMEBUFFER`. Until that
-lands, a native style falls back to the lattice font in that mode.
+When the GUI composites through the game framebuffer (`gui_pixelated`, or no
+`GUI_CANVAS_TO_SCREEN`), `SCREEN_TEXT_TO_FRAMEBUFFER` draws the same list into
+the main framebuffer in game pixels at text scale 1, after the framebuffer
+producers (`TRIXEL_TO_FRAMEBUFFER`, `IMAGE_TO_FRAMEBUFFER`) and before the
+framebuffer overlays, so the text upscales with the GUI. Covers sample the GUI
+canvas at the gather's texel footprint. `Text::latchRoute` picks the route,
+the text scale and the texel geometry once per frame, at the frame boundary;
+a route whose pass is not registered draws the lattice font.
 
 ### Units and scale
 
@@ -273,12 +278,29 @@ lands, a native style falls back to the lattice font in that mode.
 - A text run is measured and placed in device pixels and reported to layout as
   the texel rectangle that contains it. Centring is done in pixels, so a label
   no longer shifts by a texel to keep lattice parity.
-- A style names a font and a size in pixels at 1x. The device strike is that
-  size times the **text scale**, a whole number taken from the display's
-  content scale and a user setting. For a bitmap font the exact strike is used
-  when the font has one at the device size (Irreden Mono 12 at 2x is the 24
-  strike), otherwise the nearest smaller strike is replicated by a whole
-  factor. Outline fonts rasterize at the device size.
+- A style names a font and a size in pixels at 1x. The **text scale** is a
+  whole number: `gui_text_scale` (or the settings menu's `TEXT SCALE` row)
+  when it is above 0, else the display's content scale rounded, at least 1. It
+  is latched at a frame boundary, so layout and raster never disagree within a
+  frame. The pixelated route draws at scale 1.
+- **One device size per run:** `target = sizePx * textScale`. Every font in
+  the run's fallback chain is selected at that size.
+- **Selection.** A family with an outline source uses its strike at `target`
+  (a listed bitmap strike of exactly that size, else one rasterized at it) at
+  factor 1. A bitmap-only family uses the strike S and whole factor k of the
+  requested weight with `S * k <= target` that maximize the product, then S:
+  Irreden Mono 12 at scale 2 is the 24 strike, 16 at scale 2 is the 16 strike
+  replicated by 2. A family with no strike at or below `target` contributes no
+  entry.
+- **Chain order** is unchanged: the font's own entry, then each fallback's in
+  manifest order. A codepoint draws from the first entry that has it; one no
+  entry has draws the first entry's box.
+- **Geometry.** A glyph's bitmap, bearings and advance are multiplied by its
+  entry's factor. The run's ascent and line height are the first entry's,
+  times its factor, and a fallback glyph sits on that baseline by its own
+  scaled bearing. Measuring applies the same factors as drawing, and the atlas
+  holds each strike once at its own size: the factor exists only at draw
+  time.
 
 ### API shape
 

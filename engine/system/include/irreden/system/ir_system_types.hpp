@@ -206,6 +206,10 @@ enum SystemEvent {
     /* when there are no sprites) so the GUI sits above everything on screen. */                   \
     X(GUI_CANVAS_TO_SCREEN)                                                                        \
     X(SCREEN_TEXT)                                                                                 \
+    /* Native text into the main framebuffer when the GUI composites */                            \
+    /* through it: after TRIXEL_TO_FRAMEBUFFER and the other framebuffer */                        \
+    /* producers, before the framebuffer overlays. */                                              \
+    X(SCREEN_TEXT_TO_FRAMEBUFFER)                                                                  \
     X(DEBUG_OVERLAY)                                                                               \
     X(RENDERING_VELOCITY_2D_ISO)                                                                   \
     X(TEXTURE_SCROLL)                                                                              \

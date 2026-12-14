@@ -22,10 +22,13 @@ struct NativeTextLayout {
     GuiRect bounds_{};
 };
 
+// `factor_` is the whole number every device-pixel measure of the glyph is
+// multiplied by: its bitmap, bearings and advance.
 struct ResolvedNativeGlyph {
     IRRender::FontStrike *strike_ = nullptr;
     IRRender::FontGlyph *glyph_ = nullptr;
     std::uint32_t strikeId_ = 0;
+    int factor_ = 1;
 };
 
 // The glyph a codepoint draws with: its own, else '?', else none.
@@ -36,11 +39,14 @@ nativeGlyph(const IRRender::FontStrike &strike, char32_t codepoint) {
 }
 
 // Callback coordinates are device pixels relative to the run's top-left;
-// `byteIndex` is the glyph's first byte in `text`.
+// `byteIndex` is the glyph's first byte in `text`. The line metrics are
+// `strike`'s times `factor`; each glyph is drawn at its own resolved factor on
+// that baseline.
 template <typename Resolve, typename Emit>
 NativeTextLayout layoutNativeText(
     std::string_view text,
     const IRRender::FontStrike &strike,
+    int factor,
     int wrapPx,
     Resolve resolve,
     Emit emit
@@ -48,7 +54,8 @@ NativeTextLayout layoutNativeText(
     IRMath::ivec2 pen(0);
     int widest = 0;
     GuiRect ink{};
-    const int lineHeight = strike.ascent_ + strike.descent_;
+    const int ascent = strike.ascent_ * factor;
+    const int lineHeight = (strike.ascent_ + strike.descent_) * factor;
     for (std::size_t index = 0; index < text.size();) {
         const std::size_t byteIndex = index;
         const char32_t codepoint = IRRender::decodeUtf8(text, index);
@@ -63,16 +70,18 @@ NativeTextLayout layoutNativeText(
         if (glyph == nullptr || resolved.strike_ == nullptr) {
             continue;
         }
-        if (wrapPx > 0 && pen.x > 0 && pen.x + glyph->advance_ > wrapPx) {
+        const int k = resolved.factor_;
+        const int advance = glyph->advance_ * k;
+        if (wrapPx > 0 && pen.x > 0 && pen.x + advance > wrapPx) {
             widest = IRMath::max(widest, pen.x);
             pen.x = 0;
             pen.y += lineHeight;
         }
         const IRMath::ivec2 glyphPos =
-            pen + IRMath::ivec2(glyph->bearingX_, strike.ascent_ - glyph->bearingY_);
-        ink = boundingBox(ink, {glyphPos, {glyph->width_, glyph->height_}});
+            pen + IRMath::ivec2(glyph->bearingX_ * k, ascent - glyph->bearingY_ * k);
+        ink = boundingBox(ink, {glyphPos, IRMath::ivec2(glyph->width_, glyph->height_) * k});
         emit(resolved, glyphPos, byteIndex);
-        pen.x += glyph->advance_;
+        pen.x += advance;
     }
     const IRMath::ivec2 extent(IRMath::max(widest, pen.x), pen.y + lineHeight);
     // Not `boundingBox`: it drops a zero-width extent, and an empty run is
@@ -91,6 +100,7 @@ layoutNativeText(std::string_view text, IRRender::FontStrike &strike, int wrapPx
     return layoutNativeText(
         text,
         strike,
+        1,
         wrapPx,
         [&](char32_t codepoint) {
             return ResolvedNativeGlyph{&strike, strike.glyph(codepoint), strike.atlasId_};
@@ -107,27 +117,31 @@ template <typename Resolve>
 inline int nativeCaretPx(
     std::string_view text,
     std::size_t byteIndex,
-    IRRender::FontStrike &strike,
+    const IRRender::FontStrike &strike,
+    int factor,
     int wrapPx,
     Resolve resolve
 ) {
     const std::size_t stop = IRMath::min(byteIndex, text.size());
     const IRMath::ivec2 pen =
-        layoutNativeText(text.substr(0, stop), strike, wrapPx, resolve, [](auto &&...) {}).pen_;
+        layoutNativeText(text.substr(0, stop), strike, factor, wrapPx, resolve, [](auto &&...) {
+        }).pen_;
     if (wrapPx > 0 && pen.x > 0 && stop < text.size() && text[stop] != '\n') {
         std::size_t next = stop;
-        const auto *glyph = resolve(IRRender::decodeUtf8(text, next)).glyph_;
-        if (glyph != nullptr && pen.x + glyph->advance_ > wrapPx) {
+        const ResolvedNativeGlyph resolved = resolve(IRRender::decodeUtf8(text, next));
+        if (resolved.glyph_ != nullptr &&
+            pen.x + resolved.glyph_->advance_ * resolved.factor_ > wrapPx) {
             return 0;
         }
     }
     return pen.x;
 }
 
-// The advance a fixed-width field is sized by: a digit's, else the em's half.
-inline int nativeCellAdvancePx(const IRRender::FontStrike &strike) {
+// The advance a fixed-width field is sized by: a digit's, else the em's half,
+// times `factor`.
+inline int nativeCellAdvancePx(const IRRender::FontStrike &strike, int factor) {
     const auto *glyph = nativeGlyph(strike, U'0');
-    return glyph != nullptr ? glyph->advance_ : IRMath::max(1, strike.pixelSize_ / 2);
+    return (glyph != nullptr ? glyph->advance_ : IRMath::max(1, strike.pixelSize_ / 2)) * factor;
 }
 
 } // namespace IRPrefab::Text::detail

@@ -99,6 +99,7 @@
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
+#include <irreden/render/systems/system_screen_text_to_framebuffer.hpp>
 #include <irreden/render/systems/system_widget_apply_text_input.hpp>
 #include <irreden/render/systems/system_widget_render_text_input.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
@@ -110,6 +111,7 @@
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/settings_menu.hpp>
+#include <irreden/render/text_scale_setting.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
@@ -658,17 +660,39 @@ constexpr IRVideo::AutoScreenshotShot kViewportLodSwapShots[] = {
 bool g_textSizeSample = false;
 bool g_nativeTextSample = false;
 bool g_nativeTextFallback = false;
+// --text-scale: -1 keeps the config's text scale.
+int g_textScale = -1;
+// The native sample's shot at text scale 1 (or unpinned), 2 and 3.
 constexpr IRVideo::AutoScreenshotShot kNativeTextSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "native_text_sample"},
+};
+constexpr IRVideo::AutoScreenshotShot kNativeTextSampleScale2Shots[] = {
+    {1.0f, vec2(0, 0), 0.0f, "native_text_sample_scale2"},
+};
+constexpr IRVideo::AutoScreenshotShot kNativeTextSampleScale3Shots[] = {
+    {1.0f, vec2(0, 0), 0.0f, "native_text_sample_scale3"},
 };
 constexpr IRVideo::AutoScreenshotShot kNativeTextFallbackShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "native_text_fallback"},
 };
 
+constexpr const char *kNativeTextHiddenRun = "HIDDEN BEFORE";
+constexpr int kNativeTextHiddenSizePx = 24;
+
+// The cover keeps a 2-texel margin round the hidden run at any text scale.
 void queueNativeTextSampleCover(IRRender::RectFillScratch &scratch) {
     auto &canvas = IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
     const ivec2 origin = canvas.size_ / 2 + ivec2(-80, 40);
-    const IRPrefab::GuiRect cover{origin - ivec2(2), ivec2(100, 30)};
+    const IRPrefab::Text::TextSpec hidden = IRPrefab::Text::resolve(
+        {.font_ = IRPrefab::Text::builtinFont(), .sizePx_ = kNativeTextHiddenSizePx}
+    );
+    const IRPrefab::GuiRect cover{
+        origin - ivec2(2),
+        IRMath::max(
+            ivec2(100, 30),
+            IRPrefab::Text::measure(kNativeTextHiddenRun, hidden).size_ + ivec2(4)
+        )
+    };
     IRRender::fillRect(
         canvas,
         cover.pos_,
@@ -1949,6 +1973,11 @@ void registerCliArgs() {
         "--native-text-fallback",
         "Draw bitmap and outline text through both fallback directions"
     );
+    args.integer(
+        "--text-scale",
+        "Pin native text at this whole text scale (0 follows the display; -1 keeps the config)",
+        -1
+    );
     args.flag(
         "--voxel-text-sample",
         "Replace the scene + capture table with isometric voxel GUI text in each facing and "
@@ -2057,6 +2086,7 @@ void readCliArgs() {
     g_textSizeSample = args.getFlag("--text-size-sample");
     g_nativeTextSample = args.getFlag("--native-text-sample");
     g_nativeTextFallback = args.getFlag("--native-text-fallback");
+    g_textScale = args.getInt("--text-scale");
     g_voxelTextSample = args.getFlag("--voxel-text-sample");
     g_canvasImageSample = args.getFlag("--canvas-image-sample");
     g_canvasImagePan = args.getFlag("--canvas-image-pan");
@@ -2365,6 +2395,10 @@ int main(int argc, char **argv) {
     }
     // After initEntities: the tint setters re-apply over the shapes it created.
     registerDemoSettings();
+    IRPrefab::Text::registerTextScaleSetting();
+    if (g_textScale >= 0) {
+        IRPrefab::Text::setTextScale(g_textScale);
+    }
     if (g_zoomContinuous) {
         IRPrefab::Camera::setZoomContinuous(true);
         IR_LOG_INFO("Camera zoom policy: continuous (--zoom-continuous)");
@@ -2632,6 +2666,11 @@ struct NativeWidgetFixture {
     std::size_t shownInstances_ = 0;
     // Covered-label pixels in the label colour with the strip closed.
     int closedLabelInk_ = 0;
+    // The theme's line height at text scale 1, in device pixels and texels.
+    int lineHeightPxAtOne_ = 0;
+    int lineHeightAtOne_ = 0;
+    // The text scale setting before the text-scale shots drove it.
+    int textScaleBefore_ = 0;
 };
 NativeWidgetFixture g_nativeWidgets;
 
@@ -3836,11 +3875,14 @@ constexpr IRVideo::GuiTestShot kHelpOverlayGuiShots[] = {
     {{4.0f, vec2(0.0f), 0.0f, "help_overlay_closed"}, kHelpCloseEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "perf_hud_open"}, kPerfHudToggleEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "perf_hud_closed"}, kPerfHudToggleEvents, 2},
-    // Native widget text: the theme names the built-in font for these four.
+    // Native widget text: the theme names the built-in font for these six.
     {{4.0f, vec2(0.0f), 0.0f, "native_dropdown_closed"}, nullptr, 0},
     {{4.0f, vec2(0.0f), 0.0f, "native_dropdown_open"}, g_nativeWidgets.openClick_.events_, 3},
     {{4.0f, vec2(0.0f), 0.0f, "native_hidden_widget"}, g_nativeWidgets.closeClick_.events_, 3},
     {{4.0f, vec2(0.0f), 0.0f, "native_caret_offset"}, g_nativeWidgets.typeEvents_, 9},
+    // The TEXT SCALE setting at 1, then at 2.
+    {{4.0f, vec2(0.0f), 0.0f, "native_text_scale_one"}, nullptr, 0},
+    {{4.0f, vec2(0.0f), 0.0f, "native_text_scale_two"}, nullptr, 0},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_open"}, kMenuOpenEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_hover_idle"}, g_hoverPixel.awayEvents_, 1},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_hover_row"}, g_hoverPixel.hoverEvents_, 1},
@@ -4276,7 +4318,11 @@ bool nativeHiddenWidgetPredicate(const void *, std::string &actual) {
     std::size_t inked = 0;
     if (IRPrefab::Text::isNative(themeText)) {
         for (const char c : std::string_view(kNativeHiddenLabelText)) {
-            const auto *glyph = themeText.native_.strike_->glyph(static_cast<char32_t>(c));
+            const auto *glyph = IRPrefab::Text::detail::resolveNativeGlyph(
+                                    themeText.native_,
+                                    static_cast<char32_t>(c)
+            )
+                                    .glyph_;
             inked += glyph != nullptr && glyph->width_ > 0 && glyph->height_ > 0 ? 1 : 0;
         }
     }
@@ -4293,7 +4339,7 @@ bool nativeHiddenWidgetPredicate(const void *, std::string &actual) {
 }
 
 // The caret after N typed characters sits at the texel holding the sum of
-// their advances in the strike.
+// their advances, each at the factor its strike is drawn at.
 bool nativeCaretOffsetPredicate(const void *, std::string &actual) {
     const EntityId id = g_nativeWidgets.textInput_;
     const auto &theme = IRPrefab::Widget::defaultTheme();
@@ -4312,8 +4358,9 @@ bool nativeCaretOffsetPredicate(const void *, std::string &actual) {
     );
     int advancePx = 0;
     for (const char c : input.text_) {
-        const auto *glyph = themeText.native_.strike_->glyph(static_cast<char32_t>(c));
-        advancePx += glyph != nullptr ? glyph->advance_ : 0;
+        const IRPrefab::Text::detail::ResolvedNativeGlyph resolved =
+            IRPrefab::Text::detail::resolveNativeGlyph(themeText.native_, static_cast<char32_t>(c));
+        advancePx += resolved.glyph_ != nullptr ? resolved.glyph_->advance_ * resolved.factor_ : 0;
     }
     const int expected = static_cast<int>(
         IRMath::floor(static_cast<float>(advancePx) / themeText.native_.texelPxX_)
@@ -4324,6 +4371,48 @@ bool nativeCaretOffsetPredicate(const void *, std::string &actual) {
     return input.text_.size() == NativeWidgetFixture::kTypedCharacters && advancePx > 0 &&
            offset > 0 && offset == expected;
 }
+
+// Drives the TEXT SCALE row's setter, the one the settings menu applies.
+void setTextScaleThroughSettings(int scale) {
+    for (const auto &entry : IRPrefab::Settings::registry().settings_) {
+        if (entry.name_ == IRPrefab::Text::kTextScaleSettingName) {
+            entry.set_(static_cast<float>(scale));
+            return;
+        }
+    }
+    IR_ASSERT(false, "main registers the text scale setting after the demo settings");
+}
+
+// The theme's line height at the frame's text scale; `scale` is the setting
+// the shot drove.
+bool nativeTextScalePredicate(const void *context, std::string &actual) {
+    const int scale = *static_cast<const int *>(context);
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    if (!IRPrefab::Text::isNative(themeText)) {
+        actual = "lattice";
+        return false;
+    }
+    const int latched = IRPrefab::Text::screenQueue().textScale_;
+    const int linePx = IRPrefab::Text::detail::nativeLineHeightPx(themeText);
+    const int line = IRPrefab::Text::lineHeight(themeText);
+    auto &fixture = g_nativeWidgets;
+    if (scale == 1) {
+        fixture.lineHeightPxAtOne_ = linePx;
+        fixture.lineHeightAtOne_ = line;
+    }
+    actual = "scale=" + std::to_string(latched) +
+             " strike_px=" + std::to_string(themeText.native_.strike_->pixelSize_) +
+             " factor=" + std::to_string(themeText.native_.factor_) +
+             " line_px=" + std::to_string(linePx) + " line=" + std::to_string(line) +
+             " line_px_at_1=" + std::to_string(fixture.lineHeightPxAtOne_) +
+             " line_at_1=" + std::to_string(fixture.lineHeightAtOne_);
+    return latched == scale && fixture.lineHeightPxAtOne_ > 0 &&
+           linePx == scale * fixture.lineHeightPxAtOne_ && line == scale * fixture.lineHeightAtOne_;
+}
+
+constexpr int kTextScaleOne = 1;
+constexpr int kTextScaleTwo = 2;
 
 const IRPrefab::GuiTest::Assertion kNativeDropdownClosedAssertions[] = {
     IRPrefab::GuiTest::predicate(&nativeDropdownClosedPredicate, nullptr, "native_text_drawn"),
@@ -4336,6 +4425,14 @@ const IRPrefab::GuiTest::Assertion kNativeHiddenAssertions[] = {
 };
 const IRPrefab::GuiTest::Assertion kNativeCaretAssertions[] = {
     IRPrefab::GuiTest::predicate(&nativeCaretOffsetPredicate, nullptr, "native_caret_offset"),
+};
+const IRPrefab::GuiTest::Assertion kNativeTextScaleOneAssertions[] = {
+    IRPrefab::GuiTest::predicate(&nativeTextScalePredicate, &kTextScaleOne, "text_scale_one"),
+};
+const IRPrefab::GuiTest::Assertion kNativeTextScaleTwoAssertions[] = {
+    IRPrefab::GuiTest::predicate(
+        &nativeTextScalePredicate, &kTextScaleTwo, "text_scale_two_doubles_line_height"
+    ),
 };
 
 // --- Settings-menu predicates --------------------------------------
@@ -4652,6 +4749,8 @@ const ShotAssertions kShotAssertions[] = {
     shotAssertions(kNativeDropdownOpenAssertions, true),
     shotAssertions(kNativeHiddenAssertions),
     shotAssertions(kNativeCaretAssertions),
+    shotAssertions(kNativeTextScaleOneAssertions),
+    shotAssertions(kNativeTextScaleTwoAssertions),
     shotAssertions(kMenuOpenAssertions),
     shotAssertions(kMenuHoverIdleAssertions, true),
     shotAssertions(kMenuHoverRowAssertions, true),
@@ -4684,7 +4783,8 @@ static_assert(
 // constexpr-comparable, and kMenuOpenEvents IS what "opens the menu" means here.
 constexpr int kNativeWidgetFirstShotIndex = kPresentedPickDestroyedShotIndex + 5;
 constexpr int kNativeHiddenShotIndex = kNativeWidgetFirstShotIndex + 2;
-constexpr int kNativeWidgetShotCount = 4;
+constexpr int kNativeTextScaleOneShotIndex = kNativeWidgetFirstShotIndex + 4;
+constexpr int kNativeWidgetShotCount = 6;
 static_assert(
     kHelpOverlayGuiShots[kNativeWidgetFirstShotIndex].inputs_ == nullptr &&
         kHelpOverlayGuiShots[kNativeHiddenShotIndex].inputs_ == g_nativeWidgets.closeClick_.events_,
@@ -5188,6 +5288,15 @@ void onHelpOverlayAssertFrame(int shotIndex, bool isCaptureFrame) {
     const bool nativeShot = shotIndex >= kNativeWidgetFirstShotIndex &&
                             shotIndex < kNativeWidgetFirstShotIndex + kNativeWidgetShotCount;
     setNativeWidgetFixtureActive(nativeShot);
+    if (shotIndex == kNativeTextScaleOneShotIndex - 1) {
+        g_nativeWidgets.textScaleBefore_ = IRPrefab::Text::textScaleSetting();
+    } else if (shotIndex == kNativeTextScaleOneShotIndex) {
+        setTextScaleThroughSettings(kTextScaleOne);
+    } else if (shotIndex == kNativeTextScaleOneShotIndex + 1) {
+        setTextScaleThroughSettings(kTextScaleTwo);
+    } else if (shotIndex == kNativeTextScaleOneShotIndex + 2) {
+        setTextScaleThroughSettings(g_nativeWidgets.textScaleBefore_);
+    }
     if (nativeShot) {
         IRPrefab::Widget::setVisible(
             g_nativeWidgets.hiddenLabel_,
@@ -5436,6 +5545,14 @@ void initSystems() {
         }
     );
     if (g_nativeTextSample || g_nativeTextFallback || g_guiTest) {
+        // The framebuffer pass draws the text while the GUI is pixelated; the
+        // later framebuffer producers insert between it and the composite.
+        renderPipeline.insert(
+            std::next(
+                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId)
+            ),
+            IRSystem::createSystem<IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER>()
+        );
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
     }
     if (g_gatherFilterFixture || g_lodZoomProfile) {
@@ -6185,7 +6302,13 @@ void initSystems() {
         } else if (g_nativeTextFallback) {
             IRVideo::setAutoScreenshotShots(cfg, kNativeTextFallbackShots);
         } else if (g_nativeTextSample) {
-            IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
+            if (g_textScale == 2) {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale2Shots);
+            } else if (g_textScale == 3) {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale3Shots);
+            } else {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
+            }
         } else if (g_textSizeSample) {
             IRVideo::setAutoScreenshotShots(cfg, kTextSizeSampleShots);
         } else if (g_voxelTextSample) {
@@ -7633,7 +7756,7 @@ void initEntities() {
         };
         add("Agjp 0159 ->", center + ivec2(-80, -80), 12);
         add("Agjp 0159 ->", center + ivec2(-80, -40), 24);
-        add("HIDDEN BEFORE", center + ivec2(-80, 40), 24);
+        add(kNativeTextHiddenRun, center + ivec2(-80, 40), kNativeTextHiddenSizePx);
         return;
     }
     if (g_nativeTextFallback) {
