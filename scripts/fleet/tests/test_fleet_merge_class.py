@@ -200,6 +200,33 @@ class LabelPredicate(unittest.TestCase):
         self.assertFalse(mc.covers("fleet:no-such-prefix-"))
 
 
+class RereviewState(unittest.TestCase):
+    """One rule over both spellings: the rollup's upper and the runs API's lower."""
+
+    NAME = mc.REREVIEW_WORKFLOW_PREFIX + " on push to approved PR"
+
+    def test_every_state(self):
+        rows = [
+            ("queued", None, "pending"),
+            ("in_progress", None, "pending"),
+            ("completed", "success", "kept"),
+            ("completed", "skipped", "skipped"),
+            ("completed", "failure", "unsettled"),
+            ("completed", "cancelled", "unsettled"),
+            ("completed", None, "unsettled"),
+        ]
+        for status, conclusion, expected in rows:
+            for spell in (str.lower, str.upper):
+                with self.subTest(status=status, conclusion=conclusion, spell=spell.__name__):
+                    self.assertEqual(mc.rereview_state(
+                        self.NAME, spell(status), conclusion and spell(conclusion)), expected)
+
+    def test_another_workflow_says_nothing(self):
+        for name in ("Comment Refs", "", None):
+            with self.subTest(name=name):
+                self.assertIsNone(mc.rereview_state(name, "queued", None))
+
+
 def scout_frozenset(name):
     text = SCOUT.read_text(encoding="utf-8")
     m = re.search(rf"^{name} = frozenset\(\{{(.*?)\}}\)", text, re.S | re.M)

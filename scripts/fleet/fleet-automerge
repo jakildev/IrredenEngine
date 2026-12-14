@@ -76,7 +76,6 @@ MAX_AUDIT_ATTEMPTS = 3
 REVERT_TITLE_PREFIX = 'Revert "'
 # GitHub search returns at most 1000 results, however far `--limit` reaches.
 REVERT_SCAN_LIMIT = 1000
-REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
 VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,mergeable,headRefOid,labels,"
                "reviews,statusCheckRollup,changedFiles,url")
@@ -281,8 +280,8 @@ def provenance_of(view, head):
                 "review_sha": head, "review_at": r.get("submittedAt"), "rereview_run": None}
     for item in view.get("statusCheckRollup") or []:
         if (isinstance(item, dict) and item.get("__typename") == "CheckRun"
-                and str(item.get("workflowName") or "").startswith(REREVIEW_WORKFLOW_PREFIX)
-                and item.get("status") == "COMPLETED" and item.get("conclusion") == "SUCCESS"
+                and mc.rereview_state(item.get("workflowName"), item.get("status"),
+                                      item.get("conclusion")) == "kept"
                 and reviews):
             r = reviews[-1]
             return {"review_author": (r.get("author") or {}).get("login"),

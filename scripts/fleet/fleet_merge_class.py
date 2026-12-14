@@ -27,6 +27,7 @@ KNOWN_CLASSES = ("rebless", "docs")
 KNOWN_REPOS = ("engine", "game")
 DEFAULT_REPOS = frozenset({"engine"})
 REQUIRED_LABEL = "fleet:approved"
+REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 
 _REFERENCES_RE = re.compile(r"(?:^|/)test/references/")
 _SCREENSHOTS_PREFIX = "docs/pr-screenshots/"
@@ -52,6 +53,21 @@ BLOCKING_EXACT = frozenset({
 # every design state, and every live claim lane.
 BLOCKING_PREFIXES = ("human:", "fleet:design-", "fleet:claim-", "fleet:amending-",
                      "fleet:resolving-", "fleet:reviewing-")
+
+
+def rereview_state(workflow_name, status, conclusion):
+    """What a run says about an approval surviving the push it ran for.
+
+    None for a run of any other workflow. "pending" until the run completes,
+    then "kept" (success), "skipped", or "unsettled" for every other
+    conclusion. Status and conclusion match in either case: the check rollup
+    spells them upper, the runs API lower."""
+    if not str(workflow_name or "").startswith(REREVIEW_WORKFLOW_PREFIX):
+        return None
+    if str(status or "").lower() != "completed":
+        return "pending"
+    return {"success": "kept", "skipped": "skipped"}.get(
+        str(conclusion or "").lower(), "unsettled")
 
 
 def is_rebless_path(path):

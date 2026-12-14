@@ -23,6 +23,10 @@
 #   - merge queue split: an approved PR with no hold is listed under the
 #     ready section, one with a hold under the held section with its hold
 #     lines, and the headline gives the two counts
+#   - re-review of the pushed head: an approved PR is held while its head's
+#     re-review run is unfinished or ended neither success nor skipped, ready
+#     with no such run or a kept one, and the hold survives a stale-check
+#     rewrite
 #   - headline decision count = merge queue + decisions
 #   - unreachable repo is skipped with a warning, not fatal
 #   - both repos reachable at once: each repo's manifest-indexed artifacts
@@ -703,6 +707,111 @@ assert_eq "$status" "0" "claimed stale-head control exits 0"
 assert_contains "$out" \
     "hold: .github/workflows/instruction-size.yml failed on head fffffffff (master: success)" \
     "an uncovered red head keeps the pre-fix hold text"
+
+# --- re-review of the pushed head: held until it settles ---------------------
+#
+# A push keeps fleet:approved until the head's re-review run has looked at it.
+# Each head carries three green gates and the re-review runs named for it,
+# oldest first, as `status[:conclusion]`. PR 5211 adds a stale red gate that
+# tier-0 will refresh, which rewrites that PR's gate holds.
+
+python3 - "$TMP/api-default.json" "$TMP/api-split.json" "$TMP/api-rereview.json" \
+    "$TMP/engine-prs-rereview.json" << 'PYEOF'
+import json
+import sys
+
+default_path, split_path, api_out, prs_out = sys.argv[1:]
+with open(default_path, encoding="utf-8") as f:
+    spec = json.load(f)
+with open(split_path, encoding="utf-8") as f:
+    split = json.load(f)
+
+cases = {
+    5201: ["queued"],
+    5202: ["in_progress"],
+    5203: ["completed:cancelled"],
+    5204: ["completed:failure"],
+    5205: ["completed:success"],
+    5206: ["completed:skipped"],
+    5207: [],
+    5208: ["completed:cancelled", "completed:success"],
+    5209: ["completed:success", "queued"],
+    5210: ["queued", "completed:success"],
+}
+
+
+def rereview(run_id, minute, state):
+    status, _, conclusion = state.partition(":")
+    return {"id": run_id, "name": "Auto re-review on push to approved PR",
+            "path": ".github/workflows/auto-rereview.yml", "status": status,
+            "conclusion": conclusion or None, "created_at": f"2026-01-02T00:{minute:02d}:00Z"}
+
+
+prs = []
+for number, states in cases.items():
+    sha = f"{number}".ljust(40, "c")
+    gates = [{"id": number * 10 + i, "path": f".github/workflows/{name}", "status": "completed",
+              "conclusion": "success", "created_at": "2026-01-02T00:00:00Z"}
+             for i, name in enumerate(("comment-refs.yml", "instruction-size.yml",
+                                       "no-plan-files.yml"))]
+    spec["runs"][sha] = gates + [rereview(number * 100 + i, i + 1, state)
+                                 for i, state in enumerate(states)]
+    prs.append({"number": number, "title": f"engine: re-review case {number}", "url": "u",
+                "headRefOid": sha, "labels": [{"name": "fleet:approved"}]})
+
+red = "fffffffff4102000000000000000000000000000"
+spec["runs"][red] = split["runs"][red] + [rereview(521100, 1, "completed:cancelled")]
+spec["master"] = split["master"]
+for sha, runs in spec["runs"].items():
+    for run in runs:
+        if sha != red and run["path"].endswith("comment-refs.yml"):
+            run["created_at"] = "2026-01-04T00:00:00Z"
+prs.append({"number": 5211, "title": "engine: stale red and a cancelled re-review", "url": "u",
+            "headRefOid": red, "headRefName": "feature-4102", "baseRefName": "master",
+            "mergeable": "MERGEABLE", "labels": [{"name": "fleet:approved"}]})
+
+with open(api_out, "w", encoding="utf-8") as f:
+    json.dump(spec, f)
+with open(prs_out, "w", encoding="utf-8") as f:
+    json.dump(prs, f)
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-rereview" "$TMP/api-rereview.json"
+cp "$TMP/api-split/repos_jakildev_IrredenEngine_compare_master...feature-4102" "$TMP/api-rereview/"
+
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-rereview.json" GH_STUB_API="$TMP/api-rereview" \
+    run_decisions --repo=engine)
+assert_eq "$status" "0" "re-review run exits 0"
+ready_section=$(awk '/^## Merge queue: ready/{on=1; print; next} /^## /{on=0} on' "$TMP/out.txt")
+held_section=$(awk '/^## Merge queue: held/{on=1; print; next} /^## /{on=0} on' "$TMP/out.txt")
+pr_block() {
+    awk -v head="engine PR #$1 " '/^  [a-z]+ PR #/{on = index($0, head) > 0} on' "$TMP/out.txt"
+}
+for number in 5201 5202 5203 5204 5209 5210 5211; do
+    assert_absent "$ready_section" "#$number " "PR $number is not listed as ready"
+    assert_contains "$held_section" "engine PR #$number " "PR $number is held"
+done
+for number in 5205 5206 5207 5208; do
+    assert_contains "$ready_section" "engine PR #$number " "PR $number is ready"
+    assert_absent "$(pr_block "$number")" "hold: re-review" "PR $number carries no re-review hold"
+done
+assert_contains "$(pr_block 5201)" \
+    "hold: re-review pending on head 5201ccccc: its run is queued, so fleet:approved may predate this push" \
+    "a queued re-review is named as pending"
+assert_contains "$(pr_block 5202)" "hold: re-review pending on head 5202ccccc: its run is in_progress" \
+    "a running re-review is named as pending"
+assert_contains "$(pr_block 5203)" \
+    "hold: re-review still owed on head 5203ccccc: its run ended cancelled — re-run it before merging" \
+    "a cancelled re-review holds the head"
+assert_contains "$(pr_block 5204)" "hold: re-review still owed on head 5204ccccc: its run ended failure" \
+    "a failed re-review holds the head"
+assert_contains "$(pr_block 5209)" "hold: re-review pending on head 5209ccccc" \
+    "a newer queued run outranks an older success"
+assert_contains "$(pr_block 5210)" "hold: re-review pending on head 5210ccccc" \
+    "an unfinished run outranks a newer finished one"
+assert_contains "$(pr_block 5211)" "hold: stale failed checks:" \
+    "the stale red gate is still reported for tier-0"
+assert_contains "$(pr_block 5211)" "hold: re-review still owed on head fffffffff" \
+    "the re-review hold survives the stale-check rewrite"
 
 # --- CI gate derivation over every `on:` spelling ---------------------------
 #

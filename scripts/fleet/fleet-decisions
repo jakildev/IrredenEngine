@@ -47,6 +47,10 @@
 # keeps a required context closed while its own run is pending), so a carried
 # reading never clears a PR GitHub's merge box still holds.
 #
+# A push keeps `fleet:approved` until the head's "Auto re-review" run has
+# looked at it, so an approved PR is held while that run is unfinished, or
+# finished any way but success or skipped. A head with no such run is not.
+#
 # GitHub's own merge-box state rides along from `gh pr list`: BEHIND is an
 # Update-branch hold, and UNSTABLE with no failed run above accounts for it is
 # held as unread. With a carried reading in play, a carry note accounts for
@@ -206,6 +210,7 @@ import sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_github  # noqa: E402
+import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
 
 SHORT = {"jakildev/IrredenEngine": "engine", "jakildev/irreden": "game"}
@@ -276,6 +281,33 @@ def gate_holds(reader, pr):
         return reader.holds(sha)
     except (Unreadable, KeyError, TypeError, ValueError) as e:
         return [f"gate coverage unreadable ({e})"], [], [], False, {}
+
+
+def rereview_holds(reader, pr):
+    """The hold while a re-review run on the head has not settled whether
+    `fleet:approved` still stands; an unfinished run outranks a finished one."""
+    sha = pr.get("headRefOid")
+    if not sha:
+        return []
+    try:
+        runs = [
+            (run.get("status") != "completed", run["created_at"], run["id"], state, run)
+            for run in reader.all_runs(sha)
+            if (state := fleet_merge_class.rereview_state(
+                run.get("name"), run.get("status"), run.get("conclusion")))
+        ]
+    except (Unreadable, KeyError, TypeError, ValueError) as e:
+        return [f"re-review state unreadable ({e})"]
+    if not runs:
+        return []
+    *_, state, run = max(runs, key=lambda row: row[:3])
+    if state == "pending":
+        return [f"re-review pending on head {sha[:9]}: its run is {run.get('status')}, "
+                "so fleet:approved may predate this push"]
+    if state == "unsettled":
+        return [f"re-review still owed on head {sha[:9]}: its run ended "
+                f"{run.get('conclusion')} — re-run it before merging"]
+    return []
 
 
 def stale_refresh_holds(reader, pr, prs, reading):
@@ -397,6 +429,7 @@ for repo, prs, issues, reader in repos:
                 if label.startswith("fleet:needs-") and label.endswith("-smoke")
             ]
             wip_mismatch = bool(WIP_TITLE_RE.search(pr["title"])) and "fleet:wip" not in labels
+            gate = rereview_holds(reader, pr) + gate
             approved.append((pr, "fleet:has-nits" in labels, gate, notes, awaiting,
                              head_not_started, carried, smoke_debt, wip_mismatch))
         else:
