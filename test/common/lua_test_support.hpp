@@ -5,8 +5,11 @@
 
 #include <irreden/script/lua_script.hpp>
 
+#include <filesystem>
+#include <random>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace IRTest {
 
@@ -18,6 +21,21 @@ inline std::string scriptError(sol::state &lua, std::string_view source) {
         return {};
     }
     return sol::error(result).what();
+}
+
+inline std::filesystem::path makeUniqueTempDirectory(std::string_view name) {
+    namespace fs = std::filesystem;
+    for (;;) {
+        const fs::path directory = fs::path(testing::TempDir()) /
+                                   (std::string(name) + "_" + std::to_string(std::random_device{}()));
+        std::error_code error;
+        if (fs::create_directory(directory, error)) {
+            return fs::weakly_canonical(directory);
+        }
+        if (error && error != std::errc::file_exists) {
+            throw fs::filesystem_error("Failed to create test fixture directory", directory, error);
+        }
+    }
 }
 
 } // namespace IRTest

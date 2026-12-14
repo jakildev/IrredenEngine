@@ -35,13 +35,12 @@ void writeFixturePng(const fs::path &path) {
     IRRender::writePNG(path.string().c_str(), 2, 1, 4, rgba.data());
 }
 
-// A fresh `<tmp>/<name>/base` image base holding `thumb.png`, with
-// `<tmp>/<name>/outside.png` and `<tmp>/<name>/base2/thumb.png` beside it.
+// A process-private image base holding `thumb.png`, with an outside image and
+// a sibling base beside it.
 struct FixtureTree {
     explicit FixtureTree(const char *name)
-        : root_{fs::weakly_canonical(fs::path(testing::TempDir()) / name)}
+        : root_{IRTest::makeUniqueTempDirectory(name)}
         , base_{root_ / "base"} {
-        fs::remove_all(root_);
         fs::create_directories(base_);
         fs::create_directories(root_ / "base2");
         writeFixturePng(base_ / "thumb.png");
