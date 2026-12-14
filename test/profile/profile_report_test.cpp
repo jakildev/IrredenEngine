@@ -204,6 +204,12 @@ TEST_F(RunProfileTest, AppendsEveryRenderAccumulatorAndResetsTheRun) {
     ASSERT_EQ(report.cpuPhases_.size(), expectedPhases.size());
     for (std::size_t i = 0; i < expectedPhases.size(); ++i) {
         EXPECT_EQ(report.cpuPhases_[i].name_, expectedPhases[i]);
+        if (i + 1 < expectedPhases.size()) {
+            const double expectedMs = static_cast<double>(i + 1);
+            EXPECT_DOUBLE_EQ(report.cpuPhases_[i].totalMs_, expectedMs);
+            EXPECT_DOUBLE_EQ(report.cpuPhases_[i].maxMs_, expectedMs);
+            EXPECT_EQ(report.cpuPhases_[i].sampleCount_, 1u);
+        }
     }
 
     EXPECT_FLOAT_EQ(report.witness_.yawFirstDeg_, 90.0f);
