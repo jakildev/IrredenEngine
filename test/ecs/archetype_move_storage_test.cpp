@@ -14,6 +14,7 @@
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 #include <cstddef>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -191,6 +192,20 @@ TEST_F(ArchetypeMoveStorage, WholeNodeAttachDropsAForeignClearedComponentLikeASi
         );
     }
 }
+
+#ifndef IR_RELEASE
+TEST_F(ArchetypeMoveStorage, WholeNodeAttachAssertsOnAValueCountThatMissesTheRows) {
+    const std::vector<IREntity::EntityId> entities = makeTaggedProbes(3);
+    // IR_ASSERT throws in an assert build.
+    EXPECT_THROW(
+        IREntity::setComponentForNodeDeferred(
+            *recordOf(entities[0]).archetypeNode,
+            attachValues(2)
+        ),
+        std::runtime_error
+    );
+}
+#endif
 
 // Two canvases join the same archetype one after the other, so the second
 // move grows the destination column and relocates the first canvas's pool.
