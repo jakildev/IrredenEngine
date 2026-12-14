@@ -18,6 +18,7 @@
 #include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_widget_input.hpp>
 #include <irreden/render/systems/system_widget_apply_slider.hpp>
 #include <irreden/render/systems/system_widget_apply_checkbox.hpp>
@@ -118,14 +119,7 @@ void initSystems() {
          IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create()}
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
-    );
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
     IRVideo::appendAutoScreenshotIfRequested(
         renderPipeline,

@@ -8,6 +8,7 @@
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_set_lua.hpp>
 #include <irreden/voxel/sdf_fill.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <cstddef>
 #include <string>

@@ -108,7 +108,9 @@ def _manifest(**extra) -> dict:
     return m
 
 
-BARE_DEFAULT = ["fleet-run", "--timeout", "60", TARGET, "--auto-screenshot", "10"]
+# render-verify launches this checkout's wrapper, not the fleet-run on PATH.
+BARE_DEFAULT = [_rv.verify_common.resolve_fleet_run(), "--timeout", "60", TARGET,
+                "--auto-screenshot", "10"]
 
 
 class DefaultPassDemoArgs(unittest.TestCase):

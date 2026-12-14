@@ -5,6 +5,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/common/components/component_modifiers.hpp>

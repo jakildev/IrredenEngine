@@ -12,6 +12,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/render/shape_tile_domain.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
+#include <irreden/math/sdf.hpp>
 
 using IRMath::ivec2;
 using IRMath::vec2;

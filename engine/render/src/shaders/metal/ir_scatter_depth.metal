@@ -23,6 +23,10 @@ inline float scatterEdgeTieDepth(float depth, float2 depthSlope, float2 quadPara
     return any(recedingEdge) ? depth + kScatterCellTieBand : depth;
 }
 
+inline float scatterFragmentDepth(float depth, float2 depthSlope, float2 quadParam, float cellTieOffset) {
+    return scatterFinalDepth(scatterEdgeTieDepth(depth, depthSlope, quadParam), cellTieOffset);
+}
+
 // The depth a face rasterizes at, the same on all four corners: no greater than
 // the depth any of its fragments writes, so the fragment output can declare
 // depth(greater) and the rasterizer may reject an occluded fragment before it

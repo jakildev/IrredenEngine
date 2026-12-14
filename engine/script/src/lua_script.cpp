@@ -7,6 +7,7 @@
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/common/modifier_field_registry.hpp>
+#include <irreden/math/layout.hpp>
 #include <irreden/script/lua_audio_bindings.hpp>
 #include <irreden/script/lua_canvas_draw_bindings.hpp>
 #include <irreden/script/lua_collision_bindings.hpp>
@@ -27,6 +28,7 @@
 #include <irreden/script/lua_render_bindings.hpp>
 #include <irreden/script/lua_scene_bindings.hpp>
 #include <irreden/script/lua_sim_bindings.hpp>
+#include <irreden/script/lua_settings_bindings.hpp>
 #include <irreden/script/lua_spatial_bindings.hpp>
 #include <irreden/script/lua_text_bindings.hpp>
 #include <irreden/script/lua_undo_bindings.hpp>
@@ -973,6 +975,10 @@ void LuaScript::bindLuaUndo() {
 
 void LuaScript::bindLuaScene() {
     detail::bindScene(*this);
+}
+
+void LuaScript::bindLuaSettings() {
+    detail::bindSettings(*this);
 }
 
 void LuaScript::bindLuaViewport() {

@@ -2,9 +2,6 @@
 #define IR_MATH_H
 
 #include <irreden/math/ir_math_types.hpp>
-#include <irreden/math/color.hpp>
-#include <irreden/math/sdf.hpp>
-#include <irreden/math/rng_pcg32.hpp>
 #include <irreden/ir_platform.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -15,7 +12,6 @@
 #include <concepts>
 #include <cstdint>
 #include <limits>
-#include <random>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -25,21 +21,6 @@
 // rotation in 3D space
 
 namespace IRMath {
-
-/// Per-thread `std::mt19937` used by every `IRMath::random*` call.
-///
-/// Each OS thread holds its own RNG state (`thread_local`), so concurrent
-/// calls from IRJob workers never race. Threads default to a seed of `0`;
-/// `IRJob::JobManager` calls @ref seedThreadRng on the main thread at
-/// construction and on each worker the first time it enters a task body,
-/// so worker N's RNG is deterministically seeded from `N`. Outside the
-/// job system, callers can call @ref seedThreadRng directly (mirrors
-/// `std::srand` but per-thread).
-std::mt19937 &threadRng();
-
-/// Seeds the calling thread's RNG (see @ref threadRng). Idempotent —
-/// the most recent call wins.
-void seedThreadRng(uint32_t seed);
 
 /// Pi to float precision. Mirrors `glm::pi<float>()` but routes through the
 /// IRMath wrapper so callers don't have to reach for `glm::` directly.
@@ -133,20 +114,6 @@ constexpr vec3 faceOutwardNormal(FaceId f) {
 
 /// Loads a color palette from a file and returns it as a vector of Colors.
 std::vector<Color> createColorPaletteFromFile(const char *filename);
-
-/// Returns a uniformly random bool.
-const bool randomBool();
-/// Returns a uniformly random integer in [min, max].
-const int randomInt(const int min, const int max);
-/// Returns a uniformly random float in [min, max].
-const float randomFloat(const float min, const float max);
-/// Returns a random RGBA color with fully-opaque alpha.
-const Color randomColor();
-/// Returns a random color sampled from @p colorPalette.
-const Color randomColor(const std::vector<Color> &colorPalette);
-
-/// Returns a random vec3 with each component in [min, max].
-const vec3 randomVec(const vec3 min, const vec3 max);
 
 /// Rounds @p value to the nearest integer.
 constexpr int round(float value) {
@@ -2265,90 +2232,6 @@ ColorHSV colorToColorHSV(const Color &color);
 /// Shifts the hue, saturation, and value of @p base by the amounts in
 /// @p offset (which is interpreted as an HSV delta, not a full colour).
 Color applyHSVOffset(const Color &base, const ColorHSV &offset);
-
-/// Layout helpers for scriptable entity placement.
-/// Each function returns the world position for entity @p index in a group of
-/// @p count entities.  Call in a loop from 0 to count - 1.
-///
-/// @p plane controls which isometric plane the layout occupies:
-///   - PlaneIso::XY — depth along Z
-///   - PlaneIso::XZ — depth along Y
-///   - PlaneIso::YZ — depth along X
-/// @{
-
-/// Rectangular grid layout, centred on the world origin.
-vec3 layoutGridCentered(
-    int index,
-    int count,
-    int columns,
-    float spacingPrimary,
-    float spacingSecondary,
-    PlaneIso plane = PlaneIso::XY,
-    float depth = 0.0f
-);
-
-/// Zig-zag layout centred on the world origin.
-vec3 layoutZigZagCentered(
-    int index,
-    int count,
-    int itemsPerZag,
-    float spacingPrimary,
-    float spacingSecondary,
-    PlaneIso plane = PlaneIso::XY,
-    float depth = 0.0f
-);
-
-/// Zig-zag path layout (entities follow a zig-zag trajectory).
-vec3 layoutZigZagPath(
-    int index,
-    int count,
-    int itemsPerSegment,
-    float spacingPrimary,
-    float spacingSecondary,
-    PlaneIso plane = PlaneIso::XY,
-    float depth = 0.0f
-);
-
-/// Outward square-spiral layout.
-vec3 layoutSquareSpiral(
-    int index, float spacing, PlaneIso plane = PlaneIso::XY, float depth = 0.0f
-);
-
-/// Circular ring layout.  @p startAngleRad is the angle of the first entity
-/// (default: -π/2, placing entity 0 at the top).
-vec3 layoutCircle(
-    int index,
-    int count,
-    float radius,
-    float startAngleRad = -1.57079633f,
-    PlaneIso plane = PlaneIso::XY,
-    float depth = 0.0f
-);
-
-/// Helical spiral layout.  @p turns is the total number of full rotations;
-/// @p heightSpan is the total rise along @p axis.
-vec3 layoutHelix(
-    int index,
-    int count,
-    float radius,
-    float turns,
-    float heightSpan,
-    CoordinateAxis axis = CoordinateAxis::ZAxis
-);
-
-/// Layout along a parametric arc path with tangent arcs between segments.
-vec3 layoutPathTangentArcs(
-    int index,
-    int count,
-    float radius,
-    int blocksPerArc,
-    float zStep,
-    CoordinateAxis axis = CoordinateAxis::ZAxis,
-    float startAngleRad = 0.785398163f,
-    bool invert = false
-);
-
-/// @}
 
 /// Converts a duration in seconds to a frame count at the given FPS.
 template <int FPS> constexpr int secondsToFrames(float seconds) {

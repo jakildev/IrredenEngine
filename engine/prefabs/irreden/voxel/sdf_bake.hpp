@@ -3,6 +3,7 @@
 
 #include <irreden/voxel/dense_bridge.hpp>
 #include <irreden/voxel/sdf_fill.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <limits>
 

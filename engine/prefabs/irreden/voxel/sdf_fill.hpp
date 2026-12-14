@@ -2,6 +2,7 @@
 #define IR_PREFAB_VOXEL_SDF_FILL_H
 
 #include <irreden/voxel/components/component_voxel_set.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <cstddef>
 #include <span>

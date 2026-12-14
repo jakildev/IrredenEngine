@@ -17,6 +17,7 @@
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/dense_bridge.hpp>
 #include <irreden/voxel/grid_rotation.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include "array_placement.hpp"
 #include "component_records.hpp"

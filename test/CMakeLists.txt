@@ -157,6 +157,7 @@ add_executable(IrredenEngineTest
   render/gizmo_ring_orientation_test.cpp
   render/gizmo_view_clearance_test.cpp
   render/gui_canvas_routing_test.cpp
+  render/text_scale_test.cpp
   render/gpu_compute_dispatch_test.cpp
   render/glyph_dispatch_test.cpp
   render/overflow_sort_bound_test.cpp
@@ -311,6 +312,7 @@ add_executable(IrredenEngineTest
   script/lua_midi_note_spacing_test.cpp
   script/lua_widget_color_swatch_test.cpp
   script/lua_script_utils_test.cpp
+  script/lua_settings_test.cpp
   script/lua_standard_bindings_test.cpp
   script/lua_local_transform_lua_test.cpp
   script/lua_world_transform_lua_test.cpp
@@ -339,8 +341,10 @@ add_executable(IrredenEngineTest
   time/time_manager_hand_off_test.cpp
   input/file_drop_test.cpp
   input/gamepad_input_test.cpp
+  input/entity_hover_detect_test.cpp
   input/unmapped_button_test.cpp
   input/key_mouse_button_info_test.cpp
+  input/offscreen_cursor_test.cpp
   job/ir_job_test.cpp
   job/worker_block_queue_test.cpp
   utility/contained_path_test.cpp
@@ -364,6 +368,7 @@ add_executable(IrredenEngineTest
   window/close_guard_test.cpp
   window/file_dialog_test.cpp
   world/chunk_coord_test.cpp
+  world/auto_profile_window_test.cpp
   world/chunk_membership_migration_test.cpp
   world/chunk_persistence_test.cpp
   world/hand_off_test.cpp

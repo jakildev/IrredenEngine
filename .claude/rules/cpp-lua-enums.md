@@ -98,6 +98,7 @@ tree-wide `**/*_lua.hpp` / `**/lua_*_bindings.hpp` spellings verbatim (a
 prefix such as `engine/**/` would silently drop `test/` and `tools/`). Check
 it whenever either glob set changes:
 
+<!-- rules-sweep: manual -- compares the detected and injected file sets -->
 ```
 fleet-rules-sweep --files-only --pattern '.' --glob 'engine/script/**' \
   --glob '**/*_lua.hpp' --glob '**/lua_*_bindings.hpp' \
@@ -117,14 +118,15 @@ tool `cmake/lua_codegen/` as well as the runtime, so the swap is a
 schema-breaking design call for the human, not a mechanical fix. New code on
 this surface still follows the rule; don't migrate these in an unrelated PR.
 
-- `engine/script/src/lua_script.cpp`, `parseExplicitTypeTag` — maps the
+- `engine/script/include/irreden/script/lua_ecs_schema.hpp`, `parseFieldTag` — maps the
   component schema's `type = "int"` / `"float"` / `"vec3"` / … tags onto
-  `LuaFieldType`. No `IRComponent.FieldType` table is exposed.
-- `engine/script/src/lua_script.cpp`, the `mode` dispatch in
-  `IRSystem.registerSystem` — `"codegen"` / `"eval"` onto `EcsMode`. No Lua
+  `FieldKind`. No `IRComponent.FieldType` table is exposed.
+- `engine/script/include/irreden/script/lua_ecs_schema.hpp`, the `mode`
+  dispatch in `parseSystemSpec` — `"codegen"` / `"eval"` onto `EcsMode`. No Lua
   table is exposed.
 
 Not a violation (listed so a clean run is interpretable):
-`engine/script/include/irreden/script/lua_enum_def.hpp`, `enumName ==
-"register"` — a single reserved-name guard (`engine/script/CLAUDE.md`
-§"Lua-defined enums").
+
+- `engine/script/include/irreden/script/lua_enum_def.hpp`, `enumName ==
+  "register"` — a single reserved-name guard (`engine/script/CLAUDE.md`
+  §"Lua-defined enums").

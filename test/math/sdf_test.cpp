@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <irreden/ir_math.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <span>
 #include <vector>

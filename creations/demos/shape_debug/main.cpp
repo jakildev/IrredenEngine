@@ -14,6 +14,7 @@
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/per_axis_surface_lighting.hpp>
 #include <irreden/render/shape_sample_probe.hpp>
+#include <irreden/math/sdf.hpp>
 
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/voxel/dense_bridge.hpp>
@@ -39,6 +40,7 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,6 +78,7 @@
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
+#include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
@@ -96,6 +99,7 @@
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
+#include <irreden/render/systems/system_screen_text_to_framebuffer.hpp>
 #include <irreden/render/systems/system_widget_apply_text_input.hpp>
 #include <irreden/render/systems/system_widget_render_text_input.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
@@ -107,6 +111,7 @@
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/settings_menu.hpp>
+#include <irreden/render/text_scale_setting.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
@@ -655,17 +660,39 @@ constexpr IRVideo::AutoScreenshotShot kViewportLodSwapShots[] = {
 bool g_textSizeSample = false;
 bool g_nativeTextSample = false;
 bool g_nativeTextFallback = false;
+// --text-scale: -1 keeps the config's text scale.
+int g_textScale = -1;
+// The native sample's shot at text scale 1 (or unpinned), 2 and 3.
 constexpr IRVideo::AutoScreenshotShot kNativeTextSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "native_text_sample"},
+};
+constexpr IRVideo::AutoScreenshotShot kNativeTextSampleScale2Shots[] = {
+    {1.0f, vec2(0, 0), 0.0f, "native_text_sample_scale2"},
+};
+constexpr IRVideo::AutoScreenshotShot kNativeTextSampleScale3Shots[] = {
+    {1.0f, vec2(0, 0), 0.0f, "native_text_sample_scale3"},
 };
 constexpr IRVideo::AutoScreenshotShot kNativeTextFallbackShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "native_text_fallback"},
 };
 
+constexpr const char *kNativeTextHiddenRun = "HIDDEN BEFORE";
+constexpr int kNativeTextHiddenSizePx = 24;
+
+// The cover keeps a 2-texel margin round the hidden run at any text scale.
 void queueNativeTextSampleCover(IRRender::RectFillScratch &scratch) {
     auto &canvas = IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
     const ivec2 origin = canvas.size_ / 2 + ivec2(-80, 40);
-    const IRPrefab::GuiRect cover{origin - ivec2(2), ivec2(100, 30)};
+    const IRPrefab::Text::TextSpec hidden = IRPrefab::Text::resolve(
+        {.font_ = IRPrefab::Text::builtinFont(), .sizePx_ = kNativeTextHiddenSizePx}
+    );
+    const IRPrefab::GuiRect cover{
+        origin - ivec2(2),
+        IRMath::max(
+            ivec2(100, 30),
+            IRPrefab::Text::measure(kNativeTextHiddenRun, hidden).size_ + ivec2(4)
+        )
+    };
     IRRender::fillRect(
         canvas,
         cover.pos_,
@@ -757,6 +784,8 @@ constexpr IRVideo::AutoScreenshotShot kImageRotationSampleShots[] = {
 // Lua state, which the binding registration in main() hands over at init.
 std::string g_loadPrefabPath;
 IRScript::LuaScript *g_prefabLua = nullptr;
+IRScript::LuaScript *g_settingsLua = nullptr;
+void bindEventCursorPickProbe(IRScript::LuaScript &lua);
 std::vector<IRVideo::AutoScreenshotShot> g_loadPrefabShots;
 std::vector<std::array<char, 40>> g_loadPrefabShotLabels;
 // cursor-latch runs the same poses through the GUI-test cycler; its shots wrap
@@ -1944,6 +1973,11 @@ void registerCliArgs() {
         "--native-text-fallback",
         "Draw bitmap and outline text through both fallback directions"
     );
+    args.integer(
+        "--text-scale",
+        "Pin native text at this whole text scale (0 follows the display; -1 keeps the config)",
+        -1
+    );
     args.flag(
         "--voxel-text-sample",
         "Replace the scene + capture table with isometric voxel GUI text in each facing and "
@@ -2052,6 +2086,7 @@ void readCliArgs() {
     g_textSizeSample = args.getFlag("--text-size-sample");
     g_nativeTextSample = args.getFlag("--native-text-sample");
     g_nativeTextFallback = args.getFlag("--native-text-fallback");
+    g_textScale = args.getInt("--text-scale");
     g_voxelTextSample = args.getFlag("--voxel-text-sample");
     g_canvasImageSample = args.getFlag("--canvas-image-sample");
     g_canvasImagePan = args.getFlag("--canvas-image-pan");
@@ -2313,6 +2348,11 @@ int main(int argc, char **argv) {
     }
 
     IREngine::registerLuaBindings([](IRScript::LuaScript &lua) {
+        lua.bindLuaSettings();
+        g_settingsLua = &lua;
+        if (g_guiTest) {
+            bindEventCursorPickProbe(lua);
+        }
         if (IREngine::args().wasProvided("--load-prefab") || g_lodScene) {
             lua.bindLuaDrivenEcs();
             // The engine components a manifest's `components` may name.
@@ -2355,6 +2395,10 @@ int main(int argc, char **argv) {
     }
     // After initEntities: the tint setters re-apply over the shapes it created.
     registerDemoSettings();
+    IRPrefab::Text::registerTextScaleSetting();
+    if (g_textScale >= 0) {
+        IRPrefab::Text::setTextScale(g_textScale);
+    }
     if (g_zoomContinuous) {
         IRPrefab::Camera::setZoomContinuous(true);
         IR_LOG_INFO("Camera zoom policy: continuous (--zoom-continuous)");
@@ -2507,6 +2551,7 @@ constexpr int kRotationPivotSettingIndex = 0;
 constexpr int kDebugOverlaySettingIndex = 1;
 constexpr int kCheckerboardSettingIndex = 3;
 constexpr int kPauseSettingIndex = 4;
+constexpr int kLuaSettingIndex = 5;
 
 // Enum-row values the two dropdown shots drive to. Both start at the engine
 // default and move off it, so each assertion is a positive fire rather than a
@@ -2550,6 +2595,7 @@ ClickTriple g_pauseOffClick;
 // the scene behind the open menu, so the frame pairs against settings_menu_open
 // at identical framing.
 ClickTriple g_checkerboardOnClick;
+ClickTriple g_luaSettingOnClick;
 // An ENUM row takes two clicks — one on the header to expand, one on the item.
 ClickTriple g_pivotExpandClick;
 ClickTriple g_pivotItemClick;
@@ -2620,6 +2666,11 @@ struct NativeWidgetFixture {
     std::size_t shownInstances_ = 0;
     // Covered-label pixels in the label colour with the strip closed.
     int closedLabelInk_ = 0;
+    // The theme's line height at text scale 1, in device pixels and texels.
+    int lineHeightPxAtOne_ = 0;
+    int lineHeightAtOne_ = 0;
+    // The text scale setting before the text-scale shots drove it.
+    int textScaleBefore_ = 0;
 };
 NativeWidgetFixture g_nativeWidgets;
 
@@ -2706,6 +2757,7 @@ void fillClickTargets() {
     g_checkerboardOnClick.aimAt(
         IRPrefab::SettingsMenu::rowWidgetScreenPx(kCheckerboardSettingIndex)
     );
+    g_luaSettingOnClick.aimAt(IRPrefab::SettingsMenu::rowWidgetScreenPx(kLuaSettingIndex));
     g_pivotExpandClick.aimAt(IRPrefab::SettingsMenu::rowWidgetScreenPx(kRotationPivotSettingIndex));
     g_overlayExpandClick.aimAt(
         IRPrefab::SettingsMenu::rowWidgetScreenPx(kDebugOverlaySettingIndex)
@@ -2816,18 +2868,38 @@ HoverParityFixture g_hoverParity;
 
 constexpr int kPresentedPickCurrentShotIndex = kNumHoverParityShots;
 constexpr int kPresentedPickStaleShotIndex = kPresentedPickCurrentShotIndex + 1;
-constexpr int kHelpDragPanShotIndex = kPresentedPickStaleShotIndex + 1;
+constexpr int kEventCursorRotatedShotIndex = kPresentedPickStaleShotIndex + 1;
+constexpr int kEventCursorFrontSdfShotIndex = kEventCursorRotatedShotIndex + 1;
+constexpr int kEventCursorBackgroundShotIndex = kEventCursorFrontSdfShotIndex + 1;
+constexpr int kEventCursorDelayedPressShotIndex = kEventCursorBackgroundShotIndex + 1;
+constexpr int kPresentedPickAfterRotationShotIndex = kEventCursorDelayedPressShotIndex + 1;
+constexpr int kHelpDragPanShotIndex = kPresentedPickAfterRotationShotIndex + 1;
 constexpr int kPresentedPickDestroyedShotIndex = kHelpDragPanShotIndex + 1;
 
 struct PresentedPickFixture {
-    IRVideo::GuiInputEvent staleEvents_[3]{
+    IRVideo::GuiInputEvent staleEvents_[4]{
         {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
-        {1,
+        {4, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {4,
          IRVideo::GuiInputEvent::Type::PRESS,
          IRMath::ivec2(0),
          vec2(0.0f),
          IRInput::kMouseButtonLeft},
-        {2,
+        {5,
+         IRVideo::GuiInputEvent::Type::RELEASE,
+         IRMath::ivec2(0),
+         vec2(0.0f),
+         IRInput::kMouseButtonLeft},
+    };
+    IRVideo::GuiInputEvent delayedPressEvents_[4]{
+        {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {4, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
+        {5,
+         IRVideo::GuiInputEvent::Type::PRESS,
+         IRMath::ivec2(0),
+         vec2(0.0f),
+         IRInput::kMouseButtonLeft},
+        {6,
          IRVideo::GuiInputEvent::Type::RELEASE,
          IRMath::ivec2(0),
          vec2(0.0f),
@@ -2837,14 +2909,91 @@ struct PresentedPickFixture {
         {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
     };
     IRPrefab::GuiTest::Assertion currentAssertions_[2];
-    IRPrefab::GuiTest::Assertion staleAssertions_[1];
+    IRPrefab::GuiTest::Assertion staleAssertions_[3];
+    IRPrefab::GuiTest::Assertion delayedPressAssertions_[3];
     IRPrefab::GuiTest::Assertion destroyedAssertions_[1];
-    bool aimed_ = false;
     bool destroyAimed_ = false;
     bool destroyArmed_ = false;
     bool destroyIssued_ = false;
+    IREntity::EntityId target_ = IREntity::kNullEntity;
+    IREntity::EntityId coveredVoxel_ = IREntity::kNullEntity;
+    IREntity::EntityId frontSdf_ = IREntity::kNullEntity;
+    bool sourceVerified_ = false;
+    bool restoreHighlight_ = false;
+    IRRender::SubdivisionMode restoreSubdivision_ = IRRender::SubdivisionMode::FULL;
+    ivec2 verifiedPixel_{-1, -1};
+    ivec2 clickedPixel_{-1, -1};
+    int shotFrame_ = 0;
+    IREntity::EntityId clicked_ = IREntity::kNullEntity;
+    IREntity::EntityId hovered_ = IREntity::kNullEntity;
+    IREntity::EntityId hoveredAtClick_ = IREntity::kNullEntity;
+    std::uint64_t staleTicksAtStart_ = 0;
+    std::uint64_t clickFrame_ = 0;
+    bool staleAtClick_ = false;
+    int activeShot_ = -1;
 };
 PresentedPickFixture g_presentedPick;
+constexpr vec3 kEventCursorTargetWorld = kHoverParityVoxelWorld + vec3(4.0f, 0.0f, 0.0f);
+constexpr vec3 kEventCursorOccluderWorld = kEventCursorTargetWorld + vec3(0.5f, 0.5f, -0.25f);
+
+constexpr float kEventCursorYaw = 0.35f;
+constexpr vec3 kCoveredVoxelWorld = kHoverParityVoxelWorld - vec3(8.0f, 0.0f, 0.0f);
+constexpr vec3 kCoveredVoxelAim = kCoveredVoxelWorld + vec3(0.0f, 0.0f, -0.375f);
+
+bool eventCursorPickPredicate(const void *, std::string &actual) {
+    const auto expected = g_presentedPick.activeShot_ == kEventCursorFrontSdfShotIndex
+                              ? g_presentedPick.frontSdf_
+                              : g_presentedPick.target_;
+    actual = fmt::format(
+        "clicked={} hover-at-click={} expected={} frame={} stale={} source-verified={}",
+        g_presentedPick.clicked_,
+        g_presentedPick.hoveredAtClick_,
+        expected,
+        g_presentedPick.clickFrame_,
+        g_presentedPick.staleAtClick_,
+        g_presentedPick.sourceVerified_
+    );
+    if (g_presentedPick.activeShot_ == kEventCursorFrontSdfShotIndex) {
+        actual += fmt::format(
+            " verified-pixel=({}, {}) click-pixel=({}, {})",
+            g_presentedPick.verifiedPixel_.x,
+            g_presentedPick.verifiedPixel_.y,
+            g_presentedPick.clickedPixel_.x,
+            g_presentedPick.clickedPixel_.y
+        );
+        if (g_presentedPick.clickedPixel_ != g_presentedPick.verifiedPixel_)
+            return false;
+    }
+    return g_presentedPick.sourceVerified_ && g_presentedPick.clicked_ == expected &&
+           g_presentedPick.hoveredAtClick_ == expected && g_presentedPick.clickFrame_ != 0 &&
+           !g_presentedPick.staleAtClick_;
+}
+
+bool eventCursorStaleTicksPredicate(const void *, std::string &actual) {
+    const auto count = IRRender::getRenderManager().staleMouseTrixelPickInputTicks() -
+                       g_presentedPick.staleTicksAtStart_;
+    actual = fmt::format("stale-input-ticks={}", count);
+    return count == 0;
+}
+
+void bindEventCursorPickProbe(IRScript::LuaScript &lua) {
+    lua.lua().set_function("eventCursorHovered", [](IREntity::EntityId entity) {
+        g_presentedPick.hovered_ = entity;
+    });
+    lua.lua().set_function("eventCursorClicked", [](IREntity::EntityId entity, int button) {
+        if (button != static_cast<int>(IRComponents::EntityClickButton::LEFT))
+            return;
+        g_presentedPick.clicked_ = entity;
+        g_presentedPick.clickedPixel_ = IRRender::mouseMainFramebufferPixel();
+        g_presentedPick.hoveredAtClick_ = g_presentedPick.hovered_;
+        const auto pick = IRRender::getMouseTrixelPick();
+        g_presentedPick.clickFrame_ = pick.frameId_;
+        g_presentedPick.staleAtClick_ = pick.stale_;
+    });
+    auto &handlers = IRSystem::getEntityEventHandlers();
+    handlers.addOnHovered(lua.lua()["eventCursorHovered"]);
+    handlers.addOnClicked(lua.lua()["eventCursorClicked"]);
+}
 
 // ---------------------------------------------------------------------------
 // Drag-pan tracking fixture (--gui-test)
@@ -2921,6 +3070,30 @@ void initHoverParityFixture() {
         kHoverParityStackedVoxelWorld + kHoverParityNeighbourOffset,
         kHoverParityNeighbourColor
     );
+    if (g_guiTest) {
+        // The empty background can draw before scatter. Its own hover highlight would
+        // write zero depth and reject the voxel before the SDF gather gets to cover it.
+        C_TrixelCanvasRenderBehavior backgroundBehavior{};
+        backgroundBehavior.mouseHoverEnabled_ = false;
+        IREntity::setComponent(IRRender::getCanvas("background"), backgroundBehavior);
+
+        g_presentedPick.target_ =
+            createCornerVoxel(kEventCursorTargetWorld, kHoverParityNeighbourColor);
+        IREntity::createEntity(
+            C_LocalTransform{kEventCursorOccluderWorld},
+            C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(1.0f), Color{220, 110, 80, 255}}
+        );
+        // The yawed scatter must back the whole highlighted gather texel, including its corners.
+        g_presentedPick.coveredVoxel_ = IREntity::createEntity(
+            C_LocalTransform{kCoveredVoxelWorld},
+            C_VoxelSetNew{ivec3(5, 5, 1), kHoverParityColor, IRComponents::EntityAnchor::CENTER}
+        );
+        const vec3 towardsCamera = IRMath::isoPixelToPos3DYawed(vec2(0), -6.0f, kEventCursorYaw);
+        g_presentedPick.frontSdf_ = IREntity::createEntity(
+            C_LocalTransform{kCoveredVoxelAim + towardsCamera},
+            C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(3.0f), Color{220, 110, 80, 255}}
+        );
+    }
     g_hoverParity.shots_[0].assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
         g_hoverParity.voxelEntity_,
         "hover_id_above_diagonal_is_raw_texel"
@@ -2944,7 +3117,29 @@ void initHoverParityFixture() {
     g_presentedPick.currentAssertions_[1] =
         IRPrefab::GuiTest::pickStaleClear(30, "settled_cursor_is_current");
     g_presentedPick.staleAssertions_[0] =
-        IRPrefab::GuiTest::pickStaleSeen("same_batch_move_press_is_stale");
+        IRPrefab::GuiTest::pickStaleClear(3, "same_batch_move_press_is_current");
+    g_presentedPick.staleAssertions_[1] = IRPrefab::GuiTest::predicate(
+        &eventCursorPickPredicate,
+        nullptr,
+        "same_batch_click_and_hover_target_b"
+    );
+    g_presentedPick.staleAssertions_[2] = IRPrefab::GuiTest::predicate(
+        &eventCursorStaleTicksPredicate,
+        nullptr,
+        "event_cursor_stale_input_ticks"
+    );
+    g_presentedPick.delayedPressAssertions_[0] =
+        IRPrefab::GuiTest::pickStaleClear(3, "delayed_press_pick_is_current");
+    g_presentedPick.delayedPressAssertions_[1] = IRPrefab::GuiTest::predicate(
+        &eventCursorPickPredicate,
+        nullptr,
+        "delayed_press_click_and_hover_target_b"
+    );
+    g_presentedPick.delayedPressAssertions_[2] = IRPrefab::GuiTest::predicate(
+        &eventCursorStaleTicksPredicate,
+        nullptr,
+        "delayed_press_stale_input_ticks"
+    );
     g_presentedPick.destroyedAssertions_[0] =
         IRPrefab::GuiTest::pickEntityEmpty("destroyed_entity_is_filtered");
     IR_LOG_INFO(
@@ -2962,14 +3157,151 @@ void initHoverParityFixture() {
     );
 }
 
+// Select a different event pixel whose presented depth was overwritten by the highlight
+// and whose retained scatter owner is the voxel behind the SDF.
+bool aimHighlightedOcclusionClick() {
+    const auto &framebuffer = IREntity::getComponent<C_TrixelCanvasFramebuffer>("mainFramebuffer");
+    const ivec2 size = framebuffer.getResolutionPlusBuffer();
+    const ivec2 origin = IRRender::mouseMainFramebufferPixel();
+    g_presentedPick.verifiedPixel_ = ivec2(-1);
+    const ivec2 radius(static_cast<int>(2 * kHoverParityZoom));
+    const ivec2 lo = IRMath::max(origin - radius, ivec2(0));
+    const ivec2 hi = IRMath::min(origin + radius + ivec2(1), size);
+    const ivec2 extent = hi - lo;
+    if (extent.x <= 0 || extent.y <= 0)
+        return false;
+    const int firstRow = IRRender::compositeDepthTextureRow(hi.y - 1, size.y);
+    std::vector<float> depths(extent.x * extent.y);
+    std::vector<uvec2> owners(depths.size());
+    IRRender::device()->finish();
+    framebuffer.getTextureDepth().getSubImage2D(
+        lo.x,
+        firstRow,
+        extent.x,
+        extent.y,
+        IRRender::PixelDataFormat::DEPTH_COMPONENT,
+        IRRender::PixelDataType::FLOAT32,
+        depths.data()
+    );
+    framebuffer.framebuffer_.second->getTextureEntityIds().getSubImage2D(
+        lo.x,
+        firstRow,
+        extent.x,
+        extent.y,
+        IRRender::PixelDataFormat::RG_INTEGER,
+        IRRender::PixelDataType::UINT32,
+        owners.data()
+    );
+    int highlighted = 0;
+    IREntity::EntityId firstHighlightedOwner = IREntity::kNullEntity;
+    int covered = 0;
+    int overlapping = 0;
+    int nearestDistance = extent.x * extent.x + extent.y * extent.y;
+    ivec2 clickAim{};
+    for (int y = lo.y; y < hi.y; ++y) {
+        const int row = IRRender::compositeDepthTextureRow(y, size.y) - firstRow;
+        for (int x = lo.x; x < hi.x; ++x) {
+            const int index = row * extent.x + (x - lo.x);
+            const auto owner = IRRender::decodeCarrierEntityId(owners[index]);
+            const bool voxel = owner == g_presentedPick.coveredVoxel_;
+            if (depths[index] == 0.0f) {
+                if (highlighted == 0)
+                    firstHighlightedOwner = owner;
+                ++highlighted;
+            }
+            covered += voxel;
+            const ivec2 pixel(x, y);
+            if (depths[index] != 0.0f || !voxel)
+                continue;
+            ++overlapping;
+            const ivec2 delta = pixel - origin;
+            const int distance = delta.x * delta.x + delta.y * delta.y;
+            if (distance == 0 || distance >= nearestDistance)
+                continue;
+            const vec2 lower = IRRender::mainFramebufferPixelToWindowPoints(vec2(pixel));
+            const vec2 upper = IRRender::mainFramebufferPixelToWindowPoints(vec2(pixel + ivec2(1)));
+            const ivec2 aim(IRMath::ceil(lower));
+            if (float(aim.x) >= upper.x || float(aim.y) >= upper.y)
+                continue;
+            nearestDistance = distance;
+            g_presentedPick.verifiedPixel_ = pixel;
+            clickAim = aim;
+        }
+    }
+    IR_LOG_INFO(
+        "PICK-OCCLUSION origin=({}, {}) highlighted={} covered={} overlap={} target=({}, {}) "
+        "owner={} first-highlighted-owner={}",
+        origin.x,
+        origin.y,
+        highlighted,
+        covered,
+        overlapping,
+        g_presentedPick.verifiedPixel_.x,
+        g_presentedPick.verifiedPixel_.y,
+        g_presentedPick.coveredVoxel_,
+        firstHighlightedOwner
+    );
+    if (g_presentedPick.verifiedPixel_.x < 0)
+        return false;
+    for (int i = 1; i < 4; ++i)
+        g_presentedPick.staleEvents_[i].screenPx_ = clickAim;
+    return true;
+}
+
 void onPresentedPickAssertFrame(int shotIndex) {
     const ivec2 target = IRRender::worldPos3DToMouseScreenPx(
         kHoverParityVoxelWorld + vec3(0.0f, 0.0f, kHoverParityBelowDiagonalZ)
     );
-    if (shotIndex == kPresentedPickStaleShotIndex && !g_presentedPick.aimed_) {
-        g_presentedPick.aimed_ = true;
-        for (IRVideo::GuiInputEvent &event : g_presentedPick.staleEvents_) {
-            event.screenPx_ = target + ivec2(96, 0);
+    if ((shotIndex >= kPresentedPickStaleShotIndex &&
+         shotIndex <= kEventCursorDelayedPressShotIndex) &&
+        shotIndex != g_presentedPick.activeShot_) {
+        if (g_presentedPick.activeShot_ == kEventCursorFrontSdfShotIndex) {
+            IRRender::setHoveredTrixelVisible(g_presentedPick.restoreHighlight_);
+            IRRender::setSubdivisionMode(g_presentedPick.restoreSubdivision_);
+        }
+        if (shotIndex == kEventCursorFrontSdfShotIndex) {
+            g_presentedPick.restoreHighlight_ = IRRender::isHoveredTrixelVisible();
+            g_presentedPick.restoreSubdivision_ = IRRender::getSubdivisionMode();
+            IRRender::setHoveredTrixelVisible(true);
+            IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
+        }
+        g_presentedPick.activeShot_ = shotIndex;
+        g_presentedPick.shotFrame_ = 0;
+        g_presentedPick.sourceVerified_ = shotIndex != kEventCursorFrontSdfShotIndex &&
+                                          shotIndex != kEventCursorBackgroundShotIndex;
+        g_presentedPick.clicked_ = IREntity::kNullEntity;
+        g_presentedPick.hoveredAtClick_ = IREntity::kNullEntity;
+        g_presentedPick.clickFrame_ = 0;
+        g_presentedPick.staleTicksAtStart_ =
+            IRRender::getRenderManager().staleMouseTrixelPickInputTicks();
+        vec3 start = kHoverParityVoxelWorld + vec3(0.0f, 0.0f, -0.5f);
+        if (shotIndex == kEventCursorFrontSdfShotIndex)
+            start = kCoveredVoxelAim;
+        if (shotIndex == kEventCursorBackgroundShotIndex)
+            start = kHoverParityVoxelWorld + vec3(0.0f, 5.0f, 0.0f);
+        const ivec2 first = IRRender::worldPos3DToMouseScreenPx(start);
+        const ivec2 second = shotIndex == kEventCursorFrontSdfShotIndex
+                                 ? first
+                                 : IRRender::worldPos3DToMouseScreenPx(kEventCursorOccluderWorld);
+        g_presentedPick.staleEvents_[0].screenPx_ = first;
+        for (int i = 1; i < 4; ++i) {
+            g_presentedPick.staleEvents_[i].screenPx_ = second;
+        }
+        g_presentedPick.delayedPressEvents_[0].screenPx_ = first;
+        for (int i = 1; i < 4; ++i) {
+            g_presentedPick.delayedPressEvents_[i].screenPx_ = second;
+        }
+    }
+    if (shotIndex == g_presentedPick.activeShot_ &&
+        g_presentedPick.shotFrame_++ == g_presentedPick.staleEvents_[1].frameOffset_) {
+        if (shotIndex == kEventCursorBackgroundShotIndex) {
+            const auto old = IRRender::getMouseTrixelPick();
+            g_presentedPick.sourceVerified_ = old.frameId_ != 0 && !old.stale_ &&
+                                              old.entity_ == IREntity::kNullEntity &&
+                                              IRMath::roundVec(IRInput::getMousePosition()) ==
+                                                  g_presentedPick.staleEvents_[0].screenPx_;
+        } else if (shotIndex == kEventCursorFrontSdfShotIndex) {
+            g_presentedPick.sourceVerified_ = aimHighlightedOcclusionClick();
         }
     }
     if (shotIndex == kPresentedPickDestroyedShotIndex && !g_presentedPick.destroyAimed_) {
@@ -3486,7 +3818,47 @@ constexpr IRVideo::GuiTestShot kHelpOverlayGuiShots[] = {
       0.0f,
       "presented_pick_stale_same_batch"},
      g_presentedPick.staleEvents_,
-     3},
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      kEventCursorYaw,
+      "presented_pick_rotated_same_batch",
+      nullptr,
+      0,
+      IRVideo::CullAction::NONE,
+      kHoverParityVoxelWorld,
+      true},
+     g_presentedPick.staleEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kCoveredVoxelWorld),
+      kEventCursorYaw,
+      "presented_pick_rotated_front_sdf_highlight",
+      nullptr,
+      0,
+      IRVideo::CullAction::NONE,
+      kCoveredVoxelWorld,
+      true},
+     g_presentedPick.staleEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      0.0f,
+      "presented_pick_background_same_batch"},
+     g_presentedPick.staleEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      0.0f,
+      "presented_pick_delayed_press"},
+     g_presentedPick.delayedPressEvents_,
+     4},
+    {{kHoverParityZoom,
+      -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
+      0.0f,
+      "presented_pick_cardinal_after_rotation"},
+     nullptr,
+     0},
     {{kHoverParityZoom,
       -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld),
       0.0f,
@@ -3503,17 +3875,21 @@ constexpr IRVideo::GuiTestShot kHelpOverlayGuiShots[] = {
     {{4.0f, vec2(0.0f), 0.0f, "help_overlay_closed"}, kHelpCloseEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "perf_hud_open"}, kPerfHudToggleEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "perf_hud_closed"}, kPerfHudToggleEvents, 2},
-    // Native widget text: the theme names the built-in font for these four.
+    // Native widget text: the theme names the built-in font for these six.
     {{4.0f, vec2(0.0f), 0.0f, "native_dropdown_closed"}, nullptr, 0},
     {{4.0f, vec2(0.0f), 0.0f, "native_dropdown_open"}, g_nativeWidgets.openClick_.events_, 3},
     {{4.0f, vec2(0.0f), 0.0f, "native_hidden_widget"}, g_nativeWidgets.closeClick_.events_, 3},
     {{4.0f, vec2(0.0f), 0.0f, "native_caret_offset"}, g_nativeWidgets.typeEvents_, 9},
+    // The TEXT SCALE setting at 1, then at 2.
+    {{4.0f, vec2(0.0f), 0.0f, "native_text_scale_one"}, nullptr, 0},
+    {{4.0f, vec2(0.0f), 0.0f, "native_text_scale_two"}, nullptr, 0},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_open"}, kMenuOpenEvents, 2},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_hover_idle"}, g_hoverPixel.awayEvents_, 1},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_hover_row"}, g_hoverPixel.hoverEvents_, 1},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_pause_on"}, g_pauseOnClick.events_, 3},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_pause_off"}, g_pauseOffClick.events_, 3},
     {{4.0f, vec2(0.0f), 0.0f, "settings_menu_checkerboard_on"}, g_checkerboardOnClick.events_, 3},
+    {{4.0f, vec2(0.0f), 0.0f, "settings_menu_lua_setting_on"}, g_luaSettingOnClick.events_, 3},
     // Pivot A/B: `_before` is the CAMERA_CENTER reference at the pose the
     // `_origin` capture repeats, both with the dropdown collapsed, so the only
     // difference between the two frames is the mode the click wrote.
@@ -3942,7 +4318,11 @@ bool nativeHiddenWidgetPredicate(const void *, std::string &actual) {
     std::size_t inked = 0;
     if (IRPrefab::Text::isNative(themeText)) {
         for (const char c : std::string_view(kNativeHiddenLabelText)) {
-            const auto *glyph = themeText.native_.strike_->glyph(static_cast<char32_t>(c));
+            const auto *glyph = IRPrefab::Text::detail::resolveNativeGlyph(
+                                    themeText.native_,
+                                    static_cast<char32_t>(c)
+            )
+                                    .glyph_;
             inked += glyph != nullptr && glyph->width_ > 0 && glyph->height_ > 0 ? 1 : 0;
         }
     }
@@ -3959,7 +4339,7 @@ bool nativeHiddenWidgetPredicate(const void *, std::string &actual) {
 }
 
 // The caret after N typed characters sits at the texel holding the sum of
-// their advances in the strike.
+// their advances, each at the factor its strike is drawn at.
 bool nativeCaretOffsetPredicate(const void *, std::string &actual) {
     const EntityId id = g_nativeWidgets.textInput_;
     const auto &theme = IRPrefab::Widget::defaultTheme();
@@ -3978,8 +4358,9 @@ bool nativeCaretOffsetPredicate(const void *, std::string &actual) {
     );
     int advancePx = 0;
     for (const char c : input.text_) {
-        const auto *glyph = themeText.native_.strike_->glyph(static_cast<char32_t>(c));
-        advancePx += glyph != nullptr ? glyph->advance_ : 0;
+        const IRPrefab::Text::detail::ResolvedNativeGlyph resolved =
+            IRPrefab::Text::detail::resolveNativeGlyph(themeText.native_, static_cast<char32_t>(c));
+        advancePx += resolved.glyph_ != nullptr ? resolved.glyph_->advance_ * resolved.factor_ : 0;
     }
     const int expected = static_cast<int>(
         IRMath::floor(static_cast<float>(advancePx) / themeText.native_.texelPxX_)
@@ -3990,6 +4371,48 @@ bool nativeCaretOffsetPredicate(const void *, std::string &actual) {
     return input.text_.size() == NativeWidgetFixture::kTypedCharacters && advancePx > 0 &&
            offset > 0 && offset == expected;
 }
+
+// Drives the TEXT SCALE row's setter, the one the settings menu applies.
+void setTextScaleThroughSettings(int scale) {
+    for (const auto &entry : IRPrefab::Settings::registry().settings_) {
+        if (entry.name_ == IRPrefab::Text::kTextScaleSettingName) {
+            entry.set_(static_cast<float>(scale));
+            return;
+        }
+    }
+    IR_ASSERT(false, "main registers the text scale setting after the demo settings");
+}
+
+// The theme's line height at the frame's text scale; `scale` is the setting
+// the shot drove.
+bool nativeTextScalePredicate(const void *context, std::string &actual) {
+    const int scale = *static_cast<const int *>(context);
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    if (!IRPrefab::Text::isNative(themeText)) {
+        actual = "lattice";
+        return false;
+    }
+    const int latched = IRPrefab::Text::screenQueue().textScale_;
+    const int linePx = IRPrefab::Text::detail::nativeLineHeightPx(themeText);
+    const int line = IRPrefab::Text::lineHeight(themeText);
+    auto &fixture = g_nativeWidgets;
+    if (scale == 1) {
+        fixture.lineHeightPxAtOne_ = linePx;
+        fixture.lineHeightAtOne_ = line;
+    }
+    actual = "scale=" + std::to_string(latched) +
+             " strike_px=" + std::to_string(themeText.native_.strike_->pixelSize_) +
+             " factor=" + std::to_string(themeText.native_.factor_) +
+             " line_px=" + std::to_string(linePx) + " line=" + std::to_string(line) +
+             " line_px_at_1=" + std::to_string(fixture.lineHeightPxAtOne_) +
+             " line_at_1=" + std::to_string(fixture.lineHeightAtOne_);
+    return latched == scale && fixture.lineHeightPxAtOne_ > 0 &&
+           linePx == scale * fixture.lineHeightPxAtOne_ && line == scale * fixture.lineHeightAtOne_;
+}
+
+constexpr int kTextScaleOne = 1;
+constexpr int kTextScaleTwo = 2;
 
 const IRPrefab::GuiTest::Assertion kNativeDropdownClosedAssertions[] = {
     IRPrefab::GuiTest::predicate(&nativeDropdownClosedPredicate, nullptr, "native_text_drawn"),
@@ -4002,6 +4425,14 @@ const IRPrefab::GuiTest::Assertion kNativeHiddenAssertions[] = {
 };
 const IRPrefab::GuiTest::Assertion kNativeCaretAssertions[] = {
     IRPrefab::GuiTest::predicate(&nativeCaretOffsetPredicate, nullptr, "native_caret_offset"),
+};
+const IRPrefab::GuiTest::Assertion kNativeTextScaleOneAssertions[] = {
+    IRPrefab::GuiTest::predicate(&nativeTextScalePredicate, &kTextScaleOne, "text_scale_one"),
+};
+const IRPrefab::GuiTest::Assertion kNativeTextScaleTwoAssertions[] = {
+    IRPrefab::GuiTest::predicate(
+        &nativeTextScalePredicate, &kTextScaleTwo, "text_scale_two_doubles_line_height"
+    ),
 };
 
 // --- Settings-menu predicates --------------------------------------
@@ -4124,6 +4555,18 @@ const IRPrefab::GuiTest::Assertion kMenuCheckerboardOnAssertions[] = {
     IRPrefab::GuiTest::predicate(
         &shapeCheckerboardFlagPredicate, &kExpectVisible, "shapes_checkerboard_flagged"
     ),
+};
+
+bool luaSettingPredicate(const void *context, std::string &actual) {
+    const bool expected = *static_cast<const bool *>(context);
+    const bool value =
+        g_settingsLua != nullptr && g_settingsLua->lua()["shapeDebugLuaSetting"].get_or(false);
+    actual = value ? "enabled" : "disabled";
+    return value == expected;
+}
+
+const IRPrefab::GuiTest::Assertion kMenuLuaSettingOnAssertions[] = {
+    IRPrefab::GuiTest::predicate(&luaSettingPredicate, &kExpectVisible, "lua_setting_toggled"),
 };
 
 const IRPrefab::GuiTest::Assertion kMenuClosedAssertions[] = {
@@ -4291,6 +4734,11 @@ const ShotAssertions kShotAssertions[] = {
     shotAssertions(g_hoverParity.shots_[2].assertions_),
     shotAssertions(g_presentedPick.currentAssertions_),
     shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.staleAssertions_),
+    shotAssertions(g_presentedPick.delayedPressAssertions_),
+    shotAssertions(g_presentedPick.currentAssertions_),
     shotAssertions(g_dragPan.assertions_),
     shotAssertions(g_presentedPick.destroyedAssertions_),
     shotAssertions(kHelpOpenAssertions, true),
@@ -4301,12 +4749,15 @@ const ShotAssertions kShotAssertions[] = {
     shotAssertions(kNativeDropdownOpenAssertions, true),
     shotAssertions(kNativeHiddenAssertions),
     shotAssertions(kNativeCaretAssertions),
+    shotAssertions(kNativeTextScaleOneAssertions),
+    shotAssertions(kNativeTextScaleTwoAssertions),
     shotAssertions(kMenuOpenAssertions),
     shotAssertions(kMenuHoverIdleAssertions, true),
     shotAssertions(kMenuHoverRowAssertions, true),
     shotAssertions(kMenuPauseOnAssertions),
     shotAssertions(kMenuPauseOffAssertions),
     shotAssertions(kMenuCheckerboardOnAssertions),
+    shotAssertions(kMenuLuaSettingOnAssertions),
     shotAssertions(kMenuPivotBeforeAssertions),
     shotAssertions(kMenuPivotExpandAssertions),
     shotAssertions(kMenuPivotOriginAssertions),
@@ -4332,7 +4783,8 @@ static_assert(
 // constexpr-comparable, and kMenuOpenEvents IS what "opens the menu" means here.
 constexpr int kNativeWidgetFirstShotIndex = kPresentedPickDestroyedShotIndex + 5;
 constexpr int kNativeHiddenShotIndex = kNativeWidgetFirstShotIndex + 2;
-constexpr int kNativeWidgetShotCount = 4;
+constexpr int kNativeTextScaleOneShotIndex = kNativeWidgetFirstShotIndex + 4;
+constexpr int kNativeWidgetShotCount = 6;
 static_assert(
     kHelpOverlayGuiShots[kNativeWidgetFirstShotIndex].inputs_ == nullptr &&
         kHelpOverlayGuiShots[kNativeHiddenShotIndex].inputs_ == g_nativeWidgets.closeClick_.events_,
@@ -4362,7 +4814,7 @@ static_assert(
 // instead, through the same `GuiTest::evaluate` emitter the capture path uses —
 // gui-verify.py parses one format, and a second emitter is one drift away from
 // being unparseable.
-constexpr int kMenuQuitShotIndex = kMenuOpenShotIndex + 14;
+constexpr int kMenuQuitShotIndex = kMenuOpenShotIndex + 15;
 static_assert(
     kMenuQuitShotIndex == kNumHelpOverlayGuiShots - 1,
     "the QUIT shot ends the run — a shot appended after it would never execute"
@@ -4836,6 +5288,15 @@ void onHelpOverlayAssertFrame(int shotIndex, bool isCaptureFrame) {
     const bool nativeShot = shotIndex >= kNativeWidgetFirstShotIndex &&
                             shotIndex < kNativeWidgetFirstShotIndex + kNativeWidgetShotCount;
     setNativeWidgetFixtureActive(nativeShot);
+    if (shotIndex == kNativeTextScaleOneShotIndex - 1) {
+        g_nativeWidgets.textScaleBefore_ = IRPrefab::Text::textScaleSetting();
+    } else if (shotIndex == kNativeTextScaleOneShotIndex) {
+        setTextScaleThroughSettings(kTextScaleOne);
+    } else if (shotIndex == kNativeTextScaleOneShotIndex + 1) {
+        setTextScaleThroughSettings(kTextScaleTwo);
+    } else if (shotIndex == kNativeTextScaleOneShotIndex + 2) {
+        setTextScaleThroughSettings(g_nativeWidgets.textScaleBefore_);
+    }
     if (nativeShot) {
         IRPrefab::Widget::setVisible(
             g_nativeWidgets.hiddenLabel_,
@@ -4969,6 +5430,7 @@ void initSystems() {
     };
     inputPipeline.splice(inputPipeline.end(), IRPrefab::SettingsMenu::inputSystems());
     if (g_guiTest) {
+        inputPipeline.push_back(IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>());
         inputPipeline.push_back(IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>());
     }
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
@@ -5083,6 +5545,14 @@ void initSystems() {
         }
     );
     if (g_nativeTextSample || g_nativeTextFallback || g_guiTest) {
+        // The framebuffer pass draws the text while the GUI is pixelated; the
+        // later framebuffer producers insert between it and the composite.
+        renderPipeline.insert(
+            std::next(
+                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId)
+            ),
+            IRSystem::createSystem<IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER>()
+        );
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
     }
     if (g_gatherFilterFixture || g_lodZoomProfile) {
@@ -5832,7 +6302,13 @@ void initSystems() {
         } else if (g_nativeTextFallback) {
             IRVideo::setAutoScreenshotShots(cfg, kNativeTextFallbackShots);
         } else if (g_nativeTextSample) {
-            IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
+            if (g_textScale == 2) {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale2Shots);
+            } else if (g_textScale == 3) {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale3Shots);
+            } else {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
+            }
         } else if (g_textSizeSample) {
             IRVideo::setAutoScreenshotShots(cfg, kTextSizeSampleShots);
         } else if (g_voxelTextSample) {
@@ -6040,6 +6516,26 @@ void registerDemoSettings() {
             IRSim::pause();
         }
     );
+    if (g_settingsLua == nullptr) {
+        throw std::logic_error("IRShapeDebug Lua settings binding was not installed");
+    }
+    auto luaSetting = g_settingsLua->lua().safe_script(
+        R"lua(
+        shapeDebugLuaSetting = false
+        IRSettings.registerBool(
+            'LUA SETTING',
+            function() return shapeDebugLuaSetting end,
+            function(value) shapeDebugLuaSetting = value end
+        )
+    )lua",
+        sol::script_pass_on_error
+    );
+    if (!luaSetting.valid()) {
+        throw std::runtime_error(
+            std::string{"IRShapeDebug Lua setting registration failed: "} +
+            sol::error{luaSetting}.what()
+        );
+    }
 }
 
 void applyCheckerboard(C_VoxelSetNew &voxelSet, Color baseColor) {
@@ -7260,7 +7756,7 @@ void initEntities() {
         };
         add("Agjp 0159 ->", center + ivec2(-80, -80), 12);
         add("Agjp 0159 ->", center + ivec2(-80, -40), 24);
-        add("HIDDEN BEFORE", center + ivec2(-80, 40), 24);
+        add(kNativeTextHiddenRun, center + ivec2(-80, 40), kNativeTextHiddenSizePx);
         return;
     }
     if (g_nativeTextFallback) {

@@ -120,14 +120,13 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
 
 ## Pipeline composition (`IRSystem.registerPipeline`, `IRSystem.SystemName`)
 
-`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the
-`SystemManager` registry, so either finds any `createSystem<X>` stage with no mirror call.
+`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the `SystemManager` registry, so either finds any `createSystem<X>` stage with no mirror call.
 `systemId` raises on a miss; `findSystem` returns nil on a miss and raises on a typo.
 
 - `registerPipeline` / `registerPipelineGroups` **replace** the event's list; extend one with
   `appendSystem` / `insertSystemBefore/After` ([pipeline docs](../system/CLAUDE.md#live-pipeline-composition)).
 - Throttled systems use `setSystemCadence`, `getAccumulatedTicks`, and `accumulatedDeltaTime`.
-- Bind names/events with `IR_BIND_SYS` / `IR_BIND_TIME`.
+- `IRSystem.SystemName` bindings derive from `IR_SYSTEM_NAMES`; bind new time events with `IR_BIND_TIME`.
 
 ## Engine service bindings
 
@@ -139,6 +138,7 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
   only replace their lists. `apply` never replaces its executing pipeline; direct tick calls raise, and reset
   transitions preserve singletons plus `C_Persistent` entities. Hook errors are logged and the transition continues;
   hooks may request the next state but cannot apply it. Full surface: `lua_scene_bindings.hpp`.
+- `bindLuaSettings()`: opt-in `IRSettings`.
 
 ### IRAsset and voxel authoring
 

@@ -7,6 +7,10 @@ layout(std140, binding = 2) uniform ScreenTextFrameData {
     vec2 texelScreenPx;
     int sampleLayout;
     uint firstInstance;
+    int framebufferTarget;
+    int padding0;
+    int padding1;
+    int padding2;
 };
 
 #include "ir_gui_canvas_sample.glsl"

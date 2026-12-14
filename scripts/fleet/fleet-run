@@ -25,7 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 IR_RUN="$SCRIPT_DIR/../../engine/tools/bin/ir-run"
 
 # fleet-run is ir-run plus the fleet's unattended-launch defaults: the marker
-# lets ir-run keep a demo off the host's screen (window mode by run shape;
+# lets ir-run keep a demo off the host's screen (offscreen by default;
 # ir-run --help "Window mode"). A bare ir-run in a human's shell carries no
 # marker and shows its window with no extra flags.
 export FLEET_UNATTENDED=1

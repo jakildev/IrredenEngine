@@ -125,6 +125,18 @@ void applyGuiFontConfig(const std::string &fontName, int sizePx) {
     IRPrefab::Text::setDefault(font, sizePx);
 }
 
+// The `gui_text_scale` config key: 0 follows the display's content scale, a
+// positive value pins native text at that whole scale.
+void applyGuiTextScaleConfig(int scale) {
+    if (scale < 0) {
+        IRE_LOG_WARN("gui_text_scale must be 0 or above, not {}; following the display", scale);
+        return;
+    }
+    if (scale > 0) {
+        IRPrefab::Text::setTextScale(scale);
+    }
+}
+
 } // namespace
 
 World::World(
@@ -187,6 +199,7 @@ World::World(
         m_worldConfig["gui_font"].get_string(),
         m_worldConfig["gui_font_size"].get_integer()
     );
+    applyGuiTextScaleConfig(m_worldConfig["gui_text_scale"].get_integer());
     IRRender::setHoveredTrixelVisible(m_worldConfig["hovered_trixel_visible"].get_boolean());
     IRRender::device()->setMaxFramesInFlight(
         static_cast<uint32_t>(IRMath::max(m_worldConfig["max_frames_in_flight"].get_integer(), 0))
@@ -522,7 +535,7 @@ void World::runScript(const char *fileName, ScriptErrorPolicy errorPolicy) {
 
 int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
     using Clock = std::chrono::steady_clock;
-    std::uint32_t renderFramesRun = 0;
+    m_autoProfileWindow.setExitAfterFrames(exitAfterRenderFrames);
     try {
         start();
         const bool failedBeforeFirstFrame = m_runVerdict.failed();
@@ -580,8 +593,14 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
             if (m_handOffLeaseLost) {
                 break;
             }
-            if (exitAfterRenderFrames != 0 && ++renderFramesRun == exitAfterRenderFrames) {
+            const AutoProfileFrameResult profileFrame = m_autoProfileWindow.onRenderedFrame();
+            if (profileFrame.exitAfterFramesComplete_) {
                 IRE_LOG_INFO("exit-after-frames: reached {} render frames", exitAfterRenderFrames);
+            }
+            if (profileFrame.profileComplete_) {
+                IRE_LOG_INFO("auto-profile: reached its render-frame window");
+            }
+            if (profileFrame.shouldClose()) {
                 IRWindow::closeWindow();
             }
             // Histogram frame boundary. It sits outside render() so render()'s
@@ -627,6 +646,7 @@ void World::input() {
 
     m_systemManager.executePipeline(IRTime::Events::INPUT);
     IRPrefab::Static::drain();
+    m_renderer.prepareMouseTrixelPickQuery();
 }
 
 void World::start() {
@@ -760,6 +780,23 @@ void World::enableFrameTiming(bool enabled) {
 
 void World::setProfileWorkload(std::string workload) {
     m_profileWorkload = std::move(workload);
+}
+
+void World::configureAutoProfileWindow(std::uint32_t profileFrames) {
+    m_autoProfileWindow.configureProfileFrames(profileFrames);
+}
+
+void World::holdAutoProfileWindow() {
+    m_autoProfileWindow.hold();
+}
+
+void World::restartAutoProfileWindow() {
+    const std::uint32_t startFrame = m_autoProfileWindow.restart();
+    if (startFrame == 0) {
+        return;
+    }
+    enableFrameTiming(true);
+    IRE_LOG_INFO("auto-profile: window starting on render frame {}", startFrame);
 }
 
 void World::takeFrameCompletions() {

@@ -11,7 +11,8 @@
 // DATA-ONLY: this header names `SystemName` values but never a
 // `System<N>::create()` body, so enumerating a suite does not pull the system
 // headers into scope. The creating headers (`pipeline_suite_present.hpp`,
-// `pipeline_suite_voxel_update.hpp`) include only their own default-on stages.
+// `pipeline_suite_voxel_update.hpp`, `pipeline_suite_world_render.hpp`) include
+// only their own default-on stages.
 
 #include <irreden/system/ir_system_types.hpp>
 
@@ -58,6 +59,7 @@ inline constexpr StageRow kWorldRender[] = {
 inline constexpr StageRow kPresent[] = {
     {IRSystem::TRIXEL_TO_FRAMEBUFFER, true},
     {IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER, false},
+    {IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER, false},
     {IRSystem::DEBUG_OVERLAY, false},
     {IRSystem::FRAMEBUFFER_TO_SCREEN, true},
     {IRSystem::SPRITE_TO_SCREEN, false},
@@ -68,6 +70,8 @@ inline constexpr StageRow kPresent[] = {
 /// A consumer whose `create()` looks up a named resource its provider's
 /// `create()` makes. `getNamedResource` asserts on a miss in a debug build and
 /// is undefined in release, so the provider must be created first.
+/// `scripts/lint_pipeline_create_edges.py` re-derives this table from the
+/// stage headers and fails when the two disagree.
 struct CreateEdge {
     IRSystem::SystemName provider_;
     IRSystem::SystemName consumer_;

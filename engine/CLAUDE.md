@@ -44,9 +44,14 @@ working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realti
   modes"; subdivision names are `none|position|position_only|full`, with both middle spellings
   mapping to `POSITION_ONLY`; `--base-subdivisions` below 1 is ignored; a target setter after
   `init` wins).
-- **`--auto-profile [N]`** (bare = 300, `.autoProfileFrames()`): `IREngine::gameLoop()`
-  enables frame timing and closes after N render frames, which writes
-  `save_files/profile_report.txt`. It is the one **shadowable** arg: a target's
+- **`--auto-profile [N]`** (bare = 300, `.autoProfileFrames()`,
+  `.wasProvidedBare("--auto-profile")` distinguishes the bare form):
+  `IREngine::gameLoop()` enables frame timing and closes after N render frames,
+  which writes `save_files/profile_report.txt`. A creation can hold that count
+  with `IREngine::holdAutoProfileWindow()` and start it from the current frame
+  with `IREngine::restartAutoProfileWindow()`; a held window never closes the
+  run by itself, so its creation owns the timeout. `--exit-after-frames` remains
+  an independent cap. It is the one **shadowable** arg: a target's
   own declaration of that name replaces the engine's whole (`.isShadowed(...)`),
   `.autoProfileFrames()` reads 0 and the target owns timing and exit. Any other
   duplicate name still asserts.
@@ -82,10 +87,10 @@ target — every engine arg goes through `IRArgs`.
 ## `SystemName` enum is authoritative
 
 Every prefab system that uses the `System<NAME>::create()` template pattern
-must have its `NAME` added to the `SystemName` enum in
+must have its `NAME` added to `IR_SYSTEM_NAMES` in
 `engine/system/include/irreden/system/ir_system_types.hpp`. If you add a new prefab
 system under `engine/prefabs/**/systems/` and the enum value doesn't exist,
-the specialization won't link. Add the enum value **first**.
+the specialization won't link. Add the name **first**.
 
 ## System-owned state lives on `System<N>` itself
 

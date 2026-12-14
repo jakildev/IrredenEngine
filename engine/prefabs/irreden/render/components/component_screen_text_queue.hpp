@@ -34,10 +34,16 @@ struct C_ScreenTextQueue {
     std::vector<ScreenTextInstance> instances_;
     std::vector<IRPrefab::GuiRect> runBounds_;
     std::vector<IRRender::GlyphDrawCommand> latticeCommands_;
+    // Where GUI texel (0, 0) lands and how many target pixels one texel spans:
+    // device pixels on the screen route, main-framebuffer pixels on the
+    // framebuffer route.
     IRMath::vec2 canvasOriginPx_{};
     IRMath::vec2 texelScreenPx_{1.0f};
     IRMath::ivec2 canvasSize_{};
-    // Instances the last SCREEN_TEXT tick drew.
+    // Target pixels per style pixel this frame, latched at the frame boundary
+    // by `IRPrefab::Text::latchRoute`.
+    int textScale_ = 1;
+    // Instances the last native text pass drew.
     std::size_t drawnInstances_ = 0;
     // Instances and runs this frame asked to queue, dropped ones included.
     std::size_t demandInstances_ = 0;
@@ -45,7 +51,10 @@ struct C_ScreenTextQueue {
     // The largest demand of any frame.
     std::size_t peakInstances_ = 0;
     std::size_t peakRuns_ = 0;
+    // Native text is drawn this frame; by SCREEN_TEXT_TO_FRAMEBUFFER into the
+    // main framebuffer when `drawsToFramebuffer_`, else by SCREEN_TEXT.
     bool nativeEnabled_ = false;
+    bool drawsToFramebuffer_ = false;
     bool warnedFallback_ = false;
 };
 

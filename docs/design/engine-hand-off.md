@@ -142,7 +142,7 @@ remains the compatibility surface for existing consumers.
   and no close prompt appears. macOS shows the beachball over the parent; it is
   cosmetic.
 - **Window mode under the fleet.** `fleet-run` marks a run unattended, so
-  `ir-run` defaults it to `background` unless `--window-mode normal` follows the
+  `ir-run` defaults it to `offscreen` unless `--window-mode normal` follows the
   executable. The child inherits that marker and the parent's
   `IR_WINDOW_MODE`; pass `--window-mode` in the child `argv` to choose its mode.
 
