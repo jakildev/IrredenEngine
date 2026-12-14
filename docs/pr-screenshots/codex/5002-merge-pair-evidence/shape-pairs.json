@@ -1,0 +1,702 @@
+[
+  {
+    "scene": "IRShapeDebug",
+    "pass": "default",
+    "shot": "zoom8_origin",
+    "files": {
+      "parent": "shape/default/zoom8_origin-parent.png",
+      "head": "shape/default/zoom8_origin-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "9a7650cbb821894aaa68bc039fe23b1e042f763dc41843d39c5ac89a7f5bcadc",
+    "warmup": 10,
+    "demo_args": []
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "default",
+    "shot": "zoom16_lod_fine_sphere",
+    "files": {
+      "parent": "shape/default/zoom16_lod_fine_sphere-parent.png",
+      "head": "shape/default/zoom16_lod_fine_sphere-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "83904eb5540700b88944fea7671dbd0eb62c46a75debb378ebe967aca81e0947",
+    "warmup": 10,
+    "demo_args": []
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "default",
+    "shot": "lod_swap_zoom8_cone",
+    "files": {
+      "parent": "shape/default/lod_swap_zoom8_cone-parent.png",
+      "head": "shape/default/lod_swap_zoom8_cone-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "5b9d5b4c913e8a57dca376874439d6dc5865605574fa7bc236ccb41c32b51b1a",
+    "warmup": 10,
+    "demo_args": []
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "default",
+    "shot": "lod_swap_zoom16_sphere",
+    "files": {
+      "parent": "shape/default/lod_swap_zoom16_sphere-parent.png",
+      "head": "shape/default/lod_swap_zoom16_sphere-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "414e6a746a30cb7cc5ace260222501d429b53faf28d45b131777a0ddfba9e065",
+    "warmup": 10,
+    "demo_args": []
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "sdf_baked_surface_parented",
+    "shot": "sdf_voxel_surface_yaw0",
+    "files": {
+      "parent": "shape/sdf_baked_surface_parented/sdf_voxel_surface_yaw0-parent.png",
+      "head": "shape/sdf_baked_surface_parented/sdf_voxel_surface_yaw0-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "613872231ad33df2557b84ac69797607d590b54188bcf7c4d7c2a3126197481a",
+    "warmup": 10,
+    "demo_args": [
+      "--sdf-voxel-scene",
+      "baked",
+      "--sdf-voxel-pose",
+      "parented",
+      "--sdf-voxel-blockers",
+      "--surface-lighting",
+      "--no-local-lights",
+      "--no-ao"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "sdf_baked_surface_parented",
+    "shot": "sdf_voxel_surface_yaw45",
+    "files": {
+      "parent": "shape/sdf_baked_surface_parented/sdf_voxel_surface_yaw45-parent.png",
+      "head": "shape/sdf_baked_surface_parented/sdf_voxel_surface_yaw45-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "ae6e70d9122a79b07b40749f17db9a3c1b276cac921c32bb7768171c7d4c8aa1",
+    "warmup": 10,
+    "demo_args": [
+      "--sdf-voxel-scene",
+      "baked",
+      "--sdf-voxel-pose",
+      "parented",
+      "--sdf-voxel-blockers",
+      "--surface-lighting",
+      "--no-local-lights",
+      "--no-ao"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "sdf_baked_surface_parented",
+    "shot": "sdf_voxel_surface_yaw90",
+    "files": {
+      "parent": "shape/sdf_baked_surface_parented/sdf_voxel_surface_yaw90-parent.png",
+      "head": "shape/sdf_baked_surface_parented/sdf_voxel_surface_yaw90-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "61b8201cf363ba4a57ce0a44c16c415d9cba95b455515cc77e4a48744d415ec9",
+    "warmup": 10,
+    "demo_args": [
+      "--sdf-voxel-scene",
+      "baked",
+      "--sdf-voxel-pose",
+      "parented",
+      "--sdf-voxel-blockers",
+      "--surface-lighting",
+      "--no-local-lights",
+      "--no-ao"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "sdf_baked_surface_parented",
+    "shot": "sdf_voxel_surface_zoom2",
+    "files": {
+      "parent": "shape/sdf_baked_surface_parented/sdf_voxel_surface_zoom2-parent.png",
+      "head": "shape/sdf_baked_surface_parented/sdf_voxel_surface_zoom2-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "ab49d5d4036d1bc354bb9a6abb2b1d05d8c51c347a9d5e2a91612a1ae844144c",
+    "warmup": 10,
+    "demo_args": [
+      "--sdf-voxel-scene",
+      "baked",
+      "--sdf-voxel-pose",
+      "parented",
+      "--sdf-voxel-blockers",
+      "--surface-lighting",
+      "--no-local-lights",
+      "--no-ao"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "sdf_baked_pose_root",
+    "shot": "sdf_voxel_pose_yaw0",
+    "files": {
+      "parent": "shape/sdf_baked_pose_root/sdf_voxel_pose_yaw0-parent.png",
+      "head": "shape/sdf_baked_pose_root/sdf_voxel_pose_yaw0-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "1352dcb43d585d8740d7acf3efcba28fdbd7a72ecc313a7f37b4b1215c8bf13b",
+    "warmup": 10,
+    "demo_args": [
+      "--sdf-voxel-scene",
+      "baked",
+      "--sdf-voxel-pose",
+      "root",
+      "--sdf-voxel-blockers"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "sdf_baked_pose_root",
+    "shot": "sdf_voxel_pose_yaw90",
+    "files": {
+      "parent": "shape/sdf_baked_pose_root/sdf_voxel_pose_yaw90-parent.png",
+      "head": "shape/sdf_baked_pose_root/sdf_voxel_pose_yaw90-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "feef58ddcb15dbf88b98c5ba2216b895d8a0963234f59fce5da799f67c3c42db",
+    "warmup": 10,
+    "demo_args": [
+      "--sdf-voxel-scene",
+      "baked",
+      "--sdf-voxel-pose",
+      "root",
+      "--sdf-voxel-blockers"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "sdf_baked_pose_parented",
+    "shot": "sdf_voxel_pose_yaw0",
+    "files": {
+      "parent": "shape/sdf_baked_pose_parented/sdf_voxel_pose_yaw0-parent.png",
+      "head": "shape/sdf_baked_pose_parented/sdf_voxel_pose_yaw0-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "1352dcb43d585d8740d7acf3efcba28fdbd7a72ecc313a7f37b4b1215c8bf13b",
+    "warmup": 10,
+    "demo_args": [
+      "--sdf-voxel-scene",
+      "baked",
+      "--sdf-voxel-pose",
+      "parented",
+      "--sdf-voxel-blockers"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "sdf_baked_pose_parented",
+    "shot": "sdf_voxel_pose_yaw90",
+    "files": {
+      "parent": "shape/sdf_baked_pose_parented/sdf_voxel_pose_yaw90-parent.png",
+      "head": "shape/sdf_baked_pose_parented/sdf_voxel_pose_yaw90-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "feef58ddcb15dbf88b98c5ba2216b895d8a0963234f59fce5da799f67c3c42db",
+    "warmup": 10,
+    "demo_args": [
+      "--sdf-voxel-scene",
+      "baked",
+      "--sdf-voxel-pose",
+      "parented",
+      "--sdf-voxel-blockers"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_0",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_0-parent.png",
+      "head": "shape/moving_caster/moving_caster_0-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "44c6e7e95ea1ba3e9b4435f3bc55c9bd882e28dfda611ac8934e42718991c898",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_1",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_1-parent.png",
+      "head": "shape/moving_caster/moving_caster_1-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "b6eac8bf954cb5710f6de457ddd6436614ea7dcf094232071df9a2010ad3b0af",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_2",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_2-parent.png",
+      "head": "shape/moving_caster/moving_caster_2-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "94a7473fb043ddb61e67817be283d2e9e551cf5ea0b35ea97ccc4c213bbaed12",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_3",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_3-parent.png",
+      "head": "shape/moving_caster/moving_caster_3-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "5f622401f9ef43965ab210e37b9f94aee410abe628fb88cd67398301da1369fc",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_4",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_4-parent.png",
+      "head": "shape/moving_caster/moving_caster_4-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "532f15c97342754c970c3cce5680949d3243737a76c850e9674acdefc91f1fba",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_5",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_5-parent.png",
+      "head": "shape/moving_caster/moving_caster_5-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "dacb7527020384c484dea3469af320c2f48c22f8046dd9560581d93d3cbd9ef9",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_6",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_6-parent.png",
+      "head": "shape/moving_caster/moving_caster_6-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "7890773030265e0ebd8009862e157222c057b08b239c0a44847728c8df1fbd6c",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_7",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_7-parent.png",
+      "head": "shape/moving_caster/moving_caster_7-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "cb47442df137159ce51d8a1a58ef804e4daa7cd76abe0cccd2725b057a6680c1",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "moving_caster",
+    "shot": "moving_caster_8",
+    "files": {
+      "parent": "shape/moving_caster/moving_caster_8-parent.png",
+      "head": "shape/moving_caster/moving_caster_8-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "30255196d7018f8bafa726fb2ea5d89854875afe3d4b05daf5458465ca44165d",
+    "warmup": 10,
+    "demo_args": [
+      "--moving-caster"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "lod_dense_swap",
+    "shot": "lod_dense_swap_z8",
+    "files": {
+      "parent": "shape/lod_dense_swap/lod_dense_swap_z8-parent.png",
+      "head": "shape/lod_dense_swap/lod_dense_swap_z8-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "4971c0859defbe0d155ae690b1332e9fae42de215979e7360c70fd921a25e4c2",
+    "warmup": 10,
+    "demo_args": [
+      "--lod-dense-swap"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "editor_parts_z4",
+    "shot": "prefab_editor_parts_z4",
+    "files": {
+      "parent": "shape/editor_parts_z4/prefab_editor_parts_z4-parent.png",
+      "head": "shape/editor_parts_z4/prefab_editor_parts_z4-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "fdbab94d7dcef1d44f9b467a0d31f3ac9e0409897e9be251d407f4502f1631c6",
+    "warmup": 10,
+    "demo_args": [
+      "--load-prefab",
+      "assets/prefabs/editor_parts/editor_parts.prefab.lua",
+      "--zoom",
+      "4"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "composite_proof",
+    "shot": "composite_proof_z1",
+    "files": {
+      "parent": "shape/composite_proof/composite_proof_z1-parent.png",
+      "head": "shape/composite_proof/composite_proof_z1-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "cdf2edb2992efea1ccea4c91f07ad377c079af41ea921d86013f9aeaf60db2f8",
+    "warmup": 10,
+    "demo_args": [
+      "--load-prefab",
+      "assets/voxel/entities/composite_proof/composite_proof.prefab.lua"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "glitch_standard_off",
+    "shot": "zoom8_origin",
+    "files": {
+      "parent": "shape/glitch_standard_off/zoom8_origin-parent.png",
+      "head": "shape/glitch_standard_off/zoom8_origin-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "9a7650cbb821894aaa68bc039fe23b1e042f763dc41843d39c5ac89a7f5bcadc",
+    "warmup": 10,
+    "demo_args": [
+      "--glitch-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "glitch_standard_off",
+    "shot": "zoom16_lod_fine_sphere",
+    "files": {
+      "parent": "shape/glitch_standard_off/zoom16_lod_fine_sphere-parent.png",
+      "head": "shape/glitch_standard_off/zoom16_lod_fine_sphere-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "83904eb5540700b88944fea7671dbd0eb62c46a75debb378ebe967aca81e0947",
+    "warmup": 10,
+    "demo_args": [
+      "--glitch-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "glitch_standard_off",
+    "shot": "lod_swap_zoom8_cone",
+    "files": {
+      "parent": "shape/glitch_standard_off/lod_swap_zoom8_cone-parent.png",
+      "head": "shape/glitch_standard_off/lod_swap_zoom8_cone-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "5b9d5b4c913e8a57dca376874439d6dc5865605574fa7bc236ccb41c32b51b1a",
+    "warmup": 10,
+    "demo_args": [
+      "--glitch-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "glitch_standard_off",
+    "shot": "lod_swap_zoom16_sphere",
+    "files": {
+      "parent": "shape/glitch_standard_off/lod_swap_zoom16_sphere-parent.png",
+      "head": "shape/glitch_standard_off/lod_swap_zoom16_sphere-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "414e6a746a30cb7cc5ace260222501d429b53faf28d45b131777a0ddfba9e065",
+    "warmup": 10,
+    "demo_args": [
+      "--glitch-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "glitch_subject_standard_off",
+    "shot": "zoom8_origin",
+    "files": {
+      "parent": "shape/glitch_subject_standard_off/zoom8_origin-parent.png",
+      "head": "shape/glitch_subject_standard_off/zoom8_origin-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "9a7650cbb821894aaa68bc039fe23b1e042f763dc41843d39c5ac89a7f5bcadc",
+    "warmup": 10,
+    "demo_args": [
+      "--glitch-subject-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "glitch_subject_standard_off",
+    "shot": "zoom16_lod_fine_sphere",
+    "files": {
+      "parent": "shape/glitch_subject_standard_off/zoom16_lod_fine_sphere-parent.png",
+      "head": "shape/glitch_subject_standard_off/zoom16_lod_fine_sphere-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "83904eb5540700b88944fea7671dbd0eb62c46a75debb378ebe967aca81e0947",
+    "warmup": 10,
+    "demo_args": [
+      "--glitch-subject-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "glitch_subject_standard_off",
+    "shot": "lod_swap_zoom8_cone",
+    "files": {
+      "parent": "shape/glitch_subject_standard_off/lod_swap_zoom8_cone-parent.png",
+      "head": "shape/glitch_subject_standard_off/lod_swap_zoom8_cone-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "5b9d5b4c913e8a57dca376874439d6dc5865605574fa7bc236ccb41c32b51b1a",
+    "warmup": 10,
+    "demo_args": [
+      "--glitch-subject-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "glitch_subject_standard_off",
+    "shot": "lod_swap_zoom16_sphere",
+    "files": {
+      "parent": "shape/glitch_subject_standard_off/lod_swap_zoom16_sphere-parent.png",
+      "head": "shape/glitch_subject_standard_off/lod_swap_zoom16_sphere-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "414e6a746a30cb7cc5ace260222501d429b53faf28d45b131777a0ddfba9e065",
+    "warmup": 10,
+    "demo_args": [
+      "--glitch-subject-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "post_effects_standard_off",
+    "shot": "zoom8_origin",
+    "files": {
+      "parent": "shape/post_effects_standard_off/zoom8_origin-parent.png",
+      "head": "shape/post_effects_standard_off/zoom8_origin-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "9a7650cbb821894aaa68bc039fe23b1e042f763dc41843d39c5ac89a7f5bcadc",
+    "warmup": 10,
+    "demo_args": [
+      "--post-effects-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "post_effects_standard_off",
+    "shot": "zoom16_lod_fine_sphere",
+    "files": {
+      "parent": "shape/post_effects_standard_off/zoom16_lod_fine_sphere-parent.png",
+      "head": "shape/post_effects_standard_off/zoom16_lod_fine_sphere-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "83904eb5540700b88944fea7671dbd0eb62c46a75debb378ebe967aca81e0947",
+    "warmup": 10,
+    "demo_args": [
+      "--post-effects-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "post_effects_standard_off",
+    "shot": "lod_swap_zoom8_cone",
+    "files": {
+      "parent": "shape/post_effects_standard_off/lod_swap_zoom8_cone-parent.png",
+      "head": "shape/post_effects_standard_off/lod_swap_zoom8_cone-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "5b9d5b4c913e8a57dca376874439d6dc5865605574fa7bc236ccb41c32b51b1a",
+    "warmup": 10,
+    "demo_args": [
+      "--post-effects-test",
+      "standard-off"
+    ]
+  },
+  {
+    "scene": "IRShapeDebug",
+    "pass": "post_effects_standard_off",
+    "shot": "lod_swap_zoom16_sphere",
+    "files": {
+      "parent": "shape/post_effects_standard_off/lod_swap_zoom16_sphere-parent.png",
+      "head": "shape/post_effects_standard_off/lod_swap_zoom16_sphere-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "414e6a746a30cb7cc5ace260222501d429b53faf28d45b131777a0ddfba9e065",
+    "warmup": 10,
+    "demo_args": [
+      "--post-effects-test",
+      "standard-off"
+    ]
+  }
+]

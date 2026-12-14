@@ -1,0 +1,209 @@
+[
+  {
+    "sample": 1,
+    "files": {
+      "parent": "yaw/yaw-01-parent.png",
+      "head": "yaw/yaw-01-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "77424e7e14927ef889b98460759e62fb3617ccd4158a14ea4e6bb780fa747cfb",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  },
+  {
+    "sample": 2,
+    "files": {
+      "parent": "yaw/yaw-02-parent.png",
+      "head": "yaw/yaw-02-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "548aa4e2fd1318f0b81454816dc47df4a153e38c30a55490543f7cb49a222557",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  },
+  {
+    "sample": 3,
+    "files": {
+      "parent": "yaw/yaw-03-parent.png",
+      "head": "yaw/yaw-03-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "df4016220cdee20480bcb9bb970518dc24d81b0d3d1a772be068df6838ca8f67",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  },
+  {
+    "sample": 4,
+    "files": {
+      "parent": "yaw/yaw-04-parent.png",
+      "head": "yaw/yaw-04-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "9225ee6b9f845b45e77b422098b9d868b5c8afb8f2dbf48dc8e0e4545dfef4ea",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  },
+  {
+    "sample": 5,
+    "files": {
+      "parent": "yaw/yaw-05-parent.png",
+      "head": "yaw/yaw-05-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "850b8f7e2861e85b033e297be00a489ea81493e0b1dd903695828bcbdecdb239",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  },
+  {
+    "sample": 6,
+    "files": {
+      "parent": "yaw/yaw-06-parent.png",
+      "head": "yaw/yaw-06-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "5d5ea29751f3ab89dc048b2c1ee6b3af3923ed30e47a951a482a7279c64e69ac",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  },
+  {
+    "sample": 7,
+    "files": {
+      "parent": "yaw/yaw-07-parent.png",
+      "head": "yaw/yaw-07-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "f42ccda42febae4d9aa3febddd5f87e99d3fe81acbd487798754ca9657c416f1",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  },
+  {
+    "sample": 8,
+    "files": {
+      "parent": "yaw/yaw-08-parent.png",
+      "head": "yaw/yaw-08-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "081908e72f73868f577cbacdc69b411f46544420698f1ca4ee77eb6900173eda",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  },
+  {
+    "sample": 9,
+    "files": {
+      "parent": "yaw/yaw-09-parent.png",
+      "head": "yaw/yaw-09-head.png"
+    },
+    "size": [
+      2560,
+      1440
+    ],
+    "rgb_sha256": "5e04190519e800d061fee835fe9b6c853e98d4fa5f02e6ba642fcec3055b0150",
+    "max_delta": 0,
+    "capture_args": [
+      "--frozen-pose",
+      "0.47",
+      "--sweep-yaw",
+      "0",
+      "6.2831853",
+      "9",
+      "--auto-screenshot",
+      "6"
+    ]
+  }
+]
