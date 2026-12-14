@@ -59,14 +59,6 @@
   },
   {
     "kind": "exact",
-    "count": 2,
-    "members": [
-      "creations/demos/persist_roundtrip/main.cpp:attachMainCanvasLighting",
-      "creations/demos/scene_reset/main.cpp:attachMainCanvasLighting"
-    ]
-  },
-  {
-    "kind": "exact",
     "count": 3,
     "members": [
       "creations/demos/shape_debug/glitch_fixture.hpp:info",
