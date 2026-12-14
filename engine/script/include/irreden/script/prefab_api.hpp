@@ -11,9 +11,8 @@
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/render/lod_level.hpp>
-#include <irreden/update/components/component_prefab_parts.hpp>
+#include <irreden/update/prefab_part_runtime.hpp>
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -117,20 +116,6 @@ writeManifest(const std::string &path, const PrefabDescription &description);
 // Load the prefab file registered under id, validate its schema, and instantiate at position.
 // Composite roots spawn in-band parts and their transform ancestors as CHILD_OF trees.
 SpawnResult spawnPrefab(IRScript::LuaScript &script, std::string_view id, IRMath::vec3 position);
-
-// Creates part `index` of `root`: the id is reserved now and written to the
-// slot, the part is built at the next flushStructuralChanges. Safe inside a
-// tick. A root destroyed or marked for deletion by then gets no part. The part
-// loads its voxel_ref on its first spawn.
-void stagePartSpawn(IREntity::EntityId root, IRComponents::C_PrefabParts &parts, std::size_t index);
-
-// Marks the slot's part tree and its detached canvas for deletion and clears
-// the slot. Safe inside a tick.
-void despawnPart(IRComponents::PrefabPartSlot &slot);
-
-// Pins a live part's own content to `tier`; its content draws only while
-// `tier` is inside the part's band.
-void pinResidentPart(const IRComponents::PrefabPartSlot &slot, IRRender::LodLevel tier);
 
 } // namespace IRPrefab::Prefab
 

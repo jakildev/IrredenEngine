@@ -7,8 +7,8 @@
 #include <irreden/ir_system.hpp>
 
 #include <irreden/render/lod_tier_snapshot.hpp>
-#include <irreden/script/prefab_api.hpp>
 #include <irreden/update/components/component_prefab_parts.hpp>
+#include <irreden/update/prefab_part_runtime.hpp>
 
 #include <cstddef>
 
