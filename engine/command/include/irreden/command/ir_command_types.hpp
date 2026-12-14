@@ -45,7 +45,6 @@ enum CommandNames {
     // and not change the on the canvas to framebuffer...
     UNLOCK_VOXEL_SCALE, // TODO: see above
     SPAWN_PARTICLE_MOUSE_POSITION,
-    SET_TRIXEL_COLOR,
     TOGGLE_PERIODIC_IDLE_PAUSE,
     GUI_ZOOM_IN,
     GUI_ZOOM_OUT,
