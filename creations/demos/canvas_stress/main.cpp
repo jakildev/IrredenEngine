@@ -21,8 +21,6 @@
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/render/components/component_camera.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_canvas_part.hpp>
 #include <irreden/render/components/component_canvas_residency.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
@@ -48,24 +46,15 @@
 #include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
 #include <irreden/render/cardinal_receiver_probe.hpp>
 #include <irreden/render/sun_shadow_probe.hpp>
-#include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
 #include <irreden/render/systems/system_camera_scroll_zoom.hpp>
 #include <irreden/render/systems/system_canvas_residency.hpp>
-#include <irreden/render/systems/system_compute_light_volume.hpp>
-#include <irreden/render/systems/system_compute_sun_shadow.hpp>
-#include <irreden/render/systems/system_compute_voxel_ao.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
-#include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_render_stateless_particles_to_trixel.hpp>
-#include <irreden/render/systems/system_lod_update.hpp>
 #include <irreden/render/systems/system_propagate_canvas_parts.hpp>
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
 #include <irreden/render/systems/system_render_stateless_particles_to_trixel.hpp>
 #include <irreden/render/systems/system_resolve_per_axis_screen_depth.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/update/components/component_angular_velocity.hpp>
@@ -73,11 +62,9 @@
 #include <irreden/update/systems/system_auto_spin_local_transform.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
 #include <irreden/voxel/systems/system_rebuild_detached_voxels.hpp>
 #include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 
 // Prefab helpers
 #include <irreden/render/camera.hpp>
@@ -89,6 +76,9 @@
 #include <irreden/render/entity_canvas.hpp>
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_text.hpp>
 
@@ -504,42 +494,37 @@ struct ModeSwitchProbeState {
 IRSystem::SystemId createModeSwitchProbeSystem() {
     auto state = std::make_unique<ModeSwitchProbeState>();
     ModeSwitchProbeState *statePtr = state.get();
-    const IRSystem::SystemId system = IRSystem::createSystem<C_Camera>(
-        "ModeSwitchProbe",
-        [](C_Camera &) {},
-        [statePtr]() {
-            const int liveCanvases = IREntity::countComponents<C_DetachedCanvas>();
-            if (statePtr->phase_ == 0) {
-                g_state.settings_.modeSwitchBaselineCanvasCount_ = liveCanvases;
-                IR_LOG_INFO("[modeswitch] canvases={}", liveCanvases);
-                requestModeSwitch(RotationMode::DETACHED);
-            } else if (statePtr->phase_ == 1) {
-                g_state.settings_.modeSwitchProbeFailed_ |=
-                    liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ + 1;
-                requestModeSwitch(RotationMode::DETACHED_REVOXELIZE);
-            } else if (statePtr->phase_ == 2) {
-                g_state.settings_.modeSwitchProbeFailed_ |=
-                    liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ + 1;
-                requestModeSwitch(RotationMode::GRID);
-            } else if (statePtr->phase_ == 3) {
-                const bool hasOneVoxelSet = IREntity::countComponents<C_VoxelSetNew>() == 1 &&
-                                            IREntity::getComponentOptional<C_VoxelSetNew>(
-                                                g_state.settings_.modeSwitchEntity_
-                                            )
-                                                .has_value();
-                g_state.settings_.modeSwitchProbeFailed_ |=
-                    liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ ||
-                    !hasOneVoxelSet || !modeSwitchSetIsResidentOnMainCanvas();
-                IR_LOG_INFO(
-                    "[modeswitch] canvases={} result={}",
-                    liveCanvases,
-                    g_state.settings_.modeSwitchProbeFailed_ ? "FAIL" : "PASS"
-                );
-                IRWindow::closeWindow();
-            }
-            ++statePtr->phase_;
+    const IRSystem::SystemId system = IRSystem::createFrameSystem("ModeSwitchProbe", [statePtr]() {
+        const int liveCanvases = IREntity::countComponents<C_DetachedCanvas>();
+        if (statePtr->phase_ == 0) {
+            g_state.settings_.modeSwitchBaselineCanvasCount_ = liveCanvases;
+            IR_LOG_INFO("[modeswitch] canvases={}", liveCanvases);
+            requestModeSwitch(RotationMode::DETACHED);
+        } else if (statePtr->phase_ == 1) {
+            g_state.settings_.modeSwitchProbeFailed_ |=
+                liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ + 1;
+            requestModeSwitch(RotationMode::DETACHED_REVOXELIZE);
+        } else if (statePtr->phase_ == 2) {
+            g_state.settings_.modeSwitchProbeFailed_ |=
+                liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ + 1;
+            requestModeSwitch(RotationMode::GRID);
+        } else if (statePtr->phase_ == 3) {
+            const bool hasOneVoxelSet =
+                IREntity::countComponents<C_VoxelSetNew>() == 1 &&
+                IREntity::getComponentOptional<C_VoxelSetNew>(g_state.settings_.modeSwitchEntity_)
+                    .has_value();
+            g_state.settings_.modeSwitchProbeFailed_ |=
+                liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ ||
+                !hasOneVoxelSet || !modeSwitchSetIsResidentOnMainCanvas();
+            IR_LOG_INFO(
+                "[modeswitch] canvases={} result={}",
+                liveCanvases,
+                g_state.settings_.modeSwitchProbeFailed_ ? "FAIL" : "PASS"
+            );
+            IRWindow::closeWindow();
         }
-    );
+        ++statePtr->phase_;
+    });
     IRSystem::setSystemParams(system, std::move(state));
     return system;
 }
@@ -1510,10 +1495,8 @@ IRSystem::SystemId createGridCapacityProbe(IRSystem::SystemId rebuild, const std
     state->out_.open(path, std::ios::trunc);
     IR_ASSERT(state->out_.is_open(), "--grid-capacity-probe: cannot open {}", path);
     GridCapacityProbeState *statePtr = state.get();
-    const IRSystem::SystemId system = IRSystem::createSystem<C_Camera>(
-        "GridCapacityProbe",
-        [](C_Camera &) {},
-        [statePtr]() {
+    const IRSystem::SystemId system =
+        IRSystem::createFrameSystem("GridCapacityProbe", [statePtr]() {
             ++statePtr->tick_;
             auto voxelSet =
                 IREntity::getComponentOptional<C_VoxelSetNew>(g_state.settings_.gridCapacitySet_);
@@ -1561,111 +1544,95 @@ IRSystem::SystemId createGridCapacityProbe(IRSystem::SystemId rebuild, const std
             );
             statePtr->out_ << line << std::endl;
             IR_LOG_INFO("{}", line);
-        }
-    );
+        });
     IRSystem::setSystemParams(system, std::move(state));
     return system;
 }
 
 IRSystem::SystemId createDetachEarlyDriver() {
-    return IRSystem::createSystem<C_Camera>(
-        "DetachProbeEarly",
-        [](C_Camera &) {},
-        []() {
-            ++g_state.composite_.updateTick_;
-            if (g_state.composite_.updateTick_ == kDetachEarlyOwnCanvasTick) {
-                requestDetach(0);
-            } else if (g_state.composite_.updateTick_ == kDetachEarlyGridTick) {
-                requestDetach(2);
-            }
+    return IRSystem::createFrameSystem("DetachProbeEarly", []() {
+        ++g_state.composite_.updateTick_;
+        if (g_state.composite_.updateTick_ == kDetachEarlyOwnCanvasTick) {
+            requestDetach(0);
+        } else if (g_state.composite_.updateTick_ == kDetachEarlyGridTick) {
+            requestDetach(2);
         }
-    );
+    });
 }
 
 IRSystem::SystemId createDetachLateDriver() {
-    return IRSystem::createSystem<C_Camera>(
-        "DetachProbeLate",
-        [](C_Camera &) {},
-        []() {
-            if (g_state.composite_.updateTick_ == kDetachLateOwnCanvasTick) {
-                requestDetach(1);
-            }
+    return IRSystem::createFrameSystem("DetachProbeLate", []() {
+        if (g_state.composite_.updateTick_ == kDetachLateOwnCanvasTick) {
+            requestDetach(1);
         }
-    );
+    });
 }
 
 // RENDER, after the composite: this frame's draw census for each leaving part.
 IRSystem::SystemId createDetachCensus() {
-    return IRSystem::createSystem<C_Camera>(
-        "DetachProbeCensus",
-        [](C_Camera &) {},
-        []() {
-            if (g_state.composite_.finished_) {
-                return;
-            }
-            ++g_state.composite_.renderFrames_;
-            const EntityId hostCanvas = g_state.composite_.detachHost_.canvas_;
-            for (int i = 0; i < kDetachPartCount; ++i) {
-                DetachPart &part = g_state.composite_.detachParts_[i];
-                const bool member = IRPrefab::CanvasPart::isHosted(part.entity_);
-                if (member) {
-                    const C_VoxelSetNew &voxelSet =
-                        IREntity::getComponent<C_VoxelSetNew>(part.entity_);
-                    part.hostedStart_ = voxelSet.voxelStartIdx_;
-                    part.hostedCount_ = static_cast<std::size_t>(voxelSet.numVoxels_);
-                }
-                const bool hosted =
-                    hostResampledSpan(hostCanvas, part.hostedStart_, part.hostedCount_);
-                const bool standalone =
-                    !member && (ownCanvasDrew(part.entity_) || mainCanvasDraws(part.entity_));
-                part.hostedFrames_ += hosted ? 1 : 0;
-                part.freeFrames_ += standalone ? 1 : 0;
-                const int draws = (hosted ? 1 : 0) + (standalone ? 1 : 0);
-                if (draws != 1) {
-                    g_state.settings_.compositeProbeFailed_ = true;
-                    IR_LOG_ERROR(
-                        "[detach] frame={} tick={} part={} hosted={} standalone={} draws={}",
-                        g_state.composite_.renderFrames_,
-                        g_state.composite_.updateTick_,
-                        i,
-                        hosted,
-                        standalone,
-                        draws
-                    );
-                }
-            }
-            if (g_state.composite_.updateTick_ < kDetachProbeEndTick) {
-                return;
-            }
-            g_state.composite_.finished_ = true;
-            // Not vacuous: every part was seen hosted, then free, and ended in the
-            // mode it was sent to.
-            for (int i = 0; i < kDetachPartCount; ++i) {
-                const DetachPart &part = g_state.composite_.detachParts_[i];
-                const bool landed =
-                    IREntity::getComponent<C_RotationMode>(part.entity_).mode_ ==
-                        kDetachTargets[i] &&
-                    !IREntity::getComponentOptional<C_CanvasPart>(part.entity_).has_value();
-                if (part.hostedFrames_ == 0 || part.freeFrames_ == 0 || !landed) {
-                    g_state.settings_.compositeProbeFailed_ = true;
-                    IR_LOG_ERROR(
-                        "[detach] part={} hosted_frames={} free_frames={} landed={}",
-                        i,
-                        part.hostedFrames_,
-                        part.freeFrames_,
-                        landed
-                    );
-                }
-            }
-            IR_LOG_INFO(
-                "[detach] frames={} parts={} result={}",
-                g_state.composite_.renderFrames_,
-                kDetachPartCount,
-                g_state.settings_.compositeProbeFailed_ ? "FAIL" : "PASS"
-            );
-            IRWindow::closeWindow();
+    return IRSystem::createFrameSystem("DetachProbeCensus", []() {
+        if (g_state.composite_.finished_) {
+            return;
         }
-    );
+        ++g_state.composite_.renderFrames_;
+        const EntityId hostCanvas = g_state.composite_.detachHost_.canvas_;
+        for (int i = 0; i < kDetachPartCount; ++i) {
+            DetachPart &part = g_state.composite_.detachParts_[i];
+            const bool member = IRPrefab::CanvasPart::isHosted(part.entity_);
+            if (member) {
+                const C_VoxelSetNew &voxelSet = IREntity::getComponent<C_VoxelSetNew>(part.entity_);
+                part.hostedStart_ = voxelSet.voxelStartIdx_;
+                part.hostedCount_ = static_cast<std::size_t>(voxelSet.numVoxels_);
+            }
+            const bool hosted = hostResampledSpan(hostCanvas, part.hostedStart_, part.hostedCount_);
+            const bool standalone =
+                !member && (ownCanvasDrew(part.entity_) || mainCanvasDraws(part.entity_));
+            part.hostedFrames_ += hosted ? 1 : 0;
+            part.freeFrames_ += standalone ? 1 : 0;
+            const int draws = (hosted ? 1 : 0) + (standalone ? 1 : 0);
+            if (draws != 1) {
+                g_state.settings_.compositeProbeFailed_ = true;
+                IR_LOG_ERROR(
+                    "[detach] frame={} tick={} part={} hosted={} standalone={} draws={}",
+                    g_state.composite_.renderFrames_,
+                    g_state.composite_.updateTick_,
+                    i,
+                    hosted,
+                    standalone,
+                    draws
+                );
+            }
+        }
+        if (g_state.composite_.updateTick_ < kDetachProbeEndTick) {
+            return;
+        }
+        g_state.composite_.finished_ = true;
+        // Not vacuous: every part was seen hosted, then free, and ended in the
+        // mode it was sent to.
+        for (int i = 0; i < kDetachPartCount; ++i) {
+            const DetachPart &part = g_state.composite_.detachParts_[i];
+            const bool landed =
+                IREntity::getComponent<C_RotationMode>(part.entity_).mode_ == kDetachTargets[i] &&
+                !IREntity::getComponentOptional<C_CanvasPart>(part.entity_).has_value();
+            if (part.hostedFrames_ == 0 || part.freeFrames_ == 0 || !landed) {
+                g_state.settings_.compositeProbeFailed_ = true;
+                IR_LOG_ERROR(
+                    "[detach] part={} hosted_frames={} free_frames={} landed={}",
+                    i,
+                    part.hostedFrames_,
+                    part.freeFrames_,
+                    landed
+                );
+            }
+        }
+        IR_LOG_INFO(
+            "[detach] frames={} parts={} result={}",
+            g_state.composite_.renderFrames_,
+            kDetachPartCount,
+            g_state.settings_.compositeProbeFailed_ ? "FAIL" : "PASS"
+        );
+        IRWindow::closeWindow();
+    });
 }
 
 // ── `--only residency` ──────────────────────────────────────────────
@@ -1720,110 +1687,102 @@ void spawnResidencyScene() {
 
 // Pan the camera from the row's first entity to its last, then hold.
 IRSystem::SystemId createResidencyPanDriver() {
-    return IRSystem::createSystem<C_Camera>(
-        "ResidencyProbePan",
-        [](C_Camera &) {},
-        []() {
-            ++g_state.composite_.updateTick_;
-            const float t = IRMath::clamp(
-                static_cast<float>(g_state.composite_.updateTick_) /
-                    static_cast<float>(kResidencyPanTicks),
-                0.0f,
-                1.0f
-            );
-            const float first = residencyRowIso(0);
-            const float last = residencyRowIso(kResidencyEntityCount - 1);
-            // The camera offset is the negated iso position it centres on.
-            IRRender::setCameraPosition2DIso(vec2(-(first + t * (last - first)), 0.0f));
-        }
-    );
+    return IRSystem::createFrameSystem("ResidencyProbePan", []() {
+        ++g_state.composite_.updateTick_;
+        const float t = IRMath::clamp(
+            static_cast<float>(g_state.composite_.updateTick_) /
+                static_cast<float>(kResidencyPanTicks),
+            0.0f,
+            1.0f
+        );
+        const float first = residencyRowIso(0);
+        const float last = residencyRowIso(kResidencyEntityCount - 1);
+        // The camera offset is the negated iso position it centres on.
+        IRRender::setCameraPosition2DIso(vec2(-(first + t * (last - first)), 0.0f));
+    });
 }
 
 IRSystem::SystemId createResidencyCensus() {
-    return IRSystem::createSystem<C_Camera>(
-        "ResidencyProbeCensus",
-        [](C_Camera &) {},
-        []() {
-            if (g_state.composite_.finished_) {
-                return;
-            }
-            ++g_state.composite_.renderFrames_;
-            const int live = IRPrefab::EntityCanvas::count();
-            g_state.composite_.liveMin_ = IRMath::min(g_state.composite_.liveMin_, live);
-            g_state.composite_.liveMax_ = IRMath::max(g_state.composite_.liveMax_, live);
-            if (live > kResidencyBudget) {
-                g_state.settings_.compositeProbeFailed_ = true;
-                IR_LOG_ERROR(
-                    "[residency] frame={} live_canvases={} budget={}",
-                    g_state.composite_.renderFrames_,
-                    live,
-                    kResidencyBudget
-                );
-            }
-            const IsoBounds2D view = IRRender::getCullViewport().isoViewportForCanvas(
-                ivec2(IRRender::getMainCanvasSizeTrixels())
-            );
-            const float yaw = IRPrefab::Camera::getYaw();
-            for (const EntityId entity : g_state.composite_.residents_) {
-                const vec3 world = IREntity::getComponent<C_WorldTransform>(entity).translation_;
-                if (!view.contains(IRMath::pos3DtoPos2DIsoYawed(world, yaw))) {
-                    continue;
-                }
-                const bool onCanvas = ownCanvasDrew(entity);
-                const bool onGrid = mainCanvasDraws(entity);
-                ++g_state.composite_.onScreenChecks_;
-                g_state.composite_.onScreenResidentChecks_ += onCanvas ? 1 : 0;
-                g_state.composite_.onScreenGridChecks_ += onGrid ? 1 : 0;
-                if ((onCanvas ? 1 : 0) + (onGrid ? 1 : 0) != 1) {
-                    g_state.settings_.compositeProbeFailed_ = true;
-                    IR_LOG_ERROR(
-                        "[residency] frame={} entity={} on_screen canvas={} grid={}",
-                        g_state.composite_.renderFrames_,
-                        entity,
-                        onCanvas,
-                        onGrid
-                    );
-                }
-            }
-            if (g_state.composite_.updateTick_ < kResidencyPanTicks + kResidencySettleTicks) {
-                return;
-            }
-            g_state.composite_.finished_ = true;
-            // Guards against a vacuous pass: the pan must have run the policy in
-            // both directions (the live count moved), reached the budget's
-            // neighbourhood, and the drawn check must have had entities to check
-            // in both states.
-            const bool engaged = g_state.composite_.liveMin_ < g_state.composite_.liveMax_ &&
-                                 g_state.composite_.liveMax_ > 0 &&
-                                 g_state.composite_.onScreenChecks_ > 0 &&
-                                 g_state.composite_.onScreenResidentChecks_ > 0;
-            if (!engaged) {
-                g_state.settings_.compositeProbeFailed_ = true;
-                IR_LOG_ERROR(
-                    "[residency] probe not engaged: live_min={} live_max={} on_screen_checks={} "
-                    "on_screen_resident={}",
-                    g_state.composite_.liveMin_,
-                    g_state.composite_.liveMax_,
-                    g_state.composite_.onScreenChecks_,
-                    g_state.composite_.onScreenResidentChecks_
-                );
-            }
-            IR_LOG_INFO(
-                "[residency] frames={} entities={} budget={} live_min={} live_max={} "
-                "on_screen_checks={} on_screen_resident={} on_screen_grid={} result={}",
+    return IRSystem::createFrameSystem("ResidencyProbeCensus", []() {
+        if (g_state.composite_.finished_) {
+            return;
+        }
+        ++g_state.composite_.renderFrames_;
+        const int live = IRPrefab::EntityCanvas::count();
+        g_state.composite_.liveMin_ = IRMath::min(g_state.composite_.liveMin_, live);
+        g_state.composite_.liveMax_ = IRMath::max(g_state.composite_.liveMax_, live);
+        if (live > kResidencyBudget) {
+            g_state.settings_.compositeProbeFailed_ = true;
+            IR_LOG_ERROR(
+                "[residency] frame={} live_canvases={} budget={}",
                 g_state.composite_.renderFrames_,
-                kResidencyEntityCount,
-                kResidencyBudget,
+                live,
+                kResidencyBudget
+            );
+        }
+        const IsoBounds2D view = IRRender::getCullViewport().isoViewportForCanvas(
+            ivec2(IRRender::getMainCanvasSizeTrixels())
+        );
+        const float yaw = IRPrefab::Camera::getYaw();
+        for (const EntityId entity : g_state.composite_.residents_) {
+            const vec3 world = IREntity::getComponent<C_WorldTransform>(entity).translation_;
+            if (!view.contains(IRMath::pos3DtoPos2DIsoYawed(world, yaw))) {
+                continue;
+            }
+            const bool onCanvas = ownCanvasDrew(entity);
+            const bool onGrid = mainCanvasDraws(entity);
+            ++g_state.composite_.onScreenChecks_;
+            g_state.composite_.onScreenResidentChecks_ += onCanvas ? 1 : 0;
+            g_state.composite_.onScreenGridChecks_ += onGrid ? 1 : 0;
+            if ((onCanvas ? 1 : 0) + (onGrid ? 1 : 0) != 1) {
+                g_state.settings_.compositeProbeFailed_ = true;
+                IR_LOG_ERROR(
+                    "[residency] frame={} entity={} on_screen canvas={} grid={}",
+                    g_state.composite_.renderFrames_,
+                    entity,
+                    onCanvas,
+                    onGrid
+                );
+            }
+        }
+        if (g_state.composite_.updateTick_ < kResidencyPanTicks + kResidencySettleTicks) {
+            return;
+        }
+        g_state.composite_.finished_ = true;
+        // Guards against a vacuous pass: the pan must have run the policy in
+        // both directions (the live count moved), reached the budget's
+        // neighbourhood, and the drawn check must have had entities to check
+        // in both states.
+        const bool engaged = g_state.composite_.liveMin_ < g_state.composite_.liveMax_ &&
+                             g_state.composite_.liveMax_ > 0 &&
+                             g_state.composite_.onScreenChecks_ > 0 &&
+                             g_state.composite_.onScreenResidentChecks_ > 0;
+        if (!engaged) {
+            g_state.settings_.compositeProbeFailed_ = true;
+            IR_LOG_ERROR(
+                "[residency] probe not engaged: live_min={} live_max={} on_screen_checks={} "
+                "on_screen_resident={}",
                 g_state.composite_.liveMin_,
                 g_state.composite_.liveMax_,
                 g_state.composite_.onScreenChecks_,
-                g_state.composite_.onScreenResidentChecks_,
-                g_state.composite_.onScreenGridChecks_,
-                g_state.settings_.compositeProbeFailed_ ? "FAIL" : "PASS"
+                g_state.composite_.onScreenResidentChecks_
             );
-            IRWindow::closeWindow();
         }
-    );
+        IR_LOG_INFO(
+            "[residency] frames={} entities={} budget={} live_min={} live_max={} "
+            "on_screen_checks={} on_screen_resident={} on_screen_grid={} result={}",
+            g_state.composite_.renderFrames_,
+            kResidencyEntityCount,
+            kResidencyBudget,
+            g_state.composite_.liveMin_,
+            g_state.composite_.liveMax_,
+            g_state.composite_.onScreenChecks_,
+            g_state.composite_.onScreenResidentChecks_,
+            g_state.composite_.onScreenGridChecks_,
+            g_state.settings_.compositeProbeFailed_ ? "FAIL" : "PASS"
+        );
+        IRWindow::closeWindow();
+    });
 }
 
 Color gridColor(int x, int y, int gridSize) {
@@ -2590,11 +2549,17 @@ void initSystems() {
     }
     // LOD_UPDATE writes the C_ActiveLodLevel singleton that SHAPES_TO_TRIXEL
     // reads at beginTick (the floor SDF box renders through that pass).
-    updatePipeline.push_back(IRSystem::createSystem<IRSystem::LOD_UPDATE>());
-    updatePipeline.push_back(IRSystem::createSystem<IRSystem::AUTO_SPIN_LOCAL_TRANSFORM>());
+    std::list<IRSystem::SystemId> voxelUpdate = IRPrefab::Pipeline::voxelUpdate();
+    IRSystem::insertBefore(
+        voxelUpdate,
+        IRSystem::PROPAGATE_TRANSFORM,
+        IRSystem::createSystem<IRSystem::AUTO_SPIN_LOCAL_TRANSFORM>()
+    );
     // The impulse arrives from its own system, ahead of the damped spin
     // tick that consumes it.
-    updatePipeline.push_back(
+    IRSystem::insertBefore(
+        voxelUpdate,
+        IRSystem::PROPAGATE_TRANSFORM,
         IRSystem::createSystem<C_AngularVelocity, C_ImpulseKick>(
             "ImpulseKick",
             [](C_AngularVelocity &spin, C_ImpulseKick &kick) {
@@ -2607,24 +2572,33 @@ void initSystems() {
             }
         )
     );
-    updatePipeline.push_back(IRSystem::createSystem<IRSystem::ANGULAR_VELOCITY_DAMPED>());
+    IRSystem::insertBefore(
+        voxelUpdate,
+        IRSystem::PROPAGATE_TRANSFORM,
+        IRSystem::createSystem<IRSystem::ANGULAR_VELOCITY_DAMPED>()
+    );
     // Auto-capture runs one fixed UPDATE tick per render frame, so a moving
     // caster's captured pose depends only on the frame index.
     if (IREngine::args().wasProvided("--probe-overlapping-source-velocity") ||
         IREngine::args().wasProvided("--probe-ray-casters-velocity")) {
-        updatePipeline.push_back(IRSystem::createSystem<IRSystem::VELOCITY_3D>());
+        IRSystem::insertBefore(
+            voxelUpdate,
+            IRSystem::PROPAGATE_TRANSFORM,
+            IRSystem::createSystem<IRSystem::VELOCITY_3D>()
+        );
     }
-    updatePipeline.push_back(IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>());
-    updatePipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>());
-    const IRSystem::SystemId rebuildGrid = IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>();
-    updatePipeline.push_back(rebuildGrid);
-    updatePipeline.push_back(IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>());
+    const IRSystem::SystemId rebuildGrid = IRSystem::findSystem(IRSystem::REBUILD_GRID_VOXELS);
     if (IREngine::args().wasProvided("--grid-capacity-probe")) {
-        updatePipeline.push_back(createGridCapacityProbe(
-            rebuildGrid,
-            IREngine::args().getString("--grid-capacity-probe")
-        ));
+        IRSystem::insertAfter(
+            voxelUpdate,
+            IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+            createGridCapacityProbe(
+                rebuildGrid,
+                IREngine::args().getString("--grid-capacity-probe")
+            )
+        );
     }
+    updatePipeline.splice(updatePipeline.end(), voxelUpdate);
     updatePipeline.push_back(IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>());
     if (compositeGroups) {
         // Posts each hosted part's pose to its host canvas; needs the owner
@@ -2668,75 +2642,71 @@ void initSystems() {
         // anchors the singleton tick; GRID canvases see only the Z-component
         // (via IRPrefab::Camera::getYaw); DETACHED canvases pick up the full
         // quat through PROPAGATE_CANVAS_ROTATION.
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "AutoFullRotate",
-                [](C_Camera &) {},
-                []() {
-                    const vec4 delta = IRMath::quatMul(
-                        IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), kFullRotateYawPerFrame),
-                        IRMath::quatMul(
-                            IRMath::quatAxisAngle(
-                                vec3(0.0f, 1.0f, 0.0f),
-                                kFullRotatePitchYPerFrame
-                            ),
-                            IRMath::quatAxisAngle(vec3(1.0f, 0.0f, 0.0f), kFullRotatePitchPerFrame)
-                        )
-                    );
-                    IRPrefab::Camera::setRotationQuat(
-                        IRMath::quatMul(delta, IRPrefab::Camera::getRotationQuat())
-                    );
-                }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("AutoFullRotate", []() {
+            const vec4 delta = IRMath::quatMul(
+                IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), kFullRotateYawPerFrame),
+                IRMath::quatMul(
+                    IRMath::quatAxisAngle(vec3(0.0f, 1.0f, 0.0f), kFullRotatePitchYPerFrame),
+                    IRMath::quatAxisAngle(vec3(1.0f, 0.0f, 0.0f), kFullRotatePitchPerFrame)
+                )
+            );
+            IRPrefab::Camera::setRotationQuat(
+                IRMath::quatMul(delta, IRPrefab::Camera::getRotationQuat())
+            );
+        }));
     }
 
-    if (!g_state.settings_.noLighting_) {
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>());
-    }
-    const auto voxelStage = IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>();
-    if (IREngine::args().getFlag("--probe-no-voxel-pass")) {
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_TriangleCanvasTextures>(
-                "ShapeOnlyCanvasClear",
-                [](C_TriangleCanvasTextures &textures) {
-                    textures.clear();
-                    textures.clearDistancesToEmpty();
-                }
-            )
-        );
-    } else {
-        renderPipeline.push_back(voxelStage);
-    }
-    if (!g_state.settings_.noLighting_) {
-        // SDF floor pass — runs after the voxel raster and before the lighting/
-        // shadow passes so the floor is in `trixelDistances` when BAKE_SUN_SHADOW_MAP
-        // projects the GRID casters' shadows onto it.
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>());
-        if (IREngine::args().getFlag("--probe-particle-raster")) {
+    if (g_state.settings_.noLighting_) {
+        if (IREngine::args().getFlag("--probe-no-voxel-pass")) {
             renderPipeline.push_back(
-                IRSystem::createSystem<IRSystem::RENDER_STATELESS_PARTICLES_TO_TRIXEL>()
+                IRSystem::createSystem<C_TriangleCanvasTextures>(
+                    "ShapeOnlyCanvasClear",
+                    [](C_TriangleCanvasTextures &textures) {
+                        textures.clear();
+                        textures.clearDistancesToEmpty();
+                    }
+                )
+            );
+        } else {
+            renderPipeline.push_back(IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>());
+        }
+    } else {
+        std::vector<IRPrefab::Pipeline::Stage> worldStages = {
+            IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+            IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
+        };
+        if (IREngine::args().getFlag("--probe-particle-raster")) {
+            worldStages.push_back(
+                IRPrefab::Pipeline::stage<IRSystem::RENDER_STATELESS_PARTICLES_TO_TRIXEL>()
             );
         }
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>());
-        // Collapses the per-axis voxel canvases into the cardinal-layout
-        // resolve texture BAKE_SUN_SHADOW_MAP casts. Without it the
-        // voxel cubes cast NO shadow at any non-cardinal camera yaw — the
-        // per-axis canvases gracefully degrade to an empty resolve — which is
-        // most of this demo's runtime under the default --auto-rotate.
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>());
-        const auto bakeSun = IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>();
+        if (IREngine::args().getFloat("--fog-reveal") > 0.0f) {
+            worldStages.push_back(IRPrefab::Pipeline::stage<IRSystem::FOG_TO_TRIXEL>());
+        }
+        std::list<IRSystem::SystemId> worldRender =
+            IRPrefab::Pipeline::worldRender(std::move(worldStages));
+        if (IREngine::args().getFlag("--probe-no-voxel-pass")) {
+            const IRSystem::SystemId voxelStage =
+                IRSystem::findSystem(IRSystem::VOXEL_TO_TRIXEL_STAGE_1);
+            worldRender.remove(voxelStage);
+            IRSystem::insertBefore(
+                worldRender,
+                IRSystem::SHAPES_TO_TRIXEL,
+                IRSystem::createSystem<C_TriangleCanvasTextures>(
+                    "ShapeOnlyCanvasClear",
+                    [](C_TriangleCanvasTextures &textures) {
+                        textures.clear();
+                        textures.clearDistancesToEmpty();
+                    }
+                )
+            );
+        }
+        const IRSystem::SystemId bakeSun = IRSystem::findSystem(IRSystem::BAKE_SUN_SHADOW_MAP);
         auto *bakeParams =
             IRSystem::getSystemParams<IRSystem::System<IRSystem::BAKE_SUN_SHADOW_MAP>>(bakeSun);
         bakeParams->voxelFaceCoverage_ = !IREngine::args().getFlag("--legacy-depth-shadows");
         bakeParams->retainSecondPrimaryDepth_ = IREngine::args().getFlag("--sun-second-depth");
-        renderPipeline.push_back(bakeSun);
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>());
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>());
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>());
-        if (IREngine::args().getFloat("--fog-reveal") > 0.0f) {
-            renderPipeline.push_back(IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>());
-        }
+        renderPipeline.splice(renderPipeline.end(), worldRender);
     }
     // Per-mode in-scene labels for the comparison region. The main canvas
     // is cleared + rebuilt every frame, so labels must be redrawn here each frame
@@ -2747,49 +2717,34 @@ void initSystems() {
     // shot and break the so3_* canary. C_Camera anchors the singleton tick; the
     // draw runs in beginTick (once per frame).
     if (!g_state.settings_.soloRevox_ && groupRequested(kGroupCompare)) {
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "CompareRegionLabels",
-                [](C_Camera &) {},
-                []() {
-                    C_TriangleCanvasTextures &canvas =
-                        IREntity::getComponent<C_TriangleCanvasTextures>(
-                            IRRender::getActiveCanvasEntity()
-                        );
-                    const int sub =
-                        IRRender::getSubdivisionMode() != IRRender::SubdivisionMode::NONE
-                            ? IRMath::max(IRRender::getVoxelRenderEffectiveSubdivisions(), 1)
-                            : 1;
-                    const float subF = static_cast<float>(sub);
-                    const ivec2 originOffset = IRMath::trixelOriginOffsetZ1(canvas.size_);
-                    const ivec2 cameraTerm =
-                        ivec2(IRMath::floor(IRRender::getEffectiveCameraIso() * subF));
-                    for (int i = 0; i < 3; ++i) {
-                        const vec2 iso = IRRender::projectWorldToView(
-                            compareCellWorld(i, g_state.settings_.spatialView_)
-                        );
-                        const ivec2 cellTrixel =
-                            originOffset + cameraTerm + IRMath::roundVec(iso * subF);
-                        const ivec2 labelSize =
-                            IRPrefab::Text::measure(kCompareLabels[i], {}).size_;
-                        const ivec2 labelPos =
-                            cellTrixel + ivec2(-labelSize.x / 2, kCompareLabelBelowCells * sub);
-                        IRRender::renderText(
-                            canvas,
-                            kCompareLabels[i],
-                            labelPos,
-                            kCompareColors[i]
-                        );
-                    }
-                }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("CompareRegionLabels", []() {
+            C_TriangleCanvasTextures &canvas =
+                IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
+            const int sub = IRRender::getSubdivisionMode() != IRRender::SubdivisionMode::NONE
+                                ? IRMath::max(IRRender::getVoxelRenderEffectiveSubdivisions(), 1)
+                                : 1;
+            const float subF = static_cast<float>(sub);
+            const ivec2 originOffset = IRMath::trixelOriginOffsetZ1(canvas.size_);
+            const ivec2 cameraTerm = ivec2(IRMath::floor(IRRender::getEffectiveCameraIso() * subF));
+            for (int i = 0; i < 3; ++i) {
+                const vec2 iso = IRRender::projectWorldToView(
+                    compareCellWorld(i, g_state.settings_.spatialView_)
+                );
+                const ivec2 cellTrixel = originOffset + cameraTerm + IRMath::roundVec(iso * subF);
+                const ivec2 labelSize = IRPrefab::Text::measure(kCompareLabels[i], {}).size_;
+                const ivec2 labelPos =
+                    cellTrixel + ivec2(-labelSize.x / 2, kCompareLabelBelowCells * sub);
+                IRRender::renderText(canvas, kCompareLabels[i], labelPos, kCompareColors[i]);
+            }
+        }));
     }
 
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>());
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>());
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>());
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present(
+            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>()}}
+        )
+    );
 
     // Per-frame draw census of the composite probes: what the frame that just
     // composited actually drew.
@@ -2805,13 +2760,9 @@ void initSystems() {
     // complete) and logs the depth-test winner at the requested pixel each frame.
     if (g_state.settings_.depthProbeSet_) {
         const ivec2 probePixel = g_state.settings_.depthProbePixel_;
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "DepthProbe",
-                [](C_Camera &) {},
-                [probePixel]() { IRPrefab::DepthProbe::logCompositeDepth(probePixel); }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("DepthProbe", [probePixel]() {
+            IRPrefab::DepthProbe::logCompositeDepth(probePixel);
+        }));
     }
 
     // Composite regression guard — registered only with
@@ -2824,17 +2775,13 @@ void initSystems() {
         const ivec2 assertPixel = g_state.settings_.depthProbeAssertPixel_;
         const int assertTier = g_state.settings_.depthProbeAssertTier_;
         renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "DepthProbeAssert",
-                [](C_Camera &) {},
-                [assertPixel, assertTier]() {
-                    if (assertTier >= 0) {
-                        IRPrefab::DepthProbe::assertCompositeDepthTier(assertPixel, assertTier);
-                    } else {
-                        IRPrefab::DepthProbe::assertCompositeWritesDepth(assertPixel);
-                    }
+            IRSystem::createFrameSystem("DepthProbeAssert", [assertPixel, assertTier]() {
+                if (assertTier >= 0) {
+                    IRPrefab::DepthProbe::assertCompositeDepthTier(assertPixel, assertTier);
+                } else {
+                    IRPrefab::DepthProbe::assertCompositeWritesDepth(assertPixel);
                 }
-            )
+            })
         );
     }
 
@@ -3137,63 +3084,44 @@ void initSystems() {
         };
         renderPipeline.push_back(IRVideo::createAutoScreenshotSystem(cfg));
         if (groupRequested(kGroupModeSwitch)) {
-            renderPipeline.push_back(
-                IRSystem::createSystem<C_Camera>(
-                    "ModeSwitchCaptureProbe",
-                    [](C_Camera &) {},
-                    []() {
-                        if (!g_state.settings_.modeSwitchCaptureProbePending_) {
-                            return;
-                        }
-                        g_state.settings_.modeSwitchCaptureProbePending_ = false;
-                        const int liveCanvases = IREntity::countComponents<C_DetachedCanvas>();
-                        g_state.settings_.modeSwitchProbeFailed_ |=
-                            liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ ||
-                            !modeSwitchSetIsResidentOnMainCanvas();
-                        IR_LOG_INFO("[modeswitch] canvases={}", liveCanvases);
-                    }
-                )
-            );
+            renderPipeline.push_back(IRSystem::createFrameSystem("ModeSwitchCaptureProbe", []() {
+                if (!g_state.settings_.modeSwitchCaptureProbePending_) {
+                    return;
+                }
+                g_state.settings_.modeSwitchCaptureProbePending_ = false;
+                const int liveCanvases = IREntity::countComponents<C_DetachedCanvas>();
+                g_state.settings_.modeSwitchProbeFailed_ |=
+                    liveCanvases != g_state.settings_.modeSwitchBaselineCanvasCount_ ||
+                    !modeSwitchSetIsResidentOnMainCanvas();
+                IR_LOG_INFO("[modeswitch] canvases={}", liveCanvases);
+            }));
         }
     }
     if (g_state.settings_.profileFrames_ > 0) {
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "AutoProfile",
-                [](C_Camera &) {},
-                []() {
-                    if (++g_state.settings_.profileFrameCount_ >=
-                        g_state.settings_.profileFrames_) {
-                        IR_LOG_INFO(
-                            "Auto-profile: {} frames collected, exiting",
-                            g_state.settings_.profileFrames_
-                        );
-                        IRWindow::closeWindow();
-                    }
-                }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("AutoProfile", []() {
+            if (++g_state.settings_.profileFrameCount_ >= g_state.settings_.profileFrames_) {
+                IR_LOG_INFO(
+                    "Auto-profile: {} frames collected, exiting",
+                    g_state.settings_.profileFrames_
+                );
+                IRWindow::closeWindow();
+            }
+        }));
     }
     IRVideo::appendAutoRecordIfRequested(renderPipeline, g_state.autoRecordFrames_);
 
     g_state.recordPoolFillerFrame_ = IREngine::args().getInt("--probe-record-pool-filler-frame");
     if (g_state.recordPoolFillerFrame_ > 0) {
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "RecordPoolFillerSpawn",
-                [](C_Camera &) {},
-                []() {
-                    if (++g_state.recordPoolFillerFramesSeen_ == g_state.recordPoolFillerFrame_ &&
-                        g_state.spawnRecordPoolFiller_) {
-                        g_state.spawnRecordPoolFiller_();
-                        IR_LOG_INFO(
-                            "RECORD-POOL-FILLER spawned at frame {}",
-                            g_state.recordPoolFillerFrame_
-                        );
-                    }
-                }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("RecordPoolFillerSpawn", []() {
+            if (++g_state.recordPoolFillerFramesSeen_ == g_state.recordPoolFillerFrame_ &&
+                g_state.spawnRecordPoolFiller_) {
+                g_state.spawnRecordPoolFiller_();
+                IR_LOG_INFO(
+                    "RECORD-POOL-FILLER spawned at frame {}",
+                    g_state.recordPoolFillerFrame_
+                );
+            }
+        }));
     }
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
@@ -3275,16 +3203,7 @@ void initEntities() {
         spawnResidencyScene();
     }
 
-    // Lighting wiring. The lighting pipeline writes per-canvas
-    // shadow / AO / light-volume textures sized to the main canvas;
-    // they're allocated once at startup. Sun direction / intensity /
-    // ambient are global render state set below.
     if (!g_state.settings_.noLighting_) {
-        const ivec2 mainCanvasSize =
-            IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-        IREntity::setComponent(mainCanvas, C_CanvasAOTexture{mainCanvasSize});
-        IREntity::setComponent(mainCanvas, C_CanvasSunShadow{mainCanvasSize});
-        IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
         vec3 sunDirection = kSunDirection;
         if (IREngine::args().wasProvided("--sun-direction")) {
             const auto &values = IREngine::args().getFloats("--sun-direction");
