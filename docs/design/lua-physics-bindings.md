@@ -174,9 +174,9 @@ exposed; the picking primitive lives in `engine/prefabs/` so it can't
 be reached from a creation's Lua bindings without a binding layer.
 The mouse-position helpers on `IRRender::` are not bound either.
 
-**Used internally:** the editor's `VOXEL_PICKING` system
-(`system_voxel_picking.hpp`) and the `GIZMO_HOVER` system
-(`system_gizmo_hover.hpp`) both consume these. Any Lua-driven editor
+**Used internally:** the voxel editor's own picking
+(`creations/editors/voxel_editor/editor_picking.hpp`) and the `GIZMO_HOVER`
+system (`system_gizmo_hover.hpp`) both consume these. Any Lua-driven editor
 or interactive demo would need the same surface.
 
 ### 5. IRMath ballistic helpers (`engine/math/include/irreden/math/physics.hpp`)
@@ -396,7 +396,7 @@ existing pipeline-binding table (`lua_pipeline_bindings.hpp:80-162`):
 | `COLLISION_NOTE_PLATFORM`, `COLLISION_EVENT_CLEAR` | Yes (99, 98) | No — emits `C_ContactEvent` that Lua-defined systems can read. |
 | `HITBOX_MOUSE_TEST`, `HITBOX_MOUSE_TEST_GUI` | Yes (87, 88) | No — stamps `hovered_` for the hover-detect system. |
 | `ENTITY_HOVER_DETECT` | Yes (86) | **Yes** — but the hook is the callback registration (proposal §3), not the system itself. |
-| `VOXEL_PICKING` | Not bound; editor-only | **No** in v1 — but a Lua editor could need it. The proposed `IRPhysics.castCursorRay` is the ad-hoc alternative that doesn't require driving the editor's selection-highlight machinery from Lua. |
+| Voxel editor picking (`editor_picking.hpp`, not a system) | Not bound; editor-only | **No** in v1 — but a Lua editor could need it. The proposed `IRPhysics.castCursorRay` is the ad-hoc alternative that doesn't require driving the editor's own picking from Lua. |
 | `SPRING_PLATFORM`, `RHYTHMIC_LAUNCH`, `CONTACT_*` | Yes (123, 118, 102, 103, 101) | No — behaviors are fixed in C++; Lua drives via the bound components. |
 | `GIZMO_HOVER`, `GIZMO_DRAG` | Not bound; editor-only | No — F-0.5 editor surface, out of scope for game-foundation epic. |
 
