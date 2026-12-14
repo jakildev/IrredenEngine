@@ -200,13 +200,14 @@ def without_system(text: str, system: str) -> str:
     return re.sub(rf" {system}\.(?:rows|pairs)=\d+", "", text)
 
 
-def read_baseline(path: Path) -> dict[str, list[str]]:
-    """The recorded SCALE_STRESS lines of a summary table, by cell."""
+def read_baseline(paths: list[Path]) -> dict[str, list[str]]:
+    """The recorded SCALE_STRESS lines of one or more summary tables, by cell."""
     lines: dict[str, list[str]] = {}
-    for row in path.read_text().splitlines():
-        match = BASELINE_RE.match(row)
-        if match:
-            lines.setdefault(match["cell"], []).append(match["line"])
+    for path in paths:
+        for row in path.read_text().splitlines():
+            match = BASELINE_RE.match(row)
+            if match:
+                lines.setdefault(match["cell"], []).append(match["line"])
     return lines
 
 
@@ -587,9 +588,9 @@ def main() -> int:
                         help="continue --output's cells, keeping every round it finished")
     parser.add_argument("--resummarize", action="store_true",
                         help="rebuild --output's summary from its kept runs; runs nothing")
-    parser.add_argument("--baseline", type=Path,
+    parser.add_argument("--baseline", type=Path, action="append", default=[],
                         help="a recorded summary table whose SCALE_STRESS lines rule 5 compares "
-                             "against, apart from the build's counters")
+                             "against, apart from the build's counters; repeatable")
     args = parser.parse_args()
     baseline = read_baseline(args.baseline) if args.baseline else None
     if args.list:

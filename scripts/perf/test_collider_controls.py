@@ -165,8 +165,19 @@ class BuildLineTest(unittest.TestCase):
                 "| Cell | SCALE_STRESS line |\n|---|---|\n"
                 f"| response-n10000-m1000-dynamic-w0 | `{CONTROL_LINE}` |\n"
                 "| other | text |\n")
-            self.assertEqual(read_baseline(table),
+            self.assertEqual(read_baseline([table]),
                              {"response-n10000-m1000-dynamic-w0": [CONTROL_LINE]})
+
+    def test_baseline_tables_merge_their_cells(self):
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "table.md"
+            table.write_text(f"| response-n10000-m1000-dynamic-w0 | `{CONTROL_LINE}` |\n")
+            events = Path(directory) / "events.md"
+            events.write_text(f"| events-movers-n100000-m10000-static-w0 | `{BUILD_LINE}` |\n")
+            self.assertEqual(read_baseline([table, events]), {
+                "response-n10000-m1000-dynamic-w0": [CONTROL_LINE],
+                "events-movers-n100000-m10000-static-w0": [BUILD_LINE],
+            })
 
 
 class BuildVerdictTest(unittest.TestCase):
