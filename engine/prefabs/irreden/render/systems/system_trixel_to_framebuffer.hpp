@@ -782,11 +782,7 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         // An overflow draw leaves mode 1 resident; every pass starts with cell records.
         frameData.frameData_.overflowMode_ = 0;
         frameData.updateFrameData(frameDataBuf_);
-        // Each axis owns a compacted-list region and GPU-authored indirect draw count.
-        Buffer *cellCompacted = axes.cellCompacted_.second;
-        Buffer *cellIndirectArgs = axes.cellIndirectArgs_.second;
-        const int regionStride = axes.cellRegionStride_;
-        for (int axis = 0; axis < C_PerAxisTrixelCanvases::kAxisCount; ++axis) {
+        IRPrefab::PerAxisCanvas::drawPerAxisCells(axes, [&axes, bindAO](int axis) {
             const C_PerAxisTrixelCanvases::AxisTextures &tex = axes.axes_[axis];
             tex.colors_.second->bind(0);
             tex.distances_.second->bind(1);
@@ -794,20 +790,7 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
                 tex.ao_.second->bind(4);
             }
             tex.entityIds_.second->bind(2);
-            cellCompacted->bindRange(
-                BufferTarget::SHADER_STORAGE,
-                kBufferIndex_PerAxisCellCompacted,
-                static_cast<std::ptrdiff_t>(axis) * regionStride *
-                    static_cast<int>(sizeof(std::uint32_t)),
-                static_cast<size_t>(regionStride) * sizeof(std::uint32_t)
-            );
-            IRRender::device()->drawElementsInstancedIndirect(
-                DrawMode::TRIANGLES,
-                IndexType::UNSIGNED_SHORT,
-                cellIndirectArgs,
-                static_cast<std::ptrdiff_t>(axis) * kPerAxisCellIndirectStrideBytes
-            );
-        }
+        });
 
         // Overflow entries encode their own face and albedo at slot 25; the
         // resident axis textures supply only their dimensions, never AO.

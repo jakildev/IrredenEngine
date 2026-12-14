@@ -324,19 +324,7 @@ class TrixelGlitchGpuEncoder final : public TrixelGlitchEncoder {
             BufferTarget::SHADER_STORAGE,
             kBufferIndex_TrixelGlitchSubjects
         );
-        m_perAxis->cellCompacted_.second->bindRange(
-            BufferTarget::SHADER_STORAGE,
-            kBufferIndex_PerAxisCellCompacted,
-            static_cast<std::ptrdiff_t>(axis) * m_perAxis->cellRegionStride_ *
-                static_cast<int>(sizeof(std::uint32_t)),
-            static_cast<std::size_t>(m_perAxis->cellRegionStride_) * sizeof(std::uint32_t)
-        );
-        m_perAxis->cellIndirect_.second->bindRange(
-            BufferTarget::SHADER_STORAGE,
-            kBufferIndex_PerAxisCellIndirect,
-            static_cast<std::ptrdiff_t>(axis) * kPerAxisCellIndirectStrideBytes,
-            kPerAxisCellIndirectStrideBytes
-        );
+        IRPrefab::PerAxisCanvas::bindPerAxisCellRegion(*m_perAxis, axis);
         bindPerAxisWorklist(axis);
         IRRender::device()->dispatchComputeIndirect(
             m_perAxis->cellIndirectArgs_.second,
