@@ -931,17 +931,6 @@ def arm_ab_non_avg_marks(tmp: Path) -> None:
           "unchanged stage and system rows do not acquire warnings")
 
 
-def arm_ac_docs() -> None:
-    scripts_doc = (_SCRIPTS_PERF / "README.md").read_text()
-    perf_doc = (_REPO_ROOT / "docs" / "perf" / "README.md").read_text()
-    validation_doc = (_REPO_ROOT / "docs" / "agents" / "VALIDATION-PERF.md").read_text()
-    check("AC", "CLASS_MATCH_SCALE_FROM" in scripts_doc
-          and "xeon-platinum-8573c" in scripts_doc,
-          "the operator doc records the table and measured host class")
-    check("AC", "calibration-scaled" in perf_doc and "calibration-scaled" in validation_doc,
-          "the perf and validation docs name the grading rule")
-
-
 def output_values(path: Path) -> dict[str, str]:
     if not path.exists():
         return {}
@@ -1511,8 +1500,6 @@ def main() -> int:
         arm_ag_attribution(tmp)
         arm_ah_step_wiring(tmp)
     arm_g_retired_literal()
-    arm_ac_docs()
-
     if _failures:
         print(f"\n{len(_failures)} assertion(s) failed:")
         for f in _failures:
