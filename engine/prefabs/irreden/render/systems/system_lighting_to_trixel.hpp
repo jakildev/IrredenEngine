@@ -5,11 +5,11 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_platform.hpp>
+#include <irreden/utility/path_utils.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 
 #include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
@@ -873,16 +873,14 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
         p->overflowLightingProgram_ =
             IRRender::getNamedResource<ShaderProgram>("LightOverflowFacesProgram");
         // A/B kill switch for the lit-vs-albedo overflow screenshots + GPU delta.
-        p->overflowLightingDisabled_ = std::getenv("IR_OVERFLOW_LIGHTING_DISABLE") != nullptr;
-        const char *surfaceLighting = std::getenv("IR_PERAXIS_SURFACE_LIGHTING");
+        p->overflowLightingDisabled_ = IRUtility::envFlagSet("IR_OVERFLOW_LIGHTING_DISABLE");
+        const auto surfaceLighting = IRUtility::envValue("IR_PERAXIS_SURFACE_LIGHTING");
         // Creates the switch singleton here, on the main thread. `0` forces the
         // per-face sampled receiver and compute fog lighting, `1` the surface
         // routes; anything else leaves the switch unset (`enabledFor`).
         IRPrefab::PerAxisSurfaceLighting::state();
-        if (surfaceLighting != nullptr &&
-            (surfaceLighting[0] == '0' || surfaceLighting[0] == '1') &&
-            surfaceLighting[1] == '\0') {
-            IRPrefab::PerAxisSurfaceLighting::setEnabled(surfaceLighting[0] == '1');
+        if (surfaceLighting && (*surfaceLighting == "0" || *surfaceLighting == "1")) {
+            IRPrefab::PerAxisSurfaceLighting::setEnabled(*surfaceLighting == "1");
         }
         p->frameDataBuf_ = IRRender::getNamedResource<Buffer>("LightingToTrixelFrameData");
         p->voxelFrameDataBuf_ = IRRender::getNamedResource<Buffer>("SingleVoxelFrameData");

@@ -5,9 +5,9 @@
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
+#include <irreden/utility/path_utils.hpp>
 
 #include <cstddef>
-#include <cstdlib>
 
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
@@ -239,7 +239,7 @@ template <> struct System<FOG_TO_TRIXEL> {
             IRRender::getNamedResource<ShaderProgram>("FogOverflowFacesProgram");
         params->voxelFrameDataBuf_ = IRRender::getNamedResource<Buffer>("SingleVoxelFrameData");
         params->observerBuf_ = IRRender::getNamedResource<Buffer>("FogObserverData");
-        params->overflowFogDisabled_ = std::getenv("IR_OVERFLOW_FOG_DISABLE") != nullptr;
+        params->overflowFogDisabled_ = IRUtility::envFlagSet("IR_OVERFLOW_FOG_DISABLE");
         return systemId;
     }
 };

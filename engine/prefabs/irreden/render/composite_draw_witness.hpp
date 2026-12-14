@@ -4,10 +4,10 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/render/render_device.hpp>
+#include <irreden/utility/path_utils.hpp>
 
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -54,21 +54,22 @@ class Recorder {
   public:
     // Unset or malformed configuration leaves the recorder disabled.
     void configureFromEnvironment() {
-        const char *value = std::getenv("IR_COMPOSITE_DRAW_WITNESS");
-        if (value == nullptr) {
+        const auto value = IRUtility::envValue("IR_COMPOSITE_DRAW_WITNESS");
+        if (!value) {
             return;
         }
+        const char *text = value->c_str();
         unsigned long long first = 0;
         unsigned long long count = 0;
         int consumed = 0;
-        if (std::sscanf(value, "%llu,%llu,%n", &first, &count, &consumed) != 2 || consumed <= 0 ||
-            value[consumed] == '\0' || count == 0) {
+        if (std::sscanf(text, "%llu,%llu,%n", &first, &count, &consumed) != 2 || consumed <= 0 ||
+            text[consumed] == '\0' || count == 0) {
             std::fprintf(stderr, "composite-witness: malformed IR_COMPOSITE_DRAW_WITNESS\n");
             return;
         }
         firstFrame_ = first;
         frameCount_ = count;
-        path_ = value + consumed;
+        path_ = text + consumed;
         enabled_ = true;
     }
 

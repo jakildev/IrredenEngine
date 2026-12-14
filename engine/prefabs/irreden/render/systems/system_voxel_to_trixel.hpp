@@ -8,6 +8,7 @@
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_platform.hpp>
+#include <irreden/utility/path_utils.hpp>
 
 #include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
@@ -46,7 +47,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -121,7 +121,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
     // no occluder test. IR_PERAXIS_OVERFLOW_REJECT_DISABLE in the environment
     // sets it at construction;
     // IRPrefab::PerAxisCanvas::setOverflowRejectionEnabled writes it later.
-    bool overflowRejectionDisabled_ = std::getenv("IR_PERAXIS_OVERFLOW_REJECT_DISABLE") != nullptr;
+    bool overflowRejectionDisabled_ = IRUtility::envFlagSet("IR_PERAXIS_OVERFLOW_REJECT_DISABLE");
     // Whether this frame's append tests against an occluder prepass. Resolved
     // in beginTick.
     bool overflowRejectionReady_ = false;
@@ -295,7 +295,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
     // entry count (ctrl instanceCount) each time it changes — the per-pose counts
     // the far-quadrant sweep records. Off by default (no per-frame log spam); read
     // once at system construction. lastOverflowCountLogged_ de-dups identical poses.
-    bool overflowCountLogEnabled_ = std::getenv("IR_OVERFLOW_COUNT_LOG") != nullptr;
+    bool overflowCountLogEnabled_ = IRUtility::envFlagSet("IR_OVERFLOW_COUNT_LOG");
     std::uint32_t lastOverflowCountLogged_ = 0xFFFFFFFFu;
     // The canonical sort's dispatch count for the rotating
     // frame, logged under the same env gate each time it changes. An unflagged

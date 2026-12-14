@@ -39,6 +39,9 @@ bool envFlagSet(const char *name);
 /// The env var's value, or empty when it is unset or empty.
 std::string envString(const char *name);
 
+/// The env var's owned value, or nullopt when it is unset or empty.
+std::optional<std::string> envValue(const char *name);
+
 /// The first regular file named @p name plus a suffix from @p suffixes under a
 /// `PATH` directory, as `weakly_canonical`. Suffixes are tried in order within
 /// each directory before the next directory is searched; nullopt when none

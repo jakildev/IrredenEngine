@@ -3,8 +3,8 @@
 
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/utility/path_utils.hpp>
 
-#include <cstdlib>
 #include <string_view>
 
 namespace IRPrefab::GatherFilter {
@@ -14,11 +14,11 @@ namespace IRPrefab::GatherFilter {
 // measurement switch read once per system at creation, never a presentation
 // setting: docs/design/continuous-camera-zoom.md § "Filtered minification".
 inline IRRender::GatherFilterDiagnostic diagnosticFromEnvironment() {
-    const char *value = std::getenv("IR_GATHER_FILTER_DIAGNOSTIC");
-    if (value == nullptr) {
+    const auto value = IRUtility::envValue("IR_GATHER_FILTER_DIAGNOSTIC");
+    if (!value) {
         return IRRender::GatherFilterDiagnostic::NEAREST;
     }
-    const std::string_view name(value);
+    const std::string_view name(*value);
     IRRender::GatherFilterDiagnostic mode = IRRender::GatherFilterDiagnostic::NEAREST;
     if (name == "unrestricted") {
         mode = IRRender::GatherFilterDiagnostic::UNRESTRICTED;

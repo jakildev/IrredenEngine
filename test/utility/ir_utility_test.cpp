@@ -22,6 +22,44 @@ TEST(EnvStringTest, ReadsSetValueAndTreatsUnsetOrEmptyAsEmpty) {
     EXPECT_EQ(IRUtility::envString("IR_TEST_ENV_STRING"), "");
 }
 
+TEST(EnvFlagTest, TreatsNonEmptyValuesAsSet) {
+    {
+        IRTest::ScopedEnv one("IR_TEST_ENV_FLAG", "1");
+        EXPECT_TRUE(IRUtility::envFlagSet("IR_TEST_ENV_FLAG"));
+    }
+    {
+        IRTest::ScopedEnv zero("IR_TEST_ENV_FLAG", "0");
+        EXPECT_TRUE(IRUtility::envFlagSet("IR_TEST_ENV_FLAG"));
+    }
+    {
+        IRTest::ScopedEnv empty("IR_TEST_ENV_FLAG", "");
+        EXPECT_FALSE(IRUtility::envFlagSet("IR_TEST_ENV_FLAG"));
+    }
+    IRTest::ScopedEnv unset("IR_TEST_ENV_FLAG", nullptr);
+    EXPECT_FALSE(IRUtility::envFlagSet("IR_TEST_ENV_FLAG"));
+}
+
+TEST(EnvValueTest, OwnsSetValueAndTreatsUnsetOrEmptyAsAbsent) {
+    {
+        IRTest::ScopedEnv set("IR_TEST_ENV_VALUE", "1");
+        const auto value = IRUtility::envValue("IR_TEST_ENV_VALUE");
+        ASSERT_TRUE(value.has_value());
+        EXPECT_EQ(*value, "1");
+    }
+    {
+        IRTest::ScopedEnv set("IR_TEST_ENV_VALUE", "0");
+        const auto value = IRUtility::envValue("IR_TEST_ENV_VALUE");
+        ASSERT_TRUE(value.has_value());
+        EXPECT_EQ(*value, "0");
+    }
+    {
+        IRTest::ScopedEnv empty("IR_TEST_ENV_VALUE", "");
+        EXPECT_FALSE(IRUtility::envValue("IR_TEST_ENV_VALUE").has_value());
+    }
+    IRTest::ScopedEnv unset("IR_TEST_ENV_VALUE", nullptr);
+    EXPECT_FALSE(IRUtility::envValue("IR_TEST_ENV_VALUE").has_value());
+}
+
 // ─────────────────────────────────────────────
 // joinPath
 // ─────────────────────────────────────────────

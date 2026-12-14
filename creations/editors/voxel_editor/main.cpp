@@ -12,6 +12,7 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/math/sdf.hpp>
 #include <irreden/utility/file_utils.hpp>
+#include <irreden/utility/path_utils.hpp>
 
 // Components
 #include <irreden/common/components/component_auto_spin.hpp>
@@ -155,7 +156,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -8847,23 +8847,21 @@ int main(int argc, char **argv) {
         IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SHAPES_WORKFLOW ||
         IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::MOTION_PREVIEW;
     initSystems();
-    const char *surfaceLighting = std::getenv("IR_PERAXIS_SURFACE_LIGHTING");
-    IRPrefab::PerAxisSurfaceLighting::setEnabled(
-        surfaceLighting == nullptr || std::string_view(surfaceLighting) != "0"
-    );
+    const auto surfaceLighting = IRUtility::envValue("IR_PERAXIS_SURFACE_LIGHTING");
+    IRPrefab::PerAxisSurfaceLighting::setEnabled(!surfaceLighting || *surfaceLighting != "0");
     initCommands();
     const bool layoutFixture =
         IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS;
     const bool layoutRestore =
         IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE;
-    const char *overridePath = std::getenv("IR_EDITOR_LAYOUT_PATH");
-    if (layoutFixture || layoutRestore || (overridePath && *overridePath) ||
+    const std::string overridePath = IRUtility::envString("IR_EDITOR_LAYOUT_PATH");
+    if (layoutFixture || layoutRestore || !overridePath.empty() ||
         (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
          IRVoxelEditor::g_editor.profileFrames_ == 0)) {
-        const std::filesystem::path path =
-            (layoutFixture || layoutRestore) ? "save_files/gui_layout_workflow.cfg"
-            : overridePath && *overridePath  ? overridePath
-                                             : "save_files/editor_layout.cfg";
+        const std::filesystem::path path = (layoutFixture || layoutRestore)
+                                               ? "save_files/gui_layout_workflow.cfg"
+                                           : !overridePath.empty() ? overridePath
+                                                                   : "save_files/editor_layout.cfg";
         if (layoutFixture) {
             std::error_code ignored;
             std::filesystem::remove(path, ignored);
@@ -8875,9 +8873,9 @@ int main(int argc, char **argv) {
         auto &preferences = editor.navigation_;
         if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
             editor.profileFrames_ == 0 && IRPrefab::ActionsWindow::userPreferencesAllowed()) {
-            const char *overridePath = std::getenv("IR_EDITOR_NAVIGATION_PATH");
+            const std::string overridePath = IRUtility::envString("IR_EDITOR_NAVIGATION_PATH");
             const std::filesystem::path path =
-                overridePath && *overridePath ? overridePath : "save_files/editor_navigation.cfg";
+                !overridePath.empty() ? overridePath : "save_files/editor_navigation.cfg";
             if (std::filesystem::exists(path)) {
                 if (!preferences.load(path))
                     IR_LOG_WARN("Invalid navigation preferences: {}", path.string());
