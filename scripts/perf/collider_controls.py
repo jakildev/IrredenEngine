@@ -175,6 +175,8 @@ def classify_run(cell: Cell, log_text: str, report_path: Path | None) -> dict:
     line = scale_line(log_text)
     if line is not None and line["over_cap_ms"] is not None:
         return {"kind": "over-cap", "line": line}
+    if run_result(log_text) in RETRY_RESULTS:
+        raise ValueError(f"{cell.name}: ir-run reported RESULT={run_result(log_text)}")
     if report_path is None or not report_path.exists():
         raise ValueError(f"{cell.name}: no profile report and no over-cap marker")
     report = parse_report(report_path, cell.name)

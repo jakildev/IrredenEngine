@@ -276,6 +276,18 @@ class ResumeTest(unittest.TestCase):
             self.assertTrue((Path(temporary) / "round-2.rejected-1").is_dir())
             self.assertIsNone(kept_run(cell, Path(temporary) / "round-3"))
 
+    def test_a_contaminated_round_with_a_full_report_is_set_aside(self):
+        cell = parse_cell("response-n10000-m1000-dynamic-w0")
+        with tempfile.TemporaryDirectory() as temporary:
+            contaminated = Path(temporary) / "round-1"
+            contaminated.mkdir()
+            (contaminated / "run-1.log").write_text(
+                CONTROL_LINE + "\nir-run: QUIET=breach\nir-run: RESULT=CONTAMINATED\n")
+            (contaminated / "run-1.txt").write_text(report_text({
+                "CollisionResponse": (5.0, 5.0, 600, 600000)}))
+            self.assertIsNone(kept_run(cell, contaminated))
+            self.assertTrue((Path(temporary) / "round-1.rejected-1").is_dir())
+
     def test_every_run_must_measure_one_release_binary(self):
         header = {"build_type": None, "commit": None, "binary_sha256": None}
         manifest = {"build_type": "Release", "binary_sha256": "a", "head": "0123456789abc",
