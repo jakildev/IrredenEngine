@@ -44,6 +44,8 @@ on:
     paths:
       - 'engine/**'
       - 'creations/**'
+      - 'assets/**'
+      - 'docs/**'
       - 'test/**'
       - 'tools/**'
       - 'cmake/ir_quality_tools.cmake'
@@ -59,6 +61,8 @@ on:
     paths:
       - 'engine/**'
       - 'creations/**'
+      - 'assets/**'
+      - 'docs/**'
       - 'test/**'
       - 'tools/**'
       - 'cmake/ir_quality_tools.cmake'

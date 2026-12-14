@@ -59,7 +59,7 @@ function(ir_strip_component_declarations input_text component source_path output
 
     while(TRUE)
         string(REGEX MATCH
-            "(struct|class)[ \\t\\r\\n]+${component}([^A-Za-z0-9_]|$)"
+            "(struct|class)[ \t\r\n]+${component}([^A-Za-z0-9_]|$)"
             declaration_match "${remaining}")
         if(declaration_match STREQUAL "")
             string(APPEND stripped "${remaining}")
@@ -76,7 +76,7 @@ function(ir_strip_component_declarations input_text component source_path output
         string(LENGTH "${remaining}" remaining_length)
         while(scan_position LESS remaining_length)
             string(SUBSTRING "${remaining}" ${scan_position} 1 character)
-            if(NOT character MATCHES "[ \\t\\r\\n]")
+            if(NOT character MATCHES "[ \t\r\n]")
                 break()
             endif()
             math(EXPR scan_position "${scan_position} + 1")
@@ -94,7 +94,7 @@ function(ir_strip_component_declarations input_text component source_path output
             math(EXPR scan_position "${scan_position} + 5")
             while(scan_position LESS remaining_length)
                 string(SUBSTRING "${remaining}" ${scan_position} 1 character)
-                if(NOT character MATCHES "[ \\t\\r\\n]")
+                if(NOT character MATCHES "[ \t\r\n]")
                     break()
                 endif()
                 math(EXPR scan_position "${scan_position} + 1")
@@ -102,6 +102,38 @@ function(ir_strip_component_declarations input_text component source_path output
         endif()
 
         string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+        if(character STREQUAL "<")
+            set(angle_depth 0)
+            while(scan_position LESS remaining_length)
+                string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+                if(character STREQUAL "<")
+                    math(EXPR angle_depth "${angle_depth} + 1")
+                elseif(character STREQUAL ">")
+                    math(EXPR angle_depth "${angle_depth} - 1")
+                    if(angle_depth EQUAL 0)
+                        math(EXPR scan_position "${scan_position} + 1")
+                        break()
+                    endif()
+                endif()
+                math(EXPR scan_position "${scan_position} + 1")
+            endwhile()
+            if(NOT angle_depth EQUAL 0)
+                message(FATAL_ERROR
+                    "Save inventory consumer census found unbalanced template "
+                    "arguments for ${component} in ${source_path}."
+                )
+            endif()
+            while(scan_position LESS remaining_length)
+                string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+                if(NOT character MATCHES "[ \t\r\n]")
+                    break()
+                endif()
+                math(EXPR scan_position "${scan_position} + 1")
+            endwhile()
+            if(scan_position LESS remaining_length)
+                string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+            endif()
+        endif()
         if(NOT character STREQUAL ";" AND
            NOT character STREQUAL "{" AND
            NOT character STREQUAL ":")
@@ -162,7 +194,7 @@ function(ir_strip_component_declarations input_text component source_path output
 
             while(scan_position LESS remaining_length)
                 string(SUBSTRING "${remaining}" ${scan_position} 1 character)
-                if(NOT character MATCHES "[ \\t\\r\\n]")
+                if(NOT character MATCHES "[ \t\r\n]")
                     break()
                 endif()
                 math(EXPR scan_position "${scan_position} + 1")
@@ -177,6 +209,91 @@ function(ir_strip_component_declarations input_text component source_path output
         endif()
 
         string(SUBSTRING "${remaining}" ${declaration_end} -1 remaining)
+    endwhile()
+
+    set(${output_var} "${stripped}" PARENT_SCOPE)
+endfunction()
+
+function(ir_strip_component_out_of_line_special_members
+         input_text component source_path output_var)
+    set(remaining "${input_text}")
+    set(stripped "")
+
+    while(TRUE)
+        string(REGEX MATCH
+            "${component}[ \t\r\n]*::[ \t\r\n]*~?${component}[ \t\r\n]*\\("
+            definition_match "${remaining}")
+        if(definition_match STREQUAL "")
+            string(APPEND stripped "${remaining}")
+            break()
+        endif()
+
+        string(FIND "${remaining}" "${definition_match}" definition_start)
+        string(SUBSTRING "${remaining}" 0 ${definition_start} prefix)
+        string(APPEND stripped "${prefix}")
+        string(LENGTH "${definition_match}" definition_match_length)
+        math(EXPR scan_position
+            "${definition_start} + ${definition_match_length}")
+        string(LENGTH "${remaining}" remaining_length)
+        set(paren_depth 1)
+        while(scan_position LESS remaining_length)
+            string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+            if(character STREQUAL "(")
+                math(EXPR paren_depth "${paren_depth} + 1")
+            elseif(character STREQUAL ")")
+                math(EXPR paren_depth "${paren_depth} - 1")
+                if(paren_depth EQUAL 0)
+                    math(EXPR scan_position "${scan_position} + 1")
+                    break()
+                endif()
+            endif()
+            math(EXPR scan_position "${scan_position} + 1")
+        endwhile()
+        if(NOT paren_depth EQUAL 0)
+            message(FATAL_ERROR
+                "Save inventory consumer census found an unbalanced out-of-line "
+                "special-member definition for ${component} in ${source_path}."
+            )
+        endif()
+
+        set(found_definition_end FALSE)
+        while(scan_position LESS remaining_length)
+            string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+            if(character STREQUAL ";")
+                math(EXPR scan_position "${scan_position} + 1")
+                set(found_definition_end TRUE)
+                break()
+            elseif(character STREQUAL "{")
+                set(brace_depth 1)
+                math(EXPR scan_position "${scan_position} + 1")
+                while(scan_position LESS remaining_length AND brace_depth GREATER 0)
+                    string(SUBSTRING "${remaining}" ${scan_position} 1 character)
+                    if(character STREQUAL "{")
+                        math(EXPR brace_depth "${brace_depth} + 1")
+                    elseif(character STREQUAL "}")
+                        math(EXPR brace_depth "${brace_depth} - 1")
+                    endif()
+                    math(EXPR scan_position "${scan_position} + 1")
+                endwhile()
+                if(NOT brace_depth EQUAL 0)
+                    message(FATAL_ERROR
+                        "Save inventory consumer census found an unbalanced "
+                        "out-of-line definition for ${component} in ${source_path}."
+                    )
+                endif()
+                set(found_definition_end TRUE)
+                break()
+            endif()
+            math(EXPR scan_position "${scan_position} + 1")
+        endwhile()
+        if(NOT found_definition_end)
+            message(FATAL_ERROR
+                "Save inventory consumer census could not find the end of an "
+                "out-of-line definition for ${component} in ${source_path}."
+            )
+        endif()
+
+        string(SUBSTRING "${remaining}" ${scan_position} -1 remaining)
     endwhile()
 
     set(${output_var} "${stripped}" PARENT_SCOPE)
@@ -362,6 +479,9 @@ foreach(component IN LISTS live_components)
         endif()
         ir_strip_component_declarations(
             "${source_text}" "${component}" "${source_path}" source_without_declarations)
+        ir_strip_component_out_of_line_special_members(
+            "${source_without_declarations}" "${component}" "${source_path}"
+            source_without_declarations)
         if(source_without_declarations MATCHES
            "(^|[^A-Za-z0-9_])${component}([^A-Za-z0-9_]|$)")
             set(has_consumer TRUE)

@@ -484,6 +484,66 @@ assert_eq "1" "$save_excluded_surfaces_rc" \
 assert_contains "$save_excluded_surfaces_out" "C_ExcludedSurfaces: no tracked C++ or Lua consumer" \
     "excluded-surface failure names the consumerless component"
 
+# --- declaration whitespace does not become consumer evidence ---------------
+SAVE_ALLMAN_DECLARATION="$TMPROOT/save-allman-declaration"
+make_fixture "$SAVE_ALLMAN_DECLARATION"
+cat >> "$SAVE_ALLMAN_DECLARATION/engine/include/irreden/components_fixture.hpp" <<'EOF'
+struct C_AllmanDeclaration
+{
+};
+EOF
+write_save_inventory "$SAVE_ALLMAN_DECLARATION" \
+    C_FixtureSaved C_FixtureSkipped C_AllmanDeclaration
+save_allman_declaration_out=$(run_checker "$SAVE_ALLMAN_DECLARATION")
+save_allman_declaration_rc=$?
+assert_eq "1" "$save_allman_declaration_rc" \
+    "component with its opening brace on the next line exits 1"
+assert_contains "$save_allman_declaration_out" \
+    "C_AllmanDeclaration: no tracked C++ or Lua consumer" \
+    "next-line declaration failure names the consumerless component"
+
+# --- template specializations remain part of the declaration surface --------
+SAVE_TEMPLATE_SPECIALIZATION="$TMPROOT/save-template-specialization"
+make_fixture "$SAVE_TEMPLATE_SPECIALIZATION"
+cat >> "$SAVE_TEMPLATE_SPECIALIZATION/engine/include/irreden/components_fixture.hpp" <<'EOF'
+template <typename T>
+struct C_TemplateSpecialization {};
+template <>
+struct C_TemplateSpecialization<int> {};
+EOF
+write_save_inventory "$SAVE_TEMPLATE_SPECIALIZATION" \
+    C_FixtureSaved C_FixtureSkipped C_TemplateSpecialization
+save_template_specialization_out=$(run_checker "$SAVE_TEMPLATE_SPECIALIZATION")
+save_template_specialization_rc=$?
+assert_eq "1" "$save_template_specialization_rc" \
+    "component mentioned only by its template specialization exits 1"
+assert_contains "$save_template_specialization_out" \
+    "C_TemplateSpecialization: no tracked C++ or Lua consumer" \
+    "template-specialization failure names the consumerless component"
+
+# --- out-of-line special-member definitions are declaration surfaces --------
+SAVE_OUT_OF_LINE_SPECIAL_MEMBERS="$TMPROOT/save-out-of-line-special-members"
+make_fixture "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS"
+cat >> "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS/engine/include/irreden/components_fixture.hpp" <<'EOF'
+struct C_OutOfLineSpecialMembers {
+    C_OutOfLineSpecialMembers();
+    ~C_OutOfLineSpecialMembers();
+};
+EOF
+cat >> "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS/engine/src/components_fixture.cpp" <<'EOF'
+IRComponents::C_OutOfLineSpecialMembers::C_OutOfLineSpecialMembers() = default;
+IRComponents::C_OutOfLineSpecialMembers::~C_OutOfLineSpecialMembers() = default;
+EOF
+write_save_inventory "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS" \
+    C_FixtureSaved C_FixtureSkipped C_OutOfLineSpecialMembers
+save_out_of_line_special_members_out=$(run_checker "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS")
+save_out_of_line_special_members_rc=$?
+assert_eq "1" "$save_out_of_line_special_members_rc" \
+    "component mentioned only by out-of-line special members exits 1"
+assert_contains "$save_out_of_line_special_members_out" \
+    "C_OutOfLineSpecialMembers: no tracked C++ or Lua consumer" \
+    "out-of-line special-member failure names the consumerless component"
+
 # --- a later same-header use survives declaration stripping ----------------
 SAVE_SAME_HEADER_USE="$TMPROOT/save-same-header-use"
 make_fixture "$SAVE_SAME_HEADER_USE"
@@ -2173,17 +2233,22 @@ workflow_paths_globs() {
     ' "$1"
 }
 
-# workflow_covers_new_checker <file> <section> — true when some paths: entry in
-# that block, read as a glob, matches a checker filename that does not exist
-# yet. A filter enumerating today's names matches nothing here; the glob does.
-workflow_covers_new_checker() {
-    local file="$1" section="$2" entry
+# workflow_covers_path <file> <section> <path> — true when some paths: entry in
+# that block, read as a glob, matches the given tracked-tree path.
+workflow_covers_path() {
+    local file="$1" section="$2" probe_path="$3" entry
     while IFS= read -r entry; do
         [[ -z "$entry" ]] && continue
         # shellcheck disable=SC2053  # glob match is the point
-        [[ "$SYNTHETIC_CHECKER_PATH" == $entry ]] && return 0
+        [[ "$probe_path" == $entry ]] && return 0
     done < <(workflow_paths_globs "$file" "$section")
     return 1
+}
+
+# workflow_covers_new_checker <file> <section> — a filter enumerating today's
+# checker names matches nothing here; the production checker glob does.
+workflow_covers_new_checker() {
+    workflow_covers_path "$1" "$2" "$SYNTHETIC_CHECKER_PATH"
 }
 
 if [[ ! -f "$HEADER_CHECKS_WORKFLOW" ]]; then
@@ -2195,6 +2260,17 @@ else
         else
             bad "header-checks.yml ${census_section}: paths: matches no new checker name — a checker added to cmake/ would not trigger the job that runs this census"
         fi
+    done
+
+    for census_section in push pull_request; do
+        for census_probe in assets/census_probe.cpp docs/census_probe.lua; do
+            if workflow_covers_path \
+               "$HEADER_CHECKS_WORKFLOW" "$census_section" "$census_probe"; then
+                ok "header-checks.yml ${census_section}: paths: covers ${census_probe}"
+            else
+                bad "header-checks.yml ${census_section}: paths: does not cover ${census_probe} even though the consumer census reads it"
+            fi
+        done
     done
 
     # Negative control: strip the glob entries and the arm above must stop
