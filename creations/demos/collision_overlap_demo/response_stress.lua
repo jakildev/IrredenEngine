@@ -1,8 +1,8 @@
 -- response_stress: COLLISION_RESPONSE under load, run with --response-stress
 -- in place of main.lua. IREntity.spawnResponseStress() (C++) drops 2000
 -- collider-only bodies with per-body gravity onto 40 static boxes and a floor
--- plane; `--auto-profile N` closes after N UPDATE ticks with a
--- RESPONSE_STRESS summary line.
+-- plane; a profile run prints a RESPONSE_STRESS summary on its final render
+-- frame.
 IREntity.spawnResponseStress()
 
 local SystemName = IRSystem.SystemName
