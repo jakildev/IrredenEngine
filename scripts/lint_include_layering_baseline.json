@@ -19,8 +19,7 @@
     "engine/render -> engine/prefabs/irreden/update": 1,
     "engine/render -> engine/prefabs/irreden/voxel": 2,
     "engine/system -> engine/prefabs/irreden/common": 1,
-    "engine/video -> engine/prefabs/irreden/render": 4,
-    "engine/world:chunks -> engine/prefabs/irreden/spatial": 1
+    "engine/video -> engine/prefabs/irreden/render": 4
   },
   "orphans": [
     "engine/prefabs/irreden/audio/entities/entity_midi_device.hpp",

@@ -112,7 +112,7 @@ The invariant, in one sentence:
 
 | File | What |
 |------|------|
-| `chunked_field.hpp` | `ChunkedField2D<T>` — sparse map of dense 32×32 cell chunks, per-chunk `min_`/`max_`/`nonZeroCount_`/`dirty_` summaries, `FieldChunkKey` (2× int32) |
+| `chunked_field.hpp` | `ChunkedField2D<T>` — sparse map of dense 32×32 cell chunks (edge and cell count in `engine/world`'s `chunk_field_dimensions.hpp`), per-chunk `min_`/`max_`/`nonZeroCount_`/`dirty_` summaries, `FieldChunkKey` (2× int32) |
 | `field_clearance.hpp` | capped integer **squared** EDT (Felzenszwalb–Huttenlocher), incremental over the dirty set |
 | `field_regions.hpp` | per-chunk connected components + seam-stitching union-find |
 | `field_placement.hpp` | `PlacementField`, seeded Poisson-disk draw, `queryPlacements` + `PlacementQueryStats` |

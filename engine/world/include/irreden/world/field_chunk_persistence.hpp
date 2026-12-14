@@ -19,7 +19,7 @@
 // version 2; both versions load.
 
 #include <irreden/ir_math.hpp>
-#include <irreden/spatial/chunked_field.hpp>
+#include <irreden/world/chunk_field_dimensions.hpp>
 
 #include <array>
 #include <cstdint>
