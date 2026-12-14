@@ -104,6 +104,7 @@ jobs:
               - '.fleet/plans/issue-667.md'
               - '.github/workflows/all-checks.yml'
               - '.github/workflows/auto-rereview.yml'
+              - '.github/workflows/restack-carry.yml'
               - '.gitignore'
               - 'AGENTS.md'
               - 'CLAUDE.md'
