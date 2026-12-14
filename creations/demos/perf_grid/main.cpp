@@ -14,21 +14,15 @@
 
 // Components
 #include <irreden/common/components/component_modifiers.hpp>
-#include <irreden/common/components/component_name.hpp>
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/common/components/component_static_settings.hpp>
 #include <irreden/common/static_residents.hpp>
-#include <irreden/render/components/component_camera.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_fog_revealed.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/sun_record_pool.hpp>
 #include <irreden/render/sun_shadow_probe.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
-#include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/update/components/component_periodic_idle.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
@@ -41,24 +35,18 @@
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
 #include <irreden/render/systems/system_build_distance_hiz.hpp>
-#include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/depth_probe.hpp>
-#include <irreden/render/systems/system_compute_light_volume.hpp>
-#include <irreden/render/systems/system_compute_sun_shadow.hpp>
-#include <irreden/render/systems/system_compute_voxel_ao.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_fog_los_build.hpp>
-#include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_resolve_per_axis_screen_depth.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/common/systems/system_modifier_decay.hpp>
 #include <irreden/update/systems/system_periodic_idle.hpp>
@@ -1327,24 +1315,21 @@ void addFogRevealCircles() {
 
 void configureLightingAndCanvas() {
     EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
 
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    // Keep C_CanvasSunShadow attached unconditionally — Metal's LIGHTING_TO_TRIXEL
-    // asserts the main canvas carries it (slot 4 must be bound). --no-sun-shadows
-    // instead flips the global gate below: the bake self-disables
-    // (system_bake_sun_shadow_map reads getSunShadowsEnabled()) and the render
-    // cull collapses from the shadow-feeder-widened extent to the visible viewport
-    // (shadowFeederIsoBounds only widens when enabled), isolating the occlusion
-    // cull's capture in the fully-cullable regime (see g_state.render_.noSunShadows_).
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
+    // worldRender() keeps C_CanvasSunShadow on the main canvas unconditionally —
+    // Metal's LIGHTING_TO_TRIXEL asserts the main canvas carries it (slot 4 must
+    // be bound). --no-sun-shadows instead flips the global gate: the bake
+    // self-disables (system_bake_sun_shadow_map reads getSunShadowsEnabled()) and
+    // the render cull collapses from the shadow-feeder-widened extent to the
+    // visible viewport (shadowFeederIsoBounds only widens when enabled), isolating
+    // the occlusion cull's capture in the fully-cullable regime (see
+    // g_state.render_.noSunShadows_).
     if (g_state.render_.noSunShadows_) {
         IRRender::setSunShadowsEnabled(false);
     }
     if (g_state.render_.debugOverlay_ != IRRender::DebugOverlayMode::NONE) {
         IRRender::setDebugOverlay(g_state.render_.debugOverlay_);
     }
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
     IRPrefab::Fog::attachToCanvas(mainCanvas);
     if (g_state.fog_.fogWorldPanPersist_) {
         IR_ASSERT(
@@ -1528,11 +1513,9 @@ void initSystems() {
     // it runs once per rendered frame however many fixed updates the frame ran.
     std::vector<std::vector<IRSystem::SystemId>> updateGroups;
     if (g_state.staticFixture_.staticCycle_ || g_state.staticFixture_.recolorEveryUpdate_) {
-        updateGroups.push_back({IRSystem::createSystem<C_Name>(
-            "StaticFixtureScript",
-            [](C_Name &) {},
-            []() { driveStaticFixtureScript(); }
-        )});
+        updateGroups.push_back({IRSystem::createFrameSystem("StaticFixtureScript", []() {
+            driveStaticFixtureScript();
+        })});
     }
     const std::vector<std::vector<IRSystem::SystemId>> transformGroups = {
         {IRSystem::createSystem<IRSystem::PERIODIC_IDLE>()},
@@ -1564,26 +1547,24 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
             // Once per rendered frame, ahead of every reader of pool positions.
             IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            IRSystem::createSystem<IRSystem::FOG_LOS_BUILD>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
+        }
+    );
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::worldRender({
+            IRPrefab::Pipeline::stage<IRSystem::FOG_LOS_BUILD>(),
+            IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
             // Per-axis voxel sun-shadow casting under continuous Z-yaw:
             // resolves the three per-axis voxel canvases into a screen-space
             // depth the bake casts through its cardinal path. No-ops at a
             // cardinal — matches ir_voxel_yaw/main.cpp's wiring.
-            IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
+            IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
             // Hi-Z max-depth mip chain over the (now final) distance texture,
             // for next frame's voxel occlusion cull. Produces
             // only — renders unchanged.
-            IRSystem::createSystem<IRSystem::COMPUTE_DISTANCE_HIZ>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::FOG_TO_TRIXEL>(),
-        }
+            IRPrefab::Pipeline::stage<IRSystem::COMPUTE_DISTANCE_HIZ>(),
+            IRPrefab::Pipeline::stage<IRSystem::FOG_TO_TRIXEL>(),
+        })
     );
     // PERF_STATS_OVERLAY mutates the C_TextSegment of its tracked entity;
     // TEXT_TO_TRIXEL rasterizes the text onto the GUI canvas; the canvas
@@ -1595,28 +1576,17 @@ void initSystems() {
     if (!g_state.render_.noOverlay_) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>());
     }
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
     // Composite-depth probe — registered only with --depth-probe so a
     // flagless run adds no system. Runs after the framebuffer composite and logs
     // the depth-test winner at the requested pixel each frame.
     if (g_state.cliOverrides_.depthProbeSet_) {
         const ivec2 probePixel = g_state.cliOverrides_.depthProbePixel_;
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "DepthProbe",
-                [](C_Camera &) {},
-                [probePixel]() { IRPrefab::DepthProbe::logCompositeDepth(probePixel); }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("DepthProbe", [probePixel]() {
+            IRPrefab::DepthProbe::logCompositeDepth(probePixel);
+        }));
     }
 
     // Stepped per rendered frame, not per second, so every run of a sweep
@@ -1626,33 +1596,24 @@ void initSystems() {
     // how --yaw-first-frame gives frame 1 a pose of its own.
     if (g_state.cliOverrides_.yawStep_ != 0.0f || g_state.cliOverrides_.yawFirstFrameSet_ ||
         g_state.cliOverrides_.captureFrame_ > 0) {
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "YawSweep",
-                [](C_Camera &) {},
-                []() {
-                    ++g_state.yawRamp_.sweepFrames_;
-                    if (g_state.yawRamp_.sweepFrames_ == g_state.cliOverrides_.captureFrame_) {
-                        IRVideo::requestScreenshot();
-                    }
-                    if (g_state.cliOverrides_.yawStep_ != 0.0f ||
-                        g_state.cliOverrides_.yawFirstFrameSet_) {
-                        IRPrefab::Camera::setYaw(
-                            g_state.settings_.initialYaw_ +
-                            static_cast<float>(g_state.yawRamp_.sweepFrames_) *
-                                g_state.cliOverrides_.yawStep_
-                        );
-                    }
-                }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("YawSweep", []() {
+            ++g_state.yawRamp_.sweepFrames_;
+            if (g_state.yawRamp_.sweepFrames_ == g_state.cliOverrides_.captureFrame_) {
+                IRVideo::requestScreenshot();
+            }
+            if (g_state.cliOverrides_.yawStep_ != 0.0f || g_state.cliOverrides_.yawFirstFrameSet_) {
+                IRPrefab::Camera::setYaw(
+                    g_state.settings_.initialYaw_ +
+                    static_cast<float>(g_state.yawRamp_.sweepFrames_) *
+                        g_state.cliOverrides_.yawStep_
+                );
+            }
+        }));
     }
 
     if (const int autoProfileFrames = IREngine::args().autoProfileFrames(); autoProfileFrames > 0) {
-        IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_Name>(
-            "AutoProfile",
-            [](C_Name &) {},
-            [autoProfileFrames]() {
+        IRSystem::SystemId autoProfileId =
+            IRSystem::createFrameSystem("AutoProfile", [autoProfileFrames]() {
                 // A static-resident fixture's profile window opens once the
                 // usual warm-up has passed and the fixture is ready, so every
                 // frame the report covers is a settled frame.
@@ -1800,8 +1761,7 @@ void initSystems() {
                         gpu.voxelStage2Ms_
                     );
                 }
-            }
-        );
+            });
         renderPipeline.push_back(autoProfileId);
     }
 
@@ -1839,23 +1799,15 @@ void initSystems() {
     }
 
     if (g_state.staticFixture_.waveFreeze_ || g_state.staticFixture_.recolorEveryUpdate_) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "StaticFixtureWatch",
-                [](C_Name &) {},
-                []() { watchStaticFixture(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("StaticFixtureWatch", []() {
+            watchStaticFixture();
+        }));
     }
 
     if (g_state.fog_.fogWorldPan_ || g_state.fog_.fogTeleport_) {
-        renderPipeline.push_front(
-            IRSystem::createSystem<C_Name>(
-                "FogWorldPanDrive",
-                [](C_Name &) {},
-                []() { driveFogWorldPan(); }
-            )
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("FogWorldPanDrive", []() {
+            driveFogWorldPan();
+        }));
     }
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
