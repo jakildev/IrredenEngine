@@ -624,6 +624,7 @@ class TestFetchPrs304Reuse(unittest.TestCase):
         # Sentinel identifies a fall-through to the fresh GraphQL fetch.
         self._sentinel = [{"number": 1, "headRefName": "claude/1-x",
                            "closes_issues": [],
+                           "host_field_keys": [],
                            "schema": _mod.PR_RECORD_SCHEMA}]
         _mod._fetch_prs_graphql = lambda repo, keep=None: self._sentinel
 
@@ -636,6 +637,7 @@ class TestFetchPrs304Reuse(unittest.TestCase):
         closes_issues, by construction) is reused verbatim on a 304 — the fast
         path still works, no needless refetch."""
         prev = [{"number": 9, "headRefName": "claude/9-x", "closes_issues": [9],
+                 "host_field_keys": [],
                  "schema": _mod.PR_RECORD_SCHEMA}]
         self.assertIs(_mod.fetch_prs("repo", prev=prev), prev)
 

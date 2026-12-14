@@ -1161,6 +1161,26 @@ class FeedbackPrHostGate(HostSeamCase):
         })
         self.assertEqual(out, "opus high 0 1 0")
 
+    def test_linux_pinned_gl_feedback_is_linux_satellite_work(self):
+        record = self._fb(5347, ["fleet:needs-fix", "fleet:needs-gl-host"])
+        record["needs_host"] = "linux"
+        for host in ("windows", "mac"):
+            self.assertEqual(self._resolve_on(host, {"feedback_prs": [record]}),
+                             "defer", host)
+        self.assertEqual(self._resolve_on("linux", {"feedback_prs": [record]}),
+                         "opus high 0 1 0")
+
+    def test_feedback_without_gl_label_remains_available_on_windows(self):
+        record = self._fb(5347, ["fleet:needs-fix"])
+        out = self._resolve_on("windows", {"feedback_prs": [record]})
+        self.assertEqual(out, "opus high 0 1 0")
+
+    def test_design_unblocked_wip_gl_pr_remains_actionable(self):
+        record = self._fb(5348, ["fleet:design-unblocked", "fleet:wip",
+                                 "fleet:needs-gl-host"])
+        self.assertEqual(self._resolve_on("windows", {"feedback_prs": [record]}),
+                         "opus high 0 1 0")
+
     def test_ungated_feedback_pr_unaffected_on_mac(self):
         # Only the GL label is gated — an ordinary feedback PR still counts on
         # every host.

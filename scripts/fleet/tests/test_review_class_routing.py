@@ -56,7 +56,8 @@ class ReviewClassForPaths(unittest.TestCase):
 def _pr(number, labels=()):
     return {"number": number, "headRefName": f"claude/{number}-x", "headRefOid": "a" * 40,
             "labels": list(labels), "mergeable": "MERGEABLE", "isDraft": False,
-            "reviews": [], "schema": _mod.PR_RECORD_SCHEMA, "closes_issues": []}
+            "reviews": [], "schema": _mod.PR_RECORD_SCHEMA, "closes_issues": [],
+            "host_field_keys": []}
 
 
 class SliceStampsReviewClass(unittest.TestCase):

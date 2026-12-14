@@ -1548,6 +1548,35 @@ check_host_capability() {
             ;;
     esac
 
+    local gl_residual=0
+    case " $labels " in
+        *" fleet:needs-gl-host "*) gl_residual=1 ;;
+    esac
+    if [[ "$context" == "pr" && "$gl_residual" -eq 1 && -n "$body_b64" ]]; then
+        local body_host parse_status script_dir
+        script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return 1
+        body_host=$(printf '%s' "$body_b64" | python3 -c '
+import base64, os, sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(sys.argv[1])))
+from fleet_issue_fields import host_field_keys
+body = base64.b64decode(sys.stdin.buffer.read(), validate=True).decode("utf-8")
+hosts = host_field_keys(body)
+if len(hosts) == 1:
+    print(hosts[0])
+' "$script_dir/fleet-claim" 2>/dev/null | tr -d '\r') || {
+            parse_status=$?
+            echo "fleet-claim: refuse #${issue_num} — could not parse the PR host field" >&2
+            return "$parse_status"
+        }
+        if [[ -n "$body_host" ]]; then
+            host=$(derive_host)
+            if [[ "$host" != "$body_host" ]]; then
+                echo "fleet-claim: refuse #${issue_num} — PR body pins remaining work to [${body_host}], this host is [${host}]" >&2
+                return 1
+            fi
+        fi
+    fi
+
     case " $labels " in
         *" fleet:needs-gl-host "*) ;;
         *) return 0 ;;
