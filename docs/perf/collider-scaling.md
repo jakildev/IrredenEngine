@@ -15,7 +15,7 @@ from that host.
 | Source | master `be5ce5404` plus this slice's counters and scale scene. The response cells' binary was built from `60f571d17` and the event-scan cells' from `5b0bb4af2`, which adds `endTick`'s rows to the event scan's `rows` counter. The response's source is the same in both |
 | Scans read | The contact-buffer event scan (`b9f211c89` and later) and the response's per-body solid scan |
 | Command | `python3 scripts/perf/collider_controls.py --release --output <dir>` (subset `table`), then `--subset supported`; the event-scan cells of both subsets as one `--cell` list |
-| Runs | 5 per cell, one run per cell per round, forward on odd rounds and reverse on even. Each run is `--auto-profile 600` under its own guarded benchmark quiet window (`QUIET=guarded`); a breached or refused window is set aside and rerun |
+| Runs | 5 per cell, one run per cell per round, forward on odd rounds and reverse on even. Each run is `--auto-profile 600` under its own guarded benchmark quiet window (`QUIET=guarded`); a breached or refused window is set aside and rerun. Only a `RESULT=CLEAN` run is kept, over-cap or measured; any other result stops the pass |
 
 ## The scene
 

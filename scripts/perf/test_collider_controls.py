@@ -34,6 +34,10 @@ OVER_CAP_LINE = (
     "CollisionNotePlatform.rows=202000 CollisionNotePlatform.pairs=9999900000 "
     "over_cap ms=17416.7"
 )
+CLEAN = "\nir-run: QUIET=guarded\nir-run: RESULT=CLEAN exe=IRCollisionOverlapDemo exit=0\n"
+CRASH = "\nir-run: RESULT=CRASH exe=IRCollisionOverlapDemo exit=134 signal=SIGABRT\n"
+CONTROL_LOG = CONTROL_LINE + CLEAN
+OVER_CAP_LOG = OVER_CAP_LINE + CLEAN
 
 
 def report_text(rows: dict[str, tuple[float, float, int, int]]) -> str:
@@ -143,23 +147,23 @@ class VerdictTest(unittest.TestCase):
 
     def test_a_cell_with_enough_calls_is_measured(self):
         self.write_report(600)
-        run = classify_run(self.cell, CONTROL_LINE, self.report)
+        run = classify_run(self.cell, CONTROL_LOG, self.report)
         self.assertEqual(run["kind"], "measured")
         self.assertEqual(run["systems"]["CollisionResponse"]["calls"], 600)
 
     def test_too_few_calls_without_a_marker_is_an_error(self):
         self.write_report(MIN_CALLS - 1)
         with self.assertRaisesRegex(ValueError, "calls"):
-            classify_run(self.cell, CONTROL_LINE, self.report)
+            classify_run(self.cell, CONTROL_LOG, self.report)
 
     def test_no_report_and_no_marker_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "no profile report"):
-            classify_run(self.cell, CONTROL_LINE, None)
+            classify_run(self.cell, CONTROL_LOG, None)
 
     def test_the_over_cap_marker_records_the_cell_with_too_few_calls(self):
         self.write_report(1)
         cell = parse_cell("events-all-n100000-m10000-static-wauto")
-        run = classify_run(cell, OVER_CAP_LINE, self.report)
+        run = classify_run(cell, OVER_CAP_LOG, self.report)
         self.assertEqual(run["kind"], "over-cap")
         summary = summarize_cell(cell, [run])
         self.assertEqual(summary["counters"]["CollisionNotePlatform.pairs"], 9999900000)
@@ -169,17 +173,35 @@ class VerdictTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "RESULT=CONTAMINATED"):
             classify_run(cell, OVER_CAP_LINE + "\nir-run: RESULT=CONTAMINATED\n", None)
 
+    def test_an_over_cap_line_from_a_crashed_run_is_an_error(self):
+        cell = parse_cell("events-all-n100000-m10000-static-wauto")
+        with self.assertRaisesRegex(ValueError, "RESULT=CRASH"):
+            classify_run(cell, OVER_CAP_LINE + CRASH, None)
+
+    def test_a_measured_run_from_a_crashed_run_is_an_error(self):
+        self.write_report(600)
+        with self.assertRaisesRegex(ValueError, "RESULT=CRASH"):
+            classify_run(self.cell, CONTROL_LINE + CRASH, self.report)
+
+    def test_a_run_without_an_ir_run_result_is_an_error(self):
+        self.write_report(600)
+        with self.assertRaisesRegex(ValueError, "RESULT=\\(none\\)"):
+            classify_run(self.cell, CONTROL_LINE + "\n", self.report)
+        with self.assertRaisesRegex(ValueError, "RESULT=\\(none\\)"):
+            classify_run(parse_cell("events-all-n100000-m10000-static-wauto"),
+                         OVER_CAP_LINE + "\n", None)
+
     def test_a_scene_that_built_another_cell_is_an_error(self):
         self.write_report(600)
         with self.assertRaisesRegex(ValueError, "built"):
-            classify_run(parse_cell("response-n10000-m100-dynamic-w0"), CONTROL_LINE,
+            classify_run(parse_cell("response-n10000-m100-dynamic-w0"), CONTROL_LOG,
                          self.report)
 
     def test_summary_bounds_the_mean_of_the_runs(self):
         runs = []
         for avg in (4.0, 5.0, 6.0):
             self.report.write_text(report_text({"CollisionResponse": (avg, avg + 1, 600, 600000)}))
-            runs.append(classify_run(self.cell, CONTROL_LINE, self.report))
+            runs.append(classify_run(self.cell, CONTROL_LOG, self.report))
         row = summarize_cell(self.cell, runs)["systems"]["CollisionResponse"]
         self.assertAlmostEqual(row["mean_ms"], 5.0)
         self.assertEqual((row["min_ms"], row["max_ms"]), (4.0, 6.0))
@@ -188,7 +210,7 @@ class VerdictTest(unittest.TestCase):
 
     def test_master_fails_keep_rule_1_at_the_positive_control(self):
         self.write_report(600)
-        summary = summarize_cell(self.cell, [classify_run(self.cell, CONTROL_LINE, self.report)])
+        summary = summarize_cell(self.cell, [classify_run(self.cell, CONTROL_LOG, self.report)])
         verdict = rule1_verdict(self.cell, summary)
         self.assertTrue(verdict.startswith("fails"))
         self.assertIn("rows=10000 > 1000", verdict)
@@ -203,7 +225,7 @@ class VerdictTest(unittest.TestCase):
                 "CollisionResponse": (avg, avg, 600, 600000),
                 "Velocity3D": (0.01, 0.01, 600, 600000)}))
             summaries[cell.name] = summarize_cell(
-                cell, [classify_run(cell, CONTROL_LINE, self.report)])
+                cell, [classify_run(cell, CONTROL_LOG, self.report)])
         lines = "\n".join(derived_readings(cells, summaries))
         self.assertIn("| Speedup S, CollisionResponse Avg(ms) w0 / wauto "
                       "| response-n10000-m1000-dynamic | 5.00 |", lines)
@@ -214,10 +236,10 @@ class VerdictTest(unittest.TestCase):
         serial = parse_cell("response-n100000-m10000-static-w0")
         parallel = parse_cell("response-n100000-m10000-static-wauto")
         self.write_report(600)
-        over = summarize_cell(serial, [classify_run(serial, OVER_CAP_LINE, self.report)])
+        over = summarize_cell(serial, [classify_run(serial, OVER_CAP_LOG, self.report)])
         line = CONTROL_LINE.replace("colliders=10000 movers=1000",
                                     "colliders=100000 movers=10000")
-        measured = summarize_cell(parallel, [classify_run(parallel, line, self.report)])
+        measured = summarize_cell(parallel, [classify_run(parallel, line + CLEAN, self.report)])
         lines = "\n".join(derived_readings([serial, parallel],
                                            {serial.name: over, parallel.name: measured}))
         self.assertIn("not comparable", lines)
@@ -233,7 +255,7 @@ class VerdictTest(unittest.TestCase):
             for jitter in (0.0, 0.01):
                 self.report.write_text(report_text({
                     "CollisionResponse": (avg + jitter, avg, 600, 600 * cell.movers)}))
-                runs.append(classify_run(cell, line, self.report))
+                runs.append(classify_run(cell, line + CLEAN, self.report))
             summaries[cell.name] = summarize_cell(cell, runs)
         lines = "\n".join(derived_readings(cells, summaries))
         self.assertIn("| response-n10000-m1000-static | 4.0", lines)
@@ -253,7 +275,7 @@ class ResummarizeTest(unittest.TestCase):
             for name, avg in (("round-1", 4.0), ("round-2", 6.0), ("round-2.rejected-1", 99.0)):
                 directory = output / cell.name / name
                 directory.mkdir(parents=True)
-                (directory / "run-1.log").write_text(CONTROL_LINE + "\n")
+                (directory / "run-1.log").write_text(CONTROL_LOG)
                 (directory / "run-1.txt").write_text(report_text({
                     "CollisionResponse": (avg, avg, 600, 600000)}))
             resummarize(output)
@@ -270,7 +292,7 @@ class ResumeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             finished = Path(temporary) / "round-1"
             finished.mkdir()
-            (finished / "run-1.log").write_text(CONTROL_LINE + "\n")
+            (finished / "run-1.log").write_text(CONTROL_LOG)
             (finished / "run-1.txt").write_text(report_text({
                 "CollisionResponse": (5.0, 5.0, 600, 600000)}))
             self.assertEqual(kept_run(cell, finished)["kind"], "measured")
@@ -305,6 +327,15 @@ class ResumeTest(unittest.TestCase):
             self.assertIsNone(kept_run(cell, contaminated))
             self.assertTrue((Path(temporary) / "round-1.rejected-1").is_dir())
 
+    def test_a_crashed_over_cap_round_is_set_aside(self):
+        cell = parse_cell("events-all-n100000-m10000-static-wauto")
+        with tempfile.TemporaryDirectory() as temporary:
+            crashed = Path(temporary) / "round-1"
+            crashed.mkdir()
+            (crashed / "run-1.log").write_text(OVER_CAP_LINE + CRASH)
+            self.assertIsNone(kept_run(cell, crashed))
+            self.assertTrue((Path(temporary) / "round-1.rejected-1").is_dir())
+
     def test_every_run_must_measure_one_release_binary(self):
         header = {"build_type": None, "commit": None, "binary_sha256": None}
         manifest = {"build_type": "Release", "binary_sha256": "a", "head": "0123456789abc",
@@ -321,7 +352,7 @@ class RunCellTest(unittest.TestCase):
     def test_a_contaminated_over_cap_run_is_retried_and_set_aside(self):
         cell = parse_cell("events-all-n100000-m10000-static-wauto")
         logs = [OVER_CAP_LINE + "\nir-run: QUIET=breach\nir-run: RESULT=CONTAMINATED\n",
-                OVER_CAP_LINE + "\nir-run: QUIET=guarded\nir-run: RESULT=CLEAN\n"]
+                OVER_CAP_LOG]
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary) / "round-1"
 
@@ -338,6 +369,24 @@ class RunCellTest(unittest.TestCase):
             self.assertIn("RESULT=CONTAMINATED",
                           (Path(temporary) / "round-1.rejected-1" / "run-1.log").read_text())
             self.assertIn("RESULT=CLEAN", (directory / "run-1.log").read_text())
+
+    def test_a_crashed_over_cap_run_is_rejected_without_a_retry(self):
+        cell = parse_cell("events-all-n100000-m10000-static-wauto")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary) / "round-1"
+            calls = []
+
+            def fake_run(command):
+                calls.append(command)
+                directory.mkdir()
+                (directory / "run-1.log").write_text(OVER_CAP_LINE + CRASH)
+                return subprocess.CompletedProcess(command, 134)
+
+            with mock.patch("collider_controls.subprocess.run", side_effect=fake_run), \
+                    mock.patch("collider_controls.time.sleep"):
+                with self.assertRaisesRegex(ValueError, "RESULT=CRASH"):
+                    run_cell(cell, directory, [])
+            self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

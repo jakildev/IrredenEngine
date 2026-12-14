@@ -11,11 +11,12 @@ quiet window.
 A cell counts only when its counted system's row reaches MIN_CALLS calls and
 the log carries the scene's SCALE_STRESS line. A cell whose line carries the
 over-cap marker is recorded once, with its `pairs=`, and not repeated. A cell
-with no report, no marker and too few calls is an error. A run ir-run reports
-HOST-NOT-QUIET, LOCK-FAILED or CONTAMINATED never counts, over-cap or not: its
-round is set aside and run again. Each system row gets the mean, min and max
-of `Avg(ms)` over the runs and its one-sided 95% upper bound (`upper_bound_95`);
-`Entities` is a run total, read over `Calls`.
+with no report, no marker and too few calls is an error. Only a run ir-run
+reports RESULT=CLEAN counts, over-cap or not. HOST-NOT-QUIET, LOCK-FAILED or
+CONTAMINATED sets the round aside and runs it again; any other result, or none,
+is an error. Each system row gets the mean, min and max of `Avg(ms)` over the
+runs and its one-sided 95% upper bound (`upper_bound_95`); `Entities` is a run
+total, read over `Calls`.
 
 The design is docs/design/collision-broad-phase.md, "The measurement slice".
 """
@@ -175,8 +176,8 @@ def scale_line(log_text: str) -> dict | None:
 def classify_run(cell: Cell, log_text: str, report_path: Path | None) -> dict:
     """A run's verdict: measured, over-cap, or a ValueError."""
     result = run_result(log_text)
-    if result in RETRY_RESULTS:
-        raise ValueError(f"{cell.name}: ir-run reported RESULT={result}")
+    if result != "CLEAN":
+        raise ValueError(f"{cell.name}: ir-run reported RESULT={result or '(none)'}")
     line = scale_line(log_text)
     if line is not None and line["over_cap_ms"] is not None:
         return {"kind": "over-cap", "line": line}
