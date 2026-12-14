@@ -23,7 +23,6 @@ add_library(IrredenEngineVideo STATIC
     ${VIDEO_CORE_SRC}
     ${VIDEO_PLATFORM_SRC}
 )
-IrredenEngine_setGraphicsBackendCompileDefinitions(IrredenEngineVideo)
 
 target_link_libraries(
     IrredenEngineVideo PUBLIC

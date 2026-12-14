@@ -15,8 +15,9 @@ Before editing code here, read [`docs/agents/CODE-CONVENTIONS.md`](../docs/agent
   Private engine implementation headers remain off limits to creations.
 - Inside the engine itself, modules may freely include each other's
   internal headers, but keep dependency direction clear: low-level
-  modules (`common/`, `math/`, `profile/`) do not depend on high-level
-  ones (`render/`, `world/`).
+  modules (`platform/`, `common/`, `math/`, `profile/`) do not depend on
+  high-level ones (`render/`, `world/`). `engine/layers.json` is the
+  order; `scripts/lint_include_layering.py` ratchets it.
 
 ## CLI args go through `IRArgs`, never a hand-rolled `strcmp` loop
 

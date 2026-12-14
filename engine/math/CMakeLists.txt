@@ -16,6 +16,7 @@ target_link_libraries(
     IrredenEngineMath
     PUBLIC
     glm
+    IrredenEnginePlatform
 )
 
 target_include_directories(

@@ -56,7 +56,6 @@ FetchContent_MakeAvailable(glfw)
 add_library(IrredenEngineWindow STATIC
     ${COMMON_SRC}
 )
-IrredenEngine_setGraphicsBackendCompileDefinitions(IrredenEngineWindow)
 
 target_link_libraries(
     IrredenEngineWindow PUBLIC

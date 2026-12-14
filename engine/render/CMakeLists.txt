@@ -67,7 +67,6 @@ add_library(IrredenEngineRendering STATIC
     ${RENDER_CORE_SRC}
     ${PLATFORM_SRC}
 )
-IrredenEngine_setGraphicsBackendCompileDefinitions(IrredenEngineRendering)
 
 # StbImage
 include(${PROJECT_SOURCE_DIR}/cmake/ir_fetch_stb.cmake)

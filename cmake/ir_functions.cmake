@@ -20,14 +20,17 @@ function(
     endif()
 endfunction()
 
+# INTERFACE only: the one caller is the IrredenEnginePlatform INTERFACE target,
+# which hands the definition to everything linking it. On a STATIC target this
+# would skip the target's own sources.
 function(
     IrredenEngine_setGraphicsBackendCompileDefinitions
     targetName
 )
     if(IRREDEN_GRAPHICS_BACKEND STREQUAL "OPENGL")
-        target_compile_definitions(${targetName} PUBLIC "IR_GRAPHICS_OPENGL")
+        target_compile_definitions(${targetName} INTERFACE "IR_GRAPHICS_OPENGL")
     elseif(IRREDEN_GRAPHICS_BACKEND STREQUAL "METAL")
-        target_compile_definitions(${targetName} PUBLIC "IR_GRAPHICS_METAL")
+        target_compile_definitions(${targetName} INTERFACE "IR_GRAPHICS_METAL")
     else()
         message(FATAL_ERROR "Unsupported IRREDEN_GRAPHICS_BACKEND='${IRREDEN_GRAPHICS_BACKEND}'")
     endif()
