@@ -7,6 +7,13 @@ A `base-conflict (conflicts with <base> <sha9> alone)` row is a conflict the
 competitor has with the base commit this branch carries, which this branch
 neither adds to nor touches; it counts toward the verdict as `clean` does.
 
+A `sequenced` row is a competitor that lands after this branch: one actively
+parked (`fleet:awaiting-infra` plus `Parked-until:`) behind an issue this
+branch closes, or, when this branch closes an open `fleet:master-red` issue,
+a trial-merge conflict with a competitor that lacks `fleet:approved`. The
+closing issues come from the self PR's body, or from `--body-file` when no
+open PR is this branch's yet.
+
 Exit: 0 clean, 1 overlap or sequenced (informational), 3 block (do not publish),
 2 the tool could not grade (usage, environment, or verdict inputs that moved).
 
@@ -44,6 +51,9 @@ TOTAL_COUNT_QUERY = (
     "query($owner:String!,$name:String!){repository(owner:$owner,name:$name)"
     "{pullRequests(states:OPEN){totalCount}}}"
 )
+ISSUE_FIELDS = "number,state,labels"
+MASTER_RED_LABEL = "fleet:master-red"
+APPROVED_LABEL = "fleet:approved"
 OID_RE = re.compile(r"^[0-9a-f]{40}$")
 SLUG_RES = (
     re.compile(r"^git@github\.com:(?P<slug>[^/\s]+/[^/\s]+?)(?:\.git)?/?$"),
@@ -140,7 +150,7 @@ def fetch_branch_tip(branch):
 
 
 class Gh:
-    """The two GitHub reads; `--pr-json` swaps both for a file and refuses every call."""
+    """The GitHub reads; `--pr-json` swaps the PR list for a file and refuses every call."""
 
     def __init__(self, slug, limit, pr_json):
         self.slug = slug
@@ -179,6 +189,43 @@ class Gh:
         except (KeyError, TypeError) as exc:
             raise OverlapError(f"totalCount probe returned an unexpected shape: {probe}") from exc
         return rows, total
+
+    def issue_state(self, number):
+        """(state, master-red) of one issue in this repository."""
+        issue = self.call(
+            "issue", "view", str(number), "--repo", self.slug, "--json", ISSUE_FIELDS,
+        )
+        try:
+            state = issue["state"]
+            labels = {str(label["name"]) for label in issue["labels"]}
+            well_formed = int(issue["number"]) == number and state in ("OPEN", "CLOSED")
+        except (KeyError, TypeError, ValueError):
+            well_formed = False
+        if not well_formed:
+            raise OverlapError(f"issue #{number} read returned an unexpected record: {issue!r}")
+        return state, MASTER_RED_LABEL in labels
+
+
+def read_issue_states(gh, numbers):
+    return {number: gh.issue_state(number) for number in sorted(numbers)}
+
+
+def live_master_red(issue_states):
+    return {
+        number for number, (state, master_red) in issue_states.items()
+        if state == "OPEN" and master_red
+    }
+
+
+def issue_delta(before, after):
+    delta = []
+    for number in sorted(before):
+        (old_state, old_red), (new_state, new_red) = before[number], after[number]
+        if old_state != new_state:
+            delta.append(f"issue #{number} state changed ({old_state} → {new_state})")
+        if old_red != new_red:
+            delta.append(f"issue #{number} {MASTER_RED_LABEL} changed")
+    return delta
 
 
 def validate_rows(rows):
@@ -236,14 +283,16 @@ def verdict_inputs(row, slug, include_closing_issues=False):
         "head": row["headRefOid"],
         "base": row["baseRefName"],
         "awaiting_infra": "fleet:awaiting-infra" in row["labels"],
+        "approved": APPROVED_LABEL in row["labels"],
         "parked_until": frozenset(parked_until_issue_numbers(row["body"], slug)),
     }
     if include_closing_issues:
-        inputs["closing_issues"] = frozenset(same_repo_closing_issues(row, slug))
+        inputs["closing_issues"] = frozenset(same_repo_closing_issues(row["body"], slug))
     return inputs
 
 
-def snapshot_delta(before, after, slug, self_number=None):
+def snapshot_delta(before, after, slug, self_number=None, approval_read=False):
+    """`approval_read`: the run grades by `fleet:approved`, so its edge is a moved input."""
     delta = []
     for number in sorted(set(after) - set(before)):
         delta.append(f"+#{number}")
@@ -259,6 +308,8 @@ def snapshot_delta(before, after, slug, self_number=None):
             delta.append(f"#{number} base changed ({old_inputs['base']} → {new_inputs['base']})")
         if old_inputs["awaiting_infra"] != new_inputs["awaiting_infra"]:
             delta.append(f"#{number} fleet:awaiting-infra changed")
+        if approval_read and old_inputs["approved"] != new_inputs["approved"]:
+            delta.append(f"#{number} {APPROVED_LABEL} changed")
         if old_inputs["parked_until"] != new_inputs["parked_until"]:
             delta.append(f"#{number} Parked-until references changed")
         if old_inputs.get("closing_issues") != new_inputs.get("closing_issues"):
@@ -266,11 +317,11 @@ def snapshot_delta(before, after, slug, self_number=None):
     return delta
 
 
-def same_repo_closing_issues(row, slug):
+def same_repo_closing_issues(body, slug):
     own = slug.lower()
     return {
         number
-        for (repo, number), _, _ in body_would_close_refs(row["body"], slug)
+        for (repo, number), _, _ in body_would_close_refs(body, slug)
         if repo == own
     }
 
@@ -563,16 +614,33 @@ def print_rows(rows):
         print(f"#{number} {path} {verdict}{suffix}")
 
 
+def read_body_file(path):
+    if path is None:
+        return None
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise OverlapError(f"cannot read --body-file {path}: {exc}") from exc
+
+
 def grade(args):
     slug = resolve_repo(args.repo)
     gh = Gh(slug, args.limit, args.pr_json)
     head_oid = git("rev-parse", "HEAD")
     default = default_branch()
 
+    drafted_body = read_body_file(args.body_file)
     opening = take_snapshot(gh)
     self_row = resolve_self(opening, args)
     self_inputs = verdict_inputs(self_row, slug, True) if self_row else None
-    self_issues = self_inputs["closing_issues"] if self_inputs else set()
+    if self_inputs:
+        self_issues = self_inputs["closing_issues"]
+    elif drafted_body is not None:
+        self_issues = frozenset(same_repo_closing_issues(drafted_body, slug))
+    else:
+        self_issues = frozenset()
+    opening_issues = read_issue_states(gh, self_issues)
+    master_red = live_master_red(opening_issues)
     base = args.base or (self_inputs["base"] if self_inputs else default)
 
     default_tip = fetch_branch_tip(default)
@@ -639,17 +707,24 @@ def grade(args):
         inherited = set()
         if conflicts and reference is not None:
             inherited = base_conflict_paths(head_oid, reference, other, conflicts)
+        yields_to_fix = bool(master_red) and not verdict_inputs(row, slug)["approved"]
         for path in shared:
             if path in inherited:
                 suffix = f" (conflicts with {base} {reference[:9]} alone)"
                 rows.append((number, path, "base-conflict", suffix))
+            elif path in conflicts and yields_to_fix:
+                refs = ", ".join(f"#{issue}" for issue in sorted(master_red))
+                rows.append((number, path, "sequenced", f" ({MASTER_RED_LABEL}: {refs})"))
             else:
                 rows.append((number, path, "conflicts" if path in conflicts else "clean", ""))
 
     closing = take_snapshot(gh)
-    delta = snapshot_delta(opening, closing, slug, self_row["number"] if self_row else None)
+    delta = snapshot_delta(
+        opening, closing, slug, self_row["number"] if self_row else None, bool(master_red)
+    )
+    delta += issue_delta(opening_issues, read_issue_states(gh, opening_issues))
     if delta:
-        raise OverlapError("open-PR population moved during the run: " + ", ".join(delta))
+        raise OverlapError("verdict inputs moved during the run: " + ", ".join(delta))
 
     print_rows(rows)
     competitor_rows = [row for row in rows if row[2] != "upstream"]
@@ -680,6 +755,11 @@ def main():
     parser.add_argument("--self-pr", type=int, help="this branch's own open PR number")
     parser.add_argument("--no-self", action="store_true", help="treat no open PR as self")
     parser.add_argument(
+        "--body-file",
+        help="the drafted PR body; its closing references stand in for a self PR's "
+             "when no open PR is this branch's",
+    )
+    parser.add_argument(
         "--check-git-version", nargs="?", const=None, default=argparse.SUPPRESS,
         metavar="VERSION_TEXT",
         help="only check a git against the merge-tree floor: the given `git --version` "
@@ -699,6 +779,8 @@ def main():
         parser.error("--limit must be positive")
     if args.self_pr is not None and args.no_self:
         parser.error("--self-pr and --no-self are mutually exclusive")
+    if args.self_pr is not None and args.body_file is not None:
+        parser.error("--self-pr and --body-file are mutually exclusive")
 
     try:
         return grade(args)
