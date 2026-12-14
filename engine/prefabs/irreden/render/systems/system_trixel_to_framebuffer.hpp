@@ -972,16 +972,15 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
 
         if (presentedPickHasScatter_) {
             frameData.frameData_ = presentedPickScatterFrame_;
-            auto axes =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (axes.has_value() && axes.value()->isAllocated()) {
+            auto *axes = IRPrefab::PerAxisCanvas::resolveMainCanvas().allocatedPerAxis();
+            if (axes != nullptr) {
                 frameData.frameData_.mouseFramebufferPixel_ = cursorPixel;
                 frameData.frameData_.mouseFramebufferPixel_.y = compositeDepthTextureRow(
                     cursorPixel.y,
                     framebuffer.getResolutionPlusBuffer().y
                 );
                 scatterPickDepthProgram_->use();
-                drawPerAxisFaces(frameData, *axes.value(), false);
+                drawPerAxisFaces(frameData, *axes, false);
                 restoreVoxelCompactionSlots();
                 resolveScatterHover(framebuffer, frameData, 2, cursorPixel);
             }
@@ -1033,23 +1032,11 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             zoomFrame_ = *zoomFrame;
         }
 
-        // Resolve the main canvas's per-axis trixel canvases once per frame for
-        // the per-entity tick to consume without a getComponent on its own
-        // iterating canvas. Re-resolved every frame; never held across
-        // frames. Null unless the main canvas has the component AND it is
-        // currently allocated (camera rotating) — VOXEL_TO_TRIXEL_STAGE_1's
-        // beginTick already ran the per-frame allocate/release sync, so the
-        // allocation state is current. At a cardinal these are released → the
-        // tick takes the single-canvas gather path.
-        perAxisCanvasEntity_ = IRRender::getCanvas("main");
-        perAxisCanvases_ = nullptr;
-        if (perAxisCanvasEntity_ != IREntity::kNullEntity) {
-            auto perAxis =
-                IREntity::getComponentOptional<C_PerAxisTrixelCanvases>(perAxisCanvasEntity_);
-            if (perAxis.has_value() && (*perAxis.value()).isAllocated()) {
-                perAxisCanvases_ = perAxis.value();
-            }
-        }
+        // Resolve once per frame for the per-entity tick to consume without a
+        // getComponent on its own iterating canvas.
+        const auto main = IRPrefab::PerAxisCanvas::resolveMainCanvas();
+        perAxisCanvasEntity_ = main.entity_;
+        perAxisCanvases_ = main.allocatedPerAxis();
 
         const bool sunReceiverAvailable =
             findSystem(COMPUTE_SUN_SHADOW) != kNullSystemId &&
