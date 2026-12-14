@@ -356,6 +356,7 @@ GPU_HOLD_PID=""
 
 # Non-benchmark verbs never publish a quiet request, and dead holders are
 # reaped by the evaluator.
+OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
 "$IR_ACQUIRE" cpu 1 -- true
 "$IR_ACQUIRE" gpu -- true
 "$IR_ACQUIRE" perf -- true
