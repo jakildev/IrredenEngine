@@ -75,6 +75,7 @@ git -C "$MAIN" worktree add --quiet "$WT" master
 WT_GITDIR=$(git -C "$WT" rev-parse --absolute-git-dir)
 SIDECAR="$FLEET_SESSIONS_DIR/pool-4.session.json"
 RECORD="$FLEET_STATE_DIR/dispatch/pane-4.json"
+GATE="$FLEET_STATE_DIR/launch-gate/pool-4"
 mkdir -p "$FLEET_STATE_DIR/dispatch"
 
 reset_pane() {
@@ -85,7 +86,7 @@ reset_pane() {
     | grep -vx master | xargs -r git -C "$WT" branch --quiet -D
   : > "$FLEET_CLAIM_RESV_FILE"
   rm -f "$FLEET_RESERVATIONS_DIR"/pool-4.json
-  rm -f "$SIDECAR" "$RECORD"
+  rm -f "$SIDECAR" "$RECORD" "$GATE"
 }
 
 write_resv() {  # $1 = task id, $2 = recorded branch (optional)
@@ -115,6 +116,28 @@ tracked_dirty_present() {
 }
 
 latest_patch() { ls "$FLEET_LEFTOVERS_DIR"/pool-4-*.patch 2>/dev/null | head -1; }
+
+# The clean-pane gate's verdict line, `<verdict> <wrapper_pid> <epoch>
+# [<reason>]`, matched against the pid the wrapper stamped into the record.
+# $1 = label, $2 = verdict, $3 = reason text (empty: none expected).
+assert_gate() {
+  local line pid rec_pid
+  line=$(cat "$GATE" 2>/dev/null || true)
+  rec_pid=$(sed -n 's/.*"wrapper_pid":\([0-9]*\).*/\1/p' "$RECORD" 2>/dev/null || true)
+  read -r _ pid _ <<< "$line"
+  if [[ -n "$3" ]]; then
+    [[ "$line" =~ ^$2\ [1-9][0-9]*\ [0-9]+\ .*$3 ]] \
+      && ok "$1: gate verdict '$2' with the arm's reason" || bad "$1: gate verdict: '${line:-none}'"
+  else
+    [[ "$line" =~ ^$2\ [1-9][0-9]*\ [0-9]+$ ]] \
+      && ok "$1: gate verdict '$2'" || bad "$1: gate verdict: '${line:-none}'"
+  fi
+  [[ -n "${pid:-}" && "${pid:-}" == "${rec_pid:-}" ]] \
+    && ok "$1: verdict pid is the wrapper's recorded pid" || bad "$1: verdict pid ${pid:-none} vs record ${rec_pid:-none}"
+}
+assert_no_gate() {  # $1 = label
+  [[ ! -e "$GATE" ]] && ok "$1: no gate verdict written" || bad "$1: gate verdict written: $(cat "$GATE")"
+}
 
 # The dispatcher's pane record for pane-4, before the wrapper stamps its PID.
 # $1 = role, $2 = runtime, $3 = argv class, $4 = agent, $5 = wrapper_pid.
@@ -157,6 +180,7 @@ if [[ -n "$patch" ]]; then
   grep -q "GIT binary patch" "$patch" && ok "T1: patch covers the binary file" || bad "T1: patch missing binary hunk"
 fi
 grep -q "backed up to" "$TMPROOT/stderr.log" && ok "T1: stderr names the patch" || bad "T1: stderr silent on the backup"
+assert_gate "T1" passed ""
 
 echo "T2: reservation exemption — a recorded branch (feedback-amend reserve) leaves the pane untouched"
 reset_pane; seed_dirty
@@ -170,6 +194,7 @@ tracked_dirty_present && ok "T2: tracked modifications survive under a live rese
 [[ "$(git -C "$WT" rev-parse --abbrev-ref HEAD)" == "master" ]] && ok "T2: branch untouched" || bad "T2: branch changed under reservation"
 patch=$(latest_patch)
 [[ -z "$patch" ]] && ok "T2: no patch written" || bad "T2: a patch was written despite the reservation"
+assert_no_gate "T2"
 
 echo "T2b: reservation exemption — a branchless reservation with its task branch checked out"
 reset_pane
@@ -194,6 +219,7 @@ tracked_dirty_present && ok "T3: tracked modifications survive a resume" || bad 
 [[ -f "$WT/.retry-verdict.sh" ]] && ok "T3: retry script survives" || bad "T3: retry script was removed on resume"
 patch=$(latest_patch)
 [[ -z "$patch" ]] && ok "T3: no patch written on resume" || bad "T3: a patch was written on resume"
+assert_no_gate "T3"
 rm -f "$SIDECAR"
 
 echo "T4: clean pane is a no-op"
@@ -205,6 +231,7 @@ patch=$(latest_patch)
 [[ -z "$patch" ]] && ok "T4: no patch written on a clean pane" || bad "T4: a patch was written on a clean pane"
 [[ "$(git -C "$WT" rev-parse --abbrev-ref HEAD)" == "master" ]] && ok "T4: branch unchanged on a clean pane" || bad "T4: branch changed on a clean pane"
 [[ -s "$TMPROOT/stderr.log" ]] && bad "T4: spurious log line on a clean pane: $(cat "$TMPROOT/stderr.log")" || ok "T4: no spurious log line"
+assert_gate "T4" passed ""
 
 # The dispatcher pre-claims a target-bound worker pane before the wrapper
 # runs, and `fleet-claim claim` auto-writes a branchless reservation for it.
@@ -271,6 +298,7 @@ cmp -s <(printf '\x00\x01\xff\xfe\x00CHANGED\x00') "$WT/image.bin" \
 [[ "$(git -C "$WT" rev-parse --abbrev-ref HEAD)" == "master" ]] && ok "T5: branch untouched" || bad "T5: branch reset despite the failed backup"
 grep -q "could not back up" "$TMPROOT/stderr.log" && ok "T5: stderr names the failed backup" || bad "T5: stderr: $(cat "$TMPROOT/stderr.log")"
 [[ -f "$FLEET_RESERVATIONS_DIR/pool-4.json" ]] && ok "T5: pre-claim reservation left for the completion fold" || bad "T5: reservation was dropped"
+assert_gate "T5" refused "could not back up tracked modifications"
 
 echo "T8: reset failure — a held index lock fails closed with the backup kept"
 reset_pane; seed_dirty
@@ -284,6 +312,7 @@ grep -q "could not reset" "$TMPROOT/stderr.log" && ok "T8: stderr names the fail
 patch=$(latest_patch)
 [[ -n "$patch" ]] && grep -q "tracked.txt" "$patch" && ok "T8: backup patch kept" || bad "T8: backup patch missing"
 tracked_dirty_present && ok "T8: tracked diff still on disk" || bad "T8: tracked diff gone"
+assert_gate "T8" refused "could not reset to claude/pool-4-scratch"
 
 echo "T9: status failure — a corrupt index fails closed"
 reset_pane; seed_dirty
@@ -295,6 +324,7 @@ cp "$TMPROOT/index.good" "$WT_GITDIR/index"
 assert_no_launch "T9" "$out" "$rc"
 grep -q "git status failed" "$TMPROOT/stderr.log" && ok "T9: stderr names the failed status" || bad "T9: stderr: $(cat "$TMPROOT/stderr.log")"
 assert_eq "$(cat "$WT/tracked.txt")" "modified" "T9: text modification survives"
+assert_gate "T9" refused "git status failed"
 
 echo "T10: fetch failure — resets to the last-fetched origin/master and launches"
 reset_pane; seed_dirty
@@ -363,6 +393,7 @@ for target in "" "target=task:engine:9001"; do
   [[ "$out" == resumed=0* && "$rc" == 0 ]] && ok "$label: launch decision reached" || bad "$label: rc=$rc out=$out"
   assert_eq "$(pane_state "$WT")" "$before" "$label: HEAD, ref, status and scratch files byte-identical"
   [[ -z "$(latest_patch)" ]] && ok "$label: no patch written" || bad "$label: a patch was written"
+  assert_no_gate "$label"
 done
 
 echo "T12: a record naming a different invocation fails closed and cleans nothing"
@@ -384,6 +415,7 @@ for row in "agent|worker|claude||pool-9|0|" \
   assert_no_launch "$label" "$out" "$rc"
   assert_eq "$(pane_state "$WT")" "$before" "$label: HEAD, ref, status and scratch files byte-identical"
   [[ -z "$(latest_patch)" ]] && ok "$label: no patch written" || bad "$label: a patch was written"
+  assert_no_gate "$label"
 done
 
 echo "T12b: a record matching an argv class authorizes the reset"
@@ -415,6 +447,18 @@ echo "T14: a standalone clone named like a pool pane is never cleaned"
 LONE="$TMPROOT/pool-5"
 git clone --quiet "$ORIGIN" "$LONE"
 not_a_pool "T14" "$LONE"
+
+echo "T17: an exit at the registration preflight leaves a standing gate verdict as it was"
+reset_pane
+NESTED="$WT/.nested/pool-6"   # resolves to pool-4's top level: the preflight refuses it
+mkdir -p "$NESTED" "$FLEET_STATE_DIR/launch-gate"
+printf 'refused 4242 1 seeded\n' > "$FLEET_STATE_DIR/launch-gate/pool-6"
+: > "$TMPROOT/stderr.log"
+out=$(FLEET_ALERTS_DIR="$TMPROOT/alerts" LAUNCH_WT="$NESTED" launch sonnet high worker "" live); rc=$?
+[[ -z "$out" && "$rc" != 0 ]] && ok "T17: preflight refuses the launch" || bad "T17: rc=$rc out=$out"
+assert_eq "$(cat "$FLEET_STATE_DIR/launch-gate/pool-6")" "refused 4242 1 seeded" "T17: the standing verdict is unchanged"
+assert_no_gate "T17 (pool-4)"
+rm -rf "$WT/.nested" "$FLEET_STATE_DIR/launch-gate/pool-6"
 
 echo "T15: the wrap parks its lease before printing the launch decision"
 reset_pane

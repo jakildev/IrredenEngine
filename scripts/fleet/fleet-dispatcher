@@ -1798,22 +1798,20 @@ expire_abandon_pins() {
     done
 }
 
-# Release an abandoned target and everything that would let a later dispatch
-# trip over the dead session. Each pane worktree is salvaged — a dirty tree to
-# a patch (then reset clean), an untracked nested repository moved beside the
-# patch, its unpushed commits named, and a HEAD that no
-# branch or remote reaches kept by a new fleet-salvage/* branch (the predicate
-# fleet-pr-checkout-detached's orphan guard refuses on) — then the claim, the
-# sidecar, the pin and the abandon counter go, and a handoff names the
-# salvage. $1 = target, $2 = agent, $3 = reason, $4 = 1 to leave the claim
-# label to the holder that refused this agent's re-acquire.
-abandon_release() {
-    local target="$1" agent="$2" detail="$3" keep_label="${4:-0}"
-    local key salvage="" commits="" unsalvaged="" wt which patch stamp head unpushed orphaned br branches
+# Salvage every worktree of a pane: a dirty tree to a patch (then reset
+# clean), an untracked nested repository moved beside the patch, its unpushed
+# commits named, and a HEAD that no branch or remote reaches kept by a new
+# fleet-salvage/* branch (the predicate fleet-pr-checkout-detached's orphan
+# guard refuses on). $1 = agent, $2 = the name the patches and branches carry,
+# $3 = stamp. Sets SALVAGE (patch and nested-repository paths), SALVAGE_COMMITS
+# (one `- commits` line per worktree with unpushed work) and SALVAGE_UNSALVAGED
+# (worktrees whose capture failed and were left as they were).
+SALVAGE="" SALVAGE_COMMITS="" SALVAGE_UNSALVAGED=""
+salvage_pane_worktrees() {
+    local agent="$1" key="$2" stamp="$3"
+    local salvage="" commits="" unsalvaged="" wt which patch head unpushed orphaned br branches
     local nested nested_repos dest index captured moved
-    key=$(fleet_target_key "$target")
-    stamp=$(date -u '+%Y-%m-%dT%H-%M-%SZ')
-    mkdir -p "$STATE_DIR/salvage" "$STATE_DIR/handoff" 2>/dev/null || true
+    mkdir -p "$STATE_DIR/salvage" 2>/dev/null || true
     while IFS= read -r wt; do
         [[ -n "$wt" ]] || continue
         case "$wt" in */creations/game/*) which=game ;; *) which=engine ;; esac
@@ -1889,6 +1887,30 @@ abandon_release() {
         done < <(git -C "$wt" for-each-ref --points-at HEAD --format='%(refname:short)' refs/heads/ 2>/dev/null)
         commits+=$'\n'"- commits ($which): ${branches:-none (no branch could be created)} at $head ($unpushed unpushed)"
     done < <(fleet_pane_worktrees "$agent" "$ENGINE")
+    SALVAGE="$salvage" SALVAGE_COMMITS="$commits" SALVAGE_UNSALVAGED="$unsalvaged"
+}
+
+# The salvage result on one line, for a log or an alert.
+salvage_summary() {
+    local summary="${SALVAGE:-nothing dirty}"
+    [[ -z "$SALVAGE_UNSALVAGED" ]] \
+        || summary="${SALVAGE:+$SALVAGE; }capture FAILED, left dirty: $SALVAGE_UNSALVAGED"
+    printf '%s\n' "$summary"
+}
+
+# Release an abandoned target and everything that would let a later dispatch
+# trip over the dead session: the pane's worktrees are salvaged, then the
+# claim, the sidecar, the pin and the abandon counter go, and a handoff names
+# the salvage. $1 = target, $2 = agent, $3 = reason, $4 = 1 to leave the claim
+# label to the holder that refused this agent's re-acquire.
+abandon_release() {
+    local target="$1" agent="$2" detail="$3" keep_label="${4:-0}"
+    local key stamp salvage commits unsalvaged
+    key=$(fleet_target_key "$target")
+    stamp=$(date -u '+%Y-%m-%dT%H-%M-%SZ')
+    mkdir -p "$STATE_DIR/handoff" 2>/dev/null || true
+    salvage_pane_worktrees "$agent" "$key" "$stamp"
+    salvage="$SALVAGE" commits="$SALVAGE_COMMITS" unsalvaged="$SALVAGE_UNSALVAGED"
     local claim_note="claim released"
     if (( keep_label )); then
         claim_note="claim left to its current holder"
@@ -1899,10 +1921,10 @@ abandon_release() {
     rm -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$agent.session.json"
     # A worktree whose capture failed is left as it was. Naming it
     # keeps a pane that cannot be cleaned from reading as a clean one.
-    local salvage_note="${salvage:-none (worktrees were clean)}" salvage_log="${salvage:-nothing dirty}"
+    local salvage_note="${salvage:-none (worktrees were clean)}" salvage_log
+    salvage_log=$(salvage_summary)
     if [[ -n "$unsalvaged" ]]; then
         salvage_note="${salvage:-none}"$'\n'"- not salvaged, left as it was (the capture failed): $unsalvaged"
-        salvage_log="${salvage:+$salvage; }capture FAILED, left dirty: $unsalvaged"
     fi
     printf '# Handoff — %s\n\n- %s by %s on this host (%s); %s\n- salvage: %s%s\n\nApply a patch onto a fresh branch for this target (`git apply <path>`); a `.nested/` directory beside it holds a nested repository the pane carried. Cherry-pick a commits line'"'"'s unpushed commits onto it (`git cherry-pick <upstream>..<branch>`), then delete a `fleet-salvage/*` branch (`git branch -D <branch>`). Delete this file once consumed.\n' \
         "$target" "$detail" "$agent" "$stamp" "$claim_note" \
@@ -1952,6 +1974,20 @@ pane_worktrees_idle() {
     return 0
 }
 
+# Hand back the assignment target_dispatch_note took before a launch that
+# turned out not to be the target's outcome. $1 = target.
+target_dispatch_handback() {
+    local f n
+    (( TARGET_DISPATCH_CAP > 0 )) || return 0
+    f=$(target_dispatch_count_file "$1")
+    n=$(target_dispatch_count "$1")
+    if (( n > 1 )); then
+        echo $(( n - 1 )) > "$f" 2>/dev/null || true
+    else
+        rm -f "$f"
+    fi
+}
+
 # Fold a usage-wall exit for a target-bound dispatch: hand the grant back
 # (the count was bumped pre-launch), never touch the abandon ledger, and —
 # when the launch did no work — release the claim and clear the sidecar so
@@ -1961,16 +1997,8 @@ pane_worktrees_idle() {
 # session, and the pane resumes it once the gate reopens. $1 = target,
 # $2 = agent.
 handle_quota_target() {
-    local target="$1" agent="$2" f n
-    if (( TARGET_DISPATCH_CAP > 0 )); then
-        f=$(target_dispatch_count_file "$target")
-        n=$(target_dispatch_count "$target")
-        if (( n > 1 )); then
-            echo $(( n - 1 )) > "$f" 2>/dev/null || true
-        else
-            rm -f "$f"
-        fi
-    fi
+    local target="$1" agent="$2"
+    target_dispatch_handback "$target"
     if pane_worktrees_idle "$agent"; then
         fleet_release_assignment "$target" "$agent"
         rm -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$agent.session.json"
@@ -1980,11 +2008,137 @@ handle_quota_target() {
     fi
 }
 
+# --- Clean-pane gate verdict ---------------------------------------------------
+#
+# fleet-dispatch-wrap's clean-pane gate refusing a launch is a PANE event,
+# not a target outcome: read through the completion contract it is
+# `abandoned` (claim standing, no record), which spends one of the target's
+# FLEET_TARGET_DISPATCH_CAP assignments and lets a broken pane draw and refuse
+# every queued item in turn. The wrapper writes one line to
+# launch-gate/<worktree>, `<refused|passed> <wrapper_pid> <epoch> [<reason>]`:
+# `refused` from every refusal arm, `passed` only once the gate ran and
+# succeeded. Every other launch — a pre-gate exit, a resume, an unauthorized
+# or exempt launch — writes nothing and is neutral here.
+LAUNCH_GATE_DIR="$STATE_DIR/launch-gate"   # keep in sync with fleet-dispatch-wrap
+PANE_REFUSALS_DIR="$STATE_DIR/pane-refusals"
+# Consecutive refusals that park a pane. A count file at the limit is the
+# skip; the operator deletes it once the worktree is fixed.
+PANE_REFUSAL_LIMIT="${FLEET_PANE_REFUSAL_LIMIT:-3}"
+[[ "$PANE_REFUSAL_LIMIT" =~ ^[1-9][0-9]*$ ]] || PANE_REFUSAL_LIMIT=3
+declare -A PANE_REFUSAL_WARNED=()
+
+# Read and delete the pane's gate verdict. The fold consumes it whatever it
+# holds, so a verdict never outlives the dispatch it belongs to. Fresh only
+# when its wrapper pid is the record's and it is no older than the dispatch:
+# the pid closes the same-second window an epoch alone leaves open between one
+# dispatch's fold and the next launch. Sets GATE_VERDICT (refused | passed |
+# empty) and GATE_REASON. $1 = agent, $2 = the record's wrapper_pid,
+# $3 = dispatched_epoch.
+GATE_VERDICT="" GATE_REASON=""
+consume_launch_gate() {
+    local f="$LAUNCH_GATE_DIR/${1:-}" line="" verdict pid epoch reason
+    GATE_VERDICT="" GATE_REASON=""
+    [[ -n "${1:-}" && -f "$f" ]] || return 0
+    IFS= read -r line < "$f" 2>/dev/null || true
+    rm -f "$f" 2>/dev/null || true
+    read -r verdict pid epoch reason <<< "${line%$'\r'}"
+    [[ "${verdict:-}" == refused || "${verdict:-}" == passed ]] || return 0
+    [[ "${pid:-}" =~ ^[1-9][0-9]*$ && "$pid" == "${2:-}" ]] || return 0
+    [[ "${epoch:-}" =~ ^[0-9]+$ && "${3:-}" =~ ^[0-9]+$ ]] || return 0
+    (( epoch >= $3 )) || return 0
+    GATE_VERDICT="$verdict" GATE_REASON="${reason:-}"
+}
+
+_pane_refusal_alert_path() {
+    echo "${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/dispatch-pane-refused-$1"
+}
+
+# The pane's consecutive refusal count, or 0. $1 = agent.
+pane_refusal_count() {
+    local n=""
+    [[ -f "$PANE_REFUSALS_DIR/$1" ]] && n=$(sed -n '1p' "$PANE_REFUSALS_DIR/$1" 2>/dev/null | tr -d '\r')
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    printf '%s\n' "$n"
+}
+
+# Rewrite the pane's alert from its count file. $1 = agent, $2 = worktree path.
+pane_refusal_write_alert() {
+    local agent="$1" path="${2:-}" f="$PANE_REFUSALS_DIR/$1" n since reason salvage alert
+    n=$(pane_refusal_count "$agent")
+    since=$(sed -n '2p' "$f" 2>/dev/null | tr -d '\r') || true
+    reason=$(sed -n '3p' "$f" 2>/dev/null | tr -d '\r') || true
+    salvage=$(sed -n '4p' "$f" 2>/dev/null | tr -d '\r') || true
+    alert=$(_pane_refusal_alert_path "$agent")
+    mkdir -p "$(dirname "$alert")" 2>/dev/null || true
+    printf 'dispatch skipped: pane=%s path=%s error=%s refusals=%s since=%s salvage=%s remedy=fix the worktree, then rm %s\n' \
+        "$agent" "${path:-unknown}" "${reason:-unknown}" "$n" "${since:-unknown}" "${salvage:-unknown}" "$f" \
+        > "$alert" 2>/dev/null || true
+}
+
+# Count one refusal against the pane. A change of reason does not reset the
+# count: a pane flapping between two refusal arms must still escalate. At the
+# limit, one loud line and the standing alert. $1 = agent, $2 = reason,
+# $3 = salvage summary.
+pane_refusal_note() {
+    local agent="$1" reason="$2" salvage="$3" f="$PANE_REFUSALS_DIR/$1" n since=""
+    n=$(( $(pane_refusal_count "$agent") + 1 ))
+    (( n > 1 )) && since=$(sed -n '2p' "$f" 2>/dev/null | tr -d '\r') || true
+    [[ -n "$since" ]] || since=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    mkdir -p "$PANE_REFUSALS_DIR" 2>/dev/null || true
+    printf '%s\n%s\n%s\n%s\n' "$n" "$since" "$reason" "$salvage" > "$f" 2>/dev/null || true
+    (( n >= PANE_REFUSAL_LIMIT )) || return 0
+    (( n == PANE_REFUSAL_LIMIT )) \
+        && log "PANE PARKED: $agent refused $n consecutive launches (latest: $reason); no further dispatch until $f is removed"
+    pane_refusal_write_alert "$agent" "$(fleet_pane_worktrees "$agent" "$ENGINE" | head -n 1)"
+}
+
+# True when the pane has reached the refusal limit. $1 = agent.
+pane_refusal_parked() {
+    (( $(pane_refusal_count "$1") >= PANE_REFUSAL_LIMIT ))
+}
+
+# The pane loop's skip for a parked pane: rewrite the alert every tick, log
+# once per process. $1 = pane id, $2 = worktree path.
+pane_refusal_warn() {
+    local pane="$1" path="$2" name
+    name=$(basename "$path")
+    if [[ -z "${PANE_REFUSAL_WARNED[$name]+x}" ]]; then
+        log "skipping pane $pane ($name): $(pane_refusal_count "$name") consecutive clean-pane refusals; fix the worktree, then rm $PANE_REFUSALS_DIR/$name"
+        PANE_REFUSAL_WARNED["$name"]=1
+    fi
+    pane_refusal_write_alert "$name" "$path"
+}
+
+# A launch recorded as past the gate clears the count and the alert.
+# $1 = agent.
+pane_refusal_all_clear() {
+    unset "PANE_REFUSAL_WARNED[$1]"
+    rm -f "$PANE_REFUSALS_DIR/$1" "$(_pane_refusal_alert_path "$1")" 2>/dev/null || true
+}
+
+# Fold a refused launch: salvage the pane and count the refusal; for a
+# target-bound dispatch, hand the grant back, leave the abandon ledger alone,
+# and release the claim and the sidecar so another pane takes the target. No
+# target handoff: the dirt is the pane's. $1 = target (may be empty),
+# $2 = agent, $3 = the wrapper's reason.
+handle_refused_dispatch() {
+    local target="$1" agent="$2" reason="$3" summary
+    salvage_pane_worktrees "$agent" "refused-$agent" "$(date -u '+%Y-%m-%dT%H-%M-%SZ')"
+    summary=$(salvage_summary)
+    pane_refusal_note "$agent" "$reason" "$summary"
+    if [[ -n "$target" ]]; then
+        target_dispatch_handback "$target"
+        fleet_release_assignment "$target" "$agent"
+        rm -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$agent.session.json"
+    fi
+    log "${target:-dispatch}: launch refused on $agent ($reason)${target:+ — grant handed back, claim released}; pane salvaged ($summary${SALVAGE_COMMITS:+; unpushed commits kept}), refusals=$(pane_refusal_count "$agent")"
+}
+
 cleanup_stale_dispatches() {
     if [[ ! -d "$DISPATCH_DIR" ]]; then
         return
     fi
-    local file role pane dispatched_epoch class claimed target agent verdict updated detail runtime shadow
+    local file role pane dispatched_epoch class claimed target agent verdict updated detail runtime shadow wrapper_pid
     local retest_record retest_observed retest_started retest_token retest_result
     for file in "$DISPATCH_DIR"/*.json; do
         [[ -e "$file" ]] || continue
@@ -2014,8 +2168,11 @@ cleanup_stale_dispatches() {
         retest_observed=$(sed -n 's/.*"usage_retest_observed":\([0-9]*\).*/\1/p' "$file" | head -n 1)
         retest_started=$(sed -n 's/.*"usage_retest_started":\([0-9]*\).*/\1/p' "$file" | head -n 1)
         retest_token=$(sed -n 's/.*"usage_retest_token":"\([^"]*\)".*/\1/p' "$file" | head -n 1)
+        wrapper_pid=$(sed -n 's/.*"wrapper_pid":\([0-9]*\).*/\1/p' "$file" | head -n 1)
         verdict=""
         shadow=$(sed -n 's/.*"shadow_merged_pr":\([0-9][0-9]*\).*/\1/p' "$file" | head -n 1)
+        consume_launch_gate "$agent" "$wrapper_pid" "$dispatched_epoch"
+        # A usage wall comes after the gate, so it outranks a refusal.
         if [[ "${runtime:-claude}" == claude ]] && dispatch_hit_usage_limit "$pane" "$dispatched_epoch"; then
             # Provider event: neither productive nor empty for the lane's
             # backoff, and not the target's fault (see handle_quota_target).
@@ -2033,6 +2190,15 @@ cleanup_stale_dispatches() {
             if [[ -n "$target" && -n "$agent" ]]; then
                 handle_quota_target "$target" "$agent"
             fi
+        elif [[ "$GATE_VERDICT" == refused ]]; then
+            # Pane event: neither productive nor empty for the lane's backoff.
+            # Re-arm so another pane takes the released target.
+            verdict=refused
+            claimed=""
+            if [[ -n "$role" ]]; then
+                mkdir -p "$TRIGGERS_DIR" && touch "$TRIGGERS_DIR/$role" || true
+            fi
+            handle_refused_dispatch "$target" "$agent" "$GATE_REASON"
         elif [[ -n "$target" && -n "$agent" && -n "$dispatched_epoch" ]]; then
             assess_target_completion "$target" "$agent" "$dispatched_epoch"
             IFS=$'\t' read -r verdict updated detail <<< "$ASSESS_LINE"
@@ -2047,6 +2213,7 @@ cleanup_stale_dispatches() {
                 abandoned) claimed=no; handle_abandoned_target "$target" "$agent" "$role" ;;
             esac
         fi
+        [[ "$GATE_VERDICT" == passed ]] && pane_refusal_all_clear "$agent"
         if [[ -n "$retest_record" && "$retest_observed" =~ ^[0-9]+$ \
               && "$retest_started" =~ ^[0-9]+$ && -n "$retest_token" ]]; then
             retest_result=$(usage_retest_finish "$retest_record" "$retest_observed" \
@@ -2055,8 +2222,9 @@ cleanup_stale_dispatches() {
         fi
         # Fold the just-finished dispatch into the role's empty-exit streak.
         # Legacy records (pre-upgrade, no dispatched_epoch) skip this silently;
-        # so does a usage-wall exit, which says nothing about the lane.
-        if [[ -n "$dispatched_epoch" && "$verdict" != quota ]]; then
+        # so does a usage-wall exit or a refused launch, which say nothing
+        # about the lane.
+        if [[ -n "$dispatched_epoch" && "$verdict" != quota && "$verdict" != refused ]]; then
             record_dispatch_outcome "$role" "$(( $(date +%s) - dispatched_epoch ))" \
                 "$class" "$claimed"
         fi
@@ -4079,6 +4247,7 @@ dispatch_role() {
     local gap_blocked=""
     local registration_skipped=""
     local mode_skipped=""
+    local refusal_skipped=""
     # assign_exhausted: the lane's candidates were all held elsewhere, in
     # flight, or refused live — nothing else is claimable this tick, so the
     # fan-out stops and the trigger is consumed below rather than re-walked
@@ -4153,6 +4322,11 @@ dispatch_role() {
                 continue
             fi
             pane_registration_all_clear "$pane_name"
+            if pane_refusal_parked "$pane_name"; then
+                pane_refusal_warn "$pane_id" "$pane_path"
+                refusal_skipped=1
+                continue
+            fi
         fi
         if ! pane_is_dispatchable "$pane_id"; then
             pane_mode_warn "$pane_id" "$pane_path"
@@ -4519,7 +4693,7 @@ dispatch_role() {
         fi
         unset "CAP_DEFER_LOGGED[$role-uncovered]"
         rm -f "$trigger_file"
-    elif [[ -z "$registration_skipped" && -z "$mode_skipped" ]]; then
+    elif [[ -z "$registration_skipped" && -z "$mode_skipped" && -z "$refusal_skipped" ]]; then
         # Every idle pane already had a record (still settling in
         # from the last dispatch) or every send-keys failed. Leave
         # the trigger for the next tick.
