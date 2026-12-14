@@ -46,9 +46,9 @@ A cleanup without a ratchet regrows; this objective is the ratchets.
 ## Non-goals
 Modernization for its own sake: a newer language feature is in scope only
 where it deletes code or a class of bug, and only if all three hosts build
-it. Changes to rendered output. Removing an engine-defined system,
-component or entity without the owner's decision (the engine API removal
-rule stands). Rewrites for style. Private creations.
+it. Changes to rendered output. Removing a public engine surface without the
+owner's decision ([Engine API removal rule](../../agents/CLAUDE-BASELINE.md#engine-api-removal-rule)).
+Rewrites for style. Private creations.
 
 ## Current state
 Measured against master `e94ff3913` on 2026-12-08 by a module-by-module
