@@ -149,6 +149,7 @@ struct WidgetFont {
 struct C_WidgetPanel {
     std::string title_; // empty = no title bar
     bool drawBorder_ = true;
+    WidgetFont font_{};
 };
 
 // LABEL — text-only widget. The string is stored here rather than

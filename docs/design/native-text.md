@@ -324,7 +324,8 @@ IRGui.makeLabel(x, y, "Half extents", color, { font = mono, size = 16 })
 - `C_TextStyle` gains `font_` and `sizePx_`. A style with no font keeps the
   lattice path, so existing creations and saves are unchanged.
 - `C_WidgetTheme` gains the same pair as the widget default. Each
-  text-bearing widget component carries its own `WidgetFont`, which a Lua font
+  text-bearing widget component (panel title, label, button, slider, checkbox,
+  list, dropdown, and number field) carries its own `WidgetFont`, which a Lua font
   spec fills and which draws over the theme's while the widget draws natively.
   The builder that sets it records the face (`Text::prepareFace`), which keeps
   only `(FontId, sizePx)`. Before the per-entity ticks, the widget
@@ -341,6 +342,8 @@ IRGui.makeLabel(x, y, "Half extents", color, { font = mono, size = 16 })
   fallback chain. A face nothing
   prepared (a widget restored from a save) draws the theme's spec for one tick
   and is noted in a fixed-size request list; the next prepass prepares it.
+- A non-regular bitmap strike is drawn by loading its BDF as its own font and
+  naming that font and pixel size in the widget's font spec.
 - Config keys: `gui_font` (empty = lattice, `builtin` = Irreden Mono, else a
   font file path relative to the run directory), `gui_font_size`,
   `gui_text_scale` (0 = follow the display).

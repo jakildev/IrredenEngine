@@ -233,6 +233,7 @@ add_executable(IrredenEngineTest
   render/widget_keyboard_test.cpp
   render/widget_typed_keys_test.cpp
   render/widget_visibility_test.cpp
+  render/widget_panel_drag_test.cpp
   render/gui_layout_audit_test.cpp
   editors/font_maker/font_maker_bdf_test.cpp
   editors/font_maker/font_maker_source_test.cpp
