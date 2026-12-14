@@ -2,10 +2,10 @@
   "target": "both",
   "matrix": "quick",
   "frames": 60,
-  "git_sha": "75d9d3e2e",
+  "git_sha": "f02e592a0",
   "git_dirty": false,
-  "run_name": "75d9d3e2e-ci",
-  "started_at": "2026-12-13T20:28:22Z",
+  "run_name": "f02e592a0-ci",
+  "started_at": "2026-12-14T03:14:23Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -17,13 +17,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 96.648,
+        "before": 89.484,
         "before_samples": [
-          97.707,
-          96.053,
-          96.648
+          89.433,
+          89.484,
+          89.564
         ],
-        "after": 96.618
+        "after": 89.916
       }
     },
     {
@@ -36,13 +36,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 93.658,
+        "before": 89.464,
         "before_samples": [
-          95.14,
-          93.658,
-          93.065
+          89.612,
+          89.464,
+          89.449
         ],
-        "after": 95.912
+        "after": 89.547
       }
     },
     {
@@ -55,13 +55,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 91.805,
+        "before": 89.49,
         "before_samples": [
-          91.597,
-          91.805,
-          92.689
+          89.439,
+          89.532,
+          89.49
         ],
-        "after": 98.545
+        "after": 89.68
       }
     },
     {
@@ -74,19 +74,19 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 96.96,
+        "before": 89.678,
         "before_samples": [
-          96.996,
-          96.471,
-          96.96
+          89.527,
+          89.745,
+          89.678
         ],
-        "after": 95.008
+        "after": 89.525
       }
     }
   ],
-  "finished_at": "2026-12-13T20:31:30Z",
+  "finished_at": "2026-12-14T03:17:17Z",
   "calibration": {
-    "ref_ms": 96.491,
+    "ref_ms": 89.51,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-epyc-9v74-80-unknown",
     "host_fingerprint": {
@@ -108,6 +108,6 @@
       },
       "slug": "linux-x86_64-epyc-9v74-80-unknown"
     },
-    "math_sha": "6a5bb221744e766e9fd89ffe9510d8cfb08664fe"
+    "math_sha": "dfba732c4b630466e6e8ce898d76dcb2877ad125"
   }
 }
