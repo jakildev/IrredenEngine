@@ -170,6 +170,38 @@ write_pipeline_cpp() {
     } > "$out"
 }
 
+write_save_inventory() {
+    local root="$1"
+    shift
+    local component
+    {
+        echo '#pragma once'
+        for component in "$@"; do
+            echo "IR_SAVE_OPT_OUT(IRComponents::$component)"
+        done
+        echo 'using AllEngineComponents = std::tuple<'
+        local separator=''
+        for component in "$@"; do
+            echo "    ${separator}IRComponents::$component"
+            separator=','
+        done
+        echo '>;'
+    } > "$root/engine/world/include/irreden/world/save_component_inventory.hpp"
+}
+
+write_consumer_allowlist() {
+    local root="$1"
+    shift
+    local component
+    {
+        echo 'set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST'
+        for component in "$@"; do
+            echo "    \"$component|Fixture public API retained without a consumer\""
+        done
+        echo ')'
+    } > "$root/cmake/save_inventory_consumer_allowlist.cmake"
+}
+
 # The checker only needs cmake/ to identify a tree as the repo root, plus one
 # of the globbed source roots to have headers in it. Both Metal checks ride the
 # same entry point, so the fixture also carries one registered kernel, one
@@ -182,6 +214,7 @@ write_pipeline_cpp() {
 make_fixture() {
     local root="$1"
     mkdir -p "$root/cmake" "$root/engine/include/irreden" \
+             "$root/engine/src" \
              "$root/engine/world/include/irreden/world" \
              "$root/engine/render/src/shaders/metal" \
              "$root/engine/render/src/metal" \
@@ -191,6 +224,7 @@ make_fixture() {
        "$SCRIPT_DIR/cmake/run_metal_kernel_registry_check.cmake" \
        "$SCRIPT_DIR/cmake/run_metal_scratch_consumer_check.cmake" \
        "$SCRIPT_DIR/cmake/run_save_inventory_population_check.cmake" \
+       "$SCRIPT_DIR/cmake/save_inventory_consumer_allowlist.cmake" \
        "$SCRIPT_DIR/cmake/run_glsl_reserved_word_check.cmake" \
        "$SCRIPT_DIR/cmake/run_include_resolution_check.cmake" \
        "$CHECKER" "$root/cmake/"
@@ -217,13 +251,10 @@ struct C_FixtureSkipped {};
 /* struct C_BlockCommented {}; */
 }
 EOF
-    cat > "$root/engine/world/include/irreden/world/save_component_inventory.hpp" <<'EOF'
-#pragma once
-IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_FixtureSaved, 1)
-IR_SAVE_OPT_OUT(IRComponents::C_FixtureSkipped)
-using AllEngineComponents = std::tuple<
-    IRComponents::C_FixtureSaved,
-    IRComponents::C_FixtureSkipped>;
+    write_save_inventory "$root" C_FixtureSaved C_FixtureSkipped
+    write_consumer_allowlist "$root" C_FixtureSkipped
+    cat > "$root/engine/src/components_fixture.cpp" <<'EOF'
+void consume(IRComponents::C_FixtureSaved &) {}
 EOF
     cat > "$root/engine/render/include/irreden/render/metal/metal_runtime.hpp" <<'EOF'
 #pragma once
@@ -248,10 +279,12 @@ void main() {
 }
 EOF
     write_pipeline_cpp "$root" "c_fixture_kernel" "c_fixture_kernel"
+    git init -q "$root"
 }
 
 run_checker() {
     local root="$1"
+    git -C "$root" add -A
     cmake -DPROJECT_ROOT="$root" -P "$root/cmake/run_header_checks_standalone.cmake" 2>&1
 }
 
@@ -295,6 +328,8 @@ assert_contains "$clean_out" "(1 declare the image-atomic scratch at buffer slot
     "scratch check resolves the wrapper -> _body include chain"
 assert_contains "$clean_out" "Save inventory population check scanned 2 component name(s)" \
     "save inventory check scans live declarations and ignores comments"
+assert_contains "$clean_out" "consumer census found 1 with tracked consumers and 1 in the consumerless baseline" \
+    "save inventory consumer census reports non-zero positive controls"
 assert_contains "$clean_out" "GLSL reserved-word check scanned 1 shader file(s)" \
     "GLSL reserved-word check runs and accepts a superstring near-miss"
 
@@ -406,6 +441,201 @@ save_missing_anchor_rc=$?
 assert_eq "1" "$save_missing_anchor_rc" "missing save inventory exits 1"
 assert_contains "$save_missing_anchor_out" "not found" \
     "missing save inventory anchor explains itself"
+
+# --- inventory-only references are not consumers ---------------------------
+SAVE_INVENTORY_ONLY="$TMPROOT/save-inventory-only"
+make_fixture "$SAVE_INVENTORY_ONLY"
+echo 'struct C_InventoryOnly {};' \
+    >> "$SAVE_INVENTORY_ONLY/engine/include/irreden/components_fixture.hpp"
+write_save_inventory "$SAVE_INVENTORY_ONLY" \
+    C_FixtureSaved C_FixtureSkipped C_InventoryOnly
+cat > "$SAVE_INVENTORY_ONLY/engine/src/comment_only.cpp" <<'EOF'
+// C_InventoryOnly is not a consumer in a C++ comment.
+/* C_InventoryOnly is not a consumer in a block comment either. */
+EOF
+cat > "$SAVE_INVENTORY_ONLY/engine/src/comment_only.lua" <<'EOF'
+-- C_InventoryOnly is not a consumer in a Lua comment.
+--[[ C_InventoryOnly is not a consumer in a Lua block comment either. ]]
+EOF
+save_inventory_only_out=$(run_checker "$SAVE_INVENTORY_ONLY")
+save_inventory_only_rc=$?
+assert_eq "1" "$save_inventory_only_rc" \
+    "component referenced only by the inventory exits 1"
+assert_contains "$save_inventory_only_out" "C_InventoryOnly: no tracked C++ or Lua consumer" \
+    "inventory-only failure names the consumerless component"
+
+# --- generated Lua and serializer surfaces are excluded --------------------
+SAVE_EXCLUDED_SURFACES="$TMPROOT/save-excluded-surfaces"
+make_fixture "$SAVE_EXCLUDED_SURFACES"
+echo 'struct C_ExcludedSurfaces {};' \
+    >> "$SAVE_EXCLUDED_SURFACES/engine/include/irreden/components_fixture.hpp"
+write_save_inventory "$SAVE_EXCLUDED_SURFACES" \
+    C_FixtureSaved C_FixtureSkipped C_ExcludedSurfaces
+cat > "$SAVE_EXCLUDED_SURFACES/engine/include/irreden/generated_lua.hpp" <<'EOF'
+void bind(IRComponents::C_ExcludedSurfaces &);
+EOF
+cat > "$SAVE_EXCLUDED_SURFACES/engine/include/irreden/save_serializers_fixture.hpp" <<'EOF'
+void save(IRComponents::C_ExcludedSurfaces &);
+EOF
+save_excluded_surfaces_out=$(run_checker "$SAVE_EXCLUDED_SURFACES")
+save_excluded_surfaces_rc=$?
+assert_eq "1" "$save_excluded_surfaces_rc" \
+    "component used only by generated Lua and serializer surfaces exits 1"
+assert_contains "$save_excluded_surfaces_out" "C_ExcludedSurfaces: no tracked C++ or Lua consumer" \
+    "excluded-surface failure names the consumerless component"
+
+# --- declaration whitespace does not become consumer evidence ---------------
+SAVE_ALLMAN_DECLARATION="$TMPROOT/save-allman-declaration"
+make_fixture "$SAVE_ALLMAN_DECLARATION"
+cat >> "$SAVE_ALLMAN_DECLARATION/engine/include/irreden/components_fixture.hpp" <<'EOF'
+struct C_AllmanDeclaration
+{
+};
+EOF
+write_save_inventory "$SAVE_ALLMAN_DECLARATION" \
+    C_FixtureSaved C_FixtureSkipped C_AllmanDeclaration
+save_allman_declaration_out=$(run_checker "$SAVE_ALLMAN_DECLARATION")
+save_allman_declaration_rc=$?
+assert_eq "1" "$save_allman_declaration_rc" \
+    "component with its opening brace on the next line exits 1"
+assert_contains "$save_allman_declaration_out" \
+    "C_AllmanDeclaration: no tracked C++ or Lua consumer" \
+    "next-line declaration failure names the consumerless component"
+
+# --- template specializations remain part of the declaration surface --------
+SAVE_TEMPLATE_SPECIALIZATION="$TMPROOT/save-template-specialization"
+make_fixture "$SAVE_TEMPLATE_SPECIALIZATION"
+cat >> "$SAVE_TEMPLATE_SPECIALIZATION/engine/include/irreden/components_fixture.hpp" <<'EOF'
+template <typename T>
+struct C_TemplateSpecialization {};
+template <>
+struct C_TemplateSpecialization<int> {};
+EOF
+write_save_inventory "$SAVE_TEMPLATE_SPECIALIZATION" \
+    C_FixtureSaved C_FixtureSkipped C_TemplateSpecialization
+save_template_specialization_out=$(run_checker "$SAVE_TEMPLATE_SPECIALIZATION")
+save_template_specialization_rc=$?
+assert_eq "1" "$save_template_specialization_rc" \
+    "component mentioned only by its template specialization exits 1"
+assert_contains "$save_template_specialization_out" \
+    "C_TemplateSpecialization: no tracked C++ or Lua consumer" \
+    "template-specialization failure names the consumerless component"
+
+# --- out-of-line special-member definitions are declaration surfaces --------
+SAVE_OUT_OF_LINE_SPECIAL_MEMBERS="$TMPROOT/save-out-of-line-special-members"
+make_fixture "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS"
+cat >> "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS/engine/include/irreden/components_fixture.hpp" <<'EOF'
+struct C_OutOfLineSpecialMembers {
+    C_OutOfLineSpecialMembers();
+    ~C_OutOfLineSpecialMembers();
+};
+EOF
+cat >> "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS/engine/src/components_fixture.cpp" <<'EOF'
+IRComponents::C_OutOfLineSpecialMembers::C_OutOfLineSpecialMembers() = default;
+IRComponents::C_OutOfLineSpecialMembers::~C_OutOfLineSpecialMembers() = default;
+EOF
+write_save_inventory "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS" \
+    C_FixtureSaved C_FixtureSkipped C_OutOfLineSpecialMembers
+save_out_of_line_special_members_out=$(run_checker "$SAVE_OUT_OF_LINE_SPECIAL_MEMBERS")
+save_out_of_line_special_members_rc=$?
+assert_eq "1" "$save_out_of_line_special_members_rc" \
+    "component mentioned only by out-of-line special members exits 1"
+assert_contains "$save_out_of_line_special_members_out" \
+    "C_OutOfLineSpecialMembers: no tracked C++ or Lua consumer" \
+    "out-of-line special-member failure names the consumerless component"
+
+# --- a later same-header use survives declaration stripping ----------------
+SAVE_SAME_HEADER_USE="$TMPROOT/save-same-header-use"
+make_fixture "$SAVE_SAME_HEADER_USE"
+cat >> "$SAVE_SAME_HEADER_USE/engine/include/irreden/components_fixture.hpp" <<'EOF'
+struct C_SameHeaderUse;
+struct C_SameHeaderUse {
+    C_SameHeaderUse() = default;
+};
+inline void consumeSameHeader(C_SameHeaderUse &) {}
+EOF
+write_save_inventory "$SAVE_SAME_HEADER_USE" \
+    C_FixtureSaved C_FixtureSkipped C_SameHeaderUse
+save_same_header_use_out=$(run_checker "$SAVE_SAME_HEADER_USE")
+save_same_header_use_rc=$?
+assert_eq "0" "$save_same_header_use_rc" \
+    "component used later in its declaring header exits 0"
+
+# --- a reasoned baseline admits a current consumerless component ------------
+SAVE_ALLOWLISTED="$TMPROOT/save-allowlisted"
+make_fixture "$SAVE_ALLOWLISTED"
+echo 'struct C_Allowlisted {};' \
+    >> "$SAVE_ALLOWLISTED/engine/include/irreden/components_fixture.hpp"
+write_save_inventory "$SAVE_ALLOWLISTED" \
+    C_FixtureSaved C_FixtureSkipped C_Allowlisted
+write_consumer_allowlist "$SAVE_ALLOWLISTED" C_FixtureSkipped C_Allowlisted
+save_allowlisted_out=$(run_checker "$SAVE_ALLOWLISTED")
+save_allowlisted_rc=$?
+assert_eq "0" "$save_allowlisted_rc" \
+    "reasoned baseline entry for a consumerless component exits 0"
+
+# --- baseline entries fail once their reason disappears --------------------
+SAVE_STALE_CONSUMER="$TMPROOT/save-stale-consumer"
+make_fixture "$SAVE_STALE_CONSUMER"
+echo 'void consumeSkipped(IRComponents::C_FixtureSkipped &);' \
+    >> "$SAVE_STALE_CONSUMER/engine/src/components_fixture.cpp"
+save_stale_consumer_out=$(run_checker "$SAVE_STALE_CONSUMER")
+save_stale_consumer_rc=$?
+assert_eq "1" "$save_stale_consumer_rc" \
+    "baseline entry whose component gains a consumer exits 1"
+assert_contains "$save_stale_consumer_out" "C_FixtureSkipped: stale consumerless" \
+    "stale-consumer failure names the component"
+assert_contains "$save_stale_consumer_out" "component now has a" \
+    "stale-consumer failure explains that a real consumer appeared"
+
+SAVE_STALE_DELETED="$TMPROOT/save-stale-deleted"
+make_fixture "$SAVE_STALE_DELETED"
+sed -i.bak '/C_FixtureSkipped/d' \
+    "$SAVE_STALE_DELETED/engine/include/irreden/components_fixture.hpp"
+rm "$SAVE_STALE_DELETED/engine/include/irreden/components_fixture.hpp.bak"
+write_save_inventory "$SAVE_STALE_DELETED" C_FixtureSaved
+save_stale_deleted_out=$(run_checker "$SAVE_STALE_DELETED")
+save_stale_deleted_rc=$?
+assert_eq "1" "$save_stale_deleted_rc" \
+    "baseline entry whose component is deleted exits 1"
+assert_contains "$save_stale_deleted_out" \
+    "C_FixtureSkipped: stale consumerless baseline entry; component was deleted" \
+    "stale-deletion failure names the component"
+
+# --- malformed, duplicate, and reasonless baselines fail closed ------------
+SAVE_DUPLICATE_BASELINE="$TMPROOT/save-duplicate-baseline"
+make_fixture "$SAVE_DUPLICATE_BASELINE"
+write_consumer_allowlist "$SAVE_DUPLICATE_BASELINE" \
+    C_FixtureSkipped C_FixtureSkipped
+save_duplicate_baseline_out=$(run_checker "$SAVE_DUPLICATE_BASELINE")
+save_duplicate_baseline_rc=$?
+assert_eq "1" "$save_duplicate_baseline_rc" "duplicate baseline entry exits 1"
+assert_contains "$save_duplicate_baseline_out" "duplicate baseline entry for" \
+    "duplicate baseline failure explains itself"
+assert_contains "$save_duplicate_baseline_out" "C_FixtureSkipped" \
+    "duplicate baseline failure names the component"
+
+SAVE_REASONLESS_BASELINE="$TMPROOT/save-reasonless-baseline"
+make_fixture "$SAVE_REASONLESS_BASELINE"
+cat > "$SAVE_REASONLESS_BASELINE/cmake/save_inventory_consumer_allowlist.cmake" <<'EOF'
+set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST "C_FixtureSkipped|")
+EOF
+save_reasonless_baseline_out=$(run_checker "$SAVE_REASONLESS_BASELINE")
+save_reasonless_baseline_rc=$?
+assert_eq "1" "$save_reasonless_baseline_rc" "reasonless baseline entry exits 1"
+assert_contains "$save_reasonless_baseline_out" "malformed or reasonless baseline entry" \
+    "reasonless baseline failure explains itself"
+
+SAVE_MALFORMED_BASELINE="$TMPROOT/save-malformed-baseline"
+make_fixture "$SAVE_MALFORMED_BASELINE"
+cat > "$SAVE_MALFORMED_BASELINE/cmake/save_inventory_consumer_allowlist.cmake" <<'EOF'
+set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST "not-a-component")
+EOF
+save_malformed_baseline_out=$(run_checker "$SAVE_MALFORMED_BASELINE")
+save_malformed_baseline_rc=$?
+assert_eq "1" "$save_malformed_baseline_rc" "malformed baseline entry exits 1"
+assert_contains "$save_malformed_baseline_out" "malformed or reasonless baseline entry" \
+    "malformed baseline failure explains itself"
 
 # --- an unregistered Metal kernel fails -------------------------------------
 METAL_DIRTY="$TMPROOT/metal-dirty"
@@ -2003,17 +2233,22 @@ workflow_paths_globs() {
     ' "$1"
 }
 
-# workflow_covers_new_checker <file> <section> — true when some paths: entry in
-# that block, read as a glob, matches a checker filename that does not exist
-# yet. A filter enumerating today's names matches nothing here; the glob does.
-workflow_covers_new_checker() {
-    local file="$1" section="$2" entry
+# workflow_covers_path <file> <section> <path> — true when some paths: entry in
+# that block, read as a glob, matches the given tracked-tree path.
+workflow_covers_path() {
+    local file="$1" section="$2" probe_path="$3" entry
     while IFS= read -r entry; do
         [[ -z "$entry" ]] && continue
         # shellcheck disable=SC2053  # glob match is the point
-        [[ "$SYNTHETIC_CHECKER_PATH" == $entry ]] && return 0
+        [[ "$probe_path" == $entry ]] && return 0
     done < <(workflow_paths_globs "$file" "$section")
     return 1
+}
+
+# workflow_covers_new_checker <file> <section> — a filter enumerating today's
+# checker names matches nothing here; the production checker glob does.
+workflow_covers_new_checker() {
+    workflow_covers_path "$1" "$2" "$SYNTHETIC_CHECKER_PATH"
 }
 
 if [[ ! -f "$HEADER_CHECKS_WORKFLOW" ]]; then
@@ -2025,6 +2260,17 @@ else
         else
             bad "header-checks.yml ${census_section}: paths: matches no new checker name — a checker added to cmake/ would not trigger the job that runs this census"
         fi
+    done
+
+    for census_section in push pull_request; do
+        for census_probe in assets/census_probe.cpp docs/census_probe.lua; do
+            if workflow_covers_path \
+               "$HEADER_CHECKS_WORKFLOW" "$census_section" "$census_probe"; then
+                ok "header-checks.yml ${census_section}: paths: covers ${census_probe}"
+            else
+                bad "header-checks.yml ${census_section}: paths: does not cover ${census_probe} even though the consumer census reads it"
+            fi
+        done
     done
 
     # Negative control: strip the glob entries and the arm above must stop
