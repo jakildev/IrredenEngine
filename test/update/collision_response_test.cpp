@@ -651,6 +651,16 @@ class CollisionResponseIndexedSolidModesTest
     : public CollisionResponseTest,
       public testing::WithParamInterface<std::tuple<bool, bool>> {
   protected:
+    struct SeamOutcome {
+        int crossed_ = 0;
+        int stoppedAtSeam_ = 0;
+    };
+
+    struct RestOutcome {
+        int stayedFlush_ = 0;
+        int fellThrough_ = 0;
+    };
+
     void configurePath() {
         if (std::get<1>(GetParam())) {
             setDirectSolidLimit(0u);
@@ -667,6 +677,86 @@ class CollisionResponseIndexedSolidModesTest
             C_CollisionLayer{kBoxLayer, 0u, true},
             IRComponents::C_Static{}
         );
+    }
+
+    SeamOutcome slideOverIndexedSeams() {
+        SeamOutcome outcome;
+        for (int i = 0; i < 64; ++i) {
+            m_entity_manager.destroyAllEntities();
+            const float topA = 8.3f + 0.0371f * static_cast<float>(i);
+            const vec3 boxHalfA(2.0f, 2.0f, 0.3f);
+            const vec3 boxHalfB(4.0f, 2.0f, 0.3f);
+            const vec3 boxA(0.0f, 0.0f, topA + 0.3f);
+            const float builtTopA = boxTop(boxA, boxHalfA);
+
+            BodySpec spec;
+            spec.halfExtents_ = vec3(0.3f);
+            spec.centerOffset_ = vec3(0.0f, 0.0f, 0.07f);
+            spec.response_ = C_CollisionResponse{0.0f, 0.0f, true};
+            spec.velocity_ = vec3(6.0f, 0.0f, 0.0f);
+            spec.position_ = vec3(0.0f, 0.0f, flushZ(builtTopA, spec));
+
+            const vec3 boxBGuess(6.0f, 0.0f, builtTopA + 0.3f);
+            const float tol = tolAt(spec.position_, spec, boxBGuess, boxHalfB, vec3(0.0f));
+            const vec3 boxB(6.0f, 0.0f, (builtTopA - 0.5f * tol) + 0.3f);
+            EXPECT_LT(boxTop(boxB, boxHalfB), builtTopA) << "fixture " << i;
+            EXPECT_GT(boxTop(boxB, boxHalfB), builtTopA - tol) << "fixture " << i;
+            const float seamStopX =
+                (boxB - boxHalfB).x - (spec.centerOffset_ + spec.halfExtents_).x;
+
+            makeIndexedBox(boxA, boxHalfA);
+            makeIndexedBox(boxB, boxHalfB);
+            const EntityId body = makeBody(spec);
+            bool keptSpeed = true;
+            for (int k = 0; k < 60; ++k) {
+                tick();
+                keptSpeed = keptSpeed && velocity(body).x == 6.0f;
+            }
+            if (keptSpeed && translation(body).x - 0.3f > 2.0f) {
+                ++outcome.crossed_;
+            }
+            if (velocity(body).x == 0.0f && translation(body).x == seamStopX) {
+                ++outcome.stoppedAtSeam_;
+            }
+        }
+        return outcome;
+    }
+
+    RestOutcome restOnIndexedTops(float insideFraction) {
+        RestOutcome outcome;
+        for (int i = 0; i < 64; ++i) {
+            m_entity_manager.destroyAllEntities();
+            const float top = 8.3f + 0.0371f * static_cast<float>(i);
+            const vec3 boxHalf(2.0f, 2.0f, 0.3f);
+            const vec3 boxOffset(0.0f, 0.0f, 0.13f);
+            const vec3 boxAt(0.0f, 0.0f, top + 0.3f - 0.13f);
+            const float builtTop = boxTop(boxAt, boxHalf, boxOffset);
+
+            BodySpec spec;
+            spec.halfExtents_ = vec3(0.3f);
+            spec.centerOffset_ = vec3(0.0f, 0.0f, 0.07f);
+            const float flush = flushZ(builtTop, spec);
+            const float tol = tolAt(vec3(0.0f, 0.0f, flush), spec, boxAt, boxHalf, boxOffset);
+            spec.position_ = vec3(0.0f, 0.0f, flush + insideFraction * tol);
+
+            makeIndexedBox(boxAt, boxHalf, boxOffset);
+            const EntityId body = makeBody(spec);
+            bool flushEveryTick = true;
+            for (int k = 0; k < 600; ++k) {
+                tick();
+                flushEveryTick = flushEveryTick && z(body) == flush && resting(body);
+            }
+            const double bottom = static_cast<double>(z(body)) +
+                                  static_cast<double>(spec.centerOffset_.z) +
+                                  static_cast<double>(spec.halfExtents_.z);
+            if (flushEveryTick && IRMath::abs(bottom - static_cast<double>(builtTop)) <= tol) {
+                ++outcome.stayedFlush_;
+            }
+            if (topOf(spec, body) > boxBottom(boxAt, boxHalf, boxOffset)) {
+                ++outcome.fellThrough_;
+            }
+        }
+        return outcome;
     }
 };
 
@@ -806,6 +896,27 @@ TEST_P(CollisionResponseIndexedSolidModesTest, ThinBoxSweepRetainsExistingBehavi
     tick();
 
     EXPECT_EQ(z(body), flushZ(boxTop(boxAt, boxHalf), spec));
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, NonDyadicSeamsRetainExistingBehavior) {
+    configurePath();
+    const SeamOutcome outcome = slideOverIndexedSeams();
+    EXPECT_EQ(outcome.crossed_, 64);
+    EXPECT_EQ(outcome.stoppedAtSeam_, 0);
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, NonDyadicRestRetainsBitIdenticalBehavior) {
+    configurePath();
+    const RestOutcome outcome = restOnIndexedTops(0.0f);
+    EXPECT_EQ(outcome.stayedFlush_, 64);
+    EXPECT_EQ(outcome.fellThrough_, 0);
+}
+
+TEST_P(CollisionResponseIndexedSolidModesTest, RoundedSupportRetainsFlushBehavior) {
+    configurePath();
+    const RestOutcome outcome = restOnIndexedTops(0.5f);
+    EXPECT_EQ(outcome.stayedFlush_, 64);
+    EXPECT_EQ(outcome.fellThrough_, 0);
 }
 
 INSTANTIATE_TEST_SUITE_P(
