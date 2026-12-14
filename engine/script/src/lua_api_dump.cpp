@@ -14,13 +14,48 @@ namespace IRScript {
 namespace {
 
 constexpr char kPathSeparator = '\x1f';
+constexpr std::string_view kGlobalTableKey = "_G";
+constexpr std::string_view kUsertypeNameKey = "__name";
+
+enum class NodeKind {
+    BOOLEAN,
+    ENUM,
+    FUNCTION,
+    INTEGER,
+    NUMBER,
+    STRING,
+    TABLE,
+    USERTYPE,
+};
 
 struct ApiNode {
-    std::string kind_;
+    NodeKind kind_ = NodeKind::TABLE;
     std::map<std::string, ApiNode> members_;
     std::map<std::string, lua_Integer> enumMembers_;
     std::vector<std::string> usertypeMembers_;
 };
+
+std::string_view nodeKindName(NodeKind kind) {
+    switch (kind) {
+    case NodeKind::BOOLEAN:
+        return "boolean";
+    case NodeKind::ENUM:
+        return "enum";
+    case NodeKind::FUNCTION:
+        return "function";
+    case NodeKind::INTEGER:
+        return "integer";
+    case NodeKind::NUMBER:
+        return "number";
+    case NodeKind::STRING:
+        return "string";
+    case NodeKind::TABLE:
+        return "table";
+    case NodeKind::USERTYPE:
+        return "usertype";
+    }
+    throw std::logic_error{"Unknown Lua API node kind"};
+}
 
 std::string childPath(const std::string &parent, std::string_view key) {
     if (parent.empty()) {
@@ -108,7 +143,7 @@ bool readEnum(lua_State *state, int tableIndex, ApiNode &node) {
     if (node.enumMembers_.empty()) {
         return false;
     }
-    node.kind_ = "enum";
+    node.kind_ = NodeKind::ENUM;
     return true;
 }
 
@@ -129,17 +164,18 @@ std::optional<ApiNode> readNode(
     ApiNode node;
     switch (type) {
     case LUA_TFUNCTION:
-        node.kind_ = "function";
+        node.kind_ = NodeKind::FUNCTION;
         return node;
     case LUA_TBOOLEAN:
-        node.kind_ = "boolean";
+        node.kind_ = NodeKind::BOOLEAN;
         return node;
     case LUA_TSTRING:
-        node.kind_ = "string";
+        node.kind_ = NodeKind::STRING;
         return node;
     case LUA_TNUMBER:
-        node.kind_ = lua_tonumber(state, valueIndex) == lua_tointeger(state, valueIndex) ? "integer"
-                                                                                         : "number";
+        node.kind_ = lua_tonumber(state, valueIndex) == lua_tointeger(state, valueIndex)
+                         ? NodeKind::INTEGER
+                         : NodeKind::NUMBER;
         return node;
     case LUA_TTABLE:
         break;
@@ -148,7 +184,7 @@ std::optional<ApiNode> readNode(
     }
 
     if (auto it = usertypes.find(path); it != usertypes.end()) {
-        node.kind_ = "usertype";
+        node.kind_ = NodeKind::USERTYPE;
         node.usertypeMembers_ = it->second(state);
         std::erase_if(node.usertypeMembers_, [](const std::string &member) {
             return member.starts_with("__");
@@ -162,7 +198,7 @@ std::optional<ApiNode> readNode(
     }
 
     for (const std::string &key : stringKeys(state, valueIndex)) {
-        if (key == "__name") {
+        if (key == kUsertypeNameKey) {
             throw std::runtime_error{"Lua usertype has no metadata recorder: " + path};
         }
     }
@@ -177,7 +213,7 @@ std::optional<ApiNode> readNode(
     }
     const int absoluteIndex = lua_absindex(state, valueIndex);
     for (const std::string &key : stringKeys(state, absoluteIndex)) {
-        if (path.empty() && key == "_G") {
+        if (path.empty() && key == kGlobalTableKey) {
             continue;
         }
         lua_getfield(state, absoluteIndex, key.c_str());
@@ -191,14 +227,14 @@ std::optional<ApiNode> readNode(
     if (node.members_.empty()) {
         return std::nullopt;
     }
-    node.kind_ = "table";
+    node.kind_ = NodeKind::TABLE;
     return node;
 }
 
 void writeNode(std::ostream &out, const ApiNode &node, int indent) {
     const std::string padding(static_cast<std::size_t>(indent), ' ');
-    out << "{\n" << padding << "  \"kind\": " << jsonString(node.kind_);
-    if (node.kind_ == "table") {
+    out << "{\n" << padding << "  \"kind\": " << jsonString(nodeKindName(node.kind_));
+    if (node.kind_ == NodeKind::TABLE) {
         out << ",\n" << padding << "  \"members\": {";
         bool first = true;
         for (const auto &[name, member] : node.members_) {
@@ -207,7 +243,7 @@ void writeNode(std::ostream &out, const ApiNode &node, int indent) {
             first = false;
         }
         out << (first ? "" : "\n" + padding + "  ") << "}";
-    } else if (node.kind_ == "enum") {
+    } else if (node.kind_ == NodeKind::ENUM) {
         out << ",\n" << padding << "  \"members\": {";
         bool first = true;
         for (const auto &[name, value] : node.enumMembers_) {
@@ -215,7 +251,7 @@ void writeNode(std::ostream &out, const ApiNode &node, int indent) {
             first = false;
         }
         out << "\n" << padding << "  }";
-    } else if (node.kind_ == "usertype") {
+    } else if (node.kind_ == NodeKind::USERTYPE) {
         out << ",\n" << padding << "  \"members\": [";
         for (std::size_t i = 0; i < node.usertypeMembers_.size(); ++i) {
             out << (i == 0 ? "" : ", ") << jsonString(node.usertypeMembers_[i]);
@@ -238,7 +274,7 @@ void capturePaths(
     }
     const int absoluteIndex = lua_absindex(state, tableIndex);
     for (const std::string &key : stringKeys(state, absoluteIndex)) {
-        if (path.empty() && key == "_G") {
+        if (path.empty() && key == kGlobalTableKey) {
             continue;
         }
         const std::string memberPath = childPath(path, key);

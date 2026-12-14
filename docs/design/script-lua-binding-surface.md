@@ -259,8 +259,10 @@ binder or prefab `*_lua.hpp` must be included and named by `IRLuaApiDump`.
 ## Creation definitions
 
 A creation that registers through `IREngine::registerLuaBindings` can use the
-same hook without changing its executable. Run that executable with
-`IR_LUA_API_DUMP` set, retain an engine-only dump as the baseline, and generate
+same hook without changing its executable. `IR_LUA_API_DUMP` must be an absolute
+path because engine initialization changes the working directory before the
+dump hook runs. Run that executable with the variable set, retain an engine-only
+dump as the baseline, and generate
 only the creation's additions into its own LuaLS library directory:
 
 ```bash

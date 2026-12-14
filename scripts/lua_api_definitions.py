@@ -18,6 +18,10 @@ import sys
 from pathlib import Path
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+CPP_NON_CODE = re.compile(
+    r'//[^\n]*|/\*.*?\*/|R"\(.*?\)"|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+    re.DOTALL,
+)
 
 
 def load_dump(path: Path) -> dict:
@@ -65,10 +69,6 @@ def lua_key(parent: str, name: str) -> str:
     return f"{parent}[{json.dumps(name)}]" if parent else f"_G[{json.dumps(name)}]"
 
 
-def annotation_name(path: str) -> str:
-    return path if all(IDENTIFIER.fullmatch(part) for part in path.split(".")) else path
-
-
 def emit_node(node: dict, expression: str, type_name: str, lines: list[str]) -> None:
     kind = node["kind"]
     if kind == "function":
@@ -81,7 +81,7 @@ def emit_node(node: dict, expression: str, type_name: str, lines: list[str]) -> 
         lines.extend((f"---@type {kind}", f"{expression} = nil"))
         return
     if kind == "enum":
-        lines.append(f"---@enum {annotation_name(type_name)}")
+        lines.append(f"---@enum {type_name}")
         lines.append(f"{expression} = {{")
         for name, value in sorted(node.get("members", {}).items()):
             key = name if IDENTIFIER.fullmatch(name) else f"[{json.dumps(name)}]"
@@ -90,7 +90,7 @@ def emit_node(node: dict, expression: str, type_name: str, lines: list[str]) -> 
         return
     if kind == "usertype":
         members = sorted(set(node.get("members", [])))
-        lines.append(f"---@class {annotation_name(type_name)}")
+        lines.append(f"---@class {type_name}")
         for member in members:
             if member == "new":
                 continue
@@ -100,7 +100,7 @@ def emit_node(node: dict, expression: str, type_name: str, lines: list[str]) -> 
         if "new" in members:
             lines.extend(
                 (
-                    f"---@return {annotation_name(type_name)}",
+                    f"---@return {type_name}",
                     f"function {expression}.new(...) end",
                 )
             )
@@ -174,13 +174,17 @@ def check_outputs(expected: dict[str, str], output_directory: Path) -> list[str]
 def write_outputs(expected: dict[str, str], output_directory: Path) -> None:
     output_directory.mkdir(parents=True, exist_ok=True)
     for path in output_directory.glob("*.lua"):
-        if path.name not in expected:
+        content = path.read_text(encoding="utf-8")
+        generated = content.startswith("---@meta")
+        if path.name in expected and not generated:
+            raise ValueError(f"refusing to overwrite non-generated Lua file: {path}")
+        if path.name not in expected and generated:
             path.unlink()
     for name, content in expected.items():
         (output_directory / name).write_text(content, encoding="utf-8")
 
 
-def binder_inventory(repo_root: Path) -> tuple[set[str], set[str]]:
+def binder_inventory(repo_root: Path) -> tuple[set[str], set[str], str]:
     script_root = repo_root / "engine/script"
     functions: set[str] = set()
     pattern = re.compile(
@@ -188,26 +192,35 @@ def binder_inventory(repo_root: Path) -> tuple[set[str], set[str]]:
         r"\(\s*(?:(?:IRScript::)?LuaScript\s*&)?",
         re.MULTILINE,
     )
+    call_sources = []
     for path in sorted((*script_root.rglob("*.hpp"), *script_root.rglob("*.cpp"))):
-        functions.update(
-            match
-            for match in pattern.findall(path.read_text(encoding="utf-8"))
-            if match
-        )
+        text = path.read_text(encoding="utf-8")
+        definitions = []
+        for match in pattern.finditer(text):
+            delimiter = re.search(r"[;{]", text[match.end() :])
+            if delimiter is None or delimiter.group() != "{":
+                continue
+            functions.add(match.group(1))
+            definitions.append(match.span())
+        if path.name == "lua_script.cpp":
+            for start, end in reversed(definitions):
+                text = text[:start] + " " * (end - start) + text[end:]
+            call_sources.append(text)
     headers = {
         path.relative_to(repo_root).as_posix()
         for path in (repo_root / "engine/prefabs").rglob("*_lua.hpp")
     }
-    return functions, headers
+    return functions, headers, "\n".join(call_sources)
 
 
 def missing_binders(repo_root: Path, dump_source: Path) -> list[str]:
     source = dump_source.read_text(encoding="utf-8")
-    functions, headers = binder_inventory(repo_root)
+    functions, headers, script_calls = binder_inventory(repo_root)
+    call_source = CPP_NON_CODE.sub("", f"{source}\n{script_calls}")
     missing = [
-        f"binder function not named by dump target: {name}"
+        f"binder function not called by dump target: {name}"
         for name in sorted(functions)
-        if name not in source
+        if re.search(rf"\b{re.escape(name)}\s*\(", call_source) is None
     ]
     missing.extend(
         f"binding header not included by dump target: {header}"

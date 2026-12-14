@@ -66,25 +66,7 @@
 #include <irreden/voxel/components/component_voxel_set_lua.hpp>
 #include <irreden/voxel/components/component_voxel_squash_stretch_lua.hpp>
 
-#include <string_view>
-
 namespace {
-
-// The ratchet checks names rather than one-line signatures, so split function
-// declarations and public wrappers cannot silently disappear from this tool.
-constexpr std::string_view kBinderInventory = R"(
-bindActionFunctions bindAudioApi bindButtonStatusesEnum bindCanvasDraw bindCatalog
-bindCollisionEvents bindCommandFunctions bindCommandNameEnum bindConcurrencyEnum
-bindCreateEntityBatchFunction bindCursorPosition bindDebugOverlay bindEntityEvents
-bindEntityHierarchy bindFileDialog bindFileDrops bindFiles bindFog bindIRTimeEvents bindInputEnums
-bindKeyMouseButtonEnum bindLayout bindLuaCanvasDraw bindLuaCatalog bindLuaCommands
-bindLuaDrivenEcs bindLuaDrivenSystems bindLuaFileDialog bindLuaFiles bindLuaFog bindLuaInput
-bindLuaInputEnums bindLuaSave bindLuaScene bindLuaSettings bindLuaText bindLuaType bindLuaUndo
-bindLuaViewport bindModifierFramework bindScene bindSettings
-bindPersistenceApi bindPrefabApi bindRegisterPipelineAndSystemId bindRenderGlue bindSimApi
-bindSpatialApi bindSyntheticInput bindSystemNameEnum bindText bindUndo bindViewport bindWidgets
-bindWorldSnapshotApi
-)";
 
 void registerPrefabBindings(IRScript::LuaScript &script) {
     using namespace IRComponents;
@@ -158,7 +140,6 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
 }
 
 void registerEngineBindings(IRScript::LuaScript &script) {
-    IR_ASSERT(!kBinderInventory.empty(), "Lua binder inventory must not be empty");
     IRScript::registerStandardBindings(script);
     script.bindLuaDrivenEcs();
     script.bindLuaCommands();
@@ -171,6 +152,7 @@ void registerEngineBindings(IRScript::LuaScript &script) {
     script.bindLuaFiles();
     script.bindLuaFileDialog();
     script.bindLuaCatalog(std::filesystem::current_path());
+    script.bindLuaSave(std::filesystem::temp_directory_path() / "irreden-lua-api-dump");
     script.bindLuaInput();
     registerPrefabBindings(script);
 }

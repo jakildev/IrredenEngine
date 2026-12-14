@@ -108,6 +108,23 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0)
 
+    def test_generate_preserves_hand_written_lua(self):
+        dump_path = self.write_json("dump.json", self.sample_dump())
+        out = self.root / "defs"
+        out.mkdir()
+        hand_written = out / "main.lua"
+        hand_written.write_text("return {}\n", encoding="utf-8")
+        stale_generated = out / "stale.lua"
+        stale_generated.write_text("---@meta\n\nstale = {}\n", encoding="utf-8")
+
+        result = subprocess.run(
+            [sys.executable, GENERATOR, dump_path, "--out", out], check=False
+        )
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(hand_written.read_text(encoding="utf-8"), "return {}\n")
+        self.assertFalse(stale_generated.exists())
+
     def test_check_fails_after_binding_is_added(self):
         original = self.sample_dump()
         changed = self.sample_dump()
@@ -188,6 +205,32 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
 
+    def test_check_rejects_flat_diagnostics_globals(self):
+        dump_path = self.write_json("dump.json", dump({}))
+        out = self.root / "defs"
+        out.mkdir()
+        luarc = self.write_json(
+            "luarc.json",
+            {
+                "workspace.library": [out.as_posix()],
+                "diagnostics.globals": ["IRAudio"],
+            },
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                GENERATOR,
+                dump_path,
+                "--out",
+                out,
+                "--check",
+                "--luarc",
+                luarc,
+            ],
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+
     def test_invalid_schema_is_rejected(self):
         path = self.write_json("dump.json", {"schema": 9, "globals": {}})
         result = subprocess.run(
@@ -196,21 +239,24 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
 
-    def test_binder_ratchet_reports_unnamed_function_and_header(self):
+    def test_binder_ratchet_requires_exact_function_call_and_header(self):
         repo = self.root / "repo"
         include = repo / "engine/script/include/irreden/script"
         prefabs = repo / "engine/prefabs/irreden/test/components"
         include.mkdir(parents=True)
         prefabs.mkdir(parents=True)
         (include / "bind.hpp").write_text(
-            "inline void bindSplit(\n    LuaScript &script\n) {}\n", encoding="utf-8"
+            "inline void bindFile(\n    LuaScript &script\n) {}\n", encoding="utf-8"
         )
         header = prefabs / "component_probe_lua.hpp"
         header.write_text("probe", encoding="utf-8")
         source = repo / "dump.cpp"
-        source.write_text("bindOther", encoding="utf-8")
+        source.write_text(
+            'constexpr auto inventory = "bindFile()";\nvoid run() { bindFiles(); }\n',
+            encoding="utf-8",
+        )
         missing = self.generator.missing_binders(repo, source)
-        self.assertTrue(any("bindSplit" in item for item in missing))
+        self.assertTrue(any("bindFile" in item for item in missing))
         self.assertTrue(any("component_probe_lua.hpp" in item for item in missing))
 
     def test_real_dump_target_covers_binder_inventory(self):
