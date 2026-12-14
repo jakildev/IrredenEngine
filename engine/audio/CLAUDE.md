@@ -31,10 +31,10 @@ functions:
 
 ## AudioManager owns
 
-- **`MidiIn`** — one `RtMidiIn` per simultaneously-open input port, each
-  with its own callback-to-main-thread SPSC ring. `tick()` drains every port's
-  ring into a `MidiInputFrameBuffer` (cleared and refilled each frame) that
-  keeps both a merged all-ports per-channel view and a per-port view.
+- **`MidiIn`** — one `RtMidiIn` per simultaneously-open input port with a
+  callback-to-main-thread SPSC ring. `tick()` drains every port into a
+  `MidiInputFrameBuffer` (cleared and refilled each frame), keeping merged
+  all-ports per-channel and per-port views.
 - **`MidiOut`** — one `RtMidiOut` per open output port; fire-and-forget send
   to the default (first-opened) port, or to a specific port by index, under
   one mutex it shares with the `MidiClock` thread.
@@ -94,8 +94,10 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
 
 ## MIDI model
 
-- `C_MidiMessage` carries status, channel and data bytes; its helpers expose note, velocity and CC values. **`MidiChannel`** is the map key. Merged queries omit the port; port-scoped
-  queries disambiguate same-channel traffic. Open calls return session-local
+- `C_MidiMessage` carries status, channel and data bytes; its helpers expose note,
+  velocity and CC values.
+- **`MidiChannel`** is the map key. Merged queries omit the port; port-scoped queries
+  disambiguate same-channel traffic. Open calls return session-local
   logical handles used by targeted sends and queries; open-port lists return
   only live handles. Handles are never recycled during an `AudioManager`
   lifetime. Hand-off restore matches direction, exact name, and same-name
