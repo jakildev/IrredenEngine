@@ -1,9 +1,11 @@
 # engine/prefabs/
 
 Header-only components, systems, commands, and entity builders grouped by
-domain under `engine/prefabs/irreden/`. Everything here is compiled by whoever
-includes it — there is no prefab .cpp. Keep headers lean; heavy logic belongs
-in `engine/<module>/src/`.
+domain under `engine/prefabs/irreden/`. There is no prefab .cpp: a header
+compiles in every translation unit that includes it — creations, the
+composition layer, and some kernel and service sources the layering baseline
+still lists ([`engine/CLAUDE.md`](../CLAUDE.md) §"Module include discipline"
+bars new ones). Keep headers lean; heavy logic belongs in `engine/<module>/src/`.
 
 ## Hard rules (read before editing)
 

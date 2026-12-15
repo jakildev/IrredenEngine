@@ -157,3 +157,10 @@ the cleanup pass is self-guided. The marker names the phase, never an issue
 number (comments carry none; see `.claude/rules/comments.md`). The epic
 number goes in the surface's `## Deprecated` entry in the module's
 `CLAUDE.md`.
+
+A forwarding header — the old path of a moved header, kept for a
+deprecation window — holds the two markers and one `#include` of the new
+path, and **no include guard**: the conventional guard is the moved file's
+own macro, so defining it would make the forwarded include expand to
+nothing. The layering design's § "Forwarding headers"
+([`module-layering.md`](../design/module-layering.md)) has the template.
