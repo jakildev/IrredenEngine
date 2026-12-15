@@ -31,6 +31,7 @@ on:
     workflows:
       - Auto re-review on push to approved PR
       - Comment Refs
+      - Creation Size
       - Cpp Portability
       - Dependency Pins
       - Duplicate Functions

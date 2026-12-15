@@ -1,0 +1,28 @@
+{
+  "files": {
+    "creations/demos/canvas_stress/main.cpp": 4225,
+    "creations/demos/fog_demo/main.cpp": 5688,
+    "creations/demos/lua_widgets/gui_test.cpp": 1439,
+    "creations/demos/perf_grid/main.cpp": 1946,
+    "creations/demos/shape_debug/glitch_subject_fixture.hpp": 1394,
+    "creations/demos/shape_debug/main.cpp": 8122,
+    "creations/editors/font_maker/main.cpp": 1026,
+    "creations/editors/font_maker/systems/system_font_maker.hpp": 1005,
+    "creations/editors/voxel_editor/entity_scene.hpp": 1225,
+    "creations/editors/voxel_editor/lua_session_bindings.hpp": 1123,
+    "creations/editors/voxel_editor/main.cpp": 12949,
+    "creations/editors/voxel_editor/session_builder.hpp": 3008,
+    "creations/editors/voxel_editor/sessions.hpp": 4032,
+    "creations/launcher/main_lua.cpp": 1268
+  },
+  "directories": {
+    "creations/demos/canvas_stress": 4467,
+    "creations/demos/fog_demo": 6036,
+    "creations/demos/lua_widgets": 1625,
+    "creations/demos/perf_grid": 2219,
+    "creations/demos/shape_debug": 11899,
+    "creations/editors/font_maker": 3864,
+    "creations/editors/voxel_editor": 34501,
+    "creations/launcher": 1268
+  }
+}

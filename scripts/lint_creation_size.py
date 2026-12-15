@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Ratchet tracked creation C++ source toward a 1,000-line file cap."""
+
+import argparse
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import ratchet_against
+
+REPO = Path(__file__).resolve().parents[1]
+BASELINE = Path(__file__).resolve().with_name("lint_creation_size_baseline.json")
+FILE_CAP = 1_000
+WARN_BAND = 10
+SOURCE_SUFFIXES = {".cpp", ".hpp"}
+
+
+def singular(kind):
+    return "file" if kind == "files" else "directory"
+
+
+def tracked_files(repo=None):
+    repo = REPO if repo is None else repo
+    result = subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "-z", "--", "creations"],
+        capture_output=True,
+        check=True,
+    )
+    return [path.decode() for path in result.stdout.split(b"\0") if path]
+
+
+def creation_root(rel):
+    parts = Path(rel).parts
+    depth = 2 if len(parts) >= 2 and parts[1] == "launcher" else 3
+    return "/".join(parts[:depth])
+
+
+def count_lines(data):
+    return sum(1 for _ in io.StringIO(data.decode(errors="replace")))
+
+
+def source_paths(paths):
+    return sorted(
+        rel
+        for rel in paths
+        if Path(rel).suffix in SOURCE_SUFFIXES and len(Path(rel).parts) >= 2
+    )
+
+
+def counts_from_blobs(files, blobs):
+    files_out = {rel: count_lines(blobs[oid]) for rel, oid in files.items()}
+    directories = {}
+    for rel, lines in files_out.items():
+        root = creation_root(rel)
+        directories[root] = directories.get(root, 0) + lines
+    return {"files": files_out, "directories": directories}
+
+
+def scan_tree(repo=None):
+    repo = REPO if repo is None else repo
+    files = {}
+    directories = {}
+    for rel in source_paths(tracked_files(repo)):
+        path = repo / rel
+        if not path.is_file() or path.is_symlink():
+            continue
+        lines = count_lines(path.read_bytes())
+        files[rel] = lines
+        root = creation_root(rel)
+        directories[root] = directories.get(root, 0) + lines
+    return {"files": files, "directories": directories}
+
+
+def load_baseline(path=None):
+    path = BASELINE if path is None else path
+    if not path.is_file():
+        return {"files": {}, "directories": {}}
+    data = json.loads(path.read_text())
+    return {kind: data.get(kind, {}) for kind in ("files", "directories")}
+
+
+def budgets(counts, baseline):
+    file_budgets = {
+        rel: baseline["files"].get(rel, FILE_CAP) for rel in counts["files"]
+    }
+    active_roots = {creation_root(rel) for rel in baseline["files"]}
+    directory_budgets = {
+        root: baseline["directories"][root]
+        for root in active_roots
+        if root in counts["directories"] and root in baseline["directories"]
+    }
+    return {"files": file_budgets, "directories": directory_budgets}
+
+
+def baseline_errors(baseline):
+    errors = []
+    for rel in baseline["files"]:
+        root = creation_root(rel)
+        if root not in baseline["directories"]:
+            errors.append(f"baseline file {rel} has no directory total for {root}")
+    return errors
+
+
+def scan_ref(repo, ref):
+    all_files = ratchet_against.ref_files(repo, ref)
+    selected_paths = set(source_paths(all_files))
+    selected = {
+        rel: oid
+        for rel, oid in all_files.items()
+        if rel in selected_paths
+    }
+    blobs = ratchet_against.read_blobs(repo, selected.values())
+    counts = counts_from_blobs(selected, blobs)
+    text = ratchet_against.ref_text(
+        repo, ref, BASELINE.relative_to(REPO).as_posix()
+    )
+    baseline = (
+        {"files": {}, "directories": {}}
+        if text is None
+        else json.loads(text)
+    )
+    return counts, budgets(counts, baseline), baseline
+
+
+def write_baseline(counts, prior, path=None):
+    path = BASELINE if path is None else path
+    baseline_exists = path.is_file()
+    oversized = {
+        rel: lines for rel, lines in counts["files"].items() if lines > FILE_CAP
+    }
+    raised = []
+    for rel, lines in oversized.items():
+        prior_budget = prior["files"].get(rel, FILE_CAP)
+        if baseline_exists and lines > prior_budget:
+            raised.append(("file", rel, prior_budget, lines))
+    roots = sorted({creation_root(rel) for rel in oversized})
+    directory_totals = {root: counts["directories"][root] for root in roots}
+    for root, lines in directory_totals.items():
+        if root in prior["directories"] and lines > prior["directories"][root]:
+            raised.append(("directory", root, prior["directories"][root], lines))
+    if raised:
+        for kind, name, before, after in raised:
+            print(
+                f"refused to raise {kind} baseline: {name}: {before} -> {after}",
+                file=sys.stderr,
+            )
+        return 1
+    path.write_text(
+        json.dumps(
+            {"files": dict(sorted(oversized.items())), "directories": directory_totals},
+            indent=2,
+        )
+        + "\n"
+    )
+    print(
+        f"baseline updated: {len(oversized)} oversized file(s), "
+        f"{len(directory_totals)} guarded creation directorie(s)"
+    )
+    return 0
+
+
+def report_flat(counts, current_budgets):
+    offenders = []
+    for kind in ("files", "directories"):
+        for name, budget in current_budgets[kind].items():
+            actual = counts[kind][name]
+            if actual > budget:
+                offenders.append((kind, name, actual, budget))
+    for kind, name, actual, budget in offenders:
+        print(f"{singular(kind)} {name}: {actual} lines, budget {budget}")
+    if offenders:
+        print(
+            "creation size ratchet failed; trim the source or hand-edit the "
+            "baseline for reviewer-visible approval",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        f"ok: {len(counts['files'])} creation source file(s), "
+        f"{len(current_budgets['directories'])} guarded creation directorie(s)"
+    )
+    return 0
+
+
+def report_against(ref, counts, current_budgets, baseline, repo=None):
+    repo = REPO if repo is None else repo
+    try:
+        base_counts, base_budgets, base_baseline = scan_ref(repo, ref)
+    except ratchet_against.RefError as error:
+        print(f"cannot measure {ref}: {error}", file=sys.stderr)
+        return 2
+
+    raised = False
+    for kind in ("files", "directories"):
+        for name, value in sorted(baseline[kind].items()):
+            prior = base_baseline.get(kind, {}).get(name)
+            comparison = FILE_CAP if kind == "files" and prior is None else prior
+            if comparison is None or value > comparison:
+                raised = True
+                before = "(none)" if prior is None and kind == "directories" else comparison
+                print(f"::notice file={BASELINE.relative_to(REPO)}::baseline raised: "
+                      f"{singular(kind)} {name}: {before} -> {value}")
+
+    introduced = []
+    inherited = []
+    for kind in ("files", "directories"):
+        head = {
+            name: (counts[kind][name], budget)
+            for name, budget in current_budgets[kind].items()
+        }
+        base = {
+            name: (base_counts[kind][name], budget)
+            for name, budget in base_budgets[kind].items()
+            if name in base_counts[kind]
+        }
+        new, old = ratchet_against.split(head, base)
+        introduced.extend((kind, name) for name in new)
+        inherited.extend((kind, name) for name in old)
+
+    blocking = []
+    for kind, name in introduced:
+        actual = counts[kind][name]
+        budget = current_budgets[kind][name]
+        excess = actual - budget
+        warnable = kind == "directories" or name in baseline["files"]
+        annotation = "warning" if warnable and excess <= WARN_BAND else "error"
+        print(
+            f"::{annotation} file={name}::{singular(kind)} {name}: {actual} lines, "
+            f"budget {budget} (+{excess})"
+        )
+        if not warnable or excess > WARN_BAND:
+            blocking.append((kind, name))
+    for heading, entries in (("introduced", introduced), ("inherited", inherited)):
+        if entries:
+            print(f"{heading}:")
+            for kind, name in entries:
+                print(
+                    f"{singular(kind)} {name}: {counts[kind][name]} lines, "
+                    f"budget {current_budgets[kind][name]}"
+                )
+    if not introduced and not inherited:
+        suffix = "; baseline raise(s) printed above" if raised else ""
+        print(f"ok against {ref}: no creation source exceeds its budget{suffix}")
+    return 1 if blocking else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--against", metavar="REF")
+    parser.add_argument("--update-baseline", action="store_true")
+    args = parser.parse_args(argv)
+    if args.against and args.update_baseline:
+        parser.error("--against does not combine with --update-baseline")
+    counts = scan_tree()
+    baseline = load_baseline()
+    if args.update_baseline:
+        return write_baseline(counts, baseline)
+    errors = baseline_errors(baseline)
+    if errors:
+        for error in errors:
+            print(error, file=sys.stderr)
+        return 1
+    current_budgets = budgets(counts, baseline)
+    if args.against:
+        return report_against(args.against, counts, current_budgets, baseline)
+    return report_flat(counts, current_budgets)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
