@@ -1136,9 +1136,20 @@ class ExpectedExitPass(unittest.TestCase):
                                "expected_exit": 2, "expect_output": self.DIAGNOSTIC,
                                "warmup": None})
 
+    def test_parse_accepts_the_bounds_of_the_matchable_exit_ranges(self):
+        for code in (1, 128, 193, 255):
+            with self.subTest(code=code):
+                (run,) = _parse_extra_runs(
+                    {"extra_runs": [{**self.ENTRY, "expected_exit": code}]})
+                self.assertEqual(run["expected_exit"], code)
+
     def test_parse_rejects_bad_expected_exit_entries(self):
         bad = [
             {"expected_exit": 0},
+            {"expected_exit": -2},
+            {"expected_exit": 129},
+            {"expected_exit": 192},
+            {"expected_exit": 256},
             {"expected_exit": True},
             {"expected_exit": "2"},
             {"expect_output": ""},
@@ -1186,7 +1197,7 @@ class ExpectedExitPass(unittest.TestCase):
         self.assertIn("output lacks", row["reason"])
 
     def test_a_signal_is_not_an_exit(self):
-        self._conflict_manifest(expected_exit=134)
+        self._conflict_manifest()
         tally, _, _ = self._run([
             (0, HostClosedRetry.CLEAN_OUT, BLACK),
             (1, f"{self.DIAGNOSTIC}\n"

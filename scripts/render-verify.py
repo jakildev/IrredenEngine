@@ -892,10 +892,11 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
         have a matching per-pass ``structural`` entry — enforced by the
         same ``_validate_structural_only`` the top-level block runs.
 
-    An *expected-failure* pass replaces ``shots`` with ``expected_exit`` (a
-    nonzero exit status) and ``expect_output`` (a substring the run must
-    print): it proves the target rejects its ``demo_args``, captures nothing
-    and blesses nothing, and takes none of the capture fields above.
+    An *expected-failure* pass replaces ``shots`` with ``expected_exit`` (an
+    exit status ``_is_matchable_exit`` admits) and ``expect_output`` (a
+    substring the run must print): it proves the target rejects its
+    ``demo_args``, captures nothing and blesses nothing, and takes none of
+    the capture fields above.
 
     A manifest with no ``extra_runs`` behaves exactly as before.
     """
@@ -956,12 +957,23 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
 EXPECTED_EXIT_FIELDS = {"name", "demo_args", "expected_exit", "expect_output", "warmup"}
 
 
+def _is_matchable_exit(code: int) -> bool:
+    """True for a status ``_expected_exit_row`` can observe.
+
+    A shell exit status is 0-255, and ir-run decodes 129-192 as a signal
+    death (``128 + N``), so only 1-128 and 193-255 reach ``signal=none``.
+    """
+    return 1 <= code <= 128 or 193 <= code <= 255
+
+
 def _parse_expected_exit_run(name: str, demo_args: list[str],
                              entry: dict[str, Any]) -> dict[str, Any]:
     expected = entry["expected_exit"]
-    if not isinstance(expected, int) or isinstance(expected, bool) or expected == 0:
+    if not isinstance(expected, int) or isinstance(expected, bool) \
+            or not _is_matchable_exit(expected):
         raise SystemExit(
-            f"extra run '{name}': 'expected_exit' must be a nonzero integer"
+            f"extra run '{name}': 'expected_exit' must be an exit status ir-run "
+            f"reports with signal=none (1-128 or 193-255)"
         )
     expect_output = entry.get("expect_output")
     if not isinstance(expect_output, str) or not expect_output:
