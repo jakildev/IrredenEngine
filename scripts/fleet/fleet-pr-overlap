@@ -14,9 +14,11 @@ a trial-merge conflict with a competitor that lacks `fleet:approved`. The
 closing issues come from the self PR's body, or from `--body-file` when no
 open PR is this branch's yet. The park rule is transitive over the opening
 snapshot: a competitor parked behind an issue whose every open closing PR is
-itself sequenced lands after this branch too, and its row names the chain
-(`(Parked-until: #<issue> -> #<PR> -> #<self issue>)`). A park cycle that
-never reaches a self issue grades by trial merge.
+itself sequenced, or whose `Blocked by:` field reaches a gated issue, lands
+after this branch too. Its row names the chain (`(Parked-until: #<issue> ->
+#<PR> -> #<self issue>)` or `(Parked-until: #<issue> -> blocked by #<self
+issue>)`). A dependency cycle that never reaches a self issue grades by trial
+merge.
 
 Exit: 0 clean, 1 overlap or sequenced (informational), 3 block (do not publish),
 2 the tool could not grade (usage, environment, or verdict inputs that moved).
@@ -37,6 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+from fleet_blocked_by import blocker_ref_records  # noqa: E402
 from fleet_branch_match import (  # noqa: E402
     body_would_close_refs,
     parked_until_issue_numbers,
@@ -55,7 +58,7 @@ TOTAL_COUNT_QUERY = (
     "query($owner:String!,$name:String!){repository(owner:$owner,name:$name)"
     "{pullRequests(states:OPEN){totalCount}}}"
 )
-ISSUE_FIELDS = "number,state,labels"
+ISSUE_FIELDS = "number,state,labels,body"
 MASTER_RED_LABEL = "fleet:master-red"
 APPROVED_LABEL = "fleet:approved"
 OID_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -194,41 +197,61 @@ class Gh:
             raise OverlapError(f"totalCount probe returned an unexpected shape: {probe}") from exc
         return rows, total
 
-    def issue_state(self, number):
-        """(state, master-red) of one issue in this repository."""
+    def issue_record(self, number):
         issue = self.call(
             "issue", "view", str(number), "--repo", self.slug, "--json", ISSUE_FIELDS,
         )
         try:
             state = issue["state"]
             labels = {str(label["name"]) for label in issue["labels"]}
+            body = str(issue["body"] or "")
             well_formed = int(issue["number"]) == number and state in ("OPEN", "CLOSED")
         except (KeyError, TypeError, ValueError):
             well_formed = False
         if not well_formed:
             raise OverlapError(f"issue #{number} read returned an unexpected record: {issue!r}")
-        return state, MASTER_RED_LABEL in labels
+        return {
+            "state": state,
+            "master_red": MASTER_RED_LABEL in labels,
+            "blocked_by": frozenset(same_repo_issue_blockers(body, self.slug, number)),
+        }
 
 
-def read_issue_states(gh, numbers):
-    return {number: gh.issue_state(number) for number in sorted(numbers)}
+def read_issue_records(gh, numbers):
+    return {number: gh.issue_record(number) for number in sorted(numbers)}
+
+
+def read_issue_graph(gh, roots):
+    records = {}
+    pending = set(roots)
+    while pending:
+        number = min(pending)
+        pending.remove(number)
+        record = gh.issue_record(number)
+        records[number] = record
+        pending.update(record["blocked_by"] - records.keys())
+    return records
 
 
 def live_master_red(issue_states):
     return {
-        number for number, (state, master_red) in issue_states.items()
-        if state == "OPEN" and master_red
+        number for number, record in issue_states.items()
+        if record["state"] == "OPEN" and record["master_red"]
     }
 
 
 def issue_delta(before, after):
     delta = []
     for number in sorted(before):
-        (old_state, old_red), (new_state, new_red) = before[number], after[number]
-        if old_state != new_state:
-            delta.append(f"issue #{number} state changed ({old_state} → {new_state})")
-        if old_red != new_red:
+        old, new = before[number], after[number]
+        if old["state"] != new["state"]:
+            delta.append(
+                f"issue #{number} state changed ({old['state']} → {new['state']})"
+            )
+        if old["master_red"] != new["master_red"]:
             delta.append(f"issue #{number} {MASTER_RED_LABEL} changed")
+        if old["blocked_by"] != new["blocked_by"]:
+            delta.append(f"issue #{number} Blocked by references changed")
     return delta
 
 
@@ -336,13 +359,30 @@ def same_repo_closing_issues(body, slug):
     }
 
 
-def sequenced_chains(competitors, self_issues, slug):
+def same_repo_issue_blockers(body, slug, own_number):
+    return {
+        int(number)
+        for repo, number, requires_merge in blocker_ref_records(body, slug, own_number)
+        if repo == slug and not requires_merge
+    }
+
+
+def parked_issue_numbers(competitors, slug):
+    numbers = set()
+    for row in competitors:
+        inputs = verdict_inputs(row, slug)
+        if inputs["awaiting_infra"]:
+            numbers.update(inputs["parked_until"])
+    return numbers
+
+
+def sequenced_chains(competitors, self_issues, slug, issue_records):
     """Map each competitor parked behind this branch to the chain that proves it.
 
-    An issue gates on this branch when this branch closes it, or when every open
-    competitor closing it is itself sequenced. A parked competitor waiting on a
-    gated issue is sequenced. Each round adds at least one competitor or stops,
-    so a park cycle that never reaches a self issue terminates ungated.
+    An issue gates on this branch when this branch closes it, declares a gated
+    issue in its Blocked by field, or every open competitor closing it is itself
+    sequenced. A parked competitor waiting on a gated issue is sequenced. Each
+    round adds a gate or competitor or stops, so dependency cycles terminate.
     """
     if not self_issues:
         return {}
@@ -356,18 +396,28 @@ def sequenced_chains(competitors, self_issues, slug):
     gates = {issue: f"#{issue}" for issue in self_issues}
     chains = {}
     while True:
+        changed = False
+        for issue, record in issue_records.items():
+            blockers = record["blocked_by"] & gates.keys()
+            if issue not in gates and blockers:
+                blocker = min(blockers)
+                gates[issue] = f"#{issue} -> blocked by {gates[blocker]}"
+                changed = True
         added = {
             number: ", ".join(gates[issue] for issue in sorted(waits & gates.keys()))
             for number, waits in parked.items()
             if number not in chains and waits & gates.keys()
         }
-        if not added:
-            return chains
-        chains.update(added)
+        if added:
+            chains.update(added)
+            changed = True
         for issue, numbers in closers.items():
             if issue not in gates and numbers <= chains.keys():
                 closer = min(numbers)
                 gates[issue] = f"#{issue} -> #{closer} -> {chains[closer]}"
+                changed = True
+        if not changed:
+            return chains
 
 
 def resolve_self(snapshot, args):
@@ -676,7 +726,11 @@ def grade(args):
         self_issues = frozenset(same_repo_closing_issues(drafted_body, slug))
     else:
         self_issues = frozenset()
-    opening_issues = read_issue_states(gh, self_issues)
+    candidates = sorted(
+        (row for row in opening.values() if row is not self_row), key=lambda row: row["number"]
+    )
+    issue_roots = self_issues | parked_issue_numbers(candidates, slug) if self_issues else set()
+    opening_issues = read_issue_graph(gh, issue_roots)
     master_red = live_master_red(opening_issues)
     base = args.base or (self_inputs["base"] if self_inputs else default)
 
@@ -696,10 +750,7 @@ def grade(args):
     own = set(git("diff", "--name-only", f"{base_tip}...{head_oid}").splitlines())
     reference = carried_base(base_tip, head_oid)
 
-    candidates = sorted(
-        (row for row in opening.values() if row is not self_row), key=lambda row: row["number"]
-    )
-    chains = sequenced_chains(candidates, self_issues, slug)
+    chains = sequenced_chains(candidates, self_issues, slug, opening_issues)
     paths_by_number = {}
     fetched = set()
     branch_tips = {default: default_tip, base: base_tip}
@@ -759,7 +810,7 @@ def grade(args):
         opening, closing, slug, self_row["number"] if self_row else None, bool(master_red),
         bool(self_issues),
     )
-    delta += issue_delta(opening_issues, read_issue_states(gh, opening_issues))
+    delta += issue_delta(opening_issues, read_issue_records(gh, opening_issues))
     if delta:
         raise OverlapError("verdict inputs moved during the run: " + ", ".join(delta))
 
