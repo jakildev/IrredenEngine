@@ -29,6 +29,12 @@
           "args": [
             "--response-stress"
           ]
+        },
+        {
+          "name": "Scale stress",
+          "args": [
+            "--scale-stress"
+          ]
         }
       ]
     }

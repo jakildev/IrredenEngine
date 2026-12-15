@@ -100,6 +100,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   Resolves z, x, y, each axis stopping exactly on the nearest face; an
   upward contact slower than `restSpeed_` rests, so rest needs
   `g·dt < restSpeed_`. `contactTolUlps_` (8) only classifies contacts.
+- Both collision scans count one dispatch's work in `rows_` and `pairs_`
+  (read with `getSystemParams`; the response sums per-worker slots in
+  `endTick`). `scripts/perf/collider_controls.py` reads them.
 - `PERIODIC_IDLE` — advances per-entity `C_PeriodicIdle` timer.
 - `PERIODIC_IDLE_POSITION_OFFSET` — upserts the resolved bob value as a
   vec3 ADD modifier on the entity's `C_Modifiers` each tick via

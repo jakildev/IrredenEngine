@@ -36,6 +36,7 @@ from verify_common import platform_launch_argv  # noqa: E402
 
 TARGETS = {
     "IRPerfGrid": "perf_grid", "IRCanvasStress": "canvas_stress", "IRShapeDebug": "shape_debug",
+    "IRCollisionOverlapDemo": "collision_overlap_demo",
 }
 # The pose and the per-axis overflow loss are read from the profile report's
 # run witness, which every build type writes; the log is not a witness, since
