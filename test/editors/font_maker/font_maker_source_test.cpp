@@ -1,10 +1,11 @@
+#include "../../../engine/process_spawn.hpp"
+
 #include <gtest/gtest.h>
 
 #include <font_maker/font_source.hpp>
 #include <irreden/render/trixel_font.hpp>
 
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -294,10 +295,14 @@ TEST_F(FontMakerSource, SavedHeadersCompile) {
         "static_assert(IRRender::getSmallGlyph('7') != &IRRender::kSmallGlyph_Question);\n"
         "int main() { return 0; }\n"
     );
-    const std::string command = std::string("\"") + IR_TEST_CXX_COMPILER +
-                                "\" -std=c++20 -fsyntax-only -I\"" + m_dir.string() + "\" \"" +
-                                probe.string() + "\"";
-    EXPECT_EQ(std::system(command.c_str()), 0) << command;
+    IREngine::detail::SpawnChildRequest request;
+    request.argv_ =
+        {IR_TEST_CXX_COMPILER, "-std=c++20", "-fsyntax-only", "-I", m_dir.string(), probe.string()};
+    request.pipeOutput_ = true;
+    auto compiler = IREngine::detail::spawnChild(request);
+    ASSERT_TRUE(compiler.started()) << compiler.error_;
+    const std::string output = IREngine::detail::readChildOutput(compiler);
+    EXPECT_EQ(IREngine::detail::waitChild(compiler), 0) << output;
 }
 
 } // namespace

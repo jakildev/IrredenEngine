@@ -531,6 +531,19 @@ target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
 )
 
+# A MinGW Debug image can exceed the Windows loader limit before test discovery.
+# Keep symbols beside the executable so GDB can still find them.
+if(MINGW AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_custom_command(TARGET IrredenEngineTest POST_BUILD
+        COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug
+                "$<TARGET_FILE:IrredenEngineTest>" "$<TARGET_FILE:IrredenEngineTest>.debug"
+        COMMAND "${CMAKE_OBJCOPY}" --strip-debug
+                "--add-gnu-debuglink=$<TARGET_FILE:IrredenEngineTest>.debug"
+                "$<TARGET_FILE:IrredenEngineTest>"
+        VERBATIM
+    )
+endif()
+
 # Ensure runtime DLL dependencies are available for test discovery/execution.
 irreden_stage_runtime_dlls(IrredenEngineTest)
 
