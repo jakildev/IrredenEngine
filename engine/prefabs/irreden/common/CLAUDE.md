@@ -17,6 +17,7 @@ that exists under another prefab domain (engine-module headers are fine);
 - `components/component_persistent.hpp` forwards to
   `engine/entity/include/irreden/entity/components/component_persistent.hpp`
   during the module-layering migration (epic #5698).
+- `components/component_position_2d_iso.hpp`, `component_size_triangles.hpp`, and `component_name.hpp` forward to `engine/render/include/irreden/render/components/` during the module-layering migration (epic #5698).
 
 ## SQT transform pair + propagation
 
