@@ -77,7 +77,8 @@
 #   - a new cross-domain prefab include under prefabs common/ → exit 1, names
 #     file and include; a raised baselined count or a stale entry → exit 1; a
 #     lowered count, a same-domain include, or a render path that exists only
-#     under engine/render/include → exit 0; an empty scope → exit 1
+#     under engine/render/include → exit 0; an empty scope or a duplicate
+#     baseline path → exit 1
 #   - a missing PROJECT_ROOT                        → exit 1 (usage guard)
 #   - a tracked test .cpp absent from the          → exit 1, names the path
 #     IrredenEngineTest list                          (a commented-out entry reads as absent)
@@ -726,6 +727,20 @@ common_stale_rc=$?
 assert_eq "1" "$common_stale_rc" "a baseline entry whose file no longer offends exits 1"
 assert_contains "$common_stale_out" "stale baseline entry" "stale failure says stale"
 assert_contains "$common_stale_out" "baselined.hpp" "stale failure names the entry"
+
+# A second entry for one path would overwrite the first entry's count while
+# both still pass the stale-entry pass, so the allowance changes silently.
+COMMON_DUPLICATE="$TMPROOT/common-duplicate-entry"
+make_fixture "$COMMON_DUPLICATE"
+echo 'engine/prefabs/irreden/common/baselined.hpp 5' \
+    >> "$COMMON_DUPLICATE/cmake/common_cross_domain_include_baseline.txt"
+common_duplicate_out=$(run_checker "$COMMON_DUPLICATE")
+common_duplicate_rc=$?
+assert_eq "1" "$common_duplicate_rc" "a duplicate baseline path makes the checker exit 1"
+assert_contains "$common_duplicate_out" "duplicate baseline entry" \
+    "duplicate-entry failure says duplicate"
+assert_contains "$common_duplicate_out" "common/baselined.hpp" \
+    "duplicate-entry failure names the path"
 
 COMMON_EMPTY="$TMPROOT/common-empty-scope"
 make_fixture "$COMMON_EMPTY"

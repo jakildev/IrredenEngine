@@ -60,8 +60,17 @@ foreach(line IN LISTS baseline_lines)
             "(expected '<path> <count>')."
         )
     endif()
-    list(APPEND baseline_paths "${CMAKE_MATCH_1}")
-    set("baseline_count_${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")
+    set(baseline_path "${CMAKE_MATCH_1}")
+    set(baseline_count "${CMAKE_MATCH_2}")
+    list(FIND baseline_paths "${baseline_path}" duplicate_index)
+    if(NOT duplicate_index EQUAL -1)
+        message(FATAL_ERROR
+            "Common cross-domain include check: duplicate baseline entry for "
+            "'${baseline_path}'. Keep exactly one '<path> <count>' line per file."
+        )
+    endif()
+    list(APPEND baseline_paths "${baseline_path}")
+    set("baseline_count_${baseline_path}" "${baseline_count}")
 endforeach()
 list(LENGTH baseline_paths baseline_entry_count)
 
