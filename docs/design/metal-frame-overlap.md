@@ -119,6 +119,54 @@ The pick-age row covers all profiled INPUT ticks, including warmup; the frame
 latency rows exclude their first quarter. Stale picks remain counted once per
 INPUT tick.
 
+## Frame timing observation boundaries
+
+All input-latency timestamps use the steady clock. A Metal frame's predictor
+clock starts in `MetalRenderDevice::prepareCpuFrame`, before the main-loop
+clock and before `prepareInput` may wait. The sequence then begins the main
+loop and its `InputLatencyAccumulator` frame, runs `prepareInput`, polls
+events, records that poll, updates, and enters `World::render`. Rendering opens
+the latency record, acquires the drawable in `beginFrame`, records its wait,
+encodes the frame, and enters `present`. `present` samples the CPU interval
+before joining the preceding submission, then commits the current submission.
+The profile interval instead begins in `World::gameLoop` and ends at that
+submission, after the join. Thus both an input wait and that join can remain in
+a profile interval.
+
+Four quantities must remain distinct. `presented_drawable_wait_ms` is the
+duration of one presented frame's drawable acquisition. `frame_cpu_work_ms`
+is the elapsed `frame_start_to_submit_ms` less that same frame's acquisition;
+it excludes the acquisition but is not on-CPU work. On-CPU work has no report
+row. The policy's predictor input is its own EMA-smoothed CPU interval and
+submit-to-completion estimate; no report row equals it. Its hysteresis acts on
+those frame-by-frame smoothed estimates, so a run-average ratio cannot identify
+the mode transitions.
+
+`recordRender` owns a record for each RENDER frame, and `recordDrawableWait`
+attaches a wait only to the last opened record. An OFFSCREEN frame or a null
+drawable has no acquisition sample, not a zero-valued one. The pending
+completion ring holds eight entries. `addCompletion` drops older pending
+records, and ignores an unmatched or invalid completion; either case leaves no
+latency sample rather than fabricating zero. Report rows discard the first
+quarter of recorded frames as warmup. The predictor has no corresponding
+warmup window: its first usable sample seeds the EMA.
+
+The device reports `FrameEndEvent::GPU_COMPLETE` on both backends. For Metal,
+`reportFrameEnd` maps `GPUEndTime()` from the host clock to the steady clock
+with a bracketed host/steady offset; half that bracket is the reported mapping
+error. `PRESENTED` exists as an enum value, but no device emits it. Therefore
+the `input_to_present` and `submit_to_present` row names end at GPU completion,
+not measured display presentation.
+
+The drawable-wait subtraction was a rejected experiment, not an estimator
+change: see the [drawable-wait record](../perf/metal-frame-overlap/drawable-wait/README.md),
+the [architect direction](https://github.com/jakildev/IrredenEngine/pull/5859#issuecomment-7663729008),
+and [#5734](https://github.com/jakildev/IrredenEngine/issues/5734). The
+presented-window latency gate remains unresolved in
+[#5860](https://github.com/jakildev/IrredenEngine/issues/5860). This leaves the
+one-executing-submission bound, backend-specific admission, CPU-bound fallback,
+and measurement-only `metal_cpu_bound_overlap` unchanged.
+
 ## Resource ownership
 
 `MetalRuntimeState` has two submission resource sets: recording and submitted.
