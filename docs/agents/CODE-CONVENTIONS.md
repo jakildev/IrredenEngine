@@ -107,7 +107,7 @@ restates the constraint in the docstring's words.
   constants, in exact integer arithmetic, asserting the structural identity
   (`bias == kDepthEncodeShift`, not `bias == 8`); a shader-side constant is
   mirrored into the C++ constants header and asserted there
-  (`ir_render_types.hpp` is the precedent). A constant that gains a second
+  (`composite_depth.hpp` is the precedent). A constant that gains a second
   requirement later asserts it at the definition site.
 - Value crossing an untrusted boundary (Lua, deserialized file, network) →
   clamp or reject at the boundary; `IR_RELEASE` strips asserts. Adding an

@@ -213,7 +213,7 @@ def host_source(suffix, directory):
     adapter += "void metadataReset(){" + "=".join(names) + "=0;}\n"
     for method, name in zip(("Magnitude", "Priority", "Invalid"), names):
         adapter += f"uint metadata{method}(){{return {name};}}\n"
-    types = (ROOT / "engine/render/include/irreden/render/ir_render_types.hpp").read_text()
+    types = (ROOT / "engine/render/include/irreden/render/gpu_frame_data.hpp").read_text()
     header = extract_block(types, "struct SourceVoxelFaceHeader") + ";\n"
     system = (ROOT / "engine/prefabs/irreden/render/systems/system_voxel_to_trixel.hpp").read_text()
     reset = re.search(r"const SourceVoxelFaceHeader drawArgs\{\};\s*"

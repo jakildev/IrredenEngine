@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SLOT_HEADER = ROOT / "engine/render/include/irreden/render/ir_render_types.hpp"
+SLOT_HEADER = ROOT / "engine/render/include/irreden/render/gpu_binding_slots.hpp"
 SHADER_ROOT = ROOT / "engine/render/src/shaders"
 MANIFEST = Path(__file__).with_name("render_binding_slots.json")
 
