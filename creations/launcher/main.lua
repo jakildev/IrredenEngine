@@ -19,7 +19,7 @@ local assetsModule = require("assets")
 local WidgetList = require("widget_list")
 
 local SMALL = IRText.Size.SMALL
-local SETTINGS_STORE = "launcher"
+local SETTINGS_STORE = IRLauncher.scripted() and "launcher_scripted" or "launcher"
 local LOG_FILE = "save_files/launcher.log"
 local BASE_ROOT = settingsModule.BASE_ROOT
 local CATALOG_ROOT = IRLauncher.catalogRoot()

@@ -79,6 +79,27 @@ TEST(CatalogScanTest, FixtureTree) {
     EXPECT_FALSE(unsorted->error_.has_value());
 }
 
+#ifdef _WIN32
+TEST(CatalogScanTest, WindowsExecutableWalkHonorsDepthCaseAndFirstPath) {
+    const IRTest::MultiRootFixture fixture("ir_catalog_windows_depth");
+    const auto build = fixture.base() / "build";
+    writeText(build / "0/a/b/c/d/e/f/g/IRSameTarget.exe", "too deep");
+    writeText(build / "1/a/b/c/d/e/f/irsametarget.EXE", "winner");
+    writeText(build / "2/IRSameTarget.exe", "duplicate");
+    writeText(build / "0/IRSameTarget.exe.txt", "not executable");
+    if (fixture.symlinksAvailable()) {
+        std::filesystem::create_directory_symlink(build / "2", build / "0/linked");
+    }
+    const IRCatalog::CatalogService service(fixture.base());
+    const auto catalog = service.scan(".", "build");
+    ASSERT_EQ(catalog.creations_.size(), 1u);
+    const auto &targets = catalog.creations_.front().targets_;
+    ASSERT_EQ(targets.size(), 1u);
+    EXPECT_TRUE(targets.front().built_);
+    EXPECT_EQ(targets.front().exePath_, "build/1/a/b/c/d/e/f/irsametarget.EXE");
+}
+#endif
+
 TEST(CatalogScanTest, MtimeIsUnixSeconds) {
     const auto base = std::filesystem::temp_directory_path() / "ir_catalog_mtime_test";
     std::error_code error;

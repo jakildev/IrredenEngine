@@ -51,7 +51,8 @@ on PATH first, or an `ir-run` that knows `--result-file`.
   work to `IREntity.deferredCall`; a direct rebuild inside a tick would create
   entities mid-iteration.
 - **Scripted runs reset the settings store.** Any `--auto-screenshot` run
-  starts from an empty `save_files/launcher.irkv`, so saved favourites never
+  starts from an empty `save_files/launcher_scripted.irkv`. Interactive settings stay in
+  `save_files/launcher.irkv`, so saved favourites never
   move the rows a session clicks or the captured reference.
 - **The update exit code is 86** in both `main_lua.cpp` and `ir-launcher`.
 - **Every creation action re-selects its root first** (`app.confirmRoot`):
