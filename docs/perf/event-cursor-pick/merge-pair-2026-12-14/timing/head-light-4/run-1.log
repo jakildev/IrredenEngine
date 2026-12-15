@@ -1,0 +1,10 @@
+ir-run: running release tree <head-worktree>/build-release
+ir-run: display before wake: CoreGraphics online=1 awake=1 NSScreen=1
+ir-run: display wake requested: /usr/bin/caffeinate -d -u -w 93020 (pid 93055) holds PreventUserIdleDisplaySleep for the run
+ir-run: display ready after 0.1s: CoreGraphics online=1 awake=1 NSScreen=1
+ir-run: <user-home>/src/IrredenEngine/engine/tools/bin/ir-acquire benchmark -- <head-worktree>/build-release/creations/demos/shape_debug/IRShapeDebug --auto-profile 300 --yaw 0 --zoom 1 --sdf-voxel-scene off --config-preset configs/perf/sdf-off.lua --window-mode offscreen (timeout: 120s)
+ir-run: queued on the benchmark lock for 1s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+ir-run: benchmark lock granted after 2s; run clock started
+ir-run: IRShapeDebug exited cleanly after 7s
+ir-run: QUIET=guarded exe=IRShapeDebug
+ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0

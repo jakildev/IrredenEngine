@@ -1,0 +1,22 @@
+{
+  "parent": {
+    "commit": "69a990038e67b436f013ea77b079e691d33315e5",
+    "build_type": "Release",
+    "source_dir": "<parent-worktree>",
+    "binary_sha256": {
+      "IRShapeDebug": "888e213e61767f1f00bd3cbd67267b0c2d1f940103a726b1cedca54e7ec25c30",
+      "IRPerfGrid": "5958834ccedde8b2daa73102cc3427ed03536c95b3abd88f5da7975715afcf81",
+      "IRCanvasStress": "981eb82a6f8a3ce74fc7b5367aeed45dfb0edb3ec260fcdb5682e121520711a3"
+    }
+  },
+  "head": {
+    "commit": "75d9d3e2edb990c5ccc0655b34999275dd5d7d74",
+    "build_type": "Release",
+    "source_dir": "<head-worktree>",
+    "binary_sha256": {
+      "IRShapeDebug": "51b5cfac0bdd56fc9904d2af31bb7763853c0572bf0a295d8bb534d46cc44020",
+      "IRPerfGrid": "0b3626d61c709d7019dce393865901652c9a39e08b9ed5aa53430f7a04a04a0c",
+      "IRCanvasStress": "ab13ed9ce3ba888acbc4950d246fcfd25c27df936bdb04fa49636a6e43308fab"
+    }
+  }
+}

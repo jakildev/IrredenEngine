@@ -85,3 +85,11 @@ The rejected whole-frame prototype retained one 32-byte record per framebuffer p
 296,193,600 bytes. Five paired runs measured +0.290 ms input-to-present, +0.292 ms frame mean and
 +0.271 ms GPU span, exceeding the locked bounds. The selected compact re-query removes those
 steady per-pixel costs while preserving the GPU as the sole owner of pick semantics.
+
+The final implementation's [pinned merge-pair qualification](../perf/event-cursor-pick/merge-pair-2026-12-14/README.md)
+measures its still-cursor cost with Metal frame overlap at its default. Input-latency
+and million-scene frame/GPU regression gates pass without widening their bounds.
+The retained [functional qualification](../perf/event-cursor-pick/qualification-2026-12-13.txt)
+measured 8.383 ms from query request to dispatch with overlap enabled in one ShapeDebug
+sample; that sample is not a latency distribution. Detached canvases remain on the
+hitbox path described above.

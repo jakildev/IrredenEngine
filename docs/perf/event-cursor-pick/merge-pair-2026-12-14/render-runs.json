@@ -1,0 +1,96 @@
+[
+  {
+    "arm": "parent",
+    "target": "IRShapeDebug",
+    "commit": "69a990038e67b436f013ea77b079e691d33315e5",
+    "build_type": "Release",
+    "record": "render/parent-shape.json",
+    "checks": 190,
+    "kinds": {
+      "frame": 182,
+      "struct": 8
+    },
+    "nonzero_reference_rows": 36,
+    "terminal_exit_observed": true,
+    "exit_code": 0,
+    "capture_archive_enabled": false
+  },
+  {
+    "arm": "parent",
+    "target": "IRCanvasStress",
+    "commit": "69a990038e67b436f013ea77b079e691d33315e5",
+    "build_type": "Release",
+    "record": "render/parent-canvas.json",
+    "checks": 59,
+    "kinds": {
+      "frame": 36,
+      "struct": 23
+    },
+    "nonzero_reference_rows": 0,
+    "terminal_exit_observed": false,
+    "exit_code": null,
+    "capture_archive_enabled": false
+  },
+  {
+    "arm": "parent",
+    "target": "IRPerfGrid",
+    "commit": "69a990038e67b436f013ea77b079e691d33315e5",
+    "build_type": "Release",
+    "record": "render/parent-perf.json",
+    "checks": 63,
+    "kinds": {
+      "frame": 63
+    },
+    "nonzero_reference_rows": 0,
+    "terminal_exit_observed": true,
+    "exit_code": 0,
+    "capture_archive_enabled": true
+  },
+  {
+    "arm": "head",
+    "target": "IRShapeDebug",
+    "commit": "75d9d3e2edb990c5ccc0655b34999275dd5d7d74",
+    "build_type": "Release",
+    "record": "render/head-shape.json",
+    "checks": 190,
+    "kinds": {
+      "frame": 182,
+      "struct": 8
+    },
+    "nonzero_reference_rows": 36,
+    "terminal_exit_observed": true,
+    "exit_code": 0,
+    "capture_archive_enabled": false
+  },
+  {
+    "arm": "head",
+    "target": "IRCanvasStress",
+    "commit": "75d9d3e2edb990c5ccc0655b34999275dd5d7d74",
+    "build_type": "Release",
+    "record": "render/head-canvas.json",
+    "checks": 59,
+    "kinds": {
+      "frame": 36,
+      "struct": 23
+    },
+    "nonzero_reference_rows": 0,
+    "terminal_exit_observed": true,
+    "exit_code": 0,
+    "capture_archive_enabled": true
+  },
+  {
+    "arm": "head",
+    "target": "IRPerfGrid",
+    "commit": "75d9d3e2edb990c5ccc0655b34999275dd5d7d74",
+    "build_type": "Release",
+    "record": "render/head-perf.json",
+    "checks": 63,
+    "kinds": {
+      "frame": 63
+    },
+    "nonzero_reference_rows": 0,
+    "terminal_exit_observed": true,
+    "exit_code": 0,
+    "capture_archive_enabled": true
+  }
+]

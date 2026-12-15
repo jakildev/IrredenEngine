@@ -1,0 +1,2193 @@
+{
+  "build_type": "Release",
+  "commit": "69a990038e67b436f013ea77b079e691d33315e5",
+  "generated_at": "2026-12-14T07:13:03.922533+00:00",
+  "preset": "macos-debug",
+  "rows": [
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom2_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom1_odd_offset",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9905,
+        "max_delta": 53,
+        "psnr_db": 53.12
+      },
+      "shot": "zoom8_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_offset_3_5",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9906,
+        "max_delta": 53,
+        "psnr_db": 53.45
+      },
+      "shot": "zoom16_lod_fine_sphere",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_swap_zoom1_cube",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_swap_zoom2_cube",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_swap_zoom4_cone",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9912,
+        "max_delta": 53,
+        "psnr_db": 54.6
+      },
+      "shot": "lod_swap_zoom8_cone",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 6,
+        "psnr_db": 57.73
+      },
+      "shot": "lod_swap_zoom16_sphere",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_yaw270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_yaw45_inter_cardinal",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom8_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_pan16_yaw0_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_pan16_yaw90_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_pan16_yaw180_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "zoom4_pan16_yaw45_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "struct",
+      "metrics": {
+        "coverage": 1.0,
+        "fg_px": 1039880,
+        "hole_px": 0,
+        "hole_ratio": 0.0,
+        "image": "<parent-worktree>/build-release/creations/demos/shape_debug/save_files/screenshots/screenshot_000003.png",
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "silhouette_px": 1039880
+      },
+      "shot": "zoom4_origin:coverage",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "struct",
+      "metrics": {
+        "area": 3667000,
+        "components": 1,
+        "image": "<parent-worktree>/build-release/creations/demos/shape_debug/save_files/screenshots/screenshot_000007.png",
+        "largest_frac": 1.0,
+        "perimeter": 8000,
+        "perimeter_ratio": 17.453,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ]
+      },
+      "shot": "zoom16_lod_fine_sphere:silhouette",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "struct",
+      "metrics": {
+        "edge_px": 0,
+        "edge_total": 2356,
+        "edge_touch_frac": 0.0,
+        "fg_px": 111544,
+        "image": "<parent-worktree>/build-release/creations/demos/shape_debug/save_files/screenshots/screenshot_000001.png",
+        "occupancy": 0.3494,
+        "roi": [
+          700,
+          410,
+          760,
+          420
+        ],
+        "total_px": 319200
+      },
+      "shot": "zoom1_origin:clip",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9088,
+        "max_delta": 56,
+        "psnr_db": 47.52
+      },
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw0",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9994,
+        "max_delta": 9,
+        "psnr_db": 65.31
+      },
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw45",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9927,
+        "max_delta": 56,
+        "psnr_db": 58.36
+      },
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9998,
+        "max_delta": 9,
+        "psnr_db": 71.68
+      },
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_zoom2",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9088,
+        "max_delta": 57,
+        "psnr_db": 47.53
+      },
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw0",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw45",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9927,
+        "max_delta": 56,
+        "psnr_db": 58.36
+      },
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_zoom2",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9088,
+        "max_delta": 57,
+        "psnr_db": 47.53
+      },
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw0",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw45",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9927,
+        "max_delta": 56,
+        "psnr_db": 58.36
+      },
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_zoom2",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_scene:lod_scene_coarse",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_scene:lod_scene_medium_yaw45",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_scene:lod_scene_fine_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_scene:lod_scene_return_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_scene:lod_scene_coarse_yaw270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_scene:lod_scene_restored",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9985,
+        "max_delta": 48,
+        "psnr_db": 63.21
+      },
+      "shot": "moving_caster:moving_caster_0",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9978,
+        "max_delta": 48,
+        "psnr_db": 61.45
+      },
+      "shot": "moving_caster:moving_caster_1",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9977,
+        "max_delta": 48,
+        "psnr_db": 61.29
+      },
+      "shot": "moving_caster:moving_caster_2",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9977,
+        "max_delta": 48,
+        "psnr_db": 61.29
+      },
+      "shot": "moving_caster:moving_caster_3",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9978,
+        "max_delta": 48,
+        "psnr_db": 61.45
+      },
+      "shot": "moving_caster:moving_caster_4",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9985,
+        "max_delta": 48,
+        "psnr_db": 63.21
+      },
+      "shot": "moving_caster:moving_caster_5",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9978,
+        "max_delta": 48,
+        "psnr_db": 61.45
+      },
+      "shot": "moving_caster:moving_caster_6",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9977,
+        "max_delta": 48,
+        "psnr_db": 61.29
+      },
+      "shot": "moving_caster:moving_caster_7",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9977,
+        "max_delta": 48,
+        "psnr_db": 61.29
+      },
+      "shot": "moving_caster:moving_caster_8",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_000",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_001",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_002",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_003",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_004",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_005",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_006",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_007",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_008",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "lod_dense_swap:lod_dense_swap_z2",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9867,
+        "max_delta": 55,
+        "psnr_db": 54.78
+      },
+      "shot": "lod_dense_swap:lod_dense_swap_z8",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "viewport_portrait:portrait_world_z1",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "viewport_portrait:portrait_world_z1_world_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "struct",
+      "metrics": {
+        "edge_px": 0,
+        "edge_total": 2720,
+        "edge_touch_frac": 0.0,
+        "fg_px": 196608,
+        "image": "<parent-worktree>/build-release/creations/demos/shape_debug/save_files/screenshots/screenshot_000001.png",
+        "occupancy": 0.4255,
+        "roi": [
+          1604,
+          360,
+          640,
+          722
+        ],
+        "total_px": 462080
+      },
+      "shot": "viewport_portrait:portrait_world_z1:clip",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "struct",
+      "metrics": {
+        "edge_px": 0,
+        "edge_total": 2720,
+        "edge_touch_frac": 0.0,
+        "fg_px": 196608,
+        "image": "<parent-worktree>/build-release/creations/demos/shape_debug/save_files/screenshots/screenshot_000002.png",
+        "occupancy": 0.4255,
+        "roi": [
+          1604,
+          360,
+          640,
+          722
+        ],
+        "total_px": 462080
+      },
+      "shot": "viewport_portrait:portrait_world_z1_world_yaw90:clip",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "viewport_portrait_lod_swap:portrait_lod_swap_z1",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "prefab_flower:prefab_flower_z1",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "prefab_flower:prefab_flower_z4",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "prefab_flower:prefab_flower_z16",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.995,
+        "max_delta": 53,
+        "psnr_db": 60.44
+      },
+      "shot": "editor_parts_z4:prefab_editor_parts_z4",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9996,
+        "max_delta": 48,
+        "psnr_db": 71.68
+      },
+      "shot": "composite_proof:composite_proof_z1",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "composite_proof:composite_proof_z4",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "composite_proof:composite_proof_z16",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "text_sizes:text_size_sample",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "struct",
+      "metrics": {
+        "image": "<parent-worktree>/build-release/creations/demos/shape_debug/save_files/screenshots/screenshot_000001.png",
+        "large": {
+          "height": 24,
+          "rows": [
+            12,
+            35
+          ],
+          "x": [
+            28,
+            691
+          ]
+        },
+        "ratio": 0.6667,
+        "roi": [
+          0,
+          0,
+          1400,
+          100
+        ],
+        "small": {
+          "height": 16,
+          "rows": [
+            12,
+            27
+          ],
+          "x": [
+            764,
+            1259
+          ]
+        }
+      },
+      "shot": "text_sizes:text_size_sample:text-size-ratio",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "struct",
+      "metrics": {
+        "image": "<parent-worktree>/build-release/creations/demos/shape_debug/save_files/screenshots/screenshot_000001.png",
+        "max_halo_coverage": 0.0,
+        "min_stroke_coverage": 1.0,
+        "min_stroke_to_halo_ratio": 255.0,
+        "row_count": 560,
+        "set_row_counts": {
+          "large": 343,
+          "small": 217
+        }
+      },
+      "shot": "text_scale1_legibility:text_size_sample:text-stroke-contrast",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "native_text:native_text_sample",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "struct",
+      "metrics": {
+        "12": {
+          "expected_lit": 148,
+          "missing": 0,
+          "unexpected": 0
+        },
+        "24": {
+          "expected_lit": 562,
+          "missing": 0,
+          "unexpected": 0
+        },
+        "cover": {
+          "ink_inside_cover": 0,
+          "later_text_expected": 135,
+          "later_text_missing": 0,
+          "later_text_unexpected": 0
+        }
+      },
+      "shot": "native_text:native_text_sample:native-text-exact",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "native_text_fallback:native_text_fallback",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "voxel_text:voxel_text_sample",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "canvas_image:canvas_image_sample",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "framebuffer_image:framebuffer_image_sample",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "image_rotation:image_rotation_sample",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom2_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom1_odd_offset",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9905,
+        "max_delta": 53,
+        "psnr_db": 53.12
+      },
+      "shot": "glitch_standard_off:zoom8_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_offset_3_5",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9906,
+        "max_delta": 53,
+        "psnr_db": 53.45
+      },
+      "shot": "glitch_standard_off:zoom16_lod_fine_sphere",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:lod_swap_zoom1_cube",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:lod_swap_zoom2_cube",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:lod_swap_zoom4_cone",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9912,
+        "max_delta": 53,
+        "psnr_db": 54.6
+      },
+      "shot": "glitch_standard_off:lod_swap_zoom8_cone",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 6,
+        "psnr_db": 57.73
+      },
+      "shot": "glitch_standard_off:lod_swap_zoom16_sphere",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_yaw270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_yaw45_inter_cardinal",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom8_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_pan16_yaw0_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_pan16_yaw90_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_pan16_yaw180_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_standard_off:zoom4_pan16_yaw45_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_off:glitch_off",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_tear:glitch_tear",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_hold:glitch_hold",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_split:glitch_split",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_bars:glitch_bars",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_cells:glitch_cells",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_depth_tear:glitch_depth_tear",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_depth_hold:glitch_depth_hold",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_hold_divisor2:glitch_hold_divisor2",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom2_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom1_odd_offset",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9905,
+        "max_delta": 53,
+        "psnr_db": 53.12
+      },
+      "shot": "glitch_subject_standard_off:zoom8_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_offset_3_5",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9906,
+        "max_delta": 53,
+        "psnr_db": 53.45
+      },
+      "shot": "glitch_subject_standard_off:zoom16_lod_fine_sphere",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:lod_swap_zoom1_cube",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:lod_swap_zoom2_cube",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:lod_swap_zoom4_cone",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9912,
+        "max_delta": 53,
+        "psnr_db": 54.6
+      },
+      "shot": "glitch_subject_standard_off:lod_swap_zoom8_cone",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 6,
+        "psnr_db": 57.73
+      },
+      "shot": "glitch_subject_standard_off:lod_swap_zoom16_sphere",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_yaw270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_yaw45_inter_cardinal",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom8_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_pan16_yaw0_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_pan16_yaw90_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_pan16_yaw180_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_standard_off:zoom4_pan16_yaw45_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_off:glitch_subject_off",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_tear:glitch_subject_tear",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_hold:glitch_subject_hold",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_split:glitch_subject_split",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_echo:glitch_subject_echo",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_dissolve:glitch_subject_dissolve",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_depth:glitch_subject_depth",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_spill_far_off:glitch_subject_spill_far_off",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_spill_far_on:glitch_subject_spill_far_on",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_spill_near_off:glitch_subject_spill_near_off",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_spill_near_on:glitch_subject_spill_near_on",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_choreography:glitch_subject_choreo_tick_n",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_choreography:glitch_subject_choreo_tick_n1",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_off:glitch_subject_yaw22_off",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_tear:glitch_subject_yaw22_tear",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_hold:glitch_subject_yaw22_hold",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_split:glitch_subject_yaw22_split",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_echo:glitch_subject_yaw22_echo",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_dissolve:glitch_subject_yaw22_dissolve",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_depth:glitch_subject_yaw22_depth",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_spill_far_on:glitch_subject_yaw22_spill_far_on",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_spill_near_on:glitch_subject_yaw22_spill_near_on",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "glitch_subject_yaw22_all:glitch_subject_yaw22_all",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom1_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom2_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom1_odd_offset",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9905,
+        "max_delta": 53,
+        "psnr_db": 53.12
+      },
+      "shot": "post_effects_standard_off:zoom8_origin",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_offset_3_5",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9906,
+        "max_delta": 53,
+        "psnr_db": 53.45
+      },
+      "shot": "post_effects_standard_off:zoom16_lod_fine_sphere",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:lod_swap_zoom1_cube",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:lod_swap_zoom2_cube",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:lod_swap_zoom4_cone",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 99.9912,
+        "max_delta": 53,
+        "psnr_db": 54.6
+      },
+      "shot": "post_effects_standard_off:lod_swap_zoom8_cone",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 6,
+        "psnr_db": 57.73
+      },
+      "shot": "post_effects_standard_off:lod_swap_zoom16_sphere",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_yaw90",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_yaw270",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_yaw45_inter_cardinal",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom8_yaw180",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_pan16_yaw0_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_pan16_yaw90_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_pan16_yaw180_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_standard_off:zoom4_pan16_yaw45_pivot",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_off:post_effects_off",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_blur:post_effects_blur",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_bloom:post_effects_bloom",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_grade:post_effects_grade",
+      "verdict": "PASS"
+    },
+    {
+      "demo": "shape_debug",
+      "kind": "frame",
+      "metrics": {
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "shot": "post_effects_all:post_effects_all",
+      "verdict": "PASS"
+    }
+  ],
+  "version": 1
+}

@@ -1,0 +1,13 @@
+Command: python3 -m unittest discover -s scripts/tests -p 'test_render_verify*.py'
+Exit: 0
+
+....................................................................................................................................
+----------------------------------------------------------------------
+Ran 132 tests in 13.408s
+
+OK
+[render-verify] control already exists; keeping /var/folders/x3/4t0pjy8s0f71hs9jh6zy58qc0000gn/T/tmpuc93c278/state/render-verify-controls/macos-debug/9cb88cfc7f850eecd8a5e715397bf2e58d9bdab0.json
+  - fake:A: inherited
+[render-verify] control grade: PASS (1 inherited, 0 moved)
+[render-verify] wrote result record /var/folders/x3/4t0pjy8s0f71hs9jh6zy58qc0000gn/T/tmpl52114zm/result-0.json
+[render-verify] wrote result record /var/folders/x3/4t0pjy8s0f71hs9jh6zy58qc0000gn/T/tmpl52114zm/result-1.json

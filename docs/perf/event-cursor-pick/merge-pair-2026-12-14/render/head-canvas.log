@@ -1,0 +1,342 @@
+Command (absolute paths): python3 <head-worktree>/scripts/render-verify.py --target IRCanvasStress --no-build --build-dir <head-worktree>/build-release --capture-dir <evidence>/complete-captures/head --json-out <evidence>/head-canvas-complete.json
+Transcript resumes after the clean default capture; JSON covers the full run.
+[render-verify] warning: captured 12 shots, manifest expects 6; ignoring extras
+[render-verify] extra run 'modeswitch': --only modeswitch --no-auto-rotate --no-spin
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 12 --only modeswitch --no-auto-rotate --no-spin
+    (modeswitch) ir-run: running debug tree <head-worktree>/build-release
+    (modeswitch) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (modeswitch) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 12 --only modeswitch --no-auto-rotate --no-spin (timeout: 60s) (window mode: offscreen)
+    (modeswitch) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 16s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 31s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 46s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 61s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 76s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 91s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 106s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 121s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 136s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 151s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 166s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 181s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: queued on the gpu lock for 196s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (modeswitch) ir-run: gpu lock granted after 201s; run clock started
+    (modeswitch) ir-run: IRCanvasStress exited cleanly after 4s
+    (modeswitch) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'sharedparts': --only sharedparts --no-auto-rotate
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 30 --only sharedparts --no-auto-rotate
+    (sharedparts) ir-run: running debug tree <head-worktree>/build-release
+    (sharedparts) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (sharedparts) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 30 --only sharedparts --no-auto-rotate (timeout: 60s) (window mode: offscreen)
+    (sharedparts) ir-run: gpu lock granted after 0s; run clock started
+    (sharedparts) ir-run: IRCanvasStress exited cleanly after 3s
+    (sharedparts) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'detach': --only detach --no-auto-rotate --no-spin
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 30 --only detach --no-auto-rotate --no-spin
+    (detach) ir-run: running debug tree <head-worktree>/build-release
+    (detach) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (detach) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 30 --only detach --no-auto-rotate --no-spin (timeout: 60s) (window mode: offscreen)
+    (detach) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 16s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 31s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 46s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 61s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 76s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 91s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 106s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 121s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 136s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 151s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 166s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 181s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 196s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 211s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 226s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 241s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: queued on the gpu lock for 256s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (detach) ir-run: gpu lock granted after 259s; run clock started
+    (detach) ir-run: IRCanvasStress exited cleanly after 2s
+    (detach) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'compare': --only compare
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 120 --only compare
+    (compare) ir-run: running debug tree <head-worktree>/build-release
+    (compare) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (compare) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 120 --only compare (timeout: 60s) (window mode: offscreen)
+    (compare) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (compare) ir-run: gpu lock granted after 3s; run clock started
+    (compare) ir-run: IRCanvasStress exited cleanly after 11s
+    (compare) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'impulse': --only impulse --no-auto-rotate
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 6 --only impulse --no-auto-rotate
+    (impulse) ir-run: running debug tree <head-worktree>/build-release
+    (impulse) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (impulse) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 6 --only impulse --no-auto-rotate (timeout: 60s) (window mode: offscreen)
+    (impulse) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 16s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 31s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 46s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 61s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 76s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 91s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 106s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 121s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 136s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 151s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 166s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 181s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 196s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 211s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 226s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 241s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 256s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 271s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 286s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: queued on the gpu lock for 301s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (impulse) ir-run: gpu lock granted after 314s; run clock started
+    (impulse) ir-run: IRCanvasStress exited cleanly after 3s
+    (impulse) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'floor_selfshadow': --only floor --debug-overlay shadow
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 120 --only floor --debug-overlay shadow
+    (floor_selfshadow) ir-run: running debug tree <head-worktree>/build-release
+    (floor_selfshadow) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (floor_selfshadow) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 120 --only floor --debug-overlay shadow (timeout: 60s) (window mode: offscreen)
+    (floor_selfshadow) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (floor_selfshadow) ir-run: gpu lock granted after 4s; run clock started
+    (floor_selfshadow) ir-run: IRCanvasStress exited cleanly after 9s
+    (floor_selfshadow) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'shadow_overlay_floor': --only floor --no-auto-rotate --no-spin --debug-overlay shadow
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 120 --only floor --no-auto-rotate --no-spin --debug-overlay shadow
+    (shadow_overlay_floor) ir-run: running debug tree <head-worktree>/build-release
+    (shadow_overlay_floor) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (shadow_overlay_floor) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 120 --only floor --no-auto-rotate --no-spin --debug-overlay shadow (timeout: 60s) (window mode: offscreen)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 16s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 31s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 46s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 61s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 76s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 91s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 106s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 121s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 136s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 151s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 166s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 181s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 196s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 211s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 226s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 241s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 256s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 271s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 286s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 301s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: queued on the gpu lock for 316s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (shadow_overlay_floor) ir-run: gpu lock granted after 317s; run clock started
+    (shadow_overlay_floor) ir-run: IRCanvasStress exited cleanly after 9s
+    (shadow_overlay_floor) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'world_placed_cast': --only revox,floor --no-auto-rotate --no-spin --debug-overlay shadow
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 120 --only revox,floor --no-auto-rotate --no-spin --debug-overlay shadow
+    (world_placed_cast) ir-run: running debug tree <head-worktree>/build-release
+    (world_placed_cast) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (world_placed_cast) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 120 --only revox,floor --no-auto-rotate --no-spin --debug-overlay shadow (timeout: 60s) (window mode: offscreen)
+    (world_placed_cast) ir-run: gpu lock granted after 0s; run clock started
+    (world_placed_cast) ir-run: IRCanvasStress exited cleanly after 9s
+    (world_placed_cast) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'gridspin_shadow_palette': --only gridspin --frozen-pose 0.5235987756 --no-auto-rotate --no-ao --pivot-origin --zoom 4 --debug-overlay shadow --sweep-yaw 0.39269908 0.39269908 1
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 6 --only gridspin --frozen-pose 0.5235987756 --no-auto-rotate --no-ao --pivot-origin --zoom 4 --debug-overlay shadow --sweep-yaw 0.39269908 0.39269908 1
+    (gridspin_shadow_palette) ir-run: running debug tree <head-worktree>/build-release
+    (gridspin_shadow_palette) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (gridspin_shadow_palette) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 6 --only gridspin --frozen-pose 0.5235987756 --no-auto-rotate --no-ao --pivot-origin --zoom 4 --debug-overlay shadow --sweep-yaw 0.39269908 0.39269908 1 (timeout: 60s) (window mode: offscreen)
+    (gridspin_shadow_palette) ir-run: gpu lock granted after 0s; run clock started
+    (gridspin_shadow_palette) ir-run: IRCanvasStress exited cleanly after 2s
+    (gridspin_shadow_palette) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'grid_orbit_facing': --only orbit --focus-orbit 6 --no-spin --no-auto-rotate --pivot-origin --no-ao --debug-overlay normals --zoom 4 --subdivisions 2 --sweep-yaw 2.35619449 2.35619449 1
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 6 --only orbit --focus-orbit 6 --no-spin --no-auto-rotate --pivot-origin --no-ao --debug-overlay normals --zoom 4 --subdivisions 2 --sweep-yaw 2.35619449 2.35619449 1
+    (grid_orbit_facing) ir-run: running debug tree <head-worktree>/build-release
+    (grid_orbit_facing) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (grid_orbit_facing) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 6 --only orbit --focus-orbit 6 --no-spin --no-auto-rotate --pivot-origin --no-ao --debug-overlay normals --zoom 4 --subdivisions 2 --sweep-yaw 2.35619449 2.35619449 1 (timeout: 60s) (window mode: offscreen)
+    (grid_orbit_facing) ir-run: gpu lock granted after 0s; run clock started
+    (grid_orbit_facing) ir-run: IRCanvasStress exited cleanly after 2s
+    (grid_orbit_facing) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'grid_orbit_cardinals': --only orbit --focus-orbit 6 --no-spin --no-auto-rotate --pivot-origin --no-ao --debug-overlay normals --zoom 4 --subdivisions 2 --sweep-yaw 0 4.71238898 4
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 6 --only orbit --focus-orbit 6 --no-spin --no-auto-rotate --pivot-origin --no-ao --debug-overlay normals --zoom 4 --subdivisions 2 --sweep-yaw 0 4.71238898 4
+    (grid_orbit_cardinals) ir-run: running debug tree <head-worktree>/build-release
+    (grid_orbit_cardinals) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (grid_orbit_cardinals) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 6 --only orbit --focus-orbit 6 --no-spin --no-auto-rotate --pivot-origin --no-ao --debug-overlay normals --zoom 4 --subdivisions 2 --sweep-yaw 0 4.71238898 4 (timeout: 60s) (window mode: offscreen)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 16s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 31s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 46s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 61s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 76s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 91s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 106s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 121s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 136s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 151s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 166s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 181s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 196s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 211s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 226s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 241s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 256s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 271s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 286s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 301s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 316s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 331s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 346s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 361s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 376s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 391s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 406s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 421s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 436s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 451s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 466s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 481s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 496s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 511s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 526s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 541s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: queued on the gpu lock for 556s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_orbit_cardinals) ir-run: gpu lock granted after 567s; run clock started
+    (grid_orbit_cardinals) ir-run: IRCanvasStress exited cleanly after 4s
+    (grid_orbit_cardinals) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'grid_capacity_plate_normals': --only orbit --focus-orbit 6 --focus-exact-fit-plate --no-spin --no-auto-rotate --pivot-origin --no-ao --no-shadows --debug-overlay normals --zoom 8 --subdivisions 1 --sweep-yaw 0 4.71238898 4
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 6 --only orbit --focus-orbit 6 --focus-exact-fit-plate --no-spin --no-auto-rotate --pivot-origin --no-ao --no-shadows --debug-overlay normals --zoom 8 --subdivisions 1 --sweep-yaw 0 4.71238898 4
+    (grid_capacity_plate_normals) ir-run: running debug tree <head-worktree>/build-release
+    (grid_capacity_plate_normals) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (grid_capacity_plate_normals) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 6 --only orbit --focus-orbit 6 --focus-exact-fit-plate --no-spin --no-auto-rotate --pivot-origin --no-ao --no-shadows --debug-overlay normals --zoom 8 --subdivisions 1 --sweep-yaw 0 4.71238898 4 (timeout: 60s) (window mode: offscreen)
+    (grid_capacity_plate_normals) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (grid_capacity_plate_normals) ir-run: gpu lock granted after 1s; run clock started
+    (grid_capacity_plate_normals) ir-run: IRCanvasStress exited cleanly after 3s
+    (grid_capacity_plate_normals) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'grid_capacity_plate_beauty': --only orbit --focus-orbit 6 --focus-exact-fit-plate --no-spin --no-auto-rotate --pivot-origin --zoom 8 --subdivisions 1 --sweep-yaw 0 4.71238898 4
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 6 --only orbit --focus-orbit 6 --focus-exact-fit-plate --no-spin --no-auto-rotate --pivot-origin --zoom 8 --subdivisions 1 --sweep-yaw 0 4.71238898 4
+    (grid_capacity_plate_beauty) ir-run: running debug tree <head-worktree>/build-release
+    (grid_capacity_plate_beauty) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (grid_capacity_plate_beauty) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 6 --only orbit --focus-orbit 6 --focus-exact-fit-plate --no-spin --no-auto-rotate --pivot-origin --zoom 8 --subdivisions 1 --sweep-yaw 0 4.71238898 4 (timeout: 60s) (window mode: offscreen)
+    (grid_capacity_plate_beauty) ir-run: gpu lock granted after 0s; run clock started
+    (grid_capacity_plate_beauty) ir-run: IRCanvasStress exited cleanly after 4s
+    (grid_capacity_plate_beauty) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'cylinder_receiver': --only shadowbox,floor --probe-analytic-shape cylinder --pivot-origin --no-spin --no-auto-rotate --no-ao --subdivisions 1 --zoom 6 --sweep-yaw 0 5.49778714 8 --probe-overlapping-source
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 6 --only shadowbox,floor --probe-analytic-shape cylinder --pivot-origin --no-spin --no-auto-rotate --no-ao --subdivisions 1 --zoom 6 --sweep-yaw 0 5.49778714 8 --probe-overlapping-source
+    (cylinder_receiver) ir-run: running debug tree <head-worktree>/build-release
+    (cylinder_receiver) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (cylinder_receiver) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 6 --only shadowbox,floor --probe-analytic-shape cylinder --pivot-origin --no-spin --no-auto-rotate --no-ao --subdivisions 1 --zoom 6 --sweep-yaw 0 5.49778714 8 --probe-overlapping-source (timeout: 60s) (window mode: offscreen)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 16s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 31s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 46s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 61s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 76s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 91s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 106s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 121s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 136s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 151s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 166s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 181s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 196s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 211s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 226s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 241s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 256s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 271s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 286s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 301s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 316s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 331s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 346s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 361s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: queued on the gpu lock for 376s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver) ir-run: gpu lock granted after 390s; run clock started
+    (cylinder_receiver) ir-run: IRCanvasStress exited cleanly after 6s
+    (cylinder_receiver) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+[render-verify] extra run 'cylinder_receiver_pitched': --only shadowbox,floor --probe-analytic-shape cylinder --pivot-origin --no-spin --no-auto-rotate --no-ao --subdivisions 1 --zoom 6 --sweep-yaw 0 5.49778714 8 --probe-overlapping-source --analytic-shape-tilt .45
++ <head-worktree>/scripts/fleet/fleet-run --build-dir <head-worktree>/build-release --timeout 60 IRCanvasStress --auto-screenshot 6 --only shadowbox,floor --probe-analytic-shape cylinder --pivot-origin --no-spin --no-auto-rotate --no-ao --subdivisions 1 --zoom 6 --sweep-yaw 0 5.49778714 8 --probe-overlapping-source --analytic-shape-tilt .45
+    (cylinder_receiver_pitched) ir-run: running debug tree <head-worktree>/build-release
+    (cylinder_receiver_pitched) ir-run: display held by the outer run (caffeinate pid 62206): CoreGraphics online=1 awake=1 NSScreen=1
+    (cylinder_receiver_pitched) ir-run: <head-worktree>/engine/tools/bin/ir-acquire gpu -- <head-worktree>/build-release/creations/demos/canvas_stress/IRCanvasStress --auto-screenshot 6 --only shadowbox,floor --probe-analytic-shape cylinder --pivot-origin --no-spin --no-auto-rotate --no-ao --subdivisions 1 --zoom 6 --sweep-yaw 0 5.49778714 8 --probe-overlapping-source --analytic-shape-tilt .45 (timeout: 60s) (window mode: offscreen)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 1s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 16s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 31s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 46s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 61s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 76s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 91s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 106s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 121s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: queued on the gpu lock for 136s; the 60s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded)
+    (cylinder_receiver_pitched) ir-run: gpu lock granted after 149s; run clock started
+    (cylinder_receiver_pitched) ir-run: IRCanvasStress exited cleanly after 6s
+    (cylinder_receiver_pitched) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0
+
+shot                                     result     match%  max_d     psnr
+----------------------------------------------------------------------------
+so3_smooth_sweep                         PASS        100.0      0      inf
+so3_offsnap_disc                         PASS        100.0      0      inf
+so3_wide_parity                          PASS        100.0      0      inf
+so3_grid_cross                           PASS        100.0      0      inf
+so3_offsnap_wide                         PASS        100.0      0      inf
+revoxelize_solids                        PASS        100.0      0      inf
+modeswitch:modeswitch_grid               PASS        100.0      0      inf
+modeswitch:modeswitch_detached           PASS        100.0      0      inf
+modeswitch:modeswitch_revox              PASS        100.0      0      inf
+modeswitch:modeswitch_grid_return        PASS        100.0      0      inf
+modeswitch:modeswitch_grid:shadow-speckle PASS
+modeswitch:modeswitch_grid_return:shadow-speckle PASS
+sharedparts:sharedparts_spin_a           PASS        100.0      0      inf
+sharedparts:sharedparts_spin_b           PASS        100.0      0      inf
+sharedparts:sharedparts_yaw              PASS        100.0      0      inf
+detach:detach_hosted                     PASS        100.0      0      inf
+detach:detach_own_canvas                 PASS        100.0      0      inf
+detach:detach_grid                       PASS        100.0      0      inf
+detach:detach_grid:shadow-speckle        PASS
+compare:compare_yaw0                     PASS        100.0      0      inf
+compare:compare_yaw_q                    PASS        100.0      0      inf
+impulse:impulse_midspin                  PASS        100.0      0      inf
+impulse:impulse_settled                  PASS        100.0      0      inf
+impulse:impulse_midspin:shadow-speckle   PASS
+impulse:impulse_settled:shadow-speckle   PASS
+floor_selfshadow:floor_selfshadow_offwide:shadow PASS
+shadow_overlay_floor:shadow_overlay_floor:shadow PASS
+world_placed_cast:shadow_overlay_floor:shadow PASS
+gridspin_shadow_palette:gridspin_shadow_palette:shadow PASS
+grid_orbit_facing:grid_orbit_facing:normal-facing PASS
+grid_orbit_facing:grid_orbit_facing:orbit-geometry PASS
+grid_orbit_cardinals:grid_orbit_cardinal_0:orbit-geometry PASS
+grid_orbit_cardinals:grid_orbit_cardinal_90:orbit-geometry PASS
+grid_orbit_cardinals:grid_orbit_cardinal_180:orbit-geometry PASS
+grid_orbit_cardinals:grid_orbit_cardinal_270:orbit-geometry PASS
+grid_capacity_plate_normals:grid_capacity_plate_normals_0:grid-cell PASS
+grid_capacity_plate_normals:grid_capacity_plate_normals_90:grid-cell PASS
+grid_capacity_plate_normals:grid_capacity_plate_normals_180:grid-cell PASS
+grid_capacity_plate_normals:grid_capacity_plate_normals_270:grid-cell PASS
+grid_capacity_plate_beauty:grid_capacity_plate_beauty_0:grid-cell PASS
+grid_capacity_plate_beauty:grid_capacity_plate_beauty_90:grid-cell PASS
+grid_capacity_plate_beauty:grid_capacity_plate_beauty_180:grid-cell PASS
+grid_capacity_plate_beauty:grid_capacity_plate_beauty_270:grid-cell PASS
+cylinder_receiver:cylinder_receiver_000  PASS        100.0      0      inf
+cylinder_receiver:cylinder_receiver_045  PASS        100.0      0      inf
+cylinder_receiver:cylinder_receiver_090  PASS        100.0      0      inf
+cylinder_receiver:cylinder_receiver_135  PASS        100.0      0      inf
+cylinder_receiver:cylinder_receiver_180  PASS        100.0      0      inf
+cylinder_receiver:cylinder_receiver_225  PASS        100.0      0      inf
+cylinder_receiver:cylinder_receiver_270  PASS        100.0      0      inf
+cylinder_receiver:cylinder_receiver_315  PASS        100.0      0      inf
+cylinder_receiver_pitched:cylinder_receiver_pitched_000 PASS        100.0      0      inf
+cylinder_receiver_pitched:cylinder_receiver_pitched_045 PASS        100.0      0      inf
+cylinder_receiver_pitched:cylinder_receiver_pitched_090 PASS        100.0      0      inf
+cylinder_receiver_pitched:cylinder_receiver_pitched_135 PASS        100.0      0      inf
+cylinder_receiver_pitched:cylinder_receiver_pitched_180 PASS        100.0      0      inf
+cylinder_receiver_pitched:cylinder_receiver_pitched_225 PASS        100.0      0      inf
+cylinder_receiver_pitched:cylinder_receiver_pitched_270 PASS        100.0      0      inf
+cylinder_receiver_pitched:cylinder_receiver_pitched_315 PASS        100.0      0      inf
+
+[render-verify] all 59 checks PASS
+[render-verify] wrote result record <evidence>/head-canvas-complete.json
+
+Exit: 0

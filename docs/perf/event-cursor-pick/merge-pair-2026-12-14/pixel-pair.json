@@ -1,0 +1,3672 @@
+{
+  "parent_commit": "69a990038e67b436f013ea77b079e691d33315e5",
+  "head_commit": "75d9d3e2edb990c5ccc0655b34999275dd5d7d74",
+  "rows": [
+    {
+      "demo": "shape_debug",
+      "shot": "zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "464643b4b61d1c63dc78247a561b3222c1767c2980f33fdf78580f0875391ea7",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom2_origin",
+      "kind": "frame",
+      "reference_sha256": "fb3f0a7a8251ae0eda0e0e6cdc7de77c88f8f841110c0fd64ac713050d0946bf",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_origin",
+      "kind": "frame",
+      "reference_sha256": "e81db2203c3203f91c41331d072645c9b54ab36947d3cf1aa5ab973227b843f3",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom1_odd_offset",
+      "kind": "frame",
+      "reference_sha256": "8527fa5150c4c49f69441a898aa57c64098c8c6e43abf410bb7e87d4afc017a8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom8_origin",
+      "kind": "frame",
+      "reference_sha256": "56e8841b9824951df13b1ecffecbb02a48925950d0e35d2d53fd819bcb87b622",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "229230ec2d0cfcf91c3492f81e60fc34e246abe8842ed4f216cb8ca7a321361e",
+      "reference_metrics": {
+        "match_pct": 99.9905,
+        "max_delta": 53,
+        "psnr_db": 53.12
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_offset_3_5",
+      "kind": "frame",
+      "reference_sha256": "5cd8aa87af9efaa35a502eb71a1e0cf2c8f319a55fe4a9b2b935d84bd6e49913",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom16_lod_fine_sphere",
+      "kind": "frame",
+      "reference_sha256": "a1e844ac8a280746f0670e84b81476606c3938f2642a6ccca93dd19926cbe42e",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "ad58f3f20454fcbd33d49581821f7016f0915131a3f7506746dc565c7902703a",
+      "reference_metrics": {
+        "match_pct": 99.9906,
+        "max_delta": 53,
+        "psnr_db": 53.45
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_swap_zoom1_cube",
+      "kind": "frame",
+      "reference_sha256": "ac187428c89f2e3fa83c4bdbce1fd537a157352eb47018ba6d89147f43eda828",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_swap_zoom2_cube",
+      "kind": "frame",
+      "reference_sha256": "5691e27ef5cac945986d9b3595af7908ad078bd9f252b3f5de9bb303b2cb4001",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_swap_zoom4_cone",
+      "kind": "frame",
+      "reference_sha256": "80d65cb75f57e6c67602331d7beac4ed82dd579e7b4c78aee7a8472728b9cc74",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_swap_zoom8_cone",
+      "kind": "frame",
+      "reference_sha256": "44ed6228fb3099f1d3b83007d930451ed2287b21b6742d688d11727578e7d1e0",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "20880924300a42bf4bb9425d09878e47c2c74bf09c952f93b1fabc5fd08ad85c",
+      "reference_metrics": {
+        "match_pct": 99.9912,
+        "max_delta": 53,
+        "psnr_db": 54.6
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_swap_zoom16_sphere",
+      "kind": "frame",
+      "reference_sha256": "5afa8541ecd25e5437a494ae8c61106d3421d9744e1cbbd0d2dc2e4b245d84b7",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "899a867a4d0e7ae32c62a3d745493fa3e6babe089c2621ed75f1063da5a292b9",
+      "reference_metrics": {
+        "match_pct": 100.0,
+        "max_delta": 6,
+        "psnr_db": 57.73
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_yaw90",
+      "kind": "frame",
+      "reference_sha256": "d5223ec3ae5ce1e1c7a4782653bb51c0c9c2864d0506475483ae4a50f60854ec",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_yaw180",
+      "kind": "frame",
+      "reference_sha256": "b7e4fd86848fa0d6960a68065b84154b44b1e53f56c7c5eea4c67050ddc75bee",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_yaw270",
+      "kind": "frame",
+      "reference_sha256": "7dc81a2d0b80f3b07cb53f882ea95afa3ea96ceb4a8180dfee11bfa9f22ee13a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_yaw45_inter_cardinal",
+      "kind": "frame",
+      "reference_sha256": "4a2693dd71526a364064efd12676009586eadde8530297cd1f49575267734138",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom8_yaw180",
+      "kind": "frame",
+      "reference_sha256": "61ee9456f56571c349eba80565b37deb67deafed651ef33b8da2c78e57b59776",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_pan16_yaw0_pivot",
+      "kind": "frame",
+      "reference_sha256": "c1c50ecd48298b047f44dd90ceda729e744875a2ab3af5059847bffc582882c8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_pan16_yaw90_pivot",
+      "kind": "frame",
+      "reference_sha256": "0d964a5746fb6a6036d91c200a7ce07eda3a6e6e16d3f7cb809fbda8f2ea33f8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_pan16_yaw180_pivot",
+      "kind": "frame",
+      "reference_sha256": "ffaf9b1da16135d63c3293c1efd35929a8676bb5dfc59fb12eb681588d5fab39",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_pan16_yaw45_pivot",
+      "kind": "frame",
+      "reference_sha256": "a10313ad506eb7c49d1ef130cd601fe96ef92afe6f3befcff76fdd0e45177586",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom4_origin:coverage",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "coverage": 1.0,
+        "fg_px": 1039880,
+        "hole_px": 0,
+        "hole_ratio": 0.0,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "silhouette_px": 1039880
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom16_lod_fine_sphere:silhouette",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "area": 3667000,
+        "components": 1,
+        "largest_frac": 1.0,
+        "perimeter": 8000,
+        "perimeter_ratio": 17.453,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ]
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "zoom1_origin:clip",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "edge_px": 0,
+        "edge_total": 2356,
+        "edge_touch_frac": 0.0,
+        "fg_px": 111544,
+        "occupancy": 0.3494,
+        "roi": [
+          700,
+          410,
+          760,
+          420
+        ],
+        "total_px": 319200
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw0",
+      "kind": "frame",
+      "reference_sha256": "50ad83927f6abdd0cb4c8a0e9fb770e14a3e4fb410e8d9269372bd845ca85c14",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "beb4d73e839cd4209c38b72a47b244e0666b0794df02d74498cde8f852397da9",
+      "reference_metrics": {
+        "match_pct": 99.9088,
+        "max_delta": 56,
+        "psnr_db": 47.52
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw45",
+      "kind": "frame",
+      "reference_sha256": "8eb763a6873fc74282ec7aa23dca34bcf84f88ced63e6699a0e2a0c886888b64",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "b21999a0154b83eea4be3c6d6a3d512e8f134b464a0c81858a9d06a47cb99231",
+      "reference_metrics": {
+        "match_pct": 99.9994,
+        "max_delta": 9,
+        "psnr_db": 65.31
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw90",
+      "kind": "frame",
+      "reference_sha256": "225df0b6e981edf8200b663252e4244d6e67f86662c011b84ca52f15fdad7599",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "8c6e8e0552277e9150cd74294c510403f61ff3a8e51b2b61412af92803690b1f",
+      "reference_metrics": {
+        "match_pct": 99.9927,
+        "max_delta": 56,
+        "psnr_db": 58.36
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw180",
+      "kind": "frame",
+      "reference_sha256": "1ea058a11a96937f3ddcab46453f6b55368537260d66249e6cac54e6bbf2ab4a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_yaw270",
+      "kind": "frame",
+      "reference_sha256": "b7c3a7d541a9bb66f97ab2ffa6e5e328d5c5f3bfabeee2638d9d8e2b7347edb0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_surface_parented:sdf_voxel_surface_zoom2",
+      "kind": "frame",
+      "reference_sha256": "38605cfd96bdfe50cc637cf12b66e896590b979967ccfa88a22234513f11e04c",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "ac1e3d6dfe2463f7e40e091e40739ef8a4b00e2e4b4778509d744be62b563839",
+      "reference_metrics": {
+        "match_pct": 99.9998,
+        "max_delta": 9,
+        "psnr_db": 71.68
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw0",
+      "kind": "frame",
+      "reference_sha256": "6877e8eb2920dbd1d6d13a86759792fbd31db46ae1d0362b9fad40f9c8e8b521",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "9ee7120d61250f64f52b74ab6d2dfe54a2a37540c0cc7788e19602ad6b035564",
+      "reference_metrics": {
+        "match_pct": 99.9088,
+        "max_delta": 57,
+        "psnr_db": 47.53
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw45",
+      "kind": "frame",
+      "reference_sha256": "eebd5f927865b75bd35ce104ffe8dd920f90894297fd5be25d8d7bfeaf667c99",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw90",
+      "kind": "frame",
+      "reference_sha256": "7211a18458ba6dd0ea99020a8f480f461df82bac70c4e5f6ba3a842e5498bc61",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "7bff0a61cff85fe6535fb602cd652c2e6adef4204b93b9ccb10425223e3887d3",
+      "reference_metrics": {
+        "match_pct": 99.9927,
+        "max_delta": 56,
+        "psnr_db": 58.36
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw180",
+      "kind": "frame",
+      "reference_sha256": "22f607b75572109b1a913cf2208647b59d6b13a48a7ffa650f4d98e57570d865",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_yaw270",
+      "kind": "frame",
+      "reference_sha256": "b5b5a4dd81944f53548cf186c6a48b86db0481275663c7f8ce71e9ec2776edf8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_root:sdf_voxel_pose_zoom2",
+      "kind": "frame",
+      "reference_sha256": "79eee1bd43f0fb0d8f4c4cb90c1b49959de648506eaf3be144ae12ee7071bec4",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw0",
+      "kind": "frame",
+      "reference_sha256": "6877e8eb2920dbd1d6d13a86759792fbd31db46ae1d0362b9fad40f9c8e8b521",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "9ee7120d61250f64f52b74ab6d2dfe54a2a37540c0cc7788e19602ad6b035564",
+      "reference_metrics": {
+        "match_pct": 99.9088,
+        "max_delta": 57,
+        "psnr_db": 47.53
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw45",
+      "kind": "frame",
+      "reference_sha256": "eebd5f927865b75bd35ce104ffe8dd920f90894297fd5be25d8d7bfeaf667c99",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw90",
+      "kind": "frame",
+      "reference_sha256": "7211a18458ba6dd0ea99020a8f480f461df82bac70c4e5f6ba3a842e5498bc61",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "7bff0a61cff85fe6535fb602cd652c2e6adef4204b93b9ccb10425223e3887d3",
+      "reference_metrics": {
+        "match_pct": 99.9927,
+        "max_delta": 56,
+        "psnr_db": 58.36
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw180",
+      "kind": "frame",
+      "reference_sha256": "22f607b75572109b1a913cf2208647b59d6b13a48a7ffa650f4d98e57570d865",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_yaw270",
+      "kind": "frame",
+      "reference_sha256": "b5b5a4dd81944f53548cf186c6a48b86db0481275663c7f8ce71e9ec2776edf8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "sdf_baked_pose_parented:sdf_voxel_pose_zoom2",
+      "kind": "frame",
+      "reference_sha256": "79eee1bd43f0fb0d8f4c4cb90c1b49959de648506eaf3be144ae12ee7071bec4",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_scene:lod_scene_coarse",
+      "kind": "frame",
+      "reference_sha256": "31db2e00870db31ce0e681088d5bb1a1e8bdf3cc22606ebe2e7d989d83657f07",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_scene:lod_scene_medium_yaw45",
+      "kind": "frame",
+      "reference_sha256": "d5d9be32175efea468f77cb7b72b5c3a7d781e26d46710f5291aaaabc86c44cc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_scene:lod_scene_fine_yaw90",
+      "kind": "frame",
+      "reference_sha256": "6eefadb0aad72e07c14676e26680af6e7494511cb1d0318a34597bb5a93ae390",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_scene:lod_scene_return_yaw180",
+      "kind": "frame",
+      "reference_sha256": "c2a742b97e3f08a25ffe3296cf0ce3a67d097547f4417587d0b1342d3efce487",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_scene:lod_scene_coarse_yaw270",
+      "kind": "frame",
+      "reference_sha256": "1085b2c1fe03ffa075a78e62455dbde17eb70d558ff084db579a25edcf255f8b",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_scene:lod_scene_restored",
+      "kind": "frame",
+      "reference_sha256": "31db2e00870db31ce0e681088d5bb1a1e8bdf3cc22606ebe2e7d989d83657f07",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_0",
+      "kind": "frame",
+      "reference_sha256": "ccacce75e534f001e31a8faf5cd8d32e3e42b5e9c03eb46b3e0f7e1422e73c8b",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "2034c3391915859962ad0e5c321f157c6899cf25a3e45a528df676bc5d98343e",
+      "reference_metrics": {
+        "match_pct": 99.9985,
+        "max_delta": 48,
+        "psnr_db": 63.21
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_1",
+      "kind": "frame",
+      "reference_sha256": "19e66221e4a57c0a24a12f1cd8b205e20f925a84c677c1a67d96448135c6cc5f",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "4328118c66e1b1ca7dfd3a8c0b0997d30d712a65b5ba2ea3fa305b29b2f5e19e",
+      "reference_metrics": {
+        "match_pct": 99.9978,
+        "max_delta": 48,
+        "psnr_db": 61.45
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_2",
+      "kind": "frame",
+      "reference_sha256": "4fe0fbaa370257308b638a6b56a1fa30be25f8e0373ce3da532129aae2db97b6",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "a7809f50eb78acd20ab5514d3e0dd74b8aa84d380384763f6982410d16464bcc",
+      "reference_metrics": {
+        "match_pct": 99.9977,
+        "max_delta": 48,
+        "psnr_db": 61.29
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_3",
+      "kind": "frame",
+      "reference_sha256": "1c979f22225b4c0656aa25fe073dcc8c6d3db1a1e6bdd5fe886d69efd1402c04",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "1ca32e0738763c471e66df6e292a20be4cfe07d8d11571a183d19ea3fe5d88c4",
+      "reference_metrics": {
+        "match_pct": 99.9977,
+        "max_delta": 48,
+        "psnr_db": 61.29
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_4",
+      "kind": "frame",
+      "reference_sha256": "a2b8e7d8ee6168986a56a552ad2816fd986ef4dbe4d2b39259f26947489db9f1",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "432c366919ad172951b9ead6cbb2b3c88a7620c50700f0b738d4698ca280874b",
+      "reference_metrics": {
+        "match_pct": 99.9978,
+        "max_delta": 48,
+        "psnr_db": 61.45
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_5",
+      "kind": "frame",
+      "reference_sha256": "cbe41d420dbf6af8bbbd81fd8234230e607e87f0569fd4668e77009a0d39c876",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "0988f5e1feeb0e142ed71f1db7d4d51b89a82bfe93a28b58c5b0746b346cae2e",
+      "reference_metrics": {
+        "match_pct": 99.9985,
+        "max_delta": 48,
+        "psnr_db": 63.21
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_6",
+      "kind": "frame",
+      "reference_sha256": "cb99472ca999e3418f487e7c9655277e1d77eee25f3cd164279966e9e23dc195",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "3d911ce2890fe6862e5d07db4ef4c32835db12f92b3da7b312f34ca768a4948f",
+      "reference_metrics": {
+        "match_pct": 99.9978,
+        "max_delta": 48,
+        "psnr_db": 61.45
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_7",
+      "kind": "frame",
+      "reference_sha256": "ef180754465be9c1fcab4fdfc42fadad64241a7299135f6d07ca3b9e7ec73413",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "7067687d82b19572605fa51bc134975c162f714cf45be634fbf0b532fda8980d",
+      "reference_metrics": {
+        "match_pct": 99.9977,
+        "max_delta": 48,
+        "psnr_db": 61.29
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "moving_caster:moving_caster_8",
+      "kind": "frame",
+      "reference_sha256": "1d6c4d02fa6c2b1a72dbeb0e3b8c54d0cd10194ae8ed2c3b324aa570065bc89f",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "34d686bfa6f267ef8a06efa1c55456ae6269c898ed29324004b03a4f5af30473",
+      "reference_metrics": {
+        "match_pct": 99.9977,
+        "max_delta": 48,
+        "psnr_db": 61.29
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_000",
+      "kind": "frame",
+      "reference_sha256": "a5c07e5cf1d33e43abace6059b0c3c7b03326e9d2d4f79f9b79f8abd4fbf7b08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_001",
+      "kind": "frame",
+      "reference_sha256": "b5fd0bd4f8493395a682e1cec3176802d410f217cceec7b610b946ece889bb3a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_002",
+      "kind": "frame",
+      "reference_sha256": "51c95f3575bfef1f057e439606055a8e06bb0a637fa08222cef4184b5d15d79b",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_003",
+      "kind": "frame",
+      "reference_sha256": "a5c07e5cf1d33e43abace6059b0c3c7b03326e9d2d4f79f9b79f8abd4fbf7b08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_004",
+      "kind": "frame",
+      "reference_sha256": "76b2b175ada17128ba729bf92aab2868cca97e4dc56fcbdf1e0726ec3e2d406e",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_005",
+      "kind": "frame",
+      "reference_sha256": "a5c07e5cf1d33e43abace6059b0c3c7b03326e9d2d4f79f9b79f8abd4fbf7b08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_006",
+      "kind": "frame",
+      "reference_sha256": "4f2924dc89406d5b31d317a1e9dbcbb478aa1498729be57c4c9ef9904e583d4a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_007",
+      "kind": "frame",
+      "reference_sha256": "a5c07e5cf1d33e43abace6059b0c3c7b03326e9d2d4f79f9b79f8abd4fbf7b08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "pivot_focus_ctr_z4:pivot_focus_ctr_z4_yaw_008",
+      "kind": "frame",
+      "reference_sha256": "8dbf424ea870cc3478aad8ee2277e00fa7019ed17bc04afe7d0877eb43777f86",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_dense_swap:lod_dense_swap_z2",
+      "kind": "frame",
+      "reference_sha256": "5eb85883dbfb4b9288a2832c456c9935817eb90661dace6b76eeb9cae3fdfb4f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "lod_dense_swap:lod_dense_swap_z8",
+      "kind": "frame",
+      "reference_sha256": "eb8e049fc8ffe39dc059c49033be7f7a7f9798d07fa99f1ddc277182960a59e3",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "0dc26a0abe3b3b2ee89e3a17b9b1e7cf069cd62a57e71b8efd6e3240752b2cca",
+      "reference_metrics": {
+        "match_pct": 99.9867,
+        "max_delta": 55,
+        "psnr_db": 54.78
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "viewport_portrait:portrait_world_z1",
+      "kind": "frame",
+      "reference_sha256": "aaa7a7c123291e703638c17aa3c204a9333fd87a73a37b737712c4cb6703650f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "viewport_portrait:portrait_world_z1_world_yaw90",
+      "kind": "frame",
+      "reference_sha256": "64dec7c7f43c572e616ce087a5d9c835de8721210a0a7ed78fe9ceae1ea3623b",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "viewport_portrait:portrait_world_z1:clip",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "edge_px": 0,
+        "edge_total": 2720,
+        "edge_touch_frac": 0.0,
+        "fg_px": 196608,
+        "occupancy": 0.4255,
+        "roi": [
+          1604,
+          360,
+          640,
+          722
+        ],
+        "total_px": 462080
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "viewport_portrait:portrait_world_z1_world_yaw90:clip",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "edge_px": 0,
+        "edge_total": 2720,
+        "edge_touch_frac": 0.0,
+        "fg_px": 196608,
+        "occupancy": 0.4255,
+        "roi": [
+          1604,
+          360,
+          640,
+          722
+        ],
+        "total_px": 462080
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "viewport_portrait_lod_swap:portrait_lod_swap_z1",
+      "kind": "frame",
+      "reference_sha256": "996771a4561ede6adfaf76f77dc329cc9eccca2333bc0bbc1bff0cc5d84d9a9e",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "prefab_flower:prefab_flower_z1",
+      "kind": "frame",
+      "reference_sha256": "c4085ee2c9a6eeca6f0653609ef50ce0f3b44494f01a246a07bbd372794120d0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "prefab_flower:prefab_flower_z4",
+      "kind": "frame",
+      "reference_sha256": "261b6a770225297c64979bfa1fe8b755989265e05f34fa7f3faa2a027d44d969",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "prefab_flower:prefab_flower_z16",
+      "kind": "frame",
+      "reference_sha256": "c894ae800af174010c04971e40c6f378af4a66a87b4d3f6f2937bf6db0e1d80d",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "editor_parts_z4:prefab_editor_parts_z4",
+      "kind": "frame",
+      "reference_sha256": "19b6b5db54782e3fed8ddd6bf2387c1f872789b03b9ec9b99c071a3a80805a66",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "77dd77ac665ac3c82a1a88420207bf096834ebd897ae7b298366e5d3e7869a98",
+      "reference_metrics": {
+        "match_pct": 99.995,
+        "max_delta": 53,
+        "psnr_db": 60.44
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "composite_proof:composite_proof_z1",
+      "kind": "frame",
+      "reference_sha256": "3159c6ebafa36cd0239f6d2b5ab4b081e9c22e9dfd33d7859978c9ad57b46988",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "e695368485c8df9ce87b7e2d729fce7013de18ebc13a35cee0f71e5771fa58e8",
+      "reference_metrics": {
+        "match_pct": 99.9996,
+        "max_delta": 48,
+        "psnr_db": 71.68
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "composite_proof:composite_proof_z4",
+      "kind": "frame",
+      "reference_sha256": "c44158b68a5ae84cb4a3d99d31b41a238b4ee26053cdadbb66c051da3e8a0bc6",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "composite_proof:composite_proof_z16",
+      "kind": "frame",
+      "reference_sha256": "8eb4ab8e46f4ae8b464379069839d29eb0b8a48920fb9b98f4de13a199b6451a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "text_sizes:text_size_sample",
+      "kind": "frame",
+      "reference_sha256": "d72968862a75ce039f5dc312fe5f7f9de94c7919334f56b528286c1a038f1945",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "text_sizes:text_size_sample:text-size-ratio",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "large": {
+          "height": 24,
+          "rows": [
+            12,
+            35
+          ],
+          "x": [
+            28,
+            691
+          ]
+        },
+        "ratio": 0.6667,
+        "roi": [
+          0,
+          0,
+          1400,
+          100
+        ],
+        "small": {
+          "height": 16,
+          "rows": [
+            12,
+            27
+          ],
+          "x": [
+            764,
+            1259
+          ]
+        }
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "text_scale1_legibility:text_size_sample:text-stroke-contrast",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "max_halo_coverage": 0.0,
+        "min_stroke_coverage": 1.0,
+        "min_stroke_to_halo_ratio": 255.0,
+        "row_count": 560,
+        "set_row_counts": {
+          "large": 343,
+          "small": 217
+        }
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "native_text:native_text_sample",
+      "kind": "frame",
+      "reference_sha256": "576b4af2bcb3ba1579b6bcc126ee7bc6c763a8218978f74a4f9ae900e87be51f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "native_text:native_text_sample:native-text-exact",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "12": {
+          "expected_lit": 148,
+          "missing": 0,
+          "unexpected": 0
+        },
+        "24": {
+          "expected_lit": 562,
+          "missing": 0,
+          "unexpected": 0
+        },
+        "cover": {
+          "ink_inside_cover": 0,
+          "later_text_expected": 135,
+          "later_text_missing": 0,
+          "later_text_unexpected": 0
+        }
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "native_text_fallback:native_text_fallback",
+      "kind": "frame",
+      "reference_sha256": "1592b4deaafc967d19f439f70d822c7e44f865d828020a9d15e349b6c204fe78",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "voxel_text:voxel_text_sample",
+      "kind": "frame",
+      "reference_sha256": "4323dfe90a105ef3fdc6afcb9fd7a1912b768d90abb91e4325a01d77b98b866d",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "canvas_image:canvas_image_sample",
+      "kind": "frame",
+      "reference_sha256": "35ea78cbaa4812a115d176ebc1e2fbbc6c0dad058e0ccdc8c4ac820bcecb0a7d",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "framebuffer_image:framebuffer_image_sample",
+      "kind": "frame",
+      "reference_sha256": "d4a98538e2ed8ec29a74c635ebe0ce0ae81cfcbcc18ca0a1af38b08fcf6f922e",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "image_rotation:image_rotation_sample",
+      "kind": "frame",
+      "reference_sha256": "ad607409ac061ab10e2e6e06c26a3d25dbebd56cd091a488de35aa9206ddd6b5",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "464643b4b61d1c63dc78247a561b3222c1767c2980f33fdf78580f0875391ea7",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom2_origin",
+      "kind": "frame",
+      "reference_sha256": "fb3f0a7a8251ae0eda0e0e6cdc7de77c88f8f841110c0fd64ac713050d0946bf",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_origin",
+      "kind": "frame",
+      "reference_sha256": "e81db2203c3203f91c41331d072645c9b54ab36947d3cf1aa5ab973227b843f3",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom1_odd_offset",
+      "kind": "frame",
+      "reference_sha256": "8527fa5150c4c49f69441a898aa57c64098c8c6e43abf410bb7e87d4afc017a8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom8_origin",
+      "kind": "frame",
+      "reference_sha256": "56e8841b9824951df13b1ecffecbb02a48925950d0e35d2d53fd819bcb87b622",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "229230ec2d0cfcf91c3492f81e60fc34e246abe8842ed4f216cb8ca7a321361e",
+      "reference_metrics": {
+        "match_pct": 99.9905,
+        "max_delta": 53,
+        "psnr_db": 53.12
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_offset_3_5",
+      "kind": "frame",
+      "reference_sha256": "5cd8aa87af9efaa35a502eb71a1e0cf2c8f319a55fe4a9b2b935d84bd6e49913",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom16_lod_fine_sphere",
+      "kind": "frame",
+      "reference_sha256": "a1e844ac8a280746f0670e84b81476606c3938f2642a6ccca93dd19926cbe42e",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "ad58f3f20454fcbd33d49581821f7016f0915131a3f7506746dc565c7902703a",
+      "reference_metrics": {
+        "match_pct": 99.9906,
+        "max_delta": 53,
+        "psnr_db": 53.45
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:lod_swap_zoom1_cube",
+      "kind": "frame",
+      "reference_sha256": "ac187428c89f2e3fa83c4bdbce1fd537a157352eb47018ba6d89147f43eda828",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:lod_swap_zoom2_cube",
+      "kind": "frame",
+      "reference_sha256": "5691e27ef5cac945986d9b3595af7908ad078bd9f252b3f5de9bb303b2cb4001",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:lod_swap_zoom4_cone",
+      "kind": "frame",
+      "reference_sha256": "80d65cb75f57e6c67602331d7beac4ed82dd579e7b4c78aee7a8472728b9cc74",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:lod_swap_zoom8_cone",
+      "kind": "frame",
+      "reference_sha256": "44ed6228fb3099f1d3b83007d930451ed2287b21b6742d688d11727578e7d1e0",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "20880924300a42bf4bb9425d09878e47c2c74bf09c952f93b1fabc5fd08ad85c",
+      "reference_metrics": {
+        "match_pct": 99.9912,
+        "max_delta": 53,
+        "psnr_db": 54.6
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:lod_swap_zoom16_sphere",
+      "kind": "frame",
+      "reference_sha256": "5afa8541ecd25e5437a494ae8c61106d3421d9744e1cbbd0d2dc2e4b245d84b7",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "899a867a4d0e7ae32c62a3d745493fa3e6babe089c2621ed75f1063da5a292b9",
+      "reference_metrics": {
+        "match_pct": 100.0,
+        "max_delta": 6,
+        "psnr_db": 57.73
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_yaw90",
+      "kind": "frame",
+      "reference_sha256": "d5223ec3ae5ce1e1c7a4782653bb51c0c9c2864d0506475483ae4a50f60854ec",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_yaw180",
+      "kind": "frame",
+      "reference_sha256": "b7e4fd86848fa0d6960a68065b84154b44b1e53f56c7c5eea4c67050ddc75bee",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_yaw270",
+      "kind": "frame",
+      "reference_sha256": "7dc81a2d0b80f3b07cb53f882ea95afa3ea96ceb4a8180dfee11bfa9f22ee13a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_yaw45_inter_cardinal",
+      "kind": "frame",
+      "reference_sha256": "4a2693dd71526a364064efd12676009586eadde8530297cd1f49575267734138",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom8_yaw180",
+      "kind": "frame",
+      "reference_sha256": "61ee9456f56571c349eba80565b37deb67deafed651ef33b8da2c78e57b59776",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_pan16_yaw0_pivot",
+      "kind": "frame",
+      "reference_sha256": "c1c50ecd48298b047f44dd90ceda729e744875a2ab3af5059847bffc582882c8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_pan16_yaw90_pivot",
+      "kind": "frame",
+      "reference_sha256": "0d964a5746fb6a6036d91c200a7ce07eda3a6e6e16d3f7cb809fbda8f2ea33f8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_pan16_yaw180_pivot",
+      "kind": "frame",
+      "reference_sha256": "ffaf9b1da16135d63c3293c1efd35929a8676bb5dfc59fb12eb681588d5fab39",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_standard_off:zoom4_pan16_yaw45_pivot",
+      "kind": "frame",
+      "reference_sha256": "a10313ad506eb7c49d1ef130cd601fe96ef92afe6f3befcff76fdd0e45177586",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_off:glitch_off",
+      "kind": "frame",
+      "reference_sha256": "eb875eda4c85d84e3ab2a36a6d8fc426563bf3a39857e65519333029612f3f5f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_tear:glitch_tear",
+      "kind": "frame",
+      "reference_sha256": "a4bc175337e39bf9611a839041ef6959663f9b542527bd4408db3e44181a8a53",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_hold:glitch_hold",
+      "kind": "frame",
+      "reference_sha256": "bf28a5eb73325c049ff78910ed22692bec83bc89688cfc93f4157b3de3b0b27a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_split:glitch_split",
+      "kind": "frame",
+      "reference_sha256": "d8572d10ababde6638fbec7d688d2c238283761c931c7c34c515eb138b65f183",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_bars:glitch_bars",
+      "kind": "frame",
+      "reference_sha256": "d0416e9adfe324de8edcd3ac5b6dd2b9160a7d318ad9e9d33290a5fbfcf4e821",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_cells:glitch_cells",
+      "kind": "frame",
+      "reference_sha256": "5c20b7f55642e3ccd2ffd6d42d98e5d5d60f637542ddb590015a36f57cb98138",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_depth_tear:glitch_depth_tear",
+      "kind": "frame",
+      "reference_sha256": "483be122c0a0073a8a2c2fdad3240b94a376181aff4dbba05b03d465481b3c52",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_depth_hold:glitch_depth_hold",
+      "kind": "frame",
+      "reference_sha256": "e09a29ccb40f68eb9b4d3f4655f225cd2491ff1029ae46035c571091e4773197",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_hold_divisor2:glitch_hold_divisor2",
+      "kind": "frame",
+      "reference_sha256": "368d372793d7ba631bf932adf409bc5892d80448b4dd3f5a141ca4d8758c690b",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "464643b4b61d1c63dc78247a561b3222c1767c2980f33fdf78580f0875391ea7",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom2_origin",
+      "kind": "frame",
+      "reference_sha256": "fb3f0a7a8251ae0eda0e0e6cdc7de77c88f8f841110c0fd64ac713050d0946bf",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_origin",
+      "kind": "frame",
+      "reference_sha256": "e81db2203c3203f91c41331d072645c9b54ab36947d3cf1aa5ab973227b843f3",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom1_odd_offset",
+      "kind": "frame",
+      "reference_sha256": "8527fa5150c4c49f69441a898aa57c64098c8c6e43abf410bb7e87d4afc017a8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom8_origin",
+      "kind": "frame",
+      "reference_sha256": "56e8841b9824951df13b1ecffecbb02a48925950d0e35d2d53fd819bcb87b622",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "229230ec2d0cfcf91c3492f81e60fc34e246abe8842ed4f216cb8ca7a321361e",
+      "reference_metrics": {
+        "match_pct": 99.9905,
+        "max_delta": 53,
+        "psnr_db": 53.12
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_offset_3_5",
+      "kind": "frame",
+      "reference_sha256": "5cd8aa87af9efaa35a502eb71a1e0cf2c8f319a55fe4a9b2b935d84bd6e49913",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom16_lod_fine_sphere",
+      "kind": "frame",
+      "reference_sha256": "a1e844ac8a280746f0670e84b81476606c3938f2642a6ccca93dd19926cbe42e",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "ad58f3f20454fcbd33d49581821f7016f0915131a3f7506746dc565c7902703a",
+      "reference_metrics": {
+        "match_pct": 99.9906,
+        "max_delta": 53,
+        "psnr_db": 53.45
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:lod_swap_zoom1_cube",
+      "kind": "frame",
+      "reference_sha256": "ac187428c89f2e3fa83c4bdbce1fd537a157352eb47018ba6d89147f43eda828",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:lod_swap_zoom2_cube",
+      "kind": "frame",
+      "reference_sha256": "5691e27ef5cac945986d9b3595af7908ad078bd9f252b3f5de9bb303b2cb4001",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:lod_swap_zoom4_cone",
+      "kind": "frame",
+      "reference_sha256": "80d65cb75f57e6c67602331d7beac4ed82dd579e7b4c78aee7a8472728b9cc74",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:lod_swap_zoom8_cone",
+      "kind": "frame",
+      "reference_sha256": "44ed6228fb3099f1d3b83007d930451ed2287b21b6742d688d11727578e7d1e0",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "20880924300a42bf4bb9425d09878e47c2c74bf09c952f93b1fabc5fd08ad85c",
+      "reference_metrics": {
+        "match_pct": 99.9912,
+        "max_delta": 53,
+        "psnr_db": 54.6
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:lod_swap_zoom16_sphere",
+      "kind": "frame",
+      "reference_sha256": "5afa8541ecd25e5437a494ae8c61106d3421d9744e1cbbd0d2dc2e4b245d84b7",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "899a867a4d0e7ae32c62a3d745493fa3e6babe089c2621ed75f1063da5a292b9",
+      "reference_metrics": {
+        "match_pct": 100.0,
+        "max_delta": 6,
+        "psnr_db": 57.73
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_yaw90",
+      "kind": "frame",
+      "reference_sha256": "d5223ec3ae5ce1e1c7a4782653bb51c0c9c2864d0506475483ae4a50f60854ec",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_yaw180",
+      "kind": "frame",
+      "reference_sha256": "b7e4fd86848fa0d6960a68065b84154b44b1e53f56c7c5eea4c67050ddc75bee",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_yaw270",
+      "kind": "frame",
+      "reference_sha256": "7dc81a2d0b80f3b07cb53f882ea95afa3ea96ceb4a8180dfee11bfa9f22ee13a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_yaw45_inter_cardinal",
+      "kind": "frame",
+      "reference_sha256": "4a2693dd71526a364064efd12676009586eadde8530297cd1f49575267734138",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom8_yaw180",
+      "kind": "frame",
+      "reference_sha256": "61ee9456f56571c349eba80565b37deb67deafed651ef33b8da2c78e57b59776",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_pan16_yaw0_pivot",
+      "kind": "frame",
+      "reference_sha256": "c1c50ecd48298b047f44dd90ceda729e744875a2ab3af5059847bffc582882c8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_pan16_yaw90_pivot",
+      "kind": "frame",
+      "reference_sha256": "0d964a5746fb6a6036d91c200a7ce07eda3a6e6e16d3f7cb809fbda8f2ea33f8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_pan16_yaw180_pivot",
+      "kind": "frame",
+      "reference_sha256": "ffaf9b1da16135d63c3293c1efd35929a8676bb5dfc59fb12eb681588d5fab39",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_standard_off:zoom4_pan16_yaw45_pivot",
+      "kind": "frame",
+      "reference_sha256": "a10313ad506eb7c49d1ef130cd601fe96ef92afe6f3befcff76fdd0e45177586",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_off:glitch_subject_off",
+      "kind": "frame",
+      "reference_sha256": "b9c5e2466f514f2de83de07646ff21b782571517431a57f342624de6a325b35e",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_tear:glitch_subject_tear",
+      "kind": "frame",
+      "reference_sha256": "16c663673bc8b85bae11b700383b2d1c02d5337a57afea24e2fe065e40d554b1",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_hold:glitch_subject_hold",
+      "kind": "frame",
+      "reference_sha256": "4ab097126d6ad87876a50ed168eaa6829658ee5025e43623ce19eb60fae144af",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_split:glitch_subject_split",
+      "kind": "frame",
+      "reference_sha256": "d814c1cc9cb8a83a8c99803b2ab1ae33d0d0dd2b9d0eabc0f724faf2b9b54313",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_echo:glitch_subject_echo",
+      "kind": "frame",
+      "reference_sha256": "237f67b49a1b3838d67cca7a5d6a3d87ab7aefa1d990555a2d134ec70b90016c",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_dissolve:glitch_subject_dissolve",
+      "kind": "frame",
+      "reference_sha256": "81c4a365bedbd969f6138b2eaaf84fc30b463dd22971a78c65e2e7123eeec2d3",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_depth:glitch_subject_depth",
+      "kind": "frame",
+      "reference_sha256": "29e97b04acd2756706ec8355e0207e953295fd5bd6ea74c61742eb50227f4a49",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_spill_far_off:glitch_subject_spill_far_off",
+      "kind": "frame",
+      "reference_sha256": "b9c5e2466f514f2de83de07646ff21b782571517431a57f342624de6a325b35e",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_spill_far_on:glitch_subject_spill_far_on",
+      "kind": "frame",
+      "reference_sha256": "b1dcbbe16db6ea07c1ac89636dc23ddded084466c5ab3f06e602b232b8d57b78",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_spill_near_off:glitch_subject_spill_near_off",
+      "kind": "frame",
+      "reference_sha256": "8f9531c10a61342adc0366605019b1c60fd582688aac990380cde8a268dbc639",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_spill_near_on:glitch_subject_spill_near_on",
+      "kind": "frame",
+      "reference_sha256": "26dbd0cb7593e32a52e29f59e8b3b54dfe70b561af8dcf2ee995f0a23f22118e",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_choreography:glitch_subject_choreo_tick_n",
+      "kind": "frame",
+      "reference_sha256": "eab4d12c5bd91b80fe91008f3279d372ccd7d888483c8141e892ff5810f491b6",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_choreography:glitch_subject_choreo_tick_n1",
+      "kind": "frame",
+      "reference_sha256": "17a9af7565344778eb3eb1fd8efc58a8fcb0771a3dce6b0dd13b3870ef63ce5c",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_off:glitch_subject_yaw22_off",
+      "kind": "frame",
+      "reference_sha256": "93f6c3b7b3d9f7039664328f2f85b6919a49f5285dfa2bda20e3e694720854f7",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_tear:glitch_subject_yaw22_tear",
+      "kind": "frame",
+      "reference_sha256": "6828a15e42a1eb93352275e594892719c57ebba6780cc2de7a8ca6abcb55b918",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_hold:glitch_subject_yaw22_hold",
+      "kind": "frame",
+      "reference_sha256": "db10056511af276057f4a9159ad6e2a3cf9910ec85d954f52394422a49bc756b",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_split:glitch_subject_yaw22_split",
+      "kind": "frame",
+      "reference_sha256": "c6ba3905144b50b465ab518357db9de035514876baf41afccfe008099f63f84a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_echo:glitch_subject_yaw22_echo",
+      "kind": "frame",
+      "reference_sha256": "4376985e7888862ecc23d19686790a010f1a7f753a8febebdbe2141d098d0f6e",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_dissolve:glitch_subject_yaw22_dissolve",
+      "kind": "frame",
+      "reference_sha256": "2f6e66ce937b4e768d569baf72b150f98b03c544cac14caafa8b446321c92936",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_depth:glitch_subject_yaw22_depth",
+      "kind": "frame",
+      "reference_sha256": "f16a6be6f1ea36a3d717142189adc01a2e944ae19f54bbe5c4d84f061ec1868c",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_spill_far_on:glitch_subject_yaw22_spill_far_on",
+      "kind": "frame",
+      "reference_sha256": "16b312c0b5f9fe6e1d2e07927a4230c120828124afc656f98a1a5809e9d5ab1f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_spill_near_on:glitch_subject_yaw22_spill_near_on",
+      "kind": "frame",
+      "reference_sha256": "c5ea86d6ae077b8fcd8e09968d7c74279f07a2af5013338c814a34bab31ecedf",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "glitch_subject_yaw22_all:glitch_subject_yaw22_all",
+      "kind": "frame",
+      "reference_sha256": "e1d4d762b4ab15d63df9b70140480b9f58598e6bf83a3902b59ca30f4c1f1a0f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "464643b4b61d1c63dc78247a561b3222c1767c2980f33fdf78580f0875391ea7",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom2_origin",
+      "kind": "frame",
+      "reference_sha256": "fb3f0a7a8251ae0eda0e0e6cdc7de77c88f8f841110c0fd64ac713050d0946bf",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_origin",
+      "kind": "frame",
+      "reference_sha256": "e81db2203c3203f91c41331d072645c9b54ab36947d3cf1aa5ab973227b843f3",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom1_odd_offset",
+      "kind": "frame",
+      "reference_sha256": "8527fa5150c4c49f69441a898aa57c64098c8c6e43abf410bb7e87d4afc017a8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom8_origin",
+      "kind": "frame",
+      "reference_sha256": "56e8841b9824951df13b1ecffecbb02a48925950d0e35d2d53fd819bcb87b622",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "229230ec2d0cfcf91c3492f81e60fc34e246abe8842ed4f216cb8ca7a321361e",
+      "reference_metrics": {
+        "match_pct": 99.9905,
+        "max_delta": 53,
+        "psnr_db": 53.12
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_offset_3_5",
+      "kind": "frame",
+      "reference_sha256": "5cd8aa87af9efaa35a502eb71a1e0cf2c8f319a55fe4a9b2b935d84bd6e49913",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom16_lod_fine_sphere",
+      "kind": "frame",
+      "reference_sha256": "a1e844ac8a280746f0670e84b81476606c3938f2642a6ccca93dd19926cbe42e",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "ad58f3f20454fcbd33d49581821f7016f0915131a3f7506746dc565c7902703a",
+      "reference_metrics": {
+        "match_pct": 99.9906,
+        "max_delta": 53,
+        "psnr_db": 53.45
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:lod_swap_zoom1_cube",
+      "kind": "frame",
+      "reference_sha256": "ac187428c89f2e3fa83c4bdbce1fd537a157352eb47018ba6d89147f43eda828",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:lod_swap_zoom2_cube",
+      "kind": "frame",
+      "reference_sha256": "5691e27ef5cac945986d9b3595af7908ad078bd9f252b3f5de9bb303b2cb4001",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:lod_swap_zoom4_cone",
+      "kind": "frame",
+      "reference_sha256": "80d65cb75f57e6c67602331d7beac4ed82dd579e7b4c78aee7a8472728b9cc74",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:lod_swap_zoom8_cone",
+      "kind": "frame",
+      "reference_sha256": "44ed6228fb3099f1d3b83007d930451ed2287b21b6742d688d11727578e7d1e0",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "20880924300a42bf4bb9425d09878e47c2c74bf09c952f93b1fabc5fd08ad85c",
+      "reference_metrics": {
+        "match_pct": 99.9912,
+        "max_delta": 53,
+        "psnr_db": 54.6
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:lod_swap_zoom16_sphere",
+      "kind": "frame",
+      "reference_sha256": "5afa8541ecd25e5437a494ae8c61106d3421d9744e1cbbd0d2dc2e4b245d84b7",
+      "size": [
+        2560,
+        1440
+      ],
+      "mode": "RGBA",
+      "proof": "direct capture equality; reference metrics reproduced",
+      "max_delta": 0,
+      "pixel_sha256": "899a867a4d0e7ae32c62a3d745493fa3e6babe089c2621ed75f1063da5a292b9",
+      "reference_metrics": {
+        "match_pct": 100.0,
+        "max_delta": 6,
+        "psnr_db": 57.73
+      }
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_yaw90",
+      "kind": "frame",
+      "reference_sha256": "d5223ec3ae5ce1e1c7a4782653bb51c0c9c2864d0506475483ae4a50f60854ec",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_yaw180",
+      "kind": "frame",
+      "reference_sha256": "b7e4fd86848fa0d6960a68065b84154b44b1e53f56c7c5eea4c67050ddc75bee",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_yaw270",
+      "kind": "frame",
+      "reference_sha256": "7dc81a2d0b80f3b07cb53f882ea95afa3ea96ceb4a8180dfee11bfa9f22ee13a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_yaw45_inter_cardinal",
+      "kind": "frame",
+      "reference_sha256": "4a2693dd71526a364064efd12676009586eadde8530297cd1f49575267734138",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom8_yaw180",
+      "kind": "frame",
+      "reference_sha256": "61ee9456f56571c349eba80565b37deb67deafed651ef33b8da2c78e57b59776",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_pan16_yaw0_pivot",
+      "kind": "frame",
+      "reference_sha256": "c1c50ecd48298b047f44dd90ceda729e744875a2ab3af5059847bffc582882c8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_pan16_yaw90_pivot",
+      "kind": "frame",
+      "reference_sha256": "0d964a5746fb6a6036d91c200a7ce07eda3a6e6e16d3f7cb809fbda8f2ea33f8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_pan16_yaw180_pivot",
+      "kind": "frame",
+      "reference_sha256": "ffaf9b1da16135d63c3293c1efd35929a8676bb5dfc59fb12eb681588d5fab39",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_standard_off:zoom4_pan16_yaw45_pivot",
+      "kind": "frame",
+      "reference_sha256": "a10313ad506eb7c49d1ef130cd601fe96ef92afe6f3befcff76fdd0e45177586",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_off:post_effects_off",
+      "kind": "frame",
+      "reference_sha256": "e81db2203c3203f91c41331d072645c9b54ab36947d3cf1aa5ab973227b843f3",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_blur:post_effects_blur",
+      "kind": "frame",
+      "reference_sha256": "be2e9276f305950dd0fe86ccb1e45196680fce968e0e584840027857ace24280",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_bloom:post_effects_bloom",
+      "kind": "frame",
+      "reference_sha256": "286fb575dff3538f59f46d2b18ac25b2f425b51ba91c2fe71f7f118744281639",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_grade:post_effects_grade",
+      "kind": "frame",
+      "reference_sha256": "306a0d076297b8128a17cb6375cf4c09238f79a4562c6f935abce170257f9ca7",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "shape_debug",
+      "shot": "post_effects_all:post_effects_all",
+      "kind": "frame",
+      "reference_sha256": "5288654d055aca9e99aea6b711607587134972f713230fcf001273268d364e4d",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "so3_smooth_sweep",
+      "kind": "frame",
+      "reference_sha256": "22e21d4a8c0bdf1bbac3e76d96f714bc8e0b3c65983ee7ebc92fe550d4bf9f62",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "so3_offsnap_disc",
+      "kind": "frame",
+      "reference_sha256": "8e94a739dd327068a53d60344e94cb015440965572c28db2e683965204718844",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "so3_wide_parity",
+      "kind": "frame",
+      "reference_sha256": "59594d2d5f4398fbc4c2a32374228068d36a9efe423ad72cb332669a38c392ba",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "so3_grid_cross",
+      "kind": "frame",
+      "reference_sha256": "4e04c1e03bf457cc66196ba4bf5b35e3fbab240114f96a8e53dbaf9b8f297e73",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "so3_offsnap_wide",
+      "kind": "frame",
+      "reference_sha256": "74ce8a1acfa3858b4f105550ab6bb00cd85293832d4bd97a36a36d5899ba3808",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "revoxelize_solids",
+      "kind": "frame",
+      "reference_sha256": "331da2229dba3b1c2d9717467986d100b84a1534b7fdd117f9dac3e6b22a00a3",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "modeswitch:modeswitch_grid",
+      "kind": "frame",
+      "reference_sha256": "e08a0d56c477596a4017ff6bce19c0467882ae07c2eee8f006dc52adbc47ad64",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "modeswitch:modeswitch_detached",
+      "kind": "frame",
+      "reference_sha256": "c63dd74b35037641a970f255f0dc60ea688395e2d9a58a36eaaef11cb8744ac5",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "modeswitch:modeswitch_revox",
+      "kind": "frame",
+      "reference_sha256": "301eab0fd6ec50ad8fc47da940e6096e151017e81f73e6491a6eedb751a7b271",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "modeswitch:modeswitch_grid_return",
+      "kind": "frame",
+      "reference_sha256": "e08a0d56c477596a4017ff6bce19c0467882ae07c2eee8f006dc52adbc47ad64",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "modeswitch:modeswitch_grid:shadow-speckle",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            1264,
+            666,
+            1265,
+            667
+          ],
+          [
+            1256,
+            668,
+            1257,
+            669
+          ],
+          [
+            1256,
+            676,
+            1257,
+            677
+          ],
+          [
+            1272,
+            676,
+            1273,
+            677
+          ],
+          [
+            1238,
+            684,
+            1239,
+            685
+          ],
+          [
+            1288,
+            694,
+            1289,
+            695
+          ],
+          [
+            1280,
+            696,
+            1281,
+            697
+          ],
+          [
+            1304,
+            702,
+            1305,
+            703
+          ]
+        ],
+        "edge_speckles": 24,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 387,
+        "speckles": 26,
+        "trixel_px": 2
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "modeswitch:modeswitch_grid_return:shadow-speckle",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            1264,
+            666,
+            1265,
+            667
+          ],
+          [
+            1256,
+            668,
+            1257,
+            669
+          ],
+          [
+            1256,
+            676,
+            1257,
+            677
+          ],
+          [
+            1272,
+            676,
+            1273,
+            677
+          ],
+          [
+            1238,
+            684,
+            1239,
+            685
+          ],
+          [
+            1288,
+            694,
+            1289,
+            695
+          ],
+          [
+            1280,
+            696,
+            1281,
+            697
+          ],
+          [
+            1304,
+            702,
+            1305,
+            703
+          ]
+        ],
+        "edge_speckles": 24,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 387,
+        "speckles": 26,
+        "trixel_px": 2
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "sharedparts:sharedparts_spin_a",
+      "kind": "frame",
+      "reference_sha256": "0ccd46b1dbe0039c17f185c1c7a8b91ddbfe9344c607a8bd21dbd7e9c4e369b4",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "sharedparts:sharedparts_spin_b",
+      "kind": "frame",
+      "reference_sha256": "88073428f7e5b54e5796084c4062868361b889b539f6d2cd1231f7dd20537f33",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "sharedparts:sharedparts_yaw",
+      "kind": "frame",
+      "reference_sha256": "9fdc0c0ad55354f2fec74deebdf6cb44790a3315c217fc12e2f2aa31cb42e03c",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "detach:detach_hosted",
+      "kind": "frame",
+      "reference_sha256": "11e5790013b4ab67251681fe3bcff4570e422296cda15ac55779ef532d67b69f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "detach:detach_own_canvas",
+      "kind": "frame",
+      "reference_sha256": "5f2a3ba72ae31c368b4c6f58b1820e9afc9d046a2f54cd3f0218b6519d65bae7",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "detach:detach_grid",
+      "kind": "frame",
+      "reference_sha256": "8b493635e436427c5c3f942eb6008eefaa3eb81439b312d963ec414162c13e87",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "detach:detach_grid:shadow-speckle",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            1646,
+            600,
+            1647,
+            601
+          ],
+          [
+            1630,
+            608,
+            1631,
+            609
+          ],
+          [
+            1728,
+            608,
+            1729,
+            609
+          ],
+          [
+            1614,
+            616,
+            1615,
+            617
+          ],
+          [
+            1630,
+            624,
+            1631,
+            625
+          ],
+          [
+            1614,
+            632,
+            1615,
+            633
+          ],
+          [
+            1630,
+            640,
+            1631,
+            641
+          ],
+          [
+            1614,
+            648,
+            1615,
+            649
+          ]
+        ],
+        "edge_speckles": 21,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 407,
+        "speckles": 21,
+        "trixel_px": 2
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "compare:compare_yaw0",
+      "kind": "frame",
+      "reference_sha256": "ed1200909da1e3226a59c977ac6592c474a2352ebcd539941227fed865688f3a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "compare:compare_yaw_q",
+      "kind": "frame",
+      "reference_sha256": "6429d466d354223a3223041c995ed1885e050d9405a6570fe525b8a0d0d791e2",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "impulse:impulse_midspin",
+      "kind": "frame",
+      "reference_sha256": "cd3f43137fd93245e97b1a93d7c9e663e90c869f43a455de508e81519c575ebb",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "impulse:impulse_settled",
+      "kind": "frame",
+      "reference_sha256": "9c84eabefe5dc5462104fc664a7b57912272efc3f633c57496c989f0e2e32f7d",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "impulse:impulse_midspin:shadow-speckle",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            670,
+            368,
+            671,
+            369
+          ],
+          [
+            638,
+            400,
+            639,
+            401
+          ],
+          [
+            622,
+            424,
+            623,
+            425
+          ],
+          [
+            606,
+            432,
+            607,
+            433
+          ],
+          [
+            638,
+            432,
+            639,
+            433
+          ],
+          [
+            622,
+            440,
+            623,
+            441
+          ],
+          [
+            606,
+            448,
+            607,
+            449
+          ],
+          [
+            590,
+            456,
+            591,
+            457
+          ]
+        ],
+        "edge_speckles": 57,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 847,
+        "speckles": 57,
+        "trixel_px": 2
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "impulse:impulse_settled:shadow-speckle",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "edge_speckle_samples": [
+          [
+            832,
+            480,
+            833,
+            481
+          ],
+          [
+            848,
+            504,
+            849,
+            505
+          ],
+          [
+            590,
+            552,
+            591,
+            553
+          ],
+          [
+            696,
+            564,
+            697,
+            565
+          ],
+          [
+            766,
+            576,
+            767,
+            577
+          ],
+          [
+            856,
+            580,
+            857,
+            581
+          ],
+          [
+            672,
+            584,
+            673,
+            585
+          ],
+          [
+            776,
+            604,
+            777,
+            605
+          ]
+        ],
+        "edge_speckles": 10,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_boundary_pixels": 1623,
+        "speckles": 10,
+        "trixel_px": 2
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "floor_selfshadow:floor_selfshadow_offwide:shadow",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "classified_frac": 1.0,
+        "hole_ratio": 1.0,
+        "lit_px": 3686400,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_frac": 0.0,
+        "shadow_px": 0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "shadow_overlay_floor:shadow_overlay_floor:shadow",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "classified_frac": 1.0,
+        "hole_ratio": 1.0,
+        "lit_px": 112500,
+        "roi": [
+          1010,
+          540,
+          450,
+          250
+        ],
+        "shadow_frac": 0.0,
+        "shadow_px": 0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "world_placed_cast:shadow_overlay_floor:shadow",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "classified_frac": 1.0,
+        "components": 15,
+        "hole_ratio": 0.9986,
+        "largest_frac": 0.3357,
+        "lit_px": 3681300,
+        "roi": [
+          0,
+          0,
+          2560,
+          1440
+        ],
+        "shadow_frac": 0.0014,
+        "shadow_px": 5100
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "gridspin_shadow_palette:gridspin_shadow_palette:shadow",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "classified_frac": 1.0,
+        "components": 8,
+        "hole_ratio": 0.9606,
+        "largest_frac": 0.3192,
+        "lit_px": 161384,
+        "roi": [
+          1900,
+          150,
+          350,
+          480
+        ],
+        "shadow_frac": 0.0394,
+        "shadow_px": 6616
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_orbit_facing:grid_orbit_facing:normal-facing",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "back_facing": 0,
+        "invalid_normals": 0,
+        "occupied": 76704,
+        "yaw": 135.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_orbit_facing:grid_orbit_facing:orbit-geometry",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-135-zoom4-normals",
+        "game_window": [
+          564,
+          705,
+          293,
+          439
+        ],
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 82344,
+        "wrong_face_or_color": 0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_orbit_cardinals:grid_orbit_cardinal_0:orbit-geometry",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-0-zoom4-normals",
+        "game_window": [
+          500,
+          780,
+          210,
+          510
+        ],
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 336000,
+        "wrong_face_or_color": 0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_orbit_cardinals:grid_orbit_cardinal_90:orbit-geometry",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-90-zoom4-normals",
+        "game_window": [
+          500,
+          780,
+          210,
+          510
+        ],
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 336000,
+        "wrong_face_or_color": 0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_orbit_cardinals:grid_orbit_cardinal_180:orbit-geometry",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-180-zoom4-normals",
+        "game_window": [
+          500,
+          780,
+          210,
+          510
+        ],
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 336000,
+        "wrong_face_or_color": 0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_orbit_cardinals:grid_orbit_cardinal_270:orbit-geometry",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "examples": [],
+        "extras": 0,
+        "fixture": "orbit6-grid-45y-camera-270-zoom4-normals",
+        "game_window": [
+          500,
+          780,
+          210,
+          510
+        ],
+        "mismatches": 0,
+        "missing": 0,
+        "output_scale": 2,
+        "pixels": 336000,
+        "wrong_face_or_color": 0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_capacity_plate_normals:grid_capacity_plate_normals_0:grid-cell",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          10966,
+          145782,
+          10696
+        ],
+        "fixture": "plate",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_faces",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 0.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_capacity_plate_normals:grid_capacity_plate_normals_90:grid-cell",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          145782,
+          10966,
+          10696
+        ],
+        "fixture": "plate",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_faces",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 90.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_capacity_plate_normals:grid_capacity_plate_normals_180:grid-cell",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          10966,
+          145782,
+          10696
+        ],
+        "fixture": "plate",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_faces",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 180.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_capacity_plate_normals:grid_capacity_plate_normals_270:grid-cell",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          145782,
+          10966,
+          10696
+        ],
+        "fixture": "plate",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_faces",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 270.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_capacity_plate_beauty:grid_capacity_plate_beauty_0:grid-cell",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          10966,
+          145782,
+          10696
+        ],
+        "fixture": "plate",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_silhouette",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 0.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_capacity_plate_beauty:grid_capacity_plate_beauty_90:grid-cell",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          145782,
+          10966,
+          10696
+        ],
+        "fixture": "plate",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_silhouette",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 90.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_capacity_plate_beauty:grid_capacity_plate_beauty_180:grid-cell",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          10966,
+          145782,
+          10696
+        ],
+        "fixture": "plate",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_silhouette",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 180.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "grid_capacity_plate_beauty:grid_capacity_plate_beauty_270:grid-cell",
+      "kind": "struct",
+      "proof": "identical structural metrics",
+      "metrics": {
+        "boundary_tolerance_pixels": 1,
+        "clipped": false,
+        "expected_cells": 145,
+        "expected_exposed_cells": 145,
+        "expected_pixels": 175104,
+        "extra_pixels": 0,
+        "face_interior_pixels": [
+          145782,
+          10966,
+          10696
+        ],
+        "fixture": "plate",
+        "iso_scale": [
+          32.0,
+          16.0
+        ],
+        "missing_cells": [],
+        "missing_exposed_cells": 0,
+        "missing_pixels": 0,
+        "observed_pixels": 175104,
+        "registration_pixels": [
+          0,
+          0
+        ],
+        "scope": "grid_cell_silhouette",
+        "sufficient_resolution": true,
+        "tie_cells": 0,
+        "visible_expected_cells": 145,
+        "wrong_face_pixels": 0,
+        "yaw": 270.0
+      }
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver:cylinder_receiver_000",
+      "kind": "frame",
+      "reference_sha256": "a0c7406691b904881fa2c13b492a5e29eca2c1d6039afcf6d882cff6c3b33661",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver:cylinder_receiver_045",
+      "kind": "frame",
+      "reference_sha256": "2354da29139f9884201a31d70a791960320b7351101ac0a71efdcf4b948880f9",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver:cylinder_receiver_090",
+      "kind": "frame",
+      "reference_sha256": "eeb5da62597ca40d34af94c292053951640cb8f9ae2c3bcdc90b8b7608828f7a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver:cylinder_receiver_135",
+      "kind": "frame",
+      "reference_sha256": "d74da2a5342b92713a258b3b59234266215dc6121fa2766529d8b066b768e50d",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver:cylinder_receiver_180",
+      "kind": "frame",
+      "reference_sha256": "c5e5a5655993521cb6210b632ab57d8689d868510e1a0777c917f2dfcfa08cce",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver:cylinder_receiver_225",
+      "kind": "frame",
+      "reference_sha256": "1c4cb243bcfbce5b8c8cab3a29413d4dafd7d2d36b2bc9aa50a5a40373b7af84",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver:cylinder_receiver_270",
+      "kind": "frame",
+      "reference_sha256": "da21a73847bf41501987857269fd009804c0aff2165a11760938c8ce6ec367e9",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver:cylinder_receiver_315",
+      "kind": "frame",
+      "reference_sha256": "f2e36fcf07a5d2819b7bc2252ccffcd8f96ee3e32d447f97054416379736cbf6",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_000",
+      "kind": "frame",
+      "reference_sha256": "86689eb75cf28fc9dcb5fa5213f6323a609ea16e0b04d05a00318b31f1139a4d",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_045",
+      "kind": "frame",
+      "reference_sha256": "71c7c2df2f8e0b5b01378ec8eeb0d567ca9ce1d5ca116e291a622e99a75d3dbf",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_090",
+      "kind": "frame",
+      "reference_sha256": "e89f83611fb5c9b8f7a2d13da599369cc2ddfc9118a8f03bcadc8a4bd20f524f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_135",
+      "kind": "frame",
+      "reference_sha256": "a821b070cd5a6676e621c3df82019f353cbf6c39356b31a01abc467f68f3ff2f",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_180",
+      "kind": "frame",
+      "reference_sha256": "813875bfdf1cddd5b6da8407cad589605accf88061ba84c708b5b0c4c0966bc9",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_225",
+      "kind": "frame",
+      "reference_sha256": "a6869a93165d447dcb6019d48f53d3a20311159fb5700847cf788abeda52a000",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_270",
+      "kind": "frame",
+      "reference_sha256": "92757269a566c8d6d344af3019c7d253b47dccfc2e9e5cfa3a3fec2f90bfb546",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "canvas_stress",
+      "shot": "cylinder_receiver_pitched:cylinder_receiver_pitched_315",
+      "kind": "frame",
+      "reference_sha256": "dbe09de744680bb0627e503ecb8b94f5aab885391b96232ca195191fce588795",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "fit_grid",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "457fc4d91f7deae873d19e8e570833db75e7327f2521fd8d3a309bb9460f0849",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "2a6365af5090aab19a0dbfbe755edfbaabdb1cd243706c773c682ea40459e5d0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "ad89dc9a68db8f2437acb0709fcd000c507002cd7fbcfa73d39c7acf3693164a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "eb7590b75cfe1a94e0366f5aef6ae984f51f5c36ab9e4ed59111f643b5924e08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "cull_on:fit_grid",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "cull_on:zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "cull_on:profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "cull_on:zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "457fc4d91f7deae873d19e8e570833db75e7327f2521fd8d3a309bb9460f0849",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "cull_on:zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "2a6365af5090aab19a0dbfbe755edfbaabdb1cd243706c773c682ea40459e5d0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "cull_on:zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "ad89dc9a68db8f2437acb0709fcd000c507002cd7fbcfa73d39c7acf3693164a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "cull_on:zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "eb7590b75cfe1a94e0366f5aef6ae984f51f5c36ab9e4ed59111f643b5924e08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "chunk_only:fit_grid",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "chunk_only:zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "chunk_only:profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "chunk_only:zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "457fc4d91f7deae873d19e8e570833db75e7327f2521fd8d3a309bb9460f0849",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "chunk_only:zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "2a6365af5090aab19a0dbfbe755edfbaabdb1cd243706c773c682ea40459e5d0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "chunk_only:zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "ad89dc9a68db8f2437acb0709fcd000c507002cd7fbcfa73d39c7acf3693164a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "chunk_only:zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "eb7590b75cfe1a94e0366f5aef6ae984f51f5c36ab9e4ed59111f643b5924e08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_off:full_fit_grid",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_off:full_zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_off:full_profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_off:full_zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "457fc4d91f7deae873d19e8e570833db75e7327f2521fd8d3a309bb9460f0849",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_off:full_zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "2a6365af5090aab19a0dbfbe755edfbaabdb1cd243706c773c682ea40459e5d0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_off:full_zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "9f1d956141b85d7fdeb9c2d513a3c7ffd170e5c4a52ab9f8b9eaab51c06dfbb5",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_off:full_zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "2499b8b574078215ec2e16965ffce6403bccdb7a3c89b5395e051e6db9f84af0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_on:full_fit_grid",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_on:full_zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_on:full_profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_on:full_zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "457fc4d91f7deae873d19e8e570833db75e7327f2521fd8d3a309bb9460f0849",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_on:full_zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "2a6365af5090aab19a0dbfbe755edfbaabdb1cd243706c773c682ea40459e5d0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_on:full_zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "9f1d956141b85d7fdeb9c2d513a3c7ffd170e5c4a52ab9f8b9eaab51c06dfbb5",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "full_cull_on:full_zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "2499b8b574078215ec2e16965ffce6403bccdb7a3c89b5395e051e6db9f84af0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_off:fit_grid",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_off:zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_off:profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_off:zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "457fc4d91f7deae873d19e8e570833db75e7327f2521fd8d3a309bb9460f0849",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_off:zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "2a6365af5090aab19a0dbfbe755edfbaabdb1cd243706c773c682ea40459e5d0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_off:zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "ad89dc9a68db8f2437acb0709fcd000c507002cd7fbcfa73d39c7acf3693164a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_off:zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "eb7590b75cfe1a94e0366f5aef6ae984f51f5c36ab9e4ed59111f643b5924e08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_on:fit_grid",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_on:zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_on:profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "90737531d3fc28a8bf0c81ec0cca8e9eaf52a4e05ad6a8cc3ae09fdf22342ccc",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_on:zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "457fc4d91f7deae873d19e8e570833db75e7327f2521fd8d3a309bb9460f0849",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_on:zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "2a6365af5090aab19a0dbfbe755edfbaabdb1cd243706c773c682ea40459e5d0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_on:zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "ad89dc9a68db8f2437acb0709fcd000c507002cd7fbcfa73d39c7acf3693164a",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "position_only_cull_on:zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "eb7590b75cfe1a94e0366f5aef6ae984f51f5c36ab9e4ed59111f643b5924e08",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle:cycle_fit_grid",
+      "kind": "frame",
+      "reference_sha256": "39ddd4143850b00b94f78dcd0357e0c3fcb8476f6b0503389cebb9c29bdacbd8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle:cycle_zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "39ddd4143850b00b94f78dcd0357e0c3fcb8476f6b0503389cebb9c29bdacbd8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle:cycle_profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "39ddd4143850b00b94f78dcd0357e0c3fcb8476f6b0503389cebb9c29bdacbd8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle:cycle_zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "287b68aa72afbac06f477860f0b880d9a0641377474fd3e164afd88028026d23",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle:cycle_zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "d3970730ede12573aff86eb6813490ad5b1c501d608c6cee84ff7f2b73cd5801",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle:cycle_zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "145043bfa18cdeb6a21b9650e6fb1abe61293c3bc6f52e45138c25d9e4c021b0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle:cycle_zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "8dd1f6447df92b7bf069409392958a7f3ae7b01352f6400745e7a1aab17f46df",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle_dynamic:cycle_fit_grid",
+      "kind": "frame",
+      "reference_sha256": "39ddd4143850b00b94f78dcd0357e0c3fcb8476f6b0503389cebb9c29bdacbd8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle_dynamic:cycle_zoom1_origin",
+      "kind": "frame",
+      "reference_sha256": "39ddd4143850b00b94f78dcd0357e0c3fcb8476f6b0503389cebb9c29bdacbd8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle_dynamic:cycle_profiler_overlay",
+      "kind": "frame",
+      "reference_sha256": "39ddd4143850b00b94f78dcd0357e0c3fcb8476f6b0503389cebb9c29bdacbd8",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle_dynamic:cycle_zoom1_rot",
+      "kind": "frame",
+      "reference_sha256": "287b68aa72afbac06f477860f0b880d9a0641377474fd3e164afd88028026d23",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle_dynamic:cycle_zoom4_rot",
+      "kind": "frame",
+      "reference_sha256": "d3970730ede12573aff86eb6813490ad5b1c501d608c6cee84ff7f2b73cd5801",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle_dynamic:cycle_zoom4_pan",
+      "kind": "frame",
+      "reference_sha256": "145043bfa18cdeb6a21b9650e6fb1abe61293c3bc6f52e45138c25d9e4c021b0",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    },
+    {
+      "demo": "perf_grid",
+      "shot": "static_cycle_dynamic:cycle_zoom4_rot_pan",
+      "kind": "frame",
+      "reference_sha256": "8dd1f6447df92b7bf069409392958a7f3ae7b01352f6400745e7a1aab17f46df",
+      "proof": "both exact against the same committed reference",
+      "max_delta": 0
+    }
+  ],
+  "issues": []
+}

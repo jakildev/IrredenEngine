@@ -1,0 +1,308 @@
+{
+  "parent_commit": "69a990038e67b436f013ea77b079e691d33315e5",
+  "head_commit": "75d9d3e2edb990c5ccc0655b34999275dd5d7d74",
+  "capture_args": [
+    "--frozen-pose",
+    "0.47",
+    "--sweep-yaw",
+    "0",
+    "6.2831853",
+    "9",
+    "--auto-screenshot",
+    "6"
+  ],
+  "capture_exit_codes": {
+    "parent": 0,
+    "head": 0
+  },
+  "rows": [
+    {
+      "sample": 1,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000001.png",
+        "<evidence>/yaw/head/screenshot_000001.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "77424e7e14927ef889b98460759e62fb3617ccd4158a14ea4e6bb780fa747cfb",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000001.png",
+        "head": "<evidence>/yaw/head/screenshot_000001.png"
+      }
+    },
+    {
+      "sample": 2,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000002.png",
+        "<evidence>/yaw/head/screenshot_000002.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "548aa4e2fd1318f0b81454816dc47df4a153e38c30a55490543f7cb49a222557",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000002.png",
+        "head": "<evidence>/yaw/head/screenshot_000002.png"
+      }
+    },
+    {
+      "sample": 3,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000003.png",
+        "<evidence>/yaw/head/screenshot_000003.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "df4016220cdee20480bcb9bb970518dc24d81b0d3d1a772be068df6838ca8f67",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000003.png",
+        "head": "<evidence>/yaw/head/screenshot_000003.png"
+      }
+    },
+    {
+      "sample": 4,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000004.png",
+        "<evidence>/yaw/head/screenshot_000004.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "9225ee6b9f845b45e77b422098b9d868b5c8afb8f2dbf48dc8e0e4545dfef4ea",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000004.png",
+        "head": "<evidence>/yaw/head/screenshot_000004.png"
+      }
+    },
+    {
+      "sample": 5,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000005.png",
+        "<evidence>/yaw/head/screenshot_000005.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "850b8f7e2861e85b033e297be00a489ea81493e0b1dd903695828bcbdecdb239",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000005.png",
+        "head": "<evidence>/yaw/head/screenshot_000005.png"
+      }
+    },
+    {
+      "sample": 6,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000006.png",
+        "<evidence>/yaw/head/screenshot_000006.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "5d5ea29751f3ab89dc048b2c1ee6b3af3923ed30e47a951a482a7279c64e69ac",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000006.png",
+        "head": "<evidence>/yaw/head/screenshot_000006.png"
+      }
+    },
+    {
+      "sample": 7,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000007.png",
+        "<evidence>/yaw/head/screenshot_000007.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "f42ccda42febae4d9aa3febddd5f87e99d3fe81acbd487798754ca9657c416f1",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000007.png",
+        "head": "<evidence>/yaw/head/screenshot_000007.png"
+      }
+    },
+    {
+      "sample": 8,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000008.png",
+        "<evidence>/yaw/head/screenshot_000008.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "081908e72f73868f577cbacdc69b411f46544420698f1ca4ee77eb6900173eda",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000008.png",
+        "head": "<evidence>/yaw/head/screenshot_000008.png"
+      }
+    },
+    {
+      "sample": 9,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "scripts/render-compare.py",
+        "<evidence>/yaw/parent/screenshot_000009.png",
+        "<evidence>/yaw/head/screenshot_000009.png",
+        "--json",
+        "--per-pixel-tol",
+        "0",
+        "--threshold-match-pct",
+        "100",
+        "--threshold-max-delta",
+        "0"
+      ],
+      "exit_code": 0,
+      "result": {
+        "pass": true,
+        "match_pct": 100.0,
+        "max_delta": 0,
+        "psnr_db": "inf"
+      },
+      "rgb_sha256": "5e04190519e800d061fee835fe9b6c853e98d4fa5f02e6ba642fcec3055b0150",
+      "size": [
+        2560,
+        1440
+      ],
+      "files": {
+        "parent": "<evidence>/yaw/parent/screenshot_000009.png",
+        "head": "<evidence>/yaw/head/screenshot_000009.png"
+      }
+    }
+  ]
+}
