@@ -811,6 +811,18 @@
   },
   {
     "backend": "glsl",
+    "path": "engine/render/src/shaders/f_peraxis_pick_depth.glsl",
+    "name": "HoveredEntityIdBuffer",
+    "constant": "kBufferIndex_HoveredEntityId"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/f_peraxis_pick_depth.glsl",
+    "name": "PickDepthFrame",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "glsl",
     "path": "engine/render/src/shaders/f_peraxis_query_stats.glsl",
     "name": "ScatterVisibility",
     "constant": "kBufferIndex_IndirectDispatchParams"
@@ -1568,7 +1580,7 @@
   {
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_peraxis_hover_resolve.metal",
-    "name": "hover",
+    "name": "pick",
     "constant": "kBufferIndex_HoveredEntityId"
   },
   {
@@ -2240,12 +2252,6 @@
   {
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
-    "name": "hovered",
-    "constant": "kBufferIndex_HoveredEntityId"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
     "name": "lighting",
     "constant": "kBufferIndex_FrameDataLightingToTrixel"
   },
@@ -2254,6 +2260,12 @@
     "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
     "name": "lights",
     "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
+    "name": "picks",
+    "constant": "kBufferIndex_HoveredEntityId"
   },
   {
     "backend": "metal",
@@ -2296,6 +2308,18 @@
     "path": "engine/render/src/shaders/metal/ir_trixel_to_framebuffer_body.metal",
     "name": "volumeParams",
     "constant": "kBufferIndex_SurfaceLightVolumeParams"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/peraxis_pick_depth.metal",
+    "name": "frame",
+    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/peraxis_pick_depth.metal",
+    "name": "pick",
+    "constant": "kBufferIndex_HoveredEntityId"
   },
   {
     "backend": "metal",
