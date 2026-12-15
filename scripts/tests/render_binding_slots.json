@@ -488,12 +488,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_shapes_to_trixel_body.glsl",
-    "name": "JointBuffer",
-    "constant": "kBufferIndex_JointTransforms"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_shapes_to_trixel_body.glsl",
     "name": "ShapeBuffer",
     "constant": "kBufferIndex_ShapeDescriptors"
   },

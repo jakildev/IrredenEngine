@@ -1492,7 +1492,6 @@ static_assert(
 /// A mismatch between C++ and the shader is **silent** — no error, just wrong
 /// uniforms / garbage data. When adding or renaming a buffer, update the
 /// corresponding @c binding or @c [[buffer(N)]] annotation in the shader as well.
-constexpr std::uint32_t kBufferIndex_FrameDataUniform = 0;
 constexpr std::uint32_t kBufferIndex_GlobalConstantsGLSL = 1;
 constexpr std::uint32_t kBufferIndex_FramebufferFrameDataUniform = 2;
 constexpr std::uint32_t kFramebufferFrameDataUniformBufferSize = sizeof(FrameDataFramebuffer);
@@ -1524,7 +1523,6 @@ constexpr std::uint32_t kBufferIndex_FrameDataVoxelToCanvas = 7;
 // `kVoxelActiveMaskBits = 32` voxel slots; bit i mirrors
 // `C_VoxelPool::m_voxelColors[i].color_.alpha_ != 0`.
 constexpr std::uint32_t kBufferIndex_VoxelActiveMask = 8;
-constexpr std::uint32_t kBufferIndex_VoxelSetUnlockedColors = 9;
 constexpr std::uint32_t kBufferIndex_FrameDataTrixelToTrixel = 10;
 constexpr std::uint32_t kBufferIndex_FontData = 11;
 constexpr std::uint32_t kBufferIndex_GlyphDrawCommands = 12;
@@ -1532,7 +1530,7 @@ constexpr std::uint32_t kBufferIndex_VoxelEntityIds = 13;
 constexpr std::uint32_t kBufferIndex_HoveredEntityId = 14;
 constexpr std::uint32_t kBufferIndex_DebugOverlayData = 15;
 // Per-frame params (canvas quat + voxel count) for the detached re-voxelize GPU
-// scatter compute. Slot 16 is the available index in the Metal 0–30 range; the
+// scatter compute. Slot 16 is this buffer's index in the Metal 0–30 range; the
 // compute reuses slot 17 (LocalVoxelPositions)
 // for its per-pool resident locals SSBO, bound per-canvas before dispatch.
 // On Metal, slot 16 ALSO carries the R32I image-atomic scratch
@@ -1545,21 +1543,15 @@ constexpr std::uint32_t kBufferIndex_LocalVoxelPositions = 17;
 // resample. Each cell has two uints ({colorPacked, materialFlagBone}) and is
 // occupied when the alpha byte of colorPacked is non-zero. The inverse-resample
 // fill (`c_revoxelize_detached` mode 1)
-// binds it here to answer `srcColor(roundHalfUp(R⁻¹·destCell))`. Aliases slot 9
-// (the legacy, unused VoxelSetUnlockedColors slot) to stay inside Metal's 0–30
-// binding cap; the fill is a standalone dispatch, so nothing else reads slot 9
-// while it runs.
-constexpr std::uint32_t kBufferIndex_RevoxelizeSourceGrid = kBufferIndex_VoxelSetUnlockedColors;
+// binds it here to answer `srcColor(roundHalfUp(R⁻¹·destCell))`. The fill owns
+// slot 9 for its standalone dispatch, so nothing else reads the slot while it
+// runs.
+constexpr std::uint32_t kBufferIndex_RevoxelizeSourceGrid = 9;
 // Source-face draws borrow the active-mask slot and restore it after use.
 constexpr std::uint32_t kBufferIndex_SourceVoxelFaces = kBufferIndex_VoxelActiveMask;
 constexpr std::uint32_t kBufferIndex_EntityTransforms = 18;
 constexpr std::uint32_t kBufferIndex_UpdateParams = 19;
 constexpr std::uint32_t kBufferIndex_ShapeDescriptors = 20;
-// SDF-shapes-path scaffolding for future joint deformation (c_shapes_to_trixel_body.glsl,
-// slot 21). Not used by the voxel skinning path — voxels use slot 18
-// (kBufferIndex_EntityTransforms) for skin matrices and slot 17
-// (kBufferIndex_LocalVoxelPositions) for per-voxel bone-slot indices.
-constexpr std::uint32_t kBufferIndex_JointTransforms = 21;
 constexpr std::uint32_t kBufferIndex_AnimationParams = 22;
 // Shape production and shadow receiving borrow the animation slot for
 // per-pixel sample owners and restore it after dispatch.
@@ -1592,8 +1584,7 @@ constexpr std::uint32_t kBufferIndex_ShapeTileDescriptors = 30;
 // 2), which carries only the coarse explored/voxelized memory. Uploaded every
 // frame (small, unconditional) so no dirty flag is needed.
 //
-// ALIASES slot 27 (FrameDataLightingToTrixel): the Metal 0-30 buffer table is
-// full, so a new pass must reuse a slot. FOG_TO_TRIXEL is documented to run
+// ALIASES slot 27 (FrameDataLightingToTrixel). FOG_TO_TRIXEL is documented to run
 // immediately after LIGHTING_TO_TRIXEL (it masks the *lit* canvas), so by the
 // time fog dispatches, lighting has finished consuming slot 27 this frame; no
 // stage between fog and next-frame lighting reads it, and lighting rebinds 27
@@ -1708,16 +1699,16 @@ constexpr std::uint32_t kBufferIndex_FrameDataGpuParticles = kBufferIndex_LightV
 // `constant` (UBO) buffer at this size class — the SSBO path uses
 // straightforward `device` storage with no implicit layout assumptions.
 //
-// UBO slot: aliases the long-reserved-but-unused `FrameDataUniform` slot 0.
-// The sprite frame UBO cannot share this index because Metal vertex streams
-// and vertex-stage buffers occupy the same binding namespace.
+// UBO slot 0 belongs to the stateless-particle frame data. The sprite frame
+// UBO cannot share this index because Metal vertex streams and vertex-stage
+// buffers occupy the same binding namespace.
 // SSBO slot: aliases `kBufferIndex_LightSourceBuffer` (slot 4), already
 // shared with `kBufferIndex_GpuParticleData`. Each particle pass rebinds slot 4
 // to its own SSBO immediately before dispatch
 // (the established trixel pipeline order COMPUTE_LIGHT_VOLUME → particle
 // passes guarantees the light volume's seed dispatch finishes before
 // either particle pass binds the slot).
-constexpr std::uint32_t kBufferIndex_FrameDataStatelessParticles = kBufferIndex_FrameDataUniform;
+constexpr std::uint32_t kBufferIndex_FrameDataStatelessParticles = 0;
 constexpr std::uint32_t kBufferIndex_StatelessParticleEmitters = kBufferIndex_LightSourceBuffer;
 /// @}
 

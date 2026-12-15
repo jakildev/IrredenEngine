@@ -56,10 +56,6 @@ layout(std430, binding = 20) readonly buffer ShapeBuffer {
     ShapeDescriptor shapes[];
 };
 
-layout(std430, binding = 21) readonly buffer JointBuffer {
-    vec4 jointData[];
-};
-
 layout(std430, binding = 22) buffer ShapeOwnerBuffer {
     uint sampleOwners[];
 };

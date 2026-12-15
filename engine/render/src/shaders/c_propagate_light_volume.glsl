@@ -29,7 +29,7 @@
 //
 // The voxel and SDF-blocker bitfields live in the same SSBO (header +
 // voxel bitfield + blocker bitfield) because the buffer bind-point
-// budget (0–30, Metal's cap) has no free slot for a second one.
+// budget (0–30, Metal's cap) requires the pair to share one binding.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
 

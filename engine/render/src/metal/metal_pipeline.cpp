@@ -182,8 +182,8 @@ MTL::Size threadgroupSizeForFunctionName(const std::string &functionName) {
 // Kernels that declare the R32I image-atomic scratch buffer at
 // kMetalImageAtomicScratchSlot (16). bindComputeResources binds the sticky
 // per-frame scratch ONLY for these — slot 16 doubles as
-// kBufferIndex_RevoxelizeDetachedParams for c_revoxelize_detached (the Metal
-// 0-30 table has no free index), and an unconditional bind clobbered that
+// kBufferIndex_RevoxelizeDetachedParams for c_revoxelize_detached, and an
+// unconditional bind clobbered that
 // params UBO on every encode after the first distance-image bind. The fill then
 // reads distance-clear words as its params and authors nothing. Like
 // threadgroupSizeForFunctionName above — whose membership is enforced by

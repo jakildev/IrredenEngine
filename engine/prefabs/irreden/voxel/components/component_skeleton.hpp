@@ -11,10 +11,8 @@
 // sets each voxel's transform slot in LocalVoxelPositions (binding
 // kBufferIndex_LocalVoxelPositions, slot 17) to `slotBase + bone_id`,
 // where slotBase is the skeleton's contiguous block in EntityTransformBuffer
-// (binding kBufferIndex_EntityTransforms, slot 18). Binding 21
-// (kBufferIndex_JointTransforms) belongs to the SDF-shapes path and is not
-// used for voxel skinning. The index space is stable across saves and
-// detached joints, so voxel bone_ids never need a re-bake.
+// (binding kBufferIndex_EntityTransforms, slot 18). The index space is stable
+// across saves and detached joints, so voxel bone_ids never need a re-bake.
 //
 // The SoA C_JointHierarchy is the deprecated alternative; rigs use
 // C_Skeleton + per-joint entities.

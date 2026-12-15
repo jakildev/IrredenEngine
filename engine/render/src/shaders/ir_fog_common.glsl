@@ -27,8 +27,8 @@
 #include "ir_fog_los.glsl"
 
 // The compute fog passes read the block at 27, which ALIASES
-// kBufferIndex_FrameDataLightingToTrixel — the Metal 0-30 buffer table is full,
-// and fog runs after lighting is done with the slot. A surface-lit fragment
+// kBufferIndex_FrameDataLightingToTrixel, and fog runs after lighting is done
+// with the slot. A surface-lit fragment
 // stage still reads lighting there, so it defines IR_FOG_OBSERVER_BINDING to
 // kBufferIndex_FogSurfaceObservers before including this file.
 #ifndef IR_FOG_OBSERVER_BINDING

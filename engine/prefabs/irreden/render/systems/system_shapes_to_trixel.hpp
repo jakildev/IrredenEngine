@@ -649,18 +649,6 @@ template <> struct System<SHAPES_TO_TRIXEL> {
             BufferTarget::UNIFORM,
             kBufferIndex_ShapesFrameData
         );
-        // Binding 21 mirrors c_shapes_to_trixel_body.glsl's declared jointData[];
-        // shapes currently leave jointIndex at 0. It is not used by the voxel
-        // skinning path (which uses EntityTransformBuffer at binding 18 and
-        // per-voxel bone-slot indices at binding 17 via seedVoxelBoneSlots).
-        IRRender::createNamedResource<Buffer>(
-            "JointTransformBuffer",
-            nullptr,
-            kMaxShapeDescriptors * sizeof(GPUJointTransform),
-            BUFFER_STORAGE_DYNAMIC,
-            BufferTarget::SHADER_STORAGE,
-            kBufferIndex_JointTransforms
-        );
         IRRender::createNamedResource<Buffer>(
             "AnimationParamsBuffer",
             nullptr,

@@ -166,8 +166,7 @@ in view (squash-stretch offsets unmodelled). Validate with `chunk_bounds_evictio
 `bone_id` is the vector index. Each `C_Joint` is an entity with a local
 transform and `CHILD_OF` relation, so ordinary transform propagation composes
 the bone tree and joints may carry gameplay components. Voxel skinning maps
-each bone to its per-voxel entity-transform slot; the separate joint-transform
-buffer remains SDF-shape scaffolding.
+each bone to its per-voxel entity-transform slot.
 
 Indices stay stable across saves and eventual severance. Severing (designed,
 not yet implemented) must orphan the joint subtree, bake affected voxels into
