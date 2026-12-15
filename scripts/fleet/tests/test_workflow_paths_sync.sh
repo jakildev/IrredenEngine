@@ -147,10 +147,9 @@ echo "T4: fleet-tests.yml triggers on every workflow this suite covers"
 # is the same failure mode one level up, and it applies to this suite's own
 # subjects.
 #
-# Asserted from the derived covered set rather than a hardcoded list, so a
-# fifth workflow that declares both blocks fails here the moment it lands
-# instead of quietly costing itself its trigger. The mirror registry is
-# OUT_OF_TREE_SUBJECTS in test_fleet_tests_workflow_paths.sh.
+# The directory glob is the primary trigger. The derived covered set supplies
+# concrete subjects for the control that removes that glob. The mirror
+# registry is OUT_OF_TREE_SUBJECTS in test_fleet_tests_workflow_paths.sh.
 FLEET_TESTS_WORKFLOW="$WORKFLOWS_DIR/fleet-tests.yml"
 
 # missing_triggers <fleet-tests.yml> — one workflow path absent from the
@@ -159,6 +158,9 @@ FLEET_TESTS_WORKFLOW="$WORKFLOWS_DIR/fleet-tests.yml"
 missing_triggers() {
     local file="$1" entries wf name
     entries=$(fleet_coverage_list "$file")
+    if printf '%s\n' "$entries" | grep -qF -- "'.github/workflows/**'"; then
+        return
+    fi
     for wf in ${covered_workflows[@]+"${covered_workflows[@]}"}; do
         name=$(basename "$wf")
         printf '%s' "$entries" | grep -qF -- ".github/workflows/$name" \
@@ -173,27 +175,20 @@ else
     assert_eq "$real_missing_triggers" "" \
         "fleet-tests.yml detector covers every covered workflow"
 
-    echo "T5: positive control — dropping a covered workflow from fleet-tests.yml paths: is reported"
+    echo "T5: positive control — dropping workflow coverage from fleet-tests.yml is reported"
 fi
 # Indexing [0] under set -u aborts on an empty array, and an empty covered
 # set is a real state (T0 reports it) rather than an impossible one.
 if [[ -f "$FLEET_TESTS_WORKFLOW" ]] && (( ${#covered_workflows[@]} > 0 )); then
     control_target=$(basename "${covered_workflows[0]}")
     CTL="$MUTATED/fleet-tests-trigger-control.yml"
-    grep -vF ".github/workflows/$control_target" "$FLEET_TESTS_WORKFLOW" > "$CTL"
+    grep -vF -e ".github/workflows/**" \
+        -e ".github/workflows/$control_target" \
+        "$FLEET_TESTS_WORKFLOW" > "$CTL"
 
     ctl_missing=$(missing_triggers "$CTL")
     assert_contains "$ctl_missing" ".github/workflows/$control_target" \
-        "control fires: dropped workflow reported missing from the detector"
-    # Isolate the control to the one dropped entry — looping the whole tail
-    # keeps that isolation complete as the covered set grows, where a
-    # single-index assert would leave every later workflow unexercised.
-    if (( ${#covered_workflows[@]} > 1 )); then
-        for wf in "${covered_workflows[@]:1}"; do
-            assert_absent "$ctl_missing" ".github/workflows/$(basename "$wf")" \
-                "control isolation: untouched $(basename "$wf") is not reported missing"
-        done
-    fi
+        "control fires: dropped workflow coverage is reported missing"
 fi
 
 echo "T6: the registry checker derives the same covered set this suite does"
