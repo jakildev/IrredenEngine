@@ -148,9 +148,11 @@ include lint cannot see.
 - **The 66 kernel and service lines** reach zero when slices 3 to 8, 10, 12,
   13, 15 and 16 have merged, with slice 9 ahead of the render moves and
   slices 10 and 11 ahead of slices 4 and 13. That needs the approved #5522 to
-  land, which itself removes three of the lines, and three open pull requests
-  to merge first, because they hold files those slices edit: #5542 (slice 4),
-  #5135 and #5290 (slices 13 and 16).
+  land, which itself removes two of the lines, and #5491, which deletes the
+  MIDI-in system header together with its only includer,
+  `command_manager.cpp:6`. Three open pull requests merge first, because
+  they hold files those slices edit: #5542 (slice 4), #5135 and #5290
+  (slices 13 and 16).
 - **They reach zero at slice 16, not when the deprecation window closes.**
   The deprecated pool functions keep their declarations in `engine/render`
   and their bodies move to `engine/world/src/`. A forwarding header does not
@@ -198,11 +200,12 @@ Paths in this table are under `engine/<module>/include/irreden/` or
 | `render` | 2 | `render/render_manager.hpp:16`; `render/voxel_pool_allocation.hpp:5` | the allocation record holds a span of `C_Voxel` (`voxel_pool_allocation.hpp:60`) | Move the type down |
 | `render` | 1 | `render_manager.cpp:9` | voxel-pool canvases and pool forwarding | Invert the builder; move the forwarding up |
 | `command` | 18 | `ir_command.cpp:10-29` | runtime dispatch from a `CommandNames` value to `Command<NAME>::create()` (`:38-65`, `:107`, `:136`) | Move the code up |
-| `command` | 2 | `command/command_manager.hpp:11`; `command_manager.cpp:6` | no tag is named in the module; #5430 says `:6` serves only the MIDI path it deletes | Drop (**unverified**) |
-| `command` | 1 | `command_manager.cpp:5` | the `INPUT_GAMEPAD` system header | Removed by #5522 |
+| `command` | 2 | `command/command_manager.hpp:11`; `command_manager.cpp:6` | no tag is named in the module; `:6` is the only includer of the MIDI-in system header | Drop `command_manager.hpp:11` (slice 3); `:6` leaves with its header in #5491 |
+| `command` | 1 | `command_manager.cpp:5` | the `INPUT_GAMEPAD` system header, not named in the file | Drop (slice 3) |
 
-By remedy: 34 lines move a type down, 18 move code up, 2 invert, 9 drop and 3
-leave with #5522; `render_manager.cpp:9` is counted under the inversion.
+By remedy: 34 lines move a type down, 18 move code up, 2 invert, 9 drop, 2
+leave with #5522 and 1 with #5491; `render_manager.cpp:9` is counted under the
+inversion.
 
 ### The render manager
 
@@ -460,7 +463,7 @@ Header conventions and Instruction refs. Pixel readings are from
 |---|---|---|---|---|
 | 1 | #5501 as amended | mechanical, M | the amendment to #5501; #5542 and #5548, which also add rows to `docs/agents/VALIDATION.md` | Include layering (the row #5501 adds): `python3 scripts/lint_include_layering.py` exits 0 and prints the baselined pairs and lines. Fleet tool tests: `bash scripts/fleet/tests/run_all.sh --only include_layering` passes with fixtures that plant a kernel-to-prefab include, an out-of-order include inside a layer, one spelling with two files, a glue-named file without its token, a well-formed forwarding header, one that includes upward, and a new include of a forwarding header in the change that creates it |
 | 2 | Instructions, in a human-cued session: `engine/CLAUDE.md:16-19` points at the layer file, the statements of [§ What the documentation says today](#what-the-documentation-says-today) are corrected, and the conventions record that a forwarding header has no guard | mechanical, S | 1; #5546 (`engine/CLAUDE.md`), #5290 (`engine/world/CLAUDE.md`) | Instruction refs and Instruction size pass |
-| 3 | Drop includes in `input` and `command`: `ir_input.cpp:8`, `command_manager.hpp:11`, `command_manager.cpp:6` | mechanical, S (3 lines) | 1; ordered with #5430, which edits `command_manager.cpp` and removes `:6` itself if it lands first | Build, both hosts. Unit tests: unchanged test count. Include layering: baseline lowered by 3 |
+| 3 | Drop includes in `input` and `command`: `ir_input.cpp:8`, `command_manager.hpp:11`, `command_manager.cpp:5`. The MIDI-in include at `command_manager.cpp:6` stays: it is that header's only includer, and it leaves with the header in #5491 | mechanical, S (3 lines) | 1 | Build, both hosts. Unit tests: unchanged test count. Include layering: baseline lowered by 3 |
 | 4 | `system` stores names as `std::string` (six sites). Six files that reach `C_Name` only through `ir_system.hpp` gain an include of its new path: four systems under `engine/prefabs/irreden/render/systems/` (`system_framebuffer_glitch.hpp`, `system_framebuffer_post_effects.hpp`, `system_framebuffer_to_screen.hpp`, `system_perf_stats_overlay.hpp`), `test/render/prefab_system_probe_test.cpp` and `test/script/lua_pipeline_register_test.cpp` | mechanical, S (about 20 lines in 8 files) | 1, 10; #5542, which edits both `system_manager` files | Build, both hosts. Unit tests unchanged. Include layering: lowered by 2 |
 | 5 | Kernel components: `C_LocalTransform`, `C_WorldTransform`, `C_Persistent` (3 files, 122 lines, no file-scope `using` line) move to `engine/entity/include/irreden/entity/components/`. Three forwarding headers; `ir_entity.hpp:10-12` repointed; 190 include lines left on the old paths. The PR names the human-cued skill edit | mechanical, S | 1 | Build, both hosts. Unit tests unchanged. Include layering: lowered by 3, three forwarding headers listed |
 | 6 | `component_midi_message.hpp` (128 lines) moves under `engine/audio/include`, spelling kept, without its `using namespace IRAudio;` (`:8`); 13 includers | mechanical plus one dropped directive, S | 1 | Build, both hosts. Unit tests unchanged. Include layering: lowered by 5 |
@@ -478,7 +481,7 @@ Header conventions and Instruction refs. Pixel readings are from
 | 18 | The three part-runtime declarations move to a header in the prefab `update` domain that `prefab_api.hpp` includes; `system_prefab_lod_parts.hpp:10` includes it instead. The bodies stay where they are | mechanical, S | 1 | Unit tests: `ctest -R 'PrefabParts\|PrefabApi'` passes its 81 tests unmodified. Include layering: lowered by 1 |
 | 19 | The two field-chunk constants move under `engine/world/include` | mechanical, S | 1 | Unit tests: `ctest -R 'FieldChunk'` passes its 14 tests. Include layering: lowered by 1 |
 | 20 | Platform split: `kIsoToScreenSign` (`engine/common/include/irreden/ir_platform.hpp:97`), the header's one use of a math type, moves into `ir_math.hpp` with its namespace; `ir_platform.hpp:4` goes; the header moves, spelling kept, to a new module `engine/platform`, which the layer file has listed first in foundation since slice 1, and whose INTERFACE target carries the graphics-backend definition that four targets set one by one today (`engine/CMakeLists.txt:27`, `engine/render/CMakeLists.txt:74`, `engine/video/CMakeLists.txt:34`, `engine/window/CMakeLists.txt:50`) | carries risk (every target sees the Metal definition), M | 1; #5548 | Build, both hosts. Unit tests: the suites in the three test files that name `kIsoToScreenSign` pass unmodified. Render regression: `IRShapeDebug` unchanged on `macos-debug`. Include layering: the order violation is gone |
-| 21 | The directory-scoped prefab include path (`engine/CMakeLists.txt:3-5`, `CMakeLists.txt:98`) becomes an `IrredenEnginePrefabs` INTERFACE target that only composition targets and `IrredenEngine` link. The `engine/common/include` path (`engine/CMakeLists.txt:6-8`) stays | carries risk (three hosts), S | 3 to 16 | Build on all three presets. A planted prefab include in an `engine/render` source fails to compile |
+| 21 | The directory-scoped prefab include path (`engine/CMakeLists.txt:3-5`, `CMakeLists.txt:98`) becomes an `IrredenEnginePrefabs` INTERFACE target that only composition targets and `IrredenEngine` link. The `engine/common/include` path (`engine/CMakeLists.txt:6-8`) stays | carries risk (three hosts), S | 3 to 16; #5491 | Build on all three presets. A planted prefab include in an `engine/render` source fails to compile |
 | 22 | The window closes: the eight forwarding headers, the marked include in `component_tags_all.hpp`, the six `IRRender::` pool functions with the six manager members, and the `## Deprecated` entries are deleted | mechanical, S | 14 reading zero; 16; the owner's cue | Build, both hosts. Rules sweep as slice 14. Include layering: no forwarding header listed |
 
 Slices 3, 5 to 12, 18 and 19 touch no file that an open pull request changes.
