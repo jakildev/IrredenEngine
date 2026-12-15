@@ -12,7 +12,11 @@ parked (`fleet:awaiting-infra` plus `Parked-until:`) behind an issue this
 branch closes, or, when this branch closes an open `fleet:master-red` issue,
 a trial-merge conflict with a competitor that lacks `fleet:approved`. The
 closing issues come from the self PR's body, or from `--body-file` when no
-open PR is this branch's yet.
+open PR is this branch's yet. The park rule is transitive over the opening
+snapshot: a competitor parked behind an issue whose every open closing PR is
+itself sequenced lands after this branch too, and its row names the chain
+(`(Parked-until: #<issue> -> #<PR> -> #<self issue>)`). A park cycle that
+never reaches a self issue grades by trial merge.
 
 Exit: 0 clean, 1 overlap or sequenced (informational), 3 block (do not publish),
 2 the tool could not grade (usage, environment, or verdict inputs that moved).
@@ -291,8 +295,13 @@ def verdict_inputs(row, slug, include_closing_issues=False):
     return inputs
 
 
-def snapshot_delta(before, after, slug, self_number=None, approval_read=False):
-    """`approval_read`: the run grades by `fleet:approved`, so its edge is a moved input."""
+def snapshot_delta(
+    before, after, slug, self_number=None, approval_read=False, chain_read=False
+):
+    """`approval_read`: the run grades by `fleet:approved`, so its edge is a moved input.
+
+    `chain_read`: the run follows park chains, so every PR's closing references are inputs.
+    """
     delta = []
     for number in sorted(set(after) - set(before)):
         delta.append(f"+#{number}")
@@ -300,8 +309,9 @@ def snapshot_delta(before, after, slug, self_number=None, approval_read=False):
         delta.append(f"-#{number}")
     for number in sorted(set(before) & set(after)):
         old, new = before[number], after[number]
-        old_inputs = verdict_inputs(old, slug, number == self_number)
-        new_inputs = verdict_inputs(new, slug, number == self_number)
+        closing_read = chain_read or number == self_number
+        old_inputs = verdict_inputs(old, slug, closing_read)
+        new_inputs = verdict_inputs(new, slug, closing_read)
         if old_inputs["head"] != new_inputs["head"]:
             delta.append(f"#{number} {old_inputs['head']} → {new_inputs['head']}")
         if old_inputs["base"] != new_inputs["base"]:
@@ -326,11 +336,38 @@ def same_repo_closing_issues(body, slug):
     }
 
 
-def sequenced_after_self(row, self_issues, slug):
-    inputs = verdict_inputs(row, slug)
-    if not self_issues or not inputs["awaiting_infra"]:
-        return set()
-    return self_issues & inputs["parked_until"]
+def sequenced_chains(competitors, self_issues, slug):
+    """Map each competitor parked behind this branch to the chain that proves it.
+
+    An issue gates on this branch when this branch closes it, or when every open
+    competitor closing it is itself sequenced. A parked competitor waiting on a
+    gated issue is sequenced. Each round adds at least one competitor or stops,
+    so a park cycle that never reaches a self issue terminates ungated.
+    """
+    if not self_issues:
+        return {}
+    parked, closers = {}, {}
+    for row in competitors:
+        inputs = verdict_inputs(row, slug, True)
+        if inputs["awaiting_infra"] and inputs["parked_until"]:
+            parked[row["number"]] = inputs["parked_until"]
+        for issue in inputs["closing_issues"]:
+            closers.setdefault(issue, set()).add(row["number"])
+    gates = {issue: f"#{issue}" for issue in self_issues}
+    chains = {}
+    while True:
+        added = {
+            number: ", ".join(gates[issue] for issue in sorted(waits & gates.keys()))
+            for number, waits in parked.items()
+            if number not in chains and waits & gates.keys()
+        }
+        if not added:
+            return chains
+        chains.update(added)
+        for issue, numbers in closers.items():
+            if issue not in gates and numbers <= chains.keys():
+                closer = min(numbers)
+                gates[issue] = f"#{issue} -> #{closer} -> {chains[closer]}"
 
 
 def resolve_self(snapshot, args):
@@ -662,6 +699,7 @@ def grade(args):
     candidates = sorted(
         (row for row in opening.values() if row is not self_row), key=lambda row: row["number"]
     )
+    chains = sequenced_chains(candidates, self_issues, slug)
     paths_by_number = {}
     fetched = set()
     branch_tips = {default: default_tip, base: base_tip}
@@ -693,13 +731,11 @@ def grade(args):
                 f"#{number} ({row['headRefName']}) is in HEAD but not in --base {base}; "
                 f"pass --base {row['headRefName']} or rebase"
             )
-        sequenced_issues = sequenced_after_self(row, self_issues, slug)
-        if sequenced_issues:
+        if number in chains:
             # Conflicts are expected until the prerequisite branch lands, so
             # sequenced descendants deliberately bypass the trial merge.
-            refs = ", ".join(f"#{issue}" for issue in sorted(sequenced_issues))
             rows.extend(
-                (number, path, "sequenced", f" (Parked-until: {refs})")
+                (number, path, "sequenced", f" (Parked-until: {chains[number]})")
                 for path in shared
             )
             continue
@@ -720,7 +756,8 @@ def grade(args):
 
     closing = take_snapshot(gh)
     delta = snapshot_delta(
-        opening, closing, slug, self_row["number"] if self_row else None, bool(master_red)
+        opening, closing, slug, self_row["number"] if self_row else None, bool(master_red),
+        bool(self_issues),
     )
     delta += issue_delta(opening_issues, read_issue_states(gh, opening_issues))
     if delta:
