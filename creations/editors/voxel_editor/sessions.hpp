@@ -463,9 +463,10 @@ constexpr IRMath::vec3 kGizmoDragGrabOffset{0.75f, 0.0f, 0.0f};
 constexpr IRMath::vec3 kGizmoDragPull{4.0f, 0.0f, 0.0f};
 constexpr IRMath::vec3 kGizmoDragPartDelta{8.0f / 3.0f, 0.0f, 0.0f};
 
-// The same gesture on the X arrow's far end, the stretch a quarter turn of the
-// camera leaves clear of the other handles.
-constexpr IRMath::vec3 kGizmoDragFarGrabOffset{1.625f, 0.0f, 0.0f};
+// Off-lattice handles have different visible coverage in the spatial and
+// cardinal render paths, so each run aims at the centre of its drawn X arrow.
+constexpr IRMath::vec3 kGizmoDragFarGrabOffsetSpatial{2.125f, 0.0625f, 0.0f};
+constexpr IRMath::vec3 kGizmoDragFarGrabOffsetLegacy{1.625f, 0.0f, 0.0f};
 
 // The gesture on the Z arrow, which a part turned about Z keeps, at
 // kGizmoDragZoomZ. The arrow is one trixel column across there and a ring
@@ -2130,6 +2131,7 @@ inline Recipe build(
     Id id,
     IRMath::ivec3 sceneSize,
     IRMath::vec3 sceneOrigin,
+    bool spatialView,
     const ModuleSessionSpec &moduleSpec,
     const ComponentAttachSpec &componentSpec,
     const CompositeProofSpec &proofSpec,
@@ -3666,6 +3668,8 @@ inline Recipe build(
         const IRMath::vec3 pivot = detail::partPivot(sceneSize, sceneOrigin);
         const IRMath::vec3 movedOnce = pivot + detail::kGizmoDragPartDelta;
         const IRMath::vec3 movedTwice = movedOnce + detail::kGizmoDragPartDelta;
+        const IRMath::vec3 turnedXGrabOffset = spatialView ? detail::kGizmoDragFarGrabOffsetSpatial
+                                                           : detail::kGizmoDragFarGrabOffsetLegacy;
 
         builder.segment("bake_center");
         builder.addVoxelPart();
@@ -3697,8 +3701,8 @@ inline Recipe build(
         builder.segment("drag_x_turned");
         builder.tapKey(IRInput::kKeyButtonQ);
         builder.dragPartGizmo(
-            movedOnce + detail::kGizmoDragFarGrabOffset,
-            movedOnce + detail::kGizmoDragFarGrabOffset + detail::kGizmoDragPull,
+            movedOnce + turnedXGrabOffset,
+            movedOnce + turnedXGrabOffset + detail::kGizmoDragPull,
             detail::kGizmoDragPartDelta
         );
         builder.expectPartTransform(0, movedTwice, 0.25f, true, "baked_part_moved_at_a_turn");
