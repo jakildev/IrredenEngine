@@ -108,6 +108,8 @@ entries. A brace-stack desynchronization fails the check.
 
 ## Live deviations
 
+Namespace-scope mutable globals: **None.**
+
 Function-local mutable statics awaiting explicit owners ([#5627](https://github.com/jakildev/IrredenEngine/issues/5627)):
 
 - `engine/prefabs/irreden/render/debug_overlay_draws.hpp` (5) —

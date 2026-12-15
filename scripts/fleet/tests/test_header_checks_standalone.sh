@@ -1675,6 +1675,84 @@ function_static_lambdas_rc=$?
 assert_eq "0" "$function_static_lambdas_rc" \
     "lambda labels retain distinct subscript keys from unstripped text"
 
+FUNCTION_STATIC_INITIALIZER_BRACES="$TMPROOT/function-static-initializer-braces"
+make_function_static_fixture "$FUNCTION_STATIC_INITIALIZER_BRACES" \
+    $'inline void f() {\n    static bool registered = []() { return true; }();\n    static Foo value = make(Opts{1});\n}'
+function_static_initializer_braces_out=$(run_checker "$FUNCTION_STATIC_INITIALIZER_BRACES")
+function_static_initializer_braces_rc=$?
+assert_eq "1" "$function_static_initializer_braces_rc" \
+    "lambda and call initializer braces do not hide mutable statics"
+assert_contains "$function_static_initializer_braces_out" ":f:registered" \
+    "lambda-initialized static is reported"
+assert_contains "$function_static_initializer_braces_out" ":f:value" \
+    "call-and-list-initialized static is reported"
+
+FUNCTION_STATIC_TEMPLATE="$TMPROOT/function-static-template"
+make_function_static_fixture "$FUNCTION_STATIC_TEMPLATE" \
+    $'template <typename K, class V> inline V &f() { static V hidden; return hidden; }\ninline void g(struct tm *value) { static int alsoHidden; }'
+function_static_template_out=$(run_checker "$FUNCTION_STATIC_TEMPLATE")
+function_static_template_rc=$?
+assert_eq "1" "$function_static_template_rc" \
+    "template parameters and struct parameters do not turn functions into types"
+assert_contains "$function_static_template_out" ":f:hidden" \
+    "template function static is reported"
+assert_contains "$function_static_template_out" ":g:alsoHidden" \
+    "function with a struct parameter keeps its body scope"
+
+FUNCTION_STATIC_CONSTRUCTOR="$TMPROOT/function-static-constructor"
+make_function_static_fixture "$FUNCTION_STATIC_CONSTRUCTOR" \
+    'struct S { int a; int b; S() : a{0}, b{1} { static int hidden; } };'
+function_static_constructor_out=$(run_checker "$FUNCTION_STATIC_CONSTRUCTOR")
+function_static_constructor_rc=$?
+assert_eq "1" "$function_static_constructor_rc" \
+    "constructor member initializer braces do not hide the function body"
+assert_contains "$function_static_constructor_out" ":S::S:hidden" \
+    "constructor static keeps its class and function scope labels"
+
+FUNCTION_STATIC_DIGIT_SEPARATOR="$TMPROOT/function-static-digit-separator"
+make_function_static_fixture "$FUNCTION_STATIC_DIGIT_SEPARATOR" \
+    $'inline void f() { int a = 48\'000; static int hidden; int b = 1\'000; }'
+function_static_digit_separator_out=$(run_checker "$FUNCTION_STATIC_DIGIT_SEPARATOR")
+function_static_digit_separator_rc=$?
+assert_eq "1" "$function_static_digit_separator_rc" \
+    "digit separators do not start character literals"
+assert_contains "$function_static_digit_separator_out" ":f:hidden" \
+    "static after a digit separator is reported"
+assert_absent "$function_static_digit_separator_out" "brace-scope parser desynchronized" \
+    "digit separators leave the scope parser synchronized"
+
+FUNCTION_STATIC_DIRECTIVES="$TMPROOT/function-static-directives"
+make_function_static_fixture "$FUNCTION_STATIC_DIRECTIVES" \
+    $'#pragma once\n#include <vector>\nnamespace A { static int parse(const char *s); }\ninline void f() {\n#if defined(X) \\\n+    || defined(Y)\n    static const int y = 1;\n#endif\n    static int hidden;\n}'
+function_static_directives_out=$(run_checker "$FUNCTION_STATIC_DIRECTIVES")
+function_static_directives_rc=$?
+assert_eq "1" "$function_static_directives_rc" \
+    "preprocessor directives and continuations stay out of declaration heads"
+assert_contains "$function_static_directives_out" ":f:hidden" \
+    "live static after directives is reported"
+assert_absent "$function_static_directives_out" ":parse" \
+    "namespace-scope function declaration is not misreported"
+assert_absent "$function_static_directives_out" ":defined" \
+    "conditional tokens do not become variable or scope names"
+
+FUNCTION_STATIC_ATTRIBUTES="$TMPROOT/function-static-attributes"
+make_function_static_fixture "$FUNCTION_STATIC_ATTRIBUTES" \
+    $'[[nodiscard]] inline int &f() { static int x; return x; }\n[[nodiscard]] inline int &g() { static int x; return x; }' "" \
+    "engine/include/irreden/function_static.hpp:f:x|engine/include/irreden/function_static.hpp:g:x"
+function_static_attributes_out=$(run_checker "$FUNCTION_STATIC_ATTRIBUTES")
+function_static_attributes_rc=$?
+assert_eq "0" "$function_static_attributes_rc" \
+    "attributes do not collapse distinct functions into a lambda scope"
+
+FUNCTION_STATIC_VARIABLE_NAMES="$TMPROOT/function-static-variable-names"
+make_function_static_fixture "$FUNCTION_STATIC_VARIABLE_NAMES" \
+    $'inline void f() { static char buf[kSize]; static std::function<void()> cb; }' "" \
+    "engine/include/irreden/function_static.hpp:f:buf|engine/include/irreden/function_static.hpp:f:cb"
+function_static_variable_names_out=$(run_checker "$FUNCTION_STATIC_VARIABLE_NAMES")
+function_static_variable_names_rc=$?
+assert_eq "0" "$function_static_variable_names_rc" \
+    "array bounds and function template arguments do not replace variable names"
+
 FUNCTION_STATIC_LITERALS="$TMPROOT/function-static-literals"
 make_function_static_fixture "$FUNCTION_STATIC_LITERALS" \
     $'inline void f() { char close = \'}\'; const char *open = "{"; const char *raw = R"tag({})tag"; static int x; }'
