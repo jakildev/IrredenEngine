@@ -934,7 +934,7 @@ def arm_ab_non_avg_marks(tmp: Path) -> None:
 def arm_ac_docs() -> None:
     scripts_doc = (_SCRIPTS_PERF / "README.md").read_text()
     perf_doc = (_REPO_ROOT / "docs" / "perf" / "README.md").read_text()
-    validation_doc = (_REPO_ROOT / "docs" / "agents" / "VALIDATION.md").read_text()
+    validation_doc = (_REPO_ROOT / "docs" / "agents" / "VALIDATION-PERF.md").read_text()
     check("AC", "CLASS_MATCH_SCALE_FROM" in scripts_doc
           and "xeon-platinum-8573c" in scripts_doc,
           "the operator doc records the table and measured host class")
