@@ -5495,6 +5495,73 @@ bool sceneSweepsCamera() {
            g_scene == Scene::ZOOM_SWEEP;
 }
 
+// Whether a capturing glitch, post-effects, or glitch-subject fixture replaces
+// this scene's shot table. The camera-sweep, SDF, entity-cube, AO and
+// moving-caster tables keep precedence over the fixtures.
+constexpr bool captureFixtureOutranksScene(Scene scene) {
+    switch (scene) {
+    case Scene::PIVOT_FOCUS_DEMO:
+    case Scene::PIVOT_VERIFY:
+    case Scene::ZOOM_SWEEP:
+    case Scene::SDF_VOXEL:
+    case Scene::VOXEL_ENTITY_CUBE:
+    case Scene::AO_CONTACT_PROBE:
+    case Scene::MOVING_CASTER:
+        return false;
+    case Scene::DEFAULT:
+    case Scene::ROTATION_PICK:
+    case Scene::ZOOM_CALIBRATION:
+    case Scene::GPU_VOXEL_SMOKE:
+    case Scene::CULL_EVICT_TEST:
+    case Scene::GUI_TEST:
+    case Scene::CONTINUOUS_ZOOM_GUI_TEST:
+    case Scene::LOD_SCENE:
+    case Scene::LOD_ZOOM_PROFILE:
+    case Scene::LOD_DENSE_SWAP:
+    case Scene::VIEWPORT_PORTRAIT:
+    case Scene::NATIVE_TEXT_FALLBACK:
+    case Scene::NATIVE_TEXT_SAMPLE:
+    case Scene::TEXT_SIZE_SAMPLE:
+    case Scene::VOXEL_TEXT_SAMPLE:
+    case Scene::CANVAS_IMAGE_SAMPLE:
+    case Scene::IMAGE_ROTATION_SAMPLE:
+    case Scene::FRAMEBUFFER_IMAGE_SAMPLE:
+    case Scene::LOAD_PREFAB:
+        return true;
+    }
+    return false;
+}
+
+// Points cfg at the active capturing fixture's shots; false when no fixture
+// captures.
+bool setCaptureFixtureShots(IRVideo::AutoScreenshotConfig &cfg) {
+    if (IRShapeDebug::GlitchFixture::shot(g_glitchMode) != nullptr &&
+        g_glitchMode != IRShapeDebug::GlitchFixture::Mode::NONE &&
+        g_glitchMode != IRShapeDebug::GlitchFixture::Mode::STANDARD_OFF) {
+        cfg.shots_ = IRShapeDebug::GlitchFixture::shot(g_glitchMode);
+        cfg.numShots_ = 1;
+        cfg.onCaptureFrame_ = [](int) { IRShapeDebug::GlitchFixture::logProbe("capture", true); };
+        return true;
+    }
+    if (IRShapeDebug::PostEffectsFixture::captures(g_postEffectsMode)) {
+        cfg.shots_ = IRShapeDebug::PostEffectsFixture::shot(g_postEffectsMode);
+        cfg.numShots_ = 1;
+        cfg.onCaptureFrame_ = [](int) {
+            IRShapeDebug::PostEffectsFixture::logProbe("capture", g_postEffectsMode, true);
+        };
+        return true;
+    }
+    if (g_glitchSubject.captures()) {
+        cfg.shots_ = g_glitchSubject.shots(cfg.numShots_);
+        if (cfg.numShots_ == 1) {
+            cfg.settleFrames_ = IRShapeDebug::GlitchSubjectFixture::kSettleFrames;
+        }
+        cfg.onCaptureFrame_ = [](int shotIndex) { g_glitchSubject.logCapture(shotIndex); };
+        return true;
+    }
+    return false;
+}
+
 // The plain shot cycler, or the GUI-test cycler for --pivot-verify cursor-latch:
 // a camera sweep when one is requested, else the resolved scene's shot table.
 void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
@@ -5721,7 +5788,7 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
             g_yawSweepHi,
             sweepZoom
         );
-    } else {
+    } else if (!captureFixtureOutranksScene(g_scene) || !setCaptureFixtureShots(cfg)) {
         switch (g_scene) {
         case Scene::PIVOT_FOCUS_DEMO: {
             // Pin the camera Z-yaw pivot on the tall pillar's true-depth center
@@ -5984,8 +6051,7 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
             // follow once the tier has settled and their spawns flushed.
             cfg.settleFrames_ = IRConstants::kPrefabPartsTierSettleTicks + 3;
             break;
-        // No table of their own: a capturing glitch or post-effects fixture
-        // supplies the shot, else the standing kShots table.
+        // No table of their own: the standing kShots table.
         case Scene::DEFAULT:
         case Scene::ROTATION_PICK:
         case Scene::ZOOM_CALIBRATION:
@@ -5993,29 +6059,7 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
         case Scene::CULL_EVICT_TEST:
         case Scene::GUI_TEST:
         case Scene::CONTINUOUS_ZOOM_GUI_TEST:
-            if (IRShapeDebug::GlitchFixture::shot(g_glitchMode) != nullptr &&
-                g_glitchMode != IRShapeDebug::GlitchFixture::Mode::NONE &&
-                g_glitchMode != IRShapeDebug::GlitchFixture::Mode::STANDARD_OFF) {
-                cfg.shots_ = IRShapeDebug::GlitchFixture::shot(g_glitchMode);
-                cfg.numShots_ = 1;
-                cfg.onCaptureFrame_ = [](int) {
-                    IRShapeDebug::GlitchFixture::logProbe("capture", true);
-                };
-            } else if (IRShapeDebug::PostEffectsFixture::captures(g_postEffectsMode)) {
-                cfg.shots_ = IRShapeDebug::PostEffectsFixture::shot(g_postEffectsMode);
-                cfg.numShots_ = 1;
-                cfg.onCaptureFrame_ = [](int) {
-                    IRShapeDebug::PostEffectsFixture::logProbe("capture", g_postEffectsMode, true);
-                };
-            } else if (g_glitchSubject.captures()) {
-                cfg.shots_ = g_glitchSubject.shots(cfg.numShots_);
-                if (cfg.numShots_ == 1) {
-                    cfg.settleFrames_ = IRShapeDebug::GlitchSubjectFixture::kSettleFrames;
-                }
-                cfg.onCaptureFrame_ = [](int shotIndex) { g_glitchSubject.logCapture(shotIndex); };
-            } else {
-                IRVideo::setAutoScreenshotShots(cfg, kShots);
-            }
+            IRVideo::setAutoScreenshotShots(cfg, kShots);
             break;
         }
     }
