@@ -190,4 +190,91 @@ investigation.
 
 ## Final head validation
 
-FINAL_HEAD_VALIDATION
+The final head keeps the telemetry and drops the subtraction. Its readings are
+separate from the probe and the rejected experiment above.
+
+- Head: Release binary SHA-256
+  `7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df`, built
+  from the telemetry-only source rebased on `master` `77d809911`.
+- Parent: `master` `77d809911`, Release binary SHA-256
+  `20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26`. Each arm
+  ran from its own copied exe directory; the staged shaders and scripts are
+  identical. Every manifest's `head` field names the measuring worktree's
+  commit, not the binary's source, so the binary SHA-256 is the attribution.
+- Every retained run reports `QUIET=guarded` and `RESULT=CLEAN`. Six runs that
+  recorded `QUIET=breach` (another fleet owner's GPU use) were each rerun at
+  once; the other run of the pair was kept.
+- Raw reports for the matrix: [final/matrix](final/matrix/), aggregate
+  [matrix-comparison.json](final/matrix-comparison.json). The parent/head
+  pair sets keep per-run readings and binary fingerprints in
+  `final/parent-head-*.json`; their raw reports are not committed.
+
+### Parent/head pairs
+
+Overlap arm (`million-profiling-off.lua`), interleaved parent/head pairs, the
+arm order alternating each pair. The deltas are means of per-pair differences
+(head − parent), graded one-sided against the committed
+[noise bound](../../input-latency/README.md#noise-bound) for the million scene:
+0.118 ms latency mean, 0.361 ms p99, 0.160 ms frame. Five-run spreads are not
+used: on this host a run's CPU rows are two-valued (#5965), and a five-run
+comparison fails a binary against itself too often to grade.
+
+| Set | Pairs | Latency mean, parent → head | Δ mean | p99, parent → head | Δ p99 | Δ frame | Steady starts with GPU work, parent / head | Max in flight | Drawable rows, parent / head |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Offscreen 0° | 30 | 15.230 → 15.106 | −0.124 | 23.688 → 23.504 | −0.184 | −0.027 | 6712/6720 / 6720/6720 | 1 / 1 | 0 / 0 runs |
+| Presented 0° | 60 | 15.347 → 15.352 | +0.005 | 24.101 → 24.165 | +0.064 | +0.030 | 12971/13440 / 13002/13440 | 1 / 1 | 0 / 60 runs |
+| Offscreen 45° | 10 | — | — | — | — | +0.003 | 2211/2240 / 2219/2240 | 1 / 1 | 0 / 0 runs |
+
+- Every delta is inside its bound, and every run recorded zero skipped frames,
+  mid-frame drains and command-buffer errors.
+- The presented set was extended from 30 to 60 pairs. At 30 its p99 delta read
+  +0.367 ms against the 0.361 ms bound. The runs whose `frame_start_to_submit`
+  mean exceeded 0.7 ms (the slow CPU state) then numbered 14 for the head and 9
+  for the parent; in pairs where neither arm was slow, the deltas were −0.031
+  ms mean and −0.091 ms p99. At 60 pairs the slow runs number 16 and 15.
+- The head's presented drawable-wait run means are 0.008–0.075 ms; the parent
+  has no drawable rows. No OFFSCREEN run of either binary writes them.
+- At 45° every run of both binaries meets the 1.10 throughput ratio: parent
+  1.064–1.083, head 1.069–1.082.
+
+### Offscreen three-scene matrix
+
+The [matrix](../README.md#commands) on the head binary: five blocking/overlap
+pairs per scene, in the record's order. Ratio is frame / max(CPU, GPU) per
+run.
+
+| Scene | Arm | Frame mean | CPU mean | GPU mean | Per-run ratio range | Latency mean | Latency p99 | Steady starts with GPU work, pairs 1–5 |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| Million 45° | blocking | 9.866 | 0.729 | 8.907 | 1.094–1.136 | 13.709 | 20.732 | 0 each |
+| Million 45° | overlap | 10.034 | 1.907 | 8.983 | 1.079–1.164 | 15.008 | 22.811 | 223, 223, 224, 224, 223 of 224 |
+| Million 0° | blocking | 11.594 | 0.394 | 10.991 | 1.052–1.059 | 14.938 | 23.247 | 0 each |
+| Million 0° | overlap | 11.408 | 0.495 | 10.949 | 1.037–1.048 | 15.033 | 23.122 | 224 each of 224 |
+| CPU-bound | blocking | 13.372 | 9.361 | 3.018 | 1.417–1.446 | 15.668 | 22.402 | 0 each |
+| CPU-bound | overlap | 13.306 | 9.349 | 2.990 | 1.405–1.457 | 15.630 | 22.091 | 0 each, serialized fallback |
+
+| Bound | Reading | Result |
+|---|---|---|
+| Million 0° latency, overlap − blocking | +0.095 / 0.118 ms mean; −0.125 / 0.361 ms p99 | PASS |
+| CPU-bound latency, overlap − blocking | −0.038 / 0.140 ms mean; −0.310 / 2.119 ms p99 | PASS |
+| Million overlap steady starts with GPU work ≥ 90% | 223–224 of 224 per run, both poses | PASS |
+| Max in flight 1; drains, skipped frames and command-buffer errors 0 | every run | PASS |
+| No drawable rows offscreen | 0 of 30 runs | PASS |
+| Million 45° overlap ratio ≤ 1.10 in every run | 1.114, 1.147, 1.164, 1.079, 1.081 | **FAIL (3 of 5)** |
+
+The three failing 45° overlap runs read 1.8–2.7 ms of CPU against 1.30–1.34
+ms in the two passing runs, and the blocking arm crossed 1.10 in two of its
+runs as well. That is the slow CPU state, not a change in the head: the
+parent/head 45° pairs above, run about 15 minutes later, met the ratio in all twenty
+runs with a +0.003 ms frame delta. The 45° latency rise (+1.30 ms mean) is not
+a mandated latency scene; the 2026-12-08 record read +0.67 ms there.
+
+### Unit and parser tests
+
+| Check | Result |
+|---|---|
+| `fleet-run IrredenEngineTest --gtest_filter='InputLatency*.*:MetalFrameOverlapTest.*:ProfileReport*.*:InputLatencyReport.*:Metal*.*'` | 114 tests in 20 suites passed |
+| `fleet-run IrredenEngineTest` | 4635 passed, 2 skipped (platform) |
+| `python3 -m unittest test_profile_parser test_repeat_profile` in `scripts/perf` | 115 tests OK |
+
+None of this is a latency correction, and it does not complete #5734's
+original criteria.
