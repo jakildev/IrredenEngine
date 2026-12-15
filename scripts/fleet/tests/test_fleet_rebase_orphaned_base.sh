@@ -18,6 +18,7 @@ export FLEET_ENGINE_ROOT="$TMPROOT/src/IrredenEngine"
 export FLEET_STATE_DIR="$TMPROOT/.fleet/state"
 export FLEET_REBASE_SCRATCH="$TMPROOT/.fleet/rebase-scratch"
 export EVENT_LOG="$TMPROOT/events.log"
+export COMMENT_LOG="$TMPROOT/comments.log"
 mkdir -p "$FLEET_STATE_DIR/projections" "$TMPROOT/bin"
 touch "$EVENT_LOG"
 
@@ -49,6 +50,11 @@ make_child() {
         printf 'child\n' > "$AUTH/conflict.txt"
         git -C "$AUTH" add conflict.txt
     else
+        # "drift" repeats master's later edit, so the replay drops conflict.txt.
+        if [[ "$kind" == drift ]]; then
+            printf 'master\n' > "$AUTH/conflict.txt"
+            git -C "$AUTH" add conflict.txt
+        fi
         printf '%s\n' "$branch" > "$AUTH/$branch.txt"
         git -C "$AUTH" add "$branch.txt"
     fi
@@ -65,6 +71,15 @@ make_child child-offmaster clean
 make_child child-unreadable clean
 make_child child-dry clean
 make_child child-retarget-fail clean
+make_child child-retarget-landed clean
+make_child child-drift drift
+
+# Forks below the parent, so the only boundary it shares with it is on master.
+git -C "$AUTH" checkout -q -b child-noboundary master
+printf 'noboundary\n' > "$AUTH/child-noboundary.txt"
+git -C "$AUTH" add child-noboundary.txt
+git -C "$AUTH" commit -q -m child-noboundary
+git -C "$AUTH" push -q origin child-noboundary
 
 git -C "$AUTH" checkout -q master
 git -C "$AUTH" merge -q --squash parent
@@ -121,7 +136,16 @@ if args[:1] == ["api"]:
     raise SystemExit(0)
 
 if args[:2] == ["pr", "view"]:
-    print("OPEN\tparent\tfleet:approved")
+    fields = args[args.index("--json") + 1]
+    if fields == "state,baseRefName,labels":
+        print("OPEN\tparent\tfleet:approved")
+    elif fields == "baseRefName":
+        live_base = os.environ.get("LIVE_BASE", "parent")
+        if live_base == "unreadable":
+            raise SystemExit(1)
+        print(live_base)
+    else:
+        raise SystemExit(99)
     raise SystemExit(0)
 
 if args[:2] == ["pr", "edit"]:
@@ -130,7 +154,7 @@ if args[:2] == ["pr", "edit"]:
             handle.write("retarget\n")
         if mode == "retarget-fail":
             raise SystemExit(1)
-    elif "--add-label" in args:
+    elif "--add-label" in args or "--remove-label" in args:
         with open(log, "a", encoding="utf-8") as handle:
             handle.write("label\n")
     raise SystemExit(0)
@@ -138,6 +162,8 @@ if args[:2] == ["pr", "edit"]:
 if args[:2] == ["pr", "comment"]:
     with open(log, "a", encoding="utf-8") as handle:
         handle.write("comment\n")
+    with open(os.environ["COMMENT_LOG"], "a", encoding="utf-8") as handle:
+        handle.write(args[args.index("--body") + 1] + "\n")
     raise SystemExit(0)
 
 raise SystemExit(99)
@@ -151,6 +177,7 @@ slice_for() {
     printf '{"prs":[{"repo":"engine","number":%s,"headRefName":"%s","baseRefName":"parent","mergeable":"MERGEABLE","labels":["fleet:approved"]}]}\n' \
         "$number" "$head" > "$FLEET_STATE_DIR/projections/merger.json"
     : > "$EVENT_LOG"
+    : > "$COMMENT_LOG"
     rm -f "$FLEET_STATE_DIR/triggers/merger"
 }
 
@@ -165,6 +192,14 @@ assert_eq "$(sed -n '1p' "$EVENT_LOG")" push "push is the first remote mutation"
 assert_eq "$(sed -n '2p' "$EVENT_LOG")" retarget "retarget follows the push"
 assert_eq "$(git -C "$AUTH" diff --name-only origin/master "$(remote_sha child-clean)")" \
     "child-clean.txt" "repaired head contains only the child change"
+
+echo "T1b: a repaired child still listed on the parent branch is left alone"
+export LIVE_BASE=master
+slice_for 101 child-clean
+T1B=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T1B" "live base is already master" "live master base suppresses the park"
+assert_eq "$(cat "$EVENT_LOG")" "" "repaired child gets no label edit, comment, or push"
+unset LIVE_BASE
 
 echo "T2: open parent is not reported"
 export MODE=open
@@ -226,5 +261,37 @@ assert_contains "$T9" "parked for human repair" "retarget failure parks"
 assert_eq "$(cat "$EVENT_LOG")" $'push\nretarget\nlabel\ncomment' \
     "retarget failure records push, failed retarget, then park"
 if [[ -e "$FLEET_STATE_DIR/triggers/merger" ]]; then bad "retarget failure emits no merge target"; else ok "retarget failure emits no merge target"; fi
+
+echo "T10: a retarget that reports failure but landed is not parked"
+export MODE=retarget-fail LIVE_BASE=master
+slice_for 110 child-retarget-landed
+T10=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T10" "live base is already master" "landed retarget suppresses the park"
+assert_eq "$(cat "$EVENT_LOG")" $'push\nretarget' "landed retarget gets no label or comment"
+unset LIVE_BASE
+
+echo "T11: a child with no boundary off master parks"
+export MODE=orphan
+slice_for 111 child-noboundary
+T11=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T11" "parked for human repair" "no-boundary child parked"
+assert_contains "$(cat "$COMMENT_LOG")" "no safe boundary off master" "no-boundary park reason"
+assert_eq "$(cat "$EVENT_LOG")" $'label\ncomment' "no-boundary park does not push"
+
+echo "T12: changed-file drift during replay parks"
+slice_for 112 child-drift
+T12=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$(cat "$COMMENT_LOG")" "changed-file set drifted" "drift park reason"
+assert_eq "$(cat "$EVENT_LOG")" $'label\ncomment' "drift park does not push"
+
+echo "T13: an unreadable or moved live base defers the park"
+for live in unreadable other; do
+    export LIVE_BASE="$live"
+    slice_for 111 child-noboundary
+    T13=$("$REBASE" --auto --rearm-trigger 2>&1)
+    assert_eq "$(cat "$EVENT_LOG")" "" "$live live base causes no remote mutation"
+    assert_contains "$T13" "unknown_skipped=1" "$live live base counts as deferred"
+done
+unset LIVE_BASE
 
 summarize
