@@ -559,12 +559,22 @@ fi
 IRREDEN_BUILD_DIR="$(cd "$BUILD_DIR" && pwd)"
 export IRREDEN_BUILD_DIR
 
-# Find the executable in the build tree.
-EXE_PATH=$(find "$BUILD_DIR" -maxdepth 8 -name "$EXE_NAME" -type f -perm -u=x 2>/dev/null | head -1)
+# The Windows launcher has a fixed CMake output path. Avoid two full
+# build-tree walks on every interactive launch. Keep discovery for custom trees.
+EXE_PATH=""
+if [[ "$IR_IS_WINDOWS" == "1" && "$EXE_NAME" == IRLauncher &&
+      -f "$BUILD_DIR/creations/launcher/IRLauncher.exe" &&
+      ! -L "$BUILD_DIR/creations" && ! -L "$BUILD_DIR/creations/launcher" &&
+      ! -L "$BUILD_DIR/creations/launcher/IRLauncher.exe" ]]; then
+    EXE_PATH="$BUILD_DIR/creations/launcher/IRLauncher.exe"
+else
+    # Find the executable in the build tree.
+    EXE_PATH=$(find "$BUILD_DIR" -maxdepth 8 -name "$EXE_NAME" -type f -perm -u=x 2>/dev/null | head -1)
 
-# Windows build artifacts carry a `.exe` suffix the caller usually omits.
-if [[ -z "$EXE_PATH" && "$IR_IS_WINDOWS" == "1" ]]; then
-    EXE_PATH=$(find "$BUILD_DIR" -maxdepth 8 -name "$EXE_NAME.exe" -type f 2>/dev/null | head -1)
+    # Windows build artifacts carry a `.exe` suffix the caller usually omits.
+    if [[ -z "$EXE_PATH" && "$IR_IS_WINDOWS" == "1" ]]; then
+        EXE_PATH=$(find "$BUILD_DIR" -maxdepth 8 -name "$EXE_NAME.exe" -type f 2>/dev/null | head -1)
+    fi
 fi
 
 if [[ -z "$EXE_PATH" ]]; then

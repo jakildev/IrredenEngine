@@ -10,12 +10,23 @@
 #include <cctype>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace IRCatalog {
 namespace {
@@ -35,10 +46,42 @@ std::string executableKey(const std::filesystem::path &path) {
     return IRPlatform::kIsWindows ? lowerAscii(std::move(name)) : name;
 }
 
+using Executables = std::map<std::string, std::filesystem::path>;
+
+void recordExecutable(Executables &executables, const std::filesystem::path &path) {
+    const auto key = executableKey(path);
+    if (key.empty())
+        return;
+    const auto [found, inserted] = executables.try_emplace(key, path);
+    if (!inserted && path < found->second)
+        found->second = path;
+}
+
+#ifdef _WIN32
+// The directory search already supplies type and reparse attributes. Asking
+// MinGW for each entry's status again dominates startup on large build trees.
+void collectExecutables(const std::filesystem::path &directory, int depth, Executables &result) {
+    WIN32_FIND_DATAW entry{};
+    const HANDLE search = FindFirstFileW((directory / L"*").c_str(), &entry);
+    if (search == INVALID_HANDLE_VALUE)
+        return;
+    const auto closeSearch = [](void *handle) { FindClose(handle); };
+    const std::unique_ptr<void, decltype(closeSearch)> guard(search, closeSearch);
+    do {
+        const std::wstring_view name(entry.cFileName);
+        if (name == L"." || name == L".." ||
+            (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            continue;
+        if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (depth < 7)
+                collectExecutables(directory / name, depth + 1, result);
+        } else if (name.size() > 4 && _wcsicmp(entry.cFileName + name.size() - 4, L".exe") == 0) {
+            recordExecutable(result, directory / name);
+        }
+    } while (FindNextFileW(search, &entry));
+}
+#else
 bool isExecutable(const std::filesystem::directory_entry &entry, std::error_code &error) {
-    if constexpr (IRPlatform::kIsWindows) {
-        return lowerAscii(entry.path().extension().string()) == ".exe";
-    }
     const auto permissions = entry.status(error).permissions();
     if (error) {
         return false;
@@ -48,9 +91,14 @@ bool isExecutable(const std::filesystem::directory_entry &entry, std::error_code
            perms::none;
 }
 
-std::map<std::string, std::filesystem::path>
-findExecutables(const std::filesystem::path &buildDir) {
-    std::map<std::string, std::filesystem::path> executables;
+#endif
+
+Executables findExecutables(const std::filesystem::path &buildDir) {
+    Executables executables;
+#ifdef _WIN32
+    if (!buildDir.empty())
+        collectExecutables(buildDir, 0, executables);
+#else
     std::error_code error;
     std::filesystem::recursive_directory_iterator iterator(
         buildDir,
@@ -65,16 +113,11 @@ findExecutables(const std::filesystem::path &buildDir) {
         } else if (
             !entry.is_symlink(error) && entry.is_regular_file(error) && isExecutable(entry, error)
         ) {
-            const std::string key = executableKey(entry.path());
-            if (!key.empty()) {
-                auto found = executables.find(key);
-                if (found == executables.end() || entry.path() < found->second) {
-                    executables[key] = entry.path();
-                }
-            }
+            recordExecutable(executables, entry.path());
         }
         iterator.increment(error);
     }
+#endif
     return executables;
 }
 

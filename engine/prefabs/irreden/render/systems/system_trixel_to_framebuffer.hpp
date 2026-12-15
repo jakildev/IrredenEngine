@@ -839,36 +839,71 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         visibilityPixelCount_ = pixels;
     }
 
+    static ShaderProgram *
+    createSurfaceProgram(const char *name, const char *vertex, const char *fragment) {
+        return IRRender::createNamedResource<ShaderProgram>(
+                   name,
+                   std::vector{
+                       ShaderStage{vertex, ShaderType::VERTEX},
+                       ShaderStage{fragment, ShaderType::FRAGMENT}
+                   }
+        ).second;
+    }
+
+    void createSurfacePrograms() {
+        cardinalLightingProgram_ = createSurfaceProgram(
+            "CanvasCardinalLightingProgram",
+            IRRender::kFileVertTrixelToFramebuffer,
+            IRRender::kFileFragTrixelToFramebufferLitVoxels
+        );
+        shapeLightingProgram_ = createSurfaceProgram(
+            "CanvasShapeLightingProgram",
+            IRRender::kFileVertTrixelToFramebuffer,
+            IRRender::kFileFragTrixelToFramebufferLitShapes
+        );
+        shapeProbeProgram_ = createSurfaceProgram(
+            "CanvasSurfaceShadowProbeProgram",
+            IRRender::kFileVertTrixelToFramebuffer,
+            IRRender::kFileFragTrixelToFramebufferShapes
+        );
+        scatterProbeProgram_ = createSurfaceProgram(
+            "PerAxisSurfaceShadowProbeProgram",
+            IRRender::kFileVertPerAxisScatter,
+            IRRender::kFileFragPerAxisSurfaceShadow
+        );
+        scatterLightingProgram_ = createSurfaceProgram(
+            "PerAxisSurfaceLightingProgram",
+            IRRender::kFileVertPerAxisScatter,
+            IRRender::kFileFragPerAxisSurfaceLighting
+        );
+        visibleLightingProgram_ = createSurfaceProgram(
+            "PerAxisVisibleLightingProgram",
+            IRRender::kFileVertPerAxisScatter,
+            IRRender::kFileFragPerAxisVisibleLighting
+        );
+    }
+
     // Compiled in `create()` on a pipeline whose fog pass is already
     // registered. A pipeline that registers FOG_TO_TRIXEL after this system
     // compiles them on its first fog-composing frame and stalls that frame.
     void createSurfaceFogPrograms() {
-        const auto create = [](const char *name, const char *vertex, const char *fragment) {
-            return IRRender::createNamedResource<ShaderProgram>(
-                       name,
-                       std::vector{
-                           ShaderStage{vertex, ShaderType::VERTEX},
-                           ShaderStage{fragment, ShaderType::FRAGMENT}
-                       }
-            ).second;
-        };
-        cardinalLightingFogProgram_ = create(
+        cardinalLightingFogProgram_ = createSurfaceProgram(
             "CanvasCardinalLightingFogProgram",
             IRRender::kFileVertTrixelToFramebuffer,
             IRRender::kFileFragTrixelToFramebufferLitVoxelsFog
         );
-        scatterLightingFogProgram_ = create(
+        scatterLightingFogProgram_ = createSurfaceProgram(
             "PerAxisSurfaceLightingFogProgram",
             IRRender::kFileVertPerAxisScatter,
             IRRender::kFileFragPerAxisSurfaceLightingFog
         );
-        visibleLightingFogProgram_ = create(
+        visibleLightingFogProgram_ = createSurfaceProgram(
             "PerAxisVisibleLightingFogProgram",
             IRRender::kFileVertPerAxisScatter,
             IRRender::kFileFragPerAxisVisibleLightingFog
         );
         if (queryStatsProgram_ != nullptr) {
-            queryStatsFogProgram_ = create(
+            queryStatsFogProgram_ = createSurfaceProgram(
                 "PerAxisQueryStatsFogProgram",
                 IRRender::kFileVertPerAxisScatter,
                 IRRender::kFileFragPerAxisQueryStatsFog
@@ -1097,6 +1132,9 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         if ((scatterProbeEnabled_ || scatterLightingEnabled_ || shapeProbeEnabled_ ||
              shapeLightingEnabled_ || cardinalLightingEnabled_) &&
             sunFrameBuf_ == nullptr) {
+            // A producer registered after this present stage can still opt in.
+            if (cardinalLightingProgram_ == nullptr)
+                createSurfacePrograms();
             sunFrameBuf_ = IRRender::getNamedResource<Buffer>("ComputeSunShadowFrameData");
             sunDepthBuf_ = IRRender::getNamedResource<Buffer>("SunShadowDepthMap");
         }
@@ -1113,31 +1151,10 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
     static SystemId create() {
         IRPrefab::GuiCanvas::ensureDisplaySingleton();
         IRRender::createNamedResource<ShaderProgram>(
-            "CanvasCardinalLightingProgram",
-            std::vector{
-                ShaderStage{IRRender::kFileVertTrixelToFramebuffer, ShaderType::VERTEX},
-                ShaderStage{IRRender::kFileFragTrixelToFramebufferLitVoxels, ShaderType::FRAGMENT}
-            }
-        );
-        IRRender::createNamedResource<ShaderProgram>(
-            "CanvasShapeLightingProgram",
-            std::vector{
-                ShaderStage{IRRender::kFileVertTrixelToFramebuffer, ShaderType::VERTEX},
-                ShaderStage{IRRender::kFileFragTrixelToFramebufferLitShapes, ShaderType::FRAGMENT}
-            }
-        );
-        IRRender::createNamedResource<ShaderProgram>(
             "CanvasToFramebufferProgram",
             std::vector{
                 ShaderStage{IRRender::kFileVertTrixelToFramebuffer, ShaderType::VERTEX},
                 ShaderStage{IRRender::kFileFragTrixelToFramebuffer, ShaderType::FRAGMENT}
-            }
-        );
-        IRRender::createNamedResource<ShaderProgram>(
-            "CanvasSurfaceShadowProbeProgram",
-            std::vector{
-                ShaderStage{IRRender::kFileVertTrixelToFramebuffer, ShaderType::VERTEX},
-                ShaderStage{IRRender::kFileFragTrixelToFramebufferShapes, ShaderType::FRAGMENT}
             }
         );
         // Smooth camera Z-yaw forward-scatter composite — see
@@ -1154,27 +1171,6 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             std::vector{
                 ShaderStage{IRRender::kFileVertPerAxisScatter, ShaderType::VERTEX},
                 ShaderStage{IRRender::kFileFragPerAxisPickDepth, ShaderType::FRAGMENT}
-            }
-        );
-        IRRender::createNamedResource<ShaderProgram>(
-            "PerAxisSurfaceShadowProbeProgram",
-            std::vector{
-                ShaderStage{IRRender::kFileVertPerAxisScatter, ShaderType::VERTEX},
-                ShaderStage{IRRender::kFileFragPerAxisSurfaceShadow, ShaderType::FRAGMENT}
-            }
-        );
-        IRRender::createNamedResource<ShaderProgram>(
-            "PerAxisSurfaceLightingProgram",
-            std::vector{
-                ShaderStage{IRRender::kFileVertPerAxisScatter, ShaderType::VERTEX},
-                ShaderStage{IRRender::kFileFragPerAxisSurfaceLighting, ShaderType::FRAGMENT}
-            }
-        );
-        IRRender::createNamedResource<ShaderProgram>(
-            "PerAxisVisibleLightingProgram",
-            std::vector{
-                ShaderStage{IRRender::kFileVertPerAxisScatter, ShaderType::VERTEX},
-                ShaderStage{IRRender::kFileFragPerAxisVisibleLighting, ShaderType::FRAGMENT}
             }
         );
         IRRender::createNamedResource<Buffer>(
@@ -1212,25 +1208,18 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             C_Name,
             Exclude<C_DetachedCanvas>>("CanvasToFramebuffer");
         auto *sys = getSystemParams<System<TRIXEL_TO_FRAMEBUFFER>>(id);
+        // Unlit pipelines need neither the surface receivers nor their shadow probes.
+        if (findSystem(LIGHTING_TO_TRIXEL) != kNullSystemId ||
+            findSystem(COMPUTE_SUN_SHADOW) != kNullSystemId) {
+            sys->createSurfacePrograms();
+        }
         sys->frameDataBuf_ = IRRender::getNamedResource<Buffer>("TrixelToFramebufferFrameData");
         sys->hoveredIdBuf_ = IRRender::getNamedResource<Buffer>("HoveredEntityIdBuffer");
         sys->hoveredIdResetBuf_ = IRRender::getNamedResource<Buffer>("HoveredEntityIdReset");
         sys->program_ = IRRender::getNamedResource<ShaderProgram>("CanvasToFramebufferProgram");
-        sys->cardinalLightingProgram_ =
-            IRRender::getNamedResource<ShaderProgram>("CanvasCardinalLightingProgram");
-        sys->shapeLightingProgram_ =
-            IRRender::getNamedResource<ShaderProgram>("CanvasShapeLightingProgram");
-        sys->shapeProbeProgram_ =
-            IRRender::getNamedResource<ShaderProgram>("CanvasSurfaceShadowProbeProgram");
         sys->scatterProgram_ = IRRender::getNamedResource<ShaderProgram>("PerAxisScatterProgram");
         sys->scatterPickDepthProgram_ =
             IRRender::getNamedResource<ShaderProgram>("PerAxisPickDepthProgram");
-        sys->scatterProbeProgram_ =
-            IRRender::getNamedResource<ShaderProgram>("PerAxisSurfaceShadowProbeProgram");
-        sys->scatterLightingProgram_ =
-            IRRender::getNamedResource<ShaderProgram>("PerAxisSurfaceLightingProgram");
-        sys->visibleLightingProgram_ =
-            IRRender::getNamedResource<ShaderProgram>("PerAxisVisibleLightingProgram");
         IRRender::getRenderManager().setMouseTrixelPickQuery(
             [sys](ivec2 cursorPixel, Buffer *destination) {
                 sys->executePresentedPickQuery(cursorPixel, destination);
