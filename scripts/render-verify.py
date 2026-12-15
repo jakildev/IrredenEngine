@@ -1118,6 +1118,17 @@ def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
             "".join(lines), fired)
 
 
+def _fleet_run_cmd(*, build_dir: Path | None, timeout: int, target: str,
+                   warmup: int, demo_args: list[str]) -> list[str]:
+    """The ``fleet-run`` argv for one pass, pinned to ``build_dir`` when given."""
+    run_cmd = [verify_common.resolve_fleet_run()]
+    if build_dir is not None:
+        run_cmd.extend(["--build-dir", str(build_dir.resolve())])
+    run_cmd.extend(["--timeout", str(timeout), target, "--auto-screenshot", str(warmup)])
+    run_cmd.extend(demo_args)
+    return run_cmd
+
+
 def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
                  timeout: int, demo_args: list[str],
                  pass_label: str, build_dir: Path | None = None,
@@ -1138,11 +1149,8 @@ def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
         shutil.rmtree(shots_dir)
     shots_dir.mkdir(parents=True, exist_ok=True)
 
-    run_cmd = [verify_common.resolve_fleet_run()]
-    if build_dir is not None:
-        run_cmd.extend(["--build-dir", str(build_dir.resolve())])
-    run_cmd.extend(["--timeout", str(timeout), target, "--auto-screenshot", str(warmup)])
-    run_cmd.extend(demo_args)
+    run_cmd = _fleet_run_cmd(build_dir=build_dir, timeout=timeout, target=target,
+                             warmup=warmup, demo_args=demo_args)
     print("+ " + " ".join(run_cmd), flush=True)
     backstop = _pass_backstop_seconds(timeout)
     returncode, output, fired = _run_pass_process(
@@ -1241,7 +1249,7 @@ def _terminal_crash(output: str) -> re.Match[str] | None:
     return CRASH_EXIT_RE.match(output, results[-1].start()) if results else None
 
 
-def _expected_exit_row(*, worktree: Path, target: str, warmup: int,
+def _expected_exit_row(*, worktree: Path, target: str, build_dir: Path, warmup: int,
                        timeout: int, extra: dict[str, Any]) -> dict[str, Any]:
     """Run an expected-failure pass and grade its exit status and output.
 
@@ -1252,8 +1260,8 @@ def _expected_exit_row(*, worktree: Path, target: str, warmup: int,
     clean exit or a missing ``RESULT`` line fails.
     """
     label = extra["name"]
-    run_cmd = [verify_common.resolve_fleet_run(), "--timeout", str(timeout), target,
-               "--auto-screenshot", str(warmup), *extra["demo_args"]]
+    run_cmd = _fleet_run_cmd(build_dir=build_dir, timeout=timeout, target=target,
+                             warmup=warmup, demo_args=extra["demo_args"])
     backstop = _pass_backstop_seconds(timeout)
     for attempt in range(2):
         print("+ " + " ".join(run_cmd), flush=True)
@@ -1470,7 +1478,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         for extra in extra_runs:
             if "expected_exit" in extra:
                 row = _expected_exit_row(
-                    worktree=worktree, target=target,
+                    worktree=worktree, target=target, build_dir=build_dir,
                     warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                     timeout=args.timeout, extra=extra)
                 if not row["pass"]:
@@ -1553,7 +1561,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             print(f"[render-verify] extra run '{extra['name']}' (expects exit "
                   f"{extra['expected_exit']}): {' '.join(extra['demo_args'])}")
             rows.append(_expected_exit_row(
-                worktree=worktree, target=target,
+                worktree=worktree, target=target, build_dir=build_dir,
                 warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                 timeout=args.timeout, extra=extra))
             continue

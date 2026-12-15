@@ -13,8 +13,8 @@ manifest, because a flag that lives only on the CLI gates nothing under
     committed manifest that omits it is unaffected;
   * ``extra_runs`` passes keep their own declared ``demo_args`` and do NOT
     inherit the top-level list;
-  * a selected build directory reaches the build and every capture pass,
-    including reference updates;
+  * a selected build directory reaches the build and every pass (capture and
+    expected-failure), including reference updates;
   * capture archives preserve each pass's full frames and crops outside the
     live screenshot directory;
   * a malformed key is rejected loudly rather than silently ignored.
@@ -63,6 +63,11 @@ FIXTURE = ["--mode", "voxel_set", "--no-overlay"]
 
 
 CLEAN_OUT = "ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0\n"
+CONFLICT_DIAGNOSTIC = "more than one scene flag"
+CONFLICT_RUN = {"name": "conflict", "demo_args": ["--a", "--b"], "expected_exit": 2,
+                "expect_output": CONFLICT_DIAGNOSTIC}
+CONFLICT_OUT = (f"{CONFLICT_DIAGNOSTIC}\n"
+                "ir-run: RESULT=CRASH exe=IRPerfGrid exit=2 signal=none\n")
 
 
 def _drive(manifest: dict, demo_arg: list[str], *, build_name: str = "build",
@@ -73,6 +78,8 @@ def _drive(manifest: dict, demo_arg: list[str], *, build_name: str = "build",
 
     The stub stands in for ``_run_pass_process``: it records the argv and writes
     the screenshot files the harness then collects, exactly as the demo would.
+    A ``CONFLICT_RUN`` pass instead exits 2 with its diagnostic and captures
+    nothing. Every ``--build-dir`` a pass receives must be the selected build.
     """
     commands: list[list[str]] = []
 
@@ -105,8 +112,11 @@ def _drive(manifest: dict, demo_arg: list[str], *, build_name: str = "build",
             if "--build-dir" in command:
                 index = command.index("--build-dir") + 1
                 selected = Path(command[index])
+                assert selected == build_dir.resolve(), selected
                 command[index] = "<build>"
             commands.append(command)
+            if kwargs["pass_label"] == CONFLICT_RUN["name"]:
+                return 1, CONFLICT_OUT, False
             shots_dir = (selected / "creations" / "demos" / "perf_grid"
                          / "save_files" / "screenshots")
             shots_dir.mkdir(parents=True, exist_ok=True)
@@ -167,15 +177,17 @@ class DefaultPassDemoArgs(unittest.TestCase):
             _drive(_manifest(), demo_arg=[], archive={},
                    archive_name="build/creations/demos/perf_grid/save_files/screenshots")
 
-    def test_explicit_build_directory_reaches_build_and_all_capture_passes(self):
+    def test_explicit_build_directory_reaches_build_and_all_extra_passes(self):
         for no_build in (False, True):
             for update_references in (False, True):
                 with self.subTest(no_build=no_build, update_references=update_references):
                     cmds = _drive(_manifest(
                         extra_runs=[{"name": "cull_on", "demo_args": ["--occlusion-cull"],
-                                     "shots": SHOTS}]), demo_arg=[], build_name="release build",
+                                     "shots": SHOTS}, CONFLICT_RUN]),
+                        demo_arg=[], build_name="release build",
                         no_build=no_build, update_references=update_references)
-                    self.assertEqual(cmds, [BARE_DEFAULT, BARE_DEFAULT + ["--occlusion-cull"]])
+                    self.assertEqual(cmds, [BARE_DEFAULT, BARE_DEFAULT + ["--occlusion-cull"],
+                                            BARE_DEFAULT + CONFLICT_RUN["demo_args"]])
 
     def test_manifest_key_reaches_default_pass(self):
         cmds = _drive(_manifest(demo_args=FIXTURE), demo_arg=[])
