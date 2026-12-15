@@ -2,6 +2,7 @@
 #define IR_ENGINE_H
 
 #include <irreden/ir_args.hpp>
+#include <irreden/utility/path_utils.hpp>
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/world.hpp>
 #include <cstddef>
@@ -174,9 +175,9 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
         args().autoRecordRealTime()
     );
     g_world->setupLuaBindings(g_luaBindingRegistrations);
-    if (const char *dumpPath = std::getenv("IR_LUA_API_DUMP"); dumpPath != nullptr) {
+    if (const auto dumpPath = IRUtility::envValue("IR_LUA_API_DUMP"); dumpPath.has_value()) {
         try {
-            g_world->writeLuaApiDump(dumpPath);
+            g_world->writeLuaApiDump(*dumpPath);
             g_world.reset();
             std::exit(EXIT_SUCCESS);
         } catch (const std::exception &error) {
