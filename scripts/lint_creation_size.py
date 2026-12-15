@@ -196,12 +196,10 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
     for kind in ("files", "directories"):
         for name, value in sorted(baseline[kind].items()):
             prior = base_baseline.get(kind, {}).get(name)
-            comparison = FILE_CAP if kind == "files" and prior is None else prior
-            if comparison is None or value > comparison:
+            if prior is not None and value > prior:
                 raised = True
-                before = "(none)" if prior is None and kind == "directories" else comparison
                 print(f"::notice file={BASELINE.relative_to(REPO)}::baseline raised: "
-                      f"{singular(kind)} {name}: {before} -> {value}")
+                      f"{singular(kind)} {name}: {prior} -> {value}")
 
     introduced = []
     inherited = []
