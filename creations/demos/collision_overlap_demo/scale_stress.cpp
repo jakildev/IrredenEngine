@@ -4,8 +4,8 @@
 #include <irreden/ir_time.hpp>
 #include <irreden/ir_window.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
