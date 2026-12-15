@@ -1,0 +1,506 @@
+{
+ "pairs": 10,
+ "parent": {
+  "binary_sha256": [
+   "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26"
+  ],
+  "all_guarded_clean": true,
+  "lat_mean": 14.3113,
+  "lat_p99": 20.8821,
+  "frame": 9.623999999999999,
+  "cpu": 1.2203,
+  "starts": [
+   2211,
+   2240
+  ],
+  "starts_min_pct": 95.98214285714286,
+  "max_inflight": 1,
+  "skipped": 0.0,
+  "drains": 0.0,
+  "cb_errors": 0.0,
+  "wait_runs": 0,
+  "slow_runs_cpu_gt_0p7": 10
+ },
+ "head": {
+  "binary_sha256": [
+   "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df"
+  ],
+  "all_guarded_clean": true,
+  "lat_mean": 14.336000000000002,
+  "lat_p99": 20.9262,
+  "frame": 9.626999999999999,
+  "cpu": 1.2521,
+  "starts": [
+   2219,
+   2240
+  ],
+  "starts_min_pct": 97.76785714285714,
+  "max_inflight": 1,
+  "skipped": 0.0,
+  "drains": 0.0,
+  "cb_errors": 0.0,
+  "wait_runs": 0,
+  "slow_runs_cpu_gt_0p7": 10
+ },
+ "diff_lat_mean": {
+  "mean": 0.024700000000000166,
+  "sd": 0.11715142148329068,
+  "upper95": null
+ },
+ "diff_lat_p99": {
+  "mean": 0.044099999999999896,
+  "sd": 0.2975751819102,
+  "upper95": null
+ },
+ "diff_frame": {
+  "mean": 0.002999999999999936,
+  "sd": 0.06617317348358705,
+  "upper95": null
+ },
+ "runs": {
+  "parent": [
+   {
+    "dir": "<tmp>/ph-offscreen45/parent1",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.71,
+    "lat_mean": 14.426,
+    "lat_p99": 21.361,
+    "cpu": 1.344,
+    "gpu": 8.966,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     223,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent2",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.58,
+    "lat_mean": 14.197,
+    "lat_p99": 20.623,
+    "cpu": 1.104,
+    "gpu": 8.963,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     219,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent3",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.68,
+    "lat_mean": 14.426,
+    "lat_p99": 20.828,
+    "cpu": 1.293,
+    "gpu": 8.989,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     223,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent4",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.61,
+    "lat_mean": 14.326,
+    "lat_p99": 20.821,
+    "cpu": 1.242,
+    "gpu": 8.94,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     222,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent5",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.65,
+    "lat_mean": 14.401,
+    "lat_p99": 21.005,
+    "cpu": 1.33,
+    "gpu": 8.958,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     224,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent6",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.61,
+    "lat_mean": 14.291,
+    "lat_p99": 20.779,
+    "cpu": 1.244,
+    "gpu": 8.957,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     224,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent7",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.66,
+    "lat_mean": 14.408,
+    "lat_p99": 20.803,
+    "cpu": 1.307,
+    "gpu": 8.969,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     223,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent8",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.64,
+    "lat_mean": 14.285,
+    "lat_p99": 21.24,
+    "cpu": 1.169,
+    "gpu": 8.987,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     217,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent9",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.58,
+    "lat_mean": 14.246,
+    "lat_p99": 20.916,
+    "cpu": 1.148,
+    "gpu": 8.959,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     221,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/parent10",
+    "sha": "20548d7f65ed7f2c6c37bdfe99f990bdf9828df4748063cb027a8bc2a51efe26",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.52,
+    "lat_mean": 14.107,
+    "lat_p99": 20.445,
+    "cpu": 1.022,
+    "gpu": 8.946,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     215,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   }
+  ],
+  "head": [
+   {
+    "dir": "<tmp>/ph-offscreen45/head1",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.67,
+    "lat_mean": 14.381,
+    "lat_p99": 21.105,
+    "cpu": 1.271,
+    "gpu": 8.997,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     222,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head2",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.68,
+    "lat_mean": 14.419,
+    "lat_p99": 21.154,
+    "cpu": 1.314,
+    "gpu": 8.969,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     222,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head3",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.54,
+    "lat_mean": 14.268,
+    "lat_p99": 20.692,
+    "cpu": 1.221,
+    "gpu": 8.891,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     221,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head4",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.58,
+    "lat_mean": 14.266,
+    "lat_p99": 20.834,
+    "cpu": 1.17,
+    "gpu": 8.954,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     221,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head5",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.67,
+    "lat_mean": 14.429,
+    "lat_p99": 21.212,
+    "cpu": 1.349,
+    "gpu": 8.94,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     224,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head6",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.64,
+    "lat_mean": 14.352,
+    "lat_p99": 20.876,
+    "cpu": 1.293,
+    "gpu": 8.965,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     222,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head7",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.64,
+    "lat_mean": 14.328,
+    "lat_p99": 20.838,
+    "cpu": 1.264,
+    "gpu": 8.958,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     224,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head8",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.66,
+    "lat_mean": 14.414,
+    "lat_p99": 21.085,
+    "cpu": 1.36,
+    "gpu": 8.94,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     224,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head9",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.6,
+    "lat_mean": 14.247,
+    "lat_p99": 20.54,
+    "cpu": 1.135,
+    "gpu": 8.979,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     220,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   },
+   {
+    "dir": "<tmp>/ph-offscreen45/head10",
+    "sha": "7fc575676c4a0a027713e1b8554072dafa6bd19f9c37b130641fc6d9fb6c31df",
+    "quiet": true,
+    "clean": true,
+    "frame": 9.59,
+    "lat_mean": 14.256,
+    "lat_p99": 20.926,
+    "cpu": 1.144,
+    "gpu": 8.939,
+    "wait": null,
+    "work": null,
+    "wait_samples": null,
+    "starts": [
+     219,
+     224
+    ],
+    "max_inflight": 1,
+    "skipped": 0.0,
+    "drains": 0.0,
+    "cb_errors": 0.0
+   }
+  ]
+ }
+}

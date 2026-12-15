@@ -866,6 +866,63 @@ TEST(InputLatencyReport, StatisticsCoverTheSteadyFramesOnly) {
     ) << text;
 }
 
+IRProfile::InputLatencyFrame presentedFrame(float startToSubmitMs, float drawableWaitMs) {
+    IRProfile::InputLatencyFrame frame = latencyFrame(12.0f, 8.0f, 2.0f, 1);
+    frame.startToSubmitMs_ = startToSubmitMs;
+    frame.drawableWaitMs_ = drawableWaitMs;
+    frame.drawableWaited_ = true;
+    return frame;
+}
+
+TEST(InputLatencyReport, APresentedRunReportsDrawableWaitAndTheCpuWorkWithoutIt) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_.assign(8, 16.0f);
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+    IRProfile::InputLatencyFrame unended = presentedFrame(0.0f, 6.0f);
+    unended.ended_ = false;
+    // Warm-up frames carry a 50 ms wait that must not reach the statistics.
+    // The unended frame contributes a wait sample but no CPU-work sample, and
+    // a wait longer than its frame clamps that frame's CPU work to zero.
+    report.inputLatency_.frames_ = {
+        presentedFrame(60.0f, 50.0f),
+        presentedFrame(60.0f, 50.0f),
+        presentedFrame(5.0f, 1.0f),
+        presentedFrame(5.0f, 1.0f),
+        unended,
+        presentedFrame(5.0f, 1.0f),
+        presentedFrame(2.0f, 3.0f),
+        presentedFrame(5.0f, 1.0f),
+    };
+    const std::string text = writeAndRead(report);
+
+    EXPECT_NE(
+        text.find("frame_start_to_submit_ms: mean=4.400 p99=5.000 max=5.000\n"),
+        std::string::npos
+    ) << text;
+    EXPECT_NE(
+        text.find("presented_drawable_wait_ms: mean=2.167 p99=6.000 max=6.000\n"),
+        std::string::npos
+    ) << text;
+    EXPECT_NE(text.find("frame_cpu_work_ms: mean=3.200 p99=4.000 max=4.000\n"), std::string::npos)
+        << text;
+    EXPECT_NE(
+        text.find("Presented drawable wait samples: 6 cpu_work_samples=5\n"),
+        std::string::npos
+    ) << text;
+}
+
+TEST(InputLatencyReport, ARunWithoutADrawableAcquisitionWritesNoDrawableRows) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_.assign(4, 16.0f);
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+    report.inputLatency_.frames_.assign(4, latencyFrame(10.0f, 6.0f, 2.0f, 1));
+    const std::string text = writeAndRead(report);
+
+    EXPECT_NE(text.find("frame_start_to_submit_ms: mean=4.000"), std::string::npos) << text;
+    EXPECT_EQ(text.find("presented_drawable_wait"), std::string::npos) << text;
+    EXPECT_EQ(text.find("frame_cpu_work"), std::string::npos) << text;
+}
+
 TEST(InputLatencyReport, ADeviceWithoutFrameEndsIsNotMeasuredRatherThanZero) {
     IRProfile::ProfileReport report;
     report.frameTimesMs_.assign(4, 16.0f);

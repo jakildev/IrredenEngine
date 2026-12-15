@@ -9,6 +9,7 @@
 #include <irreden/render/render_device.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "../common/null_render_device.hpp"
@@ -140,6 +141,40 @@ TEST(InputLatencyAccumulator, EndsArrivingFramesLaterLandOnTheirOwnFrames) {
     EXPECT_EQ(latency.frames()[2].framesInFlight_, 2u);
 }
 
+TEST(InputLatencyAccumulator, EachDrawableWaitLandsOnTheFrameThatAcquired) {
+    InputLatencyAccumulator latency;
+    latency.reset(true, 16);
+    ScriptedClock clock{{0.0, 1.000, 1.001, 0.0, 1.010, 1.011, 0.0, 1.020, 1.021}};
+    const std::optional<double> waits[] = {0.004, std::nullopt, 0.0005};
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+        latency.beginFrame(0, read(clock));
+        latency.recordPoll(read(clock));
+        latency.recordRender(id, read(clock));
+        latency.recordDrawableWait(waits[id - 1]);
+    }
+
+    ASSERT_EQ(latency.frames().size(), 3u);
+    EXPECT_TRUE(latency.frames()[0].drawableWaited_);
+    EXPECT_NEAR(latency.frames()[0].drawableWaitMs_, 4.0f, 1e-4f);
+    EXPECT_FALSE(latency.frames()[1].drawableWaited_);
+    EXPECT_EQ(latency.frames()[1].drawableWaitMs_, 0.0f);
+    EXPECT_TRUE(latency.frames()[2].drawableWaited_);
+    EXPECT_NEAR(latency.frames()[2].drawableWaitMs_, 0.5f, 1e-4f);
+}
+
+TEST(InputLatencyAccumulator, ADrawableWaitWithNoOpenFrameOrWhenDisabledIsDropped) {
+    InputLatencyAccumulator latency;
+    latency.reset(true, 16);
+    latency.recordDrawableWait(0.002);
+    EXPECT_TRUE(latency.frames().empty());
+
+    latency.reset(false, 16);
+    ScriptedClock clock{{1.0}};
+    latency.recordRender(1, read(clock));
+    latency.recordDrawableWait(0.002);
+    EXPECT_TRUE(latency.frames().empty());
+}
+
 TEST(InputLatencyAccumulator, ASkippedEndGivesUpTheOlderFrame) {
     InputLatencyAccumulator latency;
     latency.reset(true, 16);
@@ -236,6 +271,12 @@ class BlockingPresentDevice final : public IRTest::NullRenderDevice {
     double now_ = 0.0;
     double gpuMs_ = 0.0;
 };
+
+TEST(InputLatencyRenderDevice, ADeviceThatAcquiresNoDrawableReportsNoWait) {
+    IRTest::NullRenderDevice device;
+    device.beginFrame();
+    EXPECT_FALSE(device.drawableWaitSeconds().has_value());
+}
 
 TEST(InputLatencyRenderDevice, ADeviceThatTimesNoFrameEndReportsNotMeasured) {
     IRTest::NullRenderDevice device;

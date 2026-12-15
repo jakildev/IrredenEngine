@@ -580,9 +580,18 @@ class MetalRenderDevice final : public RenderDevice {
         // readback copies still need ordering against the executing frame.
         prepareFrameCommands();
         auto *layer = metalLayer();
-        auto *drawable = !isOffscreen() && layer != nullptr ? layer->nextDrawable() : nullptr;
-        if (!isOffscreen() && layer != nullptr && drawable == nullptr) {
-            recordMetalSkippedFrame();
+        CA::MetalDrawable *drawable = nullptr;
+        m_drawableWaitSeconds.reset();
+        if (!isOffscreen() && layer != nullptr) {
+            const double acquireStartSeconds = steadyClockSeconds();
+            drawable = layer->nextDrawable();
+            // A null return acquired nothing: the frame is skipped, and its
+            // wait is absent rather than a sample.
+            if (drawable == nullptr) {
+                recordMetalSkippedFrame();
+            } else {
+                m_drawableWaitSeconds = steadyClockSeconds() - acquireStartSeconds;
+            }
         }
         setMetalDrawable(drawable);
     }

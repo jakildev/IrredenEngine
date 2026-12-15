@@ -144,6 +144,9 @@ MTL::Texture *newMetalTexture(
     std::string_view resourceKind
 );
 void failNextMetalAllocationForTesting(MetalAllocationKind kind);
+// Installs a presentation layer without re-creating the queue; the caller
+// owns the layer and clears it (nullptr) before releasing it.
+void setMetalLayerForTesting(CA::MetalLayer *layer);
 void recordMetalCommandBufferCompletion(
     MTL::CommandBufferStatus status,
     std::int64_t errorCode,

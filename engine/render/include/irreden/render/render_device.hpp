@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace IRRender {
@@ -133,6 +134,13 @@ class RenderDevice {
     // Submitted frames whose end has not been reported.
     std::uint32_t framesInFlight() const {
         return m_frameCompletions.inFlight();
+    }
+    // Seconds the frame whose beginFrame() ran last spent in its presentation
+    // drawable acquisition; empty when that frame acquired none (OFFSCREEN, no
+    // layer, an acquisition that returned no drawable, or a backend that does
+    // not time it). This is display pacing, not CPU work.
+    std::optional<double> drawableWaitSeconds() const {
+        return m_drawableWaitSeconds;
     }
     // How many presented frames may still be executing when present()
     // returns. A backend whose present() waits for its frame ignores it.
@@ -334,6 +342,7 @@ class RenderDevice {
     std::optional<IRProfile::FrameStartPacingSample> m_frameStartPacingSample;
     GpuFrameTimingAccumulator m_gpuFrameTiming;
     FrameCompletionQueue m_frameCompletions;
+    std::optional<double> m_drawableWaitSeconds;
 };
 
 RenderDevice *device();

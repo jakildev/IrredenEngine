@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -218,6 +219,16 @@ class InputLatencyAccumulator {
                  cursorSeconds}
             );
         }
+    }
+    /// The drawable acquisition of the frame recordRender() opened last;
+    /// empty when that frame acquired none.
+    void recordDrawableWait(std::optional<double> seconds) {
+        if (!m_enabled || !seconds || m_frames.empty()) {
+            return;
+        }
+        IRProfile::InputLatencyFrame &frame = m_frames.back();
+        frame.drawableWaitMs_ = static_cast<float>(*seconds * 1000.0);
+        frame.drawableWaited_ = true;
     }
     /// A completion for a frame no longer pending (never recorded, or
     /// dropped from a full pending ring) is ignored. Older pending frames

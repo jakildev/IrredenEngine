@@ -694,6 +694,7 @@ def device_counter_lines(rows: list[CellReport]) -> list[str]:
 
 INPUT_LATENCY_ROWS = (
     "input_to_present", "cursor_to_present", "frame_start_to_submit", "submit_to_present",
+    "presented_drawable_wait", "frame_cpu_work",
 )
 
 

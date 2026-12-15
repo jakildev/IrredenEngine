@@ -626,6 +626,20 @@ INPUT_LATENCY_SECTION = (
     "clock mapping error <= 0.0001ms\n"
     "\n"
 )
+PRESENTED_DRAWABLE_ROWS = (
+    "presented_drawable_wait is the frame's drawable acquisition, inside "
+    "frame_start_to_submit, over steady frames that acquired one;\n"
+    "frame_cpu_work is frame_start_to_submit less the same frame's wait, over steady "
+    "frames that acquired and ended:\n"
+    "elapsed time, not on-CPU time, and not the overlap predictor's CPU sample.\n"
+    "presented_drawable_wait_ms: mean=1.500 p99=3.000 max=3.500\n"
+    "frame_cpu_work_ms: mean=2.500 p99=2.750 max=2.900\n"
+    "Presented drawable wait samples: 6 cpu_work_samples=5\n"
+)
+PRESENTED_INPUT_LATENCY_SECTION = INPUT_LATENCY_SECTION.replace(
+    "submit_to_present_ms: mean=2.000 p99=2.000 max=2.000\n",
+    "submit_to_present_ms: mean=2.000 p99=2.000 max=2.000\n" + PRESENTED_DRAWABLE_ROWS,
+)
 INPUT_LATENCY_SERIES = (
     "--- Input to present (ms, in order; - = no end) ---\n"
     "100.000 100.000 10.000 12.000 - 14.000 10.000 14.000\n"
@@ -654,6 +668,23 @@ class InputLatencyParserTest(unittest.TestCase):
         self.assertEqual(latency.observed_lag_mean_ms, 0.05)
         self.assertEqual(latency.clock_mapping_error_ms, 0.0001)
         self.assertEqual(latency.series, [100.0, 100.0, 10.0, 12.0, None, 14.0, 10.0, 14.0])
+
+    def test_a_presented_run_reads_its_drawable_wait_and_cpu_work(self):
+        latency = self.parse(PRESENTED_INPUT_LATENCY_SECTION).input_latency
+        wait = latency.metrics["presented_drawable_wait"]
+        self.assertEqual((wait.mean, wait.p99, wait.max_), (1.5, 3.0, 3.5))
+        work = latency.metrics["frame_cpu_work"]
+        self.assertEqual((work.mean, work.p99, work.max_), (2.5, 2.75, 2.9))
+        self.assertEqual((latency.drawable_wait_samples, latency.cpu_work_samples), (6, 5))
+        self.assertEqual(latency.metrics["frame_start_to_submit"].mean, 4.0)
+        self.assertEqual(latency.max_frames_in_flight, 0)
+
+    def test_a_run_without_drawable_rows_reads_absent_never_zero(self):
+        latency = self.parse(INPUT_LATENCY_SECTION).input_latency
+        self.assertNotIn("presented_drawable_wait", latency.metrics)
+        self.assertNotIn("frame_cpu_work", latency.metrics)
+        self.assertIsNone(latency.drawable_wait_samples)
+        self.assertIsNone(latency.cpu_work_samples)
 
     def test_an_unmeasured_device_reads_not_measured_never_zero(self):
         latency = self.parse(
@@ -684,10 +715,11 @@ class InputLatencyParserTest(unittest.TestCase):
             '"End observed by the CPU after the end event: mean=%.3fms max=%.3fms; "',
             '"clock mapping error <= %.4fms\\n\\n"',
             '"--- Input to present (ms, in order; - = no end) ---\\n"',
+            '"Presented drawable wait samples: %zu cpu_work_samples=%zu\\n"',
         ):
             self.assertIn(written, writer)
         for name in ("input_to_present", "cursor_to_present", "frame_start_to_submit",
-                     "submit_to_present"):
+                     "submit_to_present", "presented_drawable_wait", "frame_cpu_work"):
             self.assertIn(f'"{name}_ms"', writer)
 
 

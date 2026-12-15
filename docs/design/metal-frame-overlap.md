@@ -49,8 +49,21 @@ presentation submissions.
 Before input or fixed-update accounting, `prepareCpuFrame` delays the next CPU
 frame toward predicted completion. Exponential means track CPU encoding and
 submit-to-completion durations. The CPU estimate ends before the admission
-wait. A coalesced sleep covers the long part of the delay; an active wait of at
-most two milliseconds avoids sleeping through a short CPU frame.
+wait. It still contains each presented frame's `nextDrawable()` call; a
+subtraction of that call was tested and rejected
+([drawable-wait record](../perf/metal-frame-overlap/drawable-wait/README.md)).
+A coalesced sleep covers the long part of the delay; an active wait of at most
+two milliseconds avoids sleeping through a short CPU frame.
+
+The profile report times that call as `presented_drawable_wait_ms`, over every
+steady frame that acquired a drawable, and derives `frame_cpu_work_ms` per
+frame as `frame_start_to_submit_ms` less the same frame's wait, over the steady
+frames that both acquired and ended. An OFFSCREEN run acquires no drawable and
+writes neither row; absence is not a zero reading. `frame_cpu_work_ms` is an
+elapsed interval, not on-CPU execution time. It is not the predictor's sample
+either: the predictor's clock starts in `prepareCpuFrame` and samples before
+`present()` joins the preceding submission, while the profile frame starts in
+`World::gameLoop` and ends at the submission event, after that join.
 
 The short-CPU mode begins with a 19% CPU lead. Metal's bounded controller adds 5 μs
 after a frame misses the overlap start and removes 0.5 μs after a hit, which
