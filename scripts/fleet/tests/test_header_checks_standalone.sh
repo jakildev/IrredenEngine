@@ -117,6 +117,37 @@ fi
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
 
+rewrite_function_static_baselines() {
+    local root="$1" sanctioned="${2:-}" baseline="${3:-}"
+    local checker="$root/cmake/run_header_function_static_check.cmake"
+    awk -v sanctioned="$sanctioned" -v baseline="$baseline" '
+        function emit(value, count, entries, i) {
+            if (value == "") return
+            count = split(value, entries, "|")
+            for (i = 1; i <= count; ++i) print "    \"" entries[i] "\""
+        }
+        /^set\(function_static_sanctioned$/ {
+            print
+            emit(sanctioned)
+            skipping = 1
+            next
+        }
+        /^set\(function_static_baseline$/ {
+            print
+            emit(baseline)
+            skipping = 1
+            next
+        }
+        skipping && /^\)$/ {
+            print
+            skipping = 0
+            next
+        }
+        !skipping { print }
+    ' "$checker" > "$checker.tmp"
+    mv "$checker.tmp" "$checker"
+}
+
 # Both Metal checks parse metal_pipeline.cpp, so the pipeline fixture is
 # parameterized: $2 is the space-separated kernel list for
 # threadgroupSizeForFunctionName, $3 the list for
@@ -231,8 +262,10 @@ make_fixture() {
        "$SCRIPT_DIR/cmake/save_inventory_consumer_allowlist.cmake" \
        "$SCRIPT_DIR/cmake/run_glsl_reserved_word_check.cmake" \
        "$SCRIPT_DIR/cmake/run_include_resolution_check.cmake" \
+       "$SCRIPT_DIR/cmake/run_header_function_static_check.cmake" \
        "$CHECKER" "$root/cmake/"
     : > "$root/cmake/include_resolution_baseline.txt"
+    rewrite_function_static_baselines "$root"
     cat > "$root/engine/include/irreden/clean.hpp" <<'EOF'
 #pragma once
 #include <irreden/clean.tpp>
@@ -296,6 +329,13 @@ run_checker() {
 run_include_checker() {
     local root="$1"
     cmake -DPROJECT_ROOT="$root" -P "$root/cmake/run_include_resolution_check.cmake" 2>&1
+}
+
+make_function_static_fixture() {
+    local root="$1" contents="$2" sanctioned="${3:-}" baseline="${4:-}"
+    make_fixture "$root"
+    printf '%s\n' "$contents" > "$root/engine/include/irreden/function_static.hpp"
+    rewrite_function_static_baselines "$root" "$sanctioned" "$baseline"
 }
 
 # --- clean tree passes ------------------------------------------------------
@@ -1523,6 +1563,276 @@ assert_eq "1" "$parencomment_rc" \
     "a paren inside a wrapped head line's trailing comment does not exempt the global"
 assert_contains "$parencomment_out" "g_parenCommentRegistry" \
     "failure names the paren-comment-wrapped declaration"
+
+# --- mutable function-local statics are a site-keyed ratchet ----------------
+FUNCTION_STATIC_DIRTY="$TMPROOT/function-static-dirty"
+make_function_static_fixture "$FUNCTION_STATIC_DIRTY" \
+    'inline int &f() { static int x; return x; }'
+function_static_dirty_out=$(run_checker "$FUNCTION_STATIC_DIRTY")
+function_static_dirty_rc=$?
+assert_eq "1" "$function_static_dirty_rc" "mutable function-local static exits 1"
+assert_contains "$function_static_dirty_out" \
+    "engine/include/irreden/function_static.hpp:f:x" \
+    "function-local-static failure names the file, scope, and variable"
+
+FUNCTION_STATIC_EXEMPT="$TMPROOT/function-static-exempt"
+make_function_static_fixture "$FUNCTION_STATIC_EXEMPT" \
+    $'inline void f() {\n    static constexpr int a = 1;\n    static const int b = 2;\n    static thread_local char buffer[8];\n}'
+function_static_exempt_out=$(run_checker "$FUNCTION_STATIC_EXEMPT")
+function_static_exempt_rc=$?
+assert_eq "0" "$function_static_exempt_rc" \
+    "constexpr, const-value, and thread-local function statics stay exempt"
+
+FUNCTION_STATIC_POINTER="$TMPROOT/function-static-pointer"
+make_function_static_fixture "$FUNCTION_STATIC_POINTER" \
+    'inline void f() { static const int *p = nullptr; }'
+function_static_pointer_out=$(run_checker "$FUNCTION_STATIC_POINTER")
+function_static_pointer_rc=$?
+assert_eq "1" "$function_static_pointer_rc" \
+    "a reseatable pointer to const data remains mutable"
+assert_contains "$function_static_pointer_out" ":f:p" \
+    "the single-sided-const pointer failure names its site key"
+
+FUNCTION_STATIC_MEMBER="$TMPROOT/function-static-member"
+make_function_static_fixture "$FUNCTION_STATIC_MEMBER" \
+    'class Holder { static int n; };'
+function_static_member_out=$(run_checker "$FUNCTION_STATIC_MEMBER")
+function_static_member_rc=$?
+assert_eq "0" "$function_static_member_rc" "a static data member is not function-local"
+
+FUNCTION_STATIC_SYSTEM="$TMPROOT/function-static-system"
+make_fixture "$FUNCTION_STATIC_SYSTEM"
+cat > "$FUNCTION_STATIC_SYSTEM/engine/include/irreden/system_foo.hpp" <<'EOF'
+inline int &f() { static int x; return x; }
+EOF
+function_static_system_out=$(run_checker "$FUNCTION_STATIC_SYSTEM")
+function_static_system_rc=$?
+assert_eq "0" "$function_static_system_rc" \
+    "system_*.hpp remains owned by the systems rule"
+
+FUNCTION_STATIC_BASELINED="$TMPROOT/function-static-baselined"
+make_function_static_fixture "$FUNCTION_STATIC_BASELINED" \
+    'inline int &f() { static int x; return x; }' "" \
+    "engine/include/irreden/function_static.hpp:f:x"
+function_static_baselined_out=$(run_checker "$FUNCTION_STATIC_BASELINED")
+function_static_baselined_rc=$?
+assert_eq "0" "$function_static_baselined_rc" "a matching deviation entry is consumed"
+
+FUNCTION_STATIC_STALE="$TMPROOT/function-static-stale"
+make_function_static_fixture "$FUNCTION_STATIC_STALE" \
+    'inline int f() { return 1; }' "" \
+    "engine/include/irreden/function_static.hpp:f:x"
+function_static_stale_out=$(run_checker "$FUNCTION_STATIC_STALE")
+function_static_stale_rc=$?
+assert_eq "1" "$function_static_stale_rc" "an unconsumed function-static entry exits 1"
+assert_contains "$function_static_stale_out" ":f:x: stale baseline entry" \
+    "stale failure names the full site key"
+
+FUNCTION_STATIC_MULTISET="$TMPROOT/function-static-multiset"
+make_function_static_fixture "$FUNCTION_STATIC_MULTISET" \
+    'inline void f() { if (true) { static int x; } else { static int x; } }' "" \
+    "engine/include/irreden/function_static.hpp:f:x"
+function_static_multiset_out=$(run_checker "$FUNCTION_STATIC_MULTISET")
+function_static_multiset_rc=$?
+assert_eq "1" "$function_static_multiset_rc" \
+    "two same-key sites consume two entries, not one set member"
+assert_contains "$function_static_multiset_out" ":f:x: new mutable" \
+    "the unmatched duplicate is reported as new"
+
+FUNCTION_STATIC_SWAP="$TMPROOT/function-static-swap"
+make_function_static_fixture "$FUNCTION_STATIC_SWAP" \
+    $'inline void f() { static int x; }\ninline void h() { static int x; }' "" \
+    "engine/include/irreden/function_static.hpp:f:x|engine/include/irreden/function_static.hpp:g:x"
+function_static_swap_out=$(run_checker "$FUNCTION_STATIC_SWAP")
+function_static_swap_rc=$?
+assert_eq "1" "$function_static_swap_rc" \
+    "a same-name replacement in another scope fails the deviation ratchet"
+assert_contains "$function_static_swap_out" ":g:x: stale baseline entry" \
+    "same-name replacement reports the removed scope as stale"
+assert_contains "$function_static_swap_out" ":h:x: new mutable" \
+    "same-name replacement reports the new scope"
+
+FUNCTION_STATIC_SANCTIONED_SWAP="$TMPROOT/function-static-sanctioned-swap"
+make_function_static_fixture "$FUNCTION_STATIC_SANCTIONED_SWAP" \
+    $'inline void f() { static int x; }\ninline void h() { static int x; }' \
+    "engine/include/irreden/function_static.hpp:f:x|engine/include/irreden/function_static.hpp:g:x"
+function_static_sanctioned_swap_out=$(run_checker "$FUNCTION_STATIC_SANCTIONED_SWAP")
+function_static_sanctioned_swap_rc=$?
+assert_eq "1" "$function_static_sanctioned_swap_rc" \
+    "a same-name replacement cannot inherit a sanctioned exemption"
+assert_contains "$function_static_sanctioned_swap_out" ":g:x: stale baseline entry" \
+    "sanctioned swap reports its stale scope"
+assert_contains "$function_static_sanctioned_swap_out" ":h:x: new mutable" \
+    "sanctioned swap reports its new scope"
+
+FUNCTION_STATIC_LAMBDAS="$TMPROOT/function-static-lambdas"
+make_function_static_fixture "$FUNCTION_STATIC_LAMBDAS" \
+    'inline void bind() { api["a"] = [](){ static int n; }; api["b"] = [](){ static int n; }; }' \
+    "" \
+    "engine/include/irreden/function_static.hpp:bind::a:n|engine/include/irreden/function_static.hpp:bind::b:n"
+function_static_lambdas_out=$(run_checker "$FUNCTION_STATIC_LAMBDAS")
+function_static_lambdas_rc=$?
+assert_eq "0" "$function_static_lambdas_rc" \
+    "lambda labels retain distinct subscript keys from unstripped text"
+
+FUNCTION_STATIC_INITIALIZER_BRACES="$TMPROOT/function-static-initializer-braces"
+make_function_static_fixture "$FUNCTION_STATIC_INITIALIZER_BRACES" \
+    $'inline void f() {\n    static bool registered = []() { return true; }();\n    static Foo value = make(Opts{1});\n}'
+function_static_initializer_braces_out=$(run_checker "$FUNCTION_STATIC_INITIALIZER_BRACES")
+function_static_initializer_braces_rc=$?
+assert_eq "1" "$function_static_initializer_braces_rc" \
+    "lambda and call initializer braces do not hide mutable statics"
+assert_contains "$function_static_initializer_braces_out" ":f:registered" \
+    "lambda-initialized static is reported"
+assert_contains "$function_static_initializer_braces_out" ":f:value" \
+    "call-and-list-initialized static is reported"
+
+FUNCTION_STATIC_TEMPLATE="$TMPROOT/function-static-template"
+make_function_static_fixture "$FUNCTION_STATIC_TEMPLATE" \
+    $'template <typename K, class V> inline V &f() { static V hidden; return hidden; }\ninline void g(struct tm *value) { static int alsoHidden; }'
+function_static_template_out=$(run_checker "$FUNCTION_STATIC_TEMPLATE")
+function_static_template_rc=$?
+assert_eq "1" "$function_static_template_rc" \
+    "template parameters and struct parameters do not turn functions into types"
+assert_contains "$function_static_template_out" ":f:hidden" \
+    "template function static is reported"
+assert_contains "$function_static_template_out" ":g:alsoHidden" \
+    "function with a struct parameter keeps its body scope"
+
+FUNCTION_STATIC_CONSTRUCTOR="$TMPROOT/function-static-constructor"
+make_function_static_fixture "$FUNCTION_STATIC_CONSTRUCTOR" \
+    'struct S { int a; int b; S() : a{0}, b{1} { static int hidden; } };'
+function_static_constructor_out=$(run_checker "$FUNCTION_STATIC_CONSTRUCTOR")
+function_static_constructor_rc=$?
+assert_eq "1" "$function_static_constructor_rc" \
+    "constructor member initializer braces do not hide the function body"
+assert_contains "$function_static_constructor_out" ":S::S:hidden" \
+    "constructor static keeps its class and function scope labels"
+
+FUNCTION_STATIC_TEMPLATE_BASE_CONSTRUCTOR="$TMPROOT/function-static-template-base-constructor"
+make_function_static_fixture "$FUNCTION_STATIC_TEMPLATE_BASE_CONSTRUCTOR" \
+    'struct S : Base<int> { S() : Base<int>{0} { static int hidden; } };'
+function_static_template_base_constructor_out=$(run_checker "$FUNCTION_STATIC_TEMPLATE_BASE_CONSTRUCTOR")
+function_static_template_base_constructor_rc=$?
+assert_eq "1" "$function_static_template_base_constructor_rc" \
+    "templated base constructor initializers do not hide the function body"
+assert_contains "$function_static_template_base_constructor_out" ":S::S:hidden" \
+    "templated base constructor static keeps its constructor label"
+
+FUNCTION_STATIC_MIXED_CONSTRUCTOR="$TMPROOT/function-static-mixed-constructor"
+make_function_static_fixture "$FUNCTION_STATIC_MIXED_CONSTRUCTOR" \
+    'struct S { int a; int b; S() : a{0}, b(1) { static int hidden; } };'
+function_static_mixed_constructor_out=$(run_checker "$FUNCTION_STATIC_MIXED_CONSTRUCTOR")
+function_static_mixed_constructor_rc=$?
+assert_eq "1" "$function_static_mixed_constructor_rc" \
+    "mixed braced and parenthesized constructor initializers preserve the body"
+assert_contains "$function_static_mixed_constructor_out" ":S::S:hidden" \
+    "mixed constructor static keeps its constructor label"
+
+FUNCTION_STATIC_DIGIT_SEPARATOR="$TMPROOT/function-static-digit-separator"
+make_function_static_fixture "$FUNCTION_STATIC_DIGIT_SEPARATOR" \
+    $'inline void f() { int a = 48\'000; static int hidden; int b = 1\'000; }'
+function_static_digit_separator_out=$(run_checker "$FUNCTION_STATIC_DIGIT_SEPARATOR")
+function_static_digit_separator_rc=$?
+assert_eq "1" "$function_static_digit_separator_rc" \
+    "digit separators do not start character literals"
+assert_contains "$function_static_digit_separator_out" ":f:hidden" \
+    "static after a digit separator is reported"
+assert_absent "$function_static_digit_separator_out" "brace-scope parser desynchronized" \
+    "digit separators leave the scope parser synchronized"
+
+FUNCTION_STATIC_PREFIXED_CHAR="$TMPROOT/function-static-prefixed-char"
+make_function_static_fixture "$FUNCTION_STATIC_PREFIXED_CHAR" \
+    $'inline constexpr char32_t kA = U\'A\';\ninline void f() { static int hidden; }'
+function_static_prefixed_char_out=$(run_checker "$FUNCTION_STATIC_PREFIXED_CHAR")
+function_static_prefixed_char_rc=$?
+assert_eq "1" "$function_static_prefixed_char_rc" \
+    "prefixed character literals do not consume following function bodies"
+assert_contains "$function_static_prefixed_char_out" ":f:hidden" \
+    "static after a prefixed character literal is reported"
+assert_absent "$function_static_prefixed_char_out" "brace-scope parser desynchronized" \
+    "prefixed character literals leave the scope parser synchronized"
+
+FUNCTION_STATIC_ALIGNED_TYPE="$TMPROOT/function-static-aligned-type"
+make_function_static_fixture "$FUNCTION_STATIC_ALIGNED_TYPE" \
+    'struct alignas(16) Slot { static inline int probeCount_ = 0; };'
+function_static_aligned_type_out=$(run_checker "$FUNCTION_STATIC_ALIGNED_TYPE")
+function_static_aligned_type_rc=$?
+assert_eq "0" "$function_static_aligned_type_rc" \
+    "alignas type declarations do not turn static data members into locals"
+
+FUNCTION_STATIC_TYPE_BASE_EXPRESSION="$TMPROOT/function-static-type-base-expression"
+make_function_static_fixture "$FUNCTION_STATIC_TYPE_BASE_EXPRESSION" \
+    'struct Slot : Base<sizeof(int)> { static inline int probeCount_ = 0; };'
+function_static_type_base_expression_out=$(run_checker "$FUNCTION_STATIC_TYPE_BASE_EXPRESSION")
+function_static_type_base_expression_rc=$?
+assert_eq "0" "$function_static_type_base_expression_rc" \
+    "base-clause expressions do not turn static data members into locals"
+
+FUNCTION_STATIC_NESTED_TYPE="$TMPROOT/function-static-nested-type"
+make_function_static_fixture "$FUNCTION_STATIC_NESTED_TYPE" \
+    'class Outer { public: struct Slot { static inline int n_ = 0; void f() { static int hidden; } }; };'
+function_static_nested_type_out=$(run_checker "$FUNCTION_STATIC_NESTED_TYPE")
+function_static_nested_type_rc=$?
+assert_eq "1" "$function_static_nested_type_rc" \
+    "access specifiers do not turn nested types into function bodies"
+assert_contains "$function_static_nested_type_out" ":Outer::Slot::f:hidden" \
+    "nested type labels remain in the mutable-static site key"
+assert_absent "$function_static_nested_type_out" ":Outer:n_" \
+    "nested static data members remain outside function-local scope"
+
+FUNCTION_STATIC_DIRECTIVES="$TMPROOT/function-static-directives"
+make_function_static_fixture "$FUNCTION_STATIC_DIRECTIVES" \
+    $'#pragma once\n#include <vector>\nnamespace A { static int parse(const char *s); }\ninline void f() {\n#if defined(X) \\\n+    || defined(Y)\n    static const int y = 1;\n#endif\n    static int hidden;\n}'
+function_static_directives_out=$(run_checker "$FUNCTION_STATIC_DIRECTIVES")
+function_static_directives_rc=$?
+assert_eq "1" "$function_static_directives_rc" \
+    "preprocessor directives and continuations stay out of declaration heads"
+assert_contains "$function_static_directives_out" ":f:hidden" \
+    "live static after directives is reported"
+assert_absent "$function_static_directives_out" ":parse" \
+    "namespace-scope function declaration is not misreported"
+assert_absent "$function_static_directives_out" ":defined" \
+    "conditional tokens do not become variable or scope names"
+
+FUNCTION_STATIC_ATTRIBUTES="$TMPROOT/function-static-attributes"
+make_function_static_fixture "$FUNCTION_STATIC_ATTRIBUTES" \
+    $'[[nodiscard]] inline int &f() { static int x; return x; }\n[[nodiscard]] inline int &g() { static int x; return x; }' "" \
+    "engine/include/irreden/function_static.hpp:f:x|engine/include/irreden/function_static.hpp:g:x"
+function_static_attributes_out=$(run_checker "$FUNCTION_STATIC_ATTRIBUTES")
+function_static_attributes_rc=$?
+assert_eq "0" "$function_static_attributes_rc" \
+    "attributes do not collapse distinct functions into a lambda scope"
+
+FUNCTION_STATIC_VARIABLE_NAMES="$TMPROOT/function-static-variable-names"
+make_function_static_fixture "$FUNCTION_STATIC_VARIABLE_NAMES" \
+    $'inline void f() { static char buf[kSize]; static std::function<void()> cb; }' "" \
+    "engine/include/irreden/function_static.hpp:f:buf|engine/include/irreden/function_static.hpp:f:cb"
+function_static_variable_names_out=$(run_checker "$FUNCTION_STATIC_VARIABLE_NAMES")
+function_static_variable_names_rc=$?
+assert_eq "0" "$function_static_variable_names_rc" \
+    "array bounds and function template arguments do not replace variable names"
+
+FUNCTION_STATIC_LITERALS="$TMPROOT/function-static-literals"
+make_function_static_fixture "$FUNCTION_STATIC_LITERALS" \
+    $'inline void f() { char close = \'}\'; const char *open = "{"; const char *raw = R"tag({})tag"; static int x; }'
+function_static_literals_out=$(run_checker "$FUNCTION_STATIC_LITERALS")
+function_static_literals_rc=$?
+assert_eq "1" "$function_static_literals_rc" \
+    "braces in char, string, and raw-string literals do not desynchronize scope"
+assert_contains "$function_static_literals_out" ":f:x" \
+    "the static after brace-bearing literals keeps its function label"
+assert_absent "$function_static_literals_out" "brace-scope parser desynchronized" \
+    "brace-bearing literals stay invisible to the scope stack"
+
+FUNCTION_STATIC_UNBALANCED="$TMPROOT/function-static-unbalanced"
+make_function_static_fixture "$FUNCTION_STATIC_UNBALANCED" \
+    'inline void f() { static const int x = 1;'
+function_static_unbalanced_out=$(run_checker "$FUNCTION_STATIC_UNBALANCED")
+function_static_unbalanced_rc=$?
+assert_eq "1" "$function_static_unbalanced_rc" "an unbalanced header fails closed"
+assert_contains "$function_static_unbalanced_out" "brace-scope parser desynchronized" \
+    "desync failure names the parser invariant"
 
 # --- GLSL reserved declarations fail ---------------------------------------
 GLSL_DIRTY="$TMPROOT/glsl-dirty"
