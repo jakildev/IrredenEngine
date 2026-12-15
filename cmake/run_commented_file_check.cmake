@@ -5,7 +5,7 @@
 # for C++, GLSL and Metal, `#` for CMake. Such a file compiles to nothing, yet
 # it stays on disk, in include lists and in docs, because nothing flags it.
 #
-# Ratchet, not allowlist: cmake/commented_file_baseline.txt lists today's
+# Ratchet, not allowlist: cmake/commented_file_baseline.txt lists tolerated
 # offenders and may only shrink. A new offender fails, and so does a baseline
 # entry whose file is gone or is no longer entirely comments (the entry must
 # be deleted with the cleanup that made it stale).
