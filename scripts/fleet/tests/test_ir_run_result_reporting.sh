@@ -353,8 +353,10 @@ run_ir --timeout 1 hang --auto-screenshot 1
 assert_eq "$RC" "0" "watchdog kill of a wrapped run stays exit 0"
 assert_contains "$OUT" "RESULT=ALIVE-TIMEOUT exe=hang" \
     "wrapped run that outlives --timeout reports ALIVE-TIMEOUT"
-assert_contains "$OUT" "gpu lock granted after 0s; run clock started" \
-    "a zero-second grant emits the run-clock marker"
+# ir-run subtracts whole-second stamps, so an immediate grant can read 0s or 1s.
+assert_contains "$(printf '%s\n' "$OUT" | sed 's/granted after [01]s;/granted after <=1s;/')" \
+    "gpu lock granted after <=1s; run clock started" \
+    "an uncontended grant emits the run-clock marker"
 if [[ -d "$IR_LOCK_ROOT/gpu/lock" ]]; then
     bad "gpu lock released after the watchdog kill"
 else
