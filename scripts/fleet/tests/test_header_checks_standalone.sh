@@ -1769,6 +1769,18 @@ function_static_type_base_expression_rc=$?
 assert_eq "0" "$function_static_type_base_expression_rc" \
     "base-clause expressions do not turn static data members into locals"
 
+FUNCTION_STATIC_NESTED_TYPE="$TMPROOT/function-static-nested-type"
+make_function_static_fixture "$FUNCTION_STATIC_NESTED_TYPE" \
+    'class Outer { public: struct Slot { static inline int n_ = 0; void f() { static int hidden; } }; };'
+function_static_nested_type_out=$(run_checker "$FUNCTION_STATIC_NESTED_TYPE")
+function_static_nested_type_rc=$?
+assert_eq "1" "$function_static_nested_type_rc" \
+    "access specifiers do not turn nested types into function bodies"
+assert_contains "$function_static_nested_type_out" ":Outer::Slot::f:hidden" \
+    "nested type labels remain in the mutable-static site key"
+assert_absent "$function_static_nested_type_out" ":Outer:n_" \
+    "nested static data members remain outside function-local scope"
+
 FUNCTION_STATIC_DIRECTIVES="$TMPROOT/function-static-directives"
 make_function_static_fixture "$FUNCTION_STATIC_DIRECTIVES" \
     $'#pragma once\n#include <vector>\nnamespace A { static int parse(const char *s); }\ninline void f() {\n#if defined(X) \\\n+    || defined(Y)\n    static const int y = 1;\n#endif\n    static int hidden;\n}'

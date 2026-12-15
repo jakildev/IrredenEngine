@@ -342,6 +342,9 @@ foreach(file_path IN LISTS QUALITY_FILES)
             irreden_function_static_candidate("${scope_head}{" "${scope_stack}"
                 "${relative_path}" candidate_key)
             set(type_scope_head "${scope_head}")
+            string(REGEX REPLACE
+                "(^|[ \t\r\n])(public|private|protected)[ \t\r\n]*:[ \t\r\n]*" "\\1"
+                type_scope_head "${type_scope_head}")
             foreach(unused_pass RANGE 3)
                 string(REGEX REPLACE
                     "^template[ \t\r\n]*<[^>]*>[ \t\r\n]*" ""
