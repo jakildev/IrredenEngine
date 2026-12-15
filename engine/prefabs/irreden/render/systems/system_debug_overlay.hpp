@@ -4,6 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader_names.hpp>
 
 #include <irreden/common/components/component_name.hpp>
 #include <irreden/render/buffer.hpp>

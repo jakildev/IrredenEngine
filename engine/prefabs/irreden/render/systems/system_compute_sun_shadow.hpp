@@ -35,6 +35,8 @@
 // sampling the main canvas's placeholder would read stale values.
 
 #include <irreden/ir_render.hpp>
+#include <irreden/render/shader.hpp>
+#include <irreden/render/shader_names.hpp>
 #include <irreden/render/shape_receiver_bindings.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_math.hpp>

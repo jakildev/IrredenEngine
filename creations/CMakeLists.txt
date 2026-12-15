@@ -1,3 +1,4 @@
+irreden_use_strict_umbrellas()
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/default)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/metal_clear_test)

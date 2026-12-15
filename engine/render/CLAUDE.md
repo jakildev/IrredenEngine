@@ -192,3 +192,9 @@ Changes without a visual effect need no captures.
 - GUI canvas size defaults to `mainCanvasSize / guiScale` (`setGuiCanvasFullResolution()`: main-framebuffer resolution).
   `getViewport()` is physical framebuffer pixels; cursors are window points until `windowPointsToFramebufferPx`,
   and a GUI or hitbox hover test compares in `getMousePositionMainFramebuffer()` space, never the output view.
+
+## Deprecated
+
+- `ir_render.hpp` re-exporting `shader_names.hpp`, `shapes_2d.hpp`, `shader.hpp`, `vao.hpp`, `image_data.hpp`:
+  include `<irreden/render/ir_render_internal.hpp>` (or the specific header) where you use them.
+  Define `IR_RENDER_STRICT_UMBRELLA` to find dependents; every first-party target defines it. #5537.

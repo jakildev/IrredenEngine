@@ -1,5 +1,7 @@
 include(FetchContent)
 
+irreden_use_strict_umbrellas()
+
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/prefabs
 )

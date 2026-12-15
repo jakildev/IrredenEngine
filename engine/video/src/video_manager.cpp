@@ -7,6 +7,7 @@
 #include <irreden/audio/audio_capture_source.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/image_data.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/ir_utility.hpp>
 #include <irreden/ir_video.hpp>

@@ -7,13 +7,15 @@
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/presented_pick.hpp>
 #include <irreden/render/rendering_rm.hpp>
-#include <irreden/render/shapes_2d.hpp>
-#include <irreden/render/image_data.hpp>
 #include <irreden/render/async_texture.hpp>
-#include <irreden/render/shader.hpp>
-#include <irreden/render/shader_names.hpp>
-#include <irreden/render/vao.hpp>
 #include <irreden/render/voxel_pool_config.hpp>
+
+// DEPRECATED — use <irreden/render/ir_render_internal.hpp> instead.
+// Remove once out-of-tree consumers have had one release to migrate; define
+// IR_RENDER_STRICT_UMBRELLA in a build to find what still depends on it.
+#ifndef IR_RENDER_STRICT_UMBRELLA
+#include <irreden/render/ir_render_internal.hpp>
+#endif
 
 namespace IRRender {
 
