@@ -1,17 +1,7 @@
 #version 450 core
 layout(binding = 0) uniform sampler2D canvasColors;
 layout(binding = 1) uniform sampler2D glyphAtlas;
-layout(std140, binding = 2) uniform ScreenTextFrameData {
-    vec2 viewport;
-    vec2 canvasOrigin;
-    vec2 texelScreenPx;
-    int sampleLayout;
-    uint firstInstance;
-    int framebufferTarget;
-    int padding0;
-    int padding1;
-    int padding2;
-};
+#include "ir_screen_text_frame_data.glsl"
 
 #include "ir_gui_canvas_sample.glsl"
 

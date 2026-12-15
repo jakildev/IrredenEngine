@@ -27,8 +27,8 @@
 
 namespace IRSystem {
 
-// std140 twin of `FrameDataFramebufferGlitch` in `v_framebuffer_glitch.glsl`,
-// `f_framebuffer_glitch.glsl` and `framebuffer_glitch.metal`.
+// std140 twin of `FrameDataFramebufferGlitch` in
+// `ir_framebuffer_glitch_frame_data.glsl` and `framebuffer_glitch.metal`.
 struct FrameDataFramebufferGlitch {
     IRMath::mat4 mvpMatrix_ = IRMath::mat4(1.0f);
     // Period tick low/high words, then hold tick low/high words.

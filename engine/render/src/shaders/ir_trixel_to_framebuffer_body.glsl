@@ -45,10 +45,7 @@ layout (binding = 0) uniform sampler2D triangleColors;
 layout (binding = 1) uniform isampler2D  triangleDistances;
 layout (binding = 2) uniform usampler2D triangleEntityIds;
 
-layout(std140, binding = 1) uniform GlobalConstants {
-    uniform int kMinTriangleDistance;
-    uniform int kMaxTriangleDistance;
-};
+#include "ir_global_constants.glsl"
 
 layout (std140, binding = 3) uniform FrameDataIsoTriangles {
     mat4 mpMatrix;

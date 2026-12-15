@@ -13,16 +13,9 @@ vec4 imageAtlasTexel(ivec2 texel) {
 
 #include "ir_canvas_image_sample.glsl"
 
-layout (std140, binding = 1) uniform GlobalConstants {
-    int kMinTriangleDistance;
-    int kMaxTriangleDistance;
-};
+#include "ir_global_constants.glsl"
 
-layout (std140, binding = 2) uniform FrameDataImageToFramebuffer {
-    ivec2 targetSize;
-    ivec2 padding;
-    CanvasImageCommand command;
-};
+#include "ir_image_to_framebuffer_frame_data.glsl"
 
 out vec4 FragColor;
 

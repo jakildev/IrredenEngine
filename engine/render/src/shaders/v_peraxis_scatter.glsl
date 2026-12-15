@@ -30,10 +30,7 @@ layout(std430, binding = 25) readonly buffer PerAxisCellCompacted {
 // binding = 1 is shared with the triangleDistances sampler on purpose: in
 // GL 4.5 sampler texture-image units and uniform-buffer binding points are
 // separate namespaces, so the shared index does not collide.
-layout(std140, binding = 1) uniform GlobalConstants {
-    int kMinTriangleDistance;
-    int kMaxTriangleDistance;
-};
+#include "ir_global_constants.glsl"
 
 // Shared with f_/v_trixel_to_framebuffer (binding 3). The cardinal fast path
 // reads only the prefix; the per-axis scatter also reads the tail from

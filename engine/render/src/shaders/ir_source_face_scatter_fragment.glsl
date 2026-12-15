@@ -3,9 +3,7 @@
 #include "ir_sun_face_query_layout.glsl"
 #include "ir_sun_shadow_sample.glsl"
 #include "ir_source_face_lighting.glsl"
-layout(std140, binding = 1) uniform GlobalConstants {
-    int kMinTriangleDistance; int kMaxTriangleDistance;
-};
+#include "ir_global_constants.glsl"
 layout (std140, binding = 3) uniform FrameDataIsoTriangles {
     mat4 mpMatrix;
     vec2 zoomLevel;

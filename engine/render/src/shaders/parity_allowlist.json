@@ -1,6 +1,36 @@
 {
   "entries": [
     {
+      "stem": "ir_framebuffer_glitch_frame_data",
+      "side": "glsl",
+      "kind": "by-design",
+      "reason": "GLSL declares the FrameDataFramebufferGlitch uniform block in its own include; the Metal vertex and fragment stages share one struct in metal/framebuffer_glitch.metal."
+    },
+    {
+      "stem": "ir_global_constants",
+      "side": "glsl",
+      "kind": "by-design",
+      "reason": "GLSL declares the GlobalConstants uniform block in its own include; each Metal file declares its own constants struct."
+    },
+    {
+      "stem": "ir_gui_canvas_to_screen_frame_data",
+      "side": "glsl",
+      "kind": "by-design",
+      "reason": "GLSL declares the FrameDataGuiCanvasToScreen uniform block in its own include; the Metal vertex and fragment stages share one struct in metal/gui_canvas_to_screen.metal."
+    },
+    {
+      "stem": "ir_image_to_framebuffer_frame_data",
+      "side": "glsl",
+      "kind": "by-design",
+      "reason": "GLSL declares the FrameDataImageToFramebuffer uniform block in its own include; the Metal vertex and fragment stages share one struct in metal/image_to_framebuffer.metal."
+    },
+    {
+      "stem": "ir_screen_text_frame_data",
+      "side": "glsl",
+      "kind": "by-design",
+      "reason": "GLSL declares the ScreenTextFrameData uniform block in its own include; the Metal vertex and fragment stages share one struct in metal/screen_text.metal."
+    },
+    {
       "stem": "ir_lighting_frame_data",
       "side": "glsl",
       "kind": "by-design",
