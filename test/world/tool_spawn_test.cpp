@@ -76,8 +76,14 @@ class ToolSpawnTest : public testing::Test {
             "exit 0; fi\n"
             "if [[ \"$2\" == LongLine ]]; then for ((i=0; i<4096; ++i)); do "
             "printf '0123456789abcdef0123456789abcdef'; done; exit 0; fi\n"
-            "if [[ \"$2\" == Env ]]; then printf '%s\\n%s\\n' \"$PWD\" "
-            "\"${IRREDEN_BUILD_DIR-unset}\"; exit 0; fi\n"
+            "if [[ \"$2\" == Env ]]; then\n"
+#ifdef _WIN32
+            // MSYS maps native temp directories to /tmp, which a native reader cannot resolve.
+            "pwd -W\n"
+#else
+            "pwd\n"
+#endif
+            "printf '%s\\n' \"${IRREDEN_BUILD_DIR-unset}\"; exit 0; fi\n"
             "if [[ \"$2\" == Args ]]; then printf '%s\\n' \"$@\"; exit 0; fi\n"
             "touch \"$PWD/launched\"\n"
             "printf 'one\\ntw'\n"

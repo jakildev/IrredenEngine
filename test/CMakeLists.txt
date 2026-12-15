@@ -532,11 +532,24 @@ target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
 )
 
+# A MinGW Debug image can exceed the Windows loader limit before test discovery.
+# Keep symbols beside the executable so GDB can still find them.
+if(MINGW AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_custom_command(TARGET IrredenEngineTest POST_BUILD
+        COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug
+                "$<TARGET_FILE:IrredenEngineTest>" "$<TARGET_FILE:IrredenEngineTest>.debug"
+        COMMAND "${CMAKE_OBJCOPY}" --strip-debug
+                "--add-gnu-debuglink=$<TARGET_FILE:IrredenEngineTest>.debug"
+                "$<TARGET_FILE:IrredenEngineTest>"
+        VERBATIM
+    )
+endif()
+
 # Ensure runtime DLL dependencies are available for test discovery/execution.
 irreden_stage_runtime_dlls(IrredenEngineTest)
 
 # Discovery runs the freshly linked binary once to list its tests. A cold
-# first load of the 200+ MB mingw executable plus its runtime DLLs can
+# first load of the executable and its runtime DLLs can
 # take longer than the 5 s default on the native-Windows host, and a
 # timeout there deletes the binary that just linked.
 gtest_discover_tests(

@@ -1,14 +1,17 @@
+#include "../../../engine/process_spawn.hpp"
+
 #include <gtest/gtest.h>
 
 #include <font_maker/font_source.hpp>
 #include <irreden/render/trixel_font.hpp>
 
+#include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -275,6 +278,49 @@ TEST_F(FontMakerSource, RejectsAHeaderOutsideTheSchema) {
     EXPECT_NE(FontMaker::loadFontSource(path, source), "");
 }
 
+testing::AssertionResult compileProbe(const fs::path &probe) {
+    IREngine::detail::SpawnChildRequest request;
+    request.argv_ = {
+        IR_TEST_CXX_COMPILER,
+        "-std=c++20",
+        "-fsyntax-only",
+        "-I",
+        probe.parent_path().string(),
+        probe.string()
+    };
+    request.pipeOutput_ = true;
+    auto compiler = IREngine::detail::spawnChild(request);
+    if (!compiler.started()) {
+        return testing::AssertionFailure() << compiler.error_;
+    }
+    // The pipe is nonblocking. Waiting before draining can stall a verbose compiler.
+    std::string output;
+    while (!IREngine::detail::pollChildExit(compiler).has_value()) {
+        output += IREngine::detail::readChildOutput(compiler);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    output += IREngine::detail::readChildOutput(compiler);
+    if (IREngine::detail::waitChild(compiler) != 0) {
+        return testing::AssertionFailure() << output;
+    }
+    return testing::AssertionSuccess();
+}
+
+TEST_F(FontMakerSource, CapturesCompilerDiagnostics) {
+    const fs::path probe = m_dir / "invalid probe.cpp";
+    std::string errors;
+    for (int i = 0; i < 512; ++i) {
+        errors += "#error font_probe_expected_diagnostic\n";
+    }
+    writeAll(probe, errors);
+    const auto result = compileProbe(probe);
+    ASSERT_FALSE(result);
+    EXPECT_NE(
+        std::string(result.message()).find("font_probe_expected_diagnostic"),
+        std::string::npos
+    );
+}
+
 TEST_F(FontMakerSource, SavedHeadersCompile) {
     const fs::path large = copyShipped("trixel_font.hpp");
     const fs::path small = copyShipped("trixel_font_small.hpp");
@@ -294,10 +340,7 @@ TEST_F(FontMakerSource, SavedHeadersCompile) {
         "static_assert(IRRender::getSmallGlyph('7') != &IRRender::kSmallGlyph_Question);\n"
         "int main() { return 0; }\n"
     );
-    const std::string command = std::string("\"") + IR_TEST_CXX_COMPILER +
-                                "\" -std=c++20 -fsyntax-only -I\"" + m_dir.string() + "\" \"" +
-                                probe.string() + "\"";
-    EXPECT_EQ(std::system(command.c_str()), 0) << command;
+    EXPECT_TRUE(compileProbe(probe));
 }
 
 } // namespace
