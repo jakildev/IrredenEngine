@@ -1709,6 +1709,26 @@ assert_eq "1" "$function_static_constructor_rc" \
 assert_contains "$function_static_constructor_out" ":S::S:hidden" \
     "constructor static keeps its class and function scope labels"
 
+FUNCTION_STATIC_TEMPLATE_BASE_CONSTRUCTOR="$TMPROOT/function-static-template-base-constructor"
+make_function_static_fixture "$FUNCTION_STATIC_TEMPLATE_BASE_CONSTRUCTOR" \
+    'struct S : Base<int> { S() : Base<int>{0} { static int hidden; } };'
+function_static_template_base_constructor_out=$(run_checker "$FUNCTION_STATIC_TEMPLATE_BASE_CONSTRUCTOR")
+function_static_template_base_constructor_rc=$?
+assert_eq "1" "$function_static_template_base_constructor_rc" \
+    "templated base constructor initializers do not hide the function body"
+assert_contains "$function_static_template_base_constructor_out" ":S::S:hidden" \
+    "templated base constructor static keeps its constructor label"
+
+FUNCTION_STATIC_MIXED_CONSTRUCTOR="$TMPROOT/function-static-mixed-constructor"
+make_function_static_fixture "$FUNCTION_STATIC_MIXED_CONSTRUCTOR" \
+    'struct S { int a; int b; S() : a{0}, b(1) { static int hidden; } };'
+function_static_mixed_constructor_out=$(run_checker "$FUNCTION_STATIC_MIXED_CONSTRUCTOR")
+function_static_mixed_constructor_rc=$?
+assert_eq "1" "$function_static_mixed_constructor_rc" \
+    "mixed braced and parenthesized constructor initializers preserve the body"
+assert_contains "$function_static_mixed_constructor_out" ":S::S:hidden" \
+    "mixed constructor static keeps its constructor label"
+
 FUNCTION_STATIC_DIGIT_SEPARATOR="$TMPROOT/function-static-digit-separator"
 make_function_static_fixture "$FUNCTION_STATIC_DIGIT_SEPARATOR" \
     $'inline void f() { int a = 48\'000; static int hidden; int b = 1\'000; }'
@@ -1720,6 +1740,34 @@ assert_contains "$function_static_digit_separator_out" ":f:hidden" \
     "static after a digit separator is reported"
 assert_absent "$function_static_digit_separator_out" "brace-scope parser desynchronized" \
     "digit separators leave the scope parser synchronized"
+
+FUNCTION_STATIC_PREFIXED_CHAR="$TMPROOT/function-static-prefixed-char"
+make_function_static_fixture "$FUNCTION_STATIC_PREFIXED_CHAR" \
+    $'inline constexpr char32_t kA = U\'A\';\ninline void f() { static int hidden; }'
+function_static_prefixed_char_out=$(run_checker "$FUNCTION_STATIC_PREFIXED_CHAR")
+function_static_prefixed_char_rc=$?
+assert_eq "1" "$function_static_prefixed_char_rc" \
+    "prefixed character literals do not consume following function bodies"
+assert_contains "$function_static_prefixed_char_out" ":f:hidden" \
+    "static after a prefixed character literal is reported"
+assert_absent "$function_static_prefixed_char_out" "brace-scope parser desynchronized" \
+    "prefixed character literals leave the scope parser synchronized"
+
+FUNCTION_STATIC_ALIGNED_TYPE="$TMPROOT/function-static-aligned-type"
+make_function_static_fixture "$FUNCTION_STATIC_ALIGNED_TYPE" \
+    'struct alignas(16) Slot { static inline int probeCount_ = 0; };'
+function_static_aligned_type_out=$(run_checker "$FUNCTION_STATIC_ALIGNED_TYPE")
+function_static_aligned_type_rc=$?
+assert_eq "0" "$function_static_aligned_type_rc" \
+    "alignas type declarations do not turn static data members into locals"
+
+FUNCTION_STATIC_TYPE_BASE_EXPRESSION="$TMPROOT/function-static-type-base-expression"
+make_function_static_fixture "$FUNCTION_STATIC_TYPE_BASE_EXPRESSION" \
+    'struct Slot : Base<sizeof(int)> { static inline int probeCount_ = 0; };'
+function_static_type_base_expression_out=$(run_checker "$FUNCTION_STATIC_TYPE_BASE_EXPRESSION")
+function_static_type_base_expression_rc=$?
+assert_eq "0" "$function_static_type_base_expression_rc" \
+    "base-clause expressions do not turn static data members into locals"
 
 FUNCTION_STATIC_DIRECTIVES="$TMPROOT/function-static-directives"
 make_function_static_fixture "$FUNCTION_STATIC_DIRECTIVES" \

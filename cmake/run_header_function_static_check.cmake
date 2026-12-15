@@ -321,9 +321,8 @@ foreach(file_path IN LISTS QUALITY_FILES)
         elseif(ch STREQUAL "'")
             set(numeric_separator FALSE)
             if(index GREATER 0 AND next_index LESS file_length)
-                math(EXPR previous_index "${index} - 1")
-                string(SUBSTRING "${file_text}" ${previous_index} 1 previous_ch)
-                if(previous_ch MATCHES "[A-Za-z0-9_]" AND
+                if(statement_stripped MATCHES
+                   "(^|[^A-Za-z0-9_])[0-9][A-Za-z0-9_']*$" AND
                    next_ch MATCHES "[A-Za-z0-9_]")
                     set(numeric_separator TRUE)
                 endif()
@@ -348,6 +347,25 @@ foreach(file_path IN LISTS QUALITY_FILES)
                     "^template[ \t\r\n]*<[^>]*>[ \t\r\n]*" ""
                     type_scope_head "${type_scope_head}")
             endforeach()
+            foreach(unused_pass RANGE 3)
+                string(REGEX REPLACE
+                    "alignas[ \t\r\n]*\\([^()]*\\)[ \t\r\n]*" ""
+                    type_scope_head "${type_scope_head}")
+                string(REGEX REPLACE
+                    "__attribute__[ \t\r\n]*\\(\\([^()]*\\)\\)[ \t\r\n]*" ""
+                    type_scope_head "${type_scope_head}")
+                string(REGEX REPLACE
+                    "__declspec[ \t\r\n]*\\([^()]*\\)[ \t\r\n]*" ""
+                    type_scope_head "${type_scope_head}")
+            endforeach()
+            string(REGEX REPLACE "([^:]):[^:].*$" "\\1"
+                type_scope_head "${type_scope_head}")
+            string(STRIP "${type_scope_head}" type_scope_head)
+            set(type_scope_label "")
+            if(type_scope_head MATCHES
+               "(^|[ \t\r\n])(class|struct|union|enum)[ \t]+([A-Za-z_][A-Za-z0-9_]*)[^()]*$")
+                set(type_scope_label "${CMAKE_MATCH_3}")
+            endif()
             if(candidate_key)
                 list(APPEND function_static_sites "${candidate_key}")
                 if(raw_scope_head MATCHES "\\[[^]]*\\]")
@@ -357,15 +375,9 @@ foreach(file_path IN LISTS QUALITY_FILES)
                     set(scope_kind "BLOCK")
                     set(scope_label "?")
                 endif()
-            elseif(type_scope_head MATCHES
-                   "(^|[ \t\r\n])(class|struct|union|enum)[ \t]+[A-Za-z_][A-Za-z0-9_]*[^()]*$")
+            elseif(NOT type_scope_label STREQUAL "")
                 set(scope_kind "TYPE")
-                if(type_scope_head MATCHES
-                   "(^|[ \t\r\n])(class|struct|union|enum)[ \t]+([A-Za-z_][A-Za-z0-9_]*)[^()]*$")
-                    set(scope_label "${CMAKE_MATCH_3}")
-                else()
-                    set(scope_label "?")
-                endif()
+                set(scope_label "${type_scope_label}")
             elseif(scope_head MATCHES "^(namespace)([ \t]|$)" OR
                    raw_scope_head MATCHES "^extern[ \t]+\"C\"")
                 set(scope_kind "NAMESPACE")
@@ -374,15 +386,20 @@ foreach(file_path IN LISTS QUALITY_FILES)
                 set(scope_kind "BODY")
                 set(scope_label "${pending_constructor_label}")
                 set(pending_constructor_label "")
-            elseif(scope_head MATCHES "\\)[ \t\r\n]*:[^;{}]*[A-Za-z_][A-Za-z0-9_:]*[ \t]*$" OR
+            elseif(scope_head MATCHES "\\)[ \t\r\n]*:[^;{}]*[A-Za-z_][A-Za-z0-9_:<>]*[ \t]*$" OR
                    (NOT pending_constructor_label STREQUAL "" AND
-                    scope_head MATCHES "^,[^;{}]*[A-Za-z_][A-Za-z0-9_:]*[ \t]*$"))
+                    scope_head MATCHES "^,[^;{}]*[A-Za-z_][A-Za-z0-9_:<>]*[ \t]*$"))
                 if(pending_constructor_label STREQUAL "")
                     irreden_function_static_scope_label("${raw_scope_head}"
                         pending_constructor_label)
                 endif()
                 set(scope_kind "BLOCK")
                 set(scope_label "?")
+            elseif(NOT pending_constructor_label STREQUAL "" AND
+                   scope_head MATCHES "^,[^;{}]*\\)[ \t]*$")
+                set(scope_kind "BODY")
+                set(scope_label "${pending_constructor_label}")
+                set(pending_constructor_label "")
             elseif(scope_head STREQUAL "" OR
                    scope_head MATCHES "^(if|else|for|while|do|switch|try|catch)([ \t(]|$)" OR
                    scope_head MATCHES "(^|[=,(])[ \t]*$")
