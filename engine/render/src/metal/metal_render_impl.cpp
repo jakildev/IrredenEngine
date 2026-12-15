@@ -585,9 +585,12 @@ class MetalRenderDevice final : public RenderDevice {
         if (!isOffscreen() && layer != nullptr) {
             const double acquireStartSeconds = steadyClockSeconds();
             drawable = layer->nextDrawable();
-            m_drawableWaitSeconds = steadyClockSeconds() - acquireStartSeconds;
+            // A null return acquired nothing: the frame is skipped, and its
+            // wait is absent rather than a sample.
             if (drawable == nullptr) {
                 recordMetalSkippedFrame();
+            } else {
+                m_drawableWaitSeconds = steadyClockSeconds() - acquireStartSeconds;
             }
         }
         setMetalDrawable(drawable);

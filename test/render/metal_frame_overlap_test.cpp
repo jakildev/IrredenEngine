@@ -305,6 +305,43 @@ TEST_F(MetalFrameOverlapTest, MissingDrawableKeepsCopiesOrderedAndQueueBounded) 
     device_->setGpuFrameTimingEnabled(false);
 }
 
+// A zero drawable size makes CAMetalLayer::nextDrawable() itself return null;
+// the same layer at a real size is the control that acquisition is timed.
+TEST_F(MetalFrameOverlapTest, ANullDrawableAcquisitionIsASkippedFrameWithNoWaitSample) {
+    using namespace IRRender;
+    NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
+    CA::MetalLayer *layer = CA::MetalLayer::layer()->retain();
+    layer->setDevice(metalDevice());
+    layer->setPixelFormat(MTL::PixelFormatBGRA8Unorm);
+    layer->setDrawableSize(CGSizeMake(0, 0));
+    setMetalLayerForTesting(layer);
+    resetMetalDeviceErrorStatsForTesting();
+
+    device_->prepareCpuFrame(true);
+    device_->beginFrame();
+    EXPECT_EQ(metalDrawable(), nullptr);
+    EXPECT_FALSE(device_->drawableWaitSeconds().has_value());
+    EXPECT_EQ(metalDeviceErrorStats().skippedFrames_, 1u);
+    EXPECT_NE(metalCommandBuffer(), nullptr);
+    device_->setPresentingFrame(1);
+    device_->present();
+
+    layer->setDrawableSize(CGSizeMake(4, 4));
+    device_->prepareCpuFrame(true);
+    device_->beginFrame();
+    EXPECT_NE(metalDrawable(), nullptr);
+    ASSERT_TRUE(device_->drawableWaitSeconds().has_value());
+    EXPECT_GE(*device_->drawableWaitSeconds(), 0.0);
+    EXPECT_EQ(metalDeviceErrorStats().skippedFrames_, 1u);
+    device_->setPresentingFrame(2);
+    device_->present();
+    device_->finish();
+
+    setMetalLayerForTesting(nullptr);
+    layer->release();
+    pool->release();
+}
+
 } // namespace
 
 #endif // IR_GRAPHICS_METAL

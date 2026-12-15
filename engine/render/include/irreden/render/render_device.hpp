@@ -136,9 +136,9 @@ class RenderDevice {
         return m_frameCompletions.inFlight();
     }
     // Seconds the frame whose beginFrame() ran last spent in its presentation
-    // drawable acquisition; empty when that frame made none (OFFSCREEN, no
-    // layer, or a backend that does not time it). This is display pacing, not
-    // CPU work.
+    // drawable acquisition; empty when that frame acquired none (OFFSCREEN, no
+    // layer, an acquisition that returned no drawable, or a backend that does
+    // not time it). This is display pacing, not CPU work.
     std::optional<double> drawableWaitSeconds() const {
         return m_drawableWaitSeconds;
     }

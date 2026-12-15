@@ -203,6 +203,10 @@ CA::MetalLayer *metalLayer() {
     return g_runtime().layer_;
 }
 
+void setMetalLayerForTesting(CA::MetalLayer *layer) {
+    g_runtime().layer_ = layer;
+}
+
 MTL::CommandQueue *metalCommandQueue() {
     return g_runtime().commandQueue_;
 }
