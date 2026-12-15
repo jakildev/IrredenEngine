@@ -14,14 +14,16 @@ legacy_setup_python=5
 legacy_upload_artifact=4
 legacy_ruff=3
 legacy_paths_filter=3
-FORBIDDEN_ACTION_MAJORS="(actions/checkout@v${legacy_checkout}|actions/setup-python@v${legacy_setup_python}|actions/upload-artifact@v${legacy_upload_artifact}|astral-sh/ruff-action@v${legacy_ruff}|dorny/paths-filter@v${legacy_paths_filter})\\b"
+FORBIDDEN_ACTION_MAJORS="(actions/checkout@v${legacy_checkout}|actions/setup-python@v${legacy_setup_python}|actions/upload-artifact@v${legacy_upload_artifact}|astral-sh/ruff-action@v${legacy_ruff}|dorny/paths-filter@v${legacy_paths_filter})([^0-9]|$)"
 
 legacy_action_hits() {
-    rg -n -e "$FORBIDDEN_ACTION_MAJORS" --glob '*.yml' "$1"
+    grep -rnE --include="*.yml" --include="*.yaml" \
+        -e "$FORBIDDEN_ACTION_MAJORS" "$1"
 }
 
 echo "T0: the real workflow directory is non-empty and free of retired action majors"
-workflow_count=$(rg --files --glob '*.yml' "$WORKFLOWS_DIR" | wc -l | tr -d ' ')
+workflow_count=$(find "$WORKFLOWS_DIR" -type f \( -name '*.yml' -o -name '*.yaml' \) \
+    | wc -l | tr -d ' ')
 if [[ "$workflow_count" -gt 0 ]]; then
     ok "scanned $workflow_count workflow file(s)"
 else
@@ -32,7 +34,7 @@ real_hits=$(legacy_action_hits "$WORKFLOWS_DIR")
 assert_eq "$real_hits" "" "no workflow names a retired action major"
 
 echo "T1: fixture proves the detector rejects the retired checkout major"
-FIXTURE_DIR=$(mktemp -d -t action-major-ratchet.XXXXXX)
+FIXTURE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/action-major-ratchet.XXXXXX")
 trap 'rm -rf "$FIXTURE_DIR"' EXIT
 printf '%s\n' 'steps:' "  - uses: actions/checkout@v${legacy_checkout}" > "$FIXTURE_DIR/legacy.yml"
 fixture_hits=$(legacy_action_hits "$FIXTURE_DIR")

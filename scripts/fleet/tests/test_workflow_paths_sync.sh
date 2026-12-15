@@ -147,10 +147,9 @@ echo "T4: fleet-tests.yml triggers on every workflow this suite covers"
 # is the same failure mode one level up, and it applies to this suite's own
 # subjects.
 #
-# Asserted from the derived covered set rather than a hardcoded list, so a
-# fifth workflow that declares both blocks fails here the moment it lands
-# instead of quietly costing itself its trigger. The mirror registry is
-# OUT_OF_TREE_SUBJECTS in test_fleet_tests_workflow_paths.sh.
+# The directory glob is the primary trigger. The derived covered set supplies
+# concrete subjects for the control that removes that glob. The mirror
+# registry is OUT_OF_TREE_SUBJECTS in test_fleet_tests_workflow_paths.sh.
 FLEET_TESTS_WORKFLOW="$WORKFLOWS_DIR/fleet-tests.yml"
 
 # missing_triggers <fleet-tests.yml> — one workflow path absent from the
@@ -181,26 +180,15 @@ fi
 # Indexing [0] under set -u aborts on an empty array, and an empty covered
 # set is a real state (T0 reports it) rather than an impossible one.
 if [[ -f "$FLEET_TESTS_WORKFLOW" ]] && (( ${#covered_workflows[@]} > 0 )); then
-    fleet_entries=$(fleet_coverage_list "$FLEET_TESTS_WORKFLOW")
-    control_target=""
-    for wf in "${covered_workflows[@]}"; do
-        name=$(basename "$wf")
-        if ! printf '%s' "$fleet_entries" | grep -qF -- ".github/workflows/$name"; then
-            control_target="$name"
-            break
-        fi
-    done
-
+    control_target=$(basename "${covered_workflows[0]}")
     CTL="$MUTATED/fleet-tests-trigger-control.yml"
-    grep -vF ".github/workflows/**" "$FLEET_TESTS_WORKFLOW" > "$CTL"
+    grep -vF -e ".github/workflows/**" \
+        -e ".github/workflows/$control_target" \
+        "$FLEET_TESTS_WORKFLOW" > "$CTL"
 
     ctl_missing=$(missing_triggers "$CTL")
-    if [[ -n "$control_target" ]]; then
-        assert_contains "$ctl_missing" ".github/workflows/$control_target" \
-            "control fires: dropped workflow glob reports a workflow missing from the detector"
-    else
-        bad "control setup: every covered workflow has a redundant explicit detector entry"
-    fi
+    assert_contains "$ctl_missing" ".github/workflows/$control_target" \
+        "control fires: dropped workflow coverage is reported missing"
 fi
 
 echo "T6: the registry checker derives the same covered set this suite does"
