@@ -1,40 +1,66 @@
-# Presented drawable wait in the Metal overlap CPU estimate
+# Presented drawable wait: telemetry and a rejected estimator subtraction
 
-This record tests whether the presented `nextDrawable()` wait explains the
-million-control latency regression that the [presented-window record](../windowed/README.md)
-measured. **It does not.** The wait is real, aligned to its frame and inside
-the overlap CPU estimate, but at the million control its run means are 9–65
-µs. The overlap arm's latency regression reaches 1.7 ms on the mean and 4 ms
-at p99. Taking the wait out of the estimate did not move the overlap arm toward
-the blocking arm: the corrected million control still fails both latency
-comparisons.
+This record measures the presented `nextDrawable()` wait and tests whether it
+explains the million-control latency regression that the
+[presented-window record](../windowed/README.md) measured. **It does not.**
+The wait is real, aligned to its frame and inside the overlap CPU estimate,
+but at the million control its run means are 9–65 µs, while the overlap arm's
+latency regression reaches 1.7 ms on the mean and 4 ms at p99. Subtracting the
+wait from the estimate did not bring the overlap arm inside the blocking arm's
+spread.
+
+What lands is the telemetry only. The subtraction is a rejected experiment:
+the Metal predictor, its EMA consumers, the CPU-bound admission predicate,
+the leads and the input-poll scheduling stay as they were. The presented
+latency regression is unresolved; #5860 investigates it.
 
 ## Provenance and method
 
 - Host: Apple M4 Max, macOS 27.2.1, Metal, AC power, `--window-mode
   background`, one online awake display for every launch.
 - Probe: telemetry only, source `f59f51907`, Release binary SHA-256
-  `09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572`. The
-  manifests list a dirty `test/CMakeLists.txt` and an untracked estimator
-  header that no translation unit of this binary included.
-- Corrected: source `be333b4cf` (the estimate subtracts each frame's drawable
-  wait), Release binary SHA-256
-  `bedbf7ef6dd029a05fb749a3186c3b3f8d6b721d8aa6c35bc847b77e784b85a5`.
+  `09f64e495b0dba52ed2cf4b1f457073f2c6df05b86dd8f26b99b3b525823e572`.
+  **Provenance limitation:** the probe tree was dirty. Its manifests list a
+  modified `test/CMakeLists.txt` and an untracked estimator header and test
+  that no translation unit of this binary included.
+- Rejected experiment: source `be333b4cf` (the estimate subtracts each
+  frame's drawable wait), Release binary SHA-256
+  `bedbf7ef6dd029a05fb749a3186c3b3f8d6b721d8aa6c35bc847b77e784b85a5`. Both
+  commits belong to this record's pre-rebase branch and are not on `master`;
+  the experiment's exact source change is kept as
+  [estimator-be333b4cf.diff](corrected/estimator-be333b4cf.diff).
 - Order: blocking then overlap, five pairs per scene, using the exact #5281
   configs and flags (see [Commands](../windowed/README.md#commands)). Three
-  corrected pairs (million 2 and 3, CPU-bound 2) recorded `QUIET=breach`
+  experiment pairs (million 2 and 3, CPU-bound 2) recorded `QUIET=breach`
   because another fleet owner used the GPU. Each such pair was discarded
   whole and rerun. Every retained run reports `QUIET=guarded` and
   `RESULT=CLEAN`.
-- `presented_drawable_wait_ms` is the time spent in the frame's own
-  `nextDrawable()` call. `frame_cpu_work_ms` is `frame_start_to_submit_ms`
-  with that wait removed, over the same steady frames. Both rows come from the
-  profile report and appear only on presented runs.
 - Per-run JSON: [probe](probe/million-comparison.json),
-  [corrected million](corrected/million-comparison.json),
-  [corrected CPU-bound](corrected/cpu-comparison.json). Raw reports, logs,
+  [experiment million](corrected/million-comparison.json),
+  [experiment CPU-bound](corrected/cpu-comparison.json). Raw reports, logs,
   manifests and summaries sit beside them. Local paths read `<worktree>`,
   `<engine-root>`, `<home>` and `<tmp>`.
+
+## The metrics
+
+- `presented_drawable_wait_ms` is the elapsed time of the frame's own
+  `nextDrawable()` call. Population: every steady frame that acquired a
+  drawable, whether or not its end event arrived.
+- `frame_cpu_work_ms` is computed per frame: that frame's
+  `frame_start_to_submit_ms` less that frame's own wait, clamped at zero.
+  Population: the steady frames that both acquired a drawable and ended. The
+  report prints both sample counts. Run-level rows are never subtracted from
+  each other, and no p99 is derived from other p99s.
+- A run that acquired no drawable (OFFSCREEN) writes neither row. Absence is
+  not a zero reading.
+- `frame_cpu_work_ms` is elapsed time, not on-CPU execution time, and it is
+  not the sample the Metal predictor reads. The predictor's clock starts in
+  `MetalRenderDevice::prepareCpuFrame`, before `prepareInput`, so the input
+  wait can remain inside it, and it samples at the top of `present()`, before
+  the join on the preceding submission. The profile frame starts in
+  `World::gameLoop` and ends at the submission event, after that join.
+- The latency rows end at Metal's `gpu-complete` event. That is not a
+  measured display scan-out time, even in a presented window.
 
 ## Probe: telemetry only, million control
 
@@ -59,13 +85,21 @@ comparisons.
 Overlap steady starts with GPU work, pooled: 1078/1120 (96.25%)
 Drawable wait run means: 0.009–0.054 ms
 
-The wait positive-fires on every frame (224 samples per run), and
-`frame_start_to_submit_ms − frame_cpu_work_ms` equals it, so the uncorrected
-estimate contains it. It is too small to matter. The largest overlap run mean
-is 0.054 ms. Even if all of it were removed from the estimate, the short-mode
-lead (19% of the estimate) would move by about 10 µs.
+The wait positive-fires on every steady frame (224 samples per run, the
+same frames that ended), and each frame's `frame_cpu_work_ms` is its own
+`frame_start_to_submit_ms` less its own wait, so the elapsed interval holds
+the wait. It is small. The largest overlap run mean is 0.054 ms; even if all
+of it were removed from the estimate, the short-mode lead (19% of the
+estimate) would move by about 10 µs.
 
-## Corrected: drawable wait excluded from the estimate
+## Rejected experiment: drawable wait excluded from the estimate
+
+These runs measure the experiment binary from
+[estimator-be333b4cf.diff](corrected/estimator-be333b4cf.diff), not the code
+that lands. They show the subtraction is insufficient; they do not show it is
+harmless, or that a small wait cannot move a hysteretic threshold in another
+workload. Plan Decision 5 stops on this result, and the subtraction is
+removed.
 
 ### Million control
 
@@ -119,32 +153,41 @@ identically scheduled arms, so the "Yes" verdicts say nothing about overlap.
 Its larger drawable waits (p99 up to 3.4 ms) belong to serialized frames
 filling the swapchain. The overlap estimate never ran on them.
 
-## What the regression tracks instead
+## What the regression correlates with
 
-In all ten million overlap runs (probe and corrected), latency tracks the
-frame's CPU work, not its drawable wait:
+These are correlations across the ten million overlap runs (probe and
+experiment), not established causes:
 
-- Runs with `frame_cpu_work_ms` near the blocking value (0.49–0.57 ms) land
-  inside or near the blocking spread: 15.16–15.20 ms mean, 23.4–23.8 ms p99.
-- Runs at 0.9–2.3 ms land at 15.6–16.7 ms mean and 26.3–27.8 ms p99.
-- The one run between them (probe pair 3, 0.72 ms) reads 15.47 ms mean and
+- Runs whose `frame_cpu_work_ms` mean sits near the blocking value (0.49–0.57
+  ms) land inside or near the blocking spread: 15.16–15.20 ms mean, 23.4–23.8
+  ms p99. Runs at 0.9–2.3 ms land at 15.6–16.7 ms mean and 26.3–27.8 ms p99.
+  The one run between them (probe pair 3, 0.72 ms) reads 15.47 ms mean and
   24.32 ms p99.
-- 0.77 ms is 7% of the roughly 11 ms GPU span, which is the long-lead entry
-  ratio. Above it, the lead becomes 55% of the estimate and `prepareInput()`
-  no longer defers the poll, so the frame's input is sampled earlier.
-- The slow runs' CPU time is a uniform slowdown, not one stage. Corrected
-  pair 4 shows every RENDER system 4–5× slower than in its blocking arm.
-  BuildLightOcclusionGrid goes from 0.181 to 0.870 ms,
-  SingleVoxelToCanvasFirst from 0.088 to 0.430 ms, and CanvasToFramebuffer
-  from 0.032 to 0.153 ms.
-- Over the same runs, `bufferStagedBytes` rises from 15,776 bytes/frame
-  (blocking) to 0.41–1.79 MB/frame (overlap).
+- In the slow runs every RENDER system is slower by a similar factor:
+  experiment pair 4 reads 4–5× its blocking arm (BuildLightOcclusionGrid
+  0.181 → 0.870 ms, SingleVoxelToCanvasFirst 0.088 → 0.430 ms,
+  CanvasToFramebuffer 0.032 → 0.153 ms).
+- `bufferStagedBytes` rises from 15,776 bytes/frame (blocking) to 0.41–1.79
+  MB/frame (overlap).
+
+What these do not establish:
+
+- `frame_cpu_work_ms` is an elapsed run mean, not the predictor's sample (see
+  [The metrics](#the-metrics)). The controller compares smoothed CPU and
+  submit-to-completion estimates frame by frame. That a run crossing about
+  0.77 ms (7% of the roughly 11 ms GPU span, the long-lead entry ratio) moves
+  the predictor into long-lead mode, where the lead is 55% of the estimate and
+  `prepareInput()` stops deferring the poll, is a hypothesis until per-frame
+  predictor values and mode transitions are captured.
+- Staging cost and host CPU scheduling are both candidate causes of the
+  inflated interval. A uniform slowdown of every system is also the signature
+  #5965 measured offscreen on `master`, where some runs start their frames on
+  efficiency cores; whether presented runs behave the same is unmeasured.
 
 The overlap arm still kept GPU work in flight on 96–97% of steady frames, with
-one frame in flight at most and no skipped frames.
+one frame in flight at most and no skipped frames. #5860 owns the
+investigation.
 
-## Offscreen matrix
+## Final head validation
 
-Not run. Decision 5 of the plan makes the corrected presented matrix the
-completeness gate. It failed, so this timing change is not proposed for
-landing and the offscreen re-run is left to the revised mechanism.
+FINAL_HEAD_VALIDATION
