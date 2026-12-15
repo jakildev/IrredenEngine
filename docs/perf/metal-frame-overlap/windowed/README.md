@@ -4,9 +4,10 @@ This record measures the default Metal frame-overlap path in a presented,
 background window. The million control kept GPU work in flight on every
 eligible steady frame, but its overlap arm's input-latency mean and p99 both
 landed above the blocking arm's five-round spread. The CPU-bound arm kept its
-mean inside the blocking spread while its p99 landed just above it. Follow-up
-#5734 owns the presented `nextDrawable()` wait inside the CPU estimate; its
-measurement is in [drawable-wait](../drawable-wait/README.md).
+mean inside the blocking spread while its p99 landed just above it. The
+[drawable-wait record](../drawable-wait/README.md) measures the presented
+`nextDrawable()` wait and rejects subtracting it from the CPU estimate as the
+correction; #5860 investigates the regression.
 
 ## Provenance and method
 

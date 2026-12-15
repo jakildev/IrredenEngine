@@ -295,8 +295,10 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
         std::fprintf(
             f,
             "presented_drawable_wait is the frame's drawable acquisition, inside "
-            "frame_start_to_submit;\n"
-            "frame_cpu_work is frame_start_to_submit with that wait removed.\n"
+            "frame_start_to_submit, over steady frames that acquired one;\n"
+            "frame_cpu_work is frame_start_to_submit less the same frame's wait, over steady "
+            "frames that acquired and ended:\n"
+            "elapsed time, not on-CPU time, and not the overlap predictor's CPU sample.\n"
         );
         writeLatencyRow(f, "presented_drawable_wait_ms", drawableWait);
         writeLatencyRow(f, "frame_cpu_work_ms", cpuWork);

@@ -228,6 +228,9 @@ struct FrameStartPacingSample {
 /// frame started its CPU work. `drawableWaitMs_` is the frame's presentation
 /// drawable acquisition, inside `startToSubmitMs_`; it is recorded whether or
 /// not the frame ended and is meaningless when `drawableWaited_` is false.
+/// `startToSubmitMs_` less that wait is still elapsed time, not on-CPU time,
+/// and is not the sample a backend's overlap predictor reads: the predictor's
+/// interval starts and ends at different points of the frame.
 struct InputLatencyFrame {
     float inputToEndMs_ = 0.0f;
     float cursorToEndMs_ = 0.0f;

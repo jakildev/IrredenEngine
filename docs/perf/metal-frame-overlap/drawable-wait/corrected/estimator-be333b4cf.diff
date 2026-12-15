@@ -1,0 +1,170 @@
+commit be333b4cf086f7a2b1b6c78981d55250cb4d4ad5
+
+    render/metal: exclude the presented drawable wait from the CPU-work estimate
+
+
+diff --git a/engine/render/include/irreden/render/frame_cpu_estimate.hpp b/engine/render/include/irreden/render/frame_cpu_estimate.hpp
+new file mode 100644
+index 000000000..2accb7732
+--- /dev/null
++++ b/engine/render/include/irreden/render/frame_cpu_estimate.hpp
+@@ -0,0 +1,35 @@
++#ifndef IR_RENDER_FRAME_CPU_ESTIMATE_H
++#define IR_RENDER_FRAME_CPU_ESTIMATE_H
++
++#include <irreden/ir_math.hpp>
++
++#include <optional>
++
++namespace IRRender::detail {
++
++// The CPU-work estimate that paces a frame's start against the frame still
++// executing and classifies a frame as CPU-bound. A presented frame's drawable
++// acquisition is display pacing, not CPU work: counted as work, it inflates
++// the estimate, the next frame starts early, and its input is polled sooner
++// than the GPU needs it.
++
++// One frame's CPU work: its elapsed CPU time, from admission to commit, less
++// the drawable acquisition it made. Never negative.
++inline double frameCpuWorkSeconds(double elapsedSeconds, std::optional<double> drawableWaitSeconds) {
++    return IRMath::max(elapsedSeconds - drawableWaitSeconds.value_or(0.0), 0.0);
++}
++
++// A zero estimate means none yet: the first sample seeds it.
++inline double updatedCpuWorkEstimate(double estimateSeconds, double sampleSeconds) {
++    return estimateSeconds == 0.0 ? sampleSeconds : 0.9 * estimateSeconds + 0.1 * sampleSeconds;
++}
++
++// CPU work at least as long as a submitted frame's GPU span: overlapping the
++// two would only reuse an older input poll for more frames.
++inline bool isCpuBoundFrame(double cpuWorkEstimateSeconds, double submitToEndSeconds) {
++    return submitToEndSeconds > 0.0 && cpuWorkEstimateSeconds >= submitToEndSeconds;
++}
++
++} // namespace IRRender::detail
++
++#endif /* IR_RENDER_FRAME_CPU_ESTIMATE_H */
+diff --git a/engine/render/src/metal/metal_render_impl.cpp b/engine/render/src/metal/metal_render_impl.cpp
+index 0855b7547..897bfb8ea 100644
+--- a/engine/render/src/metal/metal_render_impl.cpp
++++ b/engine/render/src/metal/metal_render_impl.cpp
+@@ -1,5 +1,6 @@
+ #include <irreden/render/metal/metal_render_impl.hpp>
+ #include <irreden/render/buffer.hpp>
++#include <irreden/render/frame_cpu_estimate.hpp>
+ #include <irreden/render/gpu_encoder_intervals.hpp>
+ #include <irreden/render/input_latency.hpp>
+ #include <irreden/render/metal/metal_cocoa_bridge.hpp>
+@@ -562,6 +563,7 @@ class MetalRenderDevice final : public RenderDevice {
+         }
+         collectSubmittedFrame(false);
+         m_cpuStartSeconds = steadyClockSeconds();
++        m_drawableWaitSeconds.reset();
+         if (overlap && metalCommandBuffer() == nullptr) {
+             setMetalCommandBuffer(metalCommandQueue()->commandBuffer());
+         }
+@@ -605,9 +607,13 @@ class MetalRenderDevice final : public RenderDevice {
+ 
+     void present() override {
+         auto *commandBuffer = metalCommandBuffer();
+-        const double cpuSeconds = steadyClockSeconds() - m_cpuStartSeconds;
+         if (m_cpuStartSeconds > 0.0) {
+-            m_cpuSeconds = m_cpuSeconds == 0.0 ? cpuSeconds : 0.9 * m_cpuSeconds + 0.1 * cpuSeconds;
++            m_cpuSeconds = detail::updatedCpuWorkEstimate(
++                m_cpuSeconds,
++                detail::frameCpuWorkSeconds(
++                    steadyClockSeconds() - m_cpuStartSeconds, m_drawableWaitSeconds
++                )
++            );
+         }
+         collectSubmittedFrame(true);
+         beginFrameTiming();
+@@ -634,7 +640,7 @@ class MetalRenderDevice final : public RenderDevice {
+         // reuse the preceding fixed update's input poll and input latency rises.
+         // prepareInput() reads the same classification, so both hooks treat
+         // the frame alike.
+-        m_cpuBound = m_submitToEndSeconds > 0.0 && m_cpuSeconds >= m_submitToEndSeconds;
++        m_cpuBound = detail::isCpuBoundFrame(m_cpuSeconds, m_submitToEndSeconds);
+         if (!m_overlap || (m_cpuBound && !m_overlapCpuBoundFrames)) {
+             collectSubmittedFrame(true);
+         } else {
+diff --git a/test/CMakeLists.txt b/test/CMakeLists.txt
+index a88219ff7..268d7c354 100644
+--- a/test/CMakeLists.txt
++++ b/test/CMakeLists.txt
+@@ -150,6 +150,7 @@ add_executable(IrredenEngineTest
+   render/per_axis_store_frame_test.cpp
+   render/per_axis_surface_lighting_test.cpp
+   render/frame_data_sun_layout_test.cpp
++  render/frame_cpu_estimate_test.cpp
+   render/gl_api_loader_test.cpp
+   render/glitch_math_test.cpp
+   render/trixel_glitch_math_test.cpp
+diff --git a/test/render/frame_cpu_estimate_test.cpp b/test/render/frame_cpu_estimate_test.cpp
+new file mode 100644
+index 000000000..0df98629c
+--- /dev/null
++++ b/test/render/frame_cpu_estimate_test.cpp
+@@ -0,0 +1,62 @@
++// The CPU-work estimate behind Metal frame-overlap pacing and CPU-bound
++// admission: only CPU work feeds it, never the presented drawable wait.
++
++#include <gtest/gtest.h>
++
++#include <irreden/render/frame_cpu_estimate.hpp>
++
++#include <optional>
++
++namespace {
++
++using IRRender::detail::frameCpuWorkSeconds;
++using IRRender::detail::isCpuBoundFrame;
++using IRRender::detail::updatedCpuWorkEstimate;
++
++TEST(FrameCpuEstimate, ADrawableWaitIsRemovedFromTheFrameSample) {
++    EXPECT_DOUBLE_EQ(frameCpuWorkSeconds(0.006, 0.004), 0.002);
++}
++
++TEST(FrameCpuEstimate, AFrameWithoutADrawableAcquisitionKeepsItsElapsedTime) {
++    EXPECT_DOUBLE_EQ(frameCpuWorkSeconds(0.006, std::nullopt), 0.006);
++}
++
++TEST(FrameCpuEstimate, AWaitLongerThanTheFrameClampsToZero) {
++    EXPECT_DOUBLE_EQ(frameCpuWorkSeconds(0.003, 0.004), 0.0);
++}
++
++TEST(FrameCpuEstimate, TheFirstSampleSeedsAndLaterSamplesBlend) {
++    double estimate = updatedCpuWorkEstimate(0.0, 0.002);
++    EXPECT_DOUBLE_EQ(estimate, 0.002);
++    estimate = updatedCpuWorkEstimate(estimate, 0.012);
++    EXPECT_DOUBLE_EQ(estimate, 0.9 * 0.002 + 0.1 * 0.012);
++}
++
++// The same frames, timed with and without a drawable wait: the EMA and the
++// CPU-bound classification see the CPU work alone either way.
++TEST(FrameCpuEstimate, ADrawableWaitNeverReachesTheEstimateOrTheCpuBoundPredicate) {
++    constexpr double kCpuWork = 0.001;
++    constexpr double kDrawableWait = 0.010;
++    constexpr double kSubmitToEnd = 0.008;
++    double withWait = 0.0;
++    double withoutWait = 0.0;
++    for (int frame = 0; frame < 20; ++frame) {
++        withWait = updatedCpuWorkEstimate(
++            withWait, frameCpuWorkSeconds(kCpuWork + kDrawableWait, kDrawableWait)
++        );
++        withoutWait =
++            updatedCpuWorkEstimate(withoutWait, frameCpuWorkSeconds(kCpuWork, std::nullopt));
++    }
++    EXPECT_DOUBLE_EQ(withWait, withoutWait);
++    EXPECT_NEAR(withWait, kCpuWork, 1e-12);
++    EXPECT_FALSE(isCpuBoundFrame(withWait, kSubmitToEnd));
++    EXPECT_TRUE(isCpuBoundFrame(kCpuWork + kDrawableWait, kSubmitToEnd));
++}
++
++TEST(FrameCpuEstimate, CpuBoundNeedsAMeasuredGpuSpanAtMostTheCpuWork) {
++    EXPECT_FALSE(isCpuBoundFrame(0.010, 0.0));
++    EXPECT_TRUE(isCpuBoundFrame(0.008, 0.008));
++    EXPECT_FALSE(isCpuBoundFrame(0.007, 0.008));
++}
++
++} // namespace

@@ -628,8 +628,10 @@ INPUT_LATENCY_SECTION = (
 )
 PRESENTED_DRAWABLE_ROWS = (
     "presented_drawable_wait is the frame's drawable acquisition, inside "
-    "frame_start_to_submit;\n"
-    "frame_cpu_work is frame_start_to_submit with that wait removed.\n"
+    "frame_start_to_submit, over steady frames that acquired one;\n"
+    "frame_cpu_work is frame_start_to_submit less the same frame's wait, over steady "
+    "frames that acquired and ended:\n"
+    "elapsed time, not on-CPU time, and not the overlap predictor's CPU sample.\n"
     "presented_drawable_wait_ms: mean=1.500 p99=3.000 max=3.500\n"
     "frame_cpu_work_ms: mean=2.500 p99=2.750 max=2.900\n"
     "Presented drawable wait samples: 6 cpu_work_samples=5\n"
