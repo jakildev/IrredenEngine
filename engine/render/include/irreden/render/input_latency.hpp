@@ -230,6 +230,14 @@ class InputLatencyAccumulator {
         frame.drawableWaitMs_ = static_cast<float>(*seconds * 1000.0);
         frame.drawableWaited_ = true;
     }
+    /// The overlap scheduling of the frame recordRender() opened last, read
+    /// after that frame's present(); empty when the device recorded none.
+    void recordFrameOverlap(std::optional<IRProfile::FrameOverlapRecord> record) {
+        if (!m_enabled || !record || m_frames.empty()) {
+            return;
+        }
+        m_frames.back().overlap_ = record;
+    }
     /// A completion for a frame no longer pending (never recorded, or
     /// dropped from a full pending ring) is ignored. Older pending frames
     /// are given up: submissions finish in order, so theirs never arrives.

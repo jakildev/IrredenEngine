@@ -281,6 +281,20 @@ class WorldConfig {
             "metal_cpu_bound_overlap",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)
         );
+        // Measurement-only: the Metal overlap pacing wait before a frame's CPU
+        // start spins instead of sleeping. No creation sets it; a perf preset
+        // selects an experimental arm.
+        m_config.addEntry(
+            "metal_overlap_start_spin_only",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)
+        );
+        // Measurement-only: "short" or "long" pins the Metal overlap
+        // predictor's lead mode; empty lets the predictor choose. No creation
+        // sets it; a perf preset selects an experimental arm.
+        m_config.addEntry(
+            "metal_overlap_test_lead_mode",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::STRING>>("")
+        );
         m_config.addEntry(
             "presented_pick_previous_completed_test_fault",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)

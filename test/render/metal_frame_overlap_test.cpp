@@ -8,7 +8,9 @@
 
 #include "common/headless_gpu.hpp"
 
+#include <irreden/profile/profile_report.hpp>
 #include <irreden/render/buffer.hpp>
+#include <irreden/render/input_latency.hpp>
 #include <irreden/render/ir_render_enums.hpp>
 #include <irreden/render/metal/metal_runtime.hpp>
 #include <irreden/render/render_device.hpp>
@@ -20,7 +22,9 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <thread>
+#include <time.h>
 #include <vector>
 
 namespace {
@@ -340,6 +344,158 @@ TEST_F(MetalFrameOverlapTest, ANullDrawableAcquisitionIsASkippedFrameWithNoWaitS
     setMetalLayerForTesting(nullptr);
     layer->release();
     pool->release();
+}
+
+double threadCpuSeconds() {
+    return static_cast<double>(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) * 1e-9;
+}
+
+struct GatedFrame {
+    std::optional<IRProfile::FrameOverlapRecord> record_;
+    double startWallSeconds_ = 0.0;
+    double startCpuSeconds_ = 0.0;
+};
+
+// Each frame's GPU work waits on a shared event that a helper thread signals
+// @p gpuSeconds after the frame's present(), so the predictor sees a GPU frame
+// of about that length and a CPU frame of almost nothing.
+std::vector<GatedFrame>
+runGatedFrames(IRRender::RenderDevice &device, int frames, double gpuSeconds) {
+    using namespace IRRender;
+    auto *gate = metalDevice()->newSharedEvent();
+    std::vector<GatedFrame> result;
+    std::thread signaler;
+    for (int frame = 1; frame <= frames; ++frame) {
+        GatedFrame gated;
+        const double wallStart = steadyClockSeconds();
+        const double cpuStart = threadCpuSeconds();
+        device.prepareCpuFrame(true);
+        gated.startWallSeconds_ = steadyClockSeconds() - wallStart;
+        gated.startCpuSeconds_ = threadCpuSeconds() - cpuStart;
+        if (signaler.joinable()) {
+            signaler.join();
+        }
+        metalCommandBuffer()->encodeWait(gate, static_cast<std::uint64_t>(frame));
+        device.setPresentingFrame(static_cast<std::uint64_t>(frame));
+        device.present();
+        gated.record_ = device.frameOverlapRecord();
+        result.push_back(gated);
+        signaler = std::thread([gate, frame, gpuSeconds]() {
+            std::this_thread::sleep_for(std::chrono::duration<double>(gpuSeconds));
+            gate->setSignaledValue(static_cast<std::uint64_t>(frame));
+        });
+    }
+    signaler.join();
+    device.finish();
+    gate->release();
+    return result;
+}
+
+TEST_F(MetalFrameOverlapTest, WithoutFrameTimingAFrameRecordsNoOverlap) {
+    device_->setGpuFrameTimingEnabled(false);
+    device_->prepareCpuFrame(true);
+    device_->setPresentingFrame(1);
+    device_->present();
+    EXPECT_FALSE(device_->frameOverlapRecord().has_value());
+    device_->finish();
+}
+
+TEST_F(MetalFrameOverlapTest, ASerializedFrameRecordsAJoinedStartAndItsOwnJoin) {
+    device_->setGpuFrameTimingEnabled(true);
+    device_->prepareCpuFrame(false);
+    device_->setPresentingFrame(1);
+    device_->present();
+    const auto record = device_->frameOverlapRecord();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->start_, IRProfile::FrameOverlapStart::JOINED);
+    EXPECT_FALSE(record->hasEstimates_);
+    EXPECT_TRUE(record->presented_);
+    EXPECT_FALSE(record->leftInFlight_);
+    EXPECT_GE(record->cpuSampleMs_, 0.0f);
+    EXPECT_GE(record->cpuOnCpuMs_, 0.0f);
+    EXPECT_GE(record->startCore_, 0);
+    EXPECT_GE(record->presentCore_, 0);
+    EXPECT_EQ(device_->framesInFlight(), 0u);
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+TEST_F(MetalFrameOverlapTest, OverlapRecordsFollowThePredictorFromStartupToALead) {
+    device_->setGpuFrameTimingEnabled(true);
+    const auto frames = runGatedFrames(*device_, 6, 0.020);
+    ASSERT_EQ(frames.size(), 6u);
+    for (const GatedFrame &frame : frames) {
+        ASSERT_TRUE(frame.record_.has_value());
+        EXPECT_TRUE(frame.record_->presented_);
+        EXPECT_TRUE(frame.record_->leftInFlight_);
+        EXPECT_FALSE(frame.record_->cpuBound_);
+    }
+    // Nothing executes before the first frame; the second starts with the
+    // first in flight and no GPU estimate yet.
+    EXPECT_EQ(frames[0].record_->start_, IRProfile::FrameOverlapStart::JOINED);
+    EXPECT_EQ(frames[1].record_->start_, IRProfile::FrameOverlapStart::UNPACED);
+    EXPECT_FALSE(frames[1].record_->hasEstimates_);
+    for (std::size_t i = 2; i < frames.size(); ++i) {
+        const IRProfile::FrameOverlapRecord &record = *frames[i].record_;
+        EXPECT_TRUE(
+            record.start_ == IRProfile::FrameOverlapStart::SHORT_LEAD ||
+            record.start_ == IRProfile::FrameOverlapStart::LONG_LEAD
+        ) << "frame "
+          << i;
+        EXPECT_TRUE(record.hasEstimates_);
+        EXPECT_GT(record.gpuEstimateMs_, 10.0f);
+        EXPECT_LT(record.cpuEstimateMs_, record.gpuEstimateMs_);
+        EXPECT_GT(record.leadMs_, 0.0f);
+        EXPECT_GT(record.startWaitMs_, 5.0f);
+        EXPECT_GE(record.cpuEstimateAfterMs_, 0.0f);
+    }
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+TEST_F(MetalFrameOverlapTest, ALeadOverridePinsTheModeAndKeepsTheEstimates) {
+    device_->setGpuFrameTimingEnabled(true);
+    device_->setOverlapLeadOverride(IRRender::OverlapLeadOverride::LONG);
+    const auto pinnedLong = runGatedFrames(*device_, 5, 0.020);
+    device_->setOverlapLeadOverride(IRRender::OverlapLeadOverride::SHORT);
+    const auto pinnedShort = runGatedFrames(*device_, 5, 0.020);
+    device_->setOverlapLeadOverride(IRRender::OverlapLeadOverride::PREDICTED);
+    // A CPU frame of almost nothing against a 20 ms GPU frame predicts the
+    // short mode, so only the override can start these frames in long lead.
+    for (std::size_t i = 2; i < 5; ++i) {
+        ASSERT_TRUE(pinnedLong[i].record_.has_value());
+        ASSERT_TRUE(pinnedShort[i].record_.has_value());
+        EXPECT_EQ(pinnedLong[i].record_->start_, IRProfile::FrameOverlapStart::LONG_LEAD);
+        EXPECT_EQ(pinnedShort[i].record_->start_, IRProfile::FrameOverlapStart::SHORT_LEAD);
+        EXPECT_TRUE(pinnedLong[i].record_->hasEstimates_);
+        EXPECT_GT(pinnedLong[i].record_->gpuEstimateMs_, 10.0f);
+    }
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+TEST_F(MetalFrameOverlapTest, ASpinOnlyStartWaitSpendsItsWaitOnTheCpu) {
+    device_->setGpuFrameTimingEnabled(true);
+    const auto sleeping = runGatedFrames(*device_, 6, 0.020);
+    device_->setOverlapStartWaitSpinOnly(true);
+    const auto spinning = runGatedFrames(*device_, 6, 0.020);
+    device_->setOverlapStartWaitSpinOnly(false);
+    double sleepingWall = 0.0;
+    double sleepingCpu = 0.0;
+    double spinningWall = 0.0;
+    double spinningCpu = 0.0;
+    for (std::size_t i = 2; i < 6; ++i) {
+        sleepingWall += sleeping[i].startWallSeconds_;
+        sleepingCpu += sleeping[i].startCpuSeconds_;
+        spinningWall += spinning[i].startWallSeconds_;
+        spinningCpu += spinning[i].startCpuSeconds_;
+        ASSERT_TRUE(spinning[i].record_.has_value());
+        EXPECT_NE(spinning[i].record_->start_, IRProfile::FrameOverlapStart::JOINED);
+    }
+    EXPECT_GT(sleepingWall, 0.02);
+    EXPECT_GT(spinningWall, 0.02);
+    // A spinning thread can still be preempted, so the bound is a share of
+    // the wall time, set well apart from the sleeping arm's.
+    EXPECT_LT(sleepingCpu, 0.25 * sleepingWall) << sleepingCpu << " of " << sleepingWall;
+    EXPECT_GT(spinningCpu, 0.5 * spinningWall) << spinningCpu << " of " << spinningWall;
+    device_->setGpuFrameTimingEnabled(false);
 }
 
 } // namespace

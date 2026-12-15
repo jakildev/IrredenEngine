@@ -70,3 +70,49 @@ TEST(WorldConfigMetalOverlap, CpuBoundOverlapIsOffByDefaultAndSetByPresetAlone) 
     std::filesystem::remove(source);
     std::filesystem::remove(preset);
 }
+
+TEST(WorldConfigMetalOverlap, SpinOnlyStartWaitIsOffByDefaultAndSetByPresetAlone) {
+    const auto directory = std::filesystem::temp_directory_path();
+    const auto source = directory / "ir_metal_start_spin_only_config.lua";
+    const auto preset = directory / "ir_metal_start_spin_only_preset.lua";
+    {
+        std::ofstream out{source};
+        out << "config = { init_window_width = 640 }\n";
+    }
+    {
+        std::ofstream out{preset};
+        out << "config = { metal_overlap_start_spin_only = true }\n";
+    }
+    IREngine::WorldConfig defaults{source.string().c_str()};
+    EXPECT_FALSE(defaults["metal_overlap_start_spin_only"].get_boolean());
+    IREngine::WorldConfig spinning{source.string().c_str(), preset.string().c_str()};
+    EXPECT_TRUE(spinning["metal_overlap_start_spin_only"].get_boolean());
+    EXPECT_TRUE(spinning["metal_frame_overlap"].get_boolean());
+    EXPECT_FALSE(spinning["metal_cpu_bound_overlap"].get_boolean());
+    EXPECT_EQ(spinning["init_window_width"].get_integer(), 640);
+    std::filesystem::remove(source);
+    std::filesystem::remove(preset);
+}
+
+TEST(WorldConfigMetalOverlap, LeadModeOverrideIsEmptyByDefaultAndSetByPresetAlone) {
+    const auto directory = std::filesystem::temp_directory_path();
+    const auto source = directory / "ir_metal_lead_mode_config.lua";
+    const auto preset = directory / "ir_metal_lead_mode_preset.lua";
+    {
+        std::ofstream out{source};
+        out << "config = { init_window_width = 640 }\n";
+    }
+    {
+        std::ofstream out{preset};
+        out << "config = { metal_overlap_test_lead_mode = \"long\" }\n";
+    }
+    IREngine::WorldConfig defaults{source.string().c_str()};
+    EXPECT_EQ(defaults["metal_overlap_test_lead_mode"].get_string(), "");
+    IREngine::WorldConfig pinned{source.string().c_str(), preset.string().c_str()};
+    EXPECT_EQ(pinned["metal_overlap_test_lead_mode"].get_string(), "long");
+    EXPECT_TRUE(pinned["metal_frame_overlap"].get_boolean());
+    EXPECT_FALSE(pinned["metal_overlap_start_spin_only"].get_boolean());
+    EXPECT_EQ(pinned["init_window_width"].get_integer(), 640);
+    std::filesystem::remove(source);
+    std::filesystem::remove(preset);
+}

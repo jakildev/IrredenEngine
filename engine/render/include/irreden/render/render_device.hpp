@@ -97,6 +97,14 @@ struct GpuTimestampSample {
     bool exclusiveValid_ = false;
 };
 
+// Which lead mode an overlapping backend's predictor uses; PREDICTED chooses
+// from its estimates.
+enum class OverlapLeadOverride : std::uint8_t {
+    PREDICTED,
+    SHORT,
+    LONG,
+};
+
 class RenderDevice {
   public:
     virtual ~RenderDevice() = default;
@@ -127,6 +135,11 @@ class RenderDevice {
     std::optional<IRProfile::FrameStartPacingSample> frameStartPacingSample() const {
         return m_frameStartPacingSample;
     }
+    // The overlap scheduling of the frame whose present() ran last, while
+    // frame timing is on; empty on a backend that does not overlap frames.
+    std::optional<IRProfile::FrameOverlapRecord> frameOverlapRecord() const {
+        return m_frameOverlapRecord;
+    }
     // Never blocks: false when no finished frame is waiting.
     bool pollFrameCompletion(FrameCompletion &out) {
         return m_frameCompletions.poll(out);
@@ -152,6 +165,19 @@ class RenderDevice {
     // backend without that classification ignores it.
     virtual void setOverlapCpuBoundFrames(bool overlap) {
         static_cast<void>(overlap);
+    }
+    // Measurement only: the overlap pacing wait before a frame's CPU start
+    // spins for its whole length instead of sleeping first. A backend without
+    // that wait ignores it.
+    virtual void setOverlapStartWaitSpinOnly(bool spinOnly) {
+        static_cast<void>(spinOnly);
+    }
+    // Measurement only: pins the overlap predictor's lead mode instead of
+    // choosing it from the CPU/GPU estimate ratio. The estimates, the CPU-bound
+    // classification and admission are unchanged. A backend without lead
+    // modes ignores it.
+    virtual void setOverlapLeadOverride(OverlapLeadOverride leadOverride) {
+        static_cast<void>(leadOverride);
     }
     virtual GpuMemoryStats gpuMemoryStats() const {
         return {};
@@ -340,6 +366,7 @@ class RenderDevice {
 
   protected:
     std::optional<IRProfile::FrameStartPacingSample> m_frameStartPacingSample;
+    std::optional<IRProfile::FrameOverlapRecord> m_frameOverlapRecord;
     GpuFrameTimingAccumulator m_gpuFrameTiming;
     FrameCompletionQueue m_frameCompletions;
     std::optional<double> m_drawableWaitSeconds;

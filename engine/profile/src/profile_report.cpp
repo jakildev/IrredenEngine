@@ -2,6 +2,7 @@
 #include <irreden/ir_profile.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -180,6 +181,137 @@ void writeLatencyRow(FILE *f, const char *name, const std::vector<float> &values
     std::fprintf(f, "%s: mean=%.3f p99=%.3f max=%.3f\n", name, p.avg_, p.p99_, p.max_);
 }
 
+const char *frameOverlapStartName(FrameOverlapStart start) {
+    switch (start) {
+    case FrameOverlapStart::JOINED:
+        return "joined";
+    case FrameOverlapStart::UNPACED:
+        return "unpaced";
+    case FrameOverlapStart::SHORT_LEAD:
+        return "short";
+    case FrameOverlapStart::LONG_LEAD:
+        return "long";
+    }
+    return "unknown";
+}
+
+void writeOverlapStartCounts(FILE *f, const ProfileReport &report) {
+    const std::vector<InputLatencyFrame> &frames = report.inputLatency_.frames_;
+    const size_t recorded = report.frameTimesMs_.size();
+    const size_t last = std::min(recorded, frames.size());
+    std::array<size_t, 4> starts{};
+    size_t steadyRecords = 0;
+    for (size_t i = recorded / kProfileWarmupDivisor; i < last; ++i) {
+        if (frames[i].overlap_) {
+            ++starts[static_cast<size_t>(frames[i].overlap_->start_)];
+            ++steadyRecords;
+        }
+    }
+    if (steadyRecords == 0) {
+        return;
+    }
+    std::fprintf(
+        f,
+        "Steady frame overlap starts: joined=%zu unpaced=%zu short=%zu long=%zu of %zu\n",
+        starts[0],
+        starts[1],
+        starts[2],
+        starts[3],
+        steadyRecords
+    );
+}
+
+void writeOptionalMs(FILE *f, bool present, float ms) {
+    if (present) {
+        std::fprintf(f, " %.4f", ms);
+    } else {
+        std::fputs(" -", f);
+    }
+}
+
+void writeOptionalCore(FILE *f, int16_t core) {
+    if (core >= 0) {
+        std::fprintf(f, " %d", static_cast<int>(core));
+    } else {
+        std::fputs(" -", f);
+    }
+}
+
+// One line per recorded frame, joined by frame index with the frame-time,
+// update-tick and staged-byte series; written only when a backend recorded
+// overlap scheduling for some frame.
+void writeFrameOverlapRecords(FILE *f, const ProfileReport &report) {
+    const std::vector<InputLatencyFrame> &frames = report.inputLatency_.frames_;
+    const size_t count = std::min(report.frameTimesMs_.size(), frames.size());
+    const bool anyRecord = std::any_of(frames.begin(), frames.begin() + count, [](auto &frame) {
+        return frame.overlap_.has_value();
+    });
+    if (!anyRecord) {
+        return;
+    }
+    std::fputs(
+        "--- Frame overlap records (per frame, in order; - = absent) ---\n"
+        "frame frame_ms updates staged_bytes in_flight_at_start start cpu_est_ms gpu_est_ms "
+        "lead_ms start_wait_ms start_wait_completed input_wait_ms input_waits start_core "
+        "drawable_wait_ms cpu_sample_ms cpu_est_after_ms on_cpu_ms submit_join_ms "
+        "serialize_join_ms cpu_bound left_in_flight present_core start_to_submit_ms "
+        "input_to_present_ms\n",
+        f
+    );
+    for (size_t i = 0; i < count; ++i) {
+        const InputLatencyFrame &frame = frames[i];
+        std::fprintf(f, "%zu %.4f", i, report.frameTimesMs_[i]);
+        if (i < report.frameUpdateTicks_.size()) {
+            std::fprintf(f, " %u", report.frameUpdateTicks_[i]);
+        } else {
+            std::fputs(" -", f);
+        }
+        if (i < report.frameStagedBytes_.size()) {
+            std::fprintf(f, " %llu", static_cast<unsigned long long>(report.frameStagedBytes_[i]));
+        } else {
+            std::fputs(" -", f);
+        }
+        std::fprintf(f, " %u", frame.framesInFlight_);
+        if (!frame.overlap_) {
+            std::fputs(" - - - - - - - - -", f);
+            writeOptionalMs(f, frame.drawableWaited_, frame.drawableWaitMs_);
+            std::fputs(" - - - - - - - -", f);
+        } else {
+            const FrameOverlapRecord &overlap = *frame.overlap_;
+            std::fprintf(f, " %s", frameOverlapStartName(overlap.start_));
+            writeOptionalMs(f, overlap.hasEstimates_, overlap.cpuEstimateMs_);
+            writeOptionalMs(f, overlap.hasEstimates_, overlap.gpuEstimateMs_);
+            writeOptionalMs(f, overlap.hasEstimates_, overlap.leadMs_);
+            std::fprintf(
+                f,
+                " %.4f %d %.4f %u",
+                overlap.startWaitMs_,
+                overlap.startWaitEndedByCompletion_ ? 1 : 0,
+                overlap.inputWaitMs_,
+                overlap.inputWaits_
+            );
+            writeOptionalCore(f, overlap.startCore_);
+            writeOptionalMs(f, frame.drawableWaited_, frame.drawableWaitMs_);
+            const bool presented = overlap.presented_;
+            writeOptionalMs(f, presented, overlap.cpuSampleMs_);
+            writeOptionalMs(f, presented, overlap.cpuEstimateAfterMs_);
+            writeOptionalMs(f, presented, overlap.cpuOnCpuMs_);
+            writeOptionalMs(f, presented, overlap.submitJoinMs_);
+            writeOptionalMs(f, presented, overlap.serializeJoinMs_);
+            if (presented) {
+                std::fprintf(f, " %d %d", overlap.cpuBound_ ? 1 : 0, overlap.leftInFlight_ ? 1 : 0);
+            } else {
+                std::fputs(" - -", f);
+            }
+            writeOptionalCore(f, presented ? overlap.presentCore_ : int16_t{-1});
+        }
+        writeOptionalMs(f, frame.ended_, frame.startToSubmitMs_);
+        writeOptionalMs(f, frame.ended_, frame.inputToEndMs_);
+        std::fputc('\n', f);
+    }
+    std::fputc('\n', f);
+}
+
 // Statistics cover the steady frames of the `Steady frame time` line; frames
 // whose end never arrived count toward the frames but not the samples.
 void writeInputLatency(FILE *f, const ProfileReport &report) {
@@ -322,6 +454,7 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
         "Mid-frame GPU drains: %llu\n",
         static_cast<unsigned long long>(latency.midFrameGpuDrains_)
     );
+    writeOverlapStartCounts(f, report);
     writeLatencyRow(f, "pick_age_at_dispatch_ms", latency.pickAgeMs_);
     const Percentiles lag = computePercentiles(observedLag);
     std::fprintf(
@@ -914,6 +1047,7 @@ void writeProfileReport(const ProfileReport &report, const char *outputPath) {
                 }
             }
         );
+        writeFrameOverlapRecords(f, report);
     }
 
     std::fprintf(f, "=== END REPORT ===\n");
