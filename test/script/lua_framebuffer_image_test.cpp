@@ -39,12 +39,10 @@ using IRMath::vec4;
 constexpr ivec2 kFramebufferSize(644, 362);
 constexpr ivec2 kProbeSize(6, 4);
 
-// A fresh `<tmp>/<name>` image base holding `probe.png`.
+// A process-private image base holding `probe.png`.
 struct FixtureTree {
     explicit FixtureTree(const char *name)
-        : base_{fs::weakly_canonical(fs::path(testing::TempDir()) / name)} {
-        fs::remove_all(base_);
-        fs::create_directories(base_);
+        : base_{IRTest::makeUniqueTempDirectory(name)} {
         const std::vector<std::uint8_t> rgba(
             static_cast<std::size_t>(kProbeSize.x) * kProbeSize.y * 4,
             200
