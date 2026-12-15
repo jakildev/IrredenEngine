@@ -186,10 +186,9 @@ rotating frame before a release or an exit is never read: "300 of 300 frames
 sampled" is 299 frames and a seed, and a run whose only dropping frame is its
 last would read clean. A run longer than 8,192 frames keeps its steady line
 and drops its series (`kProfileSeriesMaxFrames`), so an interactive session
-does not write megabytes. `World`'s wiring of the witness (the reset in
-`enableFrameTiming`, the radians to degrees copy) and the two call sites in
-the voxel pass have no unit test; the real-binary controls above are what
-cover them.
+does not write megabytes. The run-profile suite pins the witness reset and
+the radians-to-degrees report copy; the real-binary controls above cover the
+two call sites in the voxel pass and the complete report path.
 
 The unit suites pin the rest: `test/render/run_witness_test.cpp` (travel
 through the seam, a return to the starting pose still travels, the worst
