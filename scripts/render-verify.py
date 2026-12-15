@@ -102,6 +102,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -891,6 +892,12 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
         have a matching per-pass ``structural`` entry — enforced by the
         same ``_validate_structural_only`` the top-level block runs.
 
+    An *expected-failure* pass replaces ``shots`` with ``expected_exit`` (an
+    exit status ``_is_matchable_exit`` admits) and ``expect_output`` (a
+    substring the run must print): it proves the target rejects its
+    ``demo_args``, captures nothing and blesses nothing, and takes none of
+    the capture fields above.
+
     A manifest with no ``extra_runs`` behaves exactly as before.
     """
     raw = manifest.get("extra_runs", [])
@@ -914,6 +921,9 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
                 f"extra run '{name}': 'demo_args' must be a non-empty list of "
                 f"strings (the args that select this pass's scene)"
             )
+        if "expected_exit" in entry:
+            parsed.append(_parse_expected_exit_run(name, demo_args, entry))
+            continue
         shots = entry.get("shots")
         if not isinstance(shots, list) or not shots \
                 or not all(isinstance(s, str) for s in shots):
@@ -942,6 +952,48 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
             "structural_only": structural_only,
         })
     return parsed
+
+
+EXPECTED_EXIT_FIELDS = {"name", "demo_args", "expected_exit", "expect_output", "warmup"}
+
+
+def _is_matchable_exit(code: int) -> bool:
+    """True for a status ``_expected_exit_row`` can observe.
+
+    A shell exit status is 0-255, and ir-run decodes 129-192 as a signal
+    death (``128 + N``), so only 1-128 and 193-255 reach ``signal=none``.
+    """
+    return 1 <= code <= 128 or 193 <= code <= 255
+
+
+def _parse_expected_exit_run(name: str, demo_args: list[str],
+                             entry: dict[str, Any]) -> dict[str, Any]:
+    expected = entry["expected_exit"]
+    if not isinstance(expected, int) or isinstance(expected, bool) \
+            or not _is_matchable_exit(expected):
+        raise SystemExit(
+            f"extra run '{name}': 'expected_exit' must be an exit status ir-run "
+            f"reports with signal=none (1-128 or 193-255)"
+        )
+    expect_output = entry.get("expect_output")
+    if not isinstance(expect_output, str) or not expect_output:
+        raise SystemExit(
+            f"extra run '{name}': an 'expected_exit' pass needs a non-empty "
+            f"'expect_output' substring"
+        )
+    capture_fields = sorted(set(entry) - EXPECTED_EXIT_FIELDS)
+    if capture_fields:
+        raise SystemExit(
+            f"extra run '{name}': an 'expected_exit' pass captures nothing, so "
+            f"it takes no {', '.join(capture_fields)}"
+        )
+    return {
+        "name": name,
+        "demo_args": demo_args,
+        "expected_exit": expected,
+        "expect_output": expect_output,
+        "warmup": entry.get("warmup"),
+    }
 
 
 def _env_seconds(name: str, default: int) -> int:
@@ -1066,6 +1118,17 @@ def _run_pass_process(argv: list[str], *, cwd: Path, backstop: int,
             "".join(lines), fired)
 
 
+def _fleet_run_cmd(*, build_dir: Path | None, timeout: int, target: str,
+                   warmup: int, demo_args: list[str]) -> list[str]:
+    """The ``fleet-run`` argv for one pass, pinned to ``build_dir`` when given."""
+    run_cmd = [verify_common.resolve_fleet_run()]
+    if build_dir is not None:
+        run_cmd.extend(["--build-dir", str(build_dir.resolve())])
+    run_cmd.extend(["--timeout", str(timeout), target, "--auto-screenshot", str(warmup)])
+    run_cmd.extend(demo_args)
+    return run_cmd
+
+
 def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
                  timeout: int, demo_args: list[str],
                  pass_label: str, build_dir: Path | None = None,
@@ -1086,11 +1149,8 @@ def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
         shutil.rmtree(shots_dir)
     shots_dir.mkdir(parents=True, exist_ok=True)
 
-    run_cmd = [verify_common.resolve_fleet_run()]
-    if build_dir is not None:
-        run_cmd.extend(["--build-dir", str(build_dir.resolve())])
-    run_cmd.extend(["--timeout", str(timeout), target, "--auto-screenshot", str(warmup)])
-    run_cmd.extend(demo_args)
+    run_cmd = _fleet_run_cmd(build_dir=build_dir, timeout=timeout, target=target,
+                             warmup=warmup, demo_args=demo_args)
     print("+ " + " ".join(run_cmd), flush=True)
     backstop = _pass_backstop_seconds(timeout)
     returncode, output, fired = _run_pass_process(
@@ -1173,6 +1233,73 @@ def _outcome_row(pass_label: str, outcome: tuple[int, str, str] | None,
     if outcome[2] in TIMEOUT_VERDICTS:
         return _timeout_row(pass_label, outcome[2], timeout)
     return None
+
+
+CRASH_EXIT_RE = re.compile(r"ir-run: RESULT=CRASH exe=\S+ exit=(\d+) signal=(\S+)")
+
+
+def _terminal_crash(output: str) -> re.Match[str] | None:
+    """The exit/signal fields of the final ``ir-run: RESULT=`` line, or ``None``.
+
+    Only the last ``RESULT`` line is ir-run's verdict on this run (the same
+    line ``verify_common.run_result`` reads); an earlier one is child output
+    or a nested run and proves nothing about this pass's exit.
+    """
+    results = list(verify_common.RUN_RESULT_RE.finditer(output))
+    return CRASH_EXIT_RE.match(output, results[-1].start()) if results else None
+
+
+def _expected_exit_row(*, worktree: Path, target: str, build_dir: Path, warmup: int,
+                       timeout: int, extra: dict[str, Any]) -> dict[str, Any]:
+    """Run an expected-failure pass and grade its exit status and output.
+
+    Only an exit ir-run proved the program made itself (``RESULT=CRASH`` with
+    ``signal=none``) can match ``expected_exit``; the wrapper's own status is
+    1 for every failed run, so it carries no exit code. A timeout, lock
+    failure or twice-closed window keeps its no-verdict row, and a signal, a
+    clean exit or a missing ``RESULT`` line fails.
+    """
+    label = extra["name"]
+    run_cmd = _fleet_run_cmd(build_dir=build_dir, timeout=timeout, target=target,
+                             warmup=warmup, demo_args=extra["demo_args"])
+    backstop = _pass_backstop_seconds(timeout)
+    for attempt in range(2):
+        print("+ " + " ".join(run_cmd), flush=True)
+        returncode, output, fired = _run_pass_process(
+            verify_common.platform_launch_argv(run_cmd), cwd=worktree,
+            backstop=backstop, pass_label=label)
+        result = BACKSTOP if fired else verify_common.run_result(output)
+        if result != verify_common.HOST_CLOSED or attempt == 1:
+            break
+        print(f"[render-verify] ({label}) RESULT=HOST-CLOSED — re-running the "
+              f"expected-failure pass once.", file=sys.stderr)
+    if result == verify_common.HOST_CLOSED:
+        return _host_closed_row(label)
+    if result == verify_common.LOCK_FAILED:
+        return _lock_failed_row(label)
+    if result in TIMEOUT_VERDICTS:
+        return _timeout_row(label, result, timeout)
+    expected = extra["expected_exit"]
+    crash = _terminal_crash(output) if result == "CRASH" else None
+    observed = int(crash.group(1)) if crash and crash.group(2) == "none" else None
+    has_output = extra["expect_output"] in output
+    passed = observed == expected and has_output
+    if crash is not None and observed is None:
+        status = f"killed by {crash.group(2)}"
+    elif observed is not None:
+        status = f"exit {observed}"
+    else:
+        status = f"RESULT={result or 'MISSING'} (fleet-run exit {returncode})"
+    output_note = "contains" if has_output else "lacks"
+    reason = (f"{status}, expected exit {expected}; output {output_note} "
+              f"{extra['expect_output']!r}")
+    if not passed:
+        print(f"[render-verify] ({label}) expected-failure pass: {reason}; "
+              f"tail of output follows:", file=sys.stderr)
+        for line in output.splitlines()[-40:]:
+            print(f"    {line}", file=sys.stderr)
+    return {"label": label, "kind": "exit", "pass": passed, "reason": reason,
+            "result": {"observed_exit": observed, "output_match": has_output}}
 
 
 def _write_references(*, captured: list[Path], shot_labels: list[str],
@@ -1349,6 +1476,19 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         # Each extra pass must run even when its references don't exist yet —
         # this is exactly how those references get blessed for the first time.
         for extra in extra_runs:
+            if "expected_exit" in extra:
+                row = _expected_exit_row(
+                    worktree=worktree, target=target, build_dir=build_dir,
+                    warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
+                    timeout=args.timeout, extra=extra)
+                if not row["pass"]:
+                    print(f"[render-verify] --update-references: expected-failure "
+                          f"pass '{extra['name']}' did not hold ({row['reason']}); "
+                          f"references not updated past it.", file=sys.stderr)
+                    return tally(1, host_closed=int(row["kind"] == "host-closed"),
+                                 timed_out=int(row["kind"] == "timeout"),
+                                 lock_failed=int(row["kind"] == "lock-failed"))
+                continue
             outcome = _capture_pass(
                 worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
                 warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
@@ -1417,6 +1557,14 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     # per-shot missing pixel reference becomes a non-fatal `skip` row rather
     # than failing the run.
     for extra in extra_runs:
+        if "expected_exit" in extra:
+            print(f"[render-verify] extra run '{extra['name']}' (expects exit "
+                  f"{extra['expected_exit']}): {' '.join(extra['demo_args'])}")
+            rows.append(_expected_exit_row(
+                worktree=worktree, target=target, build_dir=build_dir,
+                warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
+                timeout=args.timeout, extra=extra))
+            continue
         gated = extra["shots"]
         pixel_shots = [s for s in gated if s not in extra["structural_only"]]
         has_structural_gate = any(extra["structural"].get(s) for s in gated)

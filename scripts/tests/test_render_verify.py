@@ -1104,6 +1104,195 @@ print("ir-run: RESULT=CLEAN exe=IRFake exit=0", flush=True)
 """
 
 
+class ExpectedExitPass(unittest.TestCase):
+    """An ``expected_exit`` extra run passes only on a proved exit and output.
+
+    Reuses ``HostClosedRetry``'s stubbed ``_run_pass_process``: the default
+    pass captures one matching frame, and the expected-failure pass captures
+    nothing.
+    """
+
+    setUp = HostClosedRetry.setUp
+    tearDown = HostClosedRetry.tearDown
+    _manifest = HostClosedRetry._manifest
+    _run = HostClosedRetry._run
+
+    DIAGNOSTIC = "more than one scene flag: --a, --b"
+    EXIT_2 = f"{DIAGNOSTIC}\nir-run: RESULT=CRASH exe=IRFake exit=2 signal=none\n"
+    ENTRY = {"name": "conflict", "demo_args": ["--a", "--b"],
+             "expected_exit": 2, "expect_output": DIAGNOSTIC}
+
+    def _conflict_manifest(self, **overrides):
+        self._manifest(extra_runs=[{**self.ENTRY, **overrides}])
+
+    def _conflict_row(self, tally):
+        rows = [r for r in tally["rows"] if r["label"] == "conflict"]
+        self.assertEqual(len(rows), 1)
+        return rows[0]
+
+    def test_parse_normalizes_an_expected_exit_entry(self):
+        (run,) = _parse_extra_runs({"extra_runs": [self.ENTRY]})
+        self.assertEqual(run, {"name": "conflict", "demo_args": ["--a", "--b"],
+                               "expected_exit": 2, "expect_output": self.DIAGNOSTIC,
+                               "warmup": None})
+
+    def test_parse_accepts_the_bounds_of_the_matchable_exit_ranges(self):
+        for code in (1, 128, 193, 255):
+            with self.subTest(code=code):
+                (run,) = _parse_extra_runs(
+                    {"extra_runs": [{**self.ENTRY, "expected_exit": code}]})
+                self.assertEqual(run["expected_exit"], code)
+
+    def test_parse_rejects_bad_expected_exit_entries(self):
+        bad = [
+            {"expected_exit": 0},
+            {"expected_exit": -2},
+            {"expected_exit": 129},
+            {"expected_exit": 192},
+            {"expected_exit": 256},
+            {"expected_exit": True},
+            {"expected_exit": "2"},
+            {"expect_output": ""},
+            {"expect_output": None},
+            {"shots": ["s"]},
+            {"capture_offset": 0},
+            {"crops": {"s": ["c"]}},
+            {"thresholds": {"max_delta": 0}},
+            {"structural": {"s": []}},
+            {"structural_only": ["s"]},
+        ]
+        for override in bad:
+            with self.subTest(override=override), self.assertRaises(SystemExit):
+                _parse_extra_runs({"extra_runs": [{**self.ENTRY, **override}]})
+
+    def test_proved_exit_with_the_diagnostic_passes(self):
+        self._conflict_manifest()
+        tally, out, err = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                     (1, self.EXIT_2, None)])
+        self.assertEqual(self.calls[1][-4:], ["--auto-screenshot", "10", "--a", "--b"])
+        self.assertEqual((tally["rc"], tally["checked"], tally["failed"]), (0, 2, 0))
+        row = self._conflict_row(tally)
+        self.assertEqual((row["kind"], row["pass"]), ("exit", True))
+        self.assertEqual(row["result"], {"observed_exit": 2, "output_match": True})
+        self.assertRegex(out, r"conflict\s+PASS\s+exit 2, expected exit 2")
+        self.assertNotIn("crashed at shutdown", err)
+
+    def test_mutated_exit_fails(self):
+        self._conflict_manifest()
+        tally, out, err = self._run([
+            (0, HostClosedRetry.CLEAN_OUT, BLACK),
+            (1, self.EXIT_2.replace("exit=2", "exit=1"), None)])
+        row = self._conflict_row(tally)
+        self.assertEqual((tally["rc"], row["pass"]), (1, False))
+        self.assertIn("exit 1, expected exit 2", row["reason"])
+        self.assertRegex(out, r"conflict\s+FAIL")
+
+    def test_mutated_output_fails(self):
+        self._conflict_manifest(expect_output="more than one scene flag: --b")
+        tally, _, _ = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                 (1, self.EXIT_2, None)])
+        row = self._conflict_row(tally)
+        self.assertEqual((tally["rc"], row["pass"]), (1, False))
+        self.assertEqual(row["result"], {"observed_exit": 2, "output_match": False})
+        self.assertIn("output lacks", row["reason"])
+
+    def test_a_signal_is_not_an_exit(self):
+        self._conflict_manifest()
+        tally, _, _ = self._run([
+            (0, HostClosedRetry.CLEAN_OUT, BLACK),
+            (1, f"{self.DIAGNOSTIC}\n"
+                  "ir-run: RESULT=CRASH exe=IRFake exit=134 signal=SIGABRT\n", None)])
+        row = self._conflict_row(tally)
+        self.assertEqual((row["pass"], row["result"]["observed_exit"]), (False, None))
+        self.assertIn("killed by SIGABRT", row["reason"])
+
+    def test_only_the_terminal_result_line_is_graded(self):
+        earlier = "ir-run: RESULT=CRASH exe=IRNested exit={} signal=none\n"
+        cases = [
+            (earlier.format(2), "exit=3 signal=none", False, 3, "exit 3, expected exit 2"),
+            (earlier.format(2), "exit=134 signal=SIGABRT", False, None, "killed by SIGABRT"),
+            (earlier.format(3), "exit=2 signal=none", True, 2, "exit 2, expected exit 2"),
+        ]
+        for prefix, terminal, passed, observed, reason in cases:
+            with self.subTest(terminal=terminal):
+                self.calls = []
+                self._conflict_manifest()
+                tally, _, _ = self._run([
+                    (0, HostClosedRetry.CLEAN_OUT, BLACK),
+                    (1, f"{prefix}{self.DIAGNOSTIC}\n"
+                          f"ir-run: RESULT=CRASH exe=IRFake {terminal}\n", None)])
+                row = self._conflict_row(tally)
+                self.assertEqual((row["pass"], row["result"]["observed_exit"]),
+                                 (passed, observed))
+                self.assertIn(reason, row["reason"])
+
+    def test_clean_or_unreported_runs_fail(self):
+        for rc, output in ((0, f"{self.DIAGNOSTIC}\n{HostClosedRetry.CLEAN_OUT}"),
+                           (1, f"{self.DIAGNOSTIC}\n")):
+            with self.subTest(output=output):
+                self.calls = []
+                self._conflict_manifest()
+                tally, _, _ = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                         (rc, output, None)])
+                row = self._conflict_row(tally)
+                self.assertEqual((tally["rc"], row["kind"], row["pass"]), (1, "exit", False))
+
+    def test_infrastructure_outcomes_keep_their_no_verdict_rows(self):
+        cases = [
+            (0, HostClosedRetry.TIMEOUT_OUT, "timeout", "timed_out"),
+            (1, HostClosedRetry.LOCK_FAILED_OUT, "lock-failed", "lock_failed"),
+        ]
+        for rc, output, kind, counter in cases:
+            with self.subTest(kind=kind):
+                self.calls = []
+                self._conflict_manifest()
+                tally, _, _ = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                         (rc, output, None)])
+                self.assertEqual(self._conflict_row(tally)["kind"], kind)
+                self.assertEqual((tally["rc"], tally[counter]), (1, 1))
+                self.assertFalse(tally["recordable"])
+
+    def test_host_closed_is_retried_once(self):
+        self._conflict_manifest()
+        tally, _, _ = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                 (1, HostClosedRetry.HOST_CLOSED_OUT, None),
+                                 (1, self.EXIT_2, None)])
+        self.assertEqual((len(self.calls), tally["rc"]), (3, 0))
+        tally, _, _ = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                 (1, HostClosedRetry.HOST_CLOSED_OUT, None),
+                                 (1, HostClosedRetry.HOST_CLOSED_OUT, None)])
+        self.assertEqual((self._conflict_row(tally)["kind"], tally["host_closed"]),
+                         ("host-closed", 1))
+
+    def test_screenshot_extra_runs_grade_beside_it(self):
+        _write(self.refs / "b.png", 16, 16, lambda x, y: BLACK)
+        self._manifest(extra_runs=[
+            {"name": "compare", "demo_args": ["--only", "compare"], "shots": ["b"]},
+            self.ENTRY])
+        tally, _, _ = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                 (0, HostClosedRetry.CLEAN_OUT, MAGENTA),
+                                 (1, self.EXIT_2, None)])
+        verdicts = {r["label"]: r["pass"] for r in tally["rows"]}
+        self.assertEqual(verdicts, {"a": True, "compare:b": False, "conflict": True})
+        self.assertEqual(tally["rc"], 1)
+
+    def test_update_references_runs_it_and_blesses_nothing_for_it(self):
+        self._conflict_manifest()
+        before = sorted(p.name for p in self.refs.iterdir())
+        tally, _, _ = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                 (1, self.EXIT_2, None)], update_references=True)
+        self.assertEqual((tally["rc"], len(self.calls)), (0, 2))
+        self.assertEqual(sorted(p.name for p in self.refs.iterdir()), before)
+
+    def test_update_references_fails_when_it_does_not_hold(self):
+        self._conflict_manifest()
+        tally, _, err = self._run([(0, HostClosedRetry.CLEAN_OUT, BLACK),
+                                   (0, HostClosedRetry.CLEAN_OUT, None)],
+                                  update_references=True)
+        self.assertEqual(tally["rc"], 1)
+        self.assertIn("expected-failure pass 'conflict' did not hold", err)
+
+
 class PassBackstopBound(unittest.TestCase):
     """The post-grant backstop stays past ir-run's timeout and kill stages."""
 

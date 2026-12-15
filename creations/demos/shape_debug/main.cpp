@@ -133,6 +133,178 @@
 
 namespace {
 
+// The one scene a run builds and captures. readCliArgs resolves it from
+// kSceneSelectors before engine init and rejects a command line naming more
+// than one selector, so initEntities and initSystems dispatch on this value
+// alone. Modifiers (--viewport-lod-swap, --gather-filter-fixture, the camera
+// sweeps, the glitch and post-effects fixtures) refine a scene and are not
+// selectors.
+enum class Scene {
+    DEFAULT,
+    ROTATION_PICK,
+    SDF_VOXEL,
+    MOVING_CASTER,
+    VOXEL_ENTITY_CUBE,
+    NATIVE_TEXT_SAMPLE,
+    NATIVE_TEXT_FALLBACK,
+    TEXT_SIZE_SAMPLE,
+    VOXEL_TEXT_SAMPLE,
+    CANVAS_IMAGE_SAMPLE,
+    FRAMEBUFFER_IMAGE_SAMPLE,
+    IMAGE_ROTATION_SAMPLE,
+    VIEWPORT_PORTRAIT,
+    AO_CONTACT_PROBE,
+    CULL_EVICT_TEST,
+    LOD_SCENE,
+    LOD_ZOOM_PROFILE,
+    LOD_DENSE_SWAP,
+    LOAD_PREFAB,
+    PIVOT_VERIFY,
+    // One unlit cube whose vertical silhouette edges sit a whole number of iso
+    // cells from the view centre at kZoomCalibrationCamera. Flat albedo on an
+    // empty background, so a metric reads the silhouette by exact colour, and
+    // far enough off-centre that a zoom moves its near edge several tenths of a
+    // framebuffer pixel per 0.005 of zoom. Alone it lets --pan-sweep capture
+    // the subject.
+    ZOOM_CALIBRATION,
+    // The ZOOM_CALIBRATION cube under the --zoom-sweep shot table.
+    ZOOM_SWEEP,
+    PIVOT_FOCUS_DEMO,
+    // One voxel cube routed through the GPU voxel-position prepass with a
+    // fixed 45° rotation: direct proof the prepass applied modelToWorld (the
+    // CPU world-position path is translation-only).
+    GPU_VOXEL_SMOKE,
+    // The default scene under the headless help-overlay GUI test; the only
+    // run that opens the default-hidden overlay.
+    GUI_TEST,
+    // The default scene under the fractional-zoom picking GUI test
+    // (kContinuousZoomGuiShots), on the continuous zoom policy.
+    CONTINUOUS_ZOOM_GUI_TEST,
+};
+// Keep CONTINUOUS_ZOOM_GUI_TEST the last enumerator.
+constexpr int kSceneCount = static_cast<int>(Scene::CONTINUOUS_ZOOM_GUI_TEST) + 1;
+
+enum class SelectorKind {
+    FLAG,         // a bare switch
+    VALUE,        // a value-taking arg, selected when given
+    ENUM_NOT_OFF, // an enum arg whose "off" value selects nothing
+};
+
+struct SceneSelector {
+    const char *flag_;
+    Scene scene_;
+    SelectorKind kind_;
+};
+
+constexpr std::array kSceneSelectors{
+    SceneSelector{"--rotation-pick-test", Scene::ROTATION_PICK, SelectorKind::ENUM_NOT_OFF},
+    SceneSelector{"--sdf-voxel-scene", Scene::SDF_VOXEL, SelectorKind::ENUM_NOT_OFF},
+    SceneSelector{"--moving-caster", Scene::MOVING_CASTER, SelectorKind::FLAG},
+    SceneSelector{"--voxel-entity-cube", Scene::VOXEL_ENTITY_CUBE, SelectorKind::FLAG},
+    SceneSelector{"--native-text-sample", Scene::NATIVE_TEXT_SAMPLE, SelectorKind::FLAG},
+    SceneSelector{"--native-text-fallback", Scene::NATIVE_TEXT_FALLBACK, SelectorKind::FLAG},
+    SceneSelector{"--text-size-sample", Scene::TEXT_SIZE_SAMPLE, SelectorKind::FLAG},
+    SceneSelector{"--voxel-text-sample", Scene::VOXEL_TEXT_SAMPLE, SelectorKind::FLAG},
+    SceneSelector{"--canvas-image-sample", Scene::CANVAS_IMAGE_SAMPLE, SelectorKind::FLAG},
+    SceneSelector{
+        "--framebuffer-image-sample", Scene::FRAMEBUFFER_IMAGE_SAMPLE, SelectorKind::FLAG
+    },
+    SceneSelector{"--image-rotation-sample", Scene::IMAGE_ROTATION_SAMPLE, SelectorKind::FLAG},
+    SceneSelector{"--viewport-portrait", Scene::VIEWPORT_PORTRAIT, SelectorKind::FLAG},
+    SceneSelector{"--ao-contact-probe", Scene::AO_CONTACT_PROBE, SelectorKind::FLAG},
+    SceneSelector{"--cull-evict-test", Scene::CULL_EVICT_TEST, SelectorKind::FLAG},
+    SceneSelector{"--lod-scene", Scene::LOD_SCENE, SelectorKind::FLAG},
+    SceneSelector{"--lod-zoom-profile", Scene::LOD_ZOOM_PROFILE, SelectorKind::FLAG},
+    SceneSelector{"--lod-dense-swap", Scene::LOD_DENSE_SWAP, SelectorKind::FLAG},
+    SceneSelector{"--load-prefab", Scene::LOAD_PREFAB, SelectorKind::VALUE},
+    SceneSelector{"--pivot-verify", Scene::PIVOT_VERIFY, SelectorKind::ENUM_NOT_OFF},
+    SceneSelector{"--zoom-calibration", Scene::ZOOM_CALIBRATION, SelectorKind::FLAG},
+    SceneSelector{"--zoom-sweep", Scene::ZOOM_SWEEP, SelectorKind::VALUE},
+    SceneSelector{"--pivot-focus-demo", Scene::PIVOT_FOCUS_DEMO, SelectorKind::FLAG},
+    SceneSelector{"--gpu-voxel-smoke", Scene::GPU_VOXEL_SMOKE, SelectorKind::FLAG},
+    SceneSelector{"--gui-test", Scene::GUI_TEST, SelectorKind::FLAG},
+    SceneSelector{
+        "--continuous-zoom-gui-test", Scene::CONTINUOUS_ZOOM_GUI_TEST, SelectorKind::FLAG
+    },
+};
+
+constexpr bool everySceneHasOneSelector() {
+    for (int scene = static_cast<int>(Scene::DEFAULT) + 1; scene < kSceneCount; ++scene) {
+        int count = 0;
+        for (const SceneSelector &selector : kSceneSelectors) {
+            count += static_cast<int>(selector.scene_) == scene ? 1 : 0;
+        }
+        if (count != 1) {
+            return false;
+        }
+    }
+    return kSceneSelectors.size() == static_cast<std::size_t>(kSceneCount) - 1;
+}
+static_assert(everySceneHasOneSelector(), "every non-default Scene needs exactly one selector");
+
+Scene g_scene = Scene::DEFAULT;
+
+// The zoom-calibration cube, alone or under a zoom sweep.
+bool zoomCalibrationScene() {
+    return g_scene == Scene::ZOOM_CALIBRATION || g_scene == Scene::ZOOM_SWEEP;
+}
+
+// The scenes whose entity setup is the default shape set, where --spin-shape
+// replaces that set with one shape.
+bool spinShapeScene() {
+    return g_scene == Scene::DEFAULT || g_scene == Scene::GUI_TEST ||
+           g_scene == Scene::CONTINUOUS_ZOOM_GUI_TEST;
+}
+
+// The image-rotation sample draws into the framebuffer-image scene.
+bool framebufferImageScene() {
+    return g_scene == Scene::FRAMEBUFFER_IMAGE_SAMPLE || g_scene == Scene::IMAGE_ROTATION_SAMPLE;
+}
+
+// CLI enum values, indexed by their C++ enum. Registration and readCliArgs
+// share each table, so the accepted strings and the decode cannot drift.
+template <typename Enum, std::size_t N>
+Enum enumFromArg(const std::array<const char *, N> &names, std::string_view value) {
+    for (std::size_t i = 0; i < N; ++i) {
+        if (value == names[i]) {
+            return static_cast<Enum>(i);
+        }
+    }
+    IR_ASSERT(false, "IRArgs accepted a value outside the registered enum set");
+    return static_cast<Enum>(0);
+}
+
+enum class PivotVerifyBlock {
+    OFF,
+    FOCUS_CTR,
+    FOCUS_OFF,
+    CENTER_COLUMN,
+    CENTER_DEPTH,
+    BACKGROUND_CENTER,
+    CENTER_AXIS,
+    CURSOR_LATCH,
+    ACQUIRE_CONTINUITY,
+};
+constexpr std::array<const char *, 9> kPivotVerifyBlockNames{
+    "off",
+    "focus-ctr",
+    "focus-off",
+    "center-column",
+    "center-depth",
+    "background-center",
+    "center-axis",
+    "cursor-latch",
+    "acquire-continuity",
+};
+
+enum class RotationPickMode { OFF, GUI, SWEEP, TIE, CUBE };
+constexpr std::array<const char *, 5> kRotationPickModeNames{"off", "gui", "sweep", "tie", "cube"};
+
+enum class SdfVoxelMode { OFF, DIRECT, BAKED };
+constexpr std::array<const char *, 3> kSdfVoxelModeNames{"off", "direct", "baked"};
+constexpr std::array<const char *, 3> kSdfVoxelPoseNames{"rest", "root", "parented"};
+constexpr std::array<const char *, 3> kSdfVoxelPresentationNames{"grid", "detached", "revoxelized"};
+
 // ROI crop tables are framebuffer-pixel coords; values below assume the
 // 1280x720 default game resolution (`kGameResolution`). On HiDPI hosts the
 // framebuffer is a power-of-two larger and the crops land in the upper-left
@@ -255,7 +427,6 @@ constexpr IRVideo::AutoScreenshotShot kMovingCasterShots[] = {
     {2.0f, vec2(0.0f), 0.0f, "moving_caster_7"},
     {2.0f, vec2(0.0f), 0.0f, "moving_caster_8"},
 };
-bool g_movingCaster = false;
 IRShapeDebug::GlitchFixture::Mode g_glitchMode = IRShapeDebug::GlitchFixture::Mode::NONE;
 IRShapeDebug::GlitchSubjectFixture g_glitchSubject;
 IRShapeDebug::PostEffectsFixture::Mode g_postEffectsMode =
@@ -277,7 +448,6 @@ constexpr IRVideo::AutoScreenshotShot kVoxelEntityCubeShots[] = {
     {2.0f, vec2(0.0f), 0.7f, "voxel_entity_cube_zoom2_yaw40"},
     {2.0f, vec2(0.0f), 0.0f, "voxel_entity_cube_zoom2_yaw0"},
 };
-bool g_voxelEntityCube = false;
 
 int g_autoWarmupFrames = 0; // 0 = --auto-screenshot not requested
 int g_autoRecordFrames = 0; // 0 = --auto-record not requested
@@ -290,11 +460,6 @@ bool g_checkerboard = false; // opt-in via --checkerboard; flickered, off by def
 float g_timeScaleBeforePause = 1.0f;
 // Explicit enable pairs with --no-occlusion-cull for verification.
 bool g_occlusionCull = false;
-// --gpu-voxel-smoke: spawn one voxel cube routed through the GPU
-// voxel-position prepass with a fixed 45° rotation. Off by default so the
-// standard scene stays byte-identical; the rotated cube is direct proof the
-// prepass applied modelToWorld (the CPU world-position path is translation-only).
-bool g_gpuVoxelSmoke = false;
 // --skin-smoke: spawn one 2-bone rigged voxel bar skinned through the
 // binding-17 bone→slot seed path, with the second joint posed off its bind
 // pose. Off by default so the standard scene stays byte-identical; the visible
@@ -304,6 +469,10 @@ bool g_skinSmoke = false;
 int g_autoProfileFrames = 0; // 0 = disabled
 int g_autoProfileCount = 0;
 std::optional<IRShapeDebug::SdfVoxelScene::MemoryWitness> g_sdfVoxelMemory;
+SdfVoxelMode g_sdfVoxelMode = SdfVoxelMode::OFF;
+IRShapeDebug::SdfVoxelScene::Pose g_sdfVoxelPose = IRShapeDebug::SdfVoxelScene::Pose::REST;
+IRShapeDebug::SdfVoxelScene::Presentation g_sdfVoxelPresentation =
+    IRShapeDebug::SdfVoxelScene::Presentation::GRID;
 float g_initialZoom = 0.0f; // 0 = use engine default
 float g_initialYawRadians = 0.0f;
 float g_initialYaw = 0.0f;
@@ -473,7 +642,6 @@ std::vector<std::array<char, 40>> g_cullValidateShotLabels;
 // including its z>0 body. Add --pivot-origin for the A/B where the z=0
 // screen-center pivot swings it in an arc. Requires --auto-screenshot. Same
 // stable-storage discipline as the buffers above.
-bool g_pivotFocusDemo = false;
 std::vector<IRVideo::AutoScreenshotShot> g_pivotFocusShots;
 std::vector<std::array<char, 40>> g_pivotFocusShotLabels;
 // World center of the --pivot-focus-demo pillar. Off the world origin in x/y AND
@@ -552,7 +720,10 @@ constexpr vec3 kPivotPillarCenter = vec3(8.0f, -8.0f, 10.0f);
 // — `scripts/pivot-verify.py` owns the routing.
 // Requires --auto-screenshot (value = warmup frames per shot); score with
 // scripts/pivot-verify.py. Same stable-storage discipline as the other tables.
-std::string g_pivotVerifyBlock = "off";
+PivotVerifyBlock g_pivotVerifyBlock = PivotVerifyBlock::OFF;
+const char *pivotVerifyBlockName() {
+    return kPivotVerifyBlockNames[static_cast<std::size_t>(g_pivotVerifyBlock)];
+}
 // --pivot-verify-sdf: probe via the SDF solver instead of the voxel pool, so
 // the two render paths' pivot conventions can be compared A/B — a layer that
 // pins while the other orbits means the paths disagree on the rendered-center
@@ -561,15 +732,6 @@ std::string g_pivotVerifyBlock = "off";
 bool g_pivotVerifySdf = false;
 std::vector<IRVideo::AutoScreenshotShot> g_pivotVerifyShots;
 std::vector<std::array<char, 40>> g_pivotVerifyShotLabels;
-// --gui-test: swap the capture table for the headless help-overlay GUI test.
-// Flag-gated so the standing render-verify tables are untouched —
-// the overlay is default-hidden and this is the only run that opens it.
-bool g_guiTest = false;
-// --continuous-zoom-gui-test: swap the capture table for the fractional-zoom
-// picking GUI test (kContinuousZoomGuiShots). Turns the continuous zoom policy
-// on for the run.
-bool g_continuousZoomGuiTest = false;
-enum class RotationPickMode { OFF, GUI, SWEEP, TIE, CUBE };
 RotationPickMode g_rotationPickMode = RotationPickMode::OFF;
 bool g_rotationPickPassed = false;
 // --capture-pose-write-frame: the GUI-test cyclers also capture the frame each
@@ -607,16 +769,8 @@ struct State {
 LateCameraWrite::State g_lateCameraWrite;
 bool lateCameraWritePassed();
 
-// The cull-eviction fixture replaces both the scene and capture table;
-// keep it flag-gated so the standing render references retain their scene.
-bool g_cullEvictTest = false;
-// The DENSE LOD-swap fixture replaces both the scene and capture table; keep it
-// flag-gated so the standing render references retain their scene.
-bool g_lodDenseSwap = false;
-bool g_lodScene = false;
 IRShapeDebug::LodScene g_lodSceneState;
 // --lod-zoom-profile: see lod_zoom_profile_scene.hpp.
-bool g_lodZoomProfile = false;
 IRShapeDebug::LodZoomProfileScene g_lodZoomProfileState;
 
 // --viewport-portrait: a secondary-viewport fixture. One blue voxel cube and
@@ -626,7 +780,6 @@ IRShapeDebug::LodZoomProfileScene g_lodZoomProfileState;
 // must not move. The sun, ambient and albedo are the values
 // scripts/render-detached-lighting-metric.py computes its expected face
 // colours from, so that oracle reads the portrait region directly.
-bool g_viewportPortrait = false;
 constexpr vec3 kPortraitSunDirection = vec3(-0.42f, -0.60f, -0.55f);
 constexpr float kPortraitSunAmbient = 0.30f;
 constexpr Color kPortraitSubjectColor{80, 120, 240, 255};
@@ -647,13 +800,6 @@ constexpr IRVideo::AutoScreenshotShot kViewportLodSwapShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "portrait_lod_swap_z1"},
 };
 
-// --text-size-sample: an empty world under both glyph sets side by side on the
-// GUI canvas — LARGE in the left column, SMALL in the right. Each column is
-// the full character sheet as fontSize-1 free text, then a label, a button, a
-// slider with its readout, a checkbox and an open dropdown in that size.
-bool g_textSizeSample = false;
-bool g_nativeTextSample = false;
-bool g_nativeTextFallback = false;
 // --text-scale: -1 keeps the config's text scale.
 int g_textScale = -1;
 // The native sample's shot at text scale 1 (or unpinned), 2 and 3.
@@ -704,6 +850,10 @@ void queueNativeTextSampleCover(IRRender::RectFillScratch &scratch) {
     );
 }
 ivec2 g_requestedFramebufferSize{0};
+// --text-size-sample: an empty world under both glyph sets side by side on the
+// GUI canvas — LARGE in the left column, SMALL in the right. Each column is
+// the full character sheet as fontSize-1 free text, then a label, a button, a
+// slider with its readout, a checkbox and an open dropdown in that size.
 constexpr IRVideo::AutoScreenshotShot kTextSizeSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "text_size_sample"},
 };
@@ -711,7 +861,6 @@ constexpr IRVideo::AutoScreenshotShot kTextSizeSampleShots[] = {
 // --voxel-text-sample: an empty world under isometric voxel GUI text — each
 // facing, explicit and shaded face colours, two voxel sizes and a centred
 // line.
-bool g_voxelTextSample = false;
 constexpr IRVideo::AutoScreenshotShot kVoxelTextSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "voxel_text_sample"},
 };
@@ -724,7 +873,6 @@ constexpr IRVideo::AutoScreenshotShot kVoxelTextSampleShots[] = {
 // --canvas-image-pan stretches the centre image over the whole canvas and
 // moves its crop every frame, so everything else paints over a moving image.
 // --canvas-image-file draws another image file in place of the probe.
-bool g_canvasImageSample = false;
 bool g_canvasImagePan = false;
 std::string g_canvasImagePath = "data/shape_debug/canvas_image_sample.png";
 constexpr const char *kCanvasImageLayerName = "canvasImageSample";
@@ -736,6 +884,9 @@ constexpr IRVideo::AutoScreenshotShot kCanvasImageSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "canvas_image_sample"},
 };
 
+// --recorder-frame-probe: see recorder_frame_fixture.hpp.
+bool g_recorderFrameProbe = false;
+IRShapeDebug::RecorderFrameFixture g_recorderFrame;
 // --framebuffer-image-sample: images drawn into the main framebuffer, one
 // sample per framebuffer pixel, around a world cube. Top left, a probe of
 // one-pixel detail at one framebuffer pixel per image pixel, through a
@@ -746,10 +897,6 @@ constexpr IRVideo::AutoScreenshotShot kCanvasImageSampleShots[] = {
 // colour probe at the BEHIND depth, so the cube covers it and BEHIND canvas
 // text paints over it. Over the cube's corner, a crop and a tinted copy at the
 // FRONT depth, the later call on top where they meet, under FRONT canvas text.
-bool g_framebufferImageSample = false;
-// --recorder-frame-probe: see recorder_frame_fixture.hpp.
-bool g_recorderFrameProbe = false;
-IRShapeDebug::RecorderFrameFixture g_recorderFrame;
 constexpr const char *kFramebufferImageLayerName = "framebufferImageSample";
 constexpr const char *kFramebufferImageDetailPath = "data/shape_debug/framebuffer_image_sample.png";
 constexpr int kFramebufferImageCubeSize = 40;
@@ -767,7 +914,6 @@ constexpr IRVideo::AutoScreenshotShot kFramebufferImageSampleShots[] = {
 // so each pair has one silhouette although a layer texel is two pixels wide.
 // In the centre, three overlapping turned framebuffer images at the BEHIND
 // depth: the later call on top where they meet, the cube in front of all three.
-bool g_imageRotationSample = false;
 constexpr IRVideo::AutoScreenshotShot kImageRotationSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "image_rotation_sample"},
 };
@@ -839,16 +985,17 @@ constexpr float kPivotVerifyBackgroundProbeZ = 8.0f;
 // spawn and by the analytic focus oracle, so the rendered geometry and the
 // predicted focus cannot drift.
 vec4 pivotVerifyProbeParams() {
-    return g_pivotVerifyBlock == "background-center" ? kPivotVerifyBackgroundProbeParams
-                                                     : kPivotVerifyProbeParams;
+    return g_pivotVerifyBlock == PivotVerifyBlock::BACKGROUND_CENTER
+               ? kPivotVerifyBackgroundProbeParams
+               : kPivotVerifyProbeParams;
 }
 
 // Cells per axis of the probe's voxel grid, centered on pivotVerifyProbeCenter.
 ivec3 pivotVerifyProbeGridSize() {
-    if (g_pivotVerifyBlock == "center-axis") {
+    if (g_pivotVerifyBlock == PivotVerifyBlock::CENTER_AXIS) {
         return kPivotVerifyAxisProbeGridSize;
     }
-    const ivec3 halfExtent = g_pivotVerifyBlock == "background-center"
+    const ivec3 halfExtent = g_pivotVerifyBlock == PivotVerifyBlock::BACKGROUND_CENTER
                                  ? kPivotVerifyBackgroundProbeHalfExtent
                                  : kPivotVerifyProbeHalfExtent;
     return 2 * halfExtent + ivec3(1);
@@ -928,16 +1075,16 @@ float pivotVerifyBaseYaw() {
 
 // World center of the --pivot-verify probe cylinder for the active block.
 vec3 pivotVerifyProbeCenter() {
-    if (g_pivotVerifyBlock == "center-column") {
+    if (g_pivotVerifyBlock == PivotVerifyBlock::CENTER_COLUMN) {
         // On the pinned vertical column (anchor xy), shifted to z > 0.
         return vec3(kPivotVerifyDefaultAnchor.x, kPivotVerifyDefaultAnchor.y, kPivotVerifyProbeZ);
     }
-    if (g_pivotVerifyBlock == "center-depth") {
+    if (g_pivotVerifyBlock == PivotVerifyBlock::CENTER_DEPTH) {
         // On the viewport-center iso RAY at z = kPivotVerifyProbeZ: same screen
         // position as the anchor, off the pinned column by (z, z) in xy.
         return kPivotVerifyDefaultAnchor + vec3(kPivotVerifyProbeZ);
     }
-    if (g_pivotVerifyBlock == "acquire-continuity") {
+    if (g_pivotVerifyBlock == PivotVerifyBlock::ACQUIRE_CONTINUITY) {
         // center-depth's probe, on the viewport-center ray of the BASE yaw —
         // the ray through the anchor along R_z(+yaw)·(1,1,1) — snapped to the
         // lattice. `isoPixelToPos3DYawed(0, 3z, yaw)` is exactly
@@ -949,7 +1096,7 @@ vec3 pivotVerifyProbeCenter() {
         );
         return kPivotVerifyDefaultAnchor + vec3(IRMath::roundVec3HalfUp(alongRay));
     }
-    if (g_pivotVerifyBlock == "background-center") {
+    if (g_pivotVerifyBlock == PivotVerifyBlock::BACKGROUND_CENTER) {
         // On the pinned column, lifted clear of the viewport-center ray so the
         // center pixel reads background (see kPivotVerifyBackgroundProbeZ).
         return vec3(
@@ -962,7 +1109,7 @@ vec3 pivotVerifyProbeCenter() {
     // puts the near cap — not the mid-height — at the step.
     const float axisProbeZ =
         kPivotVerifyAxisProbeStep + static_cast<float>(kPivotVerifyProbeHalfExtent.z);
-    if (g_pivotVerifyBlock == "center-axis") {
+    if (g_pivotVerifyBlock == PivotVerifyBlock::CENTER_AXIS) {
         // Axis through the point where the yaw-0 viewport-center ray ENTERS the
         // near cap — the visible surface the default pivot acquires — so every
         // rotation about it maps the column onto itself. The ray runs along
@@ -976,7 +1123,7 @@ vec3 pivotVerifyProbeCenter() {
             axisProbeZ
         );
     }
-    if (g_pivotVerifyBlock == "cursor-latch") {
+    if (g_pivotVerifyBlock == PivotVerifyBlock::CURSOR_LATCH) {
         // Axis ON the viewport-center ray, through the center of the near-cap
         // voxel the ray enters: castVoxelRay names that voxel, and its center
         // is the probe's own axis point.
@@ -995,9 +1142,11 @@ vec3 pivotVerifyProbeCenter() {
 // than an explicit setRotationPivotFocus. These are the blocks the
 // pinned-point oracle applies to.
 bool pivotVerifyIsDefaultBlock() {
-    return g_pivotVerifyBlock == "center-column" || g_pivotVerifyBlock == "center-depth" ||
-           g_pivotVerifyBlock == "background-center" || g_pivotVerifyBlock == "center-axis" ||
-           g_pivotVerifyBlock == "acquire-continuity";
+    return g_pivotVerifyBlock == PivotVerifyBlock::CENTER_COLUMN ||
+           g_pivotVerifyBlock == PivotVerifyBlock::CENTER_DEPTH ||
+           g_pivotVerifyBlock == PivotVerifyBlock::BACKGROUND_CENTER ||
+           g_pivotVerifyBlock == PivotVerifyBlock::CENTER_AXIS ||
+           g_pivotVerifyBlock == PivotVerifyBlock::ACQUIRE_CONTINUITY;
 }
 
 // World offset from the probe center of the cell at grid index @p index —
@@ -1246,7 +1395,7 @@ bool g_cursorPivotIndicator = false;
 IREntity::EntityId g_cursorLatchIndicator = IREntity::kNullEntity;
 
 void logPivotCompositeDepth(int shotIndex) {
-    if (g_pivotVerifyBlock != "center-axis") {
+    if (g_pivotVerifyBlock != PivotVerifyBlock::CENTER_AXIS) {
         return;
     }
     const IRRender::CompositeDepthSample sample =
@@ -1255,7 +1404,7 @@ void logPivotCompositeDepth(int shotIndex) {
     IR_LOG_INFO(
         "[pivot-composite-depth] block={} shot={} yaw={} subject={} valid={} tier={} "
         "raw_iso={} eff_sub={}",
-        g_pivotVerifyBlock,
+        pivotVerifyBlockName(),
         shotIndex,
         IRPrefab::Camera::getYaw(),
         g_pivotVerifySdf ? "sdf" : "voxel",
@@ -1267,7 +1416,7 @@ void logPivotCompositeDepth(int shotIndex) {
 }
 
 void logPivotFocusAssert(int shotIndex) {
-    const bool cursorLatch = g_pivotVerifyBlock == "cursor-latch";
+    const bool cursorLatch = g_pivotVerifyBlock == PivotVerifyBlock::CURSOR_LATCH;
     if (!pivotVerifyIsDefaultBlock() && !cursorLatch) {
         return;
     }
@@ -1295,7 +1444,7 @@ void logPivotFocusAssert(int shotIndex) {
             "[pivot-focus-assert] block={} shot={} yaw={} gesture=0 latch_moves=0 "
             "derived=({},{},{}) target=({},{},{}) world_delta={} tolerance={} view_held={} "
             "result={}",
-            g_pivotVerifyBlock,
+            pivotVerifyBlockName(),
             shotIndex,
             yaw,
             g_cursorLatchFocus.x,
@@ -1394,7 +1543,7 @@ void logPivotFocusAssert(int shotIndex) {
         "[pivot-focus-assert] block={} shot={} yaw={} gesture={} latch_moves={} "
         "derived=({},{},{}) target=({},{},{}) source={} cell=({},{},{}) footprint_cells={} "
         "neighbour_cell={} skip={} world_delta={} tolerance={} view_held={} result={}",
-        g_pivotVerifyBlock,
+        pivotVerifyBlockName(),
         shotIndex,
         yaw,
         gesture ? 1 : 0,
@@ -1548,15 +1697,6 @@ std::vector<std::array<char, 40>> g_yawSweepShotLabels;
 // zoom is applied, so --zoom and every shot's zoom land unsnapped.
 bool g_zoomContinuous = false;
 
-// --zoom-calibration: replace the fixture scene with one unlit cube whose
-// vertical silhouette edges sit a whole number of iso cells from the view
-// centre at kZoomCalibrationCamera. Flat albedo on an empty background, so a
-// metric reads the silhouette by exact colour, and far enough off-centre that
-// a zoom moves its near edge several tenths of a framebuffer pixel per 0.005
-// of zoom. Implied by --zoom-sweep; given on its own it lets --pan-sweep
-// capture the same subject.
-bool g_zoomCalibration = false;
-
 // --gather-filter-fixture: with the zoom calibration, replace its cube with the
 // unlit gather-filter fixture (initGatherFilterFixture) that
 // `render-continuous-zoom-metric.py filter` grades. Every owner's palette
@@ -1577,7 +1717,6 @@ std::string g_shapeSampleProbeOutput;
 // requests snap, which is the sweep's own negative control. Combined with
 // --pan-sweep the camera also pans half a cell across the sweep. Requires
 // --auto-screenshot.
-bool g_zoomSweep = false;
 float g_zoomSweepFrom = 0.0f;
 float g_zoomSweepTo = 0.0f;
 int g_zoomSweepCount = 0;
@@ -1657,7 +1796,7 @@ void logZoomCalibrationState(int shotIndex) {
 }
 
 void onShapeDebugCaptureFrame(int shotIndex) {
-    if (g_zoomCalibration)
+    if (zoomCalibrationScene())
         logZoomCalibrationState(shotIndex);
     if (g_shapeSampleProbe && !g_shapeSampleProbeAttempted) {
         g_shapeSampleProbeAttempted = true;
@@ -1742,20 +1881,20 @@ void registerCliArgs() {
     args.enumValue(
         "--sdf-voxel-scene",
         "Matched lit primitives using direct SDF or baked ordinary voxel assets",
-        {"off", "direct", "baked"},
+        kSdfVoxelModeNames,
         "off"
     );
     args.flag("--sdf-voxel-blockers", "Add external voxel casters to --sdf-voxel-scene");
     args.enumValue(
         "--sdf-voxel-pose",
         "SDF/voxel subjects at rest or at equivalent rotated root/parented poses",
-        {"rest", "root", "parented"},
+        kSdfVoxelPoseNames,
         "rest"
     );
     args.enumValue(
         "--sdf-voxel-presentation",
         "Baked occupancy presentation: shared GRID, rigid source faces, or detached revoxelization",
-        {"grid", "detached", "revoxelized"},
+        kSdfVoxelPresentationNames,
         "grid"
     );
     args.integer("--sdf-voxel-density", "Authored bake samples per world cell (1 or 2)", 1);
@@ -1821,15 +1960,7 @@ void registerCliArgs() {
         "Rotation-pivot invariance sweep block "
         "(off|focus-ctr|focus-off|center-column|center-depth|background-center|center-axis"
         "|cursor-latch|acquire-continuity)",
-        {"off",
-         "focus-ctr",
-         "focus-off",
-         "center-column",
-         "center-depth",
-         "background-center",
-         "center-axis",
-         "cursor-latch",
-         "acquire-continuity"},
+        kPivotVerifyBlockNames,
         "off"
     );
     args.flag(
@@ -1873,7 +2004,7 @@ void registerCliArgs() {
     args.enumValue(
         "--rotation-pick-test",
         "Rotating hover validation",
-        {"off", "gui", "sweep", "tie", "cube"},
+        kRotationPickModeNames,
         "off"
     );
     args.flag(
@@ -2022,10 +2153,46 @@ void registerCliArgs() {
     );
 }
 
+bool sceneSelectorGiven(const IRArgs::Parser &args, const SceneSelector &selector) {
+    switch (selector.kind_) {
+    case SelectorKind::FLAG:
+        return args.getFlag(selector.flag_);
+    case SelectorKind::VALUE:
+        return args.wasProvided(selector.flag_);
+    case SelectorKind::ENUM_NOT_OFF:
+        return args.getEnum(selector.flag_) != "off";
+    }
+    return false;
+}
+
+// Every given selector is counted, including one another selector's scene
+// already builds, so a conflict is reported rather than resolved by order.
+bool resolveScene(const IRArgs::Parser &args) {
+    std::string given;
+    int count = 0;
+    for (const SceneSelector &selector : kSceneSelectors) {
+        if (!sceneSelectorGiven(args, selector)) {
+            continue;
+        }
+        g_scene = selector.scene_;
+        given += count == 0 ? "" : ", ";
+        given += selector.flag_;
+        ++count;
+    }
+    if (count > 1) {
+        IR_LOG_ERROR("more than one scene flag: {}; pass at most one", given);
+        return false;
+    }
+    return true;
+}
+
 // Absent value flags preserve the demo defaults. This runs before World
 // construction so invalid combinations cannot leave a partially initialized engine.
-void readCliArgs() {
+bool readCliArgs() {
     const IRArgs::Parser &args = IREngine::args();
+    if (!resolveScene(args)) {
+        return false;
+    }
 
     g_shapeSampleProbe = args.wasProvided("--shape-sample-probe");
     if (g_shapeSampleProbe) {
@@ -2046,11 +2213,7 @@ void readCliArgs() {
     g_depthColor = args.getFlag("--depth-color");
     g_checkerboard = args.getFlag("--checkerboard");
     g_occlusionCull = args.getFlag("--occlusion-cull");
-    g_gpuVoxelSmoke = args.getFlag("--gpu-voxel-smoke");
-    g_pivotFocusDemo = args.getFlag("--pivot-focus-demo");
     g_skinSmoke = args.getFlag("--skin-smoke");
-    g_voxelEntityCube = args.getFlag("--voxel-entity-cube");
-    g_movingCaster = args.getFlag("--moving-caster");
     g_glitchMode = IRShapeDebug::GlitchFixture::info(args.getEnum("--glitch-test")).mode_;
     g_postEffectsMode =
         IRShapeDebug::PostEffectsFixture::info(args.getEnum("--post-effects-test")).mode_;
@@ -2064,24 +2227,11 @@ void readCliArgs() {
     g_yawSweep = args.getFlag("--yaw-sweep");
     g_yawSweepLo = args.getFloat("--yaw-sweep-lo");
     g_yawSweepHi = args.getFloat("--yaw-sweep-hi");
-    g_pivotVerifyBlock = args.getEnum("--pivot-verify");
+    g_pivotVerifyBlock =
+        enumFromArg<PivotVerifyBlock>(kPivotVerifyBlockNames, args.getEnum("--pivot-verify"));
     g_pivotVerifySdf = args.getFlag("--pivot-verify-sdf");
-    g_guiTest = args.getFlag("--gui-test");
-    g_cullEvictTest = args.getFlag("--cull-evict-test");
-    g_lodDenseSwap = args.getFlag("--lod-dense-swap");
-    g_lodScene = args.getFlag("--lod-scene");
-    g_lodZoomProfile = args.getFlag("--lod-zoom-profile");
-    g_viewportPortrait = args.getFlag("--viewport-portrait");
-    g_textSizeSample = args.getFlag("--text-size-sample");
-    g_nativeTextSample = args.getFlag("--native-text-sample");
-    g_nativeTextFallback = args.getFlag("--native-text-fallback");
     g_textScale = args.getInt("--text-scale");
-    g_voxelTextSample = args.getFlag("--voxel-text-sample");
-    g_canvasImageSample = args.getFlag("--canvas-image-sample");
     g_canvasImagePan = args.getFlag("--canvas-image-pan");
-    g_imageRotationSample = args.getFlag("--image-rotation-sample");
-    // The rotation sample draws into the framebuffer image scene.
-    g_framebufferImageSample = g_imageRotationSample || args.getFlag("--framebuffer-image-sample");
     g_recorderFrameProbe = args.getFlag("--recorder-frame-probe");
     if (args.wasProvided("--canvas-image-file")) {
         g_canvasImagePath = args.getString("--canvas-image-file");
@@ -2093,30 +2243,31 @@ void readCliArgs() {
             g_requestedFramebufferSize = ivec2(size[0], size[1]);
         }
     }
-    g_viewportLodSwap = g_viewportPortrait && args.getFlag("--viewport-lod-swap");
+    g_viewportLodSwap = g_scene == Scene::VIEWPORT_PORTRAIT && args.getFlag("--viewport-lod-swap");
     g_cursorPivotIndicator = args.getFlag("--cursor-pivot-indicator");
-    g_continuousZoomGuiTest = args.getFlag("--continuous-zoom-gui-test");
     g_capturePoseWriteFrame = args.getFlag("--capture-pose-write-frame");
     g_lateCameraWriteTest = args.getFlag("--late-camera-write-test");
-    const auto rotationPickMode = args.getEnum("--rotation-pick-test");
-    if (rotationPickMode == "gui")
-        g_rotationPickMode = RotationPickMode::GUI;
-    if (rotationPickMode == "sweep")
-        g_rotationPickMode = RotationPickMode::SWEEP;
-    if (rotationPickMode == "tie")
-        g_rotationPickMode = RotationPickMode::TIE;
-    if (rotationPickMode == "cube")
-        g_rotationPickMode = RotationPickMode::CUBE;
-    g_zoomContinuous = args.getFlag("--zoom-continuous") || g_continuousZoomGuiTest;
+    g_rotationPickMode =
+        enumFromArg<RotationPickMode>(kRotationPickModeNames, args.getEnum("--rotation-pick-test"));
+    g_sdfVoxelMode =
+        enumFromArg<SdfVoxelMode>(kSdfVoxelModeNames, args.getEnum("--sdf-voxel-scene"));
+    g_sdfVoxelPose = enumFromArg<IRShapeDebug::SdfVoxelScene::Pose>(
+        kSdfVoxelPoseNames,
+        args.getEnum("--sdf-voxel-pose")
+    );
+    g_sdfVoxelPresentation = enumFromArg<IRShapeDebug::SdfVoxelScene::Presentation>(
+        kSdfVoxelPresentationNames,
+        args.getEnum("--sdf-voxel-presentation")
+    );
+    g_zoomContinuous =
+        args.getFlag("--zoom-continuous") || g_scene == Scene::CONTINUOUS_ZOOM_GUI_TEST;
     if (args.wasProvided("--zoom-sweep")) {
         const std::vector<float> &sweep = args.getFloats("--zoom-sweep");
-        g_zoomSweep = true;
         g_zoomSweepFrom = sweep[0];
         g_zoomSweepTo = sweep[1];
         g_zoomSweepCount = IRMath::max(2, static_cast<int>(sweep[2]));
     }
-    g_zoomCalibration = g_zoomSweep || args.getFlag("--zoom-calibration");
-    g_gatherFilterFixture = g_zoomCalibration && args.getFlag("--gather-filter-fixture");
+    g_gatherFilterFixture = zoomCalibrationScene() && args.getFlag("--gather-filter-fixture");
 
     if (args.wasProvided("--zoom")) {
         const float zoom = args.getFloat("--zoom");
@@ -2154,6 +2305,7 @@ void readCliArgs() {
         g_spinShapeType = args.getString("--spin-shape");
     }
     g_spinShapeVoxel = args.getFlag("--spin-shape-voxel");
+    return true;
 }
 
 bool resizeWindowForFramebuffer(ivec2 requestedSize) {
@@ -2224,7 +2376,9 @@ void registerDemoSettings();
 int main(int argc, char **argv) {
     registerCliArgs();
     IREngine::args().parse(argc, argv);
-    readCliArgs();
+    if (!readCliArgs()) {
+        return 2;
+    }
     if (IREngine::args().wasProvided("--glitch-subject-yaw") &&
         IREngine::args().wasProvided("--yaw")) {
         IR_LOG_ERROR("--glitch-subject-yaw cannot be combined with --yaw");
@@ -2254,24 +2408,22 @@ int main(int argc, char **argv) {
         IR_LOG_ERROR("--framebuffer-size requires two positive integer dimensions");
         return 2;
     }
-    const bool sdfVoxelScene = IREngine::args().getEnum("--sdf-voxel-scene") != "off";
+    // Scene parameters are validated against the resolved scene; the selector
+    // count already rejected every second scene.
+    const bool sdfVoxelScene = g_scene == Scene::SDF_VOXEL;
     const int sdfVoxelDensity = IREngine::args().getInt("--sdf-voxel-density");
     const int sdfVoxelCopies = IREngine::args().getInt("--sdf-voxel-copies");
     if (((IREngine::args().getFlag("--sdf-voxel-blockers") ||
-          IREngine::args().getEnum("--sdf-voxel-pose") != "rest" ||
-          IREngine::args().getEnum("--sdf-voxel-presentation") != "grid" || sdfVoxelDensity != 1 ||
-          sdfVoxelCopies != 1 || IREngine::args().getFlag("--sdf-voxel-overlap") ||
+          g_sdfVoxelPose != IRShapeDebug::SdfVoxelScene::Pose::REST ||
+          g_sdfVoxelPresentation != IRShapeDebug::SdfVoxelScene::Presentation::GRID ||
+          sdfVoxelDensity != 1 || sdfVoxelCopies != 1 ||
+          IREngine::args().getFlag("--sdf-voxel-overlap") ||
           IREngine::args().getFlag("--sdf-voxel-motion")) &&
          !sdfVoxelScene) ||
         (sdfVoxelScene &&
-         (g_lodScene || g_guiTest || g_continuousZoomGuiTest || g_cullValidate ||
-          g_pivotFocusDemo || g_pivotVerifyBlock != "off" || g_zoomSweep || g_panSweep ||
-          g_yawSweep || g_voxelEntityCube || g_movingCaster || g_lodDenseSwap ||
-          g_viewportPortrait || g_zoomCalibration || g_cullEvictTest || g_shapeSampleProbe ||
-          !g_loadPrefabPath.empty() || !g_loadVxsPath.empty() || !g_spinShapeType.empty() ||
-          g_depthColor || g_checkerboard || g_gpuVoxelSmoke || g_skinSmoke ||
-          (g_autoWarmupFrames > 0 && g_spinYawDegPerSec > 0.0f) ||
-          IREngine::args().getFlag("--ao-contact-probe")))) {
+         (g_cullValidate || g_panSweep || g_yawSweep || g_shapeSampleProbe ||
+          !g_loadVxsPath.empty() || !g_spinShapeType.empty() || g_depthColor || g_checkerboard ||
+          g_skinSmoke || (g_autoWarmupFrames > 0 && g_spinYawDegPerSec > 0.0f)))) {
         IR_LOG_ERROR(
             "--sdf-voxel-scene requires an isolated scene; blockers/pose require that scene"
         );
@@ -2284,8 +2436,9 @@ int main(int argc, char **argv) {
         );
         return 2;
     }
-    if (IREngine::args().getEnum("--sdf-voxel-scene") == "direct" &&
-        (IREngine::args().getEnum("--sdf-voxel-presentation") != "grid" || sdfVoxelDensity != 1)) {
+    if (g_sdfVoxelMode == SdfVoxelMode::DIRECT &&
+        (g_sdfVoxelPresentation != IRShapeDebug::SdfVoxelScene::Presentation::GRID ||
+         sdfVoxelDensity != 1)) {
         IR_LOG_ERROR(
             "Detached presentation and authored density are occupancy-only controls; use "
             "--sdf-voxel-scene baked"
@@ -2295,20 +2448,14 @@ int main(int argc, char **argv) {
     if (sdfVoxelScene) {
         g_pivotOrigin = true;
     }
-    if (g_lodScene &&
-        (g_guiTest || g_continuousZoomGuiTest || g_cullValidate || g_spinYawDegPerSec > 0.0f ||
-         g_pivotFocusDemo || g_pivotVerifyBlock != "off" || g_zoomSweep || g_panSweep ||
-         g_yawSweep || g_voxelEntityCube || g_movingCaster || g_lodDenseSwap ||
-         g_viewportPortrait || g_zoomCalibration || g_cullEvictTest || g_shapeSampleProbe ||
-         !g_loadPrefabPath.empty() || !g_loadVxsPath.empty() || !g_spinShapeType.empty() ||
-         IREngine::args().getFlag("--ao-contact-probe"))) {
+    if (g_scene == Scene::LOD_SCENE &&
+        (g_cullValidate || g_spinYawDegPerSec > 0.0f || g_panSweep || g_yawSweep ||
+         g_shapeSampleProbe || !g_loadVxsPath.empty() || !g_spinShapeType.empty())) {
         IR_LOG_ERROR("--lod-scene cannot be combined with another scene or capture override");
         return 2;
     }
-    if (g_lodZoomProfile &&
-        (g_lodScene || g_lodDenseSwap || g_viewportPortrait || g_guiTest || g_zoomSweep ||
-         g_panSweep || g_yawSweep || g_zoomCalibration || g_canvasImageSample ||
-         g_framebufferImageSample || !g_loadPrefabPath.empty() || g_autoWarmupFrames <= 0)) {
+    if (g_scene == Scene::LOD_ZOOM_PROFILE &&
+        (g_panSweep || g_yawSweep || g_autoWarmupFrames <= 0)) {
         IR_LOG_ERROR(
             "--lod-zoom-profile needs --auto-screenshot and cannot be combined with another "
             "scene or capture override"
@@ -2327,10 +2474,7 @@ int main(int argc, char **argv) {
             IR_LOG_ERROR("--spin-shape-floor requires --spin-shape");
             return 2;
         }
-        if (g_viewportPortrait || IREngine::args().getFlag("--ao-contact-probe") ||
-            g_voxelEntityCube || g_cullEvictTest || g_lodDenseSwap || g_lodScene ||
-            !g_loadPrefabPath.empty() || g_pivotVerifyBlock != "off" || g_pivotFocusDemo ||
-            g_zoomCalibration) {
+        if (!spinShapeScene()) {
             IR_LOG_ERROR("--spin-shape-floor cannot be combined with another scene override");
             return 2;
         }
@@ -2339,10 +2483,10 @@ int main(int argc, char **argv) {
     IREngine::registerLuaBindings([](IRScript::LuaScript &lua) {
         lua.bindLuaSettings();
         g_settingsLua = &lua;
-        if (g_guiTest) {
+        if (g_scene == Scene::GUI_TEST) {
             bindEventCursorPickProbe(lua);
         }
-        if (IREngine::args().wasProvided("--load-prefab") || g_lodScene) {
+        if (g_scene == Scene::LOAD_PREFAB || g_scene == Scene::LOD_SCENE) {
             lua.bindLuaDrivenEcs();
             // The engine components a manifest's `components` may name.
             lua.registerTypeFromTraits<IRComponents::C_AutoSpin>();
@@ -3059,7 +3203,7 @@ void initHoverParityFixture() {
         kHoverParityStackedVoxelWorld + kHoverParityNeighbourOffset,
         kHoverParityNeighbourColor
     );
-    if (g_guiTest) {
+    if (g_scene == Scene::GUI_TEST) {
         // The empty background can draw before scatter. Its own hover highlight would
         // write zero depth and reject the voxel before the SDF gather gets to cover it.
         C_TrixelCanvasRenderBehavior backgroundBehavior{};
@@ -5344,6 +5488,606 @@ void onContinuousZoomGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
     );
 }
 
+// Scenes whose shot table is itself a camera sweep, which --pan-sweep and
+// --yaw-sweep do not replace; a zoom sweep folds --pan-sweep in.
+bool sceneSweepsCamera() {
+    return g_scene == Scene::PIVOT_FOCUS_DEMO || g_scene == Scene::PIVOT_VERIFY ||
+           g_scene == Scene::ZOOM_SWEEP;
+}
+
+// Whether a capturing glitch, post-effects, or glitch-subject fixture replaces
+// this scene's shot table. The camera-sweep, SDF, entity-cube, AO and
+// moving-caster tables keep precedence over the fixtures.
+constexpr bool captureFixtureOutranksScene(Scene scene) {
+    switch (scene) {
+    case Scene::PIVOT_FOCUS_DEMO:
+    case Scene::PIVOT_VERIFY:
+    case Scene::ZOOM_SWEEP:
+    case Scene::SDF_VOXEL:
+    case Scene::VOXEL_ENTITY_CUBE:
+    case Scene::AO_CONTACT_PROBE:
+    case Scene::MOVING_CASTER:
+        return false;
+    case Scene::DEFAULT:
+    case Scene::ROTATION_PICK:
+    case Scene::ZOOM_CALIBRATION:
+    case Scene::GPU_VOXEL_SMOKE:
+    case Scene::CULL_EVICT_TEST:
+    case Scene::GUI_TEST:
+    case Scene::CONTINUOUS_ZOOM_GUI_TEST:
+    case Scene::LOD_SCENE:
+    case Scene::LOD_ZOOM_PROFILE:
+    case Scene::LOD_DENSE_SWAP:
+    case Scene::VIEWPORT_PORTRAIT:
+    case Scene::NATIVE_TEXT_FALLBACK:
+    case Scene::NATIVE_TEXT_SAMPLE:
+    case Scene::TEXT_SIZE_SAMPLE:
+    case Scene::VOXEL_TEXT_SAMPLE:
+    case Scene::CANVAS_IMAGE_SAMPLE:
+    case Scene::IMAGE_ROTATION_SAMPLE:
+    case Scene::FRAMEBUFFER_IMAGE_SAMPLE:
+    case Scene::LOAD_PREFAB:
+        return true;
+    }
+    return false;
+}
+
+// Points cfg at the active capturing fixture's shots; false when no fixture
+// captures.
+bool setCaptureFixtureShots(IRVideo::AutoScreenshotConfig &cfg) {
+    if (IRShapeDebug::GlitchFixture::shot(g_glitchMode) != nullptr &&
+        g_glitchMode != IRShapeDebug::GlitchFixture::Mode::NONE &&
+        g_glitchMode != IRShapeDebug::GlitchFixture::Mode::STANDARD_OFF) {
+        cfg.shots_ = IRShapeDebug::GlitchFixture::shot(g_glitchMode);
+        cfg.numShots_ = 1;
+        cfg.onCaptureFrame_ = [](int) { IRShapeDebug::GlitchFixture::logProbe("capture", true); };
+        return true;
+    }
+    if (IRShapeDebug::PostEffectsFixture::captures(g_postEffectsMode)) {
+        cfg.shots_ = IRShapeDebug::PostEffectsFixture::shot(g_postEffectsMode);
+        cfg.numShots_ = 1;
+        cfg.onCaptureFrame_ = [](int) {
+            IRShapeDebug::PostEffectsFixture::logProbe("capture", g_postEffectsMode, true);
+        };
+        return true;
+    }
+    if (g_glitchSubject.captures()) {
+        cfg.shots_ = g_glitchSubject.shots(cfg.numShots_);
+        if (cfg.numShots_ == 1) {
+            cfg.settleFrames_ = IRShapeDebug::GlitchSubjectFixture::kSettleFrames;
+        }
+        cfg.onCaptureFrame_ = [](int shotIndex) { g_glitchSubject.logCapture(shotIndex); };
+        return true;
+    }
+    return false;
+}
+
+// The plain shot cycler, or the GUI-test cycler for --pivot-verify cursor-latch:
+// a camera sweep when one is requested, else the resolved scene's shot table.
+void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
+    IRVideo::AutoScreenshotConfig cfg{};
+    cfg.warmupFrames_ = g_autoWarmupFrames;
+    cfg.settleFrames_ = 3;
+    if (zoomCalibrationScene() || g_shapeSampleProbe) {
+        cfg.onCaptureFrame_ = &onShapeDebugCaptureFrame;
+    }
+    // Set by the one block that needs scripted cursor input + a per-frame
+    // hook (--pivot-verify cursor-latch); every other sweep stays on the
+    // plain auto-screenshot cycler.
+    bool useGuiTestCycler = false;
+    if (g_cullValidate) {
+        // Frozen-cull free-fly validation harness. Two phases over
+        // the SAME pose list: (1) live cull, (2) cull frozen at a wide
+        // reference. A wide freeze reference (zoom 1 at origin) has an iso
+        // cull viewport that is a superset of every sweep pose, so a frozen
+        // frame is the "cull-effectively-disabled" ground truth — every
+        // voxel geometrically on-screen at that pose is drawn. Pairwise-
+        // diffing the on-screen region of cv_live_NNN against cv_frozen_NNN
+        // proves the live cull never drops on-screen content. Capture order
+        // makes screenshot_i (live i) pair with screenshot_(i + n + 1)
+        // (frozen i); the freeze-ref shot sits between the two phases.
+        const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
+        constexpr int kYawSteps = 8;
+        const vec2 kPanOffsets[] = {vec2(12, 0), vec2(-12, 0), vec2(0, 12), vec2(0, -12)};
+        constexpr int kNumPans = sizeof(kPanOffsets) / sizeof(kPanOffsets[0]);
+        const int posesPerPhase = kYawSteps + kNumPans;
+        // live poses + freeze-ref + frozen poses + unfreeze
+        const int totalShots = posesPerPhase * 2 + 2;
+        g_cullValidateShotLabels.reserve(totalShots);
+        g_cullValidateShots.reserve(totalShots);
+
+        const auto emitShot = [&](float zoom,
+                                  vec2 cam,
+                                  float yaw,
+                                  const char *fmt,
+                                  int idx,
+                                  IRVideo::CullAction action) {
+            auto &label = g_cullValidateShotLabels.emplace_back();
+            std::snprintf(label.data(), label.size(), fmt, idx);
+            IRVideo::AutoScreenshotShot shot{};
+            shot.zoom_ = zoom;
+            shot.cameraIso_ = cam;
+            const vec3 onDepth0 = IRMath::isoPixelToPos3D(-cam, 0.0f);
+            shot.pivotFocusWorld_ = IRMath::isoDepthShift(onDepth0, -onDepth0.z);
+            shot.hasPivotFocus_ = true;
+            shot.yawRadians_ = yaw;
+            shot.label_ = label.data();
+            shot.cullAction_ = action;
+            g_cullValidateShots.push_back(shot);
+        };
+
+        // The pose list: a full yaw rotation at the focus, then a pan sweep
+        // at a non-cardinal yaw (residual != 0 → per-axis composite active)
+        // so camera *movement* under rotation is exercised, not just
+        // rotation in place.
+        const auto emitPhase = [&](const char *fmt) {
+            for (int i = 0; i < kYawSteps; ++i) {
+                const float yaw =
+                    (static_cast<float>(i) / static_cast<float>(kYawSteps)) * IRMath::kTwoPi;
+                emitShot(sweepZoom, vec2(0, 0), yaw, fmt, i, IRVideo::CullAction::NONE);
+            }
+            for (int i = 0; i < kNumPans; ++i) {
+                emitShot(
+                    sweepZoom,
+                    kPanOffsets[i],
+                    IRMath::kQuarterPi,
+                    fmt,
+                    kYawSteps + i,
+                    IRVideo::CullAction::NONE
+                );
+            }
+        };
+
+        emitPhase("cv_live_%03d");
+        // Freeze the cull at the wide reference between the two phases.
+        emitShot(1.0f, vec2(0, 0), 0.0f, "cv_freeze_ref_%03d", 0, IRVideo::CullAction::FREEZE);
+        emitPhase("cv_frozen_%03d");
+        // Release the freeze so the harness leaves global state clean.
+        emitShot(sweepZoom, vec2(0, 0), 0.0f, "cv_unfreeze_%03d", 0, IRVideo::CullAction::UNFREEZE);
+
+        cfg.shots_ = g_cullValidateShots.data();
+        cfg.numShots_ = static_cast<int>(g_cullValidateShots.size());
+        cfg.onCaptureFrame_ = &logCullValidateState;
+        IR_LOG_INFO(
+            "Cull-validate sweep: {} poses/phase, {} total shots (live + frozen) at zoom={}",
+            posesPerPhase,
+            cfg.numShots_,
+            sweepZoom
+        );
+    } else if (g_spinYawDegPerSec > 0.0f) {
+        // Sweep one full rotation at camera=(0,0). Default zoom=4 matches
+        // the rotation-coverage shots for scene-scale smoothness;
+        // pass --zoom to sweep at high zoom (e.g. 16), where rotation-only
+        // parity glitches (black faces, checkerboard) are
+        // visible at full pixel scale. The regression set baselines both.
+        const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
+        const int n = IRMath::max(2, g_spinYawShotCount);
+        // In --spin-shape mode the single shape is screen-centred under
+        // yaw-about-origin, so attach a centred ROI crop sized to half the
+        // shorter framebuffer edge: the jitter sweep then scores small
+        // per-frame PNGs instead of the full retina framebuffer.
+        const bool useSpinShapeCrop = !g_spinShapeType.empty();
+        if (useSpinShapeCrop) {
+            ivec2 fb{0, 0};
+            IRWindow::getFramebufferSize(fb);
+            const int side = IRMath::max(64, IRMath::min(fb.x, fb.y) / 2);
+            g_spinShapeCrop = {(fb.x - side) / 2, (fb.y - side) / 2, side, side, "center"};
+        }
+        emitSweepShots(
+            g_spinYawShots,
+            g_spinYawShotLabels,
+            n,
+            [n](auto &label, int i) {
+                std::snprintf(label.data(), label.size(), "spin_yaw_%03d_of_%03d", i, n);
+            },
+            [&](int i) {
+                const float yaw = (static_cast<float>(i) / static_cast<float>(n)) * IRMath::kTwoPi;
+                IRVideo::AutoScreenshotShot shot{sweepZoom, vec2(0, 0), yaw};
+                if (useSpinShapeCrop) {
+                    shot.crops_ = &g_spinShapeCrop;
+                    shot.numCrops_ = 1;
+                }
+                return shot;
+            }
+        );
+        cfg.shots_ = g_spinYawShots.data();
+        cfg.numShots_ = static_cast<int>(g_spinYawShots.size());
+        if (IREngine::args().getFlag("--spin-shape-floor")) {
+            cfg.onCaptureFrame_ = [](int shotIndex) {
+                const vec2 step = IRRender::getTriangleStepSizeScreen();
+                const ivec2 viewport = IRRender::getViewport();
+                const vec2 camera = IRRender::getEffectiveCameraIso();
+                IR_LOG_INFO(
+                    "SHADOW-FOOTPRINT shot={} subdivisions={} step={},{} viewport={},{} "
+                    "camera={},{}",
+                    shotIndex,
+                    IRRender::getVoxelRenderEffectiveSubdivisions(),
+                    step.x,
+                    step.y,
+                    viewport.x,
+                    viewport.y,
+                    camera.x,
+                    camera.y
+                );
+            };
+        }
+        IR_LOG_INFO(
+            "Spin-yaw sweep: {} shots across one rotation at zoom={}",
+            cfg.numShots_,
+            sweepZoom
+        );
+    } else if (g_panSweep && !sceneSweepsCamera()) {
+        // Fine pan sweep at a FIXED yaw (jitter diagnosis). Steps the
+        // camera iso across 2 trixels in X so the integer game-px part of the
+        // anti-vibration decomposition ticks twice; a correct pipeline
+        // translates the scene smoothly, a broken one oscillates +/-1px at
+        // each tick. yaw defaults to 45 deg (per-axis composite active).
+        const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
+        const float sweepYaw = g_initialYawSet ? g_initialYaw : IRMath::kQuarterPi;
+        const int n = IRMath::max(2, g_autoWarmupFrames > 0 ? g_spinYawShotCount : 24);
+        const vec2 base = vec2(16.0f, 16.0f);
+        emitSweepShots(
+            g_panSweepShots,
+            g_panSweepShotLabels,
+            n,
+            [n](auto &label, int i) {
+                std::snprintf(label.data(), label.size(), "pan_sweep_%03d_of_%03d", i, n);
+            },
+            [&](int i) {
+                const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+                IRVideo::AutoScreenshotShot shot{};
+                shot.zoom_ = sweepZoom;
+                shot.cameraIso_ = base + vec2(2.0f * t, 0.0f);
+                shot.yawRadians_ = sweepYaw;
+                return shot;
+            }
+        );
+        cfg.shots_ = g_panSweepShots.data();
+        cfg.numShots_ = static_cast<int>(g_panSweepShots.size());
+        IR_LOG_INFO(
+            "Pan-sweep: {} shots, cameraIso ({},{})->({},{}) at yaw={} rad zoom={}",
+            cfg.numShots_,
+            base.x,
+            base.y,
+            base.x + 2.0f,
+            base.y,
+            sweepYaw,
+            sweepZoom
+        );
+    } else if (g_yawSweep && !sceneSweepsCamera()) {
+        // Fine yaw sweep at FIXED camera position (jitter diagnosis,
+        // rotation half). Steps yaw across [lo, hi] rad (default [0.05, 0.70]) —
+        // inside the first cardinal quadrant (< π/4 ≈ 0.785), so the per-axis
+        // visible-face triplet is constant and a vertical cylinder probe's
+        // silhouette is Z-yaw-invariant: smooth centroid = pass, oscillation =
+        // jitter.
+        const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
+        const int n = IRMath::max(2, 24);
+        emitSweepShots(
+            g_yawSweepShots,
+            g_yawSweepShotLabels,
+            n,
+            [n](auto &label, int i) {
+                std::snprintf(label.data(), label.size(), "yaw_sweep_%03d_of_%03d", i, n);
+            },
+            [&](int i) {
+                const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+                IRVideo::AutoScreenshotShot shot{};
+                shot.zoom_ = sweepZoom;
+                shot.cameraIso_ = vec2(0.0f, 0.0f);
+                shot.yawRadians_ = g_yawSweepLo + (g_yawSweepHi - g_yawSweepLo) * t;
+                return shot;
+            }
+        );
+        cfg.shots_ = g_yawSweepShots.data();
+        cfg.numShots_ = static_cast<int>(g_yawSweepShots.size());
+        IR_LOG_INFO(
+            "Yaw-sweep: {} shots, yaw {}->{} rad at cameraIso (0,0) zoom={}",
+            cfg.numShots_,
+            g_yawSweepLo,
+            g_yawSweepHi,
+            sweepZoom
+        );
+    } else if (!captureFixtureOutranksScene(g_scene) || !setCaptureFixtureShots(cfg)) {
+        switch (g_scene) {
+        case Scene::PIVOT_FOCUS_DEMO: {
+            // Pin the camera Z-yaw pivot on the tall pillar's true-depth center
+            // across a yaw sweep. centerPan brings the pillar to screen
+            // center at yaw 0; with the focus set it stays there for EVERY yaw —
+            // the pillar rotates in place while the default scene sweeps around
+            // it. Run the same flag with --pivot-origin for the A/B: the
+            // z=0 screen-center pivot swings the pillar out in an arc.
+            const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
+            // Pan so the pillar lands at screen center at yaw 0: the producers
+            // place content at screen `iso(W) + cameraIso`, so centering the
+            // pillar (`screen == 0`) needs `cameraIso == -iso(pillarCenter)`.
+            const vec2 centerPan = -IRMath::pos3DtoPos2DIso(kPivotPillarCenter);
+            const float yaws[] =
+                {0.0f, IRMath::kHalfPi, IRMath::kPi, 3.0f * IRMath::kHalfPi, IRMath::kQuarterPi};
+            constexpr int n = sizeof(yaws) / sizeof(yaws[0]);
+            emitSweepShots(
+                g_pivotFocusShots,
+                g_pivotFocusShotLabels,
+                n,
+                [](auto &label, int i) {
+                    std::snprintf(label.data(), label.size(), "pivot_focus_yaw_%03d", i);
+                },
+                [&](int i) {
+                    IRVideo::AutoScreenshotShot shot{};
+                    shot.zoom_ = sweepZoom;
+                    shot.cameraIso_ = centerPan;
+                    shot.yawRadians_ = yaws[i];
+                    shot.crops_ = kCropsPivotPillar;
+                    shot.numCrops_ = sizeof(kCropsPivotPillar) / sizeof(kCropsPivotPillar[0]);
+                    shot.pivotFocusWorld_ = kPivotPillarCenter;
+                    shot.hasPivotFocus_ = true;
+                    return shot;
+                }
+            );
+            cfg.shots_ = g_pivotFocusShots.data();
+            cfg.numShots_ = static_cast<int>(g_pivotFocusShots.size());
+            IR_LOG_INFO(
+                "Pivot-focus demo: {} yaw shots pinned on pillar ({}, {}, {}) at zoom={}",
+                cfg.numShots_,
+                kPivotPillarCenter.x,
+                kPivotPillarCenter.y,
+                kPivotPillarCenter.z,
+                sweepZoom
+            );
+            break;
+        }
+        case Scene::PIVOT_VERIFY: {
+            // Pivot-invariance sweep (see the block comment on
+            // g_pivotVerifyBlock). One probe, fixed pan, yaw stepped through
+            // cardinals AND non-cardinals — both the cardinal gather and the
+            // per-axis residual path must hold the pin.
+            const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
+            const bool explicitFocus = g_pivotVerifyBlock == PivotVerifyBlock::FOCUS_CTR ||
+                                       g_pivotVerifyBlock == PivotVerifyBlock::FOCUS_OFF;
+            vec2 pan;
+            if (explicitFocus) {
+                pan = -IRMath::pos3DtoPos2DIso(kPivotPillarCenter);
+                if (g_pivotVerifyBlock == PivotVerifyBlock::FOCUS_OFF) {
+                    pan += kPivotVerifyOffCenterIso;
+                }
+            } else {
+                pan = pivotVerifyDefaultPan();
+            }
+            const float sweepYaws[] = {
+                0.0f,
+                IRMath::kPi / 6.0f,
+                IRMath::kQuarterPi,
+                IRMath::kHalfPi,
+                2.0f * IRMath::kPi / 3.0f,
+                IRMath::kPi,
+                IRMath::kPi + IRMath::kQuarterPi,
+                3.0f * IRMath::kHalfPi,
+                IRMath::kTwoPi - IRMath::kQuarterPi
+            };
+            // acquire-continuity: settle on background at the base yaw, pan the
+            // probe under the crosshair, then two gesture steps.
+            const float baseYaw = pivotVerifyBaseYaw();
+            const float acquireYaws[] = {
+                baseYaw,
+                baseYaw,
+                baseYaw + kPivotVerifyAcquireYawStep,
+                baseYaw + 2.0f * kPivotVerifyAcquireYawStep
+            };
+            const vec2 acquirePans[] = {pan + kPivotVerifyAcquireBackgroundIso, pan, pan, pan};
+            const bool acquireBlock = g_pivotVerifyBlock == PivotVerifyBlock::ACQUIRE_CONTINUITY;
+            const float *yaws = acquireBlock ? acquireYaws : sweepYaws;
+            const int n = acquireBlock ? static_cast<int>(std::size(acquireYaws))
+                                       : static_cast<int>(std::size(sweepYaws));
+            emitSweepShots(
+                g_pivotVerifyShots,
+                g_pivotVerifyShotLabels,
+                n,
+                [](auto &label, int i) {
+                    std::snprintf(
+                        label.data(),
+                        label.size(),
+                        "pv_%s_yaw_%03d",
+                        pivotVerifyBlockName(),
+                        i
+                    );
+                },
+                [&](int i) {
+                    IRVideo::AutoScreenshotShot shot{};
+                    shot.zoom_ = sweepZoom;
+                    shot.cameraIso_ = acquireBlock ? acquirePans[i] : pan;
+                    shot.yawRadians_ = yaws[i];
+                    if (explicitFocus) {
+                        shot.pivotFocusWorld_ = kPivotPillarCenter;
+                        shot.hasPivotFocus_ = true;
+                    }
+                    return shot;
+                }
+            );
+            cfg.shots_ = g_pivotVerifyShots.data();
+            cfg.numShots_ = static_cast<int>(g_pivotVerifyShots.size());
+            cfg.onCaptureFrame_ = &logPivotFocusAssert;
+            // cursor-latch drives the SAME poses through the GUI-test cycler so
+            // it gets synthetic cursor input and a per-frame hook (see the
+            // block comment on g_pivotVerifyBlock). Its shots carry no scripted
+            // input table — cursorLatchOnFrame injects the cursor itself, from
+            // live camera terms it can only read at runtime.
+            useGuiTestCycler = g_pivotVerifyBlock == PivotVerifyBlock::CURSOR_LATCH;
+            if (useGuiTestCycler) {
+                g_cursorLatchShots.reserve(g_pivotVerifyShots.size());
+                for (const IRVideo::AutoScreenshotShot &shot : g_pivotVerifyShots) {
+                    g_cursorLatchShots.push_back(IRVideo::GuiTestShot{shot, nullptr, 0});
+                }
+            }
+            const vec3 probeCenter = pivotVerifyProbeCenter();
+            IR_LOG_INFO(
+                "Pivot-verify block '{}': {} yaw shots, pan ({},{}), probe ({},{},{}) at zoom={}",
+                pivotVerifyBlockName(),
+                cfg.numShots_,
+                pan.x,
+                pan.y,
+                probeCenter.x,
+                probeCenter.y,
+                probeCenter.z,
+                sweepZoom
+            );
+            break;
+        }
+        case Scene::ZOOM_SWEEP: {
+            // Zoom sweep on the calibration cube. Yaw defaults to 0 (the
+            // cardinal gather); --yaw moves it onto the per-axis composite.
+            const float sweepYaw = g_initialYawSet ? g_initialYaw : 0.0f;
+            const int n = g_zoomSweepCount;
+            // Half a cell across the sweep: enough for the whole-pixel offset
+            // to tick several times while the zoom moves, and short enough that
+            // the calibration cube's near edge stays clear of a raster tie in
+            // every shot of the 2.50 -> 2.60 sweep the metric grades.
+            const vec2 pan = g_panSweep ? vec2(0.5f, 0.0f) : vec2(0.0f);
+            emitSweepShots(
+                g_zoomSweepShots,
+                g_zoomSweepShotLabels,
+                n,
+                [n](auto &label, int i) {
+                    std::snprintf(label.data(), label.size(), "zoom_sweep_%03d_of_%03d", i, n);
+                },
+                [&](int i) {
+                    const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+                    IRVideo::AutoScreenshotShot shot{};
+                    shot.zoom_ = g_zoomSweepFrom + (g_zoomSweepTo - g_zoomSweepFrom) * t;
+                    shot.cameraIso_ = kZoomCalibrationCamera + pan * t;
+                    shot.yawRadians_ = sweepYaw;
+                    return shot;
+                }
+            );
+            cfg.shots_ = g_zoomSweepShots.data();
+            cfg.numShots_ = static_cast<int>(g_zoomSweepShots.size());
+            IR_LOG_INFO(
+                "Zoom-sweep: {} shots, zoom {}->{} at cameraIso ({},{})->({},{}) yaw={} rad, "
+                "policy={}",
+                cfg.numShots_,
+                g_zoomSweepFrom,
+                g_zoomSweepTo,
+                kZoomCalibrationCamera.x,
+                kZoomCalibrationCamera.y,
+                kZoomCalibrationCamera.x + pan.x,
+                kZoomCalibrationCamera.y + pan.y,
+                sweepYaw,
+                g_zoomContinuous ? "continuous" : "snapped"
+            );
+            break;
+        }
+        case Scene::SDF_VOXEL:
+            if (g_sdfVoxelPose == IRShapeDebug::SdfVoxelScene::Pose::REST) {
+                IRVideo::setAutoScreenshotShots(cfg, IRShapeDebug::SdfVoxelScene::shots_);
+            } else {
+                IRVideo::setAutoScreenshotShots(cfg, IRShapeDebug::SdfVoxelScene::posedShots_);
+            }
+            break;
+        case Scene::VOXEL_ENTITY_CUBE:
+            IRVideo::setAutoScreenshotShots(cfg, kVoxelEntityCubeShots);
+            break;
+        case Scene::AO_CONTACT_PROBE:
+            IRVideo::setAutoScreenshotShots(cfg, kAoContactShots);
+            break;
+        case Scene::MOVING_CASTER:
+            IRVideo::setAutoScreenshotShots(cfg, kMovingCasterShots);
+            // The capture frame of shot i places the caster for shot i + 1,
+            // which then settles before its own capture.
+            cfg.onCaptureFrame_ = [](int shotIndex) {
+                IREntity::getComponent<C_LocalTransform>(g_movingCasterEntity).translation_ =
+                    kMovingCasterStart + kMovingCasterStep * static_cast<float>(shotIndex + 1);
+            };
+            break;
+        case Scene::LOD_SCENE:
+            IRVideo::setAutoScreenshotShots(cfg, IRShapeDebug::LodScene::shots_);
+            cfg.settleFrames_ = IRConstants::kPrefabPartsTierSettleTicks + 12;
+            cfg.onCaptureFrame_ = [](int shotIndex) { g_lodSceneState.capture(shotIndex); };
+            break;
+        case Scene::LOD_ZOOM_PROFILE:
+            IRVideo::setAutoScreenshotShots(cfg, IRShapeDebug::LodZoomProfileScene::shots_);
+            cfg.onCaptureFrame_ = [](int shotIndex) { g_lodZoomProfileState.capture(shotIndex); };
+            break;
+        case Scene::LOD_DENSE_SWAP:
+            IRVideo::setAutoScreenshotShots(cfg, kLodDenseSwapShots);
+            break;
+        case Scene::VIEWPORT_PORTRAIT:
+            if (g_viewportLodSwap) {
+                IRVideo::setAutoScreenshotShots(cfg, kViewportLodSwapShots);
+            } else {
+                IRVideo::setAutoScreenshotShots(cfg, kViewportPortraitShots);
+            }
+            break;
+        case Scene::NATIVE_TEXT_FALLBACK:
+            IRVideo::setAutoScreenshotShots(cfg, kNativeTextFallbackShots);
+            break;
+        case Scene::NATIVE_TEXT_SAMPLE:
+            if (g_textScale == 2) {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale2Shots);
+            } else if (g_textScale == 3) {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale3Shots);
+            } else {
+                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
+            }
+            break;
+        case Scene::TEXT_SIZE_SAMPLE:
+            IRVideo::setAutoScreenshotShots(cfg, kTextSizeSampleShots);
+            break;
+        case Scene::VOXEL_TEXT_SAMPLE:
+            IRVideo::setAutoScreenshotShots(cfg, kVoxelTextSampleShots);
+            break;
+        case Scene::CANVAS_IMAGE_SAMPLE:
+            IRVideo::setAutoScreenshotShots(cfg, kCanvasImageSampleShots);
+            break;
+        case Scene::IMAGE_ROTATION_SAMPLE:
+            IRVideo::setAutoScreenshotShots(cfg, kImageRotationSampleShots);
+            break;
+        case Scene::FRAMEBUFFER_IMAGE_SAMPLE:
+            IRVideo::setAutoScreenshotShots(cfg, kFramebufferImageSampleShots);
+            break;
+        case Scene::LOAD_PREFAB:
+            buildLoadPrefabShots();
+            cfg.shots_ = g_loadPrefabShots.data();
+            cfg.numShots_ = static_cast<int>(g_loadPrefabShots.size());
+            // A shot's zoom changes the tier on its first frame; the parts
+            // follow once the tier has settled and their spawns flushed.
+            cfg.settleFrames_ = IRConstants::kPrefabPartsTierSettleTicks + 3;
+            break;
+        // No table of their own: the standing kShots table.
+        case Scene::DEFAULT:
+        case Scene::ROTATION_PICK:
+        case Scene::ZOOM_CALIBRATION:
+        case Scene::GPU_VOXEL_SMOKE:
+        case Scene::CULL_EVICT_TEST:
+        case Scene::GUI_TEST:
+        case Scene::CONTINUOUS_ZOOM_GUI_TEST:
+            IRVideo::setAutoScreenshotShots(cfg, kShots);
+            break;
+        }
+    }
+    if (pivotVerifyIsDefaultBlock()) {
+        // Ahead of the shot cycler, so each frame is read before a new
+        // shot's pose lands. C_VoxelSetNew is the archetype filter only
+        // because the system needs SOME filter; beginTick runs regardless.
+        renderPipeline.push_back(
+            IRSystem::createSystem<C_VoxelSetNew>(
+                "ShapeDebugPivotFocusTrack",
+                [](const C_VoxelSetNew &) {},
+                []() { trackPivotFocusFrame(); }
+            )
+        );
+    }
+    if (useGuiTestCycler) {
+        IRVideo::GuiTestConfig guiCfg{};
+        guiCfg.warmupFrames_ = cfg.warmupFrames_;
+        guiCfg.settleFrames_ = cfg.settleFrames_;
+        guiCfg.shots_ = g_cursorLatchShots.data();
+        guiCfg.numShots_ = static_cast<int>(g_cursorLatchShots.size());
+        guiCfg.onAssertFrame_ = &cursorLatchOnFrame;
+        renderPipeline.push_back(IRVideo::createGuiTestSystem(guiCfg));
+    } else {
+        renderPipeline.push_back(IRVideo::createAutoScreenshotSystem(cfg));
+    }
+}
+
 } // namespace
 
 void initSystems() {
@@ -5355,13 +6099,14 @@ void initSystems() {
         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>()
     };
-    if (g_lodZoomProfile) {
+    if (g_scene == Scene::LOD_ZOOM_PROFILE) {
         // The fixture's DETACHED and DETACHED_REVOXELIZE pairs draw through
         // their own canvases.
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>());
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>());
     }
-    if (!g_loadPrefabPath.empty() || g_lodScene || IREngine::args().getFlag("--sdf-voxel-motion")) {
+    if (g_scene == Scene::LOAD_PREFAB || g_scene == Scene::LOD_SCENE ||
+        IREngine::args().getFlag("--sdf-voxel-motion")) {
         // After LOD_UPDATE, so the parts follow this tick's tier, and before
         // PROPAGATE_TRANSFORM, so a part spawned this tick is placed this tick
         // and a part's spin reaches its world transform the tick it turns.
@@ -5401,7 +6146,7 @@ void initSystems() {
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>());
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>());
     }
-    if (g_guiTest) {
+    if (g_scene == Scene::GUI_TEST) {
         updatePipeline.push_front(
             IRSystem::createSystem<C_VoxelSetNew>(
                 "PresentedPickDestroyFixture",
@@ -5418,7 +6163,7 @@ void initSystems() {
         IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()
     };
     inputPipeline.splice(inputPipeline.end(), IRPrefab::SettingsMenu::inputSystems());
-    if (g_guiTest) {
+    if (g_scene == Scene::GUI_TEST) {
         inputPipeline.push_back(IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>());
         inputPipeline.push_back(IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>());
     }
@@ -5492,7 +6237,7 @@ void initSystems() {
     // default and an empty gui canvas composites to nothing, so `--auto-screenshot`
     // captures stay byte-identical.
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
-    if (g_nativeTextSample) {
+    if (g_scene == Scene::NATIVE_TEXT_SAMPLE) {
         auto scratch = std::make_unique<IRRender::RectFillScratch>();
         const auto system = IRSystem::createSystem<C_GuiCanvas>(
             "NativeTextSampleCover",
@@ -5510,7 +6255,7 @@ void initSystems() {
     // overlay so an open menu paints over it. Both are default-off and own no
     // entities until opened, so captures stay byte-identical.
     std::list<IRSystem::SystemId> menuRenderSystems = IRPrefab::SettingsMenu::renderSystems();
-    if (g_guiTest) {
+    if (g_scene == Scene::GUI_TEST) {
         // The native widget fixture's text input; the dropdown renderer stays last.
         menuRenderSystems.insert(
             std::prev(menuRenderSystems.end()),
@@ -5533,7 +6278,8 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
         }
     );
-    if (g_nativeTextSample || g_nativeTextFallback || g_guiTest) {
+    if (g_scene == Scene::NATIVE_TEXT_SAMPLE || g_scene == Scene::NATIVE_TEXT_FALLBACK ||
+        g_scene == Scene::GUI_TEST) {
         // The framebuffer pass draws the text while the GUI is pixelated; the
         // later framebuffer producers insert between it and the composite.
         renderPipeline.insert(
@@ -5544,7 +6290,7 @@ void initSystems() {
         );
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
     }
-    if (g_gatherFilterFixture || g_lodZoomProfile) {
+    if (g_gatherFilterFixture || g_scene == Scene::LOD_ZOOM_PROFILE) {
         renderPipeline.insert(
             std::next(
                 std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId)
@@ -5552,7 +6298,7 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>()
         );
     }
-    if (g_canvasImageSample) {
+    if (g_scene == Scene::CANVAS_IMAGE_SAMPLE) {
         // The draws are queued, then flushed, immediately before the composite.
         const auto composite =
             std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId);
@@ -5568,7 +6314,7 @@ void initSystems() {
             }
         );
     }
-    if (g_framebufferImageSample) {
+    if (framebufferImageScene()) {
         // The layer's draws flush immediately before the composite; the
         // framebuffer images land on the composite's depth right after it.
         renderPipeline.insert(
@@ -5589,7 +6335,7 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::IMAGE_TO_FRAMEBUFFER>()
         );
     }
-    if (g_viewportPortrait || g_lodZoomProfile) {
+    if (g_scene == Scene::VIEWPORT_PORTRAIT || g_scene == Scene::LOD_ZOOM_PROFILE) {
         // The sync feeds the viewport's pool before the voxel raster reads it;
         // the composite lands on top of the world + GUI composite.
         renderPipeline.insert(
@@ -5770,574 +6516,69 @@ void initSystems() {
             IRVideo::createGuiTestSystem(cfg)
         );
         keepFullOverflowLaneForGuiCycler();
-    } else if (g_autoWarmupFrames > 0 && g_cullEvictTest) {
-        IRVideo::GuiTestConfig cfg{};
-        cfg.warmupFrames_ = g_autoWarmupFrames;
-        // The pose swap lands on a shot's first live frame; the settle window
-        // has to be long enough for STAGE_1 to re-derive the bounds and
-        // rasterize from them before the capture frame.
-        cfg.settleFrames_ = 4;
-        cfg.shots_ = kCullEvictShots;
-        cfg.numShots_ = kNumCullEvictShots;
-        cfg.onAssertFrame_ = &onCullEvictAssertFrame;
-        renderPipeline.push_back(IRVideo::createGuiTestSystem(cfg));
-    } else if (g_autoWarmupFrames > 0 && g_guiTest) {
-        IRVideo::GuiTestConfig cfg{};
-        cfg.warmupFrames_ = g_autoWarmupFrames;
-        cfg.settleFrames_ = 30;
-        cfg.shots_ = kHelpOverlayGuiShots;
-        cfg.numShots_ = kNumHelpOverlayGuiShots;
-        cfg.onAssertFrame_ = &onHelpOverlayAssertFrame;
-        cfg.capturePoseWriteFrame_ = g_capturePoseWriteFrame;
-        // Ahead of the composite, not at the tail: TRIXEL_TO_FRAMEBUFFER's
-        // beginTick resets HoveredEntityIdBuffer for the frame it is about to
-        // draw, so a HOVERED_ENTITY_ID read after it sees the reset, never the
-        // completed previous frame. Every widget renderer has already run at
-        // this point, so the click targets the hook resolves are current.
-        renderPipeline.insert(
-            std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
-            IRVideo::createGuiTestSystem(cfg)
-        );
-        keepFullOverflowLaneForGuiCycler();
-        // At the tail, past every pass that draws to the screen target.
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_VoxelSetNew>(
-                "GuiTestScreenProbe",
-                [](C_VoxelSetNew &) {},
-                []() { readScreenProbe(); }
-            )
-        );
-    } else if (g_autoWarmupFrames > 0 && g_continuousZoomGuiTest) {
-        IRVideo::GuiTestConfig cfg{};
-        cfg.warmupFrames_ = g_autoWarmupFrames;
-        cfg.settleFrames_ = 3;
-        cfg.shots_ = kContinuousZoomGuiShots;
-        cfg.numShots_ = kNumContinuousZoomGuiShots;
-        cfg.onAssertFrame_ = &onContinuousZoomGuiAssertFrame;
-        cfg.capturePoseWriteFrame_ = g_capturePoseWriteFrame;
-        // Ahead of the composite for the same reason as --gui-test: the hover
-        // readback has to be taken before TRIXEL_TO_FRAMEBUFFER resets it.
-        renderPipeline.insert(
-            std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
-            IRVideo::createGuiTestSystem(cfg)
-        );
-        keepFullOverflowLaneForGuiCycler();
     } else if (g_autoWarmupFrames > 0) {
-        IRVideo::AutoScreenshotConfig cfg{};
-        cfg.warmupFrames_ = g_autoWarmupFrames;
-        cfg.settleFrames_ = 3;
-        if (g_zoomCalibration || g_shapeSampleProbe) {
-            cfg.onCaptureFrame_ = &onShapeDebugCaptureFrame;
+        switch (g_scene) {
+        case Scene::CULL_EVICT_TEST: {
+            IRVideo::GuiTestConfig cfg{};
+            cfg.warmupFrames_ = g_autoWarmupFrames;
+            // The pose swap lands on a shot's first live frame; the settle window
+            // has to be long enough for STAGE_1 to re-derive the bounds and
+            // rasterize from them before the capture frame.
+            cfg.settleFrames_ = 4;
+            cfg.shots_ = kCullEvictShots;
+            cfg.numShots_ = kNumCullEvictShots;
+            cfg.onAssertFrame_ = &onCullEvictAssertFrame;
+            renderPipeline.push_back(IRVideo::createGuiTestSystem(cfg));
+            break;
         }
-        // Set by the one block that needs scripted cursor input + a per-frame
-        // hook (--pivot-verify cursor-latch); every other sweep stays on the
-        // plain auto-screenshot cycler.
-        bool useGuiTestCycler = false;
-        if (g_cullValidate) {
-            // Frozen-cull free-fly validation harness. Two phases over
-            // the SAME pose list: (1) live cull, (2) cull frozen at a wide
-            // reference. A wide freeze reference (zoom 1 at origin) has an iso
-            // cull viewport that is a superset of every sweep pose, so a frozen
-            // frame is the "cull-effectively-disabled" ground truth — every
-            // voxel geometrically on-screen at that pose is drawn. Pairwise-
-            // diffing the on-screen region of cv_live_NNN against cv_frozen_NNN
-            // proves the live cull never drops on-screen content. Capture order
-            // makes screenshot_i (live i) pair with screenshot_(i + n + 1)
-            // (frozen i); the freeze-ref shot sits between the two phases.
-            const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
-            constexpr int kYawSteps = 8;
-            const vec2 kPanOffsets[] = {vec2(12, 0), vec2(-12, 0), vec2(0, 12), vec2(0, -12)};
-            constexpr int kNumPans = sizeof(kPanOffsets) / sizeof(kPanOffsets[0]);
-            const int posesPerPhase = kYawSteps + kNumPans;
-            // live poses + freeze-ref + frozen poses + unfreeze
-            const int totalShots = posesPerPhase * 2 + 2;
-            g_cullValidateShotLabels.reserve(totalShots);
-            g_cullValidateShots.reserve(totalShots);
-
-            const auto emitShot = [&](float zoom,
-                                      vec2 cam,
-                                      float yaw,
-                                      const char *fmt,
-                                      int idx,
-                                      IRVideo::CullAction action) {
-                auto &label = g_cullValidateShotLabels.emplace_back();
-                std::snprintf(label.data(), label.size(), fmt, idx);
-                IRVideo::AutoScreenshotShot shot{};
-                shot.zoom_ = zoom;
-                shot.cameraIso_ = cam;
-                const vec3 onDepth0 = IRMath::isoPixelToPos3D(-cam, 0.0f);
-                shot.pivotFocusWorld_ = IRMath::isoDepthShift(onDepth0, -onDepth0.z);
-                shot.hasPivotFocus_ = true;
-                shot.yawRadians_ = yaw;
-                shot.label_ = label.data();
-                shot.cullAction_ = action;
-                g_cullValidateShots.push_back(shot);
-            };
-
-            // The pose list: a full yaw rotation at the focus, then a pan sweep
-            // at a non-cardinal yaw (residual != 0 → per-axis composite active)
-            // so camera *movement* under rotation is exercised, not just
-            // rotation in place.
-            const auto emitPhase = [&](const char *fmt) {
-                for (int i = 0; i < kYawSteps; ++i) {
-                    const float yaw =
-                        (static_cast<float>(i) / static_cast<float>(kYawSteps)) * IRMath::kTwoPi;
-                    emitShot(sweepZoom, vec2(0, 0), yaw, fmt, i, IRVideo::CullAction::NONE);
-                }
-                for (int i = 0; i < kNumPans; ++i) {
-                    emitShot(
-                        sweepZoom,
-                        kPanOffsets[i],
-                        IRMath::kQuarterPi,
-                        fmt,
-                        kYawSteps + i,
-                        IRVideo::CullAction::NONE
-                    );
-                }
-            };
-
-            emitPhase("cv_live_%03d");
-            // Freeze the cull at the wide reference between the two phases.
-            emitShot(1.0f, vec2(0, 0), 0.0f, "cv_freeze_ref_%03d", 0, IRVideo::CullAction::FREEZE);
-            emitPhase("cv_frozen_%03d");
-            // Release the freeze so the harness leaves global state clean.
-            emitShot(
-                sweepZoom,
-                vec2(0, 0),
-                0.0f,
-                "cv_unfreeze_%03d",
-                0,
-                IRVideo::CullAction::UNFREEZE
+        case Scene::GUI_TEST: {
+            IRVideo::GuiTestConfig cfg{};
+            cfg.warmupFrames_ = g_autoWarmupFrames;
+            cfg.settleFrames_ = 30;
+            cfg.shots_ = kHelpOverlayGuiShots;
+            cfg.numShots_ = kNumHelpOverlayGuiShots;
+            cfg.onAssertFrame_ = &onHelpOverlayAssertFrame;
+            cfg.capturePoseWriteFrame_ = g_capturePoseWriteFrame;
+            // Ahead of the composite, not at the tail: TRIXEL_TO_FRAMEBUFFER's
+            // beginTick resets HoveredEntityIdBuffer for the frame it is about to
+            // draw, so a HOVERED_ENTITY_ID read after it sees the reset, never the
+            // completed previous frame. Every widget renderer has already run at
+            // this point, so the click targets the hook resolves are current.
+            renderPipeline.insert(
+                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
+                IRVideo::createGuiTestSystem(cfg)
             );
-
-            cfg.shots_ = g_cullValidateShots.data();
-            cfg.numShots_ = static_cast<int>(g_cullValidateShots.size());
-            cfg.onCaptureFrame_ = &logCullValidateState;
-            IR_LOG_INFO(
-                "Cull-validate sweep: {} poses/phase, {} total shots (live + frozen) at zoom={}",
-                posesPerPhase,
-                cfg.numShots_,
-                sweepZoom
-            );
-        } else if (g_spinYawDegPerSec > 0.0f) {
-            // Sweep one full rotation at camera=(0,0). Default zoom=4 matches
-            // the rotation-coverage shots for scene-scale smoothness;
-            // pass --zoom to sweep at high zoom (e.g. 16), where rotation-only
-            // parity glitches (black faces, checkerboard) are
-            // visible at full pixel scale. The regression set baselines both.
-            const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
-            const int n = IRMath::max(2, g_spinYawShotCount);
-            // In --spin-shape mode the single shape is screen-centred under
-            // yaw-about-origin, so attach a centred ROI crop sized to half the
-            // shorter framebuffer edge: the jitter sweep then scores small
-            // per-frame PNGs instead of the full retina framebuffer.
-            const bool useSpinShapeCrop = !g_spinShapeType.empty();
-            if (useSpinShapeCrop) {
-                ivec2 fb{0, 0};
-                IRWindow::getFramebufferSize(fb);
-                const int side = IRMath::max(64, IRMath::min(fb.x, fb.y) / 2);
-                g_spinShapeCrop = {(fb.x - side) / 2, (fb.y - side) / 2, side, side, "center"};
-            }
-            emitSweepShots(
-                g_spinYawShots,
-                g_spinYawShotLabels,
-                n,
-                [n](auto &label, int i) {
-                    std::snprintf(label.data(), label.size(), "spin_yaw_%03d_of_%03d", i, n);
-                },
-                [&](int i) {
-                    const float yaw =
-                        (static_cast<float>(i) / static_cast<float>(n)) * IRMath::kTwoPi;
-                    IRVideo::AutoScreenshotShot shot{sweepZoom, vec2(0, 0), yaw};
-                    if (useSpinShapeCrop) {
-                        shot.crops_ = &g_spinShapeCrop;
-                        shot.numCrops_ = 1;
-                    }
-                    return shot;
-                }
-            );
-            cfg.shots_ = g_spinYawShots.data();
-            cfg.numShots_ = static_cast<int>(g_spinYawShots.size());
-            if (IREngine::args().getFlag("--spin-shape-floor")) {
-                cfg.onCaptureFrame_ = [](int shotIndex) {
-                    const vec2 step = IRRender::getTriangleStepSizeScreen();
-                    const ivec2 viewport = IRRender::getViewport();
-                    const vec2 camera = IRRender::getEffectiveCameraIso();
-                    IR_LOG_INFO(
-                        "SHADOW-FOOTPRINT shot={} subdivisions={} step={},{} viewport={},{} "
-                        "camera={},{}",
-                        shotIndex,
-                        IRRender::getVoxelRenderEffectiveSubdivisions(),
-                        step.x,
-                        step.y,
-                        viewport.x,
-                        viewport.y,
-                        camera.x,
-                        camera.y
-                    );
-                };
-            }
-            IR_LOG_INFO(
-                "Spin-yaw sweep: {} shots across one rotation at zoom={}",
-                cfg.numShots_,
-                sweepZoom
-            );
-        } else if (g_pivotFocusDemo) {
-            // Pin the camera Z-yaw pivot on the tall pillar's true-depth center
-            // across a yaw sweep. centerPan brings the pillar to screen
-            // center at yaw 0; with the focus set it stays there for EVERY yaw —
-            // the pillar rotates in place while the default scene sweeps around
-            // it. Run the same flag with --pivot-origin for the A/B: the
-            // z=0 screen-center pivot swings the pillar out in an arc.
-            const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
-            // Pan so the pillar lands at screen center at yaw 0: the producers
-            // place content at screen `iso(W) + cameraIso`, so centering the
-            // pillar (`screen == 0`) needs `cameraIso == -iso(pillarCenter)`.
-            const vec2 centerPan = -IRMath::pos3DtoPos2DIso(kPivotPillarCenter);
-            const float yaws[] =
-                {0.0f, IRMath::kHalfPi, IRMath::kPi, 3.0f * IRMath::kHalfPi, IRMath::kQuarterPi};
-            constexpr int n = sizeof(yaws) / sizeof(yaws[0]);
-            emitSweepShots(
-                g_pivotFocusShots,
-                g_pivotFocusShotLabels,
-                n,
-                [](auto &label, int i) {
-                    std::snprintf(label.data(), label.size(), "pivot_focus_yaw_%03d", i);
-                },
-                [&](int i) {
-                    IRVideo::AutoScreenshotShot shot{};
-                    shot.zoom_ = sweepZoom;
-                    shot.cameraIso_ = centerPan;
-                    shot.yawRadians_ = yaws[i];
-                    shot.crops_ = kCropsPivotPillar;
-                    shot.numCrops_ = sizeof(kCropsPivotPillar) / sizeof(kCropsPivotPillar[0]);
-                    shot.pivotFocusWorld_ = kPivotPillarCenter;
-                    shot.hasPivotFocus_ = true;
-                    return shot;
-                }
-            );
-            cfg.shots_ = g_pivotFocusShots.data();
-            cfg.numShots_ = static_cast<int>(g_pivotFocusShots.size());
-            IR_LOG_INFO(
-                "Pivot-focus demo: {} yaw shots pinned on pillar ({}, {}, {}) at zoom={}",
-                cfg.numShots_,
-                kPivotPillarCenter.x,
-                kPivotPillarCenter.y,
-                kPivotPillarCenter.z,
-                sweepZoom
-            );
-        } else if (g_pivotVerifyBlock != "off") {
-            // Pivot-invariance sweep (see the block comment on
-            // g_pivotVerifyBlock). One probe, fixed pan, yaw stepped through
-            // cardinals AND non-cardinals — both the cardinal gather and the
-            // per-axis residual path must hold the pin.
-            const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
-            const bool explicitFocus =
-                g_pivotVerifyBlock == "focus-ctr" || g_pivotVerifyBlock == "focus-off";
-            vec2 pan;
-            if (explicitFocus) {
-                pan = -IRMath::pos3DtoPos2DIso(kPivotPillarCenter);
-                if (g_pivotVerifyBlock == "focus-off") {
-                    pan += kPivotVerifyOffCenterIso;
-                }
-            } else {
-                pan = pivotVerifyDefaultPan();
-            }
-            const float sweepYaws[] = {
-                0.0f,
-                IRMath::kPi / 6.0f,
-                IRMath::kQuarterPi,
-                IRMath::kHalfPi,
-                2.0f * IRMath::kPi / 3.0f,
-                IRMath::kPi,
-                IRMath::kPi + IRMath::kQuarterPi,
-                3.0f * IRMath::kHalfPi,
-                IRMath::kTwoPi - IRMath::kQuarterPi
-            };
-            // acquire-continuity: settle on background at the base yaw, pan the
-            // probe under the crosshair, then two gesture steps.
-            const float baseYaw = pivotVerifyBaseYaw();
-            const float acquireYaws[] = {
-                baseYaw,
-                baseYaw,
-                baseYaw + kPivotVerifyAcquireYawStep,
-                baseYaw + 2.0f * kPivotVerifyAcquireYawStep
-            };
-            const vec2 acquirePans[] = {pan + kPivotVerifyAcquireBackgroundIso, pan, pan, pan};
-            const bool acquireBlock = g_pivotVerifyBlock == "acquire-continuity";
-            const float *yaws = acquireBlock ? acquireYaws : sweepYaws;
-            const int n = acquireBlock ? static_cast<int>(std::size(acquireYaws))
-                                       : static_cast<int>(std::size(sweepYaws));
-            emitSweepShots(
-                g_pivotVerifyShots,
-                g_pivotVerifyShotLabels,
-                n,
-                [](auto &label, int i) {
-                    std::snprintf(
-                        label.data(),
-                        label.size(),
-                        "pv_%s_yaw_%03d",
-                        g_pivotVerifyBlock.c_str(),
-                        i
-                    );
-                },
-                [&](int i) {
-                    IRVideo::AutoScreenshotShot shot{};
-                    shot.zoom_ = sweepZoom;
-                    shot.cameraIso_ = acquireBlock ? acquirePans[i] : pan;
-                    shot.yawRadians_ = yaws[i];
-                    if (explicitFocus) {
-                        shot.pivotFocusWorld_ = kPivotPillarCenter;
-                        shot.hasPivotFocus_ = true;
-                    }
-                    return shot;
-                }
-            );
-            cfg.shots_ = g_pivotVerifyShots.data();
-            cfg.numShots_ = static_cast<int>(g_pivotVerifyShots.size());
-            cfg.onCaptureFrame_ = &logPivotFocusAssert;
-            // cursor-latch drives the SAME poses through the GUI-test cycler so
-            // it gets synthetic cursor input and a per-frame hook (see the
-            // block comment on g_pivotVerifyBlock). Its shots carry no scripted
-            // input table — cursorLatchOnFrame injects the cursor itself, from
-            // live camera terms it can only read at runtime.
-            useGuiTestCycler = g_pivotVerifyBlock == "cursor-latch";
-            if (useGuiTestCycler) {
-                g_cursorLatchShots.reserve(g_pivotVerifyShots.size());
-                for (const IRVideo::AutoScreenshotShot &shot : g_pivotVerifyShots) {
-                    g_cursorLatchShots.push_back(IRVideo::GuiTestShot{shot, nullptr, 0});
-                }
-            }
-            const vec3 probeCenter = pivotVerifyProbeCenter();
-            IR_LOG_INFO(
-                "Pivot-verify block '{}': {} yaw shots, pan ({},{}), probe ({},{},{}) at zoom={}",
-                g_pivotVerifyBlock,
-                cfg.numShots_,
-                pan.x,
-                pan.y,
-                probeCenter.x,
-                probeCenter.y,
-                probeCenter.z,
-                sweepZoom
-            );
-        } else if (g_zoomSweep) {
-            // Zoom sweep on the calibration cube. Yaw defaults to 0 (the
-            // cardinal gather); --yaw moves it onto the per-axis composite.
-            const float sweepYaw = g_initialYawSet ? g_initialYaw : 0.0f;
-            const int n = g_zoomSweepCount;
-            // Half a cell across the sweep: enough for the whole-pixel offset
-            // to tick several times while the zoom moves, and short enough that
-            // the calibration cube's near edge stays clear of a raster tie in
-            // every shot of the 2.50 -> 2.60 sweep the metric grades.
-            const vec2 pan = g_panSweep ? vec2(0.5f, 0.0f) : vec2(0.0f);
-            emitSweepShots(
-                g_zoomSweepShots,
-                g_zoomSweepShotLabels,
-                n,
-                [n](auto &label, int i) {
-                    std::snprintf(label.data(), label.size(), "zoom_sweep_%03d_of_%03d", i, n);
-                },
-                [&](int i) {
-                    const float t = static_cast<float>(i) / static_cast<float>(n - 1);
-                    IRVideo::AutoScreenshotShot shot{};
-                    shot.zoom_ = g_zoomSweepFrom + (g_zoomSweepTo - g_zoomSweepFrom) * t;
-                    shot.cameraIso_ = kZoomCalibrationCamera + pan * t;
-                    shot.yawRadians_ = sweepYaw;
-                    return shot;
-                }
-            );
-            cfg.shots_ = g_zoomSweepShots.data();
-            cfg.numShots_ = static_cast<int>(g_zoomSweepShots.size());
-            IR_LOG_INFO(
-                "Zoom-sweep: {} shots, zoom {}->{} at cameraIso ({},{})->({},{}) yaw={} rad, "
-                "policy={}",
-                cfg.numShots_,
-                g_zoomSweepFrom,
-                g_zoomSweepTo,
-                kZoomCalibrationCamera.x,
-                kZoomCalibrationCamera.y,
-                kZoomCalibrationCamera.x + pan.x,
-                kZoomCalibrationCamera.y + pan.y,
-                sweepYaw,
-                g_zoomContinuous ? "continuous" : "snapped"
-            );
-        } else if (g_panSweep) {
-            // Fine pan sweep at a FIXED yaw (jitter diagnosis). Steps the
-            // camera iso across 2 trixels in X so the integer game-px part of the
-            // anti-vibration decomposition ticks twice; a correct pipeline
-            // translates the scene smoothly, a broken one oscillates +/-1px at
-            // each tick. yaw defaults to 45 deg (per-axis composite active).
-            const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
-            const float sweepYaw = g_initialYawSet ? g_initialYaw : IRMath::kQuarterPi;
-            const int n = IRMath::max(2, g_autoWarmupFrames > 0 ? g_spinYawShotCount : 24);
-            const vec2 base = vec2(16.0f, 16.0f);
-            emitSweepShots(
-                g_panSweepShots,
-                g_panSweepShotLabels,
-                n,
-                [n](auto &label, int i) {
-                    std::snprintf(label.data(), label.size(), "pan_sweep_%03d_of_%03d", i, n);
-                },
-                [&](int i) {
-                    const float t = static_cast<float>(i) / static_cast<float>(n - 1);
-                    IRVideo::AutoScreenshotShot shot{};
-                    shot.zoom_ = sweepZoom;
-                    shot.cameraIso_ = base + vec2(2.0f * t, 0.0f);
-                    shot.yawRadians_ = sweepYaw;
-                    return shot;
-                }
-            );
-            cfg.shots_ = g_panSweepShots.data();
-            cfg.numShots_ = static_cast<int>(g_panSweepShots.size());
-            IR_LOG_INFO(
-                "Pan-sweep: {} shots, cameraIso ({},{})->({},{}) at yaw={} rad zoom={}",
-                cfg.numShots_,
-                base.x,
-                base.y,
-                base.x + 2.0f,
-                base.y,
-                sweepYaw,
-                sweepZoom
-            );
-        } else if (g_yawSweep) {
-            // Fine yaw sweep at FIXED camera position (jitter diagnosis,
-            // rotation half). Steps yaw across [lo, hi] rad (default [0.05, 0.70]) —
-            // inside the first cardinal quadrant (< π/4 ≈ 0.785), so the per-axis
-            // visible-face triplet is constant and a vertical cylinder probe's
-            // silhouette is Z-yaw-invariant: smooth centroid = pass, oscillation =
-            // jitter.
-            const float sweepZoom = g_initialZoom > 0.0f ? g_initialZoom : 4.0f;
-            const int n = IRMath::max(2, 24);
-            emitSweepShots(
-                g_yawSweepShots,
-                g_yawSweepShotLabels,
-                n,
-                [n](auto &label, int i) {
-                    std::snprintf(label.data(), label.size(), "yaw_sweep_%03d_of_%03d", i, n);
-                },
-                [&](int i) {
-                    const float t = static_cast<float>(i) / static_cast<float>(n - 1);
-                    IRVideo::AutoScreenshotShot shot{};
-                    shot.zoom_ = sweepZoom;
-                    shot.cameraIso_ = vec2(0.0f, 0.0f);
-                    shot.yawRadians_ = g_yawSweepLo + (g_yawSweepHi - g_yawSweepLo) * t;
-                    return shot;
-                }
-            );
-            cfg.shots_ = g_yawSweepShots.data();
-            cfg.numShots_ = static_cast<int>(g_yawSweepShots.size());
-            IR_LOG_INFO(
-                "Yaw-sweep: {} shots, yaw {}->{} rad at cameraIso (0,0) zoom={}",
-                cfg.numShots_,
-                g_yawSweepLo,
-                g_yawSweepHi,
-                sweepZoom
-            );
-        } else if (IREngine::args().getEnum("--sdf-voxel-scene") != "off") {
-            if (IREngine::args().getEnum("--sdf-voxel-pose") == "rest") {
-                IRVideo::setAutoScreenshotShots(cfg, IRShapeDebug::SdfVoxelScene::shots_);
-            } else {
-                IRVideo::setAutoScreenshotShots(cfg, IRShapeDebug::SdfVoxelScene::posedShots_);
-            }
-        } else if (g_voxelEntityCube) {
-            IRVideo::setAutoScreenshotShots(cfg, kVoxelEntityCubeShots);
-        } else if (IREngine::args().getFlag("--ao-contact-probe")) {
-            IRVideo::setAutoScreenshotShots(cfg, kAoContactShots);
-        } else if (g_movingCaster) {
-            IRVideo::setAutoScreenshotShots(cfg, kMovingCasterShots);
-            // The capture frame of shot i places the caster for shot i + 1,
-            // which then settles before its own capture.
-            cfg.onCaptureFrame_ = [](int shotIndex) {
-                IREntity::getComponent<C_LocalTransform>(g_movingCasterEntity).translation_ =
-                    kMovingCasterStart + kMovingCasterStep * static_cast<float>(shotIndex + 1);
-            };
-        } else if (
-            IRShapeDebug::GlitchFixture::shot(g_glitchMode) != nullptr &&
-            g_glitchMode != IRShapeDebug::GlitchFixture::Mode::NONE &&
-            g_glitchMode != IRShapeDebug::GlitchFixture::Mode::STANDARD_OFF
-        ) {
-            cfg.shots_ = IRShapeDebug::GlitchFixture::shot(g_glitchMode);
-            cfg.numShots_ = 1;
-            cfg.onCaptureFrame_ = [](int) {
-                IRShapeDebug::GlitchFixture::logProbe("capture", true);
-            };
-        } else if (IRShapeDebug::PostEffectsFixture::captures(g_postEffectsMode)) {
-            cfg.shots_ = IRShapeDebug::PostEffectsFixture::shot(g_postEffectsMode);
-            cfg.numShots_ = 1;
-            cfg.onCaptureFrame_ = [](int) {
-                IRShapeDebug::PostEffectsFixture::logProbe("capture", g_postEffectsMode, true);
-            };
-        } else if (g_glitchSubject.captures()) {
-            cfg.shots_ = g_glitchSubject.shots(cfg.numShots_);
-            if (cfg.numShots_ == 1) {
-                cfg.settleFrames_ = IRShapeDebug::GlitchSubjectFixture::kSettleFrames;
-            }
-            cfg.onCaptureFrame_ = [](int shotIndex) { g_glitchSubject.logCapture(shotIndex); };
-        } else if (g_lodScene) {
-            IRVideo::setAutoScreenshotShots(cfg, IRShapeDebug::LodScene::shots_);
-            cfg.settleFrames_ = IRConstants::kPrefabPartsTierSettleTicks + 12;
-            cfg.onCaptureFrame_ = [](int shotIndex) { g_lodSceneState.capture(shotIndex); };
-        } else if (g_lodZoomProfile) {
-            IRVideo::setAutoScreenshotShots(cfg, IRShapeDebug::LodZoomProfileScene::shots_);
-            cfg.onCaptureFrame_ = [](int shotIndex) { g_lodZoomProfileState.capture(shotIndex); };
-        } else if (g_lodDenseSwap) {
-            IRVideo::setAutoScreenshotShots(cfg, kLodDenseSwapShots);
-        } else if (g_viewportLodSwap) {
-            IRVideo::setAutoScreenshotShots(cfg, kViewportLodSwapShots);
-        } else if (g_viewportPortrait) {
-            IRVideo::setAutoScreenshotShots(cfg, kViewportPortraitShots);
-        } else if (g_nativeTextFallback) {
-            IRVideo::setAutoScreenshotShots(cfg, kNativeTextFallbackShots);
-        } else if (g_nativeTextSample) {
-            if (g_textScale == 2) {
-                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale2Shots);
-            } else if (g_textScale == 3) {
-                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale3Shots);
-            } else {
-                IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
-            }
-        } else if (g_textSizeSample) {
-            IRVideo::setAutoScreenshotShots(cfg, kTextSizeSampleShots);
-        } else if (g_voxelTextSample) {
-            IRVideo::setAutoScreenshotShots(cfg, kVoxelTextSampleShots);
-        } else if (g_canvasImageSample) {
-            IRVideo::setAutoScreenshotShots(cfg, kCanvasImageSampleShots);
-        } else if (g_imageRotationSample) {
-            IRVideo::setAutoScreenshotShots(cfg, kImageRotationSampleShots);
-        } else if (g_framebufferImageSample) {
-            IRVideo::setAutoScreenshotShots(cfg, kFramebufferImageSampleShots);
-        } else if (!g_loadPrefabPath.empty()) {
-            buildLoadPrefabShots();
-            cfg.shots_ = g_loadPrefabShots.data();
-            cfg.numShots_ = static_cast<int>(g_loadPrefabShots.size());
-            // A shot's zoom changes the tier on its first frame; the parts
-            // follow once the tier has settled and their spawns flushed.
-            cfg.settleFrames_ = IRConstants::kPrefabPartsTierSettleTicks + 3;
-        } else {
-            IRVideo::setAutoScreenshotShots(cfg, kShots);
-        }
-        if (pivotVerifyIsDefaultBlock()) {
-            // Ahead of the shot cycler, so each frame is read before a new
-            // shot's pose lands. C_VoxelSetNew is the archetype filter only
-            // because the system needs SOME filter; beginTick runs regardless.
+            keepFullOverflowLaneForGuiCycler();
+            // At the tail, past every pass that draws to the screen target.
             renderPipeline.push_back(
                 IRSystem::createSystem<C_VoxelSetNew>(
-                    "ShapeDebugPivotFocusTrack",
-                    [](const C_VoxelSetNew &) {},
-                    []() { trackPivotFocusFrame(); }
+                    "GuiTestScreenProbe",
+                    [](C_VoxelSetNew &) {},
+                    []() { readScreenProbe(); }
                 )
             );
+            break;
         }
-        if (useGuiTestCycler) {
-            IRVideo::GuiTestConfig guiCfg{};
-            guiCfg.warmupFrames_ = cfg.warmupFrames_;
-            guiCfg.settleFrames_ = cfg.settleFrames_;
-            guiCfg.shots_ = g_cursorLatchShots.data();
-            guiCfg.numShots_ = static_cast<int>(g_cursorLatchShots.size());
-            guiCfg.onAssertFrame_ = &cursorLatchOnFrame;
-            renderPipeline.push_back(IRVideo::createGuiTestSystem(guiCfg));
-        } else {
-            renderPipeline.push_back(IRVideo::createAutoScreenshotSystem(cfg));
+        case Scene::CONTINUOUS_ZOOM_GUI_TEST: {
+            IRVideo::GuiTestConfig cfg{};
+            cfg.warmupFrames_ = g_autoWarmupFrames;
+            cfg.settleFrames_ = 3;
+            cfg.shots_ = kContinuousZoomGuiShots;
+            cfg.numShots_ = kNumContinuousZoomGuiShots;
+            cfg.onAssertFrame_ = &onContinuousZoomGuiAssertFrame;
+            cfg.capturePoseWriteFrame_ = g_capturePoseWriteFrame;
+            // Ahead of the composite for the same reason as --gui-test: the hover
+            // readback has to be taken before TRIXEL_TO_FRAMEBUFFER resets it.
+            renderPipeline.insert(
+                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
+                IRVideo::createGuiTestSystem(cfg)
+            );
+            keepFullOverflowLaneForGuiCycler();
+            break;
+        }
+        default:
+            appendAutoScreenshotSystem(renderPipeline);
+            break;
         }
     }
     IRVideo::appendAutoRecordIfRequested(renderPipeline, g_autoRecordFrames);
@@ -6949,7 +7190,7 @@ void initPivotVerifyScene() {
     }
     IR_LOG_INFO(
         "Pivot-verify scene: block '{}' probe {} cylinder at ({},{},{})",
-        g_pivotVerifyBlock,
+        pivotVerifyBlockName(),
         g_pivotVerifySdf ? "SDF" : "voxel",
         center.x,
         center.y,
@@ -7050,7 +7291,7 @@ void initVoxelTextSampleScene() {
     line("CENTRED\nDEPTH 2", ivec2(kLeft, y), centred);
 }
 
-// The --canvas-image-sample scene (see g_canvasImageSample).
+// The --canvas-image-sample scene (see kCanvasImageSampleShots).
 void initCanvasImageSampleScene() {
     IREntity::createEntity(
         C_LocalTransform{vec3(0.0f)},
@@ -7161,7 +7402,7 @@ void queueCanvasImageSample() {
     );
 }
 
-// The --framebuffer-image-sample scene (see g_framebufferImageSample).
+// The --framebuffer-image-sample scene (see kFramebufferImageSampleShots).
 void initFramebufferImageSampleScene() {
     namespace Draw = IRPrefab::CanvasDraw;
     IREntity::createEntity(
@@ -7188,7 +7429,7 @@ void initFramebufferImageSampleScene() {
 // --image-rotation-sample draws that take their place; re-issued every frame.
 void queueFramebufferImageSample() {
     namespace Draw = IRPrefab::CanvasDraw;
-    if (g_imageRotationSample) {
+    if (g_scene == Scene::IMAGE_ROTATION_SAMPLE) {
         queueImageRotationSample();
         return;
     }
@@ -7354,7 +7595,7 @@ void queueImageRotationSample() {
     }
 }
 
-// The --text-size-sample scene (see g_textSizeSample).
+// The --text-size-sample scene (see kTextSizeSampleShots).
 void initTextSizeSampleScene() {
     // The 63 characters both sets cover, 21 per line.
     constexpr const char *kCharacterSheet = "ABCDEFGHIJKLMNOPQRSTU\n"
@@ -7413,7 +7654,7 @@ void initTextSizeSampleScene() {
     }
 }
 
-// The --viewport-portrait scene (see g_viewportPortrait).
+// The --viewport-portrait scene (see kViewportPortraitShots).
 void initViewportPortraitScene() {
     EntityId subject = IREntity::kNullEntity;
     EntityId fineVariant = IREntity::kNullEntity;
@@ -7601,26 +7842,17 @@ void initGatherFilterFixture() {
 }
 
 void initEntities() {
-    if (g_rotationPickMode != RotationPickMode::OFF) {
+    switch (g_scene) {
+    case Scene::ROTATION_PICK:
         initRotationPickFixture();
         return;
-    }
-    const auto &sdfVoxelMode = IREngine::args().getEnum("--sdf-voxel-scene");
-    if (sdfVoxelMode != "off") {
-        using Pose = IRShapeDebug::SdfVoxelScene::Pose;
-        const auto &pose = IREngine::args().getEnum("--sdf-voxel-pose");
+    case Scene::SDF_VOXEL:
         g_sdfVoxelMemory = IRShapeDebug::SdfVoxelScene::initialize(
-            sdfVoxelMode == "baked",
+            g_sdfVoxelMode == SdfVoxelMode::BAKED,
             IREngine::args().getFlag("--sdf-voxel-blockers"),
-            pose == "root"       ? Pose::ROOT
-            : pose == "parented" ? Pose::PARENTED
-                                 : Pose::REST,
+            g_sdfVoxelPose,
             !IREngine::args().getFlag("--no-local-lights"),
-            IREngine::args().getEnum("--sdf-voxel-presentation") == "detached"
-                ? IRShapeDebug::SdfVoxelScene::Presentation::DETACHED_SOURCE
-            : IREngine::args().getEnum("--sdf-voxel-presentation") == "revoxelized"
-                ? IRShapeDebug::SdfVoxelScene::Presentation::DETACHED_REVOXELIZED
-                : IRShapeDebug::SdfVoxelScene::Presentation::GRID,
+            g_sdfVoxelPresentation,
             IREngine::args().getInt("--sdf-voxel-density"),
             IREngine::args().getInt("--sdf-voxel-copies"),
             IREngine::args().getFlag("--sdf-voxel-overlap"),
@@ -7628,8 +7860,7 @@ void initEntities() {
         );
         setupCanvasLighting();
         return;
-    }
-    if (g_movingCaster) {
+    case Scene::MOVING_CASTER:
         IR_LOG_INFO("--- Moving sub-voxel caster scene ---");
         IREntity::createEntity(
             C_LocalTransform{vec3(0.0f, 0.0f, 4.0f)},
@@ -7643,14 +7874,12 @@ void initEntities() {
         IRRender::setSunDirection(kMovingCasterSunDirection);
         IRRender::setVoxelRenderSubdivisions(kMovingCasterSubdivisions);
         return;
-    }
-    if (g_voxelEntityCube) {
+    case Scene::VOXEL_ENTITY_CUBE:
         IR_LOG_INFO("--- Voxel-entity cube fixture scene ---");
         initVoxelEntityCubeScene();
         setupCanvasLighting();
         return;
-    }
-    if (g_nativeTextSample) {
+    case Scene::NATIVE_TEXT_SAMPLE: {
         const auto font = IRPrefab::Text::builtinFont();
         IR_ASSERT(font != 0, "Native text sample requires the bundled font");
         const ivec2 center =
@@ -7671,7 +7900,7 @@ void initEntities() {
         add(kNativeTextHiddenRun, center + ivec2(-80, 40), kNativeTextHiddenSizePx);
         return;
     }
-    if (g_nativeTextFallback) {
+    case Scene::NATIVE_TEXT_FALLBACK: {
         std::string error;
         const auto bitmapFirst =
             IRPrefab::Text::loadFont("data/shape_debug/native_text_fallback.irfont", error);
@@ -7696,37 +7925,33 @@ void initEntities() {
         add("Outline + Irreden Mono: -> \xe2\x86\x92", center + ivec2(-100, 10), outlineFirst);
         return;
     }
-    if (g_textSizeSample) {
+    case Scene::TEXT_SIZE_SAMPLE:
         IR_LOG_INFO("--- GUI text-size sample scene ---");
         initTextSizeSampleScene();
         return;
-    }
-    if (g_voxelTextSample) {
+    case Scene::VOXEL_TEXT_SAMPLE:
         IR_LOG_INFO("--- GUI voxel text sample scene ---");
         initVoxelTextSampleScene();
         return;
-    }
-    if (g_canvasImageSample) {
+    case Scene::CANVAS_IMAGE_SAMPLE:
         IR_LOG_INFO("--- Canvas image sample scene ---");
         initCanvasImageSampleScene();
         setupCanvasLighting();
         return;
-    }
-    if (g_framebufferImageSample) {
+    case Scene::FRAMEBUFFER_IMAGE_SAMPLE:
+    case Scene::IMAGE_ROTATION_SAMPLE:
         IR_LOG_INFO("--- Framebuffer image sample scene ---");
         initFramebufferImageSampleScene();
         setupCanvasLighting();
         return;
-    }
-    if (g_viewportPortrait) {
+    case Scene::VIEWPORT_PORTRAIT:
         IR_LOG_INFO("--- Secondary-viewport portrait fixture scene ---");
         initViewportPortraitScene();
         setupCanvasLighting();
         IRRender::setSunDirection(kPortraitSunDirection);
         IRRender::setSunAmbient(kPortraitSunAmbient);
         return;
-    }
-    if (IREngine::args().getFlag("--ao-contact-probe")) {
+    case Scene::AO_CONTACT_PROBE: {
         const EntityId corner = IREntity::createEntity(
             C_LocalTransform{vec3(0.0f)},
             C_VoxelSetNew{ivec3(9, 9, 5), Color{200, 80, 120, 255}, true}
@@ -7741,45 +7966,40 @@ void initEntities() {
         setupCanvasLighting();
         return;
     }
-    if (g_cullEvictTest) {
+    case Scene::CULL_EVICT_TEST:
         IR_LOG_INFO("--- #2830 cull-invalidation fixture scene ---");
         initCullEvictScene();
         setupCanvasLighting();
         return;
-    }
-    if (g_lodScene) {
+    case Scene::LOD_SCENE:
         g_lodSceneState.initialize(*g_prefabLua);
         setupCanvasLighting();
         return;
-    }
-    if (g_lodZoomProfile) {
+    case Scene::LOD_ZOOM_PROFILE:
         IR_LOG_INFO("--- LOD zoom-profile fixture scene ---");
         g_lodZoomProfileState.initialize();
         setupCanvasLighting();
         return;
-    }
-    if (g_lodDenseSwap) {
+    case Scene::LOD_DENSE_SWAP:
         IR_LOG_INFO("--- DENSE LOD-swap fixture scene ---");
         initLodDenseSwapScene();
         setupCanvasLighting();
         return;
-    }
-    if (!g_loadPrefabPath.empty()) {
+    case Scene::LOAD_PREFAB:
         IR_LOG_INFO("--- Prefab manifest scene ---");
         initLoadPrefabScene();
         setupCanvasLighting();
         return;
-    }
-    if (g_pivotVerifyBlock != "off") {
-        IR_LOG_INFO("--- Pivot-verify probe scene ({}) ---", g_pivotVerifyBlock);
+    case Scene::PIVOT_VERIFY:
+        IR_LOG_INFO("--- Pivot-verify probe scene ({}) ---", pivotVerifyBlockName());
         initPivotVerifyScene();
         return;
-    }
-    if (g_gatherFilterFixture) {
-        initGatherFilterFixture();
-        return;
-    }
-    if (g_zoomCalibration) {
+    case Scene::ZOOM_CALIBRATION:
+    case Scene::ZOOM_SWEEP:
+        if (g_gatherFilterFixture) {
+            initGatherFilterFixture();
+            return;
+        }
         // No setupCanvasLighting: the cube keeps its flat albedo, so the
         // metric can pick the silhouette out by exact colour.
         IR_LOG_INFO("--- Continuous-zoom calibration scene ---");
@@ -7792,18 +8012,20 @@ void initEntities() {
             }
         );
         return;
-    }
-    if (g_pivotFocusDemo) {
+    case Scene::PIVOT_FOCUS_DEMO:
         IR_LOG_INFO("--- Camera pivot-focus demo scene (#1921) ---");
         initPivotFocusScene();
         return;
-    }
-    if (g_gpuVoxelSmoke) {
+    case Scene::GPU_VOXEL_SMOKE:
         IR_LOG_INFO("--- GPU voxel-position prepass occlusion smoke ---");
         IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
         createGpuVoxelTransformSmoke();
         setupCanvasLighting();
         return;
+    case Scene::DEFAULT:
+    case Scene::GUI_TEST:
+    case Scene::CONTINUOUS_ZOOM_GUI_TEST:
+        break;
     }
 
     constexpr float kSpacingX = 16.0f;
@@ -8081,13 +8303,13 @@ void initEntities() {
     );
     IREntity::setComponent(floorEntity, C_LightBlocker{false, false, 0.0f});
 
-    if (g_guiTest || g_continuousZoomGuiTest) {
+    if (g_scene == Scene::GUI_TEST || g_scene == Scene::CONTINUOUS_ZOOM_GUI_TEST) {
         initHoverParityFixture();
     }
-    if (g_guiTest) {
+    if (g_scene == Scene::GUI_TEST) {
         initNativeWidgetFixture();
     }
-    if (g_continuousZoomGuiTest) {
+    if (g_scene == Scene::CONTINUOUS_ZOOM_GUI_TEST) {
         initContinuousZoomGuiFixture();
     }
 
