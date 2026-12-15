@@ -44,6 +44,9 @@ IRSystem.SystemName.AUTO_YAW_ROTATE = nil
 IRSystem.SystemName.BAKE_SUN_SHADOW_MAP = nil
 
 ---@type integer
+IRSystem.SystemName.BUILD_COLLIDER_INDEX = nil
+
+---@type integer
 IRSystem.SystemName.BUILD_LIGHT_OCCLUSION_GRID = nil
 
 ---@type integer
