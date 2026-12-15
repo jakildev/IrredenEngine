@@ -57,9 +57,10 @@ frames, 300 command buffers, `RESULT=CLEAN`, and `QUIET=guarded`.
 
 These are still-cursor costs. Moving-cursor request-to-dispatch delay was
 already measured with overlap enabled in
-[the functional qualification](../qualification-2026-12-13.txt): 8.383 ms
-in one ShapeDebug sample, not a latency distribution. A6 explicitly retains
-that result rather than asking for another functional run.
+[the functional qualification](../qualification-2026-12-13.txt) (Debug,
+`c31d419da`): 8.383 ms in one ShapeDebug sample, not a latency distribution.
+The sample is cited from that 2026-12-13 functional qualification rather than
+retained by A6.
 
 ## Reproduction and provenance
 
