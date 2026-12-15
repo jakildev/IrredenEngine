@@ -3,10 +3,10 @@
   "matrix": "quick",
   "frames": 60,
   "demo_args": [],
-  "git_sha": "5a1a00866",
+  "git_sha": "2997d551b",
   "git_dirty": false,
-  "run_name": "5a1a00866-ci",
-  "started_at": "2026-12-15T18:45:13Z",
+  "run_name": "2997d551b-ci",
+  "started_at": "2026-12-15T18:50:26Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -18,13 +18,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 69.576,
+        "before": 69.677,
         "before_samples": [
-          69.53,
-          69.576,
-          69.65
+          69.677,
+          69.647,
+          69.916
         ],
-        "after": 70.353
+        "after": 70.31
       }
     },
     {
@@ -37,13 +37,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 70.329,
+        "before": 70.277,
         "before_samples": [
-          74.187,
-          69.981,
-          70.329
+          70.069,
+          70.277,
+          70.324
         ],
-        "after": 69.801
+        "after": 70.271
       }
     },
     {
@@ -56,13 +56,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 69.615,
+        "before": 70.201,
         "before_samples": [
-          69.749,
-          69.581,
-          69.615
+          70.301,
+          70.188,
+          70.201
         ],
-        "after": 69.969
+        "after": 71.203
       }
     },
     {
@@ -75,19 +75,19 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 69.56,
+        "before": 70.479,
         "before_samples": [
-          69.627,
-          69.519,
-          69.56
+          70.479,
+          70.013,
+          70.697
         ],
-        "after": 70.194
+        "after": 70.052
       }
     }
   ],
-  "finished_at": "2026-12-15T18:48:09Z",
+  "finished_at": "2026-12-15T18:53:24Z",
   "calibration": {
-    "ref_ms": 69.683,
+    "ref_ms": 69.714,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-xeon-6975p-c-03-0-vga",
     "host_fingerprint": {
