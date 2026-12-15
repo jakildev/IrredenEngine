@@ -338,9 +338,6 @@ IRSystem.SystemName.SCREEN_TEXT = nil
 IRSystem.SystemName.SCREEN_TEXT_TO_FRAMEBUFFER = nil
 
 ---@type integer
-IRSystem.SystemName.SCREEN_VIEW = nil
-
----@type integer
 IRSystem.SystemName.SEED_STAGED_VOXELS = nil
 
 ---@type integer
@@ -405,9 +402,6 @@ IRSystem.SystemName.VELOCITY_3D = nil
 
 ---@type integer
 IRSystem.SystemName.VELOCITY_DRAG = nil
-
----@type integer
-IRSystem.SystemName.VIDEO_ENCODER = nil
 
 ---@type integer
 IRSystem.SystemName.VIEWPORT_TO_FRAMEBUFFER = nil
