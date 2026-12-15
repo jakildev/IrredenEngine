@@ -9,10 +9,9 @@ Before editing code here, read [`docs/agents/CODE-CONVENTIONS.md`](../docs/agent
 ## New test files must be registered by hand
 
 `test/CMakeLists.txt` lists every source explicitly in the
-`add_executable(IrredenEngineTest ...)` block — there is no glob. **A new
-`.cpp` that isn't added to that list silently does not build**: no error, no
-warning, and your tests simply never run. This is the most common authoring
-miss in this tree; it looks exactly like a passing suite.
+`add_executable(IrredenEngineTest ...)` block — there is no glob. The
+`header-checks` pass `cmake/run_test_source_list_check.cmake` fails, naming the
+file, on any `test/**/*.cpp` missing from that list.
 
 Add the file to the list under the group matching its directory.
 
