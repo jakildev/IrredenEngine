@@ -274,6 +274,7 @@ a mandated latency scene; the 2026-12-08 record read +0.67 ms there.
 |---|---|
 | `fleet-run IrredenEngineTest --gtest_filter='InputLatency*.*:MetalFrameOverlapTest.*:ProfileReport*.*:InputLatencyReport.*:Metal*.*'` | 114 tests in 20 suites passed |
 | `fleet-run IrredenEngineTest` | 4635 passed, 2 skipped (platform) |
+| `fleet-run IrredenEngineTest` after the null-drawable fix | 4636 passed, 2 skipped (platform); `MetalFrameOverlapTest.ANullDrawableAcquisitionIsASkippedFrameWithNoWaitSample` fails without the fix |
 | `python3 -m unittest test_profile_parser test_repeat_profile` in `scripts/perf` | 115 tests OK |
 
 None of this is a latency correction, and it does not complete #5734's
