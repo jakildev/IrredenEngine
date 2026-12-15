@@ -19,6 +19,7 @@ SIBLING_WORKFLOWS = (
     ROOT / ".github/workflows/instruction-size.yml",
     ROOT / ".github/workflows/pr-closes-lint.yml",
 )
+BASH = shutil.which("bash") or "bash"
 
 
 def run(
@@ -86,6 +87,17 @@ def extract_scripts_expression(text: str) -> str:
     return match.group(1)
 
 
+def extract_scripts_layouts(expression: str) -> tuple[str, str]:
+    match = re.fullmatch(
+        r"\${{\s*github\.repository\s*==\s*'[^']+'\s*"
+        r"&&\s*'([^']+)'\s*\|\|\s*'([^']+)'\s*}}",
+        expression,
+    )
+    if match is None:
+        raise ValueError("job SCRIPTS expression has an unsupported shape")
+    return match.group(1), match.group(2)
+
+
 def validate_workflow(path: Path) -> str:
     text = path.read_text()
     if "fleet:approved" not in extract_job_if(text):
@@ -113,6 +125,10 @@ class AutoRereviewWorkflowTests(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.root = Path(self.tempdir.name)
         self.run_block = validate_workflow(WORKFLOW)
+        scripts_expression = extract_scripts_expression(WORKFLOW.read_text())
+        self.engine_scripts, self.caller_scripts = extract_scripts_layouts(
+            scripts_expression
+        )
 
     def tearDown(self) -> None:
         self.tempdir.cleanup()
@@ -143,7 +159,7 @@ class AutoRereviewWorkflowTests(unittest.TestCase):
             "SCRIPTS": scripts_path,
             "GITHUB_OUTPUT": str(output),
         }
-        result = run("bash", "-e", "-c", self.run_block, cwd=repo, check=False, env=env)
+        result = run(BASH, "-e", "-c", self.run_block, cwd=repo, check=False, env=env)
         result.output = output.read_text() if output.exists() else ""
         return result
 
@@ -191,8 +207,8 @@ class AutoRereviewWorkflowTests(unittest.TestCase):
             self.assertIn(expected, result.output)
 
     def test_checked_in_workflow_runs_under_both_script_layouts(self) -> None:
-        self.assert_layout_reads("scripts")
-        self.assert_layout_reads(".irreden-engine-ci/scripts")
+        self.assert_layout_reads(self.engine_scripts)
+        self.assert_layout_reads(self.caller_scripts)
 
     def test_workflow_header_names_this_suite(self) -> None:
         self.assertIn(
@@ -202,7 +218,7 @@ class AutoRereviewWorkflowTests(unittest.TestCase):
 
     def test_caller_layout_without_checked_out_scripts_fails(self) -> None:
         repo, before, after, base = self.fixture_pair("caller-missing", False)
-        result = self.classify(repo, ".irreden-engine-ci/scripts", before, after, base)
+        result = self.classify(repo, self.caller_scripts, before, after, base)
         self.assertNotEqual(result.returncode, 0)
 
     def test_mutated_workflow_contracts_are_rejected(self) -> None:
