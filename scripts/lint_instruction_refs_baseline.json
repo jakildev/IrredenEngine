@@ -25,8 +25,5 @@
  "engine/prefabs/CLAUDE.md": [
   "C_PositionGlobal3D",
   "C_Rotation"
- ],
- "engine/prefabs/irreden/video/CLAUDE.md": [
-  "C_FramebufferCapture"
  ]
 }

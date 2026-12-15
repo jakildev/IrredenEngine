@@ -1,15 +1,8 @@
 # engine/prefabs/irreden/video/ — screenshot and recording commands
 
-Thin wrapper around `engine/video/`. Mostly commands; components are
-placeholder tags. There is no per-entity capture state machine — all
-capture is global, triggered via `IRVideo::` free functions.
-
-## Components
-
-All currently tags / placeholders. `C_FramebufferCapture` is intended to mark
-framebuffers that participate in capture, but the capture pipeline doesn't read
-it yet. Treat all components here as sketches until they're wired into
-`engine/video/`.
+Thin wrapper around `engine/video/`: the module is three capture commands over
+the global `IRVideo::` API. All capture is global, triggered via `IRVideo::`
+free functions; there is no per-entity capture state machine.
 
 ## Commands
 
@@ -17,16 +10,8 @@ Three commands wrap `IRVideo::` free functions: take a screenshot, take a
 canvas screenshot, and toggle recording. All three just enqueue requests that
 are serviced on the next render frame.
 
-## Systems
-
-A video encoder system exists but is largely commented out — an earlier attempt
-at ECS-driven encoder integration. **Do not resurrect without a design pass**;
-read `engine/video/CLAUDE.md` first.
-
 ## Gotchas
 
-- **Components are stubs.** Adding `C_FramebufferCapture` to an entity
-  *does nothing* right now. Capture is global.
 - **Commands only request.** The actual framebuffer readback and mp4
   muxing happens async in `VideoManager`. A command returning success
   just means the request was queued.
