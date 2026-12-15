@@ -18,7 +18,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/spatial/collider_grid.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_collider_index.hpp>

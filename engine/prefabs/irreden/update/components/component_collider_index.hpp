@@ -5,7 +5,7 @@
 #include <irreden/ir_job.hpp>
 #include <irreden/spatial/collider_grid.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 
