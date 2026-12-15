@@ -136,6 +136,7 @@ OUT_OF_TREE_SUBJECTS=(
     'cmake/run_glsl_reserved_word_check.cmake'
     'cmake/run_header_checks_standalone.cmake'
     'cmake/run_header_convention_checks.cmake'
+    'cmake/run_header_function_static_check.cmake'
     'cmake/run_metal_kernel_registry_check.cmake'
     'cmake/run_metal_scratch_consumer_check.cmake'
     'cmake/run_save_inventory_population_check.cmake'
