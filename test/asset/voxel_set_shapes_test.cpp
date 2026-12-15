@@ -78,12 +78,14 @@ TEST(VoxelSetFormat, AtomicChunkSaveCreatesParentsAndReplacesExistingFile) {
     EXPECT_NE(readFileBytes(target.string()), first);
     EXPECT_FALSE(std::filesystem::exists(target.string() + ".tmp"));
 
-    FileBinaryReader reader(target.string());
-    ASSERT_TRUE(reader.ok());
-    auto loaded = readChunks(reader, makeTag("TEST"), 1);
-    ASSERT_TRUE(loaded.ok()) << loaded.status_.message_;
-    ASSERT_EQ(loaded.value_.size(), 1u);
-    EXPECT_EQ(loaded.value_[0].data_, chunks[0].data_);
+    {
+        FileBinaryReader reader(target.string());
+        ASSERT_TRUE(reader.ok());
+        auto loaded = readChunks(reader, makeTag("TEST"), 1);
+        ASSERT_TRUE(loaded.ok()) << loaded.status_.message_;
+        ASSERT_EQ(loaded.value_.size(), 1u);
+        EXPECT_EQ(loaded.value_[0].data_, chunks[0].data_);
+    }
 
     std::error_code error;
     std::filesystem::remove_all(root, error);

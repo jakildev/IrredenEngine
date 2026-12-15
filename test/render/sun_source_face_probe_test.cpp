@@ -14,7 +14,6 @@
 #include <irreden/render/render_device.hpp>
 #include <irreden/render/shader.hpp>
 #include <irreden/render/sun_shadow_probe.hpp>
-#include <irreden/utility/file_utils.hpp>
 
 #include <array>
 #include <chrono>
@@ -57,7 +56,10 @@ class SunProbeFixture {
     }
 
     std::string contents() const {
-        return IRUtility::readFile(path_).value_or(std::string{});
+        std::ifstream input(path_);
+        std::ostringstream text;
+        text << input.rdbuf();
+        return text.str();
     }
 
     void seedActiveFile() const {

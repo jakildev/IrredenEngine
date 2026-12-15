@@ -23,9 +23,10 @@ class FontFallback : public testing::Test {
         stream << "{\n"
                << "  \"version\": 1,\n"
                << "  \"family\": \"Fallback test\",\n"
-               << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").string() << "\",\n"
-               << "  \"fallback\": [\"" << (kBitmapFontRoot / "irreden_mono.irfont").string()
-               << "\"]\n"
+               << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").generic_string()
+               << "\",\n"
+               << "  \"fallback\": [\""
+               << (kBitmapFontRoot / "irreden_mono.irfont").generic_string() << "\"]\n"
                << "}\n";
         stream.close();
         m_font = IRPrefab::Text::loadFont(m_manifest.string(), m_error);
@@ -118,7 +119,8 @@ TEST_F(FontFallback, RejectsFallbackCycle) {
         stream << "{\n"
                << "  \"version\": 1,\n"
                << "  \"family\": \"Cycle first\",\n"
-               << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").string() << "\",\n"
+               << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").generic_string()
+               << "\",\n"
                << "  \"fallback\": [\"" << m_cycleFallback.filename().string() << "\"]\n"
                << "}\n";
     }
@@ -127,7 +129,8 @@ TEST_F(FontFallback, RejectsFallbackCycle) {
         stream << "{\n"
                << "  \"version\": 1,\n"
                << "  \"family\": \"Cycle second\",\n"
-               << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").string() << "\",\n"
+               << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").generic_string()
+               << "\",\n"
                << "  \"fallback\": [\"" << m_manifest.filename().string() << "\"]\n"
                << "}\n";
     }
@@ -147,7 +150,8 @@ TEST_F(FontFallback, RejectsMissingFallbackManifest) {
     stream << "{\n"
            << "  \"version\": 1,\n"
            << "  \"family\": \"Missing fallback\",\n"
-           << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").string() << "\",\n"
+           << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").generic_string()
+           << "\",\n"
            << "  \"fallback\": [\"missing-fallback.irfont\"]\n"
            << "}\n";
     stream.close();
