@@ -56,6 +56,9 @@
 - `Session::Builder` is also the Lua authoring ABI. Adding or changing a public
   builder operation requires the matching `IREditor.registerSession` binding,
   conversion coverage, and binding-matrix test in the same change.
+- A world-space gizmo grab offset is a reading from the pixels drawn in the
+  run's view when the part is off the whole-unit lattice. A session exercised
+  in both views selects the corresponding offset when its recipe is built.
 - Module sessions use `applyRecipe(name, values)`, `attachComponent(name)`,
   `setComponentField(component, field, text)`, and
   `setComponentOverrides(component, text)` instead of RECIPES or COMPONENTS

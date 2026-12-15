@@ -8757,6 +8757,7 @@ int main(int argc, char **argv) {
                       IRVoxelEditor::g_editor.sessionId_,
                       IRVoxelEditor::g_editor.editableSceneSize_,
                       IRVoxelEditor::g_editor.editableSceneOrigin_,
+                      !IREngine::args().getFlag("--legacy-view"),
                       moduleSpec,
                       componentSpec,
                       proofSpec,
