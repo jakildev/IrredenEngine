@@ -95,7 +95,8 @@ TEST_F(AudioPlaybackTest, TickPlaybackDoesNotCrash) {
 using Clock = std::chrono::steady_clock;
 
 constexpr int kToneSampleRate = 48000;
-constexpr double kToneSeconds = 2.0;
+// Two hundred 1 ms sleeps can span over three seconds on the Windows timer tick.
+constexpr double kToneSeconds = 5.0;
 
 void writeLittleEndian(std::ofstream &out, std::uint32_t value, int bytes) {
     for (int i = 0; i < bytes; ++i) {
