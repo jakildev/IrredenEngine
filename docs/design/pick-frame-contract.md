@@ -90,6 +90,6 @@ The final implementation's [pinned merge-pair qualification](../perf/event-curso
 measures its still-cursor cost with Metal frame overlap at its default. Input-latency
 and million-scene frame/GPU regression gates pass without widening their bounds.
 The retained [functional qualification](../perf/event-cursor-pick/qualification-2026-12-13.txt)
-measured 8.383 ms from query request to dispatch with overlap enabled in one ShapeDebug
-sample; that sample is not a latency distribution. Detached canvases remain on the
-hitbox path described above.
+measured 8.383 ms from query request to dispatch with overlap enabled in one Debug
+ShapeDebug sample at `c31d419da`; that sample is not a latency distribution.
+Detached canvases remain on the hitbox path described above.
