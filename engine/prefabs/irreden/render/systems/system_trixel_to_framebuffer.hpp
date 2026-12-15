@@ -7,6 +7,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_window.hpp>
+#include <irreden/utility/path_utils.hpp>
 
 #include <irreden/render/camera.hpp>
 #include <irreden/render/shape_receiver_bindings.hpp>
@@ -34,7 +35,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <vector>
 
@@ -1233,13 +1233,10 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
                 sys->executePresentedPickQuery(cursorPixel, destination);
             }
         );
-        const char *visibilityPrepass = std::getenv("IR_PERAXIS_VISIBILITY_PREPASS");
-        sys->visibilityPrepassEnabled_ = visibilityPrepass != nullptr &&
-                                         visibilityPrepass[0] == '1' &&
-                                         visibilityPrepass[1] == '\0';
-        const char *visibilityStats = std::getenv("IR_PERAXIS_VISIBILITY_STATS");
-        sys->visibilityStatsEnabled_ =
-            visibilityStats != nullptr && visibilityStats[0] == '1' && visibilityStats[1] == '\0';
+        const auto visibilityPrepass = IRUtility::envValue("IR_PERAXIS_VISIBILITY_PREPASS");
+        sys->visibilityPrepassEnabled_ = visibilityPrepass && *visibilityPrepass == "1";
+        const auto visibilityStats = IRUtility::envValue("IR_PERAXIS_VISIBILITY_STATS");
+        sys->visibilityStatsEnabled_ = visibilityStats && *visibilityStats == "1";
         if (sys->visibilityPrepassEnabled_ && sys->visibilityStatsEnabled_) {
             IRRender::createNamedResource<ShaderProgram>(
                 "PerAxisQueryStatsProgram",
@@ -1258,10 +1255,9 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         if (findSystem(FOG_TO_TRIXEL) != kNullSystemId) {
             sys->createSurfaceFogPrograms();
         }
-        sys->overflowDrawDisabled_ = std::getenv("IR_PERAXIS_OVERFLOW_DISABLE") != nullptr;
-        const char *overflowCensus = std::getenv("IR_PERAXIS_OVERFLOW_CENSUS");
-        sys->overflowCensusEnabled_ =
-            overflowCensus != nullptr && overflowCensus[0] == '1' && overflowCensus[1] == '\0';
+        sys->overflowDrawDisabled_ = IRUtility::envFlagSet("IR_PERAXIS_OVERFLOW_DISABLE");
+        const auto overflowCensus = IRUtility::envValue("IR_PERAXIS_OVERFLOW_CENSUS");
+        sys->overflowCensusEnabled_ = overflowCensus && *overflowCensus == "1";
         if (sys->overflowCensusEnabled_) {
             sys->overflowCensusProgram_ =
                 IRRender::createNamedResource<ShaderProgram>(

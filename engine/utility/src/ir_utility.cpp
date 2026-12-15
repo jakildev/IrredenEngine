@@ -216,6 +216,11 @@ std::string envString(const char *name) {
     return value != nullptr ? std::string{value} : std::string{};
 }
 
+std::optional<std::string> envValue(const char *name) {
+    const char *value = nonEmptyEnv(name);
+    return value != nullptr ? std::optional<std::string>{value} : std::nullopt;
+}
+
 std::optional<std::filesystem::path>
 findOnPath(std::string_view name, std::initializer_list<std::string_view> suffixes) {
     const std::string path = envString("PATH");

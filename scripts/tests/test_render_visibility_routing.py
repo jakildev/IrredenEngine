@@ -24,6 +24,7 @@ PREAMBLE = r"""
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -203,7 +204,8 @@ int main(){
  int cases=0;
  const char* flags[]={nullptr,"","0","1","01","11","true"};
  for(const char* flag:flags){
-  Adapter a;a.readFlags(flag,flag);const bool expected=flag&&std::strcmp(flag,"1")==0;
+  std::optional<std::string> value;if(flag&&*flag)value=flag;
+  Adapter a;a.readFlags(value,value);const bool expected=flag&&std::strcmp(flag,"1")==0;
   check(a.visibilityPrepassEnabled_==expected&&a.visibilityStatsEnabled_==expected,
         "exact environment opt-in");
  }
@@ -292,7 +294,8 @@ def harness():
     return (PREAMBLE + helpers + ADAPTER + constants
             + extract_block(source, "    void ensurePerAxisVisibilityBuffer(")
             + extract_block(source, "    void drawPerAxisFaces(")
-            + "void readFlags(const char* visibilityPrepass,const char* visibilityStats){"
+            + "void readFlags(const std::optional<std::string>& visibilityPrepass,"
+            + "const std::optional<std::string>& visibilityStats){"
             + "auto* sys=this;" + flags + "}\n"
             + "void prepare(Framebuffer& framebuffer){\n" + prepare + "}\n"
             + "void run(C_FrameDataTrixelToFramebuffer& frameData,"
@@ -305,7 +308,8 @@ class VisibilityRoutingTest(unittest.TestCase):
     def test_executed_allocation_draws_and_lifetime(self):
         source = harness()
         mutations = {
-            "nonexact-environment": (r"&&\s*visibilityPrepass\[1\] == '\\0'", ""),
+            "nonexact-environment": (
+                r'\*visibilityPrepass == "1"', "(*visibilityPrepass)[0] == '1'"),
             "allocation-without-lighting": (
                 r"if \(visibilityPrepassEnabled_ && scatterLightingEnabled_\)",
                 "if (visibilityPrepassEnabled_)"),

@@ -191,9 +191,8 @@ void useStubBuildTool() {
 #else
     constexpr char kPathSeparator = ':';
 #endif
-    const char *path = std::getenv("PATH");
-    const std::string augmented =
-        stubDir("stub_bin").string() + kPathSeparator + (path == nullptr ? "" : path);
+    const std::string path = IRUtility::envString("PATH");
+    const std::string augmented = stubDir("stub_bin").string() + kPathSeparator + path;
     setEnvVar("PATH", augmented.c_str());
     setEnvVar("IR_RUN_WRAPPER", nullptr);
 }
