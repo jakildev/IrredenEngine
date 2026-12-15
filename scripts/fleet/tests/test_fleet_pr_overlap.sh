@@ -30,7 +30,10 @@
 #      its clean edit to the same docs path remains informational
 #   11 a competitor whose base is gone or unrelated drops a path whose blob
 #      already matches the caller's base tip, and keeps one that differs
-#   12 an actively parked descendant is sequenced; fail-closed and mixed cases
+#   12 an actively parked descendant is sequenced; fail-closed and mixed cases;
+#      a park chain one remove behind self is sequenced and named, while an
+#      unparked link, an unsequenced second closer, or a park cycle that never
+#      reaches self still blocks; a moved closing reference exits 2
 #   13 the missing-subject guard skips with exit 3 and no tally
 #   14 a conflict the competitor already has with the base the head carries
 #      is a base-conflict row, overlap, exit 1; a head that adds a conflict,
@@ -785,6 +788,15 @@ branch_from pr-404 origin/master
 edit_line src/y.txt 10 "y line 10 clean-404"
 commit_all clean-404
 publish_pr 404 pr-404
+# Chain links: open PRs whose own edits share no path with feature-12.
+branch_from pr-405 origin/master
+edit_line src/z.txt 5 "z line 5 link-405"
+commit_all link-405
+publish_pr 405 pr-405
+branch_from pr-406 origin/master
+edit_line src/z.txt 8 "z line 8 link-406"
+commit_all link-406
+publish_pr 406 pr-406
 g checkout -q feature-12
 BACKING_ISSUE_12=3988
 EARLY_ISSUE_12=111
@@ -861,6 +873,55 @@ run_tool
 assert_rc 1 "T12g sequenced plus ordinary clean overlap exits 1"
 assert_contains "$OUT" "#404 src/y.txt clean" "T12g the ordinary overlap remains visible"
 assert_eq "$(verdict_line)" "VERDICT: overlap" "T12g overlap outranks sequenced"
+
+# One remove: pr-402 waits on LINK_ISSUE_12, whose only open PR pr-405 waits on self.
+LINK_ISSUE_12=5717
+CYCLE_ISSUE_12=5718
+PARKED_LINK_12="$(PR_ROW_BODY_JSON="\"Parked-until: #${LINK_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
+LINK_405_BODY="\"Closes #${LINK_ISSUE_12}\\nParked-until: #${EXTRA_ISSUE_12}, #${BACKING_ISSUE_12}\""
+LINK_405="$(PR_ROW_BODY_JSON="$LINK_405_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 405 pr-405 master false - src/z.txt)"
+pr_json "$TMP/prs-12h.json" "$SELF_12" "$PARKED_LINK_12" "$LINK_405"
+stub_fixtures "$TMP/prs-12h.json" "$ISSUES_12"
+run_tool
+assert_rc 1 "T12h a competitor parked one remove behind self exits 1"
+assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #5717 -> #405 -> #3988)" "T12h the row names the chain"
+assert_eq "$(verdict_line)" "VERDICT: sequenced" "T12h verdict sequenced"
+
+UNPARKED_405="$(PR_ROW_BODY_JSON="\"Closes #${LINK_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 405 pr-405 master false - src/z.txt)"
+pr_json "$TMP/prs-12i.json" "$SELF_12" "$PARKED_LINK_12" "$UNPARKED_405"
+stub_fixtures "$TMP/prs-12i.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T12i a link without its park line blocks"
+assert_contains "$OUT" "#402 src/y.txt conflicts" "T12i the competitor is an ordinary conflict"
+
+# A second open PR closing the link issue can land it before self does.
+SECOND_CLOSER_406="$(PR_ROW_BODY_JSON="\"Closes #${LINK_ISSUE_12}\"" pr_row 406 pr-406 master false - src/z.txt)"
+pr_json "$TMP/prs-12j.json" "$SELF_12" "$PARKED_LINK_12" "$LINK_405" "$SECOND_CLOSER_406"
+stub_fixtures "$TMP/prs-12j.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T12j an unsequenced second closer of the link issue blocks"
+assert_contains "$OUT" "#402 src/y.txt conflicts" "T12j the competitor is an ordinary conflict"
+
+# pr-402 and pr-405 each close the issue the other waits on; neither reaches self.
+CYCLE_402_BODY="\"Closes #${CYCLE_ISSUE_12}\\nParked-until: #${LINK_ISSUE_12}\""
+CYCLE_402="$(PR_ROW_BODY_JSON="$CYCLE_402_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
+CYCLE_405_BODY="\"Closes #${LINK_ISSUE_12}\\nParked-until: #${CYCLE_ISSUE_12}\""
+CYCLE_405="$(PR_ROW_BODY_JSON="$CYCLE_405_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 405 pr-405 master false - src/z.txt)"
+pr_json "$TMP/prs-12k.json" "$SELF_12" "$CYCLE_402" "$CYCLE_405"
+stub_fixtures "$TMP/prs-12k.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T12k a park cycle that never reaches self terminates and blocks"
+assert_contains "$OUT" "#402 src/y.txt conflicts" "T12k the cycle member is an ordinary conflict"
+
+reset_stub
+cp "$ISSUES_12" "$GH_STUB_DIR/issues.json"
+pr_json "$GH_STUB_DIR/prs.1.json" "$SELF_12" "$PARKED_LINK_12" "$LINK_405"
+NO_CLOSE_405="$(PR_ROW_BODY_JSON="\"Parked-until: #${EXTRA_ISSUE_12}, #${BACKING_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 405 pr-405 master false - src/z.txt)"
+pr_json "$GH_STUB_DIR/prs.2.json" "$SELF_12" "$PARKED_LINK_12" "$NO_CLOSE_405"
+run_tool
+assert_rc 2 "T12l a competitor's closing-reference edit mid-run exits 2"
+assert_contains "$ERR" "#405 closing references changed" "T12l the delta names the link PR"
+assert_absent "$OUT" "VERDICT:" "T12l no verdict"
 
 # 14 and 15 sit above 13 so the missing-subject guard stays the suite's last section.
 echo "=== 14: a conflict the competitor already has with the base the head carries ==="
