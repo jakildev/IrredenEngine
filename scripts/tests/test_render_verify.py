@@ -1206,6 +1206,26 @@ class ExpectedExitPass(unittest.TestCase):
         self.assertEqual((row["pass"], row["result"]["observed_exit"]), (False, None))
         self.assertIn("killed by SIGABRT", row["reason"])
 
+    def test_only_the_terminal_result_line_is_graded(self):
+        earlier = "ir-run: RESULT=CRASH exe=IRNested exit={} signal=none\n"
+        cases = [
+            (earlier.format(2), "exit=3 signal=none", False, 3, "exit 3, expected exit 2"),
+            (earlier.format(2), "exit=134 signal=SIGABRT", False, None, "killed by SIGABRT"),
+            (earlier.format(3), "exit=2 signal=none", True, 2, "exit 2, expected exit 2"),
+        ]
+        for prefix, terminal, passed, observed, reason in cases:
+            with self.subTest(terminal=terminal):
+                self.calls = []
+                self._conflict_manifest()
+                tally, _, _ = self._run([
+                    (0, HostClosedRetry.CLEAN_OUT, BLACK),
+                    (1, f"{prefix}{self.DIAGNOSTIC}\n"
+                          f"ir-run: RESULT=CRASH exe=IRFake {terminal}\n", None)])
+                row = self._conflict_row(tally)
+                self.assertEqual((row["pass"], row["result"]["observed_exit"]),
+                                 (passed, observed))
+                self.assertIn(reason, row["reason"])
+
     def test_clean_or_unreported_runs_fail(self):
         for rc, output in ((0, f"{self.DIAGNOSTIC}\n{HostClosedRetry.CLEAN_OUT}"),
                            (1, f"{self.DIAGNOSTIC}\n")):

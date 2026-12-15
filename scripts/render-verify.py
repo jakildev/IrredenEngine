@@ -1230,6 +1230,17 @@ def _outcome_row(pass_label: str, outcome: tuple[int, str, str] | None,
 CRASH_EXIT_RE = re.compile(r"ir-run: RESULT=CRASH exe=\S+ exit=(\d+) signal=(\S+)")
 
 
+def _terminal_crash(output: str) -> re.Match[str] | None:
+    """The exit/signal fields of the final ``ir-run: RESULT=`` line, or ``None``.
+
+    Only the last ``RESULT`` line is ir-run's verdict on this run (the same
+    line ``verify_common.run_result`` reads); an earlier one is child output
+    or a nested run and proves nothing about this pass's exit.
+    """
+    results = list(verify_common.RUN_RESULT_RE.finditer(output))
+    return CRASH_EXIT_RE.match(output, results[-1].start()) if results else None
+
+
 def _expected_exit_row(*, worktree: Path, target: str, warmup: int,
                        timeout: int, extra: dict[str, Any]) -> dict[str, Any]:
     """Run an expected-failure pass and grade its exit status and output.
@@ -1261,7 +1272,7 @@ def _expected_exit_row(*, worktree: Path, target: str, warmup: int,
     if result in TIMEOUT_VERDICTS:
         return _timeout_row(label, result, timeout)
     expected = extra["expected_exit"]
-    crash = CRASH_EXIT_RE.search(output) if result == "CRASH" else None
+    crash = _terminal_crash(output) if result == "CRASH" else None
     observed = int(crash.group(1)) if crash and crash.group(2) == "none" else None
     has_output = extra["expect_output"] in output
     passed = observed == expected and has_output
