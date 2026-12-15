@@ -85,7 +85,7 @@ single-chunk creation never sees it. Config knobs, the eviction / prefetch /
 deferred-upload behavior, and `FrameStats` are documented on the header.
 Chunk-coordinate utilities: [`include/irreden/world/chunk_coord.hpp`](include/irreden/world/chunk_coord.hpp).
 `IRWorld::ChunkVoxelDiskPersistence` (`chunk_persistence.hpp`) saves `.vxs`
-voxel slices only; `FieldChunkDiskPersistence` stores 2D field regions
+voxel slices only; `FieldChunkDiskPersistence` stores 2D field regions (sizes: `chunk_field_dimensions.hpp`)
 ([`fog-of-war-world-field.md`](../../docs/design/fog-of-war-world-field.md) D4).
 
 ### Chunk mutation must route through `markChunkDirty`

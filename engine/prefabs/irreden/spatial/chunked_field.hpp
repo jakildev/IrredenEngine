@@ -7,6 +7,7 @@
 //   docs/design/chunked-field-placement-kit.md.
 
 #include <irreden/ir_math.hpp>
+#include <irreden/world/chunk_field_dimensions.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -20,10 +21,12 @@
 
 namespace IRPrefab::Spatial {
 
-constexpr int kFieldChunkEdge = 32;
 constexpr int kFieldChunkShift = 5;
 constexpr int kFieldChunkLocalMask = 31;
-constexpr int kFieldChunkCells = kFieldChunkEdge * kFieldChunkEdge;
+static_assert(
+    (1 << kFieldChunkShift) == kFieldChunkEdge && kFieldChunkLocalMask == kFieldChunkEdge - 1,
+    "the field-chunk shift and local mask must agree with the edge"
+);
 
 using FieldChunkKey = std::uint64_t;
 
