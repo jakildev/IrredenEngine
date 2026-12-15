@@ -252,29 +252,21 @@ void RenderManager::setMouseTrixelPickQuery(std::function<void(ivec2, Buffer *)>
     m_presentedPickQueryCallback = std::move(query);
 }
 
-bool RenderManager::requestMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cursorPixel) {
+bool RenderManager::requestMouseTrixelPickQuery(
+    std::uint64_t frameId, ivec2 cursorPixel, PickConsumer consumer
+) {
     if (!m_presentedPickQueryCallback || frameId == 0) {
         return false;
     }
-    if (m_presentedPickQuery.cancelled_ && m_presentedPickQuery.submitted_ &&
-        IRRender::device()->completedSubmissionSerial() >= m_presentedPickQuery.submissionSerial_) {
-        m_presentedPickQuery.submitted_ = false;
-        m_presentedPickQuery.cancelled_ = false;
+    const std::uint64_t completedSerial =
+        m_presentedPickQuery.submitted() ? IRRender::device()->completedSubmissionSerial() : 0;
+    const auto request =
+        m_presentedPickQuery.request(frameId, cursorPixel, consumer, completedSerial);
+    if (request != detail::PresentedPickQuery::Request::QUEUED) {
+        return request == detail::PresentedPickQuery::Request::SHARED;
     }
-    if (m_presentedPickQuery.cancelled_) {
-        return false;
-    }
-    if ((m_presentedPickQuery.queued_ || m_presentedPickQuery.submitted_ ||
-         m_presentedPickQuery.ready_) &&
-        m_presentedPickQuery.frameId_ == frameId &&
-        m_presentedPickQuery.cursorPixel_ == cursorPixel) {
-        return true;
-    }
-    if (m_presentedPickQuery.queued_ || m_presentedPickQuery.submitted_) {
-        return false;
-    }
-    if (m_presentedPickQuery.buffer_ == nullptr) {
-        m_presentedPickQuery.buffer_ =
+    if (m_presentedPickQueryBuffer == nullptr) {
+        m_presentedPickQueryBuffer =
             IRRender::createResource<Buffer>(
                 nullptr,
                 sizeof(HoveredEntityIdLayout),
@@ -283,13 +275,7 @@ bool RenderManager::requestMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cur
             )
                 .second;
     }
-    m_presentedPickQuery.frameId_ = frameId;
-    m_presentedPickQuery.cursorPixel_ = cursorPixel;
-    m_presentedPickQuery.requestedAt_ = std::chrono::steady_clock::now();
-    m_presentedPickQuery.queued_ = true;
-    m_presentedPickQuery.submitted_ = false;
-    m_presentedPickQuery.ready_ = false;
-    m_presentedPickQuery.cancelled_ = false;
+    m_presentedPickQueryRequestedAt = std::chrono::steady_clock::now();
     IRInput::InputManager &input = IRInput::getInputManager();
     if (m_lastStalePickInputTick == input.inputTick() && m_stalePickInputTicks > 0) {
         --m_stalePickInputTicks;
@@ -297,67 +283,50 @@ bool RenderManager::requestMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cur
     return true;
 }
 
-void RenderManager::cancelMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cursorPixel) {
-    if (m_presentedPickQuery.frameId_ != frameId ||
-        m_presentedPickQuery.cursorPixel_ != cursorPixel) {
-        return;
-    }
-    m_presentedPickQuery.ready_ = false;
-    if (m_presentedPickQuery.queued_) {
-        m_presentedPickQuery.queued_ = false;
-        return;
-    }
-    m_presentedPickQuery.cancelled_ = m_presentedPickQuery.submitted_;
+void RenderManager::cancelMouseTrixelPickQuery(
+    std::uint64_t frameId, ivec2 cursorPixel, PickConsumer consumer
+) {
+    m_presentedPickQuery.cancel(frameId, cursorPixel, consumer);
 }
 
 void RenderManager::prepareMouseTrixelPickQuery() {
-    if (!m_presentedPickQuery.queued_ || !m_presentedPickQueryCallback) {
+    if (!m_presentedPickQuery.queued() || !m_presentedPickQueryCallback) {
         return;
     }
     IRRender::device()->prepareFrameCommands();
-    m_presentedPickQueryCallback(m_presentedPickQuery.cursorPixel_, m_presentedPickQuery.buffer_);
-    m_presentedPickQuery.submissionSerial_ = IRRender::device()->submissionSerial();
-    m_presentedPickQuery.queued_ = false;
-    m_presentedPickQuery.submitted_ = true;
+    m_presentedPickQueryCallback(m_presentedPickQuery.cursorPixel(), m_presentedPickQueryBuffer);
+    m_presentedPickQuery.submit(IRRender::device()->submissionSerial());
 }
 
 bool RenderManager::takeMouseTrixelPickQuery(
-    std::uint64_t frameId, ivec2 cursorPixel, MouseTrixelPick &result, double &delayMs
+    std::uint64_t frameId,
+    ivec2 cursorPixel,
+    MouseTrixelPick &result,
+    double &delayMs,
+    PickConsumer consumer
 ) {
-    if (m_presentedPickQuery.submitted_ &&
-        IRRender::device()->completedSubmissionSerial() >= m_presentedPickQuery.submissionSerial_) {
-        if (m_presentedPickQuery.cancelled_) {
-            m_presentedPickQuery.submitted_ = false;
-            m_presentedPickQuery.cancelled_ = false;
-            return false;
-        }
-        m_presentedPickQuery.buffer_->getSubData(
-            0,
-            sizeof(m_presentedPickQuery.record_.layout_),
-            &m_presentedPickQuery.record_.layout_
-        );
-        m_presentedPickQuery.record_.frameId_ = m_presentedPickQuery.frameId_;
-        m_presentedPickQuery.record_.cursorPixel_ = m_presentedPickQuery.cursorPixel_;
-        m_presentedPickQuery.submitted_ = false;
-        m_presentedPickQuery.ready_ = true;
-    }
-    if (!m_presentedPickQuery.ready_ || m_presentedPickQuery.frameId_ != frameId ||
-        m_presentedPickQuery.cursorPixel_ != cursorPixel) {
-        return false;
-    }
-    result = resolvePresentedPick(
-        &m_presentedPickQuery.record_,
+    const std::uint64_t completedSerial =
+        m_presentedPickQuery.submitted() ? IRRender::device()->completedSubmissionSerial() : 0;
+    const PresentedPickRecord *record = m_presentedPickQuery.take(
+        frameId,
         cursorPixel,
-        [](IREntity::EntityId entity) {
-            return IREntity::entityExists(entity) &&
-                   !IREntity::getEntityManager().isMarkedForDeletion(entity);
+        consumer,
+        completedSerial,
+        [this](HoveredEntityIdLayout &layout) {
+            m_presentedPickQueryBuffer->getSubData(0, sizeof(layout), &layout);
         }
     );
+    if (record == nullptr) {
+        return false;
+    }
+    result = resolvePresentedPick(record, cursorPixel, [](IREntity::EntityId entity) {
+        return IREntity::entityExists(entity) &&
+               !IREntity::getEntityManager().isMarkedForDeletion(entity);
+    });
     delayMs = std::chrono::duration<double, std::milli>(
-                  std::chrono::steady_clock::now() - m_presentedPickQuery.requestedAt_
+                  std::chrono::steady_clock::now() - m_presentedPickQueryRequestedAt
     )
                   .count();
-    m_presentedPickQuery.ready_ = false;
     return true;
 }
 

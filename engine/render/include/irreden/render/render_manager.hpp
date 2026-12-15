@@ -127,11 +127,21 @@ class RenderManager {
     void setPresentedPickPreviousCompletedFault(bool enabled);
     void publishMouseTrixelPick(Buffer *hoverBuffer);
     void setMouseTrixelPickQuery(std::function<void(ivec2, Buffer *)> query);
-    bool requestMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cursorPixel);
-    void cancelMouseTrixelPickQuery(std::uint64_t frameId, ivec2 cursorPixel);
+    // Requests for the same frame/pixel share one submission and each consumer
+    // takes or cancels its own subscription independently.
+    bool requestMouseTrixelPickQuery(
+        std::uint64_t frameId, ivec2 cursorPixel, PickConsumer consumer = PickConsumer::ENTITY_HOVER
+    );
+    void cancelMouseTrixelPickQuery(
+        std::uint64_t frameId, ivec2 cursorPixel, PickConsumer consumer = PickConsumer::ENTITY_HOVER
+    );
     void prepareMouseTrixelPickQuery();
     bool takeMouseTrixelPickQuery(
-        std::uint64_t frameId, ivec2 cursorPixel, MouseTrixelPick &result, double &delayMs
+        std::uint64_t frameId,
+        ivec2 cursorPixel,
+        MouseTrixelPick &result,
+        double &delayMs,
+        PickConsumer consumer = PickConsumer::ENTITY_HOVER
     );
     MouseTrixelPick mouseTrixelPick();
     std::uint64_t newestCompletedMouseTrixelPickFrameId();
@@ -251,20 +261,10 @@ class RenderManager {
     detail::GpuReadbackRing<PresentedPickProducer, kMaxPresentedPickSlots> m_presentedPickRing;
     std::array<Buffer *, kMaxPresentedPickSlots> m_presentedPickBuffers{};
     PresentedPickHistory m_presentedPickHistory;
-    struct PresentedPickQuery {
-        std::uint64_t frameId_ = 0;
-        ivec2 cursorPixel_{};
-        std::chrono::steady_clock::time_point requestedAt_{};
-        Buffer *buffer_ = nullptr;
-        bool queued_ = false;
-        bool submitted_ = false;
-        bool ready_ = false;
-        bool cancelled_ = false;
-        std::uint64_t submissionSerial_ = 0;
-        PresentedPickRecord record_{};
-    };
     std::function<void(ivec2, Buffer *)> m_presentedPickQueryCallback;
-    PresentedPickQuery m_presentedPickQuery;
+    detail::PresentedPickQuery m_presentedPickQuery;
+    Buffer *m_presentedPickQueryBuffer = nullptr;
+    std::chrono::steady_clock::time_point m_presentedPickQueryRequestedAt{};
     std::uint64_t m_lastStalePickInputTick = 0;
     std::uint64_t m_stalePickInputTicks = 0;
     bool m_presentedPickPreviousCompletedFault = false;

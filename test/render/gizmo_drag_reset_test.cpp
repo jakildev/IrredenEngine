@@ -180,4 +180,101 @@ TEST(GizmoDragTransformTest, ZeroScaleDoesNotProduceAnInvalidTranslation) {
     );
 }
 
+using GizmoDrag = IRSystem::System<IRSystem::GIZMO_DRAG>;
+
+struct PressQueries {
+    int requests_ = 0;
+    int cancellations_ = 0;
+    bool ready_ = false;
+    IREntity::EntityId target_ = IREntity::kNullEntity;
+
+    bool
+    requestMouseTrixelPickQuery(std::uint64_t, IRMath::ivec2, IRRender::PickConsumer consumer) {
+        EXPECT_EQ(consumer, IRRender::PickConsumer::GIZMO);
+        ++requests_;
+        return true;
+    }
+
+    void cancelMouseTrixelPickQuery(std::uint64_t, IRMath::ivec2, IRRender::PickConsumer) {
+        ++cancellations_;
+    }
+
+    bool takeMouseTrixelPickQuery(
+        std::uint64_t frame,
+        IRMath::ivec2 pixel,
+        IRRender::MouseTrixelPick &result,
+        double &,
+        IRRender::PickConsumer
+    ) {
+        EXPECT_EQ(frame, 33u);
+        EXPECT_EQ(pixel, IRMath::ivec2(796, 416));
+        result.entity_ = target_;
+        return ready_;
+    }
+};
+
+TEST_F(GizmoDragResetTest, DelayedPickRetainsPressWhileCursorMovesAndExpiresAfterOneTick) {
+    GizmoDrag drag;
+    PressQueries queries;
+    queries.target_ = IREntity::createEntity();
+    const GizmoDrag::Press press{33, {796, 416}, {794, 485}, {794, 485}, {1, 2}};
+    drag.updatePress(queries, false, true, press);
+    EXPECT_EQ(queries.requests_, 0);
+    drag.mouseLeftPressedThisFrame_ = drag.mouseLeftDown_ = true;
+    drag.updatePress(queries, false, true, press);
+    EXPECT_FALSE(drag.useHover_);
+    drag.mouseLeftPressedThisFrame_ = false;
+    drag.mouseScreen_ = IRMath::vec2(762, 501);
+    drag.updatePress(queries, false, true, {});
+    EXPECT_EQ(drag.resolvedHandle_, IREntity::kNullEntity);
+    queries.ready_ = true;
+    drag.updatePress(queries, false, false, {});
+    EXPECT_EQ(queries.requests_, 1);
+    EXPECT_EQ(drag.resolvedHandle_, queries.target_);
+    EXPECT_EQ(drag.press_.window_, press.window_);
+    EXPECT_EQ(drag.press_.screen_ - drag.mouseScreen_, IRMath::vec2(32, -16));
+    EXPECT_EQ(drag.press_.canvasIso_, press.canvasIso_);
+
+    // A non-handle result cannot select a different, hovered handle.
+    IRComponents::C_GizmoHandle other;
+    other.hover_ = true;
+    other.anchorEntity_ = IREntity::createEntity();
+    drag.tick(IREntity::createEntity(), other);
+    EXPECT_EQ(drag.dragHandle_, IREntity::kNullEntity);
+    m_entity_manager.destroyEntity(other.anchorEntity_);
+    drag.tick(queries.target_, other);
+    EXPECT_EQ(drag.dragHandle_, IREntity::kNullEntity);
+    drag.updatePress(queries, false, false, {});
+    EXPECT_EQ(drag.resolvedHandle_, IREntity::kNullEntity);
+}
+
+TEST(GizmoDragGestureTest, PendingPressCannotSurviveReleaseDisableCameraOrGui) {
+    for (int reason = 0; reason < 4; ++reason) {
+        SCOPED_TRACE(reason);
+        GizmoDrag drag;
+        PressQueries queries;
+        drag.mouseLeftPressedThisFrame_ = drag.mouseLeftDown_ = true;
+        drag.updatePress(queries, false, true, {33, {796, 416}});
+        drag.mouseLeftPressedThisFrame_ = false;
+        drag.mouseLeftDown_ = reason != 0;
+        drag.enabled_ = reason != 1;
+        drag.claimCameraGesture(reason == 2);
+        queries.ready_ = true;
+        drag.updatePress(queries, reason == 3, false, {});
+        EXPECT_EQ(queries.cancellations_, 1);
+        EXPECT_EQ(drag.press_.frameId_, 0u);
+        EXPECT_EQ(drag.resolvedHandle_, IREntity::kNullEntity);
+        EXPECT_FALSE(drag.useHover_);
+    }
+}
+
+TEST(GizmoDragGestureTest, CurrentPressUsesHoverWithoutQuery) {
+    GizmoDrag drag;
+    PressQueries queries;
+    drag.mouseLeftPressedThisFrame_ = drag.mouseLeftDown_ = true;
+    drag.updatePress(queries, false, false, {});
+    EXPECT_TRUE(drag.useHover_);
+    EXPECT_EQ(queries.requests_, 0);
+}
+
 } // namespace

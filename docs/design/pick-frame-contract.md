@@ -66,6 +66,20 @@ Detached entity canvases do not contribute to the main-framebuffer trixel query.
 their authored world hitboxes and priority/depth arbitration in `ENTITY_HOVER_DETECT`; GUI
 hitboxes retain precedence.
 
+## Gizmo presses
+
+Gizmo hover continues to highlight the completed pick. On a stale left press, the drag system
+retains the press pixel, window point, screen position and canvas position. It requests the
+same retained submission as entity hover. Both consumers can join the same frame and pixel,
+read the result once each and cancel independently. The buffer stays reserved until the GPU
+write completes. A different request cannot replace an outstanding result.
+
+Only a live handle with a live anchor can start a drag. The first update projects the retained
+window point onto the anchor plane and measures movement to the current held cursor. Release,
+Escape, GUI or camera takeover and leaving transform mode discard a pending press. Unmatched
+results expire after one input tick. A current press uses ordinary hover and idle gizmos
+request no replay.
+
 ## One result per comparison
 
 Each pick call drains completions again and serves the newest record completed at that call, so
