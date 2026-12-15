@@ -3,7 +3,6 @@
 # Each entry is C_Name|one-line reason. New entries require an owner decision.
 set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST
     "C_ChunkVisibleThisFrame|Public engine API retained pending an owner removal decision"
-    "C_ControllableUnit|Public engine API retained pending an owner removal decision"
     "C_HitboxCircle|Public engine API retained pending an owner removal decision"
     "C_HitboxRect|Public engine API retained pending an owner removal decision"
     "C_MidiChannel|Public engine API retained pending an owner removal decision"
