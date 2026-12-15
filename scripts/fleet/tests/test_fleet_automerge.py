@@ -519,6 +519,21 @@ class Gates(AutomergeCase):
         comment = self.state()["pulls"]["10"]["comments"][0]
         self.assertIn(f"auto-rereview kept fleet:approved on {HEAD_A[:9]}", comment)
 
+    def test_skipped_rereview_reads_as_no_run(self):
+        skipped = dict(REREVIEW_GREEN, conclusion="SKIPPED")
+        old_review = {"author": {"login": "jakildev"}, "body": "approve",
+                      "commit": {"oid": HEAD_B}, "state": "COMMENTED",
+                      "submittedAt": "2026-10-20T11:00:00Z"}
+        self.mutate(reviews=[old_review], rollup=GREEN + [skipped])
+        self.assert_refused("no review on the current head")
+        self.gh_log.write_text("")
+        self.mutate(reviews=[old_review, dict(old_review, commit={"oid": HEAD_A},
+                                              submittedAt="2026-10-20T11:30:00Z")],
+                    rollup=GREEN + [skipped])
+        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        self.assertIn(f"would merge: approved by jakildev on {HEAD_A[:9]}, checks green",
+                      dry.stdout)
+
     def test_hold_window(self):
         self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_HOLD_SECS=1800\n")
         self.mutate(events=[{"event": "labeled", "label": {"name": "fleet:approved"},

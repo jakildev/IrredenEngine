@@ -76,7 +76,6 @@ MAX_AUDIT_ATTEMPTS = 3
 REVERT_TITLE_PREFIX = 'Revert "'
 # GitHub search returns at most 1000 results, however far `--limit` reaches.
 REVERT_SCAN_LIMIT = 1000
-REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
 VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,mergeable,headRefOid,labels,"
                "reviews,statusCheckRollup,changedFiles,url")
@@ -269,8 +268,8 @@ def check_block_reason(rollup):
 
 def provenance_of(view, head):
     """The approval chain: the newest non-empty review on the current head,
-    or the newest non-empty review plus a completed auto-rereview run on the
-    head. None when neither holds."""
+    or the newest non-empty review plus an auto-rereview run on the head that
+    kept the label. None when neither holds."""
     reviews = [r for r in (view.get("reviews") or []) if isinstance(r, dict)
                and (r.get("body") or "").strip()]
     reviews.sort(key=lambda r: r.get("submittedAt") or "")
@@ -281,8 +280,8 @@ def provenance_of(view, head):
                 "review_sha": head, "review_at": r.get("submittedAt"), "rereview_run": None}
     for item in view.get("statusCheckRollup") or []:
         if (isinstance(item, dict) and item.get("__typename") == "CheckRun"
-                and str(item.get("workflowName") or "").startswith(REREVIEW_WORKFLOW_PREFIX)
-                and item.get("status") == "COMPLETED" and item.get("conclusion") == "SUCCESS"
+                and mc.rereview_vouches(mc.rereview_state(
+                    item.get("workflowName"), item.get("status"), item.get("conclusion")))
                 and reviews):
             r = reviews[-1]
             return {"review_author": (r.get("author") or {}).get("login"),
@@ -349,7 +348,7 @@ def assess(slug, number, enablement, now, repo_on=True):
         return refuse(f"{kind}: repo not in FLEET_AUTOMERGE_REPOS")
     provenance = provenance_of(view, head)
     if provenance is None:
-        return refuse("no review on the current head and no completed auto-rereview run")
+        return refuse("no review on the current head and no auto-rereview run that kept the label")
     if enablement.hold_secs > 0:
         age = approved_label_age(slug, number, now)
         if age is None:

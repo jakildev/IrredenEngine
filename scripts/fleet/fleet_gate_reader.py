@@ -172,6 +172,7 @@ class GateReader:
         self.slug = slug
         self.branch = None
         self.gates = None
+        self.head_runs = {}
         self.master = {}
         self.suites = {}
         self.started = {}
@@ -304,9 +305,11 @@ class GateReader:
         }
 
     def all_runs(self, sha):
-        return gh_api_list(
-            f"repos/{self.slug}/actions/runs?head_sha={sha}", key="workflow_runs"
-        )
+        if sha not in self.head_runs:
+            self.head_runs[sha] = gh_api_list(
+                f"repos/{self.slug}/actions/runs?head_sha={sha}", key="workflow_runs"
+            )
+        return self.head_runs[sha]
 
     def latest_runs(self, sha):
         latest = {}
