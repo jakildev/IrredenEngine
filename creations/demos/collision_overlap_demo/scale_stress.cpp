@@ -4,6 +4,7 @@
 #include <irreden/ir_time.hpp>
 #include <irreden/ir_window.hpp>
 
+#include <irreden/common/static_residents.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/system/components/component_static.hpp>
@@ -12,6 +13,7 @@
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
+#include <irreden/update/systems/system_build_collider_index.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_collision_response.hpp>
 
@@ -61,6 +63,7 @@ Mode g_mode = Mode::EVENTS_ALL;
 Clock::time_point g_updateStart{};
 int g_updates = 0;
 bool g_reported = false;
+bool g_settleReported = false;
 IRSystem::SystemId g_startSystem = IRSystem::kNullSystemId;
 IRSystem::SystemId g_summarySystem = IRSystem::kNullSystemId;
 
@@ -190,9 +193,13 @@ void printSummary(const char *overCap) {
         }
     }
     const Counters counters = readCounters();
+    const auto *build = IRSystem::getSystemParams<IRSystem::System<IRSystem::BUILD_COLLIDER_INDEX>>(
+        IRSystem::findSystem(IRSystem::BUILD_COLLIDER_INDEX)
+    );
     std::printf(
         "SCALE_STRESS colliders=%d movers=%d touching=%d resting=%d hash=%016llx "
-        "%s.rows=%llu %s.pairs=%llu%s\n",
+        "%s.rows=%llu %s.pairs=%llu BuildColliderIndex.rows=%llu "
+        "BuildColliderIndex.pairs=%llu%s\n",
         g_colliders,
         g_movers,
         touching,
@@ -202,8 +209,22 @@ void printSummary(const char *overCap) {
         static_cast<unsigned long long>(counters.rows_),
         counters.system_,
         static_cast<unsigned long long>(counters.pairs_),
+        static_cast<unsigned long long>(build->rows_),
+        static_cast<unsigned long long>(build->pairs_),
         overCap
     );
+    std::fflush(stdout);
+}
+
+// The update at which the settling tier first empties: how many builds a
+// burst of colliders declared static at once walked before every one of them
+// was promoted.
+void reportSettled() {
+    if (g_settleReported || IRPrefab::Static::stats().settling_ != 0) {
+        return;
+    }
+    g_settleReported = true;
+    std::printf("SCALE_STRESS_SETTLED updates=%d\n", g_updates);
     std::fflush(stdout);
 }
 
@@ -212,6 +233,7 @@ void onUpdateEnd() {
         return;
     }
     ++g_updates;
+    reportSettled();
     const double ms =
         std::chrono::duration<double, std::milli>(Clock::now() - g_updateStart).count();
     if (g_updates <= kTimedTicks && ms > kOverCapMs) {

@@ -11,17 +11,22 @@ from unittest import mock
 from collider_controls import (
     MIN_CALLS,
     SUBSETS,
+    baseline_verdicts,
+    build_rule1_verdict,
+    build_rule3_verdicts,
     classify_run,
     derived_readings,
     grid,
     kept_run,
     parse_cell,
+    read_baseline,
     record_build,
     resummarize,
     rule1_verdict,
     run_cell,
     scale_line,
     summarize_cell,
+    without_system,
 )
 from repeat_profile import TARGETS, demo_binary
 
@@ -38,6 +43,13 @@ CLEAN = "\nir-run: QUIET=guarded\nir-run: RESULT=CLEAN exe=IRCollisionOverlapDem
 CRASH = "\nir-run: RESULT=CRASH exe=IRCollisionOverlapDemo exit=134 signal=SIGABRT\n"
 CONTROL_LOG = CONTROL_LINE + CLEAN
 OVER_CAP_LOG = OVER_CAP_LINE + CLEAN
+
+BUILD_LINE = (
+    "SCALE_STRESS colliders=100000 movers=10000 touching=1000 resting=0 hash=0123456789abcdef "
+    "CollisionNotePlatform.rows=10000 CollisionNotePlatform.pairs=99990000 "
+    "BuildColliderIndex.rows=10000 BuildColliderIndex.pairs=0"
+)
+BUILD_LOG = "SCALE_STRESS_SETTLED updates=12\n" + BUILD_LINE + CLEAN
 
 
 def report_text(rows: dict[str, tuple[float, float, int, int]]) -> str:
@@ -128,6 +140,113 @@ class LineTest(unittest.TestCase):
 
     def test_a_log_without_the_line_reads_none(self):
         self.assertIsNone(scale_line("ir-run: RESULT=CLEAN exe=IRCollisionOverlapDemo\n"))
+
+
+class BuildLineTest(unittest.TestCase):
+    def test_the_build_counters_and_the_settled_update_parse(self):
+        line = scale_line(BUILD_LOG)
+        self.assertEqual(line["counters"]["BuildColliderIndex.rows"], 10000)
+        self.assertEqual(line["counters"]["BuildColliderIndex.pairs"], 0)
+        self.assertEqual(line["counters"]["CollisionNotePlatform.pairs"], 99990000)
+        self.assertEqual(line["settled_updates"], 12)
+
+    def test_a_line_without_the_settled_marker_reads_none(self):
+        self.assertIsNone(scale_line(CONTROL_LINE)["settled_updates"])
+
+    def test_taking_out_one_system_leaves_the_rest_of_the_line(self):
+        self.assertEqual(
+            without_system(BUILD_LINE, "BuildColliderIndex"),
+            BUILD_LINE.split(" BuildColliderIndex")[0])
+
+    def test_the_baseline_table_reads_its_lines_by_cell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "table.md"
+            table.write_text(
+                "| Cell | SCALE_STRESS line |\n|---|---|\n"
+                f"| response-n10000-m1000-dynamic-w0 | `{CONTROL_LINE}` |\n"
+                "| other | text |\n")
+            self.assertEqual(read_baseline([table]),
+                             {"response-n10000-m1000-dynamic-w0": [CONTROL_LINE]})
+
+    def test_baseline_tables_merge_their_cells(self):
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "table.md"
+            table.write_text(f"| response-n10000-m1000-dynamic-w0 | `{CONTROL_LINE}` |\n")
+            events = Path(directory) / "events.md"
+            events.write_text(f"| events-movers-n100000-m10000-static-w0 | `{BUILD_LINE}` |\n")
+            self.assertEqual(read_baseline([table, events]), {
+                "response-n10000-m1000-dynamic-w0": [CONTROL_LINE],
+                "events-movers-n100000-m10000-static-w0": [BUILD_LINE],
+            })
+
+
+class BuildVerdictTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.report = Path(self.directory.name) / "run-1.txt"
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def summary(self, cell, log, avgs=(0.5, 0.51)):
+        runs = []
+        for avg in avgs:
+            self.report.write_text(report_text({
+                "CollisionNotePlatform": (100.0, 100.0, 600, 600 * cell.movers),
+                "BuildColliderIndex": (avg, 2.0, 600, 600 * cell.movers)}))
+            runs.append(classify_run(cell, log, self.report))
+        return summarize_cell(cell, runs)
+
+    def test_the_build_passes_keep_rule_1_with_rows_equal_to_the_movers(self):
+        cell = parse_cell("events-movers-n100000-m10000-static-wauto")
+        summary = self.summary(cell, BUILD_LOG)
+        self.assertEqual(summary["settled_updates"], 12)
+        self.assertEqual(build_rule1_verdict(cell, summary), "passes (rows=10000, pairs=0)")
+
+    def test_a_build_that_walks_static_rows_fails_keep_rule_1(self):
+        cell = parse_cell("events-movers-n100000-m10000-static-wauto")
+        log = BUILD_LOG.replace("BuildColliderIndex.rows=10000", "BuildColliderIndex.rows=100000")
+        self.assertEqual(build_rule1_verdict(cell, self.summary(cell, log)),
+                         "fails: rows=100000 > 10000")
+
+    def test_a_declared_cell_without_the_settled_line_is_not_judged(self):
+        cell = parse_cell("events-movers-n100000-m10000-static-wauto")
+        summary = self.summary(cell, BUILD_LINE + CLEAN)
+        self.assertIn("no settled line", build_rule1_verdict(cell, summary))
+
+    def test_keep_rule_3_compares_the_two_static_counts(self):
+        small = parse_cell("events-movers-n100000-m10000-static-wauto")
+        big = parse_cell("events-movers-n300000-m10000-static-wauto")
+        big_log = BUILD_LOG.replace("colliders=100000", "colliders=300000")
+        summaries = {small.name: self.summary(small, BUILD_LOG, (0.50, 0.50)),
+                     big.name: self.summary(big, big_log, (0.55, 0.55))}
+        self.assertIn("1.10, passes", build_rule3_verdicts([small, big], summaries)[0])
+        summaries[big.name] = self.summary(big, big_log, (1.5, 1.5))
+        self.assertIn("3.00, fails", build_rule3_verdicts([small, big], summaries)[0])
+
+    def test_keep_rule_3_does_not_judge_the_burst_cells(self):
+        small = parse_cell("events-movers-n100000-m0-static-wauto")
+        big = parse_cell("events-movers-n300000-m0-static-wauto")
+        small_log = BUILD_LOG.replace("movers=10000", "movers=0")
+        big_log = small_log.replace("colliders=100000", "colliders=300000")
+        summaries = {small.name: self.summary(small, small_log, (0.05, 0.05)),
+                     big.name: self.summary(big, big_log, (0.15, 0.15))}
+        self.assertEqual(build_rule3_verdicts([small, big], summaries), [])
+
+    def test_keep_rule_5_ignores_only_the_build_counters(self):
+        cell = parse_cell("events-movers-n100000-m10000-static-wauto")
+        summaries = {cell.name: self.summary(cell, BUILD_LOG)}
+        recorded = {cell.name: [without_system(BUILD_LINE, "BuildColliderIndex")]}
+        self.assertIn("identical apart from the build's counters",
+                      baseline_verdicts([cell], summaries, recorded)[0])
+        recorded = {cell.name: [recorded[cell.name][0].replace("touching=1000", "touching=999")]}
+        self.assertIn("DIFFERS", baseline_verdicts([cell], summaries, recorded)[0])
+
+    def test_the_burst_reading_names_the_worst_dispatch_and_the_drain(self):
+        cell = parse_cell("events-movers-n100000-m10000-static-wauto")
+        lines = "\n".join(derived_readings([cell], {cell.name: self.summary(cell, BUILD_LOG)}))
+        self.assertIn("| Burst: BuildColliderIndex worst dispatch, updates until no row settles "
+                      "| events-movers-n100000-m10000-static-wauto | 2.000 ms, 12 |", lines)
 
 
 class VerdictTest(unittest.TestCase):

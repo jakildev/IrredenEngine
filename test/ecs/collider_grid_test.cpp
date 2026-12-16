@@ -15,6 +15,7 @@ namespace {
 using IRPrefab::Spatial::ColliderBox;
 using IRPrefab::Spatial::ColliderGrid;
 using IRPrefab::Spatial::ColliderGridCapacity;
+using IRPrefab::Spatial::ColliderGridRemoval;
 using IRPrefab::Spatial::ColliderHit;
 using IRPrefab::Spatial::ColliderRecord;
 
@@ -98,6 +99,92 @@ TEST(ColliderGridTest, SeededBoxesMatchBruteForceBeforeAndAfterResort) {
 
     EXPECT_GT(grid.build(), 0u);
     EXPECT_EQ(gridPairs(grid, records, hits), expected);
+}
+
+ColliderBox sweptBox(const ColliderBox &box, IRMath::vec3 displacement) {
+    return ColliderBox{
+        IRMath::min(box.min_, box.min_ - displacement),
+        IRMath::max(box.max_, box.max_ - displacement)
+    };
+}
+
+TEST(ColliderGridTest, SeededStaticAndMoverMixMatchesBruteForce) {
+    std::vector<ColliderRecord> records;
+    std::vector<ColliderRecord> swept;
+    std::vector<IRMath::vec3> displacements;
+    std::uint32_t random = 0x5688u;
+    ColliderGrid grid;
+    for (IREntity::EntityId id = 1; id <= 4000; ++id) {
+        const IRMath::vec3 min =
+            IRMath::vec3(randomCoord(random), randomCoord(random), randomCoord(random)) * 0.125f;
+        const float edge = 0.25f + static_cast<float>(nextRandom(random) % 8u) * 0.25f;
+        records.push_back(record(id, min, min + IRMath::vec3(edge)));
+        IRMath::vec3 displacement(0.0f);
+        if (id % 4u == 0u) {
+            displacement = IRMath::vec3(
+                static_cast<float>(static_cast<int>(nextRandom(random) % 9u) - 4),
+                static_cast<float>(static_cast<int>(nextRandom(random) % 9u) - 4),
+                static_cast<float>(static_cast<int>(nextRandom(random) % 9u) - 4)
+            );
+            grid.insertMover(records.back(), displacement);
+        } else {
+            grid.insertStatic(records.back());
+        }
+        displacements.push_back(displacement);
+        swept.push_back(records.back());
+        swept.back().box_ = sweptBox(records.back().box_, displacement);
+    }
+    grid.build();
+
+    std::set<std::pair<IREntity::EntityId, IREntity::EntityId>> found;
+    std::vector<ColliderHit> hits;
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        grid.query(ColliderHit{records[i], displacements[i]}, hits);
+        std::set<IREntity::EntityId> unique;
+        for (const ColliderHit &hit : hits) {
+            EXPECT_TRUE(unique.insert(hit.record_.id_).second)
+                << "candidate reported more than once";
+            if (records[i].id_ < hit.record_.id_) {
+                found.emplace(records[i].id_, hit.record_.id_);
+            }
+        }
+    }
+    const auto expected = brutePairs(swept);
+    ASSERT_FALSE(expected.empty());
+    EXPECT_EQ(found, expected);
+}
+
+TEST(ColliderGridTest, RemovedStaticsLeaveEveryCellTheyWereFiledIn) {
+    ColliderGrid grid;
+    const ColliderRecord inside = record(1, IRMath::vec3(1.25f), IRMath::vec3(1.75f));
+    const ColliderRecord straddling = record(2, IRMath::vec3(31.0f), IRMath::vec3(33.0f));
+    const ColliderRecord kept = record(3, IRMath::vec3(30.5f), IRMath::vec3(31.5f));
+    const ColliderRecord tail = record(4, IRMath::vec3(1.0f), IRMath::vec3(1.5f));
+    grid.insertStatic(inside);
+    grid.insertStatic(straddling);
+    grid.insertStatic(kept);
+    grid.build();
+    grid.insertStatic(tail);
+    EXPECT_EQ(grid.staticEntryCount(), 1u + 8u + 1u + 1u);
+
+    const std::vector<ColliderGridRemoval> removals{
+        {inside.id_, inside.box_},
+        {straddling.id_, straddling.box_},
+        {tail.id_, tail.box_}
+    };
+    grid.removeStatics(removals);
+    EXPECT_EQ(grid.staticEntryCount(), 1u);
+
+    std::vector<ColliderHit> hits;
+    grid.query(ColliderHit{record(9, IRMath::vec3(-40.0f), IRMath::vec3(70.0f))}, hits);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits.front().record_.id_, kept.id_);
+
+    grid.insertStatic(inside);
+    grid.build();
+    grid.query(ColliderHit{record(9, IRMath::vec3(1.0f), IRMath::vec3(2.0f))}, hits);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits.front().record_.id_, inside.id_);
 }
 
 TEST(ColliderGridTest, StraddlingBoxAndMoverSweepAreFoundOnce) {

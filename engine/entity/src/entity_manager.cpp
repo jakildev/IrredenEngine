@@ -164,6 +164,55 @@ EntityManager::moveForAddedComponent(EntityRecord &record, ComponentId component
     return toNode;
 }
 
+bool EntityManager::moveNodeForAddedComponent(
+    std::span<const EntityId> entities,
+    ComponentId componentType,
+    const std::function<void(IComponentData *)> &appendColumn
+) {
+    IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_ENTITY_OPS);
+    if (entities.empty()) {
+        return false;
+    }
+    const EntityRecord *first = findRecord(entities.front());
+    if (first == nullptr || first->archetypeNode == nullptr) {
+        return false;
+    }
+    ArchetypeNode *fromNode = first->archetypeNode;
+    if (fromNode->hasForeignCleared_ || fromNode->type_.contains(componentType) ||
+        !std::ranges::equal(entities, fromNode->entities_)) {
+        return false;
+    }
+    Archetype type = fromNode->type_;
+    type.insert(componentType);
+    ArchetypeNode *toNode = m_archetypeGraph.findCreateArchetypeNode(type);
+    assertRestrictedMove(fromNode, toNode);
+
+    const int firstRow = toNode->length_;
+    for (const ComponentId component : fromNode->type_) {
+        if (isPureComponent(component)) {
+            fromNode->components_.at(component)->moveAllInto(
+                toNode->components_.at(component).get()
+            );
+        }
+    }
+    appendColumn(toNode->components_.at(componentType).get());
+    for (std::size_t i = 0; i < entities.size(); ++i) {
+        EntityRecord *record = findRecord(entities[i]);
+        record->archetypeNode = toNode;
+        record->row = firstRow + static_cast<int>(i);
+    }
+    toNode->entities_
+        .insert(toNode->entities_.end(), fromNode->entities_.begin(), fromNode->entities_.end());
+    fromNode->entities_.clear();
+    toNode->length_ += fromNode->length_;
+    fromNode->length_ = 0;
+    IR_ASSERT(
+        toNode->components_.at(componentType)->size() == toNode->length_,
+        "moveNodeForAddedComponent: added column out of sync with the node's row count"
+    );
+    return true;
+}
+
 void EntityManager::takeEntityNotes(std::vector<EntityId> &out) {
     IR_ASSERT(
         isMainThreadForDeferred(),

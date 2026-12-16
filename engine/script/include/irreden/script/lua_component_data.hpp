@@ -23,6 +23,7 @@
 #include <irreden/script/ir_script_utils.hpp>
 
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <variant>
 #include <vector>
@@ -190,6 +191,25 @@ inline void columnPushCopy(const LuaFieldColumn &src, LuaFieldColumn &dest, int 
     );
 }
 
+inline void columnMoveAll(LuaFieldColumn &src, LuaFieldColumn &dest) {
+    std::visit(
+        [](auto &s, auto &d) {
+            using S = std::decay_t<decltype(s)>;
+            using D = std::decay_t<decltype(d)>;
+            if constexpr (std::is_same_v<S, D>) {
+                d.insert(
+                    d.end(),
+                    std::make_move_iterator(s.begin()),
+                    std::make_move_iterator(s.end())
+                );
+                s.clear();
+            }
+        },
+        src,
+        dest
+    );
+}
+
 inline void columnSwapRemove(LuaFieldColumn &c, int idx) {
     std::visit(
         [idx](auto &v) {
@@ -230,6 +250,17 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
         );
         for (std::size_t i = 0; i < m_columns.size(); ++i) {
             detail::columnMoveAndPack(m_columns[i], castedDest->m_columns[i], indexSource);
+        }
+    }
+
+    void moveAllInto(IREntity::IComponentData *dest) override {
+        auto *castedDest = static_cast<IComponentDataLuaTyped *>(dest);
+        IR_ASSERT(
+            castedDest->m_schema.size() == m_schema.size(),
+            "Lua-typed component archetype move: schema-arity mismatch"
+        );
+        for (std::size_t i = 0; i < m_columns.size(); ++i) {
+            detail::columnMoveAll(m_columns[i], castedDest->m_columns[i]);
         }
     }
 

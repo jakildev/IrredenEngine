@@ -159,13 +159,48 @@ with non-movers declared static. The bound is the wauto upper bound.
   not the movers.
 - **Line comparison:** in all five cells the w0 and wauto lines are identical.
 
+## The index build
+
+`BUILD_COLLIDER_INDEX` (`engine/prefabs/irreden/update/collider_index.hpp`)
+read on the same host, in a release tree built from this slice's
+`eab8621e0` (`binary_sha256` `36081f40…b4eb3`; the tree's only uncommitted
+paths were untracked files outside the build). The command was
+`collider_controls.py --release --baseline docs/perf/collider-scaling/table.md
+--baseline docs/perf/collider-scaling/events.md` over the `build` and `burst`
+subsets' eight cells, five runs each.
+[`collider-scaling/build.md`](collider-scaling/build.md) is the full output.
+No scan reads the index yet, so the scans' rows are still master's.
+
+| Cell | Mean ms | Min–max ms | Upper bound ms | Worst ms | Updates until no row settles |
+|---|---:|---:|---:|---:|---:|
+| events-movers-n100000-m10000-static-w0 | 0.7380 | 0.7360–0.7440 | 0.7412 | 8.29 | 12 |
+| events-movers-n100000-m10000-static-wauto | 0.7352 | 0.7300–0.7410 | 0.7396 | 8.15 | 12 |
+| events-movers-n300000-m10000-static-w0 | 0.8054 | 0.7960–0.8130 | 0.8113 | 24.55 | 37 |
+| events-movers-n300000-m10000-static-wauto | 0.7992 | 0.7840–0.8130 | 0.8112 | 24.54 | 37 |
+| events-movers-n100000-m0-static-w0 | 0.0504 | 0.0480–0.0540 | 0.0531 | 7.86 | 14 |
+| events-movers-n100000-m0-static-wauto | 0.0478 | 0.0440–0.0550 | 0.0521 | 7.85 | 14 |
+| events-movers-n300000-m0-static-w0 | 0.1438 | 0.1260–0.1540 | 0.1543 | 22.14 | 38 |
+| events-movers-n300000-m0-static-wauto | 0.1408 | 0.1270–0.1540 | 0.1506 | 23.22 | 38 |
+
+| # | Cell | Reading |
+|---|---|---|
+| 1 | both cells with 10,000 movers | Passes: `BuildColliderIndex.rows=10000`, the movers, with nothing settling at tick 100; `pairs=0`, since a build tests no pairs |
+| 2 (soft) | `events-movers-n100000-m10000-static`, wauto | **0.7396 ms**, under the 1.0 ms target |
+| 3 | `events-movers-n300000-m10000-static`, wauto | 0.8112 ms against 0.7396 ms: 1.10 times, passes |
+| 5 | every cell | w0 and wauto lines identical in all four pairs. The two cells with movers match `events.md`'s recorded lines apart from the build's counters; the burst cells have no recorded line |
+| Burst | `events-movers-n*-m0-static` | Every collider declared static at once. The worst dispatch is the first, which files them all: 7.9 ms at 100,000 and 22 to 23 ms at 300,000. The settling tier drains in 14 and 38 updates, at 8,192 promotions a round; the mean is that burst spread over 600 calls |
+
 ## Reading it again
 
 Re-read a subset on a release tree, on a quiet host:
 
 ```
-python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported] [--cell <name>]...
+python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst] [--cell <name>]... [--baseline <recorded table>]...
 ```
+
+`--baseline` (repeatable: `table.md`, `events.md`) compares each cell's
+`SCALE_STRESS` line with the recorded line for the same cell, ignoring the
+index build's counters.
 
 `--list` prints the full grid of 204 cells. `--resume` continues a directory
 and keeps every round it finished. `--resummarize` rebuilds `summary.md` from

@@ -100,6 +100,7 @@ enum SystemEvent {
     X(COLLISION_NOTE_PLATFORM)                                                                     \
     X(DISPATCH_LUA_OVERLAP)                                                                        \
     X(COLLISION_RESPONSE)                                                                          \
+    X(BUILD_COLLIDER_INDEX)                                                                        \
     X(REACTIVE_RETURN_3D)                                                                          \
     X(CONTACT_MIDI_TRIGGER)                                                                        \
     X(MIDI_NOTE_SPACING)                                                                           \

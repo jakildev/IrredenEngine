@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collider scaling controls: master's two collision scans across the scale scene.
+"""Collider scaling controls: the collision scans and the index build across the scale scene.
 
 Runs a named subset of IRCollisionOverlapDemo's scale-scene grid through
 repeat_profile.py, one run per cell per round, forward on odd rounds and reverse
@@ -17,6 +17,11 @@ CONTAMINATED sets the round aside and runs it again; any other result, or none,
 is an error. Each system row gets the mean, min and max of `Avg(ms)` over the
 runs and its one-sided 95% upper bound (`upper_bound_95`); `Entities` is a run
 total, read over `Calls`.
+
+The `BuildColliderIndex` row is the index build's. Its keep rules compare the
+`SCALE_STRESS` line with the measurement slice's recorded lines (`--baseline`),
+which carry no build counters, and record the update at which the burst of
+colliders declared static at the scene's start finished settling.
 
 The design is docs/design/collision-broad-phase.md, "The measurement slice".
 """
@@ -38,9 +43,10 @@ from repeat_profile import upper_bound_95
 TARGET = "IRCollisionOverlapDemo"
 PROFILE_FRAMES = 600
 MIN_CALLS = 300
+BUILD_SYSTEM = "BuildColliderIndex"
 SYSTEMS = (
-    "Velocity3D", "PropagateTransform", "CollisionNotePlatform", "DispatchLuaOverlap",
-    "CollisionResponse",
+    "Velocity3D", "PropagateTransform", BUILD_SYSTEM, "CollisionNotePlatform",
+    "DispatchLuaOverlap", "CollisionResponse",
 )
 MODES = ("events-all", "events-movers", "response")
 COLLIDERS = (1_000, 10_000, 100_000, 300_000)
@@ -60,6 +66,8 @@ LINE_RE = re.compile(
     r"(?: over_cap ms=(?P<over_cap_ms>[0-9.]+))?"
 )
 COUNTER_RE = re.compile(r"(\w+)\.(rows|pairs)=(\d+)")
+SETTLED_RE = re.compile(r"SCALE_STRESS_SETTLED updates=(\d+)")
+BASELINE_RE = re.compile(r"^\| (?P<cell>[a-z0-9-]+) \| `(?P<line>SCALE_STRESS [^`]+)` \|$")
 
 
 @dataclass(frozen=True)
@@ -146,6 +154,18 @@ SUBSETS = {
     "control": both_workers("response-n10000-m1000-dynamic"),
     # The cells around the 1.0 ms soft target, for the largest awake-mover
     # count that reads under it.
+    # The index build's keep rules 1 and 3 (the scans' own rows are master's
+    # until a consumer converts).
+    "build": both_workers(
+        "events-movers-n100000-m10000-static",
+        "events-movers-n300000-m10000-static",
+    ),
+    # Every collider declared static at once and nothing moving: the build
+    # row reads the settling tier draining.
+    "burst": both_workers(
+        "events-movers-n100000-m0-static",
+        "events-movers-n300000-m0-static",
+    ),
     "supported": both_workers(
         "response-n100000-m0-static",
         "response-n100000-m1000-static",
@@ -170,7 +190,25 @@ def scale_line(log_text: str) -> dict | None:
     }
     line["over_cap_ms"] = float(match["over_cap_ms"]) if match["over_cap_ms"] else None
     line["text"] = match[0]
+    settled = SETTLED_RE.findall(log_text)
+    line["settled_updates"] = int(settled[-1]) if settled else None
     return line
+
+
+def without_system(text: str, system: str) -> str:
+    """A SCALE_STRESS line with one system's counters taken out."""
+    return re.sub(rf" {system}\.(?:rows|pairs)=\d+", "", text)
+
+
+def read_baseline(paths: list[Path]) -> dict[str, list[str]]:
+    """The recorded SCALE_STRESS lines of one or more summary tables, by cell."""
+    lines: dict[str, list[str]] = {}
+    for path in paths:
+        for row in path.read_text().splitlines():
+            match = BASELINE_RE.match(row)
+            if match:
+                lines.setdefault(match["cell"], []).append(match["line"])
+    return lines
 
 
 def classify_run(cell: Cell, log_text: str, report_path: Path | None) -> dict:
@@ -273,9 +311,11 @@ def summarize_cell(cell: Cell, runs: list[dict]) -> dict:
             "entities_per_call": statistics.mean(
                 row["entities"] / row["calls"] for row in rows),
         }
+    settled = [run["line"]["settled_updates"] for run in runs
+               if run["line"]["settled_updates"] is not None]
     return {"cell": cell.name, "kind": "measured", "runs": len(runs), "lines": lines,
             "counters": runs[0]["line"]["counters"], "touching": runs[0]["line"]["touching"],
-            "systems": systems}
+            "settled_updates": max(settled) if settled else None, "systems": systems}
 
 
 def rule1_verdict(cell: Cell, summary: dict) -> str:
@@ -297,10 +337,75 @@ def rule1_verdict(cell: Cell, summary: dict) -> str:
     return "fails: " + ", ".join(fails) if fails else "passes"
 
 
+def build_rule1_verdict(cell: Cell, summary: dict) -> str:
+    """Keep rule 1 for the index build: rows at most the movers plus the rows
+    still settling at the summary tick (none once the line reports them
+    settled), and pairs at most 64 times the movers."""
+    counters = summary["counters"]
+    rows = counters.get(f"{BUILD_SYSTEM}.rows")
+    pairs = counters.get(f"{BUILD_SYSTEM}.pairs")
+    if rows is None or pairs is None:
+        return "no counters"
+    settled = summary.get("settled_updates")
+    if cell.declared and settled is None:
+        return "no settled line: the settling rows at the summary tick are unknown"
+    fails = []
+    if rows > cell.movers:
+        fails.append(f"rows={rows} > {cell.movers}")
+    if pairs > 64 * cell.movers:
+        fails.append(f"pairs={pairs} > {64 * cell.movers}")
+    return "fails: " + ", ".join(fails) if fails else f"passes (rows={rows}, pairs={pairs})"
+
+
+def build_rule3_verdicts(cells: list[Cell], summaries: dict[str, dict]) -> list[str]:
+    """Keep rule 3 for the index build: at 300,000 colliders with 10,000
+    moving, the wauto upper bound within 1.25 times rule 2's reading, the
+    100,000-collider cell with 10,000 moving of the same mode, whatever that
+    reading is. A cell with no movers times only the settling burst, which
+    rule 3 does not judge."""
+    lines = []
+    for cell in cells:
+        if cell.colliders != 300_000 or cell.movers != 10_000 or cell.workers != "wauto" \
+                or not cell.declared:
+            continue
+        reference = Cell(cell.mode, 100_000, 10_000, True, "wauto")
+        big = summaries.get(cell.name, {}).get("systems", {}).get(BUILD_SYSTEM)
+        small = summaries.get(reference.name, {}).get("systems", {}).get(BUILD_SYSTEM)
+        if not big or not small or big["upper_bound_95_ms"] is None \
+                or small["upper_bound_95_ms"] is None:
+            continue
+        ratio = big["upper_bound_95_ms"] / small["upper_bound_95_ms"]
+        verdict = "passes" if ratio <= 1.25 else "fails"
+        lines.append(f"| Keep rule 3, {BUILD_SYSTEM} upper bound against {reference.base} "
+                     f"| {cell.base} | {big['upper_bound_95_ms']:.4f} / "
+                     f"{small['upper_bound_95_ms']:.4f} ms = {ratio:.2f}, {verdict} |")
+    return lines
+
+
+def baseline_verdicts(cells: list[Cell], summaries: dict[str, dict],
+                      baseline: dict[str, list[str]]) -> list[str]:
+    """Keep rule 5 against the previous slice: each line equal to the recorded
+    one once the build's own counters are taken out."""
+    lines = []
+    for cell in cells:
+        summary = summaries.get(cell.name)
+        recorded = baseline.get(cell.name)
+        if summary is None or recorded is None:
+            continue
+        texts = [summary["line"]] if summary["kind"] == "over-cap" else summary["lines"]
+        stripped = {without_system(text, BUILD_SYSTEM).split(" over_cap")[0] for text in texts}
+        expected = {text.split(" over_cap")[0] for text in recorded}
+        value = "identical apart from the build's counters" if stripped == expected \
+            else "DIFFERS"
+        lines.append(f"| SCALE_STRESS line against the baseline | {cell.name} | {value} |")
+    return lines
+
+
 SOFT_TARGET_MS = 1.0
 
 
-def derived_readings(cells: list[Cell], summaries: dict[str, dict]) -> list[str]:
+def derived_readings(cells: list[Cell], summaries: dict[str, dict],
+                     baseline: dict[str, list[str]] | None = None) -> list[str]:
     """The design's "reading on master" rows, the worker comparison and the
     keep-rule readings."""
     lines = ["| Reading | Cell | Value |", "|---|---|---|"]
@@ -359,14 +464,31 @@ def derived_readings(cells: list[Cell], summaries: dict[str, dict]) -> list[str]
         if cell.workers == "wauto":
             lines.append(f"| Keep rule 1 on master | {cell.base} "
                          f"| {rule1_verdict(cell, summary)} |")
+            lines.append(f"| Keep rule 1, {BUILD_SYSTEM} | {cell.base} "
+                         f"| {build_rule1_verdict(cell, summary)} |")
+        build = summary.get("systems", {}).get(BUILD_SYSTEM) if summary["kind"] == "measured" \
+            else None
+        if build is not None:
+            if build["upper_bound_95_ms"] is not None and cell.workers == "wauto":
+                side = "under" if build["upper_bound_95_ms"] <= SOFT_TARGET_MS else "over"
+                lines.append(f"| {BUILD_SYSTEM} upper bound against the {SOFT_TARGET_MS} ms "
+                             f"soft target | {cell.base} | {build['upper_bound_95_ms']:.4f} ms, "
+                             f"{side} |")
+            if cell.declared:
+                lines.append(f"| Burst: {BUILD_SYSTEM} worst dispatch, updates until no row "
+                             f"settles | {cell.name} | {build['worst_dispatch_ms']:.3f} ms, "
+                             f"{summary.get('settled_updates')} |")
     for mode, cell in sorted(supported.items()):
         lines.append(f"| Largest {mode} cell under {SOFT_TARGET_MS} ms | {cell.base} "
                      f"| {cell.movers} awake movers |")
+    lines += build_rule3_verdicts(cells, summaries)
+    if baseline:
+        lines += baseline_verdicts(cells, summaries, baseline)
     return lines
 
 
 def write_summary(output: Path, cells: list[Cell], summaries: dict[str, dict],
-                  header: dict) -> None:
+                  header: dict, baseline: dict[str, list[str]] | None = None) -> None:
     lines = [f"- Host: `{header['host']}`", f"- Build type: {header['build_type']}",
              f"- Commit: `{header['commit']}`", f"- Profile frames: {PROFILE_FRAMES}; "
              f"a cell counts at {MIN_CALLS} calls of its system", ""]
@@ -392,7 +514,7 @@ def write_summary(output: Path, cells: list[Cell], summaries: dict[str, dict],
         texts = [summary["line"]] if summary["kind"] == "over-cap" else summary["lines"]
         for text in texts:
             lines.append(f"| {cell.name} | `{text}` |")
-    lines += ["", *derived_readings(cells, summaries)]
+    lines += ["", *derived_readings(cells, summaries, baseline)]
     (output / "summary.md").write_text("\n".join(lines) + "\n")
     (output / "summary.json").write_text(
         json.dumps({"header": header, "cells": summaries}, indent=2) + "\n")
@@ -403,7 +525,7 @@ def host_slug() -> str:
     return completed.stdout.strip() or "unknown"
 
 
-def resummarize(output: Path) -> None:
+def resummarize(output: Path, baseline: dict[str, list[str]] | None = None) -> None:
     """Rebuild summary.md and summary.json from the runs an earlier pass kept."""
     cells = [parse_cell(name) for name in json.loads((output / "cells.json").read_text())["cells"]]
     header = json.loads((output / "summary.json").read_text())["header"]
@@ -417,7 +539,7 @@ def resummarize(output: Path) -> None:
                 for path in rounds]
         if runs:
             summaries[cell.name] = summarize_cell(cell, runs)
-    write_summary(output, cells, summaries, header)
+    write_summary(output, cells, summaries, header, baseline)
 
 
 def record_build(header: dict, manifest: dict, name: str) -> None:
@@ -469,12 +591,16 @@ def main() -> int:
                         help="continue --output's cells, keeping every round it finished")
     parser.add_argument("--resummarize", action="store_true",
                         help="rebuild --output's summary from its kept runs; runs nothing")
+    parser.add_argument("--baseline", type=Path, action="append", default=[],
+                        help="a recorded summary table whose SCALE_STRESS lines rule 5 compares "
+                             "against, apart from the build's counters; repeatable")
     args = parser.parse_args()
+    baseline = read_baseline(args.baseline) if args.baseline else None
     if args.list:
         print("\n".join(cell.name for cell in grid()))
         return 0
     if args.resummarize:
-        resummarize(args.output.resolve())
+        resummarize(args.output.resolve(), baseline)
         print(args.output.resolve() / "summary.md")
         return 0
     if not args.release and args.build_dir is None:
@@ -511,7 +637,7 @@ def main() -> int:
                          cell.name)
         summaries = {cell.name: summarize_cell(cell, runs[cell.name]) for cell in cells
                      if runs[cell.name]}
-        write_summary(output, cells, summaries, header)
+        write_summary(output, cells, summaries, header, baseline)
     print(output / "summary.md")
     return 0
 

@@ -34,6 +34,8 @@ class IComponentData {
     virtual int size() const = 0;
     virtual smart_ComponentData cloneEmpty() const = 0;
     virtual void moveDataAndPack(IComponentData *dest, const int indexSource) = 0;
+    // Appends every row to @p dest in row order and leaves this column empty.
+    virtual void moveAllInto(IComponentData *dest) = 0;
     virtual void pushCopyData(IComponentData *dest, const int indexSource) = 0;
     virtual void removeDataAndPack(const int index) = 0;
     virtual void destroy(const int index) = 0;
@@ -79,6 +81,20 @@ template <typename Component> class IComponentDataImpl : public IComponentData {
             static_cast<IComponentDataImpl<Component> *>(dest);
         castedDest->dataVector.push_back(std::move(this->dataVector[indexSource]));
         packInto(indexSource);
+    }
+
+    virtual void moveAllInto(IComponentData *dest) override {
+        std::vector<Component> &destData =
+            static_cast<IComponentDataImpl<Component> *>(dest)->dataVector;
+        if (destData.empty()) {
+            destData.swap(this->dataVector);
+        } else {
+            destData.reserve(destData.size() + this->dataVector.size());
+            for (Component &row : this->dataVector) {
+                destData.push_back(std::move(row));
+            }
+        }
+        this->dataVector.clear();
     }
 
     virtual void pushCopyData(IComponentData *dest, const int indexSource) override {
