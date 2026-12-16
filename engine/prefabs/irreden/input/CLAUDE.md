@@ -1,8 +1,9 @@
 # engine/prefabs/irreden/input/ — key/mouse/gamepad + hover
 
-Input state components, hitbox-based hover/click detection, and the
-systems that populate button state. The underlying polling lives in
-`engine/input/`; this directory is the ECS surface.
+Hitbox-based hover/click detection, Lua component glue, and the systems that
+populate button state. Device-state components and their entity builders live
+with the underlying polling in `engine/input/`; this directory is the prefab
+ECS surface layered above them.
 
 ## Key components
 
@@ -24,7 +25,8 @@ systems that populate button state. The underlying polling lives in
 - `C_KeyStatus` — a button state machine
   (`NOT_HELD`/`PRESSED`/`HELD`/`RELEASED`/`PRESSED_AND_RELEASED`) plus
   press/release frame counts.
-- `C_MouseScroll` — ephemeral per-scroll event (`C_Lifetime{1}`).
+- `C_MouseScroll` — ephemeral per-scroll event, owned by `InputManager` for
+  one input frame.
 - `C_EntityEventHandlers` — the world's registry of Lua
   `onHovered`/`onUnhovered`/`onClicked`/`onRightClick` callbacks, reached
   via `IRSystem::getEntityEventHandlers()`. A **singleton component**
@@ -104,10 +106,11 @@ and falls through to the next priority tier.
 
 ## Entity builders
 
-- `entity_key_mouse_button.hpp` — two prefabs:
+- `engine/input`'s `entity_key_mouse_button.hpp` defines two prefabs:
   - `kKeyMouseButton` — persistent button entity
     (`C_KeyMouseButton + C_KeyStatus`).
-  - `kMouseScroll` — ephemeral scroll event (`C_Lifetime{1}`).
+  - `kMouseScroll` — ephemeral scroll event, destroyed by `InputManager` on
+    its next tick.
 
 ## Gotchas
 
@@ -116,15 +119,15 @@ and falls through to the next priority tier.
   the camera inside the same tick with a separate system can desync
   the hover test by one frame.
 - **Mouse scroll is ephemeral by design.** The GLFW scroll callback
-  creates one `C_MouseScroll` entity per event (`C_Lifetime{1}`),
-  which `LIFETIME` destroys in `UPDATE`. This differs from key
+  creates one `C_MouseScroll` entity per event, which `InputManager`
+  destroys at the start of its next tick. This differs from key
   presses, which use persistent `C_KeyMouseButton + C_KeyStatus`
   state-machine entities queryable via `IRInput::checkKeyMouseButton()`
   at any time. Scroll is a continuous delta value, not a
   pressed/held/released state, so the ephemeral-event model fits
   the underlying GLFW push semantics naturally. Consume
-  `C_MouseScroll` in the `INPUT` pipeline (same stage the entities
-  are created, before `LIFETIME` destroys them in `UPDATE`) or you
+  `C_MouseScroll` in the `INPUT` pipeline (the frame the entities
+  are created, before the next input tick destroys them) or you
   miss it. From `UPDATE` or `RENDER`, read the frame's sum with
   `IRInput::scrollDelta()` (signed wheel steps) or `scrollOffset()` (raw
   `(x, y)` sum) instead; Lua mirrors both as `IRInput.scrollDelta()` /

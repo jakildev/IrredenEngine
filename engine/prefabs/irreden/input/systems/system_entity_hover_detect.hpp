@@ -58,14 +58,15 @@ template <> struct System<ENTITY_HOVER_DETECT> {
 
     void beginTick() {
         const bool rightPressedThisTick = IRInput::checkKeyMouseButton(
-            KeyMouseButtons::kMouseButtonRight,
-            ButtonStatuses::PRESSED
+            IRInput::KeyMouseButtons::kMouseButtonRight,
+            IRInput::ButtonStatuses::PRESSED
         );
         const bool leftPressedRead = pendingPick_.active_;
-        const bool leftPressedThisTick = leftPressedRead && IRInput::checkKeyMouseButton(
-                                                                KeyMouseButtons::kMouseButtonLeft,
-                                                                ButtonStatuses::PRESSED
-                                                            );
+        const bool leftPressedThisTick =
+            leftPressedRead && IRInput::checkKeyMouseButton(
+                                   IRInput::KeyMouseButtons::kMouseButtonLeft,
+                                   IRInput::ButtonStatuses::PRESSED
+                               );
         if (pendingPick_.active_) {
             IRRender::MouseTrixelPick queried;
             double delayMs = 0.0;
@@ -163,8 +164,8 @@ template <> struct System<ENTITY_HOVER_DETECT> {
         const bool leftPressedNow =
             leftPressedThisTick || (!leftPressedRead && hasLeftClickTarget &&
                                     IRInput::checkKeyMouseButton(
-                                        KeyMouseButtons::kMouseButtonLeft,
-                                        ButtonStatuses::PRESSED
+                                        IRInput::KeyMouseButtons::kMouseButtonLeft,
+                                        IRInput::ButtonStatuses::PRESSED
                                     ));
         const bool rightPressed = rightPressedThisTick || deferredRightPressed_;
         const bool leftPressed = leftPressedNow || deferredLeftPressed_;

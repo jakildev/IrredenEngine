@@ -96,8 +96,8 @@ class InputManager {
     bool hasAnyButtonPressedThisFrame() const;
     // This frame's summed wheel steps (+1 per event with yoffset > 0, -1 per
     // event below, the CAMERA_SCROLL_ZOOM rule) and raw offset sum. Filled in
-    // `tick()`, so INPUT, UPDATE and RENDER readers see the same value even
-    // after LIFETIME destroys the C_MouseScroll entities.
+    // `tick()`, so INPUT, UPDATE and RENDER readers see the same value after
+    // the entity-facing INPUT window.
     int getScrollSteps() const {
         return m_scrollStepsThisFrame;
     }

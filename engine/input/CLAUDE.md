@@ -158,14 +158,14 @@ Callbacks are `sol::protected_function` (Lua) or plain `std::function`
   Gotchas ("LuaScript lifetime is absolute"). Register the callback for
   the lifetime of the entity.
 - **`C_MouseScroll` is ephemeral, not persistent.** Each scroll event
-  creates a short-lived entity carrying `C_MouseScroll` (with a
-  `C_Lifetime` so it expires after one frame). Unlike persistent key
+  creates a short-lived entity carrying `C_MouseScroll`. Unlike persistent key
   state (one entity per button, alive for the session), scroll entities
-  are born per-event and die via the LIFETIME system. Systems that
+  are born per-event and `InputManager` destroys them at the start of its
+  next `tick()`, whether or not the creation registers `LIFETIME`. Systems that
   iterate `C_MouseScroll` must therefore accumulate deltas in their
   `endTick` rather than reading a single "current scroll" component —
   multiple scroll events can arrive in one frame, each as its own
   entity. The scrollZoomSystem in `creations/editors/voxel_editor/` is
   the canonical example. For a reader outside `INPUT`,
   `IRInput::scrollDelta()` / `scrollOffset()` return the frame's sum, taken
-  in `processScrolls` before `LIFETIME` destroys the entities.
+  in `processScrolls` before the next input tick destroys the entities.

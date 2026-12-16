@@ -466,6 +466,25 @@ TEST_F(LuaInputInjectionTest, ScrollQuerySumsFrameAcrossPipelineEvents) {
     EXPECT_EQ(IRInput::scrollOffset(), IRMath::vec2(0.0f, 0.0f));
 }
 
+TEST_F(LuaInputInjectionTest, ScrollEntityLivesForOneInputFrameWithoutLifetimeSystem) {
+    const auto countScrollEntities = [] {
+        int count = 0;
+        IREntity::forEachComponent<IRComponents::C_MouseScroll>(
+            [&](IREntity::EntityId &, IRComponents::C_MouseScroll &) { ++count; }
+        );
+        return count;
+    };
+
+    IRInput::beginSyntheticInput();
+    IRInput::injectScroll(0.0, 1.0);
+
+    pumpInputFrame();
+    EXPECT_EQ(countScrollEntities(), 1);
+
+    pumpInputFrame();
+    EXPECT_EQ(countScrollEntities(), 0);
+}
+
 TEST_F(LuaInputInjectionTest, LuaScrollQueryReadsInjectedEvents) {
     auto &lua = m_lua->lua();
     auto before = lua.safe_script(
