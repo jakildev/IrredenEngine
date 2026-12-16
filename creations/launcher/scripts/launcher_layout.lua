@@ -98,6 +98,19 @@ function L.update(tree, details, assets, log)
         L.settings.close = rect(x + 2 * (third + 2), y + 188, third, 28)
     end
 
+    -- Keep at least one complete set of launch actions above the pager.
+    if details.compact and h < 416 then
+        details.descriptionLines = 1
+        details.tagsY = nil
+        details.dirY = y + 114
+        details.ide.y, details.folder.y = y + 140, y + 140
+        details.docsTop = y + 172
+    end
+    local actions = details.compact and 202 or 158
+    details.docs = math.max(0, math.min(2,
+        math.floor((y + h - details.docsTop - actions - 1) / details.docStep)))
+    details.targetTop = details.docsTop + details.docs * details.docStep + 1
+
     L.assets = assets
     x, y, w, h = assets.x + 6, assets.y, assets.w - 12, assets.h
     assets.left, assets.listWidth = x, w

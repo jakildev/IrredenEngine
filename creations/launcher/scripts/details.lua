@@ -192,7 +192,7 @@ local function showTargets(app, details, creation)
                 app.selectTarget(index)
                 app.package(creation, target.name)
             end, SMALL))
-            if not compact or y + L.details.packageDy + 16 <= L.details.more.y then
+            if y + L.details.packageDy + 16 <= L.details.more.y then
                 add(details, IRGui.makeLabel(L.details.left, y + L.details.packageDy,
                     packageText(target, L.details.cols), nil, SMALL))
             end
@@ -206,6 +206,7 @@ local function showTargets(app, details, creation)
             string.format("%d / %d", details.page + 1, pages), nil, SMALL))
         add(details, IRGui.makeButton(m.x, m.y, m.w, m.h, "Next", function()
             details.page = (details.page + 1) % pages
+            app.selectTarget(details.page * perPage + 1)
             M.show(app, details, creation)
         end, SMALL))
     end
@@ -270,7 +271,7 @@ function M.show(app, details, creation)
         add(details, IRGui.makeLabel(L.details.left,
             L.details.descriptionTop + (index - 1) * L.details.lineStep, L.fit(line, textWidth, L.heading), nil, L.heading))
     end
-    if manifest and #manifest.tags > 0 then
+    if manifest and L.details.tagsY and #manifest.tags > 0 then
         add(details, IRGui.makeLabel(L.details.left, L.details.tagsY,
             clip("Tags   " .. table.concat(manifest.tags, ", "), cols), L.section, SMALL))
     end
@@ -294,9 +295,9 @@ function M.show(app, details, creation)
         function() app.openFolder(creation.root, creation.dir) end, SMALL))
 
     if manifest then
-        if #manifest.docs == 0 then
+        if #manifest.docs == 0 and L.details.docs > 0 then
             add(details, IRGui.makeLabel(L.details.left, L.details.targetTop - 28,
-                "Launch options", L.muted, L.body))
+                #creation.targets == 0 and "No executable target" or "Launch options", L.muted, L.body))
         end
         for index = 1, math.min(#manifest.docs, L.details.docs) do
             local doc = manifest.docs[index]

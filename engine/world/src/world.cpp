@@ -10,6 +10,7 @@
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/run_profile.hpp>
+#include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_default.hpp>
 #include <irreden/profile/profile_report.hpp>
@@ -492,7 +493,37 @@ struct World::FrameStages {
     }
     void pollEvents() {
         IRRender::device()->prepareInput();
-        world_.m_IRGLFWWindow.pollEvents();
+        auto &window = world_.m_IRGLFWWindow;
+#if defined(_WIN32)
+        // Only dispatch extra frames inside event polling. A programmatic
+        // resize in a system must never recursively run its own pipeline.
+        static thread_local World *pollingWorld = nullptr;
+        const auto gui = IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(
+            IRRender::getCanvas("gui")
+        );
+        const bool live = gui && (*gui)->liveResize_ && !world_.m_captureRunRequested &&
+                          window.getWindowMode() == IRWindow::WindowMode::NORMAL;
+        GLFWwindowsizefun previous = nullptr;
+        if (live) {
+            pollingWorld = &world_;
+            previous =
+                glfwSetWindowSizeCallback(window.getRawWindow(), [](GLFWwindow *, int w, int h) {
+                    if (pollingWorld == nullptr || w <= 0 || h <= 0) {
+                        return;
+                    }
+                    auto *world = std::exchange(pollingWorld, nullptr);
+                    world->render();
+                    pollingWorld = world;
+                });
+        }
+#endif
+        window.pollEvents();
+#if defined(_WIN32)
+        if (live) {
+            glfwSetWindowSizeCallback(window.getRawWindow(), previous);
+            pollingWorld = nullptr;
+        }
+#endif
         world_.m_inputLatency.recordPoll(IRRender::steadyClockSeconds);
         world_.m_renderer.recordPickInputPoll(IRRender::steadyClockSeconds());
     }

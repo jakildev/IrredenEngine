@@ -30,6 +30,17 @@ function M.displayName(creation)
     return tail .. " (NO MANIFEST)"
 end
 
+function M.matchingTarget(creation, filter)
+    local needle = lower(filter)
+    if needle == "" or not creation.manifest then return nil end
+    for index, target in ipairs(creation.manifest.targets) do
+        if lower(target.name):find(needle, 1, true) or
+            lower(target.display):find(needle, 1, true) then
+            return index
+        end
+    end
+end
+
 local function matches(creation, needle)
     if needle == "" then
         return true
@@ -39,12 +50,7 @@ local function matches(creation, needle)
     if manifest then
         haystack = table.concat({ manifest.name, manifest.description, manifest.kind,
             manifest.group, creation.dir, table.concat(manifest.tags, " ") }, "\n")
-        for _, target in ipairs(manifest.targets) do
-            if lower(target.name):find(needle, 1, true) or
-                lower(target.display):find(needle, 1, true) then
-                return true
-            end
-        end
+        if M.matchingTarget(creation, needle) then return true end
     else
         haystack = creation.dir
     end

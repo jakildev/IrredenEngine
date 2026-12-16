@@ -34,14 +34,15 @@ end
 function M.reflow(log, app)
     WidgetList.clear(log.widgets)
     log.labels = {}
-    log.result = IRGui.makeLabel(L.log.result.x, L.log.result.y, "Ready", L.accent, SMALL)
+    log.result = IRGui.makeLabel(L.log.result.x, L.log.result.y, clip(log.lastResult or "Ready", L.log.cols), L.accent, SMALL)
     log.widgets[#log.widgets + 1] = log.result
     for row = 1, L.log.rows do
         log.labels[row] = IRGui.makeLabel(
             L.log.result.x, L.log.lineTop + (row - 1) * L.log.lineStep, "", L.muted, SMALL)
         log.widgets[#log.widgets + 1] = log.labels[row]
     end
-    local half = math.floor(L.log.rows / 2)
+    log.scroll = math.min(log.scroll, maxScroll(log))
+    local half = math.max(1, math.floor(L.log.rows / 2))
     log.widgets[#log.widgets + 1] = IRGui.makeButton(
         L.log.up.x, L.log.up.y, L.log.up.w, L.log.up.h, "Up", function()
         log.scroll = math.min(log.scroll + half, maxScroll(log))
@@ -91,7 +92,8 @@ function M.text(log)
 end
 
 function M.setResult(log, text)
-    IRGui.setLabelText(log.result, clip("Last run   " .. text, L.log.cols))
+    log.lastResult = "Last run   " .. text
+    IRGui.setLabelText(log.result, clip(log.lastResult, L.log.cols))
 end
 
 function M.render(log)

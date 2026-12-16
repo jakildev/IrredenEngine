@@ -91,10 +91,10 @@ end
 local root = IRLayout.makeRow(nil, fraction(1), "launcher")
 IRLayout.makeLeaf(root, fixed(200, 140, 320), app.tree.panel, "catalog")
 local right = IRLayout.makeColumn(root, fraction(1), "right")
-local top = IRLayout.makeRow(right, fraction(1, 456), "top")
+local top = IRLayout.makeRow(right, fraction(1, 384), "top")
 IRLayout.makeLeaf(top, fraction(1, 200), app.details.panel, "details")
 IRLayout.makeLeaf(top, fixed(136, 110, 240), app.assetBrowser.panel, "assets")
-IRLayout.makeLeaf(right, fixed(176, 130, 208), app.logView.panel, "log")
+local activity = IRLayout.makeLeaf(right, fixed(176, 112), app.logView.panel, "log")
 IRLayout.buildSplitters()
 IRLayout.setRoot(root, 0, 50, 640, 670)
 if app.settings.layout ~= "" then
@@ -248,10 +248,11 @@ function app.select(dir)
     if creation and not app.confirmRoot(creation.root, "SELECT " .. dir) then
         return
     end
-    if app.selectedDir ~= dir then
+    local match = creation and catalogView.matchingTarget(creation, app.tree.needle)
+    if app.selectedDir ~= dir or match then
         app.selectedDir = dir
-        app.selectedTarget = 1
-        app.details.page = 0
+        app.selectedTarget = match or 1
+        app.details.page = math.floor((app.selectedTarget - 1) / L.details.targets)
     end
     catalogView.rebuild(app, app.tree)
     app.refreshDetails()
@@ -524,7 +525,6 @@ local headerWidgets = {}
 local function fitWindow()
     local width, height = IRLauncher.fitWindow()
     if height <= 50 or width <= 0 then return end
-    IRLayout.setRoot(root, 0, 50, width, height - 50)
     if width == L.header.w and #headerWidgets > 0 then return end
     L.header.w = width
     L.header.settings.x = width - 72
@@ -591,7 +591,7 @@ IREntity.singleton(C_LauncherTick)
 -- Polls the live tool into the log, reads the widgets the model follows, and
 -- redraws the log window. Both systems defer their work out of the tick,
 -- because a rescan or a filter change rebuilds widgets.
-local function poll()
+local function reflow()
     fitWindow()
     local revision = IRLayout.revision()
     if revision ~= app.layoutRevision then
@@ -614,6 +614,7 @@ local function poll()
         end
         assetsModule.reflow(app.assetBrowser)
         logPanel.reflow(app.logView, app)
+        logPanel.render(app.logView)
         if IRTest then
             local last = app.layoutWidths[#app.layoutWidths]
             if last ~= tw then
@@ -642,6 +643,18 @@ local function poll()
         IRTest.report("layoutRestored",
             IRLayout.serialize() == app.settings.layout and "true" or "false")
     end
+end
+
+-- Resize the preview and its controls before either is drawn this frame.
+IRSystem.insertSystemBefore(IRTime.RENDER, IRSystem.registerSystem({
+    name = "LauncherLayout",
+    components = { C_LauncherTick },
+    tick = function()
+        IREntity.deferredCall(reflow)
+    end,
+}), IRSystem.findSystem(IRSystem.SystemName.SYNC_VIEWPORT_SUBJECTS))
+
+local function poll()
     local tool = app.tool
     if tool then
         local lines = tool.handle:poll()
@@ -682,6 +695,7 @@ IRSystem.appendSystem(IRTime.INPUT, IRSystem.registerSystem({
     name = "LauncherHandOff",
     components = { C_LauncherTick },
     tick = function()
+        IRLauncher.dragActivity(activity)
         IREntity.deferredCall(function() catalogView.scrollInput(app, app.tree) end)
         local pending = app.pendingRun
         if pending and not app.tool then
