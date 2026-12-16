@@ -297,8 +297,8 @@ class WorldConfig {
             const auto loadResult = preset.scriptFile(presetFile);
             if (!loadResult.has_value()) {
                 throw std::runtime_error{
-                    "Failed to load config preset '" + std::string{presetFile} + "': " +
-                    loadResult.error()
+                    "Failed to load config preset '" + std::string{presetFile} +
+                    "': " + loadResult.error()
                 };
             }
             sol::table presetTable = preset.getTable("config");

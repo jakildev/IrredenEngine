@@ -30,6 +30,18 @@ class WorldConfigMissingTableTest : public testing::Test {
         std::filesystem::remove(m_presetFile, error);
     }
 
+    void expectPresetFailureNamesPath(const std::filesystem::path &presetFile) const {
+        try {
+            IREngine::WorldConfig config{
+                m_configFile.string().c_str(),
+                presetFile.string().c_str()
+            };
+            FAIL() << "Expected the preset to fail";
+        } catch (const std::runtime_error &error) {
+            EXPECT_NE(std::string{error.what()}.find(presetFile.string()), std::string::npos);
+        }
+    }
+
     std::filesystem::path m_configFile;
     std::filesystem::path m_presetFile;
 };
@@ -47,21 +59,16 @@ TEST_F(WorldConfigMissingTableTest, PresetWithoutConfigTableLoads) {
     out << "perf_grid = { entity_count = 1000000 }\n";
     out.close();
 
-    EXPECT_NO_THROW((IREngine::WorldConfig{
-        m_configFile.string().c_str(), m_presetFile.string().c_str()
-    }));
+    EXPECT_NO_THROW(
+        (IREngine::WorldConfig{m_configFile.string().c_str(), m_presetFile.string().c_str()})
+    );
 }
 
 TEST_F(WorldConfigMissingTableTest, MissingPresetFailsWithItsPath) {
     const std::filesystem::path missingPreset =
         std::filesystem::temp_directory_path() / "ir_world_config_missing_preset.lua";
 
-    try {
-        IREngine::WorldConfig config{m_configFile.string().c_str(), missingPreset.string().c_str()};
-        FAIL() << "Expected the missing preset to fail";
-    } catch (const std::runtime_error &error) {
-        EXPECT_NE(std::string{error.what()}.find(missingPreset.string()), std::string::npos);
-    }
+    expectPresetFailureNamesPath(missingPreset);
 }
 
 TEST_F(WorldConfigMissingTableTest, MalformedPresetFailsWithItsPath) {
@@ -69,12 +76,7 @@ TEST_F(WorldConfigMissingTableTest, MalformedPresetFailsWithItsPath) {
     out << "config = { init_window_width = }\n";
     out.close();
 
-    try {
-        IREngine::WorldConfig config{m_configFile.string().c_str(), m_presetFile.string().c_str()};
-        FAIL() << "Expected the malformed preset to fail";
-    } catch (const std::runtime_error &error) {
-        EXPECT_NE(std::string{error.what()}.find(m_presetFile.string()), std::string::npos);
-    }
+    expectPresetFailureNamesPath(m_presetFile);
 }
 
 } // namespace
