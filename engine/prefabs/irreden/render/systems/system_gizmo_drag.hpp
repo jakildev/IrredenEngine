@@ -148,6 +148,15 @@ template <> struct System<GIZMO_DRAG> {
         IRMath::vec2 screen_{};
         IRMath::vec2 canvasIso_{};
     };
+    struct PressStats {
+        std::uint64_t requests_ = 0;
+        std::uint64_t resolvedHandles_ = 0;
+        std::uint64_t translated_ = 0;
+        IRMath::ivec2 pixel_{};
+        IREntity::EntityId handle_ = IREntity::kNullEntity;
+        IRMath::vec3 delta_{};
+    };
+    PressStats pressStats_;
     Press press_;
     IREntity::EntityId resolvedHandle_ = IREntity::kNullEntity;
     bool useHover_ = false;
@@ -171,8 +180,10 @@ template <> struct System<GIZMO_DRAG> {
                 useHover_ = true;
                 return;
             }
-            if (queries.requestMouseTrixelPickQuery(event.frameId_, event.pixel_, consumer))
+            if (queries.requestMouseTrixelPickQuery(event.frameId_, event.pixel_, consumer)) {
+                ++pressStats_.requests_;
                 press_ = event;
+            }
             return;
         }
         if (!press_.frameId_)
@@ -273,20 +284,16 @@ template <> struct System<GIZMO_DRAG> {
         if (dragHandle_ == id && mouseLeftDown_) {
             applyDrag();
             if (id == resolvedHandle_) {
-                const auto delta =
+                ++pressStats_.resolvedHandles_;
+                pressStats_.pixel_ = press_.pixel_;
+                pressStats_.handle_ = id;
+                pressStats_.delta_ =
                     IREntity::getComponent<IRComponents::C_LocalTransform>(dragAnchor_)
                         .translation_ -
                     dragStartAnchorPos_;
-                IRE_LOG_INFO(
-                    "GIZMO_PRESS pixel={},{} handle={} axis={} delta={},{},{}",
-                    press_.pixel_.x,
-                    press_.pixel_.y,
-                    id,
-                    static_cast<int>(dragAxis_),
-                    delta.x,
-                    delta.y,
-                    delta.z
-                );
+                if (dragKind_ == IRComponents::GizmoKind::TRANSLATE_ARROW &&
+                    pressStats_.delta_ != IRMath::vec3(0.0f))
+                    ++pressStats_.translated_;
             }
         }
     }

@@ -220,6 +220,7 @@ TEST_F(GizmoDragResetTest, DelayedPickRetainsPressWhileCursorMovesAndExpiresAfte
     const GizmoDrag::Press press{33, {796, 416}, {794, 485}, {794, 485}, {1, 2}};
     drag.updatePress(queries, false, true, press);
     EXPECT_EQ(queries.requests_, 0);
+    EXPECT_EQ(drag.pressStats_.requests_, 0u);
     drag.mouseLeftPressedThisFrame_ = drag.mouseLeftDown_ = true;
     drag.updatePress(queries, false, true, press);
     EXPECT_FALSE(drag.useHover_);
@@ -230,6 +231,7 @@ TEST_F(GizmoDragResetTest, DelayedPickRetainsPressWhileCursorMovesAndExpiresAfte
     queries.ready_ = true;
     drag.updatePress(queries, false, false, {});
     EXPECT_EQ(queries.requests_, 1);
+    EXPECT_EQ(drag.pressStats_.requests_, 1u);
     EXPECT_EQ(drag.resolvedHandle_, queries.target_);
     EXPECT_EQ(drag.press_.window_, press.window_);
     EXPECT_EQ(drag.press_.screen_ - drag.mouseScreen_, IRMath::vec2(32, -16));
@@ -241,6 +243,7 @@ TEST_F(GizmoDragResetTest, DelayedPickRetainsPressWhileCursorMovesAndExpiresAfte
     other.anchorEntity_ = IREntity::createEntity();
     drag.tick(IREntity::createEntity(), other);
     EXPECT_EQ(drag.dragHandle_, IREntity::kNullEntity);
+    EXPECT_EQ(drag.pressStats_.resolvedHandles_, 0u);
     m_entity_manager.destroyEntity(other.anchorEntity_);
     drag.tick(queries.target_, other);
     EXPECT_EQ(drag.dragHandle_, IREntity::kNullEntity);
@@ -275,6 +278,7 @@ TEST(GizmoDragGestureTest, CurrentPressUsesHoverWithoutQuery) {
     drag.updatePress(queries, false, false, {});
     EXPECT_TRUE(drag.useHover_);
     EXPECT_EQ(queries.requests_, 0);
+    EXPECT_EQ(drag.pressStats_.requests_, 0u);
 }
 
 } // namespace

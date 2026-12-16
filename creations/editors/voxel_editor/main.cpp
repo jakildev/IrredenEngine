@@ -871,6 +871,28 @@ void onSessionAssertFrame(int shotIndex, bool isCaptureFrame) {
 // input + capture timing in engine/video; this hands each frame to the prefab
 // evaluator with the shot's assertion table (engine/video can't see widgets).
 void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
+    if (isCaptureFrame &&
+        (g_editor.sessionId_ == Session::Id::PART_GIZMO_REACH ||
+         (g_editor.sessionId_ == Session::Id::NONE && shotIndex == kNumGuiTestShots - 1))) {
+        const auto *drag = IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(
+            g_editor.gizmoDragSystem_
+        );
+        const auto &stats = drag->pressStats_;
+        IR_LOG_INFO(
+            "GIZMO_PRESS shot={} requests={} resolved={} translated={} pixel={},{} handle={} "
+            "delta={},{},{}",
+            shotIndex,
+            stats.requests_,
+            stats.resolvedHandles_,
+            stats.translated_,
+            stats.pixel_.x,
+            stats.pixel_.y,
+            stats.handle_,
+            stats.delta_.x,
+            stats.delta_.y,
+            stats.delta_.z
+        );
+    }
     if (g_editor.sessionId_ != Session::Id::NONE) {
         onSessionAssertFrame(shotIndex, isCaptureFrame);
         return;
