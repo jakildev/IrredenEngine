@@ -64,6 +64,7 @@ TEST(VideoRecorderTest, StartToAnUnwritablePathFailsAndALaterStartSucceeds) {
     config.output_file_path_ = validPath.string();
     if (!recorder.start(config)) {
         std::filesystem::remove_all(blockedPath);
+        std::filesystem::remove(validPath);
         GTEST_SKIP() << "no encoder in this build: " << recorder.getLastError();
     }
     recorder.stop();
