@@ -33,7 +33,7 @@ Three maintained sites, in order:
    and its `kCommandInfo` row in `ir_command.hpp`;
 2. the `Command<NAME>` specialization under `engine/prefabs/irreden/<domain>/commands/`;
 3. the `PrefabCommands` list in `ir_command.hpp` plus the specialization header
-   include in `src/ir_command.cpp`.
+   include in `engine/world/src/command_prefab_dispatch.cpp`.
 
 The enum/catalog pair is compile-checked by the `kCommandInfo` static_asserts.
 Lua command names, runtime binding, and direct firing are derived from the
