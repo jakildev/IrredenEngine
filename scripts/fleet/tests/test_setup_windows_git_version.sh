@@ -9,7 +9,7 @@
 # shape. Setup must grade the pane's git through fleet-pr-overlap's floor and
 # stop before cloning, writing config, or editing ~/.bashrc.
 #
-# Hermetic: a sandbox copy of setup-windows.sh (+ fleet-pr-overlap), a temp
+# Hermetic: a sandbox copy of setup-windows.sh (+ fleet-pr-overlap dependencies), a temp
 # HOME and FLEET_CLONE, and stubs for every prerequisite tool.
 
 set -uo pipefail
@@ -107,6 +107,7 @@ run_case() {
     cp "$SETUP_SRC" "$sandbox/scripts/setup-windows.sh"
     if (( copy_overlap )); then
         cp "$OVERLAP_SRC" "$sandbox/scripts/fleet-pr-overlap"
+        cp "$SCRIPT_DIR/../fleet_blocked_by.py" "$sandbox/scripts/fleet_blocked_by.py"
         cp "$SCRIPT_DIR/../fleet_branch_match.py" "$sandbox/scripts/fleet_branch_match.py"
         cp "$SCRIPT_DIR/../fleet_github.py" "$sandbox/scripts/fleet_github.py"
         # perl, not `sed -i`: BSD sed takes the expression as a backup suffix

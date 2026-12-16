@@ -731,7 +731,9 @@ def grade(args):
     )
     issue_roots = self_issues | parked_issue_numbers(candidates, slug) if self_issues else set()
     opening_issues = read_issue_graph(gh, issue_roots)
-    master_red = live_master_red(opening_issues)
+    master_red = live_master_red({
+        number: opening_issues[number] for number in self_issues
+    })
     base = args.base or (self_inputs["base"] if self_inputs else default)
 
     default_tip = fetch_branch_tip(default)

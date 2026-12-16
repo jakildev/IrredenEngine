@@ -954,14 +954,14 @@ assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #5734 -> blocked
 UNRELATED_ISSUES_12="$TMP/issues-12n.json"
 pr_json "$UNRELATED_ISSUES_12" \
     "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
-    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${WRONG_ISSUE_12}\"" issue_row "$UNRELATED_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${WRONG_ISSUE_12}\"" issue_row "$UNRELATED_ISSUE_12" OPEN fleet:master-red)" \
     "$(issue_row "$WRONG_ISSUE_12" OPEN)"
 UNRELATED_PARK_12="$(PR_ROW_BODY_JSON="\"Parked-until: #${UNRELATED_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
 pr_json "$TMP/prs-12n.json" "$SELF_12" "$UNRELATED_PARK_12"
 stub_fixtures "$TMP/prs-12n.json" "$UNRELATED_ISSUES_12"
 run_tool
-assert_rc 3 "T12n an issue blocked outside the self chain still conflicts"
-assert_contains "$OUT" "#402 src/y.txt conflicts" "T12n the unrelated dependency does not sequence"
+assert_rc 3 "T12n a master-red issue outside the self chain still conflicts"
+assert_contains "$OUT" "#402 src/y.txt conflicts" "T12n unrelated master-red priority does not sequence"
 
 CYCLE_ISSUES_12="$TMP/issues-12o.json"
 pr_json "$CYCLE_ISSUES_12" \
