@@ -14,6 +14,7 @@
 #include <irreden/render/components/component_texture_scroll.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
+#include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
@@ -422,6 +423,18 @@ void RenderManager::beginFrame() {
 
     IRWindow::getFramebufferSize(m_viewport);
     IRWindow::getWindowSize(m_windowExtentPoints);
+    if (m_viewport != m_gameResolution && m_viewport.x > 0 && m_viewport.y > 0 &&
+        IREntity::getComponentOptional<C_WindowSizedGui>(m_guiCanvas)) {
+        auto &target = IREntity::getComponent<C_TrixelCanvasFramebuffer>(m_mainFramebuffer);
+        target.onDestroy();
+        target = C_TrixelCanvasFramebuffer{m_viewport, IRConstants::kSizeExtraPixelBuffer};
+        m_gameResolution = m_viewport;
+        const ivec2 pixels = target.getResolutionPlusBuffer();
+        const ivec2 size = m_guiFullResolution
+                               ? pixels
+                               : ivec2(IRMath::gameResolutionToSize2DIso(pixels)) / m_guiScale;
+        resizeGuiCanvas(IRMath::max(size, ivec2(1)));
+    }
     updateOutputResolution();
     updateDefaultRotationPivotFocus();
     IRRender::device()->beginFrame();

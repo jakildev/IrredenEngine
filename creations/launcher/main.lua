@@ -92,7 +92,7 @@ local root = IRLayout.makeRow(nil, fraction(1), "launcher")
 IRLayout.makeLeaf(root, fixed(200, 140, 320), app.tree.panel, "catalog")
 local right = IRLayout.makeColumn(root, fraction(1), "right")
 local top = IRLayout.makeRow(right, fraction(1, 456), "top")
-IRLayout.makeLeaf(top, fraction(1, 250), app.details.panel, "details")
+IRLayout.makeLeaf(top, fraction(1, 200), app.details.panel, "details")
 IRLayout.makeLeaf(top, fixed(136, 110, 240), app.assetBrowser.panel, "assets")
 IRLayout.makeLeaf(right, fixed(176, 130, 208), app.logView.panel, "log")
 IRLayout.buildSplitters()
@@ -380,7 +380,7 @@ local function currentPresetArgs(creation, index)
     return presets[selected].args
 end
 
-function app.run(index)
+function app.run(index, forceBuild)
     local creation = app.selected()
     if not creation or not creation.manifest or not creation.targets[index] then
         return
@@ -400,10 +400,10 @@ function app.run(index)
     local function queue()
         app.pendingRun = { target = target.name, argv = argv, root = creation.root }
     end
-    if target.built then
+    if target.built and not forceBuild then
         queue()
     else
-        app.log("RUN " .. target.name .. ": not built yet, building first")
+        app.log("RUN " .. target.name .. (forceBuild and ": building first" or ": not built yet, building first"))
         app.build(creation, target.name, queue)
     end
 end
@@ -520,30 +520,48 @@ end
 
 -- Header: title, settings, the supervised-only update button, and the banner
 -- a failed update relaunches with.
-IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
-IRGui.makeLabel(10, 11, "Irreden", L.accent, L.title)
-IRGui.makeLabel(60, 13, "Launcher", nil, L.heading)
-if not IRLauncher.updateFailedLog() then
-    IRGui.makeLabel(350, 15, "/ Search    B Build    Enter Run", L.muted, L.body)
+local headerWidgets = {}
+local function fitWindow()
+    local width, height = IRLauncher.fitWindow()
+    if height <= 50 or width <= 0 then return end
+    IRLayout.setRoot(root, 0, 50, width, height - 50)
+    if width == L.header.w and #headerWidgets > 0 then return end
+    L.header.w = width
+    L.header.settings.x = width - 72
+    L.header.update.x = width - 140
+    L.header.openLog.x = width - 220
+    L.header.pickerBesideBanner.x = width < 548 and 214 or 272
+    L.header.pickerBesideBanner.w = math.min(140, L.header.openLog.x - L.header.pickerBesideBanner.x - 4)
+    WidgetList.clear(headerWidgets)
+    local widgets = headerWidgets
+    widgets[#widgets + 1] = IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
+    widgets[#widgets + 1] = IRGui.makeLabel(10, 11, "Irreden", L.accent, L.title)
+    widgets[#widgets + 1] = IRGui.makeLabel(60, 13, "Launcher", nil, L.heading)
+    if not IRLauncher.updateFailedLog() and width >= 640 then
+        widgets[#widgets + 1] = IRGui.makeLabel(width - 290, 15, "/ Search    B Build    Enter Run", L.muted, L.body)
+    end
+    local hs = L.header.settings
+    widgets[#widgets + 1] = IRGui.makeButton(hs.x, hs.y, hs.w, hs.h, "Settings", function() app.openSettings() end, SMALL)
+    if IRLauncher.requestUpdate then
+        local hu = L.header.update
+        widgets[#widgets + 1] = IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, "Update", function()
+            settingsModule.save(app.settings)
+            IRLauncher.requestUpdate()
+        end, SMALL)
+    end
+    local failedLog = IRLauncher.updateFailedLog()
+    if failedLog then
+        widgets[#widgets + 1] = IRGui.makeLabel(L.header.banner.x, L.header.banner.y, width < 548 and "Update failed" or "Update failed. Previous version", L.warning,
+            SMALL)
+        local ho = L.header.openLog
+        widgets[#widgets + 1] = IRGui.makeButton(ho.x, ho.y, ho.w, ho.h, "UPDATE LOG", function()
+            openTool("editor", nil, failedLog, "OPEN " .. failedLog)
+        end, SMALL)
+    end
+
+    app.refreshPicker()
 end
-local hs = L.header.settings
-IRGui.makeButton(hs.x, hs.y, hs.w, hs.h, "Settings", function() app.openSettings() end, SMALL)
-if IRLauncher.requestUpdate then
-    local hu = L.header.update
-    IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, "Update", function()
-        settingsModule.save(app.settings)
-        IRLauncher.requestUpdate()
-    end, SMALL)
-end
-local failedLog = IRLauncher.updateFailedLog()
-if failedLog then
-    IRGui.makeLabel(L.header.banner.x, L.header.banner.y, "Update failed. Previous version", L.warning,
-        SMALL)
-    local ho = L.header.openLog
-    IRGui.makeButton(ho.x, ho.y, ho.w, ho.h, "UPDATE LOG", function()
-        openTool("editor", nil, failedLog, "OPEN " .. failedLog)
-    end, SMALL)
-end
+fitWindow()
 
 -- Keyboard: / focuses the filter, Enter runs the selected target's preset, B
 -- builds it, Escape clears the filter and the selection. A focused text input
@@ -574,6 +592,7 @@ IREntity.singleton(C_LauncherTick)
 -- redraws the log window. Both systems defer their work out of the tick,
 -- because a rescan or a filter change rebuilds widgets.
 local function poll()
+    fitWindow()
     local revision = IRLayout.revision()
     if revision ~= app.layoutRevision then
         app.layoutRevision = revision
@@ -663,6 +682,7 @@ IRSystem.appendSystem(IRTime.INPUT, IRSystem.registerSystem({
     name = "LauncherHandOff",
     components = { C_LauncherTick },
     tick = function()
+        IREntity.deferredCall(function() catalogView.scrollInput(app, app.tree) end)
         local pending = app.pendingRun
         if pending and not app.tool then
             app.pendingRun = nil

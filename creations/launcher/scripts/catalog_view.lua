@@ -253,6 +253,10 @@ function M.reflow(app, view)
     end, SMALL)
     view.countLabel = IRGui.makeLabel(L.tree.count.x, L.tree.count.y, "", L.muted, SMALL)
     view.chrome[#view.chrome + 1] = view.countLabel
+    local t = L.tree.track
+    view.track = IRGui.makeHitRegion(t.x, t.y, t.w, t.h, { zOrder = 2 })
+    view.chrome[#view.chrome + 1] = view.track
+    view.grab = nil
     M.rebuild(app, view)
 end
 
@@ -273,10 +277,52 @@ function M.pollFilter(app, view)
     end
 end
 
+-- Keep the hit region alive while the rows and thumb move beneath it.
+function M.scrollInput(app, view)
+    local tree = L.tree
+    local limit = #view.rows - tree.rows
+    if limit <= 0 then
+        view.grab, view.remainder = nil, 0
+        return
+    end
+    local x, y = IRLauncher.pointer()
+    local offset = view.scroll
+    if IRGui.isPressed(view.track) then
+        local t = tree.track
+        local delta = y - view.thumbY
+        view.grab = view.grab or (delta >= 0 and delta < view.thumbH and delta or view.thumbH / 2)
+        offset = math.floor((y - t.y - view.grab) * limit / (t.h - view.thumbH) + 0.5)
+    else
+        view.grab = nil
+        if x >= tree.x and x < tree.x + tree.w and y >= tree.y and y < tree.y + tree.h then
+            local _, wheel = IRInput.scrollOffset()
+            local amount = (view.remainder or 0) - wheel * 3
+            local rows = amount < 0 and math.ceil(amount) or math.floor(amount)
+            view.remainder = amount - rows
+            offset = offset + rows
+        end
+    end
+    offset = math.max(0, math.min(offset, limit))
+    if offset ~= view.scroll then
+        view.scroll = offset
+        M.rebuild(app, view)
+    end
+end
+
 function M.rebuild(app, view)
     WidgetList.clear(view.widgets)
     view.rows = buildRows(app, view)
     view.scroll = math.min(view.scroll, math.max(0, #view.rows - L.tree.rows))
+    local t = L.tree.track
+    local limit = #view.rows - L.tree.rows
+    if limit > 0 then
+        view.thumbH = math.max(24, math.floor(t.h * L.tree.rows / #view.rows))
+        view.thumbY = t.y + math.floor((t.h - view.thumbH) * view.scroll / limit)
+        view.widgets[#view.widgets + 1] = IRGui.makePanel(t.x, t.y, t.w, t.h, "", true)
+        local thumb = IRGui.makeButton(t.x, view.thumbY, t.w, view.thumbH, "=", function() end, SMALL)
+        IRGui.setCoversBelow(thumb, true)
+        view.widgets[#view.widgets + 1] = thumb
+    end
     for slot = 1, L.tree.rows do
         local row = view.rows[view.scroll + slot]
         if not row then
@@ -285,12 +331,12 @@ function M.rebuild(app, view)
         local y = L.tree.rowTop + (slot - 1) * L.tree.rowStep
         local group = row.kind == "group"
         local selected = not group and app.selectedDir == row.creation.dir
-        local text = L.fit(rowText(app, row), L.tree.w - 20, L.heading)
+        local text = L.fit(rowText(app, row), L.tree.w - 32, L.heading)
         local color = group and L.section or (selected and L.accent or nil)
         local label = IRGui.makeLabel(L.tree.x + L.tree.indent, y + 3, text, color, L.heading)
         view.widgets[#view.widgets + 1] = label
         view.widgets[#view.widgets + 1] = IRGui.makeHitRegion(
-            L.tree.x + 2, y, L.tree.w - 4, L.tree.rowStep, {
+            L.tree.x + 2, y, L.tree.w - 16, L.tree.rowStep, {
                 onHover = function() IRGui.setLabelText(label, text .. " <") end,
                 onUnhover = function() IRGui.setLabelText(label, text) end,
                 onClick = function()

@@ -29,10 +29,18 @@ Created by and maintained by [jakildev](https://github.com/jakildev).
 With Git for Windows and the [Windows build tools](docs/agents/BUILD.md#windows-native-build-original-environment)
 installed, double-click `Irreden.cmd` or run `.\Irreden.cmd` in PowerShell.
 It builds IRLauncher on first use and reuses the checkout's `build/` directory.
-To refresh after source changes, run `engine/tools/bin/ir-build --target IRLauncher` in Git Bash.
+On startup it checks the default branch of origin and fast-forwards a clean
+checkout on that branch. It leaves feature branches and local edits alone.
+Use `.\Irreden.cmd --offline` to skip the network check. A revision change
+rebuilds the launcher. To refresh uncommitted changes, run
+`engine/tools/bin/ir-build --target IRLauncher` in Git Bash.
+
+Run `.\Irreden.cmd --install` once to add **Irreden** to your Windows Start menu.
+Right-click that shortcut and choose **Pin to taskbar**. The shortcut points to
+this checkout. Repeat the install if you move it.
 
 Choose **Voxel editor → Interactive → Run** or press **Enter** with the editor selected.
-Run builds a missing target. Close the editor to return to the launcher.
+Run builds a missing target. Build + Run always builds first and launches only on success. Close the editor to return to the launcher.
 Press **/** to search for a demo, editor or project by name, kind, tag or CMake target.
 Projects need a [creation.json manifest](docs/design/engine-launcher.md) and a target in
 the checkout's CMake build. Save favourites in Settings to pin them above the catalog.

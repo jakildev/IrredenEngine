@@ -32,10 +32,6 @@ function L.fit(text, width, spec)
 end
 
 function L.update(tree, details, assets, log)
-    -- A restored splitter can retain its old width after the outer dock shrinks.
-    for _, leaf in ipairs({ tree, details, assets, log }) do
-        leaf.w = math.min(leaf.w, 640 - leaf.x)
-    end
     L.tree = tree
     tree.filter = rect(tree.x + 48, tree.y + 26, tree.w - 56, 28)
     tree.rowTop, tree.rowStep, tree.indent = tree.y + 66, 26, 8
@@ -43,6 +39,7 @@ function L.update(tree, details, assets, log)
     local footer = tree.y + tree.h - 36
     tree.up = rect(tree.x + 8, footer, 32, 28)
     tree.down = rect(tree.x + 44, footer, 32, 28)
+    tree.track = rect(tree.x + tree.w - 12, tree.rowTop, 9, tree.rows * tree.rowStep - 2)
     tree.count = { x = tree.x + 82, y = footer + 6 }
 
     L.details = details
@@ -58,13 +55,14 @@ function L.update(tree, details, assets, log)
     details.ide = rect(x, y + 180, 68, 28)
     details.folder = rect(x + 74, y + 180, 68, 28)
     details.docsTop, details.docStep, details.docs = y + 212, 26, 2
-    details.targetTop, details.targetStep = y + 265, 92
-    details.targets = math.max(1, math.floor((h - 299) / details.targetStep))
+    details.targetTop, details.targetStep = y + 265, 132
+    details.targets = math.max(1, math.floor((h - 297) / details.targetStep))
     details.preset = { x = right - 134, w = 134, h = 28 }
     details.build = { x = right - 134, dy = 36, w = 40, h = 32 }
     details.run = { x = right - 90, dy = 36, w = 40, h = 32 }
     details.package = { x = right - 46, dy = 36, w = 46, h = 32 }
-    details.packageDy = 71
+    details.combined = { x = right - 134, dy = 72, w = 134, h = 30 }
+    details.packageDy = 106
     details.more = rect(right - 48, y + h - 34, 48, 26)
 
     L.settings = {
@@ -90,8 +88,9 @@ function L.update(tree, details, assets, log)
         details.preset = { x = x, w = w, h = 26 }
         details.build = { x = x, dy = 92, w = half, h = 28 }
         details.run = { x = x + half + 3, dy = 92, w = half, h = 28 }
-        details.package = { x = x, dy = 124, w = w, h = 24 }
-        details.packageDy = 150
+        details.combined = { x = x, dy = 124, w = w, h = 24 }
+        details.package = { x = x, dy = 150, w = half, h = 24 }
+        details.packageDy = 176
         details.more = rect(right - 40, y + h - 26, 40, 24)
         local third = math.floor((w - 4) / 3)
         L.settings.save = rect(x, y + 188, third, 28)

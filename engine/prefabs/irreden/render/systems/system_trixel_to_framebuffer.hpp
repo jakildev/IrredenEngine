@@ -29,6 +29,7 @@
 #include <irreden/render/components/component_texture_scroll.hpp>
 #include <irreden/render/components/component_frame_data_trixel_to_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
+#include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/common/components/component_name.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gpu_substage_timing.hpp>
@@ -118,6 +119,7 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
     // The GUI canvas while GUI_CANVAS_TO_SCREEN composites it at screen
     // resolution; kNullEntity when it composites here, into the framebuffer.
+    IREntity::EntityId hiddenWorldCanvas_ = IREntity::kNullEntity;
     IREntity::EntityId guiCanvasOnScreen_ = IREntity::kNullEntity;
     C_PerAxisTrixelCanvases *perAxisCanvases_ = nullptr;
 
@@ -299,7 +301,7 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         const C_TriangleCanvasTextures &triangleCanvasTextures,
         const C_Name &
     ) {
-        if (entity == guiCanvasOnScreen_) {
+        if (entity == guiCanvasOnScreen_ || entity == hiddenWorldCanvas_) {
             return;
         }
         // CPU histogram bracket — this system is not observer-tagged.
@@ -1028,6 +1030,11 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             );
         }
 
+        const auto windowGui = IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(
+            IRRender::getCanvas("gui")
+        );
+        hiddenWorldCanvas_ = windowGui && (*windowGui)->viewportOnly_ ? IRRender::getCanvas("main")
+                                                                      : IREntity::kNullEntity;
         guiCanvasOnScreen_ = IRPrefab::GuiCanvas::compositesOnScreen() ? IRRender::getCanvas("gui")
                                                                        : IREntity::kNullEntity;
 

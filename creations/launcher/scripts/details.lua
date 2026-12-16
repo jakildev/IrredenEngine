@@ -1,6 +1,6 @@
 -- Center zone: the selected creation. Name, description, tags, docs links,
 -- Open in IDE / Open folder, and one row per target with its built state,
--- last verdict, preset dropdown, Build and Run, plus Package and the latest
+-- last verdict, preset dropdown, Build, Run and Build + Run, plus Package and the latest
 -- archive for a target whose manifest sets `package`. Every widget here is
 -- rebuilt on selection, so the zone holds nothing between selections but its
 -- panel.
@@ -175,6 +175,12 @@ local function showTargets(app, details, creation)
             app.selectTarget(index)
             app.build(creation, target.name)
         end, SMALL))
+        local combined = L.details.combined
+        add(details, IRGui.makeButton(combined.x, y + combined.dy, combined.w, combined.h,
+            "Build + Run", function()
+                app.selectTarget(index)
+                app.run(index, true)
+            end, SMALL))
         local runWidth = manifestTargets[index].package and r.w or p.x + p.w - r.x
         add(details, IRGui.makeButton(r.x, y + r.dy, runWidth, r.h, "Run", function()
             app.selectTarget(index)
@@ -186,8 +192,10 @@ local function showTargets(app, details, creation)
                 app.selectTarget(index)
                 app.package(creation, target.name)
             end, SMALL))
-            add(details, IRGui.makeLabel(L.details.left, y + L.details.packageDy,
-                packageText(target, L.details.cols), nil, SMALL))
+            if not compact or y + L.details.packageDy + 16 <= L.details.more.y then
+                add(details, IRGui.makeLabel(L.details.left, y + L.details.packageDy,
+                    packageText(target, L.details.cols), nil, SMALL))
+            end
             details.packages[#details.packages + 1] = target.name .. "=" .. target.packagePath
         end
     end
@@ -260,7 +268,7 @@ function M.show(app, details, creation)
     local lines = wrap(description, L.columns(textWidth, L.heading), L.details.descriptionLines)
     for index, line in ipairs(lines) do
         add(details, IRGui.makeLabel(L.details.left,
-            L.details.descriptionTop + (index - 1) * L.details.lineStep, line, nil, L.heading))
+            L.details.descriptionTop + (index - 1) * L.details.lineStep, L.fit(line, textWidth, L.heading), nil, L.heading))
     end
     if manifest and #manifest.tags > 0 then
         add(details, IRGui.makeLabel(L.details.left, L.details.tagsY,

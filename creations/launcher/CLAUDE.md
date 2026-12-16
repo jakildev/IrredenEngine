@@ -8,6 +8,7 @@ Humans start it with `ir-launcher` ([`docs/agents/BUILD.md`](../../docs/agents/B
 ## Validators
 
 ```bash
+luajit creations/launcher/test/catalog_scroll.lua
 fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
 python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> \
@@ -52,8 +53,8 @@ on PATH first, or an `ir-run` that knows `--result-file`.
   entities mid-iteration.
 - **Scripted runs reset the settings store.** Any `--auto-screenshot` run
   starts from an empty `save_files/launcher_scripted.irkv`. Interactive settings stay in
-  `save_files/launcher.irkv`, so saved favourites never
-  move the rows a session clicks or the captured reference.
+  `save_files/launcher.irkv`, so saved favourites never move the rows a session clicks
+  or the captured reference.
 - **The update exit code is 86** in both `main_lua.cpp` and `ir-launcher`.
 - **Every creation action re-selects its root first** (`app.confirmRoot`):
   process work follows the active root, while every catalog path stays

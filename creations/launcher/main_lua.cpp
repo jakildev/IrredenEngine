@@ -63,6 +63,8 @@
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/widget_theme.hpp>
+#include <irreden/render/layout.hpp>
+#include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
@@ -328,6 +330,7 @@ constexpr IRMath::ivec2 treeRow(int row) {
 }
 constexpr IRMath::ivec2 kFilter{200, 90};
 constexpr IRMath::ivec2 kBuildFirstTarget{776, 365};
+constexpr IRMath::ivec2 kBuildRunFirstTarget{842, 402};
 constexpr IRMath::ivec2 kRunFirstTarget{864, 365};
 constexpr IRMath::ivec2 kPackageFirstTarget{950, 365};
 constexpr IRMath::ivec2 kFavourite{928, 90};
@@ -435,7 +438,7 @@ constexpr IRMath::ivec2 kCatalogSplitter{406, 240};
 constexpr IRMath::ivec2 kCatalogSplitterSaved{466, 240};
 constexpr IRMath::ivec2 kCatalogSplitterMutated{506, 240};
 constexpr IRMath::ivec2 kAssetsTitle{1140, 59};
-constexpr IRMath::ivec2 kDetailsDockTarget{764, 294};
+constexpr IRMath::ivec2 kDetailsDockTarget{734, 294};
 constexpr IRMath::ivec2 kDockSettingsSave{536, 252};
 constexpr IRMath::ivec2 kDockSettingsRevert{652, 252};
 constexpr Event kDockSaveEvents[] = {
@@ -501,8 +504,7 @@ constexpr Event kMultiActionEvents[] = {
     IR_LAUNCHER_CLICK(6, kBuildFirstTarget),
     IR_LAUNCHER_CLICK(60, kRunFirstTarget),
     IR_LAUNCHER_CLICK(120, treeRow(kSecondOneRow)),
-    IR_LAUNCHER_CLICK(126, kBuildFirstTarget),
-    IR_LAUNCHER_CLICK(180, kRunFirstTarget),
+    IR_LAUNCHER_CLICK(126, kBuildRunFirstTarget),
     IR_LAUNCHER_CLICK(240, kPackageFirstTarget),
     move(300, kAwayFromWidgets),
 };
@@ -769,9 +771,9 @@ const ReportCheck kDockDefaultReverted{"layoutWidths", "200|230|200"};
 const ReportCheck kDockSaved{"layoutWidths", "200|230|200|230"};
 const ReportCheck kDockReverted{"layoutWidths", "200|230|200|230|249|230"};
 const ReportCheck kDockRestored{"layoutRestored", "true"};
-const ReportCheck kDockSwapped{"layoutPanelXs", "236|534"};
+const ReportCheck kDockSwapped{"layoutPanelXs", "236|504"};
 const ReportCheck kDockContained{"layoutContained", "true"};
-const ReportCheck kDockPreviewRect{"layoutPreviewRect", "242,322,280,146"};
+const ReportCheck kDockPreviewRect{"layoutPreviewRect", "242,322,250,146"};
 
 #undef IR_LAUNCHER_FAVOURITE
 
@@ -1037,6 +1039,14 @@ int main(int argc, char **argv) {
     );
     registerLuaBindings();
     IREngine::init(argc, argv, "config.lua");
+    IREntity::setComponent(
+        IRRender::getCanvas("gui"),
+        IRComponents::C_WindowSizedGui{.viewportOnly_ = true}
+    );
+    auto &window = IRWindow::getWindow();
+    if (window.getWindowMode() == IRWindow::WindowMode::NORMAL) {
+        glfwSetWindowSizeLimits(window.getRawWindow(), 1000, 640, GLFW_DONT_CARE, GLFW_DONT_CARE);
+    }
     auto &theme = IRPrefab::Widget::defaultTheme();
     theme.borderThickness_ = 1;
     theme.panelBackground_ = IRMath::Color{22, 31, 43, 208};
@@ -1111,6 +1121,39 @@ void registerLuaBindings() {
         };
         launcher["childWindowMode"] = []() {
             return std::string{IRWindow::windowModeName(IRWindow::getWindow().getWindowMode())};
+        };
+        launcher["pointer"] = []() {
+            const auto pos = IRPrefab::Layout::mousePositionInGuiTrixels();
+            return std::make_tuple(pos.x, pos.y);
+        };
+        launcher["fitWindow"] = []() {
+            const IRMath::ivec2 pixels = IRRender::getRenderManager().getGameResolution();
+            const int width = pixels.x / 2;
+            const int height = pixels.y;
+            // Restored splitters pin both siblings. Keep the central pane flexible.
+            auto &layout = IRPrefab::Layout::getLayout();
+            int catalogWidth = 200;
+            for (auto &node : layout.nodes_) {
+                if (node.id_ == "right" || node.id_ == "top" || node.id_ == "details") {
+                    node.spec_.mode_ = IRPrefab::Layout::SizeMode::FRACTION;
+                    node.spec_.value_ = 1.0f;
+                }
+                if (node.id_ == "catalog") {
+                    node.spec_.maxPx_ = IRMath::clamp(width - 350, 140, 320);
+                    catalogWidth = IRMath::clamp(
+                        static_cast<int>(node.spec_.value_),
+                        node.spec_.minPx_,
+                        node.spec_.maxPx_
+                    );
+                }
+                if (node.id_ == "assets") {
+                    node.spec_.maxPx_ = IRMath::clamp(width - catalogWidth - 212, 110, 240);
+                }
+                if (node.id_ == "log") {
+                    node.spec_.maxPx_ = IRMath::clamp(height - 512, 130, 208);
+                }
+            }
+            return std::make_tuple(width, height);
         };
         launcher["formatTime"] = &IRLauncher::formatTime;
         launcher["preset"] = []() { return std::string{IR_LAUNCHER_PRESET}; };
