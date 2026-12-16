@@ -18,7 +18,7 @@ local function dirname(path)
     return path:match("^(.*)/[^/]+$") or "."
 end
 
-local function boundsOversize(bounds)
+local function dimensions(bounds)
     if not bounds then
         return false
     end
@@ -28,9 +28,22 @@ local function boundsOversize(bounds)
     if not minX then
         return false
     end
-    return tonumber(maxX) - tonumber(minX) > 64 or
-        tonumber(maxY) - tonumber(minY) > 64 or
-        tonumber(maxZ) - tonumber(minZ) > 64
+    return tonumber(maxX) - tonumber(minX), tonumber(maxY) - tonumber(minY),
+        tonumber(maxZ) - tonumber(minZ)
+end
+
+local function fitZoom(bounds, rect)
+    local x, y, z = dimensions(bounds)
+    if not x then return 2 end
+    -- Each horizontal trixel spans two pixels. Reserve the projected box
+    -- at any yaw, then choose a zoom the viewport can represent exactly.
+    local span = math.ceil(math.sqrt(2 * (x * x + y * y)))
+    local zoom = 1
+    while zoom < 16 and span * zoom * 2 <= rect.w and
+        (span + 2 * z) * zoom * 2 <= rect.h do
+        zoom = zoom * 2
+    end
+    return zoom
 end
 
 local function add(browser, id)
@@ -65,7 +78,7 @@ local function clearPreview(browser)
     if slot.entity then
         IREntity.destroyTree(slot.entity)
     end
-    browser.preview = { zoom = 8, yaw = 0, widgets = {} }
+    browser.preview = { yaw = 0, widgets = {} }
 end
 
 local function report(browser, kind, path)
@@ -109,11 +122,17 @@ local function placeViewport(browser)
     IRRender.setViewportRect(slot.viewport, p.x, p.y, p.w, p.h)
     slot.drag = IRGui.makeHitRegion(p.x, p.y, p.w, p.h, {})
     slot.placed = { x = p.x, y = p.y, w = p.w, h = p.h }
-    local step = math.floor((p.w + 2) / 3)
-    for index, zoom in ipairs({ 4, 8, 16 }) do
+    local choices = { "Fit", 2, 4, 8, 16 }
+    local step = math.floor((p.w + 2) / #choices)
+    if not slot.manualZoom then
+        slot.zoom = fitZoom(slot.bounds, p)
+        IRRender.setViewportCamera(slot.viewport, slot.zoom, slot.yaw)
+    end
+    for index, choice in ipairs(choices) do
         addPreview(browser, IRGui.makeButton(p.x + (index - 1) * step, p.y + p.h + 3, step - 2, 24,
-            tostring(zoom) .. "X", function()
-                slot.zoom = zoom
+            choice == "Fit" and choice or tostring(choice) .. "X", function()
+                slot.manualZoom = choice ~= "Fit"
+                slot.zoom = slot.manualZoom and choice or fitZoom(slot.bounds, p)
                 IRRender.setViewportCamera(slot.viewport, slot.zoom, slot.yaw)
             end, SMALL))
     end
@@ -122,6 +141,7 @@ end
 local function makeViewport(browser, entity)
     local p = L.assets.preview
     local slot = browser.preview
+    slot.zoom = fitZoom(slot.bounds, p)
     slot.entity = entity
     slot.viewport = IRRender.createViewport({
         x = p.x, y = p.y, width = p.w, height = p.h, zoom = slot.zoom, yaw = slot.yaw,
@@ -142,7 +162,9 @@ local function preview(browser, asset)
             IRTest.report("assetPngOnly", leaked and "false" or "true")
         end
     elseif asset.kind == "voxel_set" then
-        if boundsOversize(asset.fields.bounds) then
+        browser.preview.bounds = asset.fields.bounds
+        local x, y, z = dimensions(asset.fields.bounds)
+        if x and (x > 64 or y > 64 or z > 64) then
             browser.preview.oversize = addPreview(browser,
                 IRGui.makeLabel(p.x, p.y, "TOO LARGE TO PREVIEW", nil, SMALL))
             if IRTest then
@@ -224,7 +246,7 @@ function M.new(app)
         scroll = 0,
         widgets = {},
         chrome = {},
-        preview = { zoom = 8, yaw = 0, widgets = {} },
+        preview = { yaw = 0, widgets = {} },
         sequence = {},
     }
     browser.panel = IRGui.makePanel(L.assets.x, L.assets.y, L.assets.w, L.assets.h, "Assets")
