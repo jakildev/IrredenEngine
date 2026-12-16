@@ -1,6 +1,7 @@
 name: Auto re-review on push to approved PR
 
 # Fires when commits are pushed to a PR that already has fleet:approved.
+# Its classify-step contract is exercised by scripts/fleet/tests/test_auto_rereview_workflow.py.
 # Swaps the label to human:re-review so the fleet reviewers pick it up
 # again on their next poll. This means the human can edit an approved
 # PR and just `git push` — no skill invocation needed.
