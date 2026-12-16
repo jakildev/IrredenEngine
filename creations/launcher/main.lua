@@ -588,9 +588,12 @@ end, nil, nil, "Clear", "Clear the filter and the selection")
 local C_LauncherTick = IRComponent.register("LauncherTick", { n = 0 })
 IREntity.singleton(C_LauncherTick)
 
--- Polls the live tool into the log, reads the widgets the model follows, and
--- redraws the log window. Both systems defer their work out of the tick,
--- because a rescan or a filter change rebuilds widgets.
+-- Leave unaffected widgets (including focus and pointer state) in place
+-- while a neighboring splitter moves.
+local function changed(r, x, y, w, h)
+    return r.x ~= x or r.y ~= y or r.w ~= w or r.h ~= h
+end
+
 local function reflow()
     fitWindow()
     local revision = IRLayout.revision()
@@ -601,20 +604,28 @@ local function reflow()
         local dx, dy, dw, dh = IRLayout.leafRect(app.details.panel)
         local ax, ay, aw, ah = IRLayout.leafRect(app.assetBrowser.panel)
         local lx, ly, lw, lh = IRLayout.leafRect(app.logView.panel)
+        local treeChanged = changed(L.tree, tx, ty, tw, th)
+        local detailsChanged = changed(L.details, dx, dy, dw, dh)
+        local assetsChanged = changed(L.assets, ax, ay, aw, ah)
+        local logChanged = changed(L.log, lx, ly, lw, lh)
         L.update(
             { x = tx, y = ty, w = tw, h = th },
             { x = dx, y = dy, w = dw, h = dh },
             { x = ax, y = ay, w = aw, h = ah },
             { x = lx, y = ly, w = lw, h = lh })
-        catalogView.reflow(app, app.tree)
-        if app.settings.open then
-            settingsModule.show(app, app.settings)
-        else
-            details.reflow(app, app.details)
+        if treeChanged then catalogView.reflow(app, app.tree) end
+        if detailsChanged then
+            if app.settings.open then
+                settingsModule.show(app, app.settings)
+            else
+                details.reflow(app, app.details)
+            end
         end
-        assetsModule.reflow(app.assetBrowser)
-        logPanel.reflow(app.logView, app)
-        logPanel.render(app.logView)
+        if assetsChanged then assetsModule.reflow(app.assetBrowser) end
+        if logChanged then
+            logPanel.reflow(app.logView, app)
+            logPanel.render(app.logView)
+        end
         if IRTest then
             local last = app.layoutWidths[#app.layoutWidths]
             if last ~= tw then

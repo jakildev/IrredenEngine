@@ -119,7 +119,7 @@ function M.new(app)
 end
 
 function M.reflow(app, details)
-    M.show(app, details, app.selected())
+    M.show(app, details, app.selected(), true)
 end
 
 local function add(details, id)
@@ -127,7 +127,11 @@ local function add(details, id)
     return id
 end
 
-function M.clear(details)
+function M.clear(details, keepImage)
+    if details.image and not keepImage then
+        WidgetList.destroy(details.image.id)
+        details.image = nil
+    end
     WidgetList.clear(details.widgets)
     details.presets = {}
 end
@@ -219,8 +223,13 @@ local function reportPackages(details)
     end
 end
 
-function M.show(app, details, creation)
-    M.clear(details)
+function M.show(app, details, creation, resizing)
+    -- Keep decoded pixels during a height-only drag. A new selection or
+    -- rescan still refreshes the image even when the path is unchanged.
+    local image, rect = details.image, L.details.thumbnail
+    local keepImage = resizing and image and creation == image.creation and not L.details.compact
+        and image.x == rect.x and image.y == rect.y and image.w == rect.w and image.h == rect.h
+    M.clear(details, keepImage)
     details.packages = {}
     details.placed = { x = L.details.name.x, y = L.details.name.y, w = 0, h = 0 }
     if not creation then
@@ -250,8 +259,13 @@ function M.show(app, details, creation)
         local thumbnailPath = M.thumbnailFor(creation, IRLauncher.preset(), app.assetBrowser.index)
         if not compact then
             cols = L.columns(thumbnail.x - L.details.left - 6)
-            add(details, IRGui.makeImage(thumbnail.x, thumbnail.y, thumbnail.w, thumbnail.h,
-                thumbnailPath))
+            if not details.image then
+                details.image = {
+                    creation = creation,
+                    id = IRGui.makeImage(thumbnail.x, thumbnail.y, thumbnail.w, thumbnail.h, thumbnailPath),
+                    x = thumbnail.x, y = thumbnail.y, w = thumbnail.w, h = thumbnail.h,
+                }
+            end
         end
         if IRTest then
             IRTest.report("thumbnail", thumbnailPath)

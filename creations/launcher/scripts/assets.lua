@@ -62,16 +62,15 @@ end
 
 local function clearPreview(browser)
     local slot = browser.preview
-    for _, id in ipairs(slot.widgets or {}) do
-        IRGui.destroyWidget(id)
-    end
+    WidgetList.clear(slot.widgets)
     if slot.image then
-        IRGui.destroyWidget(slot.image)
+        WidgetList.destroy(slot.image)
     end
     if slot.drag then
-        IRGui.destroyWidget(slot.drag)
+        WidgetList.destroy(slot.drag)
     end
     if slot.viewport then
+        IRRender.setViewportVisible(slot.viewport, false)
         IRRender.destroyViewport(slot.viewport)
         browser.releasedViewport = slot.viewport
     end
@@ -297,7 +296,7 @@ function M.reflow(browser)
         WidgetList.clear(slot.widgets)
         slot.widgets = {}
         if slot.drag then
-            IRGui.destroyWidget(slot.drag)
+            WidgetList.destroy(slot.drag)
             slot.drag = nil
         end
         slot.oversize = nil
