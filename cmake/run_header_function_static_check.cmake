@@ -14,7 +14,7 @@ if(NOT DEFINED QUALITY_FILES OR QUALITY_FILES STREQUAL "")
 endif()
 
 set(function_static_sanctioned
-    "engine/include/irreden/ir_engine.hpp:args:parser" # process-lifetime CLI parser
+    "engine/include/irreden/ir_args.hpp:args:parser" # process-lifetime CLI parser
     "engine/prefabs/irreden/render/gpu_stage_timing.hpp:gpuStageTiming:instance" # process-lifetime GPU timer
     "engine/prefabs/irreden/render/gpu_stage_timing.hpp:computeLightVolumeTiming:instance" # process-lifetime GPU timer
     "engine/prefabs/irreden/render/gpu_stage_timing.hpp:buildLightOcclusionGridTiming:instance" # process-lifetime GPU timer
