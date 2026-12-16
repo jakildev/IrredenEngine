@@ -360,7 +360,8 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
                         state->audioCodecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
                     }
 
-                    // Failed audio setup remains owned until ~FFmpegState(); audioMuxEnabled gates later use.
+                    // Failed audio setup remains owned until ~FFmpegState(); audioMuxEnabled gates
+                    // later use.
                     result = avcodec_open2(state->audioCodecContext, audioCodec, nullptr);
                     if (result < 0) {
                         IRE_LOG_WARN("Could not open audio codec: {}. Audio muxing disabled.",
