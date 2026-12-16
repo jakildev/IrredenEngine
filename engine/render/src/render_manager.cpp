@@ -15,6 +15,7 @@
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/components/component_window_sized_gui.hpp>
+#include <irreden/render/components/component_canvas_draw_layer.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
@@ -434,6 +435,22 @@ void RenderManager::beginFrame() {
                                ? pixels
                                : ivec2(IRMath::gameResolutionToSize2DIso(pixels)) / m_guiScale;
         resizeGuiCanvas(IRMath::max(size, ivec2(1)));
+        // Screen-aligned drawing layers use the entire framebuffer. Leave
+        // authored voxel pools and independent preview canvases untouched.
+        const ivec2 layerSize = IRMath::gameResolutionToSize2DIso(pixels);
+        for (const auto &[name, canvas] : m_canvasMap) {
+            if (!IREntity::getComponentOptional<C_CanvasDrawLayer>(canvas)) {
+                continue;
+            }
+            auto &dimensions = IREntity::getComponent<C_SizeTriangles>(canvas).size_;
+            if (dimensions != layerSize) {
+                auto &textures = IREntity::getComponent<C_TriangleCanvasTextures>(canvas);
+                textures.onDestroy();
+                textures = C_TriangleCanvasTextures{layerSize};
+                textures.renderedSampleLayout_ = TrixelSampleLayout::LOCAL_TRIANGLES;
+                dimensions = layerSize;
+            }
+        }
     }
     updateOutputResolution();
     updateDefaultRotationPivotFocus();

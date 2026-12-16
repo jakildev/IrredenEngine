@@ -4,16 +4,11 @@ IRText = { Size = { SMALL = 1 }, measure = function() return 4 end }
 local x, y, wheel, pressed = 80, 150, 0, false
 IRLauncher = { pointer = function() return x, y end }
 IRInput = { scrollOffset = function() return 0, wheel end }
-local hidden = {}
 local function widget() return 1 end
 IRGui = {
     isPressed = function() return pressed end,
     makePanel = widget, makeLabel = widget, makeTextInput = widget,
-    makeHitRegion = widget, makeButton = widget, setVisible = function(id, visible) hidden[id] = not visible end,
-    destroyWidget = function(id)
-        assert(hidden[id], "retired widget still visible before the next update")
-        hidden[id] = nil
-    end,
+    makeHitRegion = widget, makeButton = widget, destroyWidget = widget,
     setLabelText = widget, setTextInputValue = widget, setCoversBelow = widget,
 }
 

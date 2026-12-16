@@ -319,6 +319,9 @@ TEST_F(LuaWidgetHitRegion, DestroyWidgetRemovesAnyWidgetAndRejectsOtherIds) {
     m_lua.lua()["notAWidget"] = notAWidget;
 
     run("IRGui.destroyWidget(region) IRGui.destroyWidget(label)");
+    // Native resize can draw multiple frames before the next UPDATE.
+    run("assert(not IRGui.isVisible(region) and not IRGui.isVisible(label))");
+    EXPECT_EQ(widgetCount(), 2u);
     m_entityManager.destroyMarkedEntities();
     EXPECT_EQ(widgetCount(), 0u);
 

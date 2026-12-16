@@ -485,6 +485,14 @@ class EditorDocks {
         return true;
     }
     void draw(IRComponents::C_TriangleCanvasTextures &canvas) {
+        // A native resize may render without INPUT. Keep the dock backdrop,
+        // widgets and clips on the same canvas before drawing any controls.
+        if (!m_path.empty() && canvas.size_ != m_canvas) {
+            restoreClipped();
+            m_canvas = canvas.size_;
+            arrange();
+            clip();
+        }
         for (int side = 0; side < 2; ++side) {
             const int width = m_widths[side];
             if (width <= 0)

@@ -64,10 +64,10 @@ local function clearPreview(browser)
     local slot = browser.preview
     WidgetList.clear(slot.widgets)
     if slot.image then
-        WidgetList.destroy(slot.image)
+        IRGui.destroyWidget(slot.image)
     end
     if slot.drag then
-        WidgetList.destroy(slot.drag)
+        IRGui.destroyWidget(slot.drag)
     end
     if slot.viewport then
         IRRender.setViewportVisible(slot.viewport, false)
@@ -296,7 +296,7 @@ function M.reflow(browser)
         WidgetList.clear(slot.widgets)
         slot.widgets = {}
         if slot.drag then
-            WidgetList.destroy(slot.drag)
+            IRGui.destroyWidget(slot.drag)
             slot.drag = nil
         end
         slot.oversize = nil

@@ -129,7 +129,7 @@ end
 
 function M.clear(details, keepImage)
     if details.image and not keepImage then
-        WidgetList.destroy(details.image.id)
+        IRGui.destroyWidget(details.image.id)
         details.image = nil
     end
     WidgetList.clear(details.widgets)

@@ -43,6 +43,7 @@ inline int addNode(LayoutNode node, int parentIdx) {
     auto &ls = getLayout();
     int idx = static_cast<int>(ls.nodes_.size());
     node.parent_ = parentIdx;
+    ls.authoredSizes_.push_back(node.spec_);
     ls.nodes_.push_back(std::move(node));
     if (parentIdx >= 0) {
         ls.nodes_[parentIdx].children_.push_back(idx);
@@ -105,19 +106,13 @@ inline int makeColumn(int parentIdx, SizeSpec spec, std::string id = "") {
 }
 
 inline int makeLeaf(int parentIdx, SizeSpec spec, IREntity::EntityId widget, std::string id = "") {
-    auto &ls = getLayout();
     LayoutNode n;
     n.type_ = LayoutNode::Type::LEAF;
     n.spec_ = spec;
     n.id_ = std::move(id);
     n.widgetEntity_ = widget;
     // Stamp the C_LayoutLeaf component onto the widget entity
-    int idx = static_cast<int>(ls.nodes_.size());
-    n.parent_ = parentIdx;
-    ls.nodes_.push_back(std::move(n));
-    if (parentIdx >= 0) {
-        ls.nodes_[parentIdx].children_.push_back(idx);
-    }
+    const int idx = addNode(std::move(n), parentIdx);
     IREntity::setComponent(widget, IRComponents::C_LayoutLeaf{idx});
     return idx;
 }
@@ -127,11 +122,20 @@ inline int makeLeaf(int parentIdx, SizeSpec spec, IREntity::EntityId widget, std
 inline void buildSplitters();
 
 // Set root bounds and root node index. Call before any compute().
-inline void setRoot(int nodeIdx, IRMath::ivec2 pos, IRMath::ivec2 size) {
+inline void setRoot(int nodeIdx, IRMath::ivec2 pos, IRMath::ivec2 size, bool fitSplits = false) {
     auto &ls = getLayout();
     ls.root_ = nodeIdx;
     ls.rootPos_ = pos;
     ls.rootSize_ = size;
+    ls.fitSplits_ = fitSplits;
+    ls.followCanvas_ = false;
+}
+
+// For a full-canvas dockspace. Each fixed/fraction pair retains its fixed
+// pane's chosen size while the fractional pane absorbs window changes.
+inline void setCanvasRoot(int nodeIdx) {
+    setRoot(nodeIdx, {0, 0}, IRPrefab::GuiCanvas::size(), true);
+    getLayout().followCanvas_ = true;
 }
 
 inline std::uint64_t revision() {
@@ -154,6 +158,9 @@ inline void compute() {
     auto &ls = getLayout();
     if (ls.root_ < 0)
         return;
+    if (ls.followCanvas_) {
+        ls.rootSize_ = IRPrefab::GuiCanvas::size();
+    }
     ls.rectanglesChanged_ = false;
     computeNode(ls.root_, ls.rootPos_, ls.rootSize_);
     if (ls.rectanglesChanged_) {
@@ -188,6 +195,23 @@ inline void computeNode(int nodeIdx, IRMath::ivec2 pos, IRMath::ivec2 size) {
     const int numSplitters = numChildren - 1;
     const int splitterTotalPx = numSplitters * kSplitterThickness;
     const int availableMain = size[axis] - splitterTotalPx;
+
+    // A drag or saved layout pins both siblings. Restore the authored
+    // flexible side and cap its neighbor without losing its preferred size.
+    if (ls.fitSplits_ && numChildren == 2) {
+        const int a = node.children_[0], b = node.children_[1];
+        if (ls.authoredSizes_[a].mode_ != ls.authoredSizes_[b].mode_) {
+            const int fixed = ls.authoredSizes_[a].mode_ == SizeMode::FIXED_PX ? a : b;
+            const int flex = fixed == a ? b : a;
+            ls.nodes_[flex].spec_ = ls.authoredSizes_[flex];
+            auto &spec = ls.nodes_[fixed].spec_;
+            spec.maxPx_ = IRMath::clamp(
+                availableMain - ls.nodes_[flex].spec_.minPx_,
+                spec.minPx_,
+                ls.authoredSizes_[fixed].maxPx_
+            );
+        }
+    }
 
     // Compute fixed total and fraction weight total
     int fixedTotal = 0;

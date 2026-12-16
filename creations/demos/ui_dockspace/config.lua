@@ -1,4 +1,7 @@
 config = {
+    desktop_window = true,
+    desktop_min_width = 960,
+    desktop_min_height = 540,
     init_window_width = 1280,
     init_window_height = 720,
     game_resolution_width = 1280,

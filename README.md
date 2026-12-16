@@ -45,6 +45,37 @@ Press **/** to search for a demo, editor or project by name, kind, tag or CMake 
 Projects need a [creation.json manifest](docs/design/engine-launcher.md) and a target in
 the checkout's CMake build. Save favourites in Settings to pin them above the catalog.
 
+### Resizable desktop tools
+
+Set these entries in a creation's `config.lua` table or in its editor preset.
+
+```lua
+desktop_window = true,
+desktop_min_width = 1000,
+desktop_min_height = 640,
+```
+
+The minimums default to the initial client dimensions. Interactive windowed
+runs use the actual framebuffer size at the configured GUI scale. Each run
+directory keeps its restored client size and maximized state in
+`save_files/desktop_window.irkv`. The engine saves after the close guard
+accepts shutdown. Fixed-resolution games, fullscreen, hidden runs and
+automated captures retain their authored resolution by default.
+
+On Windows, a border drag can render several frames between simulation
+ticks. Keep simulation work in UPDATE. Lay out C++ widgets from the GUI
+canvas during rendering. Use `IRPrefab::Layout::setCanvasRoot(root)` for
+a full-window dockspace, or `setRoot(root, position, size, true)` for an
+inset area. In each fixed/fraction pair the flexible pane absorbs the
+remaining space after a drag or a saved layout restore.
+
+Lua tools can assign `ir.render.onResize = function(width, height) ... end`.
+The engine passes GUI canvas dimensions after resizing and before running
+the render pipeline. Reposition or replace affected controls there.
+`IRGui.destroyWidget` hides the widget and disables hits immediately, then
+UPDATE releases it. See the [dockspace demo](creations/demos/ui_dockspace)
+and [launcher](creations/launcher) for working examples.
+
 ### macOS quick start
 
 1. Bootstrap dependencies:

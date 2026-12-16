@@ -39,6 +39,18 @@ class WorldConfigWindowModeTest : public testing::Test {
     std::string m_configPath;
 };
 
+TEST_F(WorldConfigWindowModeTest, DesktopSizingRequiresExplicitOptIn) {
+    IREngine::WorldConfig defaults{writeConfig("")};
+    EXPECT_FALSE(defaults["desktop_window"].get_boolean());
+    EXPECT_EQ(defaults["desktop_min_height"].get_integer(), 0);
+    IREngine::WorldConfig tool{
+        writeConfig("desktop_window = true, desktop_min_width = 980, desktop_min_height = 600,")
+    };
+    EXPECT_TRUE(tool["desktop_window"].get_boolean());
+    EXPECT_EQ(tool["desktop_min_width"].get_integer(), 980);
+    EXPECT_EQ(tool["desktop_min_height"].get_integer(), 600);
+}
+
 TEST_F(WorldConfigWindowModeTest, DefaultsToNormal) {
     IREngine::WorldConfig config{writeConfig("init_window_width = 640,")};
     EXPECT_EQ(static_cast<WindowMode>(config["window_mode"].get_enum()), WindowMode::NORMAL);

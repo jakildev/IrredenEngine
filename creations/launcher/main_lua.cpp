@@ -64,7 +64,6 @@
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/layout.hpp>
-#include <irreden/asset/key_value_store.hpp>
 #include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
@@ -138,67 +137,6 @@ Session g_session = Session::NONE;
 
 // Values main.lua reports through IRTest.report, read by the shot assertions.
 std::unordered_map<std::string, std::string> g_reports;
-
-// Persist logical client dimensions separately from the user's explicit
-// Settings save. Maximizing should preserve the previous restored size.
-struct WindowPlacement {
-    static constexpr const char *kPath = "save_files/launcher_window.irkv";
-    IRMath::ivec2 normal_{1280, 720};
-    bool maximized_ = false;
-
-    void observe(GLFWwindow *window) {
-        if (glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
-            return;
-        }
-        maximized_ = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) != 0;
-        if (!maximized_) {
-            IRWindow::getWindowSize(normal_);
-        }
-    }
-
-    void install(GLFWwindow *window) {
-        const auto saved = IRAsset::loadKeyValueStore(kPath);
-        if (saved.ok()) {
-            int x, y, width, height;
-            glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &width, &height);
-            int left, top, right, bottom;
-            glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
-            const auto extent = [&](const char *key, int minimum, int available) {
-                const double value = saved.value_.getNumber(key, minimum);
-                return value >= minimum && value <= 32768
-                           ? IRMath::min(static_cast<int>(value), IRMath::max(minimum, available))
-                           : minimum;
-            };
-            normal_ = {
-                extent("width", 1000, width - left - right),
-                extent("height", 640, height - top - bottom)
-            };
-            IRWindow::setWindowSize(normal_);
-            glfwSetWindowPos(
-                window,
-                x + (width - normal_.x) / 2,
-                y + top + (height - top - bottom - normal_.y) / 2
-            );
-            if (saved.value_.getBool("maximized", false)) {
-                glfwMaximizeWindow(window);
-            }
-        }
-        observe(window);
-        IRWindow::setCloseGuard([this, window]() {
-            observe(window);
-            IRAsset::KeyValueStore store;
-            store.set("width", static_cast<double>(normal_.x));
-            store.set("height", static_cast<double>(normal_.y));
-            store.set("maximized", maximized_);
-            if (!IRAsset::saveKeyValueStore(kPath, store).ok()) {
-                IR_LOG_WARN("Could not save launcher window size");
-            }
-            return true;
-        });
-    }
-};
-
-WindowPlacement g_placement;
 
 Session parseSession(const std::string &name) {
     if (name == "catalog_tree") {
@@ -1103,17 +1041,8 @@ int main(int argc, char **argv) {
     IREngine::init(argc, argv, "config.lua");
     IREntity::setComponent(
         IRRender::getCanvas("gui"),
-        IRComponents::C_WindowSizedGui{.viewportOnly_ = true, .liveResize_ = true}
+        IRComponents::C_WindowSizedGui{.viewportOnly_ = true}
     );
-    auto &window = IRWindow::getWindow();
-    if (window.getWindowMode() == IRWindow::WindowMode::NORMAL) {
-        glfwSetWindowSizeLimits(window.getRawWindow(), 1000, 640, GLFW_DONT_CARE, GLFW_DONT_CARE);
-        if (IREngine::args().autoScreenshotWarmupFrames() == 0 &&
-            IRLauncher::g_session == IRLauncher::Session::NONE &&
-            glfwGetWindowMonitor(window.getRawWindow()) == nullptr) {
-            IRLauncher::g_placement.install(window.getRawWindow());
-        }
-    }
     auto &theme = IRPrefab::Widget::defaultTheme();
     theme.borderThickness_ = 1;
     theme.panelBackground_ = IRMath::Color{22, 31, 43, 208};
@@ -1213,37 +1142,15 @@ void registerLuaBindings() {
             }
         };
         launcher["fitWindow"] = []() {
-            auto &window = IRWindow::getWindow();
-            if (window.getWindowMode() == IRWindow::WindowMode::NORMAL) {
-                IRLauncher::g_placement.observe(window.getRawWindow());
-            }
             const IRMath::ivec2 pixels = IRRender::getRenderManager().getGameResolution();
             const int width = pixels.x / 2;
             const int height = pixels.y;
-            // Restored splitters pin both siblings. Keep the central pane flexible.
-            auto &layout = IRPrefab::Layout::getLayout();
-            int catalogWidth = 200;
-            for (auto &node : layout.nodes_) {
-                if (node.id_ == "right" || node.id_ == "top" || node.id_ == "details") {
-                    node.spec_.mode_ = IRPrefab::Layout::SizeMode::FRACTION;
-                    node.spec_.value_ = 1.0f;
-                }
-                if (node.id_ == "catalog") {
-                    node.spec_.maxPx_ = IRMath::clamp(width - 350, 140, 320);
-                    catalogWidth = IRMath::clamp(
-                        static_cast<int>(node.spec_.value_),
-                        node.spec_.minPx_,
-                        node.spec_.maxPx_
-                    );
-                }
-                if (node.id_ == "assets") {
-                    node.spec_.maxPx_ = IRMath::clamp(width - catalogWidth - 212, 110, 240);
-                }
-                if (node.id_ == "log") {
-                    node.spec_.maxPx_ = IRMath::max(112, height - 440);
-                }
-            }
-            IRPrefab::Layout::setRoot(layout.root_, {0, 50}, {width, IRMath::max(1, height - 50)});
+            IRPrefab::Layout::setRoot(
+                IRPrefab::Layout::getLayout().root_,
+                {0, 50},
+                {width, IRMath::max(1, height - 50)},
+                true
+            );
             IRPrefab::Layout::compute();
             return std::make_tuple(width, height);
         };

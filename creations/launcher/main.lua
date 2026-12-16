@@ -90,7 +90,7 @@ local fixed = function(value, minPx, maxPx)
 end
 local root = IRLayout.makeRow(nil, fraction(1), "launcher")
 IRLayout.makeLeaf(root, fixed(200, 140, 320), app.tree.panel, "catalog")
-local right = IRLayout.makeColumn(root, fraction(1), "right")
+local right = IRLayout.makeColumn(root, fraction(1, 344), "right")
 local top = IRLayout.makeRow(right, fraction(1, 384), "top")
 IRLayout.makeLeaf(top, fraction(1, 200), app.details.panel, "details")
 IRLayout.makeLeaf(top, fixed(136, 110, 240), app.assetBrowser.panel, "assets")

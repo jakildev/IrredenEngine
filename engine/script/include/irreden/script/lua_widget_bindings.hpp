@@ -22,7 +22,7 @@
 //   local region = IRGui.makeHitRegion(x, y, w, h, {
 //       zOrder = 0, onHover = fn(id), onUnhover = fn(id), onClick = fn(id),
 //   })                                                -- every key optional
-//   IRGui.destroyWidget(region)
+//   IRGui.destroyWidget(region)  -- hides now, releases the entity on UPDATE
 //   local image  = IRGui.makeImage(x, y, w, h, path)   -- path: image-base relative
 //   IRGui.setImagePath(image, path)
 //   local err    = IRGui.imageError(image)       -- nil when the PNG decoded
@@ -383,12 +383,13 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
         return static_cast<lua_Integer>(id);
     };
 
-    // Deferred like every entity destroy: the widget goes at the next
-    // structural flush, so a widget handler may destroy its own widget. The
+    // UPDATE drains marked entities. Hide now so multiple renders during
+    // a native resize cannot draw stale widgets or test their hitboxes. The
     // widget's Lua handlers go with it, and none of them runs after this
     // call, events already queued this frame included.
     gui["destroyWidget"] = [](lua_Integer id) {
         requireWidget<IRComponents::C_Widget>(id, "IRGui.destroyWidget", "live widget");
+        IRPrefab::Widget::setVisible(static_cast<IREntity::EntityId>(id), false);
         IREntity::destroyEntity(static_cast<IREntity::EntityId>(id));
     };
 
