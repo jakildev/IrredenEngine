@@ -33,6 +33,10 @@
 #   ir-launcher            build on first use, then run and supervise
 #   ir-launcher --update   one locked update (or first use), no launch;
 #                          exits non-zero when the build or install fails
+#   ir-launcher --install-app
+#                          install or refresh ~/Applications/Irreden.app
+#   ir-launcher --uninstall-app
+#                          remove the managed app, retaining launcher state
 #
 # Source of truth: engine/tools/bin/ir-launcher in the engine repo.
 # Installed to ~/bin/ir-launcher (as a symlink) by scripts/fleet/install.sh.
@@ -63,6 +67,10 @@ TREE="build-launcher"
 INST="$TREE/installed"
 LOCK="$TREE/lock"
 LOG="$TREE/update.log"
+APP="$HOME/Applications/Irreden.app"
+APP_ID="dev.jakil.irreden.launcher"
+APP_MARKER="Contents/Resources/irreden-launcher-owner"
+APP_MARKER_MAGIC="irreden-launcher-app-v1"
 
 usage() {
     sed -n '/^# Usage:/,/^# Source of truth/p' "$SCRIPT_PATH" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -72,6 +80,10 @@ MODE="supervise"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --update) MODE="update" ;;
+        --install-app) MODE="install-app" ;;
+        --uninstall-app) MODE="uninstall-app" ;;
+        --app-launch) MODE="app-launch" ;;
+        --app-supervise) MODE="app-supervise" ;;
         -h|--help) usage; exit 0 ;;
         *)
             echo "ir-launcher: unknown option '$1'" >&2
@@ -95,6 +107,184 @@ IR_RUN="$(command -v ir-run 2>/dev/null || true)"
 cd "$ROOT"
 
 say() { echo "ir-launcher: $*" >&2; }
+
+is_macos() {
+    [[ "$(uname -s)" == "Darwin" ]]
+}
+
+require_macos() {
+    if ! is_macos; then
+        say "$1 is available only on macOS"
+        return 1
+    fi
+}
+
+shell_quote() {
+    local value="$1"
+    value=${value//\'/\'\\\'\'}
+    printf "'%s'" "$value"
+}
+
+app_is_managed() {
+    [[ -f "$APP/$APP_MARKER" ]] || return 1
+    [[ "$(cat "$APP/$APP_MARKER" 2>/dev/null)" == "$APP_MARKER_MAGIC
+$ROOT" ]] || return 1
+    grep -Fxq "<key>CFBundleIdentifier</key><string>$APP_ID</string>" \
+        "$APP/Contents/Info.plist" 2>/dev/null
+}
+
+write_app_icon() {
+    local resources="$1" iconset="$2" source
+    source="$ROOT/engine/data/images/irreden_engine_logo_v6_alpha.png"
+    [[ -f "$source" ]] || { say "missing app icon source: $source"; return 1; }
+    mkdir -p "$iconset"
+    sips -z 16 16 "$source" --out "$iconset/icon_16x16.png" >/dev/null
+    sips -z 32 32 "$source" --out "$iconset/icon_16x16@2x.png" >/dev/null
+    sips -z 32 32 "$source" --out "$iconset/icon_32x32.png" >/dev/null
+    sips -z 64 64 "$source" --out "$iconset/icon_32x32@2x.png" >/dev/null
+    sips -z 128 128 "$source" --out "$iconset/icon_128x128.png" >/dev/null
+    sips -z 256 256 "$source" --out "$iconset/icon_128x128@2x.png" >/dev/null
+    sips -z 256 256 "$source" --out "$iconset/icon_256x256.png" >/dev/null
+    sips -z 512 512 "$source" --out "$iconset/icon_256x256@2x.png" >/dev/null
+    sips -z 512 512 "$source" --out "$iconset/icon_512x512.png" >/dev/null
+    sips -z 1024 1024 "$source" --out "$iconset/icon_512x512@2x.png" >/dev/null
+    iconutil -c icns "$iconset" -o "$resources/Irreden.icns"
+}
+
+install_app() {
+    require_macos --install-app || return 1
+    if [[ -e "$APP" ]] && ! app_is_managed; then
+        say "refusing to replace foreign app at $APP"
+        return 1
+    fi
+
+    local backup scratch quoted_script
+    backup="$HOME/Applications/.Irreden.app-backup-$$"
+    scratch="$HOME/Applications/.Irreden.app-install-$$"
+    rm -rf "$scratch"
+    if ! mkdir -p "$scratch/Contents/MacOS" "$scratch/Contents/Resources"; then
+        say "could not create the app staging directory under $HOME/Applications"
+        return 1
+    fi
+    quoted_script="$(shell_quote "$SCRIPT_PATH")"
+    cat > "$scratch/Contents/MacOS/Irreden" <<EOF
+#!/usr/bin/env bash
+exec $quoted_script --app-launch
+EOF
+    chmod +x "$scratch/Contents/MacOS/Irreden"
+    cat > "$scratch/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleDisplayName</key><string>Irreden</string>
+<key>CFBundleExecutable</key><string>Irreden</string>
+<key>CFBundleIconFile</key><string>Irreden</string>
+<key>CFBundleIdentifier</key><string>$APP_ID</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleName</key><string>Irreden</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>12.0</string>
+</dict></plist>
+EOF
+    printf '%s\n%s\n' "$APP_MARKER_MAGIC" "$ROOT" > "$scratch/$APP_MARKER"
+    write_app_icon "$scratch/Contents/Resources" "$scratch/Irreden.iconset" || {
+        rm -rf "$scratch"
+        return 1
+    }
+    rm -rf "$scratch/Irreden.iconset"
+
+    if [[ -e "$APP" ]]; then
+        rm -rf "$backup"
+        if ! mv "$APP" "$backup"; then
+            say "could not stage the existing managed app for replacement"
+            rm -rf "$scratch"
+            return 1
+        fi
+    fi
+    if ! mv "$scratch" "$APP"; then
+        say "could not install $APP"
+        [[ ! -e "$APP" && -e "$backup" ]] && mv "$backup" "$APP"
+        rm -rf "$scratch"
+        return 1
+    fi
+    rm -rf "$backup"
+    touch "$APP"
+    say "installed $APP ($APP_ID)"
+}
+
+uninstall_app() {
+    require_macos --uninstall-app || return 1
+    if [[ ! -e "$APP" ]]; then
+        say "no app installed at $APP"
+        return 0
+    fi
+    if ! app_is_managed; then
+        say "refusing to remove foreign app at $APP"
+        return 1
+    fi
+    rm -rf "$APP"
+    say "removed $APP; retained $ROOT/$TREE"
+}
+
+source_revision() {
+    git rev-parse HEAD 2>/dev/null || true
+}
+
+source_is_clean() {
+    [[ -z "$(git status --porcelain --untracked-files=normal 2>/dev/null)" ]]
+}
+
+refresh_source() {
+    local branch default_ref before
+    if ! source_is_clean; then
+        say "source update skipped: checkout has local changes"
+        return 0
+    fi
+    branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+    default_ref="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    default_ref=${default_ref#origin/}
+    if [[ -z "$branch" || -z "$default_ref" || "$branch" != "$default_ref" ]]; then
+        say "source update skipped: checkout is not on origin's default branch"
+        return 0
+    fi
+    before="$(git rev-parse HEAD 2>/dev/null || true)"
+    if ! env GIT_TERMINAL_PROMPT=0 \
+            GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
+            git -c credential.interactive=never -c http.lowSpeedLimit=1 \
+                -c http.lowSpeedTime=15 fetch origin; then
+        say "source update skipped: fetch failed; continuing offline"
+        return 0
+    fi
+    if ! source_is_clean || [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" != "$branch" ]] || \
+            [[ "$(git rev-parse HEAD 2>/dev/null || true)" != "$before" ]]; then
+        say "source update skipped: checkout changed during fetch"
+        return 0
+    fi
+    if ! git merge-base --is-ancestor HEAD "origin/$default_ref" 2>/dev/null; then
+        say "source update skipped: local and remote history are not fast-forward compatible"
+        return 0
+    fi
+    if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$default_ref")" ]]; then
+        git merge --ff-only "origin/$default_ref" || {
+            say "source update skipped: fast-forward failed"
+            return 0
+        }
+        say "source advanced to $(git rev-parse --short HEAD)"
+    fi
+}
+
+source_can_refresh_launcher() {
+    local branch default_ref
+    source_is_clean || return 1
+    branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+    default_ref="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    default_ref=${default_ref#origin/}
+    [[ -n "$branch" && "$branch" == "$default_ref" ]] || return 1
+    git merge-base --is-ancestor "origin/$default_ref" HEAD 2>/dev/null
+}
 
 # --- Children: never exec, never leave one behind ---------------------------
 
@@ -257,6 +447,7 @@ install_new() {
         return 1
     fi
     rm -rf "$staging/CMakeFiles" "$staging/save_files"
+    source_revision > "$staging/irreden-source-revision"
     if [[ -n "$carry" && -d "$INST/$carry/save_files" ]]; then
         if ! cp -R "$INST/$carry/save_files" "$staging/save_files"; then
             say "could not carry save_files from $INST/$carry"
@@ -310,7 +501,7 @@ run_update_once() {
 }
 
 supervise() {
-    local update_failed=0 rc
+    local update_failed="${1:-0}" rc
     local -a args
     acquire_lock
     while :; do
@@ -341,9 +532,40 @@ supervise() {
     done
 }
 
+app_supervise() {
+    local update_failed=0 installed_revision="" revision
+    acquire_lock
+    recover
+    revision="$(source_revision)"
+    if [[ -n "$LIVE" && -f "$INST/$LIVE/irreden-source-revision" ]]; then
+        installed_revision="$(cat "$INST/$LIVE/irreden-source-revision")"
+    fi
+    if [[ -z "$LIVE" ]]; then
+        if ! first_use || [[ -z "$LIVE" ]]; then
+            say "the launcher is not installed; fix the build and reopen $APP"
+            release_lock
+            return 1
+        fi
+    elif source_can_refresh_launcher && [[ -n "$revision" && "$installed_revision" != "$revision" ]]; then
+        update || update_failed=1
+    fi
+    release_lock
+    supervise "$update_failed"
+}
+
+app_launch() {
+    require_macos --app-launch || return 1
+    refresh_source
+    exec "$SCRIPT_PATH" --app-supervise
+}
+
 rc=0
 case "$MODE" in
     update)    run_update_once || rc=$? ;;
     supervise) supervise || rc=$? ;;
+    install-app) install_app || rc=$? ;;
+    uninstall-app) uninstall_app || rc=$? ;;
+    app-launch) app_launch || rc=$? ;;
+    app-supervise) app_supervise || rc=$? ;;
 esac
 exit "$rc"

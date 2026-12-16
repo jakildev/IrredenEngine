@@ -523,6 +523,32 @@ First use is steps 1–4 with nothing to carry. `ir-launcher --update` from a
 shell runs recovery and the update step without the loop, and exits
 non-zero on failure.
 
+**macOS has one persistent LaunchServices identity.** `ir-launcher
+--install-app` creates `$HOME/Applications/Irreden.app` with bundle identifier
+`dev.jakil.irreden.launcher`. Its small executable wrapper records the
+checkout's absolute supervisor path and safely quotes paths containing spaces.
+The bundle path and identifier never point into `build-launcher/` and remain
+stable while the installed launcher changes. The checked-in Irreden logo is
+converted with macOS `sips` and `iconutil` during installation; launching the
+app needs no packaging tool.
+
+The app launch first offers the checkout a conservative source update. It
+fetches `origin` and fast-forwards only when the worktree is completely clean,
+the checked-out branch is `origin`'s symbolic default branch, and the remote
+tip descends from the current commit. It rechecks the worktree, branch and HEAD
+after the fetch. Dirty and untracked work, another branch, detached HEAD,
+missing default-branch metadata, divergence, and fetch failure leave the
+checkout unchanged and continue with the selected installation. After a
+fast-forward the supervisor re-executes from the updated script before it
+examines the installed source revision. A clean checkout advanced locally can
+therefore refresh the launcher while offline.
+
+Installation and removal fail closed around a foreign app at the managed path.
+The ownership marker binds the bundle to its checkout, and uninstall verifies
+both that marker and the bundle identifier. It removes only the app;
+`build-launcher/`, its logs, installed runtime and settings remain available
+for recovery or reinstall.
+
 **Invariant.** `current` is written only by the lock holder, only after the
 directory it names is complete, and only by an atomic replace. At every
 instant `current` names a runnable launcher, and the previous launcher is

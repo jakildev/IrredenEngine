@@ -56,6 +56,7 @@ STUB="$TMP/stub-bin"
 mkdir -p "$STUB"
 REAL_MV=$(command -v mv)
 REAL_DATE=$(command -v date)
+REAL_UNAME=$(command -v uname)
 export STUB_LAUNCHER_SRC="$TMP/stub-launcher"
 
 cat > "$STUB/cmake" <<'EOF'
@@ -180,6 +181,45 @@ if [[ "$*" == "-u +%Y%m%dT%H%M%SZ" && -e "${STUB_FIX:-/nonexistent}/date-fixed" 
 fi
 exec "$REAL_DATE" "$@"
 EOF
+
+cat > "$STUB/uname" <<EOF
+#!/usr/bin/env bash
+REAL_UNAME="$REAL_UNAME"
+EOF
+cat >> "$STUB/uname" <<'EOF'
+if [[ -e "${STUB_FIX:-/nonexistent}/uname-darwin" ]]; then
+    echo Darwin
+    exit 0
+fi
+if [[ -e "${STUB_FIX:-/nonexistent}/uname-linux" ]]; then
+    echo Linux
+    exit 0
+fi
+exec "$REAL_UNAME" "$@"
+EOF
+
+cat > "$STUB/sips" <<'EOF'
+#!/usr/bin/env bash
+set -u
+source=""
+out=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --out) out="$2"; shift 2 ;;
+        -z) shift 3 ;;
+        *) source="$1"; shift ;;
+    esac
+done
+[[ -n "$source" && -n "$out" ]] || exit 99
+cp "$source" "$out"
+EOF
+
+cat > "$STUB/iconutil" <<'EOF'
+#!/usr/bin/env bash
+set -u
+[[ "${1:-}" == "-c" && "${2:-}" == "icns" && -d "${3:-}" && "${4:-}" == "-o" ]] || exit 99
+cp "$3/icon_512x512@2x.png" "$5"
+EOF
 chmod +x "$STUB"/* "$STUB_LAUNCHER_SRC"
 export PATH="$STUB:$PATH"
 
@@ -203,14 +243,18 @@ esac
 new_fixture() {
     R="$TMP/$1"
     export STUB_FIX="$TMP/$1.fix"
-    mkdir -p "$R/engine/tools/bin" "$R/engine/tools/lib" "$STUB_FIX"
+    mkdir -p "$R/engine/tools/bin" "$R/engine/tools/lib" \
+        "$R/engine/data/images" "$STUB_FIX"
     cp "$SUBJECT" "$REPO_ROOT/engine/tools/bin/ir-build" "$REPO_ROOT/engine/tools/bin/ir-acquire" \
         "$R/engine/tools/bin/"
     cp "$REPO_ROOT/engine/tools/lib/concurrency_helpers.sh" "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
         "$R/engine/tools/lib/"
     cp "$REPO_ROOT/engine/tools/concurrency.toml" "$R/engine/tools/"
+    cp "$REPO_ROOT/engine/data/images/irreden_engine_logo_v6_alpha.png" \
+        "$R/engine/data/images/"
     touch "$R/CMakePresets.json"
     git -C "$R" init -q
+    rm -rf "$HOME/Applications/Irreden.app"
     : > "$STUB_FIX/events.log"
     : > "$STUB_FIX/cmake.log"
     : > "$STUB_FIX/pids"
@@ -275,6 +319,41 @@ helper_call() {
         "$R/engine/tools/lib/concurrency_helpers.sh" "$@"
 }
 lock_holder() { helper_call _ir_lock_holder "$R/build-launcher/lock" 2>/dev/null || echo none; }
+launch_app() {
+    RC=0
+    OUT=$("$HOME/Applications/Irreden.app/Contents/MacOS/Irreden" 2>&1) || RC=$?
+}
+bundle_hash() {
+    local app="$HOME/Applications/Irreden.app"
+    cksum "$app/Contents/MacOS/Irreden" "$app/Contents/Info.plist" \
+        "$app/Contents/Resources/irreden-launcher-owner" \
+        "$app/Contents/Resources/Irreden.icns"
+}
+setup_remote() {
+    echo 'build-launcher/' > "$R/.gitignore"
+    git -C "$R" config user.name fixture
+    git -C "$R" config user.email fixture@example.invalid
+    git -C "$R" symbolic-ref HEAD refs/heads/master
+    git -C "$R" add .
+    git -C "$R" commit -qm "revision A"
+    REMOTE="$TMP/$(basename "$R").remote.git"
+    REMOTE_WORK="$TMP/$(basename "$R").remote-work"
+    git init -q --bare "$REMOTE"
+    git -C "$R" remote add origin "$REMOTE"
+    git -C "$R" push -q -u origin master
+    git --git-dir="$REMOTE" symbolic-ref HEAD refs/heads/master
+    git -C "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+    git clone -q "$REMOTE" "$REMOTE_WORK"
+    git -C "$REMOTE_WORK" config user.name fixture
+    git -C "$REMOTE_WORK" config user.email fixture@example.invalid
+}
+advance_remote() {
+    local value="$1"
+    printf '%s\n' "$value" > "$REMOTE_WORK/source-revision-fixture"
+    git -C "$REMOTE_WORK" add source-revision-fixture
+    git -C "$REMOTE_WORK" commit -qm "$value"
+    git -C "$REMOTE_WORK" push -q origin master
+}
 
 # --- T0: usage ---------------------------------------------------------------
 echo "T0: usage"
@@ -558,8 +637,147 @@ launch
 [[ "$RC" != "0" ]] && ok "a failed first-use build exits non-zero" || bad "a failed first-use build exited 0"
 [[ ! -e "$INST/current" ]] && ok "a failed first use writes no current" || bad "a failed first use wrote current"
 
-# --- T12: no leftovers ------------------------------------------------------------------
-echo "T12: no logged pid outlives the script"
+# --- T12: managed macOS app -------------------------------------------------------------
+echo "T12: managed macOS app is stable across source updates"
+new_fixture "app path with spaces"
+touch "$STUB_FIX/uname-darwin"
+setup_remote
+launch --install-app
+assert_eq "$RC" "0" "--install-app succeeds on macOS"
+APP="$HOME/Applications/Irreden.app"
+if [[ -x "$APP/Contents/MacOS/Irreden" && -f "$APP/Contents/Resources/Irreden.icns" ]]; then
+    ok "the installed bundle has an executable and icon"
+else
+    bad "the installed bundle is incomplete"
+fi
+assert_contains "$(cat "$APP/Contents/Info.plist")" \
+    '<key>CFBundleIdentifier</key><string>dev.jakil.irreden.launcher</string>' \
+    "the bundle has the stable identifier"
+assert_contains "$(cat "$APP/Contents/MacOS/Irreden")" "$R/engine/tools/bin/ir-launcher" \
+    "the wrapper records the absolute spaced checkout path"
+HASH1=$(bundle_hash)
+launch --install-app
+assert_eq "$RC" "0" "reinstalling the managed app succeeds"
+assert_eq "$(bundle_hash)" "$HASH1" "identical inputs reproduce every managed bundle byte"
+set_codes 0
+launch_app
+assert_eq "$RC" "0" "the installed app launches the supervisor"
+OLD=$(current)
+advance_remote "revision B"
+set_codes 0
+launch_app
+assert_eq "$RC" "0" "the Dock entry follows a clean default branch update"
+NEW=$(current)
+[[ "$NEW" != "$OLD" ]] && ok "the source revision change installs a new launcher" \
+    || bad "the launcher did not refresh after the source update"
+assert_contains "$(nth_launch 1)" "ver=v2 irkv=written-by-v1" \
+    "the updated launcher keeps the previous settings"
+assert_eq "$(git -C "$R" rev-parse HEAD)" "$(git --git-dir="$REMOTE" rev-parse master)" \
+    "the clean default branch fast-forwards to the remote tip"
+assert_eq "$(bundle_hash)" "$HASH1" "the app path, identity and managed bytes survive the update"
+launch --uninstall-app
+assert_eq "$RC" "0" "--uninstall-app removes the managed app"
+[[ ! -e "$APP" ]] && ok "the managed app is removed" || bad "the managed app remains"
+[[ -d "$R/build-launcher" && -d "$R/.git" ]] && ok "uninstall retains checkout and launcher state" \
+    || bad "uninstall removed retained state"
+
+# --- T13: app safety and fallback -------------------------------------------------------
+echo "T13: app ownership, platform, source-preservation and fallback arms"
+new_fixture app-guards
+mkdir -p "$HOME/Applications/Irreden.app"
+echo foreign > "$HOME/Applications/Irreden.app/foreign"
+touch "$STUB_FIX/uname-darwin"
+launch --install-app
+[[ "$RC" != "0" ]] && ok "install refuses a foreign bundle" || bad "install replaced a foreign bundle"
+launch --uninstall-app
+[[ "$RC" != "0" ]] && ok "uninstall refuses a foreign bundle" || bad "uninstall removed a foreign bundle"
+assert_eq "$(cat "$HOME/Applications/Irreden.app/foreign")" "foreign" \
+    "foreign bundle bytes remain untouched"
+rm -rf "$HOME/Applications/Irreden.app"
+rm -f "$STUB_FIX/uname-darwin"
+touch "$STUB_FIX/uname-linux"
+launch --install-app
+[[ "$RC" != "0" ]] && ok "install explicitly refuses non-macOS" || bad "install ran on non-macOS"
+launch --uninstall-app
+[[ "$RC" != "0" ]] && ok "uninstall explicitly refuses non-macOS" || bad "uninstall ran on non-macOS"
+
+new_fixture app-preserve
+touch "$STUB_FIX/uname-darwin"
+setup_remote
+launch --install-app
+set_codes 0
+launch_app
+BASE_HEAD=$(git -C "$R" rev-parse HEAD)
+BASE_CURRENT=$(current)
+advance_remote "dirty remote"
+echo local > "$R/untracked-local"
+set_codes 0
+launch_app
+assert_eq "$(git -C "$R" rev-parse HEAD)" "$BASE_HEAD" "untracked work prevents source advance"
+assert_eq "$(current)" "$BASE_CURRENT" "untracked work keeps the installed launcher"
+rm "$R/untracked-local"
+git -C "$R" checkout -qb topic
+set_codes 0
+launch_app
+assert_eq "$(git -C "$R" branch --show-current)" "topic" "another branch is never checked out"
+assert_eq "$(git -C "$R" rev-parse HEAD)" "$BASE_HEAD" "another branch is not advanced"
+git -C "$R" checkout -q master
+git -C "$R" checkout -q --detach
+set_codes 0
+launch_app
+assert_eq "$(git -C "$R" rev-parse HEAD)" "$BASE_HEAD" "detached HEAD is not advanced"
+git -C "$R" checkout -q master
+set_codes 0
+launch_app
+UPDATED=$(current)
+git -C "$R" config user.name fixture
+git -C "$R" config user.email fixture@example.invalid
+echo local-divergence > "$R/local-only"
+git -C "$R" add local-only
+git -C "$R" commit -qm "local divergence"
+advance_remote "remote divergence"
+DIVERGED_HEAD=$(git -C "$R" rev-parse HEAD)
+set_codes 0
+launch_app
+assert_eq "$(git -C "$R" rev-parse HEAD)" "$DIVERGED_HEAD" "non-fast-forward history is preserved"
+assert_eq "$(current)" "$UPDATED" "divergence keeps the previously installed launcher"
+
+new_fixture app-fallback
+touch "$STUB_FIX/uname-darwin"
+setup_remote
+launch --install-app
+set_codes 0
+launch_app
+OLD=$(current)
+OLD_HEAD=$(git -C "$R" rev-parse HEAD)
+git -C "$R" remote set-url origin "$TMP/missing-remote"
+set_codes 0
+launch_app
+assert_eq "$RC" "0" "an unavailable remote still launches offline"
+assert_eq "$(git -C "$R" rev-parse HEAD)" "$OLD_HEAD" "offline launch leaves source unchanged"
+assert_eq "$(current)" "$OLD" "offline launch keeps the selected installation"
+git -C "$R" remote set-url origin "$REMOTE"
+advance_remote "build failure revision"
+touch "$STUB_FIX/build-fail"
+set_codes 0
+launch_app
+assert_eq "$RC" "0" "a failed refresh build falls back to the selected launcher"
+assert_eq "$(current)" "$OLD" "failed refresh does not select a partial runtime"
+assert_contains "$(nth_launch 1)" "--update-failed build-launcher/update.log" \
+    "failed refresh exposes the actionable update log"
+
+new_fixture app-first-fail
+touch "$STUB_FIX/uname-darwin" "$STUB_FIX/build-fail"
+setup_remote
+launch --install-app
+launch_app
+[[ "$RC" != "0" ]] && ok "first app launch reports a failed initial build" \
+    || bad "first app launch hid the failed initial build"
+[[ ! -e "$INST/current" ]] && ok "first-use failure selects no partial runtime" \
+    || bad "first-use failure selected a runtime"
+
+# --- T14: no leftovers ------------------------------------------------------------------
+echo "T14: no logged pid outlives the script"
 alive=""
 for f in "$TMP"/*.fix/pids; do
     [[ -f "$f" ]] || continue

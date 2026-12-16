@@ -353,6 +353,43 @@ and launches with the correct working directory.
   picker switches between them, and a worktree creation builds and runs in
   that worktree's own `build/` (§D7-v2).
 
+### Persistent macOS Dock app
+
+From the engine checkout you want the app to follow:
+
+```bash
+engine/tools/bin/ir-launcher --install-app
+open "$HOME/Applications/Irreden.app"
+```
+
+Keep that app in the Dock. Its path and bundle identifier
+(`dev.jakil.irreden.launcher`) stay stable across launcher and engine updates.
+Each Dock launch best-effort fetches and fast-forwards a clean checkout on
+`origin`'s default branch, then rebuilds the installed launcher when the source
+revision changed. Local edits, untracked files, other branches, detached HEAD
+and divergent history are never changed. An offline launch uses the current
+source and selected installation; a failed launcher build reopens the previous
+installation and exposes `build-launcher/update.log`.
+
+Recover after fixing a checkout or build problem by reopening the same Dock
+app, or refresh only the launcher from Terminal:
+
+```bash
+engine/tools/bin/ir-launcher --update
+```
+
+Remove the managed Dock app with:
+
+```bash
+engine/tools/bin/ir-launcher --uninstall-app
+```
+
+Uninstall retains the checkout and `build-launcher/`, including logs and
+`build-launcher/installed/*/save_files/launcher.irkv`. Remove
+`build-launcher/` separately only when you intentionally want to discard all
+retained launcher state. Install and uninstall refuse to touch a foreign app
+already using `$HOME/Applications/Irreden.app`.
+
 ## Packaging a distributable bundle
 
 A creation wired with `irreden_package_target(<target> ...)`
