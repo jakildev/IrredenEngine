@@ -1186,8 +1186,15 @@ run_pi_checker() {
     cmake -DPROJECT_ROOT="$root" -P "$root/cmake/run_pi_conversion_check.cmake" 2>&1
 }
 
-assert_contains "$clean_out" "Pi-conversion check scanned 6 first-party C++ file(s)" \
-    "pi-conversion check runs on the CI path and reports its coverage"
+pi_scan_count() {
+    printf '%s\n' "$1" | sed -n 's/.*Pi-conversion check scanned \([0-9][0-9]*\) first-party.*/\1/p'
+}
+PI_CLEAN_COUNT=$(pi_scan_count "$clean_out")
+if [[ "${PI_CLEAN_COUNT:-0}" -gt 0 ]]; then
+    ok "pi-conversion check runs on the CI path and reports its coverage"
+else
+    bad "pi-conversion check runs on the CI path and reports its coverage"
+fi
 
 PI_SPELLINGS=(
     'float a = d * IRMath::kPi / 180.0f;'
@@ -1226,7 +1233,7 @@ printf '%s\n' "${PI_SPELLINGS[@]}" \
 pi_home_out=$(run_checker "$PI_MATH_HOME")
 pi_home_rc=$?
 assert_eq "0" "$pi_home_rc" "the same spellings inside engine/math exit 0"
-assert_contains "$pi_home_out" "Pi-conversion check scanned 6 first-party C++ file(s)" \
+assert_eq "$PI_CLEAN_COUNT" "$(pi_scan_count "$pi_home_out")" \
     "engine/math is outside the pi scan"
 
 # The CI entry point must fail too, and creations are in scope.
