@@ -1,10 +1,6 @@
--- Center zone: the selected creation. Name, description, tags, docs links,
--- Open in IDE / Open folder, and one row per target with its built state,
--- last verdict, preset dropdown, Build, Run and Build + Run, plus Package and the latest
--- archive for a target whose manifest sets `package`. Every widget here is
--- rebuilt on selection, so the zone holds nothing between selections but its
--- panel.
-
+local Options = require("options")
+local Project = require("project")
+local Scroll = require("scroll")
 local L = require("launcher_layout")
 local WidgetList = require("widget_list")
 local catalogView = require("catalog_view")
@@ -14,7 +10,7 @@ local M = {}
 
 local SMALL = IRText.Size.SMALL
 -- Absent on purpose: IRGui.makeImage draws its placeholder for a missing in-base file.
-local PLACEHOLDER = "creations/launcher/missing-thumbnail.png"
+M.placeholder = "creations/launcher/missing-thumbnail.png"
 
 local function thumbnailIndex(assetIndex)
     if assetIndex.thumbnailIndex then
@@ -44,7 +40,7 @@ end
 
 function M.thumbnailFor(creation, preset, assetIndex)
     if not creation or not creation.manifest then
-        return PLACEHOLDER
+        return M.placeholder
     end
     if creation.manifest.thumbnail and creation.manifest.thumbnail ~= "" then
         return creation.manifest.thumbnail
@@ -52,31 +48,7 @@ function M.thumbnailFor(creation, preset, assetIndex)
     local index = thumbnailIndex(assetIndex)
     local reference = index.references[creation.dir .. "|" .. preset]
     local newestScreenshot = index.screenshots[creation.dir]
-    return reference or (newestScreenshot and newestScreenshot.path) or PLACEHOLDER
-end
-
-local function wrap(text, cols, maxLines)
-    local lines, line = {}, ""
-    for word in (text or ""):gmatch("%S+") do
-        if line == "" then
-            line = word
-        elseif #line + 1 + #word <= cols then
-            line = line .. " " .. word
-        else
-            lines[#lines + 1] = line
-            line = word
-        end
-    end
-    if line ~= "" then
-        lines[#lines + 1] = line
-    end
-    if #lines > maxLines then
-        lines[maxLines] = lines[maxLines]:sub(1, cols - 3) .. "..."
-        for index = #lines, maxLines + 1, -1 do
-            lines[index] = nil
-        end
-    end
-    return lines
+    return reference or (newestScreenshot and newestScreenshot.path) or M.placeholder
 end
 
 local function clip(text, cols)
@@ -112,240 +84,282 @@ local function verdictText(target)
     return "Last " .. run.verdict .. (monthDay and (" " .. monthDay .. " " .. minute) or "")
 end
 
-function M.new(app)
-    local details = { widgets = {}, presets = {}, packages = {}, page = 0 }
-    details.panel = IRGui.makePanel(L.details.x, L.details.y, L.details.w, L.details.h, "Details")
-    return details
+function M.new()
+    return { widgets = {}, rows = {}, fields = {}, tracks = {}, models = {}, list = {}, options = {},
+        panel = IRGui.makePanel(L.details.x, L.details.y, L.details.w, L.details.h, "Launch") }
 end
 
-function M.reflow(app, details)
-    M.show(app, details, app.selected(), true)
-end
-
-local function add(details, id)
-    details.widgets[#details.widgets + 1] = id
+local function add(ids, id)
+    ids[#ids+1] = id
     return id
 end
 
-function M.clear(details, keepImage)
-    if details.image and not keepImage then
-        IRGui.destroyWidget(details.image.id)
-        details.image = nil
-    end
-    WidgetList.clear(details.widgets)
-    details.presets = {}
+local function label(ids, x, y, text, width, color, font)
+    return add(ids, IRGui.makeLabel(x, y, L.fit(text, width, font or SMALL), color, font or SMALL))
 end
 
-local function showTargets(app, details, creation)
-    local targets = creation.targets
-    local manifestTargets = creation.manifest.targets
-    local perPage = L.details.targets
-    details.page = math.min(details.page, math.max(0, math.ceil(#targets / perPage) - 1))
-    local first = details.page * perPage + 1
-    for slot = 1, perPage do
-        local index = first + slot - 1
-        local target = targets[index]
-        if not target then
-            break
-        end
-        local y = L.details.targetTop + (slot - 1) * L.details.targetStep
-        local display = target.display ~= "" and target.display or target.name
-        local left = L.details.left
-        local compact = L.details.compact
-        local width = compact and L.details.w - 20 or L.details.preset.x - left - 4
-        local status = target.built and L.accent or L.warning
-        add(details, IRGui.makeLabel(left, y, L.fit(display, width, L.heading),
-            L.section, L.heading))
-        add(details, IRGui.makeLabel(left, y + 24, L.fit(builtText(target), width), status, SMALL))
-        add(details, IRGui.makeLabel(left, y + 43, L.fit(verdictText(target), width), L.muted, SMALL))
-
-        local presets = manifestTargets[index].presets
-        local names = {}
-        for presetIndex = 1, #presets do
-            names[presetIndex] = presets[presetIndex].name
-        end
-        local presetKey = settingsModule.presetKey(creation, target.name)
-        local selected = app.presetIndex(presetKey, #names)
-        local p = L.details.preset
-        if #names > 0 then
-            local dropdown = add(details, IRGui.makeDropdown(p.x, compact and y + 63 or y,
-                p.w, p.h, names, selected, p.h, SMALL))
-            details.presets[#details.presets + 1] = {
-                dropdown = dropdown, key = presetKey, selected = selected,
-            }
-        end
-        local b, r = L.details.build, L.details.run
-        add(details, IRGui.makeButton(b.x, y + b.dy, b.w, b.h, "Build", function()
-            app.selectTarget(index)
-            app.build(creation, target.name)
-        end, SMALL))
-        local combined = L.details.combined
-        add(details, IRGui.makeButton(combined.x, y + combined.dy, combined.w, combined.h,
-            "Build + Run", function()
-                app.selectTarget(index)
-                app.run(index, true)
-            end, SMALL))
-        local runWidth = manifestTargets[index].package and r.w or p.x + p.w - r.x
-        add(details, IRGui.makeButton(r.x, y + r.dy, runWidth, r.h, "Run", function()
-            app.selectTarget(index)
-            app.run(index)
-        end, L.title))
-        if manifestTargets[index].package then
-            local k = L.details.package
-            add(details, IRGui.makeButton(k.x, y + k.dy, k.w, k.h, "Package", function()
-                app.selectTarget(index)
-                app.package(creation, target.name)
-            end, SMALL))
-            if y + L.details.packageDy + 16 <= L.details.more.y then
-                add(details, IRGui.makeLabel(L.details.left, y + L.details.packageDy,
-                    packageText(target, L.details.cols), nil, SMALL))
+local function sync(d)
+    for _, field in ipairs(d.inputs or {}) do
+        local opt, id = field.opt, field.id
+        if opt.kind == "flag" then
+            opt.value = IRGui.checkboxState(id)
+        elseif opt.choices then
+            local index = IRGui.dropdownSelected(id)
+            if index ~= opt.selected then
+                opt.selected, opt.value = index, opt.choices[index-1] or ""
             end
-            details.packages[#details.packages + 1] = target.name .. "=" .. target.packagePath
+        else
+            opt.value = IRGui.textInputValue(id)
         end
     end
-    if #targets > perPage then
-        local m = L.details.more
-        local pages = math.ceil(#targets / perPage)
-        add(details, IRGui.makeLabel(L.details.left, m.y + 4,
-            string.format("%d / %d", details.page + 1, pages), nil, SMALL))
-        add(details, IRGui.makeButton(m.x, m.y, m.w, m.h, "Next", function()
-            details.page = (details.page + 1) % pages
-            app.selectTarget(details.page * perPage + 1)
-            M.show(app, details, creation)
-        end, SMALL))
+end
+
+function M.clear(d)
+    sync(d)
+    d.inputs, d.dropdown, d.model, d.search = {}, nil, nil, nil
+    WidgetList.clear(d.tracks)
+    WidgetList.clear(d.fields)
+    WidgetList.clear(d.rows)
+    WidgetList.clear(d.widgets)
+end
+
+local function drawTargets(app, d)
+    WidgetList.clear(d.rows)
+    local r = d.list.rect
+    Scroll.thumb(d.list, d.rows)
+    local w = r.w - (d.list.track and 12 or 0)
+    local targets = app.selected().targets
+    for slot = 1, d.visible do
+        local index = slot + d.list.offset
+        local target = targets[index]
+        local y = r.y + (slot-1)*24
+        local selected = index == app.selectedTarget
+        local title = target.display ~= "" and target.display or target.name
+        label(d.rows, r.x, y+3, (selected and "> " or "  ") .. title, w-55,
+            selected and L.accent or nil, L.body)
+        label(d.rows, r.x+w-50, y+4, target.built and "Built" or "Unbuilt", 50,
+            target.built and L.muted or L.warning)
+        add(d.rows, IRGui.makeHitRegion(r.x, y, w, 23, { onClick = function()
+            app.selectTarget(index)
+            app.refreshDetails()
+        end }))
     end
 end
 
-local function reportPackages(details)
+local function filterOptions(d)
+    local l = L.details
+    local needle = (d.query or ""):lower():gsub("^%-%-", ""):gsub("-", " ")
+    d.group = {}
+    for _, opt in ipairs(d.global and d.model.global or d.model.target) do
+        if opt.label:lower():find(needle, 1, true) then
+            d.group[#d.group+1] = opt
+        end
+    end
+    WidgetList.clear(d.tracks)
+    Scroll.bind(d.options, d.tracks,
+        {x=l.left,y=d.top,w=l.w-20,h=d.capacity*28}, #d.group, d.capacity)
+end
+
+local function drawOptions(d)
+    sync(d)
+    WidgetList.clear(d.fields)
+    d.inputs = {}
+    Scroll.thumb(d.options, d.fields)
+    local r = d.options.rect
+    local width = r.w - (d.options.track and 12 or 0)
+    if #d.group == 0 then label(d.fields, r.x, r.y, "No matching options", width, L.muted) end
+    local control = math.floor(width * 0.42)
+    for row = 1, d.capacity do
+        local opt = d.group[row + d.options.offset]
+        if not opt then break end
+        local y = r.y + (row-1)*28
+        local x = r.x + width - control
+        local id
+        if opt.kind == "flag" then
+            id = IRGui.makeCheckbox(r.x, y, width, 24, L.fit(opt.label, width-18, SMALL), opt.value, SMALL)
+        else
+            label(d.fields, r.x, y+4, opt.label, width-control-4, L.muted)
+            if opt.choices then
+                id = IRGui.makeDropdown(x, y, control, 24, opt.items, opt.selected, 24, SMALL)
+            else
+                id = IRGui.makeTextInput(x, y, control, 24, "", 256)
+                IRGui.setTextInputValue(id, opt.value)
+            end
+        end
+        d.inputs[#d.inputs+1] = {opt = opt, id = add(d.fields, id)}
+    end
+end
+
+local function controls(app, d, creation)
+    local l, ids, index = L.details, d.widgets, app.selectedTarget
+    local x, w, y = l.left, l.w-20, l.buttonsY
+    local target = creation.targets[index]
+    local manifest = creation.manifest.targets[index]
+    local function button(left, top, width, text, fn)
+        add(ids, IRGui.makeButton(left, top, width, 28, text, fn, SMALL))
+    end
+    local buildW, bothW, packageW = 40, 66, 50
+    if w < 218 then buildW, bothW, packageW = 34, 51, 42 end
+    button(x, y, buildW, "Build", function() app.build(creation, target.name) end)
+    button(x+buildW+3, y, bothW, w < 218 and "Build+Run" or "Build + Run", function() app.run(index, true) end)
+    local left = x+buildW+bothW+6
+    if manifest.package then
+        button(left, y, packageW, "Package", function() app.package(creation, target.name) end)
+        left = left + packageW + 3
+    end
+    add(ids, IRGui.makeButton(left, y, x+w-left, 28, "Run", function() app.run(index) end, L.heading))
+    local status = builtText(target) .. "   " .. verdictText(target)
+    if manifest.package and target.packagePath ~= "" then status = packageText(target, l.cols) end
+    d.lastStatus = nil
+    d.statusText = L.fit(status, w, SMALL)
+    d.status = label(ids, x, y-22, status, w, L.muted)
     if IRTest then
-        IRTest.report("packageControls", tostring(#details.packages))
-        IRTest.report("packagePaths", table.concat(details.packages, "|"))
+        IRTest.report("packageControls", manifest.package and "1" or "0")
+        IRTest.report("packagePaths", manifest.package and (target.name .. "=" .. target.packagePath) or "")
     end
 end
 
-function M.show(app, details, creation, resizing)
-    -- Keep decoded pixels during a height-only drag. A new selection or
-    -- rescan still refreshes the image even when the path is unchanged.
-    local image, rect = details.image, L.details.thumbnail
-    local keepImage = resizing and image and creation == image.creation and not L.details.compact
-        and image.x == rect.x and image.y == rect.y and image.w == rect.w and image.h == rect.h
-    M.clear(details, keepImage)
-    details.packages = {}
-    details.placed = { x = L.details.name.x, y = L.details.name.y, w = 0, h = 0 }
+function M.show(app, d, creation)
+    M.clear(d)
+    local l, ids = L.details, d.widgets
+    local x, y, w = l.left, l.y, l.w-20
+    d.placed = { x = x, y = l.name.y, w = 0, h = 0 }
     if not creation then
-        add(details, IRGui.makeLabel(L.details.left, L.details.name.y,
-            L.details.compact and "Choose" or "Choose a creation", nil, L.title))
-        add(details, IRGui.makeLabel(L.details.left, L.details.descriptionTop,
-            L.details.compact and "Select a creation" or
-                "Select an editor, project or demo from the catalog.",
-            L.muted, L.body))
-        reportPackages(details)
+        label(ids, x, y+30, "Choose a creation", w, L.section, L.heading)
         return
     end
-    local compact = L.details.compact
-    local titleWidth = compact and L.details.w - 20 or L.details.fav.x - L.details.left - 4
-    local title = L.fit(catalogView.displayName(creation), titleWidth, L.title)
-    add(details, IRGui.makeLabel(L.details.left, L.details.name.y, title, nil, L.title))
-    local f = L.details.fav
-    add(details, IRGui.makeButton(f.x, f.y, f.w, f.h,
-        app.settings.favourites[creation.dir] and "Unpin" or "Favourite",
-        function() app.toggleFavourite(creation.dir) end, SMALL))
-
-    local manifest = creation.manifest
-    local cols = L.details.cols
-    local description
-    if manifest then
-        local thumbnail = L.details.thumbnail
-        local thumbnailPath = M.thumbnailFor(creation, IRLauncher.preset(), app.assetBrowser.index)
-        if not compact then
-            cols = L.columns(thumbnail.x - L.details.left - 6)
-            if not details.image then
-                details.image = {
-                    creation = creation,
-                    id = IRGui.makeImage(thumbnail.x, thumbnail.y, thumbnail.w, thumbnail.h, thumbnailPath),
-                    x = thumbnail.x, y = thumbnail.y, w = thumbnail.w, h = thumbnail.h,
-                }
-            end
-        end
-        if IRTest then
-            IRTest.report("thumbnail", thumbnailPath)
-        end
-        description = manifest.description
-    elseif creation.error then
-        local e = creation.error
-        description = string.format("INVALID MANIFEST: %s %s (LINE %d COL %d)",
-            e.path or "", e.message or "", e.line or 0, e.column or 0)
-    else
-        description = "NO CREATION.JSON IN THIS DIRECTORY"
-    end
-    local textWidth = manifest and not compact and L.details.thumbnail.x - L.details.left - 6
-        or L.details.w - 20
-    local lines = wrap(description, L.columns(textWidth, L.heading), L.details.descriptionLines)
-    for index, line in ipairs(lines) do
-        add(details, IRGui.makeLabel(L.details.left,
-            L.details.descriptionTop + (index - 1) * L.details.lineStep, L.fit(line, textWidth, L.heading), nil, L.heading))
-    end
-    if manifest and L.details.tagsY and #manifest.tags > 0 then
-        add(details, IRGui.makeLabel(L.details.left, L.details.tagsY,
-            clip("Tags   " .. table.concat(manifest.tags, ", "), cols), L.section, SMALL))
-    end
-    local dirText = clip(creation.dir, cols)
-    if #app.rootList() > 1 then
-        local rootDir = creation.root == settingsModule.BASE_ROOT and creation.dir
-            or creation.dir:sub(#creation.root + 2)
-        dirText = "ROOT " .. clip(creation.root, math.max(4, cols - 5))
-        if cols - #dirText > 12 then
-            dirText = dirText .. " " .. clip(rootDir, cols - #dirText - 1)
-        end
-    end
-    add(details, IRGui.makeLabel(L.details.left, L.details.dirY, dirText, L.muted, SMALL))
+    label(ids, x, y+28, catalogView.displayName(creation), w-60, nil, L.title)
+    local f = l.fav
+    add(ids, IRGui.makeButton(f.x, f.y, f.w, f.h, app.settings.favourites[creation.dir]
+        and "Unpin" or "Favourite", function() app.toggleFavourite(creation.dir) end, SMALL))
+    local m = creation.manifest
+    local description = m and m.description or (creation.error and creation.error.message or "No creation.json")
+    label(ids, x, y+58, description, w, L.muted)
+    local project = creation.project
+    local target = creation.targets[app.selectedTarget]
+    local dir = project and target and project.locations[target.name] or creation.dir
+    local a, b = l.ide, l.folder
+    add(ids, IRGui.makeButton(a.x, a.y, a.w, a.h, app.editorLabel,
+        function() app.openInEditor(creation.root, creation.dir) end, SMALL))
+    add(ids, IRGui.makeButton(b.x, b.y, b.w, b.h, "Folder",
+        function() app.openFolder(creation.root, dir) end, SMALL))
+    label(ids, x+121, y+84, clip(dir, L.columns(w-121, SMALL)), w-121, L.muted)
     if IRTest then
         IRTest.report("detailsRoot", creation.root)
+        IRTest.report("detailsDocs", m and table.concat(m.docs, "|") or "")
+        IRTest.report("thumbnail", M.thumbnailFor(creation, IRLauncher.preset(), app.assetBrowser.index))
     end
-    local ide, folder = L.details.ide, L.details.folder
-    add(details, IRGui.makeButton(ide.x, ide.y, ide.w, ide.h, compact and "IDE" or "Open in IDE",
-        function() app.openInEditor(creation.root, creation.dir) end, SMALL))
-    add(details, IRGui.makeButton(folder.x, folder.y, folder.w, folder.h, compact and "Folder" or "Open folder",
-        function() app.openFolder(creation.root, creation.dir) end, SMALL))
-
-    if manifest then
-        if #manifest.docs == 0 and L.details.docs > 0 then
-            add(details, IRGui.makeLabel(L.details.left, L.details.targetTop - 28,
-                #creation.targets == 0 and "No executable target" or "Launch options", L.muted, L.body))
+    if not target or not m then return end
+    local total = #creation.targets
+    d.visible = math.min(total, l.targets)
+    local key = settingsModule.presetKey(creation, target.name)
+    if d.key ~= key or d.reveal then
+        local previous = d.list.offset
+        d.list.offset = math.max(0, math.min(app.selectedTarget-1, total-d.visible))
+        if d.key and d.key ~= key and d.lastDir == creation.dir and not d.reveal then
+            d.list.offset = math.max(app.selectedTarget-d.visible, math.min(previous or 0, app.selectedTarget-1))
         end
-        for index = 1, math.min(#manifest.docs, L.details.docs) do
-            local doc = manifest.docs[index]
-            local y = L.details.docsTop + (index - 1) * L.details.docStep
-            add(details, IRGui.makeButton(L.details.left, y, L.details.w - 20, 24,
-                clip("Docs  " .. doc, L.details.cols - 3), function() app.openInEditor(creation.root, doc) end,
-                SMALL))
-        end
-        if IRTest then
-            IRTest.report("detailsDocs", table.concat(manifest.docs, "|"))
-        end
-        showTargets(app, details, creation)
+        d.options.offset, d.global, d.reveal, d.query = 0, false, false, ""
     end
-    reportPackages(details)
+    d.key, d.lastDir = key, creation.dir
+    label(ids, x, y+110, "Targets   " .. app.selectedTarget .. " / " .. total, w, L.section)
+    Scroll.bind(d.list, ids, {x=x, y=l.targetTop, w=w, h=d.visible*24}, total, d.visible)
+    drawTargets(app, d)
+    local presets = m.targets[app.selectedTarget].presets
+    local names = {}
+    for i, preset in ipairs(presets) do names[i] = preset.name end
+    d.preset = app.presetIndex(key, #names)
+    local py = l.targetTop + d.visible*24+4
+    label(ids, x, py+3, total == 1 and "Preset" or target.display, l.preset.x-x-4, L.accent, L.body)
+    if #names > 0 then
+        d.dropdown = add(ids, IRGui.makeDropdown(l.preset.x, py, l.preset.w, 24, names, d.preset, 24, SMALL))
+    end
+    local modelKey = key .. "|" .. d.preset
+    if not d.models[modelKey] then
+        local source = Project.sources(project, target.name, creation.dir)
+        d.models[modelKey] = Options.new(source, presets[d.preset] and presets[d.preset].args or {})
+    end
+    d.model = d.models[modelKey]
+    local count = #d.model.target
+    d.global = d.global or count == 0
+    local function tab(left, width, title, active, fn)
+        add(ids, IRGui.makeButton(left, py+29, width, 23, (active and "> " or "") .. title, fn, SMALL))
+    end
+    local function choose(global)
+        d.options.offset, d.global, d.query = 0, global, ""
+        M.show(app, d, creation)
+    end
+    if count > 0 then
+        tab(x, 62, "Demo " .. count, not d.global, function() choose(false) end)
+    end
+    tab(count > 0 and x+65 or x, 58, "Global", d.global, function() choose(true) end)
+    tab(x+w-46, 46, "Reset", false, function()
+        d.models[modelKey] = nil
+        choose(d.global)
+    end)
+    d.top = py+57
+    if count > 0 and w >= 245 then
+        label(ids, x+126, py+33, "Find", 24, L.muted)
+        d.search = add(ids, IRGui.makeTextInput(x+150, py+29, w-199, 23, d.query or "", 60))
+    else
+        d.query = ""
+    end
+    d.capacity = math.max(1, math.floor((l.optionsEnd-d.top)/28))
+    filterOptions(d)
+    drawOptions(d)
+    controls(app, d, creation)
 end
 
--- Records a preset dropdown change so the next show and Enter use it.
-function M.pollPresets(app, details)
-    for _, entry in ipairs(details.presets) do
-        local selected = IRGui.dropdownSelected(entry.dropdown)
-        if selected ~= entry.selected and selected > 0 then
-            entry.selected = selected
-            app.setPresetIndex(entry.key, selected)
+function M.pollPresets(app, d)
+    if not d.model then return end
+    sync(d)
+    if d.search then
+        local query = IRGui.textInputValue(d.search)
+        if d.query ~= query then
+            d.query, d.options.offset = query, 0
+            filterOptions(d)
+            drawOptions(d)
+        end
+    end
+    local x, y = IRLauncher.pointer()
+    local r = d.options.rect
+    local status = d.statusText
+    if x >= r.x and x < r.x+r.w and y >= r.y and y < r.y+r.h then
+        local opt = d.group[d.options.offset+1+math.floor((y-r.y)/28)]
+        if opt then
+            local hint = opt.help or (opt.kind == "optionalInt" and "Frame count or auto" or opt.kind)
+            status = L.fit(opt.name .. "   " .. hint, r.w, SMALL)
+        end
+    end
+    if status ~= d.lastStatus then
+        IRGui.setLabelText(d.status, status)
+        d.lastStatus = status
+    end
+    if d.dropdown then
+        local index = IRGui.dropdownSelected(d.dropdown)
+        if index > 0 and index ~= d.preset then
+            app.setPresetIndex(d.key, index)
+            d.options.offset = 0
+            app.refreshDetails()
         end
     end
 end
 
-function M.selectedPreset(details, presetKey)
-    for _, entry in ipairs(details.presets) do
-        if entry.key == presetKey then
-            return entry.selected
-        end
+function M.scrollInput(app, d)
+    if not d.model then return end
+    if d.dropdown and IRGui.isDropdownOpen(d.dropdown) then return end
+    for _, field in ipairs(d.inputs) do
+        if field.opt.choices and IRGui.isDropdownOpen(field.id) then return end
     end
-    return nil
+    if Scroll.poll(d.list) then drawTargets(app, d) end
+    if Scroll.poll(d.options) then drawOptions(d) end
 end
 
+function M.arguments(d)
+    if not d.model then return nil, "Select a launch target" end
+    sync(d)
+    return Options.argv(d.model, IRLauncher.childWindowMode())
+end
+
+M.reflow = function(app, d) M.show(app, d, app.selected()) end
 return M

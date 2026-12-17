@@ -76,6 +76,8 @@
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_layout_compute.hpp>
+#include <irreden/render/systems/system_widget_apply_checkbox.hpp>
+#include <irreden/render/systems/system_widget_render_checkbox.hpp>
 #include <irreden/render/systems/system_widget_apply_dropdown.hpp>
 #include <irreden/render/systems/system_widget_apply_text_input.hpp>
 #include <irreden/render/systems/system_widget_input.hpp>
@@ -329,10 +331,10 @@ constexpr IRMath::ivec2 treeRow(int row) {
     return IRMath::ivec2(kTreeRow0.x, kTreeRow0.y + row * kTreeRowStep);
 }
 constexpr IRMath::ivec2 kFilter{200, 90};
-constexpr IRMath::ivec2 kBuildFirstTarget{776, 365};
-constexpr IRMath::ivec2 kBuildRunFirstTarget{842, 402};
-constexpr IRMath::ivec2 kRunFirstTarget{864, 365};
-constexpr IRMath::ivec2 kPackageFirstTarget{950, 365};
+constexpr IRMath::ivec2 kBuildFirstTarget{466, 513};
+constexpr IRMath::ivec2 kBuildRunFirstTarget{591, 513};
+constexpr IRMath::ivec2 kRunFirstTarget{905, 513};
+constexpr IRMath::ivec2 kPackageFirstTarget{716, 513};
 constexpr IRMath::ivec2 kFavourite{928, 90};
 constexpr IRMath::ivec2 kSettings{1202, 23};
 constexpr IRMath::ivec2 kEditorHeader{704, 150};
@@ -404,8 +406,8 @@ constexpr Event kFavouriteEvents[] = {
 constexpr IRMath::ivec2 kAssetVoxelTab{1048, 90};
 constexpr IRMath::ivec2 kAssetPrefabTab{1106, 90};
 constexpr IRMath::ivec2 kAssetPngTab{1164, 90};
-constexpr IRMath::ivec2 kAssetRow0{1140, 124};
-constexpr IRMath::ivec2 kAssetRow1{1140, 152};
+constexpr IRMath::ivec2 kAssetRow0{1140, 171};
+constexpr IRMath::ivec2 kAssetRow1{1140, 195};
 constexpr Event kAssetPreviewEvents[] = {
     IR_LAUNCHER_CLICK(0, kAssetPngTab),
     IR_LAUNCHER_CLICK(8, kAssetRow0),
@@ -481,9 +483,9 @@ constexpr Event kDockSwapEvents[] = {
 constexpr IRMath::ivec2 kAddFirstWorktree{472, 326};
 constexpr IRMath::ivec2 kPickerHeader{480, 23};
 constexpr IRMath::ivec2 kPickerItem2{480, 79};
-constexpr IRMath::ivec2 kPresetHeader{860, 329};
-constexpr IRMath::ivec2 kPresetItem2{860, 385};
-constexpr IRMath::ivec2 kPresetItem3{860, 413};
+constexpr IRMath::ivec2 kPresetHeader{860, 222};
+constexpr IRMath::ivec2 kPresetItem2{860, 270};
+constexpr IRMath::ivec2 kPresetItem3{860, 294};
 constexpr int kBaseOneRow = 2;
 constexpr int kSecondGroupRow = 4;
 constexpr int kSecondOneRow = 5;
@@ -1203,6 +1205,63 @@ void registerLuaBindings() {
             }
             return std::move(*handle);
         };
+        launcher["projectFiles"] = [root](const std::string &dir, sol::this_state state) {
+            namespace fs = std::filesystem;
+            sol::state_view lua(state);
+            auto paths = lua.create_table();
+            const auto base = IRUtility::resolveContainedPath(root, dir);
+            std::error_code error;
+            if (!base || !fs::is_regular_file(*base / "creation.json", error)) {
+                return paths;
+            }
+            fs::recursive_directory_iterator it(
+                *base,
+                fs::directory_options::skip_permission_denied,
+                error
+            );
+            const fs::recursive_directory_iterator end;
+            int count = 0;
+            for (; !error && it != end; it.increment(error)) {
+                const auto &path = it->path();
+                const auto name = path.filename().string();
+                if (name.starts_with('.') || it->is_symlink(error) ||
+                    !IRUtility::isWithinDirectory(*base, fs::weakly_canonical(path, error))) {
+                    it.disable_recursion_pending();
+                    continue;
+                }
+                if (it->is_directory(error)) {
+                    if (name == "build" || name.starts_with("build-") || name == "save_files" ||
+                        name == "node_modules" || name == "test" || name == "tests" ||
+                        name == "vendor" || name == "generated" || it.depth() >= 12 ||
+                        fs::exists(path / "creation.json", error)) {
+                        it.disable_recursion_pending();
+                    }
+                } else if (it->is_regular_file(error)) {
+                    paths[++count] = dir + "/" + path.lexically_relative(*base).generic_string();
+                }
+            }
+            return paths;
+        };
+        // Only text previews and parser declarations need file contents. Never
+        // execute a project's scripts or start its executable to inspect it.
+        launcher["readProjectText"] =
+            [root](const std::string &path) -> sol::optional<std::string> {
+            const auto file = IRUtility::resolveContainedPath(root, path);
+            std::error_code error;
+            if (!file || !std::filesystem::is_regular_file(*file, error)) {
+                return sol::nullopt;
+            }
+            std::ifstream stream(*file, std::ios::binary);
+            if (!stream) {
+                return sol::nullopt;
+            }
+            std::string text(512 * 1024, '\0');
+            stream.read(text.data(), static_cast<std::streamsize>(text.size()));
+            text.resize(static_cast<std::size_t>(stream.gcount()));
+            return text.find('\0') == std::string::npos
+                       ? sol::optional<std::string>{std::move(text)}
+                       : sol::nullopt;
+        };
         launcher["assetPath"] = [root](const std::string &path) {
             const auto resolved = IRUtility::resolveContainedPath(root, path);
             if (!resolved) {
@@ -1250,6 +1309,7 @@ void initSystems() {
     };
     auto widgetInputSystems = IRPrefab::Widget::inputSystems(
         {IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::CHECKBOX,
          IRComponents::WidgetKind::DROPDOWN,
          IRComponents::WidgetKind::TEXT_INPUT}
     );
@@ -1282,6 +1342,7 @@ void initSystems() {
          IRComponents::WidgetKind::LABEL,
          IRComponents::WidgetKind::BUTTON,
          IRComponents::WidgetKind::TEXT_INPUT,
+         IRComponents::WidgetKind::CHECKBOX,
          IRComponents::WidgetKind::DROPDOWN,
          IRComponents::WidgetKind::IMAGE}
     );

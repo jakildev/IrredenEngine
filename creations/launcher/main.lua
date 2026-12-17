@@ -13,6 +13,7 @@ package.path = "scripts/?.lua;" .. package.path
 local L = require("launcher_layout")
 local catalogView = require("catalog_view")
 local details = require("details")
+local Project = require("project")
 local logPanel = require("log_panel")
 local settingsModule = require("settings")
 local assetsModule = require("assets")
@@ -109,6 +110,15 @@ function app.selected()
 end
 
 function app.refreshDetails()
+    app.editorLabel = settingsModule.effectiveEditor(app.settings) == "cursor" and "Cursor" or "VS Code"
+    local creation = app.selected()
+    local target = creation and creation.targets[app.selectedTarget]
+    if target and creation.manifest then
+        local project = Project.load(creation, app.assetBrowser.index, app.log)
+        assetsModule.select(app.assetBrowser, project, target.name)
+    else
+        assetsModule.select(app.assetBrowser)
+    end
     if app.settings.open then
         return
     end
@@ -127,13 +137,27 @@ function app.rescan()
         return
     end
     app.creations, app.byDir = {}, {}
+    -- CMake dispatchers are containers. Keep incomplete leaf projects
+    -- and broken manifests visible so their owners can repair them.
+    local parents = {}
+    for _, item in ipairs(result.creations) do
+        if item.manifest then
+            local parent = item.dir:match("(.+)/")
+            while parent do
+                parents[parent] = true
+                parent = parent:match("(.+)/")
+            end
+        end
+    end
     for index = 1, #result.creations do
         local creation = result.creations[index]
         if app.fixtureCatalog then
             creation.root = BASE_ROOT
         end
-        app.creations[#app.creations + 1] = creation
-        app.byDir[creation.dir] = creation
+        if creation.manifest or creation.error or not parents[creation.dir] then
+            app.creations[#app.creations + 1] = creation
+            app.byDir[creation.dir] = creation
+        end
     end
     settingsModule.migrateLegacyPresets(app.settings, app.creations)
     if IRTest then
@@ -252,7 +276,7 @@ function app.select(dir)
     if app.selectedDir ~= dir or match then
         app.selectedDir = dir
         app.selectedTarget = match or 1
-        app.details.page = math.floor((app.selectedTarget - 1) / L.details.targets)
+        app.details.reveal = true
     end
     catalogView.rebuild(app, app.tree)
     app.refreshDetails()
@@ -369,18 +393,6 @@ function app.package(creation, targetName)
         end)
 end
 
-local function currentPresetArgs(creation, index)
-    local target = creation.manifest.targets[index]
-    local presets = target.presets
-    if #presets == 0 then
-        return {}
-    end
-    local presetKey = settingsModule.presetKey(creation, target.name)
-    local selected = details.selectedPreset(app.details, presetKey)
-        or app.presetIndex(presetKey, #presets)
-    return presets[selected].args
-end
-
 function app.run(index, forceBuild)
     local creation = app.selected()
     if not creation or not creation.manifest or not creation.targets[index] then
@@ -392,12 +404,14 @@ function app.run(index, forceBuild)
         return
     end
     local argv = { target.name }
-    local args = currentPresetArgs(creation, index)
+    local args, errorMessage = details.arguments(app.details)
+    if not args then
+        app.log(errorMessage)
+        return
+    end
     for argIndex = 1, #args do
         argv[#argv + 1] = args[argIndex]
     end
-    argv[#argv + 1] = "--window-mode"
-    argv[#argv + 1] = IRLauncher.childWindowMode()
     local function queue()
         app.pendingRun = { target = target.name, argv = argv, root = creation.root }
     end
@@ -707,7 +721,11 @@ IRSystem.appendSystem(IRTime.INPUT, IRSystem.registerSystem({
     components = { C_LauncherTick },
     tick = function()
         IRLauncher.dragActivity(activity)
-        IREntity.deferredCall(function() catalogView.scrollInput(app, app.tree) end)
+        IREntity.deferredCall(function()
+            catalogView.scrollInput(app, app.tree)
+            details.scrollInput(app, app.details)
+            assetsModule.scrollInput(app.assetBrowser)
+        end)
         local pending = app.pendingRun
         if pending and not app.tool then
             app.pendingRun = nil
