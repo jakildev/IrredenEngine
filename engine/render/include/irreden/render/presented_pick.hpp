@@ -29,6 +29,106 @@ struct PresentedPickRecord {
     double cursorSampleSeconds_ = 0.0;
 };
 
+enum class PickConsumer : unsigned {
+    ENTITY_HOVER = 1u << 0,
+    GIZMO = 1u << 1,
+};
+
+namespace detail {
+
+class PresentedPickQuery {
+  public:
+    enum class Request { BUSY, SHARED, QUEUED };
+
+    Request request(
+        std::uint64_t frameId,
+        IRMath::ivec2 cursorPixel,
+        PickConsumer consumer,
+        std::uint64_t completedSerial
+    ) {
+        const auto bit = static_cast<unsigned>(consumer);
+        if (matches(frameId, cursorPixel)) {
+            m_consumers |= bit;
+            return Request::SHARED;
+        }
+        // The shared result stays available to existing consumers. A submitted
+        // slot cannot be reused before its GPU write retires, even after cancellation.
+        if (m_consumers != 0 || (submitted() && completedSerial < m_submissionSerial)) {
+            return Request::BUSY;
+        }
+        m_record.frameId_ = frameId;
+        m_record.cursorPixel_ = cursorPixel;
+        m_consumers = bit;
+        m_state = State::QUEUED;
+        return Request::QUEUED;
+    }
+
+    void cancel(std::uint64_t frameId, IRMath::ivec2 cursorPixel, PickConsumer consumer) {
+        if (!matches(frameId, cursorPixel)) {
+            return;
+        }
+        m_consumers &= ~static_cast<unsigned>(consumer);
+        if (m_consumers == 0 && queued()) {
+            m_state = State::IDLE;
+        }
+    }
+
+    bool queued() const {
+        return m_state == State::QUEUED;
+    }
+
+    bool submitted() const {
+        return m_state == State::SUBMITTED;
+    }
+
+    IRMath::ivec2 cursorPixel() const {
+        return m_record.cursorPixel_;
+    }
+
+    void submit(std::uint64_t submissionSerial) {
+        m_submissionSerial = submissionSerial;
+        m_state = State::SUBMITTED;
+    }
+
+    template <typename ReadLayout>
+    const PresentedPickRecord *take(
+        std::uint64_t frameId,
+        IRMath::ivec2 cursorPixel,
+        PickConsumer consumer,
+        std::uint64_t completedSerial,
+        ReadLayout readLayout
+    ) {
+        const auto bit = static_cast<unsigned>(consumer);
+        if (!matches(frameId, cursorPixel) || (m_consumers & bit) == 0) {
+            return nullptr;
+        }
+        if (submitted() && completedSerial >= m_submissionSerial) {
+            readLayout(m_record.layout_);
+            m_state = State::READY;
+        }
+        if (m_state != State::READY) {
+            return nullptr;
+        }
+        m_consumers &= ~bit;
+        return &m_record;
+    }
+
+  private:
+    enum class State { IDLE, QUEUED, SUBMITTED, READY };
+
+    bool matches(std::uint64_t frameId, IRMath::ivec2 cursorPixel) const {
+        return m_state != State::IDLE && m_record.frameId_ == frameId &&
+               m_record.cursorPixel_ == cursorPixel;
+    }
+
+    PresentedPickRecord m_record{};
+    unsigned m_consumers = 0;
+    State m_state = State::IDLE;
+    std::uint64_t m_submissionSerial = 0;
+};
+
+} // namespace detail
+
 class PresentedPickHistory {
   public:
     void accept(const PresentedPickRecord &record) {

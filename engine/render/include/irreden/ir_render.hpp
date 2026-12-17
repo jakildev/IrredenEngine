@@ -354,6 +354,8 @@ float canvasIsoDepthOfWorldPos(vec3 worldPos);
 /// Use this when world-frame coordinates are needed (e.g. spawning an
 /// entity at the click location).
 vec3 mouseWorldPos3DAtIsoDepth(float canvasIsoDepth);
+/// The same depth-plane projection for a retained cursor in GLFW window points.
+vec3 windowPointWorldPos3DAtIsoDepth(vec2 windowPoint, float canvasIsoDepth);
 /// At a cardinal yaw, inverse of @ref mouseWorldPos3DAtIsoDepth: the window pixel (top-left
 /// origin, GLFW cursor convention) that — injected as the mouse position —
 /// makes the picking chain read @p worldPos's iso column. Reuses the exact

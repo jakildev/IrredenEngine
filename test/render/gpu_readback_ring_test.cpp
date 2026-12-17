@@ -228,4 +228,77 @@ TEST(PresentedPick, RecordAcceptedAfterResolutionLeavesTheResolvedPairUnchanged)
     EXPECT_EQ(pick.newestCompletedFrameId_, 12u);
 }
 
+TEST(PresentedPickQuery, TwoConsumersShareOneSubmissionAndReadTheSameRecord) {
+    using IRRender::PickConsumer;
+    using Request = IRRender::detail::PresentedPickQuery::Request;
+    IRRender::detail::PresentedPickQuery query;
+    const IRMath::ivec2 pixel{17, 21};
+
+    EXPECT_EQ(query.request(12, pixel, PickConsumer::ENTITY_HOVER, 0), Request::QUEUED);
+    EXPECT_EQ(query.request(12, pixel, PickConsumer::GIZMO, 0), Request::SHARED);
+    ASSERT_TRUE(query.queued());
+    EXPECT_EQ(query.cursorPixel(), pixel);
+    query.submit(7);
+    EXPECT_FALSE(query.queued());
+
+    int readbacks = 0;
+    const auto read = [&](IRRender::HoveredEntityIdLayout &layout) {
+        ++readbacks;
+        layout.entityId_ = {42u, 0u};
+    };
+    EXPECT_EQ(query.take(12, pixel, PickConsumer::GIZMO, 6, read), nullptr);
+    EXPECT_EQ(readbacks, 0);
+
+    const auto *hover = query.take(12, pixel, PickConsumer::ENTITY_HOVER, 7, read);
+    ASSERT_NE(hover, nullptr);
+    EXPECT_EQ(query.request(13, pixel, PickConsumer::ENTITY_HOVER, 7), Request::BUSY);
+    EXPECT_EQ(query.take(12, pixel, PickConsumer::ENTITY_HOVER, 7, read), nullptr);
+
+    const auto *gizmo = query.take(12, pixel, PickConsumer::GIZMO, 7, read);
+    ASSERT_EQ(gizmo, hover);
+    EXPECT_EQ(gizmo->frameId_, 12u);
+    EXPECT_EQ(gizmo->cursorPixel_, pixel);
+    EXPECT_EQ(IRRender::resolvePresentedPick(gizmo, pixel, anyEntityLive).entity_, 42u);
+    EXPECT_EQ(readbacks, 1);
+    EXPECT_EQ(query.request(13, pixel, PickConsumer::ENTITY_HOVER, 7), Request::QUEUED);
+}
+
+TEST(PresentedPickQuery, CancellationLeavesTheOtherConsumerSubscribed) {
+    using IRRender::PickConsumer;
+    using Request = IRRender::detail::PresentedPickQuery::Request;
+    IRRender::detail::PresentedPickQuery query;
+    const IRMath::ivec2 pixel{17, 21};
+
+    ASSERT_EQ(query.request(12, pixel, PickConsumer::ENTITY_HOVER, 0), Request::QUEUED);
+    ASSERT_EQ(query.request(12, pixel, PickConsumer::GIZMO, 0), Request::SHARED);
+    query.cancel(12, pixel, PickConsumer::ENTITY_HOVER);
+    ASSERT_TRUE(query.queued());
+    query.submit(7);
+
+    EXPECT_EQ(query.request(12, pixel, PickConsumer::ENTITY_HOVER, 6), Request::SHARED);
+    query.cancel(12, pixel, PickConsumer::GIZMO);
+    const auto read = [](IRRender::HoveredEntityIdLayout &) {};
+    EXPECT_EQ(query.take(12, pixel, PickConsumer::GIZMO, 7, read), nullptr);
+    EXPECT_NE(query.take(12, pixel, PickConsumer::ENTITY_HOVER, 7, read), nullptr);
+}
+
+TEST(PresentedPickQuery, LastCancellationDropsQueuedWorkAndReleasesRetiredWork) {
+    using IRRender::PickConsumer;
+    using Request = IRRender::detail::PresentedPickQuery::Request;
+    IRRender::detail::PresentedPickQuery query;
+    const IRMath::ivec2 pixel{17, 21};
+
+    ASSERT_EQ(query.request(12, pixel, PickConsumer::GIZMO, 0), Request::QUEUED);
+    query.cancel(12, pixel, PickConsumer::GIZMO);
+    EXPECT_FALSE(query.queued());
+    ASSERT_EQ(query.request(12, pixel, PickConsumer::GIZMO, 0), Request::QUEUED);
+    query.submit(7);
+    query.cancel(12, pixel, PickConsumer::GIZMO);
+
+    const IRMath::ivec2 nextPixel{18, 21};
+    EXPECT_EQ(query.request(12, nextPixel, PickConsumer::ENTITY_HOVER, 6), Request::BUSY);
+    EXPECT_EQ(query.request(12, nextPixel, PickConsumer::ENTITY_HOVER, 7), Request::QUEUED);
+    EXPECT_EQ(query.cursorPixel(), nextPixel);
+}
+
 } // namespace

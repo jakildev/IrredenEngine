@@ -207,9 +207,16 @@ vec2 outputViewPxToWindowPoints(vec2 outputViewPx) {
 
 } // namespace
 
+namespace {
+
+vec2 windowPointsToOutputViewPx(vec2 windowPoint) {
+    return windowPointsToFramebufferPx(windowPoint) - outputViewOriginFramebufferPx();
+}
+
+} // namespace
+
 vec2 getMousePositionOutputView() {
-    return windowPointsToFramebufferPx(IRInput::getMousePosition()) -
-           outputViewOriginFramebufferPx();
+    return windowPointsToOutputViewPx(IRInput::getMousePosition());
 }
 vec2 getMousePositionMainFramebuffer() {
     return getMousePositionOutputView() / vec2(getRenderManager().getOutputScaleFactor());
@@ -306,9 +313,9 @@ vec2 getMainCanvasSizeTrixels() {
 
 namespace {
 
-vec2 mouseCanvasIso() {
+vec2 windowPointCanvasIso(vec2 windowPoint) {
     return IRMath::pos2DScreenToPos2DIso(
-               IRRender::getMousePositionOutputView(),
+               windowPointsToOutputViewPx(windowPoint),
                IRRender::getTriangleStepSizeScreen()
            ) -
            getMainCanvasSizeTrixels() / getCameraZoom() / vec2(2.0f);
@@ -317,7 +324,7 @@ vec2 mouseCanvasIso() {
 } // namespace
 
 vec2 mousePosition2DIsoScreenRender() {
-    return mouseCanvasIso();
+    return windowPointCanvasIso(IRInput::getMousePosition());
 }
 
 vec2 mousePosition2DIsoWorldRender() {
@@ -340,7 +347,7 @@ vec2 displayedIsoBias() {
     return vec2(0.0f, 0.5f / static_cast<float>(getVoxelRenderEffectiveSubdivisions()));
 }
 
-// Window pixel whose cursor reads @p canvasIso from mouseCanvasIso() minus the
+// Window pixel whose cursor reads @p canvasIso from windowPointCanvasIso() minus the
 // camera offset: that chain run in reverse on the same live terms.
 vec2 canvasIsoToMouseWindowPoints(vec2 canvasIso) {
     const vec2 isoScreen = canvasIso + IRRender::getEffectiveCameraIso() +
@@ -367,17 +374,18 @@ float canvasIsoDepthOfWorldPos(vec3 worldPos) {
 }
 
 vec3 mouseWorldPos3DAtIsoDepth(float canvasIsoDepth) {
+    return windowPointWorldPos3DAtIsoDepth(IRInput::getMousePosition(), canvasIsoDepth);
+}
+
+vec3 windowPointWorldPos3DAtIsoDepth(vec2 windowPoint, float canvasIsoDepth) {
     if (isSpatialViewEnabled())
-        return windowPointsToDisplayedWorldPos3DAtViewDepth(
-            IRInput::getMousePosition(),
-            canvasIsoDepth
-        );
+        return windowPointsToDisplayedWorldPos3DAtViewDepth(windowPoint, canvasIsoDepth);
     // Screen-to-world picking uses the raster-yaw inverse only:
     //   world = R_z(-rasterYaw) · isoPixelToPos3D · screen
     // isoPixelToPos3D recovers the unique 3D point at the requested depth
     // (= rotated.x + rotated.y + rotated.z under rasterYaw);
     // rotateCardinalZInv lifts it back to the world frame.
-    const vec2 canvasIso = mouseCanvasIso() - IRRender::getEffectiveCameraIso();
+    const vec2 canvasIso = windowPointCanvasIso(windowPoint) - IRRender::getEffectiveCameraIso();
     const vec3 rotatedWorld = IRMath::isoPixelToPos3D(
         static_cast<int>(IRMath::floor(canvasIso.x)),
         static_cast<int>(IRMath::floor(canvasIso.y)),
@@ -421,7 +429,7 @@ vec3 mouseWorldPos3DAtIsoDepthExact(float canvasIsoDepth) {
             canvasIsoDepth
         );
     return displayedIsoToWorldPos3D(
-        mouseCanvasIso() - IRRender::getEffectiveCameraIso(),
+        windowPointCanvasIso(IRInput::getMousePosition()) - IRRender::getEffectiveCameraIso(),
         canvasIsoDepth
     );
 }
