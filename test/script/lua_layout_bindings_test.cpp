@@ -103,6 +103,37 @@ TEST_F(LuaLayoutBindings, BuildsComputesSerializesAndRestoresFourLeaves) {
     EXPECT_EQ(value<int>("w2"), 30);
 }
 
+TEST_F(LuaLayoutBindings, ResponsiveSplitSurvivesDragShrinkAndRestore) {
+    run(R"lua(
+        local fraction = { mode = IRLayout.SizeMode.FRACTION, value = 1, minPx = 40 }
+        local fixed = { mode = IRLayout.SizeMode.FIXED_PX, value = 30, minPx = 10, maxPx = 80 }
+        root = IRLayout.makeRow(nil, fraction, "root")
+        left = IRLayout.makeLeaf(root, fixed, IRGui.makePanel(0, 0, 1, 1, "L"), "left")
+        right = IRLayout.makeLeaf(root, fraction, IRGui.makePanel(0, 0, 1, 1, "R"), "right")
+        IRLayout.buildSplitters()
+    )lua");
+    using namespace IRPrefab::Layout;
+    const int root = value<int>("root");
+    const int left = value<int>("left");
+    const int right = value<int>("right");
+    setRoot(root, {0, 0}, {120, 100}, true);
+    compute();
+    beginSplitterDrag(root, 0, {30, 0});
+    updateSplitterDrag({50, 0});
+    endSplitterDrag();
+    compute();
+    EXPECT_EQ(getNode(left).size_.x, 50);
+    ASSERT_TRUE(deserialize(serialize()));
+    setRoot(root, {0, 0}, {70, 100}, true);
+    compute();
+    EXPECT_EQ(getNode(left).size_.x, 70 - kSplitterThickness - 40);
+    EXPECT_EQ(getNode(right).size_.x, 40);
+    setRoot(root, {0, 0}, {180, 100}, true);
+    compute();
+    EXPECT_EQ(getNode(left).size_.x, 50);
+    EXPECT_EQ(getNode(right).size_.x, 180 - kSplitterThickness - 50);
+}
+
 TEST_F(LuaLayoutBindings, RejectsMalformedBuilderCallsBeforeMutation) {
     run(R"lua(
         panel = IRGui.makePanel(0, 0, 10, 10, "PANEL")

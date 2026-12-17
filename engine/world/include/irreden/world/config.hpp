@@ -41,6 +41,20 @@ class WorldConfig {
     )
         : m_lua{luaConfigFile}
         , m_config{} {
+        // Opt-in desktop tools follow the client area. Zero minimums
+        // use the corresponding authored initial window dimension.
+        m_config.addEntry(
+            "desktop_window",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)
+        );
+        m_config.addEntry(
+            "desktop_min_width",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(0)
+        );
+        m_config.addEntry(
+            "desktop_min_height",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(0)
+        );
         m_config.addEntry(
             "init_window_width",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(1920)

@@ -18,7 +18,7 @@ local function dirname(path)
     return path:match("^(.*)/[^/]+$") or "."
 end
 
-local function boundsOversize(bounds)
+local function dimensions(bounds)
     if not bounds then
         return false
     end
@@ -28,9 +28,22 @@ local function boundsOversize(bounds)
     if not minX then
         return false
     end
-    return tonumber(maxX) - tonumber(minX) > 64 or
-        tonumber(maxY) - tonumber(minY) > 64 or
-        tonumber(maxZ) - tonumber(minZ) > 64
+    return tonumber(maxX) - tonumber(minX), tonumber(maxY) - tonumber(minY),
+        tonumber(maxZ) - tonumber(minZ)
+end
+
+local function fitZoom(bounds, rect)
+    local x, y, z = dimensions(bounds)
+    if not x then return 2 end
+    -- Each horizontal trixel spans two pixels. Reserve the projected box
+    -- at any yaw, then choose a zoom the viewport can represent exactly.
+    local span = math.ceil(math.sqrt(2 * (x * x + y * y)))
+    local zoom = 1
+    while zoom < 16 and span * zoom * 2 <= rect.w and
+        (span + 2 * z) * zoom * 2 <= rect.h do
+        zoom = zoom * 2
+    end
+    return zoom
 end
 
 local function add(browser, id)
@@ -49,9 +62,7 @@ end
 
 local function clearPreview(browser)
     local slot = browser.preview
-    for _, id in ipairs(slot.widgets or {}) do
-        IRGui.destroyWidget(id)
-    end
+    WidgetList.clear(slot.widgets)
     if slot.image then
         IRGui.destroyWidget(slot.image)
     end
@@ -59,13 +70,14 @@ local function clearPreview(browser)
         IRGui.destroyWidget(slot.drag)
     end
     if slot.viewport then
+        IRRender.setViewportVisible(slot.viewport, false)
         IRRender.destroyViewport(slot.viewport)
         browser.releasedViewport = slot.viewport
     end
     if slot.entity then
         IREntity.destroyTree(slot.entity)
     end
-    browser.preview = { zoom = 8, yaw = 0, widgets = {} }
+    browser.preview = { yaw = 0, widgets = {} }
 end
 
 local function report(browser, kind, path)
@@ -99,7 +111,7 @@ local function addMetadata(browser, asset)
     for index = 1, math.min(#metadata, L.assets.metadataRows) do
         addPreview(browser, IRGui.makeLabel(
             L.assets.left, L.assets.metadataTop + (index - 1) * L.assets.metadataStep,
-            metadata[index], nil, SMALL))
+            L.fit(metadata[index], L.assets.listWidth), L.muted, SMALL))
     end
 end
 
@@ -109,10 +121,17 @@ local function placeViewport(browser)
     IRRender.setViewportRect(slot.viewport, p.x, p.y, p.w, p.h)
     slot.drag = IRGui.makeHitRegion(p.x, p.y, p.w, p.h, {})
     slot.placed = { x = p.x, y = p.y, w = p.w, h = p.h }
-    for index, zoom in ipairs({ 4, 8, 16 }) do
-        addPreview(browser, IRGui.makeButton(p.x + (index - 1) * 40, p.y + p.h + 3, 36, 14,
-            tostring(zoom) .. "X", function()
-                slot.zoom = zoom
+    local choices = { "Fit", 2, 4, 8, 16 }
+    local step = math.floor((p.w + 2) / #choices)
+    if not slot.manualZoom then
+        slot.zoom = fitZoom(slot.bounds, p)
+        IRRender.setViewportCamera(slot.viewport, slot.zoom, slot.yaw)
+    end
+    for index, choice in ipairs(choices) do
+        addPreview(browser, IRGui.makeButton(p.x + (index - 1) * step, p.y + p.h + 3, step - 2, 24,
+            choice == "Fit" and choice or tostring(choice) .. "X", function()
+                slot.manualZoom = choice ~= "Fit"
+                slot.zoom = slot.manualZoom and choice or fitZoom(slot.bounds, p)
                 IRRender.setViewportCamera(slot.viewport, slot.zoom, slot.yaw)
             end, SMALL))
     end
@@ -121,6 +140,7 @@ end
 local function makeViewport(browser, entity)
     local p = L.assets.preview
     local slot = browser.preview
+    slot.zoom = fitZoom(slot.bounds, p)
     slot.entity = entity
     slot.viewport = IRRender.createViewport({
         x = p.x, y = p.y, width = p.w, height = p.h, zoom = slot.zoom, yaw = slot.yaw,
@@ -141,7 +161,9 @@ local function preview(browser, asset)
             IRTest.report("assetPngOnly", leaked and "false" or "true")
         end
     elseif asset.kind == "voxel_set" then
-        if boundsOversize(asset.fields.bounds) then
+        browser.preview.bounds = asset.fields.bounds
+        local x, y, z = dimensions(asset.fields.bounds)
+        if x and (x > 64 or y > 64 or z > 64) then
             browser.preview.oversize = addPreview(browser,
                 IRGui.makeLabel(p.x, p.y, "TOO LARGE TO PREVIEW", nil, SMALL))
             if IRTest then
@@ -202,8 +224,8 @@ function M.rebuild(browser, keepPreview)
             break
         end
         local y = L.assets.rowTop + (slot - 1) * L.assets.rowStep
-        add(browser, IRGui.makeButton(L.assets.left, y, L.assets.listWidth, 14,
-            basename(asset.path), function() preview(browser, asset) end, SMALL))
+        add(browser, IRGui.makeButton(L.assets.left, y, L.assets.listWidth, 24,
+            L.fit(basename(asset.path), L.assets.listWidth - 8), function() preview(browser, asset) end, SMALL))
     end
     if #assets == 0 then
         add(browser, IRGui.makeLabel(L.assets.left, L.assets.rowTop, "NO ASSETS", nil, SMALL))
@@ -223,10 +245,10 @@ function M.new(app)
         scroll = 0,
         widgets = {},
         chrome = {},
-        preview = { zoom = 8, yaw = 0, widgets = {} },
+        preview = { yaw = 0, widgets = {} },
         sequence = {},
     }
-    browser.panel = IRGui.makePanel(L.assets.x, L.assets.y, L.assets.w, L.assets.h, "ASSETS")
+    browser.panel = IRGui.makePanel(L.assets.x, L.assets.y, L.assets.w, L.assets.h, "Assets")
     M.reflow(browser)
     return browser
 end
@@ -235,20 +257,20 @@ local function buildChrome(browser)
     for index, kind in ipairs(KINDS) do
         local x = L.assets.left + (index - 1) * L.assets.tabStep
         browser.chrome[#browser.chrome + 1] =
-            IRGui.makeButton(x, L.assets.tabY, L.assets.tabWidth, 14, kind.label, function()
+            IRGui.makeButton(x, L.assets.tabY, L.assets.tabWidth, 28, kind.label, function()
             browser.kind = index
             browser.scroll = 0
             M.rebuild(browser)
         end, SMALL)
     end
     browser.chrome[#browser.chrome + 1] = IRGui.makeButton(
-        L.assets.up.x, L.assets.up.y, L.assets.up.w, L.assets.up.h, "UP", function()
+        L.assets.up.x, L.assets.up.y, L.assets.up.w, L.assets.up.h, "Prev", function()
         browser.scroll = math.max(0, browser.scroll - L.assets.rows + 1)
         M.rebuild(browser, true)
     end, SMALL)
     browser.chrome[#browser.chrome + 1] = IRGui.makeButton(
         L.assets.down.x, L.assets.down.y, L.assets.down.w, L.assets.down.h,
-        "DN", function()
+        "Next", function()
             local assets = assetsOfKind(browser)
             browser.scroll = math.min(browser.scroll + L.assets.rows - 1,
                 math.max(0, #assets - L.assets.rows))
@@ -258,7 +280,7 @@ local function buildChrome(browser)
     browser.chrome[#browser.chrome + 1] = browser.countLabel
     browser.chrome[#browser.chrome + 1] = IRGui.makeButton(
         L.assets.ide.x, L.assets.ide.y, L.assets.ide.w, L.assets.ide.h,
-        "IDE", function() M.openSelected(browser) end, SMALL)
+        "Open in IDE", function() M.openSelected(browser) end, SMALL)
 end
 
 function M.reflow(browser)

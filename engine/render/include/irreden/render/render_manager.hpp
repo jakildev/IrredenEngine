@@ -182,6 +182,9 @@ class RenderManager {
     vec3 getSkyColor() const;
 
     void beginFrame();
+    // A higher layer decides whether framebuffer targets follow the window
+    // and owns any prefab resources that must follow the same resize.
+    void beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2));
     void renderFrame();
     void presentFrame();
     // Acquire the depth-aware default pivot focus if this frame starts a

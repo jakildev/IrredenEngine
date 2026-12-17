@@ -1,6 +1,7 @@
 -- lua_widgets config. 1280x720 / gui_scale=1 → 640x720 GUI trixels,
 -- matching the screen-px click coords the GUI-test harness scripts.
 config = {
+    desktop_window = true,
     init_window_width = 1280,
     init_window_height = 720,
     game_resolution_width = 1280,

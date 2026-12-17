@@ -1,4 +1,5 @@
 #include <irreden/ir_profile.hpp>
+#include <irreden/asset/key_value_store.hpp>
 #include <irreden/ir_platform.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
@@ -10,8 +11,10 @@
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/run_profile.hpp>
+#include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_default.hpp>
+#include <irreden/render/window_sized_gui.hpp>
 #include <irreden/profile/profile_report.hpp>
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
@@ -33,6 +36,72 @@
 namespace IREngine {
 
 namespace {
+// Persist logical client dimensions separately from the user's explicit
+// Settings save. Maximizing should preserve the previous restored size.
+struct WindowPlacement {
+    static constexpr const char *kPath = "save_files/desktop_window.irkv";
+    IRMath::ivec2 normal_{};
+    bool maximized_ = false;
+
+    void observe(GLFWwindow *window) {
+        if (glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
+            return;
+        }
+        maximized_ = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) != 0;
+        if (!maximized_) {
+            IRWindow::getWindowSize(normal_);
+        }
+    }
+
+    void install(GLFWwindow *window, WorldConfig &config) {
+        const int widthFloor = config["desktop_min_width"].get_integer();
+        const int heightFloor = config["desktop_min_height"].get_integer();
+        const int minWidth =
+            widthFloor > 0 ? widthFloor : config["init_window_width"].get_integer();
+        const int minHeight =
+            heightFloor > 0 ? heightFloor : config["init_window_height"].get_integer();
+        glfwSetWindowSizeLimits(window, minWidth, minHeight, GLFW_DONT_CARE, GLFW_DONT_CARE);
+        IRWindow::getWindowSize(normal_);
+        const auto saved = IRAsset::loadKeyValueStore(kPath);
+        if (saved.ok()) {
+            int x, y, width, height;
+            glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &width, &height);
+            int left, top, right, bottom;
+            glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
+            const auto extent = [&](const char *key, int minimum, int available) {
+                const double value = saved.value_.getNumber(key, minimum);
+                return value >= minimum && value <= 32768
+                           ? IRMath::min(static_cast<int>(value), IRMath::max(minimum, available))
+                           : minimum;
+            };
+            normal_ = {
+                extent("width", minWidth, width - left - right),
+                extent("height", minHeight, height - top - bottom)
+            };
+            IRWindow::setWindowSize(normal_);
+            glfwSetWindowPos(
+                window,
+                x + (width - normal_.x) / 2,
+                y + top + (height - top - bottom - normal_.y) / 2
+            );
+            if (saved.value_.getBool("maximized", false)) {
+                glfwMaximizeWindow(window);
+            }
+        }
+        observe(window);
+    }
+
+    void save(GLFWwindow *window) {
+        observe(window);
+        IRAsset::KeyValueStore store;
+        store.set("width", static_cast<double>(normal_.x));
+        store.set("height", static_cast<double>(normal_.y));
+        store.set("maximized", maximized_);
+        if (!IRAsset::saveKeyValueStore(kPath, store).ok()) {
+            IRE_LOG_WARN("Could not save desktop window size");
+        }
+    }
+};
 
 class AudioMidiBracket final : public HandOffMidiBracket {
   public:
@@ -492,7 +561,37 @@ struct World::FrameStages {
     }
     void pollEvents() {
         IRRender::device()->prepareInput();
-        world_.m_IRGLFWWindow.pollEvents();
+        auto &window = world_.m_IRGLFWWindow;
+#if defined(_WIN32)
+        // Only dispatch extra frames inside event polling. A programmatic
+        // resize in a system must never recursively run its own pipeline.
+        static thread_local World *pollingWorld = nullptr;
+        const auto gui = IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(
+            IRRender::getCanvas("gui")
+        );
+        const bool live = gui && (*gui)->liveResize_ && !world_.m_captureRunRequested &&
+                          window.getWindowMode() == IRWindow::WindowMode::NORMAL;
+        GLFWwindowsizefun previous = nullptr;
+        if (live) {
+            pollingWorld = &world_;
+            previous =
+                glfwSetWindowSizeCallback(window.getRawWindow(), [](GLFWwindow *, int w, int h) {
+                    if (pollingWorld == nullptr || w <= 0 || h <= 0) {
+                        return;
+                    }
+                    auto *world = std::exchange(pollingWorld, nullptr);
+                    world->render();
+                    pollingWorld = world;
+                });
+        }
+#endif
+        window.pollEvents();
+#if defined(_WIN32)
+        if (live) {
+            glfwSetWindowSizeCallback(window.getRawWindow(), previous);
+            pollingWorld = nullptr;
+        }
+#endif
         world_.m_inputLatency.recordPoll(IRRender::steadyClockSeconds);
         world_.m_renderer.recordPickInputPoll(IRRender::steadyClockSeconds());
     }
@@ -545,6 +644,24 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
     try {
         start();
         const bool failedBeforeFirstFrame = m_runVerdict.failed();
+        WindowPlacement placement;
+        auto *window = m_IRGLFWWindow.getRawWindow();
+        const bool desktop = m_worldConfig["desktop_window"].get_boolean() &&
+                             !failedBeforeFirstFrame && !m_captureRunRequested &&
+                             !IRVideo::isAutoCaptureActive() && exitAfterRenderFrames == 0 &&
+                             m_IRGLFWWindow.getWindowMode() == IRWindow::WindowMode::NORMAL &&
+                             window && !glfwGetWindowMonitor(window);
+        if (desktop) {
+            const auto gui = IRRender::getCanvas("gui");
+            const auto options =
+                IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(gui);
+            if (options) {
+                (*options)->liveResize_ = true;
+            } else {
+                IREntity::setComponent(gui, IRComponents::C_WindowSizedGui{.liveResize_ = true});
+            }
+            placement.install(window, m_worldConfig);
+        }
         if (!failedBeforeFirstFrame && IRVideo::isAutoCaptureActive()) {
             // Deterministic captures advance exactly one UPDATE tick per
             // render pass. Real-time auto-record keeps the wall-clock
@@ -584,6 +701,9 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
             IRPlatform::kIsOpenGL ? "opengl_frame_pacing" : "metal_frame_overlap";
         const bool paceFrames = m_worldConfig[pacingSetting].get_boolean();
         while (!failedBeforeFirstFrame && !m_IRGLFWWindow.shouldClose()) {
+            if (desktop) {
+                placement.observe(window);
+            }
             const auto iterationStart = Clock::now();
             IRRender::device()->prepareCpuFrame(paceFrames);
             m_toolService.tick();
@@ -630,6 +750,10 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
                     m_frameMaxUpdateTicksPerFrame = updateTicksThisFrame;
                 }
             }
+        }
+        // Save only after the creation's close guard accepts shutdown.
+        if (desktop && !m_handOffLeaseLost && !m_runVerdict.failed()) {
+            placement.save(window);
         }
     } catch (...) {
         IRE_LOG_ERROR("Unhandled exception in game loop, running cleanup");
@@ -735,8 +859,27 @@ void World::render() {
         );
     }
     IRRender::device()->setPresentingFrame(frameId);
-    m_renderer.beginFrame();
+    const auto previousSize = m_renderer.getGameResolution();
+    const bool followViewport =
+        IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(IRRender::getCanvas("gui"))
+            .has_value();
+    m_renderer.beginFrame(followViewport, IRPrefab::WindowSizedGui::resizeCanvasDrawLayers);
     m_inputLatency.recordDrawableWait(IRRender::device()->drawableWaitSeconds());
+    if (m_renderer.getGameResolution() != previousSize) {
+        // A safe point for Lua to move or replace widgets, including during
+        // native resize loops where no input or simulation tick intervenes.
+        auto callback = m_lua.lua()["ir"]["render"]["onResize"];
+        if (callback.valid()) {
+            const auto size = IRPrefab::GuiCanvas::size();
+            sol::protected_function resize = callback;
+            auto result = resize(size.x, size.y);
+            if (!result.valid()) {
+                sol::error error = result;
+                m_runVerdict.fail(std::string{"ir.render.onResize: "} + error.what());
+                IRWindow::closeWindow();
+            }
+        }
+    }
     m_renderer.renderFrame();
     IRPrefab::Static::drain();
     m_videoManager.render();

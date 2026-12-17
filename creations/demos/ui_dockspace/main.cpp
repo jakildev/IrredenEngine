@@ -165,7 +165,7 @@ void initEntities() {
     makeLeaf(rootRow, {SizeMode::FIXED_PX, static_cast<float>(kLeftW), 80, 480}, leftPanel, "left");
 
     // Center + right column
-    int centerRightCol = makeColumn(rootRow, {SizeMode::FRACTION, 1.0f}, "center_right_col");
+    int centerRightCol = makeColumn(rootRow, {SizeMode::FRACTION, 1.0f, 246}, "center_right_col");
 
     // Center + right row (top part of the column)
     int topRow = makeRow(
@@ -207,7 +207,7 @@ void initEntities() {
     buildSplitters();
 
     // Set root bounds — the layout compute system reads these each frame.
-    setRoot(rootRow, ivec2(0, 0), canvasSize);
+    setCanvasRoot(rootRow);
 
     // Verify serialize/deserialize round-trip in-memory.
     compute();

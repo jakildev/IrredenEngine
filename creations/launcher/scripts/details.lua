@@ -1,6 +1,6 @@
 -- Center zone: the selected creation. Name, description, tags, docs links,
 -- Open in IDE / Open folder, and one row per target with its built state,
--- last verdict, preset dropdown, Build and Run, plus Package and the latest
+-- last verdict, preset dropdown, Build, Run and Build + Run, plus Package and the latest
 -- archive for a target whose manifest sets `package`. Every widget here is
 -- rebuilt on selection, so the zone holds nothing between selections but its
 -- panel.
@@ -88,9 +88,9 @@ end
 
 local function builtText(target)
     if not target.built then
-        return "NOT BUILT"
+        return "Build on first run"
     end
-    return "BUILT " .. IRLauncher.formatTime(target.mtime)
+    return "Built " .. IRLauncher.formatTime(target.mtime)
 end
 
 -- The newest archive on disk, which may predate the last Package run: the
@@ -106,20 +106,20 @@ end
 local function verdictText(target)
     local run = target.lastRun
     if not run then
-        return "NO RUN RECORDED"
+        return "No runs yet"
     end
     local monthDay, minute = (run.at or ""):match("^%d+%-(%d+%-%d+)T(%d+:%d+)")
-    return "LAST " .. run.verdict .. (monthDay and (" " .. monthDay .. " " .. minute) or "")
+    return "Last " .. run.verdict .. (monthDay and (" " .. monthDay .. " " .. minute) or "")
 end
 
 function M.new(app)
     local details = { widgets = {}, presets = {}, packages = {}, page = 0 }
-    details.panel = IRGui.makePanel(L.details.x, L.details.y, L.details.w, L.details.h, "DETAILS")
+    details.panel = IRGui.makePanel(L.details.x, L.details.y, L.details.w, L.details.h, "Details")
     return details
 end
 
 function M.reflow(app, details)
-    M.show(app, details, app.selected())
+    M.show(app, details, app.selected(), true)
 end
 
 local function add(details, id)
@@ -127,7 +127,11 @@ local function add(details, id)
     return id
 end
 
-function M.clear(details)
+function M.clear(details, keepImage)
+    if details.image and not keepImage then
+        IRGui.destroyWidget(details.image.id)
+        details.image = nil
+    end
     WidgetList.clear(details.widgets)
     details.presets = {}
 end
@@ -136,6 +140,7 @@ local function showTargets(app, details, creation)
     local targets = creation.targets
     local manifestTargets = creation.manifest.targets
     local perPage = L.details.targets
+    details.page = math.min(details.page, math.max(0, math.ceil(#targets / perPage) - 1))
     local first = details.page * perPage + 1
     for slot = 1, perPage do
         local index = first + slot - 1
@@ -145,9 +150,14 @@ local function showTargets(app, details, creation)
         end
         local y = L.details.targetTop + (slot - 1) * L.details.targetStep
         local display = target.display ~= "" and target.display or target.name
-        add(details, IRGui.makeLabel(L.details.left, y, display, nil, SMALL))
-        add(details, IRGui.makeLabel(L.details.left, y + 12, builtText(target), nil, SMALL))
-        add(details, IRGui.makeLabel(L.details.left, y + 24, verdictText(target), nil, SMALL))
+        local left = L.details.left
+        local compact = L.details.compact
+        local width = compact and L.details.w - 20 or L.details.preset.x - left - 4
+        local status = target.built and L.accent or L.warning
+        add(details, IRGui.makeLabel(left, y, L.fit(display, width, L.heading),
+            L.section, L.heading))
+        add(details, IRGui.makeLabel(left, y + 24, L.fit(builtText(target), width), status, SMALL))
+        add(details, IRGui.makeLabel(left, y + 43, L.fit(verdictText(target), width), L.muted, SMALL))
 
         local presets = manifestTargets[index].presets
         local names = {}
@@ -158,29 +168,38 @@ local function showTargets(app, details, creation)
         local selected = app.presetIndex(presetKey, #names)
         local p = L.details.preset
         if #names > 0 then
-            local dropdown = add(details,
-                IRGui.makeDropdown(p.x, y, p.w, p.h, names, selected, p.h, SMALL))
+            local dropdown = add(details, IRGui.makeDropdown(p.x, compact and y + 63 or y,
+                p.w, p.h, names, selected, p.h, SMALL))
             details.presets[#details.presets + 1] = {
                 dropdown = dropdown, key = presetKey, selected = selected,
             }
         end
         local b, r = L.details.build, L.details.run
-        add(details, IRGui.makeButton(b.x, y + b.dy, b.w, b.h, "BUILD", function()
+        add(details, IRGui.makeButton(b.x, y + b.dy, b.w, b.h, "Build", function()
             app.selectTarget(index)
             app.build(creation, target.name)
         end, SMALL))
-        add(details, IRGui.makeButton(r.x, y + r.dy, r.w, r.h, "RUN", function()
+        local combined = L.details.combined
+        add(details, IRGui.makeButton(combined.x, y + combined.dy, combined.w, combined.h,
+            "Build + Run", function()
+                app.selectTarget(index)
+                app.run(index, true)
+            end, SMALL))
+        local runWidth = manifestTargets[index].package and r.w or p.x + p.w - r.x
+        add(details, IRGui.makeButton(r.x, y + r.dy, runWidth, r.h, "Run", function()
             app.selectTarget(index)
             app.run(index)
-        end, SMALL))
+        end, L.title))
         if manifestTargets[index].package then
             local k = L.details.package
-            add(details, IRGui.makeButton(k.x, y + k.dy, k.w, k.h, "PACKAGE", function()
+            add(details, IRGui.makeButton(k.x, y + k.dy, k.w, k.h, "Package", function()
                 app.selectTarget(index)
                 app.package(creation, target.name)
             end, SMALL))
-            add(details, IRGui.makeLabel(L.details.left, y + L.details.packageDy,
-                packageText(target, L.details.cols), nil, SMALL))
+            if y + L.details.packageDy + 16 <= L.details.more.y then
+                add(details, IRGui.makeLabel(L.details.left, y + L.details.packageDy,
+                    packageText(target, L.details.cols), nil, SMALL))
+            end
             details.packages[#details.packages + 1] = target.name .. "=" .. target.packagePath
         end
     end
@@ -188,10 +207,10 @@ local function showTargets(app, details, creation)
         local m = L.details.more
         local pages = math.ceil(#targets / perPage)
         add(details, IRGui.makeLabel(L.details.left, m.y + 4,
-            string.format("TARGETS %d-%d OF %d", first, math.min(first + perPage - 1, #targets),
-                #targets), nil, SMALL))
-        add(details, IRGui.makeButton(m.x, m.y, m.w, m.h, "MORE", function()
+            string.format("%d / %d", details.page + 1, pages), nil, SMALL))
+        add(details, IRGui.makeButton(m.x, m.y, m.w, m.h, "Next", function()
             details.page = (details.page + 1) % pages
+            app.selectTarget(details.page * perPage + 1)
             M.show(app, details, creation)
         end, SMALL))
     end
@@ -204,20 +223,32 @@ local function reportPackages(details)
     end
 end
 
-function M.show(app, details, creation)
-    M.clear(details)
+function M.show(app, details, creation, resizing)
+    -- Keep decoded pixels during a height-only drag. A new selection or
+    -- rescan still refreshes the image even when the path is unchanged.
+    local image, rect = details.image, L.details.thumbnail
+    local keepImage = resizing and image and creation == image.creation and not L.details.compact
+        and image.x == rect.x and image.y == rect.y and image.w == rect.w and image.h == rect.h
+    M.clear(details, keepImage)
     details.packages = {}
     details.placed = { x = L.details.name.x, y = L.details.name.y, w = 0, h = 0 }
     if not creation then
-        add(details, IRGui.makeLabel(L.details.name.x, L.details.name.y, "SELECT A CREATION"))
+        add(details, IRGui.makeLabel(L.details.left, L.details.name.y,
+            L.details.compact and "Choose" or "Choose a creation", nil, L.title))
+        add(details, IRGui.makeLabel(L.details.left, L.details.descriptionTop,
+            L.details.compact and "Select a creation" or
+                "Select an editor, project or demo from the catalog.",
+            L.muted, L.body))
         reportPackages(details)
         return
     end
-    add(details, IRGui.makeLabel(L.details.name.x, L.details.name.y,
-        catalogView.displayName(creation)))
+    local compact = L.details.compact
+    local titleWidth = compact and L.details.w - 20 or L.details.fav.x - L.details.left - 4
+    local title = L.fit(catalogView.displayName(creation), titleWidth, L.title)
+    add(details, IRGui.makeLabel(L.details.left, L.details.name.y, title, nil, L.title))
     local f = L.details.fav
     add(details, IRGui.makeButton(f.x, f.y, f.w, f.h,
-        app.settings.favourites[creation.dir] and "UNFAV" or "FAV",
+        app.settings.favourites[creation.dir] and "Unpin" or "Favourite",
         function() app.toggleFavourite(creation.dir) end, SMALL))
 
     local manifest = creation.manifest
@@ -226,8 +257,16 @@ function M.show(app, details, creation)
     if manifest then
         local thumbnail = L.details.thumbnail
         local thumbnailPath = M.thumbnailFor(creation, IRLauncher.preset(), app.assetBrowser.index)
-        add(details, IRGui.makeImage(thumbnail.x, thumbnail.y, thumbnail.w, thumbnail.h,
-            thumbnailPath))
+        if not compact then
+            cols = L.columns(thumbnail.x - L.details.left - 6)
+            if not details.image then
+                details.image = {
+                    creation = creation,
+                    id = IRGui.makeImage(thumbnail.x, thumbnail.y, thumbnail.w, thumbnail.h, thumbnailPath),
+                    x = thumbnail.x, y = thumbnail.y, w = thumbnail.w, h = thumbnail.h,
+                }
+            end
+        end
         if IRTest then
             IRTest.report("thumbnail", thumbnailPath)
         end
@@ -239,42 +278,46 @@ function M.show(app, details, creation)
     else
         description = "NO CREATION.JSON IN THIS DIRECTORY"
     end
-    local lines = wrap(description, cols, L.details.descriptionLines)
+    local textWidth = manifest and not compact and L.details.thumbnail.x - L.details.left - 6
+        or L.details.w - 20
+    local lines = wrap(description, L.columns(textWidth, L.heading), L.details.descriptionLines)
     for index, line in ipairs(lines) do
         add(details, IRGui.makeLabel(L.details.left,
-            L.details.descriptionTop + (index - 1) * L.details.lineStep, line, nil, SMALL))
+            L.details.descriptionTop + (index - 1) * L.details.lineStep, L.fit(line, textWidth, L.heading), nil, L.heading))
     end
-    if manifest and #manifest.tags > 0 then
+    if manifest and L.details.tagsY and #manifest.tags > 0 then
         add(details, IRGui.makeLabel(L.details.left, L.details.tagsY,
-            clip("TAGS: " .. table.concat(manifest.tags, ", "), cols), nil, SMALL))
+            clip("Tags   " .. table.concat(manifest.tags, ", "), cols), L.section, SMALL))
     end
     local dirText = clip(creation.dir, cols)
     if #app.rootList() > 1 then
-        -- Stops short of the thumbnail beside it.
-        local width = math.floor((L.details.thumbnail.x - L.details.left) / 6)
         local rootDir = creation.root == settingsModule.BASE_ROOT and creation.dir
             or creation.dir:sub(#creation.root + 2)
-        dirText = "ROOT " .. clip(creation.root, math.max(4, width - 5))
-        if width - #dirText > 12 then
-            dirText = dirText .. " " .. clip(rootDir, width - #dirText - 1)
+        dirText = "ROOT " .. clip(creation.root, math.max(4, cols - 5))
+        if cols - #dirText > 12 then
+            dirText = dirText .. " " .. clip(rootDir, cols - #dirText - 1)
         end
     end
-    add(details, IRGui.makeLabel(L.details.left, L.details.dirY, dirText, nil, SMALL))
+    add(details, IRGui.makeLabel(L.details.left, L.details.dirY, dirText, L.muted, SMALL))
     if IRTest then
         IRTest.report("detailsRoot", creation.root)
     end
     local ide, folder = L.details.ide, L.details.folder
-    add(details, IRGui.makeButton(ide.x, ide.y, ide.w, ide.h, "IDE",
+    add(details, IRGui.makeButton(ide.x, ide.y, ide.w, ide.h, compact and "IDE" or "Open in IDE",
         function() app.openInEditor(creation.root, creation.dir) end, SMALL))
-    add(details, IRGui.makeButton(folder.x, folder.y, folder.w, folder.h, "FOLDER",
+    add(details, IRGui.makeButton(folder.x, folder.y, folder.w, folder.h, compact and "Folder" or "Open folder",
         function() app.openFolder(creation.root, creation.dir) end, SMALL))
 
     if manifest then
+        if #manifest.docs == 0 and L.details.docs > 0 then
+            add(details, IRGui.makeLabel(L.details.left, L.details.targetTop - 28,
+                #creation.targets == 0 and "No executable target" or "Launch options", L.muted, L.body))
+        end
         for index = 1, math.min(#manifest.docs, L.details.docs) do
             local doc = manifest.docs[index]
             local y = L.details.docsTop + (index - 1) * L.details.docStep
-            add(details, IRGui.makeButton(L.details.left, y, 280, 16,
-                clip("DOC " .. doc, 44), function() app.openInEditor(creation.root, doc) end,
+            add(details, IRGui.makeButton(L.details.left, y, L.details.w - 20, 24,
+                clip("Docs  " .. doc, L.details.cols - 3), function() app.openInEditor(creation.root, doc) end,
                 SMALL))
         end
         if IRTest then

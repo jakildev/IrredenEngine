@@ -386,11 +386,29 @@ std::uint64_t RenderManager::staleMouseTrixelPickInputTicks() const {
 }
 
 void RenderManager::beginFrame() {
+    beginFrame(false, nullptr);
+}
+
+void RenderManager::beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2)) {
     m_cursorSampleSeconds = steadyClockSeconds();
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_RENDER);
 
     IRWindow::getFramebufferSize(m_viewport);
     IRWindow::getWindowSize(m_windowExtentPoints);
+    if (followViewport && m_viewport != m_gameResolution && m_viewport.x > 0 && m_viewport.y > 0) {
+        auto &target = IREntity::getComponent<C_TrixelCanvasFramebuffer>(m_mainFramebuffer);
+        target.onDestroy();
+        target = C_TrixelCanvasFramebuffer{m_viewport, IRConstants::kSizeExtraPixelBuffer};
+        m_gameResolution = m_viewport;
+        const ivec2 pixels = target.getResolutionPlusBuffer();
+        const ivec2 size = m_guiFullResolution
+                               ? pixels
+                               : ivec2(IRMath::gameResolutionToSize2DIso(pixels)) / m_guiScale;
+        resizeGuiCanvas(IRMath::max(size, ivec2(1)));
+        if (onFramebufferResize != nullptr) {
+            onFramebufferResize(pixels);
+        }
+    }
     updateOutputResolution();
     updateDefaultRotationPivotFocus();
     IRRender::device()->beginFrame();

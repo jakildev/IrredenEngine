@@ -121,6 +121,7 @@
 #include <irreden/render/components/component_viewport_camera.hpp>
 #include <irreden/render/components/component_viewport_subject.hpp>
 #include <irreden/render/components/component_voxel_selection.hpp>
+#include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_widget_action.hpp>
 #include <irreden/render/components/component_widget_focus_request.hpp>
@@ -501,6 +502,9 @@ IR_SAVE_OPT_OUT(IRComponents::C_GlitchSubject)
 // C_GuiCanvasDisplay: OPT-OUT — applied from the creation's world config
 // (`gui_pixelated`) on every run; a snapshot would only shadow that setting.
 IR_SAVE_OPT_OUT(IRComponents::C_GuiCanvasDisplay)
+// C_WindowSizedGui: OPT-OUT — runtime presentation policy applied by each
+// desktop creation during setup, not authored world state.
+IR_SAVE_OPT_OUT(IRComponents::C_WindowSizedGui)
 // C_SettingsRegistry: OPT-OUT — the entries hold `std::function`s closing over
 // creation-owned state, which no snapshot can carry across a process. The
 // registry is rebuilt by the creation's init every run; the *values* the
@@ -711,6 +715,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_FramebufferImageQueue,
     IRComponents::C_GlitchSubject,
     IRComponents::C_GuiCanvasDisplay,
+    IRComponents::C_WindowSizedGui,
     IRComponents::C_SettingsRegistry,
     IRComponents::C_Splitter,
     IRComponents::C_VoxelSelection,

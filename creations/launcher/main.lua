@@ -90,13 +90,13 @@ local fixed = function(value, minPx, maxPx)
 end
 local root = IRLayout.makeRow(nil, fraction(1), "launcher")
 IRLayout.makeLeaf(root, fixed(200, 140, 320), app.tree.panel, "catalog")
-local right = IRLayout.makeColumn(root, fraction(1), "right")
-local top = IRLayout.makeRow(right, fraction(1, 180), "top")
-IRLayout.makeLeaf(top, fraction(1, 180), app.details.panel, "details")
+local right = IRLayout.makeColumn(root, fraction(1, 344), "right")
+local top = IRLayout.makeRow(right, fraction(1, 384), "top")
+IRLayout.makeLeaf(top, fraction(1, 200), app.details.panel, "details")
 IRLayout.makeLeaf(top, fixed(136, 110, 240), app.assetBrowser.panel, "assets")
-IRLayout.makeLeaf(right, fixed(238, 100, 360), app.logView.panel, "log")
+local activity = IRLayout.makeLeaf(right, fixed(176, 112), app.logView.panel, "log")
 IRLayout.buildSplitters()
-IRLayout.setRoot(root, 0, 30, 640, 690)
+IRLayout.setRoot(root, 0, 50, 640, 670)
 if app.settings.layout ~= "" then
     IRLayout.deserialize(app.settings.layout)
 end
@@ -248,10 +248,11 @@ function app.select(dir)
     if creation and not app.confirmRoot(creation.root, "SELECT " .. dir) then
         return
     end
-    if app.selectedDir ~= dir then
+    local match = creation and catalogView.matchingTarget(creation, app.tree.needle)
+    if app.selectedDir ~= dir or match then
         app.selectedDir = dir
-        app.selectedTarget = 1
-        app.details.page = 0
+        app.selectedTarget = match or 1
+        app.details.page = math.floor((app.selectedTarget - 1) / L.details.targets)
     end
     catalogView.rebuild(app, app.tree)
     app.refreshDetails()
@@ -380,7 +381,7 @@ local function currentPresetArgs(creation, index)
     return presets[selected].args
 end
 
-function app.run(index)
+function app.run(index, forceBuild)
     local creation = app.selected()
     if not creation or not creation.manifest or not creation.targets[index] then
         return
@@ -400,10 +401,10 @@ function app.run(index)
     local function queue()
         app.pendingRun = { target = target.name, argv = argv, root = creation.root }
     end
-    if target.built then
+    if target.built and not forceBuild then
         queue()
     else
-        app.log("RUN " .. target.name .. ": not built yet, building first")
+        app.log("RUN " .. target.name .. (forceBuild and ": building first" or ": not built yet, building first"))
         app.build(creation, target.name, queue)
     end
 end
@@ -520,26 +521,47 @@ end
 
 -- Header: title, settings, the supervised-only update button, and the banner
 -- a failed update relaunches with.
-IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
-IRGui.makeLabel(8, 9, "IRREDEN LAUNCHER")
-local hs = L.header.settings
-IRGui.makeButton(hs.x, hs.y, hs.w, hs.h, "SETTINGS", function() app.openSettings() end, SMALL)
-if IRLauncher.requestUpdate then
-    local hu = L.header.update
-    IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, "UPDATE", function()
-        settingsModule.save(app.settings)
-        IRLauncher.requestUpdate()
-    end, SMALL)
+local headerWidgets = {}
+local function fitWindow()
+    local width, height = IRLauncher.fitWindow()
+    if height <= 50 or width <= 0 then return end
+    if width == L.header.w and #headerWidgets > 0 then return end
+    L.header.w = width
+    L.header.settings.x = width - 72
+    L.header.update.x = width - 140
+    L.header.openLog.x = width - 220
+    L.header.pickerBesideBanner.x = width < 548 and 214 or 272
+    L.header.pickerBesideBanner.w = math.min(140, L.header.openLog.x - L.header.pickerBesideBanner.x - 4)
+    WidgetList.clear(headerWidgets)
+    local widgets = headerWidgets
+    widgets[#widgets + 1] = IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
+    widgets[#widgets + 1] = IRGui.makeLabel(10, 11, "Irreden", L.accent, L.title)
+    widgets[#widgets + 1] = IRGui.makeLabel(60, 13, "Launcher", nil, L.heading)
+    if not IRLauncher.updateFailedLog() and width >= 640 then
+        widgets[#widgets + 1] = IRGui.makeLabel(width - 290, 15, "/ Search    B Build    Enter Run", L.muted, L.body)
+    end
+    local hs = L.header.settings
+    widgets[#widgets + 1] = IRGui.makeButton(hs.x, hs.y, hs.w, hs.h, "Settings", function() app.openSettings() end, SMALL)
+    if IRLauncher.requestUpdate then
+        local hu = L.header.update
+        widgets[#widgets + 1] = IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, "Update", function()
+            settingsModule.save(app.settings)
+            IRLauncher.requestUpdate()
+        end, SMALL)
+    end
+    local failedLog = IRLauncher.updateFailedLog()
+    if failedLog then
+        widgets[#widgets + 1] = IRGui.makeLabel(L.header.banner.x, L.header.banner.y, width < 548 and "Update failed" or "Update failed. Previous version", L.warning,
+            SMALL)
+        local ho = L.header.openLog
+        widgets[#widgets + 1] = IRGui.makeButton(ho.x, ho.y, ho.w, ho.h, "UPDATE LOG", function()
+            openTool("editor", nil, failedLog, "OPEN " .. failedLog)
+        end, SMALL)
+    end
+
+    app.refreshPicker()
 end
-local failedLog = IRLauncher.updateFailedLog()
-if failedLog then
-    IRGui.makeLabel(L.header.banner.x, L.header.banner.y, "UPDATE FAILED - PREVIOUS LAUNCHER", nil,
-        SMALL)
-    local ho = L.header.openLog
-    IRGui.makeButton(ho.x, ho.y, ho.w, ho.h, "UPDATE LOG", function()
-        openTool("editor", nil, failedLog, "OPEN " .. failedLog)
-    end, SMALL)
-end
+fitWindow()
 
 -- Keyboard: / focuses the filter, Enter runs the selected target's preset, B
 -- builds it, Escape clears the filter and the selection. A focused text input
@@ -566,10 +588,14 @@ end, nil, nil, "Clear", "Clear the filter and the selection")
 local C_LauncherTick = IRComponent.register("LauncherTick", { n = 0 })
 IREntity.singleton(C_LauncherTick)
 
--- Polls the live tool into the log, reads the widgets the model follows, and
--- redraws the log window. Both systems defer their work out of the tick,
--- because a rescan or a filter change rebuilds widgets.
-local function poll()
+-- Leave unaffected widgets (including focus and pointer state) in place
+-- while a neighboring splitter moves.
+local function changed(r, x, y, w, h)
+    return r.x ~= x or r.y ~= y or r.w ~= w or r.h ~= h
+end
+
+local function reflow()
+    fitWindow()
     local revision = IRLayout.revision()
     if revision ~= app.layoutRevision then
         app.layoutRevision = revision
@@ -578,19 +604,28 @@ local function poll()
         local dx, dy, dw, dh = IRLayout.leafRect(app.details.panel)
         local ax, ay, aw, ah = IRLayout.leafRect(app.assetBrowser.panel)
         local lx, ly, lw, lh = IRLayout.leafRect(app.logView.panel)
+        local treeChanged = changed(L.tree, tx, ty, tw, th)
+        local detailsChanged = changed(L.details, dx, dy, dw, dh)
+        local assetsChanged = changed(L.assets, ax, ay, aw, ah)
+        local logChanged = changed(L.log, lx, ly, lw, lh)
         L.update(
             { x = tx, y = ty, w = tw, h = th },
             { x = dx, y = dy, w = dw, h = dh },
             { x = ax, y = ay, w = aw, h = ah },
             { x = lx, y = ly, w = lw, h = lh })
-        catalogView.reflow(app, app.tree)
-        if app.settings.open then
-            settingsModule.show(app, app.settings)
-        else
-            details.reflow(app, app.details)
+        if treeChanged then catalogView.reflow(app, app.tree) end
+        if detailsChanged then
+            if app.settings.open then
+                settingsModule.show(app, app.settings)
+            else
+                details.reflow(app, app.details)
+            end
         end
-        assetsModule.reflow(app.assetBrowser)
-        logPanel.reflow(app.logView, app)
+        if assetsChanged then assetsModule.reflow(app.assetBrowser) end
+        if logChanged then
+            logPanel.reflow(app.logView, app)
+            logPanel.render(app.logView)
+        end
         if IRTest then
             local last = app.layoutWidths[#app.layoutWidths]
             if last ~= tw then
@@ -619,6 +654,18 @@ local function poll()
         IRTest.report("layoutRestored",
             IRLayout.serialize() == app.settings.layout and "true" or "false")
     end
+end
+
+-- Resize the preview and its controls before either is drawn this frame.
+IRSystem.insertSystemBefore(IRTime.RENDER, IRSystem.registerSystem({
+    name = "LauncherLayout",
+    components = { C_LauncherTick },
+    tick = function()
+        IREntity.deferredCall(reflow)
+    end,
+}), IRSystem.findSystem(IRSystem.SystemName.SYNC_VIEWPORT_SUBJECTS))
+
+local function poll()
     local tool = app.tool
     if tool then
         local lines = tool.handle:poll()
@@ -659,6 +706,8 @@ IRSystem.appendSystem(IRTime.INPUT, IRSystem.registerSystem({
     name = "LauncherHandOff",
     components = { C_LauncherTick },
     tick = function()
+        IRLauncher.dragActivity(activity)
+        IREntity.deferredCall(function() catalogView.scrollInput(app, app.tree) end)
         local pending = app.pendingRun
         if pending and not app.tool then
             app.pendingRun = nil
@@ -676,6 +725,14 @@ if not app.confirmRoot(app.settings.activeRoot, "ROOT") then
 end
 assetsModule.report(app.assetBrowser)
 app.rescan()
+for _, row in ipairs(app.tree.rows) do
+    local creation = row.creation
+    if creation and creation.root == app.settings.activeRoot and creation.manifest and
+        (row.pinned or creation.dir == "creations/editors/voxel_editor") then
+        app.select(creation.dir)
+        break
+    end
+end
 app.refreshPicker()
 if IRLauncher.session() == "asset_preview" or IRLauncher.session() == "dockspace_roundtrip" then
     assetsModule.previewIndex(app.assetBrowser, "voxel_set", 1)

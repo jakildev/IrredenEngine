@@ -12,6 +12,10 @@ namespace IRComponents {
 
 struct C_LayoutState {
     std::vector<IRPrefab::Layout::LayoutNode> nodes_;
+    // Preserve authored constraints across splitter drags and deserialization.
+    std::vector<IRPrefab::Layout::SizeSpec> authoredSizes_;
+    bool fitSplits_ = false;
+    bool followCanvas_ = false;
     int root_ = -1;
     IRMath::ivec2 rootPos_ = {};
     IRMath::ivec2 rootSize_ = {};

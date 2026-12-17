@@ -1,6 +1,9 @@
 -- IRLauncher config. 1280x720 / gui_scale = 1 gives the 640x720 GUI trixels
 -- scripts/launcher_layout.lua lays out and the GUI sessions click against.
 config = {
+    desktop_window = true,
+    desktop_min_width = 1000,
+    desktop_min_height = 640,
     init_window_width = 1280,
     init_window_height = 720,
     game_resolution_width = 1280,
@@ -28,5 +31,7 @@ config = {
     start_recording_on_first_key_press = false,
     profiling_enabled = false,
     gui_scale = 1,
+    gui_font = "builtin",
+    gui_font_size = 16,
     hovered_trixel_visible = false,
 }
