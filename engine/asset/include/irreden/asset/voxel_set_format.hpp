@@ -511,6 +511,40 @@ struct DenseVoxelSetFile {
 /// halves should use `loadVoxelSet` instead.
 Result<DenseVoxelSetFile> loadDenseVoxelSet(const std::string &path);
 
+// ---- Animation frame sets ------------------------------------------------
+
+/// A multi-frame DENSE animation is a set of sibling files named
+/// `<base>_frame_<N>.vxs`, with N contiguous from 0. Frame 0's META carries
+/// the set's metadata. Its `kVoxelFrameCountMetaKey` entry, when present, is
+/// the number of frames in the set; every other META key belongs to the caller.
+inline constexpr std::string_view kVoxelFrameCountMetaKey = "frame_count";
+
+/// `<baseName>_frame_<frame>.vxs`.
+std::string voxelFrameFileName(const std::string &baseName, int frame);
+
+/// @p dir joined with `voxelFrameFileName(baseName, frame)`.
+std::string voxelFramePath(const std::string &dir, const std::string &baseName, int frame);
+
+/// Load the frame set @p anyFramePath belongs to, frames in index order, with
+/// frame 0's META on `value_[0].meta_`.
+///
+/// Membership:
+/// - A path not spelled `<base>_frame_<digits>.vxs`, or one whose frame-0
+///   sibling does not exist, is a one-frame set holding the named file.
+/// - Otherwise frame 0's `frame_count` decides the count. It must be a whole
+///   positive integer, and frames past it are never opened, so a stale file
+///   left behind by a shorter re-save is not part of the set.
+/// - With no `frame_count`, frames are taken contiguously from 0 up to the
+///   first missing file.
+///
+/// The load is all-or-nothing. Every frame's record count must match its
+/// bounds, frame 0 must be non-empty and every later frame's bounds must equal
+/// frame 0's. Returns:
+/// - `InvalidFrameSet` for a malformed `frame_count` or any of those checks
+/// - the failing frame's own code when a frame cannot be loaded, including
+///   `OpenFailed` for a declared frame that is missing
+Result<std::vector<DenseVoxelSet>> loadDenseVoxelFrames(const std::string &anyFramePath);
+
 // ---- Summary read --------------------------------------------------------
 
 /// Header-level view of a `.vxs` file: the fields a catalog or launcher

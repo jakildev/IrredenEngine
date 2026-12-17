@@ -4,7 +4,13 @@
 #include <irreden/math/sdf.hpp>
 
 #include <irreden/ir_profile.hpp>
+#include <irreden/ir_utility.hpp>
 
+#include <algorithm>
+#include <charconv>
+#include <filesystem>
+#include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -935,6 +941,153 @@ Result<DenseVoxelSetFile> loadDenseVoxelSet(const std::string &path) {
         return forwardError<DenseVoxelSetFile>(optStat);
 
     return Result<DenseVoxelSetFile>::success(std::move(out));
+}
+
+namespace {
+
+constexpr std::string_view kFrameMarker = "_frame_";
+constexpr std::string_view kFrameExtension = ".vxs";
+
+struct FrameSetName {
+    std::string dir_;
+    std::string baseName_;
+};
+
+// The directory and base name of a path spelled `<base>_frame_<digits>.vxs`.
+std::optional<FrameSetName> parseFrameSetName(const std::string &path) {
+    const std::filesystem::path given(path);
+    if (given.extension() != kFrameExtension)
+        return std::nullopt;
+    const std::string stem = given.stem().string();
+    const std::size_t markerAt = stem.rfind(kFrameMarker);
+    if (markerAt == std::string::npos)
+        return std::nullopt;
+    const std::string_view index = std::string_view(stem).substr(markerAt + kFrameMarker.size());
+    if (index.empty() ||
+        !std::all_of(index.begin(), index.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return std::nullopt;
+    return FrameSetName{given.parent_path().string(), stem.substr(0, markerAt)};
+}
+
+bool frameFileExists(const std::string &path) {
+    std::error_code error;
+    return std::filesystem::exists(path, error);
+}
+
+std::string frameLabel(std::size_t frame, const std::string &path) {
+    return "frame " + std::to_string(frame) + " ('" + path + "')";
+}
+
+std::string extentLabel(const DenseVoxelSet &dense) {
+    const ivec3 extent = dense.boundsMax_ - dense.boundsMin_;
+    return std::to_string(extent.x) + "x" + std::to_string(extent.y) + "x" +
+           std::to_string(extent.z) + " from [" + std::to_string(dense.boundsMin_.x) + "," +
+           std::to_string(dense.boundsMin_.y) + "," + std::to_string(dense.boundsMin_.z) + "]";
+}
+
+BinaryStatus frameSetError(std::string message) {
+    return BinaryStatus::error(
+        BinaryIOError::InvalidFrameSet,
+        "loadDenseVoxelFrames: " + std::move(message)
+    );
+}
+
+// Load frame `frames.size()` from @p path and append it once it passes the
+// set's integrity checks against frame 0.
+BinaryStatus appendFrame(std::vector<DenseVoxelSet> &frames, const std::string &path) {
+    const std::size_t index = frames.size();
+    auto loaded = loadDenseVoxelSet(path);
+    if (!loaded.ok()) {
+        return BinaryStatus::error(
+            loaded.status_.code_,
+            "loadDenseVoxelFrames: " + frameLabel(index, path) + ": " + loaded.status_.message_
+        );
+    }
+    DenseVoxelSet &dense = loaded.value_.dense_;
+    if (dense.voxels_.size() != dense.voxelCount()) {
+        return frameSetError(
+            frameLabel(index, path) + " holds " + std::to_string(dense.voxels_.size()) +
+            " voxel records for " + std::to_string(dense.voxelCount()) + " slots"
+        );
+    }
+    if (index == 0 && dense.voxelCount() == 0)
+        return frameSetError(frameLabel(index, path) + " has no voxels");
+    if (index > 0 && (dense.boundsMin_ != frames.front().boundsMin_ ||
+                      dense.boundsMax_ != frames.front().boundsMax_)) {
+        return frameSetError(
+            frameLabel(index, path) + " is " + extentLabel(dense) + "; frame 0 is " +
+            extentLabel(frames.front())
+        );
+    }
+    frames.push_back(std::move(dense));
+    return BinaryStatus::success();
+}
+
+// Frame 0's declared `frame_count`, or nullopt when it declares none.
+Result<std::optional<int>>
+readDeclaredFrameCount(const DenseVoxelSet &frame0, const std::string &path) {
+    std::optional<int> declared;
+    for (const MetaEntry &entry : frame0.meta_) {
+        if (entry.key_ != kVoxelFrameCountMetaKey)
+            continue;
+        if (declared) {
+            BinaryStatus status = frameSetError(frameLabel(0, path) + " repeats frame_count");
+            return forwardError<std::optional<int>>(status);
+        }
+        const std::string &text = entry.value_;
+        int count = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), count);
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || count <= 0) {
+            BinaryStatus status = frameSetError(
+                frameLabel(0, path) + " has frame_count '" + text + "', not a positive whole number"
+            );
+            return forwardError<std::optional<int>>(status);
+        }
+        declared = count;
+    }
+    return Result<std::optional<int>>::success(declared);
+}
+
+} // namespace
+
+std::string voxelFrameFileName(const std::string &baseName, int frame) {
+    return baseName + std::string(kFrameMarker) + std::to_string(frame) +
+           std::string(kFrameExtension);
+}
+
+std::string voxelFramePath(const std::string &dir, const std::string &baseName, int frame) {
+    return IRUtility::joinPath(dir, voxelFrameFileName(baseName, frame), "");
+}
+
+Result<std::vector<DenseVoxelSet>> loadDenseVoxelFrames(const std::string &anyFramePath) {
+    using FramesResult = Result<std::vector<DenseVoxelSet>>;
+    const std::optional<FrameSetName> name = parseFrameSetName(anyFramePath);
+    const std::string frame0Path = name ? voxelFramePath(name->dir_, name->baseName_, 0) : "";
+    const bool isSet = name && frameFileExists(frame0Path);
+
+    std::vector<DenseVoxelSet> frames;
+    BinaryStatus status = appendFrame(frames, isSet ? frame0Path : anyFramePath);
+    if (!status.ok())
+        return forwardError<std::vector<DenseVoxelSet>>(status);
+    if (!isSet)
+        return FramesResult::success(std::move(frames));
+
+    auto declared = readDeclaredFrameCount(frames.front(), frame0Path);
+    if (!declared.ok())
+        return forwardError<std::vector<DenseVoxelSet>>(declared);
+
+    // Never reserve the declared count: it comes from the file, and a corrupt
+    // one stops at the first missing frame instead of allocating its slots.
+    const int frameEnd = declared.value_.value_or(std::numeric_limits<int>::max());
+    for (int frame = 1; frame < frameEnd; ++frame) {
+        const std::string path = voxelFramePath(name->dir_, name->baseName_, frame);
+        if (!declared.value_ && !frameFileExists(path))
+            break;
+        status = appendFrame(frames, path);
+        if (!status.ok())
+            return forwardError<std::vector<DenseVoxelSet>>(status);
+    }
+    return FramesResult::success(std::move(frames));
 }
 
 Result<VoxelSetSummary> readVoxelSetSummary(const std::string &path) {

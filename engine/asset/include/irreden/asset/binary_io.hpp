@@ -41,6 +41,8 @@ enum class BinaryIOError {
     UnknownTag,       ///< unrecognized value/record discriminant byte (likely a newer writer)
     MigratorMissing,  ///< a known component's on-disk version has no registered reader/migrator
                       ///< (world snapshot P5)
+    InvalidFrameSet,  ///< an animation frame set is malformed: bad frame count, a frame
+                      ///< whose records or bounds disagree with frame 0, or an empty frame 0
 };
 
 /// Status payload returned by void-typed binary operations.

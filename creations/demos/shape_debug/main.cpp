@@ -446,47 +446,6 @@ constexpr float kVxsMaxFps = static_cast<float>(IRConstants::kFPS);
 // engine ticks rather than wall time. File-scope rather than a tick-local
 // static, per .claude/rules/cpp-systems.md.
 
-// Sibling frame files of a `<base>_frame_<N>.vxs` path, frame-ordered and
-// contiguous from 0. A path without that suffix — or one whose frame 0 sibling
-// is missing — resolves to just itself, so a single-file asset loads exactly as
-// it did before multi-frame support.
-//
-// The `_frame_<N>` shape is the voxel editor's, written by
-// `creations/editors/voxel_editor/scene_io.hpp` `detail::framePath` — this is
-// the only reader of it outside that editor, and the two have to agree. The
-// convention is not lifted into a shared header because there is exactly one
-// writer and one reader; a rename on either side is a two-file edit, which the
-// back-pointers here and at framePath are meant to make findable.
-std::vector<std::string> resolveVxsFramePaths(const std::string &path) {
-    namespace fs = std::filesystem;
-    const fs::path given(path);
-    const std::string stem = given.stem().string(); // drops the ".vxs"
-    const std::string marker = "_frame_";
-    const std::size_t markerAt = stem.rfind(marker);
-    if (markerAt == std::string::npos)
-        return {path};
-    const std::string index = stem.substr(markerAt + marker.size());
-    if (index.empty() || !std::all_of(index.begin(), index.end(), [](unsigned char c) {
-            return std::isdigit(c) != 0;
-        }))
-        return {path};
-
-    const fs::path dir = given.parent_path();
-    const std::string base = stem.substr(0, markerAt);
-    std::vector<std::string> frames;
-    for (int frame = 0;; ++frame) {
-        const fs::path candidate =
-            dir / (base + marker + std::to_string(frame) + given.extension().string());
-        if (!fs::exists(candidate))
-            break;
-        frames.push_back(candidate.string());
-    }
-    // A set that does not start at frame 0 (the caller pointed at frame 3 of a
-    // set whose earlier files are absent) is not an animation this can play, so
-    // fall back to the single file the caller actually named.
-    return frames.empty() ? std::vector<std::string>{path} : frames;
-}
-
 // Advance the loaded animation one step every `kVxsFramesPerStep` ticks. The
 // engine drives a fixed-step UPDATE under --auto-screenshot (isAutoCaptureActive
 // pins one tick per render frame), so a tick-counted cadence steps the same way
@@ -7936,8 +7895,6 @@ void initEntities() {
     // `<base>_frame_<N>.vxs` path brings in every sibling frame; frame 0 seeds
     // the entity and the rest are kept for the playback swap.
     if (!g_state.loadVxsPath_.empty()) {
-        const std::vector<std::string> framePaths = resolveVxsFramePaths(g_state.loadVxsPath_);
-
         // Decode, translate and validate EVERY frame into CPU-owned vectors
         // before any of them reaches a C_VoxelSetNew, then build exactly one
         // set — the one the entity takes ownership of.
@@ -7969,90 +7926,41 @@ void initEntities() {
         };
         const int poolLiveBefore = poolLiveVoxelCount();
 
-        for (const std::string &framePath : framePaths) {
-            auto loaded = IRAsset::loadDenseVoxelSet(framePath);
-            if (!loaded.ok()) {
-                IR_LOG_ERROR("--load-vxs: could not load '{}'", framePath);
-                loadFailed = true;
-                break;
-            }
-            const IRAsset::DenseVoxelSet &dense = loaded.value_.dense_;
-            if (dense.voxels_.size() != dense.voxelCount()) {
-                IR_LOG_ERROR("--load-vxs: voxel count mismatch in '{}'", framePath);
-                loadFailed = true;
-                break;
-            }
-            std::vector<IRComponents::C_Voxel> frameVoxels = IRPrefab::DenseVoxel::toVoxels(dense);
-            if (frames.empty()) {
-                frameBoundsMin = dense.boundsMin_;
-                frameBoundsMax = dense.boundsMax_;
-                // Frame 0's META carries the animation's playback rate.
-                for (const IRAsset::MetaEntry &entry : dense.meta_) {
-                    // A hand-edited or foreign sidecar can carry anything here,
-                    // and a throw would take down a demo run over a playback
-                    // rate — keep the editor's default instead.
-                    if (entry.key_ != "fps")
-                        continue;
-                    const float fps = std::strtof(entry.value_.c_str(), nullptr);
-                    if (fps >= kVxsMinFps && fps <= kVxsMaxFps) {
-                        framesFps = fps;
-                    } else {
-                        IR_LOG_WARN(
-                            "--load-vxs: '{}' has fps '{}' outside [{}, {}]; keeping {} FPS",
-                            framePath,
-                            entry.value_,
-                            kVxsMinFps,
-                            kVxsMaxFps,
-                            framesFps
-                        );
-                    }
-                }
-            } else {
-                // The one pooled set is built from frame 0's bounds and its
-                // records stay indexed by that extent, so a swap is only a copy
-                // when every frame shares frame 0's bounds — an equal count
-                // alone (16×16×16 vs 8×32×16) would copy a later pose in at
-                // the wrong coordinates. A partial animation would play a
-                // stutter nobody asked for, so refuse the whole set rather
-                // than the odd frame.
-                const bool matchesFrame0 = frameVoxels.size() == frames.front().size() &&
-                                           dense.boundsMin_ == frameBoundsMin &&
-                                           dense.boundsMax_ == frameBoundsMax;
-                if (!matchesFrame0) {
-                    const ivec3 extent = dense.boundsMax_ - dense.boundsMin_;
-                    const ivec3 extent0 = frameBoundsMax - frameBoundsMin;
-                    IR_LOG_ERROR(
-                        "--load-vxs: frame '{}' is {} voxels, {}x{}x{} from [{},{},{}]; frame 0 "
-                        "is {} voxels, {}x{}x{} from [{},{},{}] — not an animation",
-                        framePath,
-                        frameVoxels.size(),
-                        extent.x,
-                        extent.y,
-                        extent.z,
-                        dense.boundsMin_.x,
-                        dense.boundsMin_.y,
-                        dense.boundsMin_.z,
-                        frames.front().size(),
-                        extent0.x,
-                        extent0.y,
-                        extent0.z,
-                        frameBoundsMin.x,
-                        frameBoundsMin.y,
-                        frameBoundsMin.z
-                    );
-                    loadFailed = true;
-                    break;
-                }
-            }
-            frames.push_back(std::move(frameVoxels));
-        }
-
-        // `toVoxels` returns empty on a malformed record block; frame 0 empty
-        // would seed nothing and every later frame would then be rejected for
-        // disagreeing with it, so refuse the set outright and say why.
-        if (!loadFailed && (frames.empty() || frames.front().empty())) {
-            IR_LOG_ERROR("--load-vxs: '{}' decoded to zero voxels", g_state.loadVxsPath_);
+        // The asset loader enumerates the frame set and refuses it whole when a
+        // frame's records or bounds disagree with frame 0, so every frame here
+        // decodes to frame 0's extent and the playback swap is a plain copy.
+        auto loaded = IRAsset::loadDenseVoxelFrames(g_state.loadVxsPath_);
+        if (!loaded.ok()) {
+            IR_LOG_ERROR("--load-vxs: {}", loaded.status_.message_);
             loadFailed = true;
+        } else {
+            const IRAsset::DenseVoxelSet &frame0 = loaded.value_.front();
+            frameBoundsMin = frame0.boundsMin_;
+            frameBoundsMax = frame0.boundsMax_;
+            // Frame 0's META carries the animation's playback rate.
+            for (const IRAsset::MetaEntry &entry : frame0.meta_) {
+                // A hand-edited or foreign file can carry anything here, and a
+                // throw would take down a demo run over a playback rate — keep
+                // the editor's default instead.
+                if (entry.key_ != "fps")
+                    continue;
+                const float fps = std::strtof(entry.value_.c_str(), nullptr);
+                if (fps >= kVxsMinFps && fps <= kVxsMaxFps) {
+                    framesFps = fps;
+                } else {
+                    IR_LOG_WARN(
+                        "--load-vxs: '{}' has fps '{}' outside [{}, {}]; keeping {} FPS",
+                        g_state.loadVxsPath_,
+                        entry.value_,
+                        kVxsMinFps,
+                        kVxsMaxFps,
+                        framesFps
+                    );
+                }
+            }
+            frames.reserve(loaded.value_.size());
+            for (const IRAsset::DenseVoxelSet &dense : loaded.value_)
+                frames.push_back(IRPrefab::DenseVoxel::toVoxels(dense));
         }
 
         if (!loadFailed) {

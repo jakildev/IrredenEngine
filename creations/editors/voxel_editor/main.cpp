@@ -5172,7 +5172,8 @@ bool saveDocumentAt(const DocumentLocation &location) {
     std::string error;
     const auto opposite =
         std::filesystem::path(location.directory_) /
-        (location.baseName_ + (g_editor.entitySceneMode_ ? "_frame_0.vxs" : ".prefab.lua"));
+        (g_editor.entitySceneMode_ ? IRAsset::voxelFrameFileName(location.baseName_, 0)
+                                   : location.baseName_ + ".prefab.lua");
     std::error_code pathError;
     if (std::filesystem::exists(opposite, pathError) || pathError) {
         g_editor.document_.failed(
@@ -5323,8 +5324,10 @@ bool openDocumentAt(const DocumentLocation &location) {
         g_editor.document_.failed(error.message());
         return false;
     }
-    const bool single =
-        std::filesystem::exists(directory / (location.baseName_ + "_frame_0.vxs"), error);
+    const bool single = std::filesystem::exists(
+        directory / IRAsset::voxelFrameFileName(location.baseName_, 0),
+        error
+    );
     if (error || composite == single) {
         g_editor.document_.failed(
             composite ? "Ambiguous name: both voxel and composite documents exist."
@@ -5421,7 +5424,8 @@ void beginDocumentSave(bool saveAs) {
     }
     const auto path =
         std::filesystem::path(target.directory_) /
-        (target.baseName_ + (g_editor.entitySceneMode_ ? ".prefab.lua" : "_frame_0.vxs"));
+        (g_editor.entitySceneMode_ ? target.baseName_ + ".prefab.lua"
+                                   : IRAsset::voxelFrameFileName(target.baseName_, 0));
     std::error_code error;
     const bool exists = std::filesystem::exists(path, error);
     if (error) {

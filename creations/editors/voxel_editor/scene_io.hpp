@@ -3,8 +3,8 @@
 
 // Save/load round-trip for the voxel editor scene.
 //
-// Each animation frame is persisted as a separate DENSE-mode .vxs file:
-//   {dir}/{baseName}_frame_{N}.vxs
+// Each animation frame is persisted as a separate DENSE-mode .vxs file, one
+// IRAsset animation frame set (IRAsset::voxelFramePath / loadDenseVoxelFrames).
 //
 // Frame 0's META chunk carries all animation and layer metadata so a single
 // file can seed the entire session without a separate sidecar. The META
@@ -88,20 +88,8 @@ inline std::string validateEditorRig(const IRAsset::Rig &rig) {
 
 namespace detail {
 
-// The animation's on-disk filename shape. `IRShapeDebug --load-vxs` parses it
-// back (resolveVxsFramePaths in creations/demos/shape_debug/main.cpp) to load a
-// whole animation from any one of its frame files, so a change here is a change
-// there.
-inline std::string framePath(const std::string &dir, const std::string &baseName, int frameIdx) {
-    return dir + "/" + baseName + "_frame_" + std::to_string(frameIdx) + ".vxs";
-}
-
 inline IRAsset::VoxelRecord toVoxelRecord(const IRComponents::C_Voxel &v) {
     return IRPrefab::DenseVoxel::toRecord(v);
-}
-
-inline IRComponents::C_Voxel toCVoxel(const IRAsset::VoxelRecord &r) {
-    return IRComponents::C_Voxel{r.color_, r.material_id_, r.flags_, r.bone_id_, r.layer_id_};
 }
 
 // Build the META entries for frame 0 — carries animation + layer metadata.
@@ -115,7 +103,9 @@ inline std::vector<IRAsset::MetaEntry> buildMeta(
     std::vector<IRAsset::MetaEntry> meta;
     meta.push_back(entry("fps", std::to_string(anim.fps_)));
     meta.push_back(entry("loop_mode", anim.loopMode_ == LoopMode::LOOP ? "LOOP" : "PING_PONG"));
-    meta.push_back(entry("frame_count", std::to_string(anim.frameCount())));
+    meta.push_back(
+        entry(std::string(IRAsset::kVoxelFrameCountMetaKey), std::to_string(anim.frameCount()))
+    );
     meta.push_back(entry("active_frame", std::to_string(anim.activeFrame_)));
 
     meta.push_back(entry("sym_enable_x", sym.enableX_ ? "1" : "0"));
@@ -147,7 +137,7 @@ inline std::vector<IRAsset::MetaEntry> buildMeta(
 
 } // namespace detail
 
-// Save the full editor scene to {dir}/{baseName}_frame_{N}.vxs files.
+// Save the full editor scene as an animation frame set, one file per frame.
 // Frame 0 additionally carries animation + layer metadata in its META chunk.
 // Creates the directory if it doesn't exist.
 inline SaveResult saveEditorScene(
@@ -213,8 +203,7 @@ inline SaveResult saveEditorScene(
     // Frame zero publishes last because its metadata declares the complete bundle.
     for (int ordinal = 0; ordinal < frameCount; ++ordinal) {
         const int frameIndex = (ordinal + 1) % frameCount;
-        const std::string filename = baseName + "_frame_" + std::to_string(frameIndex) + ".vxs";
-        const auto path = transaction.stageFile(filename);
+        const auto path = transaction.stageFile(IRAsset::voxelFrameFileName(baseName, frameIndex));
         if (!path)
             return {false, transaction.error()};
         IRAsset::DenseVoxelSet dense;
@@ -234,36 +223,26 @@ inline SaveResult saveEditorScene(
         return {false, transaction.error()};
     for (int frameIndex = 0; frameIndex < frameCount; ++frameIndex)
         transaction.publishOptionalFile(
-            baseName + "_frame_" + std::to_string(frameIndex) + ".vxs.json"
+            IRAsset::voxelFrameFileName(baseName, frameIndex) + ".json"
         );
     if (rig)
         transaction.publishOptionalFile(baseName + ".rig.json");
     return {true, {}};
 }
 
-// Load a scene previously saved by saveEditorScene.
-// Reads frame 0 for animation + layer metadata, then loads all frames.
+// Load a scene previously saved by saveEditorScene. The frame set is loaded
+// and checked whole; frame 0's META then supplies animation + layer metadata.
 inline LoadResult loadEditorScene(const std::string &dir, const std::string &baseName) {
     LoadResult result;
     if (!DocumentLocation{dir, baseName}.valid())
         return {false, "Document directory and name are invalid"};
 
-    const std::string frame0Path = detail::framePath(dir, baseName, 0);
-    auto r0 = IRAsset::loadDenseVoxelSet(frame0Path);
-    if (!r0.ok()) {
-        LoadResult err;
-        err.errorMsg_ = "Could not load frame 0 from '" + frame0Path + "'";
-        return err;
-    }
-
-    const auto &f0 = r0.value_.dense_;
-
-    // Validate frame 0 voxel data.
-    if (f0.voxels_.size() != f0.voxelCount() || f0.voxelCount() == 0) {
-        LoadResult err;
-        err.errorMsg_ = "Frame 0 voxel count mismatch in '" + frame0Path + "'";
-        return err;
-    }
+    auto loaded = IRAsset::loadDenseVoxelFrames(IRAsset::voxelFramePath(dir, baseName, 0));
+    if (!loaded.ok())
+        return {false, "Could not load document frames: " + loaded.status_.message_};
+    const std::vector<IRAsset::DenseVoxelSet> &frames = loaded.value_;
+    const auto &f0 = frames.front();
+    const int frameCount = static_cast<int>(frames.size());
 
     result.gridSize_ = f0.boundsMax_ - f0.boundsMin_;
 
@@ -302,10 +281,8 @@ inline LoadResult loadEditorScene(const std::string &dir, const std::string &bas
         value = parsed != 0;
         return true;
     };
-    int frameCount = 1;
     int layerCount = 0;
     if (!readNumber("fps", result.fps_) || !IRMath::isFinite(result.fps_) || result.fps_ <= 0.0f ||
-        !readNumber("frame_count", frameCount) || frameCount <= 0 ||
         !readNumber("active_frame", result.activeFrame_) || result.activeFrame_ < 0 ||
         result.activeFrame_ >= frameCount || !readBool("sym_enable_x", result.symmetry_.enableX_) ||
         !readBool("sym_enable_y", result.symmetry_.enableY_) ||
@@ -352,35 +329,6 @@ inline LoadResult loadEditorScene(const std::string &dir, const std::string &bas
         (result.nextLayerId_ != 0 && layerIds[result.nextLayerId_]))
         return {false, "Invalid active or next layer id"};
 
-    auto convertVoxels = [&](const IRAsset::DenseVoxelSet &dense,
-                             std::vector<IRComponents::C_Voxel> &out) {
-        out.reserve(dense.voxels_.size());
-        for (const auto &r : dense.voxels_)
-            out.push_back(detail::toCVoxel(r));
-    };
-
-    result.frameSnapshots_.emplace_back();
-    convertVoxels(f0, result.frameSnapshots_.back());
-
-    for (int fi = 1; fi < frameCount; ++fi) {
-        const std::string path = detail::framePath(dir, baseName, fi);
-        auto ri = IRAsset::loadDenseVoxelSet(path);
-        if (!ri.ok()) {
-            LoadResult err;
-            err.errorMsg_ = "Could not load frame " + std::to_string(fi) + " from '" + path + "'";
-            return err;
-        }
-        const auto &fd = ri.value_.dense_;
-        if (fd.voxels_.size() != fd.voxelCount() || fd.boundsMin_ != f0.boundsMin_ ||
-            fd.boundsMax_ != f0.boundsMax_) {
-            LoadResult err;
-            err.errorMsg_ = "Frame " + std::to_string(fi) + " voxel count mismatch";
-            return err;
-        }
-        result.frameSnapshots_.emplace_back();
-        convertVoxels(fd, result.frameSnapshots_.back());
-    }
-
     bool hasRig = false;
     if (!readBool("has_rig", hasRig))
         return {false, "Invalid has_rig metadata"};
@@ -393,6 +341,9 @@ inline LoadResult loadEditorScene(const std::string &dir, const std::string &bas
             return {false, error};
         result.rig_ = std::move(loadedRig.value_);
     }
+    result.frameSnapshots_.reserve(frames.size());
+    for (const auto &frame : frames)
+        result.frameSnapshots_.push_back(IRPrefab::DenseVoxel::toVoxels(frame));
     result.ok_ = true;
     return result;
 }
