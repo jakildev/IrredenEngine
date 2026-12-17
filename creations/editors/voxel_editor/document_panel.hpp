@@ -2,6 +2,7 @@
 #define DOCUMENT_PANEL_H
 
 #include "editor_widget_geometry.hpp"
+#include "editor_typography.hpp"
 #include "document_lifecycle.hpp"
 
 #include <irreden/render/text_metrics.hpp>
@@ -32,28 +33,42 @@ enum class DocumentPanelAction {
 
 class DocumentPanel {
   public:
-    void create(const DocumentLocation &initial) {
+    void create(const DocumentLocation &initial, IRComponents::WidgetFont panelTitleFont = {}) {
         using namespace IRPrefab::Widget;
-        m_widgets.push_back(makePanel(kDocumentPanelPos, kDocumentPanelSize, ""));
-        m_widgets.push_back(makeLabel({10, 12}, "NAME", {}, IRRender::TextSize::SMALL));
+        m_widgets.push_back(
+            makeEditorPanel(kDocumentPanelPos, kDocumentPanelSize, "", panelTitleFont)
+        );
+        m_widgets.push_back(
+            makeLabel({10, 9}, "Name", defaultTheme().borderFocused_, IRRender::TextSize::SMALL)
+        );
         m_name = makeTextInput({60, 6}, {180, 18}, initial.baseName_, 96);
         m_widgets.push_back(m_name);
-        const std::array<std::string, 4> labels{"SAVE", "SAVE AS", "OPEN", "NEW"};
+        const std::array<std::string, 4> labels{"Save", "Save as", "Open", "New"};
         for (std::size_t index = 0; index < labels.size(); ++index) {
             m_commands[index] = makeButton(
                 {248 + static_cast<int>(index) * 80, 6},
                 {76, 18},
                 labels[index],
-                IRRender::TextSize::SMALL
+                IRRender::TextSize::SMALL,
+                {defaultTheme().font_, 16}
             );
             m_widgets.push_back(m_commands[index]);
         }
-        m_widgets.push_back(makeLabel({574, 12}, "FOLDER", {}, IRRender::TextSize::SMALL));
+        m_widgets.push_back(
+            makeLabel({574, 9}, "Folder", defaultTheme().borderFocused_, IRRender::TextSize::SMALL)
+        );
         m_directory = makeTextInput({630, 6}, {540, 18}, initial.directory_, 1024);
         m_widgets.push_back(m_directory);
         m_status = makeLabel({474, 88}, "", {}, IRRender::TextSize::SMALL);
         m_widgets.push_back(m_status);
-        m_modal = makePanel(kDocumentModalPos, kDocumentModalSize, "DOCUMENT");
+        m_modal = makeEditorPanel(
+            kDocumentModalPos,
+            kDocumentModalSize,
+            "DOCUMENT",
+            panelTitleFont,
+            true,
+            0
+        );
         m_widgets.push_back(m_modal);
         setVisible(m_modal, false);
         m_prompt = makeLabel({224, 202}, "", {}, IRRender::TextSize::SMALL);

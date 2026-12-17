@@ -21,12 +21,12 @@ struct SculptToolbarButton {
 
 // Array indices are stable gesture IDs used by editor sessions.
 inline constexpr std::array<SculptToolbarButton, 12> kSculptButtons{{
-    {"BRUSH", "Brush: drag across the floor or a face to add voxels.", 4, 55, SculptTool::BRUSH, 1},
-    {"ERASE", "Erase: drag over voxels to remove them.", 62, 55, SculptTool::BRUSH, 2},
-    {"RECOLOR",
+    {"Brush", "Brush: drag across the floor or a face to add voxels.", 4, 72, SculptTool::BRUSH, 1},
+    {"Erase", "Erase: drag over voxels to remove them.", 80, 72, SculptTool::BRUSH, 2},
+    {"Recolor",
      "Recolor: drag over occupied voxels with the active color.",
-     120,
-     55,
+     156,
+     88,
      SculptTool::PAINT,
      3},
     {"FILL BOX IN CURRENT PART",
@@ -34,48 +34,48 @@ inline constexpr std::array<SculptToolbarButton, 12> kSculptButtons{{
      662,
      200,
      SculptTool::BOX},
-    {"LINE",
+    {"Line",
      "Line: drag between two cells. Shift+drag up/down to draw vertically.",
-     383,
-     45,
+     540,
+     64,
      SculptTool::LINE,
      7},
-    {"NEW PART",
+    {"New part",
      "New Part: create an empty part using the New Grid Size dimensions.",
-     431,
-     59,
+     1184,
+     84,
      std::nullopt},
-    {"UNDO", "Undo the last edit.", 493, 45, std::nullopt},
-    {"REDO", "Redo the last undone edit.", 541, 45, std::nullopt},
-    {"GRID", "Show or hide the construction grid.", 589, 48, std::nullopt},
-    {"BUCKET",
+    {"Undo", "Undo the last edit.", 1272, 60, std::nullopt},
+    {"Redo", "Redo the last undone edit.", 1336, 60, std::nullopt},
+    {"Grid", "Show or hide the construction grid.", 1400, 60, std::nullopt},
+    {"Bucket",
      "Bucket: click inside a closed outline to fill it on one plane.",
-     178,
-     55,
+     248,
+     80,
      SculptTool::BUCKET,
      4},
-    {"COLOR PICKER",
+    {"Color picker",
      "Color Picker: sample a visible voxel, then recolor with its RGB.",
-     236,
-     85,
+     332,
+     120,
      SculptTool::PICKER,
      5},
-    {"SHAPES",
+    {"Shapes",
      "Shapes: draw a part or erase a shape from the selected part. V switches Draw/Erase.",
-     324,
-     56,
+     456,
+     80,
      std::nullopt,
      6},
 }};
-constexpr IRMath::ivec2 kSculptToolbarPos{4, 60};
-constexpr IRMath::ivec2 kSculptToolbarSize{633, 18};
+constexpr IRMath::ivec2 kSculptToolbarPos{4, 58};
+constexpr IRMath::ivec2 kSculptToolbarSize{1456, 24};
 constexpr IRMath::ivec2 kBoxFillButtonPos{662, 456};
 constexpr IRMath::ivec2 sculptButtonPos(int index) {
     return index == 3 ? kBoxFillButtonPos
                       : IRMath::ivec2(kSculptButtons[index].left_, kSculptToolbarPos.y);
 }
 constexpr IRMath::ivec2 sculptButtonSize(int index) {
-    return {kSculptButtons[index].width_, 18};
+    return {kSculptButtons[index].width_, index == 3 ? 18 : kSculptToolbarSize.y};
 }
 constexpr IRMath::vec2 sculptButtonCenter(int index) {
     return IRMath::vec2(sculptButtonPos(index)) + IRMath::vec2(sculptButtonSize(index)) * 0.5f;

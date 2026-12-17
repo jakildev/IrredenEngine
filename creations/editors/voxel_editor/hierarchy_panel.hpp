@@ -2,6 +2,7 @@
 #define IR_VOXEL_EDITOR_HIERARCHY_PANEL_H
 
 #include "editor_widget_geometry.hpp"
+#include "editor_typography.hpp"
 #include "entity_scene.hpp"
 
 #include <irreden/render/text_metrics.hpp>
@@ -16,7 +17,7 @@ namespace IRVoxelEditor {
 
 constexpr IRMath::ivec2 kHierarchyPanelPos{1050, 234};
 constexpr IRMath::ivec2 kHierarchyPanelSize{120, 82};
-constexpr IRMath::ivec2 kHierarchyParentPos{kHierarchyPanelPos.x + 4, kHierarchyPanelPos.y + 30};
+constexpr IRMath::ivec2 kHierarchyParentPos{kHierarchyPanelPos.x + 4, kHierarchyPanelPos.y + 32};
 constexpr IRMath::ivec2 kHierarchyParentSize{112, 16};
 constexpr IRMath::ivec2 kHierarchyAttachPos{kHierarchyPanelPos.x + 4, kHierarchyPanelPos.y + 49};
 constexpr IRMath::ivec2 kHierarchyAttachSize{112, 14};
@@ -45,8 +46,15 @@ applyReparentEdit(EntityScene &scene, const ReparentEdit &edit, bool redo) {
 
 class HierarchyPanel {
   public:
-    void create() {
-        m_panel = IRPrefab::Widget::makePanel(kHierarchyPanelPos, kHierarchyPanelSize, "PARENT");
+    void create(IRComponents::WidgetFont panelTitleFont = {}) {
+        m_panel = makeEditorPanel(
+            kHierarchyPanelPos,
+            kHierarchyPanelSize,
+            "Parent",
+            panelTitleFont,
+            true,
+            0
+        );
         m_partLabel = IRPrefab::Widget::makeLabel(
             kHierarchyPanelPos + IRMath::ivec2(4, 19),
             "SELECT A PART",
@@ -64,7 +72,7 @@ class HierarchyPanel {
         m_attachButton = IRPrefab::Widget::makeButton(
             kHierarchyAttachPos,
             kHierarchyAttachSize,
-            "ATTACH (KEEP POSE)",
+            "Attach (keep pose)",
             IRRender::TextSize::SMALL
         );
         m_statusLabel = IRPrefab::Widget::makeLabel(

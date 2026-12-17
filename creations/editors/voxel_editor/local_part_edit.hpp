@@ -8,8 +8,8 @@
 
 namespace IRVoxelEditor {
 
-constexpr IRMath::ivec2 kLocalEditButtonPos{650, 60};
-constexpr IRMath::ivec2 kLocalEditButtonSize{100, 18};
+constexpr IRMath::ivec2 kLocalEditButtonPos{650, 58};
+constexpr IRMath::ivec2 kLocalEditButtonSize{100, 24};
 
 struct EditorStageView {
     IRMath::vec2 cameraIso_{};

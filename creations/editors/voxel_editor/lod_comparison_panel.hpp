@@ -2,6 +2,7 @@
 #define IR_VOXEL_EDITOR_LOD_COMPARISON_PANEL_H
 
 #include "lod_preview.hpp"
+#include "editor_typography.hpp"
 #include <irreden/render/widgets.hpp>
 
 namespace IRVoxelEditor {
@@ -12,7 +13,11 @@ enum class LodComparisonAction { NONE, REFRESH, DERIVE, DONE };
 // Tile extents never fit a tier's occupied bounds; clipping is labelled.
 class LodComparisonPanel {
   public:
-    bool create(IRMath::ivec2 origin, IRMath::ivec2 tileSize = {128, 96}) {
+    bool create(
+        IRMath::ivec2 origin,
+        IRMath::ivec2 tileSize = {128, 96},
+        IRComponents::WidgetFont panelTitleFont = {}
+    ) {
         if (!m_widgets.empty() || tileSize.x < 128 || tileSize.y < 48 || tileSize.x > 256 ||
             tileSize.y > 192)
             return false;
@@ -20,9 +25,14 @@ class LodComparisonPanel {
         m_tileSize = tileSize;
         const int width = (tileSize.x + 8) * 5 + 8;
         const int height = tileSize.y * 3 + 178;
-        m_widgets.push_back(
-            makePanel(origin, {width, height}, "LOD COMPARISON / COMMON WORLD FRAME")
-        );
+        m_widgets.push_back(makeEditorPanel(
+            origin,
+            {width, height},
+            "LOD COMPARISON / COMMON WORLD FRAME",
+            panelTitleFont,
+            true,
+            0
+        ));
         constexpr std::array labels{"REFRESH", "COPY TO TIER", "DONE"};
         for (std::size_t i = 0; i < m_buttons.size(); ++i) {
             m_buttons[i] = makeButton(

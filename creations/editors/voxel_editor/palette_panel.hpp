@@ -2,6 +2,7 @@
 #define PALETTE_PANEL_H
 
 #include "editor_widget_geometry.hpp"
+#include "editor_typography.hpp"
 #include "palette_model.hpp"
 
 #include <irreden/render/text_metrics.hpp>
@@ -15,7 +16,11 @@ namespace IRVoxelEditor {
 
 class PalettePanel {
   public:
-    void create(IRMath::ivec2 position = kPalettePanelPos, IRMath::ivec2 size = kPalettePanelSize) {
+    void create(
+        IRMath::ivec2 position = kPalettePanelPos,
+        IRMath::ivec2 size = kPalettePanelSize,
+        IRComponents::WidgetFont panelTitleFont = {}
+    ) {
         using namespace IRPrefab::Widget;
         IR_ASSERT(
             size.x >= 204 && size.y >= 440,
@@ -23,7 +28,7 @@ class PalettePanel {
         );
         m_position = position;
         m_size = size;
-        m_panel = makePanel(position, size, "PALETTE");
+        m_panel = makeEditorPanel(position, size, "Palette", panelTitleFont);
         IREntity::setComponent(m_panel, IRComponents::C_HitBox2DGui{size});
         m_widgets.push_back(m_panel);
         m_selected = label({12, 22}, "");
@@ -43,15 +48,15 @@ class PalettePanel {
             );
             m_widgets.push_back(m_swatches[index]);
         }
-        m_previous = button({12, 236}, {36, 18}, "PREV");
-        m_pageLabel = label({64, 240}, "1 / 1");
-        m_next = button({156, 236}, {36, 18}, "NEXT");
-        label({12, 262}, "HEX (#RRGGBB)");
+        m_previous = button({12, 236}, {36, 18}, "Prev");
+        m_pageLabel = label({64, 237}, "1 / 1");
+        m_next = button({156, 236}, {36, 18}, "Next");
+        label({12, 262}, "Hex (#RRGGBB)");
         m_hex = makeTextInput(position + IRMath::ivec2(12, 278), {180, 18}, "", 7);
         m_widgets.push_back(m_hex);
-        m_edit = button({12, 302}, {84, 18}, "EDIT");
-        m_add = button({108, 302}, {84, 18}, "ADD");
-        label({12, 326}, "GIMP PALETTE FILE");
+        m_edit = button({12, 302}, {84, 18}, "Edit");
+        m_add = button({108, 302}, {84, 18}, "Add");
+        label({12, 326}, "Palette file (.gpl)");
         m_file = makeTextInput(
             position + IRMath::ivec2(12, 342),
             {180, 18},
@@ -59,9 +64,9 @@ class PalettePanel {
             1024
         );
         m_widgets.push_back(m_file);
-        m_load = button({12, 366}, {84, 18}, "LOAD");
-        m_save = button({108, 366}, {84, 18}, "SAVE");
-        m_defaults = button({12, 390}, {180, 18}, "RESTORE DEFAULTS");
+        m_load = button({12, 366}, {84, 18}, "Load");
+        m_save = button({108, 366}, {84, 18}, "Save");
+        m_defaults = button({12, 390}, {180, 18}, "Restore defaults");
         m_statusLabel = label({12, 416}, "16 default colors");
     }
 
@@ -215,8 +220,13 @@ class PalettePanel {
 
   private:
     IREntity::EntityId label(IRMath::ivec2 offset, const std::string &text) {
-        const auto widget =
-            IRPrefab::Widget::makeLabel(m_position + offset, text, {}, IRRender::TextSize::SMALL);
+        const auto widget = IRPrefab::Widget::makeLabel(
+            m_position + offset,
+            text,
+            IRMath::Color{173, 203, 230, 255},
+            IRRender::TextSize::SMALL,
+            {IRPrefab::Widget::defaultTheme().font_, 16}
+        );
         m_widgets.push_back(widget);
         return widget;
     }
@@ -226,7 +236,8 @@ class PalettePanel {
             m_position + offset,
             size,
             text,
-            IRRender::TextSize::SMALL
+            IRRender::TextSize::SMALL,
+            {IRPrefab::Widget::defaultTheme().font_, 16}
         );
         m_widgets.push_back(widget);
         return widget;
@@ -234,10 +245,13 @@ class PalettePanel {
 
     std::string clipped(std::string text) const {
         const float width = static_cast<float>(m_size.x - 24);
-        if (IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x <= width)
+        IRPrefab::Text::TextSpec spec;
+        spec.font_ = IRPrefab::Widget::defaultTheme().font_;
+        spec.sizePx_ = 16;
+        const auto resolved = IRPrefab::Text::resolve(spec);
+        if (IRPrefab::Text::measure(text, resolved).size_.x <= width)
             return text;
-        while (!text.empty() &&
-               IRPrefab::Text::measure(text + "...", {IRRender::TextSize::SMALL}).size_.x > width)
+        while (!text.empty() && IRPrefab::Text::measure(text + "...", resolved).size_.x > width)
             text.pop_back();
         return text + "...";
     }
