@@ -16,8 +16,6 @@ set(header_using_directive_baseline
     "engine/prefabs/irreden/demo/entities/entity_example.hpp=1"
     "engine/prefabs/irreden/input/components/component_hitbox_2d.hpp=1"
     "engine/prefabs/irreden/input/components/component_hitbox_2d_gui.hpp=1"
-    "engine/prefabs/irreden/input/components/component_keyboard_key_status.hpp=1"
-    "engine/prefabs/irreden/input/entities/entity_key_mouse_button.hpp=2"
     "engine/prefabs/irreden/input/systems/system_hitbox_mouse_test.hpp=2"
     "engine/prefabs/irreden/input/systems/system_hitbox_mouse_test_gui.hpp=2"
     "engine/prefabs/irreden/input/systems/system_input_key_mouse.hpp=3"
