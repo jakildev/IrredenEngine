@@ -14,6 +14,7 @@
 #include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_default.hpp>
+#include <irreden/render/window_sized_gui.hpp>
 #include <irreden/profile/profile_report.hpp>
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
@@ -860,7 +861,10 @@ void World::render() {
     IRRender::device()->setPresentingFrame(frameId);
     m_inputLatency.recordDrawableWait(IRRender::device()->drawableWaitSeconds());
     const auto previousSize = m_renderer.getGameResolution();
-    m_renderer.beginFrame();
+    const bool followViewport =
+        IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(IRRender::getCanvas("gui"))
+            .has_value();
+    m_renderer.beginFrame(followViewport, IRPrefab::WindowSizedGui::resizeCanvasDrawLayers);
     if (m_renderer.getGameResolution() != previousSize) {
         // A safe point for Lua to move or replace widgets, including during
         // native resize loops where no input or simulation tick intervenes.

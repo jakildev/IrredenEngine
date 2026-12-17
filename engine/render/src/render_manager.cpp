@@ -14,8 +14,6 @@
 #include <irreden/render/components/component_texture_scroll.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
-#include <irreden/render/components/component_window_sized_gui.hpp>
-#include <irreden/render/components/component_canvas_draw_layer.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 #include <irreden/input/systems/system_input_key_mouse.hpp>
@@ -419,13 +417,16 @@ std::uint64_t RenderManager::staleMouseTrixelPickInputTicks() const {
 }
 
 void RenderManager::beginFrame() {
+    beginFrame(false, nullptr);
+}
+
+void RenderManager::beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2)) {
     m_cursorSampleSeconds = steadyClockSeconds();
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_RENDER);
 
     IRWindow::getFramebufferSize(m_viewport);
     IRWindow::getWindowSize(m_windowExtentPoints);
-    if (m_viewport != m_gameResolution && m_viewport.x > 0 && m_viewport.y > 0 &&
-        IREntity::getComponentOptional<C_WindowSizedGui>(m_guiCanvas)) {
+    if (followViewport && m_viewport != m_gameResolution && m_viewport.x > 0 && m_viewport.y > 0) {
         auto &target = IREntity::getComponent<C_TrixelCanvasFramebuffer>(m_mainFramebuffer);
         target.onDestroy();
         target = C_TrixelCanvasFramebuffer{m_viewport, IRConstants::kSizeExtraPixelBuffer};
@@ -435,21 +436,8 @@ void RenderManager::beginFrame() {
                                ? pixels
                                : ivec2(IRMath::gameResolutionToSize2DIso(pixels)) / m_guiScale;
         resizeGuiCanvas(IRMath::max(size, ivec2(1)));
-        // Screen-aligned drawing layers use the entire framebuffer. Leave
-        // authored voxel pools and independent preview canvases untouched.
-        const ivec2 layerSize = IRMath::gameResolutionToSize2DIso(pixels);
-        for (const auto &[name, canvas] : m_canvasMap) {
-            if (!IREntity::getComponentOptional<C_CanvasDrawLayer>(canvas)) {
-                continue;
-            }
-            auto &dimensions = IREntity::getComponent<C_SizeTriangles>(canvas).size_;
-            if (dimensions != layerSize) {
-                auto &textures = IREntity::getComponent<C_TriangleCanvasTextures>(canvas);
-                textures.onDestroy();
-                textures = C_TriangleCanvasTextures{layerSize};
-                textures.renderedSampleLayout_ = TrixelSampleLayout::LOCAL_TRIANGLES;
-                dimensions = layerSize;
-            }
+        if (onFramebufferResize != nullptr) {
+            onFramebufferResize(pixels);
         }
     }
     updateOutputResolution();

@@ -117,9 +117,9 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
     // (see drawPerAxisScatter). At a
     // cardinal these are released, this is null, and the single-canvas gather runs.
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
+    IREntity::EntityId hiddenWorldCanvas_ = IREntity::kNullEntity;
     // The GUI canvas while GUI_CANVAS_TO_SCREEN composites it at screen
     // resolution; kNullEntity when it composites here, into the framebuffer.
-    IREntity::EntityId hiddenWorldCanvas_ = IREntity::kNullEntity;
     IREntity::EntityId guiCanvasOnScreen_ = IREntity::kNullEntity;
     C_PerAxisTrixelCanvases *perAxisCanvases_ = nullptr;
 
