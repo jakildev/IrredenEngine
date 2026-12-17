@@ -18,6 +18,12 @@ local text = {
     [dir .. "/launcher.assets"] = "# selected links\nassets/yes.vxs\n../outside.png\n",
 }
 IRLauncher = {
+    OptionType = {FLAG=0, INT=1, FLOAT=2, STRING=3, OPTIONAL_INT=4, FLOAT_LIST=5, ENUM=6},
+    engineOptions = {
+        {name="--window-mode", type=6, choices={"normal", "background", "hidden"}},
+        {name="--auto-screenshot", type=4, bare=17}, {name="--config-preset", type=3},
+        {name="--auto-profile", type=4, bare=300}, {name="--engine-extra", type=0},
+    },
     projectFiles = function()
         return {dir.."/one/CMakeLists.txt", dir.."/one/main.cpp", dir.."/two/CMakeLists.txt",
             dir.."/two/main.cpp", dir.."/settings.lua", dir.."/README.md", dir.."/scripts/start.lua"}
@@ -51,4 +57,55 @@ m["--window-mode"].value = "background"
 assert(args() == "--custom|demo|--mode|day|--point|-1|2|--title|Two words|--window-mode|background")
 m["--point"].value = "9"
 assert(not Options.argv(model, "normal"))
-print("PASS project ownership, file groups, target discovery and typed argv")
+local function file(path, content)
+    path = dir .. "/" .. path
+    p.files[#p.files+1] = {path=path, name=path, kind=Project.kind(path)}
+    text[path] = content
+end
+file("one/configs/wide.lua", "-- sample\nconfig = { width = 1000 }")
+file("one/configs/block.prefab.lua", "prefab = {}")
+file("one/configs/helper.lua", "-- config = {}")
+file("two/configs/night.lua", "config = {}")
+file("one/scripts/presets/tiny.lua", "config = {}")
+file("one/main.lua", 'local modes = IREnum.register("SceneState", {"FOREST", "TOWN"})')
+local suggestions = Project.suggestions(p, "IRFirst", dir)
+assert(table.concat(suggestions["--config-preset"], "|") == "configs/wide.lua|scripts/presets/tiny.lua")
+assert(suggestions["--load-prefab"][1] == "configs/block.prefab.lua")
+assert(suggestions["--scene"][2] == "TOWN")
+local declarations = [[
+    args.string("--scene", "Select scene", "");
+    args.optionalInt("--auto-profile", "Custom count", 50);
+]]
+local presets = {{args={"--config-preset", "configs/wide.lua"}}, {args={"--config-preset", "extra.lua"}}}
+model = Options.new(declarations, {"--auto-screenshot", "--scene", "TOWN"}, suggestions, presets)
+m = model.byName
+assert(m["--engine-extra"].kind == "flag" and #model.global == 4)
+assert(m["--auto-profile"].bare == 50 and m["--scene"].selected == 3)
+local shot, config = m["--auto-screenshot"], m["--config-preset"]
+assert(shot.items[shot.selected] == "Default (17 frames)")
+assert(#config.items == 5 and config.values[4] == "extra.lua")
+assert(args() == "--auto-screenshot|--scene|TOWN|--window-mode|normal")
+Options.select(shot, 1)
+Options.select(config, 2)
+assert(args() == "--scene|TOWN|--config-preset|configs/wide.lua|--window-mode|normal")
+Options.select(shot, 3)
+assert(shot.value == "1" and args():find("--auto-screenshot|1", 1, true))
+assert(Options.select(shot, shot.customIndex))
+shot.value = "oops"
+assert(not Options.argv(model, "normal"))
+shot.value = "37"
+assert(args():find("--auto-screenshot|37", 1, true))
+assert(Options.select(shot, 2))
+assert(Options.select(shot, shot.customIndex) and shot.value == "37")
+assert(Options.select(config, config.customIndex))
+config.value = "folder with spaces/test.lua"
+assert(args():find("--config-preset|folder with spaces/test.lua", 1, true))
+local inline = {"--config-preset=outside.lua", "--auto-screenshot=40"}
+model = Options.new("", inline, {}, {{args=inline}})
+local cfg = model.byName["--config-preset"]
+assert(cfg.value == "outside.lua" and cfg.selected == 2)
+assert(args() == "--config-preset=outside.lua|--auto-screenshot=40|--window-mode|normal")
+Options.select(cfg, 1)
+Options.select(model.byName["--auto-screenshot"], 2)
+assert(args() == "--auto-screenshot|--window-mode|normal")
+print("PASS project ownership, scoped menus, option overrides and typed argv")

@@ -132,4 +132,36 @@ function M.sources(project, target, dir)
     return project.sources[target]
 end
 
+local function addSceneNames(values, path)
+    local lua = IRLauncher.readProjectText(path) or ""
+    for name, names in lua:gmatch('IREnum%.register%s*%(%s*"([%w_]+)"%s*,%s*(%b{})') do
+        if name:lower():match("scene.*state") then
+            for value in names:gmatch('"([%w_]+)"') do values[#values+1] = value end
+        end
+    end
+end
+
+-- Suggestions are data, never evaluated project scripts. Only suggest paths
+-- relative to this executable's bundle, never a sibling's checkout path.
+function M.suggestions(project, target, dir)
+    local location = project.locations[target] or dir
+    local configs, scenes, prefabs = {}, {}, {}
+    for _, file in ipairs(M.forTarget(project, target)) do
+        if not file.linked and under(file.path, location) then
+            local path = file.path:sub(#location + 2)
+            if path == "main.lua" then
+                addSceneNames(scenes, file.path)
+            elseif path:match("^configs/.*%.prefab%.lua$") then
+                prefabs[#prefabs+1] = path
+            elseif path:match("^configs/.*%.lua$") or path:match("^scripts/.*presets/.*%.lua$") then
+                local text = IRLauncher.readProjectText(file.path) or ""
+                if ("\n" .. text):find("\n%s*config%s*=%s*{") then
+                    configs[#configs+1] = path
+                end
+            end
+        end
+    end
+    return {["--config-preset"]=configs, ["--scene"]=scenes, ["--load-prefab"]=prefabs}
+end
+
 return M

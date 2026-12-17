@@ -229,6 +229,32 @@ class Parser {
     // The auto-generated usage text (exactly what --help prints).
     std::string usage() const;
 
+    // Borrow the active declarations in registration order. Values supplied
+    // on the command line never change the shape or the bare-switch default.
+    struct OptionView {
+        const std::string &name_;
+        Type type_;
+        const std::string &help_;
+        const std::vector<std::string> &enumValues_;
+        int listCount_;
+        int optionalIntDefault_;
+    };
+
+    template <typename Visitor> void forEachOption(Visitor &&visit) const {
+        for (const Entry &entry : m_entries) {
+            visit(
+                OptionView{
+                    entry.name_,
+                    entry.type_,
+                    entry.help_,
+                    entry.enumValues_,
+                    entry.listCount_,
+                    entry.optionalIntDefault_
+                }
+            );
+        }
+    }
+
   private:
     struct Entry {
         std::string name_;

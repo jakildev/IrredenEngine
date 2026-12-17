@@ -38,6 +38,45 @@ struct Argv {
     }
 };
 
+TEST(IRArgsOptionViewTest, VisitsOnlyActiveDeclarationsAndKeepsBareDefaultAfterParsing) {
+    Parser parser;
+    parser.flag("--auto-profile", "Target profiling");
+    parser.enumValue("--mode", "View", {"day", "night"}, "day");
+    parser.numbers("--point", "Point", 2);
+    Argv args({"prog", "--auto-screenshot", "47", "--mode", "night"});
+    parser.parse(args.argc(), args.argv());
+    std::vector<std::string> found;
+    parser.forEachOption([&](const Parser::OptionView &option) {
+        if (option.name_ == "--auto-screenshot") {
+            EXPECT_EQ(option.type_, Type::OPTIONAL_INT);
+            EXPECT_EQ(option.optionalIntDefault_, kDefaultAutoScreenshotWarmup);
+        } else if (option.name_ == "--auto-profile") {
+            EXPECT_EQ(option.type_, Type::FLAG);
+            EXPECT_EQ(option.help_, "Target profiling");
+        } else if (option.name_ == "--mode") {
+            EXPECT_EQ(option.type_, Type::ENUM);
+            EXPECT_EQ(option.enumValues_, (std::vector<std::string>{"day", "night"}));
+        } else if (option.name_ == "--point") {
+            EXPECT_EQ(option.type_, Type::FLOAT_LIST);
+            EXPECT_EQ(option.listCount_, 2);
+        } else {
+            return;
+        }
+        found.push_back(option.name_);
+    });
+    EXPECT_EQ(
+        found,
+        (std::vector<std::string>{"--auto-screenshot", "--auto-profile", "--mode", "--point"})
+    );
+}
+
+TEST(IRArgsOptionViewTest, StandaloneToolDoesNotAdvertiseEngineOptions) {
+    Parser parser(nullptr, Common::NONE);
+    std::vector<std::string> names;
+    parser.forEachOption([&](const Parser::OptionView &option) { names.push_back(option.name_); });
+    EXPECT_EQ(names, (std::vector<std::string>{"--help"}));
+}
+
 // ─────────────────────────────────────────────
 // numbers() / getFloats() — happy path
 // ─────────────────────────────────────────────

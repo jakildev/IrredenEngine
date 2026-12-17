@@ -564,9 +564,8 @@ struct C_WidgetRadio {
 
 // TEXT_INPUT — single-line editable text. WIDGET_APPLY_TEXT_INPUT
 // edits the buffer only when the widget owns keyboard focus (set by
-// the generic WIDGET_INPUT pointer-focus path). Cursor
-// is a logical character index 0..text.size(); blink phase is driven
-// by a shared frame counter held on WIDGET_APPLY_TEXT_INPUT itself.
+// the generic WIDGET_INPUT pointer-focus path). The cursor is a logical
+// character index 0..text.size(). The renderer times its blink.
 // `maxLength_ = 0` disables the length cap.
 struct C_WidgetTextInput {
     std::string text_;

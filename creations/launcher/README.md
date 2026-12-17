@@ -8,14 +8,21 @@ respectively. VS Code is preferred when installed. Settings can override it.
 
 ## Run options
 
-The Demo tab uses literal IRArgs registrations from the target directory's
-C++ files, local argument headers and the selected preset. Global lists the
-common engine flags. Hover over a field for its command line spelling. Search
-with a partial flag name. A blank field or Default leaves that option unset.
-Optional integer fields also accept `auto` to pass the bare switch.
-Numeric tuples take spaces or commas. Edits stay with the target and preset
-for this session. Reset restores the preset. Each value is passed as an
-argument, so paths containing spaces need no extra quotes.
+**Target options** come from the selected target's IRArgs declarations and
+presets. **Engine options** come from the common IRArgs parser built into
+the launcher. If the target overrides an engine flag, its own declaration
+wins. Hover over a row for the flag and its help. Search by label or flag
+name. Edits stay with the target and preset for this session. Reset restores
+the preset.
+
+- Config preset lists the target's Lua config overlays from `configs/`,
+  preset folders under `scripts/` and declared launch presets. Choose Custom
+  path to supply another runtime path. Project config omits the override.
+- Screenshot warmup, Record video and Profile run offer Off, the engine's
+  bare-switch default, common frame counts and Custom. Off removes the flag.
+- Enums list accepted values. Other suggestions, including names from a
+  scene state enum in `main.lua`, keep a Custom field. Numeric tuples take
+  spaces or commas. Paths containing spaces need no extra quotes.
 
 Source discovery works without launching the application. It recognizes
 literal names and simple named constants. Computed registrations, indirect

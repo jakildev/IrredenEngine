@@ -39,7 +39,7 @@ function L.update(tree, details, assets, log)
     local footer = tree.y + tree.h - 36
     tree.up = rect(tree.x + 8, footer, 32, 28)
     tree.down = rect(tree.x + 44, footer, 32, 28)
-    tree.track = rect(tree.x + tree.w - 12, tree.rowTop, 9, tree.rows * tree.rowStep - 2)
+    tree.track = rect(tree.x + tree.w - 15, tree.rowTop, 9, tree.rows * tree.rowStep - 2)
     tree.count = { x = tree.x + 82, y = footer + 6 }
 
     L.details = details
@@ -55,7 +55,7 @@ function L.update(tree, details, assets, log)
     details.targets = math.max(2, math.floor((h - 258) / 51))
     details.buttonsY = y + h - 40
     details.optionsEnd = y + h - 66
-    details.preset = rect(right - math.floor(w / 2), details.targetTop + details.targets * 24 + 4,
+    details.preset = rect(right - math.floor(w / 2), details.targetTop + details.targets * 24 + 9,
         math.floor(w / 2), 24)
     L.settings = {
         title = { x = x, y = y + 28 }, editorLabel = { x = x, y = y + 62 },
@@ -81,10 +81,10 @@ function L.update(tree, details, assets, log)
     assets.left, assets.listWidth = x, w
     assets.tabY, assets.tabStep = y + 26, math.floor((w + 2) / 4)
     assets.tabWidth = assets.tabStep - 2
-    assets.rowTop, assets.rowStep = y + 110, 24
+    assets.rowTop, assets.rowStep = y + 113, 24
     assets.rows = math.max(3, math.floor((h - 360) / 24))
     local bottom = assets.rowTop + assets.rows * assets.rowStep
-    assets.count = { x = x, y = bottom + 2 }
+    assets.count = { x = x, y = bottom + 5 }
     assets.metadataTop = bottom + 22
     local top = bottom + 42
     assets.preview = rect(x, top, w, math.max(40, y + h - top - 70))

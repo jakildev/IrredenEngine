@@ -175,6 +175,7 @@ local function readText(browser, asset)
     end
     slot.limit = math.max(0, #slot.text - n)
     slot.rect = {x=r.x,y=r.y,w=r.w,h=n*18}
+    Scroll.frame(slot.widgets, slot.rect)
     drawText(slot)
 end
 

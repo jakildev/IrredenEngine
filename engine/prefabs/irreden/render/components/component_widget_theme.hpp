@@ -79,7 +79,7 @@ struct WidgetTheme {
     int textInputCursorWidth_ = 2;
     int scrollBarThickness_ = 10;
     int scrollThumbMinExtent_ = 16;
-    int textCursorBlinkPeriodFrames_ = 30;
+    int textCursorBlinkPeriodMs_ = 1100;
 };
 
 } // namespace IRPrefab::Widget

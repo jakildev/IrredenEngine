@@ -13,6 +13,7 @@
 #include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
+#include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gpu_stage_timing_observer.hpp>
@@ -62,7 +63,14 @@ template <> struct System<GUI_CANVAS_TO_SCREEN> {
         frameData_.mpMatrix_ =
             IRMath::ortho(0.0f, viewport.x, 0.0f, viewport.y, -1.0f, 100.0f) * model;
         frameData_.texelScreenPx_ = quadScreenPx / vec2(canvas.size_);
-        frameData_.sampleLayout_ = static_cast<int>(canvas.renderedSampleLayout_);
+        // Desktop widgets share the GUI coordinate system, but a one-row rule
+        // needs the full texel footprint even at the smallest pixel scale.
+        const auto desktop = IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(
+            IRRender::getCanvas("gui")
+        );
+        frameData_.sampleLayout_ = static_cast<int>(
+            desktop ? IRRender::TrixelSampleLayout::RECTANGULAR : canvas.renderedSampleLayout_
+        );
         frameDataBuf_->subData(0, sizeof(IRRender::FrameDataGuiCanvasToScreen), &frameData_);
         frameDataBuf_->bindBase(
             IRRender::BufferTarget::UNIFORM,

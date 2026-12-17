@@ -1,7 +1,14 @@
 -- A list owns a stable hit region while its visible rows and thumb change.
 local M = {}
 
+-- Keep the boundary outside the hit region and behind controls. A frame
+-- stays put while row entities are recycled on wheel and thumb input.
+function M.frame(widgets, r)
+    widgets[#widgets+1] = IRGui.makePanel(r.x-3, r.y-3, r.w+6, r.h+6, "", true, 1)
+end
+
 function M.bind(state, widgets, rect, total, visible)
+    M.frame(widgets, rect)
     state.rect, state.limit = rect, math.max(0, total - visible)
     state.offset = math.min(state.offset or 0, state.limit)
     state.track = nil
@@ -17,7 +24,7 @@ function M.thumb(state, widgets)
     local r = state.rect
     local x = r.x + r.w - 9
     state.y = r.y + math.floor((r.h - state.height) * state.offset / state.limit)
-    widgets[#widgets+1] = IRGui.makePanel(x, r.y, 9, r.h, "", true)
+    widgets[#widgets+1] = IRGui.makePanel(x, r.y, 9, r.h, "", true, 2)
     widgets[#widgets+1] = IRGui.makeButton(x, state.y, 9, state.height, "=", function() end, IRText.Size.SMALL)
     IRGui.setCoversBelow(widgets[#widgets], true)
 end
