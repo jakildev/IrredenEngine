@@ -61,6 +61,14 @@ class ParseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_records(HEADER + "0 16.0000 1\n")
 
+    def test_fewer_rows_than_timed_frames_is_an_error(self):
+        with self.assertRaises(ValueError):
+            parse_records("=== PROFILE REPORT (5 frames) ===\n" + HEADER + WRITER_ROWS + "\n")
+
+    def test_rows_for_every_timed_frame_parse(self):
+        text = "=== PROFILE REPORT (4 frames) ===\n" + HEADER + WRITER_ROWS + "\n"
+        self.assertEqual(len(parse_records(text)), 4)
+
     def test_core_lists_take_ranges_and_singles(self):
         self.assertEqual(parse_cores("0-3"), frozenset({0, 1, 2, 3}))
         self.assertEqual(parse_cores("0,2, 5-6"), frozenset({0, 2, 5, 6}))

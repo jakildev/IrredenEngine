@@ -239,14 +239,27 @@ void writeOptionalCore(FILE *f, int16_t core) {
 
 // One line per recorded frame, joined by frame index with the frame-time,
 // update-tick and staged-byte series; written only when a backend recorded
-// overlap scheduling for some frame.
+// overlap scheduling for some frame. Every timed frame opens a latency record,
+// so fewer records than timed frames means the two series start on different
+// frames and an index join would pair neighbouring frames: no rows then.
 void writeFrameOverlapRecords(FILE *f, const ProfileReport &report) {
     const std::vector<InputLatencyFrame> &frames = report.inputLatency_.frames_;
-    const size_t count = std::min(report.frameTimesMs_.size(), frames.size());
+    const size_t timed = report.frameTimesMs_.size();
+    const size_t count = std::min(timed, frames.size());
     const bool anyRecord = std::any_of(frames.begin(), frames.begin() + count, [](auto &frame) {
         return frame.overlap_.has_value();
     });
     if (!anyRecord) {
+        return;
+    }
+    if (frames.size() < timed) {
+        std::fprintf(
+            f,
+            "--- Frame overlap records: not written, %zu latency records for %zu timed "
+            "frames ---\n\n",
+            frames.size(),
+            timed
+        );
         return;
     }
     std::fputs(

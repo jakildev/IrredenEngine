@@ -53,8 +53,11 @@ rounds:
 - **Staging is not the term.** With the lead pinned long, every frame stages
   2.0 MB through the in-flight blit, against 0.27 MB pinned short. On
   performance cores that costs 0.012 ms of CPU time per frame (0.513 against
-  0.501 ms on-CPU). Within a slow run, efficiency-core frames stage the same
-  number of bytes as performance-core frames, or fewer.
+  0.501 ms on-CPU). In the pinned-long slow runs, efficiency-core frames stage
+  about as many bytes as performance-core frames (1,575–2,070 KB against
+  1,919–2,078 KB). In the default arm's slow runs they stage more, because
+  every efficiency-core frame is a long-lead frame and the performance-core
+  frames mix both leads.
 - **Waits are not the term.** Mean on-CPU time equals the mean predictor
   sample to within 0.02 ms in every arm and mode, so the sample is execution, not blocked time.
   Drawable waits are 0.01–0.04 ms, submission joins at most 0.033 ms and the
@@ -143,11 +146,34 @@ staged bytes, update count and latency endpoints. An absent field prints `-`.
 A blocking frame records a `joined` start and its own join. A frame without
 frame timing records nothing.
 `scripts/perf/frame_overlap_records.py` parses the section and summarises it
-by mode and core class. Tests prove the alignment and the absent-field
-behaviour:
+by mode and core class.
+
+The join needs every series to start on the same frame. When this corpus was
+captured, PerfGrid restarted its profile window from a RENDER system. That
+frame was timed but had already lost its latency record, so the million runs
+wrote 299 rows for 300 timed frames. Each row sat beside the preceding
+frame's `frame_ms`, `updates` and `staged_bytes`. The 10 CPU-bound runs open
+no static window and have 300 aligned rows. `analyze.py` re-pairs each
+shifted row with its own frame: frame time and update count from the report's
+in-order series, staged bytes from the next row. The last frame's staged
+bytes were never written. Per frame, a stale input (18 ms or older) coincides
+with a frame that ran no update in 39,924 of 40,028 rows after re-pairing,
+against 16,871 before it. The re-pairing moved no conclusion. The arm staging
+means moved by 1 KB per frame, the slow-run table's by at most 63 KB, and
+updates per frame by at most 0.0045. Larger moves in `summary.json` are in
+per-run subgroups of one or a few frames: a single efficiency-core frame
+that staged 15 KB had carried its predecessor's 2 MB.
+
+The engine restarts a window at the top of the next loop frame, so every
+series opens on one whole frame. The writer refuses an index join when there
+are fewer latency records than timed frames, and the parser refuses such a
+report.
+
+Tests prove the alignment and the absent-field behaviour:
 
 - `InputLatency.EachOverlapRecordLandsOnTheFrameThatPresentedIt`, `.AnOverlapRecordWithNoOpenFrameOrWhenDisabledIsDropped`;
-- `ProfileReport.OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields`, `.ARunWithoutOverlapRecordsWritesNoOverlapRows`;
+- `InputLatencyReport.OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields`, `.ARunWithoutOverlapRecordsWritesNoOverlapRows`, `.FewerLatencyRecordsThanTimedFramesWritesNoOverlapRows`, `.ATrailingLatencyRecordPastTheTimedFramesIsDropped`;
+- `AutoProfileWindowTest.RestartEndsTheHoldOnTheNextFrame`, `.TheRequestingFrameCountsTowardNoWindow`;
 - `MetalFrameOverlap.WithoutFrameTimingAFrameRecordsNoOverlap`, `.ASerializedFrameRecordsAJoinedStartAndItsOwnJoin`, `.OverlapRecordsFollowThePredictorFromStartupToALead`, `.ALeadOverridePinsTheModeAndKeepsTheEstimates`, `.ASpinOnlyStartWaitSpendsItsWaitOnTheCpu`;
 - `WorldConfigMetalOverlap.SpinOnlyStartWaitIsOffByDefaultAndSetByPresetAlone`, `.LeadModeOverrideIsEmptyByDefaultAndSetByPresetAlone`;
 - `scripts/perf/test_frame_overlap_records.py` and `test_profile_parser.py`.
@@ -164,10 +190,10 @@ counts steady frames whose start was joined, unpaced, short lead or long lead.
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | 1 | million-blocking | 14.969 | 23.334 | 0.393 | 11.640 | 0/224 | 0 | 0 | 0 | 0.6978 | 0.00 | 225/0/0/0 |
 | 1 | million-overlap | 15.083 | 23.386 | 0.499 | 11.530 | 223/224 | 1 | 0 | 0 | 0.6933 | 0.00 | 0/0/225/0 |
-| 2 | million-blocking | 15.013 | 23.544 | 0.434 | 11.670 | 0/224 | 0 | 0 | 0 | 0.7022 | 0.00 | 225/0/0/0 |
+| 2 | million-blocking | 15.013 | 23.544 | 0.434 | 11.670 | 0/224 | 0 | 0 | 0 | 0.6978 | 0.00 | 225/0/0/0 |
 | 2 | million-overlap | 15.093 | 23.433 | 0.489 | 11.490 | 224/224 | 1 | 0 | 0 | 0.6889 | 0.00 | 0/0/225/0 |
 | 3 | million-blocking | 14.973 | 23.279 | 0.396 | 11.640 | 0/224 | 0 | 0 | 0 | 0.6978 | 0.00 | 225/0/0/0 |
-| 3 | million-overlap | 15.116 | 23.437 | 0.515 | 11.470 | 224/224 | 1 | 0 | 0 | 0.6889 | 0.00 | 0/0/195/30 |
+| 3 | million-overlap | 15.116 | 23.437 | 0.515 | 11.470 | 224/224 | 1 | 0 | 0 | 0.6844 | 0.00 | 0/0/195/30 |
 | 4 | million-blocking | 15.006 | 23.583 | 0.442 | 11.660 | 0/224 | 0 | 0 | 0 | 0.6978 | 0.00 | 225/0/0/0 |
 | 4 | million-overlap | 15.067 | 23.109 | 0.475 | 11.470 | 224/224 | 1 | 0 | 0 | 0.6889 | 0.00 | 0/0/225/0 |
 | 5 | million-blocking | 15.012 | 23.513 | 0.433 | 11.670 | 0/224 | 0 | 0 | 0 | 0.7022 | 0.00 | 225/0/0/0 |
@@ -203,8 +229,8 @@ tables (`python3 analyze.py`).
 | blocking | 20 | 0 | 0.000 | 0.000 | 15.025 | +0.000 ± 0.000 | 23.490 | +0.000 ± 0.000 | 15.025 | 0.430 | 15 |
 | overlap | 20 | 5 | 0.084 | 0.193 | 15.209 | +0.183 ± 0.059 | 23.751 | +0.261 ± 0.161 | 15.084 | 0.473 | 313 |
 | spin | 20 | 0 | 0.000 | 0.000 | 15.048 | +0.023 ± 0.006 | 23.122 | -0.367 ± 0.031 | 15.048 | 0.429 | 287 |
-| lead-short | 20 | 0 | 0.000 | 0.000 | 15.079 | +0.054 ± 0.007 | 23.294 | -0.195 ± 0.044 | 15.079 | 0.451 | 272 |
-| lead-long | 20 | 4 | 0.054 | 1.000 | 15.286 | +0.260 ± 0.041 | 23.582 | +0.092 ± 0.161 | 15.217 | 0.488 | 2017 |
+| lead-short | 20 | 0 | 0.000 | 0.000 | 15.079 | +0.054 ± 0.007 | 23.294 | -0.195 ± 0.044 | 15.079 | 0.451 | 271 |
+| lead-long | 20 | 4 | 0.054 | 1.000 | 15.286 | +0.260 ± 0.041 | 23.582 | +0.092 ± 0.161 | 15.217 | 0.488 | 2016 |
 
 "P-core runs" excludes the slow runs. "Work less hold" is the predictor's
 sample less the frame's input hold.
@@ -213,11 +239,11 @@ sample less the frame's input hold.
 
 | Arm | Runs | Updates / frame | Steady frame ms | Stale share | Fresh latency | Stale latency | Fresh latency, P-core runs | Stale share, P-core runs |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| blocking | 20 | 0.7002 | 11.664 | 0.3004 | 11.525 | 23.167 | 11.525 | 0.3004 |
-| overlap | 20 | 0.6927 | 11.531 | 0.3080 | 11.688 | 23.147 | 11.549 | 0.3099 |
-| spin | 20 | 0.6869 | 11.459 | 0.3133 | 11.492 | 22.897 | 11.492 | 0.3133 |
-| lead-short | 20 | 0.6900 | 11.494 | 0.3107 | 11.528 | 22.965 | 11.528 | 0.3107 |
-| lead-long | 20 | 0.6824 | 11.370 | 0.3178 | 11.682 | 23.015 | 11.592 | 0.3203 |
+| blocking | 20 | 0.6996 | 11.664 | 0.3004 | 11.525 | 23.167 | 11.525 | 0.3004 |
+| overlap | 20 | 0.6920 | 11.531 | 0.3080 | 11.688 | 23.147 | 11.549 | 0.3099 |
+| spin | 20 | 0.6867 | 11.459 | 0.3133 | 11.492 | 22.897 | 11.492 | 0.3133 |
+| lead-short | 20 | 0.6893 | 11.494 | 0.3107 | 11.528 | 22.965 | 11.528 | 0.3107 |
+| lead-long | 20 | 0.6822 | 11.370 | 0.3178 | 11.682 | 23.015 | 11.592 | 0.3203 |
 
 A stale frame's input is at least 18 ms old. Updates per frame times frames
 per second stays at 60.0 in every arm. The stale share equals the share of
@@ -234,23 +260,23 @@ Short-to-long entries after the window opened:
 
 | Round | Arm | Frame | Estimate / GPU estimate | Peak sample in the 20 frames before | Its on-CPU | Its core | Its staged KB | E-core frames in those 20 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| 6 | million-overlap | 166 | 0.0722 | 1.581 | 1.581 | 12 | 15 | 0 |
-| 9 | million-overlap | 221 | 0.0701 | 1.236 | 0.947 | 9 | 15 | 0 |
-| 15 | million-overlap | 191 | 0.0701 | 1.001 | 1.001 | 9 | 15 | 0 |
+| 6 | million-overlap | 167 | 0.0722 | 1.581 | 1.581 | 12 | 15 | 0 |
+| 9 | million-overlap | 222 | 0.0701 | 1.236 | 0.947 | 9 | 15 | 0 |
+| 15 | million-overlap | 192 | 0.0701 | 1.001 | 1.001 | 9 | 15 | 0 |
 
 ## Slow runs
 
 | Round | Arm | E-core share | Long-lead share | Latency mean | On-CPU P / E (ms) | Staged KB P / E | Latency P / E frames |
 |---|---|---:|---:|---:|---|---|---|
-| 1 | million-lead-long | 0.33 | 1.00 | 15.680 | 0.775 / 1.684 | 1951 / 1631 | 15.384 / 16.223 |
-| 7 | million-overlap | 0.45 | 0.82 | 15.740 | 0.651 / 1.786 | 1472 / 1847 | 15.284 / 16.262 |
-| 9 | million-lead-long | 0.06 | 1.00 | 15.286 | 0.504 / 1.760 | 1988 / 2069 | 15.256 / 16.518 |
-| 11 | million-overlap | 0.20 | 0.46 | 15.378 | 0.594 / 1.720 | 787 / 1711 | 15.364 / 15.655 |
-| 14 | million-overlap | 0.31 | 0.58 | 15.535 | 0.571 / 1.836 | 999 / 1746 | 15.251 / 16.130 |
-| 16 | million-lead-long | 0.49 | 1.00 | 15.833 | 0.735 / 1.801 | 2041 / 1717 | 15.536 / 16.112 |
-| 17 | million-lead-long | 0.18 | 1.00 | 15.440 | 0.560 / 1.678 | 1908 / 1668 | 15.305 / 15.957 |
-| 18 | million-overlap | 0.06 | 0.44 | 15.247 | 0.540 / 1.861 | 963 / 1625 | 15.161 / 16.367 |
-| 19 | million-overlap | 0.65 | 1.00 | 16.019 | 1.021 / 1.724 | 2025 / 1759 | 15.765 / 16.137 |
+| 1 | million-lead-long | 0.33 | 1.00 | 15.680 | 0.775 / 1.684 | 1979 / 1575 | 15.384 / 16.223 |
+| 7 | million-overlap | 0.45 | 0.82 | 15.740 | 0.651 / 1.786 | 1468 / 1867 | 15.284 / 16.262 |
+| 9 | million-lead-long | 0.06 | 1.00 | 15.286 | 0.504 / 1.760 | 1988 / 2070 | 15.256 / 16.518 |
+| 11 | million-overlap | 0.20 | 0.46 | 15.378 | 0.594 / 1.720 | 792 / 1709 | 15.364 / 15.655 |
+| 14 | million-overlap | 0.31 | 0.58 | 15.535 | 0.571 / 1.836 | 992 / 1746 | 15.251 / 16.130 |
+| 16 | million-lead-long | 0.49 | 1.00 | 15.833 | 0.735 / 1.801 | 2078 / 1680 | 15.536 / 16.112 |
+| 17 | million-lead-long | 0.18 | 1.00 | 15.440 | 0.560 / 1.678 | 1919 / 1605 | 15.305 / 15.957 |
+| 18 | million-overlap | 0.06 | 0.44 | 15.247 | 0.540 / 1.861 | 957 / 1625 | 15.161 / 16.367 |
+| 19 | million-overlap | 0.65 | 1.00 | 16.019 | 1.021 / 1.724 | 2052 / 1742 | 15.765 / 16.137 |
 
 ## Waits and CPU time by start mode and core class
 

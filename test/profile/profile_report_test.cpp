@@ -1005,6 +1005,42 @@ TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) 
     ) << text;
 }
 
+// A window restarted inside RENDER loses that frame's latency record but keeps
+// its frame time, so each record would sit beside its predecessor's series.
+TEST(InputLatencyReport, FewerLatencyRecordsThanTimedFramesWritesNoOverlapRows) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_ = {16.0f, 11.0f, 12.0f, 13.0f};
+    report.frameUpdateTicks_ = {1, 0, 1, 1};
+    report.frameStagedBytes_ = {8, 2048, 2048, 2048};
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+    IRProfile::InputLatencyFrame frame = latencyFrame(10.0f, 6.0f, 2.0f, 1);
+    frame.overlap_ = IRProfile::FrameOverlapRecord{};
+    report.inputLatency_.frames_.assign(3, frame);
+    const std::string text = writeAndRead(report);
+
+    EXPECT_EQ(text.find("--- Frame overlap records (per frame"), std::string::npos) << text;
+    EXPECT_NE(
+        text.find("--- Frame overlap records: not written, 3 latency records for 4 timed frames"),
+        std::string::npos
+    ) << text;
+}
+
+// A loop that stops after RENDER keeps a latency record with no frame time;
+// the trailing record has no row and every earlier row keeps its frame.
+TEST(InputLatencyReport, ATrailingLatencyRecordPastTheTimedFramesIsDropped) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_ = {11.0f, 12.0f};
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+    IRProfile::InputLatencyFrame frame = latencyFrame(10.0f, 6.0f, 2.0f, 1);
+    frame.overlap_ = IRProfile::FrameOverlapRecord{};
+    report.inputLatency_.frames_.assign(3, frame);
+    const std::string text = writeAndRead(report);
+
+    EXPECT_NE(text.find("\n0 11.0000 "), std::string::npos) << text;
+    EXPECT_NE(text.find("\n1 12.0000 "), std::string::npos) << text;
+    EXPECT_EQ(text.find("\n2 "), std::string::npos) << text;
+}
+
 TEST(InputLatencyReport, ARunWithoutOverlapRecordsWritesNoOverlapRows) {
     IRProfile::ProfileReport report;
     report.frameTimesMs_.assign(4, 16.0f);

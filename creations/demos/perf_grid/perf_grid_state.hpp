@@ -235,9 +235,6 @@ struct StaticFixtureState {
     bool staticFixture_ = false;
     bool staticBudgetLifted_ = false;
     bool staticWindowOpen_ = false;
-    // Set when the fixture is ready; the next frame's first system opens the
-    // profile window, so the window holds whole frames only.
-    bool staticWindowOpening_ = false;
     int staticFixtureUpdates_ = 0;
     int staticFixtureFrames_ = 0;
     int staticFixtureExitCode_ = 0;

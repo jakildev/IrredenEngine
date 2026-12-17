@@ -16,12 +16,55 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "scripts/perf"))
 from compare_perf_runs import parse_report  # noqa: E402
-from frame_overlap_records import parse_records, steady, summarize  # noqa: E402
+from frame_overlap_records import TIMED_FRAMES, parse_rows, steady, summarize  # noqa: E402
 
 EFFICIENCY_CORES = frozenset({0, 1, 2, 3})
 SLOW_SHARE = 0.05
 MILLION_ARMS = ("blocking", "overlap", "spin", "lead-short", "lead-long")
 GRADED_ROUNDS = range(1, 6)
+
+
+def series(text, title, kind):
+    lines = text.splitlines()
+    start = lines.index(title) + 1
+    values = []
+    for line in lines[start:]:
+        if not line.strip() or line.startswith("---"):
+            break
+        values += [kind(token) for token in line.split()]
+    return values
+
+
+def records_of(text):
+    """The run's overlap rows, each beside its own frame's frame_ms, updates
+    and staged_bytes.
+
+    PerfGrid opened its profile window from a RENDER system, so the frame
+    that opened it was timed but kept no latency record, and the report wrote
+    each row beside the preceding frame's series (one row fewer than the
+    timed frames). Such a run is re-paired here from the report's frame-time
+    and update-tick series and the next row's staged bytes; the last frame's
+    staged bytes were never written. A run whose rows cover every timed frame
+    is already aligned.
+    """
+    rows = parse_rows(text)
+    timed = int(TIMED_FRAMES.search(text).group(1))
+    if len(rows) == timed:
+        return rows
+    if len(rows) != timed - 1:
+        raise SystemExit(f"{len(rows)} overlap rows for {timed} timed frames")
+    frame_ms = series(text, "--- Frame times (ms, in order) ---", float)
+    updates = series(text, "--- Update ticks (per frame, in order) ---", int)
+    if len(frame_ms) != timed or len(updates) != timed:
+        raise SystemExit(f"{len(frame_ms)} frame times, {len(updates)} update ticks")
+    for i, row in enumerate(rows):
+        if abs(row["frame_ms"] - frame_ms[i]) > 0.0006 or row["updates"] != updates[i]:
+            raise SystemExit(f"row {i} is not beside timed frame {i}")
+        row["frame"] = i + 1
+        row["frame_ms"] = frame_ms[i + 1]
+        row["updates"] = updates[i + 1]
+        row["staged_bytes"] = rows[i + 1]["staged_bytes"] if i + 1 < len(rows) else None
+    return rows
 
 
 def counter(text, name):
@@ -42,7 +85,7 @@ def run_reading(report_path):
         raise SystemExit(f"{report_path}: entity_count={count}, not the {scene} scene")
     report = parse_report(report_path, report_path.parent.name)
     latency = report.input_latency
-    records = parse_records(text)
+    records = records_of(text)
     frames = steady(records)
     starts = re.search(r"Steady frames starting with GPU work in flight: (\d+)/(\d+)", text)
     manifest = json.loads((report_path.parent / "manifest.json").read_text())
@@ -165,7 +208,7 @@ def main(raw_root, followup_root, out_path):
             continue
         rnd = int(report.parent.parent.name[1:])
         runs[(rnd, report.parent.name)] = run_reading(report)
-        all_records[(rnd, report.parent.name)] = parse_records(report.read_text())
+        all_records[(rnd, report.parent.name)] = records_of(report.read_text())
     rounds = sorted({r for r, _ in runs})
 
     print("## Graded rounds\n")
@@ -363,9 +406,10 @@ def main(raw_root, followup_root, out_path):
                 window = rec[max(0, i - 20) : i]
                 peak = max(window, key=lambda r: r["cpu_sample_ms"] or 0)
                 print(
-                    f"| {rnd} | million-{arm} | {i} | "
+                    f"| {rnd} | million-{arm} | {rec[i]['frame']} | "
                     f"{rec[i]['cpu_est_ms'] / rec[i]['gpu_est_ms']:.4f} | {fmt(peak['cpu_sample_ms'])} | "
-                    f"{fmt(peak['on_cpu_ms'])} | {peak['start_core']} | {peak['staged_bytes'] / 1024:.0f} | "
+                    f"{fmt(peak['on_cpu_ms'])} | {peak['start_core']} | "
+                    f"{fmt(peak['staged_bytes'] / 1024 if peak['staged_bytes'] is not None else None, 0)} | "
                     f"{sum(r['start_core'] in EFFICIENCY_CORES for r in window)} |"
                 )
 

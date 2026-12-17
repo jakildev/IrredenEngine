@@ -75,7 +75,9 @@ sample beside the main thread's on-CPU time over the same interval
 classification, and the logical CPU (`pthread_cpu_number_np`) the frame
 started and presented on. Frame time, update ticks, staged bytes, frames in
 flight, the drawable wait and the latency endpoints join by frame index; an
-absent field prints `-`. The measurement-only
+absent field prints `-`. The index join holds because a profile window opens
+at the top of a loop frame, so every series starts on the same frame; a report
+with fewer latency records than timed frames writes no rows. The measurement-only
 `WorldConfig::metal_overlap_start_spin_only` (default false, set only by perf
 presets) replaces the pacing sleep before a frame's CPU start with an active
 wait, so an experimental arm can hold the schedule while changing how the

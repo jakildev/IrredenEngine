@@ -15,11 +15,13 @@ reports 0-3). `--json` writes the summaries for a record.
 
 import argparse
 import json
+import re
 import statistics
 import sys
 from pathlib import Path
 
 SECTION = "--- Frame overlap records (per frame, in order; - = absent) ---"
+TIMED_FRAMES = re.compile(r"^=== PROFILE REPORT \((\d+) frames\) ===$", re.M)
 WARMUP_DIVISOR = 4
 INTEGER_COLUMNS = {
     "frame", "updates", "staged_bytes", "in_flight_at_start", "start_wait_completed",
@@ -53,7 +55,7 @@ def parse_value(column: str, token: str):
     return float(token)
 
 
-def parse_records(text: str) -> list[dict]:
+def parse_rows(text: str) -> list[dict]:
     """The section's rows as dicts keyed by its header; absent fields are None.
 
     A report without the section yields no rows. A row whose field count
@@ -76,6 +78,23 @@ def parse_records(text: str) -> list[dict]:
             )
         records.append({column: parse_value(column, token)
                         for column, token in zip(header, tokens)})
+    return records
+
+
+def parse_records(text: str) -> list[dict]:
+    """parse_rows(), refusing rows that cannot be joined to the timed frames.
+
+    Every timed frame has a row, so fewer rows than the report's timed frames
+    means the latency series started a frame late and each row carries the
+    preceding frame's frame_ms, updates and staged_bytes.
+    """
+    records = parse_rows(text)
+    timed = TIMED_FRAMES.search(text)
+    if records and timed and len(records) < int(timed.group(1)):
+        raise ValueError(
+            f"{len(records)} frame overlap rows for {timed.group(1)} timed frames: "
+            "the rows do not start on the first timed frame"
+        )
     return records
 
 

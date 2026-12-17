@@ -74,7 +74,7 @@
        "frames": 225,
        "input_to_present_ms": 15.18122,
        "on_cpu_ms": 0.46682666666666667,
-       "staged_bytes": 2059645.5111111111
+       "staged_bytes": 2059337.8035714286
       }
      },
      "by_core_class_and_staging": {
@@ -89,13 +89,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 172,
-       "on_cpu_ms": 0.4462697674418604,
+       "frames": 171,
+       "on_cpu_ms": 0.43887134502923975,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 53,
-       "on_cpu_ms": 0.5335396226415094,
+       "on_cpu_ms": 0.5559396226415094,
        "staged_bytes": 1835959.5471698113
       }
      },
@@ -113,7 +113,7 @@
      "on_cpu_ms": 0.46682666666666667,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2059645.5111111111,
+     "staged_bytes": 2059337.8035714286,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -186,7 +186,7 @@
        "frames": 225,
        "input_to_present_ms": 15.158408,
        "on_cpu_ms": 0.4462248888888889,
-       "staged_bytes": 2069452.4622222222
+       "staged_bytes": 2069188.5357142857
       }
      },
      "by_core_class_and_staging": {
@@ -201,13 +201,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 179,
-       "on_cpu_ms": 0.44949832402234635,
+       "frames": 178,
+       "on_cpu_ms": 0.4447011235955056,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 46,
-       "on_cpu_ms": 0.43348695652173913,
+       "on_cpu_ms": 0.44578478260869564,
        "staged_bytes": 1839400.347826087
       }
      },
@@ -225,7 +225,7 @@
      "on_cpu_ms": 0.4462248888888889,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2069452.4622222222,
+     "staged_bytes": 2069188.5357142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -298,7 +298,7 @@
        "frames": 225,
        "input_to_present_ms": 15.18252888888889,
        "on_cpu_ms": 0.4606648888888889,
-       "staged_bytes": 2050116.391111111
+       "staged_bytes": 2049766.142857143
       }
      },
      "by_core_class_and_staging": {
@@ -313,13 +313,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 169,
-       "on_cpu_ms": 0.4495911242603551,
+       "frames": 168,
+       "on_cpu_ms": 0.4481089285714286,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 56,
-       "on_cpu_ms": 0.4940839285714286,
+       "on_cpu_ms": 0.4985928571428571,
        "staged_bytes": 1813348.5714285714
       }
      },
@@ -337,7 +337,7 @@
      "on_cpu_ms": 0.4606648888888889,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2050116.391111111,
+     "staged_bytes": 2049766.142857143,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -410,7 +410,7 @@
        "frames": 225,
        "input_to_present_ms": 15.205491555555556,
        "on_cpu_ms": 0.43850755555555554,
-       "staged_bytes": 2068827.3422222221
+       "staged_bytes": 2068560.625
       }
      },
      "by_core_class_and_staging": {
@@ -425,13 +425,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 170,
-       "on_cpu_ms": 0.4415694117647059,
+       "frames": 169,
+       "on_cpu_ms": 0.4399,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 55,
-       "on_cpu_ms": 0.42904363636363635,
+       "on_cpu_ms": 0.43462181818181816,
        "staged_bytes": 1884162.0363636364
       }
      },
@@ -449,7 +449,7 @@
      "on_cpu_ms": 0.43850755555555554,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2068827.3422222221,
+     "staged_bytes": 2068560.625,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -465,7 +465,7 @@
     "skipped_frames": 0,
     "start_to_submit_mean": 0.445,
     "steady_frame_mean": 11.31,
-    "updates_per_frame": 0.68,
+    "updates_per_frame": 0.6755555555555556,
     "window_start": {
      "first_cpu_estimate_ms": 0.6237,
      "first_mode": "long",
@@ -515,36 +515,36 @@
        "frames": 1,
        "input_to_present_ms": 12.5762,
        "on_cpu_ms": 1.5035,
-       "staged_bytes": 2128572.0
+       "staged_bytes": 15776.0
       },
       "performance": {
        "cpu_sample_ms": 0.5572401785714286,
        "frames": 224,
        "input_to_present_ms": 15.307906696428573,
        "on_cpu_ms": 0.5558705357142857,
-       "staged_bytes": 1945594.1607142857
+       "staged_bytes": 1954248.053811659
       }
      },
      "by_core_class_and_staging": {
       "efficiency/high": {
-       "frames": 1,
-       "on_cpu_ms": 1.5035,
-       "staged_bytes": 2128572.0
-      },
-      "efficiency/low": {
        "frames": 0,
        "on_cpu_ms": null,
        "staged_bytes": null
       },
+      "efficiency/low": {
+       "frames": 1,
+       "on_cpu_ms": 1.5035,
+       "staged_bytes": 15776.0
+      },
       "performance/high": {
        "frames": 151,
-       "on_cpu_ms": 0.5195231788079471,
+       "on_cpu_ms": 0.5172748344370861,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 73,
-       "on_cpu_ms": 0.6310547945205479,
-       "staged_bytes": 1567105.7534246575
+       "frames": 72,
+       "on_cpu_ms": 0.6374930555555556,
+       "staged_bytes": 1588652.0
       }
      },
      "cpu_estimate_ms": 0.5476244444444445,
@@ -561,7 +561,7 @@
      "on_cpu_ms": 0.5600822222222223,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 1946407.3955555556,
+     "staged_bytes": 1945594.1607142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -577,7 +577,7 @@
     "skipped_frames": 0,
     "start_to_submit_mean": 0.569,
     "steady_frame_mean": 11.37,
-    "updates_per_frame": 0.6844444444444444,
+    "updates_per_frame": 0.68,
     "window_start": {
      "first_cpu_estimate_ms": 0.6269,
      "first_mode": "long",
@@ -634,7 +634,7 @@
        "frames": 225,
        "input_to_present_ms": 15.168770666666665,
        "on_cpu_ms": 0.4584444444444445,
-       "staged_bytes": 2002956.9955555554
+       "staged_bytes": 2002396.2142857143
       }
      },
      "by_core_class_and_staging": {
@@ -649,13 +649,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 161,
-       "on_cpu_ms": 0.45446708074534165,
+       "frames": 160,
+       "on_cpu_ms": 0.4494675,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 64,
-       "on_cpu_ms": 0.46845,
+       "on_cpu_ms": 0.480925,
        "staged_bytes": 1686956.75
       }
      },
@@ -673,7 +673,7 @@
      "on_cpu_ms": 0.4584444444444445,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2002956.9955555554,
+     "staged_bytes": 2002396.2142857143,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -746,7 +746,7 @@
        "frames": 225,
        "input_to_present_ms": 15.206466666666666,
        "on_cpu_ms": 0.47652488888888894,
-       "staged_bytes": 2041073.4755555557
+       "staged_bytes": 2040682.857142857
       }
      },
      "by_core_class_and_staging": {
@@ -761,13 +761,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 173,
-       "on_cpu_ms": 0.4563208092485549,
+       "frames": 172,
+       "on_cpu_ms": 0.45383081395348834,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 52,
-       "on_cpu_ms": 0.5437423076923077,
+       "on_cpu_ms": 0.5517269230769231,
        "staged_bytes": 1749972.6153846155
       }
      },
@@ -785,7 +785,7 @@
      "on_cpu_ms": 0.47652488888888894,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2041073.4755555557,
+     "staged_bytes": 2040682.857142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -858,7 +858,7 @@
        "frames": 225,
        "input_to_present_ms": 15.135858222222222,
        "on_cpu_ms": 0.4337257777777778,
-       "staged_bytes": 2059714.9688888888
+       "staged_bytes": 2059407.5714285714
       }
      },
      "by_core_class_and_staging": {
@@ -873,13 +873,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 173,
-       "on_cpu_ms": 0.4366809248554913,
+       "frames": 172,
+       "on_cpu_ms": 0.43359593023255816,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 52,
-       "on_cpu_ms": 0.4238942307692308,
+       "on_cpu_ms": 0.4338711538461538,
        "staged_bytes": 1830632.923076923
       }
      },
@@ -897,7 +897,7 @@
      "on_cpu_ms": 0.4337257777777778,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2059714.9688888888,
+     "staged_bytes": 2059407.5714285714,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -970,7 +970,7 @@
        "frames": 224,
        "input_to_present_ms": 15.277890625,
        "on_cpu_ms": 0.5182187500000001,
-       "staged_bytes": 2001628.767857143
+       "staged_bytes": 2001129.596412556
       }
      },
      "by_core_class_and_staging": {
@@ -986,13 +986,13 @@
       },
       "performance/high": {
        "frames": 149,
-       "on_cpu_ms": 0.49350268456375834,
+       "on_cpu_ms": 0.4860228187919463,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 75,
-       "on_cpu_ms": 0.5673213333333333,
-       "staged_bytes": 1749434.88
+       "frames": 74,
+       "on_cpu_ms": 0.5842351351351351,
+       "staged_bytes": 1744522.5945945946
       }
      },
      "cpu_estimate_ms": 0.5279582222222222,
@@ -1009,7 +1009,7 @@
      "on_cpu_ms": 0.5232733333333334,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 1992802.7555555555,
+     "staged_bytes": 1992266.4107142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1025,7 +1025,7 @@
     "skipped_frames": 0,
     "start_to_submit_mean": 0.532,
     "steady_frame_mean": 11.36,
-    "updates_per_frame": 0.6844444444444444,
+    "updates_per_frame": 0.68,
     "window_start": {
      "first_cpu_estimate_ms": 0.7061,
      "first_mode": "long",
@@ -1082,7 +1082,7 @@
        "frames": 225,
        "input_to_present_ms": 15.157738666666667,
        "on_cpu_ms": 0.4426048888888889,
-       "staged_bytes": 2002887.5377777778
+       "staged_bytes": 2002326.4464285714
       }
      },
      "by_core_class_and_staging": {
@@ -1097,13 +1097,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 160,
-       "on_cpu_ms": 0.44596875,
+       "frames": 159,
+       "on_cpu_ms": 0.43641886792452833,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 65,
-       "on_cpu_ms": 0.4343246153846154,
+       "on_cpu_ms": 0.45763230769230767,
        "staged_bytes": 1693510.4
       }
      },
@@ -1121,7 +1121,7 @@
      "on_cpu_ms": 0.4426048888888889,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2002887.5377777778,
+     "staged_bytes": 2002326.4464285714,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1137,7 +1137,7 @@
     "skipped_frames": 0,
     "start_to_submit_mean": 0.452,
     "steady_frame_mean": 11.31,
-    "updates_per_frame": 0.6755555555555556,
+    "updates_per_frame": 0.68,
     "window_start": {
      "first_cpu_estimate_ms": 0.6556,
      "first_mode": "long",
@@ -1194,29 +1194,29 @@
        "frames": 196,
        "input_to_present_ms": 15.282113265306121,
        "on_cpu_ms": 0.5294627551020408,
-       "staged_bytes": 2039863.6530612244
+       "staged_bytes": 2039488.882051282
       }
      },
      "by_core_class_and_staging": {
       "efficiency/high": {
        "frames": 7,
-       "on_cpu_ms": 1.6624857142857141,
+       "on_cpu_ms": 1.629657142857143,
        "staged_bytes": 2128572.0
       },
       "efficiency/low": {
        "frames": 22,
-       "on_cpu_ms": 1.7793818181818182,
+       "on_cpu_ms": 1.7898272727272726,
        "staged_bytes": 1731640.7272727273
       },
       "performance/high": {
        "frames": 157,
-       "on_cpu_ms": 0.5304331210191083,
+       "on_cpu_ms": 0.5282414012738853,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 39,
-       "on_cpu_ms": 0.5255564102564103,
-       "staged_bytes": 1682755.6923076923
+       "frames": 38,
+       "on_cpu_ms": 0.5372631578947369,
+       "staged_bytes": 1671434.9473684211
       }
      },
      "cpu_estimate_ms": 0.7339933333333334,
@@ -1233,7 +1233,7 @@
      "on_cpu_ms": 0.6869266666666667,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2012486.1155555556,
+     "staged_bytes": 2012037.642857143,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1306,7 +1306,7 @@
        "frames": 225,
        "input_to_present_ms": 15.170457333333333,
        "on_cpu_ms": 0.4627813333333333,
-       "staged_bytes": 2096372.8355555555
+       "staged_bytes": 2096298.857142857
       }
      },
      "by_core_class_and_staging": {
@@ -1322,13 +1322,13 @@
       },
       "performance/high": {
        "frames": 164,
-       "on_cpu_ms": 0.46014207317073175,
+       "on_cpu_ms": 0.45425,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 61,
-       "on_cpu_ms": 0.4698770491803279,
-       "staged_bytes": 2009804.5901639345
+       "frames": 60,
+       "on_cpu_ms": 0.4865133333333333,
+       "staged_bytes": 2008085.6
       }
      },
      "cpu_estimate_ms": 0.4647982222222222,
@@ -1345,7 +1345,7 @@
      "on_cpu_ms": 0.4627813333333333,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2096372.8355555555,
+     "staged_bytes": 2096298.857142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1418,7 +1418,7 @@
        "frames": 225,
        "input_to_present_ms": 15.330873333333333,
        "on_cpu_ms": 0.6327648888888888,
-       "staged_bytes": 2010471.84
+       "staged_bytes": 2009944.607142857
       }
      },
      "by_core_class_and_staging": {
@@ -1433,13 +1433,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 135,
-       "on_cpu_ms": 0.600037037037037,
+       "frames": 134,
+       "on_cpu_ms": 0.5837567164179104,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 90,
-       "on_cpu_ms": 0.6818566666666667,
+       "on_cpu_ms": 0.7024866666666666,
        "staged_bytes": 1833321.6
       }
      },
@@ -1457,7 +1457,7 @@
      "on_cpu_ms": 0.6327648888888888,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2010471.84,
+     "staged_bytes": 2009944.607142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1473,7 +1473,7 @@
     "skipped_frames": 0,
     "start_to_submit_mean": 0.639,
     "steady_frame_mean": 11.42,
-    "updates_per_frame": 0.6888888888888889,
+    "updates_per_frame": 0.6844444444444444,
     "window_start": {
      "first_cpu_estimate_ms": 0.6251,
      "first_mode": "long",
@@ -1530,7 +1530,7 @@
        "frames": 225,
        "input_to_present_ms": 15.197233777777777,
        "on_cpu_ms": 0.4791151111111111,
-       "staged_bytes": 2068618.9688888888
+       "staged_bytes": 2068351.3214285714
       }
      },
      "by_core_class_and_staging": {
@@ -1545,13 +1545,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 167,
-       "on_cpu_ms": 0.4684425149700599,
+       "frames": 166,
+       "on_cpu_ms": 0.4636409638554217,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 58,
-       "on_cpu_ms": 0.509844827586207,
+       "on_cpu_ms": 0.5240724137931034,
        "staged_bytes": 1895995.5862068965
       }
      },
@@ -1569,7 +1569,7 @@
      "on_cpu_ms": 0.4791151111111111,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2068618.9688888888,
+     "staged_bytes": 2068351.3214285714,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1635,36 +1635,36 @@
        "frames": 17,
        "input_to_present_ms": 16.44799411764706,
        "on_cpu_ms": 1.8634764705882352,
-       "staged_bytes": 880235.0588235294
+       "staged_bytes": 755952.9411764706
       },
       "performance": {
        "cpu_sample_ms": 0.6420225961538463,
        "frames": 208,
        "input_to_present_ms": 15.299490384615384,
        "on_cpu_ms": 0.6404418269230769,
-       "staged_bytes": 1941150.673076923
+       "staged_bytes": 1950527.497584541
       }
      },
      "by_core_class_and_staging": {
       "efficiency/high": {
-       "frames": 1,
-       "on_cpu_ms": 1.7242,
-       "staged_bytes": 2128572.0
+       "frames": 0,
+       "on_cpu_ms": null,
+       "staged_bytes": null
       },
       "efficiency/low": {
-       "frames": 16,
-       "on_cpu_ms": 1.87218125,
-       "staged_bytes": 802214.0
+       "frames": 17,
+       "on_cpu_ms": 1.8634764705882352,
+       "staged_bytes": 755952.9411764706
       },
       "performance/high": {
-       "frames": 129,
-       "on_cpu_ms": 0.570462015503876,
+       "frames": 130,
+       "on_cpu_ms": 0.57772,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 79,
-       "on_cpu_ms": 0.7547126582278482,
-       "staged_bytes": 1635108.253164557
+       "frames": 77,
+       "on_cpu_ms": 0.7492064935064936,
+       "staged_bytes": 1649932.8831168832
       }
      },
      "cpu_estimate_ms": 0.7266297777777778,
@@ -1681,7 +1681,7 @@
      "on_cpu_ms": 0.7328488888888889,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 1860992.6044444444,
+     "staged_bytes": 1859867.8214285714,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1697,7 +1697,7 @@
     "skipped_frames": 0,
     "start_to_submit_mean": 0.753,
     "steady_frame_mean": 11.45,
-    "updates_per_frame": 0.6844444444444444,
+    "updates_per_frame": 0.6888888888888889,
     "window_start": {
      "first_cpu_estimate_ms": 0.9891,
      "first_mode": "long",
@@ -1754,7 +1754,7 @@
        "frames": 225,
        "input_to_present_ms": 15.224621777777777,
        "on_cpu_ms": 0.5090675555555555,
-       "staged_bytes": 2076828.391111111
+       "staged_bytes": 2076597.392857143
       }
      },
      "by_core_class_and_staging": {
@@ -1769,13 +1769,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 151,
-       "on_cpu_ms": 0.4979569536423841,
+       "frames": 150,
+       "on_cpu_ms": 0.4888153333333333,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 74,
-       "on_cpu_ms": 0.5317391891891892,
+       "on_cpu_ms": 0.5499864864864865,
        "staged_bytes": 1971243.4594594594
       }
      },
@@ -1793,7 +1793,7 @@
      "on_cpu_ms": 0.5090675555555555,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2076828.391111111,
+     "staged_bytes": 2076597.392857143,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1866,7 +1866,7 @@
        "frames": 225,
        "input_to_present_ms": 15.18552088888889,
        "on_cpu_ms": 0.45356488888888885,
-       "staged_bytes": 2068966.2577777777
+       "staged_bytes": 2068769.9285714286
       }
      },
      "by_core_class_and_staging": {
@@ -1882,13 +1882,13 @@
       },
       "performance/high": {
        "frames": 172,
-       "on_cpu_ms": 0.45260058139534887,
+       "on_cpu_ms": 0.44527558139534884,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 53,
-       "on_cpu_ms": 0.4566943396226415,
-       "staged_bytes": 1875528.7547169812
+       "frames": 52,
+       "on_cpu_ms": 0.48073269230769233,
+       "staged_bytes": 1870963.076923077
       }
      },
      "cpu_estimate_ms": 0.45430355555555557,
@@ -1905,7 +1905,7 @@
      "on_cpu_ms": 0.45356488888888885,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2068966.2577777777,
+     "staged_bytes": 2068769.9285714286,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -1921,7 +1921,7 @@
     "skipped_frames": 0,
     "start_to_submit_mean": 0.458,
     "steady_frame_mean": 11.32,
-    "updates_per_frame": 0.6755555555555556,
+    "updates_per_frame": 0.68,
     "window_start": {
      "first_cpu_estimate_ms": 1.1888,
      "first_mode": "long",
@@ -1978,7 +1978,7 @@
        "frames": 225,
        "input_to_present_ms": 15.176071555555556,
        "on_cpu_ms": 0.4685462222222222,
-       "staged_bytes": 2087607.7511111111
+       "staged_bytes": 2087424.875
       }
      },
      "by_core_class_and_staging": {
@@ -1993,13 +1993,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 172,
-       "on_cpu_ms": 0.4700372093023256,
+       "frames": 171,
+       "on_cpu_ms": 0.46413333333333334,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 53,
-       "on_cpu_ms": 0.46370754716981133,
+       "on_cpu_ms": 0.4832792452830189,
        "staged_bytes": 1954667.1698113207
       }
      },
@@ -2017,7 +2017,7 @@
      "on_cpu_ms": 0.4685462222222222,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2087607.7511111111,
+     "staged_bytes": 2087424.875,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -2083,31 +2083,31 @@
        "frames": 177,
        "input_to_present_ms": 16.072525988700566,
        "on_cpu_ms": 1.8089807909604518,
-       "staged_bytes": 1869689.9661016949
+       "staged_bytes": 1867952.6590909092
       },
       "performance": {
        "cpu_sample_ms": 1.0390270833333333,
        "frames": 48,
        "input_to_present_ms": 16.494062500000002,
        "on_cpu_ms": 1.0385854166666666,
-       "staged_bytes": 2127269.6666666665
+       "staged_bytes": 2128572.0
       }
      },
      "by_core_class_and_staging": {
       "efficiency/high": {
-       "frames": 156,
-       "on_cpu_ms": 1.803821794871795,
-       "staged_bytes": 2119255.3076923075
+       "frames": 155,
+       "on_cpu_ms": 1.7796696774193548,
+       "staged_bytes": 2118892.7225806452
       },
       "efficiency/low": {
        "frames": 21,
-       "on_cpu_ms": 1.8473047619047618,
+       "on_cpu_ms": 2.0196,
        "staged_bytes": 15776.0
       },
       "performance/high": {
        "frames": 48,
        "on_cpu_ms": 1.0385854166666666,
-       "staged_bytes": 2127269.6666666665
+       "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 0,
@@ -2129,7 +2129,7 @@
      "on_cpu_ms": 1.6446297777777776,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 1924640.3022222223,
+     "staged_bytes": 1923799.6607142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -2202,7 +2202,7 @@
        "frames": 225,
        "input_to_present_ms": 15.211431555555555,
        "on_cpu_ms": 0.44451644444444444,
-       "staged_bytes": 2069105.1733333333
+       "staged_bytes": 2068839.6964285714
       }
      },
      "by_core_class_and_staging": {
@@ -2217,13 +2217,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 174,
-       "on_cpu_ms": 0.4454224137931035,
+       "frames": 173,
+       "on_cpu_ms": 0.44315953757225435,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 51,
-       "on_cpu_ms": 0.4414254901960784,
+       "on_cpu_ms": 0.4492882352941176,
        "staged_bytes": 1866218.3529411764
       }
      },
@@ -2241,7 +2241,7 @@
      "on_cpu_ms": 0.44451644444444444,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2069105.1733333333,
+     "staged_bytes": 2068839.6964285714,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -2257,7 +2257,7 @@
     "skipped_frames": 0,
     "start_to_submit_mean": 0.451,
     "steady_frame_mean": 11.31,
-    "updates_per_frame": 0.68,
+    "updates_per_frame": 0.6755555555555556,
     "window_start": {
      "first_cpu_estimate_ms": 0.6202,
      "first_mode": "long",
@@ -2314,7 +2314,7 @@
        "frames": 225,
        "input_to_present_ms": 15.276398222222223,
        "on_cpu_ms": 0.5847684444444444,
-       "staged_bytes": 1992663.84
+       "staged_bytes": 1992057.107142857
       }
      },
      "by_core_class_and_staging": {
@@ -2329,13 +2329,13 @@
        "staged_bytes": null
       },
       "performance/high": {
-       "frames": 147,
-       "on_cpu_ms": 0.5507278911564626,
+       "frames": 146,
+       "on_cpu_ms": 0.5409856164383562,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
        "frames": 78,
-       "on_cpu_ms": 0.6489217948717949,
+       "on_cpu_ms": 0.6650166666666666,
        "staged_bytes": 1736529.2307692308
       }
      },
@@ -2353,7 +2353,7 @@
      "on_cpu_ms": 0.5847684444444444,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 1992663.84,
+     "staged_bytes": 1992057.107142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -2426,7 +2426,7 @@
        "frames": 225,
        "input_to_present_ms": 15.204606222222223,
        "on_cpu_ms": 0.48832,
-       "staged_bytes": 2096025.5466666666
+       "staged_bytes": 2095950.017857143
       }
      },
      "by_core_class_and_staging": {
@@ -2442,13 +2442,13 @@
       },
       "performance/high": {
        "frames": 159,
-       "on_cpu_ms": 0.48492767295597483,
+       "on_cpu_ms": 0.47413333333333335,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 66,
-       "on_cpu_ms": 0.4964924242424243,
-       "staged_bytes": 2017618.1818181819
+       "frames": 65,
+       "on_cpu_ms": 0.52268,
+       "staged_bytes": 2016151.6307692307
       }
      },
      "cpu_estimate_ms": 0.48553244444444443,
@@ -2465,7 +2465,7 @@
      "on_cpu_ms": 0.48832,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2096025.5466666666,
+     "staged_bytes": 2095950.017857143,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -2538,7 +2538,7 @@
        "frames": 225,
        "input_to_present_ms": 15.329083111111112,
        "on_cpu_ms": 0.622576888888889,
-       "staged_bytes": 1964423.7688888889
+       "staged_bytes": 1963760.732142857
       }
      },
      "by_core_class_and_staging": {
@@ -2554,13 +2554,13 @@
       },
       "performance/high": {
        "frames": 143,
-       "on_cpu_ms": 0.5845594405594405,
+       "on_cpu_ms": 0.5754272727272728,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 82,
-       "on_cpu_ms": 0.6888756097560975,
-       "staged_bytes": 1678165.268292683
+       "frames": 81,
+       "on_cpu_ms": 0.7072246913580247,
+       "staged_bytes": 1672797.6296296297
       }
      },
      "cpu_estimate_ms": 0.6238871111111111,
@@ -2577,7 +2577,7 @@
      "on_cpu_ms": 0.622576888888889,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 1964423.7688888889,
+     "staged_bytes": 1963760.732142857,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -2650,7 +2650,7 @@
        "frames": 225,
        "input_to_present_ms": 15.187832444444444,
        "on_cpu_ms": 0.47111333333333333,
-       "staged_bytes": 2058742.56
+       "staged_bytes": 2067862.9464285714
       }
      },
      "by_core_class_and_staging": {
@@ -2666,13 +2666,13 @@
       },
       "performance/high": {
        "frames": 159,
-       "on_cpu_ms": 0.46412327044025153,
+       "on_cpu_ms": 0.46010188679245284,
        "staged_bytes": 2128572.0
       },
       "performance/low": {
-       "frames": 66,
-       "on_cpu_ms": 0.48795303030303033,
-       "staged_bytes": 1890517.0909090908
+       "frames": 65,
+       "on_cpu_ms": 0.4974107692307692,
+       "staged_bytes": 1919359.2615384615
       }
      },
      "cpu_estimate_ms": 0.4724808888888889,
@@ -2689,7 +2689,7 @@
      "on_cpu_ms": 0.47111333333333333,
      "recorded_frames": 225,
      "serialize_join_ms": 0.0,
-     "staged_bytes": 2058742.56,
+     "staged_bytes": 2067862.9464285714,
      "start_modes": {
       "joined": 0,
       "long": 225,
@@ -2724,7 +2724,7 @@
     "stale_latency": 23.16667700285338,
     "stale_share": 0.3004444444444444,
     "steady_frame_ms": 11.6635,
-    "updates_per_frame": 0.7002222222222223
+    "updates_per_frame": 0.6995555555555556
    },
    "fast_latency_mean": 15.02535,
    "fast_staged_kb": 15.40625,
@@ -2788,10 +2788,10 @@
     "stale_latency": 23.01502977550676,
     "stale_share": 0.31777777777777777,
     "steady_frame_ms": 11.370000000000001,
-    "updates_per_frame": 0.6824444444444444
+    "updates_per_frame": 0.6822222222222223
    },
    "fast_latency_mean": 15.2173125,
-   "fast_staged_kb": 2016.7435492621528,
+   "fast_staged_kb": 2016.4798060825892,
    "fast_work_less_hold": 0.48815813888888887,
    "latency_mean": 15.2858,
    "latency_p99": 23.58185,
@@ -2852,10 +2852,10 @@
     "stale_latency": 22.965301450605164,
     "stale_share": 0.31066666666666665,
     "steady_frame_ms": 11.494,
-    "updates_per_frame": 0.6900000000000001
+    "updates_per_frame": 0.6893333333333334
    },
    "fast_latency_mean": 15.07885,
-   "fast_staged_kb": 272.1682248263889,
+   "fast_staged_kb": 271.4858982631139,
    "fast_work_less_hold": 0.45106371111111115,
    "latency_mean": 15.07885,
    "latency_p99": 23.294249999999998,
@@ -2916,10 +2916,10 @@
     "stale_latency": 23.14690831819436,
     "stale_share": 0.308,
     "steady_frame_ms": 11.5315,
-    "updates_per_frame": 0.6926666666666667
+    "updates_per_frame": 0.692
    },
    "fast_latency_mean": 15.083599999999999,
-   "fast_staged_kb": 313.10866435185187,
+   "fast_staged_kb": 313.21409388950894,
    "fast_work_less_hold": 0.47335914074074076,
    "latency_mean": 15.20865,
    "latency_p99": 23.75055,
@@ -2980,10 +2980,10 @@
     "stale_latency": 22.89676516800805,
     "stale_share": 0.31333333333333335,
     "steady_frame_ms": 11.459,
-    "updates_per_frame": 0.6868888888888889
+    "updates_per_frame": 0.6866666666666666
    },
    "fast_latency_mean": 15.04795,
-   "fast_staged_kb": 286.71154253472224,
+   "fast_staged_kb": 286.55128784179686,
    "fast_work_less_hold": 0.42928991111111114,
    "latency_mean": 15.04795,
    "latency_p99": 23.1224,
@@ -3328,8 +3328,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.3911857777777778,
+      "frames": 224,
+      "on_cpu_ms": 0.39111160714285714,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -3418,36 +3418,36 @@
       "frames": 75,
       "input_to_present_ms": 16.223321333333335,
       "on_cpu_ms": 1.6843813333333333,
-      "staged_bytes": 1669924.0
+      "staged_bytes": 1612749.28
      },
      "performance": {
       "cpu_sample_ms": 0.778254,
       "frames": 150,
       "input_to_present_ms": 15.383582,
       "on_cpu_ms": 0.7750813333333333,
-      "staged_bytes": 1998261.8933333333
+      "staged_bytes": 2026271.4362416107
      }
     },
     "by_core_class_and_staging": {
      "efficiency/high": {
-      "frames": 21,
-      "on_cpu_ms": 1.6524666666666665,
+      "frames": 15,
+      "on_cpu_ms": 1.5316533333333335,
       "staged_bytes": 2128572.0
      },
      "efficiency/low": {
-      "frames": 54,
-      "on_cpu_ms": 1.6967925925925926,
-      "staged_bytes": 1491560.888888889
+      "frames": 60,
+      "on_cpu_ms": 1.7225633333333334,
+      "staged_bytes": 1483793.6
      },
      "performance/high": {
-      "frames": 107,
-      "on_cpu_ms": 0.7242915887850467,
+      "frames": 113,
+      "on_cpu_ms": 0.7444053097345132,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
-      "frames": 43,
-      "on_cpu_ms": 0.9014651162790698,
-      "staged_bytes": 1674001.8604651163
+      "frames": 36,
+      "on_cpu_ms": 0.8640555555555556,
+      "staged_bytes": 1705161.3333333333
      }
     },
     "cpu_estimate_ms": 1.0802626666666666,
@@ -3464,7 +3464,7 @@
     "on_cpu_ms": 1.0781813333333334,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 1888815.9288888888,
+    "staged_bytes": 1887815.357142857,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -3480,7 +3480,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 1.101,
    "steady_frame_mean": 11.61,
-   "updates_per_frame": 0.6933333333333334,
+   "updates_per_frame": 0.6977777777777778,
    "window_start": {
     "first_cpu_estimate_ms": 0.5753,
     "first_mode": "long",
@@ -3537,7 +3537,7 @@
       "frames": 225,
       "input_to_present_ms": 15.048627555555557,
       "on_cpu_ms": 0.46210755555555555,
-      "staged_bytes": 361685.49333333335
+      "staged_bytes": 363229.73214285716
      }
     },
     "by_core_class_and_staging": {
@@ -3552,9 +3552,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46210755555555555,
-      "staged_bytes": 361685.49333333335
+      "frames": 224,
+      "on_cpu_ms": 0.46206294642857143,
+      "staged_bytes": 363229.73214285716
      },
      "performance/low": {
       "frames": 0,
@@ -3576,7 +3576,7 @@
     "on_cpu_ms": 0.46210755555555555,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 361685.49333333335,
+    "staged_bytes": 363229.73214285716,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -3596,7 +3596,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.9953,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4176088888888889
   },
@@ -3649,7 +3649,7 @@
       "frames": 225,
       "input_to_present_ms": 15.067815111111113,
       "on_cpu_ms": 0.497116,
-      "staged_bytes": 202746.59555555554
+      "staged_bytes": 203581.2857142857
      }
     },
     "by_core_class_and_staging": {
@@ -3664,9 +3664,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.497116,
-      "staged_bytes": 202746.59555555554
+      "frames": 224,
+      "on_cpu_ms": 0.4973388392857143,
+      "staged_bytes": 203581.2857142857
      },
      "performance/low": {
       "frames": 0,
@@ -3688,7 +3688,7 @@
     "on_cpu_ms": 0.497116,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 202746.59555555554,
+    "staged_bytes": 203581.2857142857,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -3708,7 +3708,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6049,
     "first_mode": "long",
-    "first_short_frame": 4
+    "first_short_frame": 5
    },
    "work_less_input_hold_ms": 0.4568693333333333
   },
@@ -3761,7 +3761,7 @@
       "frames": 225,
       "input_to_present_ms": 15.082944000000001,
       "on_cpu_ms": 0.4725577777777778,
-      "staged_bytes": 249141.95555555556
+      "staged_bytes": 250183.76785714287
      }
     },
     "by_core_class_and_staging": {
@@ -3776,9 +3776,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4725577777777778,
-      "staged_bytes": 249141.95555555556
+      "frames": 224,
+      "on_cpu_ms": 0.4724227678571428,
+      "staged_bytes": 250183.76785714287
      },
      "performance/low": {
       "frames": 0,
@@ -3800,7 +3800,7 @@
     "on_cpu_ms": 0.4725577777777778,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 249141.95555555556,
+    "staged_bytes": 250183.76785714287,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -3820,7 +3820,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6035,
     "first_mode": "long",
-    "first_short_frame": 4
+    "first_short_frame": 5
    },
    "work_less_input_hold_ms": 0.42750444444444446
   },
@@ -4114,8 +4114,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.43169244444444443,
+      "frames": 224,
+      "on_cpu_ms": 0.43193392857142854,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -4154,7 +4154,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.434,
    "steady_frame_mean": 11.67,
-   "updates_per_frame": 0.7022222222222222,
+   "updates_per_frame": 0.6977777777777778,
    "window_start": {
     "first_cpu_estimate_ms": null,
     "first_mode": "joined",
@@ -4211,7 +4211,7 @@
       "frames": 225,
       "input_to_present_ms": 15.22681511111111,
       "on_cpu_ms": 0.5023826666666666,
-      "staged_bytes": 2059506.5955555555
+      "staged_bytes": 2059198.267857143
      }
     },
     "by_core_class_and_staging": {
@@ -4226,13 +4226,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 170,
-      "on_cpu_ms": 0.48120705882352943,
+      "frames": 169,
+      "on_cpu_ms": 0.47781065088757396,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 55,
-      "on_cpu_ms": 0.5678345454545454,
+      "on_cpu_ms": 0.5780927272727273,
       "staged_bytes": 1846031.709090909
      }
     },
@@ -4250,7 +4250,7 @@
     "on_cpu_ms": 0.5023826666666666,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2059506.5955555555,
+    "staged_bytes": 2059198.267857143,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -4323,7 +4323,7 @@
       "frames": 225,
       "input_to_present_ms": 15.071595555555556,
       "on_cpu_ms": 0.48580666666666666,
-      "staged_bytes": 351809.08444444445
+      "staged_bytes": 353309.23214285716
      }
     },
     "by_core_class_and_staging": {
@@ -4338,9 +4338,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.48580666666666666,
-      "staged_bytes": 351809.08444444445
+      "frames": 224,
+      "on_cpu_ms": 0.4860535714285715,
+      "staged_bytes": 353309.23214285716
      },
      "performance/low": {
       "frames": 0,
@@ -4362,7 +4362,7 @@
     "on_cpu_ms": 0.48580666666666666,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 351809.08444444445,
+    "staged_bytes": 353309.23214285716,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -4382,7 +4382,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7423,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4376804444444444
   },
@@ -4435,7 +4435,7 @@
       "frames": 225,
       "input_to_present_ms": 15.077308,
       "on_cpu_ms": 0.4870457777777778,
-      "staged_bytes": 295884.60444444447
+      "staged_bytes": 287702.96428571426
      }
     },
     "by_core_class_and_staging": {
@@ -4450,9 +4450,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4870457777777778,
-      "staged_bytes": 295884.60444444447
+      "frames": 224,
+      "on_cpu_ms": 0.48700535714285714,
+      "staged_bytes": 287702.96428571426
      },
      "performance/low": {
       "frames": 0,
@@ -4474,7 +4474,7 @@
     "on_cpu_ms": 0.4870457777777778,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 295884.60444444447,
+    "staged_bytes": 287702.96428571426,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -4494,7 +4494,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.9087,
     "first_mode": "long",
-    "first_short_frame": 19
+    "first_short_frame": 20
    },
    "work_less_input_hold_ms": 0.43919644444444444
   },
@@ -4547,7 +4547,7 @@
       "frames": 225,
       "input_to_present_ms": 15.067269777777778,
       "on_cpu_ms": 0.4692613333333333,
-      "staged_bytes": 286494.4
+      "staged_bytes": 287702.96428571426
      }
     },
     "by_core_class_and_staging": {
@@ -4562,9 +4562,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4692613333333333,
-      "staged_bytes": 286494.4
+      "frames": 224,
+      "on_cpu_ms": 0.4692767857142857,
+      "staged_bytes": 287702.96428571426
      },
      "performance/low": {
       "frames": 0,
@@ -4586,7 +4586,7 @@
     "on_cpu_ms": 0.4692613333333333,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 286494.4,
+    "staged_bytes": 287702.96428571426,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -4606,7 +4606,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6156,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.42400000000000004
   },
@@ -4900,8 +4900,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.3944502222222222,
+      "frames": 224,
+      "on_cpu_ms": 0.3944232142857143,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -4997,7 +4997,7 @@
       "frames": 225,
       "input_to_present_ms": 15.201213333333333,
       "on_cpu_ms": 0.5143582222222222,
-      "staged_bytes": 2086565.8844444444
+      "staged_bytes": 2086378.357142857
      }
     },
     "by_core_class_and_staging": {
@@ -5012,13 +5012,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 157,
-      "on_cpu_ms": 0.49499044585987256,
+      "frames": 156,
+      "on_cpu_ms": 0.4930051282051282,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 68,
-      "on_cpu_ms": 0.559075,
+      "on_cpu_ms": 0.5642632352941177,
       "staged_bytes": 1989581.1764705882
      }
     },
@@ -5036,7 +5036,7 @@
     "on_cpu_ms": 0.5143582222222222,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2086565.8844444444,
+    "staged_bytes": 2086378.357142857,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -5052,7 +5052,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.52,
    "steady_frame_mean": 11.35,
-   "updates_per_frame": 0.68,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 0.8735,
     "first_mode": "long",
@@ -5109,7 +5109,7 @@
       "frames": 225,
       "input_to_present_ms": 15.084833333333334,
       "on_cpu_ms": 0.4910475555555555,
-      "staged_bytes": 277312.56888888887
+      "staged_bytes": 278480.14285714284
      }
     },
     "by_core_class_and_staging": {
@@ -5124,9 +5124,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4910475555555555,
-      "staged_bytes": 277312.56888888887
+      "frames": 224,
+      "on_cpu_ms": 0.490996875,
+      "staged_bytes": 278480.14285714284
      },
      "performance/low": {
       "frames": 0,
@@ -5148,7 +5148,7 @@
     "on_cpu_ms": 0.4910475555555555,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 277312.56888888887,
+    "staged_bytes": 278480.14285714284,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -5168,7 +5168,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7865,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.44307599999999997
   },
@@ -5221,7 +5221,7 @@
       "frames": 225,
       "input_to_present_ms": 15.151648,
       "on_cpu_ms": 0.5125715555555556,
-      "staged_bytes": 465186.11555555556
+      "staged_bytes": 457830.0535714286
      }
     },
     "by_core_class_and_staging": {
@@ -5236,9 +5236,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5125715555555556,
-      "staged_bytes": 465186.11555555556
+      "frames": 224,
+      "on_cpu_ms": 0.5129950892857142,
+      "staged_bytes": 457830.0535714286
      },
      "performance/low": {
       "frames": 0,
@@ -5260,7 +5260,7 @@
     "on_cpu_ms": 0.5125715555555556,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 465186.11555555556,
+    "staged_bytes": 457830.0535714286,
     "start_modes": {
      "joined": 0,
      "long": 30,
@@ -5276,11 +5276,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.515,
    "steady_frame_mean": 11.47,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 1.011,
     "first_mode": "long",
-    "first_short_frame": 104
+    "first_short_frame": 105
    },
    "work_less_input_hold_ms": 0.4702524444444444
   },
@@ -5333,7 +5333,7 @@
       "frames": 225,
       "input_to_present_ms": 15.072442222222223,
       "on_cpu_ms": 0.4525497777777778,
-      "staged_bytes": 333584.33777777775
+      "staged_bytes": 335003.125
      }
     },
     "by_core_class_and_staging": {
@@ -5348,9 +5348,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4525497777777778,
-      "staged_bytes": 333584.33777777775
+      "frames": 224,
+      "on_cpu_ms": 0.4518915178571428,
+      "staged_bytes": 335003.125
      },
      "performance/low": {
       "frames": 0,
@@ -5372,7 +5372,7 @@
     "on_cpu_ms": 0.4525497777777778,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 333584.33777777775,
+    "staged_bytes": 335003.125,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -5392,7 +5392,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6601,
     "first_mode": "long",
-    "first_short_frame": 7
+    "first_short_frame": 8
    },
    "work_less_input_hold_ms": 0.41151733333333335
   },
@@ -5686,8 +5686,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4391071111111111,
+      "frames": 224,
+      "on_cpu_ms": 0.43926339285714283,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -5783,7 +5783,7 @@
       "frames": 225,
       "input_to_present_ms": 15.212076888888888,
       "on_cpu_ms": 0.5005617777777778,
-      "staged_bytes": 2068132.7644444443
+      "staged_bytes": 2067862.9464285714
      }
     },
     "by_core_class_and_staging": {
@@ -5798,13 +5798,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 160,
-      "on_cpu_ms": 0.48853749999999996,
+      "frames": 159,
+      "on_cpu_ms": 0.4781893081761006,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 65,
-      "on_cpu_ms": 0.53016,
+      "on_cpu_ms": 0.5549261538461538,
       "staged_bytes": 1919359.2615384615
      }
     },
@@ -5822,7 +5822,7 @@
     "on_cpu_ms": 0.5005617777777778,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2068132.7644444443,
+    "staged_bytes": 2067862.9464285714,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -5895,7 +5895,7 @@
       "frames": 225,
       "input_to_present_ms": 15.071340888888889,
       "on_cpu_ms": 0.4853951111111111,
-      "staged_bytes": 333584.33777777775
+      "staged_bytes": 335003.125
      }
     },
     "by_core_class_and_staging": {
@@ -5910,9 +5910,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4853951111111111,
-      "staged_bytes": 333584.33777777775
+      "frames": 224,
+      "on_cpu_ms": 0.4853977678571429,
+      "staged_bytes": 335003.125
      },
      "performance/low": {
       "frames": 0,
@@ -5934,7 +5934,7 @@
     "on_cpu_ms": 0.4853951111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 333584.33777777775,
+    "staged_bytes": 335003.125,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -5954,7 +5954,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7148,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.43748088888888886
   },
@@ -6007,7 +6007,7 @@
       "frames": 225,
       "input_to_present_ms": 15.051995555555555,
       "on_cpu_ms": 0.47506355555555557,
-      "staged_bytes": 296162.43555555557
+      "staged_bytes": 297414.16071428574
      }
     },
     "by_core_class_and_staging": {
@@ -6022,9 +6022,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.47506355555555557,
-      "staged_bytes": 296162.43555555557
+      "frames": 224,
+      "on_cpu_ms": 0.47455803571428573,
+      "staged_bytes": 297414.16071428574
      },
      "performance/low": {
       "frames": 0,
@@ -6046,7 +6046,7 @@
     "on_cpu_ms": 0.47506355555555557,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 296162.43555555557,
+    "staged_bytes": 297414.16071428574,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -6066,7 +6066,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6114,
     "first_mode": "long",
-    "first_short_frame": 4
+    "first_short_frame": 5
    },
    "work_less_input_hold_ms": 0.4277191111111111
   },
@@ -6119,7 +6119,7 @@
       "frames": 225,
       "input_to_present_ms": 15.104922222222223,
       "on_cpu_ms": 0.4835711111111111,
-      "staged_bytes": 230708.83555555556
+      "staged_bytes": 231668.35714285713
      }
     },
     "by_core_class_and_staging": {
@@ -6134,9 +6134,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4835711111111111,
-      "staged_bytes": 230708.83555555556
+      "frames": 224,
+      "on_cpu_ms": 0.4834316964285715,
+      "staged_bytes": 231668.35714285713
      },
      "performance/low": {
       "frames": 0,
@@ -6158,7 +6158,7 @@
     "on_cpu_ms": 0.4835711111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 230708.83555555556,
+    "staged_bytes": 231668.35714285713,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -6174,11 +6174,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.486,
    "steady_frame_mean": 11.47,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 0.6193,
     "first_mode": "long",
-    "first_short_frame": 4
+    "first_short_frame": 5
    },
    "work_less_input_hold_ms": 0.4367
   },
@@ -6472,8 +6472,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4321951111111111,
+      "frames": 224,
+      "on_cpu_ms": 0.4318616071428571,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -6569,7 +6569,7 @@
       "frames": 225,
       "input_to_present_ms": 15.22492488888889,
       "on_cpu_ms": 0.4926075555555555,
-      "staged_bytes": 2049421.8133333332
+      "staged_bytes": 2049068.4642857143
      }
     },
     "by_core_class_and_staging": {
@@ -6584,13 +6584,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 159,
-      "on_cpu_ms": 0.47811446540880503,
+      "frames": 158,
+      "on_cpu_ms": 0.4686303797468354,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 66,
-      "on_cpu_ms": 0.5275227272727272,
+      "on_cpu_ms": 0.5510515151515152,
       "staged_bytes": 1858741.8181818181
      }
     },
@@ -6608,7 +6608,7 @@
     "on_cpu_ms": 0.4926075555555555,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2049421.8133333332,
+    "staged_bytes": 2049068.4642857143,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -6681,7 +6681,7 @@
       "frames": 225,
       "input_to_present_ms": 15.062164444444445,
       "on_cpu_ms": 0.46179111111111115,
-      "staged_bytes": 267922.3644444444
+      "staged_bytes": 259685.6607142857
      }
     },
     "by_core_class_and_staging": {
@@ -6696,9 +6696,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46179111111111115,
-      "staged_bytes": 267922.3644444444
+      "frames": 224,
+      "on_cpu_ms": 0.4619183035714286,
+      "staged_bytes": 259685.6607142857
      },
      "performance/low": {
       "frames": 0,
@@ -6720,7 +6720,7 @@
     "on_cpu_ms": 0.46179111111111115,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 267922.3644444444,
+    "staged_bytes": 259685.6607142857,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -6740,7 +6740,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7121,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.41772133333333333
   },
@@ -6793,7 +6793,7 @@
       "frames": 225,
       "input_to_present_ms": 15.045343111111112,
       "on_cpu_ms": 0.4700702222222222,
-      "staged_bytes": 267783.4488888889
+      "staged_bytes": 268908.48214285716
      }
     },
     "by_core_class_and_staging": {
@@ -6808,9 +6808,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4700702222222222,
-      "staged_bytes": 267783.4488888889
+      "frames": 224,
+      "on_cpu_ms": 0.4698441964285714,
+      "staged_bytes": 268908.48214285716
      },
      "performance/low": {
       "frames": 0,
@@ -6832,7 +6832,7 @@
     "on_cpu_ms": 0.4700702222222222,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 267783.4488888889,
+    "staged_bytes": 268908.48214285716,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -6852,7 +6852,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6473,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.424604
   },
@@ -6905,7 +6905,7 @@
       "frames": 225,
       "input_to_present_ms": 15.019579555555556,
       "on_cpu_ms": 0.45613777777777775,
-      "staged_bytes": 258462.70222222223
+      "staged_bytes": 259546.125
      }
     },
     "by_core_class_and_staging": {
@@ -6920,9 +6920,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.45613777777777775,
-      "staged_bytes": 258462.70222222223
+      "frames": 224,
+      "on_cpu_ms": 0.45583839285714284,
+      "staged_bytes": 259546.125
      },
      "performance/low": {
       "frames": 0,
@@ -6944,7 +6944,7 @@
     "on_cpu_ms": 0.45613777777777775,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 258462.70222222223,
+    "staged_bytes": 259546.125,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -6960,11 +6960,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.458,
    "steady_frame_mean": 11.44,
-   "updates_per_frame": 0.6844444444444444,
+   "updates_per_frame": 0.6888888888888889,
    "window_start": {
     "first_cpu_estimate_ms": 0.7064,
     "first_mode": "long",
-    "first_short_frame": 8
+    "first_short_frame": 9
    },
    "work_less_input_hold_ms": 0.41296622222222223
   },
@@ -7032,8 +7032,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.3983231111111111,
+      "frames": 224,
+      "on_cpu_ms": 0.39812901785714283,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -7129,7 +7129,7 @@
       "frames": 225,
       "input_to_present_ms": 15.18672488888889,
       "on_cpu_ms": 0.45932133333333336,
-      "staged_bytes": 2078009.1733333333
+      "staged_bytes": 2077783.4464285714
      }
     },
     "by_core_class_and_staging": {
@@ -7144,13 +7144,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 168,
-      "on_cpu_ms": 0.4588619047619048,
+      "frames": 167,
+      "on_cpu_ms": 0.4506646706586826,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 57,
-      "on_cpu_ms": 0.46067543859649124,
+      "on_cpu_ms": 0.4846315789473684,
       "staged_bytes": 1928981.894736842
      }
     },
@@ -7168,7 +7168,7 @@
     "on_cpu_ms": 0.45932133333333336,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2078009.1733333333,
+    "staged_bytes": 2077783.4464285714,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -7241,7 +7241,7 @@
       "frames": 225,
       "input_to_present_ms": 15.091942222222222,
       "on_cpu_ms": 0.46614666666666665,
-      "staged_bytes": 249350.32888888888
+      "staged_bytes": 250393.07142857142
      }
     },
     "by_core_class_and_staging": {
@@ -7256,9 +7256,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46614666666666665,
-      "staged_bytes": 249350.32888888888
+      "frames": 224,
+      "on_cpu_ms": 0.4663727678571429,
+      "staged_bytes": 250393.07142857142
      },
      "performance/low": {
       "frames": 0,
@@ -7280,7 +7280,7 @@
     "on_cpu_ms": 0.46614666666666665,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 249350.32888888888,
+    "staged_bytes": 250393.07142857142,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -7296,11 +7296,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.468,
    "steady_frame_mean": 11.46,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 0.7213,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.42090044444444447
   },
@@ -7353,7 +7353,7 @@
       "frames": 225,
       "input_to_present_ms": 15.22826711111111,
       "on_cpu_ms": 0.6397884444444445,
-      "staged_bytes": 624819.5911111111
+      "staged_bytes": 627538.5357142857
      }
     },
     "by_core_class_and_staging": {
@@ -7368,9 +7368,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.6397884444444445,
-      "staged_bytes": 624819.5911111111
+      "frames": 224,
+      "on_cpu_ms": 0.6408513392857144,
+      "staged_bytes": 627538.5357142857
      },
      "performance/low": {
       "frames": 0,
@@ -7392,7 +7392,7 @@
     "on_cpu_ms": 0.6397884444444445,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 624819.5911111111,
+    "staged_bytes": 627538.5357142857,
     "start_modes": {
      "joined": 0,
      "long": 52,
@@ -7408,11 +7408,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.643,
    "steady_frame_mean": 11.54,
-   "updates_per_frame": 0.6933333333333334,
+   "updates_per_frame": 0.6888888888888889,
    "window_start": {
     "first_cpu_estimate_ms": 0.6067,
     "first_mode": "long",
-    "first_short_frame": 3
+    "first_short_frame": 4
    },
    "work_less_input_hold_ms": 0.5908608888888889
   },
@@ -7465,7 +7465,7 @@
       "frames": 225,
       "input_to_present_ms": 15.025077333333334,
       "on_cpu_ms": 0.46194177777777773,
-      "staged_bytes": 314665.0133333333
+      "staged_bytes": 315999.33928571426
      }
     },
     "by_core_class_and_staging": {
@@ -7480,9 +7480,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46194177777777773,
-      "staged_bytes": 314665.0133333333
+      "frames": 224,
+      "on_cpu_ms": 0.46189285714285716,
+      "staged_bytes": 315999.33928571426
      },
      "performance/low": {
       "frames": 0,
@@ -7504,7 +7504,7 @@
     "on_cpu_ms": 0.46194177777777773,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 314665.0133333333,
+    "staged_bytes": 315999.33928571426,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -7524,7 +7524,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6376,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.4173368888888889
   },
@@ -7592,8 +7592,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4319911111111111,
+      "frames": 224,
+      "on_cpu_ms": 0.4319736607142857,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -7689,7 +7689,7 @@
       "frames": 225,
       "input_to_present_ms": 15.266701333333332,
       "on_cpu_ms": 0.5311351111111111,
-      "staged_bytes": 2040170.5244444443
+      "staged_bytes": 2039845.642857143
      }
     },
     "by_core_class_and_staging": {
@@ -7705,13 +7705,13 @@
      },
      "performance/high": {
       "frames": 160,
-      "on_cpu_ms": 0.51791,
+      "on_cpu_ms": 0.515475625,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
-      "frames": 65,
-      "on_cpu_ms": 0.5636892307692308,
-      "staged_bytes": 1822566.8923076922
+      "frames": 64,
+      "on_cpu_ms": 0.56715625,
+      "staged_bytes": 1818029.75
      }
     },
     "cpu_estimate_ms": 0.5249604444444445,
@@ -7728,7 +7728,7 @@
     "on_cpu_ms": 0.5311351111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2040170.5244444443,
+    "staged_bytes": 2039845.642857143,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -7744,7 +7744,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.536,
    "steady_frame_mean": 11.36,
-   "updates_per_frame": 0.6844444444444444,
+   "updates_per_frame": 0.68,
    "window_start": {
     "first_cpu_estimate_ms": 0.6298,
     "first_mode": "long",
@@ -7801,7 +7801,7 @@
       "frames": 225,
       "input_to_present_ms": 15.100526222222221,
       "on_cpu_ms": 0.45763333333333334,
-      "staged_bytes": 295606.7733333333
+      "staged_bytes": 296856.01785714284
      }
     },
     "by_core_class_and_staging": {
@@ -7816,9 +7816,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.45763333333333334,
-      "staged_bytes": 295606.7733333333
+      "frames": 224,
+      "on_cpu_ms": 0.4579441964285714,
+      "staged_bytes": 296856.01785714284
      },
      "performance/low": {
       "frames": 0,
@@ -7840,7 +7840,7 @@
     "on_cpu_ms": 0.45763333333333334,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 295606.7733333333,
+    "staged_bytes": 296856.01785714284,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -7856,11 +7856,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.46,
    "steady_frame_mean": 11.47,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 0.7517,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4142528888888889
   },
@@ -7906,35 +7906,35 @@
       "frames": 102,
       "input_to_present_ms": 16.261933333333335,
       "on_cpu_ms": 1.786129411764706,
-      "staged_bytes": 1891222.0784313725
+      "staged_bytes": 1911322.9019607843
      },
      "performance": {
       "cpu_sample_ms": 0.6526065040650406,
       "frames": 123,
       "input_to_present_ms": 15.284158536585364,
       "on_cpu_ms": 0.6506162601626017,
-      "staged_bytes": 1507651.5447154471
+      "staged_bytes": 1503074.4262295081
      }
     },
     "by_core_class_and_staging": {
      "efficiency/high": {
-      "frames": 91,
-      "on_cpu_ms": 1.7799648351648352,
-      "staged_bytes": 2117924.3516483516
+      "frames": 92,
+      "on_cpu_ms": 1.7676663043478262,
+      "staged_bytes": 2117360.6086956523
      },
      "efficiency/low": {
-      "frames": 11,
-      "on_cpu_ms": 1.8371272727272727,
+      "frames": 10,
+      "on_cpu_ms": 1.95599,
       "staged_bytes": 15776.0
      },
      "performance/high": {
-      "frames": 87,
-      "on_cpu_ms": 0.7166045977011494,
-      "staged_bytes": 2124979.356321839
+      "frames": 86,
+      "on_cpu_ms": 0.7085197674418604,
+      "staged_bytes": 2125664.465116279
      },
      "performance/low": {
       "frames": 36,
-      "on_cpu_ms": 0.49114444444444444,
+      "on_cpu_ms": 0.5168611111111111,
       "staged_bytes": 15776.0
      }
     },
@@ -7952,7 +7952,7 @@
     "on_cpu_ms": 1.1653822222222223,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 1681536.8533333333,
+    "staged_bytes": 1688973.2857142857,
     "start_modes": {
      "joined": 0,
      "long": 185,
@@ -7972,7 +7972,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 1.9666,
     "first_mode": "long",
-    "first_short_frame": 259
+    "first_short_frame": 260
    },
    "work_less_input_hold_ms": 1.1649213333333335
   },
@@ -8025,7 +8025,7 @@
       "frames": 225,
       "input_to_present_ms": 15.092155555555555,
       "on_cpu_ms": 0.5293426666666667,
-      "staged_bytes": 221179.71555555557
+      "staged_bytes": 222096.69642857142
      }
     },
     "by_core_class_and_staging": {
@@ -8040,9 +8040,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5293426666666667,
-      "staged_bytes": 221179.71555555557
+      "frames": 224,
+      "on_cpu_ms": 0.5290803571428572,
+      "staged_bytes": 222096.69642857142
      },
      "performance/low": {
       "frames": 0,
@@ -8064,7 +8064,7 @@
     "on_cpu_ms": 0.5293426666666667,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 221179.71555555557,
+    "staged_bytes": 222096.69642857142,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -8084,7 +8084,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6493,
     "first_mode": "long",
-    "first_short_frame": 6
+    "first_short_frame": 7
    },
    "work_less_input_hold_ms": 0.4772871111111111
   },
@@ -8152,8 +8152,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.40802933333333335,
+      "frames": 224,
+      "on_cpu_ms": 0.40810892857142855,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -8192,7 +8192,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.41,
    "steady_frame_mean": 11.65,
-   "updates_per_frame": 0.7022222222222222,
+   "updates_per_frame": 0.6977777777777778,
    "window_start": {
     "first_cpu_estimate_ms": null,
     "first_mode": "joined",
@@ -8249,7 +8249,7 @@
       "frames": 225,
       "input_to_present_ms": 15.169410222222222,
       "on_cpu_ms": 0.4537911111111111,
-      "staged_bytes": 2059506.5955555555
+      "staged_bytes": 2059268.0357142857
      }
     },
     "by_core_class_and_staging": {
@@ -8265,13 +8265,13 @@
      },
      "performance/high": {
       "frames": 170,
-      "on_cpu_ms": 0.44992352941176467,
+      "on_cpu_ms": 0.44384647058823534,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
-      "frames": 55,
-      "on_cpu_ms": 0.4657454545454545,
-      "staged_bytes": 1846031.709090909
+      "frames": 54,
+      "on_cpu_ms": 0.4823203703703704,
+      "staged_bytes": 1841088.888888889
      }
     },
     "cpu_estimate_ms": 0.44985733333333333,
@@ -8288,7 +8288,7 @@
     "on_cpu_ms": 0.4537911111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2059506.5955555555,
+    "staged_bytes": 2059268.0357142857,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -8361,7 +8361,7 @@
       "frames": 225,
       "input_to_present_ms": 15.104555555555557,
       "on_cpu_ms": 0.5214226666666667,
-      "staged_bytes": 239821.20888888888
+      "staged_bytes": 240821.4107142857
      }
     },
     "by_core_class_and_staging": {
@@ -8376,9 +8376,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5214226666666667,
-      "staged_bytes": 239821.20888888888
+      "frames": 224,
+      "on_cpu_ms": 0.5215419642857143,
+      "staged_bytes": 240821.4107142857
      },
      "performance/low": {
       "frames": 0,
@@ -8400,7 +8400,7 @@
     "on_cpu_ms": 0.5214226666666667,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 239821.20888888888,
+    "staged_bytes": 240821.4107142857,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -8420,7 +8420,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7146,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.46936533333333336
   },
@@ -8473,7 +8473,7 @@
       "frames": 225,
       "input_to_present_ms": 15.09065511111111,
       "on_cpu_ms": 0.5065413333333333,
-      "staged_bytes": 258740.53333333333
+      "staged_bytes": 259825.19642857142
      }
     },
     "by_core_class_and_staging": {
@@ -8488,9 +8488,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5065413333333333,
-      "staged_bytes": 258740.53333333333
+      "frames": 224,
+      "on_cpu_ms": 0.5067321428571429,
+      "staged_bytes": 259825.19642857142
      },
      "performance/low": {
       "frames": 0,
@@ -8512,7 +8512,7 @@
     "on_cpu_ms": 0.5065413333333333,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 258740.53333333333,
+    "staged_bytes": 259825.19642857142,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -8532,7 +8532,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6259,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.4553977777777778
   },
@@ -8585,7 +8585,7 @@
       "frames": 225,
       "input_to_present_ms": 15.094190222222222,
       "on_cpu_ms": 0.45848755555555554,
-      "staged_bytes": 305483.1822222222
+      "staged_bytes": 306776.51785714284
      }
     },
     "by_core_class_and_staging": {
@@ -8600,9 +8600,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.45848755555555554,
-      "staged_bytes": 305483.1822222222
+      "frames": 224,
+      "on_cpu_ms": 0.4586276785714286,
+      "staged_bytes": 306776.51785714284
      },
      "performance/low": {
       "frames": 0,
@@ -8624,7 +8624,7 @@
     "on_cpu_ms": 0.45848755555555554,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 305483.1822222222,
+    "staged_bytes": 306776.51785714284,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -8640,11 +8640,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.46,
    "steady_frame_mean": 11.46,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 0.6249,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.4161728888888889
   },
@@ -8712,8 +8712,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.447372,
+      "frames": 224,
+      "on_cpu_ms": 0.44765401785714287,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -8752,7 +8752,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.45,
    "steady_frame_mean": 11.67,
-   "updates_per_frame": 0.7022222222222222,
+   "updates_per_frame": 0.6977777777777778,
    "window_start": {
     "first_cpu_estimate_ms": null,
     "first_mode": "joined",
@@ -8802,35 +8802,35 @@
       "frames": 13,
       "input_to_present_ms": 16.518338461538463,
       "on_cpu_ms": 1.7601923076923076,
-      "staged_bytes": 2118954.769230769
+      "staged_bytes": 2120156.923076923
      },
      "performance": {
       "cpu_sample_ms": 0.5054655660377358,
       "frames": 212,
       "input_to_present_ms": 15.255994811320754,
       "on_cpu_ms": 0.504161320754717,
-      "staged_bytes": 2036002.8679245282
+      "staged_bytes": 2035564.1516587678
      }
     },
     "by_core_class_and_staging": {
      "efficiency/high": {
-      "frames": 5,
-      "on_cpu_ms": 1.8206600000000002,
+      "frames": 6,
+      "on_cpu_ms": 1.6085,
       "staged_bytes": 2128572.0
      },
      "efficiency/low": {
-      "frames": 8,
-      "on_cpu_ms": 1.7224,
+      "frames": 7,
+      "on_cpu_ms": 1.8902142857142858,
       "staged_bytes": 2112944.0
      },
      "performance/high": {
-      "frames": 164,
-      "on_cpu_ms": 0.5013024390243902,
+      "frames": 163,
+      "on_cpu_ms": 0.49428895705521475,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 48,
-      "on_cpu_ms": 0.5139291666666667,
+      "on_cpu_ms": 0.5336270833333333,
       "staged_bytes": 1719725.0
      }
     },
@@ -8848,7 +8848,7 @@
     "on_cpu_ms": 0.576732,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2040795.6444444444,
+    "staged_bytes": 2040473.5535714286,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -8921,7 +8921,7 @@
       "frames": 225,
       "input_to_present_ms": 15.095830666666668,
       "on_cpu_ms": 0.6197102222222222,
-      "staged_bytes": 211928.42666666667
+      "staged_bytes": 212804.10714285713
      }
     },
     "by_core_class_and_staging": {
@@ -8936,9 +8936,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.6197102222222222,
-      "staged_bytes": 211928.42666666667
+      "frames": 224,
+      "on_cpu_ms": 0.6198517857142857,
+      "staged_bytes": 212804.10714285713
      },
      "performance/low": {
       "frames": 0,
@@ -8960,7 +8960,7 @@
     "on_cpu_ms": 0.6197102222222222,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 211928.42666666667,
+    "staged_bytes": 212804.10714285713,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -8980,7 +8980,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.8077,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.555572
   },
@@ -9033,7 +9033,7 @@
       "frames": 225,
       "input_to_present_ms": 15.134683555555556,
       "on_cpu_ms": 0.5847613333333334,
-      "staged_bytes": 483827.6088888889
+      "staged_bytes": 485917.125
      }
     },
     "by_core_class_and_staging": {
@@ -9048,9 +9048,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5847613333333334,
-      "staged_bytes": 483827.6088888889
+      "frames": 224,
+      "on_cpu_ms": 0.5842651785714287,
+      "staged_bytes": 485917.125
      },
      "performance/low": {
       "frames": 0,
@@ -9072,7 +9072,7 @@
     "on_cpu_ms": 0.5847613333333334,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 483827.6088888889,
+    "staged_bytes": 485917.125,
     "start_modes": {
      "joined": 0,
      "long": 30,
@@ -9092,7 +9092,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7037,
     "first_mode": "long",
-    "first_short_frame": 11
+    "first_short_frame": 12
    },
    "work_less_input_hold_ms": 0.534524
   },
@@ -9145,7 +9145,7 @@
       "frames": 225,
       "input_to_present_ms": 15.049704,
       "on_cpu_ms": 0.485896,
-      "staged_bytes": 295954.0622222222
+      "staged_bytes": 297204.85714285716
      }
     },
     "by_core_class_and_staging": {
@@ -9160,9 +9160,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.485896,
-      "staged_bytes": 295954.0622222222
+      "frames": 224,
+      "on_cpu_ms": 0.4854477678571429,
+      "staged_bytes": 297204.85714285716
      },
      "performance/low": {
       "frames": 0,
@@ -9184,7 +9184,7 @@
     "on_cpu_ms": 0.485896,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 295954.0622222222,
+    "staged_bytes": 297204.85714285716,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -9204,7 +9204,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6649,
     "first_mode": "long",
-    "first_short_frame": 6
+    "first_short_frame": 7
    },
    "work_less_input_hold_ms": 0.43925511111111115
   },
@@ -9272,8 +9272,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46164977777777777,
+      "frames": 224,
+      "on_cpu_ms": 0.46184464285714283,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -9312,7 +9312,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.464,
    "steady_frame_mean": 11.69,
-   "updates_per_frame": 0.6977777777777778,
+   "updates_per_frame": 0.7022222222222222,
    "window_start": {
     "first_cpu_estimate_ms": null,
     "first_mode": "joined",
@@ -9369,7 +9369,7 @@
       "frames": 225,
       "input_to_present_ms": 15.263772444444445,
       "on_cpu_ms": 0.49271644444444446,
-      "staged_bytes": 2031752.7288888888
+      "staged_bytes": 2031320.5
      }
     },
     "by_core_class_and_staging": {
@@ -9384,13 +9384,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 173,
-      "on_cpu_ms": 0.4740450867052023,
+      "frames": 172,
+      "on_cpu_ms": 0.46606511627906977,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 52,
-      "on_cpu_ms": 0.5548346153846153,
+      "on_cpu_ms": 0.5805057692307692,
       "staged_bytes": 1709642.4615384615
      }
     },
@@ -9408,7 +9408,7 @@
     "on_cpu_ms": 0.49271644444444446,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2031752.7288888888,
+    "staged_bytes": 2031320.5,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -9424,7 +9424,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.498,
    "steady_frame_mean": 11.33,
-   "updates_per_frame": 0.68,
+   "updates_per_frame": 0.6755555555555556,
    "window_start": {
     "first_cpu_estimate_ms": 0.6234,
     "first_mode": "long",
@@ -9481,7 +9481,7 @@
       "frames": 225,
       "input_to_present_ms": 15.061738222222221,
       "on_cpu_ms": 0.5239408888888889,
-      "staged_bytes": 258671.07555555555
+      "staged_bytes": 259755.42857142858
      }
     },
     "by_core_class_and_staging": {
@@ -9496,9 +9496,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5239408888888889,
-      "staged_bytes": 258671.07555555555
+      "frames": 224,
+      "on_cpu_ms": 0.5241794642857143,
+      "staged_bytes": 259755.42857142858
      },
      "performance/low": {
       "frames": 0,
@@ -9520,7 +9520,7 @@
     "on_cpu_ms": 0.5239408888888889,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 258671.07555555555,
+    "staged_bytes": 259755.42857142858,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -9536,11 +9536,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.526,
    "steady_frame_mean": 11.52,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6933333333333334,
    "window_start": {
     "first_cpu_estimate_ms": 0.7161,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4716368888888889
   },
@@ -9593,7 +9593,7 @@
       "frames": 225,
       "input_to_present_ms": 15.093129333333334,
       "on_cpu_ms": 0.5649644444444445,
-      "staged_bytes": 193564.76444444444
+      "staged_bytes": 194358.4642857143
      }
     },
     "by_core_class_and_staging": {
@@ -9608,9 +9608,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5649644444444445,
-      "staged_bytes": 193564.76444444444
+      "frames": 224,
+      "on_cpu_ms": 0.5643214285714285,
+      "staged_bytes": 194358.4642857143
      },
      "performance/low": {
       "frames": 0,
@@ -9632,7 +9632,7 @@
     "on_cpu_ms": 0.5649644444444445,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 193564.76444444444,
+    "staged_bytes": 194358.4642857143,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -9652,7 +9652,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.846,
     "first_mode": "long",
-    "first_short_frame": 24
+    "first_short_frame": 25
    },
    "work_less_input_hold_ms": 0.5065915555555556
   },
@@ -9705,7 +9705,7 @@
       "frames": 225,
       "input_to_present_ms": 15.0947,
       "on_cpu_ms": 0.4760911111111111,
-      "staged_bytes": 277243.1111111111
+      "staged_bytes": 278410.375
      }
     },
     "by_core_class_and_staging": {
@@ -9720,9 +9720,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4760911111111111,
-      "staged_bytes": 277243.1111111111
+      "frames": 224,
+      "on_cpu_ms": 0.4763111607142857,
+      "staged_bytes": 278410.375
      },
      "performance/low": {
       "frames": 0,
@@ -9744,7 +9744,7 @@
     "on_cpu_ms": 0.4760911111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 277243.1111111111,
+    "staged_bytes": 278410.375,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -9760,11 +9760,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.478,
    "steady_frame_mean": 11.46,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 0.8133,
     "first_mode": "long",
-    "first_short_frame": 12
+    "first_short_frame": 13
    },
    "work_less_input_hold_ms": 0.4310768888888889
   },
@@ -9832,8 +9832,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46099511111111113,
+      "frames": 224,
+      "on_cpu_ms": 0.4612486607142857,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -9929,7 +9929,7 @@
       "frames": 225,
       "input_to_present_ms": 15.255368444444445,
       "on_cpu_ms": 0.5459133333333334,
-      "staged_bytes": 2049977.4755555557
+      "staged_bytes": 2049626.607142857
      }
     },
     "by_core_class_and_staging": {
@@ -9944,13 +9944,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 167,
-      "on_cpu_ms": 0.5265,
+      "frames": 166,
+      "on_cpu_ms": 0.5212421686746989,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 58,
-      "on_cpu_ms": 0.6018103448275862,
+      "on_cpu_ms": 0.6149465517241379,
       "staged_bytes": 1823679.448275862
      }
     },
@@ -9968,7 +9968,7 @@
     "on_cpu_ms": 0.5459133333333334,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2049977.4755555557,
+    "staged_bytes": 2049626.607142857,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -9984,7 +9984,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.55,
    "steady_frame_mean": 11.35,
-   "updates_per_frame": 0.6844444444444444,
+   "updates_per_frame": 0.68,
    "window_start": {
     "first_cpu_estimate_ms": 0.6593,
     "first_mode": "long",
@@ -10041,7 +10041,7 @@
       "frames": 225,
       "input_to_present_ms": 15.12204177777778,
       "on_cpu_ms": 0.6001915555555556,
-      "staged_bytes": 239821.20888888888
+      "staged_bytes": 231459.05357142858
      }
     },
     "by_core_class_and_staging": {
@@ -10056,9 +10056,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.6001915555555556,
-      "staged_bytes": 239821.20888888888
+      "frames": 224,
+      "on_cpu_ms": 0.6001888392857142,
+      "staged_bytes": 231459.05357142858
      },
      "performance/low": {
       "frames": 0,
@@ -10080,7 +10080,7 @@
     "on_cpu_ms": 0.6001915555555556,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 239821.20888888888,
+    "staged_bytes": 231459.05357142858,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -10100,7 +10100,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.9161,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.5380364444444444
   },
@@ -10146,21 +10146,21 @@
       "frames": 46,
       "input_to_present_ms": 15.654934782608695,
       "on_cpu_ms": 1.71965,
-      "staged_bytes": 1751956.2608695652
+      "staged_bytes": 1749578.0869565217
      },
      "performance": {
       "cpu_sample_ms": 0.5948564245810055,
       "frames": 179,
       "input_to_present_ms": 15.364451396648045,
       "on_cpu_ms": 0.593522346368715,
-      "staged_bytes": 805464.0893854749
+      "staged_bytes": 810515.1235955056
      }
     },
     "by_core_class_and_staging": {
      "efficiency/high": {
       "frames": 46,
       "on_cpu_ms": 1.71965,
-      "staged_bytes": 1751956.2608695652
+      "staged_bytes": 1749578.0869565217
      },
      "efficiency/low": {
       "frames": 0,
@@ -10168,9 +10168,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 179,
-      "on_cpu_ms": 0.593522346368715,
-      "staged_bytes": 805464.0893854749
+      "frames": 178,
+      "on_cpu_ms": 0.5940202247191011,
+      "staged_bytes": 810515.1235955056
      },
      "performance/low": {
       "frames": 0,
@@ -10192,7 +10192,7 @@
     "on_cpu_ms": 0.8237528888888889,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 998969.1555555556,
+    "staged_bytes": 1003358.4107142857,
     "start_modes": {
      "joined": 0,
      "long": 103,
@@ -10212,7 +10212,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 1.5851,
     "first_mode": "long",
-    "first_short_frame": 177
+    "first_short_frame": 178
    },
    "work_less_input_hold_ms": 0.7995022222222222
   },
@@ -10265,7 +10265,7 @@
       "frames": 225,
       "input_to_present_ms": 15.100660444444445,
       "on_cpu_ms": 0.4871533333333333,
-      "staged_bytes": 277104.1955555556
+      "staged_bytes": 268908.48214285716
      }
     },
     "by_core_class_and_staging": {
@@ -10280,9 +10280,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4871533333333333,
-      "staged_bytes": 277104.1955555556
+      "frames": 224,
+      "on_cpu_ms": 0.48756026785714285,
+      "staged_bytes": 268908.48214285716
      },
      "performance/low": {
       "frames": 0,
@@ -10304,7 +10304,7 @@
     "on_cpu_ms": 0.4871533333333333,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 277104.1955555556,
+    "staged_bytes": 268908.48214285716,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -10320,11 +10320,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.489,
    "steady_frame_mean": 11.47,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 0.6179,
     "first_mode": "long",
-    "first_short_frame": 4
+    "first_short_frame": 5
    },
    "work_less_input_hold_ms": 0.44048533333333334
   },
@@ -10392,8 +10392,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4005106666666667,
+      "frames": 224,
+      "on_cpu_ms": 0.40041339285714284,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -10489,7 +10489,7 @@
       "frames": 225,
       "input_to_present_ms": 15.16969777777778,
       "on_cpu_ms": 0.4508671111111111,
-      "staged_bytes": 2087607.7511111111
+      "staged_bytes": 2087424.875
      }
     },
     "by_core_class_and_staging": {
@@ -10504,13 +10504,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 172,
-      "on_cpu_ms": 0.4417447674418604,
+      "frames": 171,
+      "on_cpu_ms": 0.4373105263157895,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 53,
-      "on_cpu_ms": 0.48047169811320756,
+      "on_cpu_ms": 0.4905698113207547,
       "staged_bytes": 1954667.1698113207
      }
     },
@@ -10528,7 +10528,7 @@
     "on_cpu_ms": 0.4508671111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2087607.7511111111,
+    "staged_bytes": 2087424.875,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -10544,7 +10544,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.461,
    "steady_frame_mean": 11.31,
-   "updates_per_frame": 0.6755555555555556,
+   "updates_per_frame": 0.68,
    "window_start": {
     "first_cpu_estimate_ms": 0.6285,
     "first_mode": "long",
@@ -10601,7 +10601,7 @@
       "frames": 225,
       "input_to_present_ms": 15.090297777777778,
       "on_cpu_ms": 0.504696,
-      "staged_bytes": 267991.8222222222
+      "staged_bytes": 269117.78571428574
      }
     },
     "by_core_class_and_staging": {
@@ -10616,9 +10616,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.504696,
-      "staged_bytes": 267991.8222222222
+      "frames": 224,
+      "on_cpu_ms": 0.5048116071428571,
+      "staged_bytes": 269117.78571428574
      },
      "performance/low": {
       "frames": 0,
@@ -10640,7 +10640,7 @@
     "on_cpu_ms": 0.504696,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 267991.8222222222,
+    "staged_bytes": 269117.78571428574,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -10660,7 +10660,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7304,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.45483555555555555
   },
@@ -10713,7 +10713,7 @@
       "frames": 225,
       "input_to_present_ms": 15.060494666666667,
       "on_cpu_ms": 0.48119333333333336,
-      "staged_bytes": 304927.52
+      "staged_bytes": 306218.375
      }
     },
     "by_core_class_and_staging": {
@@ -10728,9 +10728,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.48119333333333336,
-      "staged_bytes": 304927.52
+      "frames": 224,
+      "on_cpu_ms": 0.48041607142857146,
+      "staged_bytes": 306218.375
      },
      "performance/low": {
       "frames": 0,
@@ -10752,7 +10752,7 @@
     "on_cpu_ms": 0.48119333333333336,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 304927.52,
+    "staged_bytes": 306218.375,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -10772,7 +10772,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6245,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.43522266666666665
   },
@@ -10825,7 +10825,7 @@
       "frames": 225,
       "input_to_present_ms": 15.016676444444444,
       "on_cpu_ms": 0.46155111111111113,
-      "staged_bytes": 267922.3644444444
+      "staged_bytes": 259685.6607142857
      }
     },
     "by_core_class_and_staging": {
@@ -10840,9 +10840,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46155111111111113,
-      "staged_bytes": 267922.3644444444
+      "frames": 224,
+      "on_cpu_ms": 0.46152098214285714,
+      "staged_bytes": 259685.6607142857
      },
      "performance/low": {
       "frames": 0,
@@ -10864,7 +10864,7 @@
     "on_cpu_ms": 0.46155111111111113,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 267922.3644444444,
+    "staged_bytes": 259685.6607142857,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -10880,11 +10880,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.462,
    "steady_frame_mean": 11.44,
-   "updates_per_frame": 0.6844444444444444,
+   "updates_per_frame": 0.6888888888888889,
    "window_start": {
     "first_cpu_estimate_ms": 0.6134,
     "first_mode": "long",
-    "first_short_frame": 44
+    "first_short_frame": 45
    },
    "work_less_input_hold_ms": 0.4176702222222223
   },
@@ -10952,8 +10952,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.47757777777777777,
+      "frames": 224,
+      "on_cpu_ms": 0.47785758928571426,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -11049,7 +11049,7 @@
       "frames": 225,
       "input_to_present_ms": 15.258061777777778,
       "on_cpu_ms": 0.5348271111111111,
-      "staged_bytes": 2058325.8133333332
+      "staged_bytes": 2058012.2142857143
      }
     },
     "by_core_class_and_staging": {
@@ -11064,13 +11064,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 153,
-      "on_cpu_ms": 0.5073104575163399,
+      "frames": 152,
+      "on_cpu_ms": 0.49965855263157893,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 72,
-      "on_cpu_ms": 0.5932999999999999,
+      "on_cpu_ms": 0.6093583333333333,
       "staged_bytes": 1909052.6666666667
      }
     },
@@ -11088,7 +11088,7 @@
     "on_cpu_ms": 0.5348271111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2058325.8133333332,
+    "staged_bytes": 2058012.2142857143,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -11161,7 +11161,7 @@
       "frames": 225,
       "input_to_present_ms": 15.059329777777778,
       "on_cpu_ms": 0.46117244444444444,
-      "staged_bytes": 314595.55555555556
+      "staged_bytes": 306567.21428571426
      }
     },
     "by_core_class_and_staging": {
@@ -11176,9 +11176,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46117244444444444,
-      "staged_bytes": 314595.55555555556
+      "frames": 224,
+      "on_cpu_ms": 0.4606959821428571,
+      "staged_bytes": 306567.21428571426
      },
      "performance/low": {
       "frames": 0,
@@ -11200,7 +11200,7 @@
     "on_cpu_ms": 0.46117244444444444,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 314595.55555555556,
+    "staged_bytes": 306567.21428571426,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -11220,7 +11220,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7223,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4178422222222222
   },
@@ -11273,7 +11273,7 @@
       "frames": 225,
       "input_to_present_ms": 15.092375111111112,
       "on_cpu_ms": 0.5664444444444444,
-      "staged_bytes": 221110.2577777778
+      "staged_bytes": 222026.92857142858
      }
     },
     "by_core_class_and_staging": {
@@ -11288,9 +11288,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5664444444444444,
-      "staged_bytes": 221110.2577777778
+      "frames": 224,
+      "on_cpu_ms": 0.5667879464285714,
+      "staged_bytes": 222026.92857142858
      },
      "performance/low": {
       "frames": 0,
@@ -11312,7 +11312,7 @@
     "on_cpu_ms": 0.5664444444444444,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 221110.2577777778,
+    "staged_bytes": 222026.92857142858,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -11332,7 +11332,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.8161,
     "first_mode": "long",
-    "first_short_frame": 42
+    "first_short_frame": 43
    },
    "work_less_input_hold_ms": 0.5072182222222222
   },
@@ -11385,7 +11385,7 @@
       "frames": 225,
       "input_to_present_ms": 15.06570088888889,
       "on_cpu_ms": 0.4886973333333334,
-      "staged_bytes": 314387.1822222222
+      "staged_bytes": 315720.26785714284
      }
     },
     "by_core_class_and_staging": {
@@ -11400,9 +11400,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4886973333333334,
-      "staged_bytes": 314387.1822222222
+      "frames": 224,
+      "on_cpu_ms": 0.4886504464285714,
+      "staged_bytes": 315720.26785714284
      },
      "performance/low": {
       "frames": 0,
@@ -11424,7 +11424,7 @@
     "on_cpu_ms": 0.4886973333333334,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 314387.1822222222,
+    "staged_bytes": 315720.26785714284,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -11444,7 +11444,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7613,
     "first_mode": "long",
-    "first_short_frame": 14
+    "first_short_frame": 15
    },
    "work_less_input_hold_ms": 0.4411906666666667
   },
@@ -11512,8 +11512,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.448364,
+      "frames": 224,
+      "on_cpu_ms": 0.44774330357142855,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -11609,7 +11609,7 @@
       "frames": 225,
       "input_to_present_ms": 15.216260888888888,
       "on_cpu_ms": 0.47977244444444445,
-      "staged_bytes": 2040170.5244444443
+      "staged_bytes": 2039775.875
      }
     },
     "by_core_class_and_staging": {
@@ -11624,13 +11624,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 160,
-      "on_cpu_ms": 0.46866062499999994,
+      "frames": 159,
+      "on_cpu_ms": 0.4646270440251572,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 65,
-      "on_cpu_ms": 0.5071246153846154,
+      "on_cpu_ms": 0.5176630769230769,
       "staged_bytes": 1822566.8923076922
      }
     },
@@ -11648,7 +11648,7 @@
     "on_cpu_ms": 0.47977244444444445,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2040170.5244444443,
+    "staged_bytes": 2039775.875,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -11721,7 +11721,7 @@
       "frames": 225,
       "input_to_present_ms": 15.104507555555555,
       "on_cpu_ms": 0.5125791111111111,
-      "staged_bytes": 239821.20888888888
+      "staged_bytes": 240821.4107142857
      }
     },
     "by_core_class_and_staging": {
@@ -11736,9 +11736,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5125791111111111,
-      "staged_bytes": 239821.20888888888
+      "frames": 224,
+      "on_cpu_ms": 0.5115709821428571,
+      "staged_bytes": 240821.4107142857
      },
      "performance/low": {
       "frames": 0,
@@ -11760,7 +11760,7 @@
     "on_cpu_ms": 0.5125791111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 239821.20888888888,
+    "staged_bytes": 240821.4107142857,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -11780,7 +11780,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7151,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.463756
   },
@@ -11826,35 +11826,35 @@
       "frames": 70,
       "input_to_present_ms": 16.12993,
       "on_cpu_ms": 1.8355342857142858,
-      "staged_bytes": 1787630.9142857143
+      "staged_bytes": 1787854.1714285715
      },
      "performance": {
       "cpu_sample_ms": 0.5728477419354838,
       "frames": 155,
       "input_to_present_ms": 15.25050129032258,
       "on_cpu_ms": 0.5712251612903226,
-      "staged_bytes": 1023154.9677419355
+      "staged_bytes": 1015976.935064935
      }
     },
     "by_core_class_and_staging": {
      "efficiency/high": {
       "frames": 59,
-      "on_cpu_ms": 1.8208084745762712,
-      "staged_bytes": 2117976.745762712
+      "on_cpu_ms": 1.7978101694915256,
+      "staged_bytes": 2118241.627118644
      },
      "efficiency/low": {
       "frames": 11,
-      "on_cpu_ms": 1.9145181818181818,
+      "on_cpu_ms": 2.037872727272727,
       "staged_bytes": 15776.0
      },
      "performance/high": {
-      "frames": 74,
-      "on_cpu_ms": 0.6978067567567567,
-      "staged_bytes": 2125826.5405405406
+      "frames": 73,
+      "on_cpu_ms": 0.6935123287671232,
+      "staged_bytes": 2125788.9315068494
      },
      "performance/low": {
       "frames": 81,
-      "on_cpu_ms": 0.4555827160493827,
+      "on_cpu_ms": 0.46247530864197534,
       "staged_bytes": 15776.0
      }
     },
@@ -11872,7 +11872,7 @@
     "on_cpu_ms": 0.9645657777777777,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 1260991.9288888888,
+    "staged_bytes": 1257188.5714285714,
     "start_modes": {
      "joined": 0,
      "long": 130,
@@ -11888,11 +11888,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.981,
    "steady_frame_mean": 11.59,
-   "updates_per_frame": 0.6933333333333334,
+   "updates_per_frame": 0.6977777777777778,
    "window_start": {
     "first_cpu_estimate_ms": 2.0138,
     "first_mode": "long",
-    "first_short_frame": 204
+    "first_short_frame": 205
    },
    "work_less_input_hold_ms": 0.9507013333333334
   },
@@ -11945,7 +11945,7 @@
       "frames": 225,
       "input_to_present_ms": 15.005306222222224,
       "on_cpu_ms": 0.4570315555555555,
-      "staged_bytes": 351878.5422222222
+      "staged_bytes": 353379.0
      }
     },
     "by_core_class_and_staging": {
@@ -11960,9 +11960,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4570315555555555,
-      "staged_bytes": 351878.5422222222
+      "frames": 224,
+      "on_cpu_ms": 0.456909375,
+      "staged_bytes": 353379.0
      },
      "performance/low": {
       "frames": 0,
@@ -11984,7 +11984,7 @@
     "on_cpu_ms": 0.4570315555555555,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 351878.5422222222,
+    "staged_bytes": 353379.0,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -12000,11 +12000,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.459,
    "steady_frame_mean": 11.43,
-   "updates_per_frame": 0.6844444444444444,
+   "updates_per_frame": 0.6888888888888889,
    "window_start": {
     "first_cpu_estimate_ms": 0.6118,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.41373777777777776
   },
@@ -12072,8 +12072,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4289942222222222,
+      "frames": 224,
+      "on_cpu_ms": 0.4284160714285714,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -12169,7 +12169,7 @@
       "frames": 225,
       "input_to_present_ms": 15.150525333333333,
       "on_cpu_ms": 0.44128266666666666,
-      "staged_bytes": 2116403.4844444445
+      "staged_bytes": 2116349.160714286
      }
     },
     "by_core_class_and_staging": {
@@ -12184,13 +12184,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 184,
-      "on_cpu_ms": 0.4419722826086957,
+      "frames": 183,
+      "on_cpu_ms": 0.4390655737704918,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 41,
-      "on_cpu_ms": 0.43818780487804876,
+      "on_cpu_ms": 0.4507560975609757,
       "staged_bytes": 2061793.5609756098
      }
     },
@@ -12208,7 +12208,7 @@
     "on_cpu_ms": 0.44128266666666666,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2116403.4844444445,
+    "staged_bytes": 2116349.160714286,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -12281,7 +12281,7 @@
       "frames": 225,
       "input_to_present_ms": 15.083921777777778,
       "on_cpu_ms": 0.5068924444444445,
-      "staged_bytes": 249489.24444444446
+      "staged_bytes": 241170.25
      }
     },
     "by_core_class_and_staging": {
@@ -12296,9 +12296,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5068924444444445,
-      "staged_bytes": 249489.24444444446
+      "frames": 224,
+      "on_cpu_ms": 0.5070450892857143,
+      "staged_bytes": 241170.25
      },
      "performance/low": {
       "frames": 0,
@@ -12320,7 +12320,7 @@
     "on_cpu_ms": 0.5068924444444445,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 249489.24444444446,
+    "staged_bytes": 241170.25,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -12340,7 +12340,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7125,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4563017777777778
   },
@@ -12393,7 +12393,7 @@
       "frames": 225,
       "input_to_present_ms": 15.115613777777778,
       "on_cpu_ms": 0.5322902222222222,
-      "staged_bytes": 390133.9377777778
+      "staged_bytes": 391805.1785714286
      }
     },
     "by_core_class_and_staging": {
@@ -12408,9 +12408,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5322902222222222,
-      "staged_bytes": 390133.9377777778
+      "frames": 224,
+      "on_cpu_ms": 0.5329133928571429,
+      "staged_bytes": 391805.1785714286
      },
      "performance/low": {
       "frames": 0,
@@ -12432,7 +12432,7 @@
     "on_cpu_ms": 0.5322902222222222,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 390133.9377777778,
+    "staged_bytes": 391805.1785714286,
     "start_modes": {
      "joined": 0,
      "long": 15,
@@ -12448,11 +12448,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.535,
    "steady_frame_mean": 11.5,
-   "updates_per_frame": 0.6933333333333334,
+   "updates_per_frame": 0.6888888888888889,
    "window_start": {
     "first_cpu_estimate_ms": 0.7808,
     "first_mode": "long",
-    "first_short_frame": 11
+    "first_short_frame": 12
    },
    "work_less_input_hold_ms": 0.48349555555555557
   },
@@ -12505,7 +12505,7 @@
       "frames": 225,
       "input_to_present_ms": 15.077015999999999,
       "on_cpu_ms": 0.46031955555555554,
-      "staged_bytes": 287050.0622222222
+      "staged_bytes": 288261.10714285716
      }
     },
     "by_core_class_and_staging": {
@@ -12520,9 +12520,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.46031955555555554,
-      "staged_bytes": 287050.0622222222
+      "frames": 224,
+      "on_cpu_ms": 0.46013125,
+      "staged_bytes": 288261.10714285716
      },
      "performance/low": {
       "frames": 0,
@@ -12544,7 +12544,7 @@
     "on_cpu_ms": 0.46031955555555554,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 287050.0622222222,
+    "staged_bytes": 288261.10714285716,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -12564,7 +12564,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.7529,
     "first_mode": "long",
-    "first_short_frame": 35
+    "first_short_frame": 36
    },
    "work_less_input_hold_ms": 0.41741822222222225
   },
@@ -12632,8 +12632,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4235933333333333,
+      "frames": 224,
+      "on_cpu_ms": 0.4230209821428571,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -12722,36 +12722,36 @@
       "frames": 111,
       "input_to_present_ms": 16.111526126126126,
       "on_cpu_ms": 1.8005612612612614,
-      "staged_bytes": 1758474.6666666667
+      "staged_bytes": 1720547.063063063
      },
      "performance": {
       "cpu_sample_ms": 0.734901754385965,
       "frames": 114,
       "input_to_present_ms": 15.536113157894738,
       "on_cpu_ms": 0.7347482456140352,
-      "staged_bytes": 2090408.701754386
+      "staged_bytes": 2127465.592920354
      }
     },
     "by_core_class_and_staging": {
      "efficiency/high": {
-      "frames": 32,
-      "on_cpu_ms": 1.73323125,
+      "frames": 31,
+      "on_cpu_ms": 1.6412193548387097,
       "staged_bytes": 2128572.0
      },
      "efficiency/low": {
-      "frames": 79,
-      "on_cpu_ms": 1.8278341772151898,
-      "staged_bytes": 1608561.82278481
+      "frames": 80,
+      "on_cpu_ms": 1.86230625,
+      "staged_bytes": 1562437.4
      },
      "performance/high": {
-      "frames": 104,
-      "on_cpu_ms": 0.730475,
+      "frames": 105,
+      "on_cpu_ms": 0.7373123809523809,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
-      "frames": 10,
-      "on_cpu_ms": 0.77919,
-      "staged_bytes": 1693510.4
+      "frames": 8,
+      "on_cpu_ms": 0.7387375,
+      "staged_bytes": 2112944.0
      }
     },
     "cpu_estimate_ms": 1.3200804444444445,
@@ -12768,7 +12768,7 @@
     "on_cpu_ms": 1.2605493333333333,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 1926654.5777777778,
+    "staged_bytes": 1925822.9285714286,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -12841,7 +12841,7 @@
       "frames": 225,
       "input_to_present_ms": 15.084181333333333,
       "on_cpu_ms": 0.4913857777777778,
-      "staged_bytes": 333445.4222222222
+      "staged_bytes": 334863.58928571426
      }
     },
     "by_core_class_and_staging": {
@@ -12856,9 +12856,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4913857777777778,
-      "staged_bytes": 333445.4222222222
+      "frames": 224,
+      "on_cpu_ms": 0.49157142857142855,
+      "staged_bytes": 334863.58928571426
      },
      "performance/low": {
       "frames": 0,
@@ -12880,7 +12880,7 @@
     "on_cpu_ms": 0.4913857777777778,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 333445.4222222222,
+    "staged_bytes": 334863.58928571426,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -12896,11 +12896,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.493,
    "steady_frame_mean": 11.49,
-   "updates_per_frame": 0.6933333333333334,
+   "updates_per_frame": 0.6888888888888889,
    "window_start": {
     "first_cpu_estimate_ms": 1.2369,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.44398177777777775
   },
@@ -12953,7 +12953,7 @@
       "frames": 225,
       "input_to_present_ms": 15.073725333333334,
       "on_cpu_ms": 0.49724044444444443,
-      "staged_bytes": 286772.2311111111
+      "staged_bytes": 287982.03571428574
      }
     },
     "by_core_class_and_staging": {
@@ -12968,9 +12968,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.49724044444444443,
-      "staged_bytes": 286772.2311111111
+      "frames": 224,
+      "on_cpu_ms": 0.49709062499999995,
+      "staged_bytes": 287982.03571428574
      },
      "performance/low": {
       "frames": 0,
@@ -12992,7 +12992,7 @@
     "on_cpu_ms": 0.49724044444444443,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 286772.2311111111,
+    "staged_bytes": 287982.03571428574,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -13012,7 +13012,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.9156,
     "first_mode": "long",
-    "first_short_frame": 34
+    "first_short_frame": 35
    },
    "work_less_input_hold_ms": 0.4481257777777778
   },
@@ -13065,7 +13065,7 @@
       "frames": 225,
       "input_to_present_ms": 15.048224,
       "on_cpu_ms": 0.4851671111111111,
-      "staged_bytes": 314456.64
+      "staged_bytes": 306427.6785714286
      }
     },
     "by_core_class_and_staging": {
@@ -13080,9 +13080,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4851671111111111,
-      "staged_bytes": 314456.64
+      "frames": 224,
+      "on_cpu_ms": 0.4852053571428572,
+      "staged_bytes": 306427.6785714286
      },
      "performance/low": {
       "frames": 0,
@@ -13104,7 +13104,7 @@
     "on_cpu_ms": 0.4851671111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 314456.64,
+    "staged_bytes": 306427.6785714286,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -13124,7 +13124,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6854,
     "first_mode": "long",
-    "first_short_frame": 9
+    "first_short_frame": 10
    },
    "work_less_input_hold_ms": 0.43802444444444444
   },
@@ -13192,8 +13192,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4291617777777778,
+      "frames": 224,
+      "on_cpu_ms": 0.42940535714285716,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -13232,7 +13232,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.431,
    "steady_frame_mean": 11.66,
-   "updates_per_frame": 0.7022222222222222,
+   "updates_per_frame": 0.6977777777777778,
    "window_start": {
     "first_cpu_estimate_ms": null,
     "first_mode": "joined",
@@ -13282,36 +13282,36 @@
       "frames": 41,
       "input_to_present_ms": 15.957358536585367,
       "on_cpu_ms": 1.677729268292683,
-      "staged_bytes": 1707552.1951219512
+      "staged_bytes": 1643816.1
      },
      "performance": {
       "cpu_sample_ms": 0.561116847826087,
       "frames": 184,
       "input_to_present_ms": 15.304939673913044,
       "on_cpu_ms": 0.5597266304347827,
-      "staged_bytes": 1953445.4130434783
+      "staged_bytes": 1965012.9347826086
      }
     },
     "by_core_class_and_staging": {
      "efficiency/high": {
-      "frames": 10,
-      "on_cpu_ms": 1.68129,
+      "frames": 7,
+      "on_cpu_ms": 1.536,
       "staged_bytes": 2128572.0
      },
      "efficiency/low": {
-      "frames": 31,
-      "on_cpu_ms": 1.6765806451612901,
-      "staged_bytes": 1571739.3548387096
+      "frames": 33,
+      "on_cpu_ms": 1.7133151515151515,
+      "staged_bytes": 1540989.0909090908
      },
      "performance/high": {
-      "frames": 135,
-      "on_cpu_ms": 0.5323785185185185,
+      "frames": 137,
+      "on_cpu_ms": 0.5360153284671533,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
-      "frames": 49,
-      "on_cpu_ms": 0.6350734693877551,
-      "staged_bytes": 1470953.7959183673
+      "frames": 47,
+      "on_cpu_ms": 0.6288425531914894,
+      "staged_bytes": 1488255.6595744682
      }
     },
     "cpu_estimate_ms": 0.7448813333333333,
@@ -13328,7 +13328,7 @@
     "on_cpu_ms": 0.7634515555555555,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 1908638.2044444445,
+    "staged_bytes": 1907656.357142857,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -13401,7 +13401,7 @@
       "frames": 225,
       "input_to_present_ms": 15.081363111111111,
       "on_cpu_ms": 0.5544337777777778,
-      "staged_bytes": 277173.6533333333
+      "staged_bytes": 278340.60714285716
      }
     },
     "by_core_class_and_staging": {
@@ -13416,9 +13416,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5544337777777778,
-      "staged_bytes": 277173.6533333333
+      "frames": 224,
+      "on_cpu_ms": 0.554815625,
+      "staged_bytes": 278340.60714285716
      },
      "performance/low": {
       "frames": 0,
@@ -13440,7 +13440,7 @@
     "on_cpu_ms": 0.5544337777777778,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 277173.6533333333,
+    "staged_bytes": 278340.60714285716,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -13460,7 +13460,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.8415,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4973622222222222
   },
@@ -13513,7 +13513,7 @@
       "frames": 225,
       "input_to_present_ms": 15.054257777777778,
       "on_cpu_ms": 0.4671191111111111,
-      "staged_bytes": 286841.68888888886
+      "staged_bytes": 288051.8035714286
      }
     },
     "by_core_class_and_staging": {
@@ -13528,9 +13528,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4671191111111111,
-      "staged_bytes": 286841.68888888886
+      "frames": 224,
+      "on_cpu_ms": 0.46588973214285717,
+      "staged_bytes": 288051.8035714286
      },
      "performance/low": {
       "frames": 0,
@@ -13552,7 +13552,7 @@
     "on_cpu_ms": 0.4671191111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 286841.68888888886,
+    "staged_bytes": 288051.8035714286,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -13572,7 +13572,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6144,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.42212533333333335
   },
@@ -13625,7 +13625,7 @@
       "frames": 225,
       "input_to_present_ms": 15.067217333333334,
       "on_cpu_ms": 0.49829422222222225,
-      "staged_bytes": 323777.38666666666
+      "staged_bytes": 325152.39285714284
      }
     },
     "by_core_class_and_staging": {
@@ -13640,9 +13640,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.49829422222222225,
-      "staged_bytes": 323777.38666666666
+      "frames": 224,
+      "on_cpu_ms": 0.49773839285714283,
+      "staged_bytes": 325152.39285714284
      },
      "performance/low": {
       "frames": 0,
@@ -13664,7 +13664,7 @@
     "on_cpu_ms": 0.49829422222222225,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 323777.38666666666,
+    "staged_bytes": 325152.39285714284,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -13684,7 +13684,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6102,
     "first_mode": "long",
-    "first_short_frame": 4
+    "first_short_frame": 5
    },
    "work_less_input_hold_ms": 0.45033733333333337
   },
@@ -13752,8 +13752,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4792408888888889,
+      "frames": 224,
+      "on_cpu_ms": 0.47950223214285714,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -13849,7 +13849,7 @@
       "frames": 225,
       "input_to_present_ms": 15.218386222222222,
       "on_cpu_ms": 0.4428231111111111,
-      "staged_bytes": 2096789.5822222221
+      "staged_bytes": 2096647.6964285714
      }
     },
     "by_core_class_and_staging": {
@@ -13864,13 +13864,13 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 170,
-      "on_cpu_ms": 0.44571764705882355,
+      "frames": 169,
+      "on_cpu_ms": 0.44251242603550295,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 55,
-      "on_cpu_ms": 0.4338763636363636,
+      "on_cpu_ms": 0.44464909090909094,
       "staged_bytes": 1998553.018181818
      }
     },
@@ -13888,7 +13888,7 @@
     "on_cpu_ms": 0.4428231111111111,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2096789.5822222221,
+    "staged_bytes": 2096647.6964285714,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -13904,7 +13904,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.449,
    "steady_frame_mean": 11.31,
-   "updates_per_frame": 0.68,
+   "updates_per_frame": 0.6755555555555556,
    "window_start": {
     "first_cpu_estimate_ms": 1.1009,
     "first_mode": "long",
@@ -13961,7 +13961,7 @@
       "frames": 225,
       "input_to_present_ms": 15.054183111111112,
       "on_cpu_ms": 0.4671728888888889,
-      "staged_bytes": 286494.4
+      "staged_bytes": 287702.96428571426
      }
     },
     "by_core_class_and_staging": {
@@ -13976,9 +13976,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4671728888888889,
-      "staged_bytes": 286494.4
+      "frames": 224,
+      "on_cpu_ms": 0.46754330357142854,
+      "staged_bytes": 287702.96428571426
      },
      "performance/low": {
       "frames": 0,
@@ -14000,7 +14000,7 @@
     "on_cpu_ms": 0.4671728888888889,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 286494.4,
+    "staged_bytes": 287702.96428571426,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -14020,7 +14020,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.735,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4224075555555556
   },
@@ -14073,7 +14073,7 @@
       "frames": 211,
       "input_to_present_ms": 15.161056398104265,
       "on_cpu_ms": 0.5397862559241706,
-      "staged_bytes": 985654.1042654029
+      "staged_bytes": 980286.0571428571
      }
     },
     "by_core_class_and_staging": {
@@ -14088,9 +14088,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 211,
-      "on_cpu_ms": 0.5397862559241706,
-      "staged_bytes": 985654.1042654029
+      "frames": 210,
+      "on_cpu_ms": 0.5399628571428572,
+      "staged_bytes": 980286.0571428571
      },
      "performance/low": {
       "frames": 0,
@@ -14112,7 +14112,7 @@
     "on_cpu_ms": 0.6219982222222222,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 1027834.3466666667,
+    "staged_bytes": 1022990.1071428572,
     "start_modes": {
      "joined": 0,
      "long": 100,
@@ -14132,7 +14132,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 1.9225,
     "first_mode": "long",
-    "first_short_frame": 174
+    "first_short_frame": 175
    },
    "work_less_input_hold_ms": 0.5976075555555556
   },
@@ -14185,7 +14185,7 @@
       "frames": 225,
       "input_to_present_ms": 15.077303555555556,
       "on_cpu_ms": 0.45771911111111113,
-      "staged_bytes": 361129.8311111111
+      "staged_bytes": 362671.58928571426
      }
     },
     "by_core_class_and_staging": {
@@ -14200,9 +14200,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.45771911111111113,
-      "staged_bytes": 361129.8311111111
+      "frames": 224,
+      "on_cpu_ms": 0.4575991071428572,
+      "staged_bytes": 362671.58928571426
      },
      "performance/low": {
       "frames": 0,
@@ -14224,7 +14224,7 @@
     "on_cpu_ms": 0.45771911111111113,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 361129.8311111111,
+    "staged_bytes": 362671.58928571426,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -14244,7 +14244,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.8461,
     "first_mode": "long",
-    "first_short_frame": 16
+    "first_short_frame": 17
    },
    "work_less_input_hold_ms": 0.4152315555555555
   },
@@ -14312,8 +14312,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.3992626666666667,
+      "frames": 224,
+      "on_cpu_ms": 0.3993299107142857,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -14402,14 +14402,14 @@
       "frames": 1,
       "input_to_present_ms": 12.6924,
       "on_cpu_ms": 1.6055,
-      "staged_bytes": 2112944.0
+      "staged_bytes": 15776.0
      },
      "performance": {
       "cpu_sample_ms": 0.5099991071428571,
       "frames": 224,
       "input_to_present_ms": 15.250024553571427,
       "on_cpu_ms": 0.5088941964285715,
-      "staged_bytes": 2031041.4285714286
+      "staged_bytes": 2040008.4125560538
      }
     },
     "by_core_class_and_staging": {
@@ -14421,17 +14421,17 @@
      "efficiency/low": {
       "frames": 1,
       "on_cpu_ms": 1.6055,
-      "staged_bytes": 2112944.0
+      "staged_bytes": 15776.0
      },
      "performance/high": {
-      "frames": 168,
-      "on_cpu_ms": 0.4736083333333333,
+      "frames": 167,
+      "on_cpu_ms": 0.47083413173652694,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
       "frames": 56,
-      "on_cpu_ms": 0.6147517857142857,
-      "staged_bytes": 1738449.7142857143
+      "on_cpu_ms": 0.6234000000000001,
+      "staged_bytes": 1775899.142857143
      }
     },
     "cpu_estimate_ms": 0.5189244444444444,
@@ -14448,7 +14448,7 @@
     "on_cpu_ms": 0.513768,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2031405.44,
+    "staged_bytes": 2030971.6607142857,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -14521,7 +14521,7 @@
       "frames": 225,
       "input_to_present_ms": 15.088257333333333,
       "on_cpu_ms": 0.45872444444444443,
-      "staged_bytes": 258532.16
+      "staged_bytes": 259615.89285714287
      }
     },
     "by_core_class_and_staging": {
@@ -14536,9 +14536,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.45872444444444443,
-      "staged_bytes": 258532.16
+      "frames": 224,
+      "on_cpu_ms": 0.45895714285714284,
+      "staged_bytes": 259615.89285714287
      },
      "performance/low": {
       "frames": 0,
@@ -14560,7 +14560,7 @@
     "on_cpu_ms": 0.45872444444444443,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 258532.16,
+    "staged_bytes": 259615.89285714287,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -14576,11 +14576,11 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 0.46,
    "steady_frame_mean": 11.46,
-   "updates_per_frame": 0.6888888888888889,
+   "updates_per_frame": 0.6844444444444444,
    "window_start": {
     "first_cpu_estimate_ms": 0.7619,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.4148191111111111
   },
@@ -14626,35 +14626,35 @@
       "frames": 146,
       "input_to_present_ms": 16.13668219178082,
       "on_cpu_ms": 1.7240623287671233,
-      "staged_bytes": 1800999.9452054794
+      "staged_bytes": 1783738.7034482758
      },
      "performance": {
       "cpu_sample_ms": 1.0268696202531644,
       "frames": 79,
       "input_to_present_ms": 15.764982278481014,
       "on_cpu_ms": 1.0212037974683545,
-      "staged_bytes": 2073698.7341772153
+      "staged_bytes": 2101432.101265823
      }
     },
     "by_core_class_and_staging": {
      "efficiency/high": {
-      "frames": 124,
-      "on_cpu_ms": 1.7325362903225805,
-      "staged_bytes": 2117733.2258064514
+      "frames": 122,
+      "on_cpu_ms": 1.708944262295082,
+      "staged_bytes": 2117043.1475409837
      },
      "efficiency/low": {
-      "frames": 22,
-      "on_cpu_ms": 1.6763,
+      "frames": 23,
+      "on_cpu_ms": 1.8223695652173912,
       "staged_bytes": 15776.0
      },
      "performance/high": {
-      "frames": 77,
-      "on_cpu_ms": 1.0197636363636364,
-      "staged_bytes": 2127151.272727273
+      "frames": 78,
+      "on_cpu_ms": 1.0188384615384616,
+      "staged_bytes": 2128171.282051282
      },
      "performance/low": {
-      "frames": 2,
-      "on_cpu_ms": 1.0766499999999999,
+      "frames": 1,
+      "on_cpu_ms": 1.2057,
       "staged_bytes": 15776.0
      }
     },
@@ -14672,7 +14672,7 @@
     "on_cpu_ms": 1.4772808888888889,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 1896747.52,
+    "staged_bytes": 1895782.357142857,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -14688,7 +14688,7 @@
    "skipped_frames": 0,
    "start_to_submit_mean": 1.498,
    "steady_frame_mean": 11.79,
-   "updates_per_frame": 0.7111111111111111,
+   "updates_per_frame": 0.7066666666666667,
    "window_start": {
     "first_cpu_estimate_ms": 2.04,
     "first_mode": "long",
@@ -14745,7 +14745,7 @@
       "frames": 225,
       "input_to_present_ms": 15.071092,
       "on_cpu_ms": 0.4581395555555556,
-      "staged_bytes": 333445.4222222222
+      "staged_bytes": 334863.58928571426
      }
     },
     "by_core_class_and_staging": {
@@ -14760,9 +14760,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4581395555555556,
-      "staged_bytes": 333445.4222222222
+      "frames": 224,
+      "on_cpu_ms": 0.4580325892857143,
+      "staged_bytes": 334863.58928571426
      },
      "performance/low": {
       "frames": 0,
@@ -14784,7 +14784,7 @@
     "on_cpu_ms": 0.4581395555555556,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 333445.4222222222,
+    "staged_bytes": 334863.58928571426,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -14804,7 +14804,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6255,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.41468977777777777
   },
@@ -14872,8 +14872,8 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.39582311111111107,
+      "frames": 224,
+      "on_cpu_ms": 0.39579419642857144,
       "staged_bytes": 15776.0
      },
      "performance/low": {
@@ -14969,7 +14969,7 @@
       "frames": 225,
       "input_to_present_ms": 15.159661333333334,
       "on_cpu_ms": 0.43428755555555554,
-      "staged_bytes": 2088580.16
+      "staged_bytes": 2088471.392857143
      }
     },
     "by_core_class_and_staging": {
@@ -14985,13 +14985,13 @@
      },
      "performance/high": {
       "frames": 186,
-      "on_cpu_ms": 0.43283225806451614,
+      "on_cpu_ms": 0.4331709677419355,
       "staged_bytes": 2128572.0
      },
      "performance/low": {
-      "frames": 39,
-      "on_cpu_ms": 0.4412282051282051,
-      "staged_bytes": 1897849.8461538462
+      "frames": 38,
+      "on_cpu_ms": 0.4390736842105263,
+      "staged_bytes": 1892189.4736842106
      }
     },
     "cpu_estimate_ms": 0.43465155555555557,
@@ -15008,7 +15008,7 @@
     "on_cpu_ms": 0.43428755555555554,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 2088580.16,
+    "staged_bytes": 2088471.392857143,
     "start_modes": {
      "joined": 0,
      "long": 225,
@@ -15081,7 +15081,7 @@
       "frames": 225,
       "input_to_present_ms": 15.054946222222222,
       "on_cpu_ms": 0.4751075555555555,
-      "staged_bytes": 258948.90666666668
+      "staged_bytes": 260034.5
      }
     },
     "by_core_class_and_staging": {
@@ -15096,9 +15096,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.4751075555555555,
-      "staged_bytes": 258948.90666666668
+      "frames": 224,
+      "on_cpu_ms": 0.47496875,
+      "staged_bytes": 260034.5
      },
      "performance/low": {
       "frames": 0,
@@ -15120,7 +15120,7 @@
     "on_cpu_ms": 0.4751075555555555,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 258948.90666666668,
+    "staged_bytes": 260034.5,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -15140,7 +15140,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6994,
     "first_mode": "short",
-    "first_short_frame": 0
+    "first_short_frame": 1
    },
    "work_less_input_hold_ms": 0.42663644444444443
   },
@@ -15193,7 +15193,7 @@
       "frames": 225,
       "input_to_present_ms": 15.090013777777777,
       "on_cpu_ms": 0.5535306666666666,
-      "staged_bytes": 230847.7511111111
+      "staged_bytes": 231807.89285714287
      }
     },
     "by_core_class_and_staging": {
@@ -15208,9 +15208,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.5535306666666666,
-      "staged_bytes": 230847.7511111111
+      "frames": 224,
+      "on_cpu_ms": 0.5529138392857142,
+      "staged_bytes": 231807.89285714287
      },
      "performance/low": {
       "frames": 0,
@@ -15232,7 +15232,7 @@
     "on_cpu_ms": 0.5535306666666666,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 230847.7511111111,
+    "staged_bytes": 231807.89285714287,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -15252,7 +15252,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 1.6285,
     "first_mode": "long",
-    "first_short_frame": 42
+    "first_short_frame": 43
    },
    "work_less_input_hold_ms": 0.49818399999999996
   },
@@ -15305,7 +15305,7 @@
       "frames": 225,
       "input_to_present_ms": 15.070642666666666,
       "on_cpu_ms": 0.49064355555555555,
-      "staged_bytes": 267783.4488888889
+      "staged_bytes": 268908.48214285716
      }
     },
     "by_core_class_and_staging": {
@@ -15320,9 +15320,9 @@
       "staged_bytes": null
      },
      "performance/high": {
-      "frames": 225,
-      "on_cpu_ms": 0.49064355555555555,
-      "staged_bytes": 267783.4488888889
+      "frames": 224,
+      "on_cpu_ms": 0.4907535714285714,
+      "staged_bytes": 268908.48214285716
      },
      "performance/low": {
       "frames": 0,
@@ -15344,7 +15344,7 @@
     "on_cpu_ms": 0.49064355555555555,
     "recorded_frames": 225,
     "serialize_join_ms": 0.0,
-    "staged_bytes": 267783.4488888889,
+    "staged_bytes": 268908.48214285716,
     "start_modes": {
      "joined": 0,
      "long": 0,
@@ -15364,7 +15364,7 @@
    "window_start": {
     "first_cpu_estimate_ms": 0.6226,
     "first_mode": "long",
-    "first_short_frame": 5
+    "first_short_frame": 6
    },
    "work_less_input_hold_ms": 0.443196
   }
