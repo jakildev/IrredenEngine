@@ -205,13 +205,17 @@ class Gh:
             state = issue["state"]
             labels = {str(label["name"]) for label in issue["labels"]}
             body = str(issue["body"] or "")
-            well_formed = int(issue["number"]) == number and state in ("OPEN", "CLOSED")
+            well_formed = (
+                int(issue["number"]) == number and state in ("OPEN", "CLOSED", "MERGED")
+            )
         except (KeyError, TypeError, ValueError):
             well_formed = False
         if not well_formed:
             raise OverlapError(f"issue #{number} read returned an unexpected record: {issue!r}")
+        # A `Blocked by:` line may name a pull request; `gh issue view` reports a
+        # merged one as MERGED. It no longer blocks, which is what CLOSED means here.
         return {
-            "state": state,
+            "state": "CLOSED" if state == "MERGED" else state,
             "master_red": MASTER_RED_LABEL in labels,
             "blocked_by": frozenset(same_repo_issue_blockers(body, self.slug, number)),
         }

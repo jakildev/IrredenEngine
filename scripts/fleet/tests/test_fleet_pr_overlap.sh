@@ -986,6 +986,27 @@ assert_rc 2 "T12p a Blocked by edit mid-run exits 2"
 assert_contains "$ERR" "issue #5734 Blocked by references changed" "T12p the moved issue input is named"
 assert_absent "$OUT" "VERDICT:" "T12p no verdict on moved input"
 
+MERGED_PR_12=5135
+MERGED_ISSUES_12="$TMP/issues-12q.json"
+pr_json "$MERGED_ISSUES_12" \
+    "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${MERGED_PR_12}\"" issue_row "$DIRECT_ISSUE_12" OPEN)" \
+    "$(issue_row "$MERGED_PR_12" MERGED)"
+stub_fixtures "$TMP/prs-12m.json" "$MERGED_ISSUES_12"
+run_tool
+assert_rc 3 "T12q an issue Blocked by a merged PR number reads as a verdict, not exit 2"
+assert_contains "$OUT" "#402 src/y.txt conflicts" "T12q the merged PR blocker does not sequence the competitor"
+
+MERGED_CHAIN_ISSUES_12="$TMP/issues-12r.json"
+pr_json "$MERGED_CHAIN_ISSUES_12" \
+    "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${MERGED_PR_12}, #${BACKING_ISSUE_12}\"" issue_row "$DIRECT_ISSUE_12" OPEN)" \
+    "$(issue_row "$MERGED_PR_12" MERGED)"
+stub_fixtures "$TMP/prs-12m.json" "$MERGED_CHAIN_ISSUES_12"
+run_tool
+assert_rc 1 "T12r a merged PR blocker beside a live self blocker still sequences"
+assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #5734 -> blocked by #3988)" "T12r the live blocker names the chain"
+
 # 14 and 15 sit above 13 so the missing-subject guard stays the suite's last section.
 echo "=== 14: a conflict the competitor already has with the base the head carries ==="
 stanza() { seq 1 12 | sed "s/^/stanza line /" | sed '6s/.*/value=0/'; }
