@@ -8,6 +8,7 @@
 #include <irreden/window/ir_glfw_window.hpp>
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 
 using namespace IRMath;
@@ -292,7 +293,14 @@ class WorldConfig {
         // A preset may carry only creation-owned tables (perf_grid's do), so a
         // missing `config` table is not a fault.
         if (presetFile != nullptr && presetFile[0] != '\0') {
-            IRScript::LuaScript preset{presetFile};
+            IRScript::LuaScript preset;
+            const auto loadResult = preset.scriptFile(presetFile);
+            if (!loadResult.has_value()) {
+                throw std::runtime_error{
+                    "Failed to load config preset '" + std::string{presetFile} +
+                    "': " + loadResult.error()
+                };
+            }
             sol::table presetTable = preset.getTable("config");
             if (presetTable.valid()) {
                 IRE_LOG_INFO("Config preset overlay: {}", presetFile);

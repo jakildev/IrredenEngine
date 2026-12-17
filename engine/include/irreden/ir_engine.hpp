@@ -145,11 +145,17 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
     if (!configPreset.empty()) {
         detail::applyPreInitLuaConfig(configPreset.c_str());
     }
-    g_world = std::make_unique<World>(
-        resolveScriptPath(configFileName).c_str(),
-        configPreset.c_str(),
-        overrides
-    );
+    try {
+        g_world = std::make_unique<World>(
+            resolveScriptPath(configFileName).c_str(),
+            configPreset.c_str(),
+            overrides
+        );
+    } catch (const std::exception &error) {
+        IRE_LOG_ERROR("World initialization failed: {}", error.what());
+        g_world.reset();
+        std::exit(EXIT_FAILURE);
+    }
     const int autoProfileFrames = args().autoProfileFrames();
     g_world->configureAutoProfileWindow(
         autoProfileFrames > 0 ? static_cast<std::uint32_t>(autoProfileFrames) : 0u
