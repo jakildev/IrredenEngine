@@ -2,7 +2,7 @@
 
 The GUI canvas stores one texel per trixel: text glyphs, widget fills and
 borders, disc and line draws. Its texels are iso-shaped (two framebuffer
-pixels wide, one tall), and the canvas displays as lattice triangles, the
+pixels wide, one tall), and by default the canvas displays as lattice triangles, the
 `LOCAL_TRIANGLES` layout the render manager stamps on it. This document owns
 the display geometry, the two composite paths, the lattice-aware glyph
 scaling, and the rules the trixel font is drawn under.
@@ -79,6 +79,13 @@ pixel diagonal dash, so this path is only a readable trixel display from
 A full-resolution GUI canvas (`setGuiCanvasFullResolution`) has square 1:1
 texels; the render manager stamps it `RECTANGULAR` and both paths display it
 as plain texels.
+
+Desktop tools attach `C_WindowSizedGui` to the GUI canvas. The render manager
+applies `RECTANGULAR` at frame start even if the window has its initial size.
+This preserves the GUI scale and hit regions while giving a horizontal rule
+a full row of pixels. The GUI composite and native text covers read the same
+layout so a popup can cover the text beneath it without changing its edges.
+World and preview canvases keep their own sample layouts.
 
 **One owner for the choice.** `IRPrefab::GuiCanvas` (`gui_canvas.hpp`) holds the
 pixelated setting on the `C_GuiCanvasDisplay` singleton (`setPixelated` /

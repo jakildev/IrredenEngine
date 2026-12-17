@@ -409,6 +409,9 @@ void RenderManager::beginFrame(bool followViewport, void (*onFramebufferResize)(
             onFramebufferResize(pixels);
         }
     }
+    // A tool can opt in after canvas creation without changing the window
+    // extent. The GUI composite and native text covers sample the same grid.
+    stampGuiCanvasSampleLayout();
     updateOutputResolution();
     updateDefaultRotationPivotFocus();
     IRRender::device()->beginFrame();
@@ -891,8 +894,10 @@ void RenderManager::resizeGuiCanvas(ivec2 newSize) {
 }
 
 void RenderManager::stampGuiCanvasSampleLayout() {
+    const bool rectangular =
+        m_guiFullResolution || IREntity::getComponentOptional<C_WindowSizedGui>(m_guiCanvas);
     IREntity::getComponent<C_TriangleCanvasTextures>(m_guiCanvas).renderedSampleLayout_ =
-        m_guiFullResolution ? TrixelSampleLayout::RECTANGULAR : TrixelSampleLayout::LOCAL_TRIANGLES;
+        rectangular ? TrixelSampleLayout::RECTANGULAR : TrixelSampleLayout::LOCAL_TRIANGLES;
 }
 
 void RenderManager::setGuiScale(int scale) {
