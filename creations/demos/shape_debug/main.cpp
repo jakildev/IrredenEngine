@@ -2379,7 +2379,7 @@ int main(int argc, char **argv) {
         IR_LOG_INFO(
             "Initial camera Z-yaw: {} rad ({} deg)",
             g_state.initialYawRadians_,
-            IRMath::degrees(g_state.initialYawRadians_)
+            g_state.initialYawRadians_ * IRMath::degrees(1.0f)
         );
     }
     if (g_state.initialYawSet_) {

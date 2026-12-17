@@ -7745,9 +7745,11 @@ bool evaluatePartYawCheck(const void *context, std::string &actual) {
         return false;
     }
     const float yaw = IRMath::quatExtractZAngle(rotation);
-    const float off =
-        IRMath::degrees(IRMath::wrapAnglePi(yaw - IRMath::radians(check.expectedDegrees_)));
-    actual = "yaw=" + std::to_string(IRMath::degrees(IRMath::wrapAngleTwoPi(yaw))) +
+    // degrees(1.0f) is the folded 180/pi ratio; degrees(x) multiplies first and
+    // rounds differently.
+    constexpr float kRatio = IRMath::degrees(1.0f);
+    const float off = IRMath::wrapAnglePi(yaw - check.expectedDegrees_ / kRatio) * kRatio;
+    actual = "yaw=" + std::to_string(IRMath::wrapAngleTwoPi(yaw) * kRatio) +
              " want=" + std::to_string(check.expectedDegrees_);
     return IRMath::abs(off) <= check.toleranceDegrees_;
 }
@@ -7906,7 +7908,8 @@ bool evaluatePartTurnAxisCheck(const void *context, std::string &actual) {
     const vec4 rotation = IREntity::getComponent<C_LocalTransform>(entity).rotation_;
     const vec3 imaginary(rotation.x, rotation.y, rotation.z);
     const float sinHalf = IRMath::length(imaginary);
-    const float degrees = IRMath::degrees(2.0f * IRMath::atan2(sinHalf, IRMath::abs(rotation.w)));
+    const float degrees =
+        2.0f * IRMath::atan2(sinHalf, IRMath::abs(rotation.w)) * IRMath::degrees(1.0f);
     // The share of the turn's axis that lies along the expected one; 0 for
     // an unturned part, which has no axis.
     constexpr float kNoTurn = 1e-6f;

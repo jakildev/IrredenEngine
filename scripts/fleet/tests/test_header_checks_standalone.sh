@@ -24,8 +24,10 @@
 #   - each hand-written pi spelling                 → exit 1, file + line named
 #   - the same spellings under engine/math/         → exit 0 (their home)
 #   - a division wrapped at its operator            → exit 1, either side
-#   - pi spellings in comments and strings, and
-#     coarse literals                               → exit 0
+#   - a division split over three lines             → exit 1, last line named
+#   - pi spellings in comments, strings and multiline
+#     raw strings, and coarse literals              → exit 0
+#   - a pi literal after a raw string closes        → exit 1
 #   - a pi scan with no files                       → exit 1 (scope guard)
 #   - GLSL reserved declarations and parameters     → exit 1, word + line named
 #   - a reserved declaration with a Metal twin      → exit 1, twin path named
@@ -1262,6 +1264,34 @@ assert_eq "1" "$pi_wrapped_rc" "wrapped divisions exit 1"
 assert_contains "$pi_wrapped_out" "pi_fixture.hpp:2:" "trailing-operator wrap is reported"
 assert_contains "$pi_wrapped_out" "pi_fixture.hpp:4:" "leading-operator wrap is reported"
 
+PI_SPLIT="$TMPROOT/pi-split"
+make_fixture "$PI_SPLIT"
+cat > "$PI_SPLIT/engine/include/irreden/pi_fixture.hpp" <<'EOF'
+float a = d * IRMath::kPi
+          /
+          180.0f;
+EOF
+pi_split_out=$(run_pi_checker "$PI_SPLIT")
+pi_split_rc=$?
+assert_eq "1" "$pi_split_rc" "a division split over three lines exits 1"
+assert_contains "$pi_split_out" "pi_fixture.hpp:3:" \
+    "a three-line division is reported where it completes"
+
+PI_RAW_TAIL="$TMPROOT/pi-raw-tail"
+make_fixture "$PI_RAW_TAIL"
+cat > "$PI_RAW_TAIL/engine/include/irreden/pi_fixture.hpp" <<'EOF'
+const char *help = R"doc(
+  turns by 3.14159265 ")" here
+)doc"; float a = 3.14159265f;
+EOF
+pi_raw_tail_out=$(run_pi_checker "$PI_RAW_TAIL")
+pi_raw_tail_rc=$?
+assert_eq "1" "$pi_raw_tail_rc" "code after a closed raw string is scanned"
+assert_contains "$pi_raw_tail_out" "pi_fixture.hpp:3:" \
+    "a literal after a raw string's terminator is reported"
+assert_absent "$pi_raw_tail_out" "pi_fixture.hpp:2:" \
+    "raw string contents are not reported"
+
 PI_QUIET="$TMPROOT/pi-quiet"
 make_fixture "$PI_QUIET"
 cat > "$PI_QUIET/engine/include/irreden/pi_fixture.hpp" <<'EOF'
@@ -1273,6 +1303,12 @@ float yaw = 0.7854f;
 float a = 13.14159f;
 float half = IRMath::kPi / 2.0f;
 float turn = IRMath::radians(180.0f) + kPi * 1800.0f;
+float spin = kPi;
+float rate = 180.0f / turns;
+const char *help = R"(
+  kPi / 180 is 3.14159265
+)";
+const char *more = u8R"x(std::numbers::pi_v)" 6.2831853)x";
 EOF
 pi_quiet_out=$(run_pi_checker "$PI_QUIET")
 pi_quiet_rc=$?

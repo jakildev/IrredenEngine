@@ -30,20 +30,22 @@ foreach(pi_root IN ITEMS engine creations)
 endforeach()
 list(SORT pi_scan_files)
 
-# Drops comments and string literal contents from one source line, carrying the
-# block-comment state across lines.
-function(_ir_pi_code_of line in_block_comment out_code out_in_block_comment)
+# Drops comments and string literal contents from one source line. The state is
+# the token that closes the construct a line starts inside: "" in code, "*/" in
+# a block comment, or a raw string's ")delim\"" terminator.
+function(_ir_pi_code_of line state out_code out_state)
     set(code "")
     set(rest "${line}")
     while(NOT rest STREQUAL "")
-        if(in_block_comment)
-            string(FIND "${rest}" "*/" block_end)
-            if(block_end EQUAL -1)
+        if(NOT state STREQUAL "")
+            string(FIND "${rest}" "${state}" close_start)
+            if(close_start EQUAL -1)
                 break()
             endif()
-            math(EXPR after_block_end "${block_end} + 2")
-            string(SUBSTRING "${rest}" ${after_block_end} -1 rest)
-            set(in_block_comment FALSE)
+            string(LENGTH "${state}" close_length)
+            math(EXPR after_close "${close_start} + ${close_length}")
+            string(SUBSTRING "${rest}" ${after_close} -1 rest)
+            set(state "")
             continue()
         endif()
 
@@ -62,7 +64,14 @@ function(_ir_pi_code_of line in_block_comment out_code out_in_block_comment)
         math(EXPR after_token "${token_start} + ${token_length}")
         string(SUBSTRING "${rest}" ${after_token} -1 rest)
         if(token STREQUAL "/*")
-            set(in_block_comment TRUE)
+            set(state "*/")
+            continue()
+        endif()
+        if(prefix MATCHES "(^|[^A-Za-z0-9_])(u8|[uUL])?R$"
+                AND rest MATCHES "^([^ ()\t]*)\\(")
+            set(state ")${CMAKE_MATCH_1}\"")
+            string(LENGTH "${CMAKE_MATCH_0}" opener_length)
+            string(SUBSTRING "${rest}" ${opener_length} -1 rest)
             continue()
         endif()
         # An unpaired quote (a character literal) drops only itself.
@@ -73,7 +82,7 @@ function(_ir_pi_code_of line in_block_comment out_code out_in_block_comment)
         endif()
     endwhile()
     set(${out_code} "${code}" PARENT_SCOPE)
-    set(${out_in_block_comment} ${in_block_comment} PARENT_SCOPE)
+    set(${out_state} "${state}" PARENT_SCOPE)
 endfunction()
 
 set(pi_half_turn "180(\\.0*)?[fFlL]?")
@@ -99,6 +108,7 @@ set(pi_remedy_literal
 set(pi_prefilter
     "180|pi_v|numbers::pi|kDegreesPerRadian|3\\.14159|6\\.2831[89]|1\\.570[78]|\\.785[34]")
 
+set(pi_window_lines 8)
 set(pi_scanned_count 0)
 set(pi_violations "")
 foreach(pi_file IN LISTS pi_scan_files)
@@ -114,41 +124,58 @@ foreach(pi_file IN LISTS pi_scan_files)
     endif()
 
     # Neutralise the characters CMake list splitting would interpret, then walk
-    # the file as a list of lines.
+    # the file as a list of lines. A statement terminator survives as "}".
     string(REPLACE "\r" "" pi_text "${pi_text}")
     string(REGEX REPLACE "\\\\[^\n]" "__" pi_text "${pi_text}")
-    string(REGEX REPLACE "[][;\\\\]" " " pi_text "${pi_text}")
+    string(REPLACE ";" "}" pi_text "${pi_text}")
+    string(REGEX REPLACE "[][\\\\]" " " pi_text "${pi_text}")
     string(REPLACE "\n" ";" pi_lines "${pi_text}")
 
+    # clang-format wraps an expression across lines anywhere, so each line is
+    # matched as the tail of the code since the last ";", "{" or "}", capped
+    # at pi_window_lines lines. A rule fires on the line that adds a match.
     set(pi_line_number 0)
-    set(pi_in_block_comment FALSE)
-    set(pi_previous_code "")
+    set(pi_state "")
+    set(pi_window "")
     foreach(pi_line IN LISTS pi_lines)
         math(EXPR pi_line_number "${pi_line_number} + 1")
-        _ir_pi_code_of("${pi_line}" ${pi_in_block_comment} pi_code pi_in_block_comment)
+        _ir_pi_code_of("${pi_line}" "${pi_state}" pi_code pi_state)
         string(STRIP "${pi_code}" pi_code)
-
-        # clang-format may wrap a division at its operator, on either side.
-        set(pi_joined "")
-        if(pi_previous_code MATCHES "/$" OR pi_code MATCHES "^/")
-            set(pi_joined "${pi_previous_code} ${pi_code}")
+        if(pi_code STREQUAL "")
+            continue()
+        endif()
+        if(pi_code MATCHES "^#")
+            set(pi_window "")
         endif()
 
+        list(JOIN pi_window " " pi_before)
+        set(pi_joined "${pi_before} ${pi_code}")
         foreach(pi_rule IN LISTS pi_rule_names)
-            set(pi_hit FALSE)
-            if(pi_code MATCHES "${pi_pattern_${pi_rule}}")
-                set(pi_hit TRUE)
-            elseif(NOT pi_joined STREQUAL ""
-                    AND pi_joined MATCHES "${pi_pattern_${pi_rule}}"
-                    AND NOT pi_previous_code MATCHES "${pi_pattern_${pi_rule}}")
-                set(pi_hit TRUE)
+            string(REGEX MATCHALL "${pi_pattern_${pi_rule}}" pi_after_hits "${pi_joined}")
+            list(LENGTH pi_after_hits pi_after_count)
+            if(pi_after_count EQUAL 0)
+                continue()
             endif()
-            if(pi_hit)
+            string(REGEX MATCHALL "${pi_pattern_${pi_rule}}" pi_before_hits "${pi_before}")
+            list(LENGTH pi_before_hits pi_before_count)
+            if(pi_after_count GREATER pi_before_count)
                 list(APPEND pi_violations
                     "${pi_relative}:${pi_line_number}: ${pi_remedy_${pi_rule}}")
             endif()
         endforeach()
-        set(pi_previous_code "${pi_code}")
+
+        if(pi_code MATCHES "^#")
+            continue()
+        elseif(pi_code MATCHES "[{}]")
+            string(REGEX REPLACE "^.*[{}]" "" pi_tail "${pi_code}")
+            set(pi_window "${pi_tail}")
+        else()
+            list(APPEND pi_window "${pi_code}")
+            list(LENGTH pi_window pi_window_length)
+            if(pi_window_length GREATER pi_window_lines)
+                list(REMOVE_AT pi_window 0)
+            endif()
+        endif()
     endforeach()
 endforeach()
 
