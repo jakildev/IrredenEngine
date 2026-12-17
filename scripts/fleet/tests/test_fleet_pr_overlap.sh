@@ -32,8 +32,9 @@
 #      already matches the caller's base tip, and keeps one that differs
 #   12 an actively parked descendant is sequenced; fail-closed and mixed cases;
 #      a park chain one remove behind self is sequenced and named, while an
-#      unparked link, an unsequenced second closer, or a park cycle that never
-#      reaches self still blocks; a moved closing reference exits 2
+#      direct and PR-hop dependency chains are named, while an unparked link,
+#      an unsequenced second closer, or a dependency cycle that never reaches
+#      self still blocks; moved closing and Blocked by references exit 2
 #   13 the missing-subject guard skips with exit 3 and no tally
 #   14 a conflict the competitor already has with the base the head carries
 #      is a base-conflict row, overlap, exit 1; a head that adds a conflict,
@@ -311,7 +312,9 @@ issue_row() {
     for label in "$@"; do
         labels+="${labels:+,}{\"name\":\"$label\"}"
     done
-    printf '{"number":%s,"state":"%s","labels":[%s]}' "$n" "$state" "$labels"
+    local body="${ISSUE_ROW_BODY_JSON:-\"\"}"
+    printf '{"number":%s,"state":"%s","labels":[%s],"body":%s}' \
+        "$n" "$state" "$labels" "$body"
 }
 
 # stub_fixtures <prs-file> <issues-file> — a fresh stub serving both files to every call.
@@ -802,12 +805,28 @@ BACKING_ISSUE_12=3988
 EARLY_ISSUE_12=111
 EXTRA_ISSUE_12=5000
 WRONG_ISSUE_12=9999
+LINK_ISSUE_12=5717
+CYCLE_ISSUE_12=5718
+DIRECT_ISSUE_12=5734
+UNRELATED_ISSUE_12=5735
+CYCLE_LEFT_ISSUE_12=5736
+CYCLE_RIGHT_ISSUE_12=5737
 SELF_12_BODY="\"Closes #${BACKING_ISSUE_12}\""
 SEQUENCED_12_BODY="\"Parked-until: #${EARLY_ISSUE_12}\\nParked-until: #${BACKING_ISSUE_12}, #${EXTRA_ISSUE_12} (later)\""
 SELF_12="$(PR_ROW_BODY_JSON="$SELF_12_BODY" pr_row 401 feature-12 master false - src/y.txt)"
 # The self issue is open and ordinary: no master-red priority applies.
 ISSUES_12="$TMP/issues-12.json"
-pr_json "$ISSUES_12" "$(issue_row "$BACKING_ISSUE_12" OPEN)"
+pr_json "$ISSUES_12" \
+    "$(issue_row "$EARLY_ISSUE_12" OPEN)" \
+    "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
+    "$(issue_row "$EXTRA_ISSUE_12" OPEN)" \
+    "$(issue_row "$LINK_ISSUE_12" OPEN)" \
+    "$(issue_row "$CYCLE_ISSUE_12" OPEN)" \
+    "$(issue_row "$DIRECT_ISSUE_12" OPEN)" \
+    "$(issue_row "$UNRELATED_ISSUE_12" OPEN)" \
+    "$(issue_row "$CYCLE_LEFT_ISSUE_12" OPEN)" \
+    "$(issue_row "$CYCLE_RIGHT_ISSUE_12" OPEN)" \
+    "$(issue_row "$WRONG_ISSUE_12" OPEN)"
 SEQUENCED_12="$(PR_ROW_BODY_JSON="$SEQUENCED_12_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
 pr_json "$TMP/prs-12a.json" "$SELF_12" "$SEQUENCED_12"
 stub_fixtures "$TMP/prs-12a.json" "$ISSUES_12"
@@ -875,8 +894,6 @@ assert_contains "$OUT" "#404 src/y.txt clean" "T12g the ordinary overlap remains
 assert_eq "$(verdict_line)" "VERDICT: overlap" "T12g overlap outranks sequenced"
 
 # One remove: pr-402 waits on LINK_ISSUE_12, whose only open PR pr-405 waits on self.
-LINK_ISSUE_12=5717
-CYCLE_ISSUE_12=5718
 PARKED_LINK_12="$(PR_ROW_BODY_JSON="\"Parked-until: #${LINK_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
 LINK_405_BODY="\"Closes #${LINK_ISSUE_12}\\nParked-until: #${EXTRA_ISSUE_12}, #${BACKING_ISSUE_12}\""
 LINK_405="$(PR_ROW_BODY_JSON="$LINK_405_BODY" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 405 pr-405 master false - src/z.txt)"
@@ -922,6 +939,52 @@ run_tool
 assert_rc 2 "T12l a competitor's closing-reference edit mid-run exits 2"
 assert_contains "$ERR" "#405 closing references changed" "T12l the delta names the link PR"
 assert_absent "$OUT" "VERDICT:" "T12l no verdict"
+
+DIRECT_ISSUES_12="$TMP/issues-12m.json"
+pr_json "$DIRECT_ISSUES_12" \
+    "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${BACKING_ISSUE_12}\"" issue_row "$DIRECT_ISSUE_12" OPEN)"
+DIRECT_PARK_12="$(PR_ROW_BODY_JSON="\"Parked-until: #${DIRECT_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
+pr_json "$TMP/prs-12m.json" "$SELF_12" "$DIRECT_PARK_12"
+stub_fixtures "$TMP/prs-12m.json" "$DIRECT_ISSUES_12"
+run_tool
+assert_rc 1 "T12m an issue blocked by self sequences its parked competitor"
+assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #5734 -> blocked by #3988)" "T12m the direct issue chain is named"
+
+UNRELATED_ISSUES_12="$TMP/issues-12n.json"
+pr_json "$UNRELATED_ISSUES_12" \
+    "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${WRONG_ISSUE_12}\"" issue_row "$UNRELATED_ISSUE_12" OPEN fleet:master-red)" \
+    "$(issue_row "$WRONG_ISSUE_12" OPEN)"
+UNRELATED_PARK_12="$(PR_ROW_BODY_JSON="\"Parked-until: #${UNRELATED_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
+pr_json "$TMP/prs-12n.json" "$SELF_12" "$UNRELATED_PARK_12"
+stub_fixtures "$TMP/prs-12n.json" "$UNRELATED_ISSUES_12"
+run_tool
+assert_rc 3 "T12n a master-red issue outside the self chain still conflicts"
+assert_contains "$OUT" "#402 src/y.txt conflicts" "T12n unrelated master-red priority does not sequence"
+
+CYCLE_ISSUES_12="$TMP/issues-12o.json"
+pr_json "$CYCLE_ISSUES_12" \
+    "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${CYCLE_RIGHT_ISSUE_12}\"" issue_row "$CYCLE_LEFT_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${CYCLE_LEFT_ISSUE_12}\"" issue_row "$CYCLE_RIGHT_ISSUE_12" OPEN)"
+CYCLE_PARK_12="$(PR_ROW_BODY_JSON="\"Parked-until: #${CYCLE_LEFT_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 402 pr-402 master false - src/y.txt)"
+pr_json "$TMP/prs-12o.json" "$SELF_12" "$CYCLE_PARK_12"
+stub_fixtures "$TMP/prs-12o.json" "$CYCLE_ISSUES_12"
+run_tool
+assert_rc 3 "T12o a Blocked by cycle terminates and still conflicts"
+assert_contains "$OUT" "#402 src/y.txt conflicts" "T12o the cycle does not manufacture a gate"
+
+reset_stub
+pr_json "$GH_STUB_DIR/prs.json" "$SELF_12" "$DIRECT_PARK_12"
+cp "$DIRECT_ISSUES_12" "$GH_STUB_DIR/issues.json"
+pr_json "$GH_STUB_DIR/issues.4.json" \
+    "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${WRONG_ISSUE_12}\"" issue_row "$DIRECT_ISSUE_12" OPEN)"
+run_tool
+assert_rc 2 "T12p a Blocked by edit mid-run exits 2"
+assert_contains "$ERR" "issue #5734 Blocked by references changed" "T12p the moved issue input is named"
+assert_absent "$OUT" "VERDICT:" "T12p no verdict on moved input"
 
 # 14 and 15 sit above 13 so the missing-subject guard stays the suite's last section.
 echo "=== 14: a conflict the competitor already has with the base the head carries ==="
