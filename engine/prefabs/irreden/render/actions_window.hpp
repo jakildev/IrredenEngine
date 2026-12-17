@@ -24,7 +24,7 @@
 // replay never touches a person's real bindings.
 
 #include <irreden/ir_command.hpp>
-#include <irreden/ir_engine.hpp>
+#include <irreden/ir_args.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 
