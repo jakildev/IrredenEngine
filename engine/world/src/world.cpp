@@ -606,11 +606,6 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
             IRPlatform::kIsOpenGL ? "opengl_frame_pacing" : "metal_frame_overlap";
         const bool paceFrames = m_worldConfig[pacingSetting].get_boolean();
         while (!failedBeforeFirstFrame && !m_IRGLFWWindow.shouldClose()) {
-            if (const std::uint32_t startFrame = m_autoProfileWindow.beginFrame();
-                startFrame != 0) {
-                enableFrameTiming(true);
-                IRE_LOG_INFO("auto-profile: window starting on render frame {}", startFrame);
-            }
             const auto iterationStart = Clock::now();
             IRRender::device()->prepareCpuFrame(paceFrames);
             m_toolService.tick();
@@ -656,6 +651,11 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
                 if (updateTicksThisFrame > m_frameMaxUpdateTicksPerFrame) {
                     m_frameMaxUpdateTicksPerFrame = updateTicksThisFrame;
                 }
+            }
+            if (const std::uint32_t startFrame = m_autoProfileWindow.beginFrame();
+                startFrame != 0) {
+                enableFrameTiming(true);
+                IRE_LOG_INFO("auto-profile: window starting on render frame {}", startFrame);
             }
         }
     } catch (...) {

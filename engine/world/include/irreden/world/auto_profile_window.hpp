@@ -54,9 +54,10 @@ class AutoProfileWindow {
         return true;
     }
 
-    /// Runs at the top of each loop frame, before anything records it. Applies
-    /// a requested restart and returns this frame's one-based index, or zero
-    /// when no restart was requested.
+    /// Runs at each loop-frame boundary, after the ending frame's series are
+    /// recorded and before the next frame records anything. Applies a requested
+    /// restart and returns the next frame's one-based index, or zero when no
+    /// restart was requested.
     std::uint32_t beginFrame() {
         if (!m_restartPending) {
             return 0;
