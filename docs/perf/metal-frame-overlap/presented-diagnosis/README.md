@@ -42,6 +42,11 @@ inside. It has two independent terms:
    the default arm's long-lead frames start on an efficiency core, against 6%
    with the lead pinned long.
 
+   This is the state #5965 measured offscreen on master: render CPU time goes
+   from 0.48 ms to about 1.5 ms as the efficiency-core share rises, adding up
+   to about 1 ms of latency. The slow presented runs here show the same longer
+   CPU times, so a presented window enters that state too.
+
 The controlled experiments rule out staging and waits as the term behind slow
 rounds:
 
