@@ -42,5 +42,7 @@ Mode defaults to `live`. Arguments given: $ARGUMENTS
   `render-verify`, the `scripts/render-*-metric.py` oracles,
   `scripts/perf/repeat_profile.py` with the fleet benchmark lock, and the
   `optimize` skill before any hot-path commit.
-- Backend parity: every `.glsl` change lands with its `.metal` twin; note
-  an OpenGL runtime gap in the PR body when this host is Metal-only.
+- Backend parity: a `.glsl` change lands with its `.metal` twin, unless the
+  program is in `generated_metal.json` or the file is a shared `ir_*.glsl`
+  include, which have none; note an OpenGL runtime gap in the PR body when
+  this host is Metal-only.

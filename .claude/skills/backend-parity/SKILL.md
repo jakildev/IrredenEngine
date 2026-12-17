@@ -50,7 +50,11 @@ shaders `engine/render/src/shaders/*.glsl` (`c_/v_/f_/g_` stage prefixes per
 CLAUDE-BASELINE §Naming) ↔ `engine/render/src/shaders/metal/*.metal`. One
 `.metal` file bundles the vertex + fragment pair — a GLSL v/f pair ports to
 **one** `.metal` file (`framebuffer_to_screen.metal` is the pattern), and a
-`.metal` file ports to **both** `v_<key>.glsl` and `f_<key>.glsl`.
+`.metal` file ports to **both** `v_<key>.glsl` and `f_<key>.glsl`. Two kinds of
+file have no hand-written twin, so an edit to them owes no port: a program in
+`engine/render/src/shaders/generated_metal.json`, whose Metal source the build
+writes from the GLSL, and a shared `ir_*.glsl` include that Metal also compiles
+([design](../../../docs/design/single-source-shaders.md)).
 
 Missing-counterpart audit, both directions, from the repo root:
 
