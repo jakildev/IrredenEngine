@@ -1,4 +1,5 @@
 #include "editor_state.hpp"
+#include "editor_typography.hpp"
 #include "editor_widget_geometry.hpp"
 #include <irreden/ir_platform.hpp>
 #include <irreden/ir_engine.hpp>
@@ -4973,8 +4974,12 @@ void initComponentsUi() {
         );
 
     const auto dockBefore = g_editor.docks_.before();
-    g_editor.componentsPanel_ =
-        IRPrefab::Widget::makePanel(kComponentsPanelPos, kComponentsPanelSize, "COMPONENTS");
+    g_editor.componentsPanel_ = makeEditorPanel(
+        kComponentsPanelPos,
+        kComponentsPanelSize,
+        "COMPONENTS",
+        g_editor.panelTitleFont_
+    );
     IREntity::setComponent(
         g_editor.componentsPanel_,
         IRComponents::C_HitBox2DGui{kComponentsPanelSize}
@@ -5028,7 +5033,7 @@ bool initModuleUi() {
         return true;
     auto dockBefore = g_editor.docks_.before();
     g_editor.recipesPanel_ =
-        IRPrefab::Widget::makePanel(kRecipesPanelPos, kRecipesPanelSize, "RECIPES");
+        makeEditorPanel(kRecipesPanelPos, kRecipesPanelSize, "RECIPES", g_editor.panelTitleFont_);
     IREntity::setComponent(g_editor.recipesPanel_, IRComponents::C_HitBox2DGui{kRecipesPanelSize});
     IREntity::getComponent<IRComponents::C_Widget>(g_editor.recipesPanel_).zOrder_ = -1;
     std::vector<std::string> names;
@@ -5084,7 +5089,7 @@ bool initModuleUi() {
         dockBefore = g_editor.docks_.before();
         const ivec2 pos = modulePanelPos(static_cast<int>(i));
         const IREntity::EntityId panel =
-            IRPrefab::Widget::makePanel(pos, kModulePanelSize, panelNames[i]);
+            makeEditorPanel(pos, kModulePanelSize, panelNames[i], g_editor.panelTitleFont_);
         IREntity::setComponent(panel, IRComponents::C_HitBox2DGui{kModulePanelSize});
         IREntity::getComponent<IRComponents::C_Widget>(panel).zOrder_ = -1;
         g_editor.dockedModulePanels_.push_back(DockedModulePanel{panel, pos});
@@ -12036,10 +12041,21 @@ void initEntities() {
     theme.listRowSelected_ = Color{28, 94, 101, 255};
     theme.listRowHover_ = theme.backgroundHover_;
     const IRComponents::WidgetFont toolbarFont{theme.font_, 16};
+    const IRRender::FontId panelTitleFont =
+        IRPrefab::Text::loadFont("data/fonts/irreden_mono/irreden_mono_10x16b.bdf");
+    IR_ASSERT(
+        panelTitleFont != IRRender::kInvalidFontId,
+        "Voxel editor panel titles require Irreden Mono Bold"
+    );
+    g_editor.panelTitleFont_ = {panelTitleFont, 16};
 
     IRRender::setSunDirection(vec3(0.35f, 0.85f, -0.4f));
 
-    g_editor.paletteUi_.create();
+    g_editor.paletteUi_.create(
+        IRVoxelEditor::kPalettePanelPos,
+        IRVoxelEditor::kPalettePanelSize,
+        g_editor.panelTitleFont_
+    );
     g_editor.palettePanel_ = g_editor.paletteUi_.panel();
     g_editor.paletteSwatches_.assign(
         g_editor.paletteUi_.swatches().begin(),
@@ -12057,10 +12073,11 @@ void initEntities() {
     // panel. Frame scrubber: drag to navigate frames smoothly. FPS slider:
     // drag to adjust playback speed (1–30 FPS). Both update in real time;
     // keyboard nav (Left/Right) and playback keep the scrubber thumb in sync.
-    g_editor.animationPanel_ = IRPrefab::Widget::makePanel(
+    g_editor.animationPanel_ = IRVoxelEditor::makeEditorPanel(
         IRVoxelEditor::kAnimPanelPos,
         IRVoxelEditor::kAnimPanelSize,
-        "ANIM"
+        "ANIM",
+        g_editor.panelTitleFont_
     );
     IRVoxelEditor::g_editor.scrubberSlider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kScrubberSliderGeometry.pos_,
@@ -12100,8 +12117,12 @@ void initEntities() {
     // shortcuts K/[/]/H still work; the panel just makes the state visible.
     constexpr ivec2 kLayerPanelPos{4, 558};
     constexpr ivec2 kLayerPanelSize{120, 96};
-    IRVoxelEditor::g_editor.layerPanel_ =
-        IRPrefab::Widget::makePanel(kLayerPanelPos, kLayerPanelSize, "LAYERS");
+    IRVoxelEditor::g_editor.layerPanel_ = IRVoxelEditor::makeEditorPanel(
+        kLayerPanelPos,
+        kLayerPanelSize,
+        "LAYERS",
+        g_editor.panelTitleFont_
+    );
     IREntity::setComponent(
         IRVoxelEditor::g_editor.layerPanel_,
         IRComponents::C_HitBox2DGui{kLayerPanelSize}
@@ -12142,10 +12163,11 @@ void initEntities() {
         dockBefore
     );
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_editor.partsPanel_ = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.partsPanel_ = IRVoxelEditor::makeEditorPanel(
         IRVoxelEditor::kPartsPanelPos,
         IRVoxelEditor::kPartsPanelSize,
-        "PARTS"
+        "PARTS",
+        g_editor.panelTitleFont_
     );
     IREntity::setComponent(
         IRVoxelEditor::g_editor.partsPanel_,
@@ -12182,10 +12204,11 @@ void initEntities() {
         dockBefore
     );
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_editor.lodPanel_ = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.lodPanel_ = IRVoxelEditor::makeEditorPanel(
         IRVoxelEditor::kLodPanelPos,
         IRVoxelEditor::kLodPanelSize,
-        "LOD"
+        "LOD",
+        g_editor.panelTitleFont_
     );
     IREntity::setComponent(
         IRVoxelEditor::g_editor.lodPanel_,
@@ -12244,13 +12267,14 @@ void initEntities() {
         IRVoxelEditor::DockSide::RIGHT,
         dockBefore
     );
-    g_editor.lodPreviewPanel_.create({220, 180});
+    g_editor.lodPreviewPanel_.create({220, 180}, {128, 96}, g_editor.panelTitleFont_);
 
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_editor.arrayPanel_ = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.arrayPanel_ = IRVoxelEditor::makeEditorPanel(
         IRVoxelEditor::kArrayPanelPos,
         IRVoxelEditor::kArrayPanelSize,
-        "ARRAY"
+        "ARRAY",
+        g_editor.panelTitleFont_
     );
     IREntity::setComponent(
         IRVoxelEditor::g_editor.arrayPanel_,
@@ -12344,10 +12368,11 @@ void initEntities() {
         dockBefore
     );
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_editor.partSizePanel_ = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.partSizePanel_ = IRVoxelEditor::makeEditorPanel(
         IRVoxelEditor::kPartSizePanelPos,
         IRVoxelEditor::kPartSizePanelSize,
         "NEW GRID SIZE",
+        g_editor.panelTitleFont_,
         true,
         -1
     );
@@ -12401,8 +12426,12 @@ void initEntities() {
     // sub-controls sit below the now-taller 6-row list (18 + 6*13 = 96).
     using IRVoxelEditor::kBakePanelPos;
     using IRVoxelEditor::kBakePanelSize;
-    IRVoxelEditor::g_editor.bakePanel_ =
-        IRPrefab::Widget::makePanel(kBakePanelPos, kBakePanelSize, "BAKE");
+    IRVoxelEditor::g_editor.bakePanel_ = IRVoxelEditor::makeEditorPanel(
+        kBakePanelPos,
+        kBakePanelSize,
+        "BAKE",
+        g_editor.panelTitleFont_
+    );
     IREntity::setComponent(
         IRVoxelEditor::g_editor.bakePanel_,
         IRComponents::C_HitBox2DGui{kBakePanelSize}
@@ -12453,10 +12482,11 @@ void initEntities() {
     constexpr int kBoneSwatchOriginY = IRVoxelEditor::kBonePanelPos.y + 36;
     constexpr int kBoneGridCols = 4;
 
-    IRVoxelEditor::g_editor.bonePaint_.bonePanel_ = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.bonePaint_.bonePanel_ = IRVoxelEditor::makeEditorPanel(
         IRVoxelEditor::kBonePanelPos,
         IRVoxelEditor::kBonePanelSize,
-        "BONE"
+        "BONE",
+        g_editor.panelTitleFont_
     );
     IREntity::setComponent(
         IRVoxelEditor::g_editor.bonePaint_.bonePanel_,
@@ -12496,10 +12526,11 @@ void initEntities() {
         dockBefore
     );
     dockBefore = g_editor.docks_.before();
-    IRVoxelEditor::g_editor.skeletonPanel_ = IRPrefab::Widget::makePanel(
+    IRVoxelEditor::g_editor.skeletonPanel_ = IRVoxelEditor::makeEditorPanel(
         IRVoxelEditor::kSkeletonPanelPos,
         IRVoxelEditor::kSkeletonPanelSize,
-        "SKELETON"
+        "SKELETON",
+        g_editor.panelTitleFont_
     );
     IREntity::setComponent(
         IRVoxelEditor::g_editor.skeletonPanel_,
@@ -12547,10 +12578,11 @@ void initEntities() {
     dockBefore = g_editor.docks_.before();
     // Hover-help panel shows the help text of
     // whatever panel/control is hovered (drawn by the EditorHelpRender system).
-    g_editor.helpPanel_ = IRPrefab::Widget::makePanel(
+    g_editor.helpPanel_ = IRVoxelEditor::makeEditorPanel(
         IRVoxelEditor::kHelpPanelPos,
         IRVoxelEditor::kHelpPanelSize,
-        "Quick help"
+        "Quick help",
+        g_editor.panelTitleFont_
     );
     IRVoxelEditor::g_editor.helpEntries_ = {
         {g_editor.palettePanel_,
@@ -12635,7 +12667,10 @@ void initEntities() {
     }
 
     g_editor.helpGuard_.create();
-    g_editor.shapesPanel_.create(IRVoxelEditor::g_editor.sculpt_.buttons_[3]);
+    g_editor.shapesPanel_.create(
+        IRVoxelEditor::g_editor.sculpt_.buttons_[3],
+        g_editor.panelTitleFont_
+    );
     g_editor.docks_.add(
         "shapes",
         g_editor.shapesPanel_.widgets().front(),
@@ -12667,7 +12702,7 @@ void initEntities() {
         IRRender::TextSize::SMALL,
         toolbarFont
     );
-    g_editor.motionPanel_.create();
+    g_editor.motionPanel_.create(g_editor.panelTitleFont_);
     g_editor.focusButton_ = IRPrefab::Widget::makeButton(
         IRVoxelEditor::kFocusButtonPos,
         IRVoxelEditor::kFocusButtonSize,
@@ -12705,7 +12740,7 @@ void initEntities() {
         const IRVoxelEditor::DocumentLocation location =
             fixture ? IRVoxelEditor::DocumentLocation{"data/gui_document_workflow", "draft"}
                     : IRVoxelEditor::legacyDocumentLocation();
-        g_editor.documentPanel_.create(location);
+        g_editor.documentPanel_.create(location, g_editor.panelTitleFont_);
         if (fixture) {
             IRVoxelEditor::AnimationState animation;
             const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
@@ -12752,7 +12787,7 @@ void initEntities() {
             g_editor.shortcutHints_.add(fileButtons[i], actions[i]);
     }
     dockBefore = g_editor.docks_.before();
-    g_editor.hierarchy_.create();
+    g_editor.hierarchy_.create(g_editor.panelTitleFont_);
     g_editor.docks_.collect(
         "hierarchy",
         g_editor.hierarchy_.panel(),

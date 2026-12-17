@@ -1,6 +1,8 @@
 #ifndef IR_VOXEL_EDITOR_MOTION_PREVIEW_PANEL_H
 #define IR_VOXEL_EDITOR_MOTION_PREVIEW_PANEL_H
 
+#include "editor_typography.hpp"
+
 #include <irreden/render/widgets.hpp>
 
 #include <array>
@@ -18,9 +20,11 @@ enum class MotionPreviewAction { NONE, PLAY_PAUSE, STEP, RESET, DONE };
 
 class MotionPreviewPanel {
   public:
-    void create() {
+    void create(IRComponents::WidgetFont panelTitleFont = {}) {
         using namespace IRPrefab::Widget;
-        m_widgets.push_back(makePanel({4, 240}, {240, 104}, "MOTION PREVIEW"));
+        m_widgets.push_back(
+            makeEditorPanel({4, 240}, {240, 104}, "MOTION PREVIEW", panelTitleFont)
+        );
         m_widgets.push_back(makeLabel(
             {10, 263},
             "AUTO SPIN ONLY / 60 TICKS PER SECOND",

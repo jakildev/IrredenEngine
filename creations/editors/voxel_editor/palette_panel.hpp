@@ -2,6 +2,7 @@
 #define PALETTE_PANEL_H
 
 #include "editor_widget_geometry.hpp"
+#include "editor_typography.hpp"
 #include "palette_model.hpp"
 
 #include <irreden/render/text_metrics.hpp>
@@ -15,7 +16,11 @@ namespace IRVoxelEditor {
 
 class PalettePanel {
   public:
-    void create(IRMath::ivec2 position = kPalettePanelPos, IRMath::ivec2 size = kPalettePanelSize) {
+    void create(
+        IRMath::ivec2 position = kPalettePanelPos,
+        IRMath::ivec2 size = kPalettePanelSize,
+        IRComponents::WidgetFont panelTitleFont = {}
+    ) {
         using namespace IRPrefab::Widget;
         IR_ASSERT(
             size.x >= 204 && size.y >= 440,
@@ -23,7 +28,7 @@ class PalettePanel {
         );
         m_position = position;
         m_size = size;
-        m_panel = makePanel(position, size, "Palette");
+        m_panel = makeEditorPanel(position, size, "Palette", panelTitleFont);
         IREntity::setComponent(m_panel, IRComponents::C_HitBox2DGui{size});
         m_widgets.push_back(m_panel);
         m_selected = label({12, 22}, "");

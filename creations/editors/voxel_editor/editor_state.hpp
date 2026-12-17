@@ -169,6 +169,7 @@ struct RecipeHandleState {
 };
 
 struct EditorState {
+    IRComponents::WidgetFont panelTitleFont_;
     IRMath::ivec3 editableSceneSize_ = kDefaultEditableSceneSize;
     IRMath::vec3 editableSceneOrigin_ = deriveSceneOrigin(kDefaultEditableSceneSize);
     NavigationPreferences navigation_;

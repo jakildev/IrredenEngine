@@ -2,6 +2,7 @@
 #define SHAPES_PANEL_H
 
 #include "editor_widget_geometry.hpp"
+#include "editor_typography.hpp"
 #include "primitive_shapes.hpp"
 #include "integer_stepper.hpp"
 #include "sculpt_panel.hpp"
@@ -43,9 +44,10 @@ struct ShapeSpawnRequest {
 
 class ShapesPanel {
   public:
-    void create(IREntity::EntityId boxFillButton) {
+    void create(IREntity::EntityId boxFillButton, IRComponents::WidgetFont panelTitleFont = {}) {
         using namespace IRPrefab::Widget;
-        m_panel = makePanel(kShapesPanelPos, kShapesPanelSize, "SHAPES", true, -1);
+        m_panel =
+            makeEditorPanel(kShapesPanelPos, kShapesPanelSize, "SHAPES", panelTitleFont, true, -1);
         IREntity::setComponent(m_panel, IRComponents::C_HitBox2DGui{kShapesPanelSize});
         m_widgets.push_back(m_panel);
         m_dropdown = makeDropdown(

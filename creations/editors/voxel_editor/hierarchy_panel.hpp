@@ -2,6 +2,7 @@
 #define IR_VOXEL_EDITOR_HIERARCHY_PANEL_H
 
 #include "editor_widget_geometry.hpp"
+#include "editor_typography.hpp"
 #include "entity_scene.hpp"
 
 #include <irreden/render/text_metrics.hpp>
@@ -45,8 +46,15 @@ applyReparentEdit(EntityScene &scene, const ReparentEdit &edit, bool redo) {
 
 class HierarchyPanel {
   public:
-    void create() {
-        m_panel = IRPrefab::Widget::makePanel(kHierarchyPanelPos, kHierarchyPanelSize, "Parent");
+    void create(IRComponents::WidgetFont panelTitleFont = {}) {
+        m_panel = makeEditorPanel(
+            kHierarchyPanelPos,
+            kHierarchyPanelSize,
+            "Parent",
+            panelTitleFont,
+            true,
+            0
+        );
         m_partLabel = IRPrefab::Widget::makeLabel(
             kHierarchyPanelPos + IRMath::ivec2(4, 19),
             "SELECT A PART",

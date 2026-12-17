@@ -2,6 +2,7 @@
 #define DOCUMENT_PANEL_H
 
 #include "editor_widget_geometry.hpp"
+#include "editor_typography.hpp"
 #include "document_lifecycle.hpp"
 
 #include <irreden/render/text_metrics.hpp>
@@ -32,9 +33,11 @@ enum class DocumentPanelAction {
 
 class DocumentPanel {
   public:
-    void create(const DocumentLocation &initial) {
+    void create(const DocumentLocation &initial, IRComponents::WidgetFont panelTitleFont = {}) {
         using namespace IRPrefab::Widget;
-        m_widgets.push_back(makePanel(kDocumentPanelPos, kDocumentPanelSize, ""));
+        m_widgets.push_back(
+            makeEditorPanel(kDocumentPanelPos, kDocumentPanelSize, "", panelTitleFont)
+        );
         m_widgets.push_back(
             makeLabel({10, 9}, "Name", defaultTheme().borderFocused_, IRRender::TextSize::SMALL)
         );
@@ -58,7 +61,14 @@ class DocumentPanel {
         m_widgets.push_back(m_directory);
         m_status = makeLabel({474, 88}, "", {}, IRRender::TextSize::SMALL);
         m_widgets.push_back(m_status);
-        m_modal = makePanel(kDocumentModalPos, kDocumentModalSize, "DOCUMENT");
+        m_modal = makeEditorPanel(
+            kDocumentModalPos,
+            kDocumentModalSize,
+            "DOCUMENT",
+            panelTitleFont,
+            true,
+            0
+        );
         m_widgets.push_back(m_modal);
         setVisible(m_modal, false);
         m_prompt = makeLabel({224, 202}, "", {}, IRRender::TextSize::SMALL);

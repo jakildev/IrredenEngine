@@ -218,17 +218,17 @@ TEST_F(VoxelEditorPalettePanel, RejectsDockSizesThatWouldClipControls) {
 
 TEST_F(VoxelEditorPalettePanel, EditAndAddUseHexAndPageNewColorsWithoutChangingDefaultIndices) {
     IRPrefab::Widget::setTextInputValue(input(0), "#112233");
-    click("EDIT");
+    click("Edit");
     EXPECT_EQ(paletteHex(m_palette.color(0)), "#112233");
     EXPECT_EQ(paletteHex(IRPrefab::Widget::colorSwatchColor(m_panel.swatches()[0])), "#112233");
     IRPrefab::Widget::setTextInputValue(input(0), "#AABBCC");
-    click("ADD");
+    click("Add");
     EXPECT_EQ(m_selected, 16);
     ASSERT_EQ(m_palette.size(), 17);
     EXPECT_EQ(paletteHex(m_palette.color(16)), "#AABBCC");
     EXPECT_TRUE(IRPrefab::Widget::colorSwatchSelected(m_panel.swatches()[0]));
     EXPECT_FALSE(IRPrefab::Widget::isVisible(m_panel.swatches()[1]));
-    click("PREV");
+    click("Prev");
     EXPECT_TRUE(IRPrefab::Widget::isVisible(m_panel.swatches()[15]));
     const auto swatch = m_panel.swatches()[4];
     IREntity::getComponent<IRComponents::C_WidgetState>(swatch).fireAction_ = true;
@@ -241,12 +241,12 @@ TEST_F(VoxelEditorPalettePanel, EditAndAddUseHexAndPageNewColorsWithoutChangingD
 
 TEST_F(VoxelEditorPalettePanel, InvalidHexIsVisibleAndDefaultsRestorePaletteAndSelection) {
     IRPrefab::Widget::setTextInputValue(input(0), "#ZZZZZZ");
-    click("EDIT");
+    click("Edit");
     EXPECT_EQ(m_panel.status(), "Use six hex digits");
     EXPECT_EQ(m_palette.color(0).toPackedRGBA(), kPaletteColors[0].toPackedRGBA());
     IRPrefab::Widget::setTextInputValue(input(0), "#010203");
-    click("ADD");
-    click("RESTORE DEFAULTS");
+    click("Add");
+    click("Restore defaults");
     EXPECT_EQ(m_selected, 0);
     EXPECT_EQ(m_palette.size(), kPaletteCount);
     EXPECT_EQ(m_panel.status(), "Defaults restored");
