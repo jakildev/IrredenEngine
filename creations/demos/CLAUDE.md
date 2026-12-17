@@ -19,7 +19,9 @@ reference, T-106..T-108 pattern). Use `Glob creations/demos/*/` to see the full 
 
 ## Adding a new demo
 
-Copy the closest demo, rename targets, add
+Start from the [`create-creation`](../../.claude/skills/create-creation/SKILL.md)
+scaffold, which composes its pipelines from the suites below; take content, not
+pipeline lists, from the closest demo. Add
 `add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/your_name)` to
 `creations/CMakeLists.txt`. See `shape_debug/CMakeLists.txt` for the
 canonical CMake shape.

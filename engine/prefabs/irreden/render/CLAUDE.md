@@ -43,8 +43,8 @@ Prefab-wide rules: [`engine/prefabs/CLAUDE.md`](../../CLAUDE.md). Rationale: [`d
 | `CANVAS_RESIDENCY` · fog reveal systems → `PROPAGATE_CANVAS_ROTATION` → `PROPAGATE_CANVAS_PARTS` → `REBUILD_DETACHED_VOXELS` | UPDATE: residency first; reveal publishes held canvas poses after `PROPAGATE_TRANSFORM`, then the canvas chain consumes them |
 | `LOD_UPDATE` → `GATE_VOXEL_SETS_BY_LOD` | UPDATE, before `PROPAGATE_TRANSFORM` / `UPDATE_VOXEL_SET_CHILDREN` |
 | voxel/shape/canvas `FOG_SUBJECT_EXEMPT_*` → adoption → HIDE/GHOST eval pairs (`FOG_REVEAL_EVAL[_GHOST]`, `FOG_REVEAL_EVAL_SHAPE[_GHOST]`, `FOG_REVEAL_EVAL_CANVAS[_GHOST]`; `revealSystems()`) / `FOG_LOS_BUILD` | UPDATE after `PROPAGATE_TRANSFORM`, before `UPDATE_VOXEL_SET_CHILDREN` in either of its pipelines / RENDER before `FOG_TO_TRIXEL`, its own group (line-of-sight gated circles need it) |
-| `UPDATE_JOINT_MATRICES` | after `PROPAGATE_TRANSFORM`, before `UPDATE_VOXEL_POSITIONS_GPU`; a creation with skeletons registers the prepass too |
-| `UPDATE_VOXEL_POSITIONS_GPU` | before `VOXEL_TO_TRIXEL_STAGE_1` |
+| `BUILD_LIGHT_OCCLUSION_GRID`, GPU transform prepasses, AO, sun-shadow and light-volume stages, `LIGHTING_TO_TRIXEL`, `FOG_TO_TRIXEL` | RENDER, in `kWorldRender` row order; `kCreateEdges` binds create order (`pipeline_suite_registry.hpp`) |
+| `UPDATE_JOINT_MATRICES` | after `PROPAGATE_TRANSFORM`; skeletons also need `UPDATE_VOXEL_POSITIONS_GPU` |
 | `VOXEL_PICKING` | RENDER, after the camera systems, before `VOXEL_TO_TRIXEL_STAGE_1` |
 | `GIZMO_HOVER` → `GIZMO_DRAG` | INPUT, after `INPUT_KEY_MOUSE` |
 | `CAMERA_MOUSE_ROTATE` and the other camera controls | RENDER, before `VOXEL_PICKING` / `VOXEL_TO_TRIXEL_STAGE_1`, in singleton groups (`MainThread`); nothing writes the camera again before the composite. A pose writer spliced ahead of the composite (a GUI-test cycler) calls `setOverflowRejectionEnabled(false)` ([contract](../../../../docs/design/per-axis-trixel-canvas-rotation.md#overflow-rejection-against-the-cell-path-depth)) |
@@ -52,7 +52,7 @@ Prefab-wide rules: [`engine/prefabs/CLAUDE.md`](../../CLAUDE.md). Rationale: [`d
 | `HITBOX_MOUSE_TEST_GUI` → `WIDGET_INPUT` → `WIDGET_APPLY_*` → `CAMERA_SCROLL_ZOOM` | INPUT; `WIDGET_LUA_DISPATCH` immediately after `WIDGET_INPUT`; the zoom drops the wheel while `C_GuiHoverState` names a hovered widget |
 | `TEXT_TO_TRIXEL` → `LAYOUT_COMPUTE` → `WIDGET_RENDER_*` | RENDER, before `TRIXEL_TO_FRAMEBUFFER`; `WIDGET_RENDER_HINTS` follows ordinary renderers and `WIDGET_RENDER_DROPDOWN` stays last |
 | `SCREEN_TEXT` · `SCREEN_TEXT_TO_FRAMEBUFFER` | RENDER after `GUI_CANVAS_TO_SCREEN` · after framebuffer producers, before overlays (GUI through the gather); draw `TEXT_TO_TRIXEL`'s queue, restoring the glyph-buffer binding. Unregistered pass: lattice LARGE. |
-| `PerfHud::systems()`, `HelpOverlay::systems()`, `SettingsMenu::renderSystems()` / `inputSystems()` | RENDER after `TEXT_TO_TRIXEL`, before the composite (HUD first, so an open help list paints over it); `Widget::renderSystems()` owns `TEXT_TO_TRIXEL`, while the settings-menu composite takes the shared after-text variant / INPUT after `INPUT_KEY_MOUSE` |
+| `PerfHud::systems()`, `HelpOverlay::systems()`, `SettingsMenu::renderSystems()` / `inputSystems()` | RENDER after `TEXT_TO_TRIXEL`, before the composite (HUD first, so an open help list paints over it) / INPUT after `INPUT_KEY_MOUSE`. `Widget::renderSystems()` owns `TEXT_TO_TRIXEL`; the settings menu takes the after-text variant |
 | `CANVAS_DRAW` · `IMAGE_TO_FRAMEBUFFER` | RENDER after `TEXT_TO_TRIXEL` (its text resources), the widget renderers and every producer of a canvas it targets, before `TRIXEL_GLITCH` / `TRIXEL_TO_FRAMEBUFFER`; `IRPrefab::CanvasDraw` queues text, rects and images onto any named canvas at a composite depth · after `TRIXEL_TO_FRAMEBUFFER`, before every framebuffer overlay and reader; draws `queueFramebufferImage`'s images per framebuffer pixel at the same depths ([contract](../../../../docs/design/canvas-draw-layers.md)) |
 | `ENTITY_CANVAS_TO_FRAMEBUFFER` · `FRAMEBUFFER_TO_SCREEN` · `SPRITE_TO_SCREEN` · `GUI_CANVAS_TO_SCREEN` | after `TRIXEL_TO_FRAMEBUFFER`, whose `beginTick` alone publishes the frame's [continuous-zoom sample](../../../../docs/design/continuous-camera-zoom.md) (`IRPrefab::Camera::zoomFrame`); sprites after the main canvas's `FRAMEBUFFER_TO_SCREEN`; the GUI composite last, so the GUI sits above sprites ([display contract](../../../../docs/design/gui-trixel-display.md)) |
 | `SYNC_VIEWPORT_SUBJECTS` / `VIEWPORT_TO_FRAMEBUFFER` · `FRAMEBUFFER_GLITCH` → `FRAMEBUFFER_POST_EFFECTS` · `TRIXEL_GLITCH` | RENDER before `VOXEL_TO_TRIXEL_STAGE_1` / after `TRIXEL_TO_FRAMEBUFFER`, before `FRAMEBUFFER_TO_SCREEN` · after every main-framebuffer producer, right before `FRAMEBUFFER_TO_SCREEN` · after every main-canvas colour producer, right before `TRIXEL_TO_FRAMEBUFFER` ([contract](../../../../docs/design/glitch-pass.md)) |
@@ -60,7 +60,7 @@ Prefab-wide rules: [`engine/prefabs/CLAUDE.md`](../../CLAUDE.md). Rationale: [`d
 `VOXEL_TO_TRIXEL_STAGE_1` runs compact + stage 1 + stage 2 per canvas in one
 tick; never split them. `TEXT_TO_TRIXEL` clears the GUI canvas in `beginTick`
 and dispatches glyphs in `kMaxGlyphCommands` chunks (`gui_text_batch.hpp`). Widget renderers
-overpaint overlay text: keep widgets clear of the perf-stats overlay (top-right) and the perf HUD (bottom-right by default).
+overpaint overlay text: keep widgets clear of the perf-stats overlay (top-right) and the perf HUD.
 
 ## Component contracts
 
@@ -138,7 +138,7 @@ overpaint overlay text: keep widgets clear of the perf-stats overlay (top-right)
 - Adopt: splice the systems where the ordering table says, then `registerToggleCommand()` (F1 / Escape);
   nothing auto-prepends or probes for its dependency. Content is `CommandManager`'s registry; the overlay
   names no key. Never default-visible in a reference-gated creation.
-- The perf HUD (`IRPrefab::PerfHud::`, F3) adopts the same way: the player-facing FPS / frame-time / dropped-frame
+- The perf HUD (`IRPrefab::PerfHud::`, F3) adopts the same way: an FPS / frame-time / dropped-frame
   readout coloured against `kFrameTimeBudgetMs`, bottom-right by default (`setCorner`). Registering it enables no
   timing collection, unlike `PERF_STATS_OVERLAY` ([design](../../../../docs/design/prefab-render-surface.md#perf-hud)).
 - Escape opens the menu, so an adopting demo drops `IRCommand::CLOSE_WINDOW` via
@@ -197,4 +197,4 @@ overpaint overlay text: keep widgets clear of the perf-stats overlay (top-right)
 | `IRPrefab::JointTransform::setSystem(SystemId)` | none — `system()` resolves via `IRSystem::findSystem(UPDATE_JOINT_MATRICES)` |
 | `IRPrefab::VoxelTransform::setAllocatorSystem(SystemId)` | none — `allocator()` resolves via `IRSystem::findSystem(UPDATE_VOXEL_POSITIONS_GPU)` |
 
-No-ops kept for out-of-tree creations (engine API removal rule); the pattern is banned by `.claude/rules/cpp-ecs.md` §"System-owned invariants".
+No-ops kept for out-of-tree creations (engine API removal rule).

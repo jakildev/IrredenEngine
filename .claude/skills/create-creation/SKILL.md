@@ -69,19 +69,19 @@ and lists the runnable target plus an `Interactive` preset. The target sets
 #include <irreden/ir_engine.hpp>
 
 // COMPONENTS
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
-// SYSTEMS
-#include <irreden/update/systems/system_velocity.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
+// PIPELINE SUITES
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
+
+// SYSTEMS (only the stages no suite creates)
+#include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
-#include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
+#include <irreden/update/systems/system_velocity.hpp>
 
 // COMMANDS
 #include <irreden/input/commands/command_close_window.hpp>
@@ -91,7 +91,19 @@ and lists the runnable target plus an `Interactive` preset. The target sets
 // OVERLAYS (F3 frame-rate HUD, F1 command list)
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
-#include <irreden/render/systems/system_text_to_trixel.hpp>
+
+#include <list>
+
+namespace {
+
+constexpr IRVideo::AutoScreenshotShot kShots[] = {
+    {2.0f, IRMath::vec2(0, 0), 0.0f, "zoom2"},
+};
+
+// Once per UPDATE tick, entities or not. Drop it with its hook if unused.
+void tickScene() {}
+
+} // namespace
 
 void initSystems();
 void initCommands();
@@ -105,25 +117,20 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
-         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-         IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-         IRSystem::createSystem<IRSystem::LIFETIME>()}
-    );
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
-    std::list<IRSystem::SystemId> renderPipeline{
-        IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-        IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>()};
+    std::list<IRSystem::SystemId> updatePipeline{
+        IRSystem::createFrameSystem("YourCreationTick", tickScene),
+        IRSystem::createSystem<IRSystem::VELOCITY_3D>()};
+    updatePipeline.splice(updatePipeline.end(), IRPrefab::Pipeline::voxelUpdate());
+    updatePipeline.push_back(IRSystem::createSystem<IRSystem::LIFETIME>());
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
+
+    std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Pipeline::worldRender();
     // Both overlays need TEXT_TO_TRIXEL ahead of them and the composite after.
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::PerfHud::systems());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::HelpOverlay::systems());
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>());
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
+    IREngine::appendCaptureSystems(renderPipeline, kShots);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
@@ -170,9 +177,12 @@ Binding files: `lua-creation-setup` skill.
 ## Pipeline order
 
 INPUT → UPDATE → RENDER and the orderings within each pipeline:
-[`engine/system/CLAUDE.md`](../../../engine/system/CLAUDE.md) §Pipelines. The
-RENDER minimum is `VOXEL_TO_TRIXEL_STAGE_1`, `TRIXEL_TO_FRAMEBUFFER`,
-`FRAMEBUFFER_TO_SCREEN` (`render-trixel-pipeline` skill).
+[`engine/system/CLAUDE.md`](../../../engine/system/CLAUDE.md) §Pipelines. Never
+list a suite's stage by hand: `voxelUpdate()`, `worldRender()` and `present()`
+own those orders, and the stage tables they read, optional rows included, are in
+`engine/prefabs/irreden/render/pipeline_suite_registry.hpp`. How to add or omit
+a row: [`creations/demos/CLAUDE.md`](../../../creations/demos/CLAUDE.md)
+§"Adding a new demo".
 
 ## Done when
 
