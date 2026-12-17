@@ -11,7 +11,6 @@
 #include <irreden/render/entities/entity_framebuffer.hpp>
 
 #include <irreden/render/camera.hpp>
-#include <irreden/render/components/component_texture_scroll.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/components/component_window_sized_gui.hpp>
