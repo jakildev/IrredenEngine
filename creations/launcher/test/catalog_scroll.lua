@@ -77,9 +77,9 @@ for _, wh in ipairs(windows) do
         assert(log.scroll <= math.max(0, log.count - L.log.rows))
         local d, a = L.details, L.assets
         assert(d.preset.x + d.preset.w < a.x)
-        local last = d.targetTop + (d.targets - 1) * d.targetStep
-        assert(last + d.combined.dy + d.combined.h < d.more.y)
-        assert(last + d.package.dy + d.package.h < d.more.y)
+        assert(d.preset.y + d.preset.h + 60 <= d.optionsEnd)
+        assert(d.buttonsY + 28 < d.y + d.h)
+        assert(a.rowTop + a.rows * a.rowStep <= a.count.y)
         assert(a.preview.x >= a.x and a.preview.x + a.preview.w <= w)
         assert(a.preview.y + a.preview.h + 27 < a.ide.y)
         assert(L.tree.track.y + L.tree.track.h < L.tree.up.y)

@@ -22,6 +22,9 @@ irreden_bundle_assets(IRLauncher SCRIPTS
     scripts/launcher_layout.lua
     scripts/catalog_view.lua
     scripts/details.lua
+    scripts/project.lua
+    scripts/options.lua
+    scripts/scroll.lua
     scripts/log_panel.lua
     scripts/settings.lua
     scripts/assets.lua

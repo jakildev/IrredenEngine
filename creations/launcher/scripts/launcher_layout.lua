@@ -49,22 +49,14 @@ function L.update(tree, details, assets, log)
     details.compact = w < 200
     details.name = { x = x, y = y + 28 }
     details.fav = rect(right - 56, y + 26, 56, 28)
-    details.thumbnail = rect(right - 88, y + 64, 88, 100)
-    details.descriptionTop, details.lineStep, details.descriptionLines = y + 64, 20, 3
-    details.tagsY, details.dirY = y + 128, y + 150
-    details.ide = rect(x, y + 180, 68, 28)
-    details.folder = rect(x + 74, y + 180, 68, 28)
-    details.docsTop, details.docStep, details.docs = y + 212, 26, 2
-    details.targetTop, details.targetStep = y + 265, 132
-    details.targets = math.max(1, math.floor((h - 297) / details.targetStep))
-    details.preset = { x = right - 134, w = 134, h = 28 }
-    details.build = { x = right - 134, dy = 36, w = 40, h = 32 }
-    details.run = { x = right - 90, dy = 36, w = 40, h = 32 }
-    details.package = { x = right - 46, dy = 36, w = 46, h = 32 }
-    details.combined = { x = right - 134, dy = 72, w = 134, h = 30 }
-    details.packageDy = 106
-    details.more = rect(right - 48, y + h - 34, 48, 26)
-
+    details.ide = rect(x, y + 79, 66, 25)
+    details.folder = rect(x + 69, y + 79, 48, 25)
+    details.targetTop, details.targetStep = y + 132, 24
+    details.targets = math.max(2, math.floor((h - 258) / 51))
+    details.buttonsY = y + h - 40
+    details.optionsEnd = y + h - 66
+    details.preset = rect(right - math.floor(w / 2), details.targetTop + details.targets * 24 + 4,
+        math.floor(w / 2), 24)
     L.settings = {
         title = { x = x, y = y + 28 }, editorLabel = { x = x, y = y + 62 },
         editor = rect(x, y + 86, math.min(200, w), 28),
@@ -78,50 +70,24 @@ function L.update(tree, details, assets, log)
     }
 
     if details.compact then
-        details.fav = rect(x, y + 58, w, 26)
-        details.descriptionTop, details.descriptionLines = y + 90, 2
-        details.tagsY, details.dirY = y + 134, y + 154
-        local half = math.floor((w - 3) / 2)
-        details.ide.w = half
-        details.folder = rect(x + half + 3, y + 180, half, 28)
-        details.targets = 1
-        details.preset = { x = x, w = w, h = 26 }
-        details.build = { x = x, dy = 92, w = half, h = 28 }
-        details.run = { x = x + half + 3, dy = 92, w = half, h = 28 }
-        details.combined = { x = x, dy = 124, w = w, h = 24 }
-        details.package = { x = x, dy = 150, w = half, h = 24 }
-        details.packageDy = 176
-        details.more = rect(right - 40, y + h - 26, 40, 24)
         local third = math.floor((w - 4) / 3)
         L.settings.save = rect(x, y + 188, third, 28)
         L.settings.revert = rect(x + third + 2, y + 188, third, 28)
         L.settings.close = rect(x + 2 * (third + 2), y + 188, third, 28)
     end
 
-    -- Keep at least one complete set of launch actions above the pager.
-    if details.compact and h < 416 then
-        details.descriptionLines = 1
-        details.tagsY = nil
-        details.dirY = y + 114
-        details.ide.y, details.folder.y = y + 140, y + 140
-        details.docsTop = y + 172
-    end
-    local actions = details.compact and 202 or 158
-    details.docs = math.max(0, math.min(2,
-        math.floor((y + h - details.docsTop - actions - 1) / details.docStep)))
-    details.targetTop = details.docsTop + details.docs * details.docStep + 1
-
     L.assets = assets
     x, y, w, h = assets.x + 6, assets.y, assets.w - 12, assets.h
     assets.left, assets.listWidth = x, w
     assets.tabY, assets.tabStep = y + 26, math.floor((w + 2) / 4)
     assets.tabWidth = assets.tabStep - 2
-    assets.rowTop, assets.rowStep, assets.rows = y + 62, 28, 3
-    assets.up = rect(x, y + 152, 26, 26)
-    assets.down = rect(x + 29, y + 152, 26, 26)
-    assets.count = { x = x + 60, y = y + 157 }
-    assets.metadataTop, assets.metadataStep, assets.metadataRows = y + 188, 20, 4
-    assets.preview = rect(x, y + 272, w, math.max(40, h - 342))
+    assets.rowTop, assets.rowStep = y + 110, 24
+    assets.rows = math.max(3, math.floor((h - 360) / 24))
+    local bottom = assets.rowTop + assets.rows * assets.rowStep
+    assets.count = { x = x, y = bottom + 2 }
+    assets.metadataTop = bottom + 22
+    local top = bottom + 42
+    assets.preview = rect(x, top, w, math.max(40, y + h - top - 70))
     assets.ide = rect(x, y + h - 32, w, 26)
 
     L.log = log

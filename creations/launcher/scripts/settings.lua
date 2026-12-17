@@ -145,18 +145,19 @@ end
 
 -- The index in `editors` (IREngine.toolEditors() rows) of the entry the
 -- editor tool runs for the stored name `stored`: that entry when it is found
--- on PATH, else the first found entry, else nil.
+-- on PATH, else VS Code, then the first available editor, else nil.
 function M.editorChoice(editors, stored)
-    local first
+    local first, code
     for index, entry in ipairs(editors) do
         if entry.found then
             if entry.name == stored then
                 return index
             end
+            if entry.name == "code" then code = index end
             first = first or index
         end
     end
-    return first
+    return code or first
 end
 
 function M.effectiveEditor(settings)
@@ -240,7 +241,7 @@ function M.show(app, settings)
     settings.editors = IREngine.toolEditors()
     local items = {}
     for index, entry in ipairs(settings.editors) do
-        items[index] = entry.name .. (entry.found and "" or " (NOT FOUND)")
+        items[index] = (entry.name == "code" and "VS Code" or entry.name) .. (entry.found and "" or " (NOT FOUND)")
     end
     -- 0 (nothing selected) when no entry is on PATH: the stored name stays.
     local selected = M.editorChoice(settings.editors, settings.editor) or 0
