@@ -1647,11 +1647,6 @@ void emitSweepShots(
 
 void registerCliArgs() {
     IRArgs::Parser &args = IREngine::args();
-    args.optionalInt(
-        "--auto-profile",
-        "Run N frames (default 300) with frame timing, then exit",
-        300
-    );
     args.numbers(
         "--shape-sample-probe",
         "Read one retained main-canvas owner at screenshot X Y on the first auto capture",
@@ -2018,11 +2013,6 @@ bool readCliArgs() {
     }
     g_state.autoWarmupFrames_ = args.autoScreenshotWarmupFrames();
     g_state.autoRecordFrames_ = args.autoRecordFrames();
-
-    // --auto-profile: 0 when absent, else the frame count (300 if bare).
-    if (args.wasProvided("--auto-profile")) {
-        g_state.autoProfileFrames_ = args.getInt("--auto-profile");
-    }
     g_state.depthColor_ = args.getFlag("--depth-color");
     g_state.checkerboard_ = args.getFlag("--checkerboard");
     g_state.occlusionCull_ = args.getFlag("--occlusion-cull");
@@ -2332,9 +2322,6 @@ int main(int argc, char **argv) {
     }
 
     IR_LOG_INFO("Starting creation: shape_debug");
-    if (g_state.autoProfileFrames_ > 0) {
-        IREngine::enableFrameTiming(true);
-    }
     initSystems();
     initCommands();
     initEntities();
@@ -6027,16 +6014,16 @@ void initSystems() {
     // The interactive minimap is not part of captures or timed scene work.
     IRRender::setCullingMinimapEnabled(
         g_state.autoWarmupFrames_ == 0 && g_state.autoRecordFrames_ == 0 &&
-        g_state.autoProfileFrames_ == 0
+        IREngine::args().autoProfileFrames() == 0
     );
 
-    if (g_state.autoProfileFrames_ > 0) {
+    if (IREngine::args().autoProfileFrames() > 0) {
         IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_VoxelSetNew>(
             "AutoProfile",
             [](C_VoxelSetNew &) {},
             []() {
                 ++g_state.autoProfileCount_;
-                if (g_state.autoProfileCount_ >= g_state.autoProfileFrames_) {
+                if (g_state.autoProfileCount_ >= IREngine::args().autoProfileFrames()) {
                     if (g_state.sdfVoxelMemory_.has_value()) {
                         const auto process = IRProfile::processMemoryStats();
                         const auto gpu = IRRender::device()->gpuMemoryStats();
@@ -6061,11 +6048,6 @@ void initSystems() {
                         g_state.postEffectsMode_,
                         false
                     );
-                    IR_LOG_INFO(
-                        "Auto-profile: {} frames collected, exiting",
-                        g_state.autoProfileFrames_
-                    );
-                    IRWindow::closeWindow();
                 }
             }
         );
@@ -7438,7 +7420,7 @@ void initGatherFilterFixture() {
     IRRender::setAOEnabled(false);
     IRRender::setSunShadowsEnabled(false);
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::UNLIT);
-    // The sweep shots set this pose per capture; an --auto-profile run keeps it.
+    // The sweep shots set this pose per capture; a profile run keeps it.
     IRRender::setCameraPosition2DIso(kZoomCalibrationCamera);
 }
 
