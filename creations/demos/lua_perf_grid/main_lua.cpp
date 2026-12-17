@@ -122,26 +122,16 @@ void applyPerfGridTable(sol::table perfGrid) {
     }
 }
 
-void applyConfigTable(IRScript::LuaScript &configScript) {
-    sol::table perfGrid = configScript.getTable("perf_grid");
+// config.lua and the --config-preset file both carry the `perf_grid` table.
+// Returns false when the file has none.
+bool applyPerfGridFile(const std::string &path) {
+    IRScript::LuaScript script{path.c_str()};
+    sol::table perfGrid = script.getTable("perf_grid");
     if (!perfGrid.valid()) {
-        return;
+        return false;
     }
     applyPerfGridTable(perfGrid);
-}
-
-void applyConfigPreset(const std::string &presetPath) {
-    if (presetPath.empty()) {
-        return;
-    }
-    IRScript::LuaScript presetScript{presetPath.c_str()};
-    sol::table perfGrid = presetScript.getTable("perf_grid");
-    if (!perfGrid.valid()) {
-        IR_LOG_WARN("--config-preset '{}': no perf_grid table found, skipping", presetPath);
-        return;
-    }
-    IR_LOG_INFO("Applying config preset: {}", presetPath);
-    applyPerfGridTable(perfGrid);
+    return true;
 }
 
 void applyCliOverrides() {
@@ -387,9 +377,15 @@ void registerLuaBindings() {
 
         // Apply demo-side config overrides from config.lua (runs against
         // the engine's WorldConfig-style table loader, separate Lua state).
-        IRScript::LuaScript demoConfig{IREngine::resolveScriptPath("config.lua").c_str()};
-        applyConfigTable(demoConfig);
-        applyConfigPreset(IREngine::args().configPreset());
+        applyPerfGridFile(IREngine::resolveScriptPath("config.lua"));
+        const std::string presetPath = IREngine::args().configPreset();
+        if (!presetPath.empty()) {
+            if (applyPerfGridFile(presetPath)) {
+                IR_LOG_INFO("Applying config preset: {}", presetPath);
+            } else {
+                IR_LOG_WARN("--config-preset '{}': no perf_grid table found, skipping", presetPath);
+            }
+        }
         // Read CLI flags into g_cliOverrides here — this callback fires during
         // IREngine::init AFTER the parse, so the values are available and land
         // before applyCliOverrides() (CLI wins over config.lua and the preset).
