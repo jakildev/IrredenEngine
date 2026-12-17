@@ -1,0 +1,64 @@
+name: Creation Pipelines
+
+# Tracked C++ creations compose the shared pipeline suites and express
+# once-per-frame hooks with createFrameSystem. The per-file baseline only
+# shrinks; a deliberate hand raise is printed by --against for review.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'creations/**'
+      - 'engine/prefabs/irreden/render/pipeline_suite_registry.hpp'
+      - 'scripts/lint_creation_pipelines.py'
+      - 'scripts/lint_creation_pipelines_baseline.json'
+      - 'scripts/ratchet_against.py'
+      - 'scripts/tests/test_lint_creation_pipelines.py'
+      - '.github/workflows/creation-pipelines.yml'
+  pull_request:
+    paths:
+      - 'creations/**'
+      - 'engine/prefabs/irreden/render/pipeline_suite_registry.hpp'
+      - 'scripts/lint_creation_pipelines.py'
+      - 'scripts/lint_creation_pipelines_baseline.json'
+      - 'scripts/ratchet_against.py'
+      - 'scripts/tests/test_lint_creation_pipelines.py'
+      - '.github/workflows/creation-pipelines.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: creation-pipelines-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  creation-pipelines:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Resolve the tree to measure against
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "AGAINST_ARGS=--against HEAD^1" >> "$GITHUB_ENV"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
+            if git fetch --no-tags --depth=1 origin "$BEFORE"; then
+              echo "AGAINST_ARGS=--against $BEFORE" >> "$GITHUB_ENV"
+            else
+              echo "previous tip $BEFORE is unreachable; measuring the tree flat"
+            fi
+          fi
+
+      - name: Creation pipeline lint suite
+        run: python3 scripts/tests/test_lint_creation_pipelines.py
+
+      - name: Creation pipeline ratchet
+        run: python3 scripts/lint_creation_pipelines.py $AGAINST_ARGS

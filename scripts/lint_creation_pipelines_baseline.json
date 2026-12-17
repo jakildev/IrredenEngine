@@ -1,0 +1,126 @@
+{
+ "creations/demos/audio_playback/main.cpp": {
+  "suite_stages": 3,
+  "empty_ticks": 0
+ },
+ "creations/demos/canvas_stress/main.cpp": {
+  "suite_stages": 1,
+  "empty_ticks": 0
+ },
+ "creations/demos/chunk_streaming_smoke/main.cpp": {
+  "suite_stages": 2,
+  "empty_ticks": 0
+ },
+ "creations/demos/day_cycle/main.cpp": {
+  "suite_stages": 5,
+  "empty_ticks": 1
+ },
+ "creations/demos/default/main.cpp": {
+  "suite_stages": 6,
+  "empty_ticks": 0
+ },
+ "creations/demos/default/main_lua.cpp": {
+  "suite_stages": 4,
+  "empty_ticks": 0
+ },
+ "creations/demos/detached_probe/main.cpp": {
+  "suite_stages": 5,
+  "empty_ticks": 1
+ },
+ "creations/demos/gpu_particles/main.cpp": {
+  "suite_stages": 2,
+  "empty_ticks": 0
+ },
+ "creations/demos/ir_voxel_yaw/main.cpp": {
+  "suite_stages": 5,
+  "empty_ticks": 0
+ },
+ "creations/demos/lighting/common/lighting_demo_scene.hpp": {
+  "suite_stages": 2,
+  "empty_ticks": 0
+ },
+ "creations/demos/lowres_pan/main.cpp": {
+  "suite_stages": 6,
+  "empty_ticks": 0
+ },
+ "creations/demos/lua_perf_grid/main_lua.cpp": {
+  "suite_stages": 2,
+  "empty_ticks": 0
+ },
+ "creations/demos/lua_widgets/main_lua.cpp": {
+  "suite_stages": 3,
+  "empty_ticks": 0
+ },
+ "creations/demos/metal_clear_test/main.cpp": {
+  "suite_stages": 1,
+  "empty_ticks": 0
+ },
+ "creations/demos/modifier_demo/main.cpp": {
+  "suite_stages": 2,
+  "empty_ticks": 1
+ },
+ "creations/demos/perf_grid/main.cpp": {
+  "suite_stages": 2,
+  "empty_ticks": 0
+ },
+ "creations/demos/persist_roundtrip/main.cpp": {
+  "suite_stages": 3,
+  "empty_ticks": 0
+ },
+ "creations/demos/reposition_stress/main.cpp": {
+  "suite_stages": 7,
+  "empty_ticks": 0
+ },
+ "creations/demos/scene_reset/main.cpp": {
+  "suite_stages": 5,
+  "empty_ticks": 0
+ },
+ "creations/demos/shape_debug/main.cpp": {
+  "suite_stages": 26,
+  "empty_ticks": 16
+ },
+ "creations/demos/skeletal_demo/main.cpp": {
+  "suite_stages": 7,
+  "empty_ticks": 0
+ },
+ "creations/demos/sprite_demo/main.cpp": {
+  "suite_stages": 3,
+  "empty_ticks": 0
+ },
+ "creations/demos/ui_dockspace/main.cpp": {
+  "suite_stages": 1,
+  "empty_ticks": 0
+ },
+ "creations/demos/ui_widgets/main.cpp": {
+  "suite_stages": 2,
+  "empty_ticks": 1
+ },
+ "creations/demos/z_yaw_rotation/main_coverage.cpp": {
+  "suite_stages": 3,
+  "empty_ticks": 0
+ },
+ "creations/demos/z_yaw_rotation/main_mouse.cpp": {
+  "suite_stages": 2,
+  "empty_ticks": 1
+ },
+ "creations/demos/z_yaw_rotation/main_static.cpp": {
+  "suite_stages": 4,
+  "empty_ticks": 0
+ },
+ "creations/editors/font_maker/main.cpp": {
+  "suite_stages": 2,
+  "empty_ticks": 0
+ },
+ "creations/editors/font_maker/systems/system_font_maker.hpp": {
+  "suite_stages": 0,
+  "empty_ticks": 2
+ },
+ "creations/editors/voxel_editor/main.cpp": {
+  "suite_stages": 23,
+  "empty_ticks": 29
+ },
+ "creations/launcher/main_lua.cpp": {
+  "suite_stages": 4,
+  "empty_ticks": 0
+ }
+}
