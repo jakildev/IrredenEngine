@@ -257,6 +257,11 @@ void registerArgs() {
     args.flag("--scale-stress", "Run the collider scaling scene (scale_stress.lua)");
     args.integer("--scale-colliders", "Scaling scene: unit colliders on the lattice", 1000);
     args.integer("--scale-movers", "Scaling scene: how many of them move", 100);
+    args.integer(
+        "--scale-mover-stride",
+        "Scaling scene: lattice positions from one mover to the next (0: colliders / movers)",
+        0
+    );
     args.flag("--scale-static", "Scaling scene: declare the non-movers C_Static");
     args.enumValue(
         "--scale-mode",
@@ -288,7 +293,10 @@ void spawn() {
     while (chunksPerRow * chunksPerRow < chunks) {
         ++chunksPerRow;
     }
-    const int stride = movers > 0 ? g_colliders / movers : 0;
+    const int requestedStride = args.getInt("--scale-mover-stride");
+    const int stride = movers == 0           ? 0
+                       : requestedStride > 0 ? requestedStride
+                                             : g_colliders / movers;
     g_movers = 0;
     for (int n = 0; n < g_colliders; ++n) {
         vec3 position = latticePosition(n, chunksPerRow);

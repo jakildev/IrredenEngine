@@ -46,7 +46,8 @@ struct ColliderGridCapacity {
     std::size_t partitions_{};
     std::size_t freePartitions_{};
     std::size_t chunkBuckets_{};
-    std::size_t staticEntries_{};
+    std::size_t staticRecords_{};
+    std::size_t staticOffsets_{};
     std::size_t staticTail_{};
     std::size_t moverPending_{};
     std::size_t moverEntries_{};
@@ -98,15 +99,17 @@ class ColliderGrid {
         for (const std::size_t index : m_removingPartitions) {
             Partition &partition = m_partitions[index];
             std::sort(partition.removing_.begin(), partition.removing_.end());
-            const auto removed = [&](const Entry &entry) {
+            const auto removed = [&](IREntity::EntityId id) {
                 return std::binary_search(
                     partition.removing_.begin(),
                     partition.removing_.end(),
-                    entry.hit_.record_.id_
+                    id
                 );
             };
-            std::erase_if(partition.staticEntries_, removed);
-            std::erase_if(partition.staticTail_, removed);
+            removeSortedStatics(partition, removed);
+            std::erase_if(partition.staticTail_, [&](const Entry &entry) {
+                return removed(entry.hit_.record_.id_);
+            });
             partition.removing_.clear();
         }
         m_removingPartitions.clear();
@@ -119,7 +122,7 @@ class ColliderGrid {
         for (const auto &[key, index] : m_chunks) {
             (void)key;
             count +=
-                m_partitions[index].staticEntries_.size() + m_partitions[index].staticTail_.size();
+                m_partitions[index].staticRecords_.size() + m_partitions[index].staticTail_.size();
         }
         return count;
     }
@@ -142,17 +145,7 @@ class ColliderGrid {
             (void)key;
             Partition &partition = m_partitions[index];
             if (!partition.staticTail_.empty() && staticBuilt < maxStaticPartitions) {
-                partition.staticEntries_.insert(
-                    partition.staticEntries_.end(),
-                    partition.staticTail_.begin(),
-                    partition.staticTail_.end()
-                );
-                std::sort(
-                    partition.staticEntries_.begin(),
-                    partition.staticEntries_.end(),
-                    entryLess
-                );
-                partition.staticTail_.clear();
+                mergeStaticTail(partition);
                 ++staticBuilt;
             }
             sortMovers(partition);
@@ -178,14 +171,9 @@ class ColliderGrid {
                 return;
             }
             const Partition &partition = m_partitions[partitionIt->second];
-            queryPresentLevels(
-                partition.staticEntries_,
-                partition.staticLevels_,
-                queryHit,
-                queryBox,
-                chunkCoord,
-                out
-            );
+            if (!partition.staticRecords_.empty()) {
+                queryStaticLevels(partition, queryHit, queryBox, chunkCoord, out);
+            }
             const bool moversMayMatch =
                 (partition.moverFlagsAny_ & requiredFlags) == requiredFlags &&
                 (partition.moverFlagsAll_ & excludedFlags) == 0u;
@@ -228,7 +216,8 @@ class ColliderGrid {
             m_chunks.bucket_count()
         };
         for (const Partition &partition : m_partitions) {
-            result.staticEntries_ += partition.staticEntries_.capacity();
+            result.staticRecords_ += partition.staticRecords_.capacity();
+            result.staticOffsets_ += partition.staticOffsets_.capacity();
             result.staticTail_ += partition.staticTail_.capacity();
             result.moverPending_ += partition.moverPending_.capacity();
             result.moverEntries_ += partition.moverEntries_.capacity();
@@ -256,8 +245,14 @@ class ColliderGrid {
         std::int64_t cellKey_;
     };
 
+    // Sorted statics are bare records ordered by slot: slot s holds
+    // staticRecords_[staticOffsets_[s] .. staticOffsets_[s + 1]). A static is
+    // filed with no displacement, so its record's box is its filed box and
+    // the slot it sits in is its cell. Offsets are empty while no static has
+    // been sorted into the partition.
     struct Partition {
-        std::vector<Entry> staticEntries_;
+        std::vector<ColliderRecord> staticRecords_;
+        std::vector<std::uint32_t> staticOffsets_;
         std::vector<Entry> staticTail_;
         std::vector<Entry> moverPending_;
         std::vector<Entry> moverEntries_;
@@ -272,10 +267,6 @@ class ColliderGrid {
     std::vector<Partition> m_partitions;
     std::vector<std::size_t> m_freePartitions;
     std::vector<std::size_t> m_removingPartitions;
-
-    static bool entryLess(const Entry &left, const Entry &right) {
-        return left.slot_ < right.slot_;
-    }
 
     static ColliderBox filedBox(const ColliderBox &box, IRMath::vec3 displacement) {
         return ColliderBox{
@@ -576,8 +567,142 @@ class ColliderGrid {
         }
     }
 
+    using SlotOffsets = std::array<std::uint32_t, kSlotCount + 1>;
+
+    // Moves the tail into the sorted records, after the records already in
+    // each slot and in tail order.
+    static void mergeStaticTail(Partition &partition) {
+        std::vector<ColliderRecord> &records = partition.staticRecords_;
+        std::vector<std::uint32_t> &offsets = partition.staticOffsets_;
+        if (offsets.empty()) {
+            offsets.assign(kSlotCount + 1, 0u);
+        }
+        std::array<std::uint32_t, kSlotCount> added{};
+        for (const Entry &entry : partition.staticTail_) {
+            ++added[entry.slot_];
+        }
+        SlotOffsets merged{};
+        for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
+            merged[slot + 1] = merged[slot] + (offsets[slot + 1] - offsets[slot]) + added[slot];
+        }
+        records.resize(records.size() + partition.staticTail_.size());
+        // Every slot's start only moves up, so moving the highest slot first
+        // never overwrites a record not yet moved.
+        for (std::size_t slot = kSlotCount; slot-- > 0;) {
+            const std::uint32_t begin = offsets[slot];
+            const std::uint32_t end = offsets[slot + 1];
+            if (merged[slot] != begin) {
+                std::move_backward(
+                    records.begin() + begin,
+                    records.begin() + end,
+                    records.begin() + merged[slot] + (end - begin)
+                );
+            }
+        }
+        SlotOffsets cursor{};
+        for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
+            cursor[slot] = merged[slot] + (offsets[slot + 1] - offsets[slot]);
+        }
+        for (const Entry &entry : partition.staticTail_) {
+            records[cursor[entry.slot_]++] = entry.hit_.record_;
+        }
+        std::copy(merged.begin(), merged.end(), offsets.begin());
+        partition.staticTail_.clear();
+    }
+
+    template <typename Removed>
+    static void removeSortedStatics(Partition &partition, Removed removed) {
+        std::vector<ColliderRecord> &records = partition.staticRecords_;
+        if (records.empty()) {
+            return;
+        }
+        std::vector<std::uint32_t> &offsets = partition.staticOffsets_;
+        std::uint32_t write = 0;
+        for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
+            const std::uint32_t begin = offsets[slot];
+            const std::uint32_t end = offsets[slot + 1];
+            offsets[slot] = write;
+            for (std::uint32_t read = begin; read < end; ++read) {
+                if (!removed(records[read].id_)) {
+                    records[write++] = records[read];
+                }
+            }
+        }
+        offsets[kSlotCount] = write;
+        records.resize(write);
+    }
+
+    static int slotEdge(std::uint16_t slot) {
+        return slot < kCoarseSlotOffset ? kFineCellEdge : kCoarseCellEdge;
+    }
+
+    // A sorted static's cell is the slot it sits in, so the pair is reported
+    // from the slot holding the minimum corner of the two boxes' intersection.
+    static void appendStaticIfCanonical(
+        const ColliderRecord &record,
+        std::uint16_t slot,
+        const ColliderHit &queryHit,
+        const ColliderBox &queryBox,
+        IRMath::ivec3 chunkCoord,
+        std::vector<ColliderHit> &out
+    ) {
+        if (record.id_ == queryHit.record_.id_ || (queryHit.record_.mask_ & record.layer_) == 0u ||
+            !overlaps(queryBox, record.box_)) {
+            return;
+        }
+        const IRMath::ivec3 corner = floored(IRMath::max(record.box_.min_, queryBox.min_));
+        if (IRWorld::Chunk::worldToChunk(corner) != chunkCoord ||
+            (slot != kChunkSlot && slotFor(corner, chunkCoord, slotEdge(slot)) != slot)) {
+            return;
+        }
+        out.push_back(ColliderHit{record, IRMath::vec3(0.0f)});
+    }
+
+    static void queryStaticSlot(
+        const Partition &partition,
+        std::uint16_t slot,
+        const ColliderHit &queryHit,
+        const ColliderBox &queryBox,
+        IRMath::ivec3 chunkCoord,
+        std::vector<ColliderHit> &out
+    ) {
+        const std::uint32_t end = partition.staticOffsets_[slot + 1u];
+        for (std::uint32_t i = partition.staticOffsets_[slot]; i < end; ++i) {
+            appendStaticIfCanonical(
+                partition.staticRecords_[i],
+                slot,
+                queryHit,
+                queryBox,
+                chunkCoord,
+                out
+            );
+        }
+    }
+
+    static void queryStaticLevels(
+        const Partition &partition,
+        const ColliderHit &queryHit,
+        const ColliderBox &queryBox,
+        IRMath::ivec3 chunkCoord,
+        std::vector<ColliderHit> &out
+    ) {
+        for (const int edge : {kFineCellEdge, kCoarseCellEdge}) {
+            const std::uint8_t level = edge == kFineCellEdge ? kFineLevel : kCoarseLevel;
+            if ((partition.staticLevels_ & level) == 0u) {
+                continue;
+            }
+            forEachSlot(queryBox, chunkCoord, edge, [&](std::uint16_t slot) {
+                queryStaticSlot(partition, slot, queryHit, queryBox, chunkCoord, out);
+            });
+        }
+        if ((partition.staticLevels_ & kChunkLevel) != 0u) {
+            queryStaticSlot(partition, kChunkSlot, queryHit, queryBox, chunkCoord, out);
+        }
+    }
+
     static void clearPartition(Partition &partition) {
-        partition.staticEntries_.clear();
+        partition.staticRecords_.clear();
+        partition.staticOffsets_.clear();
         partition.staticTail_.clear();
         partition.moverPending_.clear();
         partition.moverEntries_.clear();

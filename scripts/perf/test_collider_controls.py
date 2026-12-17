@@ -27,6 +27,7 @@ from collider_controls import (
     rule4_reading,
     rule4_verdict,
     run_cell,
+    run_rule4,
     run_rule4_arm,
     scale_line,
     summarize_cell,
@@ -50,18 +51,43 @@ OVER_CAP_LOG = OVER_CAP_LINE + CLEAN
 
 
 class ResponseRule4Test(unittest.TestCase):
-    def test_five_low_reading_requires_a_tight_spread(self):
+    def test_reading_keeps_every_run_with_no_spread_check(self):
         reading = rule4_reading([0.12, 0.10, 0.11, 0.09, 0.095, 0.50])
-        self.assertEqual(reading["kept"], [0.09, 0.095, 0.10, 0.11, 0.12])
-        self.assertFalse(reading["stable"])
+        self.assertEqual(reading["runs"], 6)
+        self.assertAlmostEqual(reading["mean_ms"], 1.015 / 6)
+        self.assertGreater(reading["upper_bound_95_ms"], reading["mean_ms"])
 
     def test_slice_mean_passes_at_master_upper_bound(self):
         verdict = rule4_verdict(
             [1.00, 1.01, 1.02, 1.03, 1.04],
             [1.00, 1.01, 1.02, 1.03, 1.04],
         )
-        self.assertTrue(verdict["comparable"])
         self.assertTrue(verdict["passed"])
+
+    def test_slice_mean_over_master_upper_bound_fails(self):
+        master = [0.040, 0.041, 0.039, 0.040] * 10
+        verdict = rule4_verdict(master, [value * 1.10 for value in master])
+        self.assertFalse(verdict["passed"])
+
+    def test_session_runs_forty_rounds_and_tables_min_beside_total(self):
+        def arm(name, build_dir, directory, timeout):
+            return {"response_min_ms": 0.04, "response_ms": 0.05,
+                    "build_ms": None if name == "master" else 0.02,
+                    "binary_sha256": name, "commit": f"{name}-commit"}
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "rule4"
+            with mock.patch("collider_controls.run_rule4_arm", side_effect=arm) as run, \
+                    mock.patch("collider_controls.host_slug", return_value="host"):
+                self.assertEqual(run_rule4(output, Path("m"), Path("s"), 30), 0)
+            table = (output / "rule4.md").read_text()
+
+        self.assertEqual(run.call_count, 2 * 40)
+        self.assertEqual([call.args[0] for call in run.call_args_list[:4]],
+                         ["master", "slice", "slice", "master"])
+        self.assertIn("| 40 | slice | 0.040000 | 0.050000 | — | 0.040000 | 0.050000 "
+                      "| 0.020000 |", table)
+        self.assertIn("Verdict: `PASS`", table)
 
     def test_master_arm_accepts_a_profile_without_a_build_row(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -81,6 +107,7 @@ class ResponseRule4Test(unittest.TestCase):
                 result = run_rule4_arm("master", Path("master-build"), directory, 30)
 
         self.assertEqual(result["response_ms"], 0.1)
+        self.assertEqual(result["response_min_ms"], 0.1)
         self.assertIsNone(result["build_ms"])
 
 BUILD_LINE = (
@@ -106,8 +133,9 @@ class GridTest(unittest.TestCase):
     def test_grid_covers_every_axis_of_the_design(self):
         cells = grid()
         # 4 collider counts x 4 shares, plus 10,000 movers at 300,000; x static
-        # x mode x workers.
-        self.assertEqual(len(cells), (4 * 4 + 1) * 2 * 3 * 2)
+        # x mode x workers; plus the packed response cell at both worker settings.
+        self.assertEqual(len(cells), (4 * 4 + 1) * 2 * 3 * 2 + 2)
+        self.assertIn("response-n300000-m10000-static-s10-wauto", {cell.name for cell in cells})
         self.assertEqual(len({cell.name for cell in cells}), len(cells))
         self.assertIn("response-n300000-m10000-static-wauto", {cell.name for cell in cells})
         self.assertIn("events-movers-n1000-m0-dynamic-w0", {cell.name for cell in cells})
@@ -134,9 +162,19 @@ class GridTest(unittest.TestCase):
             parse_cell("events-all-n1000-m10-dynamic-wauto").demo_args().index(
                 "--worker-threads") + 1], "-1")
 
+    def test_packed_cell_passes_its_stride_to_the_scene(self):
+        cell = parse_cell("response-n300000-m10000-static-s10-wauto")
+        self.assertEqual(cell.stride, 10)
+        self.assertEqual(cell.base, "response-n300000-m10000-static-s10")
+        args = cell.demo_args()
+        self.assertEqual(args[args.index("--scale-mover-stride") + 1], "10")
+        self.assertNotIn("--scale-mover-stride",
+                         parse_cell("response-n300000-m10000-static-wauto").demo_args())
+
     def test_malformed_cells_are_rejected(self):
         for name in ("response-n10-m20-static-w0", "orbit-n10-m1-static-w0",
-                     "response-n10-m1-static-w2"):
+                     "response-n10-m1-static-w2", "response-n100-m20-static-s10-w0",
+                     "response-n100-m2-static-s0-w0"):
             with self.assertRaises(ValueError):
                 parse_cell(name)
 
@@ -405,6 +443,23 @@ class VerdictTest(unittest.TestCase):
         verdict = response_rule3_verdicts([small, big], summaries)
         self.assertEqual(len(verdict), 1)
         self.assertIn("1.20, passes", verdict[0])
+
+    def test_packed_cell_is_recorded_beside_rule_3_and_never_gates(self):
+        small = parse_cell("response-n100000-m10000-static-wauto")
+        packed = parse_cell("response-n300000-m10000-static-s10-wauto")
+        summaries = {}
+        for cell, avg in ((small, 0.50), (packed, 0.90)):
+            line = CONTROL_LINE.replace(
+                "colliders=10000 movers=1000",
+                f"colliders={cell.colliders} movers={cell.movers}")
+            self.report.write_text(report_text({
+                "CollisionResponse": (avg, avg, 600, 600 * cell.movers)}))
+            runs = [classify_run(cell, line + CLEAN, self.report) for _ in range(2)]
+            summaries[cell.name] = summarize_cell(cell, runs)
+        verdict = response_rule3_verdicts([small, packed], summaries)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("Packed cell (recorded, not a gate)", verdict[0])
+        self.assertIn("1.80, recorded", verdict[0])
 
     def test_response_baseline_ignores_only_converted_counters(self):
         cell = parse_cell("response-n10000-m1000-dynamic-w0")

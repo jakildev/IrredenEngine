@@ -29,6 +29,7 @@
 #include <memory>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 // COLLISION_RESPONSE end to end behind ACCELERATION_3D, VELOCITY_3D and
@@ -1128,6 +1129,78 @@ TEST(CollisionResponsePathsTest, DirectAndGridPathsMatchIncludingAppendedContact
         EXPECT_EQ(direct.contacts_[i].selfLayer_, grid.contacts_[i].selfLayer_);
         EXPECT_EQ(direct.contacts_[i].otherLayer_, grid.contacts_[i].otherLayer_);
     }
+}
+
+TEST(CollisionResponsePathsTest, ContactRecordsAppearOnlyForListeningSides) {
+    const auto run = [](bool supportListens, bool bodyListens) {
+        IRTime::TimeManager time;
+        IREntity::EntityManager entities;
+        IRSystem::SystemManager systems;
+        systems.registerPipeline(
+            IRTime::Events::UPDATE,
+            {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+             IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>()}
+        );
+        IREntity::singleton<C_ContactBuffer>();
+        const EntityId support = IREntity::createEntity(
+            C_LocalTransform{vec3(0.0f, 0.0f, 1.0f)},
+            C_ColliderIso3DAABB{vec3(5.0f, 5.0f, 0.5f)},
+            C_CollisionLayer{kBoxLayer, 0u, true}
+        );
+        if (supportListens) {
+            IREntity::setComponent(support, C_ContactEvent{});
+        }
+        const EntityId body = IREntity::createEntity(
+            C_LocalTransform{vec3(0.0f, 0.0f, -0.01f)},
+            C_Velocity3D{vec3(0.0f, 0.0f, 1.0f)},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kBodyLayer, kBoxLayer, true},
+            C_CollisionResponse{0.0f, 0.0f, true}
+        );
+        if (bodyListens) {
+            IREntity::setComponent(body, C_ContactEvent{});
+        }
+
+        systems.executePipeline(IRTime::Events::UPDATE);
+
+        EXPECT_TRUE(IREntity::getComponent<C_CollisionResponse>(body).resting_);
+        std::vector<std::tuple<EntityId, EntityId, float, int, int, std::uint32_t, std::uint32_t>>
+            records;
+        for (const IRComponents::ContactRecord &record :
+             IREntity::singleton<C_ContactBuffer>().responsePending_) {
+            records.emplace_back(
+                record.self_,
+                record.other_,
+                record.time_,
+                record.axis_,
+                record.sign_,
+                record.selfLayer_,
+                record.otherLayer_
+            );
+        }
+        return std::pair{std::pair{support, body}, records};
+    };
+
+    EXPECT_TRUE(run(false, false).second.empty());
+
+    const auto [solidIds, solidListens] = run(true, false);
+    ASSERT_EQ(solidListens.size(), 1u);
+    EXPECT_EQ(
+        solidListens.front(),
+        std::tuple(solidIds.first, solidIds.second, -1.0f, 2, 1, kBoxLayer, kBodyLayer)
+    );
+
+    const auto [bothIds, bothListen] = run(true, true);
+    ASSERT_EQ(bothListen.size(), 2u);
+    EXPECT_EQ(
+        bothListen[0],
+        std::tuple(bothIds.second, bothIds.first, -1.0f, 2, -1, kBodyLayer, kBoxLayer)
+    );
+    EXPECT_EQ(
+        bothListen[1],
+        std::tuple(bothIds.first, bothIds.second, -1.0f, 2, 1, kBoxLayer, kBodyLayer)
+    );
 }
 
 TEST(CollisionResponsePathsTest, GridQueryIncludesWallsReachedAfterFloorClamp) {

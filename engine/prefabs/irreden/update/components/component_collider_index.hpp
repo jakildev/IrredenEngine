@@ -45,6 +45,10 @@ struct C_ColliderIndex {
     std::uint64_t previousTick_ = kNeverBuilt;
     std::size_t staticSolidCount_ = 0;
     std::size_t solidCount_ = 0;
+    // Listeners a response contact can name: static response solids that
+    // listen, plus every awake collider that listens.
+    std::size_t staticListenerCount_ = 0;
+    std::size_t listenerCount_ = 0;
     std::vector<IRPrefab::Spatial::ColliderRecord> staticResponseSolids_;
     std::vector<IRPrefab::Spatial::ColliderRecord> responseSolids_;
     bool rebuildStaticResponseSolids_ = false;

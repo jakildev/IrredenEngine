@@ -73,6 +73,22 @@ std::set<std::pair<IREntity::EntityId, IREntity::EntityId>> gridPairs(
     return result;
 }
 
+std::vector<ColliderRecord>
+seededRecords(IREntity::EntityId firstId, std::size_t count, std::uint32_t seed, float scale) {
+    std::vector<ColliderRecord> records;
+    records.reserve(count);
+    std::uint32_t random = seed;
+    for (std::size_t i = 0; i < count; ++i) {
+        const IRMath::vec3 min =
+            IRMath::vec3(randomCoord(random), randomCoord(random), randomCoord(random)) * scale;
+        const float edge = 0.25f + static_cast<float>(nextRandom(random) % 24u) * 0.25f;
+        records.push_back(
+            record(firstId + static_cast<IREntity::EntityId>(i), min, min + IRMath::vec3(edge))
+        );
+    }
+    return records;
+}
+
 TEST(ColliderGridTest, SeededBoxesMatchBruteForceBeforeAndAfterResort) {
     std::vector<ColliderRecord> records;
     records.reserve(10000);
@@ -287,6 +303,117 @@ TEST(ColliderGridTest, DroppedChunkReusesPooledPartition) {
     grid.insertStatic(record(2, IRMath::vec3(65.0f), IRMath::vec3(66.0f)));
     grid.build();
     EXPECT_EQ(grid.capacity().partitions_, before.partitions_);
+}
+
+TEST(ColliderGridTest, SortedStaticsAndATailInOnePartitionMatchBruteForce) {
+    std::vector<ColliderRecord> records = seededRecords(1, 3000, 0x5689u, 0.0625f);
+    const std::vector<ColliderRecord> tail = seededRecords(5001, 3000, 0x568Au, 0.0625f);
+    ColliderGrid grid;
+    for (const ColliderRecord &item : records) {
+        grid.insertStatic(item);
+    }
+    EXPECT_GT(grid.build(), 0u);
+    for (const ColliderRecord &item : tail) {
+        grid.insertStatic(item);
+    }
+    records.insert(records.end(), tail.begin(), tail.end());
+
+    std::vector<ColliderHit> hits;
+    const auto expected = brutePairs(records);
+    ASSERT_FALSE(expected.empty());
+    EXPECT_EQ(gridPairs(grid, records, hits), expected);
+
+    EXPECT_GT(grid.build(), 0u);
+    EXPECT_EQ(gridPairs(grid, records, hits), expected);
+}
+
+TEST(ColliderGridTest, QueriesMatchBruteForceAfterRemovingSortedAndTailStatics) {
+    const std::vector<ColliderRecord> sorted = seededRecords(1, 3000, 0x568Bu, 0.0625f);
+    const std::vector<ColliderRecord> tail = seededRecords(5001, 1000, 0x568Cu, 0.0625f);
+    ColliderGrid grid;
+    for (const ColliderRecord &item : sorted) {
+        grid.insertStatic(item);
+    }
+    grid.build();
+    for (const ColliderRecord &item : tail) {
+        grid.insertStatic(item);
+    }
+
+    std::vector<ColliderRecord> kept;
+    std::vector<ColliderGridRemoval> removals;
+    for (const std::vector<ColliderRecord> *set : {&sorted, &tail}) {
+        for (const ColliderRecord &item : *set) {
+            if (item.id_ % 3u == 0u) {
+                removals.push_back(ColliderGridRemoval{item.id_, item.box_});
+            } else {
+                kept.push_back(item);
+            }
+        }
+    }
+    std::sort(removals.begin(), removals.end(), [](const auto &a, const auto &b) {
+        return a.id_ < b.id_;
+    });
+    grid.removeStatics(removals);
+
+    std::vector<ColliderHit> hits;
+    const auto expected = brutePairs(kept);
+    ASSERT_FALSE(expected.empty());
+    EXPECT_EQ(gridPairs(grid, kept, hits), expected);
+
+    grid.build();
+    EXPECT_EQ(gridPairs(grid, kept, hits), expected);
+    grid.query(ColliderHit{record(0, IRMath::vec3(-80.0f), IRMath::vec3(80.0f))}, hits);
+    EXPECT_EQ(hits.size(), kept.size());
+}
+
+TEST(ColliderGridTest, QueriesMatchBruteForceInADroppedChunksReusedPartition) {
+    // Each set lies inside one chunk, so dropping a chunk loses no pair of
+    // the sets that remain.
+    const auto inChunk = [](IREntity::EntityId firstId, std::uint32_t seed, float originX) {
+        std::vector<ColliderRecord> records = seededRecords(firstId, 800, seed, 0.0f);
+        std::uint32_t random = seed;
+        for (ColliderRecord &item : records) {
+            const IRMath::vec3 min(
+                originX + static_cast<float>(nextRandom(random) % 112u) * 0.25f,
+                static_cast<float>(nextRandom(random) % 112u) * 0.25f,
+                static_cast<float>(nextRandom(random) % 112u) * 0.25f
+            );
+            const float edge = 0.25f + static_cast<float>(nextRandom(random) % 16u) * 0.25f;
+            item.box_ = ColliderBox{min, min + IRMath::vec3(edge)};
+        }
+        return records;
+    };
+    const std::vector<ColliderRecord> dropped = inChunk(1, 0x568Du, 0.0f);
+    std::vector<ColliderRecord> kept = inChunk(1001, 0x568Eu, 64.0f);
+    const std::vector<ColliderRecord> reused = inChunk(2001, 0x568Fu, 128.0f);
+
+    ColliderGrid grid;
+    for (const ColliderRecord &item : dropped) {
+        grid.insertStatic(item);
+    }
+    for (const ColliderRecord &item : kept) {
+        grid.insertStatic(item);
+    }
+    grid.build();
+    const std::size_t partitions = grid.capacity().partitions_;
+
+    grid.dropChunk(IRWorld::Chunk::pack(IRMath::ivec3(0)));
+    for (const ColliderRecord &item : reused) {
+        grid.insertStatic(item);
+    }
+    grid.build();
+    EXPECT_EQ(grid.capacity().partitions_, partitions);
+    kept.insert(kept.end(), reused.begin(), reused.end());
+
+    std::vector<ColliderHit> hits;
+    const auto expected = brutePairs(kept);
+    ASSERT_FALSE(expected.empty());
+    EXPECT_EQ(gridPairs(grid, kept, hits), expected);
+    grid.query(
+        ColliderHit{record(0, IRMath::vec3(-1.0f), IRMath::vec3(200.0f, 40.0f, 40.0f))},
+        hits
+    );
+    EXPECT_EQ(hits.size(), kept.size());
 }
 
 } // namespace
