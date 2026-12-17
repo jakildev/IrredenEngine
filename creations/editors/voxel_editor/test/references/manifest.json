@@ -3,7 +3,10 @@
   "target": "IRVoxelEditor",
   "sweep_backends": ["macos-debug"],
   "screenshot_subdir": "save_files/screenshots",
-  "demo_args": ["--gui-session", "mode_preview_shots"],
+  "demo_args": [
+    "--gui-session", "mode_preview_shots",
+    "--config-preset", "test/reference_text_scale2.lua"
+  ],
   "shots": ["mode_preview_grid", "mode_preview_revox"],
   "thresholds": {
     "per_pixel_tol": 8,

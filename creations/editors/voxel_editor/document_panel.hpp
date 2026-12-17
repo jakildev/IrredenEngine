@@ -170,12 +170,7 @@ class DocumentPanel {
 
   private:
     static std::string clipped(std::string text) {
-        if (IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x <= 606)
-            return text;
-        while (!text.empty() &&
-               IRPrefab::Text::measure(text + "...", {IRRender::TextSize::SMALL}).size_.x > 606)
-            text.pop_back();
-        return text + "...";
+        return clipToWidth(std::move(text), 606, widgetTextNow(IRRender::TextSize::SMALL));
     }
 
     std::vector<IREntity::EntityId> m_widgets;

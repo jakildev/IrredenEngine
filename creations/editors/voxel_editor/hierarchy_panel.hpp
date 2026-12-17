@@ -185,12 +185,7 @@ class HierarchyPanel {
 
   private:
     static std::string clipped(std::string text, int width) {
-        if (IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x <= width)
-            return text;
-        while (!text.empty() &&
-               IRPrefab::Text::measure(text + "...", {IRRender::TextSize::SMALL}).size_.x > width)
-            text.pop_back();
-        return text + "...";
+        return clipToWidth(std::move(text), width, widgetTextNow(IRRender::TextSize::SMALL));
     }
 
     static bool contains(IRMath::vec2 point, IRMath::ivec2 pos, IRMath::ivec2 size) {

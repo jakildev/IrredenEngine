@@ -51,9 +51,14 @@ constexpr IRMath::vec2 movedSwatchAim() {
 constexpr float workspaceControlsYaw(int shot) {
     return (shot < 5 ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
 }
-enum class WorkspaceAim { GRID_FIELD, PALETTE_TITLE, PALETTE_SWATCH, RESET };
+// A GUI aim resolved against live widget geometry when the segment is armed.
+// WORKSPACE_TAB is the first of the workspace tabs; `workspaceTabAim` names one.
+enum class WorkspaceAim { GRID_FIELD, PALETTE_TITLE, PALETTE_SWATCH, RESET, WORKSPACE_TAB };
 constexpr IRMath::vec2 workspaceAim(WorkspaceAim aim) {
     return {-1.0f, static_cast<float>(aim)};
+}
+constexpr IRMath::vec2 workspaceTabAim(int workspace) {
+    return {-1.0f, static_cast<float>(static_cast<int>(WorkspaceAim::WORKSPACE_TAB) + workspace)};
 }
 IRMath::vec2 resolveWorkspaceAim(IRMath::vec2 point);
 bool evaluateWorkspaceControlCheck(const void *context, std::string &actual);
