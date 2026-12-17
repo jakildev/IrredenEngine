@@ -31,10 +31,13 @@ config = {
     hovered_trixel_visible = false,
 }
 
-lua_perf_grid = {
+-- Same scene table as creations/demos/perf_grid/config.lua; keep the shared
+-- keys equal so IRLuaPerfGrid and IRPerfGrid draw the same lattice.
+perf_grid = {
+    mode = "voxel_set",
     grid_size = 64,
-    spacing = 2.0,
-    wave_amplitude = 6.0,
+    spacing = 1.0,
+    wave_mode = "per_cell",
+    wave_amplitude = 5.0,
     wave_period_seconds = 4.0,
-    initial_zoom = 0.5,
 }
