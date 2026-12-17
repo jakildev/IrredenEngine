@@ -355,7 +355,6 @@ struct ShapeDebugState {
     float timeScaleBeforePause_ = 1.0f;
     bool occlusionCull_ = false;
     bool skinSmoke_ = false;
-    int autoProfileFrames_ = 0;
     int autoProfileCount_ = 0;
     std::optional<SdfVoxelScene::MemoryWitness> sdfVoxelMemory_;
     SdfVoxelMode sdfVoxelMode_ = SdfVoxelMode::OFF;
