@@ -4235,7 +4235,7 @@ void initSystems() {
     // The lighting passes feed the trixel textures that FOG_TO_TRIXEL then
     // masks. FOG_TO_TRIXEL must sit immediately AFTER LIGHTING_TO_TRIXEL and
     // BEFORE TRIXEL_TO_FRAMEBUFFER — that order is the load-bearing part of the
-    // fog wiring (faithful to shape_debug's pre-removal pipeline).
+    // fog wiring.
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     if (g_fogDemo.ghostPolicy_.enabled_) {
         renderPipeline.push_front(

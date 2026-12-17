@@ -590,8 +590,8 @@ inline void initSystems(const DemoConfig &config) {
     // the GPU timer queries are wall-clock), so leaving the overlay on during an
     // --auto-screenshot capture would pollute a render-verify baseline and flake
     // its pixel-diff run-to-run. Suppress it only while capturing; interactive
-    // and other headless timing runs (sceneState().autoWarmupFrames_ == 0)
-    // still get it. Mirrors fog_demo, which omits the overlay entirely.
+    // and headless timing runs (sceneState().autoWarmupFrames_ == 0) still get
+    // it. Mirrors fog_demo, which omits the overlay entirely.
     if (sceneState().autoWarmupFrames_ == 0) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>());
     }
