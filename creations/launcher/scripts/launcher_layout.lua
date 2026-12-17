@@ -81,7 +81,7 @@ function L.update(tree, details, assets, log)
     assets.left, assets.listWidth = x, w
     assets.tabY, assets.tabStep = y + 26, math.floor((w + 2) / 4)
     assets.tabWidth = assets.tabStep - 2
-    assets.rowTop, assets.rowStep = y + 113, 24
+    assets.rowTop, assets.rowStep = y + 110, 24
     assets.rows = math.max(3, math.floor((h - 360) / 24))
     local bottom = assets.rowTop + assets.rows * assets.rowStep
     assets.count = { x = x, y = bottom + 5 }
