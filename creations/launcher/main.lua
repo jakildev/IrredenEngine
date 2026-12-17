@@ -56,6 +56,10 @@ if IRLauncher.scripted() then
     IRSave.save(SETTINGS_STORE)
 end
 settingsModule.load(app.settings, app.discoveredRoots)
+if not IRLauncher.scripted() and not app.fixtureCatalog then
+    app.optionStore = "launcher_options"
+    IRSave.load(app.optionStore)
+end
 
 -- The configured roots in id order, the base first.
 function app.rootList()
@@ -126,6 +130,7 @@ function app.refreshDetails()
 end
 
 function app.rescan()
+    app.loading = false
     local ok, result
     if app.fixtureCatalog then
         ok, result = pcall(IRCatalog.scan, { root = CATALOG_ROOT, buildDir = "build" })
@@ -136,6 +141,10 @@ function app.rescan()
         app.log("catalog scan failed: " .. tostring(result))
         return
     end
+    app.applyCatalog(result)
+end
+
+function app.applyCatalog(result)
     app.creations, app.byDir = {}, {}
     -- CMake dispatchers are containers. Keep incomplete leaf projects
     -- and broken manifests visible so their owners can repair them.
@@ -267,6 +276,14 @@ function app.toggleRoot(root)
     app.reportRoots()
 end
 
+local function rememberTarget()
+    local creation = app.selected()
+    local target = creation and creation.targets[app.selectedTarget]
+    if not target or not app.optionStore then return end
+    IRSave.set(app.optionStore, "last|" .. creation.root, {creation.dir, target.name})
+    if not IRSave.save(app.optionStore) then app.log("Could not remember selected target") end
+end
+
 function app.select(dir)
     local creation = app.byDir[dir]
     if creation and not app.confirmRoot(creation.root, "SELECT " .. dir) then
@@ -277,6 +294,7 @@ function app.select(dir)
         app.selectedDir = dir
         app.selectedTarget = match or 1
         app.details.reveal = true
+        rememberTarget()
     end
     catalogView.rebuild(app, app.tree)
     app.refreshDetails()
@@ -284,6 +302,7 @@ end
 
 function app.selectTarget(index)
     app.selectedTarget = index
+    rememberTarget()
 end
 
 function app.presetIndex(presetKey, count)
@@ -296,6 +315,9 @@ end
 
 function app.setPresetIndex(presetKey, index)
     app.settings.presets[presetKey] = index
+    if app.optionStore and not settingsModule.savePresets(app.settings) then
+        app.log("Could not save launch preset")
+    end
     settingsModule.report(app.settings)
 end
 
@@ -406,6 +428,7 @@ function app.run(index, forceBuild)
     local argv = { target.name }
     local args, errorMessage = details.arguments(app.details)
     if not args then
+        details.revealProblem(app, app.details)
         app.log(errorMessage)
         return
     end
@@ -680,6 +703,7 @@ IRSystem.insertSystemBefore(IRTime.RENDER, IRSystem.registerSystem({
 }), IRSystem.findSystem(IRSystem.SystemName.SYNC_VIEWPORT_SUBJECTS))
 
 local function poll()
+    if app.loading then app.pollStartup() end
     local tool = app.tool
     if tool then
         local lines = tool.handle:poll()
@@ -742,22 +766,78 @@ if not app.confirmRoot(app.settings.activeRoot, "ROOT") then
     assetsModule.setRoot(app.assetBrowser, app.assetRoot())
 end
 assetsModule.report(app.assetBrowser)
-app.rescan()
-for _, row in ipairs(app.tree.rows) do
-    local creation = row.creation
-    if creation and creation.root == app.settings.activeRoot and creation.manifest and
-        (row.pinned or creation.dir == "creations/editors/voxel_editor") then
-        app.select(creation.dir)
-        break
+local function restoreSelection()
+    local root = app.settings.activeRoot
+    local last = app.optionStore and IRSave.get(app.optionStore, "last|" .. root)
+    local saved = type(last) == "table" and app.byDir[last[1]]
+    if saved and saved.root == root and saved.manifest then
+        for index, target in ipairs(saved.targets) do
+            if target.name == last[2] then
+                app.selectedDir, app.selectedTarget = saved.dir, index
+                app.details.reveal = true
+                catalogView.rebuild(app, app.tree)
+                app.refreshDetails()
+                return
+            end
+        end
+    end
+    for _, row in ipairs(app.tree.rows) do
+        local creation = row.creation
+        if creation and creation.root == root and creation.manifest and
+            (row.pinned or creation.dir == "creations/editors/voxel_editor") then
+            app.select(creation.dir)
+            break
+        end
     end
 end
-app.refreshPicker()
+
+local function finishStartup()
+    restoreSelection()
+    app.refreshPicker()
+    app.log(string.format("catalog: %d creations under %s", #app.creations,
+        app.fixtureCatalog and CATALOG_ROOT or table.concat(app.rootList(), ", ")))
+    app.reportRoots()
+end
+
+function app.pollStartup()
+    local ok, catalog = pcall(IRLauncher.pollCatalogScan)
+    if ok and not catalog then
+        local phase = math.floor(IRLauncher.startupSeconds() * 3) % 4
+        if app.details.loadingLabel and phase ~= app.loadingPhase then
+            IRGui.setLabelText(app.details.loadingLabel, "Loading projects" .. string.rep(".", phase))
+            app.loadingPhase = phase
+        end
+        return
+    end
+    app.loading = false
+    if ok then
+        app.applyCatalog(catalog)
+        finishStartup()
+    else
+        app.log("Catalog scan failed - " .. tostring(catalog))
+        app.refreshDetails()
+    end
+end
+
+-- Scripted sessions require a deterministic catalog on their first tick.
+if app.optionStore and pcall(IRLauncher.startCatalogScan, app.rootList()) then
+    app.loading = true
+    app.log("Scanning for projects...")
+    app.refreshDetails()
+else
+    app.rescan()
+    finishStartup()
+end
 if IRLauncher.session() == "asset_preview" or IRLauncher.session() == "dockspace_roundtrip" then
     assetsModule.previewIndex(app.assetBrowser, "voxel_set", 1)
 end
 if IRLauncher.session() == "details_build" then
     -- Exercise the actual parser binding without inheriting this session's flags.
     local Options = require("options")
+    assert(IRLauncher.isInteger("-2147483648") and not IRLauncher.isInteger("2147483648"))
+    assert(not IRLauncher.isInteger("1.2") and not IRLauncher.isInteger("2ms"))
+    assert(IRLauncher.isFloat("-1.25e-2") and not IRLauncher.isFloat("nan"))
+    assert(not IRLauncher.isFloat("1e100") and not IRLauncher.isFloat("1.2x"))
     local model = Options.new("", {})
     local fields = model.byName
     assert(not fields["--gui-session"] and not fields["--catalog-root"])
@@ -803,6 +883,3 @@ if IRTest then
     IRTest.report("sessionStart", SESSION)
     IRTest.report("launches", "0")
 end
-app.log(string.format("catalog: %d creations under %s", #app.creations,
-    app.fixtureCatalog and CATALOG_ROOT or table.concat(app.rootList(), ", ")))
-app.reportRoots()

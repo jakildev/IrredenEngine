@@ -126,16 +126,25 @@ function M.rootList(settings)
     return sortedKeys(settings.roots)
 end
 
+local function writePresets(settings)
+    local presets = {}
+    for _, target in ipairs(sortedKeys(settings.presets)) do
+        presets[#presets + 1] = target .. "=" .. settings.presets[target]
+    end
+    IRSave.set(settings.store, "presets", presets)
+end
+
+function M.savePresets(settings)
+    writePresets(settings)
+    return IRSave.save(settings.store)
+end
+
 function M.save(settings)
     local store = settings.store
     IRSave.set(store, "editor", settings.editor)
     IRSave.set(store, "favourites", sortedKeys(settings.favourites))
     IRSave.set(store, "collapsed", sortedKeys(settings.collapsed))
-    local presets = {}
-    for _, target in ipairs(sortedKeys(settings.presets)) do
-        presets[#presets + 1] = target .. "=" .. settings.presets[target]
-    end
-    IRSave.set(store, "presets", presets)
+    writePresets(settings)
     IRSave.set(store, "roots", sortedKeys(settings.roots))
     IRSave.set(store, "active_root", settings.activeRoot)
     settings.layout = IRLayout.serialize()

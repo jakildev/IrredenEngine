@@ -98,10 +98,23 @@ local function label(ids, x, y, text, width, color, font)
     return add(ids, IRGui.makeLabel(x, y, L.fit(text, width, font or SMALL), color, font or SMALL))
 end
 
+local invalid = {255, 127, 118}
+local function mark(field)
+    local opt = field.opt
+    local color
+    if Options.validate(opt) then
+        color = invalid
+    elseif opt.value ~= "" and (opt.value or opt.original) then
+        color = L.accent
+    end
+    IRLauncher.setFieldBorder(field.custom or field.id, color)
+end
+
 local function sync(d)
-    local redraw = false
+    local redraw, edited = false, nil
     for _, field in ipairs(d.inputs or {}) do
         local opt, id = field.opt, field.id
+        local before, selected = opt.value, opt.selected
         if opt.kind == "flag" then
             opt.value = IRGui.checkboxState(id)
         elseif opt.items then
@@ -112,12 +125,26 @@ local function sync(d)
         else
             opt.value = IRGui.textInputValue(id)
         end
+        if before ~= opt.value or selected ~= opt.selected then
+            edited = opt
+            mark(field)
+        end
+    end
+    if edited then
+        local reason = Options.validate(edited)
+        if reason then
+            d.problem, d.problemGlobal = edited.name .. "   " .. reason, d.global
+        else
+            d.problem, d.problemGlobal = Options.problem(d.model)
+        end
+        if Options.save(d.model) == false then d.log("Could not save launch options") end
     end
     return redraw
 end
 
 function M.clear(d)
     sync(d)
+    d.loadingLabel = nil
     d.inputs, d.dropdown, d.model, d.search = {}, nil, nil, nil
     WidgetList.clear(d.tracks)
     WidgetList.clear(d.fields)
@@ -193,7 +220,9 @@ local function drawOptions(d)
             id = IRGui.makeTextInput(x, y, control, 24, "", 256)
             IRGui.setTextInputValue(id, opt.value)
         end
-        d.inputs[#d.inputs+1] = {opt=opt, id=add(d.fields, id), custom=custom}
+        local field = {opt=opt, id=add(d.fields, id), custom=custom}
+        d.inputs[#d.inputs+1] = field
+        mark(field)
     end
 end
 
@@ -219,7 +248,8 @@ local function controls(app, d, creation)
     if manifest.package and target.packagePath ~= "" then status = packageText(target, l.cols) end
     d.lastStatus = nil
     d.statusText = L.fit(status, w, SMALL)
-    d.status = label(ids, x, y-22, status, w, L.muted)
+    d.status = label(ids, x, y-22, d.problem and "" or status, w, L.muted)
+    d.errorLabel = label(ids, x, y-22, "", w, invalid)
     if IRTest then
         IRTest.report("packageControls", manifest.package and "1" or "0")
         IRTest.report("packagePaths", manifest.package and (target.name .. "=" .. target.packagePath) or "")
@@ -232,7 +262,12 @@ function M.show(app, d, creation)
     local x, y, w = l.left, l.y, l.w-20
     d.placed = { x = x, y = l.name.y, w = 0, h = 0 }
     if not creation then
-        label(ids, x, y+30, "Choose a creation", w, L.section, L.heading)
+        if app.loading then
+            d.loadingLabel = label(ids, x, y+30, "Loading projects...", w, L.accent, L.heading)
+            label(ids, x, y+61, "Looking for editors, demos and launch targets", w, L.muted)
+        else
+            label(ids, x, y+30, "Choose a creation", w, L.section, L.heading)
+        end
         return
     end
     label(ids, x, y+28, catalogView.displayName(creation), w-60, nil, L.title)
@@ -281,14 +316,16 @@ function M.show(app, d, creation)
     if #names > 0 then
         d.dropdown = add(ids, IRGui.makeDropdown(l.preset.x, py, l.preset.w, 24, names, d.preset, 24, SMALL))
     end
-    local modelKey = key .. "|" .. d.preset
+    local preset = presets[d.preset]
+    local modelKey = (creation.root or ".") .. "|" .. key .. "|" .. (preset and preset.name or "")
     if not d.models[modelKey] then
         local source = Project.sources(project, target.name, creation.dir)
         local suggestions = Project.suggestions(project, target.name, creation.dir)
         d.models[modelKey] = Options.new(source, presets[d.preset] and presets[d.preset].args or {},
-            suggestions, presets)
+            suggestions, presets, app.optionStore, modelKey)
     end
-    d.model = d.models[modelKey]
+    d.log, d.model = app.log, d.models[modelKey]
+    d.problem, d.problemGlobal = Options.problem(d.model)
     local count = #d.model.target
     d.global = d.global or count == 0
     local function tab(left, width, title, active, fn)
@@ -309,6 +346,10 @@ function M.show(app, d, creation)
         label(ids, x, py+33, "Engine options", 81, L.section)
     end
     tab(x+w-46, 46, "Reset", false, function()
+        M.clear(d)
+        if app.optionStore and IRSave.remove(app.optionStore, modelKey) and not IRSave.save(app.optionStore) then
+            app.log("Could not reset saved launch options")
+        end
         d.models[modelKey] = nil
         choose(d.global)
     end)
@@ -339,17 +380,26 @@ function M.pollPresets(app, d)
     end
     local x, y = IRLauncher.pointer()
     local r = d.options.rect
-    local status = d.statusText
+    local status, problem, global = d.statusText, d.problem, d.problemGlobal
     if x >= r.x and x < r.x+r.w and y >= r.y and y < r.y+r.h then
         local opt = d.group[d.options.offset+1+math.floor((y-r.y)/28)]
         if opt then
             local hint = opt.help or (opt.kind == "optionalInt" and "Frame count or auto" or opt.kind)
             status = L.fit(opt.name .. "   " .. hint, r.w, SMALL)
+            if problem then
+                local reason = Options.validate(opt)
+                if reason then problem, global = opt.name .. "   " .. reason, d.global end
+            end
         end
     end
-    if status ~= d.lastStatus then
-        IRGui.setLabelText(d.status, status)
-        d.lastStatus = status
+    if problem then
+        local prefix = global ~= d.global and (global and "Engine   " or "Target   ") or ""
+        status = L.fit(prefix .. problem, L.details.w-20, SMALL)
+    end
+    if status ~= d.lastStatus or problem ~= d.lastProblem then
+        IRGui.setLabelText(d.status, problem and "" or status)
+        IRGui.setLabelText(d.errorLabel, problem and status or "")
+        d.lastStatus, d.lastProblem = status, problem
     end
     if d.dropdown then
         local index = IRGui.dropdownSelected(d.dropdown)
@@ -369,6 +419,14 @@ function M.scrollInput(app, d)
     end
     if Scroll.poll(d.list) then drawTargets(app, d) end
     if Scroll.poll(d.options) then drawOptions(d) end
+end
+
+function M.revealProblem(app, d)
+    if not d.model then return end
+    local problem, global, index = Options.problem(d.model)
+    if not problem then return end
+    d.global, d.query, d.options.offset = global, "", index-1
+    M.show(app, d, app.selected())
 end
 
 function M.arguments(d)

@@ -63,6 +63,11 @@ enum class Type {
     ENUM,         // one value from a fixed set           (--debug-overlay shadow)
 };
 
+// Input fields use the same whole-token and range checks as parse()
+// without terminating the process on an unfinished edit.
+bool isIntegerToken(const std::string &token);
+bool isFloatToken(const std::string &token);
+
 // Which built-in args the constructor pre-registers. ENGINE (the default) adds
 // the engine-common args; NONE adds only --help / -h, for standalone tools that
 // don't run the engine loop and shouldn't advertise --auto-screenshot /

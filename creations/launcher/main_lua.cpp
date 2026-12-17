@@ -90,11 +90,13 @@
 #include <irreden/render/systems/system_widget_render_splitter.hpp>
 #include <irreden/render/systems/system_widget_render_text_input.hpp>
 #include <irreden/script/lua_bindings_default.hpp>
+#include <irreden/script/lua_catalog_bindings.hpp>
 #include <irreden/script/lua_widget_bindings.hpp>
 #include <irreden/utility/path_utils.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <future>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -1139,6 +1141,41 @@ void registerLuaBindings() {
         sol::state &lua = script.lua();
         sol::table launcher = lua.create_named_table("IRLauncher");
         IRLauncher::bindEngineOptions(lua, launcher);
+        launcher["isInteger"] = &IRArgs::isIntegerToken;
+        launcher["isFloat"] = &IRArgs::isFloatToken;
+        launcher["setFieldBorder"] = [](lua_Integer id, sol::object color) {
+            auto *widget = IRScript::detail::requireWidget<IRComponents::C_Widget>(
+                id,
+                "IRLauncher.setFieldBorder",
+                "live widget"
+            );
+            widget->borderOverride_ = color.valid() && color.get_type() != sol::type::lua_nil
+                                          ? IRScript::colorFromLua(color)
+                                          : IRMath::Color{0, 0, 0, 0};
+        };
+
+        // The worker owns only paths and catalog data. Conversion and widget
+        // creation stay on the Lua thread, including on a failed scan.
+        auto scan = std::make_shared<std::future<IRCatalog::Catalog>>();
+        launcher["startupSeconds"] = [start = std::chrono::steady_clock::now()]() {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        };
+        launcher["startCatalogScan"] = [root, scan](sol::table roots) {
+            auto ids = IRScript::detail::stringList(roots, "IRLauncher.startCatalogScan");
+            *scan = std::async(std::launch::async, [root, ids = std::move(ids)] {
+                return IRCatalog::CatalogService(root).scanRoots(ids);
+            });
+        };
+        launcher["pollCatalogScan"] = [scan, &script]() -> sol::optional<sol::table> {
+            if (!scan->valid() ||
+                scan->wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+                return sol::nullopt;
+            }
+            return IRScript::detail::catalogToLua(
+                sol::state_view{script.lua().lua_state()},
+                scan->get()
+            );
+        };
         launcher["scripted"] = []() { return IREngine::args().autoScreenshotWarmupFrames() > 0; };
         launcher["catalogRoot"] = []() { return IREngine::args().getString("--catalog-root"); };
         launcher["updateFailedLog"] = []() -> sol::optional<std::string> {

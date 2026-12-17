@@ -38,6 +38,23 @@ struct Argv {
     }
 };
 
+TEST(IRArgsTokenTest, NonTerminatingChecksRejectPartialAndOutOfRangeValues) {
+    EXPECT_TRUE(isIntegerToken("-2147483648"));
+    EXPECT_TRUE(isIntegerToken("2147483647"));
+    EXPECT_TRUE(isFloatToken("-2.75e-3"));
+    EXPECT_FALSE(isIntegerToken("2147483648"));
+    EXPECT_FALSE(isIntegerToken("1.5"));
+    EXPECT_FALSE(isFloatToken("inf"));
+    EXPECT_FALSE(isFloatToken("nan"));
+    EXPECT_FALSE(isFloatToken("2e100"));
+    for (const std::string token : {"", " 2", "+2", "2 ", "1x"}) {
+        EXPECT_FALSE(isIntegerToken(token));
+        EXPECT_FALSE(isFloatToken(token));
+    }
+    EXPECT_FALSE(isIntegerToken(std::string("12\0x", 4)));
+    EXPECT_FALSE(isFloatToken(std::string("12\0x", 4)));
+}
+
 TEST(IRArgsOptionViewTest, VisitsOnlyActiveDeclarationsAndKeepsBareDefaultAfterParsing) {
     Parser parser;
     parser.flag("--auto-profile", "Target profiling");

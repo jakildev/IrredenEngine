@@ -240,7 +240,8 @@ World::World(
           m_worldConfig["fullscreen"].get_boolean(),
           m_worldConfig["monitor_index"].get_integer(),
           m_worldConfig["monitor_name"].get_string(),
-          static_cast<IRWindow::WindowMode>(m_worldConfig["window_mode"].get_enum())
+          static_cast<IRWindow::WindowMode>(m_worldConfig["window_mode"].get_enum()),
+          IRPlatform::kIsWindows && m_worldConfig["desktop_window"].get_boolean()
       }
     , m_lua{}
     , m_entityManager{}
