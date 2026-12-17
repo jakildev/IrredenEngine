@@ -15,7 +15,8 @@
 # run_save_inventory_population_check.cmake,
 # run_glsl_reserved_word_check.cmake, run_test_source_list_check.cmake,
 # run_commented_file_check.cmake, and
-# run_common_cross_domain_include_check.cmake, AND collects the same
+# run_common_cross_domain_include_check.cmake and
+# run_header_using_directive_check.cmake, AND collects the same
 # file set the `header-checks` / `lint` targets collect —
 # irreden_collect_quality_files with INCLUDE_RENDER_BACKENDS, the sibling call
 # site being irreden_add_quality_targets in cmake/ir_quality_tools.cmake — so
@@ -72,3 +73,4 @@ include("${PROJECT_ROOT}/cmake/run_glsl_reserved_word_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_test_source_list_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_commented_file_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_common_cross_domain_include_check.cmake")
+include("${PROJECT_ROOT}/cmake/run_header_using_directive_check.cmake")

@@ -45,6 +45,14 @@ prototype-phase infixes (`Test`, `New`, `Tmp`) in production function names;
 - **`enum class` over strings for closed categorical fields** (light type,
   text alignment, system name): `enum class T : int { SCREAMING_SNAKE_CASE = 0, ... }`.
   Strings are for human-readable text, paths, and external interop.
+- **No file-scope `using` of an `IR...` namespace or name in a header**
+  (`using namespace IRMath;`, `using IRMath::vec2;` outside every function,
+  class and namespace body): it leaks into every includer. Qualify the name
+  or put the `using` inside the function that needs it. Executed as a
+  ratchet by `cmake/run_header_using_directive_check.cmake`; the per-file
+  counts in `cmake/header_using_directive_baseline.cmake` only shrink, so
+  lower an entry when you remove a directive. Removing the directive in
+  `ir_constants.hpp` is a separate sequenced change.
 - **Components hold data; systems do work.** A component method reads or
   writes only its own fields; anything that looks up another entity by a
   stored `EntityId` belongs in a system, a `Prefab<>::create` builder, or a
