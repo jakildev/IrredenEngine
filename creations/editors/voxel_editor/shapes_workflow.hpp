@@ -110,7 +110,7 @@ inline constexpr IRMath::ivec3 kStampRepeat{4, -3, kSeedGroundPlaneWorldZ};
 inline constexpr IRMath::ivec3 kDragTip = kStampStart + IRMath::ivec3(3, 2, 0);
 
 inline float shapeWorkflowYaw(int shot) {
-    return (shot < 13 ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
+    return IRMath::radians(shot < 13 ? 30.0f : 67.0f);
 }
 
 bool evaluateShapeGestureCheck(const void *context, std::string &actual);

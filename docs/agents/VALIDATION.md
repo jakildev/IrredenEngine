@@ -19,6 +19,7 @@ Cross-cutting validators, which most tasks run:
 | Include layering | module edges, orphan engine headers, private includes | `python3 scripts/lint_include_layering.py [--against <ref>]` | include-layering.yml |
 | Python lint | ruff rules over `scripts/` | `ruff check scripts/` | python-lint.yml |
 | C++ portability | no gcc-13-only C++ feature (matrix §4a) | `python3 scripts/lint_cpp_portability.py [--against <ref>]` | cpp-portability.yml |
+| Pi conversions | no hand-written pi or degree/radian conversion outside `engine/math/` | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_pi_conversion_check.cmake` | header-checks.yml |
 | Creation manifests | `creation.json` files; roster names in `fleet-run-targets` are CMake targets | `python3 scripts/lint_creation_manifests.py [--build-dir build]` | engine-tests.yml |
 | Comment refs | no issue/PR numbers gained in code comments | `python3 scripts/lint_comment_refs.py [--against <ref>]` | comment-refs.yml on every push and PR, measured against the tree it was built on (PR: first parent; push: previous tip) — red only on an introduced offender |
 | Duplicate functions | no new body cluster/copy; shrink-only baseline current | `python3 scripts/lint_duplicate_functions.py [--against <ref>]` | duplicate-functions.yml every push/PR |

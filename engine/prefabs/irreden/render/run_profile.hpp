@@ -51,10 +51,9 @@ inline void appendRunProfile(IRProfile::ProfileReport &report) {
     report.voxelCullStats_ = voxelCullAccumulator();
     report.lightOcclusionChunkStats_ = occlusionGrid;
 
-    constexpr float kDegreesPerRadian = 180.0f / IRMath::kPi;
-    report.witness_.yawFirstDeg_ = witness.yawFirst_ * kDegreesPerRadian;
-    report.witness_.yawLastDeg_ = witness.yawLast_ * kDegreesPerRadian;
-    report.witness_.yawTravelDeg_ = witness.yawTravel_ * kDegreesPerRadian;
+    report.witness_.yawFirstDeg_ = IRMath::degrees(witness.yawFirst_);
+    report.witness_.yawLastDeg_ = IRMath::degrees(witness.yawLast_);
+    report.witness_.yawTravelDeg_ = IRMath::degrees(witness.yawTravel_);
     report.witness_.zoomFirst_ = witness.zoomFirst_;
     report.witness_.zoomLast_ = witness.zoomLast_;
     report.witness_.zoomMin_ = witness.zoomMin_;

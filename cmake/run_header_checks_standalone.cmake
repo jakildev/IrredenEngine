@@ -27,6 +27,9 @@
 # under engine/render/**/{gl_wrap,metal}/. This entry point is the only one
 # that runs these checks in CI, so a narrow list here is a hole in the merge
 # gate, not a slower version of it.
+#
+# run_pi_conversion_check.cmake is delegated to as well. It collects its own
+# file set, which adds .mm and .tpp.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -66,6 +69,7 @@ include("${PROJECT_ROOT}/cmake/run_header_function_static_check.cmake")
 file(REMOVE "${quality_file_list}")
 
 include("${PROJECT_ROOT}/cmake/run_include_resolution_check.cmake")
+include("${PROJECT_ROOT}/cmake/run_pi_conversion_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_metal_kernel_registry_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_metal_scratch_consumer_check.cmake")
 include("${PROJECT_ROOT}/cmake/run_save_inventory_population_check.cmake")

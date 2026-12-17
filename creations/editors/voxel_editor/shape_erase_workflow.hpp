@@ -64,7 +64,7 @@ inline constexpr IRMath::ivec3 kShapeEraseDragStart{3, 8, 0};
 inline constexpr IRMath::ivec3 kShapeEraseDragEnd{5, 9, 0};
 
 inline float shapeEraseWorkflowYaw(int shot) {
-    return (shot < 8 ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
+    return IRMath::radians(shot < 8 ? 30.0f : 67.0f);
 }
 
 struct ShapeEraseWorkflowState {

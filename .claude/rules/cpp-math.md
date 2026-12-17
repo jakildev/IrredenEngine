@@ -33,6 +33,9 @@ the GPU at negative half-integers.
 | `glm::length(v)` / `glm::normalize(v)` / `glm::dot(a, b)` | `IRMath::length(v)` / `IRMath::normalize(v)` / `IRMath::dot(a, b)` |
 | `glm::sin(x)` / `glm::cos(x)` / `glm::sqrt(x)` | `IRMath::sin(x)` / `IRMath::cos(x)` / `IRMath::sqrt(x)` |
 | `glm::pi<float>()` / `glm::half_pi<float>()` / `glm::two_pi<float>()` | `IRMath::kPi` / `IRMath::kHalfPi` / `IRMath::kTwoPi` |
+| `std::numbers::pi_v<float>`, or a pi-family literal (`3.14159265f`, `6.2831853f`, `1.5707963f`, `0.7853981f`) | `IRMath::kPi` / `kTwoPi` / `kHalfPi` / `kQuarterPi` |
+| `deg * IRMath::kPi / 180.0f` | `IRMath::radians(deg)` |
+| `rad * 180.0f / IRMath::kPi`, or a local `kDegreesPerRadian` | `IRMath::degrees(rad)` |
 | `std::min(a, b)` / `std::max(a, b)` / `std::clamp(...)` | `IRMath::min` / `IRMath::max` / `IRMath::clamp` |
 | `std::sin(x)` / `std::cos(x)` / `std::abs(x)` | `IRMath::sin(x)` / `IRMath::cos(x)` / `IRMath::abs(x)` |
 | `std::cbrt(x)` | `IRMath::cbrt(x)` |
@@ -89,6 +92,15 @@ fleet-rules-sweep \
 
 The `simplify` math check and `review-pr` read a diff; this form measures
 the standing population.
+
+Hand-written pi and degree/radian conversions are executed, not swept:
+`cmake/run_pi_conversion_check.cmake` fails on the three rows above, tree-wide
+outside `engine/math/`, with no baseline. It runs in the `header-checks` target
+and in CI:
+
+```
+cmake -DPROJECT_ROOT=<repo-root> -P cmake/run_pi_conversion_check.cmake
+```
 
 ## Live deviations
 

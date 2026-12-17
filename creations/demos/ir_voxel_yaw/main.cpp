@@ -220,7 +220,7 @@ void initSystems() {
     // both would double-rotate between shots and break the evenly-spaced contract.
     if (g_spinYawDegPerSec > 0.0f && g_autoWarmupFrames == 0) {
         const float radPerFrame =
-            g_spinYawDegPerSec * IRMath::kPi / 180.0f / static_cast<float>(IRConstants::kFPS);
+            IRMath::radians(g_spinYawDegPerSec) / static_cast<float>(IRConstants::kFPS);
         renderPipeline.push_front(IRSystem::createSystem<IRSystem::AUTO_YAW_ROTATE>(radPerFrame));
         IR_LOG_INFO(
             "Spin-yaw live: {} deg/sec ({} rad/frame at {} fps)",

@@ -49,7 +49,7 @@ constexpr IRMath::vec2 movedSwatchAim() {
     return paletteSwatchCenterGuiTrixel(4) + IRMath::vec2(kMovedPalette - kPalettePanelPos);
 }
 constexpr float workspaceControlsYaw(int shot) {
-    return (shot < 5 ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
+    return IRMath::radians(shot < 5 ? 30.0f : 67.0f);
 }
 enum class WorkspaceAim { GRID_FIELD, PALETTE_TITLE, PALETTE_SWATCH, RESET };
 constexpr IRMath::vec2 workspaceAim(WorkspaceAim aim) {

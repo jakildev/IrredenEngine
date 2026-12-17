@@ -191,7 +191,7 @@ struct GlitchSubjectFixture {
         }();
         static const std::array<IRVideo::AutoScreenshotShot, kModes.size()> yaw = [] {
             std::array<IRVideo::AutoScreenshotShot, kModes.size()> rows{};
-            const float yawRadians = 22.5f * IRMath::kPi / 180.0f;
+            const float yawRadians = IRMath::radians(22.5f);
             for (std::size_t i = 0; i < kModes.size(); ++i) {
                 rows[i] = {4.0f, IRMath::vec2(0.0f), yawRadians, kModes[i].yawLabel_};
             }
