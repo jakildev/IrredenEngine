@@ -25,8 +25,10 @@
 #   - the same spellings under engine/math/         → exit 0 (their home)
 #   - a division wrapped at its operator            → exit 1, either side
 #   - a division split over three lines             → exit 1, last line named
+#   - a division in a backslash-spliced #define     → exit 1, last line named
 #   - pi spellings in comments, strings and multiline
-#     raw strings, and coarse literals              → exit 0
+#     raw strings, coarse literals, and code after
+#     a spliced directive ends                      → exit 0
 #   - a pi literal after a raw string closes        → exit 1
 #   - a pi scan with no files                       → exit 1 (scope guard)
 #   - GLSL reserved declarations and parameters     → exit 1, word + line named
@@ -1277,6 +1279,20 @@ assert_eq "1" "$pi_split_rc" "a division split over three lines exits 1"
 assert_contains "$pi_split_out" "pi_fixture.hpp:3:" \
     "a three-line division is reported where it completes"
 
+PI_MACRO="$TMPROOT/pi-macro"
+make_fixture "$PI_MACRO"
+cat > "$PI_MACRO/engine/include/irreden/pi_fixture.hpp" <<'EOF'
+#define TO_RADIANS(x) ((x) * IRMath::kPi \
+    / \
+    180.0f)
+float a = TO_RADIANS(d);
+EOF
+pi_macro_out=$(run_pi_checker "$PI_MACRO")
+pi_macro_rc=$?
+assert_eq "1" "$pi_macro_rc" "a division in a spliced macro exits 1"
+assert_contains "$pi_macro_out" "pi_fixture.hpp:3:" \
+    "a spliced macro division is reported where it completes"
+
 PI_RAW_TAIL="$TMPROOT/pi-raw-tail"
 make_fixture "$PI_RAW_TAIL"
 cat > "$PI_RAW_TAIL/engine/include/irreden/pi_fixture.hpp" <<'EOF'
@@ -1309,6 +1325,9 @@ const char *help = R"(
   kPi / 180 is 3.14159265
 )";
 const char *more = u8R"x(std::numbers::pi_v)" 6.2831853)x";
+#define SPIN IRMath::kPi \
+    // spliced comment ends the directive
+/ 180.0f;
 EOF
 pi_quiet_out=$(run_pi_checker "$PI_QUIET")
 pi_quiet_rc=$?
