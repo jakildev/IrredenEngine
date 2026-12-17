@@ -74,11 +74,13 @@ struct Adapter {
  int perAxisCanvasEntity_=-1;
  Axes *perAxisCanvases_=nullptr;
  ShaderProgram beauty{1},probe{2},surfaceLighting{3},visibleLighting{4},queryStats{5};
+ ShaderProgram *cardinalLightingProgram_=nullptr;
  ShaderProgram *scatterProgram_=&beauty,*scatterProbeProgram_=&probe;
  ShaderProgram *scatterLightingProgram_=&surfaceLighting;
  ShaderProgram *visibleLightingProgram_=&visibleLighting;
  ShaderProgram *queryStatsProgram_=&queryStats;
  void bindSurfaceLightingResources(){++surfaceBinds;}
+ void createSurfacePrograms(){cardinalLightingProgram_=&surfaceLighting;}
  bool surfaceFogEnabled_=false;
  ShaderProgram* surfaceFogTwin(ShaderProgram* program){return program;}
 """
