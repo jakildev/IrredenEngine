@@ -57,6 +57,9 @@
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_joint.hpp>
 #include <irreden/voxel/components/component_skeleton.hpp>
+#include <irreden/render/components/component_canvas_ao_texture.hpp>
+#include <irreden/render/components/component_canvas_light_volume.hpp>
+#include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
@@ -5629,6 +5632,15 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
 
 } // namespace
 
+namespace {
+
+IRSystem::SystemId createResolveAfterDistanceHiZ() {
+    IRSystem::createSystem<IRSystem::COMPUTE_DISTANCE_HIZ>();
+    return IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>();
+}
+
+} // namespace
+
 void initSystems() {
     std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
         {.with_ = {IRPrefab::Pipeline::stage<IRSystem::GATE_VOXEL_SETS_BY_LOD>()}}
@@ -5737,22 +5749,34 @@ void initSystems() {
         renderPipeline.end(),
         IRPrefab::Pipeline::worldRender({
             IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
+            {
+                IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
+                &createResolveAfterDistanceHiZ,
+            },
         })
     );
+    if (g_state.scene_ == Scene::PIVOT_VERIFY || g_state.scene_ == Scene::PIVOT_FOCUS_DEMO) {
+        // These fixtures intentionally use the flat receiver route. Remove the
+        // suite-owned lighting attachment before its entities choose a route.
+        const EntityId canvas = IRRender::getActiveCanvasEntity();
+        IREntity::removeComponent<C_CanvasAOTexture>(canvas);
+        IREntity::removeComponent<C_CanvasSunShadow>(canvas);
+        IREntity::removeComponent<C_CanvasLightVolume>(canvas);
+        IREntity::removeComponent<C_TrixelCanvasRenderBehavior>(canvas);
+    }
     IRSystem::insertAfter(
         renderPipeline,
         IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
         updateJointMatricesId
     );
     IRSystem::insertAfter(renderPipeline, IRSystem::UPDATE_JOINT_MATRICES, updateVoxelPositionsId);
-    // Hi-Z consumes the final distance texture before RESOLVE mutates the
-    // screen-depth target, but remains a shape_debug-only stage rather than
-    // optional suite membership.
+    // Hi-Z remains a shape_debug-only stage rather than optional suite
+    // membership. Its RESOLVE factory creates it at the original rank, while
+    // this anchor preserves the original pipeline order.
     IRSystem::insertBefore(
         renderPipeline,
         IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
-        IRSystem::createSystem<IRSystem::COMPUTE_DISTANCE_HIZ>()
+        IRSystem::findSystem(IRSystem::COMPUTE_DISTANCE_HIZ)
     );
 
     // Captured for the culling minimap's light + caster domains. The suite
