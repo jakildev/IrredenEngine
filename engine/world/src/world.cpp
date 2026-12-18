@@ -28,6 +28,7 @@
 
 #include <array>
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <utility>
@@ -35,10 +36,9 @@
 
 namespace IREngine {
 
-namespace {
 // Persist logical client dimensions separately from the user's explicit
 // Settings save. Maximizing should preserve the previous restored size.
-struct WindowPlacement {
+struct World::WindowPlacement {
     static constexpr const char *kPath = "save_files/desktop_window.irkv";
     IRMath::ivec2 normal_{};
     bool maximized_ = false;
@@ -102,6 +102,12 @@ struct WindowPlacement {
         }
     }
 };
+
+namespace {
+IRAudio::AudioManager openAudio(IRRender::detail::Startup &startup) {
+    startup.phase(15, "Opening audio and MIDI devices");
+    return IRAudio::AudioManager{};
+}
 
 class AudioMidiBracket final : public HandOffMidiBracket {
   public:
@@ -226,6 +232,18 @@ void applyGuiTextScaleConfig(int scale) {
 
 } // namespace
 
+std::unique_ptr<World::WindowPlacement> World::prepareWindow(bool showLoadingScreen) {
+    std::unique_ptr<WindowPlacement> placement;
+    auto *window = m_IRGLFWWindow.getRawWindow();
+    if (showLoadingScreen && m_worldConfig["desktop_window"].get_boolean() &&
+        !glfwGetWindowMonitor(window)) {
+        placement = std::make_unique<WindowPlacement>();
+        placement->install(window, m_worldConfig);
+    }
+    m_startup.open(showLoadingScreen);
+    return placement;
+}
+
 World::World(
     const char *configFileName,
     const char *configPresetFile,
@@ -241,8 +259,10 @@ World::World(
           m_worldConfig["monitor_index"].get_integer(),
           m_worldConfig["monitor_name"].get_string(),
           static_cast<IRWindow::WindowMode>(m_worldConfig["window_mode"].get_enum()),
-          IRPlatform::kIsWindows && m_worldConfig["desktop_window"].get_boolean()
+          m_worldConfig.showLoadingScreen() ||
+              (IRPlatform::kIsWindows && m_worldConfig["desktop_window"].get_boolean())
       }
+    , m_windowPlacement{prepareWindow(m_worldConfig.showLoadingScreen())}
     , m_lua{}
     , m_entityManager{}
     , m_commandManager{}
@@ -257,7 +277,7 @@ World::World(
           ),
           static_cast<IRRender::FitMode>(m_worldConfig["fit_mode"].get_enum())
       }
-    , m_audioManager{}
+    , m_audioManager{openAudio(m_startup)}
     , m_timeManager{}
     , m_videoManager{}
     , m_waitForFirstUpdateInput{
@@ -271,7 +291,8 @@ World::World(
           m_worldConfig["max_update_ticks_per_frame"].get_integer()
       )}
     , m_inputLatencyTestDelayMs{m_worldConfig["input_latency_test_delay_ms"].get_number()} {
-    auto iconHandle = IRRender::loadImageAsync("data/images/irreden_engine_logo_v6_alpha.png");
+    m_startup.trace("managers");
+    m_startup.phase(18, "Configuring fonts and video");
     IRRender::setSubdivisionMode(
         static_cast<IRRender::SubdivisionMode>(m_worldConfig["subdivision_mode"].get_enum())
     );
@@ -308,9 +329,6 @@ World::World(
     IRRender::gpuStageTiming().enabled_ = m_worldConfig["gpu_stage_timing"].get_boolean();
     IRRender::gpuStageTiming().legacyFinishTiming_ =
         m_worldConfig["gpu_stage_timing_legacy"].get_boolean();
-    auto iconData = iconHandle.take();
-    GLFWimage iconGlfw{iconData.width_, iconData.height_, iconData.pixels_.data()};
-    m_IRGLFWWindow.setWindowIcon(&iconGlfw);
     m_renderer.printRenderInfo();
     IRAudio::IAudioCaptureSource *audioCaptureSource = &IRAudio::getAudioCaptureSource();
     if (m_worldConfig["video_capture_audio_input_synthetic"].get_boolean()) {
@@ -380,6 +398,8 @@ World::~World() {
 }
 
 void World::setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings) {
+    m_startup.trace("bindings");
+    m_startup.phase(24, "Registering Lua bindings");
     sol::state &lua = m_lua.lua();
     sol::table ir = lua["ir"].valid() ? lua["ir"].get<sol::table>() : lua.create_named_table("ir");
     sol::table render = ir["render"].valid() ? ir["render"].get<sol::table>() : lua.create_table();
@@ -484,6 +504,7 @@ void World::setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings
     for (const auto &bind : bindings) {
         bind(m_lua);
     }
+    m_startup.phase(30, "Preparing creation resources");
 }
 
 void World::writeLuaApiDump(const std::filesystem::path &path) {
@@ -653,6 +674,9 @@ struct World::FrameStages {
 };
 
 void World::runScript(const char *fileName, ScriptErrorPolicy errorPolicy) {
+    if (m_worldConfig.showLoadingScreen() && IRRender::detail::Startup::active()) {
+        m_startup.phase(30, "Running " + std::filesystem::path(fileName).filename().string());
+    }
     const auto result = m_lua.scriptFile(fileName);
     if (result.has_value() || errorPolicy == ScriptErrorPolicy::LOG) {
         return;
@@ -665,9 +689,9 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
     using Clock = std::chrono::steady_clock;
     m_autoProfileWindow.setExitAfterFrames(exitAfterRenderFrames);
     try {
+        m_startup.finish();
         start();
         const bool failedBeforeFirstFrame = m_runVerdict.failed();
-        WindowPlacement placement;
         auto *window = m_IRGLFWWindow.getRawWindow();
         const bool desktop = m_worldConfig["desktop_window"].get_boolean() &&
                              !failedBeforeFirstFrame && !m_captureRunRequested &&
@@ -683,7 +707,10 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
             } else {
                 IREntity::setComponent(gui, IRComponents::C_WindowSizedGui{.liveResize_ = true});
             }
-            placement.install(window, m_worldConfig);
+            if (!m_windowPlacement) {
+                m_windowPlacement = std::make_unique<WindowPlacement>();
+                m_windowPlacement->install(window, m_worldConfig);
+            }
         }
         if (!failedBeforeFirstFrame && IRVideo::isAutoCaptureActive()) {
             // Deterministic captures advance exactly one UPDATE tick per
@@ -725,7 +752,7 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
         const bool paceFrames = m_worldConfig[pacingSetting].get_boolean();
         while (!failedBeforeFirstFrame && !m_IRGLFWWindow.shouldClose()) {
             if (desktop) {
-                placement.observe(window);
+                m_windowPlacement->observe(window);
             }
             const auto iterationStart = Clock::now();
             IRRender::device()->prepareCpuFrame(paceFrames);
@@ -781,7 +808,7 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
         }
         // Save only after the creation's close guard accepts shutdown.
         if (desktop && !m_handOffLeaseLost && !m_runVerdict.failed()) {
-            placement.save(window);
+            m_windowPlacement->save(window);
         }
     } catch (...) {
         IRE_LOG_ERROR("Unhandled exception in game loop, running cleanup");
@@ -912,6 +939,9 @@ void World::render() {
     IRPrefab::Static::drain();
     m_videoManager.render();
     m_renderer.presentFrame();
+    if (frameId == 1) {
+        m_startup.trace("present");
+    }
     m_inputLatency.recordFrameOverlap(IRRender::device()->frameOverlapRecord());
     takeFrameCompletions();
 

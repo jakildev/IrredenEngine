@@ -1,3 +1,9 @@
+// Repeatedly inlining the analytic intersections into every sun query makes
+// NVIDIA spend tens of seconds linking each receiver variant on a cold cache.
+#ifdef GL_NV_gpu_shader5
+#pragma optionNV(inline 64)
+#endif
+
 // Shared sun-shadow sampling: the FrameDataSun UBO (binding 29), the baked
 // sun-aligned depth-map SSBO (binding 28), and the cascaded PCF lookup. Used by
 // BOTH c_compute_sun_shadow (the per-world-pixel screen-space pass) and

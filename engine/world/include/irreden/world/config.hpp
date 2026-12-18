@@ -2,6 +2,7 @@
 #define CONFIG_H
 
 #include <irreden/ir_math.hpp>
+#include <irreden/ir_platform.hpp>
 #include <irreden/ir_script.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/job/job_manager.hpp>
@@ -20,6 +21,7 @@ struct WorldConfigOverrides {
     std::optional<IRWindow::WindowMode> windowMode_;
     std::optional<IRRender::SubdivisionMode> subdivisionMode_;
     std::optional<int> baseSubdivisions_;
+    bool suppressLoadingScreen_ = false;
 };
 
 // FUTURE: drop the runtime ILuaValue interface and make WorldConfig
@@ -41,6 +43,10 @@ class WorldConfig {
     )
         : m_lua{luaConfigFile}
         , m_config{} {
+        m_config.addEntry(
+            "loading_screen",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(true)
+        );
         // Opt-in desktop tools follow the client area. Zero minimums
         // use the corresponding authored initial window dimension.
         m_config.addEntry(
@@ -339,6 +345,14 @@ class WorldConfig {
         applyWindowModeOverride(overrides.windowMode_);
         applySubdivisionModeOverride(overrides.subdivisionMode_);
         applyBaseSubdivisionsOverride(overrides.baseSubdivisions_);
+        m_showLoadingScreen =
+            IRPlatform::kIsOpenGL && !overrides.suppressLoadingScreen_ &&
+            m_config["loading_screen"].get_boolean() &&
+            m_config["window_mode"].get_enum() == static_cast<int>(IRWindow::WindowMode::NORMAL);
+    }
+
+    bool showLoadingScreen() const {
+        return m_showLoadingScreen;
     }
 
     IRScript::ILuaValue &operator[](const std::string &key) {
@@ -430,6 +444,7 @@ class WorldConfig {
 
     IRScript::LuaScript m_lua;
     IRScript::LuaConfig m_config;
+    bool m_showLoadingScreen = false;
 };
 
 }; // namespace IREngine

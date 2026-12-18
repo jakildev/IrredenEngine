@@ -84,6 +84,25 @@ class GlslIncludeResolver : public ::testing::Test {
     std::filesystem::path m_dir;
 };
 
+TEST_F(GlslIncludeResolver, SharedSourcesKeepIncludeOrderAndCyclesLocalToEachStage) {
+    writeShader("a.glsl", "A\n#include \"b.glsl\"\n");
+    writeShader("b.glsl", "B\n#include \"a.glsl\"\n");
+    IRRender::detail::ShaderSources sources;
+    const auto a = m_dir / "a.glsl";
+    const auto b = m_dir / "b.glsl";
+    EXPECT_EQ(sources.expand(sources.read(a), m_dir, a), "A\nB\n\n");
+    EXPECT_EQ(sources.expand(sources.read(b), m_dir, b), "B\nA\n\n");
+}
+
+TEST_F(GlslIncludeResolver, SourceSnapshotIsLimitedToOneStartup) {
+    IRRender::detail::ShaderSources sources;
+    writeShader("shared.glsl", "original");
+    EXPECT_EQ(sources.expand("#include \"shared.glsl\"", m_dir), "original\n\n");
+    writeShader("shared.glsl", "updated");
+    EXPECT_EQ(sources.expand("#include \"./shared.glsl\"", m_dir), "original\n\n");
+    EXPECT_EQ(resolve("#include \"shared.glsl\""), "updated\n\n");
+}
+
 // Baseline: a source with no directives is passed through unchanged.
 TEST_F(GlslIncludeResolver, PassesNonDirectiveLinesThrough) {
     const std::string resolved = resolve("#version 450 core\nvoid main() {}\n");

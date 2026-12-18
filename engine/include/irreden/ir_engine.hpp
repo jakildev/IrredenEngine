@@ -115,6 +115,10 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
     const std::string requestedWindowMode = args().windowMode();
     WorldConfigOverrides overrides;
     overrides.workerThreads_ = workerThreadsOverride;
+    const bool captureRequested = args().wasProvided("--auto-screenshot") ||
+                                  args().wasProvided("--auto-record") ||
+                                  args().autoRecordRealTime();
+    overrides.suppressLoadingScreen_ = captureRequested || args().autoProfileFrames() > 0;
     if (!requestedWindowMode.empty()) {
         overrides.windowMode_ = IRWindow::parseWindowMode(requestedWindowMode);
         if (!overrides.windowMode_.has_value()) {
@@ -163,10 +167,7 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
     g_world->setHandOffPlatform(detail::makeProcessHandOffPlatform());
     // A capture run must never block on a modal panel, including one whose
     // capture system has not armed yet.
-    g_world->setCaptureRunRequested(
-        args().wasProvided("--auto-screenshot") || args().wasProvided("--auto-record") ||
-        args().autoRecordRealTime()
-    );
+    g_world->setCaptureRunRequested(captureRequested);
     g_world->setupLuaBindings(g_luaBindingRegistrations);
     if (const auto dumpPath = IRUtility::envValue("IR_LUA_API_DUMP"); dumpPath.has_value()) {
         try {

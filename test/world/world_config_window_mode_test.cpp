@@ -56,6 +56,31 @@ TEST_F(WorldConfigWindowModeTest, DefaultsToNormal) {
     EXPECT_EQ(static_cast<WindowMode>(config["window_mode"].get_enum()), WindowMode::NORMAL);
 }
 
+TEST_F(WorldConfigWindowModeTest, LoadingScreenDefaultsToInteractiveOpenGLAndAllowsOptOut) {
+    IREngine::WorldConfig defaults{writeConfig("")};
+    EXPECT_TRUE(defaults["loading_screen"].get_boolean());
+    EXPECT_EQ(defaults.showLoadingScreen(), IRPlatform::kIsOpenGL);
+    IREngine::WorldConfig disabled{writeConfig("loading_screen = false,")};
+    EXPECT_FALSE(disabled.showLoadingScreen());
+}
+
+TEST_F(WorldConfigWindowModeTest, LoadingScreenRespectsResolvedWindowModeAndCaptureOverrides) {
+    for (const auto mode : {WindowMode::HIDDEN, WindowMode::BACKGROUND, WindowMode::OFFSCREEN}) {
+        IREngine::WorldConfig config{
+            writeConfig("loading_screen = true,"),
+            nullptr,
+            IREngine::WorldConfigOverrides{.windowMode_ = mode}
+        };
+        EXPECT_FALSE(config.showLoadingScreen());
+    }
+    IREngine::WorldConfig capture{
+        writeConfig("loading_screen = true,"),
+        nullptr,
+        IREngine::WorldConfigOverrides{.suppressLoadingScreen_ = true}
+    };
+    EXPECT_FALSE(capture.showLoadingScreen());
+}
+
 TEST_F(WorldConfigWindowModeTest, ConfigSpellingParses) {
     IREngine::WorldConfig config{writeConfig("window_mode = \"hidden\",")};
     EXPECT_EQ(static_cast<WindowMode>(config["window_mode"].get_enum()), WindowMode::HIDDEN);

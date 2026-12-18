@@ -12,6 +12,7 @@
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/render/pipeline_suite_registry.hpp>
+#include <irreden/render/startup.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -109,6 +110,13 @@ void appendIfResolved(
     constexpr IRSystem::SystemName kName = Table[Row].name_;
     if (std::find(names.begin(), names.end(), kName) == names.end()) {
         return;
+    }
+    if constexpr (
+        std::data(Table) == std::data(kWorldRender) || std::data(Table) == std::data(kPresent)
+    ) {
+        if (auto *startup = IRRender::detail::Startup::active()) {
+            startup->pipeline(std::data(Table) == std::data(kPresent), ids.size(), names.size());
+        }
     }
     if constexpr (Table[Row].defaultOn_) {
         ids.push_back(IRSystem::createSystem<kName>());
