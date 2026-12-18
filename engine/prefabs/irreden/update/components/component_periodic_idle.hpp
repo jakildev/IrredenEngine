@@ -62,8 +62,7 @@ struct C_PeriodicIdle {
         , paused_{false}
         , resumeCountdownSec_{0.0f}
         , m_angleIncrementPerTick{
-              (2.0f * static_cast<float>(M_PI)) / periodLengthSeconds_ /
-              static_cast<float>(IRConstants::kFPS)
+              IRMath::kTwoPi / periodLengthSeconds_ / static_cast<float>(IRConstants::kFPS)
           } {}
 
     C_PeriodicIdle()
@@ -115,8 +114,8 @@ struct C_PeriodicIdle {
         tickCount_++;
         angle_ += m_angleIncrementPerTick;
 
-        if (angle_ >= 2.0f * static_cast<float>(M_PI)) {
-            angle_ -= 2.0f * static_cast<float>(M_PI);
+        if (angle_ >= IRMath::kTwoPi) {
+            angle_ -= IRMath::kTwoPi;
             currentStageIndex_ = 0;
             cycleCompleted_ = true;
 
@@ -180,7 +179,7 @@ struct C_PeriodicIdle {
     void appendStageFillEnd(float startTValue, float endTValue, IREasingFunctions easingFunction) {
         addStagePeriodRange(
             stages_.back().endAngle_,
-            2.0f * static_cast<float>(M_PI),
+            IRMath::kTwoPi,
             startTValue,
             endTValue,
             easingFunction
@@ -217,7 +216,7 @@ struct C_PeriodicIdle {
 
     void makeReverseLoop() {
         IR_ASSERT(
-            stages_.back().endAngle_ <= static_cast<float>(M_PI),
+            stages_.back().endAngle_ <= IRMath::kPi,
             "Cannot make reverse loop with end angle greater than PI"
         );
         for (auto &stage : stages_) {
@@ -226,8 +225,8 @@ struct C_PeriodicIdle {
                 easingFunction = IREasingFunctions::kCubicEaseOut;
             }
             addStagePeriodRange(
-                2.0f * static_cast<float>(M_PI) - stage.endAngle_,
-                2.0f * static_cast<float>(M_PI) - stage.startAngle_,
+                IRMath::kTwoPi - stage.endAngle_,
+                IRMath::kTwoPi - stage.startAngle_,
                 stage.startTValue_,
                 stage.endTValue_,
                 easingFunction,
@@ -248,11 +247,11 @@ struct C_PeriodicIdle {
     }
 
     float secondsToRadians(float seconds) {
-        return seconds / periodLengthSeconds_ * 2.0f * static_cast<float>(M_PI);
+        return seconds / periodLengthSeconds_ * IRMath::kTwoPi;
     }
 
     float radiansToSeconds(float radians) {
-        return radians / (2.0f * static_cast<float>(M_PI)) * periodLengthSeconds_;
+        return radians / IRMath::kTwoPi * periodLengthSeconds_;
     }
 
     float mapAngleToStageTValue(float angle, const PeriodStage &stage) const {
