@@ -3,6 +3,7 @@
 
 #include <irreden/catalog/asset_index.hpp>
 #include <irreden/catalog/catalog.hpp>
+#include <irreden/catalog/project_inventory.hpp>
 
 #include <filesystem>
 #include <span>
@@ -25,6 +26,13 @@ class CatalogService {
     /// not spelled as a worktree root id; skips one that no longer resolves.
     Catalog scanRoots(std::span<const std::string> roots) const;
     AssetIndex assets(std::string_view root = ".") const;
+    /// The files the creation at @p dir owns plus the ones it links, classified.
+    /// @p root is a live worktree root id; @p dir is a tool-root-relative
+    /// creation directory (`Creation::dir_`) under `<root>/creations/`, outside
+    /// any `.claude` directory, holding `creation.json`. Either failing raises
+    /// `std::invalid_argument`. Links (`docs`, `shared`, `launcher.assets`)
+    /// resolve inside @p root only; a bad link is an issue, never a raise.
+    ProjectInventory inventory(std::string_view root, std::string_view dir) const;
 
     const std::filesystem::path &toolRoot() const {
         return m_toolRoot;

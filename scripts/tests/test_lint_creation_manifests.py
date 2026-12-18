@@ -12,12 +12,16 @@ SCRIPT = Path(__file__).resolve().parents[1] / "lint_creation_manifests.py"
 CORPUS = Path(__file__).resolve().parents[2] / "test/asset/fixtures/creation_manifest"
 ROSTER = "scripts/fleet/fleet-run-targets"
 TRACKED_DOC = "/".join(("docs", "design", "voxel-and-sdf-rendering.md"))
-FIXTURE_CREATION_DIRS = (
-    "creations/demos/valid",
-    "creations/editors/font_maker",
-    "creations/editors/voxel_editor",
-    "creations/launcher",
-)
+# Each fixture creation declares its own target: a name declared twice fails.
+FIXTURE_TARGETS = {
+    "creations/demos/valid": "IRValid",
+    "creations/editors/font_maker": "IRFontFixture",
+    "creations/editors/voxel_editor": "IRVoxelFixture",
+    "creations/launcher": "IRLauncherFixture",
+}
+FIXTURE_CREATION_DIRS = tuple(FIXTURE_TARGETS)
+OTHER_TARGETS = tuple(name for name in FIXTURE_TARGETS.values() if name != "IRValid")
+SHARED_ASSET = "assets/voxel/entities/crate.vxs"
 
 
 class CreationManifestLintTest(unittest.TestCase):
@@ -36,7 +40,7 @@ class CreationManifestLintTest(unittest.TestCase):
                         "kind": "demo",
                         "targets": [
                             {
-                                "name": "IRValid",
+                                "name": FIXTURE_TARGETS[directory],
                                 "display": "Valid",
                                 "presets": [{"name": "Interactive", "args": []}],
                             }
@@ -48,6 +52,8 @@ class CreationManifestLintTest(unittest.TestCase):
         (root / TRACKED_DOC).write_text("tracked\n")
         thumbnail = root / "creations/demos/valid/thumbnail.png"
         thumbnail.write_bytes(b"fixture")
+        (root / SHARED_ASSET).parent.mkdir(parents=True)
+        (root / SHARED_ASSET).write_bytes(b"voxels")
         (root / "CMakeLists.txt").write_text("add_executable(IRValid main.cpp)\n")
         self.write_roster(root, "IRValid")
         subprocess.run(["git", "init", "--quiet", str(root)], check=True)
@@ -210,7 +216,7 @@ class CreationManifestLintTest(unittest.TestCase):
         bin_dir = Path(temporary) / "bin"
         bin_dir.mkdir(exist_ok=True)
         cmake = bin_dir / "cmake"
-        lines = " ".join(f"'... {target}'" for target in targets)
+        lines = " ".join(f"'... {target}'" for target in (*targets, *OTHER_TARGETS))
         cmake.write_text(f"#!/bin/sh\nprintf '%s\\n' {lines}\n")
         cmake.chmod(0o755)
         environment = os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
@@ -223,11 +229,84 @@ class CreationManifestLintTest(unittest.TestCase):
         )
 
     def set_package(self, root: Path, value: object) -> None:
-        for directory in FIXTURE_CREATION_DIRS:
-            manifest = root / directory / "creation.json"
+        manifest = root / "creations/demos/valid/creation.json"
+        data = json.loads(manifest.read_text())
+        data["targets"][0]["package"] = value
+        manifest.write_text(json.dumps(data))
+
+    def write_valid_manifest(self, root: Path, **keys: object) -> None:
+        manifest = root / "creations/demos/valid/creation.json"
+        data = json.loads(manifest.read_text())
+        data.update(keys)
+        manifest.write_text(json.dumps(data))
+
+    def assert_fails(self, root: Path, *messages: str) -> None:
+        result = self.run_lint(root)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        for message in messages:
+            self.assertIn(message, result.stderr)
+
+    def test_shared_links_name_tracked_files_outside_the_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            self.write_valid_manifest(root, docs=[TRACKED_DOC], shared=[SHARED_ASSET])
+            accepted = self.run_lint(root)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+            (root / "assets/untracked.vxs").write_bytes(b"untracked")
+            self.write_valid_manifest(root, shared=["assets/untracked.vxs"])
+            self.assert_fails(root, "shared[0]", "must name a tracked file")
+
+            self.write_valid_manifest(root, shared=["../outside.vxs"])
+            self.assert_fails(root, "shared[0]", "'..' component")
+
+            self.write_valid_manifest(root, shared="assets")
+            self.assert_fails(root, "shared must be an array")
+
+            self.write_valid_manifest(root, shared=["creations/demos/valid/thumbnail.png"])
+            self.assert_fails(root, "shared[0]", "owned or excluded, never shared")
+
+            self.write_valid_manifest(root, shared=[SHARED_ASSET, SHARED_ASSET])
+            self.assert_fails(root, "shared[1]", "already listed")
+
+            self.write_valid_manifest(root, docs=[TRACKED_DOC], shared=[TRACKED_DOC])
+            self.assert_fails(root, "shared[0]", "already listed")
+
+    def test_shared_link_into_a_nested_creation_is_not_owned(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            nested = root / "creations/demos/valid/nested"
+            nested.mkdir()
+            (nested / "creation.json").write_text("{}\n")
+            (nested / "notes.md").write_text("nested\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            self.write_valid_manifest(root, shared=["creations/demos/valid/nested/notes.md"])
+            result = self.run_lint(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_tracked_legacy_links_file_fails_with_its_shared_array(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            legacy = root / "creations/demos/valid/launcher.assets"
+            legacy.write_text(f"# shared voxels\n\n{SHARED_ASSET}\n")
+            self.assertEqual(self.run_lint(root).returncode, 0, "an untracked sidecar is ignored")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            self.assert_fails(
+                root, "launcher.assets is deprecated", f'"shared": ["{SHARED_ASSET}"]'
+            )
+
+    def test_target_declared_by_two_manifests_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            manifest = root / "creations/editors/font_maker/creation.json"
             data = json.loads(manifest.read_text())
-            data["targets"][0]["package"] = value
+            data["targets"][0]["name"] = "IRValid"
             manifest.write_text(json.dumps(data))
+            self.assert_fails(root, "target IRValid is also declared by")
 
     def test_package_flag_matches_the_configured_package_target(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

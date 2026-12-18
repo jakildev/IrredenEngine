@@ -30,6 +30,7 @@ add_executable(IrredenEngineTest
   audio/midi_multiport_test.cpp
   audio/music_theory_test.cpp
   catalog/catalog_assets_test.cpp
+  catalog/catalog_inventory_test.cpp
   catalog/catalog_scan_test.cpp
   command/action_registry_test.cpp
   command/default_binding_manifest_test.cpp

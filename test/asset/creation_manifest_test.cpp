@@ -142,6 +142,7 @@ TEST(CreationManifestTest, MinimalManifestTakesDefaults) {
     EXPECT_EQ(m.kind_, CreationKind::DEMO);
     EXPECT_TRUE(m.thumbnail_.empty());
     EXPECT_TRUE(m.docs_.empty());
+    EXPECT_TRUE(m.shared_.empty());
     ASSERT_EQ(m.targets_.size(), 1u);
     EXPECT_EQ(m.targets_[0].display_, "IRTiny");
     EXPECT_TRUE(m.targets_[0].description_.empty());
@@ -440,6 +441,11 @@ TEST(CreationManifestTest, PathKeysRejectedLexically) {
                 R"(], "targets": []})",
             "docs[1]"
         );
+        expectKeyError(
+            R"({"version": 1, "name": "N", "shared": ["assets/ok.vxs", )" + jsonString(path) +
+                R"(], "targets": []})",
+            "shared[1]"
+        );
     }
     expectError(
         R"({"version": 1, "name": "N", "docs": ["/etc/passwd"], "targets": []})",
@@ -460,6 +466,36 @@ TEST(CreationManifestTest, RelativePathKeysParse) {
 })");
     EXPECT_EQ(m.thumbnail_, "test/references/a..b/shot.png");
     EXPECT_EQ(m.docs_.size(), 3u);
+}
+
+TEST(CreationManifestTest, SharedFilesParse) {
+    const CreationManifest m = parseOk(R"({
+  "version": 1,
+  "name": "N",
+  "docs": ["docs/design/x.md"],
+  "shared": ["assets/voxel/entities/crate.vxs", "creations/demos/other/data/table.csv"],
+  "targets": []
+})");
+    EXPECT_EQ(
+        m.shared_,
+        (std::vector<std::string>{
+            "assets/voxel/entities/crate.vxs",
+            "creations/demos/other/data/table.csv"
+        })
+    );
+    EXPECT_EQ(m.docs_, (std::vector<std::string>{"docs/design/x.md"}));
+}
+
+TEST(CreationManifestTest, SharedMustBeAnArrayOfStrings) {
+    expectKeyError(R"({"version": 1, "name": "N", "shared": "a.vxs", "targets": []})", "shared");
+    expectKeyError(
+        R"({"version": 1, "name": "N", "shared": ["a.vxs", 3], "targets": []})",
+        "shared[1]"
+    );
+    expectKeyError(
+        R"({"version": 1, "name": "N", "shared": ["../a.vxs"], "targets": []})",
+        "shared[0]"
+    );
 }
 
 TEST(CreationManifestTest, SharedInvalidCorpus) {

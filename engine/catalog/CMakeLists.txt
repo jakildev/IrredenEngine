@@ -1,6 +1,7 @@
 add_library(IrredenEngineCatalog STATIC
     src/catalog.cpp
     src/asset_index.cpp
+    src/project_inventory.cpp
 )
 
 target_link_libraries(

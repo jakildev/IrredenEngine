@@ -45,6 +45,42 @@ inline const char *assetKindName(IRCatalog::AssetKind kind) {
     throw std::invalid_argument("unknown asset kind");
 }
 
+inline const char *projectFileKindName(IRCatalog::ProjectFileKind kind) {
+    switch (kind) {
+    case IRCatalog::ProjectFileKind::DOCS:
+        return "docs";
+    case IRCatalog::ProjectFileKind::SCRIPTS:
+        return "scripts";
+    case IRCatalog::ProjectFileKind::CONFIG:
+        return "config";
+    case IRCatalog::ProjectFileKind::SOURCE:
+        return "source";
+    case IRCatalog::ProjectFileKind::VOXEL_SET:
+        return "voxel_set";
+    case IRCatalog::ProjectFileKind::PREFAB:
+        return "prefab";
+    case IRCatalog::ProjectFileKind::PNG:
+        return "png";
+    case IRCatalog::ProjectFileKind::DATA:
+        return "data";
+    }
+    throw std::invalid_argument("unknown project file kind");
+}
+
+inline const char *projectFileOriginName(IRCatalog::ProjectFileOrigin origin) {
+    switch (origin) {
+    case IRCatalog::ProjectFileOrigin::OWNED:
+        return "owned";
+    case IRCatalog::ProjectFileOrigin::DOC:
+        return "doc";
+    case IRCatalog::ProjectFileOrigin::SHARED:
+        return "shared";
+    case IRCatalog::ProjectFileOrigin::LEGACY_LINK:
+        return "legacy_link";
+    }
+    throw std::invalid_argument("unknown project file origin");
+}
+
 inline sol::table stringsToLua(sol::state_view lua, const std::vector<std::string> &strings) {
     sol::table result = lua.create_table(static_cast<int>(strings.size()), 0);
     for (std::size_t index = 0; index < strings.size(); ++index) {
@@ -54,7 +90,7 @@ inline sol::table stringsToLua(sol::state_view lua, const std::vector<std::strin
 }
 
 inline sol::table manifestToLua(sol::state_view lua, const IRAsset::CreationManifest &manifest) {
-    sol::table result = lua.create_table(0, 9);
+    sol::table result = lua.create_table(0, 10);
     result["version"] = manifest.version_;
     result["name"] = manifest.name_;
     result["description"] = manifest.description_;
@@ -63,6 +99,7 @@ inline sol::table manifestToLua(sol::state_view lua, const IRAsset::CreationMani
     result["kind"] = creationKindName(manifest.kind_);
     result["thumbnail"] = manifest.thumbnail_;
     result["docs"] = stringsToLua(lua, manifest.docs_);
+    result["shared"] = stringsToLua(lua, manifest.shared_);
 
     sol::table targets = lua.create_table(static_cast<int>(manifest.targets_.size()), 0);
     for (std::size_t targetIndex = 0; targetIndex < manifest.targets_.size(); ++targetIndex) {
@@ -165,6 +202,32 @@ inline sol::table assetIndexToLua(sol::state_view lua, const IRCatalog::AssetInd
     return result;
 }
 
+inline sol::table
+inventoryToLua(sol::state_view lua, const IRCatalog::ProjectInventory &inventory) {
+    sol::table files = lua.create_table(static_cast<int>(inventory.files_.size()), 0);
+    for (std::size_t index = 0; index < inventory.files_.size(); ++index) {
+        const auto &file = inventory.files_[index];
+        sol::table fileTable = lua.create_table(0, 5);
+        fileTable["path"] = file.path_;
+        fileTable["name"] = file.name_;
+        fileTable["kind"] = projectFileKindName(file.kind_);
+        fileTable["origin"] = projectFileOriginName(file.origin_);
+        fileTable["linked"] = file.origin_ != IRCatalog::ProjectFileOrigin::OWNED;
+        files[static_cast<lua_Integer>(index + 1)] = fileTable;
+    }
+    sol::table issues = lua.create_table(static_cast<int>(inventory.issues_.size()), 0);
+    for (std::size_t index = 0; index < inventory.issues_.size(); ++index) {
+        sol::table issue = lua.create_table(0, 2);
+        issue["path"] = inventory.issues_[index].path_;
+        issue["message"] = inventory.issues_[index].message_;
+        issues[static_cast<lua_Integer>(index + 1)] = issue;
+    }
+    sol::table result = lua.create_table(0, 2);
+    result["files"] = files;
+    result["issues"] = issues;
+    return result;
+}
+
 inline std::string
 option(sol::optional<sol::table> options, const char *name, const char *fallback) {
     if (!options) {
@@ -236,6 +299,18 @@ inline void bindCatalog(LuaScript &script, const std::filesystem::path &toolRoot
             return assetIndexToLua(
                 sol::state_view{script.lua().lua_state()},
                 service->assets(root)
+            );
+        });
+    table["inventory"] =
+        statefulLuaFunction([&script, service](sol::optional<sol::table> options) -> sol::table {
+            const auto root = option(options, "root", ".");
+            const auto dir = option(options, "dir", "");
+            if (dir.empty()) {
+                throw std::invalid_argument("IRCatalog.inventory expects { dir = <creation dir> }");
+            }
+            return inventoryToLua(
+                sol::state_view{script.lua().lua_state()},
+                service->inventory(root, dir)
             );
         });
     lua["IRCatalog"] = table;

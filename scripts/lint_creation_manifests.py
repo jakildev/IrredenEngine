@@ -24,6 +24,8 @@ ROSTER_OUTSIDE_TREE = {
     "IRGameAll": "defined in the private game repo",
 }
 CMAKE_FILE_PATTERN = re.compile(r"(?:^|/)(?:CMakeLists\.txt|[^/]+\.cmake)$")
+# The project browser's deprecated per-creation link list, replaced by `shared`.
+LEGACY_LINKS_NAME = "launcher.assets"
 
 
 def creation_dirs(root: Path) -> list[Path]:
@@ -81,6 +83,61 @@ def validate_tracked_path(
     return True
 
 
+def owns(creation_dir: Path, candidate: Path) -> bool:
+    """Whether candidate sits under creation_dir and outside every nested creation or checkout."""
+    try:
+        relative = candidate.relative_to(creation_dir)
+    except ValueError:
+        return False
+    current = creation_dir
+    for part in relative.parts[:-1]:
+        current = current / part
+        if (current / "creation.json").exists() or (current / ".git").exists():
+            return False
+    return True
+
+
+def validate_shared(path: Path, data: dict, root: Path, tracked_files: set[str]) -> bool:
+    shared = data["shared"]
+    if not isinstance(shared, list):
+        fail(path, "shared must be an array")
+        return False
+    docs = data.get("docs", [])
+    seen: set[str] = set()
+    for index, entry in enumerate(shared):
+        key = f"shared[{index}]"
+        if not validate_tracked_path(path, key, entry, root, root, tracked_files):
+            return False
+        if owns(path.parent, root / entry):
+            fail(
+                path,
+                f"{key} {entry!r} is under the creation's own directory; files there are "
+                "owned or excluded, never shared",
+            )
+            return False
+        if entry in seen or entry in docs:
+            fail(path, f"{key} {entry!r} is already listed in shared or docs")
+            return False
+        seen.add(entry)
+    return True
+
+
+def legacy_links(root: Path, tracked_files: set[str]) -> bool:
+    valid = True
+    for relative in sorted(tracked_files):
+        if relative.rsplit("/", maxsplit=1)[-1] != LEGACY_LINKS_NAME:
+            continue
+        lines = (root / relative).read_text(errors="replace").splitlines()
+        entries = [entry for entry in map(str.strip, lines) if entry and not entry.startswith("#")]
+        fail(
+            root / relative,
+            f"{LEGACY_LINKS_NAME} is deprecated; delete it and add to the sibling creation.json: "
+            f'"shared": {json.dumps(entries)}',
+        )
+        valid = False
+    return valid
+
+
 def validate(path: Path, root: Path, tracked_files: set[str]) -> list[tuple[str, bool]] | None:
     try:
         data = json.loads(path.read_text())
@@ -119,6 +176,8 @@ def validate(path: Path, root: Path, tracked_files: set[str]) -> list[tuple[str,
         for index, doc in enumerate(data["docs"]):
             if not validate_tracked_path(path, f"docs[{index}]", doc, root, root, tracked_files):
                 return None
+    if "shared" in data and not validate_shared(path, data, root, tracked_files):
+        return None
     if not isinstance(data["targets"], list) or not data["targets"]:
         fail(path, "targets must be a non-empty array")
         return None
@@ -246,6 +305,7 @@ def main() -> int:
     tracked_files = git_tracked_files(args.root)
     manifests = 0
     valid = True
+    declared: dict[str, Path] = {}
     for directory in creation_dirs(args.root):
         manifest = directory / "creation.json"
         if not manifest.is_file():
@@ -257,6 +317,11 @@ def main() -> int:
             valid = False
             continue
         manifests += 1
+        for name, _ in targets:
+            if name in declared:
+                fail(manifest, f"target {name} is also declared by {declared[name]}")
+                valid = False
+            declared.setdefault(name, manifest)
         if target_names is not None:
             for name, package in targets:
                 if name not in target_names:
@@ -269,6 +334,7 @@ def main() -> int:
                 elif not package and package_target in target_names:
                     fail(manifest, f"build target {package_target} needs package: true on {name}")
                     valid = False
+    valid = legacy_links(args.root, tracked_files) and valid
     valid = check_roster(args.root, tracked_files, target_names) and valid
     print(f"creation manifests: {manifests}/{len(creation_dirs(args.root))}")
     return 0 if valid else 1

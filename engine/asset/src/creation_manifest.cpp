@@ -351,7 +351,8 @@ class ManifestParser {
                readOptionalString(root, "group", "", out.group_) &&
                readStringArray(root, "tags", "", out.tags_) && readKind(root, out.kind_) &&
                readOptionalPath(root, "thumbnail", out.thumbnail_) &&
-               readPathArray(root, "docs", out.docs_) && readTargets(root, out.targets_);
+               readPathArray(root, "docs", out.docs_) &&
+               readPathArray(root, "shared", out.shared_) && readTargets(root, out.targets_);
     }
 
     ManifestError m_error;
