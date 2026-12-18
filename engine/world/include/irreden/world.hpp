@@ -11,6 +11,7 @@
 #include <irreden/render/input_latency.hpp>
 #include <irreden/render/render_manager.hpp>
 #include <irreden/render/rendering_rm.hpp>
+#include <irreden/render/startup.hpp>
 #include <irreden/ir_audio.hpp>
 #include <irreden/audio/audio_manager.hpp>
 #include <irreden/ir_time.hpp>
@@ -81,8 +82,13 @@ class World {
     // void setPlayer(const IREntity::EntityId& player);
     // void setCameraPosition3D(const vec3& position);
   private:
+    struct WindowPlacement;
+    std::unique_ptr<WindowPlacement> prepareWindow(bool showLoadingScreen);
+
+    IRRender::detail::Startup m_startup;
     WorldConfig m_worldConfig;
     IRWindow::IRGLFWWindow m_IRGLFWWindow;
+    std::unique_ptr<WindowPlacement> m_windowPlacement;
     // m_lua must lead the manager block: EntityManager's archetype columns
     // can hold sol::object refs. Members
     // destruct in reverse declaration order, so sol::state has to outlive
