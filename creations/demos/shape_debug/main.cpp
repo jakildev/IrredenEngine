@@ -5610,12 +5610,9 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
     if (pivotVerifyIsDefaultBlock()) {
         // Ahead of the shot cycler, so each frame is read before a new
         // shot's pose lands.
-        renderPipeline.push_back(
-            IRSystem::createFrameSystem(
-                "ShapeDebugPivotFocusTrack",
-                []() { trackPivotFocusFrame(); }
-            )
-        );
+        renderPipeline.push_back(IRSystem::createFrameSystem("ShapeDebugPivotFocusTrack", []() {
+            trackPivotFocusFrame();
+        }));
     }
     if (useGuiTestCycler) {
         IRVideo::GuiTestConfig guiCfg{};
@@ -5682,12 +5679,9 @@ void initSystems() {
     // The swap targets one known entity, so it is a frame system rather than a
     // per-entity tick (.claude/rules/cpp-ecs.md, alternative 3).
     if (!g_state.loadVxsPath_.empty() && g_state.vxsFrame_ < 0) {
-        updatePipeline.push_front(
-            IRSystem::createFrameSystem(
-                "ShapeDebugVxsPlayback",
-                []() { tickVxsPlayback(); }
-            )
-        );
+        updatePipeline.push_front(IRSystem::createFrameSystem("ShapeDebugVxsPlayback", []() {
+            tickVxsPlayback();
+        }));
     }
     if (g_state.gatherFilterFixture_) {
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>());
@@ -5794,10 +5788,10 @@ void initSystems() {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
     if (g_state.scene_ == Scene::NATIVE_TEXT_SAMPLE) {
         auto scratch = std::make_unique<IRRender::RectFillScratch>();
-        const auto system = IRSystem::createFrameSystem(
-            "NativeTextSampleCover",
-            [params = scratch.get()]() { queueNativeTextSampleCover(*params); }
-        );
+        const auto system =
+            IRSystem::createFrameSystem("NativeTextSampleCover", [params = scratch.get()]() {
+                queueNativeTextSampleCover(*params);
+            });
         IRSystem::setSystemParams(system, std::move(scratch));
         renderPipeline.push_back(system);
     }
@@ -5858,9 +5852,9 @@ void initSystems() {
         IRSystem::insertBefore(
             renderPipeline,
             IRSystem::TRIXEL_TO_FRAMEBUFFER,
-            IRSystem::createFrameSystem(
-                "ShapeDebugCanvasImageSample", []() { queueCanvasImageSample(); }
-            )
+            IRSystem::createFrameSystem("ShapeDebugCanvasImageSample", []() {
+                queueCanvasImageSample();
+            })
         );
         IRSystem::insertBefore(
             renderPipeline,
@@ -5874,9 +5868,9 @@ void initSystems() {
         IRSystem::insertBefore(
             renderPipeline,
             IRSystem::TRIXEL_TO_FRAMEBUFFER,
-            IRSystem::createFrameSystem(
-                "ShapeDebugFramebufferImageSample", []() { queueFramebufferImageSample(); }
-            )
+            IRSystem::createFrameSystem("ShapeDebugFramebufferImageSample", []() {
+                queueFramebufferImageSample();
+            })
         );
         IRSystem::insertBefore(
             renderPipeline,
@@ -5907,9 +5901,9 @@ void initSystems() {
         IRSystem::insertBefore(
             renderPipeline,
             IRSystem::TRIXEL_TO_FRAMEBUFFER,
-            IRSystem::createFrameSystem(
-                "ShapeDebugRecorderFrameProbe", []() { g_state.recorderFrame_.queueFrame(); }
-            )
+            IRSystem::createFrameSystem("ShapeDebugRecorderFrameProbe", []() {
+                g_state.recorderFrame_.queueFrame();
+            })
         );
         IRSystem::insertBefore(
             renderPipeline,
@@ -5939,18 +5933,16 @@ void initSystems() {
             IRSystem::insertBefore(
                 renderPipeline,
                 IRSystem::TRIXEL_GLITCH,
-                IRSystem::createFrameSystem(
-                    "ShapeDebugGlitchSubjectPreProbe",
-                    []() { g_state.glitchSubject_.preGlitchFrame(); }
-                )
+                IRSystem::createFrameSystem("ShapeDebugGlitchSubjectPreProbe", []() {
+                    g_state.glitchSubject_.preGlitchFrame();
+                })
             );
             IRSystem::insertAfter(
                 renderPipeline,
                 IRSystem::TRIXEL_GLITCH,
-                IRSystem::createFrameSystem(
-                    "ShapeDebugGlitchSubjectPostProbe",
-                    []() { g_state.glitchSubject_.postGlitchFrame(); }
-                )
+                IRSystem::createFrameSystem("ShapeDebugGlitchSubjectPostProbe", []() {
+                    g_state.glitchSubject_.postGlitchFrame();
+                })
             );
         }
         if (g_state.glitchSubject_.mode_ ==
@@ -5980,9 +5972,8 @@ void initSystems() {
 
     const int autoProfileFrames = IREngine::args().autoProfileFrames();
     if (autoProfileFrames > 0) {
-        IRSystem::SystemId autoProfileId = IRSystem::createFrameSystem(
-            "AutoProfile",
-            [autoProfileFrames]() {
+        IRSystem::SystemId autoProfileId =
+            IRSystem::createFrameSystem("AutoProfile", [autoProfileFrames]() {
                 ++g_state.autoProfileCount_;
                 if (g_state.autoProfileCount_ >= autoProfileFrames) {
                     if (g_state.sdfVoxelMemory_.has_value()) {
@@ -6010,8 +6001,7 @@ void initSystems() {
                         false
                     );
                 }
-            }
-        );
+            });
         renderPipeline.push_back(autoProfileId);
     }
 
@@ -6092,9 +6082,9 @@ void initSystems() {
             );
             keepFullOverflowLaneForGuiCycler();
             // At the tail, past every pass that draws to the screen target.
-            renderPipeline.push_back(
-                IRSystem::createFrameSystem("GuiTestScreenProbe", []() { readScreenProbe(); })
-            );
+            renderPipeline.push_back(IRSystem::createFrameSystem("GuiTestScreenProbe", []() {
+                readScreenProbe();
+            }));
             break;
         }
         case Scene::CONTINUOUS_ZOOM_GUI_TEST: {
