@@ -8,6 +8,7 @@
 #include <iostream>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -45,6 +46,13 @@ struct Program {
     std::filesystem::path path_;
 };
 
+bool isBodyFragment(const std::filesystem::path &path) {
+    const std::string stem = path.stem().string();
+    constexpr std::string_view suffix = "_body";
+    return stem.size() >= suffix.size() &&
+           stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
 // Every program the engine can load from `shaderDir`: the hand-written files
 // no other file includes, joined with the generated directory's files. A name
 // present in both is one program, compiled from the path the loader prefers,
@@ -77,7 +85,9 @@ std::vector<Program> selectPrograms(const std::filesystem::path &shaderDir, std:
 
     std::set<std::string> names;
     for (const std::filesystem::path &path : files) {
-        if (!included.contains(canonicalPath(path))) {
+        // A *_body.metal file is an include fragment by contract even when
+        // its last hand-written wrapper has migrated to generated MSL.
+        if (!isBodyFragment(path) && !included.contains(canonicalPath(path))) {
             names.insert(path.filename().string());
         }
     }
