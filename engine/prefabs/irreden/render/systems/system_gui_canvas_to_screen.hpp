@@ -10,7 +10,7 @@
 #include <irreden/render/vao.hpp>
 #include <irreden/ir_profile.hpp>
 
-#include <irreden/common/components/component_tags_all.hpp>
+#include <irreden/render/components/component_gui_canvas.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/gui_canvas.hpp>

@@ -24,6 +24,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/entity/entity_manager.hpp>
+#include <irreden/render/components/component_gui_canvas.hpp>
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/layout.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>

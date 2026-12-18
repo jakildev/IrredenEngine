@@ -89,6 +89,7 @@
 #include <irreden/render/components/component_glitch_subject.hpp>
 #include <irreden/render/components/component_gizmo_handle.hpp>
 #include <irreden/render/components/component_gpu_particle_pool.hpp>
+#include <irreden/render/components/component_gui_canvas.hpp>
 #include <irreden/render/components/component_gui_canvas_display.hpp>
 #include <irreden/render/components/component_gui_hover_state.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
