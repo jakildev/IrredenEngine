@@ -283,6 +283,21 @@ function M.new(source, args, suggestions, presets, store, key, descriptor)
     return model
 end
 
+-- A build and rescan can make a target's descriptor fresh, stale or rewritten
+-- under an unchanged creation/target/preset key, so a cached model is reused
+-- only while the descriptor status and executable mtime it was built from
+-- still hold. A rebuilt model restores the overrides `save` already stored.
+function M.cached(models, key, target, build)
+    local descriptor = target.launchOptions
+    local identity = (descriptor and descriptor.status or "none") .. "@" .. tostring(target.mtime or 0)
+    local model = models[key]
+    if model and model.descriptorIdentity == identity then return model, false end
+    model = build()
+    model.descriptorIdentity = identity
+    models[key] = model
+    return model, true
+end
+
 function M.argv(model, window)
     local problem = M.problem(model)
     if problem then return nil, problem end

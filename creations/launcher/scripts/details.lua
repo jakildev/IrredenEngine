@@ -318,18 +318,17 @@ function M.show(app, d, creation)
     end
     local preset = presets[d.preset]
     local modelKey = (creation.root or ".") .. "|" .. key .. "|" .. (preset and preset.name or "")
-    if not d.models[modelKey] then
+    local model, built = Options.cached(d.models, modelKey, target, function()
         local source = Project.sources(project, target.name, creation.dir)
         local suggestions = Project.suggestions(project, target.name, creation.dir)
-        d.models[modelKey] = Options.new(source, presets[d.preset] and presets[d.preset].args or {},
+        return Options.new(source, preset and preset.args or {},
             suggestions, presets, app.optionStore, modelKey, target.launchOptions)
-        local optionSource = d.models[modelKey].optionSource
-        if optionSource ~= "descriptor" then
-            app.log(target.name .. ": launch options from source scan (descriptor "
-                .. optionSource:sub(6) .. ")")
-        end
+    end)
+    if built and model.optionSource ~= "descriptor" then
+        app.log(target.name .. ": launch options from source scan (descriptor "
+            .. model.optionSource:sub(6) .. ")")
     end
-    d.log, d.model = app.log, d.models[modelKey]
+    d.log, d.model = app.log, model
     d.problem, d.problemGlobal = Options.problem(d.model)
     local count = #d.model.target
     d.global = d.global or count == 0

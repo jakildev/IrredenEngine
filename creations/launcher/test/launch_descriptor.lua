@@ -76,4 +76,41 @@ for _, case in ipairs({{nil, "scan:none"}, {{status="stale"}, "scan:stale"}}) do
 end
 assert(find(baseline.target, "--from-source") and find(baseline.global, "--config-preset"))
 
+-- Lifecycle: a build and rescan hand the details panel a new target table
+-- under the same model key; a changed descriptor status or executable mtime
+-- rebuilds the cached model, and the rebuilt one keeps the saved overrides.
+local saved = {}
+IRSave = {
+    get = function(_, key) return saved[key] end,
+    set = function(_, key, value) saved[key] = value end,
+    remove = function(_, key) saved[key] = nil; return true end,
+    save = function() return true end,
+}
+local models, builds = {}, 0
+local function show(target)
+    return Options.cached(models, "demo|IRDemo|", target, function()
+        builds = builds + 1
+        return Options.new(source, {}, {}, {}, "store", "demo|IRDemo|", target.launchOptions)
+    end)
+end
+local unbuilt = {mtime=0, launchOptions={status="missing"}}
+model = show(unbuilt)
+assert(model.optionSource == "scan:missing" and builds == 1)
+assert(select(2, show({mtime=0, launchOptions={status="missing"}})) == false and builds == 1)
+model.byName["--window-mode"].value = "hidden"
+assert(Options.save(model))
+local built = {mtime=100, launchOptions=fresh}
+model = show(built)
+assert(builds == 2 and model.optionSource == "descriptor", model.optionSource)
+assert(find(model.target, "--shared-zoom") and not find(model.target, "--from-source"))
+assert(model.byName["--window-mode"].value == "hidden", "saved overrides survive the rebuild")
+assert(show(built) == model and builds == 2)
+model = show({mtime=100, launchOptions={status="stale"}})
+assert(builds == 3 and model.optionSource == "scan:stale")
+model = show({mtime=200, launchOptions=descriptor({
+    {name="--grid", type="int", scope="target", help="Grid", default=8},
+})})
+assert(builds == 4 and find(model.target, "--grid") and not find(model.target, "--shared-zoom"))
+assert(show({mtime=300, launchOptions=fresh}).descriptorIdentity == "fresh@300" and builds == 5)
+
 print("PASS")

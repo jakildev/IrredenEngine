@@ -253,7 +253,10 @@ the executable's. Otherwise it is `MISSING`, `STALE`, `INVALID` or
 `UNSUPPORTED_VERSION`, with no options. Lua sees
 `target.launchOptions = {status, options}`. The details pane builds its
 target and engine option groups from a fresh descriptor, and otherwise from
-the source scan plus `IRLauncher.engineOptions`, logging the fallback.
+the source scan plus `IRLauncher.engineOptions`, logging the fallback. A
+cached model is rebuilt when the target's descriptor status or executable
+mtime changes, so a build and rescan adopt the new descriptor; the rebuilt
+model restores the saved overrides.
 
 ### D4 — Build runs through a new tool-spawn service, not `handOff`
 
@@ -895,7 +898,7 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   (the descriptor's fields, order and argv invariance; the freshness and
   per-field validation matrix; the scan and Lua seam), and
   `luajit creations/launcher/test/launch_descriptor.lua` (the details model's
-  descriptor source and its fallback).
+  descriptor source, its fallback, and the rebuild after a build and rescan).
 - `ctest -R 'WidgetImage'` — the image path check over a fixture base, with
   a stub decoder that records each call. These raise from both `makeImage`
   and `setImagePath`, and the decoder records zero calls:
