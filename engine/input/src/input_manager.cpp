@@ -80,6 +80,11 @@ InputManager::~InputManager() {
 
 void InputManager::tick() {
     ++m_inputTick;
+    for (const EntityId entity : m_scrollEntitiesThisFrame) {
+        if (IREntity::entityExists(entity)) {
+            IREntity::getEntityManager().destroyEntity(entity);
+        }
+    }
     m_scrollEntitiesThisFrame.clear();
     m_scrollStepsThisFrame = 0;
     m_scrollOffsetThisFrame = IRMath::dvec2(0.0, 0.0);
@@ -394,8 +399,7 @@ void InputManager::drainInjectedInput() {
         setGamepadAxis(event.gamepadId_, event.axis_, event.value_);
     }
 
-    // Scroll injection reuses the GLFW scroll path — same ephemeral C_MouseScroll
-    // entities, drained by the LIFETIME system.
+    // Scroll injection reuses the GLFW scroll path and its one-frame entity lifetime.
     processScrolls(m_injectedScrolls);
     processPointerGestures(m_injectedPointerGestures);
     processFileDrops(m_injectedFileDrops);
