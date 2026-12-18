@@ -317,9 +317,10 @@ def blocker_confirmed(blocker, text, resources, structs):
 
 def audit(root, allowlist_path, base_twins=None):
     """Return `(failures, counts)`. `counts` holds glsl, metal, allowlisted,
-    shared, twins, generated and `added` (the confirmed `twin added:` lines). With
-    `base_twins` (the set of `ir_` stems the base tree writes twice), a twin
-    outside it needs a confirmed blocker."""
+    shared, twins, compute_twin_entries, generated and `added` (the confirmed
+    `twin added:` lines). With `base_twins` (the set of `ir_` and `c_` stems the
+    base tree writes twice), a declared twin outside it needs a confirmed
+    blocker."""
     root = Path(root)
     metal_dir = root / "metal"
     if not root.is_dir() or not metal_dir.is_dir():
@@ -433,21 +434,35 @@ def audit(root, allowlist_path, base_twins=None):
         )
 
     twins = {s for s in glsl & metal if s.startswith("ir_")}
-    for stem in sorted(twins - set(twin_entries)):
+    compute_twins = {s for s in glsl & metal if s.startswith("c_")}
+    declared_twins = {s for s in twin_entries if s.startswith("ir_")}
+    declared_compute_twins = {s for s in twin_entries if s.startswith("c_")}
+    for stem in sorted(set(twin_entries) - declared_twins - declared_compute_twins):
+        failures.append(
+            f"twins entry {stem}: stem must start with ir_ or c_")
+    for stem in sorted(twins - declared_twins):
         failures.append(
             f"twin without an entry: {stem} is written in GLSL and Metal; share it, or add a "
             "twins entry (by-design, or deferred with follow_up)"
         )
-    for stem in sorted(set(twin_entries) - twins):
+    for stem in sorted(declared_twins - twins):
         failures.append(
             f"stale twins entry {stem}: it is no longer written twice, remove the entry")
+    for stem in sorted(declared_compute_twins):
+        if stem in programs:
+            failures.append(
+                f"conflicting twins entry {stem}: the stem has a generated-program manifest row")
+        elif stem not in compute_twins:
+            failures.append(
+                f"stale twins entry {stem}: it is no longer written twice, remove the entry")
 
     added = []
     if base_twins is not None:
         resources = resource_names(glsl_text.values())
         structs = set(re.findall(r"\bstruct\s+(\w+)",
                                  strip_comments("\n".join(glsl_text.values()))))
-        for stem in sorted((twins & set(twin_entries)) - set(base_twins)):
+        declared = (twins & declared_twins) | (compute_twins & declared_compute_twins)
+        for stem in sorted(declared - set(base_twins)):
             blocker = twin_entries[stem].get("blocker")
             if blocker_confirmed(blocker, glsl_text[stem], resources, structs):
                 added.append(f"twin added: {stem} ({blocker})")
@@ -458,20 +473,22 @@ def audit(root, allowlist_path, base_twins=None):
                 )
 
     counts = {"glsl": len(glsl), "metal": len(metal), "allowlisted": len(unpaired & set(allow)),
-              "shared": len(shared), "twins": len(twins), "generated": generated,
+              "shared": len(shared), "twins": len(twins),
+              "compute_twin_entries": len(compute_twins & declared_compute_twins),
+              "generated": generated,
               "added": added}
     return failures, counts
 
 
 def twins_at_ref(root, ref):
-    """The `ir_` stems the tree at `ref` holds in both GLSL and Metal."""
+    """The `ir_` and `c_` stems the tree at `ref` holds in both dialects."""
     root = Path(root).resolve()
     top = Path(ratchet_against._git(root, "rev-parse", "--show-toplevel").decode().strip())
     rel = root.relative_to(top.resolve()).as_posix()
     prefix = "" if rel == "." else re.escape(rel) + "/"
     stems = {}
     for path in ratchet_against.ref_files(top, ref):
-        match = re.fullmatch(prefix + r"(metal/)?(ir_[^/]+)\.(glsl|metal)", path)
+        match = re.fullmatch(prefix + r"(metal/)?((?:ir_|c_)[^/]+)\.(glsl|metal)", path)
         if match and bool(match.group(1)) == (match.group(3) == "metal"):
             stems.setdefault(match.group(2), set()).add(match.group(3))
     return {stem for stem, sides in stems.items() if len(sides) == 2}
@@ -502,7 +519,8 @@ def main(argv=None):
         return 1
     summary = (f"shader_parity_audit: clean, {counts['glsl']} glsl and {counts['metal']} metal "
                f"files, {counts['allowlisted']} allowlisted, {counts['shared']} shared, "
-               f"{counts['twins']} twins, {counts['generated']} generated")
+               f"{counts['twins']} twins, {counts['compute_twin_entries']} compute-twin entries, "
+               f"{counts['generated']} generated")
     if base is not None:
         summary += f", {len(counts['added'])} added against {args.against}"
     print(summary)

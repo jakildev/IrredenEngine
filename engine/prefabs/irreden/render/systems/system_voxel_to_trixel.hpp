@@ -68,12 +68,13 @@ namespace IRSystem {
 // (shared with COMPUTE_VOXEL_AO + LIGHTING_TO_TRIXEL, which re-author the
 // iterating canvas's frame data per dispatch for re-voxelized canvases).
 
-// Mirrors `kMaxHiZMipLevels` in c_chunk_occlusion_cull.{glsl,metal}; CPU
-// binds [0, mipCount) to real levels and fills the surplus with the coarsest.
+// Mirrors `kMaxHiZMipLevels` in c_chunk_occlusion_cull.glsl; generated Metal
+// derives from the same source. CPU binds [0, mipCount) to real levels and
+// fills the surplus with the coarsest.
 constexpr int kChunkOcclusionMaxHiZLevels = 12;
 
 // Per-chunk Hi-Z occlusion query. Mirrors `ChunkQuery` in
-// c_chunk_occlusion_cull.{glsl,metal} (std430, 32 B). Record 0 of the upload is
+// c_chunk_occlusion_cull.glsl (std430, 32 B). Record 0 of the upload is
 // a header: `pixelMin_` carries (chunkCount, mipCount).
 struct ChunkOcclusionQuery {
     ivec2 pixelMin_{0, 0};
@@ -1412,7 +1413,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
             mip->bind(u);
         }
 
-        // Matches local_size_x in c_chunk_occlusion_cull.{glsl,metal}.
+        // Matches local_size_x in c_chunk_occlusion_cull.glsl.
         constexpr int kOcclusionLocalSize = 64;
         const ivec2 grid =
             voxelDispatchGridForCount(IRMath::divCeil(chunkCount, kOcclusionLocalSize));

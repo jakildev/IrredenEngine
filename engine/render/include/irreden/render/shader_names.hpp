@@ -138,9 +138,8 @@ const char *const kFileCompVoxelToTrixelStage2PerAxis =
 const char *const kFileCompVoxelToTrixelStage1OverflowAppend =
     "shaders/c_voxel_to_trixel_stage_1_overflow_append.glsl";
 // Reduces the scatter occluder prepass's depth to the block-maximum pyramid
-// the overflow append tests footprints against. Metal mirror in
-// metal/c_per_axis_occluder_reduce.metal (registered in
-// threadgroupSizeForFunctionName; NOT an image-atomic scratch consumer).
+// the overflow append tests footprints against. Its generated Metal program
+// is registered in threadgroupSizeForFunctionName and uses no atomic scratch.
 const char *const kFileCompPerAxisOccluderReduce = "shaders/c_per_axis_occluder_reduce.glsl";
 // Canonical-order the overflow entry list between the
 // mode-3 append and the overflow indirect draw, so equal-key entries resolve
@@ -193,21 +192,18 @@ const char *const kFileCompComputeVoxelAOShapesSmoothYaw =
 const char *const kFileCompBuildDistanceHiZ = "shaders/c_build_distance_hiz.glsl";
 // Chunk-occlusion pre-pass: HZB-tests each pool-chunk's iso AABB against the
 // previous frame's Hi-Z and ANDs occluded chunks out of ChunkVisibility.
-// Metal mirror in metal/c_chunk_occlusion_cull.metal.
 const char *const kFileCompChunkOcclusionCull = "shaders/c_chunk_occlusion_cull.glsl";
 const char *const kFileCompVoxelWinnerCount = "shaders/c_voxel_winner_count.glsl";
 // The smooth camera Z-yaw per-axis sun-shadow resolve re-projects the three
 // face-local per-axis voxel canvases into a screen-space
 // front-most iso-depth scratch SSBO; the blit pass materializes that scratch
 // into the resolve R32I texture BAKE_SUN_SHADOW_MAP reads via its cardinal
-// path. Metal mirrors in metal/c_resolve_per_axis_screen_depth.metal /
-// metal/c_resolve_per_axis_blit.metal.
+// path. The screen-depth pass remains hand-written on Metal; the blit is generated.
 const char *const kFileCompResolvePerAxisScreenDepth =
     "shaders/c_resolve_per_axis_screen_depth.glsl";
 const char *const kFileCompPerAxisHoverResolve = "shaders/c_peraxis_hover_resolve.glsl";
 // Diagnostic count of overflow-lane records that own a framebuffer pixel, run
-// against the finished scatter composite. Metal mirror in
-// metal/c_per_axis_overflow_census.metal.
+// against the finished scatter composite.
 const char *const kFileCompPerAxisOverflowCensus = "shaders/c_per_axis_overflow_census.glsl";
 const char *const kFileCompResolvePerAxisBlit = "shaders/c_resolve_per_axis_blit.glsl";
 // The world-placed detached re-voxelize sun-shadow cast is a scatter pass that
