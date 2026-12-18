@@ -1,8 +1,49 @@
 #include <gtest/gtest.h>
 
+#include <irreden/ir_entity.hpp>
+#include <irreden/render/components/component_debug_draw_queue.hpp>
 #include <irreden/render/debug_overlay_draws.hpp>
 
 #include <type_traits>
+#include <vector>
+
+namespace {
+
+// A world holding the draw queue, as `System<DEBUG_OVERLAY>::create()` leaves
+// it.
+class DebugOverlayQueueTest : public testing::Test {
+  protected:
+    void SetUp() override {
+        IRDebug::ensureQueue();
+    }
+
+    IREntity::EntityManager m_entity_manager;
+};
+
+// Issues every `IRDebug::draw*` that takes no queue argument and `clear()`,
+// leaving one line queued.
+void drawEverything() {
+    using IRMath::vec2;
+    using IRMath::vec3;
+    using IRMath::vec4;
+    IRDebug::drawLine3D(vec3(0), vec3(1), 1, 0, 0);
+    IRDebug::drawCircle3D(vec3(0), 2.0f, 0, 1, 0);
+    IRDebug::drawTriangle3D(vec3(0), vec3(1, 0, 0), vec3(0, 1, 0), 0, 0, 1);
+    IRDebug::drawLineScreen(vec2(0), vec2(5), 1, 1, 0);
+    IRDebug::drawTriangleScreen(vec2(0), vec2(5, 0), vec2(0, 5), 1, 0, 1);
+    IRDebug::drawRectScreen(vec2(0), vec2(10), vec4(1), vec4(0, 0, 0, 1));
+    IRComponents::C_ScreenSpaceMarker marker;
+    marker.visible_ = true;
+    marker.radiusPoints_ = 4;
+    IRDebug::drawScreenMarker(marker, vec2(800, 600), vec2(1));
+    IRDebug::drawDotScreen(vec2(3), 2.0f, vec4(1));
+    IRDebug::drawDiamond3D(vec3(0), 1.0f, 1, 1, 1);
+    IRDebug::drawPath3D({vec3(0), vec3(1), vec3(2)}, 1, 1, 1);
+    IRDebug::clear();
+    IRDebug::drawLine3D(vec3(0), vec3(1), 1, 0, 0);
+}
+
+} // namespace
 
 // `IRDebug::worldToScreen` is public engine API compiled against from outside
 // this tree. It delegates to `IRRender::worldPos3DToMouseScreenPx`, the single
@@ -15,15 +56,52 @@ TEST(DebugOverlayWorldToScreen, KeepsItsVec3ToVec2Signature) {
     SUCCEED();
 }
 
-TEST(DebugOverlayScreenMarker, HiddenMarkerQueuesNothing) {
+// Without `System<DEBUG_OVERLAY>` nothing owns the queue, so a draw is dropped
+// and never registers the queue type, which would create its backing entity.
+TEST(DebugOverlayQueue, DrawsWithNoQueueStoreNothingAndCreateNoEntity) {
+    IREntity::EntityManager entityManager;
+    const IREntity::EntityId liveBefore = entityManager.getLiveEntityCount();
+
+    drawEverything();
+
+    EXPECT_EQ(entityManager.getLiveEntityCount(), liveBefore);
+    EXPECT_EQ(
+        entityManager.findComponentType<IRComponents::C_DebugDrawQueue>(),
+        IREntity::kNullComponent
+    );
+    EXPECT_EQ(IRDebug::queueOrNull(), nullptr);
+}
+
+TEST(DebugOverlayQueue, RecordsDoNotSurviveIntoANewEntityManager) {
+    {
+        IREntity::EntityManager entityManager;
+        IRDebug::ensureQueue();
+        drawEverything();
+        ASSERT_EQ(IRDebug::getLines().size(), 1u);
+    }
+    IREntity::EntityManager entityManager;
+    EXPECT_EQ(IRDebug::queueOrNull(), nullptr);
+    IRDebug::ensureQueue();
+    EXPECT_TRUE(IRDebug::queueOrNull()->empty());
+}
+
+TEST_F(DebugOverlayQueueTest, ClearEmptiesEveryRecordList) {
+    drawEverything();
+    IRDebug::drawCircle3D(IRMath::vec3(0), 1.0f, 1, 1, 1);
+    IRDebug::drawTriangleScreen(IRMath::vec2(0), IRMath::vec2(1), IRMath::vec2(2), 1, 1, 1);
+    ASSERT_FALSE(IRDebug::queueOrNull()->empty());
     IRDebug::clear();
+    EXPECT_TRUE(IRDebug::queueOrNull()->empty());
+}
+
+TEST_F(DebugOverlayQueueTest, HiddenMarkerQueuesNothing) {
     IRComponents::C_ScreenSpaceMarker marker;
     IRDebug::drawScreenMarker(marker, IRMath::vec2(800, 600), IRMath::vec2(2));
     EXPECT_TRUE(IRDebug::getScreenTriangles().empty());
     EXPECT_TRUE(IRDebug::getScreenLines().empty());
 }
 
-TEST(DebugOverlayScreenMarker, CrossUsesFixedWindowPointAndRadiusAtEachDisplayScale) {
+TEST_F(DebugOverlayQueueTest, CrossUsesFixedWindowPointAndRadiusAtEachDisplayScale) {
     for (const IRMath::vec2 scale : {IRMath::vec2(1), IRMath::vec2(2), IRMath::vec2(1.5f, 2)}) {
         IRDebug::clear();
         IRComponents::C_ScreenSpaceMarker marker;

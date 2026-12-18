@@ -21,7 +21,7 @@ using IRMath::vec4;
 // Owns the managers `bindLuaDrivenEcs()` touches. There is deliberately NO
 // RenderManager, and unlike `LuaRenderBindingsTest` this fixture does not stop
 // at presence checks: every IRDebug draw is a pure CPU `push_back` into the
-// `debug_overlay_draws.hpp` buffers, so the bindings can be INVOKED headless
+// world's `C_DebugDrawQueue`, so the bindings can be INVOKED headless
 // and asserted against the resulting records. Only the DEBUG_OVERLAY flush
 // needs a GPU, and it is not exercised here.
 class LuaDebugOverlayBindingsTest : public testing::Test {
@@ -34,13 +34,10 @@ class LuaDebugOverlayBindingsTest : public testing::Test {
         m_lua.bindLuaDrivenEcs();
     }
 
-    // The buffers are process-wide inline statics shared across TUs, so tests
-    // must not inherit each other's records.
+    // The queue `System<DEBUG_OVERLAY>::create()` would leave; it lives in
+    // this fixture's world, so no test inherits another's records.
     void SetUp() override {
-        IRDebug::clear();
-    }
-    void TearDown() override {
-        IRDebug::clear();
+        IRDebug::ensureQueue();
     }
 
     bool isFunction(const char *expr) {

@@ -29,11 +29,6 @@ set(function_static_sanctioned
 )
 
 set(function_static_baseline
-    "engine/prefabs/irreden/render/debug_overlay_draws.hpp:getLines:lines" # frame state without an owner
-    "engine/prefabs/irreden/render/debug_overlay_draws.hpp:getCircles:circles" # frame state without an owner
-    "engine/prefabs/irreden/render/debug_overlay_draws.hpp:getTriangles:triangles" # frame state without an owner
-    "engine/prefabs/irreden/render/debug_overlay_draws.hpp:getScreenLines:lines" # frame state without an owner
-    "engine/prefabs/irreden/render/debug_overlay_draws.hpp:getScreenTriangles:triangles" # frame state without an owner
     "engine/prefabs/irreden/render/widgets.hpp:imageDecoder:decoder" # injectable process-global test seam
     "creations/demos/lighting/common/lighting_demo_scene.hpp:sceneState:state" # world state without an owner
 )

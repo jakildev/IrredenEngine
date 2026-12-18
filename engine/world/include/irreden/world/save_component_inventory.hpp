@@ -73,6 +73,7 @@
 #include <irreden/render/components/component_canvas_residency_settings.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_cull_viewport.hpp>
+#include <irreden/render/components/component_debug_draw_queue.hpp>
 #include <irreden/render/components/component_detached_canvas.hpp>
 #include <irreden/render/components/component_detached_revoxelize_buffer.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
@@ -487,6 +488,9 @@ IR_SAVE_OPT_OUT(IRComponents::C_PostEffectsState)
 // C_CanvasDrawQueue: OPT-OUT — one frame's queued canvas draws, re-issued by
 // the creation every frame; a snapshot never holds a frame in flight.
 IR_SAVE_OPT_OUT(IRComponents::C_CanvasDrawQueue)
+// C_DebugDrawQueue: OPT-OUT — one frame's queued debug-overlay draws, re-issued
+// every frame and emptied by the DEBUG_OVERLAY flush, like C_CanvasDrawQueue.
+IR_SAVE_OPT_OUT(IRComponents::C_DebugDrawQueue)
 // C_CanvasDrawImages: OPT-OUT — GPU textures decoded from image files; the
 // creation reloads them and holds the new handles.
 IR_SAVE_OPT_OUT(IRComponents::C_CanvasDrawImages)
@@ -707,6 +711,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_GlitchState,
     IRComponents::C_PostEffectsState,
     IRComponents::C_CanvasDrawQueue,
+    IRComponents::C_DebugDrawQueue,
     IRComponents::C_CanvasDrawImages,
     IRComponents::C_CanvasDrawLayer,
     IRComponents::C_FramebufferImageQueue,

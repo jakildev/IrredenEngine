@@ -8,29 +8,30 @@
 // issue debug draws without pulling in the flush's GPU headers (`buffer.hpp` /
 // `shader.hpp` / `vao.hpp`).
 //
-// Every draw here is pure CPU buffering: it appends a record to one of the
-// five accessor-owned static-local vectors below and performs no render work. The
-// `System<DEBUG_OVERLAY>` flush (the system header, which includes this one)
-// owns all GPU work AND owns clearing — it consumes and clears every buffer
-// each RENDER tick.
+// Every draw here is pure CPU buffering: it appends a record to the world's
+// `C_DebugDrawQueue` singleton and performs no render work. The
+// `System<DEBUG_OVERLAY>` flush creates that queue in its `create()`, owns all
+// GPU work and owns clearing: it consumes and empties the queue each RENDER
+// tick. In a world without that system there is no queue, and a draw is
+// dropped without creating one, so a draw never creates an entity mid-tick.
 //
 // IMMEDIATE MODE: a draw survives exactly one flush. It persists on screen
 // only if re-issued every frame by a system ordered BEFORE `DEBUG_OVERLAY` in
 // the RENDER pipeline.
 //
-// The draw / accessor functions must stay `inline` (same namespace,
-// non-`static`): the single buffer set is shared across translation units by
-// inline-function static-local deduplication. Making them `static` would give
-// each TU its own dead buffers, and a Lua-issued draw would silently never
-// reach the flush.
+// Each `draw*` without a queue argument looks the queue up once. A caller
+// issuing many draws resolves `queueOrNull()` once and passes the queue to the
+// `C_DebugDrawQueue &` overloads.
 //
 // Math types are explicitly `IRMath::`-qualified here. The system header's
 // file-scope `using namespace IRMath;` deliberately stays behind in that
 // header, so including this one does not inject the namespace into a
 // consumer's TU.
 
+#include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/components/component_debug_draw_queue.hpp>
 #include <irreden/render/components/component_screen_space_marker.hpp>
 
 #include <array>
@@ -43,73 +44,98 @@ struct DebugVertex {
     float r, g, b, a;
 };
 
-struct DebugLine3D {
-    IRMath::vec3 from;
-    IRMath::vec3 to;
-    float r, g, b, a;
-};
+// The world's queue, or null when no `System<DEBUG_OVERLAY>` created one. No
+// lookup here registers a component type or creates an entity.
+inline IRComponents::C_DebugDrawQueue *queueOrNull() {
+    IREntity::EntityManager &manager = IREntity::getEntityManager();
+    const IREntity::ComponentId type =
+        manager.findComponentType<IRComponents::C_DebugDrawQueue>();
+    if (type == IREntity::kNullComponent)
+        return nullptr;
+    const IREntity::EntityId entity = manager.getSingletonByComponentIdOrNull(type);
+    if (entity == IREntity::kNullEntity)
+        return nullptr;
+    return IREntity::getComponentOptional<IRComponents::C_DebugDrawQueue>(entity).value_or(
+        nullptr
+    );
+}
 
-struct DebugCircle3D {
-    IRMath::vec3 center;
-    float radius;
-    float r, g, b, a;
-    int segments;
-};
-
-struct DebugTriangle3D {
-    IRMath::vec3 a;
-    IRMath::vec3 b;
-    IRMath::vec3 c;
-    float r, g, bColor, aColor;
-};
-
-struct DebugLine2D {
-    IRMath::vec2 from;
-    IRMath::vec2 to;
-    float r, g, b, a;
-};
-
-struct DebugTriangle2D {
-    IRMath::vec2 a;
-    IRMath::vec2 b;
-    IRMath::vec2 c;
-    float r, g, bColor, aColor;
-};
+// The world's queue, created on first use: call it on the main thread outside
+// a tick. `System<DEBUG_OVERLAY>::create()` is the owner that creates it; a
+// queue nothing flushes grows every frame.
+inline IRComponents::C_DebugDrawQueue &ensureQueue() {
+    return IREntity::singleton<IRComponents::C_DebugDrawQueue>();
+}
 
 inline std::vector<DebugLine3D> &getLines() {
-    static std::vector<DebugLine3D> lines;
-    return lines;
+    return ensureQueue().lines_;
 }
 
 inline std::vector<DebugCircle3D> &getCircles() {
-    static std::vector<DebugCircle3D> circles;
-    return circles;
+    return ensureQueue().circles_;
 }
 
 inline std::vector<DebugTriangle3D> &getTriangles() {
-    static std::vector<DebugTriangle3D> triangles;
-    return triangles;
+    return ensureQueue().triangles_;
 }
 
 inline std::vector<DebugLine2D> &getScreenLines() {
-    static std::vector<DebugLine2D> lines;
-    return lines;
+    return ensureQueue().screenLines_;
 }
 
 inline std::vector<DebugTriangle2D> &getScreenTriangles() {
-    static std::vector<DebugTriangle2D> triangles;
-    return triangles;
+    return ensureQueue().screenTriangles_;
+}
+
+inline void drawLine3D(
+    IRComponents::C_DebugDrawQueue &queue,
+    IRMath::vec3 from,
+    IRMath::vec3 to,
+    float r,
+    float g,
+    float b,
+    float a = 1.0f
+) {
+    queue.lines_.push_back({from, to, r, g, b, a});
 }
 
 inline void
 drawLine3D(IRMath::vec3 from, IRMath::vec3 to, float r, float g, float b, float a = 1.0f) {
-    getLines().push_back({from, to, r, g, b, a});
+    if (auto *queue = queueOrNull())
+        drawLine3D(*queue, from, to, r, g, b, a);
+}
+
+inline void drawCircle3D(
+    IRComponents::C_DebugDrawQueue &queue,
+    IRMath::vec3 center,
+    float radius,
+    float r,
+    float g,
+    float b,
+    float a = 1.0f,
+    int segments = 32
+) {
+    queue.circles_.push_back({center, radius, r, g, b, a, segments});
 }
 
 inline void drawCircle3D(
     IRMath::vec3 center, float radius, float r, float g, float b, float a = 1.0f, int segments = 32
 ) {
-    getCircles().push_back({center, radius, r, g, b, a, segments});
+    if (auto *queue = queueOrNull())
+        drawCircle3D(*queue, center, radius, r, g, b, a, segments);
+}
+
+inline void drawTriangle3D(
+    IRComponents::C_DebugDrawQueue &queue,
+    IRMath::vec3 a,
+    IRMath::vec3 b,
+    IRMath::vec3 c,
+    float r,
+    float g,
+    float bColor,
+    float aColor = 1.0f
+) {
+    queue.triangles_.push_back({a, b, c, r, g, bColor, aColor});
 }
 
 inline void drawTriangle3D(
@@ -121,12 +147,39 @@ inline void drawTriangle3D(
     float bColor,
     float aColor = 1.0f
 ) {
-    getTriangles().push_back({a, b, c, r, g, bColor, aColor});
+    if (auto *queue = queueOrNull())
+        drawTriangle3D(*queue, a, b, c, r, g, bColor, aColor);
+}
+
+inline void drawLineScreen(
+    IRComponents::C_DebugDrawQueue &queue,
+    IRMath::vec2 from,
+    IRMath::vec2 to,
+    float r,
+    float g,
+    float b,
+    float a = 1.0f
+) {
+    queue.screenLines_.push_back({from, to, r, g, b, a});
 }
 
 inline void
 drawLineScreen(IRMath::vec2 from, IRMath::vec2 to, float r, float g, float b, float a = 1.0f) {
-    getScreenLines().push_back({from, to, r, g, b, a});
+    if (auto *queue = queueOrNull())
+        drawLineScreen(*queue, from, to, r, g, b, a);
+}
+
+inline void drawTriangleScreen(
+    IRComponents::C_DebugDrawQueue &queue,
+    IRMath::vec2 a,
+    IRMath::vec2 b,
+    IRMath::vec2 c,
+    float r,
+    float g,
+    float bColor,
+    float aColor = 1.0f
+) {
+    queue.screenTriangles_.push_back({a, b, c, r, g, bColor, aColor});
 }
 
 inline void drawTriangleScreen(
@@ -138,10 +191,12 @@ inline void drawTriangleScreen(
     float bColor,
     float aColor = 1.0f
 ) {
-    getScreenTriangles().push_back({a, b, c, r, g, bColor, aColor});
+    if (auto *queue = queueOrNull())
+        drawTriangleScreen(*queue, a, b, c, r, g, bColor, aColor);
 }
 
 inline void drawRectScreen(
+    IRComponents::C_DebugDrawQueue &queue,
     const IRMath::vec2 min,
     const IRMath::vec2 max,
     const IRMath::vec4 fillColor,
@@ -153,6 +208,7 @@ inline void drawRectScreen(
     const IRMath::vec2 bottomRight(max.x, min.y);
 
     drawTriangleScreen(
+        queue,
         bottomLeft,
         bottomRight,
         topRight,
@@ -162,6 +218,7 @@ inline void drawRectScreen(
         fillColor.a
     );
     drawTriangleScreen(
+        queue,
         bottomLeft,
         topRight,
         topLeft,
@@ -171,29 +228,29 @@ inline void drawRectScreen(
         fillColor.a
     );
 
-    drawLineScreen(
-        bottomLeft,
-        bottomRight,
-        borderColor.r,
-        borderColor.g,
-        borderColor.b,
-        borderColor.a
-    );
-    drawLineScreen(
-        bottomRight,
-        topRight,
-        borderColor.r,
-        borderColor.g,
-        borderColor.b,
-        borderColor.a
-    );
-    drawLineScreen(topRight, topLeft, borderColor.r, borderColor.g, borderColor.b, borderColor.a);
-    drawLineScreen(topLeft, bottomLeft, borderColor.r, borderColor.g, borderColor.b, borderColor.a);
+    const auto border = [&](IRMath::vec2 from, IRMath::vec2 to) {
+        drawLineScreen(queue, from, to, borderColor.r, borderColor.g, borderColor.b, borderColor.a);
+    };
+    border(bottomLeft, bottomRight);
+    border(bottomRight, topRight);
+    border(topRight, topLeft);
+    border(topLeft, bottomLeft);
+}
+
+inline void drawRectScreen(
+    const IRMath::vec2 min,
+    const IRMath::vec2 max,
+    const IRMath::vec4 fillColor,
+    const IRMath::vec4 borderColor
+) {
+    if (auto *queue = queueOrNull())
+        drawRectScreen(*queue, min, max, fillColor, borderColor);
 }
 
 // framebufferScale converts logical window points to physical framebuffer pixels.
 // Screen primitives use bottom-up Y; marker coordinates use top-down Y.
 inline void drawScreenMarker(
+    IRComponents::C_DebugDrawQueue &queue,
     const IRComponents::C_ScreenSpaceMarker &marker,
     IRMath::vec2 framebufferSize,
     IRMath::vec2 framebufferScale
@@ -211,14 +268,26 @@ inline void drawScreenMarker(
                                255.0f;
     const auto bar = [&](IRMath::vec2 halfExtent) {
         const auto extent = halfExtent * framebufferScale;
-        drawRectScreen(center - extent, center + extent, color, IRMath::vec4(0.0f));
+        drawRectScreen(queue, center - extent, center + extent, color, IRMath::vec4(0.0f));
     };
     bar(IRMath::vec2(marker.radiusPoints_, 1.0f));
     bar(IRMath::vec2(1.0f, marker.radiusPoints_));
 }
 
-inline void drawDotScreen(IRMath::vec2 center, float radius, IRMath::vec4 color) {
+inline void drawScreenMarker(
+    const IRComponents::C_ScreenSpaceMarker &marker,
+    IRMath::vec2 framebufferSize,
+    IRMath::vec2 framebufferScale
+) {
+    if (auto *queue = queueOrNull())
+        drawScreenMarker(*queue, marker, framebufferSize, framebufferScale);
+}
+
+inline void drawDotScreen(
+    IRComponents::C_DebugDrawQueue &queue, IRMath::vec2 center, float radius, IRMath::vec4 color
+) {
     drawTriangleScreen(
+        queue,
         center + IRMath::vec2(-radius, 0),
         center + IRMath::vec2(radius, 0),
         center + IRMath::vec2(0, radius),
@@ -228,6 +297,7 @@ inline void drawDotScreen(IRMath::vec2 center, float radius, IRMath::vec4 color)
         color.a
     );
     drawTriangleScreen(
+        queue,
         center + IRMath::vec2(-radius, 0),
         center + IRMath::vec2(0, -radius),
         center + IRMath::vec2(radius, 0),
@@ -238,30 +308,57 @@ inline void drawDotScreen(IRMath::vec2 center, float radius, IRMath::vec4 color)
     );
 }
 
-inline void
-drawDiamond3D(IRMath::vec3 center, float radius, float r, float g, float b, float a = 1.0f) {
+inline void drawDotScreen(IRMath::vec2 center, float radius, IRMath::vec4 color) {
+    if (auto *queue = queueOrNull())
+        drawDotScreen(*queue, center, radius, color);
+}
+
+inline void drawDiamond3D(
+    IRComponents::C_DebugDrawQueue &queue,
+    IRMath::vec3 center,
+    float radius,
+    float r,
+    float g,
+    float b,
+    float a = 1.0f
+) {
     const IRMath::vec3 xPos = center + IRMath::vec3(radius, 0.0f, 0.0f);
     const IRMath::vec3 yPos = center + IRMath::vec3(0.0f, radius, 0.0f);
     const IRMath::vec3 xNeg = center + IRMath::vec3(-radius, 0.0f, 0.0f);
     const IRMath::vec3 yNeg = center + IRMath::vec3(0.0f, -radius, 0.0f);
 
-    drawTriangle3D(xPos, yPos, xNeg, r, g, b, a);
-    drawTriangle3D(xPos, xNeg, yNeg, r, g, b, a);
+    drawTriangle3D(queue, xPos, yPos, xNeg, r, g, b, a);
+    drawTriangle3D(queue, xPos, xNeg, yNeg, r, g, b, a);
+}
+
+inline void
+drawDiamond3D(IRMath::vec3 center, float radius, float r, float g, float b, float a = 1.0f) {
+    if (auto *queue = queueOrNull())
+        drawDiamond3D(*queue, center, radius, r, g, b, a);
+}
+
+inline void drawPath3D(
+    IRComponents::C_DebugDrawQueue &queue,
+    const std::vector<IRMath::vec3> &points,
+    float r,
+    float g,
+    float b,
+    float a = 1.0f
+) {
+    for (size_t i = 0; i + 1 < points.size(); i++) {
+        drawLine3D(queue, points[i], points[i + 1], r, g, b, a);
+    }
 }
 
 inline void
 drawPath3D(const std::vector<IRMath::vec3> &points, float r, float g, float b, float a = 1.0f) {
-    for (size_t i = 0; i + 1 < points.size(); i++) {
-        drawLine3D(points[i], points[i + 1], r, g, b, a);
-    }
+    if (auto *queue = queueOrNull())
+        drawPath3D(*queue, points, r, g, b, a);
 }
 
 inline void clear() {
-    getLines().clear();
-    getCircles().clear();
-    getTriangles().clear();
-    getScreenLines().clear();
-    getScreenTriangles().clear();
+    if (auto *queue = queueOrNull())
+        queue->clear();
 }
 
 /// The window point @p worldPos projects to: @ref IRRender::worldPos3DToMouseScreenPx,
