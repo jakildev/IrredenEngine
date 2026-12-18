@@ -799,19 +799,13 @@ inline bool decodeImageTexels(
     return true;
 }
 
-inline void loadImageTexels(
-    IRComponents::C_WidgetImage &image, IRMath::ivec2 size, ImageDecoder decoder
-) {
+inline void
+loadImageTexels(IRComponents::C_WidgetImage &image, IRMath::ivec2 size, ImageDecoder decoder) {
     const WidgetTheme &theme = defaultTheme();
     image.texelSize_ = IRMath::max(size, IRMath::ivec2(0));
     image.error_.clear();
-    image.loaded_ = decoder(
-        image.path_,
-        image.texelSize_,
-        theme.backgroundIdle_,
-        image.texels_,
-        image.error_
-    );
+    image.loaded_ =
+        decoder(image.path_, image.texelSize_, theme.backgroundIdle_, image.texels_, image.error_);
     if (image.loaded_) {
         return;
     }
@@ -857,7 +851,9 @@ inline void setImagePath(
     auto &image = IREntity::getComponent<IRComponents::C_WidgetImage>(widget);
     image.path_ = std::move(path);
     detail::loadImageTexels(
-        image, IREntity::getComponent<IRComponents::C_Widget>(widget).size_, decoder
+        image,
+        IREntity::getComponent<IRComponents::C_Widget>(widget).size_,
+        decoder
     );
 }
 
@@ -868,7 +864,9 @@ inline void setImageSize(
 ) {
     IREntity::getComponent<IRComponents::C_Widget>(widget).size_ = size;
     detail::loadImageTexels(
-        IREntity::getComponent<IRComponents::C_WidgetImage>(widget), size, decoder
+        IREntity::getComponent<IRComponents::C_WidgetImage>(widget),
+        size,
+        decoder
     );
 }
 

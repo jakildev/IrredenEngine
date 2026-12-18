@@ -413,8 +413,9 @@ inline void bindWidgets(
     // The grant set is a LuaScript member that outlives these closures.
     const PathGrants *grants = &script.pathGrants();
     gui["makeImage"] =
-        [canonicalImageBase, grants, decoder](int x, int y, int w, int h, const std::string &path)
-        -> lua_Integer {
+        [canonicalImageBase,
+         grants,
+         decoder](int x, int y, int w, int h, const std::string &path) -> lua_Integer {
         if (w <= 0 || h <= 0) {
             throw sol::error{"IRGui.makeImage: w and h must be positive"};
         }
@@ -425,7 +426,9 @@ inline void bindWidgets(
             decoder
         ));
     };
-    gui["setImagePath"] = [canonicalImageBase, grants, decoder](lua_Integer id, const std::string &path) {
+    gui["setImagePath"] = [canonicalImageBase,
+                           grants,
+                           decoder](lua_Integer id, const std::string &path) {
         requireWidget<IRComponents::C_WidgetImage>(id, "IRGui.setImagePath", "makeImage widget");
         IRPrefab::Widget::setImagePath(
             static_cast<IREntity::EntityId>(id),
