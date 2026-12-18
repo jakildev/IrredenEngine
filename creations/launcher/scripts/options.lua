@@ -79,6 +79,7 @@ local function buildMenu(opt, suggestions, presets)
     add("", switch and "Off" or hint.default or "Default")
     if opt.choices then
         for _, v in ipairs(opt.choices) do add(v, v) end
+        if not opt.selected then add(opt.value, "Invalid - " .. opt.value) end
     else
         if switch then
             add("auto", opt.bare and ("Default (" .. display(tostring(opt.bare)) .. ")") or "Default")
@@ -112,7 +113,96 @@ function M.select(opt, index)
     return custom ~= wasCustom
 end
 
-function M.new(source, args, suggestions, presets)
+local minimum = {["--worker-threads"]=-1, ["--base-subdivisions"]=1, ["--exit-after-frames"]=0}
+
+-- Empty standard fields inherit the target default. Selecting Custom is
+-- an explicit request for a value, even while the text is incomplete.
+function M.validate(opt)
+    local v, kind = opt.value, opt.kind
+    if kind == "flag" then return end
+    local custom = opt.customIndex and opt.selected == opt.customIndex
+    if v == "" then
+        if custom and kind == "optionalInt" then return "Enter a positive whole number" end
+        if custom then return "Enter a value or choose a preset" end
+        return
+    end
+    if v:find("%c") or v:match("^%-%-") then return "Enter a value without flags or control characters" end
+    if opt.choices then
+        for _, choice in ipairs(opt.choices) do
+            if v == choice then return end
+        end
+        return "Choose a listed value"
+    end
+    if kind == "optionalInt" and v == "auto" and not custom then return end
+    if kind == "integer" or kind == "optionalInt" then
+        if not IRLauncher.isInteger(v) then
+            if v:match("^%-?%d+$") then return "Outside the 32-bit integer range" end
+            if kind == "optionalInt" then return "Enter a positive whole number" end
+            return "Enter a whole number, such as 3"
+        end
+        local min = kind == "optionalInt" and 1 or minimum[opt.name]
+        if min and tonumber(v) < min then return "Enter a whole number of at least " .. min end
+    elseif kind == "number" then
+        if not IRLauncher.isFloat(v) then return "Enter a finite number, such as 1.5" end
+    elseif kind == "numbers" then
+        local count = 0
+        if v:match("^%s*,") or v:match(",%s*,") or v:match(",%s*$") then return "Fill in each number" end
+        for token in v:gmatch("[^%s,]+") do
+            count = count+1
+            if not IRLauncher.isFloat(token) then return "Value " .. count .. " must be a finite number" end
+        end
+        if opt.count and count ~= opt.count then return "Enter exactly " .. opt.count .. " numbers" end
+        if count == 0 then return "Enter numbers separated by spaces or commas" end
+    end
+end
+
+function M.problem(model)
+    for _, group in ipairs({model.target, model.global}) do
+        for i, opt in ipairs(group) do
+            local reason = M.validate(opt)
+            if reason then return opt.name .. "   " .. reason, group == model.global, i end
+        end
+    end
+end
+
+-- IRSave lists are flat. Match overrides by declaration, never replay a
+-- saved command line or apply a draft to a flag that changed type.
+function M.save(model)
+    if not model.store then return end
+    local entries = {}
+    for _, group in ipairs({model.target, model.global}) do
+        for _, opt in ipairs(group) do
+            local custom = opt.customIndex ~= nil and opt.selected == opt.customIndex
+            if opt.value ~= opt.original or custom or opt.custom then
+                local i = #entries
+                entries[i+1], entries[i+2], entries[i+3] = opt.name, opt.kind, opt.value
+                entries[i+4], entries[i+5] = custom, opt.custom or ""
+            end
+        end
+    end
+    if #entries > 0 then
+        IRSave.set(model.store, model.key, entries)
+    else
+        IRSave.remove(model.store, model.key)
+    end
+    return IRSave.save(model.store)
+end
+
+local function restore(model)
+    if not model.store then return end
+    local entries = IRSave.get(model.store, model.key)
+    if type(entries) ~= "table" then return end
+    for i = 1, #entries-4, 5 do
+        local opt, kind, value = model.byName[entries[i]], entries[i+1], entries[i+2]
+        if opt and kind == opt.kind and type(value) == type(opt.original) then
+            opt.value = value
+            opt.restoreCustom = entries[i+3] == true
+            if type(entries[i+4]) == "string" and entries[i+4] ~= "" then opt.custom = entries[i+4] end
+        end
+    end
+end
+
+function M.new(source, args, suggestions, presets, store, key)
     local model = { args = args, target = {}, global = {}, byName = {} }
     local function insert(group, spec)
         if model.byName[spec.name] then return end
@@ -156,14 +246,19 @@ function M.new(source, args, suggestions, presets)
             end
         end
     end
+    model.store, model.key = store, key
+    for _, opt in pairs(model.byName) do opt.original = opt.value end
+    restore(model)
     for _, opt in pairs(model.byName) do
-        opt.original = opt.value
         buildMenu(opt, suggestions or {}, presets or {})
+        if opt.restoreCustom and opt.customIndex then opt.selected = opt.customIndex end
     end
     return model
 end
 
 function M.argv(model, window)
+    local problem = M.problem(model)
+    if problem then return nil, problem end
     local skip, args = {}, {}
     local function append(value) args[#args+1] = value end
     local function emit(opt)
@@ -172,19 +267,8 @@ function M.argv(model, window)
         append(opt.name)
         if opt.kind == "flag" or (opt.kind == "optionalInt" and v == "auto") then return end
         if opt.kind == "numbers" then
-            local n = 0
-            for token in v:gmatch("[^%s,]+") do
-                if not tonumber(token) then return "Expected numbers for " .. opt.name end
-                n = n+1
-                append(token)
-            end
-            if n == 0 or (opt.count and n ~= opt.count) then return "Check value count for " .. opt.name end
+            for token in v:gmatch("[^%s,]+") do append(token) end
         else
-            if (opt.kind == "integer" or opt.kind == "optionalInt") and not v:match("^%-?%d+$") then
-                return "Expected integer for " .. opt.name
-            end
-            if opt.kind == "number" and not tonumber(v) then return "Expected number for " .. opt.name end
-            if v:match("^%-%-") or v:find("%c") then return "Invalid value for " .. opt.name end
             append(v)
         end
     end
@@ -199,8 +283,7 @@ function M.argv(model, window)
     for _, group in ipairs({model.target, model.global}) do
         for _, opt in ipairs(group) do
             if opt.value ~= opt.original then
-                local err = emit(opt)
-                if err then return nil, err end
+                emit(opt)
             end
         end
     end

@@ -151,13 +151,19 @@ GLFWmonitor *getPreferredMonitor(
 
 // TODO: implement multiple sub-windows if necessary
 IRGLFWWindow::IRGLFWWindow(
-    ivec2 windowSize, bool fullscreen, int monitorIndex, std::string monitorName, WindowMode mode
+    ivec2 windowSize,
+    bool fullscreen,
+    int monitorIndex,
+    std::string monitorName,
+    WindowMode mode,
+    bool showOnFirstPresent
 )
     : m_initWindowSize{windowSize}
     , m_isFullscreen{fullscreen}
     , m_monitorIndex{monitorIndex}
     , m_monitorName{std::move(monitorName)}
     , m_windowMode{mode}
+    , m_showOnFirstPresent{showOnFirstPresent && mode == WindowMode::NORMAL && !fullscreen && IRPlatform::kIsOpenGL}
     , m_offscreenExtentPoints{windowSize} {
     setCallbackError(irglfwCallback_error);
 
@@ -182,6 +188,9 @@ IRGLFWWindow::IRGLFWWindow(
         glfwWindowHint(hint, value);
     }
     applyWindowModeHints(m_windowMode);
+    if (m_showOnFirstPresent) {
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    }
 
     int numMonitors;
     GLFWmonitor **monitors = glfwGetMonitors(&numMonitors);
@@ -335,6 +344,12 @@ void IRGLFWWindow::swapBuffers() {
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_RENDER);
     if constexpr (IRPlatform::kIsOpenGL) {
         glfwSwapBuffers(m_window);
+        if (m_showOnFirstPresent) {
+            // Desktop placement and the first painted buffer must both be
+            // ready before Windows exposes the client area.
+            m_showOnFirstPresent = false;
+            glfwShowWindow(m_window);
+        }
     }
 }
 

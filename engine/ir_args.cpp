@@ -135,6 +135,16 @@ bool splitInlineValue(const char *token, std::string &name, std::string &value) 
 
 } // namespace
 
+bool isIntegerToken(const std::string &token) {
+    int value;
+    return token.find('\0') == std::string::npos && parseIntStrict(token.c_str(), value);
+}
+
+bool isFloatToken(const std::string &token) {
+    float value;
+    return token.find('\0') == std::string::npos && parseFloatStrict(token.c_str(), value);
+}
+
 Parser::Parser(const char *programDescription, Common common)
     : m_description(programDescription != nullptr ? programDescription : "") {
     // Built-in help — owned by the parser, free for every target.

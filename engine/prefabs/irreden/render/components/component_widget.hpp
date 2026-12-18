@@ -75,6 +75,9 @@ struct C_Widget {
     bool coversBelow_ = false;
     int zOrder_ = 0; // higher = drawn on top; wins hover when widgets overlap
 
+    // Transient UI state: not saved; the owning script reapplies it.
+    IRMath::Color borderOverride_{0, 0, 0, 0};
+
     C_Widget() = default;
     C_Widget(WidgetKind kind, IRMath::ivec2 size, int zOrder = 0)
         : kind_{kind}

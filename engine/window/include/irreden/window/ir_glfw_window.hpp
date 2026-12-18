@@ -123,7 +123,8 @@ class IRGLFWWindow {
         bool fullscreen,
         int monitorIndex,
         std::string monitorName,
-        WindowMode mode = WindowMode::NORMAL
+        WindowMode mode = WindowMode::NORMAL,
+        bool showOnFirstPresent = false
     );
     ~IRGLFWWindow();
 
@@ -244,6 +245,7 @@ class IRGLFWWindow {
     int m_monitorIndex;
     std::string m_monitorName;
     WindowMode m_windowMode;
+    bool m_showOnFirstPresent;
     // OFFSCREEN only: the surface extent in window points and the measured
     // framebuffer scale that turns it into the screen target's pixel size.
     ivec2 m_offscreenExtentPoints;

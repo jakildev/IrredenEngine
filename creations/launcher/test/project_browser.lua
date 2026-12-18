@@ -17,7 +17,10 @@ local text = {
     [dir .. "/two/main.cpp"] = 'args.flag("--other", "Other")',
     [dir .. "/launcher.assets"] = "# selected links\nassets/yes.vxs\n../outside.png\n",
 }
+-- The details_build GUI session covers the real IRArgs numeric converters.
 IRLauncher = {
+    isInteger = function(v) return v:match("^%-?%d+$") and math.abs(tonumber(v)) < 2147483648 end,
+    isFloat = function(v) return tonumber(v) ~= nil end,
     OptionType = {FLAG=0, INT=1, FLOAT=2, STRING=3, OPTIONAL_INT=4, FLOAT_LIST=5, ENUM=6},
     engineOptions = {
         {name="--window-mode", type=6, choices={"normal", "background", "hidden"}},
@@ -108,4 +111,63 @@ assert(args() == "--config-preset=outside.lua|--auto-screenshot=40|--window-mode
 Options.select(cfg, 1)
 Options.select(model.byName["--auto-screenshot"], 2)
 assert(args() == "--auto-screenshot|--window-mode|normal")
-print("PASS project ownership, scoped menus, option overrides and typed argv")
+local store = {}
+IRSave = {
+    get = function(_, key) return store[key] end,
+    set = function(_, key, value) store[key] = value end,
+    remove = function(_, key) store[key] = nil end,
+    save = function() return true end,
+}
+local typed = source .. [[
+    args.integer("--count", "Count", 0);
+    args.number("--scale", "Scale", 1);
+]]
+local function saved(key)
+    return Options.new(typed, {"--wire"}, {}, {}, "test", key)
+end
+model = saved("first")
+m = model.byName
+m["--count"].value = "1.2"
+assert(Options.problem(model):find("whole number") and not Options.argv(model, "normal"))
+m["--count"].value = "-3"
+m["--scale"].value = "2x"
+assert(Options.problem(model):find("finite number"))
+m["--scale"].value = "1e-2"
+for _, value in ipairs({"1,", ",1", "1, ,2", "1 2 3", "1 x"}) do
+    m["--point"].value = value
+    assert(Options.problem(model))
+end
+m["--point"].value = "-2, 1.5"
+m["--mode"].value = "stale"
+assert(Options.problem(model):find("listed"))
+m["--title"].value, m["--wire"].value = "Draft with spaces", false
+Options.select(m["--window-mode"], 3)
+shot = m["--auto-screenshot"]
+Options.select(shot, shot.customIndex)
+for _, bad in ipairs({"", "0", "-5", "auto", "oops"}) do
+    shot.value = bad
+    assert(Options.validate(shot))
+end
+assert(Options.save(model))
+assert(saved("second").byName["--wire"].value)
+model = saved("first")
+m = model.byName
+assert(not m["--wire"].value and m["--title"].value == "Draft with spaces")
+assert(m["--window-mode"].value == "background")
+assert(m["--mode"].items[m["--mode"].selected]:find("Invalid"))
+Options.select(m["--mode"], 2)
+local reason, global = Options.problem(model)
+assert(global and reason:find("whole number") and not Options.argv(model, "normal"))
+shot = m["--auto-screenshot"]
+assert(shot.selected == shot.customIndex and shot.value == "oops")
+shot.value = "10"
+assert(Options.save(model))
+model = saved("first")
+shot = model.byName["--auto-screenshot"]
+assert(shot.selected == shot.customIndex and args():find("--auto-screenshot|10", 1, true))
+assert(args():find("--point|-2|1.5", 1, true))
+local stale = Options.new(source, {"--mode=removed"})
+assert(not Options.argv(stale, "normal"))
+local changed = Options.new('args.flag("--title","")', {}, {}, {}, "test", "first")
+assert(changed.byName["--title"].value == false)
+print("PASS project ownership, menus, validation, saved drafts and typed argv")

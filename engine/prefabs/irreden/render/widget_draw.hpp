@@ -166,6 +166,8 @@ inline IRMath::Color stateBorder(
 ) {
     if (widget.disabled_)
         return theme.borderDisabled_;
+    if (widget.borderOverride_.alpha_ != 0)
+        return widget.borderOverride_;
     if (state.pressed_)
         return theme.borderPressed_;
     if (state.hovered_)

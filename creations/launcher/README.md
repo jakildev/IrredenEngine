@@ -12,8 +12,20 @@ respectively. VS Code is preferred when installed. Settings can override it.
 presets. **Engine options** come from the common IRArgs parser built into
 the launcher. If the target overrides an engine flag, its own declaration
 wins. Hover over a row for the flag and its help. Search by label or flag
-name. Edits stay with the target and preset for this session. Reset restores
-the preset.
+name. On Windows the desktop window appears at its restored size with a
+painted frame. The launcher scans for projects in the background.
+
+Teal borders mark entered values that pass validation. A red border and
+the explanation above Run identify an invalid entry. Run and Build + Run
+reveal the first error even on a different tab or outside a filter. Build
+alone still works. Integer and float inputs use the engine parser. Fixed
+choices must match the current declaration. Custom paths are free text.
+
+The interactive launcher remembers the last target, preset and edits,
+including unfinished drafts. Overrides are stored locally in
+`save_files/launcher_options.irkv` by root, creation, target and preset name.
+Reset clears this preset's edits on both tabs. Scripted captures use
+the original presets without touching these drafts.
 
 - Config preset lists the target's Lua config overlays from `configs/`,
   preset folders under `scripts/` and declared launch presets. Choose Custom
