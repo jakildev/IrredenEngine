@@ -96,10 +96,10 @@
 
 #include <algorithm>
 #include <chrono>
-#include <future>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <list>
 #include <optional>
 #include <span>

@@ -130,7 +130,7 @@ function app.refreshDetails()
 end
 
 function app.rescan()
-    app.loading = false
+    if app.loading then return end
     local ok, result
     if app.fixtureCatalog then
         ok, result = pcall(IRCatalog.scan, { root = CATALOG_ROOT, buildDir = "build" })
