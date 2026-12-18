@@ -15,6 +15,8 @@
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_rect.hpp>
+#include <irreden/render/widget_draw.hpp>
+#include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 
 #include <array>
@@ -104,10 +106,12 @@ inline constexpr IRMath::Color kPerfHudGraphBackground{14, 16, 22, 255};
 // `dispatchGuiText` reuses) and BEFORE `TRIXEL_TO_FRAMEBUFFER`.
 // `IRPrefab::PerfHud::systems()` is the splice.
 template <> struct System<PERF_HUD> {
-    // Resolved once per VISIBLE frame in endTick, so a canvas swap is picked
-    // up; null until the HUD is first shown.
+    // Re-resolved in beginTick so live theme changes are reflected without a
+    // singleton wrapper lookup inside endTick; null until the HUD is shown.
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec textSpec_ = kPerfHudTextSpec;
+    IRComponents::C_ScreenTextQueue *screenQueue_ = nullptr;
 
     bool visible_ = false;
     IRComponents::PerfHudCorner corner_ = IRComponents::PerfHudCorner::BOTTOM_RIGHT;
@@ -142,6 +146,7 @@ template <> struct System<PERF_HUD> {
     // the after-the-fact evidence that the HUD drew rather than merely
     // believed itself visible (`IRPrefab::PerfHud::lastGlyphCommandCount()`).
     int lastGlyphCommandCount_ = 0;
+    int lastNativeInstanceCount_ = 0;
 
     IRRender::RectFillScratch scratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
@@ -149,6 +154,9 @@ template <> struct System<PERF_HUD> {
 
     void beginTick() {
         visible_ = false;
+        theme_ = IRPrefab::Widget::defaultTheme();
+        textSpec_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        screenQueue_ = &IRPrefab::Text::screenQueue();
     }
 
     void tick(const IRComponents::C_PerfHudState &state) {
@@ -159,6 +167,7 @@ template <> struct System<PERF_HUD> {
     void endTick() {
         recordFrame(static_cast<float>(IRTime::deltaTime(IRTime::Events::RENDER) * 1000.0));
         lastGlyphCommandCount_ = 0;
+        lastNativeInstanceCount_ = 0;
         if (!visible_) {
             fpsEma_ = 0.0;
             frameMsEma_ = 0.0;
@@ -171,7 +180,6 @@ template <> struct System<PERF_HUD> {
             return;
         }
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
 
         updateSmoothedValues();
         if (frameCounter_ % kPerfHudRefreshFrames == 0 || text_.empty()) {
@@ -185,9 +193,12 @@ template <> struct System<PERF_HUD> {
         const IRMath::ivec2 origin =
             IRRender::parityAlignedPosition(contentOrigin(), canvas_->size_);
         paintPanel(origin);
-        paintGraph(origin + IRMath::ivec2(0, textAreaHeight() + kPerfHudGraphGap));
+        paintGraph(origin + IRMath::ivec2(0, textAreaHeightResolved() + kPerfHudGraphGap));
+        const std::size_t firstNativeInstance = screenQueue_->instances_.size();
         queueText(origin);
-        lastGlyphCommandCount_ = static_cast<int>(textCmds_.size());
+        lastNativeInstanceCount_ =
+            static_cast<int>(screenQueue_->instances_.size() - firstNativeInstance);
+        lastGlyphCommandCount_ = static_cast<int>(textCmds_.size()) + lastNativeInstanceCount_;
         IRPrefab::GuiText::dispatchGuiText(textCmds_);
     }
 
@@ -211,6 +222,22 @@ template <> struct System<PERF_HUD> {
         return IRMath::ivec2(
             kPerfHudGraphWidth,
             textAreaHeight() + kPerfHudGraphGap + kPerfHudGraphHeight
+        );
+    }
+
+    int textAreaHeightResolved() const {
+        return IRPrefab::Text::blockHeight(kPerfHudTextLines, textSpec_);
+    }
+
+    IRMath::ivec2 contentSizeResolved() const {
+        const int textWidth = IRPrefab::Text::measure(
+                                  std::string(static_cast<std::size_t>(kPerfHudLineChars), '0'),
+                                  textSpec_
+        )
+                                  .size_.x;
+        return IRMath::ivec2(
+            IRMath::max(kPerfHudGraphWidth, textWidth),
+            textAreaHeightResolved() + kPerfHudGraphGap + kPerfHudGraphHeight
         );
     }
 
@@ -342,7 +369,7 @@ template <> struct System<PERF_HUD> {
 
     IRMath::ivec2 contentOrigin() const {
         using IRComponents::PerfHudCorner;
-        const IRMath::ivec2 size = contentSize();
+        const IRMath::ivec2 size = contentSizeResolved();
         const IRMath::ivec2 canvas = canvas_->size_;
         const bool right =
             corner_ == PerfHudCorner::TOP_RIGHT || corner_ == PerfHudCorner::BOTTOM_RIGHT;
@@ -356,7 +383,7 @@ template <> struct System<PERF_HUD> {
 
     void paintPanel(IRMath::ivec2 origin) {
         panelPos_ = origin - kPerfHudBgPadding;
-        panelSize_ = contentSize() + 2 * kPerfHudBgPadding;
+        panelSize_ = contentSizeResolved() + 2 * kPerfHudBgPadding;
         IRRender::fillRect(
             *canvas_,
             panelPos_,
@@ -400,16 +427,16 @@ template <> struct System<PERF_HUD> {
         int count,
         IRMath::Color color
     ) {
-        IRPrefab::GuiText::queueGuiText(
+        IRPrefab::WidgetText::queue(
             textCmds_,
-            line.substr(first, count),
-            origin + IRMath::ivec2(
-                         IRPrefab::Text::caretOffset(line, first, kPerfHudTextSpec),
-                         row * IRPrefab::Text::lineHeight(kPerfHudTextSpec)
-                     ),
+            {.text_ = line.substr(first, count),
+             .pos_ = origin + IRMath::ivec2(
+                                  IRPrefab::Text::caretOffset(line, first, textSpec_),
+                                  row * IRPrefab::Text::lineHeight(textSpec_)
+                              ),
+             .spec_ = &textSpec_},
             canvas_->size_,
-            color,
-            kPerfHudFontSize
+            color
         );
     }
 

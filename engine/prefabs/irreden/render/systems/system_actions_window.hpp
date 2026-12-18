@@ -51,6 +51,7 @@ template <> struct System<ACTIONS_WINDOW> {
     bool captureAdds_ = false;
     IRCommand::KeyChord pendingChord_{};
     IRPrefab::ActionsWindow::Layout layout_{};
+    IRPrefab::Text::TextSpec themeText_{};
 
     std::string query_;
     std::uint32_t listedGeneration_ = ~std::uint32_t{0};
@@ -70,6 +71,7 @@ template <> struct System<ACTIONS_WINDOW> {
 
     void beginTick() {
         open_ = false;
+        themeText_ = IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
     }
 
     void tick(const IRComponents::C_ActionsWindowState &state) {
@@ -241,12 +243,13 @@ template <> struct System<ACTIONS_WINDOW> {
         }
     }
 
-    static std::string fitText(std::string text, int width) {
-        if (IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x <= width) {
+    std::string fitText(std::string text, int width) const {
+        const IRPrefab::Text::TextSpec &spec =
+            IRPrefab::Widget::detail::widgetTextSpec(themeText_, IRRender::TextSize::SMALL);
+        if (IRPrefab::Text::measure(text, spec).size_.x <= width) {
             return text;
         }
-        while (!text.empty() &&
-               IRPrefab::Text::measure(text + "..", {IRRender::TextSize::SMALL}).size_.x > width) {
+        while (!text.empty() && IRPrefab::Text::measure(text + "..", spec).size_.x > width) {
             text.pop_back();
         }
         return text + "..";

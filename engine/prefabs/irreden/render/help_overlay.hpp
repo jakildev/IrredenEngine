@@ -111,6 +111,13 @@ inline int lastGlyphCommandCount() {
     return system == nullptr ? 0 : system->lastGlyphCommandCount_;
 }
 
+// Native glyph instances queued on the most recent frame; 0 for a lattice
+// theme or while hidden.
+inline int lastNativeInstanceCount() {
+    const auto *system = systemOrNull();
+    return system == nullptr ? 0 : system->lastNativeInstanceCount_;
+}
+
 using GuiRect = IRPrefab::GuiRect;
 
 // Line of `builtText()` holding the first command row: the header and the
@@ -150,11 +157,13 @@ inline GuiRect textLineRect(int line) {
     if (lineEnd == std::string::npos || lineEnd == lineStart) {
         return {};
     }
-    const IRPrefab::Text::TextSpec &spec = IRSystem::kHelpOverlayTextSpec;
-    const IRMath::ivec2 textOrigin = IRRender::parityAlignedPosition(
-        IRSystem::kHelpOverlayPadding + IRMath::ivec2(second ? system->secondColumnOffset_ : 0, 0),
-        system->canvas_->size_
-    );
+    const IRPrefab::Text::TextSpec &spec = system->textSpec_;
+    const IRMath::ivec2 requestedOrigin =
+        IRSystem::kHelpOverlayPadding + IRMath::ivec2(second ? system->secondColumnOffset_ : 0, 0);
+    const IRMath::ivec2 textOrigin =
+        IRPrefab::Text::isNative(spec)
+            ? requestedOrigin
+            : IRRender::parityAlignedPosition(requestedOrigin, system->canvas_->size_);
     return GuiRect{
         textOrigin + IRMath::ivec2(0, line * IRPrefab::Text::lineHeight(spec)),
         IRPrefab::Text::measure(std::string_view(text).substr(lineStart, lineEnd - lineStart), spec)

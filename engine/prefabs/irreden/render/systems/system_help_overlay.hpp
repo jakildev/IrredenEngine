@@ -14,6 +14,8 @@
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/trixel_rect.hpp>
+#include <irreden/render/widget_draw.hpp>
+#include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 
 #include <cstdint>
@@ -63,11 +65,12 @@ inline constexpr IRPrefab::Text::TextSpec kHelpOverlayTextSpec{
 // `TRIXEL_TO_FRAMEBUFFER`. `IRPrefab::HelpOverlay::systems()` splices the
 // pair in the right order for creations that don't already have text.
 template <> struct System<HELP_OVERLAY> {
-    // Resolved once per VISIBLE frame in endTick (see the beginTick note).
-    // Re-resolved rather than cached across frames so a canvas swap is picked
-    // up; null until the overlay is first opened.
+    // Re-resolved in beginTick so live theme changes are reflected without a
+    // singleton wrapper lookup inside endTick; null until the overlay opens.
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
     IRPrefab::Widget::WidgetTheme theme_;
+    IRPrefab::Text::TextSpec textSpec_ = kHelpOverlayTextSpec;
+    IRComponents::C_ScreenTextQueue *screenQueue_ = nullptr;
 
     // Text is rebuilt only when one of its two inputs changed: the command
     // registry grew — without that signal, a command registered after the
@@ -96,17 +99,16 @@ template <> struct System<HELP_OVERLAY> {
     // headless GUI test (`IRPrefab::HelpOverlay::lastGlyphCommandCount()`);
     // one integer store per visible frame.
     int lastGlyphCommandCount_ = 0;
+    int lastNativeInstanceCount_ = 0;
 
     IRRender::RectFillScratch bgScratch_;
     std::vector<IRRender::GlyphDrawCommand> textCmds_;
 
-    // Hidden-frame cost is this one store, the one-row tick below, and a
-    // single branch in endTick. The GUI-canvas lookup and the theme copy
-    // deliberately do NOT live here: they would run every frame regardless of
-    // visibility, which is what "zero-cost while hidden" rules out. They are
-    // resolved in endTick, past the gate, still exactly once per visible frame.
     void beginTick() {
         visible_ = false;
+        theme_ = IRPrefab::Widget::defaultTheme();
+        textSpec_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
+        screenQueue_ = &IRPrefab::Text::screenQueue();
     }
 
     void tick(const IRComponents::C_HelpOverlayState &state) {
@@ -115,6 +117,7 @@ template <> struct System<HELP_OVERLAY> {
 
     void endTick() {
         lastGlyphCommandCount_ = 0;
+        lastNativeInstanceCount_ = 0;
         if (!visible_) {
             return;
         }
@@ -124,13 +127,17 @@ template <> struct System<HELP_OVERLAY> {
             return;
         }
         canvas_ = &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
-        theme_ = IRPrefab::Widget::defaultTheme();
 
         const std::uint32_t generation = IRCommand::getCommandManager().getRegistrationGeneration();
-        if (generation != cachedGeneration_ || canvas_->size_ != cachedCanvasSize_) {
+        const int textAdvance = IRPrefab::Text::advance(textSpec_);
+        const int textLineHeight = IRPrefab::Text::lineHeight(textSpec_);
+        if (generation != cachedGeneration_ || canvas_->size_ != cachedCanvasSize_ ||
+            textAdvance != cachedTextAdvance_ || textLineHeight != cachedTextLineHeight_) {
             buildText();
             cachedGeneration_ = generation;
             cachedCanvasSize_ = canvas_->size_;
+            cachedTextAdvance_ = textAdvance;
+            cachedTextLineHeight_ = textLineHeight;
         }
         if (layout_.text_.empty()) {
             return;
@@ -141,24 +148,25 @@ template <> struct System<HELP_OVERLAY> {
         // `layout_` is already wrapped to the canvas, so the batch's own
         // wrapWidth stays at its default 0: wrapping twice would re-break
         // lines that sit exactly at the budget.
-        IRPrefab::GuiText::queueGuiText(
+        const std::size_t firstNativeInstance = screenQueue_->instances_.size();
+        IRPrefab::WidgetText::queue(
             textCmds_,
-            layout_.text_,
-            kHelpOverlayPadding,
+            {.text_ = layout_.text_, .pos_ = kHelpOverlayPadding, .spec_ = &textSpec_},
             canvas_->size_,
-            theme_.textIdle_,
-            kHelpOverlayFontSize
+            theme_.textIdle_
         );
         if (!secondColumn_.text_.empty())
-            IRPrefab::GuiText::queueGuiText(
+            IRPrefab::WidgetText::queue(
                 textCmds_,
-                secondColumn_.text_,
-                kHelpOverlayPadding + IRMath::ivec2(secondColumnOffset_, 0),
+                {.text_ = secondColumn_.text_,
+                 .pos_ = kHelpOverlayPadding + IRMath::ivec2(secondColumnOffset_, 0),
+                 .spec_ = &textSpec_},
                 canvas_->size_,
-                theme_.textIdle_,
-                kHelpOverlayFontSize
+                theme_.textIdle_
             );
-        lastGlyphCommandCount_ = static_cast<int>(textCmds_.size());
+        lastNativeInstanceCount_ =
+            static_cast<int>(screenQueue_->instances_.size() - firstNativeInstance);
+        lastGlyphCommandCount_ = static_cast<int>(textCmds_.size()) + lastNativeInstanceCount_;
         IRPrefab::GuiText::dispatchGuiText(textCmds_);
     }
 
@@ -177,6 +185,9 @@ template <> struct System<HELP_OVERLAY> {
     }
 
   private:
+    int cachedTextAdvance_ = 0;
+    int cachedTextLineHeight_ = 0;
+
     void buildText() {
         const std::span rows{IRCommand::getCommandManager().getCommandRegistrations()};
         layout_.clear();
@@ -185,7 +196,7 @@ template <> struct System<HELP_OVERLAY> {
         if (rows.empty())
             return;
 
-        constexpr int charWidth = IRPrefab::Text::advance(kHelpOverlayTextSpec);
+        const int charWidth = IRPrefab::Text::advance(textSpec_);
         const int fullWidth =
             IRMath::max(1, (canvas_->size_.x - 2 * kHelpOverlayPadding.x) / charWidth);
         const auto writeColumn = [](IRPrefab::HelpOverlay::WrappedText &output,
@@ -212,8 +223,7 @@ template <> struct System<HELP_OVERLAY> {
             }
         };
         writeColumn(layout_, rows, fullWidth, true);
-        const int singleHeight =
-            IRPrefab::Text::blockHeight(layout_.lineCount_, kHelpOverlayTextSpec);
+        const int singleHeight = IRPrefab::Text::blockHeight(layout_.lineCount_, textSpec_);
         constexpr int gapChars = 3;
         const int columnWidth = (fullWidth - gapChars) / 2;
         if (singleHeight <= canvas_->size_.y - 2 * kHelpOverlayPadding.y || rows.size() < 2 ||
@@ -228,7 +238,7 @@ template <> struct System<HELP_OVERLAY> {
         writeColumn(secondColumn_, rows.subspan(split), columnWidth, false);
         const auto height = IRPrefab::Text::blockHeight(
             IRMath::max(layout_.lineCount_, secondColumn_.lineCount_),
-            kHelpOverlayTextSpec
+            textSpec_
         );
         if (height >= singleHeight) {
             writeColumn(layout_, rows, fullWidth, true);
@@ -241,14 +251,14 @@ template <> struct System<HELP_OVERLAY> {
     // Panel behind the text, sized from the character counts collected during
     // the build rather than a second measuring pass over the wrapped text.
     void paintBackground() {
-        constexpr int charWidth = IRPrefab::Text::advance(kHelpOverlayTextSpec);
+        const int charWidth = IRPrefab::Text::advance(textSpec_);
         const int textW = IRMath::max(
             layout_.maxLineChars_ * charWidth,
             secondColumnOffset_ + secondColumn_.maxLineChars_ * charWidth
         );
         const int textH = IRPrefab::Text::blockHeight(
             IRMath::max(layout_.lineCount_, secondColumn_.lineCount_),
-            kHelpOverlayTextSpec
+            textSpec_
         );
 
         panelPos_ = IRMath::ivec2{
