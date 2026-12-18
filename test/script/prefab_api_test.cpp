@@ -7,7 +7,7 @@
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/common/components/component_auto_spin.hpp>
 #include <irreden/common/components/component_auto_spin_lua.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_render.hpp>
@@ -21,7 +21,7 @@
 #include <irreden/voxel/components/component_bind_points.hpp>
 #include <irreden/voxel/components/component_joint_hierarchy.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 #include <voxel_editor/entity_scene.hpp>

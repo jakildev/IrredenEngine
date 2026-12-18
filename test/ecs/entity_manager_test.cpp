@@ -4,7 +4,7 @@
 
 #include <irreden/ir_entity.hpp>
 
-#include <irreden/common/components/component_persistent.hpp>
+#include <irreden/entity/components/component_persistent.hpp>
 #include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
 

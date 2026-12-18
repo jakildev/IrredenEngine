@@ -4,9 +4,9 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/render/active_canvas.hpp>

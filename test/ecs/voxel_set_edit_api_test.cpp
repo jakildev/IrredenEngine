@@ -3,7 +3,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 

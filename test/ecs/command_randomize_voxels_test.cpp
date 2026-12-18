@@ -6,7 +6,7 @@
 #include <irreden/math/random.hpp>
 
 #include <irreden/common/components/component_locked.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 

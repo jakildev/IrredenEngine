@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/components/component_modifiers_lua.hpp>

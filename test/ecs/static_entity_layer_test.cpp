@@ -3,9 +3,9 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/system/components/component_static.hpp>
 
 #include <vector>

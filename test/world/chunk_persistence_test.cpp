@@ -2,7 +2,7 @@
 
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/ir_constants.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/world/chunk_coord.hpp>
 #include <irreden/world/chunk_persistence.hpp>
 #include <irreden/world/chunk_residency.hpp>

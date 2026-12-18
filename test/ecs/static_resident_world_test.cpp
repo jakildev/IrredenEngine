@@ -5,11 +5,11 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/component_static_state.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/common/modifier.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/common/static_audit.hpp>

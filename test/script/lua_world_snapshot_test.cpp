@@ -12,8 +12,8 @@
 #include <irreden/utility/file_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/common/components/component_position_int_3d.hpp>
 #include <irreden/common/components/component_size_int_3d.hpp>
 #include <irreden/input/components/component_hitbox_2d.hpp>

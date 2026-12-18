@@ -2,7 +2,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 #include <irreden/render/canvas_draw.hpp>
 #include <irreden/render/components/component_framebuffer_image_queue.hpp>
 #include <irreden/render/image_data.hpp>

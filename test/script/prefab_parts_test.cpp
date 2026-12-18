@@ -6,8 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <irreden/asset/voxel_set_format.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>

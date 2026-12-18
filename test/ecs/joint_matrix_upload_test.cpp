@@ -9,7 +9,7 @@
 #include <irreden/ir_render.hpp>
 
 #include <irreden/asset/rig_format.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
 #include <irreden/voxel/components/component_joint.hpp>
 #include <irreden/voxel/components/component_skeleton.hpp>
