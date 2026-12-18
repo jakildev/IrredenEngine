@@ -852,7 +852,7 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
 
 | Table | Call | Owner |
 |---|---|---|
-| `IRCatalog` | `scan{ root, buildDir }` (each target carries `launchOptions`, D3 "Launch descriptor"), `assets{ root }` (relative to the bound tool root); `roots()` (discovery, D7-v2), `scanRoots{ roots }` (each root against its own build tree); installed only by `bindLuaCatalog(toolRoot)` | `engine/catalog` |
+| `IRCatalog` | `scan{ root, buildDir }`, `assets{ root }` (relative to the bound tool root); `roots()` (discovery, D7-v2), `scanRoots{ roots }` (each root against its own build tree); installed only by `bindLuaCatalog(toolRoot)` | `engine/catalog` |
 | `IREngine` | `spawnTool{ tool, target \| path [, editor] }` → handle (`poll`, `exit`, `kill`; `editor` is the optional editor name a `tool = "editor"` request launches; runs in the active root); `toolEditors()` → `{ name, found }` entries; `toolRoot()` (the base); `handOff{ argv }` → `r.verdict` (runs from `<active>/build` when a tool root is set, D5) | `engine/world` |
 | `IRGui` | `makeImage(x, y, w, h, path)`, `setImagePath(id, path)` (`path` relative to the image base bound by `bindWidgets`, D9); `isPressed(id)` | `engine/prefabs/irreden/render` |
 | `IRRender` | `viewportSubjectOversize(id)` | `engine/script` |
