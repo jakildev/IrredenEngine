@@ -48,11 +48,19 @@ enum class Scene {
     LOD_DENSE_SWAP,
     LOAD_PREFAB,
     PIVOT_VERIFY,
+    // One unlit cube whose vertical silhouette edges sit a whole number of iso
+    // cells from the view centre at the calibration camera. Its flat albedo and
+    // empty background make exact-colour silhouette metrics deterministic.
     ZOOM_CALIBRATION,
+    // The ZOOM_CALIBRATION cube under the --zoom-sweep shot table.
     ZOOM_SWEEP,
     PIVOT_FOCUS_DEMO,
+    // One voxel cube routed through the GPU voxel-position prepass with a fixed
+    // 45-degree rotation, proving that prepass applied modelToWorld.
     GPU_VOXEL_SMOKE,
+    // The default scene under the headless help-overlay GUI test.
     GUI_TEST,
+    // The default scene under fractional-zoom picking on the continuous policy.
     CONTINUOUS_ZOOM_GUI_TEST,
 };
 
@@ -83,27 +91,40 @@ struct LateCameraWriteState {
     bool relatched_ = false;
 };
 
+// What the crosshair ray of one frame meets first: a carved probe cell, and
+// where the ray enters it.
 struct PivotCrosshairHit {
+    // Per-axis sources key a fragment near the cell center.
     vec3 cellCenter_ = vec3(0.0f);
+    // The visible surface where the ray enters the cell; a cardinal target.
     vec3 entry_ = vec3(0.0f);
 };
 
+// What the rays through one pixel's footprint meet: the crosshair ray and its
+// eight one-game-pixel neighbours.
 struct PivotCrosshairFootprint {
     std::optional<PivotCrosshairHit> center_;
+    // Distinct centers of the first cell each footprint ray enters.
     std::vector<vec3> cellCenters_;
+    // The footprint disagrees with the center ray, so report but do not grade.
     bool grazes_ = false;
 };
 
+// Per-gesture oracle state carried between captures: the previous settled
+// frame and the target a gesture beginning there must acquire.
 struct PivotGestureOracle {
     bool hasPrevious_ = false;
+    // Camera yaw of the first frame, used as shot zero's comparison pose.
     float startYaw_ = 0.0f;
     float yaw_ = 0.0f;
     vec2 cameraIso_ = vec2(0.0f);
     vec3 derived_ = vec3(0.0f);
+    // Previous-frame source, classification, and bound for the acquisition.
     vec2 sourceIso_ = vec2(0.0f);
     PivotCrosshairFootprint sourceFootprint_;
     bool sourceCardinal_ = false;
     float sourceTolerance_ = 0.0f;
+    // Frames where the latch moved while camera pan and zoom held.
     int latchMoves_ = 0;
     bool hasFrame_ = false;
     vec3 frameFocus_ = vec3(0.0f);
@@ -111,6 +132,8 @@ struct PivotGestureOracle {
     vec2 frameZoom_ = vec2(0.0f);
 };
 
+// One runtime-aimed left click: MOVE establishes hover, then PRESS/RELEASE
+// carry the same position through the widget state machine.
 struct ClickTriple {
     IRVideo::GuiInputEvent events_[3]{
         {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
@@ -129,6 +152,7 @@ struct ClickTriple {
     void aimAt(IRMath::ivec2 screenPx);
 };
 
+// Cursor-to-pixel oracle tying GUI hit testing to the pixels actually drawn.
 struct HoverPixelOracle {
     IRVideo::GuiInputEvent awayEvents_[1]{
         {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(1)},
@@ -140,6 +164,8 @@ struct HoverPixelOracle {
     Color idle_{};
 };
 
+// Native widgets exist for the whole run but are shown only during their shots;
+// the dropdown strip covers coveredLabels_ and hiddenLabel_ tests visibility.
 struct NativeWidgetFixture {
     IREntity::EntityId dropdown_ = IREntity::kNullEntity;
     IREntity::EntityId coveredLabels_[2]{IREntity::kNullEntity, IREntity::kNullEntity};
@@ -147,6 +173,7 @@ struct NativeWidgetFixture {
     IREntity::EntityId textInput_ = IREntity::kNullEntity;
     ClickTriple openClick_;
     ClickTriple closeClick_;
+    // A click to focus the text input, then three typed keys.
     IRVideo::GuiInputEvent typeEvents_[9]{
         {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
         {1,
@@ -168,10 +195,14 @@ struct NativeWidgetFixture {
     };
     static constexpr std::size_t kTypedCharacters = 3;
     bool active_ = false;
+    // Screen-text instances with every fixture widget shown.
     std::size_t shownInstances_ = 0;
+    // Covered-label pixels in the label colour with the strip closed.
     int closedLabelInk_ = 0;
+    // Theme line height at text scale 1, in device pixels and texels.
     int lineHeightPxAtOne_ = 0;
     int lineHeightAtOne_ = 0;
+    // Text scale before the text-scale shots drove it.
     int textScaleBefore_ = 0;
 };
 
@@ -185,6 +216,8 @@ constexpr float kHoverParityAboveDiagonalZ = -0.625f;
 constexpr float kHoverParityBelowDiagonalZ = -0.375f;
 constexpr int kHoverParityStableFrames = 3;
 
+// One shot's voxel site, runtime-resolved aim, and entity assertion. MOVE at
+// offset 1 lets the frame hook aim under the shot's camera first.
 struct HoverParityShot {
     vec3 voxelWorld_;
     float worldZOffset_;
@@ -267,6 +300,8 @@ struct PresentedPickFixture {
 };
 
 struct DragPanShot {
+    // Offsets start at 1 so the hook aims under the shot camera before input;
+    // release leaves the camera in the pose the settle frames assert.
     IRVideo::GuiInputEvent events_[4]{
         {1, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(0)},
         {2,
@@ -318,6 +353,8 @@ struct RotationPickFixture {
     bool samplePending_ = false;
 };
 
+// Whole screen-target RGBA8 readback, rows top-first. A RENDER-tail system
+// samples it after every pass that draws to the target.
 struct ScreenProbe {
     bool wanted_ = false;
     bool valid_ = false;
@@ -348,80 +385,110 @@ struct ShapeDebugState {
     GlitchSubjectFixture glitchSubject_;
     PostEffectsFixture::Mode postEffectsMode_ = PostEffectsFixture::Mode::NONE;
     IREntity::EntityId movingCasterEntity_ = IREntity::kNullEntity;
-    int autoWarmupFrames_ = 0;
-    int autoRecordFrames_ = 0;
+    int autoWarmupFrames_ = 0; // 0 = --auto-screenshot not requested
+    int autoRecordFrames_ = 0; // 0 = --auto-record not requested
     bool depthColor_ = false;
-    bool checkerboard_ = false;
+    bool checkerboard_ = false; // opt-in via --checkerboard; off by default
+    // Sim rate before PAUSE SIMULATION was enabled, restored on unpause.
     float timeScaleBeforePause_ = 1.0f;
+    // Explicit enable paired with --no-occlusion-cull for verification.
     bool occlusionCull_ = false;
+    // A two-bone bar proving the bone-to-slot seed and joint skin matrices.
     bool skinSmoke_ = false;
     int autoProfileCount_ = 0;
     std::optional<SdfVoxelScene::MemoryWitness> sdfVoxelMemory_;
     SdfVoxelMode sdfVoxelMode_ = SdfVoxelMode::OFF;
     SdfVoxelScene::Pose sdfVoxelPose_ = SdfVoxelScene::Pose::REST;
     SdfVoxelScene::Presentation sdfVoxelPresentation_ = SdfVoxelScene::Presentation::GRID;
-    float initialZoom_ = 0.0f;
+    float initialZoom_ = 0.0f; // 0 = use engine default
     float initialYawRadians_ = 0.0f;
     float initialYaw_ = 0.0f;
     bool initialYawSet_ = false;
+    // Force the world-origin yaw pivot instead of the camera-center default.
     bool pivotOrigin_ = false;
     IRRender::DebugOverlayMode debugOverlay_ = IRRender::DebugOverlayMode::NONE;
+    // DENSE .vxs path; a frame-suffixed path loads and plays all siblings.
     std::string loadVxsPath_;
+    // Pin a multi-frame set to N; negative means play back.
     int vxsFrame_ = -1;
+    // Loaded frames and the entity whose voxel span they replace.
     std::vector<std::vector<IRComponents::C_Voxel>> vxsFrames_;
     IREntity::EntityId vxsEntity_ = IREntity::kNullEntity;
+    // Asset META fps, or the editor default when absent.
     float vxsFps_ = 12.0f;
+    // Engine ticks since playback began; intentionally not tick-local static.
     int vxsPlaybackTick_ = 0;
+    // Constant live yaw rate; 0 means the flag was not requested.
     float spinYawDegPerSec_ = 0.0f;
+    // Auto-screenshot shot count across one full spin.
     int spinYawShotCount_ = 24;
+    // Single isolated shape for the temporal-jitter sweep; empty is full scene.
     std::string spinShapeType_;
     bool spinShapeVoxel_ = false;
+    // Centered ROI shared by spin shots to keep metric decoding small.
     IRVideo::RoiCrop spinShapeCrop_{};
+    // Process-lifetime shot and label storage handed to AutoScreenshotConfig.
     std::vector<IRVideo::AutoScreenshotShot> spinYawShots_;
     std::vector<std::array<char, 32>> spinYawShotLabels_;
+    // Frozen-cull live/frozen paired camera sweep.
     bool cullValidate_ = false;
     std::vector<IRVideo::AutoScreenshotShot> cullValidateShots_;
     std::vector<std::array<char, 40>> cullValidateShotLabels_;
+    // Off-center pillar yaw sweep with an explicit true-depth pivot focus.
     std::vector<IRVideo::AutoScreenshotShot> pivotFocusShots_;
     std::vector<std::array<char, 40>> pivotFocusShotLabels_;
+    // Deterministic rotation-pivot invariance harness; scripts/pivot-verify.py
+    // owns the block routing and consumes its focus-assert log lines.
     PivotVerifyBlock pivotVerifyBlock_ = PivotVerifyBlock::OFF;
+    // Render the pivot probe through SDF for an A/B with the voxel path.
     bool pivotVerifySdf_ = false;
     std::vector<IRVideo::AutoScreenshotShot> pivotVerifyShots_;
     std::vector<std::array<char, 40>> pivotVerifyShotLabels_;
     RotationPickMode rotationPickMode_ = RotationPickMode::OFF;
     bool rotationPickPassed_ = false;
+    // Capture the frame on which each GUI-test shot writes its pose.
     bool capturePoseWriteFrame_ = false;
+    // Exercise rejection recovery after a late camera write.
     bool lateCameraWriteTest_ = false;
     LateCameraWriteState lateCameraWrite_;
     LodScene lodSceneState_;
-    LodZoomProfileScene lodZoomProfileState_;
+    LodZoomProfileScene lodZoomProfileState_; // --lod-zoom-profile fixture state
+    // Co-located coarse/fine variants selected independently by world/viewport.
     bool viewportLodSwap_ = false;
-    int textScale_ = -1;
+    int textScale_ = -1; // -1 keeps the configured text scale
     ivec2 requestedFramebufferSize_{0};
+    // Canvas image fixture; pan mode animates its crop every frame.
     bool canvasImagePan_ = false;
     std::string canvasImagePath_ = "data/shape_debug/canvas_image_sample.png";
     IREntity::EntityId canvasImageLayer_ = IREntity::kNullEntity;
     IRPrefab::CanvasDraw::ImageHandle canvasImageHandle_ = IRPrefab::CanvasDraw::kInvalidImage;
     int canvasImageFrame_ = 0;
+    // --recorder-frame-probe state; see recorder_frame_fixture.hpp.
     bool recorderFrameProbe_ = false;
     RecorderFrameFixture recorderFrame_;
     IREntity::EntityId framebufferImageLayer_ = IREntity::kNullEntity;
     IRPrefab::CanvasDraw::ImageHandle framebufferImageDetail_ = IRPrefab::CanvasDraw::kInvalidImage;
     IRPrefab::CanvasDraw::ImageHandle framebufferImageColour_ = IRPrefab::CanvasDraw::kInvalidImage;
+    // Prefab manifest path; empty means not requested.
     std::string loadPrefabPath_;
     IRScript::LuaScript *prefabLua_ = nullptr;
     IRScript::LuaScript *settingsLua_ = nullptr;
     std::vector<IRVideo::AutoScreenshotShot> loadPrefabShots_;
     std::vector<std::array<char, 40>> loadPrefabShotLabels_;
+    // GUI-test wrappers around pivot shots; both tables must outlive the loop.
     std::vector<IRVideo::GuiTestShot> cursorLatchShots_;
+    // View rendered by the first pivot capture, latched as a precondition.
     vec2 pivotFocusAssertCameraIso_ = vec2(0.0f);
     vec2 pivotFocusAssertZoom_ = vec2(0.0f);
     bool hasPivotFocusAssertView_ = false;
     PivotGestureOracle pivotGestureOracle_;
+    // Cursor-pivot focus resolved once, mirroring a mouse-down latch.
     vec3 cursorLatchFocus_ = vec3(0.0f);
     bool cursorLatchResolved_ = false;
+    // Draw a visible marker at the cursor-latched pivot.
     bool cursorPivotIndicator_ = false;
     IREntity::EntityId cursorLatchIndicator_ = IREntity::kNullEntity;
+    // Stable process-lifetime tables for generated pan/yaw/zoom sweeps.
     bool panSweep_ = false;
     std::vector<IRVideo::AutoScreenshotShot> panSweepShots_;
     std::vector<std::array<char, 40>> panSweepShotLabels_;
@@ -431,7 +498,9 @@ struct ShapeDebugState {
     std::vector<IRVideo::AutoScreenshotShot> yawSweepShots_;
     std::vector<std::array<char, 40>> yawSweepShotLabels_;
     bool zoomContinuous_ = false;
+    // Mixed presentation fixture proving canvas gather filtering.
     bool gatherFilterFixture_ = false;
+    // One-shot CPU/GPU shape sample parity probe.
     bool shapeSampleProbe_ = false;
     bool shapeSampleProbeAttempted_ = false;
     bool shapeSampleProbePassed_ = false;
@@ -442,6 +511,7 @@ struct ShapeDebugState {
     int zoomSweepCount_ = 0;
     std::vector<IRVideo::AutoScreenshotShot> zoomSweepShots_;
     std::vector<std::array<char, 40>> zoomSweepShotLabels_;
+    // Runtime-aimed settings-menu interactions.
     ClickTriple pauseOnClick_;
     ClickTriple pauseOffClick_;
     ClickTriple checkerboardOnClick_;
@@ -459,6 +529,7 @@ struct ShapeDebugState {
     RotationPickFixture rotationPick_;
     ScreenProbe screenProbe_;
     bool quitAssertionsEmitted_ = false;
+    // Cross-frame assertion latches owned by their GUI-test fixtures.
     IRPrefab::GuiTest::LatchState helpOverlayLatch_;
     ContinuousZoomOffCentreShot continuousOffCentre_;
     IRPrefab::GuiTest::LatchState continuousZoomLatch_;
