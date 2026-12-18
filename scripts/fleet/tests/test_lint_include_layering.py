@@ -221,6 +221,74 @@ class IncludeLayeringTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("inherited:\nforwarding use: creations/demo/main.cpp", out)
 
+    PAIR = "engine/high -> engine/prefabs/irreden/render"
+
+    def write_baseline(self, violations, orphans):
+        self.write("scripts/lint_include_layering_baseline.json",
+                   json.dumps({"violations": violations, "orphans": orphans}))
+        self.track()
+
+    def commit_baseline(self, violations, orphans):
+        self.write_baseline(violations, orphans)
+        self.git("commit", "-qm", "baseline")
+
+    def notices(self, out):
+        return [line for line in out.splitlines() if line.startswith("::notice")]
+
+    def test_against_hand_added_orphan_prints_notice(self):
+        self.write_baseline({}, ["engine/high/include/irreden/ghost.hpp"])
+        rc, out = self.run_lint("--against", "HEAD")
+        self.assertEqual(rc, 1, out)
+        notices = self.notices(out)
+        self.assertEqual(len(notices), 1, out)
+        self.assertIn("engine/high/include/irreden/ghost.hpp", notices[0])
+
+    def test_against_hand_raised_pair_count_prints_notice(self):
+        self.write("engine/prefabs/irreden/render/a.hpp", "#pragma once\n")
+        self.write("engine/prefabs/irreden/render/b.hpp", "#pragma once\n")
+        self.write("engine/high/src/main.cpp",
+                   "#include <irreden/render/a.hpp>\n#include <irreden/render/b.hpp>\n")
+        self.track()
+        self.commit_baseline({self.PAIR: 1}, [])
+        self.write_baseline({self.PAIR: 2}, [])
+        rc, out = self.run_lint("--against", "HEAD")
+        self.assertEqual(rc, 0, out)
+        notices = self.notices(out)
+        self.assertEqual(len(notices), 1, out)
+        self.assertIn(self.PAIR, notices[0])
+        self.assertIn("1 -> 2", notices[0])
+
+    def test_against_new_pair_reads_base_count_as_zero(self):
+        self.write("engine/prefabs/irreden/render/a.hpp", "#pragma once\n")
+        self.write("engine/high/src/main.cpp",
+                   "#include <irreden/low.hpp>\n#include <irreden/render/a.hpp>\n")
+        self.track()
+        self.write_baseline({self.PAIR: 1}, [])
+        rc, out = self.run_lint("--against", "HEAD")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("0 -> 1", "\n".join(self.notices(out)))
+
+    def test_against_lowered_baseline_prints_no_notice(self):
+        self.commit_baseline({self.PAIR: 3}, ["engine/high/include/irreden/gone.hpp"])
+        self.write_baseline({self.PAIR: 2}, [])
+        rc, out = self.run_lint("--against", "HEAD")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.notices(out), [], out)
+
+    def test_against_unchanged_baseline_prints_no_notice(self):
+        self.commit_baseline({}, ["engine/high/include/irreden/gone.hpp"])
+        rc, out = self.run_lint("--against", "HEAD")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.notices(out), [], out)
+
+    def test_against_through_symlinked_repo_path(self):
+        link = Path(self.temp.name + "-link")
+        link.symlink_to(self.root, target_is_directory=True)
+        self.addCleanup(link.unlink)
+        lint.BASELINE = link / "scripts/lint_include_layering_baseline.json"
+        rc, out = self.run_lint("--against", "HEAD")
+        self.assertEqual(rc, 0, out)
+
     def test_stale_entries_and_shrink_only_update(self):
         self.write("scripts/lint_include_layering_baseline.json", json.dumps({
             "violations": {"engine/high -> engine/prefabs/irreden/render": 2},

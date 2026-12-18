@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Ratchet first-party include layering and unreachable engine headers."""
+"""Ratchet first-party include layering and unreachable engine headers.
+
+`--against` also prints a `::notice` for every baseline entry the head adds or
+raises over the ref's baseline, so a hand edit of the JSON is read, not merely
+diffed.
+"""
 
 import argparse
 import fnmatch
@@ -384,9 +389,23 @@ def update_baseline(result, baseline):
     return 0
 
 
+def added_baseline_notices(rel, baseline, base_baseline):
+    """One `::notice` per baseline entry the head adds or raises over the ref's."""
+    notices = []
+    for pair, count in baseline["violations"].items():
+        old = base_baseline["violations"].get(pair, 0)
+        if count > old:
+            notices.append(f"::notice file={rel}::baseline raised: {pair}: {old} -> {count}")
+    base_orphans = set(base_baseline["orphans"])
+    notices.extend(f"::notice file={rel}::baseline orphan added: {path}"
+                   for path in baseline["orphans"] if path not in base_orphans)
+    return sorted(notices)
+
+
 def report_against(ref, head, baseline, layer_map, spellings):
+    baseline_rel = BASELINE.resolve().relative_to(REPO.resolve()).as_posix()
     try:
-        base_text = ratchet_against.ref_text(REPO, ref, BASELINE.relative_to(REPO).as_posix())
+        base_text = ratchet_against.ref_text(REPO, ref, baseline_rel)
         base_baseline = (load_baseline(base_text) if base_text is not None
                          else {"violations": {}, "orphans": []})
         base, _ = scan(ref_texts(ref), layer_map, spellings)
@@ -394,6 +413,8 @@ def report_against(ref, head, baseline, layer_map, spellings):
         print(f"cannot measure {ref}: {exc}", file=sys.stderr)
         return 2
     print_summary(head)
+    for notice in added_baseline_notices(baseline_rel, baseline, base_baseline):
+        print(notice)
     head_items = findings(head, baseline, include_forwarding=True)
     base_items = findings(base, base_baseline, include_forwarding=True)
     introduced, inherited = ratchet_against.split(head_items, base_items)
