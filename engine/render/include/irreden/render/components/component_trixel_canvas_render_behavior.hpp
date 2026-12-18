@@ -36,17 +36,7 @@ struct C_TrixelCanvasRenderBehavior {
         , staticPixelOffsetY_{staticPixelOffsetY} {}
 
     C_TrixelCanvasRenderBehavior()
-        : C_TrixelCanvasRenderBehavior(
-              true,
-              true,
-              true,
-              true,
-              true,
-              0.0f,
-              0.0f,
-              0.0f,
-              0.0f
-          ) {}
+        : C_TrixelCanvasRenderBehavior(true, true, true, true, true, 0.0f, 0.0f, 0.0f, 0.0f) {}
 };
 
 } // namespace IRComponents

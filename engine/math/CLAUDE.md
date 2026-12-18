@@ -128,7 +128,7 @@ formulas. The convention is world→view = R\_z(−yaw), so view→world = R\_z(
   (`RenderManager::getDefaultRotationPivotFocus`);
   `test/render/camera_pan_pivot_test.cpp` guards it.
 
-**Split helpers** (live in `engine/prefabs/irreden/render/camera.hpp`):
+**Split helpers** (live in `engine/render/include/irreden/render/camera.hpp`):
 
 - `IRPrefab::Camera::computeYawSplit(visualYaw)` — returns `{rasterYaw, residualYaw}`:
   rasterYaw is the nearest π/2 cardinal; residualYaw is the leftover in [−π/4, π/4].
