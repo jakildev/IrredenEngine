@@ -80,12 +80,14 @@ A full-resolution GUI canvas (`setGuiCanvasFullResolution`) has square 1:1
 texels; the render manager stamps it `RECTANGULAR` and both paths display it
 as plain texels.
 
-Desktop tools attach `C_WindowSizedGui` to the GUI canvas. The render manager
-applies `RECTANGULAR` at frame start even if the window has its initial size.
-This preserves the GUI scale and hit regions while giving a horizontal rule
-a full row of pixels. The GUI composite and native text covers read the same
-layout so a popup can cover the text beneath it without changing its edges.
-World and preview canvases keep their own sample layouts.
+Desktop tools can opt into rectangular sampling with
+`C_WindowSizedGui::rectangularDisplay_`. The render manager applies
+`RECTANGULAR` at frame start even if the window has its initial size. This
+preserves the GUI scale and hit regions while giving a horizontal rule a full
+row of pixels. The GUI composite and native text covers read the same layout
+so a popup can cover the text beneath it without changing its edges. Window-
+sized tools without the opt-in, along with world and preview canvases, keep
+their own sample layouts.
 
 **One owner for the choice.** `IRPrefab::GuiCanvas` (`gui_canvas.hpp`) holds the
 pixelated setting on the `C_GuiCanvasDisplay` singleton (`setPixelated` /

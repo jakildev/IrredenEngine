@@ -1074,7 +1074,7 @@ int main(int argc, char **argv) {
     IREngine::init(argc, argv, "config.lua");
     IREntity::setComponent(
         IRRender::getCanvas("gui"),
-        IRComponents::C_WindowSizedGui{.viewportOnly_ = true}
+        IRComponents::C_WindowSizedGui{.viewportOnly_ = true, .rectangularDisplay_ = true}
     );
     auto &theme = IRPrefab::Widget::defaultTheme();
     theme.borderThickness_ = 1;
