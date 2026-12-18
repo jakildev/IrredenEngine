@@ -142,15 +142,16 @@ initialization, then call `IRPrefab::Modifier::registerResolverPipeline()`
 once and splice its returned systems into UPDATE order.
 
 - `registerField`, `registerFieldVec3`, and `registerFieldQuat` create distinct
-  typed IDs. A push with the wrong value type is rejected without changing
-  resolved storage.
+  typed IDs in the world's `C_ModifierFields`; an ID never crosses worlds. A
+  push with the wrong value type is rejected without changing resolved storage.
 - `push` and `pushGlobal` create transient records; `upsertBySource` creates a
   persistent writer-owned slot keyed by `(source, field, kind)`.
 - A per-entity finite lifetime enters only through `push`, `pushFrameLocal`,
   or `pushOneFrame`; they arm `MODIFIER_DECAY`, which skips its rows otherwise.
   Writing one straight into `C_Modifiers` fails the next pass in assert builds.
 - A system tick that already holds `C_Modifiers&` uses
-  `upsertBySourceInPlace`; do not perform an entity lookup for the same row.
+  `upsertBySourceInPlace`, or a `FieldRegistry *` push overload fed by
+  `fieldRegistryOrNull()` from `beginTick`; no lookup per row.
 - Destroying a source automatically invokes `removeBySource` before its ID can
   recycle. Call it directly when the source persists but its effect ends.
 - `applyToField` and the resolver use the same evaluator.

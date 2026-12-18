@@ -2,8 +2,8 @@
 #define MODIFIER_H
 
 // Public API for the modifier framework — IRPrefab::Modifier:: namespace.
-// Free functions only; the framework is engine-level state owned by the
-// global field registry, the singleton globals entity, and the resolver
+// Free functions only; the framework's state is world-scoped: the
+// `C_ModifierFields` and `C_GlobalModifiers` singletons and the resolver
 // systems registered in registerResolverPipeline().
 //
 // Per the engine prefab layering principle, this lives at the prefab
@@ -37,9 +37,12 @@
 
 namespace IRPrefab::Modifier {
 
-// Field registry — call at init from feature owners. The registry copies
-// `name`; a null name returns kInvalidFieldId. Registration is
-// single-threaded.
+using FieldRegistry = detail::FieldRegistry;
+
+// Field registry — call at init from feature owners, on the main thread
+// outside a tick: the first registration in a world creates its
+// `C_ModifierFields`. The registry copies `name`; a null name returns
+// kInvalidFieldId. Ids belong to the world that registered them.
 inline IRComponents::FieldBindingId registerField(const char *name) {
     return detail::globalFieldRegistry().registerField(name);
 }
@@ -59,15 +62,29 @@ inline IRComponents::FieldBindingId registerFieldQuat(const char *name) {
 }
 
 inline const char *fieldName(IRComponents::FieldBindingId id) {
-    return detail::globalFieldRegistry().fieldName(id);
+    const FieldRegistry *registry = detail::fieldRegistryOrNull();
+    return registry ? registry->fieldName(id) : detail::builtInFieldName(id);
 }
 
 inline IRComponents::FieldValueType fieldType(IRComponents::FieldBindingId id) {
-    return detail::globalFieldRegistry().fieldType(id);
+    return detail::fieldTypeIn(detail::fieldRegistryOrNull(), id);
 }
 
 inline std::size_t fieldCount() {
-    return detail::globalFieldRegistry().fieldCount();
+    const FieldRegistry *registry = detail::fieldRegistryOrNull();
+    return registry ? registry->fieldCount() : detail::kBuiltInFieldCount;
+}
+
+inline IRComponents::FieldBindingId findFieldId(const char *name) {
+    const FieldRegistry *registry = detail::fieldRegistryOrNull();
+    return registry ? registry->findFieldId(name) : detail::builtInFieldId(name);
+}
+
+// The world's registry, or null before anything registered a field. A
+// system that pushes from its tick through the `FieldRegistry *` overloads
+// resolves this once in `beginTick`.
+inline FieldRegistry *fieldRegistryOrNull() {
+    return detail::fieldRegistryOrNull();
 }
 
 namespace detail {
@@ -98,18 +115,25 @@ template <typename V> inline bool acceptsKind(IRComponents::TransformKind kind) 
 // the pipeline) and a field registered with another value type (so the
 // resolver sees one type per field) before the kind check.
 template <typename V>
-inline bool accepts(IRComponents::FieldBindingId field, IRComponents::TransformKind kind) {
-    return field != IRComponents::kInvalidFieldId && fieldType(field) == Traits<V>::kType &&
-           acceptsKind<V>(kind);
+inline bool accepts(
+    const FieldRegistry *registry,
+    IRComponents::FieldBindingId field,
+    IRComponents::TransformKind kind
+) {
+    return field != IRComponents::kInvalidFieldId &&
+           fieldTypeIn(registry, field) == Traits<V>::kType && acceptsKind<V>(kind);
 }
 
 // The target's typed modifier vector after thawing it; null when the record
 // is rejected or the target carries no `C_Modifiers`.
 template <typename V>
 inline std::vector<ModifierRecord<V>> *entityModifiersFor(
-    IREntity::EntityId target, IRComponents::FieldBindingId field, IRComponents::TransformKind kind
+    const FieldRegistry *registry,
+    IREntity::EntityId target,
+    IRComponents::FieldBindingId field,
+    IRComponents::TransformKind kind
 ) {
-    if (!accepts<V>(field, kind))
+    if (!accepts<V>(registry, field, kind))
         return nullptr;
     auto *c = IREntity::getComponentOptional<IRComponents::C_Modifiers>(target).value_or(nullptr);
     if (!c)
@@ -124,7 +148,7 @@ inline std::vector<ModifierRecord<V>> *entityModifiersFor(
 template <typename V>
 inline std::vector<ModifierRecord<V>> *
 globalModifiersFor(IRComponents::FieldBindingId field, IRComponents::TransformKind kind) {
-    if (!accepts<V>(field, kind))
+    if (!accepts<V>(fieldRegistryOrNull(), field, kind))
         return nullptr;
     auto *c = findGlobalModifiers();
     if (!c)
@@ -178,15 +202,17 @@ inline void pushTo(
     IREntity::EntityId source,
     std::int32_t ticksRemaining
 ) {
-    if (auto *mods = entityModifiersFor<V>(target, field, kind)) {
+    FieldRegistry *registry = fieldRegistryOrNull();
+    if (auto *mods = entityModifiersFor<V>(registry, target, field, kind)) {
         appendRecord<V>(mods, field, kind, param, source, ticksRemaining);
-        armDecayFor(ticksRemaining);
+        armDecayIn(registry, ticksRemaining);
     }
 }
 
 // Direct-reference append: no entity lookup, field-type check, or thaw.
 template <typename V>
 inline void pushInPlace(
+    FieldRegistry *registry,
     IRComponents::C_Modifiers &mods,
     IRComponents::FieldBindingId field,
     IRComponents::TransformKind kind,
@@ -197,7 +223,7 @@ inline void pushInPlace(
     if (!acceptsKind<V>(kind))
         return;
     appendRecord<V>(&(mods.*Traits<V>::kEntity), field, kind, param, source, ticksRemaining);
-    globalFieldRegistry().armDecay();
+    armDecayIn(registry, ticksRemaining);
 }
 
 template <typename V>
@@ -284,7 +310,9 @@ inline void pushFrameLocal(
 
 // Direct-reference overloads for tick functions that already hold the
 // component reference from the archetype iterator. Avoids the per-entity
-// getComponentOptional lookup in push(EntityId, ...).
+// getComponentOptional lookup in push(EntityId, ...), but each call still
+// looks up the world's registry to arm the decay; a system that pushes per
+// row uses the `FieldRegistry *` overloads instead.
 inline void pushFrameLocal(
     IRComponents::C_Modifiers &mods,
     IRComponents::FieldBindingId field,
@@ -292,7 +320,7 @@ inline void pushFrameLocal(
     float param,
     IREntity::EntityId source
 ) {
-    detail::pushInPlace(mods, field, kind, param, source, 1);
+    detail::pushInPlace(detail::fieldRegistryOrNull(), mods, field, kind, param, source, 1);
 }
 
 inline void pushFrameLocal(
@@ -302,7 +330,7 @@ inline void pushFrameLocal(
     IRMath::vec3 param,
     IREntity::EntityId source
 ) {
-    detail::pushInPlace(mods, field, kind, param, source, 1);
+    detail::pushInPlace(detail::fieldRegistryOrNull(), mods, field, kind, param, source, 1);
 }
 
 inline void pushFrameLocal(
@@ -312,7 +340,7 @@ inline void pushFrameLocal(
     IRMath::vec4 param,
     IREntity::EntityId source
 ) {
-    detail::pushInPlace(mods, field, kind, param, source, 1);
+    detail::pushInPlace(detail::fieldRegistryOrNull(), mods, field, kind, param, source, 1);
 }
 
 // Caller runs OUTSIDE the resolver pipeline (Lua, input handler, command).
@@ -348,7 +376,7 @@ inline void pushOneFrame(
     float param,
     IREntity::EntityId source
 ) {
-    detail::pushInPlace(mods, field, kind, param, source, 2);
+    detail::pushInPlace(detail::fieldRegistryOrNull(), mods, field, kind, param, source, 2);
 }
 
 inline void pushOneFrame(
@@ -358,7 +386,7 @@ inline void pushOneFrame(
     IRMath::vec3 param,
     IREntity::EntityId source
 ) {
-    detail::pushInPlace(mods, field, kind, param, source, 2);
+    detail::pushInPlace(detail::fieldRegistryOrNull(), mods, field, kind, param, source, 2);
 }
 
 inline void pushOneFrame(
@@ -368,7 +396,34 @@ inline void pushOneFrame(
     IRMath::vec4 param,
     IREntity::EntityId source
 ) {
-    detail::pushInPlace(mods, field, kind, param, source, 2);
+    detail::pushInPlace(detail::fieldRegistryOrNull(), mods, field, kind, param, source, 2);
+}
+
+// Direct-reference overloads for a system that resolved
+// `fieldRegistryOrNull()` in `beginTick`; safe from a worker tick. `V` is
+// `float`, `IRMath::vec3` or `IRMath::vec4`. A null registry arms nothing.
+template <typename V>
+inline void pushFrameLocal(
+    FieldRegistry *registry,
+    IRComponents::C_Modifiers &mods,
+    IRComponents::FieldBindingId field,
+    IRComponents::TransformKind kind,
+    V param,
+    IREntity::EntityId source
+) {
+    detail::pushInPlace(registry, mods, field, kind, param, source, 1);
+}
+
+template <typename V>
+inline void pushOneFrame(
+    FieldRegistry *registry,
+    IRComponents::C_Modifiers &mods,
+    IRComponents::FieldBindingId field,
+    IRComponents::TransformKind kind,
+    V param,
+    IREntity::EntityId source
+) {
+    detail::pushInPlace(registry, mods, field, kind, param, source, 2);
 }
 
 inline void pushGlobal(
@@ -531,7 +586,8 @@ inline void upsertBySource(
     float param,
     IREntity::EntityId source
 ) {
-    auto *mods = detail::entityModifiersFor<float>(target, field, kind);
+    auto *mods =
+        detail::entityModifiersFor<float>(detail::fieldRegistryOrNull(), target, field, kind);
     detail::upsertRecord(mods, field, kind, param, source);
 }
 
@@ -542,7 +598,12 @@ inline void upsertBySource(
     IRMath::vec3 param,
     IREntity::EntityId source
 ) {
-    auto *mods = detail::entityModifiersFor<IRMath::vec3>(target, field, kind);
+    auto *mods = detail::entityModifiersFor<IRMath::vec3>(
+        detail::fieldRegistryOrNull(),
+        target,
+        field,
+        kind
+    );
     detail::upsertRecord(mods, field, kind, param, source);
 }
 

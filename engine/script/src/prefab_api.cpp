@@ -85,9 +85,8 @@ struct PartsManifest {
 
 namespace {
 
-/// In-process registry. Module-local; no cross-process or cross-World
-/// sharing. Mirrors the lifetime story of `IRPrefab::Modifier`'s
-/// `globalFieldRegistry()` — process-singleton, cleared by tests via
+/// In-process registry. Module-local and process-lifetime: a second World
+/// in the same process sees the first one's prefabs. Tests clear it via
 /// `clearPrefabs()`.
 std::unordered_map<std::string, std::string> &registry() {
     static std::unordered_map<std::string, std::string> g_registry;

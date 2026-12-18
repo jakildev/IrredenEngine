@@ -98,7 +98,7 @@ resolveFieldArg(const sol::object &arg, const std::string &caller) {
     }
     if (arg.is<std::string>()) {
         const std::string name = arg.as<std::string>();
-        const auto id = IRPrefab::Modifier::detail::globalFieldRegistry().findFieldId(name.c_str());
+        const auto id = IRPrefab::Modifier::findFieldId(name.c_str());
         if (id == IRComponents::kInvalidFieldId) {
             throw sol::error{
                 caller + ": unknown field name '" + name +
@@ -158,9 +158,7 @@ inline void bindModifierFramework(LuaScript &script) {
     };
 
     api["fieldId"] = [](const std::string &name) {
-        return static_cast<lua_Integer>(
-            IRPrefab::Modifier::detail::globalFieldRegistry().findFieldId(name.c_str())
-        );
+        return static_cast<lua_Integer>(IRPrefab::Modifier::findFieldId(name.c_str()));
     };
 
     api["fieldName"] = [](sol::this_state L, lua_Integer id) -> sol::object {

@@ -226,6 +226,15 @@ TEST_F(ModifierDecayGateTest, InPlacePushesArm) {
     expectArms([&](C_Modifiers &m) { pushOneFrame(m, m_scalar, add, 1.0f, m_source); }, 2);
     expectArms([&](C_Modifiers &m) { pushOneFrame(m, m_vec3, add, offset, m_source); }, 2);
     expectArms([&](C_Modifiers &m) { pushOneFrame(m, m_quat, mul, identity, m_source); }, 2);
+    IRPrefab::Modifier::FieldRegistry *registry = IRPrefab::Modifier::fieldRegistryOrNull();
+    expectArms(
+        [&](C_Modifiers &m) { pushFrameLocal(registry, m, m_vec3, add, offset, m_source); },
+        1
+    );
+    expectArms(
+        [&](C_Modifiers &m) { pushOneFrame(registry, m, m_quat, mul, identity, m_source); },
+        2
+    );
 }
 
 // The whole-node tick fans out by itself, so the system must stay out of a
@@ -256,11 +265,25 @@ class ModifierDecayGateParallelTest : public ModifierDecayGateTest {
     ModifierDecayGateParallelTest()
         : m_jobs{std::make_unique<IRJob::JobManager>(2)} {}
 
+    // Pushes from worker chunks of a PARALLEL_FOR tick; with
+    // `resolveInBeginTick`, through the registry the pusher resolved in its
+    // `beginTick`, else through the overload that looks it up per push.
+    void expectWorkerPushesArm(bool resolveInBeginTick);
+
     std::unique_ptr<IRJob::JobManager> m_jobs;
 };
 
 TEST_F(ModifierDecayGateParallelTest, InPlacePushFromWorkerTickArms) {
+    expectWorkerPushesArm(false);
+}
+
+TEST_F(ModifierDecayGateParallelTest, InPlacePushWithTheBeginTickRegistryArms) {
+    expectWorkerPushesArm(true);
+}
+
+void ModifierDecayGateParallelTest::expectWorkerPushesArm(bool resolveInBeginTick) {
     constexpr int kRows = 4096;
+    IRPrefab::Modifier::FieldRegistry *registry = nullptr;
     std::atomic<bool> pushNow{false};
     std::atomic<int> offMainPushes{0};
     const FieldBindingId field = m_scalar;
@@ -268,7 +291,9 @@ TEST_F(ModifierDecayGateParallelTest, InPlacePushFromWorkerTickArms) {
     std::chrono::steady_clock::time_point pushDeadline;
     auto pusher = IRSystem::createSystem<C_Modifiers>(
         "TestDecayGateWorkerPush",
-        [&pushNow, &offMainPushes, &pushDeadline, field, source](C_Modifiers &m) {
+        [&pushNow, &offMainPushes, &pushDeadline, &registry, resolveInBeginTick, field, source](
+            C_Modifiers &m
+        ) {
             if (!pushNow.load(std::memory_order_relaxed)) {
                 return;
             }
@@ -282,10 +307,21 @@ TEST_F(ModifierDecayGateParallelTest, InPlacePushFromWorkerTickArms) {
                 }
                 return;
             }
-            IRPrefab::Modifier::pushOneFrame(m, field, TransformKind::ADD, 1.0f, source);
+            if (resolveInBeginTick) {
+                IRPrefab::Modifier::pushOneFrame(
+                    registry,
+                    m,
+                    field,
+                    TransformKind::ADD,
+                    1.0f,
+                    source
+                );
+            } else {
+                IRPrefab::Modifier::pushOneFrame(m, field, TransformKind::ADD, 1.0f, source);
+            }
             offMainPushes.fetch_add(1, std::memory_order_relaxed);
         },
-        nullptr,
+        [&registry]() { registry = IRPrefab::Modifier::fieldRegistryOrNull(); },
         nullptr,
         IRSystem::RelationParams<>{},
         nullptr,

@@ -330,7 +330,13 @@ TEST(ModifierVec3Decay, SixtyTickModifierExpiresAtSixty) {
 
 // ---- Direct-reference overloads (C_Modifiers&) ----------------------------
 
-TEST(ModifierDirectRef, PushFrameLocalVec3DepositsInVec3VectorWithTicks1) {
+// The overloads arm the decay of the live world, so they need one.
+class ModifierDirectRef : public testing::Test {
+  protected:
+    IREntity::EntityManager m_entity_manager;
+};
+
+TEST_F(ModifierDirectRef, PushFrameLocalVec3DepositsInVec3VectorWithTicks1) {
     IRComponents::C_Modifiers mods;
     IRPrefab::Modifier::pushFrameLocal(
         mods,
@@ -350,7 +356,7 @@ TEST(ModifierDirectRef, PushFrameLocalVec3DepositsInVec3VectorWithTicks1) {
     EXPECT_EQ(mods.modifiersVec3_[0].ticksRemaining_, 1);
 }
 
-TEST(ModifierDirectRef, PushFrameLocalScalarDepositsInScalarVectorWithTicks1) {
+TEST_F(ModifierDirectRef, PushFrameLocalScalarDepositsInScalarVectorWithTicks1) {
     IRComponents::C_Modifiers mods;
     IRPrefab::Modifier::pushFrameLocal(
         mods,
@@ -367,7 +373,7 @@ TEST(ModifierDirectRef, PushFrameLocalScalarDepositsInScalarVectorWithTicks1) {
     EXPECT_EQ(mods.modifiers_[0].ticksRemaining_, 1);
 }
 
-TEST(ModifierDirectRef, PushOneFrameVec3DepositsWithTicks2) {
+TEST_F(ModifierDirectRef, PushOneFrameVec3DepositsWithTicks2) {
     IRComponents::C_Modifiers mods;
     IRPrefab::Modifier::pushOneFrame(
         mods,
@@ -381,10 +387,8 @@ TEST(ModifierDirectRef, PushOneFrameVec3DepositsWithTicks2) {
     EXPECT_EQ(mods.modifiersVec3_[0].ticksRemaining_, 2);
 }
 
-TEST(ModifierDirectRef, PushFrameLocalVec3DoesNotTriggerEntityLookup) {
-    // Verify the direct-reference overload compiles and runs without an entity
-    // or an entity manager in scope — confirming no getComponentOptional path
-    // is taken.
+TEST_F(ModifierDirectRef, PushFrameLocalVec3DoesNotTriggerEntityLookup) {
+    // `mods` belongs to no entity, so a target lookup would find nothing.
     IRComponents::C_Modifiers mods;
     IRPrefab::Modifier::pushFrameLocal(
         mods,
@@ -396,7 +400,7 @@ TEST(ModifierDirectRef, PushFrameLocalVec3DoesNotTriggerEntityLookup) {
     EXPECT_EQ(mods.modifiersVec3_.size(), 1u);
 }
 
-TEST(ModifierDirectRef, PushOneFrameScalarDepositsInScalarVectorWithTicks2) {
+TEST_F(ModifierDirectRef, PushOneFrameScalarDepositsInScalarVectorWithTicks2) {
     IRComponents::C_Modifiers mods;
     IRPrefab::Modifier::pushOneFrame(
         mods,
@@ -413,7 +417,7 @@ TEST(ModifierDirectRef, PushOneFrameScalarDepositsInScalarVectorWithTicks2) {
     EXPECT_EQ(mods.modifiers_[0].ticksRemaining_, 2);
 }
 
-TEST(ModifierDirectRef, PushFrameLocalQuatDepositsInQuatVectorWithTicks1) {
+TEST_F(ModifierDirectRef, PushFrameLocalQuatDepositsInQuatVectorWithTicks1) {
     IRComponents::C_Modifiers mods;
     IRMath::vec4 identity(0.0f, 0.0f, 0.0f, 1.0f);
     IRPrefab::Modifier::pushFrameLocal(
@@ -432,7 +436,7 @@ TEST(ModifierDirectRef, PushFrameLocalQuatDepositsInQuatVectorWithTicks1) {
     EXPECT_EQ(mods.modifiersQuat_[0].ticksRemaining_, 1);
 }
 
-TEST(ModifierDirectRef, PushOneFrameQuatDepositsInQuatVectorWithTicks2) {
+TEST_F(ModifierDirectRef, PushOneFrameQuatDepositsInQuatVectorWithTicks2) {
     IRComponents::C_Modifiers mods;
     IRMath::vec4 identity(0.0f, 0.0f, 0.0f, 1.0f);
     IRPrefab::Modifier::pushOneFrame(
@@ -449,7 +453,7 @@ TEST(ModifierDirectRef, PushOneFrameQuatDepositsInQuatVectorWithTicks2) {
     EXPECT_EQ(mods.modifiersQuat_[0].ticksRemaining_, 2);
 }
 
-TEST(ModifierDirectRef, PushFrameLocalQuatAddKindFiresAssertAndNoOps) {
+TEST_F(ModifierDirectRef, PushFrameLocalQuatAddKindFiresAssertAndNoOps) {
     IRComponents::C_Modifiers mods;
     IRMath::vec4 identity(0.0f, 0.0f, 0.0f, 1.0f);
     EXPECT_THROW(
@@ -465,7 +469,7 @@ TEST(ModifierDirectRef, PushFrameLocalQuatAddKindFiresAssertAndNoOps) {
     EXPECT_EQ(mods.modifiersQuat_.size(), 0u);
 }
 
-TEST(ModifierDirectRef, PushOneFrameQuatClampMinKindFiresAssertAndNoOps) {
+TEST_F(ModifierDirectRef, PushOneFrameQuatClampMinKindFiresAssertAndNoOps) {
     IRComponents::C_Modifiers mods;
     IRMath::vec4 identity(0.0f, 0.0f, 0.0f, 1.0f);
     EXPECT_THROW(

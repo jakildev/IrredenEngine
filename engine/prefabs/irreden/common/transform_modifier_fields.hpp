@@ -17,23 +17,20 @@
 // Propagation applies modifier-driven translation and scale only; rotation
 // remains the local transform composed with the parent rotation.
 //
-// Lazy-registered on first call so the engine does not pay the
-// registry slot in creations that do not use these channels.
+// Every world's `C_ModifierFields` registers both first, so each id is a
+// constant that holds in every world.
 
+#include <irreden/common/components/component_modifier_fields.hpp>
 #include <irreden/common/modifier.hpp>
 
 namespace IRPrefab::TransformModifier {
 
-inline IRComponents::FieldBindingId translationField() {
-    static const IRComponents::FieldBindingId id =
-        IRPrefab::Modifier::registerFieldVec3("TRANSFORM_TRANSLATION");
-    return id;
+inline constexpr IRComponents::FieldBindingId translationField() {
+    return IRComponents::kTransformTranslationField;
 }
 
-inline IRComponents::FieldBindingId scaleField() {
-    static const IRComponents::FieldBindingId id =
-        IRPrefab::Modifier::registerFieldVec3("TRANSFORM_SCALE");
-    return id;
+inline constexpr IRComponents::FieldBindingId scaleField() {
+    return IRComponents::kTransformScaleField;
 }
 
 } // namespace IRPrefab::TransformModifier

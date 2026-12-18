@@ -128,7 +128,7 @@ function.
 A finite lifetime enters a `C_Modifiers` only through `push`,
 `pushFrameLocal` or `pushOneFrame` (a Lua write into a `Modifier` vector,
 including a retained `C_Modifiers.modifiers` userdata, and a
-`Modifier.ticksRemaining` write count as pushes; a read does not). Each such push arms a world-wide flag on the field registry;
+`Modifier.ticksRemaining` write count as pushes; a read does not). Each such push arms a per-world flag on the field registry;
 `MODIFIER_DECAY` skips every row while it is clear, and only a decay pass
 that leaves no finite lifetime behind clears it. Upserts write `-1` and do
 not arm. One live finite modifier anywhere keeps the whole scan on. A
@@ -310,7 +310,16 @@ void registerResolverPipeline();
 ```
 
 `registerField` copies `name`, so any buffer may be passed; a null name
-returns `kInvalidFieldId`. `applyToField` and the
+returns `kInvalidFieldId`. The registry is per world: it lives on the
+`C_ModifierFields` singleton, so a second world in the same process starts
+with only `TRANSFORM_TRANSLATION` (id 1) and `TRANSFORM_SCALE` (id 2), which
+every world registers first and `translationField()` / `scaleField()` return
+as constants. Only registration and the decay system's `create()` create the
+singleton, on the main thread; pushes and reads look it up without creating
+it, and a world without it knows only the two transform fields. A system that
+pushes through `pushFrameLocal` / `pushOneFrame` on a `C_Modifiers &` from its
+tick resolves `fieldRegistryOrNull()` in `beginTick` and passes it to the
+`FieldRegistry *` overloads. `applyToField` and the
 resolver pipeline share a single per-field evaluator; T-050 should verify
 equivalence with a property test so the two read paths never silently
 disagree. `C_ResolvedFields` lookup by `FieldBindingId` is linear over

@@ -11,8 +11,8 @@
 // `ticksRemaining_ == -1` is the sentinel for "no decay" — those entries
 // are kept untouched.
 //
-// A pass reads the framework's decay flag (see `FieldRegistry::armDecay`)
-// in `beginTick` and returns from each archetype node at once while it is
+// A pass reads the world's decay flag (see `FieldRegistry::armDecay`) in
+// `beginTick` and returns from each archetype node at once while it is
 // clear; a pass that leaves no finite lifetime behind clears it. Assert
 // builds still visit the rows of a skipped pass, read-only, and fail in
 // `endTick` if one holds a finite lifetime that no push armed. A bare `tick`
@@ -49,7 +49,8 @@ template <> struct System<MODIFIER_DECAY> {
     std::vector<std::uint8_t> unarmedFinite_;
 
     void beginTick() {
-        decay_ = IRPrefab::Modifier::detail::globalFieldRegistry().decayArmed();
+        const auto *registry = IRPrefab::Modifier::detail::fieldRegistryOrNull();
+        decay_ = registry == nullptr || registry->decayArmed();
         const std::size_t slots = static_cast<std::size_t>(IRJob::workerCount()) + 1u;
         finiteKept_.assign(slots, 0u);
         unarmedFinite_.assign(slots, 0u);
@@ -90,20 +91,23 @@ template <> struct System<MODIFIER_DECAY> {
     }
 
     void endTick() {
-        auto &registry = IRPrefab::Modifier::detail::globalFieldRegistry();
+        auto *registry = IRPrefab::Modifier::detail::fieldRegistryOrNull();
         const bool decayed = decay_;
         decayedLastPass_ = decayed;
         decay_ = true;
         passOpen_ = false;
+        if (registry == nullptr) {
+            return;
+        }
         if (decayed) {
             if (!any(finiteKept_)) {
-                registry.clearDecay();
+                registry->clearDecay();
             }
             return;
         }
         if (any(unarmedFinite_)) {
             // Arm before failing so the next pass decays the stray modifier.
-            registry.armDecay();
+            registry->armDecay();
             IR_ASSERT(
                 false,
                 "MODIFIER_DECAY: a C_Modifiers holds a finite-lifetime modifier no push armed "
@@ -113,7 +117,9 @@ template <> struct System<MODIFIER_DECAY> {
         }
     }
 
+    // Creates the world's `C_ModifierFields`, whose flag every pass reads.
     static SystemId create() {
+        (void)IRPrefab::Modifier::detail::globalFieldRegistry();
         return registerSystem<MODIFIER_DECAY, IRComponents::C_Modifiers, MainThread>(
             "ModifierDecay"
         );
