@@ -52,7 +52,8 @@ drops its hand attach.
   creation's code.
 - **Small.** A demo is supposed to *demonstrate*, not be a full game.
   If a demo is growing its own architecture, split it into a private
-  creation.
+  creation. The tracked source-size ratchet is indexed in
+  [`VALIDATION.md`](../../docs/agents/VALIDATION.md) as **Creation size**.
 - **Deterministic where possible.** Avoid gratuitous randomness; makes
   the demo useful as a visual regression canary.
 - **No runtime arguments.** Configuration lives in the creation's

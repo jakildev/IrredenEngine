@@ -1,0 +1,45 @@
+name: Creation Size
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'creations/**'
+      - 'scripts/lint_creation_size.py'
+      - 'scripts/lint_creation_size_baseline.json'
+      - 'scripts/tests/test_lint_creation_size.py'
+      - '.github/workflows/creation-size.yml'
+  pull_request:
+    paths:
+      - 'creations/**'
+      - 'scripts/lint_creation_size.py'
+      - 'scripts/lint_creation_size_baseline.json'
+      - 'scripts/tests/test_lint_creation_size.py'
+      - '.github/workflows/creation-size.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  creation-size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Resolve comparison tree
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "AGAINST_ARGS=--against HEAD^1" >> "$GITHUB_ENV"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+            echo "AGAINST_ARGS=--against $BEFORE" >> "$GITHUB_ENV"
+          fi
+      - name: Creation size suite
+        run: python3 scripts/tests/test_lint_creation_size.py
+      - name: Creation size ratchet
+        run: python3 scripts/lint_creation_size.py $AGAINST_ARGS
