@@ -1209,6 +1209,7 @@ PI_SPELLINGS=(
     'double a = std::numbers::pi;'
     'float a = static_cast<float>(M_PI);'
     'float a = M_PI_2;'
+    'float a = M_PI_4;'
     'constexpr float kDegreesPerRadian = 57.2958f;'
     'float a = 3.14159265f;'
     'float a = 6.28318530718f;'
