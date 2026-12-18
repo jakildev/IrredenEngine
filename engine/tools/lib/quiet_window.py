@@ -57,12 +57,12 @@ def replace_retrying_sharing_violation(source: str, destination: Path) -> None:
 
 def atomic_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    replace_json(path, value, path.parent)
+    replace_json(path, value)
 
 
-def replace_json(path: Path, value: dict, staging: Path) -> None:
-    """Write through a temp file in `staging`; creates no directory."""
-    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=staging)
+def replace_json(path: Path, value: dict) -> None:
+    """Write through a temp file beside `path`; creates no directory."""
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(value, handle, sort_keys=True)
@@ -496,9 +496,18 @@ def parker_alive(row: dict) -> bool:
     return windows_process_start(windows_native_pid(pid, owner_token)) == start_time
 
 
-def live_parkers(path: Path) -> list[dict]:
+def parker_dir(path: Path, meta: dict) -> Path:
+    """Where the parkers of the lease `meta` describes keep their rows.
+
+    The lease id is part of the path, so a row published late by a dropped
+    lease's parker is never read as a row of the lease that took its tag.
+    """
+    return path / "parkers" / str(meta.get("id", ""))
+
+
+def live_parkers(path: Path, meta: dict) -> list[dict]:
     rows = []
-    for entry in (path / "parkers").glob("*.json"):
+    for entry in parker_dir(path, meta).glob("*.json"):
         row = read_json(entry)
         if row and parker_alive(row):
             rows.append(row)
@@ -516,7 +525,7 @@ def lease_rows() -> list[dict]:
         ):
             discard_lease(path)
             continue
-        parkers = live_parkers(path)
+        parkers = live_parkers(path, meta)
         meta["state"] = (
             "parked"
             if parkers and all(row.get("state") == "parked" for row in parkers)
@@ -625,11 +634,11 @@ def cmd_lease_drop(args: argparse.Namespace) -> int:
     return 0
 
 
-def excluded_roots(path: Path, own_pid: int, measurement_root: int) -> set[int]:
+def excluded_roots(path: Path, meta: dict, own_pid: int, measurement_root: int) -> set[int]:
     roots = {own_pid}
     if measurement_root > 0:
         roots.add(measurement_root)
-    for row in live_parkers(path):
+    for row in live_parkers(path, meta):
         roots.add(int(row["pid"]))
         root = int(row.get("measurement_root", 0))
         if root > 0:
@@ -660,25 +669,22 @@ def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, .
 
 
 def bind_parker(path: Path, meta: dict) -> Path | None:
-    """A private staging directory inside the lease `meta` describes; None when it is gone.
+    """The row directory of the lease `meta` describes, created; None when that lease is gone.
 
-    Every row is renamed out of this directory, and the directory moves away with
-    its lease, so a row write fails once the lease is dropped even when another
-    lease has taken the tag. Reading `meta` again after the directory exists
-    proves which lease holds it.
+    Reading `meta` again after the directory exists proves which lease holds it.
+    The directory goes away with its lease and no writer recreates it, so a row
+    write after a drop has nowhere to land.
     """
+    rows = parker_dir(path, meta)
     try:
-        (path / "parkers").mkdir(exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=".parker-", dir=path))
+        rows.parent.mkdir(exist_ok=True)
+        rows.mkdir(exist_ok=True)
     except FileNotFoundError:
         return None
-    if read_json(path / "lease.json") != meta:
-        shutil.rmtree(staging, ignore_errors=True)
-        return None
-    return staging
+    return rows if read_json(path / "lease.json") == meta else None
 
 
-def write_parker(path: Path, state: dict, staging: Path) -> None:
+def write_parker(path: Path, state: dict) -> None:
     """A failed write leaves the last row standing; the parker keeps sampling.
 
     The row is advisory to the holder's barrier, and coverage only accepts a
@@ -687,7 +693,7 @@ def write_parker(path: Path, state: dict, staging: Path) -> None:
     missing directory means the lease is gone, which the parker's loop handles.
     """
     try:
-        replace_json(path, state, staging)
+        replace_json(path, state)
     except FileNotFoundError:
         return
     except OSError as error:
@@ -716,7 +722,6 @@ def cmd_park(args: argparse.Namespace) -> int:
         named = (owner_token_root(str(meta.get("owner_token", ""))), args.runtime_root)
         runtime_roots = tuple({Path(root) for root in named if root})
     measurement_root = resolve_measurement_root(measurement_root, runtime_roots)
-    parker_path = path / "parkers" / f"{os.getpid()}.json"
     follow_call = getattr(args, "follow_call", False)
     launcher = None
     if follow_call:
@@ -737,11 +742,12 @@ def cmd_park(args: argparse.Namespace) -> int:
     }
     if os.name == "nt":
         state["start_time"] = windows_process_start(os.getpid()) or 0
-    staging = bind_parker(path, meta)
-    if staging is None:
+    rows = bind_parker(path, meta)
+    if rows is None:
         return 0
+    parker_path = rows / f"{os.getpid()}.json"
     try:
-        write_parker(parker_path, state, staging)
+        write_parker(parker_path, state)
         while True:
             if args.deadline and time.time() >= args.deadline:
                 return PARK_DEADLINE
@@ -756,14 +762,14 @@ def cmd_park(args: argparse.Namespace) -> int:
                     state["state"] = "busy"
                     state["quiet_since"] = now()
                     state["covered_through"] = now()
-                    write_parker(parker_path, state, staging)
+                    write_parker(parker_path, state)
                 time.sleep(FOLLOW_CALL_POLL_SECONDS)
                 continue
             if payload["state"] in {"off", "expired", "disabled"}:
                 state["state"] = "busy"
                 state["quiet_since"] = now()
                 state["covered_through"] = now()
-                write_parker(parker_path, state, staging)
+                write_parker(parker_path, state)
                 hold = os.environ.get("IR_QUIET_TEST_UNPARK_HOLD", "")
                 if hold:
                     try:
@@ -788,7 +794,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                     )
                     if os.name == "nt"
                     else int(meta["holder_pid"]),
-                    excluded_roots(path, os.getpid(), measurement_root),
+                    excluded_roots(path, meta, os.getpid(), measurement_root),
                     sample,
                     runtime_roots,
                 )
@@ -803,13 +809,12 @@ def cmd_park(args: argparse.Namespace) -> int:
                 state["quiet_since"] = finished
                 event("busy", args.tag, f"{cores:.3f} {started:.6f}-{finished:.6f}")
             state["covered_through"] = finished
-            write_parker(parker_path, state, staging)
+            write_parker(parker_path, state)
     finally:
         try:
             parker_path.unlink()
         except FileNotFoundError:
             pass
-        shutil.rmtree(staging, ignore_errors=True)
 
 
 def cmd_park_drop(args: argparse.Namespace) -> int:
@@ -819,7 +824,9 @@ def cmd_park_drop(args: argparse.Namespace) -> int:
     sweep would keep. An empty token matches nothing, since every parker outside a
     benchmark carries an empty one.
     """
-    for entry in (lease_path(args.tag) / "parkers").glob("*.json"):
+    path = lease_path(args.tag)
+    meta = read_json(path / "lease.json") or {}
+    for entry in parker_dir(path, meta).glob("*.json"):
         row = read_json(entry)
         if row is None:
             continue

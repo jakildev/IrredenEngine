@@ -211,10 +211,10 @@ class ParkRuntimeRootsTest(unittest.TestCase):
         written = []
         real_replace_json = self.helper.replace_json
 
-        def record(path, value, staging):
-            if path.parent.name == "parkers":
+        def record(path, value):
+            if "parkers" in path.parts:
                 written.append(dict(value))
-            real_replace_json(path, value, staging)
+            real_replace_json(path, value)
 
         stderr = io.StringIO()
         with mock.patch.object(self.helper.subprocess, "run", side_effect=run), \
@@ -405,7 +405,7 @@ class ParkerRowsTest(unittest.TestCase):
         self.write(13)
         fake = FakeKernel32({11, 12, 13}, starts={11: PARKER_START, 12: PARKER_START + 1})
         with mock.patch.object(self.helper, "kernel32", return_value=fake):
-            live = self.helper.live_parkers(self.helper.lease_path("pane"))
+            live = self.helper.live_parkers(self.helper.lease_path("pane"), {})
         self.assertEqual(sorted(row["pid"] for row in live), [11, 13])
 
     def test_recycled_pid_row_is_swept_by_park_drop(self):
@@ -519,17 +519,25 @@ class ParkerLeaseBindingTest(unittest.TestCase):
             )
         )
 
-    def park_interrupted(self, boundary, action):
-        """Park with `action` run once, when the first row write enters `boundary`."""
+    def park_interrupted(self, boundary, action, after=None):
+        """Park with `action` run once, when the first row write enters `boundary`.
+
+        `after` runs as that call leaves the boundary, before the parker resumes.
+        """
         real = getattr(self.helper, boundary)
         target = 1 if boundary == "replace_retrying_sharing_violation" else 0
         fired = []
 
         def interrupt(*args):
-            if not fired and args[target].parent.name == "parkers":
-                fired.append(True)
-                action()
-            return real(*args)
+            if fired or "parkers" not in args[target].parts:
+                return real(*args)
+            fired.append(True)
+            action()
+            try:
+                return real(*args)
+            finally:
+                if after:
+                    after()
 
         with mock.patch.object(self.helper, boundary, side_effect=interrupt):
             code = self.park()
@@ -550,12 +558,64 @@ class ParkerLeaseBindingTest(unittest.TestCase):
                 self.assertEqual(self.park_interrupted(boundary, self.replace_lease), 0)
                 self.assertEqual([entry.name for entry in self.path.iterdir()], ["lease.json"])
 
+    def replace_lease_and_bind(self):
+        """Replace the lease and let the replacement's own parker create its row directory."""
+        self.replace_lease()
+        meta = self.helper.read_json(self.path / "lease.json")
+        self.assertIsNotNone(self.helper.bind_parker(self.path, meta))
+
+    def observed_parkers(self, seen):
+        """A probe that records the parkers a concurrent barrier would read."""
+        return lambda: seen.append([row["parkers"] for row in self.helper.lease_rows()])
+
+    def test_no_old_row_shows_in_a_replacement_with_a_bound_parker(self):
+        for boundary in self.BOUNDARIES:
+            with self.subTest(boundary=boundary):
+                self.create()
+                seen, files = [], []
+
+                def probe():
+                    self.observed_parkers(seen)()
+                    files.extend(self.path.rglob("*.json"))
+
+                self.assertEqual(
+                    self.park_interrupted(boundary, self.replace_lease_and_bind, probe), 0
+                )
+                self.assertEqual(seen, [[[]]])
+                self.assertEqual(files, [self.path / "lease.json"])
+
+    def test_no_old_row_shows_when_the_drop_cannot_remove_an_open_temp_file(self):
+        """Windows refuses to move or delete a lease around a temp file its writer holds open."""
+        real_replace = os.replace
+
+        def replace(source, destination):
+            if Path(source).is_dir():
+                raise PermissionError(5, "Access is denied", str(source))
+            real_replace(source, destination)
+
+        def rmtree(path, ignore_errors=False):
+            for entry in [item for item in Path(path).rglob("*") if item.is_file()]:
+                if ".json." not in entry.name:
+                    entry.unlink()
+
+        seen = []
+        with mock.patch.object(self.helper.os, "replace", side_effect=replace), \
+                mock.patch.object(self.helper.shutil, "rmtree", side_effect=rmtree), \
+                mock.patch.object(self.helper.time, "sleep"):
+            code = self.park_interrupted(
+                "replace_retrying_sharing_violation",
+                self.replace_lease_and_bind,
+                self.observed_parkers(seen),
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [[[]]])
+
     def test_replacement_while_idle_ends_the_old_parker(self):
         seen = []
 
         def replace_once(_):
             if not seen:
-                seen.extend((self.path / "parkers").glob("*.json"))
+                seen.extend((self.path / "parkers").rglob("*.json"))
                 self.replace_lease()
 
         with mock.patch.object(self.helper.time, "sleep", side_effect=replace_once):
@@ -573,7 +633,6 @@ class ParkerLeaseBindingTest(unittest.TestCase):
             self.assertEqual(self.park(), 0)
         written.assert_not_called()
         self.assertEqual(list(self.path.rglob("*.json")), [self.path / "lease.json"])
-        self.assertEqual(list(self.path.glob(".parker-*")), [])
 
     def test_create_over_a_live_lease_replaces_it(self):
         self.assertEqual(self.park_interrupted("replace_json", self.create), 0)
