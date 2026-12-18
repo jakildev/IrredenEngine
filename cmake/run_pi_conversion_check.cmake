@@ -86,13 +86,15 @@ function(_ir_pi_code_of line state out_code out_state)
 endfunction()
 
 set(pi_half_turn "180(\\.0*)?[fFlL]?")
-set(pi_rule_names to_radians to_degrees numbers_pi local_constant literal)
+set(pi_rule_names to_radians to_degrees numbers_pi m_pi local_constant literal)
 set(pi_pattern_to_radians
     "(^|[^A-Za-z0-9_])kPi[ \t)]*/[ \t(]*${pi_half_turn}($|[^A-Za-z0-9_.])")
 set(pi_pattern_to_degrees
     "(^|[^A-Za-z0-9_.])${pi_half_turn}[ \t)]*/[ \t(]*(IRMath::)?kPi($|[^A-Za-z0-9_])")
 set(pi_pattern_numbers_pi
     "(^|[^A-Za-z0-9_])(numbers::pi|pi_v)(_v)?($|[^A-Za-z0-9_])")
+set(pi_pattern_m_pi
+    "(^|[^A-Za-z0-9_])M_PI(_2|_4)?($|[^A-Za-z0-9_])")
 set(pi_pattern_local_constant
     "(^|[^A-Za-z0-9_])kDegreesPerRadian($|[^A-Za-z0-9_])")
 set(pi_pattern_literal
@@ -100,13 +102,14 @@ set(pi_pattern_literal
 set(pi_remedy_to_radians "hand-written degrees-to-radians, use IRMath::radians()")
 set(pi_remedy_to_degrees "hand-written radians-to-degrees, use IRMath::degrees()")
 set(pi_remedy_numbers_pi "std::numbers pi, use IRMath::kPi")
+set(pi_remedy_m_pi "M_PI macro, use IRMath::kPi / kHalfPi / kQuarterPi")
 set(pi_remedy_local_constant "local kDegreesPerRadian, use IRMath::degrees()")
 set(pi_remedy_literal
     "pi-family float literal, use IRMath::kPi / kHalfPi / kTwoPi / kQuarterPi")
 
 # A file with none of these substrings cannot match any rule above.
 set(pi_prefilter
-    "180|pi_v|numbers::pi|kDegreesPerRadian|3\\.14159|6\\.2831[89]|1\\.570[78]|\\.785[34]")
+    "180|pi_v|numbers::pi|M_PI|kDegreesPerRadian|3\\.14159|6\\.2831[89]|1\\.570[78]|\\.785[34]")
 
 set(pi_window_lines 8)
 string(ASCII 1 pi_splice)
