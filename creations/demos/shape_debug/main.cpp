@@ -14,6 +14,7 @@
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/per_axis_surface_lighting.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/shape_sample_probe.hpp>
 #include <irreden/math/sdf.hpp>
 
@@ -55,9 +56,6 @@
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_joint.hpp>
 #include <irreden/voxel/components/component_skeleton.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
@@ -5735,38 +5733,36 @@ void initSystems() {
     // rigs a set, so the default scene stays byte-identical.
     const IRSystem::SystemId updateJointMatricesId =
         IRSystem::createSystem<IRSystem::UPDATE_JOINT_MATRICES>();
-    // Captured for the culling minimap's light + caster domains —
-    // the minimap reads these systems' per-frame gather state back rather
-    // than re-running its own light/caster query. Assigned in-place inside
-    // the initializer list below (NOT hoisted out as their own create()
-    // calls) — a braced-init-list evaluates left-to-right, and
-    // BAKE_SUN_SHADOW_MAP::create() depends on a named resource
-    // RESOLVE_PER_AXIS_SCREEN_DEPTH::create() creates earlier in this same
-    // list; calling create() early breaks that ordering.
-    IRSystem::SystemId bakeSunShadowMapId = IRSystem::kNullSystemId;
-    IRSystem::SystemId computeLightVolumeId = IRSystem::kNullSystemId;
-    IRSystem::SystemId trixelToFramebufferId = IRSystem::kNullSystemId;
-    renderPipeline.insert(
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            updateJointMatricesId,
-            updateVoxelPositionsId,
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            // Hi-Z max-depth mip chain over the (now final) distance texture,
-            // for next frame's voxel occlusion cull. Produces
-            // only — renders unchanged.
-            IRSystem::createSystem<IRSystem::COMPUTE_DISTANCE_HIZ>(),
-            IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
-            (bakeSunShadowMapId = IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>()),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            (computeLightVolumeId = IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>()),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-        }
+        IRPrefab::Pipeline::worldRender({
+            IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+            IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
+        })
     );
+    IRSystem::insertAfter(
+        renderPipeline,
+        IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
+        updateJointMatricesId
+    );
+    IRSystem::insertAfter(renderPipeline, IRSystem::UPDATE_JOINT_MATRICES, updateVoxelPositionsId);
+    // Hi-Z consumes the final distance texture before RESOLVE mutates the
+    // screen-depth target, but remains a shape_debug-only stage rather than
+    // optional suite membership.
+    IRSystem::insertBefore(
+        renderPipeline,
+        IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
+        IRSystem::createSystem<IRSystem::COMPUTE_DISTANCE_HIZ>()
+    );
+
+    // Captured for the culling minimap's light + caster domains. The suite
+    // registered both systems while preserving their create dependencies.
+    const IRSystem::SystemId bakeSunShadowMapId =
+        IRSystem::findSystem(IRSystem::BAKE_SUN_SHADOW_MAP);
+    const IRSystem::SystemId computeLightVolumeId =
+        IRSystem::findSystem(IRSystem::COMPUTE_LIGHT_VOLUME);
+    IRSystem::SystemId trixelToFramebufferId = IRSystem::kNullSystemId;
     // Registry-driven command help overlay, F1. TEXT_TO_TRIXEL first —
     // shape_debug had no GUI text before, and the overlay needs its GUI-canvas
     // clear plus the shared text GPU resources. Both land before
@@ -6763,23 +6759,11 @@ bool spinShapeTypeFromName(const std::string &name, IRRender::ShapeType &out) {
     return false;
 }
 
-// Canvas lighting setup shared by the full fixture scene and the --spin-shape
-// single-shape scene: the main (voxel-pool) canvas needs the AO / sun-shadow /
-// light-volume textures + C_TrixelCanvasRenderBehavior, or the lighting
-// systems' archetype filter skips it and the shapes render unlit.
+// Lighting settings shared by the full fixture scene and the --spin-shape
+// single-shape scene. worldRender() owns the active canvas attachment.
 void setupCanvasLighting() {
     EntityId mainCanvas = IRRender::getActiveCanvasEntity();
     IR_LOG_INFO("Active canvas entity: {}", mainCanvas);
-
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
-
-    // The voxel-pool canvas prefab doesn't include this component, so the
-    // AO / sun-shadow / light-volume / lighting systems' archetype filter
-    // wouldn't otherwise match the main canvas and they'd silently skip it.
-    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
 
     // Default sun direction: high and slightly off-axis so every demo
     // shape casts a visible shadow without any further setup.
