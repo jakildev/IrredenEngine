@@ -31,7 +31,8 @@ Output: `save_files/perf/stage-capture/<stamp>[-rerun-<name>]/` (or `--out`)
 with `report.md`, `report.json`, `runs.jsonl` and every run's manifest, cell
 reports and logs under `runs/<config>/r<k>-<side>/`.
 
-Exit: 0 complete; 1 a failed run, a missing cell report or a budget stop;
+Exit: 0 complete; 1 a failed run, a missing or failed cell report (a cell
+whose fleet-run exited nonzero is not read) or a budget stop;
 2 usage; 3 a hidden tracked edit; 75 the hold was refused (nothing ran);
 76 the hold was breached (the report is still written).
 
@@ -402,12 +403,25 @@ def load_side(capture_dir: Path, runs: List[dict]) -> Tuple[Dict[str, List[CellR
         except json.JSONDecodeError:
             missing.append(f"{where}: unreadable manifest (driver exit {run['driver_exit']})")
             continue
+        run_reports = []
+        run_missing = []
         for cell in manifest.get("cells", []):
             cell_id = cell["id"]
             report_path = run_dir / cell.get("report", f"{cell_id}.txt")
             if cell.get("status") != "ok" or not report_path.exists():
-                missing.append(f"{where}: `{cell_id}` has no cell report")
-                continue
+                run_missing.append(f"{where}: `{cell_id}` has no cell report")
+            elif cell.get("exit_status", 0) != 0:
+                # The driver keeps a report a failed fleet-run wrote and still exits 0.
+                run_missing.append(f"{where}: `{cell_id}` fleet-run exited "
+                                   f"{cell['exit_status']}; its report is not read")
+            else:
+                run_reports.append((cell_id, report_path))
+        if run["driver_exit"] != 0 and not run_missing:
+            run_missing.append(f"{where}: driver exit {run['driver_exit']} with every cell ok; "
+                               "no report of the run is read")
+            run_reports = []
+        missing += run_missing
+        for cell_id, report_path in run_reports:
             reports.setdefault(cell_id, []).append(parse_report(report_path, cell_id))
     return reports, missing
 

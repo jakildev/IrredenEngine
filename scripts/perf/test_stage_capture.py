@@ -65,6 +65,8 @@ FLEET_RUN_STUB = textwrap.dedent('''\
         "--- GPU stage timing ---\\n"
         "Format: exclusive+window\\n"
         "Stage Avg(ms) Min(ms) Max(ms) Samples Window(ms) WindowOnly\\n" + rows + "\\n")
+    if f"{key}|{n}" in script.get("fail_after_report", []):
+        sys.exit(1)
 ''')
 
 ACQUIRE_STUB = textwrap.dedent('''\
@@ -264,6 +266,35 @@ class StageCaptureTest(unittest.TestCase):
         self.assertIn(other, failed[0]["failure"])
         cell = data["reading"]["configs"]["a"]["cells"][CELLS[1]]
         self.assertEqual(cell["rounds"], {"base": 1, "head": 0})
+
+    def test_a_failed_fleet_run_that_wrote_its_report_is_not_read(self):
+        self.write_script(fail_after_report=["base|--tag a|4|1"])
+        result, data = self.capture(*self.CONFIG_A, rounds=1)
+        self.assertEqual(result.returncode, stage_capture.EXIT_INCOMPLETE,
+                         result.stderr + result.stdout)
+        base_run = next(r for r in data["runs"] if r["side"] == "base")
+        self.assertEqual((base_run["driver_exit"], base_run["failure"]), (0, None))
+        self.assertTrue((self.out / base_run["run_dir"] / f"{CELLS[1]}.txt").is_file())
+        self.assertEqual(data["reading"]["missing_reports"],
+                         [f"a round 1 base: `{CELLS[1]}` fleet-run exited 1; "
+                          "its report is not read"])
+        cells = data["reading"]["configs"]["a"]["cells"]
+        self.assertEqual(cells[CELLS[1]]["rounds"], {"base": 0, "head": 1})
+        self.assertEqual(cells[CELLS[0]]["rounds"], {"base": 1, "head": 1})
+
+    def test_a_nonzero_driver_exit_with_every_cell_ok_reads_no_report_of_the_run(self):
+        run_dir = self.root / "runs" / "r1-base"
+        run_dir.mkdir(parents=True)
+        (run_dir / "manifest.json").write_text(json.dumps(
+            {"cells": [{"id": CELLS[0], "exit_status": 0, "status": "ok",
+                        "report": f"{CELLS[0]}.txt"}]}))
+        (run_dir / f"{CELLS[0]}.txt").write_text("Workload: stub\n")
+        run = {"config": "a", "round": 1, "side": "base", "run_dir": "runs/r1-base",
+               "driver_exit": 3, "failure": None}
+        reports, missing = stage_capture.load_side(self.root, [run])
+        self.assertEqual(reports, {})
+        self.assertEqual(missing, ["a round 1 base: driver exit 3 with every cell ok; "
+                                   "no report of the run is read"])
 
 
 class ParseArgsTest(unittest.TestCase):

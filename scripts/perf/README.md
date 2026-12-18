@@ -333,8 +333,9 @@ python3 scripts/perf/stage_capture.py \
   run's manifest, cell reports and logs under `runs/<config>/r<k>-<side>/`.
   The header names each checkout's commit and dirty state (the tool's
   included), the guard outcome, every configuration, the rounds completed,
-  the wall time, and every failed run and missing cell report. Any of those,
-  or a budget stop, exits 1.
+  the wall time, and every failed run and missing cell report (a cell whose
+  `fleet-run` exited nonzero counts as missing, even with a report written).
+  Any of those, or a budget stop, exits 1.
 
 On macOS the tool holds `caffeinate -d -i` for the capture, since a display
 that sleeps mid-hold stalls offscreen runs. Executor:
