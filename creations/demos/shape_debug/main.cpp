@@ -5636,6 +5636,24 @@ IRSystem::SystemId createResolveAfterDistanceHiZ() {
     return IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>();
 }
 
+bool activeCanvasUsesLighting() {
+    switch (g_state.scene_) {
+    case Scene::ROTATION_PICK:
+    case Scene::NATIVE_TEXT_SAMPLE:
+    case Scene::NATIVE_TEXT_FALLBACK:
+    case Scene::TEXT_SIZE_SAMPLE:
+    case Scene::VOXEL_TEXT_SAMPLE:
+    case Scene::PIVOT_VERIFY:
+    case Scene::PIVOT_FOCUS_DEMO:
+        return false;
+    case Scene::ZOOM_CALIBRATION:
+    case Scene::ZOOM_SWEEP:
+        return g_state.gatherFilterFixture_;
+    default:
+        return true;
+    }
+}
+
 } // namespace
 
 void initSystems() {
@@ -5741,23 +5759,17 @@ void initSystems() {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
     renderPipeline.splice(
         renderPipeline.end(),
-        IRPrefab::Pipeline::worldRender({
-            IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+        IRPrefab::Pipeline::worldRender(
             {
-                IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
-                &createResolveAfterDistanceHiZ,
+                IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+                {
+                    IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
+                    &createResolveAfterDistanceHiZ,
+                },
             },
-        })
+            {.attachLighting_ = activeCanvasUsesLighting()}
+        )
     );
-    if (g_state.scene_ == Scene::PIVOT_VERIFY || g_state.scene_ == Scene::PIVOT_FOCUS_DEMO) {
-        // These fixtures intentionally use the flat receiver route. Remove the
-        // suite-owned lighting attachment before its entities choose a route.
-        const EntityId canvas = IRRender::getActiveCanvasEntity();
-        IREntity::removeComponent<C_CanvasAOTexture>(canvas);
-        IREntity::removeComponent<C_CanvasSunShadow>(canvas);
-        IREntity::removeComponent<C_CanvasLightVolume>(canvas);
-        IREntity::removeComponent<C_TrixelCanvasRenderBehavior>(canvas);
-    }
     IRSystem::insertAfter(
         renderPipeline,
         IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
