@@ -225,7 +225,10 @@ Run mode
   Verb-conditional ir-acquire wrapping:
     --auto-screenshot N  → wrapped in ir-acquire gpu
     --auto-record N      → wrapped in ir-acquire gpu
-    --auto-profile N     → wrapped in ir-acquire benchmark (cpu+gpu+perf)
+    --auto-profile N     → wrapped in ir-acquire benchmark (cpu+gpu+perf);
+                           the quiet window follows [quiet] guard (default
+                           off: QUIET=unguarded). IR_QUIET_GUARD=on on one
+                           command guards that run.
     Profiling takes precedence over screenshot/record in any argument order.
     --counts-only before <executable-name>, with --auto-profile among the
                          program's args → wrapped in ir-acquire gpu instead:
@@ -324,6 +327,10 @@ Run mode
     IR_RUN_KILL_GRACE           Seconds for each stage of stopping a --timeout
                                 run: TERM to SIGKILL, SIGKILL to the launch's
                                 exit, exit to its output closing (default 5).
+    IR_QUIET_GUARD              on|off: whether an --auto-profile run raises
+                                the quiet window (default: host.toml, then
+                                concurrency.toml, off). Set it on one command,
+                                never in a session's environment.
     IR_QUIET_*                  Benchmark quiet-window tuning. Stop background
                                 jobs in the requesting session before profiling.
     IR_RUN_HOST_CLOSE_*         Test seams for the HOST-CLOSED check (see

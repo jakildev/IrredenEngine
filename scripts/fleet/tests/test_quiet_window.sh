@@ -20,6 +20,9 @@ assert_eq "$DEFAULT_ROOT_EXPORTED" "true" \
 export IR_LOCK_ROOT="$TMP_ROOT/locks"
 export FLEET_STATE_DIR="$TMP_ROOT/fleet-state"
 export FLEET_CONF=/dev/null
+# Every window asserted here is opted in; test_quiet_guard.sh owns the default.
+export IR_QUIET_GUARD=on
+export IR_HOST_TOML="$TMP_ROOT/no-host.toml"
 export IR_QUIET_LINGER=0
 export IR_QUIET_MAX=10
 export IR_QUIET_DRAIN=1

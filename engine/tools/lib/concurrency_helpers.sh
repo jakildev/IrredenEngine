@@ -347,8 +347,23 @@ ir_quiet_settle_sample() {
     _ir_config quiet settle_sample_seconds IR_QUIET_SETTLE_SAMPLE
 }
 
+# The configured guard for an unflagged `ir-acquire benchmark`: the raw
+# `[quiet] guard` value, `off` when no layer sets it. Only `on` and `off` are
+# valid; the benchmark path refuses anything else.
+ir_quiet_guard() {
+    local v
+    v="$(_ir_config quiet guard IR_QUIET_GUARD)"
+    echo "${v:-off}"
+}
+
 ir_quiet_status() {
-    python3 "$IR_QUIET_HELPER" status "$@"
+    local guard
+    guard="$(ir_quiet_guard)"
+    case "$guard" in
+        on|off) ;;
+        *) guard=invalid ;;
+    esac
+    python3 "$IR_QUIET_HELPER" status --guard "$guard" "$@"
 }
 
 ir_quiet_lease_create() {

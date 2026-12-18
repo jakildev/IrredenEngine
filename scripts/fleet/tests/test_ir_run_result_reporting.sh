@@ -57,6 +57,9 @@ kill_recorded_pids() {
 }
 trap 'release_holder; kill_recorded_pids; rm -rf "$FAKE_BUILD"' EXIT
 export IR_LOCK_ROOT="$FAKE_BUILD/locks"
+# Every window asserted here is opted in; test_quiet_guard.sh owns the default.
+export IR_QUIET_GUARD=on
+export IR_HOST_TOML="$FAKE_BUILD/no-host.toml"
 export IR_QUIET_DRAIN=1
 export IR_QUIET_LINGER=0
 export IR_QUIET_MAX=10

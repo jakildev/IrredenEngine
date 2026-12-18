@@ -40,6 +40,11 @@ workers = "auto"
 queue_timeout_seconds = 600
 
 [quiet]
+# Whether an unflagged `ir-acquire benchmark` raises the host-wide quiet
+# window: on | off. Off, a benchmark still takes its locks and reports
+# UNGUARDED. `ir-acquire --quiet-guard benchmark` (or IR_QUIET_GUARD=on on
+# one command) guards that one run; `ir-acquire --quiet-disable` overrides both.
+guard = "off"
 linger_seconds = 30
 max_seconds = 1200
 drain_seconds = 600

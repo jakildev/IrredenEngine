@@ -254,18 +254,18 @@ forensics (repro, output, suspected window, what was ruled out).
 
 ### Resource coordination
 
-`ir-acquire` gates heavy builds and benchmarks. **Acquire late, release early:** hold a lock
-for the operation only; never across simplify, commit, drafting, or feedback. This applies to every
-caller of `ir-build`, `ir-run`, or an `ir-acquire` wrapper. Launch executables
-only through `ir-run` / `fleet-run`: on native Windows it holds the gpu lock because
-a second live GL context stalls shader links for minutes ([`BUILD.md`](BUILD.md)
-§"`ir-build` / `ir-run`"). An enabled `benchmark` window prevents launches and
-parks every leased dispatch until quiet; exit 0 with `QUIET=guarded` guarantees
-coverage, 75 refuses an undrained host, and 76 rejects contamination. Claude
-and Codex sessions both park at tool hooks ([`CODEX.md`](CODEX.md)
-§"Quiet-window hook"). Human sessions, daemons,
-non-fleet processes, double-forks, the measurement subtree, and sub-sample
-Windows children remain outside the guarantee; use `ir-acquire --quiet-disable [reason]` / `--quiet-enable` for the host switch and see [`engine/tools/README.md`](../../engine/tools/README.md) for tuning.
+`ir-acquire` gates heavy builds and benchmarks. **Acquire late, release early:** hold a lock for the operation only;
+never across simplify, commit, drafting, or feedback. This applies to every caller of `ir-build`, `ir-run`, or an
+`ir-acquire` wrapper. Launch executables only through `ir-run` / `fleet-run`: on native Windows it holds the gpu lock
+because a second live GL context stalls shader links for minutes ([`BUILD.md`](BUILD.md) §"`ir-build` / `ir-run`").
+The `benchmark` quiet window is **off by default** (`[quiet] guard` in `engine/tools/concurrency.toml`): a benchmark
+takes its locks and reports `QUIET=unguarded`. Only a capture run at the owner's cue, by the human or the architect
+session running it, guards its one command with `ir-acquire --quiet-guard benchmark` or an `IR_QUIET_GUARD=on` prefix,
+never exported; a dispatched session never turns it on by its own judgment. A guarded window prevents launches and
+parks every leased dispatch until quiet (exit 0 `QUIET=guarded` = covered, 75 = undrained, 76 = contaminated; hooks:
+[`CODEX.md`](CODEX.md) §"Quiet-window hook"). Human sessions, daemons, non-fleet processes, double-forks, the
+measurement subtree and sub-sample Windows children stay outside it. The host kill switch over every guard is
+`ir-acquire --quiet-disable [reason]`; tuning: [`engine/tools/README.md`](../../engine/tools/README.md).
 
 ### Window mode
 

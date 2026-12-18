@@ -506,7 +506,7 @@ def status_payload(owner: str | None) -> dict:
     disabled = disabled_row()
     leases = lease_rows()
     if disabled:
-        return {"state": "disabled", "switch": disabled, "leases": leases}
+        return {"state": "disabled", "switch": disabled, "leases": leases, "guard": "off"}
     records = record_rows(owner)
     in_force = [row for row in records if row["state"] not in {"expired"}]
     selected = min(in_force or records, key=lambda row: row["requested_at"], default=None)
@@ -606,6 +606,10 @@ def write_parker(path: Path, state: dict) -> None:
 # _ir_quiet_defer_nonbenchmark).
 PARK_DEADLINE = 3
 
+# How often a `park --follow-call` parker looks for another session's window
+# while none is open.
+FOLLOW_CALL_POLL_SECONDS = 0.25
+
 
 def cmd_park(args: argparse.Namespace) -> int:
     path = lease_path(args.tag)
@@ -620,6 +624,7 @@ def cmd_park(args: argparse.Namespace) -> int:
         runtime_roots = tuple({Path(root) for root in named if root})
     measurement_root = resolve_measurement_root(measurement_root, runtime_roots)
     parker_path = path / "parkers" / f"{os.getpid()}.json"
+    follow_call = getattr(args, "follow_call", False)
     state = {
         "pid": os.getpid(),
         "owner_token": str(os.getpid()) if os.name == "nt" else "",
@@ -637,6 +642,14 @@ def cmd_park(args: argparse.Namespace) -> int:
             if args.deadline and time.time() >= args.deadline:
                 return PARK_DEADLINE
             payload = status_payload(args.tag)
+            if follow_call and payload["state"] in {"off", "expired", "disabled"}:
+                if state["state"] != "busy":
+                    state["state"] = "busy"
+                    state["quiet_since"] = now()
+                    state["covered_through"] = now()
+                    write_parker(parker_path, state)
+                time.sleep(FOLLOW_CALL_POLL_SECONDS)
+                continue
             if payload["state"] in {"off", "expired", "disabled"}:
                 state["state"] = "busy"
                 state["quiet_since"] = now()
@@ -710,7 +723,13 @@ def cmd_park_drop(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
+    """`guard` is what an unflagged benchmark from the caller's environment gets.
+
+    The switch forces it off. The exit code tracks only the window, so a bad
+    configured value is reported, never turned into a status failure.
+    """
     payload = status_payload(args.owner)
+    payload.setdefault("guard", args.guard)
     if args.json:
         print(json.dumps(payload, sort_keys=True))
     else:
@@ -724,7 +743,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             detail = f" reason={switch.get('reason', '-')} age={int(now() - float(switch['at']))}s"
         busy = payload.get("busy", 0)
         parked = payload.get("parked", 0)
-        print(f"{payload['state']}{detail} busy={busy} parked={parked}")
+        print(f"{payload['state']}{detail} busy={busy} parked={parked} guard={payload['guard']}")
     return 0 if payload["state"] in {"waiting", "draining", "held", "linger"} else 1
 
 
@@ -890,6 +909,8 @@ def parser() -> argparse.ArgumentParser:
     park.add_argument("--measurement-root-token", default="")
     park.add_argument("--runtime-root", default="")
     park.add_argument("--launcher-token", default="")
+    park.add_argument("--follow-call", action="store_true",
+                      help="outlive a closed window; the launcher kills it when its call ends")
     park.add_argument("--deadline", type=float, default=0.0,
                       help="epoch seconds; exit 3 if the window is still open then")
     park.set_defaults(func=cmd_park)
@@ -900,6 +921,7 @@ def parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status")
     status.add_argument("--owner")
     status.add_argument("--json", action="store_true")
+    status.add_argument("--guard", choices=("on", "off", "invalid"), default="off")
     status.set_defaults(func=cmd_status)
     disable = sub.add_parser("disable")
     disable.add_argument("reason", nargs="?")
