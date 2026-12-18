@@ -9,6 +9,7 @@ namespace IRComponents {
 // show scene objects exclusively through secondary viewports.
 struct C_WindowSizedGui {
     bool viewportOnly_ = false;
+    bool rectangularDisplay_ = false;
     // Windows keeps the main loop inside event polling during a border drag.
     // Opt in only if the render pipeline can run without an intervening update.
     bool liveResize_ = false;

@@ -4,6 +4,7 @@
 -- it is.
 
 local L = require("launcher_layout")
+local Scroll = require("scroll")
 local WidgetList = require("widget_list")
 
 local M = {}
@@ -36,6 +37,7 @@ function M.reflow(log, app)
     log.labels = {}
     log.result = IRGui.makeLabel(L.log.result.x, L.log.result.y, clip(log.lastResult or "Ready", L.log.cols), L.accent, SMALL)
     log.widgets[#log.widgets + 1] = log.result
+    Scroll.frame(log.widgets, {x=L.log.result.x, y=L.log.lineTop, w=L.log.w-16, h=L.log.rows*L.log.lineStep})
     for row = 1, L.log.rows do
         log.labels[row] = IRGui.makeLabel(
             L.log.result.x, L.log.lineTop + (row - 1) * L.log.lineStep, "", L.muted, SMALL)

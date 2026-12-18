@@ -99,19 +99,21 @@ local function label(ids, x, y, text, width, color, font)
 end
 
 local function sync(d)
+    local redraw = false
     for _, field in ipairs(d.inputs or {}) do
         local opt, id = field.opt, field.id
         if opt.kind == "flag" then
             opt.value = IRGui.checkboxState(id)
-        elseif opt.choices then
-            local index = IRGui.dropdownSelected(id)
-            if index ~= opt.selected then
-                opt.selected, opt.value = index, opt.choices[index-1] or ""
+        elseif opt.items then
+            if field.custom and opt.selected == opt.customIndex then
+                opt.value = IRGui.textInputValue(field.custom)
             end
+            if Options.select(opt, IRGui.dropdownSelected(id)) then redraw = true end
         else
             opt.value = IRGui.textInputValue(id)
         end
     end
+    return redraw
 end
 
 function M.clear(d)
@@ -151,13 +153,14 @@ local function filterOptions(d)
     local needle = (d.query or ""):lower():gsub("^%-%-", ""):gsub("-", " ")
     d.group = {}
     for _, opt in ipairs(d.global and d.model.global or d.model.target) do
-        if opt.label:lower():find(needle, 1, true) then
+        if opt.label:lower():find(needle, 1, true) or
+            opt.name:sub(3):gsub("-", " "):find(needle, 1, true) then
             d.group[#d.group+1] = opt
         end
     end
     WidgetList.clear(d.tracks)
     Scroll.bind(d.options, d.tracks,
-        {x=l.left,y=d.top,w=l.w-20,h=d.capacity*28}, #d.group, d.capacity)
+        {x=l.left,y=d.top,w=l.w-20,h=math.max(1, math.min(#d.group, d.capacity))*28}, #d.group, d.capacity)
 end
 
 local function drawOptions(d)
@@ -168,25 +171,29 @@ local function drawOptions(d)
     local r = d.options.rect
     local width = r.w - (d.options.track and 12 or 0)
     if #d.group == 0 then label(d.fields, r.x, r.y, "No matching options", width, L.muted) end
-    local control = math.floor(width * 0.42)
+    local control = math.floor(width * 0.55)
     for row = 1, d.capacity do
         local opt = d.group[row + d.options.offset]
         if not opt then break end
         local y = r.y + (row-1)*28
         local x = r.x + width - control
-        local id
+        label(d.fields, r.x, y+4, opt.label, width-control-4, L.muted)
+        local id, custom
         if opt.kind == "flag" then
-            id = IRGui.makeCheckbox(r.x, y, width, 24, L.fit(opt.label, width-18, SMALL), opt.value, SMALL)
-        else
-            label(d.fields, r.x, y+4, opt.label, width-control-4, L.muted)
-            if opt.choices then
-                id = IRGui.makeDropdown(x, y, control, 24, opt.items, opt.selected, 24, SMALL)
-            else
-                id = IRGui.makeTextInput(x, y, control, 24, "", 256)
-                IRGui.setTextInputValue(id, opt.value)
+            id = IRGui.makeCheckbox(x, y, control, 24, "Enabled", opt.value, SMALL)
+        elseif opt.items then
+            local menu = control
+            if opt.selected == opt.customIndex then
+                menu = math.min(72, math.floor(control * 0.48))
+                custom = add(d.fields, IRGui.makeTextInput(x+menu+3, y, control-menu-3, 24, "", 256))
+                IRGui.setTextInputValue(custom, opt.value)
             end
+            id = IRGui.makeDropdown(x, y, menu, 24, opt.items, opt.selected, 24, SMALL)
+        else
+            id = IRGui.makeTextInput(x, y, control, 24, "", 256)
+            IRGui.setTextInputValue(id, opt.value)
         end
-        d.inputs[#d.inputs+1] = {opt = opt, id = add(d.fields, id)}
+        d.inputs[#d.inputs+1] = {opt=opt, id=add(d.fields, id), custom=custom}
     end
 end
 
@@ -269,7 +276,7 @@ function M.show(app, d, creation)
     local names = {}
     for i, preset in ipairs(presets) do names[i] = preset.name end
     d.preset = app.presetIndex(key, #names)
-    local py = l.targetTop + d.visible*24+4
+    local py = l.targetTop + d.visible*24+9
     label(ids, x, py+3, total == 1 and "Preset" or target.display, l.preset.x-x-4, L.accent, L.body)
     if #names > 0 then
         d.dropdown = add(ids, IRGui.makeDropdown(l.preset.x, py, l.preset.w, 24, names, d.preset, 24, SMALL))
@@ -277,7 +284,9 @@ function M.show(app, d, creation)
     local modelKey = key .. "|" .. d.preset
     if not d.models[modelKey] then
         local source = Project.sources(project, target.name, creation.dir)
-        d.models[modelKey] = Options.new(source, presets[d.preset] and presets[d.preset].args or {})
+        local suggestions = Project.suggestions(project, target.name, creation.dir)
+        d.models[modelKey] = Options.new(source, presets[d.preset] and presets[d.preset].args or {},
+            suggestions, presets)
     end
     d.model = d.models[modelKey]
     local count = #d.model.target
@@ -289,18 +298,25 @@ function M.show(app, d, creation)
         d.options.offset, d.global, d.query = 0, global, ""
         M.show(app, d, creation)
     end
+    local nextX = x + 84
     if count > 0 then
-        tab(x, 62, "Demo " .. count, not d.global, function() choose(false) end)
+        local full = w >= 264
+        local size = full and 74 or 51
+        tab(x, size, full and "Target options" or "Target", not d.global, function() choose(false) end)
+        tab(x+size+3, size, full and "Engine options" or "Engine", d.global, function() choose(true) end)
+        nextX = x + 2*size + 6
+    else
+        label(ids, x, py+33, "Engine options", 81, L.section)
     end
-    tab(count > 0 and x+65 or x, 58, "Global", d.global, function() choose(true) end)
     tab(x+w-46, 46, "Reset", false, function()
         d.models[modelKey] = nil
         choose(d.global)
     end)
-    d.top = py+57
-    if count > 0 and w >= 245 then
-        label(ids, x+126, py+33, "Find", 24, L.muted)
-        d.search = add(ids, IRGui.makeTextInput(x+150, py+29, w-199, 23, d.query or "", 60))
+    d.top = py+60
+    local searchW = x+w-nextX-76
+    if searchW >= 34 then
+        label(ids, nextX, py+33, "Find", 24, L.muted)
+        d.search = add(ids, IRGui.makeTextInput(nextX+24, py+29, searchW, 23, d.query or "", 60))
     else
         d.query = ""
     end
@@ -312,7 +328,7 @@ end
 
 function M.pollPresets(app, d)
     if not d.model then return end
-    sync(d)
+    if sync(d) then drawOptions(d) end
     if d.search then
         local query = IRGui.textInputValue(d.search)
         if d.query ~= query then
@@ -349,7 +365,7 @@ function M.scrollInput(app, d)
     if not d.model then return end
     if d.dropdown and IRGui.isDropdownOpen(d.dropdown) then return end
     for _, field in ipairs(d.inputs) do
-        if field.opt.choices and IRGui.isDropdownOpen(field.id) then return end
+        if field.opt.items and IRGui.isDropdownOpen(field.id) then return end
     end
     if Scroll.poll(d.list) then drawTargets(app, d) end
     if Scroll.poll(d.options) then drawOptions(d) end

@@ -6,6 +6,7 @@
 -- A filter keeps matching rows' ancestors open without changing saved folds.
 
 local L = require("launcher_layout")
+local Scroll = require("scroll")
 local WidgetList = require("widget_list")
 
 local M = {}
@@ -260,6 +261,7 @@ function M.reflow(app, view)
     view.countLabel = IRGui.makeLabel(L.tree.count.x, L.tree.count.y, "", L.muted, SMALL)
     view.chrome[#view.chrome + 1] = view.countLabel
     local t = L.tree.track
+    Scroll.frame(view.chrome, {x=L.tree.x+6, y=t.y, w=L.tree.w-9, h=t.h})
     view.track = IRGui.makeHitRegion(t.x, t.y, t.w, t.h, { zOrder = 2 })
     view.chrome[#view.chrome + 1] = view.track
     view.grab = nil
@@ -324,7 +326,7 @@ function M.rebuild(app, view)
     if limit > 0 then
         view.thumbH = math.max(24, math.floor(t.h * L.tree.rows / #view.rows))
         view.thumbY = t.y + math.floor((t.h - view.thumbH) * view.scroll / limit)
-        view.widgets[#view.widgets + 1] = IRGui.makePanel(t.x, t.y, t.w, t.h, "", true)
+        view.widgets[#view.widgets + 1] = IRGui.makePanel(t.x, t.y, t.w, t.h, "", true, 2)
         local thumb = IRGui.makeButton(t.x, view.thumbY, t.w, view.thumbH, "=", function() end, SMALL)
         IRGui.setCoversBelow(thumb, true)
         view.widgets[#view.widgets + 1] = thumb

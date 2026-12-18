@@ -1001,6 +1001,40 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         static_cast<int>(shot.size())
     );
 }
+// A fresh parser contains only common options. The launcher's own flags
+// (catalog root, scripted sessions, etc.) must never leak into another target.
+void bindEngineOptions(sol::state &lua, sol::table launcher) {
+    sol::table types = lua.create_table();
+    types["FLAG"] = static_cast<int>(IRArgs::Type::FLAG);
+    types["INT"] = static_cast<int>(IRArgs::Type::INT);
+    types["FLOAT"] = static_cast<int>(IRArgs::Type::FLOAT);
+    types["STRING"] = static_cast<int>(IRArgs::Type::STRING);
+    types["OPTIONAL_INT"] = static_cast<int>(IRArgs::Type::OPTIONAL_INT);
+    types["FLOAT_LIST"] = static_cast<int>(IRArgs::Type::FLOAT_LIST);
+    types["ENUM"] = static_cast<int>(IRArgs::Type::ENUM);
+    launcher["OptionType"] = types;
+    sol::table options = lua.create_table();
+    int index = 1;
+    IRArgs::Parser{}.forEachOption([&](const IRArgs::Parser::OptionView &opt) {
+        if (opt.name_ == "--help") {
+            return;
+        }
+        sol::table row = lua.create_table();
+        row["name"] = opt.name_;
+        row["type"] = static_cast<int>(opt.type_);
+        row["help"] = opt.help_;
+        if (opt.type_ == IRArgs::Type::ENUM) {
+            row["choices"] = sol::as_table(opt.enumValues_);
+        } else if (opt.type_ == IRArgs::Type::OPTIONAL_INT) {
+            row["bare"] = opt.optionalIntDefault_;
+        } else if (opt.type_ == IRArgs::Type::FLOAT_LIST) {
+            row["count"] = opt.listCount_;
+        }
+        options[index++] = row;
+    });
+    launcher["engineOptions"] = options;
+}
+
 } // namespace
 
 } // namespace IRLauncher
@@ -1040,7 +1074,7 @@ int main(int argc, char **argv) {
     IREngine::init(argc, argv, "config.lua");
     IREntity::setComponent(
         IRRender::getCanvas("gui"),
-        IRComponents::C_WindowSizedGui{.viewportOnly_ = true}
+        IRComponents::C_WindowSizedGui{.viewportOnly_ = true, .rectangularDisplay_ = true}
     );
     auto &theme = IRPrefab::Widget::defaultTheme();
     theme.borderThickness_ = 1;
@@ -1104,6 +1138,7 @@ void registerLuaBindings() {
 
         sol::state &lua = script.lua();
         sol::table launcher = lua.create_named_table("IRLauncher");
+        IRLauncher::bindEngineOptions(lua, launcher);
         launcher["scripted"] = []() { return IREngine::args().autoScreenshotWarmupFrames() > 0; };
         launcher["catalogRoot"] = []() { return IREngine::args().getString("--catalog-root"); };
         launcher["updateFailedLog"] = []() -> sol::optional<std::string> {

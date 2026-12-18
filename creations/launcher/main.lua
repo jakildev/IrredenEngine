@@ -755,6 +755,18 @@ app.refreshPicker()
 if IRLauncher.session() == "asset_preview" or IRLauncher.session() == "dockspace_roundtrip" then
     assetsModule.previewIndex(app.assetBrowser, "voxel_set", 1)
 end
+if IRLauncher.session() == "details_build" then
+    -- Exercise the actual parser binding without inheriting this session's flags.
+    local Options = require("options")
+    local model = Options.new("", {})
+    local fields = model.byName
+    assert(not fields["--gui-session"] and not fields["--catalog-root"])
+    local capture = fields["--auto-screenshot"]
+    assert(capture.kind == "optionalInt" and capture.bare > 0 and capture.value == "")
+    assert(fields["--window-mode"].choices[1] == "normal")
+    Options.select(capture, 2)
+    assert(table.concat(Options.argv(model, "hidden"), "|") == "--auto-screenshot|--window-mode|hidden")
+end
 if IRLauncher.session() == "thumbnail_chain" then
     local names = { "thumb_manifest", "thumb_reference", "thumb_screenshot", "thumb_none" }
     local paths = {}

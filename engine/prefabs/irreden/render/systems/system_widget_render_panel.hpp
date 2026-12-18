@@ -13,6 +13,9 @@
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/trixel_rect.hpp>
 
+#include <algorithm>
+#include <vector>
+
 namespace IRSystem {
 
 // Renders panel widgets onto the GUI canvas: a single background rect,
@@ -23,9 +26,20 @@ namespace IRSystem {
 // overlay text. Lifting that limitation requires extracting the GUI
 // canvas clear into its own system; tracked as a follow-up.
 template <> struct System<WIDGET_RENDER_PANEL> {
+    // Docking changes a panel's archetype. A parent can then be visited
+    // after its children, even if it was created first. Borrow components
+    // only until endTick, before any deferred entity changes.
+    struct Panel {
+        const IRComponents::C_Widget *widget_;
+        const IRComponents::C_WidgetPanel *panel_;
+        const IRComponents::C_WidgetState *state_;
+        const IRComponents::C_GuiPosition *position_;
+    };
+    std::vector<Panel> panels_;
     IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
+        panels_.clear();
         painter_.begin();
     }
 
@@ -35,10 +49,16 @@ template <> struct System<WIDGET_RENDER_PANEL> {
         const IRComponents::C_WidgetState &state,
         const IRComponents::C_GuiPosition &guiPos
     ) {
-        if (!widget.visible_) {
-            return;
+        if (widget.visible_) {
+            panels_.push_back(Panel{&widget, &panel, &state, &guiPos});
         }
+    }
 
+    void paint(const Panel &item) {
+        const auto &widget = *item.widget_;
+        const auto &panel = *item.panel_;
+        const auto &state = *item.state_;
+        const auto &guiPos = *item.position_;
         const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
         const IRPrefab::Text::TextSpec &themeText = painter_.themeText();
 
@@ -76,6 +96,16 @@ template <> struct System<WIDGET_RENDER_PANEL> {
     }
 
     void endTick() {
+        const auto behind = [](const Panel &a, const Panel &b) {
+            return a.widget_->zOrder_ < b.widget_->zOrder_;
+        };
+        if (!std::is_sorted(panels_.begin(), panels_.end(), behind)) {
+            std::stable_sort(panels_.begin(), panels_.end(), behind);
+        }
+        for (const Panel &item : panels_) {
+            paint(item);
+        }
+        panels_.clear();
         painter_.flush();
     }
 
