@@ -268,6 +268,78 @@ and `profile_matrix.py` label older-format stage rows `(window)`.
 `repeat_profile.py` also summarizes the exclusive sum. Executor:
 `python3 scripts/perf/test_profile_parser.py`.
 
+## Interleaved stage capture
+
+A PR's speed reading is one capture, run by the architect session at the
+owner's cue and posted on the PR; a worker never runs it to prove a criterion.
+A plan's speed criterion names the configurations that dispatch the changed
+code. `stage_capture.py` runs a base and a head checkout over those
+configurations, interleaved, inside one `ir-acquire benchmark` hold, and reads
+the GPU stage table per cell:
+
+```
+python3 scripts/perf/stage_capture.py \
+  --base ~/src/IrredenEngine/.claude/worktrees/base-tree \
+  --head ~/src/IrredenEngine/.claude/worktrees/head-tree \
+  --config default \
+  --config sdf --demo-arg --mode --demo-arg sdf \
+  --config sdf-yaw --demo-arg --mode --demo-arg sdf --demo-arg --yaw --demo-arg 0.35 \
+  --config census --demo-arg --yaw --demo-arg 0.35 \
+      --render-env IR_PERAXIS_OVERFLOW_CENSUS=1
+```
+
+- **Checkouts.** Each is a built Debug checkout with its tree at
+  `<checkout>/build`; nothing is built. Both may name the same checkout, an
+  A/A control the report flags. Every run uses this checkout's
+  `perf_grid_matrix.sh --quick` (zoom 1 and 4) from the side's checkout with
+  `IRREDEN_BUILD_DIR` set to the side's tree; a run whose cell log names
+  another tree fails.
+- **Configurations.** `--config <name>` opens one; the `--demo-arg` and
+  `--render-env` flags after it are its own. `--demo-arg` takes the next token
+  verbatim. A render variable reaches a run only through `--render-env`: the
+  `repeat_profile.py` list is cleared from the inherited environment. The
+  census configuration reads back every frame, so compare its base only with
+  its head.
+- **Order.** `--rounds` (default 4) and `--frames` (default 600) apply to
+  every configuration. Rounds are the outer loop; within a round each
+  configuration runs as a pair, base first in odd rounds and head first in
+  even ones.
+- **Rerun.** `--rerun <name>=<rounds>`, added to the same command, runs only
+  that configuration at that round count, in a hold and directory of its own.
+  It settles one odd cell without repeating the capture.
+- **Guard and deadline.** The guard is the caller's: the hold gets what any
+  `ir-acquire benchmark` call gets, today the host's quiet switch
+  (`ir-acquire --quiet-status`), and the tool never changes it. A pair does
+  not start when the slowest pair so far would end past the deadline: the
+  held record's `barrier_at + max_seconds`, or `max_seconds` (`IR_QUIET_MAX`,
+  `host.toml`, `concurrency.toml`) from the first run when there is no held
+  record, less 20 s. Exit 75 (refused, nothing ran) and 76 (breached, report
+  still written) pass through.
+- **Refusal.** The tool exits 3, naming the files, when the base, the head
+  or its own checkout has a tracked file marked assume-unchanged or
+  skip-worktree. A side is dirty when it has a tracked change, staged or not.
+- **Reading.** Per configuration and cell: the steady frame time, the
+  `commandBufferSpans` mean, and each exclusive stage row's base and head
+  medians, change and base spread. A stage reads **moved** slower (faster)
+  only when every head round is above (below) every base round in every cell
+  where both sides have its row; a verdict needs 4 rounds a side in each such
+  cell, else `too few rounds`, and states how many cells it rests on. A stage
+  on one side only, a cell whose `Workload:` lines differ and a cell whose
+  stage formats differ get no verdict and are listed. A mover that runs with
+  a whole-frame shift across unchanged stages is host drift: settle it with a
+  rerun, and record both reports when it persists.
+- **Output.** `save_files/perf/stage-capture/<stamp>[-rerun-<name>]/` (or
+  `--out`) holds `report.md`, which posts verbatim, `report.json`, and each
+  run's manifest, cell reports and logs under `runs/<config>/r<k>-<side>/`.
+  The header names each checkout's commit and dirty state (the tool's
+  included), the guard outcome, every configuration, the rounds completed,
+  the wall time, and every failed run and missing cell report. Any of those,
+  or a budget stop, exits 1.
+
+On macOS the tool holds `caffeinate -d -i` for the capture, since a display
+that sleeps mid-hold stalls offscreen runs. Executor:
+`python3 scripts/perf/test_stage_capture.py`.
+
 ## Read input-to-present latency
 
 The `--- Input latency ---` section times each rendered frame on one clock from

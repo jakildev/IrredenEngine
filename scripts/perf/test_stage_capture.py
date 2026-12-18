@@ -1,0 +1,295 @@
+"""stage_capture.py against scratch checkouts, a scripted fleet-run and an ir-acquire stub.
+
+The real perf_grid_matrix.sh drives every run; only the engine run and the
+lock holder are stubs.
+"""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+import stage_capture
+from repeat_profile import RENDER_EXPERIMENT_ENV
+
+TOOL = Path(stage_capture.__file__).resolve()
+ZOOMS = ("1", "4")
+CELLS = tuple(f"target=IRPerfGrid,zoom={z},sub_mode=full,sub_base=1" for z in ZOOMS)
+
+FLEET_RUN_STUB = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, os, sys
+    from pathlib import Path
+    args = sys.argv[1:]
+    zoom = args[args.index("--zoom") + 1]
+    config = " ".join(args[args.index("--base-subdivisions") + 2:])
+    side = json.loads(os.environ["STUB_SIDES"])[os.getcwd()]
+    log = Path(os.environ["STUB_RUN_LOG"])
+    prior = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    n = 1 + sum(p["side"] == side and p["config"] == config and p["zoom"] == zoom for p in prior)
+    names = json.loads(os.environ["STUB_RENDER_NAMES"])
+    with log.open("a") as out:
+        render = {k: os.environ[k] for k in names if k in os.environ}
+        out.write(json.dumps({"side": side, "config": config, "zoom": zoom, "n": n,
+                              "render": render}) + "\\n")
+    clock, step = os.environ.get("IR_STAGE_CAPTURE_CLOCK_FILE"), os.environ.get("STUB_CLOCK_STEP")
+    if clock and step:
+        Path(clock).write_text(repr(float(Path(clock).read_text()) + float(step)))
+    script = json.loads(Path(os.environ["STUB_SCRIPT"]).read_text())
+    key = f"{side}|{config}|{zoom}"
+    build = os.environ["IRREDEN_BUILD_DIR"]
+    print("ir-run: running debug tree " + script.get("wrong_build", {}).get(f"{key}|{n}", build))
+    if f"{key}|{n}" in script.get("missing", []):
+        sys.exit(1)
+    stages = {"steadyStage": 0.5}
+    for name, rounds in script.get("stages", {}).get(key, {}).items():
+        stages[name] = rounds[n - 1]
+    rows = "\\n".join(f"{name} {ms:.3f} 0.100 1.000 600 {ms:.3f} 0" for name, ms in stages.items())
+    report = Path(build) / "creations/demos/perf_grid/save_files/profile_report.txt"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(
+        "Workload: perf_grid stub\\n"
+        "Frame time:   avg=8.40ms   p50=8.33ms   p95=8.62ms   p99=9.04ms"
+        "   min=7.63ms   max=17.82ms\\n"
+        "Steady frame time (first 150 of 600 frames excluded):   avg=8.33ms   p50=8.32ms"
+        "   p95=8.62ms   p99=9.01ms   min=7.63ms   max=9.05ms\\n"
+        "--- GPU frame timing ---\\n"
+        "Coverage: supported=1 attempted=600 valid=600 invalid=0 commandBuffers=600\\n"
+        "Metric Avg(ms) Min(ms) Max(ms) Samples\\n"
+        "commandBufferSpans 5.199 2.448 9.512 600\\n"
+        "--- GPU stage timing ---\\n"
+        "Format: exclusive+window\\n"
+        "Stage Avg(ms) Min(ms) Max(ms) Samples Window(ms) WindowOnly\\n" + rows + "\\n")
+''')
+
+ACQUIRE_STUB = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, os, subprocess, sys
+    args = sys.argv[1:]
+    with open(os.environ["STUB_ACQUIRE_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\\n")
+    if args[:1] == ["--quiet-status"]:
+        status = os.environ.get("STUB_QUIET_STATUS", '{"state": "disabled"}')
+        print(status.replace("HOLDER_PID", os.environ.get("IR_ACQUIRE_HOLDER_PID", "")))
+        sys.exit(0)
+    assert args[:2] == ["benchmark", "--"], args
+    env = dict(os.environ, IR_ACQUIRE_HOLDER_PID=str(os.getpid()), IR_ACQUIRE_HELD_VERB="benchmark")
+    status = subprocess.run(args[2:], env=env).returncode
+    with open(os.environ["IR_QUIET_REPORT_FILE"], "w") as report:
+        report.write("UNGUARDED\\n")
+    sys.exit(status)
+''')
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                   cwd=cwd, check=True, capture_output=True)
+
+
+class StageCaptureTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        self.trees = {side: self.make_tree(side) for side in stage_capture.SIDES}
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        for name, body in (("fleet-run", FLEET_RUN_STUB), ("ir-acquire", ACQUIRE_STUB)):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        self.run_log = self.root / "runs.log"
+        self.acquire_log = self.root / "acquire.log"
+        self.script = self.root / "script.json"
+        self.script.write_text("{}")
+        self.out = self.root / "capture"
+        self.env = {
+            **{k: v for k, v in os.environ.items() if k not in RENDER_EXPERIMENT_ENV},
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "IR_ACQUIRE": str(bin_dir / "ir-acquire"),
+            "IR_QUIET_MAX": "1200",
+            "STUB_SIDES": json.dumps({str(path): side for side, path in self.trees.items()}),
+            "STUB_RUN_LOG": str(self.run_log), "STUB_ACQUIRE_LOG": str(self.acquire_log),
+            "STUB_SCRIPT": str(self.script),
+            "STUB_RENDER_NAMES": json.dumps(list(RENDER_EXPERIMENT_ENV)),
+        }
+        self.env.pop("IRREDEN_BUILD_DIR", None)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_tree(self, name):
+        tree = self.root / name
+        (tree / "build").mkdir(parents=True)
+        (tree / "CMakePresets.json").write_text("{}\n")
+        (tree / "tracked.txt").write_text("one\n")
+        (tree / ".gitignore").write_text("build/\nsave_files/\n")
+        git(tree, "init", "-q")
+        git(tree, "add", ".")
+        git(tree, "commit", "-q", "-m", "init")
+        return tree
+
+    def capture(self, *config_args, rounds=4, extra=()):
+        argv = [sys.executable, str(TOOL), "--base", str(self.trees["base"]),
+                "--head", str(self.trees["head"]), *config_args,
+                "--rounds", str(rounds), "--frames", "10", "--out", str(self.out), *extra]
+        result = subprocess.run(argv, env=self.env, capture_output=True, text=True)
+        report = self.out / "report.json"
+        data = json.loads(report.read_text()) if report.exists() else None
+        return result, data
+
+    def runs(self):
+        return [json.loads(line) for line in self.run_log.read_text().splitlines()]
+
+    def write_script(self, **script):
+        self.script.write_text(json.dumps(script))
+
+    def separated_script(self):
+        base = [1.0, 1.1, 1.0, 1.05]
+        head = [1.3, 1.2, 1.25, 1.3]
+        overlapping = [1.3, 1.05, 1.25, 1.3]
+        stages = {}
+        for zoom in ZOOMS:
+            stages[f"base|--tag a|{zoom}"] = {"sep": base, "olap": base}
+            olap = overlapping if zoom == "4" else head
+            stages[f"head|--tag a|{zoom}"] = {"sep": head, "olap": olap}
+        self.write_script(stages=stages)
+
+    CONFIG_A = ("--config", "a", "--demo-arg", "--tag", "--demo-arg", "a")
+    CONFIG_B = ("--config", "b", "--demo-arg=--tag", "--demo-arg", "b")
+
+    def test_order_alternates_each_round_and_the_moved_rule_reads_per_stage(self):
+        self.separated_script()
+        result, data = self.capture(*self.CONFIG_A, *self.CONFIG_B)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        sequence = [(r["config"], r["side"]) for r in self.runs() if r["zoom"] == "1"]
+        expected = []
+        for round_index in range(1, 5):
+            for config in ("--tag a", "--tag b"):
+                order = ("base", "head") if round_index % 2 else ("head", "base")
+                expected += [(config, side) for side in order]
+        self.assertEqual(sequence, expected)
+        verdicts = data["reading"]["configs"]["a"]["verdicts"]
+        self.assertEqual(verdicts["sep"], {"verdict": "moved slower", "cells": 2})
+        self.assertEqual(verdicts["olap"]["verdict"], "not moved")
+        self.assertEqual(verdicts["steadyStage"]["verdict"], "not moved")
+        cell = data["reading"]["configs"]["a"]["cells"][CELLS[0]]
+        row = next(r for r in cell["stages"] if r["stage"] == "sep")
+        self.assertEqual(row["base_spread_ms"], [1.0, 1.1])
+        self.assertAlmostEqual(row["base_median_ms"], 1.025)
+        self.assertAlmostEqual(row["head_median_ms"], 1.275)
+        self.assertEqual(cell["steady_frame_ms"], {"base": 8.33, "head": 8.33})
+        self.assertEqual(cell["command_buffer_span_ms"], {"base": 5.199, "head": 5.199})
+        markdown = (self.out / "report.md").read_text()
+        self.assertIn("`a`: `sep` moved slower (2 cells)", markdown)
+        self.assertIn("Guard: UNGUARDED", markdown)
+        self.assertIn(data["checkouts"]["base"]["commit"], markdown)
+
+    def test_a_rerun_runs_one_configuration_and_three_rounds_read_too_few(self):
+        self.separated_script()
+        result, data = self.capture(*self.CONFIG_A, *self.CONFIG_B, extra=("--rerun", "a=3"))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual({r["config"] for r in self.runs()}, {"--tag a"})
+        self.assertEqual(data["completed_rounds"], {"a": 3})
+        verdicts = data["reading"]["configs"]["a"]["verdicts"]
+        self.assertEqual(verdicts["sep"]["verdict"], "too few rounds")
+        self.assertIn("rerun of `a` at 3 rounds", (self.out / "report.md").read_text())
+
+    def test_a_missing_cell_report_is_named_and_later_runs_still_execute(self):
+        self.write_script(missing=["head|--tag a|4|2"])
+        result, data = self.capture(*self.CONFIG_A)
+        self.assertEqual(result.returncode, stage_capture.EXIT_INCOMPLETE)
+        self.assertEqual(len(self.runs()), 4 * 2 * 2)
+        self.assertEqual(data["reading"]["missing_reports"],
+                         [f"a round 2 head: `{CELLS[1]}` has no cell report"])
+        self.assertIn("has no cell report", (self.out / "report.md").read_text())
+
+    def test_no_pair_starts_past_the_held_records_deadline(self):
+        barrier, cap = 1000.0, 1200.0
+        deadline = barrier + cap - stage_capture.DEADLINE_MARGIN_SECONDS
+        clock = self.root / "clock"
+        clock.write_text(repr(deadline - 70.0))
+        record = {"pid": "HOLDER_PID", "barrier_at": barrier, "max_seconds": cap, "phase": "held"}
+        self.env.update({
+            "IR_STAGE_CAPTURE_CLOCK_FILE": str(clock), "STUB_CLOCK_STEP": "7.5",
+            "STUB_QUIET_STATUS": json.dumps({"state": "held", "records": [record]}),
+            "IR_QUIET_MAX": "1000000",
+        })
+        result, data = self.capture(*self.CONFIG_A)
+        self.assertEqual(result.returncode, stage_capture.EXIT_INCOMPLETE, result.stderr)
+        self.assertEqual(len(self.runs()), 2 * 2 * 2)
+        self.assertEqual(data["completed_rounds"], {"a": 2})
+        self.assertEqual(data["budget_stop"]["round"], 3)
+        self.assertIn("budget stop: before round 3 of `a`", (self.out / "report.md").read_text())
+
+    def assert_refused(self, side, flag):
+        tree = self.trees[side]
+        git(tree, "update-index", flag, "tracked.txt")
+        (tree / "tracked.txt").write_text("hidden edit\n")
+        result, _ = self.capture(*self.CONFIG_A)
+        self.assertEqual(result.returncode, stage_capture.EXIT_HIDDEN_EDIT)
+        self.assertIn("tracked.txt", result.stderr)
+        self.assertFalse(self.acquire_log.exists())
+
+    def test_an_assume_unchanged_file_in_the_base_refuses_the_capture(self):
+        self.assert_refused("base", "--assume-unchanged")
+
+    def test_a_skip_worktree_file_in_the_head_refuses_the_capture(self):
+        self.assert_refused("head", "--skip-worktree")
+
+    def test_render_variables_reach_only_their_configuration(self):
+        self.env["IR_PERAXIS_OVERFLOW_CENSUS"] = "1"
+        self.env["IR_OVERFLOW_FOG_DISABLE"] = "1"
+        census = ("--config", "census", "--demo-arg", "--tag", "--demo-arg", "census",
+                  "--render-env", "IR_PERAXIS_OVERFLOW_CENSUS=1")
+        plain = ("--config", "plain", "--demo-arg", "--tag", "--demo-arg", "plain")
+        result, data = self.capture(*census, *plain, rounds=1)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        renders = {(r["config"], json.dumps(r["render"])) for r in self.runs()}
+        self.assertEqual(renders, {("--tag census", '{"IR_PERAXIS_OVERFLOW_CENSUS": "1"}'),
+                                   ("--tag plain", "{}")})
+        self.assertIn("render variables IR_PERAXIS_OVERFLOW_CENSUS=1",
+                      (self.out / "report.md").read_text())
+
+    def test_a_run_on_the_other_sides_build_dir_fails(self):
+        other = str(self.trees["base"] / "build")
+        self.write_script(wrong_build={"head|--tag a|1|1": other})
+        result, data = self.capture(*self.CONFIG_A, rounds=1)
+        self.assertEqual(result.returncode, stage_capture.EXIT_INCOMPLETE)
+        failed = [r for r in data["runs"] if r["failure"]]
+        self.assertEqual([(r["side"], r["round"]) for r in failed], [("head", 1)])
+        self.assertIn(other, failed[0]["failure"])
+        cell = data["reading"]["configs"]["a"]["cells"][CELLS[1]]
+        self.assertEqual(cell["rounds"], {"base": 1, "head": 0})
+
+
+class ParseArgsTest(unittest.TestCase):
+    def test_demo_args_that_start_with_dashes_belong_to_their_configuration(self):
+        opts = stage_capture.parse_args([
+            "--base", "b", "--head", "h", "--config", "x", "--demo-arg", "--yaw",
+            "--demo-arg", "0.35", "--config", "y", "--demo-arg=--mode", "--demo-arg", "sdf"])
+        self.assertEqual([(c.name, c.demo_args) for c in opts.configs],
+                         [("x", ["--yaw", "0.35"]), ("y", ["--mode", "sdf"])])
+
+    def test_the_readme_example_parses_as_written(self):
+        readme = (TOOL.parent / "README.md").read_text()
+        section = readme[readme.index("## Interleaved stage capture"):]
+        block = section[section.index("```\n") + 4:]
+        argv = shlex.split(block[:block.index("```")].replace("\\\n", " "))
+        self.assertEqual(argv[:2], ["python3", "scripts/perf/stage_capture.py"])
+        opts = stage_capture.parse_args(argv[2:])
+        self.assertEqual([c.name for c in opts.configs], ["default", "sdf", "sdf-yaw", "census"])
+        self.assertEqual(opts.configs[2].demo_args, ["--mode", "sdf", "--yaw", "0.35"])
+        self.assertEqual(opts.configs[3].render_env, {"IR_PERAXIS_OVERFLOW_CENSUS": "1"})
+
+    def test_an_unknown_render_variable_is_a_usage_error(self):
+        with self.assertRaises(stage_capture.UsageError):
+            stage_capture.parse_args(["--base", "b", "--head", "h", "--config", "x",
+                                      "--render-env", "IR_NOT_A_RENDER_VAR=1"])
+
+
+if __name__ == "__main__":
+    unittest.main()

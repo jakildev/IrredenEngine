@@ -49,11 +49,13 @@ accepts or how fast a kernel runs is marked **unverified** where it stands.
    change no build's linkage ([§ Linkage, and why slice 1 waits on
    #5323](#linkage-and-why-slice-1-waits-on-5323)).
 
-6. **A kernel migrates only if it stays as fast.** No kernel leaves
-   hand-written Metal unless its `perf_grid` frame-time cells stay within
-   noise of the recorded Metal capture, read with
-   `scripts/perf/compare_perf_runs.py`. This gates each migration; the
-   spike's reading does not stand in for it.
+6. **A kernel migrates only if it stays as fast.** Each batch names the
+   `perf_grid` configurations (demo args and render variables) that dispatch
+   its kernels. At the owner's cue before merge, the architect session runs
+   the interleaved stage capture (`scripts/perf/stage_capture.py`) on them
+   and posts its report on the PR. A kernel whose stage reads moved slower
+   stays hand-written, with item 7's `by-design` entry. This gates each
+   migration; the spike's reading does not stand in for it.
 7. **Any kernel may opt out.** A kernel stays hand-written on Metal wherever
    a backend-specific implementation is wanted. The cost is a `by-design`
    entry with a one-line reason in the `twins` array of
@@ -587,11 +589,13 @@ deleted last because generation is whole-program and `ir_iso_common.metal` has
   top-level compute programs need a buffer-size buffer (the sun-shadow,
   sun-bake, sun-hierarchy and lighting kernels and `c_light_overflow_faces`),
   so their batch changes GLSL text first.
-- **What each batch owes.** The per-kernel reading of Recommendation 6. The
-  default perf matrix never rotates the camera and so never dispatches a
-  per-axis kernel: such a kernel is read with
-  `--demo-arg --yaw --demo-arg 0.35` on the base and the head alike
-  (`scripts/perf/README.md`). Bundling two raster stages into one Metal file,
+- **What each batch owes.** The configurations of Recommendation 6: the
+  batch names the `perf_grid` configurations that dispatch its kernels, the
+  capture runs at the owner's cue before merge, and a kernel whose stage
+  reads moved slower stays hand-written. The default perf matrix never
+  rotates the camera and so never dispatches a per-axis kernel: such a
+  kernel's configuration carries `--yaw 0.35` (`scripts/perf/README.md`).
+  Bundling two raster stages into one Metal file,
   and the scratch-consumer check for a generated scratch kernel, belong to the
   batch that first needs them. So does a shader directory for the headless-GPU
   tests: they compile engine programs from the source tree
@@ -624,8 +628,9 @@ the one file the tree says moves SDF-edge pixels when it grows.
   and option (c)'s choices for image atomics depend on the MSL version. Metal
   compiles with default options; that the default enables fast math, and that
   shared text is byte-stable under it, is **unverified**.
-- **Metal perf gate.** Each kernel migration is read against the recorded
-  capture (Recommendation 6). Whether option (c) needs a standing CI gate
+- **Metal perf gate.** Each kernel migration is read by the stage capture
+  on the configurations its batch names, run at the owner's cue before merge
+  (Recommendation 6). Whether option (c) needs a standing CI gate
   before its first migration is open.
 - **A resource used but not declared.** Four includes declare no resource in
   GLSL while their Metal twins thread one (`ir_per_axis_shadow`,

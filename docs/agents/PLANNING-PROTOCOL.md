@@ -136,12 +136,12 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      reading it must show, and at least one is **positive-fire**: it
      observably fires with the feature ON (a count > 0, an asserted probe
      reading, a visible delta) — a gate that passes on byte-identical output
-     proves only that the OFF path is a no-op. The criterion names the
-     fixture or scene it fires on, and that fixture exists, or creating it
-     is part of this plan, or it is filed as a blocker first.
-     A criterion that names a GPU stage row follows the per-row noise rule in
-     [`gpu-stage-timing-cost-model.md`](../design/gpu-stage-timing-cost-model.md)
-     § "State the noise bound".
+     proves only that the OFF path is a no-op. The criterion names the fixture
+     or scene it fires on, and that fixture exists, or creating it is part of
+     this plan, or it is filed as a blocker first. A speed criterion gives the
+     worker no local frame-time or stage threshold; it names the configurations
+     (demo args, render variables) that dispatch the changed code, for the
+     architect session's [capture](VALIDATION-PERF.md) at the owner's cue.
      **Pixel evidence for a placement re-bless** (render-verify and
      light-verify rows). A change that moves content by **whole**
      framebuffer pixels may use a translation check: the old image shifted
