@@ -241,6 +241,7 @@ struct AnimationBoundaryCheck {
 
 bool evaluateAnimationBoundaryCheck(const void *context, std::string &actual);
 bool evaluateWorkspaceCheck(const void *context, std::string &actual);
+bool evaluatePanelTitlesNative(const void *context, std::string &actual);
 struct WorkareaFocusCheck {
     bool local_;
     bool turned_;
@@ -2767,10 +2768,10 @@ inline Recipe build(
 
         for (int workspace = 0; workspace < 5; ++workspace) {
             builder.segment(("workspace_" + std::to_string(workspace)).c_str());
-            builder.clickGui(IRMath::vec2(44 + workspace * 84, 43));
+            builder.clickGui(workspaceTabAim(workspace));
         }
         builder.segment("workspace_return_sculpt");
-        builder.clickGui(IRMath::vec2(44, 43));
+        builder.clickGui(workspaceTabAim(0));
         Recipe recipe = builder.finish();
         static constexpr int workspaceChecks[] = {0, 1, 2, 3, 4};
         for (Segment &segment : recipe.segments_) {
@@ -2784,6 +2785,14 @@ inline Recipe build(
                         )
                     );
             }
+            if (segment.label_.ends_with("workspace_4"))
+                segment.assertions_.push_back(
+                    IRPrefab::GuiTest::predicate(
+                        &evaluatePanelTitlesNative,
+                        nullptr,
+                        "panel_titles_draw_bold_16px"
+                    )
+                );
             if (segment.label_.ends_with("hover_floor")) {
                 IRVideo::GuiInputEvent move{};
                 move.type_ = IRVideo::GuiInputEvent::Type::MOVE;

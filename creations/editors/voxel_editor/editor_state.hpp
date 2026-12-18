@@ -170,6 +170,9 @@ struct RecipeHandleState {
 
 struct EditorState {
     IRComponents::WidgetFont panelTitleFont_;
+    IRComponents::WidgetFont toolbarFont_;
+    // The toolbar face's advance and line height the toolbar was last fitted to.
+    IRMath::ivec2 toolbarCell_{0};
     IRMath::ivec3 editableSceneSize_ = kDefaultEditableSceneSize;
     IRMath::vec3 editableSceneOrigin_ = deriveSceneOrigin(kDefaultEditableSceneSize);
     NavigationPreferences navigation_;

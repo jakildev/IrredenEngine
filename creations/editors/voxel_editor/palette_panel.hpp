@@ -244,16 +244,11 @@ class PalettePanel {
     }
 
     std::string clipped(std::string text) const {
-        const float width = static_cast<float>(m_size.x - 24);
+        const int width = m_size.x - 24;
         IRPrefab::Text::TextSpec spec;
         spec.font_ = IRPrefab::Widget::defaultTheme().font_;
         spec.sizePx_ = 16;
-        const auto resolved = IRPrefab::Text::resolve(spec);
-        if (IRPrefab::Text::measure(text, resolved).size_.x <= width)
-            return text;
-        while (!text.empty() && IRPrefab::Text::measure(text + "...", resolved).size_.x > width)
-            text.pop_back();
-        return text + "...";
+        return clipToWidth(std::move(text), width, IRPrefab::Text::resolve(spec));
     }
 
     IRMath::ivec2 m_position{};

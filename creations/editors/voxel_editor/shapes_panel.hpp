@@ -184,8 +184,8 @@ class ShapesPanel {
         return m_widgets;
     }
     void showStatus(std::string text) {
-        while (!text.empty() &&
-               IRPrefab::Text::measure(text, {IRRender::TextSize::SMALL}).size_.x > 200)
+        const auto spec = widgetTextNow(IRRender::TextSize::SMALL);
+        while (!text.empty() && IRPrefab::Text::measure(text, spec).size_.x > 200)
             text.pop_back();
         IRPrefab::Widget::setLabelText(m_status, std::move(text));
     }

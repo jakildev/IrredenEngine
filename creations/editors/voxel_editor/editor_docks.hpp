@@ -1,8 +1,11 @@
 #ifndef EDITOR_DOCKS_H
 #define EDITOR_DOCKS_H
 
+#include "editor_typography.hpp"
+
 #include <irreden/render/layout.hpp>
 #include <irreden/render/trixel_rect.hpp>
+#include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/ir_input.hpp>
 #include <irreden/ir_utility.hpp>
@@ -38,6 +41,17 @@ class EditorDocks {
         Slot default_, slot_;
         std::vector<Member> members_;
         bool visible_ = false;
+        // The panel's size as built; `size_` adds the title inset to it.
+        Point authoredSize_{0};
+        // How far the panel's measured title bar exceeds the lattice title bar
+        // its content was authored below.
+        int titleInset_ = 0;
+        int titleBar_ = 0;
+        // The title as last set by its owner, and the cut of it the panel shows.
+        std::string fullTitle_;
+        std::string shownTitle_;
+        // The title face's advance and line height the title was last fitted to.
+        Point titleCell_{0};
     };
     std::filesystem::path m_path;
     std::vector<Group> m_groups;
@@ -71,14 +85,20 @@ class EditorDocks {
             IRMath::max(Point(kGap, kTop), m_canvas - size - Point(kGap))
         );
     }
+    static Point contentOffset(const Group &g, Id id) {
+        return id == g.panel_ ? Point(0) : Point(0, g.titleInset_);
+    }
+    void place(Group &g) {
+        std::erase_if(g.members_, [](const Member &m) { return !IREntity::entityExists(m.id_); });
+        for (const auto &m : g.members_)
+            IREntity::getComponent<IRComponents::C_GuiPosition>(m.id_).pos_ =
+                m.home_ + g.pos_ - g.home_ + contentOffset(g, m.id_);
+    }
     void move(Group &g, Point pos) {
         if (g.pos_ == pos)
             return;
         g.pos_ = pos;
-        std::erase_if(g.members_, [](const Member &m) { return !IREntity::entityExists(m.id_); });
-        for (const auto &m : g.members_)
-            IREntity::getComponent<IRComponents::C_GuiPosition>(m.id_).pos_ =
-                m.home_ + pos - g.home_;
+        place(g);
     }
     int sideFor(const Group &g) const {
         return m_joined ? 0 : static_cast<int>(g.slot_.side_);
@@ -270,29 +290,31 @@ class EditorDocks {
         }
     }
     using Snapshot = std::unordered_set<Id>;
+    // Groups are recorded even without a layout path: placement then stays at
+    // home, while the title fit still applies.
     Snapshot before() const {
         Snapshot ids;
-        if (!m_path.empty())
-            IREntity::forEachComponent<IRComponents::C_Widget>([&](Id id, const auto &) {
-                ids.insert(id);
-            });
+        IREntity::forEachComponent<IRComponents::C_Widget>([&](Id id, const auto &) {
+            ids.insert(id);
+        });
         return ids;
     }
     void add(std::string key, Id panel, DockSide side, std::span<const Id> members) {
-        if (m_path.empty())
-            return;
         const auto home = IREntity::getComponent<IRComponents::C_GuiPosition>(panel).pos_;
         const auto size = IREntity::getComponent<IRComponents::C_Widget>(panel).size_;
         const Slot slot{side, home};
         auto &g =
             m_groups.emplace_back(Group{std::move(key), panel, home, size, home, slot, slot, {}});
+        g.authoredSize_ = size;
+        g.titleBar_ = IRPrefab::WidgetText::panelTitleBarHeight(
+            IREntity::getComponent<IRComponents::C_WidgetPanel>(panel),
+            IRPrefab::Widget::defaultTheme()
+        );
         for (auto id : members)
             if (auto pos = IREntity::getComponentOptional<IRComponents::C_GuiPosition>(id))
                 g.members_.push_back({id, (*pos)->pos_});
     }
     void collect(std::string key, Id panel, DockSide side, const Snapshot &previous) {
-        if (m_path.empty())
-            return;
         std::vector<Id> ids;
         IREntity::forEachComponent<IRComponents::C_Widget>([&](Id id, const auto &) {
             if (!previous.contains(id))
@@ -312,7 +334,7 @@ class EditorDocks {
             return m.id_ == widget || !IREntity::entityExists(m.id_);
         });
         g->members_.push_back({widget, pos});
-        pos += g->pos_ - g->home_;
+        pos += g->pos_ - g->home_ + contentOffset(*g, widget);
     }
     Point homePosition(Id id, Point fallback) const {
         for (const auto rail : m_rails)
@@ -323,6 +345,13 @@ class EditorDocks {
                 if (m.id_ == id)
                     return m.home_;
         return fallback;
+    }
+    // Where a group's content sits relative to its authored offset from the panel.
+    Point contentOffset(std::string_view key) const {
+        for (const auto &g : m_groups)
+            if (g.key_ == key)
+                return {0, g.titleInset_};
+        return Point(0);
     }
     Point position(std::string_view key) const {
         for (const auto &g : m_groups)
@@ -442,7 +471,8 @@ class EditorDocks {
                 return false;
             for (int i = static_cast<int>(m_groups.size()) - 1; i >= 0; --i) {
                 const auto &g = m_groups[i];
-                if (g.visible_ && mouse.y >= kTop && inside(mouse, g.pos_, {g.size_.x, 15})) {
+                if (g.visible_ && mouse.y >= kTop &&
+                    inside(mouse, g.pos_, {g.size_.x, g.titleBar_})) {
                     m_drag = i;
                     m_start = mouse;
                     m_grab = mouse - g.pos_;
@@ -483,6 +513,59 @@ class EditorDocks {
                 saveAfterGesture();
         }
         return true;
+    }
+    // Fits each docked panel to its title as its font draws on `themeText`, the
+    // theme resolved for this frame: the title is cut to the panel's width, the
+    // content moves down by the title inset and the panel grows by it. Under the
+    // lattice route the inset is 0. A title its owner changes is refitted on the
+    // next frame.
+    void fitTitleBars(
+        const IRPrefab::WidgetText::ThemeText &themeText, const IRPrefab::Widget::WidgetTheme &theme
+    ) {
+        bool changed = false;
+        for (auto &g : m_groups) {
+            if (!IREntity::entityExists(g.panel_))
+                continue;
+            auto &panel = IREntity::getComponent<IRComponents::C_WidgetPanel>(g.panel_);
+            const auto titleText = IRPrefab::Widget::detail::widgetTextSpec(
+                themeText,
+                IRRender::TextSize::LARGE,
+                panel.font_
+            );
+            const Point cell(
+                IRPrefab::Text::advance(titleText),
+                IRPrefab::Text::lineHeight(titleText)
+            );
+            const auto hidden = m_clippedTitles.find(g.panel_);
+            std::string &shown = hidden != m_clippedTitles.end() ? hidden->second : panel.title_;
+            const bool retitled = shown != g.shownTitle_;
+            if (!retitled && cell == g.titleCell_)
+                continue;
+            if (retitled)
+                g.fullTitle_ = shown;
+            g.titleCell_ = cell;
+            shown = clipToWidth(g.fullTitle_, g.authoredSize_.x, titleText);
+            g.shownTitle_ = shown;
+            g.titleBar_ = IRPrefab::WidgetText::panelTitleBarHeight(panel, theme, themeText);
+            const int inset =
+                g.fullTitle_.empty()
+                    ? 0
+                    : g.titleBar_ - IRPrefab::WidgetText::panelTitleBarHeight(panel, theme);
+            if (inset == g.titleInset_)
+                continue;
+            g.titleInset_ = inset;
+            g.size_ = g.authoredSize_ + Point(0, inset);
+            changed = true;
+        }
+        if (!changed)
+            return;
+        restoreClipped();
+        for (auto &g : m_groups)
+            place(g);
+        if (!m_path.empty()) {
+            arrange();
+            clip();
+        }
     }
     void draw(IRComponents::C_TriangleCanvasTextures &canvas) {
         // A native resize may render without INPUT. Keep the dock backdrop,
