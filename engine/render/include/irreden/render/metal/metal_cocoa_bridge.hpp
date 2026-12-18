@@ -2,7 +2,19 @@
 
 namespace IRRender {
 
-// Creates a CAMetalLayer, attaches it to the GLFW window's NSView,
+// The startup image uses the same layer tree as the first drawable. Sizes
+// are in backing pixels. Cocoa retains its own copy of the RGBA8 pixels.
+void showMetalLoadingScreen(
+    void *glfwWindow,
+    const unsigned char *pixels,
+    int width,
+    int height,
+    int displayWidth,
+    int displayHeight
+);
+void dismissMetalLoadingScreenOnPresent(void *drawable);
+
+// Configures the CAMetalLayer attached to the GLFW window's NSView,
 // and returns the layer as an opaque pointer (bridges to CA::MetalLayer*).
 // glfwWindow: raw GLFWwindow*
 // mtlDevice:  MTL::Device* cast to void*

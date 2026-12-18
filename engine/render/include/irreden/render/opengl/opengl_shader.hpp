@@ -2,32 +2,14 @@
 
 #include <filesystem>
 #include <string>
-#include <unordered_map>
 
 namespace IRRender {
 
 namespace detail {
 
-// During pipeline registration the shader tree is a read-only snapshot.
-// Expanded text cannot be shared: each stage has a different include order.
-class ShaderSources {
-  public:
-    const std::string &read(const std::filesystem::path &path);
-    std::string expand(
-        const std::string &source,
-        const std::filesystem::path &baseDir,
-        const std::filesystem::path &sourceFilepath = {}
-    );
-
-  private:
-    const std::filesystem::path &canonicalPath(const std::filesystem::path &path);
-    std::unordered_map<std::filesystem::path, std::filesystem::path> m_paths;
-    std::unordered_map<std::filesystem::path, std::string> m_sources;
-};
-
 // Expands `#include "file.glsl"` directives in a GLSL source string against
 // `baseDir`, recursively, at most once per canonical path. This is the GLSL
-// twin of Metal's `loadAndPreprocessMetalSource` (metal_pipeline.cpp). A
+// counterpart of the Metal include policy in shader_sources.cpp. A
 // nested include resolves relative to the directory of the file that pulled
 // it in, not the top-level shader dir.
 //

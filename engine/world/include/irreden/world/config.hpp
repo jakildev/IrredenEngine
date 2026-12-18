@@ -2,7 +2,6 @@
 #define CONFIG_H
 
 #include <irreden/ir_math.hpp>
-#include <irreden/ir_platform.hpp>
 #include <irreden/ir_script.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/job/job_manager.hpp>
@@ -346,8 +345,7 @@ class WorldConfig {
         applySubdivisionModeOverride(overrides.subdivisionMode_);
         applyBaseSubdivisionsOverride(overrides.baseSubdivisions_);
         m_showLoadingScreen =
-            IRPlatform::kIsOpenGL && !overrides.suppressLoadingScreen_ &&
-            m_config["loading_screen"].get_boolean() &&
+            !overrides.suppressLoadingScreen_ && m_config["loading_screen"].get_boolean() &&
             m_config["window_mode"].get_enum() == static_cast<int>(IRWindow::WindowMode::NORMAL);
     }
 

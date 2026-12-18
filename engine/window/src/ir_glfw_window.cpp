@@ -163,7 +163,7 @@ IRGLFWWindow::IRGLFWWindow(
     , m_monitorIndex{monitorIndex}
     , m_monitorName{std::move(monitorName)}
     , m_windowMode{mode}
-    , m_showOnFirstPresent{showOnFirstPresent && mode == WindowMode::NORMAL && !fullscreen && IRPlatform::kIsOpenGL}
+    , m_showOnFirstPresent{showOnFirstPresent && mode == WindowMode::NORMAL && !fullscreen}
     , m_offscreenExtentPoints{windowSize} {
     setCallbackError(irglfwCallback_error);
 
@@ -344,12 +344,12 @@ void IRGLFWWindow::swapBuffers() {
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_RENDER);
     if constexpr (IRPlatform::kIsOpenGL) {
         glfwSwapBuffers(m_window);
-        if (m_showOnFirstPresent) {
-            // Desktop placement and the first painted buffer must both be
-            // ready before Windows exposes the client area.
-            m_showOnFirstPresent = false;
-            glfwShowWindow(m_window);
-        }
+    }
+    if (m_showOnFirstPresent) {
+        // The GL back buffer or Cocoa loading layer must be ready before
+        // the window manager exposes the client area.
+        m_showOnFirstPresent = false;
+        glfwShowWindow(m_window);
     }
 }
 

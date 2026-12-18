@@ -1,15 +1,17 @@
 #include <irreden/render/startup.hpp>
 
 #include <irreden/ir_math.hpp>
+#include <irreden/ir_platform.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_utility.hpp>
 #include <irreden/ir_window.hpp>
 #include <irreden/render/async_texture.hpp>
-
-#if defined(IR_GRAPHICS_OPENGL)
 #include <irreden/render/font_data.hpp>
+#include <irreden/render/shader_sources.hpp>
+#if defined(IR_GRAPHICS_OPENGL)
 #include <irreden/render/ir_gl_api.hpp>
-#include <irreden/render/opengl/opengl_shader.hpp>
+#else
+#include <irreden/render/metal/metal_cocoa_bridge.hpp>
 #endif
 
 #include <algorithm>
@@ -24,9 +26,8 @@ namespace {
 
 thread_local Startup *t_startup = nullptr;
 
-#if defined(IR_GRAPHICS_OPENGL)
 // The normal text, canvas and presentation programs are themselves startup work.
-// A small CPU image can be blitted without compiling a program or binding a VAO.
+// Both backends can present a small CPU image before any shaders are ready.
 using Pixel = std::array<unsigned char, 4>;
 constexpr Pixel kBackground{16, 16, 24, 255};
 constexpr Pixel kInk{244, 242, 250, 255};
@@ -77,7 +78,9 @@ class LoadingScreen {
             std::fill_n(begin, length * progress / 100, kAccent);
         }
         text(message.substr(0, 46), inset, 211, kInk, 1, Align::LEFT);
-        const std::string detail = programs == 0 ? "OpenGL" : "GLSL #" + std::to_string(programs);
+        const std::string detail =
+            programs == 0 ? (IRPlatform::kIsOpenGL ? "OpenGL" : "Metal")
+                          : (IRPlatform::kIsOpenGL ? "GLSL #" : "MSL #") + std::to_string(programs);
         text(detail, kWidth - inset, 211, kMuted, 1, Align::RIGHT);
 
         const int scale = IRMath::max(1, IRMath::min(width / 900, height / 500));
@@ -85,6 +88,7 @@ class LoadingScreen {
         const float factor = IRMath::min(float(scale), fit);
         const int w = static_cast<int>(kWidth * factor);
         const int h = static_cast<int>(kHeight * factor);
+#if defined(IR_GRAPHICS_OPENGL)
         const int left = (width - w) / 2;
         const int bottom = (height - h) / 2;
 
@@ -123,6 +127,16 @@ class LoadingScreen {
         );
         ENG_API->glDeleteFramebuffers(1, &framebuffer);
         ENG_API->glDeleteTextures(1, &texture);
+#else
+        showMetalLoadingScreen(
+            window.getRawWindow(),
+            m_pixels.front().data(),
+            kWidth,
+            kHeight,
+            w,
+            h
+        );
+#endif
         window.swapBuffers();
     }
 
@@ -161,18 +175,15 @@ class LoadingScreen {
     FontStrike m_font;
     std::vector<Pixel> m_pixels = std::vector<Pixel>(kWidth * kHeight, kBackground);
 };
-#endif
 } // namespace
 
 struct Startup::State {
     AsyncTextureHandle icon_ = loadImageAsync("data/images/irreden_engine_logo_v6_alpha.png");
-#if defined(IR_GRAPHICS_OPENGL)
     ShaderSources sources_;
     std::unique_ptr<LoadingScreen> screen_;
     Clock::time_point lastDraw_{};
     std::size_t programs_ = 0;
     int progress_ = 0;
-#endif
 };
 
 Startup::Startup()
@@ -204,37 +215,30 @@ void Startup::open(bool visible) {
     auto icon = m_state->icon_.take();
     GLFWimage image{icon.width_, icon.height_, icon.pixels_.data()};
     IRWindow::getWindow().setWindowIcon(&image);
-#if defined(IR_GRAPHICS_OPENGL)
     if (visible) {
         m_state->screen_ = std::make_unique<LoadingScreen>(icon);
         phase(8, "Allocating voxel canvases");
         trace("loading-screen");
     }
-#endif
 }
 
 void Startup::phase(int progress, std::string_view message) {
-#if defined(IR_GRAPHICS_OPENGL)
     if (m_state && m_state->screen_) {
         m_state->progress_ = IRMath::clamp(progress, m_state->progress_, 100);
         m_state->screen_->show(m_state->progress_, message, m_state->programs_);
         m_state->lastDraw_ = Clock::now();
     }
-#endif
 }
 
 void Startup::pipeline(bool present, std::size_t completed, std::size_t total) {
-#if defined(IR_GRAPHICS_OPENGL)
     if (m_state && m_state->screen_ && total && completed <= total) {
         // Reserve a range for each standard suite. Optional rows change the
         // denominator, and a custom creation may skip or repeat either suite.
         const int progress = present ? 78 + 16 * completed / total : 30 + 48 * completed / total;
         m_state->progress_ = IRMath::clamp(progress, m_state->progress_, 100);
     }
-#endif
 }
 
-#if defined(IR_GRAPHICS_OPENGL)
 ShaderSources &Startup::shaderSources() {
     return m_state->sources_;
 }
@@ -251,17 +255,16 @@ void Startup::shader(std::string_view file) {
         return;
     }
     file.remove_prefix(file.find_last_of("/\\") + 1);
-    if (file.ends_with(".glsl")) {
-        file.remove_suffix(5);
+    if (auto dot = file.find_last_of('.'); dot != file.npos) {
+        file = file.substr(0, dot);
     }
     if (file.size() > 2 && file[1] == '_') {
         file.remove_prefix(2);
     }
     std::string label(file);
     std::replace(label.begin(), label.end(), '_', ' ');
-    phase(30, "Linking " + label);
+    phase(30, (IRPlatform::kIsOpenGL ? "Linking " : "Compiling ") + label);
 }
-#endif
 
 void Startup::finish() {
     phase(98, "Rendering first frame");

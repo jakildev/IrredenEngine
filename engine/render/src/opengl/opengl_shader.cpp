@@ -1,82 +1,38 @@
 #include <irreden/ir_profile.hpp>
-#include <irreden/ir_utility.hpp>
 
 #include <irreden/render/ir_gl_api.hpp>
 #include <irreden/render/opengl/opengl_shader.hpp>
 #include <irreden/render/opengl/opengl_types.hpp>
 #include <irreden/render/shader.hpp>
+#include <irreden/render/shader_sources.hpp>
 #include <irreden/render/startup.hpp>
 
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
-#include <string_view>
-#include <unordered_set>
+#include <utility>
 
 namespace IRRender {
 
 namespace detail {
 
-const std::filesystem::path &ShaderSources::canonicalPath(const std::filesystem::path &path) {
-    auto [entry, inserted] = m_paths.try_emplace(path);
-    if (inserted) {
-        entry->second = std::filesystem::weakly_canonical(path);
+namespace {
+std::string requireSource(ShaderSources::Result result) {
+    if (!result) {
+        IRE_LOG_FATAL("{}", result.error());
+        IR_ASSERT(false, "Shader source loading failed.");
+        return {};
     }
-    return entry->second;
+    return std::move(*result);
 }
-
-const std::string &ShaderSources::read(const std::filesystem::path &path) {
-    auto [entry, inserted] = m_sources.try_emplace(canonicalPath(path));
-    if (inserted) {
-        entry->second = IRUtility::readFileAsString(path.string());
-    }
-    return entry->second;
-}
-
-std::string ShaderSources::expand(
-    const std::string &source,
-    const std::filesystem::path &baseDir,
-    const std::filesystem::path &sourceFilepath
-) {
-    std::unordered_set<std::filesystem::path> visited;
-    if (!sourceFilepath.empty()) {
-        visited.insert(canonicalPath(sourceFilepath));
-    }
-    std::string result;
-    const auto append =
-        [&](auto &self, std::string_view text, const std::filesystem::path &dir) -> void {
-        constexpr std::string_view prefix = "#include \"";
-        while (!text.empty()) {
-            const auto end = text.find('\n');
-            const auto line = text.substr(0, end);
-            text.remove_prefix(end == text.npos ? text.size() : end + 1);
-            const auto first = line.find_first_not_of(" \t");
-            if (first != line.npos && line.substr(first).starts_with(prefix)) {
-                const auto start = first + prefix.size();
-                const auto close = line.find('"', start);
-                if (close != line.npos) {
-                    const auto path = dir / line.substr(start, close - start);
-                    if (visited.insert(canonicalPath(path)).second) {
-                        self(self, read(path), path.parent_path());
-                        result += '\n';
-                    }
-                    continue;
-                }
-            }
-            result.append(line);
-            result += '\n';
-        }
-    };
-    append(append, source, baseDir);
-    return result;
-}
+} // namespace
 
 std::string resolveShaderIncludes(
     const std::string &source,
     const std::filesystem::path &baseDir,
     const std::filesystem::path &sourceFilepath
 ) {
-    return ShaderSources{}.expand(source, baseDir, sourceFilepath);
+    return requireSource(ShaderSources{}.expand(source, baseDir, sourceFilepath));
 }
 
 } // namespace detail
@@ -102,7 +58,8 @@ class OpenGLShaderPipelineImpl final : public ShaderPipelineImpl {
             const GLuint shader = ENG_API->glCreateShader(toGLShaderType(stage.getType()));
             const auto start = timing ? Clock::now() : Clock::time_point{};
             const std::filesystem::path path = stage.getFilepath();
-            const std::string source = sources.expand(sources.read(path), path.parent_path(), path);
+            const std::string source =
+                detail::requireSource(sources.load(path, detail::ShaderDialect::GLSL));
             if (timing) {
                 sourceTime += Clock::now() - start;
             }

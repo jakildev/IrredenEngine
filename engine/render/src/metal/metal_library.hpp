@@ -2,9 +2,9 @@
 #define METAL_LIBRARY_H
 
 #include <irreden/render/metal/metal_types.hpp>
+#include <irreden/render/shader_sources.hpp>
 
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <string_view>
 
@@ -14,9 +14,6 @@ struct MetalLibraryCompileResult {
     MTL::Library *library_ = nullptr;
     std::string message_;
 };
-
-std::optional<std::filesystem::path>
-metalShaderIncludePath(const std::filesystem::path &includingFile, std::string_view line);
 
 // Subdirectory of the Metal shader directory holding the build's generated
 // programs (engine/render/src/shaders/generated_metal.json). Staging replaces

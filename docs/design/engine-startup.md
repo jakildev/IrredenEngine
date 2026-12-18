@@ -1,10 +1,9 @@
 # Engine startup
 
-Interactive OpenGL creations show a loading screen by default. To opt out,
+Interactive OpenGL and Metal creations show a loading screen by default. To opt out,
 set `loading_screen = false` inside the creation’s Lua `config` table.
 A `--config-preset` can override it for one run. Background, hidden,
 offscreen, automatic capture and automatic profiling runs skip the screen.
-Metal retains its existing presentation path.
 
 The bar tracks initialization milestones and the resolved stages of the world
 and presentation pipelines. Its position estimates work completed. A stage
@@ -13,10 +12,12 @@ while the bar stays still. Quick links share an update. A synchronous driver
 call can hold the current label until it returns.
 
 The engine decodes its icon while loading configuration and creating the
-window. It draws the icon and Irreden Mono into a small CPU buffer and blits
-that buffer directly to the OpenGL window. Loading updates never advance the
-simulation, frame count or capture sequence. The first creation frame
-replaces the last loading update without a minimum display time.
+window. It draws the icon and Irreden Mono into a small CPU buffer. OpenGL
+blits that buffer to the window. Metal shows it on a Core Animation layer
+while libraries compile. The first presented Metal drawable triggers removal
+of the overlay, so a skipped drawable leaves the progress screen visible.
+Loading updates never advance the simulation, frame count or capture
+sequence. Neither backend enforces a minimum display time.
 
 ## Measuring a launch
 
@@ -27,13 +28,16 @@ timings to stderr, including in Release builds.
   `loading-screen` marks the first loading update. `present` marks the return
   from the first regular frame presentation. Process launch, tool lock waits
   and work before world construction are outside this interval.
-- `SHADER <path> <source_ms> <total_ms>` reports one OpenGL program. The path
-  identifies its last stage. Total time includes reading and expanding all
-  stages, compilation and linking. Timings exclude drawing progress updates.
+- `SHADER <path> <source_ms> <total_ms>` reports one OpenGL program
+  or one Metal library compilation. The path identifies the last GL stage or
+  the selected Metal source, including generated sources. Total time covers
+  source preparation and compilation, plus linking on OpenGL. Metal pipeline
+  state creation and loading-screen updates are outside this measurement.
 
-OpenGL shares raw source files and canonical paths during initialization.
-Each stage expands includes with its own visited set. The engine releases
-the snapshot before the first frame so later shader loads see edits.
+Both backends share raw source files and canonical paths during initialization.
+Each stage or library expands includes with its own visited set. The engine
+releases the snapshot before the first frame. Metal keeps its separate
+compiled library cache.
 
 For cold-link measurements, use `scripts/shader-compile-verify.py` under
 the GPU lock. Its per-run nonce forces recompilation without clearing the

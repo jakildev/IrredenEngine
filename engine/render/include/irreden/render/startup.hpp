@@ -28,10 +28,8 @@ class Startup {
     bool timing() const {
         return m_timing;
     }
-#if defined(IR_GRAPHICS_OPENGL)
     void shader(std::string_view file);
     ShaderSources &shaderSources();
-#endif
 
   private:
     using Clock = std::chrono::steady_clock;
