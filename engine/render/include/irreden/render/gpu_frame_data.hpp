@@ -4,6 +4,7 @@
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/render/render_modes.hpp>
+#include <irreden/render/render_settings.hpp>
 #include <irreden/render/resource_id.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -695,16 +696,13 @@ static_assert(
 
 struct FrameDataSun {
     // xyz = unit vector pointing from surfaces toward the sun; w unused.
-    // Default mirrors RenderManager::m_sunDirection (overhead with small
-    // -X / -Y tilt — those match the outward-normal signs of the visible
-    // X_FACE / Y_FACE so dot-product shading produces Z > X > Y).
     // Live frame data is uploaded by BAKE_SUN_SHADOW_MAP each tick — this
     // default only matters before the first tick.
-    IRMath::vec4 sunDirection_ = IRMath::vec4(-0.3f, -0.2f, -0.93f, 0.0f);
+    IRMath::vec4 sunDirection_ = IRMath::vec4(kDefaultSunDirection, 0.0f);
     float sunIntensity_ = 1.0f;
     float sunAmbient_ = 0.4f;
     int shadowsEnabled_ = 1;
-    // Mirrors `RenderManager::m_aoEnabled`. When 0 the AO compute shader
+    // Mirrors `RenderSettings::aoEnabled_`. When 0 the AO compute shader
     // short-circuits with a constant 1.0 (no darkening) so the lighting
     // pass treats AO as a no-op. Wired in here rather than in its own UBO
     // because every consumer (AO compute, lighting) already binds
