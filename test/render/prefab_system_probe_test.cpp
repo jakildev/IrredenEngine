@@ -30,6 +30,7 @@
 #include <irreden/ir_time.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/time/time_manager.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/render/glitch.hpp>
 #include <irreden/render/glitch_subject.hpp>
 #include <irreden/render/help_overlay.hpp>

@@ -11,6 +11,7 @@
 
 #include <irreden/common/components/component_world_transform.hpp>
 #include <irreden/render/camera.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_texture_scroll.hpp>
 #include <irreden/render/framebuffer_screen_math.hpp>
