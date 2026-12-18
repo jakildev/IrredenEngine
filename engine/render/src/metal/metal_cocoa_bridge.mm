@@ -101,22 +101,28 @@ void showMetalLoadingScreen(
     }
 }
 
-void dismissMetalLoadingScreenOnPresent(void *drawablePtr) {
+bool dismissMetalLoadingScreenOnPresent(void *drawablePtr) {
     id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)drawablePtr;
     CALayer *overlay = loadingOverlay(drawable.layer);
-    if (overlay) {
-        // A submitted command buffer can still be waiting on the display.
-        // Capture just the overlay, which can outlive the startup source cache.
-        [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
-            (void)presented;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [CATransaction begin];
-                [CATransaction setDisableActions:YES];
-                [overlay removeFromSuperlayer];
-                [CATransaction commit];
-            });
-        }];
+    if (!overlay) {
+        return false;
     }
+    // A submitted command buffer can still be waiting on the display.
+    // Capture just the overlay, which can outlive the startup source cache.
+    [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
+        // A discarded drawable reports zero; removing the image then would
+        // uncover a layer with no frame on it yet.
+        if (presented.presentedTime <= 0.0) {
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            [overlay removeFromSuperlayer];
+            [CATransaction commit];
+        });
+    }];
+    return true;
 }
 
 void *createMetalLayerForWindow(void *glfwWindow, void *mtlDevice) {

@@ -14,8 +14,11 @@ call can hold the current label until it returns.
 The engine decodes its icon while loading configuration and creating the
 window. It draws the icon and Irreden Mono into a small CPU buffer. OpenGL
 blits that buffer to the window. Metal shows it on a Core Animation layer
-while libraries compile. The first presented Metal drawable triggers removal
-of the overlay, so a skipped drawable leaves the progress screen visible.
+while libraries compile. Every drawable registers for removal until one
+reports a nonzero presentation time, so a skipped or discarded drawable leaves
+the progress screen visible. After a cold shader compile the first few
+drawables may never report a presentation at all; a later frame dismisses the
+overlay.
 Loading updates never advance the simulation, frame count or capture
 sequence. Neither backend enforces a minimum display time.
 

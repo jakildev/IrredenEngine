@@ -389,7 +389,7 @@ MTL::CounterSet *findTimestampCounterSet(MTL::Device *device) {
 class MetalRenderDevice final : public RenderDevice {
   public:
     void init(MTL::Device *device, CA::MetalLayer *layer) {
-        m_firstDrawable = true;
+        m_loadingScreenPending = true;
         m_overlap = false;
         m_timingStarted = false;
         m_cpuSeconds = 0.0;
@@ -694,9 +694,8 @@ class MetalRenderDevice final : public RenderDevice {
         }
         endMetalRenderPass();
         if (auto *drawable = metalDrawable(); drawable != nullptr) {
-            if (m_firstDrawable) {
-                dismissMetalLoadingScreenOnPresent(drawable);
-                m_firstDrawable = false;
+            if (m_loadingScreenPending) {
+                m_loadingScreenPending = dismissMetalLoadingScreenOnPresent(drawable);
             }
             commandBuffer->presentDrawable(drawable);
         }
@@ -1637,7 +1636,7 @@ class MetalRenderDevice final : public RenderDevice {
     bool m_blendingEnabled = false;
     // The serial assigned to the recording command buffer when it is committed.
     std::uint64_t m_submissionSerial = 1;
-    bool m_firstDrawable = true;
+    bool m_loadingScreenPending = true;
     std::uint64_t m_frameNumber = 0;
     std::uint64_t m_submittedFrameNumber = 0;
     std::uint64_t m_completedSerial = 0;

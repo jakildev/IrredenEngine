@@ -12,7 +12,11 @@ void showMetalLoadingScreen(
     int displayWidth,
     int displayHeight
 );
-void dismissMetalLoadingScreenOnPresent(void *drawable);
+// Removes the startup image once this drawable reaches the display. Returns
+// false when no image remains, so the caller can stop registering drawables.
+// Call it for every drawable until then: a drawable can be discarded, or, on
+// a cold shader compile, never report its presentation at all.
+bool dismissMetalLoadingScreenOnPresent(void *drawable);
 
 // Configures the CAMetalLayer attached to the GLFW window's NSView,
 // and returns the layer as an opaque pointer (bridges to CA::MetalLayer*).
