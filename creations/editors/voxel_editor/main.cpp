@@ -10703,28 +10703,31 @@ void initSystems() {
     // above) and before the composite.
     renderPipeline.splice(renderPipeline.end(), IRPrefab::PerfHud::systems());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::HelpOverlay::systems());
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<C_Camera>(
-                "EditorAuthoringPrimitives",
-                [](const C_Camera &) {},
-                []() { IRVoxelEditor::drawAuthoringPrimitives(); }
-            ),
-            IRSystem::createSystem<IRSystem::DEBUG_OVERLAY>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<C_Camera>(
-                "EditorLodCapture",
-                [](const C_Camera &) {},
-                []() { IRVoxelEditor::captureLodComparison(); }
-            ),
-            IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
-        }
+    std::list<IRSystem::SystemId> presentPipeline = IRPrefab::Pipeline::present(
+        {.with_ = {IRPrefab::Pipeline::stage<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>(),
+                   IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>(),
+                   IRPrefab::Pipeline::stage<IRSystem::SPRITE_TO_SCREEN>(),
+                   IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}}
     );
+    IRSystem::insertAfter(
+        presentPipeline,
+        IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER,
+        IRSystem::createSystem<C_Camera>(
+            "EditorAuthoringPrimitives",
+            [](const C_Camera &) {},
+            []() { IRVoxelEditor::drawAuthoringPrimitives(); }
+        )
+    );
+    IRSystem::insertAfter(
+        presentPipeline,
+        IRSystem::FRAMEBUFFER_TO_SCREEN,
+        IRSystem::createSystem<C_Camera>(
+            "EditorLodCapture",
+            [](const C_Camera &) {},
+            []() { IRVoxelEditor::captureLodComparison(); }
+        )
+    );
+    renderPipeline.splice(renderPipeline.end(), presentPipeline);
 
     if (IREngine::args().autoScreenshotWarmupFrames() > 0) {
         IRVideo::GuiTestConfig cfg{};
