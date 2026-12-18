@@ -160,9 +160,16 @@ front matter — structured fields need a parser anyway.
 
 `engine/asset/include/irreden/asset/json_reader.hpp` gains a minimal
 stdlib-only reader (objects, arrays, strings, numbers, booleans, null; line
-and column on error) beside the existing writer. The sidecar rule — sidecars
-are write-only, the binary is the truth — is untouched: `creation.json` is a
-manifest, not a sidecar, and the reader is for manifests.
+and column on error) beside the existing writer. The sidecar rule — asset
+sidecars are write-only, the binary asset is the truth — is untouched and
+still governs `.vxs.json` and the rest: `creation.json` is a manifest, not a
+sidecar. The reader has two client classes. One is hand-authored manifests.
+The other is **build-tree records**: files a build or a run writes about an
+executable, which the catalog reads beside it. There are two: the ir-run
+verdict `ir-run-results/<exe>.last.json` (D5) and the launch descriptor
+`<target>.irargs.json` (below). The catalog trusts a build-tree record only
+when it validates in full against its schema **and** against the binary it
+describes; anything else is discarded, never repaired.
 `creation_manifest.hpp` in the same module owns the schema above and its
 parse (`parseCreationManifest(text) → CreationManifest | error`).
 
@@ -198,6 +205,55 @@ file) is relative to the tool root, so it passes unchanged to `makeImage`
 Rejected: scanning in Lua over a generic `IRFile.listDir` — spreads
 filesystem policy into scripts; a Python catalog generator — a second
 toolchain the trixel host cannot call back into.
+
+#### Launch descriptor
+
+A target's launch options come from the executable itself, never from a
+source scan alone: registrations can be dynamic, or shared through a header
+that several targets include. `IRArgs::Parser` registers a builtin
+`--describe-args` beside `--help`. `parse()` checks for it in a second
+whole-line pass after the `--help` pass, before any value is parsed, so
+`--help` wins in either order. It prints `describe()` to stdout and exits 0,
+before any window, graphics, audio or simulation work.
+
+`irreden_args_descriptor(<target>)` (`cmake/ir_functions.cmake`, opt-in,
+called after the target's asset and DLL staging) adds a last POST_BUILD step
+that writes the output to `<exe dir>/<target>.irargs.json` through a temp
+file and a rename (`cmake/run_args_descriptor.cmake`). A run that fails warns,
+removes the old file and never fails the build. The launcher never runs a
+target to ask for its options.
+
+Schema v1:
+
+- Top level: `{"format":"irargs","version":1,"description","options":[…],"positionals":[…]}`.
+  No program name: the file name and the catalog target are the identity.
+- Each option: `name`, `alias` (string or `null`), `type`
+  (`flag|int|float|string|optional_int|float_list|enum`), `scope`
+  (`builtin` for `--help` / `--describe-args`, `engine` for an unshadowed
+  engine-common arg, `target` for everything else, including a shadowing
+  re-declaration), `help`, and `default` typed by the **registration**
+  default (bool, integer, number, string, string, an array of `count`
+  numbers; absent for `optional_int`). `optional_int` adds `bareDefault`,
+  `float_list` adds `count` (≥ 1), `enum` adds `choices` (non-empty, holding
+  `default`), and a shadowing re-declaration adds `"shadows":true`.
+  `INT_MIN` sentinels (`--worker-threads`, `--base-subdivisions`) are plain
+  integers that mean "unset".
+- Each positional: `name`, `help`, `variadic`, `minCount`.
+- Options follow declaration order, not `--help`'s name sort; a shadowing
+  re-declaration keeps the engine slot.
+- The output is a pure function of the registrations: no argv-derived field,
+  and `parse()` never changes it.
+- A breaking change bumps `version`; a new optional key does not. A reader
+  rejects any other `version` and ignores unknown keys.
+
+`scan()` fills `TargetState::launchDescriptor_` through
+`IRCatalog::readLaunchDescriptor`. It is `FRESH` only when the file parses,
+every schema-v1 field above has its required type, and its mtime is at least
+the executable's. Otherwise it is `MISSING`, `STALE`, `INVALID` or
+`UNSUPPORTED_VERSION`, with no options. Lua sees
+`target.launchOptions = {status, options}`. The details pane builds its
+target and engine option groups from a fresh descriptor, and otherwise from
+the source scan plus `IRLauncher.engineOptions`, logging the fallback.
 
 ### D4 — Build runs through a new tool-spawn service, not `handOff`
 
@@ -796,7 +852,7 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
 
 | Table | Call | Owner |
 |---|---|---|
-| `IRCatalog` | `scan{ root, buildDir }`, `assets{ root }` (relative to the bound tool root); `roots()` (discovery, D7-v2), `scanRoots{ roots }` (each root against its own build tree); installed only by `bindLuaCatalog(toolRoot)` | `engine/catalog` |
+| `IRCatalog` | `scan{ root, buildDir }` (each target carries `launchOptions`, D3 "Launch descriptor"), `assets{ root }` (relative to the bound tool root); `roots()` (discovery, D7-v2), `scanRoots{ roots }` (each root against its own build tree); installed only by `bindLuaCatalog(toolRoot)` | `engine/catalog` |
 | `IREngine` | `spawnTool{ tool, target \| path [, editor] }` → handle (`poll`, `exit`, `kill`; `editor` is the optional editor name a `tool = "editor"` request launches; runs in the active root); `toolEditors()` → `{ name, found }` entries; `toolRoot()` (the base); `handOff{ argv }` → `r.verdict` (runs from `<active>/build` when a tool root is set, D5) | `engine/world` |
 | `IRGui` | `makeImage(x, y, w, h, path)`, `setImagePath(id, path)` (`path` relative to the image base bound by `bindWidgets`, D9); `isPressed(id)` | `engine/prefabs/irreden/render` |
 | `IRRender` | `viewportSubjectOversize(id)` | `engine/script` |
@@ -835,6 +891,11 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   escapes through a symlink. A Lua state that never called
   `bindLuaCatalog` has no `IRCatalog` table. Every returned path is
   relative to the tool root.
+- Launch descriptor: `IrredenEngineTest --gtest_filter='IRArgsDescribe*:LaunchDescriptorTest.*:CatalogLaunchDescriptorScanTest.*:LuaCatalogTest.*'`
+  (the descriptor's fields, order and argv invariance; the freshness and
+  per-field validation matrix; the scan and Lua seam), and
+  `luajit creations/launcher/test/launch_descriptor.lua` (the details model's
+  descriptor source and its fallback).
 - `ctest -R 'WidgetImage'` — the image path check over a fixture base, with
   a stub decoder that records each call. These raise from both `makeImage`
   and `setImagePath`, and the decoder records zero calls:

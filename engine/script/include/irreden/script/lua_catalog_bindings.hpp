@@ -11,6 +11,8 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
 namespace IRScript::detail {
@@ -101,6 +103,60 @@ inline sol::table verdictToLua(sol::state_view lua, const IRCatalog::RunVerdict 
     return result;
 }
 
+// `{status = "fresh"|..., options = {...}}`; `options` only when fresh. Rows
+// use the schema-v1 key names and value types; a null alias is left absent.
+inline sol::table
+launchDescriptorToLua(sol::state_view lua, const IRCatalog::LaunchDescriptorRead &read) {
+    sol::table result = lua.create_table(0, 2);
+    result["status"] = IRCatalog::launchDescriptorStatusName(read.status_);
+    if (!read.descriptor_) {
+        return result;
+    }
+    const auto &options = read.descriptor_->options_;
+    sol::table rows = lua.create_table(static_cast<int>(options.size()), 0);
+    for (std::size_t index = 0; index < options.size(); ++index) {
+        const auto &option = options[index];
+        sol::table row = lua.create_table(0, 10);
+        row["name"] = option.name_;
+        if (option.alias_) {
+            row["alias"] = *option.alias_;
+        }
+        row["type"] = IRCatalog::launchOptionTypeName(option.type_);
+        row["scope"] = IRCatalog::launchOptionScopeName(option.scope_);
+        row["help"] = option.help_;
+        std::visit(
+            [&](const auto &value) {
+                using Value = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<Value, std::vector<double>>) {
+                    row["default"] = sol::as_table(value);
+                } else if constexpr (!std::is_same_v<Value, std::monostate>) {
+                    row["default"] = value;
+                }
+            },
+            option.default_
+        );
+        switch (option.type_) {
+        case IRCatalog::LaunchOptionType::OPTIONAL_INT:
+            row["bareDefault"] = option.bareDefault_;
+            break;
+        case IRCatalog::LaunchOptionType::FLOAT_LIST:
+            row["count"] = option.count_;
+            break;
+        case IRCatalog::LaunchOptionType::ENUM:
+            row["choices"] = stringsToLua(lua, option.choices_);
+            break;
+        default:
+            break;
+        }
+        if (option.shadows_) {
+            row["shadows"] = true;
+        }
+        rows[static_cast<lua_Integer>(index + 1)] = row;
+    }
+    result["options"] = rows;
+    return result;
+}
+
 inline sol::table catalogToLua(sol::state_view lua, const IRCatalog::Catalog &catalog) {
     sol::table result = lua.create_table(0, 1);
     sol::table creations = lua.create_table(static_cast<int>(catalog.creations_.size()), 0);
@@ -125,13 +181,14 @@ inline sol::table catalogToLua(sol::state_view lua, const IRCatalog::Catalog &ca
         sol::table targets = lua.create_table(static_cast<int>(creation.targets_.size()), 0);
         for (std::size_t targetIndex = 0; targetIndex < creation.targets_.size(); ++targetIndex) {
             const auto &target = creation.targets_[targetIndex];
-            sol::table targetTable = lua.create_table(0, 7);
+            sol::table targetTable = lua.create_table(0, 9);
             targetTable["name"] = target.name_;
             targetTable["display"] = target.display_;
             targetTable["built"] = target.built_;
             targetTable["exePath"] = target.exePath_;
             targetTable["mtime"] = target.mtime_;
             targetTable["packagePath"] = target.packagePath_;
+            targetTable["launchOptions"] = launchDescriptorToLua(lua, target.launchDescriptor_);
             if (target.lastRun_) {
                 targetTable["lastRun"] = verdictToLua(lua, *target.lastRun_);
             }

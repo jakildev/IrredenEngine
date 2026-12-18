@@ -432,6 +432,10 @@ void CatalogService::scanTree(
                 state.built_ = true;
                 state.exePath_ = detail::relativeString(executable->second, m_toolRoot);
                 state.mtime_ = detail::modifiedTime(executable->second);
+                state.launchDescriptor_ = readLaunchDescriptor(
+                    executable->second.parent_path() / (target.name_ + ".irargs.json"),
+                    state.mtime_
+                );
                 const auto resultPath = resolvedBuildDir / "ir-run-results" /
                                         (executable->second.filename().string() + ".last.json");
                 state.lastRun_ = readVerdict(resultPath);

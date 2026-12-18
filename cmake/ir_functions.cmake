@@ -243,6 +243,29 @@ function(irreden_stage_runtime_dlls target)
     endif()
 endfunction()
 
+# irreden_args_descriptor — POST_BUILD-write <target>.irargs.json, the
+# target's IRArgs launch descriptor (`<exe> --describe-args`), next to its
+# executable. The launcher catalog trusts the file only while it is at least as
+# new as the executable. Opt-in per target.
+#
+# Call it AFTER the target's irreden_bundle_assets / irreden_stage_runtime_dlls
+# so it is the last POST_BUILD step: on Windows the executable cannot start
+# before its DLLs are copied, and nothing may touch the executable after the
+# descriptor is written. A run that fails only warns, and removes any old
+# descriptor; it never fails the build (cmake/run_args_descriptor.cmake).
+function(irreden_args_descriptor target)
+    add_custom_command(
+        TARGET ${target}
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            -DEXE=$<TARGET_FILE:${target}>
+            -DOUT=$<TARGET_FILE_DIR:${target}>/${target}.irargs.json
+            -P ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/run_args_descriptor.cmake
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${target}>
+        VERBATIM
+    )
+endfunction()
+
 # irreden_add_generated_metal — generate the Metal source of every program in
 # engine/render/src/shaders/generated_metal.json from its GLSL, at build time.
 # A migrated program has no hand-written Metal file: ir_glsl_to_msl writes

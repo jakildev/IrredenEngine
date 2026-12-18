@@ -2,9 +2,12 @@
 #define IR_ASSET_JSON_READER_H
 
 /// Minimal stdlib-only JSON reader for hand-authored manifests
-/// (`creation_manifest.hpp`). It has no engine includes, so a standalone tool
-/// can compile `json_reader.cpp` directly. Sidecars are not read through it:
-/// they stay write-only (`json_sidecar.hpp`).
+/// (`creation_manifest.hpp`) and for build-tree records the catalog reads
+/// beside an executable: the ir-run verdict and the `.irargs.json` launch
+/// descriptor. A build-tree record is trusted only when it validates in full
+/// against its schema and against the binary it describes. It has no engine
+/// includes, so a standalone tool can compile `json_reader.cpp` directly. Asset
+/// sidecars are not read through it: they stay write-only (`json_sidecar.hpp`).
 ///
 /// `parseJson` builds an immutable `JsonValue` tree. Every value records the
 /// 1-based line and column of its first byte, so a schema layer can report a

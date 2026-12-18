@@ -73,5 +73,6 @@ foreach(IR_LIGHTING_DEMO_TARGET IN LISTS IR_LIGHTING_DEMO_TARGETS)
         irreden_stage_runtime_dlls(${IR_LIGHTING_DEMO_TARGET})
     endif()
 endforeach()
+irreden_args_descriptor(${IR_LIGHTING_PRIMARY_TARGET})
 
 add_custom_target(IRLightingDemos DEPENDS ${IR_LIGHTING_DEMO_TARGETS})

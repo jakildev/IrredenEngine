@@ -69,19 +69,29 @@ bool isIntegerToken(const std::string &token);
 bool isFloatToken(const std::string &token);
 
 // Which built-in args the constructor pre-registers. ENGINE (the default) adds
-// the engine-common args; NONE adds only --help / -h, for standalone tools that
-// don't run the engine loop and shouldn't advertise --auto-screenshot /
-// --exit-after-frames / --config-preset.
+// the engine-common args; NONE adds only the built-ins (--help / -h and
+// --describe-args), for standalone tools that don't run the engine loop and
+// shouldn't advertise --auto-screenshot / --exit-after-frames / --config-preset.
 enum class Common {
     ENGINE,
     NONE,
 };
 
+// Who declared an option. BUILTIN is the parser's own (--help,
+// --describe-args), ENGINE an engine-common arg the target did not shadow, and
+// TARGET everything the target registered, including a shadowing
+// re-declaration.
+enum class Scope {
+    BUILTIN,
+    ENGINE,
+    TARGET,
+};
+
 class Parser {
   public:
     // `programDescription` is an optional one-line summary printed under the
-    // usage header. The constructor always pre-registers the built-in --help /
-    // -h. With Common::ENGINE (the default) it also pre-registers the
+    // usage header. The constructor always pre-registers the built-ins --help /
+    // -h and --describe-args. With Common::ENGINE (the default) it also pre-registers the
     // engine-common args (--auto-screenshot, --exit-after-frames,
     // --config-preset) so every engine target inherits them without
     // re-declaring; with Common::NONE it does not, for standalone tools (see
@@ -154,8 +164,11 @@ class Parser {
 
     // Parse argv (argv[0] is the program path and is skipped). Value-taking args
     // accept both "--name value" and "--name=value". On --help / -h: print usage
-    // to stdout and exit(0). On an unknown arg, a missing value, or too few /
-    // many positionals: print the diagnostic + usage to stderr and exit(2).
+    // to stdout and exit(0). Otherwise, on --describe-args: print describe() to
+    // stdout and exit(0). Both checks scan the whole line before any value is
+    // parsed, so --help wins in either order and no other token is validated.
+    // On an unknown arg, a missing value, or too few / many positionals: print
+    // the diagnostic + usage to stderr and exit(2).
     void parse(int argc, char **argv);
 
     // Typed access, valid after parse(). Each returns the registered default
@@ -234,6 +247,13 @@ class Parser {
     // The auto-generated usage text (exactly what --help prints).
     std::string usage() const;
 
+    // The versioned JSON launch descriptor (exactly what --describe-args
+    // prints, minus the trailing newline): every option in declaration order
+    // with its registration default, then the positionals. A pure function of
+    // the registrations — parse() never changes it, and it carries no program
+    // name. Schema: docs/design/engine-launcher.md "Launch descriptor".
+    std::string describe() const;
+
     // Borrow the active declarations in registration order. Values supplied
     // on the command line never change the shape or the bare-switch default.
     struct OptionView {
@@ -243,6 +263,7 @@ class Parser {
         const std::vector<std::string> &enumValues_;
         int listCount_;
         int optionalIntDefault_;
+        Scope scope_;
     };
 
     template <typename Visitor> void forEachOption(Visitor &&visit) const {
@@ -254,7 +275,8 @@ class Parser {
                     entry.help_,
                     entry.enumValues_,
                     entry.listCount_,
-                    entry.optionalIntDefault_
+                    entry.optionalIntDefault_,
+                    entry.scope_
                 }
             );
         }
@@ -274,6 +296,13 @@ class Parser {
         std::vector<float> floatValues_;      // FLOAT_LIST values (sized to listCount_)
         int listCount_ = 0;                   // FLOAT_LIST arity
         std::vector<std::string> enumValues_; // ENUM: the accepted set
+        // Registration defaults. parse() overwrites the value slots, so
+        // describe() reads these instead. FLAG (false) and FLOAT_LIST (zeros)
+        // defaults follow from the type.
+        int intDefault_ = 0;
+        float floatDefault_ = 0.0f;
+        std::string stringDefault_;
+        Scope scope_ = Scope::TARGET;
         bool provided_ = false;
         bool providedBare_ = false;
         bool shadowable_ = false;
@@ -307,7 +336,7 @@ namespace IREngine {
 
 // The process-global engine argument parser, pre-loaded with the engine-common
 // args (--auto-screenshot, --auto-record, --exit-after-frames,
-// --config-preset, --worker-threads, --window-mode, --help/-h) by the
+// --config-preset, --worker-threads, --window-mode, --help/-h, --describe-args) by the
 // IRArgs::Parser ctor. A launch target registers its own flags on this parser
 // BEFORE calling init(argc, argv) — init parses it as its first action — then
 // reads results back via args(). See engine/CLAUDE.md "CLI args go through

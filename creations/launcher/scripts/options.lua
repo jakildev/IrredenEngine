@@ -51,6 +51,24 @@ local hints = {
     ["--base-subdivisions"] = {values={1, 2, 4, 8}},
 }
 
+-- A fresh launch descriptor (IRCatalog target.launchOptions) is the build's
+-- record of what the executable itself registered, so it replaces the source
+-- scan and the in-process engine list. Builtin rows are never launch options.
+local descriptorKinds = {flag="flag", int="integer", float="number", string="string",
+    optional_int="optionalInt", float_list="numbers", enum="enumValue"}
+
+local function fromDescriptor(options)
+    local groups = {target={}, engine={}}
+    for _, row in ipairs(options) do
+        local group = groups[row.scope]
+        if group then
+            group[#group+1] = {name=row.name, kind=assert(descriptorKinds[row.type]), choices=row.choices,
+                count=row.count, help=row.help, bare=row.bareDefault}
+        end
+    end
+    return groups.target, groups.engine
+end
+
 local function splitFlag(token)
     local name, value = token:match("^(%-%-[%w_%-]+)=(.*)$")
     if name then return name, value end
@@ -202,7 +220,7 @@ local function restore(model)
     end
 end
 
-function M.new(source, args, suggestions, presets, store, key)
+function M.new(source, args, suggestions, presets, store, key, descriptor)
     local model = { args = args, target = {}, global = {}, byName = {} }
     local function insert(group, spec)
         if model.byName[spec.name] then return end
@@ -211,13 +229,22 @@ function M.new(source, args, suggestions, presets, store, key)
         group[#group+1] = spec
         model.byName[spec.name] = spec
     end
-    for _, spec in ipairs(parse(source)) do insert(model.target, spec) end
-    local T = IRLauncher.OptionType
-    local kinds = {[T.FLAG]="flag", [T.INT]="integer", [T.FLOAT]="number", [T.STRING]="string",
-        [T.OPTIONAL_INT]="optionalInt", [T.FLOAT_LIST]="numbers", [T.ENUM]="enumValue"}
-    for _, entry in ipairs(IRLauncher.engineOptions) do
-        insert(model.global, {name=entry.name, kind=assert(kinds[entry.type]), choices=entry.choices,
-            count=entry.count, help=entry.help, bare=entry.bare})
+    local fresh = descriptor and descriptor.status == "fresh" and descriptor.options
+    if fresh then
+        model.optionSource = "descriptor"
+        local target, engine = fromDescriptor(fresh)
+        for _, spec in ipairs(target) do insert(model.target, spec) end
+        for _, spec in ipairs(engine) do insert(model.global, spec) end
+    else
+        model.optionSource = "scan:" .. (descriptor and descriptor.status or "none")
+        for _, spec in ipairs(parse(source)) do insert(model.target, spec) end
+        local T = IRLauncher.OptionType
+        local kinds = {[T.FLAG]="flag", [T.INT]="integer", [T.FLOAT]="number", [T.STRING]="string",
+            [T.OPTIONAL_INT]="optionalInt", [T.FLOAT_LIST]="numbers", [T.ENUM]="enumValue"}
+        for _, entry in ipairs(IRLauncher.engineOptions) do
+            insert(model.global, {name=entry.name, kind=assert(kinds[entry.type]), choices=entry.choices,
+                count=entry.count, help=entry.help, bare=entry.bare})
+        end
     end
     -- Keep frequently used presentation settings ahead of capture and tuning.
     local order = {["--window-mode"]=1, ["--config-preset"]=2, ["--auto-screenshot"]=3,
