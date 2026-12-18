@@ -22,7 +22,6 @@
 #include <irreden/audio/components/component_midi_note.hpp>
 #include <irreden/audio/components/component_midi_note_spacing.hpp>
 #include <irreden/audio/components/component_midi_sequence.hpp>
-#include <irreden/audio/components/component_midi_source_port.hpp>
 #include <irreden/common/components/component_auto_spin.hpp>
 #include <irreden/common/components/component_chunk_membership.hpp>
 #include <irreden/common/components/component_controllable_unit.hpp>
@@ -410,7 +409,6 @@ IR_SAVE_OPT_IN(IRComponents::C_MidiNote, 1)
 IR_SAVE_OPT_IN(IRComponents::C_MidiChannel, 1)
 IR_SAVE_OPT_IN(IRComponents::C_MidiDevice, 1)
 IR_SAVE_OPT_IN(IRComponents::C_MidiDelay, 1)
-IR_SAVE_OPT_IN(IRComponents::C_MidiSourcePort, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TextSegment, 1)
 // Version 1 was the raw struct image; version 2 lacked the voxel style and
 // version 3 lacked native-font fields. The render serializer owns the migrations.
@@ -671,7 +669,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_MidiChannel,
     IRComponents::C_MidiDevice,
     IRComponents::C_MidiDelay,
-    IRComponents::C_MidiSourcePort,
     IRComponents::C_TextSegment,
     IRComponents::C_TextStyle,
     IRComponents::C_GuiPosition,

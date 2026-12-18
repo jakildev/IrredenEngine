@@ -6,9 +6,6 @@ creation composes MIDI behavior by adding components to entities.
 
 ## Key components
 
-- `C_MidiSourcePort` — deprecated source identity for synthetic inbound
-  message entities. Hardware input now retains its port identity while
-  `MidiIn::tick()` drains the callback queues directly.
 - `C_MidiSequence` — BPM, time signature, measures, tick-based playback,
   loop flag, message buffer.
 - `C_MidiNote` — note number, velocity, channel, hold duration.
@@ -84,11 +81,3 @@ None. MIDI control is entirely entity-driven.
 - **Device creation is manual.** There is no
   "audio-device-manager system" yet — `entity_midi_device.hpp` is the
   only supported path.
-
-## Deprecated
-
-- `INPUT_MIDI_MESSAGE_IN` — hardware input is drained by `MidiIn::tick()`;
-  synthetic input uses the port-aware `IRAudio::insertNoteOnMessage`,
-  `insertNoteOffMessage`, or `insertCCMessage` functions. Tracked by #3792.
-- `C_MidiSourcePort` — use the same port-aware insertion functions for
-  synthetic input. Tracked by #3792.

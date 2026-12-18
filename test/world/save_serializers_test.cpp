@@ -625,11 +625,7 @@ TEST(SaveSerializers, BindPointsRoundTripsEmpty) {
 
 TEST(SaveSerializers, MidiLogicalHandlesRoundTripAtVersionOne) {
     EXPECT_EQ(roundTrip(C_MidiDevice{17}).portIndex_, 17);
-    C_MidiSourcePort source;
-    source.portIndex_ = 23;
-    EXPECT_EQ(roundTrip(source).portIndex_, 23);
     EXPECT_EQ(IRWorld::SaveTrait<C_MidiDevice>::kSaveVersion, 1u);
-    EXPECT_EQ(IRWorld::SaveTrait<C_MidiSourcePort>::kSaveVersion, 1u);
 }
 
 TEST(SaveSerializers, MidiSequenceRoundTrips) {
