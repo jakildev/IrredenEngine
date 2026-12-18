@@ -172,6 +172,11 @@ class RenderDevice {
     virtual void setOverlapStartWaitSpinOnly(bool spinOnly) {
         static_cast<void>(spinOnly);
     }
+    // Measurement only: splits the sleep portion of the overlap start wait
+    // into slices of this many milliseconds. Zero keeps one sleep.
+    virtual void setOverlapStartSleepSliceMs(double sliceMs) {
+        static_cast<void>(sliceMs);
+    }
     // Measurement only: pins the overlap predictor's lead mode instead of
     // choosing it from the CPU/GPU estimate ratio. The estimates, the CPU-bound
     // classification and admission are unchanged. A backend without lead

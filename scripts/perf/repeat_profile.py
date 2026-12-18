@@ -720,17 +720,31 @@ def input_latency_lines(rows: list[CellReport]) -> list[str]:
     if all(row.input_latency is None for row in rows):
         return []
     lines = ["", "| Run | Input latency end event | Samples / steady frames "
-             "| Max frames in flight | Clock mapping error ms |", "|---|---|---:|---:|---:|"]
+             "| Max frames in flight | Efficiency-core starts | Start-core histogram "
+             "| Clock mapping error ms |", "|---|---|---:|---:|---:|---|---:|"]
     for row in rows:
         latency = row.input_latency
         if latency is None:
-            lines.append(f"| {row.cell_id} | no section | n/a | n/a | n/a |")
+            lines.append(f"| {row.cell_id} | no section | n/a | n/a | n/a | n/a | n/a |")
         elif not latency.measured:
-            lines.append(f"| {row.cell_id} | {latency.end_event} | n/a | not measured | n/a |")
+            lines.append(
+                f"| {row.cell_id} | {latency.end_event} | n/a | not measured | n/a | n/a | n/a |"
+            )
         else:
+            efficiency = (
+                "not measured" if latency.efficiency_start_share is None
+                else (
+                    f"{100.0 * latency.efficiency_start_share:.2f}% "
+                    f"({latency.efficiency_core_ids})"
+                )
+            )
+            histogram = " ".join(
+                f"{core}={count}" for core, count in sorted(latency.start_core_histogram.items())
+            ) or "not measured"
             lines.append(f"| {row.cell_id} | {latency.end_event} "
                          f"| {latency.samples} / {latency.steady_frames} "
                          f"| {latency.max_frames_in_flight} "
+                         f"| {efficiency} | {histogram} "
                          f"| {latency.clock_mapping_error_ms} |")
     return lines
 

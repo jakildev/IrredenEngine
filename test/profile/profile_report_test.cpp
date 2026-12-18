@@ -985,6 +985,13 @@ TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) 
         text.find("Steady frame overlap starts: joined=1 unpaced=0 short=1 long=1 of 3\n"),
         std::string::npos
     ) << text;
+#if defined(__APPLE__)
+    EXPECT_NE(text.find("Steady frame start cores: 2=1 5=1 of 2\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("Steady efficiency-core starts:"), std::string::npos) << text;
+#else
+    EXPECT_EQ(text.find("Steady frame start cores:"), std::string::npos) << text;
+    EXPECT_EQ(text.find("Steady efficiency-core starts:"), std::string::npos) << text;
+#endif
     EXPECT_NE(
         text.find(
             "--- Frame overlap records (per frame, in order; - = absent) ---\n"
@@ -1003,6 +1010,25 @@ TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) 
         ),
         std::string::npos
     ) << text;
+}
+
+TEST(ProfileCpuTopology, ClassifiesOnlyTheValidatedM4MaxLayout) {
+    const IRProfile::CpuPerformanceTopology
+        m4Max{"Apple M4 Max", "Performance", "Efficiency", 10, 4, 2};
+    ASSERT_TRUE(IRProfile::efficiencyCoreIdsForTopology(m4Max).has_value());
+    EXPECT_EQ(*IRProfile::efficiencyCoreIdsForTopology(m4Max), (std::vector<int16_t>{0, 1, 2, 3}));
+
+    IRProfile::CpuPerformanceTopology otherBrand = m4Max;
+    otherBrand.brand_ = "Apple M4 Pro";
+    EXPECT_FALSE(IRProfile::efficiencyCoreIdsForTopology(otherBrand).has_value());
+
+    IRProfile::CpuPerformanceTopology otherCounts = m4Max;
+    otherCounts.level0LogicalCpus_ = 12;
+    EXPECT_FALSE(IRProfile::efficiencyCoreIdsForTopology(otherCounts).has_value());
+
+    IRProfile::CpuPerformanceTopology oneLevel = m4Max;
+    oneLevel.performanceLevels_ = 1;
+    EXPECT_FALSE(IRProfile::efficiencyCoreIdsForTopology(oneLevel).has_value());
 }
 
 // A window restarted inside RENDER loses that frame's latency record but keeps
@@ -1039,6 +1065,13 @@ TEST(InputLatencyReport, ATrailingLatencyRecordPastTheTimedFramesIsDropped) {
     EXPECT_NE(text.find("\n0 11.0000 "), std::string::npos) << text;
     EXPECT_NE(text.find("\n1 12.0000 "), std::string::npos) << text;
     EXPECT_EQ(text.find("\n2 "), std::string::npos) << text;
+#if defined(__APPLE__)
+    EXPECT_NE(text.find("Steady frame start cores: not measured\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("Steady efficiency-core starts: not measured\n"), std::string::npos)
+        << text;
+#else
+    EXPECT_EQ(text.find("Steady frame start cores:"), std::string::npos) << text;
+#endif
 }
 
 TEST(InputLatencyReport, ARunWithoutOverlapRecordsWritesNoOverlapRows) {

@@ -319,6 +319,9 @@ World::World(
     IRRender::device()->setOverlapStartWaitSpinOnly(
         m_worldConfig["metal_overlap_start_spin_only"].get_boolean()
     );
+    IRRender::device()->setOverlapStartSleepSliceMs(
+        m_worldConfig["metal_overlap_start_sleep_slice_ms"].get_number()
+    );
     IRRender::device()->setOverlapLeadOverride(
         overlapLeadOverride(m_worldConfig["metal_overlap_test_lead_mode"].get_string())
     );

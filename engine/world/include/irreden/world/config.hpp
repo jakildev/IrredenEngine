@@ -308,6 +308,12 @@ class WorldConfig {
             "metal_overlap_start_spin_only",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)
         );
+        // Measurement-only: split the Metal overlap start sleep into slices
+        // of this many milliseconds. Zero keeps the shipping one-sleep path.
+        m_config.addEntry(
+            "metal_overlap_start_sleep_slice_ms",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::NUMBER>>(0.0)
+        );
         // Measurement-only: "short" or "long" pins the Metal overlap
         // predictor's lead mode; empty lets the predictor choose. No creation
         // sets it; a perf preset selects an experimental arm.

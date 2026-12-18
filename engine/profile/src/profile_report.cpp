@@ -6,7 +6,12 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <numeric>
+
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 
 namespace IRProfile {
 
@@ -195,6 +200,124 @@ const char *frameOverlapStartName(FrameOverlapStart start) {
     return "unknown";
 }
 
+#if defined(__APPLE__)
+std::optional<std::string> readSysctlString(const char *name) {
+    std::size_t size = 0;
+    if (sysctlbyname(name, nullptr, &size, nullptr, 0) != 0 || size == 0) {
+        return std::nullopt;
+    }
+    std::string value(size, '\0');
+    if (sysctlbyname(name, value.data(), &size, nullptr, 0) != 0) {
+        return std::nullopt;
+    }
+    if (!value.empty() && value.back() == '\0') {
+        value.pop_back();
+    }
+    return value;
+}
+
+std::optional<int> readSysctlInt(const char *name) {
+    int value = 0;
+    std::size_t size = sizeof(value);
+    if (sysctlbyname(name, &value, &size, nullptr, 0) != 0 || size != sizeof(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+const std::optional<CpuPerformanceTopology> &currentCpuPerformanceTopology() {
+    static const std::optional<CpuPerformanceTopology> topology = [] {
+        const auto brand = readSysctlString("machdep.cpu.brand_string");
+        const auto levels = readSysctlInt("hw.nperflevels");
+        const auto level0Name = readSysctlString("hw.perflevel0.name");
+        const auto level1Name = readSysctlString("hw.perflevel1.name");
+        const auto level0Logical = readSysctlInt("hw.perflevel0.logicalcpu");
+        const auto level1Logical = readSysctlInt("hw.perflevel1.logicalcpu");
+        if (!brand || !levels || !level0Name || !level1Name || !level0Logical || !level1Logical) {
+            return std::optional<CpuPerformanceTopology>{};
+        }
+        return std::optional<CpuPerformanceTopology>{CpuPerformanceTopology{
+            *brand,
+            *level0Name,
+            *level1Name,
+            *level0Logical,
+            *level1Logical,
+            *levels
+        }};
+    }();
+    return topology;
+}
+#endif
+
+void writeCoreRange(FILE *f, const std::vector<int16_t> &cores) {
+    for (std::size_t i = 0; i < cores.size(); ++i) {
+        if (i > 0) {
+            std::fputc(',', f);
+        }
+        const int16_t first = cores[i];
+        int16_t last = first;
+        while (i + 1 < cores.size() && cores[i + 1] == last + 1) {
+            last = cores[++i];
+        }
+        if (first == last) {
+            std::fprintf(f, "%d", static_cast<int>(first));
+        } else {
+            std::fprintf(f, "%d-%d", static_cast<int>(first), static_cast<int>(last));
+        }
+    }
+}
+
+void writeOverlapStartCores(FILE *f, const ProfileReport &report) {
+#if defined(__APPLE__)
+    const std::vector<InputLatencyFrame> &frames = report.inputLatency_.frames_;
+    const size_t recorded = report.frameTimesMs_.size();
+    const size_t last = recorded < frames.size() ? recorded : frames.size();
+    std::map<int16_t, size_t> histogram;
+    for (size_t i = recorded / kProfileWarmupDivisor; i < last; ++i) {
+        if (frames[i].overlap_ && frames[i].overlap_->startCore_ >= 0) {
+            ++histogram[frames[i].overlap_->startCore_];
+        }
+    }
+    if (histogram.empty()) {
+        std::fputs("Steady frame start cores: not measured\n", f);
+        std::fputs("Steady efficiency-core starts: not measured\n", f);
+        return;
+    }
+
+    size_t samples = 0;
+    std::fputs("Steady frame start cores:", f);
+    for (const auto &[core, count] : histogram) {
+        std::fprintf(f, " %d=%zu", static_cast<int>(core), count);
+        samples += count;
+    }
+    std::fprintf(f, " of %zu\n", samples);
+
+    const auto &topology = currentCpuPerformanceTopology();
+    const auto efficiencyCores = topology ? efficiencyCoreIdsForTopology(*topology) : std::nullopt;
+    if (!efficiencyCores) {
+        std::fputs("Steady efficiency-core starts: not measured\n", f);
+        return;
+    }
+    size_t efficiencyStarts = 0;
+    for (const int16_t core : *efficiencyCores) {
+        const auto found = histogram.find(core);
+        efficiencyStarts += found == histogram.end() ? 0 : found->second;
+    }
+    std::fprintf(
+        f,
+        "Steady efficiency-core starts: %zu/%zu (%.2f%%) cores=",
+        efficiencyStarts,
+        samples,
+        100.0 * static_cast<double>(efficiencyStarts) / static_cast<double>(samples)
+    );
+    writeCoreRange(f, *efficiencyCores);
+    std::fputc('\n', f);
+#else
+    static_cast<void>(f);
+    static_cast<void>(report);
+#endif
+}
+
 void writeOverlapStartCounts(FILE *f, const ProfileReport &report) {
     const std::vector<InputLatencyFrame> &frames = report.inputLatency_.frames_;
     const size_t recorded = report.frameTimesMs_.size();
@@ -219,6 +342,7 @@ void writeOverlapStartCounts(FILE *f, const ProfileReport &report) {
         starts[3],
         steadyRecords
     );
+    writeOverlapStartCores(f, report);
 }
 
 void writeOptionalMs(FILE *f, bool present, float ms) {
@@ -481,6 +605,19 @@ void writeInputLatency(FILE *f, const ProfileReport &report) {
 }
 
 } // namespace
+
+std::optional<std::vector<int16_t>>
+efficiencyCoreIdsForTopology(const CpuPerformanceTopology &topology) {
+    // A per-CPU timing probe and IODeviceTree cluster types both place this
+    // M4 Max topology's efficiency cores at ids 0-3. Perf-level counts alone
+    // do not define that id mapping, so every other topology stays unclassified.
+    if (topology.brand_ != "Apple M4 Max" || topology.performanceLevels_ != 2 ||
+        topology.level0Name_ != "Performance" || topology.level1Name_ != "Efficiency" ||
+        topology.level0LogicalCpus_ != 10 || topology.level1LogicalCpus_ != 4) {
+        return std::nullopt;
+    }
+    return std::vector<int16_t>{0, 1, 2, 3};
+}
 
 void appendCpuScopePhases(ProfileReport &report, const CpuFrameHistogram &histogram) {
     const size_t first = report.cpuPhases_.size();

@@ -538,6 +538,10 @@ class MetalRenderDevice final : public RenderDevice {
         m_overlapStartWaitSpinOnly = spinOnly;
     }
 
+    void setOverlapStartSleepSliceMs(double sliceMs) override {
+        m_overlapStartSleepSliceSeconds = IRMath::max(sliceMs, 0.0) / 1000.0;
+    }
+
     void setOverlapLeadOverride(OverlapLeadOverride leadOverride) override {
         m_leadOverride = leadOverride;
     }
@@ -577,9 +581,17 @@ class MetalRenderDevice final : public RenderDevice {
             // Coalesced sleeps can overshoot a sub-millisecond CPU frame, so
             // bounded spinning trades a little CPU time for input timing.
             if (delay > kPacingSpinSeconds && !m_overlapStartWaitSpinOnly) {
-                std::this_thread::sleep_for(
-                    std::chrono::duration<double>(delay - kPacingSpinSeconds)
-                );
+                const double sleepUntil = deadline - kPacingSpinSeconds;
+                double remaining = sleepUntil - steadyClockSeconds();
+                while (remaining > 0.0) {
+                    const double duration = m_overlapStartSleepSliceSeconds > 0.0
+                                                ? IRMath::min(
+                                                      remaining, m_overlapStartSleepSliceSeconds
+                                                  )
+                                                : remaining;
+                    std::this_thread::sleep_for(std::chrono::duration<double>(duration));
+                    remaining = sleepUntil - steadyClockSeconds();
+                }
             }
             while (steadyClockSeconds() < deadline) {
                 const auto status = m_submittedFrame->status();
@@ -1648,6 +1660,7 @@ class MetalRenderDevice final : public RenderDevice {
     double m_cpuStartThreadSeconds = 0.0;
     bool m_overlapCpuBoundFrames = false;
     double m_shortLeadAdjustmentSeconds = 0.0;
+    double m_overlapStartSleepSliceSeconds = 0.0;
     double m_submitSeconds = 0.0;
     double m_cpuStartSeconds = 0.0;
     double m_cpuSeconds = 0.0;

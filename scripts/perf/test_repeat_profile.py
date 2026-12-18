@@ -577,8 +577,14 @@ class InputLatencySummaryTest(SummaryRun, unittest.TestCase):
         rows = [self.row("run-1", 9.0), self.row("run-2", 0.0, measured=False)]
         self.assertEqual(input_latency_metrics(rows), {})
         text = "\n".join(input_latency_lines(rows))
-        self.assertIn("| run-1 | gpu-complete | 90 / 90 | 0 | 0.0005 |", text)
-        self.assertIn("| run-2 | not measured | n/a | not measured | n/a |", text)
+        self.assertIn(
+            "| run-1 | gpu-complete | 90 / 90 | 0 | not measured | not measured | 0.0005 |",
+            text,
+        )
+        self.assertIn(
+            "| run-2 | not measured | n/a | not measured | n/a | n/a | n/a |",
+            text,
+        )
 
     def test_drawable_wait_is_listed_only_when_every_run_measured_it(self):
         presented = [self.row("run-1", 9.0), self.row("run-2", 11.0)]
@@ -602,7 +608,10 @@ class InputLatencySummaryTest(SummaryRun, unittest.TestCase):
         summary = self.summary(text)
         self.assertIn("| input_to_present mean | 12.000 | 12.000–12.000 |", summary)
         self.assertIn("| frame_start_to_submit p99 | 4.000 |", summary)
-        self.assertIn("| run-1 | gpu-complete | 5 / 6 | 0 | 0.0001 |", summary)
+        self.assertIn(
+            "| run-1 | gpu-complete | 5 / 6 | 0 | 40.00% (0-3) | 0=2 4=3 | 0.0001 |",
+            summary,
+        )
 
 
 class DeviceCounterSummaryTest(unittest.TestCase):
