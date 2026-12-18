@@ -109,7 +109,6 @@ include(cmake/ir_functions.cmake)
 include(cmake/ir_quality_tools.cmake)
 
 include_directories(${PROJECT_SOURCE_DIR}/engine/prefabs)
-include_directories(${PROJECT_SOURCE_DIR}/engine/render/include)
 
 add_subdirectory(${PROJECT_SOURCE_DIR}/engine)
 target_link_libraries(IrredenEngineMath PUBLIC IrredenEngineDebugOptimization)
