@@ -21,6 +21,16 @@
 #   - a baselined unresolved include                → exit 0
 #   - a stale include-resolution baseline entry     → exit 1, entry named
 #   - an include-resolution scan with no files      → exit 1 (scope guard)
+#   - each hand-written pi spelling                 → exit 1, file + line named
+#   - the same spellings under engine/math/         → exit 0 (their home)
+#   - a division wrapped at its operator            → exit 1, either side
+#   - a division split over three lines             → exit 1, last line named
+#   - a division in a backslash-spliced #define     → exit 1, last line named
+#   - pi spellings in comments, strings and multiline
+#     raw strings, coarse literals, and code after
+#     a spliced directive ends                      → exit 0
+#   - a pi literal after a raw string closes        → exit 1
+#   - a pi scan with no files                       → exit 1 (scope guard)
 #   - GLSL reserved declarations and parameters     → exit 1, word + line named
 #   - a reserved declaration with a Metal twin      → exit 1, twin path named
 #   - GLSL comment/member/qualifier/superstring uses → exit 0
@@ -352,6 +362,7 @@ EOF
     cat > "$root/engine/include/irreden/clean.tpp" <<'EOF'
 #pragma once
 EOF
+    cp "$SCRIPT_DIR/cmake/run_pi_conversion_check.cmake" "$root/cmake/"
     cat > "$root/engine/include/irreden/components_fixture.hpp" <<'EOF'
 #pragma once
 #include <irreden/clean.hpp>
@@ -1171,6 +1182,166 @@ assert_contains "$registry_commented_out" "c_registry_commented" \
     "failure names the kernel whose registry entry was commented out"
 assert_contains "$registry_commented_out" "no entry in" \
     "a commented-out registry entry is reported as absent, not present"
+
+# --- hand-written pi conversions fail outside engine/math -------------------
+# One planted spelling per arm, on line 2 of its own file.
+run_pi_checker() {
+    local root="$1"
+    cmake -DPROJECT_ROOT="$root" -P "$root/cmake/run_pi_conversion_check.cmake" 2>&1
+}
+
+pi_scan_count() {
+    printf '%s\n' "$1" | sed -n 's/.*Pi-conversion check scanned \([0-9][0-9]*\) first-party.*/\1/p'
+}
+PI_CLEAN_COUNT=$(pi_scan_count "$clean_out")
+if [[ "${PI_CLEAN_COUNT:-0}" -gt 0 ]]; then
+    ok "pi-conversion check runs on the CI path and reports its coverage"
+else
+    bad "pi-conversion check runs on the CI path and reports its coverage"
+fi
+
+PI_SPELLINGS=(
+    'float a = d * IRMath::kPi / 180.0f;'
+    'float a = d * (kPi / 180);'
+    'float a = r * 180.f / IRMath::kPi;'
+    'float a = 180 / kPi;'
+    'float a = std::numbers::pi_v<float>;'
+    'double a = std::numbers::pi;'
+    'constexpr float kDegreesPerRadian = 57.2958f;'
+    'float a = 3.14159265f;'
+    'float a = 6.28318530718f;'
+    'float a = -1.57079633f;'
+    'float a = 1.5708000f;'
+    'float a = 0.785398163f;'
+    'float a = .785398f;'
+    'float a = x; /* note */ float b = 3.141593f; // tail'
+    'const char *s = "/*"; float a = 3.14159f;'
+)
+PI_DIRTY="$TMPROOT/pi-dirty"
+make_fixture "$PI_DIRTY"
+for spelling in "${PI_SPELLINGS[@]}"; do
+    printf '#pragma once\n%s\n' "$spelling" \
+        > "$PI_DIRTY/engine/include/irreden/pi_fixture.hpp"
+    pi_out=$(run_pi_checker "$PI_DIRTY")
+    pi_rc=$?
+    assert_eq "1" "$pi_rc" "pi spelling exits 1: $spelling"
+    assert_contains "$pi_out" "engine/include/irreden/pi_fixture.hpp:2:" \
+        "pi failure names its file and line: $spelling"
+done
+
+PI_MATH_HOME="$TMPROOT/pi-math-home"
+make_fixture "$PI_MATH_HOME"
+mkdir -p "$PI_MATH_HOME/engine/math/include/irreden"
+printf '%s\n' "${PI_SPELLINGS[@]}" \
+    > "$PI_MATH_HOME/engine/math/include/irreden/pi_fixture.hpp"
+pi_home_out=$(run_checker "$PI_MATH_HOME")
+pi_home_rc=$?
+assert_eq "0" "$pi_home_rc" "the same spellings inside engine/math exit 0"
+assert_eq "$PI_CLEAN_COUNT" "$(pi_scan_count "$pi_home_out")" \
+    "engine/math is outside the pi scan"
+
+# The CI entry point must fail too, and creations are in scope.
+PI_CREATION="$TMPROOT/pi-creation"
+make_fixture "$PI_CREATION"
+mkdir -p "$PI_CREATION/creations/demo"
+printf 'float a = 3.14159265f;\n' > "$PI_CREATION/creations/demo/main.mm"
+pi_creation_out=$(run_checker "$PI_CREATION")
+pi_creation_rc=$?
+assert_eq "1" "$pi_creation_rc" "standalone checker fails on a creation's pi literal"
+assert_contains "$pi_creation_out" "creations/demo/main.mm:1:" \
+    "creation failure names its file and line"
+
+# clang-format can wrap a division on either side of the operator.
+PI_WRAPPED="$TMPROOT/pi-wrapped"
+make_fixture "$PI_WRAPPED"
+cat > "$PI_WRAPPED/engine/include/irreden/pi_fixture.hpp" <<'EOF'
+float a = d * IRMath::kPi /
+          180.0f;
+float b = r * 180.0f
+          / IRMath::kPi;
+EOF
+pi_wrapped_out=$(run_pi_checker "$PI_WRAPPED")
+pi_wrapped_rc=$?
+assert_eq "1" "$pi_wrapped_rc" "wrapped divisions exit 1"
+assert_contains "$pi_wrapped_out" "pi_fixture.hpp:2:" "trailing-operator wrap is reported"
+assert_contains "$pi_wrapped_out" "pi_fixture.hpp:4:" "leading-operator wrap is reported"
+
+PI_SPLIT="$TMPROOT/pi-split"
+make_fixture "$PI_SPLIT"
+cat > "$PI_SPLIT/engine/include/irreden/pi_fixture.hpp" <<'EOF'
+float a = d * IRMath::kPi
+          /
+          180.0f;
+EOF
+pi_split_out=$(run_pi_checker "$PI_SPLIT")
+pi_split_rc=$?
+assert_eq "1" "$pi_split_rc" "a division split over three lines exits 1"
+assert_contains "$pi_split_out" "pi_fixture.hpp:3:" \
+    "a three-line division is reported where it completes"
+
+PI_MACRO="$TMPROOT/pi-macro"
+make_fixture "$PI_MACRO"
+cat > "$PI_MACRO/engine/include/irreden/pi_fixture.hpp" <<'EOF'
+#define TO_RADIANS(x) ((x) * IRMath::kPi \
+    / \
+    180.0f)
+float a = TO_RADIANS(d);
+EOF
+pi_macro_out=$(run_pi_checker "$PI_MACRO")
+pi_macro_rc=$?
+assert_eq "1" "$pi_macro_rc" "a division in a spliced macro exits 1"
+assert_contains "$pi_macro_out" "pi_fixture.hpp:3:" \
+    "a spliced macro division is reported where it completes"
+
+PI_RAW_TAIL="$TMPROOT/pi-raw-tail"
+make_fixture "$PI_RAW_TAIL"
+cat > "$PI_RAW_TAIL/engine/include/irreden/pi_fixture.hpp" <<'EOF'
+const char *help = R"doc(
+  turns by 3.14159265 ")" here
+)doc"; float a = 3.14159265f;
+EOF
+pi_raw_tail_out=$(run_pi_checker "$PI_RAW_TAIL")
+pi_raw_tail_rc=$?
+assert_eq "1" "$pi_raw_tail_rc" "code after a closed raw string is scanned"
+assert_contains "$pi_raw_tail_out" "pi_fixture.hpp:3:" \
+    "a literal after a raw string's terminator is reported"
+assert_absent "$pi_raw_tail_out" "pi_fixture.hpp:2:" \
+    "raw string contents are not reported"
+
+PI_QUIET="$TMPROOT/pi-quiet"
+make_fixture "$PI_QUIET"
+cat > "$PI_QUIET/engine/include/irreden/pi_fixture.hpp" <<'EOF'
+// float a = 3.14159265f;
+/* float a = d * kPi / 180.0f;
+   std::numbers::pi_v<float> */
+const char *s = "kPi / 180 is 3.14159265";
+float yaw = 0.7854f;
+float a = 13.14159f;
+float half = IRMath::kPi / 2.0f;
+float turn = IRMath::radians(180.0f) + kPi * 1800.0f;
+float spin = kPi;
+float rate = 180.0f / turns;
+const char *help = R"(
+  kPi / 180 is 3.14159265
+)";
+const char *more = u8R"x(std::numbers::pi_v)" 6.2831853)x";
+#define SPIN IRMath::kPi \
+    // spliced comment ends the directive
+/ 180.0f;
+EOF
+pi_quiet_out=$(run_pi_checker "$PI_QUIET")
+pi_quiet_rc=$?
+assert_eq "0" "$pi_quiet_rc" "comments, strings, and near-misses exit 0"
+
+PI_EMPTY="$TMPROOT/pi-empty"
+mkdir -p "$PI_EMPTY/cmake"
+cp "$SCRIPT_DIR/cmake/ir_quality_tools.cmake" \
+   "$SCRIPT_DIR/cmake/run_pi_conversion_check.cmake" \
+   "$PI_EMPTY/cmake/"
+pi_empty_out=$(run_pi_checker "$PI_EMPTY")
+pi_empty_rc=$?
+assert_eq "1" "$pi_empty_rc" "zero-file pi scan exits 1"
+assert_contains "$pi_empty_out" "scanned 0 files" "zero-file pi scan reports its empty scope"
 
 # --- a block-commented (/* */) registry entry reads as absent, not present ---
 REGISTRY_COMMENTED_BLOCK="$TMPROOT/registry-commented-block"

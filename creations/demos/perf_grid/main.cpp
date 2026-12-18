@@ -189,7 +189,7 @@ std::vector<RampPose> buildNearCardinalPoses() {
     for (int base : residualBases) {
         for (float off : offsetsDeg) {
             const float deg = static_cast<float>(base) + off;
-            const float rad = deg * IRMath::kPi / 180.0f;
+            const float rad = IRMath::radians(deg);
             const int absOff = static_cast<int>(IRMath::abs(off) + 0.5f);
             std::string label = "near" + std::to_string(base) + "_" + (off < 0.0f ? "m" : "p") +
                                 (absOff < 10 ? "0" : "") + std::to_string(absOff);
@@ -215,7 +215,7 @@ std::vector<RampPose> buildWaveSweepPoses() {
         const int rounded = static_cast<int>(deg + 0.5f);
         std::string label = "wave_q0_p" + (rounded < 10 ? std::string("0") : std::string("")) +
                             std::to_string(rounded);
-        poses.push_back({deg * IRMath::kPi / 180.0f, false, std::move(label)});
+        poses.push_back({IRMath::radians(deg), false, std::move(label)});
     }
 
     const int quadrantBases[3] = {90, 180, 270};
@@ -228,7 +228,7 @@ std::vector<RampPose> buildWaveSweepPoses() {
             std::string label = "wave_" + std::string(quadrantNames[qi]) + "_p" +
                                 (roundedOff < 10 ? std::string("0") : std::string("")) +
                                 std::to_string(roundedOff);
-            poses.push_back({deg * IRMath::kPi / 180.0f, false, std::move(label)});
+            poses.push_back({IRMath::radians(deg), false, std::move(label)});
         }
     }
     return poses;
@@ -302,10 +302,10 @@ void logRampPose(int shotIndex) {
             perAxisActive = perAxis.value()->isAllocated();
         }
     }
-    const float residualDeg = IRPrefab::Camera::getResidualYaw() * 180.0f / IRMath::kPi;
+    const float residualDeg = IRMath::degrees(IRPrefab::Camera::getResidualYaw());
     const float nominalDeg =
         (shotIndex >= 0 && shotIndex < static_cast<int>(g_state.yawRamp_.shots_.size()))
-            ? g_state.yawRamp_.shots_[shotIndex].yawRadians_ * 180.0f / IRMath::kPi
+            ? IRMath::degrees(g_state.yawRamp_.shots_[shotIndex].yawRadians_)
             : 0.0f;
     const char *label =
         (shotIndex >= 0 && shotIndex < static_cast<int>(g_state.yawRamp_.labels_.size()))
@@ -1489,8 +1489,8 @@ int main(int argc, char **argv) {
         "Initial camera yaw: requested_rad={:.6f} yaw_deg={:.3f} residual_deg={:.4f}",
         g_state.cliOverrides_.yawFirstFrameSet_ ? g_state.cliOverrides_.yawFirstFrame_
                                                 : g_state.settings_.initialYaw_,
-        IRPrefab::Camera::getYaw() * 180.0f / IRMath::kPi,
-        IRPrefab::Camera::getResidualYaw() * 180.0f / IRMath::kPi
+        IRMath::degrees(IRPrefab::Camera::getYaw()),
+        IRMath::degrees(IRPrefab::Camera::getResidualYaw())
     );
 
     IREngine::gameLoop();

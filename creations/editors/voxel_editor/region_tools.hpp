@@ -22,7 +22,7 @@ inline bool regionToolIsLine(int shot) {
 }
 
 inline float regionToolYaw(int shot) {
-    return (shot < 10 || (shot >= 25 && shot < 30) ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
+    return IRMath::radians(shot < 10 || (shot >= 25 && shot < 30) ? 30.0f : 67.0f);
 }
 
 inline IRMath::ivec3 regionToolStart(IRMath::ivec3 size) {

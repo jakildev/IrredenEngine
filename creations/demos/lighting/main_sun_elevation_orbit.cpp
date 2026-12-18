@@ -51,11 +51,10 @@ void animateSunElevation() {
     constexpr float kAzimuthRadians = 3.92699082f;
     constexpr float kMinElevationRadians = 0.0873f;
     constexpr float kMaxElevationRadians = 1.4835f;
-    const float phase = t * (6.28318530718f / kPeriodSeconds);
+    const float phase = t * (IRMath::kTwoPi / kPeriodSeconds);
     const float elevationFraction = 0.5f - 0.5f * IRMath::cos(phase);
     const float elevation =
-        kMinElevationRadians +
-        elevationFraction * (kMaxElevationRadians - kMinElevationRadians);
+        kMinElevationRadians + elevationFraction * (kMaxElevationRadians - kMinElevationRadians);
     const float horizontal = IRMath::cos(elevation);
     const vec3 sunDir(
         horizontal * IRMath::cos(kAzimuthRadians),

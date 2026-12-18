@@ -14,7 +14,7 @@ inline constexpr int kArrayWorkflowPhaseCount = 5;
 inline constexpr int kArrayWorkflowShotCount = 10;
 
 inline float arrayWorkflowYaw(int shot) {
-    return (shot < kArrayWorkflowPhaseCount ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
+    return IRMath::radians(shot < kArrayWorkflowPhaseCount ? 30.0f : 67.0f);
 }
 
 class ArrayWorkflowProbe {

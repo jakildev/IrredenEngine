@@ -54,7 +54,6 @@
 
 #include <algorithm>
 #include <list>
-#include <numbers>
 #include <string>
 
 using namespace IRComponents;
@@ -225,8 +224,8 @@ C_LuaWaveState makeWaveState(int x, int y, int z) {
     // amplitude (vec3(0,0,amp_z)), same phase wavelength, same 2-stage
     // SineEaseInOut setup, same C_PeriodicIdle constructor pre-computed
     // angleIncrementPerTick = 2*pi / period / kFPS.
-    const float tau = 2.0f * std::numbers::pi_v<float>;
-    const float pi = std::numbers::pi_v<float>;
+    const float tau = IRMath::kTwoPi;
+    const float pi = IRMath::kPi;
     const float wavelength = IRMath::max(8.0f, static_cast<float>(g_settings.gridSize_) * 0.5f);
     const float phase = tau * static_cast<float>(x + y + z) / wavelength;
     const float period = g_settings.wavePeriodSeconds_;

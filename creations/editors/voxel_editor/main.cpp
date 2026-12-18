@@ -5781,7 +5781,7 @@ void openLodComparison() {
     }
     g_editor.lodStageCenter_ = (low + high) * 0.5f + offset;
     g_editor.lodView_.focus(g_editor.lodStageCenter_);
-    IRRender::setCameraVisualYaw(g_editor.lodView_.yaw_ * 180.0f / IRMath::kPi);
+    IRRender::setCameraVisualYaw(IRMath::degrees(g_editor.lodView_.yaw_));
     const auto &preview = g_editor.lodPreviewPanel_.widgets();
     IREntity::forEachComponent<C_Widget>([&](IREntity::EntityId id, C_Widget &widget) {
         if (std::find(preview.begin(), preview.end(), id) != preview.end())
@@ -6823,11 +6823,10 @@ bool evaluateClickOrbitCheck(const void *context, std::string &actual) {
     };
     if (phase == ClickOrbitPhase::BASELINE) {
         passed =
-            passed && IRMath::abs(
-                          IRMath::wrapAnglePi(
-                              yaw - static_cast<float>(clickOrbitYaw(shot)) * IRMath::kPi / 180.0f
-                          )
-                      ) < 0.0002f;
+            passed &&
+            IRMath::abs(
+                IRMath::wrapAnglePi(yaw - IRMath::radians(static_cast<float>(clickOrbitYaw(shot))))
+            ) < 0.0002f;
         if (clickOrbitFloor(shot)) {
             const vec3 floorPoint = origin + vec3(
                                                  static_cast<float>(set.size_.x / 2 + 3),
@@ -7003,7 +7002,7 @@ bool evaluateShadowRotationCheck(const void *context, std::string &actual) {
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
     const auto fingerprint = authoredVoxelFingerprint(set);
     const float yaw = IRPrefab::Camera::getYaw();
-    const float expectedYaw = shadowRotationYawDegrees(shot) * IRMath::kPi / 180.0f;
+    const float expectedYaw = IRMath::radians(shadowRotationYawDegrees(shot));
     actual = "active=" + std::to_string(fingerprint.active_) +
              " hash=" + std::to_string(fingerprint.hash_) + " yaw=" + std::to_string(yaw) +
              " shadows=" + std::to_string(IRRender::getSunShadowsEnabled()) +
@@ -7756,11 +7755,12 @@ bool evaluatePartYawCheck(const void *context, std::string &actual) {
         actual = "rotation is not about z";
         return false;
     }
-    constexpr float kDegreesPerRadian = 180.0f / IRMath::kPi;
     const float yaw = IRMath::quatExtractZAngle(rotation);
-    const float off =
-        IRMath::wrapAnglePi(yaw - check.expectedDegrees_ / kDegreesPerRadian) * kDegreesPerRadian;
-    actual = "yaw=" + std::to_string(IRMath::wrapAngleTwoPi(yaw) * kDegreesPerRadian) +
+    // degrees(1.0f) is the folded 180/pi ratio; degrees(x) multiplies first and
+    // rounds differently.
+    constexpr float kRatio = IRMath::degrees(1.0f);
+    const float off = IRMath::wrapAnglePi(yaw - check.expectedDegrees_ / kRatio) * kRatio;
+    actual = "yaw=" + std::to_string(IRMath::wrapAngleTwoPi(yaw) * kRatio) +
              " want=" + std::to_string(check.expectedDegrees_);
     return IRMath::abs(off) <= check.toleranceDegrees_;
 }
@@ -7919,9 +7919,8 @@ bool evaluatePartTurnAxisCheck(const void *context, std::string &actual) {
     const vec4 rotation = IREntity::getComponent<C_LocalTransform>(entity).rotation_;
     const vec3 imaginary(rotation.x, rotation.y, rotation.z);
     const float sinHalf = IRMath::length(imaginary);
-    constexpr float kDegreesPerRadian = 180.0f / IRMath::kPi;
     const float degrees =
-        2.0f * IRMath::atan2(sinHalf, IRMath::abs(rotation.w)) * kDegreesPerRadian;
+        2.0f * IRMath::atan2(sinHalf, IRMath::abs(rotation.w)) * IRMath::degrees(1.0f);
     // The share of the turn's axis that lies along the expected one; 0 for
     // an unturned part, which has no axis.
     constexpr float kNoTurn = 1e-6f;
@@ -8805,9 +8804,9 @@ int main(int argc, char **argv) {
             for (int shot = 0;
                  shot < static_cast<int>(IRVoxelEditor::g_editor.session_.shots_.size());
                  ++shot)
-                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
-                    static_cast<float>(IRVoxelEditor::screenAlignmentCase(shot).yawDegrees_) *
-                    IRMath::kPi / 180.0f;
+                IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ = IRMath::radians(
+                    static_cast<float>(IRVoxelEditor::screenAlignmentCase(shot).yawDegrees_)
+                );
         }
         if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::VIEWPORT_SCROLL) {
             for (int shot = 0; shot < IRVoxelEditor::Session::kViewportScrollShotCount; ++shot)
@@ -8817,7 +8816,7 @@ int main(int argc, char **argv) {
         if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::CLICK_ORBIT) {
             for (int shot = 0; shot < IRVoxelEditor::kClickOrbitShotCount; ++shot)
                 IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
-                    static_cast<float>(IRVoxelEditor::clickOrbitYaw(shot)) * IRMath::kPi / 180.0f;
+                    IRMath::radians(static_cast<float>(IRVoxelEditor::clickOrbitYaw(shot)));
         }
         if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::ARRAY_WORKFLOW) {
             for (int shot = 0; shot < IRVoxelEditor::Session::kArrayWorkflowShotCount; ++shot)
@@ -8828,7 +8827,7 @@ int main(int argc, char **argv) {
             for (std::size_t shot = 0; shot < IRVoxelEditor::g_editor.session_.shots_.size();
                  ++shot)
                 IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
-                    (shot % 2 == 0 ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
+                    IRMath::radians(shot % 2 == 0 ? 30.0f : 67.0f);
         }
         if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS ||
             IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE) {
@@ -8862,7 +8861,7 @@ int main(int argc, char **argv) {
         if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::SHADOW_ROTATION) {
             for (int shot = 0; shot < IRVoxelEditor::kShadowRotationShotCount; ++shot)
                 IRVoxelEditor::g_editor.session_.shots_[shot].render_.yawRadians_ =
-                    IRVoxelEditor::shadowRotationYawDegrees(shot) * IRMath::kPi / 180.0f;
+                    IRMath::radians(IRVoxelEditor::shadowRotationYawDegrees(shot));
         }
         IR_LOG_INFO(
             "Authoring session '{}': {} segments, {} checks",
@@ -8957,7 +8956,7 @@ int main(int argc, char **argv) {
         IRRender::setRotationPivotMode(IRRender::RotationPivotMode::ORIGIN);
         IRRender::setCameraPosition2DIso(vec2(0.0f));
         IRRender::setCameraZoom(g_editor.profileZoom_);
-        IRPrefab::Camera::setYaw(g_editor.profileYawDegrees_ * IRMath::kPi / 180.0f);
+        IRPrefab::Camera::setYaw(IRMath::radians(g_editor.profileYawDegrees_));
         IRRender::setSunIntensity(1.0f);
         IRRender::setSunAmbient(0.2f);
         IRRender::setSunShadowsEnabled(true);
@@ -10185,8 +10184,7 @@ void initSystems() {
             const int count = IRMath::roundHalfUp(sliderValue(g_editor.arrayCountSlider_));
             const bool radial = listSelectedIndex(g_editor.arrayTypeList_) != 1;
             const float radius = IRMath::round(sliderValue(g_editor.arrayDistanceSlider_));
-            const float yaw =
-                IRMath::round(sliderValue(g_editor.arrayYawSlider_)) * IRMath::kPi / 180.0f;
+            const float yaw = IRMath::radians(IRMath::round(sliderValue(g_editor.arrayYawSlider_)));
             const vec3 step(
                 sliderValue(g_editor.arrayDistanceSlider_),
                 sliderValue(g_editor.arrayStepYSlider_),
@@ -10652,7 +10650,7 @@ void initSystems() {
                     const float yawError = IRMath::abs(
                         IRMath::wrapAnglePi(
                             IRPrefab::Camera::getYaw() -
-                            g_editor.profileYawDegrees_ * IRMath::kPi / 180.0f
+                            IRMath::radians(g_editor.profileYawDegrees_)
                         )
                     );
                     g_editor.profileFailed_ =

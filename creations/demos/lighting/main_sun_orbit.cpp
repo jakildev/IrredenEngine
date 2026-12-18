@@ -39,7 +39,7 @@ void animateSun() {
     // scene.
     constexpr float kPeriodSeconds = 8.0f;
     constexpr float kElevationRadians = 0.52f;
-    const float azimuth = t * (6.28318530718f / kPeriodSeconds);
+    const float azimuth = t * (IRMath::kTwoPi / kPeriodSeconds);
     const float horizontal = IRMath::cos(kElevationRadians);
     const vec3 sunDir(
         horizontal * IRMath::cos(azimuth),

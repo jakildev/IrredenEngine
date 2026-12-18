@@ -560,7 +560,7 @@ void setCameraPosition2DIso(vec2 pos) {
 }
 
 void setCameraVisualYaw(float degrees) {
-    IRPrefab::Camera::setYaw(degrees * IRMath::kPi / 180.0f);
+    IRPrefab::Camera::setYaw(IRMath::radians(degrees));
 }
 
 void setSubdivisionMode(SubdivisionMode mode) {

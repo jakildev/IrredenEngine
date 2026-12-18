@@ -39,6 +39,14 @@ constexpr float kHalfPi = 1.57079632679489661923f;
 constexpr float kTwoPi = 6.28318530717958647692f;
 /// Quarter pi (π/4). Cardinal-yaw residual bound, diagonal transforms.
 constexpr float kQuarterPi = 0.78539816339744830961f;
+/// Angle-unit conversions. Both multiply before they divide: folding either
+/// into a precomputed ratio moves results by an ulp, and render captures with it.
+constexpr float radians(float angleDegrees) {
+    return angleDegrees * kPi / 180.0f;
+}
+constexpr float degrees(float angleRadians) {
+    return angleRadians * 180.0f / kPi;
+}
 /// √2. Horizontal in-plane growth factor of the Y/X-face deformation at the
 /// residual-yaw bound ±π/4. The full stretched column is (√2, −1), length √3;
 /// √2 is its horizontal component (see perAxisTrixelCanvasWorstCaseSize).

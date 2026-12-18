@@ -38,7 +38,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
-#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -1983,7 +1982,7 @@ bool readCliArgs() {
         IRShapeDebug::GlitchSubjectFixture::info(args.getEnum("--glitch-subject-test")).mode_;
     g_state.glitchSubject_.yawDegrees_ = args.getFloat("--glitch-subject-yaw");
     if (g_state.glitchSubject_.yawDegrees_ != 0.0f) {
-        g_state.initialYawRadians_ = g_state.glitchSubject_.yawDegrees_ * IRMath::kPi / 180.0f;
+        g_state.initialYawRadians_ = IRMath::radians(g_state.glitchSubject_.yawDegrees_);
     }
     g_state.panSweep_ = args.getFlag("--pan-sweep");
     g_state.yawSweep_ = args.getFlag("--yaw-sweep");
@@ -2326,7 +2325,7 @@ int main(int argc, char **argv) {
         IR_LOG_INFO(
             "Initial camera Z-yaw: {} rad ({} deg)",
             g_state.initialYawRadians_,
-            g_state.initialYawRadians_ * (180.0f / std::numbers::pi_v<float>)
+            g_state.initialYawRadians_ * IRMath::degrees(1.0f)
         );
     }
     if (g_state.initialYawSet_) {
@@ -3123,7 +3122,8 @@ void initRotationPickFixture() {
     } else {
         if (g_state.rotationPickMode_ == RotationPickMode::TIE) {
             for (int group = 0; group < 4; ++group) {
-                const float yaw = kRotationPickDegrees[group * 2] * IRMath::kPi / 180.0f;
+                const float yaw =
+                    IRMath::radians(static_cast<float>(kRotationPickDegrees[group * 2]));
                 const auto cardinal =
                     IRMath::rasterYawCardinalIndex(IRPrefab::Camera::computeYawSplit(yaw).first);
                 const ivec3 offset = IRMath::rotateCardinalZInvI(ivec3(-1), cardinal);
@@ -3175,7 +3175,7 @@ void buildRotationPickSamples() {
         g_state.rotationPickMode_ == RotationPickMode::CUBE) {
         for (int group = 0; group < 4; ++group) {
             const int degrees = kRotationPickDegrees[group * 2];
-            IRPrefab::Camera::setYaw(degrees * IRMath::kPi / 180.0f);
+            IRPrefab::Camera::setYaw(IRMath::radians(static_cast<float>(degrees)));
             if (g_state.rotationPickMode_ == RotationPickMode::CUBE) {
                 for (const auto &[world, entity] : cubeTargets) {
                     g_state.rotationPick_.samples_.push_back(
@@ -3434,7 +3434,7 @@ void tickRotationPickSweep() {
     }
     const int index = IRMath::max(g_state.rotationPick_.frame_, 0);
     const int degree = sweep ? index : g_state.rotationPick_.samples_[index].yawDegrees_;
-    const float yaw = static_cast<float>(degree) * IRMath::kPi / 180.0f;
+    const float yaw = IRMath::radians(static_cast<float>(degree));
     IRPrefab::Camera::setYaw(yaw);
     if (tie) {
         const int group = g_state.rotationPick_.samples_[index].group_;
@@ -5716,8 +5716,8 @@ void initSystems() {
     // would double-rotate between shots and break the "evenly-spaced" contract.
     if (g_state.spinYawDegPerSec_ > 0.0f &&
         g_state.autoWarmupFrames_ == 0) { // == 0: no auto-screenshot requested
-        const float radPerFrame = g_state.spinYawDegPerSec_ * IRMath::kPi / 180.0f /
-                                  static_cast<float>(IRConstants::kFPS);
+        const float radPerFrame =
+            IRMath::radians(g_state.spinYawDegPerSec_) / static_cast<float>(IRConstants::kFPS);
         renderPipeline.push_front(IRSystem::createSystem<IRSystem::AUTO_YAW_ROTATE>(radPerFrame));
         IR_LOG_INFO(
             "Spin-yaw live: {} deg/sec ({} rad/frame at {} fps)",
@@ -6041,7 +6041,7 @@ void initSystems() {
             auto &shot = g_state.rotationPick_.shots_[i].render_;
             shot.zoom_ = kHoverParityZoom;
             shot.cameraIso_ = -IRMath::pos3DtoPos2DIso(kRotationPickAim);
-            shot.yawRadians_ = static_cast<float>(kRotationPickDegrees[i]) * IRMath::kPi / 180.0f;
+            shot.yawRadians_ = IRMath::radians(static_cast<float>(kRotationPickDegrees[i]));
             shot.label_ = labels[i];
             shot.pivotFocusWorld_ = kRotationPickAim;
             shot.hasPivotFocus_ = true;
@@ -7815,7 +7815,7 @@ void initEntities() {
     for (int i = 0; i < kNumRotFixtures; ++i) {
         const auto &rf = rotFixtures[i];
         float xBase = i * (kRotPairSpacing * 2.0f);
-        float angleRad = rf.angleDeg_ * IRMath::kPi / 180.0f;
+        float angleRad = IRMath::radians(rf.angleDeg_);
         vec4 rot = IRMath::quatAxisAngle(rf.axis_, angleRad);
 
         createSDFShape(vec3(xBase, kRotFixtureY, 0.0f), rf.type_, rf.params_, rf.color_);

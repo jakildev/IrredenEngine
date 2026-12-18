@@ -488,14 +488,12 @@ inline void logDomainState(int shotIndex) {
         IRSystem::lightGatherRecords(IRSystem::findSystem(IRSystem::COMPUTE_LIGHT_VOLUME));
     for (std::size_t i = 0; i < records.size(); ++i) {
         const auto &r = records[i];
-        const char *state = r.state_ == IRSystem::LightGatherState::SEEDED_FULL ? "SEEDED_FULL"
-                            : r.state_ == IRSystem::LightGatherState::BOUNDARY_DISCOUNTED
-                                ? "BOUNDARY_DISCOUNTED"
-                            : r.state_ == IRSystem::LightGatherState::BOUNDARY_RELOCATED
-                                ? "BOUNDARY_RELOCATED"
-                            : r.state_ == IRSystem::LightGatherState::SKIPPED_OCCLUDED
-                                ? "SKIPPED_OCCLUDED"
-                                : "SKIPPED";
+        const char *state =
+            r.state_ == IRSystem::LightGatherState::SEEDED_FULL           ? "SEEDED_FULL"
+            : r.state_ == IRSystem::LightGatherState::BOUNDARY_DISCOUNTED ? "BOUNDARY_DISCOUNTED"
+            : r.state_ == IRSystem::LightGatherState::BOUNDARY_RELOCATED  ? "BOUNDARY_RELOCATED"
+            : r.state_ == IRSystem::LightGatherState::SKIPPED_OCCLUDED    ? "SKIPPED_OCCLUDED"
+                                                                          : "SKIPPED";
         char entry[64];
         std::snprintf(
             entry,
@@ -670,7 +668,7 @@ inline void initSystems(const DemoConfig &config) {
                     return IRVideo::AutoScreenshotShot{
                         kMatrixZooms[zoomIdx],
                         -IRMath::pos3DtoPos2DIso(anchorTarget),
-                        kMatrixYawDegrees[yawIdx] * IRMath::kPi / 180.0f
+                        IRMath::radians(kMatrixYawDegrees[yawIdx])
                     };
                 },
                 [&](std::size_t i, char *buf, std::size_t size) {

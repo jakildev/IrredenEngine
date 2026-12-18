@@ -1080,8 +1080,7 @@ TEST(QuatInverseTest, IdentityIsOwnInverse) {
 
 TEST(QuatInverseTest, RoundTripZAxisIsIdentity) {
     // Z-axis rotation is the production path used by T-319's camera composition.
-    const IRMath::vec4 q =
-        IRMath::quatAxisAngle(IRMath::vec3(0.0f, 0.0f, 1.0f), IRMath::kHalfPi);
+    const IRMath::vec4 q = IRMath::quatAxisAngle(IRMath::vec3(0.0f, 0.0f, 1.0f), IRMath::kHalfPi);
     const IRMath::vec4 result = IRMath::quatMul(q, IRMath::quatInverse(q));
     EXPECT_NEAR(result.x, 0.0f, kTolerance);
     EXPECT_NEAR(result.y, 0.0f, kTolerance);
@@ -1108,6 +1107,17 @@ TEST(QuatInverseTest, DoubleInverseIsOriginal) {
     EXPECT_NEAR(result.y, q.y, kTolerance);
     EXPECT_NEAR(result.z, q.z, kTolerance);
     EXPECT_NEAR(result.w, q.w, kTolerance);
+}
+
+static_assert(IRMath::radians(180.0f) == IRMath::kPi);
+static_assert(IRMath::degrees(IRMath::kPi) == 180.0f);
+
+TEST(AngleConversionTest, DegreesAndRadiansRoundTrip) {
+    EXPECT_NEAR(IRMath::radians(90.0f), IRMath::kHalfPi, kTolerance);
+    EXPECT_NEAR(IRMath::degrees(IRMath::kQuarterPi), 45.0f, kTolerance);
+    for (float angle = -720.0f; angle <= 720.0f; angle += 22.5f) {
+        EXPECT_FLOAT_EQ(IRMath::degrees(IRMath::radians(angle)), angle);
+    }
 }
 
 } // namespace

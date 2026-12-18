@@ -413,7 +413,7 @@ LuaScript::LuaScript()
                                          IRMath::PlaneIso plane,
                                          float depth,
                                          sol::optional<float> startAngleRad) {
-        const float angle = startAngleRad.value_or(-1.57079633f); // -pi/2 = top
+        const float angle = startAngleRad.value_or(-IRMath::kHalfPi); // top
         return IRMath::layoutCircle(index, count, radius, angle, plane, depth);
     };
     m_lua["IRMath"]["layoutHelix"] =
@@ -435,7 +435,7 @@ LuaScript::LuaScript()
                                                   int axis,
                                                   sol::optional<float> startAngleRad,
                                                   sol::optional<bool> invert) {
-        const float angle = startAngleRad.value_or(0.785398163f);
+        const float angle = startAngleRad.value_or(IRMath::kQuarterPi);
         const bool inv = invert.value_or(false);
         return IRMath::layoutPathTangentArcs(
             index,

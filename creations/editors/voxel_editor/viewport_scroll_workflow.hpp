@@ -21,7 +21,7 @@ inline IRMath::vec2 viewportScrollAim(int shot) {
 }
 
 inline float viewportScrollYaw(int shot) {
-    return (shot < 6 ? 30.0f : 67.0f) * IRMath::kPi / 180.0f;
+    return IRMath::radians(shot < 6 ? 30.0f : 67.0f);
 }
 
 bool viewportPlaneWitness(int phase, std::string &actual);

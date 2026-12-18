@@ -2067,10 +2067,7 @@ class Builder {
     }
 
     void expectPartCount(int expected, std::string name) {
-        addPredicateCheck(
-            PartCountCheck{expected, std::move(name)},
-            &evaluatePartCountCheck
-        );
+        addPredicateCheck(PartCountCheck{expected, std::move(name)}, &evaluatePartCountCheck);
     }
 
     void expectPartId(int partIndex, std::string expected, std::string name) {
@@ -2097,18 +2094,12 @@ class Builder {
     // Assert the PARTS list and the entity scene both select part
     // @p partIndex and the list paints that row.
     void expectSelectedPartVisible(int partIndex, std::string name) {
-        addPredicateCheck(
-            PartsListCheck{partIndex, -1, std::move(name)},
-            &evaluatePartsListCheck
-        );
+        addPredicateCheck(PartsListCheck{partIndex, -1, std::move(name)}, &evaluatePartsListCheck);
     }
 
     // Assert part @p partIndex is the PARTS list's first visible item.
     void expectPartsListTop(int partIndex, std::string name) {
-        addPredicateCheck(
-            PartsListCheck{-1, partIndex, std::move(name)},
-            &evaluatePartsListCheck
-        );
+        addPredicateCheck(PartsListCheck{-1, partIndex, std::move(name)}, &evaluatePartsListCheck);
     }
 
     // Assert the live camera zoom equals @p zoom when this segment settles,
@@ -2141,7 +2132,7 @@ class Builder {
             count,
             IRMath::vec3(0.0f, 0.0f, 1.0f),
             static_cast<float>(radius),
-            static_cast<float>(copyYawDegrees) * IRMath::kPi / 180.0f
+            IRMath::radians(static_cast<float>(copyYawDegrees))
         );
         for (const auto &offset : offsets) {
             OccupancyModel copy = source;
@@ -2248,10 +2239,7 @@ class Builder {
     // drag when this segment settles: the positive fire for holdPartGizmo, and
     // for a gesture that must end one.
     void expectGizmoDragActive(bool expectActive, std::string name) {
-        addPredicateCheck(
-            GizmoDragCheck{expectActive, std::move(name)},
-            &evaluateGizmoDragCheck
-        );
+        addPredicateCheck(GizmoDragCheck{expectActive, std::move(name)}, &evaluateGizmoDragCheck);
     }
 
     // Record the main-canvas texels gizmo handles are drawn on when this
@@ -2550,10 +2538,7 @@ class Builder {
             recordError("mirror check " + name + " disagrees with the planes the model seats");
             return;
         }
-        addPredicateCheck(
-            MirrorCheck{expected, std::move(name)},
-            &evaluateMirrorCheck
-        );
+        addPredicateCheck(MirrorCheck{expected, std::move(name)}, &evaluateMirrorCheck);
     }
 
     // Assert whether loft-mask cell @p cell is painted when this segment
@@ -2592,10 +2577,7 @@ class Builder {
     }
 
     void expectRecipePager(bool present, std::string name) {
-        addPredicateCheck(
-            RecipePagerCheck{present, std::move(name)},
-            &evaluateRecipePagerCheck
-        );
+        addPredicateCheck(RecipePagerCheck{present, std::move(name)}, &evaluateRecipePagerCheck);
     }
 
     // Assert component `component`'s field `field` on entity-scene `target`
