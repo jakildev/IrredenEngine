@@ -367,6 +367,22 @@ assert_eq "$([[ -e "$IR_LOCK_ROOT/quiet/leases/L" ]] && echo present || echo abs
 kill "$ACQ_PID" "$(cat "$TMP_ROOT/follow-drop.pid")" 2>/dev/null
 wait "$ACQ_PID" 2>/dev/null
 
+busy_lease L
+read -r ACQ_PID PARKER_PID <<< "$(leased_unflagged follow-replace)"
+"$IR_ACQUIRE" --quiet-lease L drop
+busy_lease L
+wait_gone "$PARKER_PID"
+assert_eq "$?" "0" "lease replacement: the old follow parker exits"
+assert_eq "$(kill -0 "$ACQ_PID" 2>/dev/null && echo live)" "live" \
+    "lease replacement: its launcher is still running"
+assert_eq "$(parker_rows L | wc -l | tr -d ' ')" "0" \
+    "lease replacement: the old parker leaves no row in the new lease"
+assert_contains "$("$IR_ACQUIRE" --quiet-status --json 2>&1)" '"tag": "L"' \
+    "lease replacement: the new lease stands"
+kill "$ACQ_PID" "$(cat "$TMP_ROOT/follow-replace.pid")" 2>/dev/null
+wait "$ACQ_PID" 2>/dev/null
+"$IR_ACQUIRE" --quiet-lease L drop
+
 echo "[4] the flag does not outlive its call"
 "$IR_ACQUIRE" --quiet-guard benchmark -- true >/dev/null 2>&1
 assert_eq "$?" "0" "a flagged run with no leases exits 0"

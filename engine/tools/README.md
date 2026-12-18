@@ -128,7 +128,8 @@ off, `ir-acquire benchmark` takes the same cpu, gpu and perf locks, raises no
 window, writes `UNGUARDED` to `IR_QUIET_REPORT_FILE`, and `ir-run` prints
 `QUIET=unguarded`. A leased session's unguarded benchmark still parks its
 lease while it queues, so another call's window does not read it as busy. That
-parker ends with the call, with a SIGKILLed `ir-acquire`, or with the lease.
+parker ends with the call, with a SIGKILLed `ir-acquire`, or with the lease it
+started under; a new lease on the same tag does not keep it alive.
 
 One run is guarded with `ir-acquire --quiet-guard benchmark -- <cmd>`, or with
 `IR_QUIET_GUARD=on` prefixed to the one command whose launcher builds the

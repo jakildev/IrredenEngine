@@ -2,8 +2,8 @@
 """Windows coverage for the quiet-window process model.
 
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
-reaped-child and launcher-pin cases run on every host; the classes gated on
-native Windows drive real MSYS processes.
+reaped-child, launcher-pin and lease-binding cases run on every host; the
+classes gated on native Windows drive real MSYS processes.
 """
 
 import argparse
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -208,18 +209,18 @@ class ParkRuntimeRootsTest(unittest.TestCase):
             "records": [{"state": "held", "settle_sample_seconds": 0.0, "settle_cpu": 0.5}],
         }
         written = []
-        real_atomic_json = self.helper.atomic_json
+        real_replace_json = self.helper.replace_json
 
-        def record(path, value):
+        def record(path, value, staging):
             if path.parent.name == "parkers":
                 written.append(dict(value))
-            real_atomic_json(path, value)
+            real_replace_json(path, value, staging)
 
         stderr = io.StringIO()
         with mock.patch.object(self.helper.subprocess, "run", side_effect=run), \
                 mock.patch.object(self.helper, "status_payload",
                                   side_effect=[held, {"state": "off"}, {"state": "off"}]), \
-                mock.patch.object(self.helper, "atomic_json", side_effect=record), \
+                mock.patch.object(self.helper, "replace_json", side_effect=record), \
                 mock.patch.object(self.helper.sys, "stderr", stderr):
             self.assertEqual(self.helper.cmd_park(args), 0)
         return written, stderr.getvalue()
@@ -467,6 +468,122 @@ class LauncherPinTest(unittest.TestCase):
         child = subprocess.Popen([sys.executable, "-c", "pass"])
         child.wait()
         self.assertFalse(self.helper.launcher_alive((child.pid, "", None)))
+
+
+class ParkerLeaseBindingTest(unittest.TestCase):
+    """A parker belongs to one lease instance: it ends with it and writes to no other.
+
+    The clock is frozen, so a replacement lease differs from the original by its
+    identity alone. The launcher is this process, which outlives every case.
+    """
+
+    # A row write's entry, its temp-file creation and its final rename.
+    BOUNDARIES = ("write_parker", "replace_json", "replace_retrying_sharing_violation")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+        if self.helper.process_start(os.getpid()) is None:
+            self.skipTest("no readable process start stamp on this host")
+        patch = mock.patch.dict(os.environ, {"IR_QUIET_NOW": "100"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.path = self.helper.lease_path("pane")
+        self.create()
+
+    def create(self):
+        args = argparse.Namespace(tag="pane", pid=os.getpid(), owner_token="")
+        self.helper.cmd_lease_create(args)
+
+    def drop(self):
+        self.helper.cmd_lease_drop(argparse.Namespace(tag="pane"))
+
+    def replace_lease(self):
+        self.drop()
+        self.create()
+
+    def park(self):
+        """cmd_park's exit code; PARK_DEADLINE when the parker outlived its lease."""
+        return self.helper.cmd_park(
+            argparse.Namespace(
+                tag="pane",
+                measurement_root=0,
+                measurement_root_token="",
+                runtime_root="",
+                launcher_token="run-a",
+                follow_call=True,
+                launcher_pid=os.getpid(),
+                launcher_owner_token=str(os.getpid()) if os.name == "nt" else "",
+                deadline=time.time() + 3,
+            )
+        )
+
+    def park_interrupted(self, boundary, action):
+        """Park with `action` run once, when the first row write enters `boundary`."""
+        real = getattr(self.helper, boundary)
+        target = 1 if boundary == "replace_retrying_sharing_violation" else 0
+        fired = []
+
+        def interrupt(*args):
+            if not fired and args[target].parent.name == "parkers":
+                fired.append(True)
+                action()
+            return real(*args)
+
+        with mock.patch.object(self.helper, boundary, side_effect=interrupt):
+            code = self.park()
+        self.assertTrue(fired, "the row write never reached the boundary")
+        return code
+
+    def test_drop_during_a_row_write_recreates_nothing(self):
+        for boundary in self.BOUNDARIES:
+            with self.subTest(boundary=boundary):
+                self.create()
+                self.assertEqual(self.park_interrupted(boundary, self.drop), 0)
+                self.assertFalse(self.path.exists())
+
+    def test_replacement_during_a_row_write_is_never_written(self):
+        for boundary in self.BOUNDARIES:
+            with self.subTest(boundary=boundary):
+                self.create()
+                self.assertEqual(self.park_interrupted(boundary, self.replace_lease), 0)
+                self.assertEqual([entry.name for entry in self.path.iterdir()], ["lease.json"])
+
+    def test_replacement_while_idle_ends_the_old_parker(self):
+        seen = []
+
+        def replace_once(_):
+            if not seen:
+                seen.extend((self.path / "parkers").glob("*.json"))
+                self.replace_lease()
+
+        with mock.patch.object(self.helper.time, "sleep", side_effect=replace_once):
+            self.assertEqual(self.park(), 0)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual([entry.name for entry in self.path.iterdir()], ["lease.json"])
+
+    def test_replacement_before_the_parker_binds_is_refused(self):
+        def replaced(*_):
+            self.replace_lease()
+            return 0
+
+        with mock.patch.object(self.helper, "resolve_measurement_root", side_effect=replaced), \
+                mock.patch.object(self.helper, "write_parker") as written:
+            self.assertEqual(self.park(), 0)
+        written.assert_not_called()
+        self.assertEqual(list(self.path.rglob("*.json")), [self.path / "lease.json"])
+        self.assertEqual(list(self.path.glob(".parker-*")), [])
+
+    def test_create_over_a_live_lease_replaces_it(self):
+        self.assertEqual(self.park_interrupted("replace_json", self.create), 0)
+        self.assertEqual([entry.name for entry in self.path.iterdir()], ["lease.json"])
+
+    def test_drop_deletes_in_place_when_the_rename_is_refused(self):
+        with mock.patch.object(self.helper.os, "replace", side_effect=PermissionError), \
+                mock.patch.object(self.helper.time, "sleep"):
+            self.drop()
+        self.assertFalse(self.path.exists())
 
 
 class AtomicJsonSharingViolationTest(unittest.TestCase):
