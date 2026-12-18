@@ -7,7 +7,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/math/sdf.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/render/lod_level.hpp>

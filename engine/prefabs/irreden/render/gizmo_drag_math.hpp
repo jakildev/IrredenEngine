@@ -1,7 +1,7 @@
 #ifndef GIZMO_DRAG_MATH_H
 #define GIZMO_DRAG_MATH_H
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/ir_math.hpp>
 
 namespace IRPrefab::Gizmo {

@@ -5,7 +5,7 @@
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
 
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 
 #include <algorithm>
 #include <cstddef>

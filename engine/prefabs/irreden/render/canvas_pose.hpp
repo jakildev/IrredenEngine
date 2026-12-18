@@ -10,7 +10,7 @@
 #include <irreden/ir_math.hpp>
 
 #include <irreden/common/components/component_rotation_mode.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_canvas_local_rotation.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 

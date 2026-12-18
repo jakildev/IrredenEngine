@@ -8,7 +8,7 @@
 #include <irreden/ir_entity.hpp>
 
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>

@@ -6,7 +6,7 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/common/components/component_position_2d_iso.hpp>
+#include <irreden/render/components/component_position_2d_iso.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/camera_gesture.hpp>
 #include <irreden/render/components/component_camera.hpp>

@@ -45,8 +45,8 @@
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
 
-#include <irreden/common/components/component_persistent.hpp>
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/entity/components/component_persistent.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 #include <irreden/render/components/component_canvas_draw_images.hpp>
 #include <irreden/render/components/component_canvas_draw_layer.hpp>
 #include <irreden/render/components/component_canvas_draw_queue.hpp>

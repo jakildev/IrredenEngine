@@ -4,7 +4,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
 #include <irreden/render/components/component_detached_canvas.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>

@@ -42,7 +42,7 @@
 #include <irreden/ir_system.hpp>
 
 #include <irreden/common/components/component_chunk_membership.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/world/chunk_coord.hpp>
 #include <irreden/world/chunk_residency.hpp>
 

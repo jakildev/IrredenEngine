@@ -67,9 +67,9 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/common/modifier_compose.hpp>
 #include <irreden/common/transform_modifier_fields.hpp>
 #include <irreden/system/components/component_static.hpp>

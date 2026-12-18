@@ -6,7 +6,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/render/camera.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/render/canvas_pose.hpp>
 #include <irreden/render/components/component_canvas_local_rotation.hpp>

@@ -1,7 +1,7 @@
 #ifndef ARRAY_TRANSFORMS_H
 #define ARRAY_TRANSFORMS_H
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/ir_math.hpp>
 
 #include <vector>

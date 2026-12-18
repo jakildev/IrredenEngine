@@ -6,7 +6,7 @@
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/light_volume_dispatch.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 

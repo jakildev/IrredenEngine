@@ -6,7 +6,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/math/easing_functions.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_action_animation.hpp>
 #include <irreden/update/components/component_animation_clip.hpp>

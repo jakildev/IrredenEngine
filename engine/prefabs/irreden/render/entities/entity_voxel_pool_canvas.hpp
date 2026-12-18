@@ -9,8 +9,8 @@
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 #include <irreden/render/components/component_detached_revoxelize_buffer.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/common/components/component_name.hpp>
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_name.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 
 using namespace IRComponents;
 

@@ -15,7 +15,7 @@
 
 #include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/render/components/component_canvas_local_rotation.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>

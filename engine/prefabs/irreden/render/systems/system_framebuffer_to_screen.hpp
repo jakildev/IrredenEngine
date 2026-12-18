@@ -9,7 +9,7 @@
 #include <irreden/render/shader_names.hpp>
 #include <irreden/render/vao.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/components/component_name.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>

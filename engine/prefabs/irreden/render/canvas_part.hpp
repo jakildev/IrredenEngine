@@ -19,7 +19,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/render/components/component_canvas_local_rotation.hpp>

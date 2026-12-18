@@ -7,7 +7,7 @@
 #include <irreden/ir_entity.hpp>
 
 #include <irreden/input/components/component_hitbox_2d.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/camera.hpp>
 

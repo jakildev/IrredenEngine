@@ -10,7 +10,7 @@
 
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/voxel/grid_rotation.hpp>
 

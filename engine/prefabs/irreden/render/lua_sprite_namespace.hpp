@@ -11,7 +11,7 @@
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_profile.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/render/entities/entity_sprite_sheet.hpp>
 #include <irreden/render/sprite_animation.hpp>
 #include <irreden/script/lua_script.hpp>

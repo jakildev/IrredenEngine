@@ -7,7 +7,7 @@
 
 #include <irreden/ir_math.hpp>
 
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 
 namespace IRPrefab::Voxel {
 

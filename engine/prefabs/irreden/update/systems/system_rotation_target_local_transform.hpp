@@ -15,7 +15,7 @@
 // (const) C_RotationTarget — same shape as AUTO_SPIN_LOCAL_TRANSFORM, so
 // PARALLEL_FOR is safe. Easing dispatch is immutable and safe to call concurrently.
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/update/components/component_rotation_target.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/math/easing_functions.hpp>

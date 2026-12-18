@@ -4,7 +4,7 @@
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/set_cull_gate.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/ir_job.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/render/active_canvas.hpp>

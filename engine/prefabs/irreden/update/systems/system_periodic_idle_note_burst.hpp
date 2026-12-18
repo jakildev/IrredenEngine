@@ -9,8 +9,8 @@
 #include <irreden/update/components/component_periodic_idle.hpp>
 #include <irreden/update/components/component_particle_burst.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/components/component_velocity_drag.hpp>
 #include <irreden/update/components/component_lifetime.hpp>

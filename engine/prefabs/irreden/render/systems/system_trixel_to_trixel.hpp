@@ -8,7 +8,7 @@
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/common/components/component_position_2d_iso.hpp>
+#include <irreden/render/components/component_position_2d_iso.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gpu_stage_timing_observer.hpp>

@@ -6,7 +6,7 @@
 #include <irreden/ir_profile.hpp>
 #include <irreden/math/physics.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>

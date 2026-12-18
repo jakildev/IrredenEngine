@@ -12,7 +12,7 @@
 #include <irreden/entity/i_component_data.hpp>
 #include <irreden/ir_entity.hpp>
 
-#include <irreden/common/components/component_persistent.hpp>
+#include <irreden/entity/components/component_persistent.hpp>
 
 #include <irreden/utility/path_utils.hpp>
 

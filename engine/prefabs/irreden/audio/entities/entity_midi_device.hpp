@@ -7,7 +7,7 @@
 
 #include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/audio/components/component_midi_device.hpp>
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/audio/components/component_midi_channel.hpp>
 
 using namespace IRComponents;
