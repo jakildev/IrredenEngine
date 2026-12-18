@@ -249,7 +249,11 @@ inline constexpr std::array<std::string_view, 2> kColorSwatchOptionKeys{"selecte
 
 // @p imageBase confines every `makeImage` / `setImagePath` path; it is
 // canonicalized once here, and a base that cannot be resolved throws.
-inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBase) {
+inline void bindWidgets(
+    LuaScript &script,
+    const std::filesystem::path &imageBase,
+    IRPrefab::Widget::detail::ImageDecoder decoder = &IRPrefab::Widget::detail::decodeImageTexels
+) {
     std::error_code error;
     const std::filesystem::path canonicalImageBase =
         std::filesystem::weakly_canonical(imageBase, error);
@@ -409,22 +413,24 @@ inline void bindWidgets(LuaScript &script, const std::filesystem::path &imageBas
     // The grant set is a LuaScript member that outlives these closures.
     const PathGrants *grants = &script.pathGrants();
     gui["makeImage"] =
-        [canonicalImageBase,
-         grants](int x, int y, int w, int h, const std::string &path) -> lua_Integer {
+        [canonicalImageBase, grants, decoder](int x, int y, int w, int h, const std::string &path)
+        -> lua_Integer {
         if (w <= 0 || h <= 0) {
             throw sol::error{"IRGui.makeImage: w and h must be positive"};
         }
         return static_cast<lua_Integer>(IRPrefab::Widget::makeImage(
             IRMath::ivec2(x, y),
             IRMath::ivec2(w, h),
-            containedImagePath(*grants, canonicalImageBase, path, "IRGui.makeImage")
+            containedImagePath(*grants, canonicalImageBase, path, "IRGui.makeImage"),
+            decoder
         ));
     };
-    gui["setImagePath"] = [canonicalImageBase, grants](lua_Integer id, const std::string &path) {
+    gui["setImagePath"] = [canonicalImageBase, grants, decoder](lua_Integer id, const std::string &path) {
         requireWidget<IRComponents::C_WidgetImage>(id, "IRGui.setImagePath", "makeImage widget");
         IRPrefab::Widget::setImagePath(
             static_cast<IREntity::EntityId>(id),
-            containedImagePath(*grants, canonicalImageBase, path, "IRGui.setImagePath")
+            containedImagePath(*grants, canonicalImageBase, path, "IRGui.setImagePath"),
+            decoder
         );
     };
     gui["imageError"] = [](lua_Integer id) -> sol::optional<std::string> {

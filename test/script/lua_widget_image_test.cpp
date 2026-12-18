@@ -96,14 +96,11 @@ class LuaWidgetImage : public testing::Test {
     void SetUp() override {
         m_previousDirectory = fs::current_path();
         fs::current_path(m_tree.root_ / "base2");
-        IRScript::detail::bindWidgets(m_lua, m_tree.base_);
-        m_previousDecoder = IRPrefab::Widget::detail::imageDecoder();
-        IRPrefab::Widget::detail::imageDecoder() = &recordingDecoder;
+        IRScript::detail::bindWidgets(m_lua, m_tree.base_, &recordingDecoder);
         g_decodedPaths.clear();
     }
 
     void TearDown() override {
-        IRPrefab::Widget::detail::imageDecoder() = m_previousDecoder;
         m_entityManager.destroyAllEntities();
         fs::current_path(m_previousDirectory);
     }
@@ -126,7 +123,6 @@ class LuaWidgetImage : public testing::Test {
     IRSystem::SystemManager m_systemManager;
     FixtureTree m_tree;
     fs::path m_previousDirectory;
-    IRPrefab::Widget::detail::ImageDecoder m_previousDecoder = nullptr;
 };
 
 TEST_F(LuaWidgetImage, MakeImageBuildsALoadedImage) {

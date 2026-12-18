@@ -49,6 +49,29 @@ using namespace IRComponents;
 using namespace IREntity;
 using namespace IRMath;
 
+} // namespace IRLightingDemo
+
+namespace IRComponents {
+
+struct C_LightingDemoState {
+    int autoWarmupFrames_ = 0;
+    float initialZoom_ = 0.0f;
+    bool lightBoundarySweep_ = false;
+    IRVideo::IndexedSweepShots<48> boundarySweepShots_;
+    bool lightDomainMatrix_ = false;
+    IRVideo::IndexedSweepShots<48> domainMatrixShots_;
+    bool hoverSweep_ = false;
+    IRVideo::IndexedSweepShots<32> hoverSweepShots_;
+    IREntity::EntityId hoverSweepCube_{};
+    IRRender::DebugOverlayMode cliOverlay_ = IRRender::DebugOverlayMode::NONE;
+    bool cliDisableAO_ = false;
+    const IRVideo::AutoScreenshotShot *activeShots_ = nullptr;
+};
+
+} // namespace IRComponents
+
+namespace IRLightingDemo {
+
 struct DemoConfig {
     const char *name_ = "lighting";
     IRRender::DebugOverlayMode overlay_ = IRRender::DebugOverlayMode::NONE;
@@ -121,49 +144,10 @@ inline constexpr IRVideo::AutoScreenshotShot kShots[] = {
 // Run state for the lighting demo family: CLI-derived config, the
 // runtime-built sweep shot tables, and the hover-sweep cube.
 //
-// `.claude/rules/cpp-globals.md` bans mutable namespace-scope state in a
-// header; the Meyers-singleton accessor below is the "process infrastructure
-// (… CLI args …)" row of its sanctioned-pattern table, which is what this
-// state is — one owner, one lifecycle, one access point.
-//
-// System ids do not belong here: resolve them at the read site with
-// `IRSystem::findSystem(SystemName)`, so nothing has to remember to
-// stash a handle at registration time.
-struct SceneState {
-    int autoWarmupFrames_ = 0;
-    float initialZoom_ = 0.0f;
-    // `--light-boundary-sweep`: replaces kShots with a
-    // runtime-computed series that pans the camera anchor away from the emissive
-    // light in world-X steps, walking the light through the light-volume window
-    // boundary. Exercises the boundary-seeding path: contribution must fade
-    // continuously across the shots (in-window → clamped edge seed → out of
-    // reach), never pop or band.
-    bool lightBoundarySweep_ = false;
-    IRVideo::IndexedSweepShots<48> boundarySweepShots_;
-    // `--light-domain-matrix`: zoom x yaw x pan-distance shot matrix
-    // over the same emissive-light-relative pan axis as the boundary sweep, for
-    // light-verify.py's zoom/yaw/pan domain assertions.
-    bool lightDomainMatrix_ = false;
-    IRVideo::IndexedSweepShots<48> domainMatrixShots_;
-    // `--hover-sweep`: see `kHoverSweepHeights`.
-    bool hoverSweep_ = false;
-    IRVideo::IndexedSweepShots<32> hoverSweepShots_;
-    EntityId hoverSweepCube_{};
-    IRRender::DebugOverlayMode cliOverlay_ = IRRender::DebugOverlayMode::NONE;
-    // CLI flag for `--no-ao` (or `--ao-off`). Applied after the demo's own
-    // DemoConfig.aoEnabled_ so the flag wins. Lets validation runs flip AO
-    // off without rebuilding.
-    bool cliDisableAO_ = false;
-    // The shot table actually wired into AutoScreenshotConfig this run (kShots or
-    // one of the runtime-built series: --light-boundary-sweep,
-    // --light-domain-matrix, --hover-sweep) — the DOMAIN-STATE hook only receives
-    // a shot index, so it needs this to recover the shot's label.
-    const IRVideo::AutoScreenshotShot *activeShots_ = nullptr;
-};
-
-inline SceneState &sceneState() {
-    static SceneState state;
-    return state;
+// The singleton keeps demo run state with the World so capture hooks can
+// recover shot labels without process-global storage.
+inline C_LightingDemoState &sceneState() {
+    return IREntity::singleton<C_LightingDemoState>();
 }
 
 inline void registerArgs() {
@@ -199,18 +183,19 @@ inline void registerArgs() {
 }
 
 inline void readArgs() {
-    sceneState().autoWarmupFrames_ = IREngine::args().autoScreenshotWarmupFrames();
+    C_LightingDemoState &state = sceneState();
+    state.autoWarmupFrames_ = IREngine::args().autoScreenshotWarmupFrames();
     float zoom = IREngine::args().getFloat("--zoom");
     if (zoom > 0.0f)
-        sceneState().initialZoom_ = zoom;
+        state.initialZoom_ = zoom;
     std::string overlayStr = IREngine::args().getString("--debug-overlay");
     if (!overlayStr.empty())
-        sceneState().cliOverlay_ = IRRender::debugOverlayModeFromString(overlayStr.c_str());
-    sceneState().cliDisableAO_ =
+        state.cliOverlay_ = IRRender::debugOverlayModeFromString(overlayStr.c_str());
+    state.cliDisableAO_ =
         IREngine::args().getFlag("--no-ao") || IREngine::args().getFlag("--ao-off");
-    sceneState().lightBoundarySweep_ = IREngine::args().getFlag("--light-boundary-sweep");
-    sceneState().lightDomainMatrix_ = IREngine::args().getFlag("--light-domain-matrix");
-    sceneState().hoverSweep_ = IREngine::args().getFlag("--hover-sweep");
+    state.lightBoundarySweep_ = IREngine::args().getFlag("--light-boundary-sweep");
+    state.lightDomainMatrix_ = IREngine::args().getFlag("--light-domain-matrix");
+    state.hoverSweep_ = IREngine::args().getFlag("--hover-sweep");
 }
 
 inline EntityId createVoxelPoolShape(
