@@ -44,7 +44,7 @@
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
 #include <irreden/voxel/components/component_joint.hpp>
 #include <irreden/voxel/components/component_skeleton.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/systems/system_seed_staged_voxels.hpp>

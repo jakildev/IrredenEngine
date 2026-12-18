@@ -14,9 +14,9 @@
 
 #include <irreden/common/components/component_auto_spin.hpp>
 #include <irreden/common/components/component_auto_spin_lua.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/update/components/component_angular_velocity.hpp>
 #include <irreden/update/components/component_angular_velocity_lua.hpp>
 #include <irreden/update/systems/system_angular_velocity_damped.hpp>

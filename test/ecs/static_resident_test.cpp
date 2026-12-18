@@ -5,9 +5,9 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_static_settings.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/common/static_residents.hpp>
 #include <irreden/render/active_canvas.hpp>
 #include <irreden/system/components/component_static.hpp>

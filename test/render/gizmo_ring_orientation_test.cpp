@@ -6,8 +6,8 @@
 #include <irreden/ir_time.hpp>
 #include <irreden/math/sdf.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_gizmo_handle.hpp>
 #include <irreden/render/gizmo.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>

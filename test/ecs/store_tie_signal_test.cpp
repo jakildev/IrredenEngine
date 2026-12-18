@@ -8,7 +8,7 @@
 #include <irreden/ir_render.hpp>
 
 #include <irreden/render/voxel_pool_upload.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 

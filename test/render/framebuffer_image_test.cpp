@@ -5,7 +5,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/entity/entity_manager.hpp>
 
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 #include <irreden/render/canvas_draw.hpp>
 #include <irreden/render/components/component_canvas_draw_queue.hpp>
 #include <irreden/render/components/component_framebuffer_image_queue.hpp>

@@ -5,7 +5,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/render/active_canvas.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
@@ -13,7 +13,7 @@
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/systems/system_fog_subject_adopt.hpp>
 #include <irreden/render/voxel_pool_upload.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>

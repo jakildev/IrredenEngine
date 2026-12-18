@@ -4,7 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/script/lua_script.hpp>
 
-#include <irreden/common/components/component_persistent.hpp>
+#include <irreden/entity/components/component_persistent.hpp>
 
 #include <array>
 #include <functional>

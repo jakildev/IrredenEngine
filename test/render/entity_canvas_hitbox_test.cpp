@@ -3,7 +3,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_platform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/input/components/component_hitbox_2d.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>

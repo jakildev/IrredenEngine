@@ -5,7 +5,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
 #include <irreden/spatial/spatial_grid.hpp>
 #include <irreden/spatial/spatial_query.hpp>

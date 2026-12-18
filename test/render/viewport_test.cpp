@@ -4,8 +4,8 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/common/components/component_size_triangles.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_canvas_camera.hpp>
 #include <irreden/render/components/component_canvas_local_rotation.hpp>
 #include <irreden/render/components/component_detached_revoxelize_buffer.hpp>

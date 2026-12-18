@@ -4,7 +4,7 @@
 #include <gtest/gtest.h>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/utility/file_utils.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 
 #include <chrono>
 #include <filesystem>

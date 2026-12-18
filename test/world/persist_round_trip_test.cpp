@@ -18,7 +18,7 @@
 // empty world and still pass its ok() assertions.
 #include <irreden/world/save_component_inventory.hpp>
 
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/common/save_serializers_common.hpp>
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/save_serializers_render.hpp>

@@ -11,7 +11,7 @@
 
 #include <gtest/gtest.h>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/entity/entity_manager.hpp>

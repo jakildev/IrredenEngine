@@ -3,7 +3,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/common/components/component_persistent.hpp>
+#include <irreden/entity/components/component_persistent.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/render/canvas_part.hpp>
