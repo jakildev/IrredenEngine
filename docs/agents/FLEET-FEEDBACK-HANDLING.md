@@ -22,11 +22,11 @@ One PR per iteration, oldest within each tier:
 2. `fleet:needs-fix`.
 3. `fleet:has-nits` — approved, but the labeled nits land before merge;
    address every one unless purely subjective.
-4. `fleet:design-unblocked` — the architect's direction is in its PR
-   comment; address it plus the issue's `## Plan` and any `## Plan
-   corrections`. **Opus+ classes only** — a design-parked PR always has an
-   opus+ backing task: `fleet-claim reconcile` R9 re-tags a `fleet:sonnet`
-   backing issue to `fleet:opus` while any of its PRs is design-parked.
+4. `fleet:design-unblocked` — follow its two-source handling under
+   [Reading the feedback](#reading-the-feedback). **Opus+ classes only** — a
+   design-parked PR always has an opus+ backing task: `fleet-claim reconcile`
+   R9 re-tags a `fleet:sonnet` backing issue to `fleet:opus` while any of its
+   PRs is design-parked.
 
 Skip a PR carrying persistent `fleet:claim-*` ownership unless you are its
 explicitly assigned owner; human feedback does not transfer ownership.
@@ -143,7 +143,13 @@ the Step e summary confirms each.
 - **`fleet:design-unblocked`**: also re-read the issue's newest `## Plan`
   and every later `## Plan corrections` (`fleet-issue view <N>`) — you may
   be resuming someone else's escalation, and the PR plus the issue are the
-  whole handoff. The architect's latest comment wins for this PR.
+  whole handoff. With design history, the architect's latest PR comment
+  wins. A `fleet:wip` PR with no preceding design park or architect direction
+  is an R7 re-arm: read its body and thread, then finish its stated residuals
+  and plan criteria, use
+  [PARK](#park--a-fleetdesign-unblocked-pr-nothing-can-verify) when complete
+  work is externally blocked, or close an obsolete PR. Never decline this
+  shape solely because architect direction is absent.
 - **Carried-over measurements are unverified.** Uncommitted or unpushed
   numbers left by a prior iteration are re-run on your host before
   pushing; the pushed head plus plan and comments is the handoff, never
