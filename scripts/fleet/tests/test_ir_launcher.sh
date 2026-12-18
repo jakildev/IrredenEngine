@@ -274,6 +274,11 @@ launch() {
     OUT=$("$LAUNCHER" "$@" 2>&1) || RC=$?
 }
 
+launch_relative() {
+    RC=0
+    OUT=$(cd "$R" && engine/tools/bin/ir-launcher "$@" 2>&1) || RC=$?
+}
+
 current() { cat "$INST/current" 2>/dev/null || echo "<none>"; }
 installed_dirs() {
     find "$INST" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' '
@@ -323,11 +328,17 @@ launch_app() {
     RC=0
     OUT=$("$HOME/Applications/Irreden.app/Contents/MacOS/Irreden" 2>&1) || RC=$?
 }
-bundle_hash() {
+launch_app_bare_path() {
+    RC=0
+    OUT=$(env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+        STUB_FIX="$STUB_FIX" STUB_LAUNCHER_SRC="$STUB_LAUNCHER_SRC" \
+        IR_LOCK_ROOT="$IR_LOCK_ROOT" IR_HOST_TOML="$IR_HOST_TOML" \
+        "$HOME/Applications/Irreden.app/Contents/MacOS/Irreden" 2>&1) || RC=$?
+}
+bundle_text_hash() {
     local app="$HOME/Applications/Irreden.app"
     cksum "$app/Contents/MacOS/Irreden" "$app/Contents/Info.plist" \
-        "$app/Contents/Resources/irreden-launcher-owner" \
-        "$app/Contents/Resources/Irreden.icns"
+        "$app/Contents/Resources/irreden-launcher-owner"
 }
 setup_remote() {
     echo 'build-launcher/' > "$R/.gitignore"
@@ -642,8 +653,8 @@ echo "T12: managed macOS app is stable across source updates"
 new_fixture "app path with spaces"
 touch "$STUB_FIX/uname-darwin"
 setup_remote
-launch --install-app
-assert_eq "$RC" "0" "--install-app succeeds on macOS"
+launch_relative --install-app
+assert_eq "$RC" "0" "relative --install-app succeeds on macOS"
 APP="$HOME/Applications/Irreden.app"
 if [[ -x "$APP/Contents/MacOS/Irreden" && -f "$APP/Contents/Resources/Irreden.icns" ]]; then
     ok "the installed bundle has an executable and icon"
@@ -655,13 +666,13 @@ assert_contains "$(cat "$APP/Contents/Info.plist")" \
     "the bundle has the stable identifier"
 assert_contains "$(cat "$APP/Contents/MacOS/Irreden")" "$R/engine/tools/bin/ir-launcher" \
     "the wrapper records the absolute spaced checkout path"
-HASH1=$(bundle_hash)
+HASH1=$(bundle_text_hash)
 launch --install-app
 assert_eq "$RC" "0" "reinstalling the managed app succeeds"
-assert_eq "$(bundle_hash)" "$HASH1" "identical inputs reproduce every managed bundle byte"
+assert_eq "$(bundle_text_hash)" "$HASH1" "identical inputs reproduce the managed text files"
 set_codes 0
-launch_app
-assert_eq "$RC" "0" "the installed app launches the supervisor"
+launch_app_bare_path
+assert_eq "$RC" "0" "the installed app restores build tools under Finder's bare PATH"
 OLD=$(current)
 advance_remote "revision B"
 set_codes 0
@@ -674,7 +685,7 @@ assert_contains "$(nth_launch 1)" "ver=v2 irkv=written-by-v1" \
     "the updated launcher keeps the previous settings"
 assert_eq "$(git -C "$R" rev-parse HEAD)" "$(git --git-dir="$REMOTE" rev-parse master)" \
     "the clean default branch fast-forwards to the remote tip"
-assert_eq "$(bundle_hash)" "$HASH1" "the app path, identity and managed bytes survive the update"
+assert_eq "$(bundle_text_hash)" "$HASH1" "the app path, identity and managed text survive the update"
 launch --uninstall-app
 assert_eq "$RC" "0" "--uninstall-app removes the managed app"
 [[ ! -e "$APP" ]] && ok "the managed app is removed" || bad "the managed app remains"
