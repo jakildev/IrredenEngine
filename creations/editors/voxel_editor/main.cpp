@@ -10645,20 +10645,6 @@ void initSystems() {
     );
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
-    // GPU voxel-position prepass + joint skin-matrix upload +
-    // per-voxel bone→slot seeding — the FK live-deform substrate.
-    // UPDATE_JOINT_MATRICES must run AFTER PROPAGATE_TRANSFORM
-    // (UPDATE pipeline, earlier this frame) and BEFORE
-    // UPDATE_VOXEL_POSITIONS_GPU so binding 18 holds the skin matrices when
-    // the prepass dispatches. Both are no-ops until a voxel set opts in via
-    // gpuTransformSlot_ (the seeded rig does), so an unrigged scene renders
-    // byte-identically. Created up-front so their SystemIds can order the
-    // render pipeline below.
-    const IRSystem::SystemId updateVoxelPositionsId =
-        IRSystem::createSystem<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>();
-    const IRSystem::SystemId updateJointMatricesId =
-        IRSystem::createSystem<IRSystem::UPDATE_JOINT_MATRICES>();
-
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     IRPrefab::Camera::setGestureStartPredicate(IRVoxelEditor::canStartEditorCameraGesture);
     IRPrefab::Camera::setCursorPivotByDefault(true);
@@ -10676,27 +10662,22 @@ void initSystems() {
         ->canStartGesture_ = legacyRotateStart;
     renderPipeline.push_front(animPlaybackSystem);
     renderPipeline.push_front(rotateSystem);
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<C_Camera>(
-                "EditorLodStableView",
-                [](const C_Camera &) {},
-                []() { IRVoxelEditor::holdLodComparisonView(); }
-            ),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            updateJointMatricesId,
-            updateVoxelPositionsId,
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-        }
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    std::list<IRSystem::SystemId> worldPipeline = IRPrefab::Pipeline::worldRender(
+        {IRPrefab::Pipeline::stage<IRSystem::UPDATE_JOINT_MATRICES>(),
+         IRPrefab::Pipeline::stage<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>(),
+         IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()}
     );
+    IRSystem::insertBefore(
+        worldPipeline,
+        IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
+        IRSystem::createSystem<C_Camera>(
+            "EditorLodStableView",
+            [](const C_Camera &) {},
+            []() { IRVoxelEditor::holdLodComparisonView(); }
+        )
+    );
+    renderPipeline.splice(renderPipeline.end(), worldPipeline);
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
         {IRComponents::WidgetKind::PANEL,
          IRComponents::WidgetKind::IMAGE,
@@ -12148,11 +12129,7 @@ void initEntities() {
     }
 
     IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
     IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
 
     // Render the GUI at native framebuffer resolution so panels/text are
     // small and crisp instead of the coarse iso-canvas default. The editor
