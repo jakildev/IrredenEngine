@@ -9828,19 +9828,21 @@ void initSystems() {
         }
     );
 
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-         IRSystem::createSystem<IRSystem::GATE_VOXEL_SETS_BY_LOD>(),
-         IRSystem::createSystem<IRSystem::GIZMO_SCREEN_SPACE_SIZE>(),
-         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-         IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>(),
-         IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>(),
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
+        {.with_ = {IRPrefab::Pipeline::stage<IRSystem::GATE_VOXEL_SETS_BY_LOD>()}}
+    );
+    IRSystem::insertBefore(
+        updatePipeline,
+        IRSystem::PROPAGATE_TRANSFORM,
+        IRSystem::createSystem<IRSystem::GIZMO_SCREEN_SPACE_SIZE>()
+    );
+    updatePipeline.insert(
+        updatePipeline.end(),
+        {IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>(),
          IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>(),
          IRSystem::createSystem<IRSystem::LIFETIME>()}
     );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     // INPUT pipeline. WIDGET_INPUT writes per-widget hover/press/fire
     // state; the palette poller reads that state to set the active
