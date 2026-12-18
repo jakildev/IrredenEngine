@@ -354,6 +354,31 @@ check runs. `restack-carry.yml` proves the patch equal (see
 `restack-carry`, whose external id names the old head. That check certifies
 patch equality and nothing else.
 
+**The old base is anchored to a recorded parent tip, and the child may lag
+it.** The proof recovers the old base as `BEFORE~N` and must tie it to
+something GitHub recorded independently of `BEFORE`. Without that tie, a
+restack that dropped a child commit reads as a shorter range whose bottom is
+the dropped commit, and range-diff calls it equal. The recorded tips are the
+merged parent's head and the commit the parent was force-pushed from. The
+merged parent counts only when its merge commit is the new base, so a merged
+PR that reused the head name cannot stand in. A tip anchors the old base when
+`git merge-base --all BEFORE <tip>` is exactly the old base. That covers the
+tip itself, and the usual fleet shape where the parent took review fixes after
+the child was stacked and the child was never rebased onto them. A dropped
+child commit is never in the parent's history, so the merge-base stays below
+it. A tip whose history holds a commit of the claimed child range moves the
+merge-base past the old base and matches nothing either; a bare "old base is
+an ancestor of the tip" test would accept it. The tip is fetched by sha, and a
+tip that cannot be fetched carries nothing. If master moved between the
+parent's merge and the event, the new base is not the merge commit and
+nothing carries.
+
+What the widened anchor does not prove is the parent commits the child never
+ran with: the tail between the old base and the tip. No head the carry reads
+ran the child on top of them. That is base movement, the same class
+`strict: false` already admits when master moves under an approved PR, and
+those commits ran on the parent's own head before it merged.
+
 **The token that writes the marker never runs pull-request bytes.** The
 workflow triggers on `pull_request_target`, so its definition comes from the
 base branch, and it checks out the default branch, so the helper is master's

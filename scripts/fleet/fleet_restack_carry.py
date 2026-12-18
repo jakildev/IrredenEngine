@@ -24,11 +24,15 @@ The proof, every arm of which carries nothing when it fails:
   * the push is not a fast-forward and BEFORE is readable;
   * N = commits in BASE_SHA..AFTER is non-zero, and OLD_BASE = BEFORE~N;
   * OLD_BASE matches an anchor read independently of BEFORE: an ancestor of
-    the current base (the base only moved forward), the head of the merged
-    parent the PR was retargeted off, or the commit the parent was
-    force-pushed from when it moved to BASE_SHA. Without the anchor, a restack
-    that dropped a child commit reads as an N-commit range whose bottom commit
-    is the dropped one, and range-diff would call it equal;
+    the current base (the base only moved forward), or a previous parent tip
+    GitHub recorded — the head of the merged parent whose merge commit is
+    BASE_SHA, or the commit the parent was force-pushed from when it moved to
+    BASE_SHA. A recorded tip matches when `git merge-base --all BEFORE <tip>`
+    is exactly OLD_BASE: the tip itself, or a tip the parent moved past after
+    the child forked, as long as no commit of OLD_BASE..BEFORE is in the
+    tip's history. Without the anchor, a restack that dropped a child commit
+    reads as an N-commit range whose bottom commit is the dropped one, and
+    range-diff would call it equal;
   * `git range-diff OLD_BASE..BEFORE BASE_SHA..AFTER` prints exactly N rows,
     each `k: <sha> = k: <sha>` with matching ordinals. The exit status is no
     reading: range-diff exits 0 on unequal ranges.
@@ -93,7 +97,7 @@ MERGED_PARENT_QUERY = """
 query($owner: String!, $name: String!, $head: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(headRefName: $head, states: [MERGED], first: 5) {
-      nodes { headRefOid }
+      nodes { headRefOid mergeCommit { oid } }
     }
   }
 }
@@ -160,12 +164,18 @@ def parse_range_diff(text, count):
     return True, f"{count} commit(s), every range-diff row `=`"
 
 
+def have_commit(cwd, sha):
+    """Whether `sha` is a local commit, fetching it by sha as data if not."""
+    if git_ok(cwd, "cat-file", "-e", f"{sha}^{{commit}}"):
+        return True
+    git(cwd, "fetch", "--no-tags", "--quiet", "origin", sha)
+    return git_ok(cwd, "cat-file", "-e", f"{sha}^{{commit}}")
+
+
 def recover_old_base(cwd, before, after, base_sha):
     """`(old_base, n, reason)`; old_base is None when the push is no restack."""
     for sha, label in ((before, "BEFORE"), (after, "AFTER"), (base_sha, "BASE_SHA")):
-        if not git_ok(cwd, "cat-file", "-e", f"{sha}^{{commit}}"):
-            git(cwd, "fetch", "--no-tags", "--quiet", "origin", sha)
-        if not git_ok(cwd, "cat-file", "-e", f"{sha}^{{commit}}"):
+        if not have_commit(cwd, sha):
             return None, None, f"{label} {sha} unavailable"
     if git_ok(cwd, "merge-base", "--is-ancestor", before, after):
         return None, None, "fast-forward push: commits were added, nothing was restacked"
@@ -202,8 +212,20 @@ def graphql_anchors(api, repo, pr_number, base_ref, base_sha):
                                                    "head": changes[-1][0]})
         for parent in ((((merged or {}).get("data") or {}).get("repository") or {})
                        .get("pullRequests") or {}).get("nodes") or []:
-            anchors.append(("merged parent's head", parent.get("headRefOid")))
-    return [(kind, sha) for kind, sha in anchors if sha]
+            # A head name can be reused; only the PR whose merge produced the
+            # base this restack landed on is the parent.
+            if (parent.get("mergeCommit") or {}).get("oid") == base_sha:
+                anchors.append(("merged parent's head", parent.get("headRefOid")))
+    # Each sha reaches `git fetch` as an argument; only a full sha may.
+    return [(kind, sha) for kind, sha in anchors if sha and SHA_RE.match(sha)]
+
+
+def match_anchor(cwd, before, old_base, tip):
+    """`(matched, available)` for one recorded previous parent tip."""
+    if not have_commit(cwd, tip):
+        return False, False
+    bases = git(cwd, "merge-base", "--all", before, tip)
+    return bases.returncode == 0 and bases.stdout.split() == [old_base], True
 
 
 def prove(api, cwd, env, sleep=time.sleep):
@@ -222,7 +244,16 @@ def prove(api, cwd, env, sleep=time.sleep):
                                         env["BASE_REF"], base_sha)
             except ApiError as e:
                 return None, f"anchor read failed: {e}"
-            anchor = next((kind for kind, sha in found if sha == old_base), None)
+            missing = None
+            for kind, sha in found:
+                matched, available = match_anchor(cwd, before, old_base, sha)
+                if matched:
+                    anchor = kind if sha == old_base else f"{kind} (child lagged the parent)"
+                    break
+                if not available:
+                    missing = missing or (kind, sha)
+            if anchor is None and missing:
+                return None, f"anchor {missing[1][:9]} ({missing[0]}) unavailable"
             if anchor or attempt + 1 == ANCHOR_ATTEMPTS:
                 break
             sleep(ANCHOR_RETRY_SECONDS)

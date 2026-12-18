@@ -92,6 +92,24 @@ def build_merged_parent(box, child_commits=1):
     return {"m0": m0, "p1": p1, "child": child, "before": child[-1], "base": m1, "after": after}
 
 
+def build_lagging_parent(box, child_commits=1):
+    """The child forks the parent at p1; the parent then takes two more
+    commits the child is never rebased onto, squash-merges, and the child is
+    replayed onto the squash. `tip` is the parent's head at merge."""
+    m0 = box.commit({"f.txt": LINES}, "base")
+    p1 = box.commit({"a.txt": "parent\n"}, "parent change")
+    child = [box.commit({f"c{i}.txt": f"child {i}\n"}, f"child {i}") for i in range(child_commits)]
+    box.at(p1)
+    box.commit({"a.txt": "parent, reviewed\n"}, "parent review fix")
+    tip = box.commit({"b.txt": "parent follow-up\n"}, "parent follow-up")
+    box.at(m0)
+    m1 = box.commit({"a.txt": "parent, reviewed\n", "b.txt": "parent follow-up\n"},
+                    "parent change (squash)")
+    after = box.pick(*child)
+    return {"m0": m0, "p1": p1, "child": child, "before": child[-1], "tip": tip,
+            "base": m1, "after": after}
+
+
 def build_cascade(box):
     """The open parent is force-pushed onto a moved master; the two-commit
     child is replayed onto the parent's new head."""
@@ -106,7 +124,10 @@ def build_cascade(box):
     return {"p1": p1, "p1n": p1n, "before": c2, "base": p1n, "after": after}
 
 
-def merged_parent_graphql(parent_head, ref=PARENT_REF, new_base="master"):
+def merged_parent_graphql(parent_head, merge_commit, ref=PARENT_REF, new_base="master",
+                          stale=()):
+    """The merged parent PR `ref` resolves to; `stale` adds earlier merged PRs
+    that reused the head name, as `(head, merge commit)` pairs."""
     def answer(query, variables):
         if "headRefName: $base" in query:
             return {"data": {"repository": {
@@ -115,8 +136,9 @@ def merged_parent_graphql(parent_head, ref=PARENT_REF, new_base="master"):
                      "oldBase": ref, "newBase": new_base}]}},
                 "pullRequests": {"nodes": []}}}}
         if variables.get("head") == ref:
-            return {"data": {"repository": {"pullRequests": {"nodes": [
-                {"headRefOid": parent_head}]}}}}
+            nodes = [{"headRefOid": head, "mergeCommit": merge and {"oid": merge}}
+                     for head, merge in (*stale, (parent_head, merge_commit))]
+            return {"data": {"repository": {"pullRequests": {"nodes": nodes}}}}
         raise AssertionError(f"unmodelled graphql {variables}")
     return answer
 
@@ -235,7 +257,7 @@ class StrictProof(Subject):
 
     def test_one_commit_retarget_onto_merged_parent_is_equal(self):
         case = build_merged_parent(self.box)
-        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], case["base"]))
         proof, reason = self.prove(env_for(case), api)
         self.assertIsNotNone(proof, reason)
         self.assertEqual((proof["old_base"], proof["commits"], proof["anchor"]),
@@ -266,7 +288,7 @@ class StrictProof(Subject):
         self.box.at(case["base"])
         changed = self.box.commit({"c0.txt": "child 0, edited\n"}, "child 0")
         case["after"] = changed
-        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], case["base"]))
         proof, reason = self.prove(env_for(case), api)
         self.assertIsNone(proof)
         self.assertIn("not `=`", reason)
@@ -296,7 +318,7 @@ class StrictProof(Subject):
              f"{case['base']}..{after}"], cwd=self.tmp.name, capture_output=True, text=True)
         self.assertTrue(carry.parse_range_diff(equal_without_anchor.stdout, 1)[0],
                         "control: the structural BEFORE~N range alone reads equal")
-        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], case["base"]))
         proof, reason = self.prove(env_for({**case, "after": after}), api)
         self.assertIsNone(proof)
         self.assertIn("matches no recorded previous base", reason)
@@ -306,8 +328,8 @@ class StrictProof(Subject):
         case = build_merged_parent(self.box)
         self.box.at(case["after"])
         after = self.box.commit({"extra.txt": "extra\n"}, "extra")
-        proof, reason = self.prove(env_for({**case, "after": after}),
-                                   FakeGitHub(graphql=merged_parent_graphql(case["p1"])))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], case["base"]))
+        proof, reason = self.prove(env_for({**case, "after": after}), api)
         self.assertIsNone(proof, reason)
 
     def test_fast_forward_push_carries_nothing(self):
@@ -329,7 +351,7 @@ class StrictProof(Subject):
             for sha in (case["before"], case["after"], case["base"]):
                 self.assertFalse(carry.git_ok(work, "cat-file", "-e", f"{sha}^{{commit}}"),
                                  "control: the PR commits are absent from the checkout")
-            api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
+            api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], case["base"]))
             proof, reason = carry.prove(api, work, env_for(case), sleep=self.sleeps.append)
             self.assertIsNotNone(proof, reason)
             self.assertEqual(carry.git(work, "rev-parse", "HEAD").stdout.strip(), case["m0"])
@@ -345,7 +367,7 @@ class StrictProof(Subject):
 
     def test_anchor_recorded_late_is_found_on_retry(self):
         case = build_merged_parent(self.box)
-        ready = merged_parent_graphql(case["p1"])
+        ready = merged_parent_graphql(case["p1"], case["base"])
         calls = []
 
         def late(query, variables):
@@ -361,9 +383,127 @@ class StrictProof(Subject):
 
     def test_base_change_to_another_ref_is_no_anchor(self):
         case = build_merged_parent(self.box)
-        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], new_base="release"))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], case["base"],
+                                                       new_base="release"))
         proof, _ = self.prove(env_for(case), api)
         self.assertIsNone(proof)
+
+    def assert_lagging_control(self, root, case):
+        """The old base is neither the recorded tip nor below the new base, so
+        only the lagging-parent rule can anchor it."""
+        self.assertNotEqual(case["p1"], case["tip"])
+        self.assertFalse(carry.git_ok(root, "merge-base", "--is-ancestor",
+                                      case["p1"], case["base"]))
+
+    def test_child_that_lagged_its_merged_parent_is_equal(self):
+        for commits in (1, 2):
+            with self.subTest(commits=commits):
+                box = Sandbox(tempfile.mkdtemp(dir=self.tmp.name))
+                case = build_lagging_parent(box, child_commits=commits)
+                self.assert_lagging_control(box.root, case)
+                api = FakeGitHub(graphql=merged_parent_graphql(case["tip"], case["base"]))
+                proof, reason = carry.prove(api, box.root, env_for(case),
+                                            sleep=self.sleeps.append)
+                self.assertIsNotNone(proof, reason)
+                self.assertEqual((proof["old_base"], proof["commits"]), (case["p1"], commits))
+                self.assertEqual(proof["anchor"],
+                                 "merged parent's head (child lagged the parent)")
+
+    def test_child_that_lagged_a_force_pushed_parent_is_equal(self):
+        case = build_lagging_parent(self.box)
+        self.assert_lagging_control(self.tmp.name, case)
+        api = FakeGitHub(graphql=cascade_graphql(case["tip"], case["base"]))
+        proof, reason = self.prove(env_for(case, base_ref=PARENT_REF), api)
+        self.assertIsNotNone(proof, reason)
+        self.assertEqual(proof["anchor"],
+                         "parent force-pushed to the base (child lagged the parent)")
+
+    def test_dropped_child_commit_on_a_lagging_parent_matches_no_anchor(self):
+        case = build_lagging_parent(self.box, child_commits=2)
+        self.box.at(case["base"])
+        after = self.box.pick(case["child"][1])
+        dropped = case["child"][0]
+        equal_without_anchor = subprocess.run(
+            ["git", "range-diff", "--no-color", f"{dropped}..{case['before']}",
+             f"{case['base']}..{after}"], cwd=self.tmp.name, capture_output=True, text=True)
+        self.assertTrue(carry.parse_range_diff(equal_without_anchor.stdout, 1)[0],
+                        "control: the structural BEFORE~N range alone reads equal")
+        api = FakeGitHub(graphql=merged_parent_graphql(case["tip"], case["base"]))
+        proof, reason = self.prove(env_for({**case, "after": after}), api)
+        self.assertIsNone(proof)
+        self.assertIn("matches no recorded previous base", reason)
+
+    def test_tip_holding_a_child_commit_matches_no_anchor(self):
+        m0 = self.box.commit({"f.txt": LINES}, "base")
+        self.box.commit({"a.txt": "parent\n"}, "parent change")
+        c1 = self.box.commit({"c1.txt": "one\n"}, "child one")
+        c2 = self.box.commit({"c2.txt": "two\n"}, "child two")
+        tip = self.box.commit({"b.txt": "parent follow-up\n"}, "parent took the child")
+        self.box.at(m0)
+        base = self.box.commit({"a.txt": "parent\n"}, "parent change (squash)")
+        after = self.box.pick(c2)
+        self.assertTrue(carry.git_ok(self.tmp.name, "merge-base", "--is-ancestor", c1, tip),
+                        "control: bare ancestry of the old base would accept this tip")
+        api = FakeGitHub(graphql=merged_parent_graphql(tip, base))
+        proof, reason = self.prove(env_for({"before": c2, "after": after, "base": base}), api)
+        self.assertIsNone(proof, "the tip's history holds c2, which the child range claims")
+        self.assertIn("matches no recorded previous base", reason)
+
+    def test_merged_pr_that_did_not_produce_the_base_is_no_anchor(self):
+        case = build_lagging_parent(self.box)
+        for label, answer in (
+                ("reused head name", merged_parent_graphql(case["m0"], case["base"],
+                                                           stale=((case["tip"], "e" * 40),))),
+                ("other merge commit", merged_parent_graphql(case["tip"], "e" * 40)),
+                ("no merge commit", merged_parent_graphql(case["tip"], None)),
+                ("option-shaped tip", merged_parent_graphql("--upload-pack=touch x",
+                                                            case["base"]))):
+            with self.subTest(label):
+                proof, reason = self.prove(env_for(case), FakeGitHub(graphql=answer))
+                self.assertIsNone(proof)
+                self.assertIn("matches no recorded previous base", reason)
+
+    def test_tip_unrelated_to_before_matches_no_anchor(self):
+        case = build_lagging_parent(self.box)
+        self.box.git("checkout", "-q", "--orphan", "unrelated")
+        orphan = self.box.commit({"o.txt": "unrelated\n"}, "unrelated root")
+        api = FakeGitHub(graphql=merged_parent_graphql(orphan, case["base"]))
+        proof, reason = self.prove(env_for(case), api)
+        self.assertIsNone(proof)
+        self.assertIn("matches no recorded previous base", reason)
+
+    def lagging_clone(self, work):
+        """A default-branch clone that lacks every PR commit, the tip included."""
+        case = build_lagging_parent(self.box)
+        self.box.git("branch", "-f", "default", case["m0"])
+        self.box.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        subprocess.run(["git", "clone", "-q", "--no-tags", "--single-branch",
+                        "--branch", "default", f"file://{self.tmp.name}", work],
+                       check=True, capture_output=True)
+        self.assertFalse(carry.git_ok(work, "cat-file", "-e", f"{case['tip']}^{{commit}}"),
+                         "control: the parent's tip is absent from the checkout")
+        return case
+
+    def test_lagging_tip_is_fetched_into_a_default_branch_clone(self):
+        with tempfile.TemporaryDirectory() as work:
+            case = self.lagging_clone(work)
+            api = FakeGitHub(graphql=merged_parent_graphql(case["tip"], case["base"]))
+            proof, reason = carry.prove(api, work, env_for(case), sleep=self.sleeps.append)
+            self.assertIsNotNone(proof, reason)
+            self.assertTrue(proof["anchor"].startswith("merged parent's head"))
+            self.assertEqual(carry.git(work, "status", "--porcelain").stdout, "")
+
+    def test_unfetchable_tip_carries_nothing(self):
+        with tempfile.TemporaryDirectory() as work:
+            case = self.lagging_clone(work)
+            for sha in (case["before"], case["after"], case["base"]):
+                carry.git(work, "fetch", "-q", "origin", sha)
+            carry.git(work, "remote", "set-url", "origin", f"file://{self.tmp.name}/absent")
+            api = FakeGitHub(graphql=merged_parent_graphql(case["tip"], case["base"]))
+            proof, reason = carry.prove(api, work, env_for(case), sleep=self.sleeps.append)
+            self.assertIsNone(proof)
+            self.assertIn(f"anchor {case['tip'][:9]} (merged parent's head) unavailable", reason)
+            self.assertEqual(self.sleeps, [], "a missing tip is no late GraphQL record")
 
 
 class Publish(Subject):
@@ -421,7 +561,7 @@ class EndToEnd(Subject):
 
     def test_identical_restack_carries_onto_the_new_head(self):
         case = build_merged_parent(self.box)
-        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], case["base"]))
         carried, reason = carry.run("carry", env_for(case), api, self.tmp.name,
                                     sleep=lambda s: None)
         self.assertTrue(carried, reason)
@@ -433,7 +573,7 @@ class EndToEnd(Subject):
         case = build_merged_parent(self.box)
         self.box.at(case["base"])
         case["after"] = self.box.commit({"c0.txt": "edited\n"}, "child 0")
-        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"]))
+        api = FakeGitHub(graphql=merged_parent_graphql(case["p1"], case["base"]))
         carried, _ = carry.run("carry", env_for(case), api, self.tmp.name, sleep=lambda s: None)
         self.assertFalse(carried)
         self.assertEqual(api.writes, [])
