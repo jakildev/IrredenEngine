@@ -923,6 +923,136 @@ TEST(InputLatencyReport, ARunWithoutADrawableAcquisitionWritesNoDrawableRows) {
     EXPECT_EQ(text.find("frame_cpu_work"), std::string::npos) << text;
 }
 
+TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_.assign(4, 16.0f);
+    report.frameUpdateTicks_ = {1, 0, 1, 1};
+    report.frameStagedBytes_ = {0, 16, 2048, 4};
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+
+    IRProfile::InputLatencyFrame noRecord = latencyFrame(10.0f, 6.0f, 2.0f, 0);
+
+    IRProfile::InputLatencyFrame joined = latencyFrame(12.0f, 6.0f, 2.0f, 0);
+    joined.drawableWaited_ = true;
+    joined.drawableWaitMs_ = 0.25f;
+    IRProfile::FrameOverlapRecord joinedRecord;
+    joinedRecord.startWaitMs_ = 3.5f;
+    joinedRecord.startCore_ = 5;
+    joinedRecord.presented_ = true;
+    joinedRecord.cpuSampleMs_ = 0.5f;
+    joinedRecord.cpuEstimateAfterMs_ = 0.5f;
+    joinedRecord.cpuOnCpuMs_ = 0.4f;
+    joinedRecord.serializeJoinMs_ = 10.0f;
+    joinedRecord.presentCore_ = 6;
+    joined.overlap_ = joinedRecord;
+
+    IRProfile::InputLatencyFrame unended = latencyFrame(12.0f, 6.0f, 2.0f, 1, false);
+    IRProfile::FrameOverlapRecord shortRecord;
+    shortRecord.start_ = IRProfile::FrameOverlapStart::SHORT_LEAD;
+    shortRecord.hasEstimates_ = true;
+    shortRecord.cpuEstimateMs_ = 0.6f;
+    shortRecord.gpuEstimateMs_ = 11.0f;
+    shortRecord.leadMs_ = 0.114f;
+    shortRecord.startWaitMs_ = 9.0f;
+    shortRecord.startWaitEndedByCompletion_ = true;
+    shortRecord.inputWaitMs_ = 0.02f;
+    shortRecord.inputWaits_ = 1;
+    shortRecord.startCore_ = 2;
+    shortRecord.presented_ = true;
+    shortRecord.cpuSampleMs_ = 1.25f;
+    shortRecord.cpuEstimateAfterMs_ = 0.665f;
+    shortRecord.cpuOnCpuMs_ = 1.0f;
+    shortRecord.submitJoinMs_ = 0.125f;
+    shortRecord.leftInFlight_ = true;
+    shortRecord.presentCore_ = 3;
+    unended.overlap_ = shortRecord;
+
+    IRProfile::InputLatencyFrame unpresented = latencyFrame(12.0f, 6.0f, 2.0f, 1);
+    IRProfile::FrameOverlapRecord longRecord;
+    longRecord.start_ = IRProfile::FrameOverlapStart::LONG_LEAD;
+    longRecord.hasEstimates_ = true;
+    longRecord.cpuEstimateMs_ = 2.0f;
+    longRecord.gpuEstimateMs_ = 11.0f;
+    longRecord.leadMs_ = 1.1f;
+    longRecord.startWaitMs_ = 4.0f;
+    longRecord.presentCore_ = 9;
+    unpresented.overlap_ = longRecord;
+
+    report.inputLatency_.frames_ = {noRecord, joined, unended, unpresented};
+    const std::string text = writeAndRead(report);
+
+    EXPECT_NE(
+        text.find("Steady frame overlap starts: joined=1 unpaced=0 short=1 long=1 of 3\n"),
+        std::string::npos
+    ) << text;
+    EXPECT_NE(
+        text.find(
+            "--- Frame overlap records (per frame, in order; - = absent) ---\n"
+            "frame frame_ms updates staged_bytes in_flight_at_start start cpu_est_ms gpu_est_ms "
+            "lead_ms start_wait_ms start_wait_completed input_wait_ms input_waits start_core "
+            "drawable_wait_ms cpu_sample_ms cpu_est_after_ms on_cpu_ms submit_join_ms "
+            "serialize_join_ms cpu_bound left_in_flight present_core start_to_submit_ms "
+            "input_to_present_ms\n"
+            "0 16.0000 1 0 0 - - - - - - - - - - - - - - - - - - 4.0000 10.0000\n"
+            "1 16.0000 0 16 0 joined - - - 3.5000 0 0.0000 0 5 0.2500 0.5000 0.5000 0.4000 "
+            "0.0000 10.0000 0 0 6 4.0000 12.0000\n"
+            "2 16.0000 1 2048 1 short 0.6000 11.0000 0.1140 9.0000 1 0.0200 1 2 - 1.2500 "
+            "0.6650 1.0000 0.1250 0.0000 0 1 3 - -\n"
+            "3 16.0000 1 4 1 long 2.0000 11.0000 1.1000 4.0000 0 0.0000 0 - - - - - - - - - - "
+            "4.0000 12.0000\n"
+        ),
+        std::string::npos
+    ) << text;
+}
+
+// A window restarted inside RENDER loses that frame's latency record but keeps
+// its frame time, so each record would sit beside its predecessor's series.
+TEST(InputLatencyReport, FewerLatencyRecordsThanTimedFramesWritesNoOverlapRows) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_ = {16.0f, 11.0f, 12.0f, 13.0f};
+    report.frameUpdateTicks_ = {1, 0, 1, 1};
+    report.frameStagedBytes_ = {8, 2048, 2048, 2048};
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+    IRProfile::InputLatencyFrame frame = latencyFrame(10.0f, 6.0f, 2.0f, 1);
+    frame.overlap_ = IRProfile::FrameOverlapRecord{};
+    report.inputLatency_.frames_.assign(3, frame);
+    const std::string text = writeAndRead(report);
+
+    EXPECT_EQ(text.find("--- Frame overlap records (per frame"), std::string::npos) << text;
+    EXPECT_NE(
+        text.find("--- Frame overlap records: not written, 3 latency records for 4 timed frames"),
+        std::string::npos
+    ) << text;
+}
+
+// A loop that stops after RENDER keeps a latency record with no frame time;
+// the trailing record has no row and every earlier row keeps its frame.
+TEST(InputLatencyReport, ATrailingLatencyRecordPastTheTimedFramesIsDropped) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_ = {11.0f, 12.0f};
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+    IRProfile::InputLatencyFrame frame = latencyFrame(10.0f, 6.0f, 2.0f, 1);
+    frame.overlap_ = IRProfile::FrameOverlapRecord{};
+    report.inputLatency_.frames_.assign(3, frame);
+    const std::string text = writeAndRead(report);
+
+    EXPECT_NE(text.find("\n0 11.0000 "), std::string::npos) << text;
+    EXPECT_NE(text.find("\n1 12.0000 "), std::string::npos) << text;
+    EXPECT_EQ(text.find("\n2 "), std::string::npos) << text;
+}
+
+TEST(InputLatencyReport, ARunWithoutOverlapRecordsWritesNoOverlapRows) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_.assign(4, 16.0f);
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+    report.inputLatency_.frames_.assign(4, latencyFrame(10.0f, 6.0f, 2.0f, 1));
+    const std::string text = writeAndRead(report);
+
+    EXPECT_NE(text.find("--- Input to present"), std::string::npos) << text;
+    EXPECT_EQ(text.find("overlap starts"), std::string::npos) << text;
+    EXPECT_EQ(text.find("Frame overlap records"), std::string::npos) << text;
+}
+
 TEST(InputLatencyReport, ADeviceWithoutFrameEndsIsNotMeasuredRatherThanZero) {
     IRProfile::ProfileReport report;
     report.frameTimesMs_.assign(4, 16.0f);

@@ -468,6 +468,10 @@ def parse_report(path: Path, cell_id: str) -> CellReport:
         if s.startswith("--- Input to present"):
             section = "input_latency_series"
             continue
+        # Per-frame rows that frame_overlap_records.py reads; nothing here.
+        if s.startswith("--- Frame overlap records"):
+            section = "frame_overlap_records"
+            continue
         if s.startswith("--- Voxel cull stats"):
             section = "cull"
             continue

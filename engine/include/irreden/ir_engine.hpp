@@ -212,8 +212,8 @@ inline void holdAutoProfileWindow() {
     getWorld().holdAutoProfileWindow();
 }
 
-/// Restarts frame timing on the current frame. That frame has no input-latency
-/// poll record; a RENDER-stage call also has no latency record.
+/// Restarts frame timing at the start of the next loop frame; the calling frame
+/// is in no window, so every per-frame series opens on the same whole frame.
 inline void restartAutoProfileWindow() {
     getWorld().restartAutoProfileWindow();
 }

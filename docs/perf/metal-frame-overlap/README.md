@@ -247,6 +247,12 @@ submission. The CPU fallback avoids that rise in the CPU-bound fixture.
   at a fixture running 1.54 updates per frame, keeping overlap cut the
   steady frame 9.0 ms and raised mean input latency 0.234 ms, outside the
   blocking range. Scene (c) reproduced the recorded +1.2 ms rise.
+- [Presented overlap diagnosis](presented-diagnosis/README.md): the
+  presented million-control regression is a stale-poll cadence term in
+  every short-lead arm, plus slow runs. In the slow runs, a long lead puts
+  the main thread on efficiency cores through the pacing sleep. Staging and
+  waits are ruled out; the record maps a correction proposal to the open
+  gates.
 
 These experiments used other binaries and are not mixed into the final matrix.
 

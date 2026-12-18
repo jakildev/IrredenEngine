@@ -669,6 +669,23 @@ class InputLatencyParserTest(unittest.TestCase):
         self.assertEqual(latency.clock_mapping_error_ms, 0.0001)
         self.assertEqual(latency.series, [100.0, 100.0, 10.0, 12.0, None, 14.0, 10.0, 14.0])
 
+    def test_frame_overlap_records_after_the_series_stay_out_of_it(self):
+        records = (
+            "--- Frame overlap records (per frame, in order; - = absent) ---\n"
+            "frame frame_ms updates staged_bytes in_flight_at_start start\n"
+            "0 16.0000 1 0 0 joined\n"
+            "\n"
+        )
+        section = INPUT_LATENCY_SECTION.replace(
+            "Frames in flight at frame start: max=0\n",
+            "Frames in flight at frame start: max=0\n"
+            "Steady frame overlap starts: joined=6 unpaced=0 short=0 long=0 of 6\n",
+        )
+        latency = self.parse(section + INPUT_LATENCY_SERIES + records).input_latency
+        self.assertEqual(latency.series, [100.0, 100.0, 10.0, 12.0, None, 14.0, 10.0, 14.0])
+        self.assertEqual(latency.max_frames_in_flight, 0)
+        self.assertEqual(latency.metrics["input_to_present"].mean, 12.0)
+
     def test_a_presented_run_reads_its_drawable_wait_and_cpu_work(self):
         latency = self.parse(PRESENTED_INPUT_LATENCY_SECTION).input_latency
         wait = latency.metrics["presented_drawable_wait"]

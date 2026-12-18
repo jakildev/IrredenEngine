@@ -65,6 +65,31 @@ either: the predictor's clock starts in `prepareCpuFrame` and samples before
 `present()` joins the preceding submission, while the profile frame starts in
 `World::gameLoop` and ends at the submission event, after that join.
 
+With frame timing on, the device also records each frame's overlap
+scheduling, and the report prints it per frame under `--- Frame overlap
+records ---` (`scripts/perf/frame_overlap_records.py` reads it). A record
+carries the start mode (joined, unpaced, short or long lead), the estimates
+that start read, the pacing wait, the input holds, the predictor's raw CPU
+sample beside the main thread's on-CPU time over the same interval
+(`CLOCK_THREAD_CPUTIME_ID`), the joins in `present()`, the CPU-bound
+classification, and the logical CPU (`pthread_cpu_number_np`) the frame
+started and presented on. Frame time, update ticks, staged bytes, frames in
+flight, the drawable wait and the latency endpoints join by frame index; an
+absent field prints `-`. The index join holds because a profile window opens
+at the top of a loop frame, so every series starts on the same frame; a report
+with fewer latency records than timed frames writes no rows. The measurement-only
+`WorldConfig::metal_overlap_start_spin_only` (default false, set only by perf
+presets) replaces the pacing sleep before a frame's CPU start with an active
+wait, so an experimental arm can hold the schedule while changing how the
+main thread waits. `WorldConfig::metal_overlap_test_lead_mode` (default empty,
+also preset-only) pins the lead to `"short"` or `"long"` while the predictor
+keeps sampling and recording its estimates, so an arm can hold the mode while
+the work and the waits stay free. Under a presented window, a long lead's
+sleeping start wait can move the main thread onto an efficiency core. The
+work there is about three times slower, and the inflated sample holds the
+long lead
+([presented-diagnosis record](../perf/metal-frame-overlap/presented-diagnosis/README.md)).
+
 The short-CPU mode begins with a 19% CPU lead. Metal's bounded controller adds 5 μs
 after a frame misses the overlap start and removes 0.5 μs after a hit, which
 converges just above the 90% positive-fire requirement instead of paying a

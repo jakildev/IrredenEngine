@@ -220,6 +220,54 @@ struct FrameStartPacingSample {
     float inputHoldMs_ = 0.0f;
 };
 
+/// How an overlapping backend started a frame's CPU work against the
+/// submission before it. JOINED: nothing was executing (overlap off, or the
+/// preceding frame was waited for). UNPACED: a frame was executing but the
+/// predictor set no deadline (no estimate yet, or the CPU estimate reached the
+/// GPU estimate). SHORT_LEAD / LONG_LEAD: the predictor's two lead modes.
+enum class FrameOverlapStart : uint8_t {
+    JOINED,
+    UNPACED,
+    SHORT_LEAD,
+    LONG_LEAD,
+};
+
+/// One frame's overlap scheduling, as the backend's predictor saw it. Times
+/// are milliseconds. The `*EstimateMs_` fields are the smoothed values the
+/// frame's start read, before its own sample; `hasEstimates_` is false when
+/// the start read none. `cpuSampleMs_` is the predictor's raw CPU sample, an
+/// elapsed interval from the CPU start to the top of present();
+/// `cpuOnCpuMs_` is the main thread's on-CPU time over the same interval.
+/// Present-side fields are meaningless when `presented_` is false. A core
+/// number of -1 is unavailable.
+struct FrameOverlapRecord {
+    FrameOverlapStart start_ = FrameOverlapStart::JOINED;
+    bool hasEstimates_ = false;
+    float cpuEstimateMs_ = 0.0f;
+    float gpuEstimateMs_ = 0.0f;
+    float leadMs_ = 0.0f;
+    /// The start's wait: the pacing sleep and spin, or the join on the
+    /// executing frame when overlap is off.
+    float startWaitMs_ = 0.0f;
+    /// The executing frame finished before the pacing deadline.
+    bool startWaitEndedByCompletion_ = false;
+    /// Sum over the frame's input polls of the hold before each poll.
+    float inputWaitMs_ = 0.0f;
+    uint32_t inputWaits_ = 0;
+    bool presented_ = false;
+    float cpuSampleMs_ = 0.0f;
+    float cpuEstimateAfterMs_ = 0.0f;
+    float cpuOnCpuMs_ = 0.0f;
+    /// The join on the preceding submission at the top of present().
+    float submitJoinMs_ = 0.0f;
+    /// The wait for this frame's own submission when present() serializes.
+    float serializeJoinMs_ = 0.0f;
+    bool cpuBound_ = false;
+    bool leftInFlight_ = false;
+    int16_t startCore_ = -1;
+    int16_t presentCore_ = -1;
+};
+
 /// One recorded frame's input-to-present reading, in milliseconds on the
 /// steady clock. `ended_` is false for a frame whose end never arrived; its
 /// times are then meaningless. `startToSubmitMs_` is the frame's CPU time, from
@@ -240,6 +288,7 @@ struct InputLatencyFrame {
     double gpuEndSeconds_ = 0.0;
     double mappingErrorSeconds_ = 0.0;
     std::optional<FrameStartPacingSample> pacing_;
+    std::optional<FrameOverlapRecord> overlap_;
     /// From the end event to the CPU learning of it.
     float endObservedLagMs_ = 0.0f;
     float drawableWaitMs_ = 0.0f;
@@ -267,6 +316,9 @@ struct ProfileReport {
     std::vector<float> frameTimesMs_;
     /// Fixed updates run inside each recorded frame, parallel to frameTimesMs_.
     std::vector<uint32_t> frameUpdateTicks_;
+    /// Bytes each recorded frame staged through GPU copies, parallel to
+    /// frameTimesMs_; empty when the device counts none.
+    std::vector<uint64_t> frameStagedBytes_;
     RunWitnessSummary witness_;
     StaticResidentsSummary staticResidents_;
     uint32_t totalFrames_ = 0;

@@ -53,7 +53,7 @@ working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realti
   `.autoProfileBare()` distinguishes the bare form):
   `IREngine::gameLoop()` enables frame timing and closes after N render frames,
   which writes `save_files/profile_report.txt`. A creation can hold that count
-  with `IREngine::holdAutoProfileWindow()` and start it from the current frame
+  with `IREngine::holdAutoProfileWindow()` and start it from the next frame
   with `IREngine::restartAutoProfileWindow()`; a held window never closes the
   run by itself, so its creation owns the timeout. `--exit-after-frames` remains
   an independent cap. It is the one **shadowable** arg: a target's

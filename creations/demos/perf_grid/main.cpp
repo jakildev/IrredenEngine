@@ -1628,7 +1628,7 @@ void initSystems() {
                         return;
                     }
                     g_state.staticFixture_.staticWindowOpen_ = true;
-                    g_state.staticFixture_.staticWindowOpening_ = true;
+                    IREngine::restartAutoProfileWindow();
                     g_state.autoProfile_.count_ = 0;
                     // The window replays the sweep from its first pose, so
                     // it covers the poses the same command covers when no
@@ -1913,10 +1913,6 @@ void failStaticFixture(const char *what) {
 // settlement when its first capture begins; the static cycle, the render
 // fixture, is held to its full start condition.
 void watchStaticFixture() {
-    if (g_state.staticFixture_.staticWindowOpening_) {
-        g_state.staticFixture_.staticWindowOpening_ = false;
-        IREngine::restartAutoProfileWindow();
-    }
     ++g_state.staticFixture_.staticFixtureFrames_;
     if (g_state.staticFixture_.staticBudgetLifted_ && staticFixtureSettled()) {
         IREntity::singleton<C_StaticSettings>() = C_StaticSettings{};

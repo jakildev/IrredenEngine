@@ -175,6 +175,51 @@ TEST(InputLatencyAccumulator, ADrawableWaitWithNoOpenFrameOrWhenDisabledIsDroppe
     EXPECT_TRUE(latency.frames().empty());
 }
 
+TEST(InputLatencyAccumulator, EachOverlapRecordLandsOnTheFrameThatPresentedIt) {
+    InputLatencyAccumulator latency;
+    latency.reset(true, 16);
+    ScriptedClock clock{{0.0, 1.000, 1.001, 0.0, 1.010, 1.011, 0.0, 1.020, 1.021}};
+    IRProfile::FrameOverlapRecord shortLead;
+    shortLead.start_ = IRProfile::FrameOverlapStart::SHORT_LEAD;
+    shortLead.cpuSampleMs_ = 0.5f;
+    shortLead.startCore_ = 7;
+    IRProfile::FrameOverlapRecord longLead;
+    longLead.start_ = IRProfile::FrameOverlapStart::LONG_LEAD;
+    longLead.cpuSampleMs_ = 2.0f;
+    longLead.startCore_ = 1;
+    const std::optional<IRProfile::FrameOverlapRecord> records[] =
+        {shortLead, std::nullopt, longLead};
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+        latency.beginFrame(0, read(clock));
+        latency.recordPoll(read(clock));
+        latency.recordRender(id, read(clock));
+        latency.recordFrameOverlap(records[id - 1]);
+    }
+
+    ASSERT_EQ(latency.frames().size(), 3u);
+    ASSERT_TRUE(latency.frames()[0].overlap_.has_value());
+    EXPECT_EQ(latency.frames()[0].overlap_->start_, IRProfile::FrameOverlapStart::SHORT_LEAD);
+    EXPECT_EQ(latency.frames()[0].overlap_->cpuSampleMs_, 0.5f);
+    EXPECT_EQ(latency.frames()[0].overlap_->startCore_, 7);
+    EXPECT_FALSE(latency.frames()[1].overlap_.has_value());
+    ASSERT_TRUE(latency.frames()[2].overlap_.has_value());
+    EXPECT_EQ(latency.frames()[2].overlap_->start_, IRProfile::FrameOverlapStart::LONG_LEAD);
+    EXPECT_EQ(latency.frames()[2].overlap_->startCore_, 1);
+}
+
+TEST(InputLatencyAccumulator, AnOverlapRecordWithNoOpenFrameOrWhenDisabledIsDropped) {
+    InputLatencyAccumulator latency;
+    latency.reset(true, 16);
+    latency.recordFrameOverlap(IRProfile::FrameOverlapRecord{});
+    EXPECT_TRUE(latency.frames().empty());
+
+    latency.reset(false, 16);
+    ScriptedClock clock{{1.0}};
+    latency.recordRender(1, read(clock));
+    latency.recordFrameOverlap(IRProfile::FrameOverlapRecord{});
+    EXPECT_TRUE(latency.frames().empty());
+}
+
 TEST(InputLatencyAccumulator, ASkippedEndGivesUpTheOlderFrame) {
     InputLatencyAccumulator latency;
     latency.reset(true, 16);

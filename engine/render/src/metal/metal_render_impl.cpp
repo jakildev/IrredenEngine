@@ -17,8 +17,10 @@
 #include <cstring>
 #include <mach/mach_time.h>
 #include <memory>
+#include <pthread.h>
 #include <string>
 #include <thread>
+#include <time.h>
 #include <unordered_map>
 #include <vector>
 
@@ -41,6 +43,22 @@ constexpr double kShortLeadHitStepSeconds = 0.0000005;
 constexpr double kMaxShortLeadAdjustmentSeconds = 0.0001;
 constexpr double kShortInputLeadSeconds = 0.00002;
 constexpr double kPacingSpinSeconds = 0.002;
+
+std::int16_t currentCpuNumber() {
+    std::size_t cpu = 0;
+    if (pthread_cpu_number_np(&cpu) != 0) {
+        return -1;
+    }
+    return static_cast<std::int16_t>(cpu);
+}
+
+double threadCpuSeconds() {
+    return static_cast<double>(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) * 1e-9;
+}
+
+float toMs(double seconds) {
+    return static_cast<float>(seconds * 1000.0);
+}
 
 bool isFinished(MTL::CommandBufferStatus status) {
     return status == MTL::CommandBufferStatusCompleted ||
@@ -516,14 +534,33 @@ class MetalRenderDevice final : public RenderDevice {
         m_overlapCpuBoundFrames = overlap;
     }
 
+    void setOverlapStartWaitSpinOnly(bool spinOnly) override {
+        m_overlapStartWaitSpinOnly = spinOnly;
+    }
+
+    void setOverlapLeadOverride(OverlapLeadOverride leadOverride) override {
+        m_leadOverride = leadOverride;
+    }
+
     void prepareCpuFrame(bool overlap) override {
         m_overlap = overlap;
+        const bool recordOverlap = m_frameCompletions.enabled();
+        IRProfile::FrameOverlapRecord record;
+        const double waitStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
+        if (m_submittedFrame != nullptr && overlap) {
+            record.start_ = IRProfile::FrameOverlapStart::UNPACED;
+            record.hasEstimates_ = m_cpuSeconds > 0.0 && m_submitToEndSeconds > 0.0;
+            record.cpuEstimateMs_ = toMs(m_cpuSeconds);
+            record.gpuEstimateMs_ = toMs(m_submitToEndSeconds);
+        }
         if (!overlap) {
             collectSubmittedFrame(true);
         } else if (m_submittedFrame != nullptr && m_submitToEndSeconds > m_cpuSeconds &&
                    m_cpuSeconds > 0.0) {
             const double cpuToGpuRatio = m_cpuSeconds / m_submitToEndSeconds;
-            if (m_longCpuLead) {
+            if (m_leadOverride != OverlapLeadOverride::PREDICTED) {
+                m_longCpuLead = m_leadOverride == OverlapLeadOverride::LONG;
+            } else if (m_longCpuLead) {
                 m_longCpuLead = cpuToGpuRatio >= kLongCpuExitRatio;
             } else {
                 m_longCpuLead = cpuToGpuRatio >= kLongCpuEnterRatio;
@@ -534,9 +571,12 @@ class MetalRenderDevice final : public RenderDevice {
                                    (m_longCpuLead ? 0.0 : m_shortLeadAdjustmentSeconds);
             const double deadline = m_submitSeconds + m_submitToEndSeconds - cpuLead;
             const double delay = deadline - steadyClockSeconds();
+            record.start_ = m_longCpuLead ? IRProfile::FrameOverlapStart::LONG_LEAD
+                                          : IRProfile::FrameOverlapStart::SHORT_LEAD;
+            record.leadMs_ = toMs(cpuLead);
             // Coalesced sleeps can overshoot a sub-millisecond CPU frame, so
             // bounded spinning trades a little CPU time for input timing.
-            if (delay > kPacingSpinSeconds) {
+            if (delay > kPacingSpinSeconds && !m_overlapStartWaitSpinOnly) {
                 std::this_thread::sleep_for(
                     std::chrono::duration<double>(delay - kPacingSpinSeconds)
                 );
@@ -544,6 +584,7 @@ class MetalRenderDevice final : public RenderDevice {
             while (steadyClockSeconds() < deadline) {
                 const auto status = m_submittedFrame->status();
                 if (isFinished(status)) {
+                    record.startWaitEndedByCompletion_ = true;
                     break;
                 }
             }
@@ -562,6 +603,12 @@ class MetalRenderDevice final : public RenderDevice {
         }
         collectSubmittedFrame(false);
         m_cpuStartSeconds = steadyClockSeconds();
+        if (recordOverlap) {
+            record.startWaitMs_ = toMs(m_cpuStartSeconds - waitStartSeconds);
+            record.startCore_ = currentCpuNumber();
+            m_cpuStartThreadSeconds = threadCpuSeconds();
+        }
+        m_pendingOverlapRecord = record;
         if (overlap) {
             prepareFrameCommands();
         }
@@ -602,21 +649,42 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
         const double deadline = m_submitSeconds + m_submitToEndSeconds - kShortInputLeadSeconds;
-        while (steadyClockSeconds() < deadline) {
+        const double holdStartSeconds = steadyClockSeconds();
+        double now = holdStartSeconds;
+        while (now < deadline) {
             const auto status = m_submittedFrame->status();
             if (isFinished(status)) {
                 break;
             }
+            now = steadyClockSeconds();
+        }
+        if (m_frameCompletions.enabled()) {
+            m_pendingOverlapRecord.inputWaitMs_ += toMs(steadyClockSeconds() - holdStartSeconds);
+            ++m_pendingOverlapRecord.inputWaits_;
         }
     }
 
     void present() override {
         auto *commandBuffer = metalCommandBuffer();
         const double cpuSeconds = steadyClockSeconds() - m_cpuStartSeconds;
+        const bool recordOverlap = m_frameCompletions.enabled();
+        IRProfile::FrameOverlapRecord &record = m_pendingOverlapRecord;
+        m_frameOverlapRecord.reset();
+        if (recordOverlap) {
+            record.presented_ = m_cpuStartSeconds > 0.0;
+            record.cpuSampleMs_ = toMs(cpuSeconds);
+            record.cpuOnCpuMs_ = toMs(threadCpuSeconds() - m_cpuStartThreadSeconds);
+            record.presentCore_ = currentCpuNumber();
+        }
         if (m_cpuStartSeconds > 0.0) {
             m_cpuSeconds = m_cpuSeconds == 0.0 ? cpuSeconds : 0.9 * m_cpuSeconds + 0.1 * cpuSeconds;
         }
+        const double joinStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
         collectSubmittedFrame(true);
+        if (recordOverlap) {
+            record.cpuEstimateAfterMs_ = toMs(m_cpuSeconds);
+            record.submitJoinMs_ = toMs(steadyClockSeconds() - joinStartSeconds);
+        }
         beginFrameTiming();
         if (commandBuffer == nullptr) {
             m_gpuFrameTiming.endFrame();
@@ -642,10 +710,19 @@ class MetalRenderDevice final : public RenderDevice {
         // prepareInput() reads the same classification, so both hooks treat
         // the frame alike.
         m_cpuBound = m_submitToEndSeconds > 0.0 && m_cpuSeconds >= m_submitToEndSeconds;
-        if (!m_overlap || (m_cpuBound && !m_overlapCpuBoundFrames)) {
+        const bool serialize = !m_overlap || (m_cpuBound && !m_overlapCpuBoundFrames);
+        const double serializeStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
+        if (serialize) {
             collectSubmittedFrame(true);
         } else {
             setMetalCommandBuffer(metalCommandQueue()->commandBuffer());
+        }
+        if (recordOverlap) {
+            record.serializeJoinMs_ =
+                serialize ? toMs(steadyClockSeconds() - serializeStartSeconds) : 0.0f;
+            record.cpuBound_ = m_cpuBound;
+            record.leftInFlight_ = !serialize;
+            m_frameOverlapRecord = record;
         }
         paceOffscreenFrame();
     }
@@ -1565,6 +1642,10 @@ class MetalRenderDevice final : public RenderDevice {
     bool m_timingStarted = false;
     bool m_longCpuLead = false;
     bool m_cpuBound = false;
+    bool m_overlapStartWaitSpinOnly = false;
+    OverlapLeadOverride m_leadOverride = OverlapLeadOverride::PREDICTED;
+    IRProfile::FrameOverlapRecord m_pendingOverlapRecord;
+    double m_cpuStartThreadSeconds = 0.0;
     bool m_overlapCpuBoundFrames = false;
     double m_shortLeadAdjustmentSeconds = 0.0;
     double m_submitSeconds = 0.0;

@@ -176,6 +176,22 @@ void appendCounterEntries(
     }
 }
 
+// The `metal_overlap_test_lead_mode` config key. An unknown name logs and
+// leaves the predictor choosing, so a mistyped preset arm is visible in the
+// log rather than silently measuring the default.
+IRRender::OverlapLeadOverride overlapLeadOverride(const std::string &name) {
+    if (name == "short") {
+        return IRRender::OverlapLeadOverride::SHORT;
+    }
+    if (name == "long") {
+        return IRRender::OverlapLeadOverride::LONG;
+    }
+    if (!name.empty()) {
+        IRE_LOG_ERROR("metal_overlap_test_lead_mode '{}' is not short, long or empty", name);
+    }
+    return IRRender::OverlapLeadOverride::PREDICTED;
+}
+
 // The `gui_font` / `gui_font_size` config keys: empty keeps the lattice sets,
 // `builtin` names Irreden Mono, anything else is a font file path relative to
 // the run directory. A font that fails to load keeps the lattice sets.
@@ -277,6 +293,12 @@ World::World(
     );
     IRRender::device()->setOverlapCpuBoundFrames(
         m_worldConfig["metal_cpu_bound_overlap"].get_boolean()
+    );
+    IRRender::device()->setOverlapStartWaitSpinOnly(
+        m_worldConfig["metal_overlap_start_spin_only"].get_boolean()
+    );
+    IRRender::device()->setOverlapLeadOverride(
+        overlapLeadOverride(m_worldConfig["metal_overlap_test_lead_mode"].get_string())
     );
     m_renderer.setPresentedPickPreviousCompletedFault(
         m_worldConfig["presented_pick_previous_completed_test_fault"].get_boolean()
@@ -750,6 +772,11 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
                     m_frameMaxUpdateTicksPerFrame = updateTicksThisFrame;
                 }
             }
+            if (const std::uint32_t startFrame = m_autoProfileWindow.beginFrame();
+                startFrame != 0) {
+                enableFrameTiming(true);
+                IRE_LOG_INFO("auto-profile: window starting on render frame {}", startFrame);
+            }
         }
         // Save only after the creation's close guard accepts shutdown.
         if (desktop && !m_handOffLeaseLost && !m_runVerdict.failed()) {
@@ -884,6 +911,7 @@ void World::render() {
     IRPrefab::Static::drain();
     m_videoManager.render();
     m_renderer.presentFrame();
+    m_inputLatency.recordFrameOverlap(IRRender::device()->frameOverlapRecord());
     takeFrameCompletions();
 
     m_timeManager.endEvent<IRTime::RENDER>();
@@ -942,12 +970,7 @@ void World::holdAutoProfileWindow() {
 }
 
 void World::restartAutoProfileWindow() {
-    const std::uint32_t startFrame = m_autoProfileWindow.restart();
-    if (startFrame == 0) {
-        return;
-    }
-    enableFrameTiming(true);
-    IRE_LOG_INFO("auto-profile: window starting on render frame {}", startFrame);
+    m_autoProfileWindow.requestRestart();
 }
 
 void World::takeFrameCompletions() {
@@ -1011,6 +1034,12 @@ void World::buildAndWriteProfileReport() {
     report.deviceCountersSupported_ = IRRender::device()->deviceStats().supported_;
     report.gpuProcessPeakBytes_ = m_gpuProcessPeakBytes;
     appendCounterEntries(kBufferWriteCounters, m_frameBufferWrites, report.deviceCounters_);
+    if (report.deviceCountersSupported_) {
+        report.frameStagedBytes_.reserve(m_frameBufferWrites.size());
+        for (const IRRender::BufferWriteStats &frame : m_frameBufferWrites) {
+            report.frameStagedBytes_.push_back(frame.stagedBytes_);
+        }
+    }
     appendCounterEntries(kRenderPassCounters, m_framePassStats, report.deviceCounters_);
     appendCounterEntries(kDeviceErrorCounters, m_frameDeviceErrors, report.deviceCounters_);
     const IRRender::DeviceErrorStats errors = IRRender::device()->deviceStats().errors_;

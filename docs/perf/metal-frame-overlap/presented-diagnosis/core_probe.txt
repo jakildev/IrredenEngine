@@ -1,0 +1,14 @@
+cpu0 samples=42465 mean_us=194.68
+cpu1 samples=41643 mean_us=155.66
+cpu2 samples=40096 mean_us=143.78
+cpu3 samples=42119 mean_us=175.27
+cpu4 samples=49768 mean_us=48.95
+cpu5 samples=55419 mean_us=48.33
+cpu6 samples=59302 mean_us=49.06
+cpu7 samples=48333 mean_us=48.35
+cpu8 samples=53581 mean_us=48.42
+cpu9 samples=61063 mean_us=48.21
+cpu10 samples=48240 mean_us=48.94
+cpu11 samples=58523 mean_us=48.34
+cpu12 samples=59296 mean_us=48.11
+cpu13 samples=60152 mean_us=48.05
