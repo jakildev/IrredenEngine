@@ -9,6 +9,7 @@
 #include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/profile/scope_timer.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/render/components/component_text_segment.hpp>
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>

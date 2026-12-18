@@ -10,6 +10,7 @@
 #include <irreden/render/vao.hpp>
 #include <irreden/ir_system.hpp>
 
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/render/components/component_post_effects_state.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/framebuffer.hpp>

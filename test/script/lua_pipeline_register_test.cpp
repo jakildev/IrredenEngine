@@ -9,6 +9,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/system/system_manager.hpp>
 #include <irreden/time/time_manager.hpp>

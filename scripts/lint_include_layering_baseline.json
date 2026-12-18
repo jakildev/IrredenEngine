@@ -12,7 +12,6 @@
     "engine/render -> engine/prefabs/irreden/render": 16,
     "engine/render -> engine/prefabs/irreden/update": 1,
     "engine/render -> engine/prefabs/irreden/voxel": 1,
-    "engine/system -> engine/prefabs/irreden/common": 1,
     "engine/video -> engine/prefabs/irreden/render": 4
   },
   "orphans": [

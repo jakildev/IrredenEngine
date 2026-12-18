@@ -10,9 +10,6 @@
 #include <irreden/system/static_exclusion.hpp>
 #include <irreden/system/ir_assert_main_thread.hpp>
 
-// Not used here: system headers across the engine and its creations name
-// `C_Name` through this include.
-#include <irreden/common/components/component_name.hpp>
 #include <irreden/system/components/component_cadence_class.hpp>
 
 #include <array>
