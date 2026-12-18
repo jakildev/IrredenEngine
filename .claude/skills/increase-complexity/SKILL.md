@@ -44,8 +44,9 @@ Priority by visual impact:
 
 1. Motion / animation — `PERIODIC_IDLE`, `PERIODIC_IDLE_POSITION_OFFSET`,
    `AUTO_YAW_ROTATE`, `VELOCITY_3D`, `GRAVITY_3D`, `ANIMATION_COLOR`.
-2. Particles — `PARTICLE_SPAWNER`, `SPAWN_GLOW`,
-   `RENDER_STATELESS_PARTICLES_TO_TRIXEL`.
+2. Particles — `CONTACT_NOTE_BURST` / `PERIODIC_IDLE_NOTE_BURST` (spawn from
+   `C_ParticleBurst`), `SPAWN_GLOW`, `RENDER_STATELESS_PARTICLES_TO_TRIXEL`;
+   GPU particles — `UPDATE_GPU_PARTICLES`, `RENDER_GPU_PARTICLES_TO_TRIXEL`.
 3. Lighting — extra light sources, fog variation.
 4. More entities — scale the count in `initEntities()`.
 5. Interactivity — `HITBOX_MOUSE_TEST`, `SPRING_PLATFORM`.

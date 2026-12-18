@@ -6,7 +6,7 @@ runtime gates. No-ops in release builds.
 ## Macros
 
 ```cpp
-void IRSGlowPulse::tickEntity(C_GlowPulse& glow, C_Color& color) {
+void rebuildVoxelGrid() {
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_RENDER);
 }
 
