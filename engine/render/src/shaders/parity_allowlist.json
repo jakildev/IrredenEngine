@@ -100,7 +100,7 @@
     {
       "stem": "c_voxel_visibility_compact_ceiling",
       "kind": "by-design",
-      "reason": "Generated Metal measured 15-35% slower on the voxelCompact GPU stage in all 24 head cells of the fog-ceiling IRPerfGrid configuration, against a base pair within 3%; the hand-written twin shares the compact body."
+      "reason": "Generated Metal measured 11-35% slower on the voxelCompact GPU stage in all 24 head cells of the fog-ceiling IRPerfGrid configuration, against a base pair within 3%; the hand-written twin shares the compact body."
     },
     {
       "stem": "ir_canvas_image_sample",
