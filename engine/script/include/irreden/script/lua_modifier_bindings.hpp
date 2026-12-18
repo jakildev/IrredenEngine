@@ -83,7 +83,6 @@
 #include <irreden/script/lua_script.hpp>
 
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <string>
 #include <utility>
@@ -147,35 +146,15 @@ inline void bindModifierFramework(LuaScript &script) {
     api["kInvalidFieldId"] = static_cast<lua_Integer>(IRComponents::kInvalidFieldId);
 
     api["registerField"] = [](const std::string &name) {
-        // The registry stores `const char*` without copying and assumes
-        // static-storage lifetime (see modifier_field_registry.hpp). Lua
-        // produces names at runtime, so we own them in a process-lifetime
-        // deque (pointer-stable across emplace_back). Names registered
-        // via `IRComponent.register` go through `luaFieldBindingNames()`
-        // in lua_script.cpp; this deque is the parallel storage for
-        // names registered directly via `IRModifier.registerField` —
-        // both feed the same `IRPrefab::Modifier::registerField`.
-        static std::deque<std::string> names;
-        names.emplace_back(name);
-        return static_cast<lua_Integer>(IRPrefab::Modifier::registerField(names.back().c_str()));
+        return static_cast<lua_Integer>(IRPrefab::Modifier::registerField(name.c_str()));
     };
 
     api["registerFieldVec3"] = [](const std::string &name) {
-        // Shares the same lifetime contract as registerField above.
-        static std::deque<std::string> names;
-        names.emplace_back(name);
-        return static_cast<lua_Integer>(
-            IRPrefab::Modifier::registerFieldVec3(names.back().c_str())
-        );
+        return static_cast<lua_Integer>(IRPrefab::Modifier::registerFieldVec3(name.c_str()));
     };
 
     api["registerFieldQuat"] = [](const std::string &name) {
-        // Shares the same lifetime contract as registerField above.
-        static std::deque<std::string> names;
-        names.emplace_back(name);
-        return static_cast<lua_Integer>(
-            IRPrefab::Modifier::registerFieldQuat(names.back().c_str())
-        );
+        return static_cast<lua_Integer>(IRPrefab::Modifier::registerFieldQuat(name.c_str()));
     };
 
     api["fieldId"] = [](const std::string &name) {

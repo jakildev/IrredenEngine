@@ -115,14 +115,8 @@ Function-local mutable statics awaiting explicit owners ([#5627](https://github.
 - `engine/prefabs/irreden/render/debug_overlay_draws.hpp` (5) —
   `getLines:lines`, `getCircles:circles`, `getTriangles:triangles`,
   `getScreenLines:lines`, `getScreenTriangles:triangles`; debug-frame state.
-- `engine/script/include/irreden/script/lua_modifier_bindings.hpp` (3) —
-  `bindModifierFramework::registerField:names`,
-  `bindModifierFramework::registerFieldVec3:names`,
-  `bindModifierFramework::registerFieldQuat:names`; registry storage.
 - `engine/prefabs/irreden/common/modifier_field_registry.hpp` —
   `globalFieldRegistry:registry`; registry state.
-- `engine/prefabs/irreden/common/modifier.hpp` —
-  `registerResolverPipeline:registered`; registration latch.
 - `engine/prefabs/irreden/render/widgets.hpp` — `imageDecoder:decoder`;
   injectable decoder seam.
 - `creations/demos/lighting/common/lighting_demo_scene.hpp` —

@@ -309,8 +309,8 @@ void registerResolverPipeline();
 }
 ```
 
-`registerField` stores the pointer, not a copy — `name` must have
-static-storage lifetime (use a string literal). `applyToField` and the
+`registerField` copies `name`, so any buffer may be passed; a null name
+returns `kInvalidFieldId`. `applyToField` and the
 resolver pipeline share a single per-field evaluator; T-050 should verify
 equivalence with a property test so the two read paths never silently
 disagree. `C_ResolvedFields` lookup by `FieldBindingId` is linear over

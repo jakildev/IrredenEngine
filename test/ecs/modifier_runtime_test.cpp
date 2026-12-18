@@ -8,6 +8,8 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 
+#include <cstring>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -57,6 +59,24 @@ TEST(ModifierRegistry, InvalidIdReturnsNullName) {
     EXPECT_EQ(registry.fieldName(kInvalidFieldId), nullptr);
     // Out-of-range id is also null (not a registered binding).
     EXPECT_EQ(registry.fieldName(FieldBindingId{42}), nullptr);
+}
+
+TEST(ModifierRegistry, RegisteredNameOutlivesTheCallersBuffer) {
+    FieldRegistry registry;
+    char buffer[] = "scratch.field";
+    const auto id = registry.registerField(buffer);
+    std::strcpy(buffer, "overwritten!!");
+
+    EXPECT_STREQ(registry.fieldName(id), "scratch.field");
+    EXPECT_EQ(registry.findFieldId("scratch.field"), id);
+    EXPECT_EQ(registry.findFieldId(buffer), IRComponents::kInvalidFieldId);
+}
+
+TEST(ModifierRegistry, NullNameIsRejected) {
+    FieldRegistry registry;
+
+    EXPECT_EQ(registry.registerField(nullptr), IRComponents::kInvalidFieldId);
+    EXPECT_EQ(registry.fieldCount(), 0u);
 }
 
 TEST(ModifierRegistry, GlobalSingletonIsStable) {
@@ -674,5 +694,26 @@ TEST(ModifierUpsertInPlaceScalar, RepeatedCallStaysSizeOne) {
     EXPECT_FLOAT_EQ(mods.modifiers_[0].param_, 99.0f);
     EXPECT_EQ(mods.modifiers_[0].ticksRemaining_, -1);
 }
+
+// ---- Resolver pipeline registration ------------------------------------------
+
+TEST(ModifierResolverPipeline, RegistersAgainInASecondWorld) {
+    for (int world = 0; world < 2; ++world) {
+        IREntity::EntityManager entityManager;
+        IRSystem::SystemManager systemManager;
+        IRPrefab::Modifier::registerResolverPipeline();
+        EXPECT_NE(IRSystem::findSystem(IRSystem::MODIFIER_DECAY), IRSystem::kNullSystemId);
+    }
+}
+
+#ifndef IR_RELEASE
+TEST(ModifierResolverPipeline, SecondCallInOneWorldAsserts) {
+    IREntity::EntityManager entityManager;
+    IRSystem::SystemManager systemManager;
+    IRPrefab::Modifier::registerResolverPipeline();
+
+    EXPECT_THROW(IRPrefab::Modifier::registerResolverPipeline(), std::runtime_error);
+}
+#endif
 
 } // namespace

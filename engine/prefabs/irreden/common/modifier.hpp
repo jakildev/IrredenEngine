@@ -37,9 +37,9 @@
 
 namespace IRPrefab::Modifier {
 
-// Field registry — call at init from feature owners. `name` must have
-// static-storage lifetime (use a string literal); the registry stores
-// the pointer, not a copy. Registration is single-threaded.
+// Field registry — call at init from feature owners. The registry copies
+// `name`; a null name returns kInvalidFieldId. Registration is
+// single-threaded.
 inline IRComponents::FieldBindingId registerField(const char *name) {
     return detail::globalFieldRegistry().registerField(name);
 }
@@ -610,13 +610,11 @@ struct ResolverPipelineSystems {
 };
 
 inline ResolverPipelineSystems registerResolverPipeline() {
-    static bool registered = false;
     IR_ASSERT(
-        !registered,
+        IRSystem::findSystem(IRSystem::MODIFIER_DECAY) == IRSystem::kNullSystemId,
         "registerResolverPipeline called more than once — duplicate decay/resolve systems would "
         "double-apply per tick"
     );
-    registered = true;
     // Name the singleton globals entity so tooling that scans named
     // entities (and `globalsEntity()` below) can find it by lookup
     // rather than by re-resolving the singleton.

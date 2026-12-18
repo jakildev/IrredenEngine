@@ -43,7 +43,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <deque>
 #include <optional>
 #include <string>
 #include <vector>
@@ -65,19 +64,6 @@ luaPrintArgumentText(const sol::protected_function &tostring, const sol::object 
         return "<tostring failed>";
     }
     return text.get<std::string>();
-}
-
-// Stable storage for field-binding names registered from Lua. The
-// modifier framework's FieldRegistry stores `const char*` and assumes
-// static-storage lifetime for those pointers (see
-// engine/prefabs/irreden/common/modifier_field_registry.hpp). Lua scripts
-// produce names at runtime, so we own them here in a deque (pointer-
-// stable across pushes) for the lifetime of the process. Registered
-// names are intentionally never freed — modifier ids are issued once
-// and consumers may keep them across world restarts.
-std::deque<std::string> &luaFieldBindingNames() {
-    static std::deque<std::string> names;
-    return names;
 }
 
 // Modifier-targetable field types — only these auto-register a
@@ -579,10 +565,8 @@ void LuaScript::bindLuaDrivenEcs() {
                 fieldIds.push_back(IRComponents::kInvalidFieldId);
                 continue;
             }
-            auto &names = luaFieldBindingNames();
-            names.emplace_back(componentName + "." + f.name_);
             const auto id = IRPrefab::Modifier::detail::globalFieldRegistry().registerField(
-                names.back().c_str()
+                (componentName + "." + f.name_).c_str()
             );
             fieldIds.push_back(id);
         }
