@@ -1,4 +1,5 @@
 #include <irreden/ir_command.hpp>
+#include <irreden/ir_profile.hpp>
 
 namespace IRCommand {
 
