@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Ratchet tracked creation C++ source toward a 1,000-line file cap."""
+"""Ratchet tracked creation C++ source toward a 1,000-line file cap and a flat
+per-creation count of IRArgs argument declarations."""
 
 import argparse
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +17,9 @@ BASELINE = Path(__file__).resolve().with_name("lint_creation_size_baseline.json"
 FILE_CAP = 1_000
 WARN_BAND = 10
 SOURCE_SUFFIXES = {".cpp", ".hpp"}
+FLAG_DECLARATION = re.compile(
+    r'\.(?:flag|integer|number|string|optionalInt|numbers|enumValue)\(\s*"(--[^"]*)"'
+)
 
 
 def singular(kind):
@@ -49,36 +54,55 @@ def source_paths(paths):
     )
 
 
-def counts_from_blobs(files, blobs):
-    files_out = {rel: count_lines(blobs[oid]) for rel, oid in files.items()}
+def flag_names(data):
+    return FLAG_DECLARATION.findall(data.decode(errors="replace"))
+
+
+def measure(sources):
+    """Fold (rel, bytes) pairs into per-file lines and per-creation totals."""
+    files = {}
     directories = {}
-    for rel, lines in files_out.items():
+    flags = {}
+    for rel, data in sources:
+        lines = count_lines(data)
+        files[rel] = lines
         root = creation_root(rel)
         directories[root] = directories.get(root, 0) + lines
-    return {"files": files_out, "directories": directories}
+        flags.setdefault(root, []).extend(flag_names(data))
+    return {
+        "files": files,
+        "directories": directories,
+        "flags": {root: len(names) for root, names in flags.items() if names},
+        "flag_names": {root: sorted(names) for root, names in flags.items() if names},
+    }
+
+
+def counts_from_blobs(files, blobs):
+    return measure((rel, blobs[oid]) for rel, oid in files.items())
 
 
 def scan_tree(repo=None):
     repo = REPO if repo is None else repo
-    files = {}
-    directories = {}
+    sources = []
     for rel in source_paths(tracked_files(repo)):
         path = repo / rel
         if not path.is_file() or path.is_symlink():
             continue
-        lines = count_lines(path.read_bytes())
-        files[rel] = lines
-        root = creation_root(rel)
-        directories[root] = directories.get(root, 0) + lines
-    return {"files": files, "directories": directories}
+        sources.append((rel, path.read_bytes()))
+    return measure(sources)
 
 
 def load_baseline(path=None):
     path = BASELINE if path is None else path
     if not path.is_file():
-        return {"files": {}, "directories": {}}
+        return {"files": {}, "directories": {}, "flags": {}}
     data = json.loads(path.read_text())
-    return {kind: data.get(kind, {}) for kind in ("files", "directories")}
+    return {kind: data.get(kind, {}) for kind in ("files", "directories", "flags")}
+
+
+def baseline_has_flags(path=None):
+    path = BASELINE if path is None else path
+    return path.is_file() and "flags" in json.loads(path.read_text())
 
 
 def budgets(counts, baseline):
@@ -94,13 +118,34 @@ def budgets(counts, baseline):
     return {"files": file_budgets, "directories": directory_budgets}
 
 
-def baseline_errors(baseline):
+def baseline_errors(baseline, counts=None):
     errors = []
     for rel in baseline["files"]:
         root = creation_root(rel)
         if root not in baseline["directories"]:
             errors.append(f"baseline file {rel} has no directory total for {root}")
+    if counts is not None:
+        for root in baseline.get("flags", {}):
+            if root not in counts["directories"]:
+                errors.append(
+                    f"baseline flags entry {root} names a creation with no tracked source"
+                )
     return errors
+
+
+def flag_overruns(counts, baseline):
+    """Creations whose argument declarations exceed the baselined count."""
+    budgets_by_root = baseline.get("flags", {})
+    return [
+        (root, count, budgets_by_root.get(root, 0))
+        for root, count in sorted(counts.get("flags", {}).items())
+        if count > budgets_by_root.get(root, 0)
+    ]
+
+
+def print_flag_totals(counts):
+    for root, count in sorted(counts.get("flags", {}).items()):
+        print(f"flags: {root}: {count} argument declaration(s)")
 
 
 def scan_ref(repo, ref):
@@ -117,7 +162,7 @@ def scan_ref(repo, ref):
         repo, ref, BASELINE.relative_to(REPO).as_posix()
     )
     baseline = (
-        {"files": {}, "directories": {}}
+        {"files": {}, "directories": {}, "flags": {}}
         if text is None
         else json.loads(text)
     )
@@ -131,6 +176,12 @@ def write_baseline(counts, prior, path=None):
         rel: lines for rel, lines in counts["files"].items() if lines > FILE_CAP
     }
     raised = []
+    flag_totals = dict(sorted(counts.get("flags", {}).items()))
+    if baseline_has_flags(path):
+        for root, count in flag_totals.items():
+            prior_count = prior.get("flags", {}).get(root, 0)
+            if count > prior_count:
+                raised.append(("flags", root, prior_count, count))
     for rel, lines in oversized.items():
         prior_budget = prior["files"].get(rel, FILE_CAP)
         if baseline_exists and lines > prior_budget:
@@ -149,14 +200,19 @@ def write_baseline(counts, prior, path=None):
         return 1
     path.write_text(
         json.dumps(
-            {"files": dict(sorted(oversized.items())), "directories": directory_totals},
+            {
+                "files": dict(sorted(oversized.items())),
+                "directories": directory_totals,
+                "flags": flag_totals,
+            },
             indent=2,
         )
         + "\n"
     )
     print(
         f"baseline updated: {len(oversized)} oversized file(s), "
-        f"{len(directory_totals)} guarded creation directorie(s)"
+        f"{len(directory_totals)} guarded creation directorie(s), "
+        f"{len(flag_totals)} creation(s) with argument declarations"
     )
     return 0
 
@@ -183,6 +239,12 @@ def report_flat(counts, current_budgets, baseline):
                 )
                 if annotation == "error":
                     blocking.append((kind, name))
+    for root, count, budget in flag_overruns(counts, baseline):
+        print(
+            f"::error file={root}::creation {root}: {count} argument "
+            f"declaration(s), budget {budget} (+{count - budget})"
+        )
+        blocking.append(("flags", root))
     if blocking:
         print(
             "creation size ratchet failed; trim the source or hand-edit the "
@@ -213,6 +275,12 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
                 raised = True
                 print(f"::notice file={BASELINE.relative_to(REPO)}::baseline raised: "
                       f"{singular(kind)} {name}: {prior} -> {value}")
+    for name, value in sorted(baseline.get("flags", {}).items()):
+        prior = base_baseline.get("flags", {}).get(name)
+        if prior is not None and value > prior:
+            raised = True
+            print(f"::notice file={BASELINE.relative_to(REPO)}::baseline raised: "
+                  f"creation {name}: {prior} -> {value}")
 
     introduced = []
     inherited = []
@@ -246,6 +314,22 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
         )
         if annotation == "error":
             blocking.append((kind, name))
+    flag_blocking = []
+    base_flags = base_counts.get("flags", {})
+    base_names = base_counts.get("flag_names", {})
+    for root, count in sorted(counts.get("flags", {}).items()):
+        before = base_flags.get(root, 0)
+        if count > before:
+            added = list(counts.get("flag_names", {}).get(root, []))
+            for old in base_names.get(root, []):
+                if old in added:
+                    added.remove(old)
+            print(
+                f"::error file={root}::creation {root}: {count} argument "
+                f"declaration(s), {before} at {ref} (+{count - before}); "
+                f"new: {', '.join(added) or 'none named'}"
+            )
+            flag_blocking.append(root)
     for heading, entries in (("introduced", introduced), ("inherited", inherited)):
         if entries:
             print(f"{heading}:")
@@ -254,10 +338,10 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
                     f"{singular(kind)} {name}: {counts[kind][name]} lines, "
                     f"budget {current_budgets[kind][name]}"
                 )
-    if not introduced and not inherited:
+    if not introduced and not inherited and not flag_blocking:
         suffix = "; baseline raise(s) printed above" if raised else ""
         print(f"ok against {ref}: no creation source exceeds its budget{suffix}")
-    return 1 if blocking else 0
+    return 1 if blocking or flag_blocking else 0
 
 
 def main(argv=None):
@@ -271,11 +355,12 @@ def main(argv=None):
     baseline = load_baseline()
     if args.update_baseline:
         return write_baseline(counts, baseline)
-    errors = baseline_errors(baseline)
+    errors = baseline_errors(baseline, counts)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
+    print_flag_totals(counts)
     current_budgets = budgets(counts, baseline)
     if args.against:
         return report_against(args.against, counts, current_budgets, baseline)

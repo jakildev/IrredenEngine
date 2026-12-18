@@ -46,10 +46,31 @@ class CreationSizeTest(unittest.TestCase):
         path.write_text("x\n" * lines)
         self.paths.append(rel)
 
-    def seed(self, files=None, directories=None):
-        self.baseline.write_text(
-            json.dumps({"files": files or {}, "directories": directories or {}})
-        )
+    def add_text(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if rel not in self.paths:
+            self.paths.append(rel)
+
+    def seed(self, files=None, directories=None, flags=None):
+        data = {"files": files or {}, "directories": directories or {}}
+        if flags is not None:
+            data["flags"] = flags
+        self.baseline.write_text(json.dumps(data))
+
+    def against(self, base_counts):
+        counts = lint.scan_tree()
+        baseline = lint.load_baseline()
+        current = lint.budgets(counts, baseline)
+        base_baseline = {"files": {}, "directories": {}, "flags": base_counts.get("flags", {})}
+        output = io.StringIO()
+        with patch.object(
+            lint, "scan_ref", return_value=(base_counts, current, base_baseline)
+        ):
+            with redirect_stdout(output):
+                result = lint.report_against("base", counts, current, baseline)
+        return result, output.getvalue()
 
     def run_main(self, *args):
         output = io.StringIO()
@@ -169,7 +190,10 @@ class CreationSizeTest(unittest.TestCase):
         (self.root / rel).write_text("x\n" * 999)
         result, _, _ = self.run_main("--update-baseline")
         self.assertEqual(result, 0)
-        self.assertEqual(json.loads(self.baseline.read_text()), {"files": {}, "directories": {}})
+        self.assertEqual(
+            json.loads(self.baseline.read_text()),
+            {"files": {}, "directories": {}, "flags": {}},
+        )
 
     def test_update_refuses_new_oversized_file_after_baseline_exists(self):
         self.add("creations/demos/new/main.cpp", 1001)
@@ -206,6 +230,182 @@ class CreationSizeTest(unittest.TestCase):
                 )
             self.assertIn("baseline raised: file", output.getvalue())
             self.assertIn("baseline raised: directory", output.getvalue())
+
+
+    ROOT = "creations/demos/args"
+    DECLARE = '    args.flag("--{0}", "doc");\n'
+
+    def declare(self, *names):
+        return "".join(self.DECLARE.format(name) for name in names)
+
+    def test_new_declaration_in_baselined_creation_fails(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("old", "new"))
+        self.seed(flags={self.ROOT: 1})
+        result, output, errors = self.run_main()
+        self.assertEqual(result, 1)
+        self.assertIn(f"creation {self.ROOT}: 2 argument declaration(s), budget 1", output)
+        self.assertIn("ratchet failed", errors)
+
+        result, output = self.against(
+            {
+                "files": {},
+                "directories": {},
+                "flags": {self.ROOT: 1},
+                "flag_names": {self.ROOT: ["--old"]},
+            }
+        )
+        self.assertEqual(result, 1)
+        self.assertIn(self.ROOT, output)
+        self.assertIn("new: --new", output)
+        self.assertNotIn("--old", output)
+
+    def test_unbaselined_creation_has_zero_flag_budget(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("first"))
+        self.seed(flags={})
+        result, output, _ = self.run_main()
+        self.assertEqual(result, 1)
+        self.assertIn("budget 0", output)
+
+    def test_multi_line_and_every_declaration_form_count(self):
+        text = (
+            '    args.string(\n        "--x", "doc");\n'
+            '    args.flag("--a", "doc").integer("--b", 1).number("--c", 1.0);\n'
+            '    args.optionalInt("--d", "doc").numbers("--e", 2).enumValue("--f", {});\n'
+            '    args.string("not-a-flag", "doc");\n'
+        )
+        self.add_text(f"{self.ROOT}/main.cpp", text)
+        self.seed(flags={self.ROOT: 7})
+        counts = lint.scan_tree()
+        self.assertEqual(counts["flags"], {self.ROOT: 7})
+        self.assertEqual(
+            counts["flag_names"][self.ROOT],
+            ["--a", "--b", "--c", "--d", "--e", "--f", "--x"],
+        )
+        result, _, _ = self.run_main()
+        self.assertEqual(result, 0)
+
+    def test_blob_counting_matches_tree_counting(self):
+        rel = f"{self.ROOT}/main.cpp"
+        text = self.declare("a", "b")
+        counts = lint.counts_from_blobs({rel: "oid"}, {"oid": text.encode()})
+        self.assertEqual(counts["flags"], {self.ROOT: 2})
+        self.assertEqual(counts["flag_names"], {self.ROOT: ["--a", "--b"]})
+
+    def test_stale_flags_entry_fails(self):
+        self.add(f"{self.ROOT}/main.cpp", 5)
+        self.seed(flags={self.ROOT: 1, "creations/demos/gone": 3})
+        result, _, errors = self.run_main()
+        self.assertEqual(result, 1)
+        self.assertIn("creations/demos/gone", errors)
+        self.assertIn("no tracked source", errors)
+
+    def test_declaration_moved_to_sibling_keeps_count(self):
+        main = f"{self.ROOT}/main.cpp"
+        self.add_text(main, self.declare("a", "b"))
+        self.seed(flags={self.ROOT: 2})
+        before = lint.scan_tree()["flags"]
+        self.add_text(main, self.declare("a"))
+        self.add_text(f"{self.ROOT}/args.hpp", self.declare("b"))
+        self.assertEqual(lint.scan_tree()["flags"], before)
+        result, _, _ = self.run_main()
+        self.assertEqual(result, 0)
+        result, output = self.against(
+            {
+                "files": {},
+                "directories": {},
+                "flags": before,
+                "flag_names": {self.ROOT: ["--a", "--b"]},
+            }
+        )
+        self.assertEqual(result, 0)
+        self.assertIn("ok against base", output)
+
+    def test_update_refuses_flag_raise_and_lowers(self):
+        main = f"{self.ROOT}/main.cpp"
+        self.add_text(main, self.declare("a", "b"))
+        self.seed(flags={self.ROOT: 1})
+        result, _, errors = self.run_main("--update-baseline")
+        self.assertEqual(result, 1)
+        self.assertIn(f"refused to raise flags baseline: {self.ROOT}: 1 -> 2", errors)
+        self.assertEqual(json.loads(self.baseline.read_text())["flags"], {self.ROOT: 1})
+
+        self.seed(flags={self.ROOT: 5})
+        result, _, _ = self.run_main("--update-baseline")
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(self.baseline.read_text())["flags"], {self.ROOT: 2})
+
+        self.add_text(main, "int main() {}\n")
+        result, _, _ = self.run_main("--update-baseline")
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(self.baseline.read_text())["flags"], {})
+
+    def test_update_seeds_a_baseline_without_flags_key(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("a"))
+        self.seed()
+        result, _, _ = self.run_main("--update-baseline")
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(self.baseline.read_text())["flags"], {self.ROOT: 1})
+
+    def test_update_carries_flags_when_only_lines_change(self):
+        rel = "creations/demos/large/main.cpp"
+        root = "creations/demos/large"
+        self.add_text(rel, "x\n" * 1100 + self.declare("a"))
+        self.seed({rel: 1200}, {root: 1200}, {root: 1})
+        result, _, _ = self.run_main("--update-baseline")
+        self.assertEqual(result, 0)
+        data = json.loads(self.baseline.read_text())
+        self.assertEqual(data["flags"], {root: 1})
+        self.assertEqual(data["files"], {rel: 1101})
+
+    def test_against_prints_flag_baseline_raise(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("a", "b"))
+        self.seed(flags={self.ROOT: 2})
+        before = lint.scan_tree()
+        result, output = self.against(
+            {"files": {}, "directories": {}, "flags": before["flags"],
+             "flag_names": before["flag_names"]}
+        )
+        self.assertEqual(result, 0)
+        self.assertNotIn("baseline raised: creation", output)
+
+        counts = lint.scan_tree()
+        baseline = lint.load_baseline()
+        current = lint.budgets(counts, baseline)
+        output = io.StringIO()
+        with patch.object(
+            lint,
+            "scan_ref",
+            return_value=(
+                counts,
+                current,
+                {"files": {}, "directories": {}, "flags": {self.ROOT: 1}},
+            ),
+        ):
+            with redirect_stdout(output):
+                self.assertEqual(lint.report_against("base", counts, current, baseline), 0)
+        self.assertIn(f"baseline raised: creation {self.ROOT}: 1 -> 2", output.getvalue())
+
+    def test_against_ref_without_flags_key_is_not_an_error(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("a"))
+        self.seed(flags={self.ROOT: 1})
+        counts = lint.scan_tree()
+        baseline = lint.load_baseline()
+        current = lint.budgets(counts, baseline)
+        output = io.StringIO()
+        with patch.object(
+            lint,
+            "scan_ref",
+            return_value=(counts, current, {"files": {}, "directories": {}}),
+        ):
+            with redirect_stdout(output):
+                self.assertEqual(lint.report_against("base", counts, current, baseline), 0)
+
+    def test_totals_are_printed(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("a", "b", "c"))
+        self.seed(flags={self.ROOT: 3})
+        result, output, _ = self.run_main()
+        self.assertEqual(result, 0)
+        self.assertIn(f"flags: {self.ROOT}: 3 argument declaration(s)", output)
 
 
 class ProductionTreeTest(unittest.TestCase):

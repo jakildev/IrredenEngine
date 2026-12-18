@@ -24,5 +24,24 @@
     "creations/editors/font_maker": 3864,
     "creations/editors/voxel_editor": 34838,
     "creations/launcher": 1458
+  },
+  "flags": {
+    "creations/demos/canvas_stress": 116,
+    "creations/demos/collision_overlap_demo": 6,
+    "creations/demos/detached_probe": 2,
+    "creations/demos/fog_demo": 38,
+    "creations/demos/gpu_particles": 2,
+    "creations/demos/ir_voxel_yaw": 3,
+    "creations/demos/lighting": 9,
+    "creations/demos/lua_perf_grid": 3,
+    "creations/demos/lua_widgets": 2,
+    "creations/demos/perf_grid": 40,
+    "creations/demos/run_verdict": 1,
+    "creations/demos/shape_debug": 75,
+    "creations/demos/stateless_particles": 1,
+    "creations/demos/ui_widgets": 2,
+    "creations/editors/font_maker": 3,
+    "creations/editors/voxel_editor": 15,
+    "creations/launcher": 4
   }
 }
