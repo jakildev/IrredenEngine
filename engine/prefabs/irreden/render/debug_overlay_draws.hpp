@@ -48,16 +48,13 @@ struct DebugVertex {
 // lookup here registers a component type or creates an entity.
 inline IRComponents::C_DebugDrawQueue *queueOrNull() {
     IREntity::EntityManager &manager = IREntity::getEntityManager();
-    const IREntity::ComponentId type =
-        manager.findComponentType<IRComponents::C_DebugDrawQueue>();
+    const IREntity::ComponentId type = manager.findComponentType<IRComponents::C_DebugDrawQueue>();
     if (type == IREntity::kNullComponent)
         return nullptr;
     const IREntity::EntityId entity = manager.getSingletonByComponentIdOrNull(type);
     if (entity == IREntity::kNullEntity)
         return nullptr;
-    return IREntity::getComponentOptional<IRComponents::C_DebugDrawQueue>(entity).value_or(
-        nullptr
-    );
+    return IREntity::getComponentOptional<IRComponents::C_DebugDrawQueue>(entity).value_or(nullptr);
 }
 
 // The world's queue, created on first use: call it on the main thread outside

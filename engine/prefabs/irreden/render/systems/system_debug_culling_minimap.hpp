@@ -103,7 +103,11 @@ isoToMinimapScreen(vec2 isoPosition, vec2 viewCenterIso, float scale, vec2 minim
 
 inline void drawViewportOutline(
     C_DebugDrawQueue &queue,
-    IsoBounds2D isoViewport, vec2 viewCenterIso, float scale, vec2 minimapCenter, vec4 borderColor
+    IsoBounds2D isoViewport,
+    vec2 viewCenterIso,
+    float scale,
+    vec2 minimapCenter,
+    vec4 borderColor
 ) {
     vec2 mappedMin = isoToMinimapScreen(isoViewport.min_, viewCenterIso, scale, minimapCenter);
     vec2 mappedMax = isoToMinimapScreen(isoViewport.max_, viewCenterIso, scale, minimapCenter);
