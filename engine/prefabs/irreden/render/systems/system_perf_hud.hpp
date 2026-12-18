@@ -208,6 +208,7 @@ template <> struct System<PERF_HUD> {
         // also what puts the row in the archetype this system iterates.
         IRPrefab::PerfHud::ensureStateSingleton();
         IRPrefab::Widget::ensureThemeSingleton();
+        IRPrefab::Text::screenQueue();
         return registerSystem<
             PERF_HUD,
             IRComponents::C_PerfHudState,

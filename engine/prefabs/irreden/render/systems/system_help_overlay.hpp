@@ -178,6 +178,7 @@ template <> struct System<HELP_OVERLAY> {
         // archetype this system iterates, so the tick fires from frame 1.
         IRPrefab::HelpOverlay::ensureStateSingleton();
         IRPrefab::Widget::ensureThemeSingleton();
+        IRPrefab::Text::screenQueue();
         return registerSystem<
             HELP_OVERLAY,
             IRComponents::C_HelpOverlayState,
