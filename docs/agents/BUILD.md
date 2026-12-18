@@ -355,40 +355,14 @@ and launches with the correct working directory.
 
 ### Persistent macOS Dock app
 
-From the engine checkout you want the app to follow:
-
+Install from the engine checkout the app should follow, then keep it in the Dock:
 ```bash
 engine/tools/bin/ir-launcher --install-app
 open "$HOME/Applications/Irreden.app"
 ```
-
-Keep that app in the Dock. Its path and bundle identifier
-(`dev.jakil.irreden.launcher`) stay stable across launcher and engine updates.
-Each Dock launch best-effort fetches and fast-forwards a clean checkout on
-`origin`'s default branch, then rebuilds the installed launcher when the source
-revision changed. Local edits, untracked files, other branches, detached HEAD
-and divergent history are never changed. An offline launch uses the current
-source and selected installation; a failed launcher build reopens the previous
-installation and exposes `build-launcher/update.log`.
-
-Recover after fixing a checkout or build problem by reopening the same Dock
-app, or refresh only the launcher from Terminal:
-
-```bash
-engine/tools/bin/ir-launcher --update
-```
-
-Remove the managed Dock app with:
-
-```bash
-engine/tools/bin/ir-launcher --uninstall-app
-```
-
-Uninstall retains the checkout and `build-launcher/`, including logs and
-`build-launcher/installed/*/save_files/launcher.irkv`. Remove
-`build-launcher/` separately only when you intentionally want to discard all
-retained launcher state. Install and uninstall refuse to touch a foreign app
-already using `$HOME/Applications/Irreden.app`.
+The stable path is `$HOME/Applications/Irreden.app` and the identifier is `dev.jakil.irreden.launcher`. Dock launches fast-forward only a clean default-branch checkout, preserve all local work and fall back offline or after a failed build (`build-launcher/update.log`).
+Reopen after recovery, use `engine/tools/bin/ir-launcher --update` to refresh only the launcher, or `--uninstall-app` to remove only the managed app. Uninstall retains the checkout and `build-launcher/` (logs and settings included); remove that directory separately to discard state.
+Install and uninstall refuse a foreign app at the stable path.
 
 ## Packaging a distributable bundle
 

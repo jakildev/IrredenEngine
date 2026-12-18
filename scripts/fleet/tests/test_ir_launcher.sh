@@ -340,6 +340,13 @@ bundle_text_hash() {
     cksum "$app/Contents/MacOS/Irreden" "$app/Contents/Info.plist" \
         "$app/Contents/Resources/irreden-launcher-owner"
 }
+snapshot_git_state() {
+    printf 'branch %s\n' "$(git -C "$R" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '(detached)')"
+    printf 'head %s\n' "$(git -C "$R" rev-parse HEAD)"
+    printf 'index %s\n' "$(git -C "$R" write-tree)"
+    git -C "$R" status --porcelain=v1 --untracked-files=all
+    git -C "$R" for-each-ref --format='ref %(refname) %(objectname)' refs/heads
+}
 setup_remote() {
     echo 'build-launcher/' > "$R/.gitignore"
     git -C "$R" config user.name fixture
@@ -718,25 +725,37 @@ setup_remote
 launch --install-app
 set_codes 0
 launch_app
-BASE_HEAD=$(git -C "$R" rev-parse HEAD)
 BASE_CURRENT=$(current)
 advance_remote "dirty remote"
 echo local > "$R/untracked-local"
+STATE_BEFORE=$(snapshot_git_state)
 set_codes 0
 launch_app
-assert_eq "$(git -C "$R" rev-parse HEAD)" "$BASE_HEAD" "untracked work prevents source advance"
+assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
+    "untracked work preserves the branch, HEAD, index, worktree and local refs"
 assert_eq "$(current)" "$BASE_CURRENT" "untracked work keeps the installed launcher"
 rm "$R/untracked-local"
-git -C "$R" checkout -qb topic
+echo local >> "$R/CMakePresets.json"
+STATE_BEFORE=$(snapshot_git_state)
 set_codes 0
 launch_app
-assert_eq "$(git -C "$R" branch --show-current)" "topic" "another branch is never checked out"
-assert_eq "$(git -C "$R" rev-parse HEAD)" "$BASE_HEAD" "another branch is not advanced"
+assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
+    "tracked modifications preserve the branch, HEAD, index, worktree and local refs"
+assert_eq "$(current)" "$BASE_CURRENT" "tracked modifications keep the installed launcher"
+git -C "$R" restore CMakePresets.json
+git -C "$R" checkout -qb topic
+STATE_BEFORE=$(snapshot_git_state)
+set_codes 0
+launch_app
+assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
+    "another branch preserves the branch, HEAD, index, worktree and local refs"
 git -C "$R" checkout -q master
 git -C "$R" checkout -q --detach
+STATE_BEFORE=$(snapshot_git_state)
 set_codes 0
 launch_app
-assert_eq "$(git -C "$R" rev-parse HEAD)" "$BASE_HEAD" "detached HEAD is not advanced"
+assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
+    "detached HEAD preserves the branch, HEAD, index, worktree and local refs"
 git -C "$R" checkout -q master
 set_codes 0
 launch_app
@@ -747,10 +766,11 @@ echo local-divergence > "$R/local-only"
 git -C "$R" add local-only
 git -C "$R" commit -qm "local divergence"
 advance_remote "remote divergence"
-DIVERGED_HEAD=$(git -C "$R" rev-parse HEAD)
+STATE_BEFORE=$(snapshot_git_state)
 set_codes 0
 launch_app
-assert_eq "$(git -C "$R" rev-parse HEAD)" "$DIVERGED_HEAD" "non-fast-forward history is preserved"
+assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
+    "non-fast-forward history preserves the branch, HEAD, index, worktree and local refs"
 assert_eq "$(current)" "$UPDATED" "divergence keeps the previously installed launcher"
 
 new_fixture app-fallback
