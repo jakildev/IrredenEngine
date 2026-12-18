@@ -449,17 +449,6 @@ class SystemManager {
     /// The profile-report row name of class `cls`'s dispatches: the system's
     /// name for class 0, `Name[c]` for class c.
     std::string getTimingRowName(SystemId id, CadenceClassId cls) const;
-    /// Flattened, declaration-order view of every pipeline's systems —
-    /// preserved for callers that iterate pipelines for timing /
-    /// telemetry (perf overlay, profile report) and don't care about
-    /// the group partition. Groups are inlined in declaration order:
-    /// `[[a,b], [c]]` reads as `[a, b, c]`. Built lazily from
-    /// `m_systemPipelineGroups` on first read after a registration.
-    const std::unordered_map<IRTime::Events, std::list<SystemId>> &getPipelines() const {
-        refreshFlattenedPipelines();
-        return m_flattenedPipelines;
-    }
-
     /// Read the group partition for `event` directly (one
     /// vector per parallel group, in declaration order). Empty if
     /// no pipeline was registered for `event`.
@@ -632,14 +621,6 @@ class SystemManager {
     /// its own one-element group so existing call sites are
     /// unchanged.
     std::unordered_map<IRTime::Events, std::vector<std::vector<SystemId>>> m_systemPipelineGroups;
-
-    /// Lazy mirror for `getPipelines()`'s flattened view. Rebuilt by
-    /// `refreshFlattenedPipelines` after any group registration; the
-    /// flag tracks whether the mirror is current.
-    mutable std::unordered_map<IRTime::Events, std::list<SystemId>> m_flattenedPipelines;
-    mutable bool m_flattenedPipelinesDirty{true};
-
-    void refreshFlattenedPipelines() const;
 
     /// Shared impl for `insertIntoPipelineBefore` / `insertIntoPipelineAfter`.
     /// `after == false` inserts the new singleton group at the anchor's
