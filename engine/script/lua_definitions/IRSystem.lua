@@ -371,9 +371,6 @@ IRSystem.SystemName.SPRITE_TO_SCREEN = nil
 IRSystem.SystemName.SYNC_VIEWPORT_SUBJECTS = nil
 
 ---@type integer
-IRSystem.SystemName.TEXTURE_SCROLL = nil
-
----@type integer
 IRSystem.SystemName.TEXT_TO_TRIXEL = nil
 
 ---@type integer
@@ -408,9 +405,6 @@ IRSystem.SystemName.VELOCITY_DRAG = nil
 
 ---@type integer
 IRSystem.SystemName.VIEWPORT_TO_FRAMEBUFFER = nil
-
----@type integer
-IRSystem.SystemName.VOXEL_PICKING = nil
 
 ---@type integer
 IRSystem.SystemName.VOXEL_SQUASH_STRETCH = nil

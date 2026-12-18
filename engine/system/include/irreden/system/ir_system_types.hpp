@@ -204,7 +204,6 @@ enum SystemEvent {
     X(SCREEN_TEXT_TO_FRAMEBUFFER)                                                                  \
     X(DEBUG_OVERLAY)                                                                               \
     X(RENDERING_VELOCITY_2D_ISO)                                                                   \
-    X(TEXTURE_SCROLL)                                                                              \
     /* Per-frame skeletal joint skin-matrix upload. */                                             \
     /* Writes each C_Skeleton joint's skinMatrix into the binding-18 */                            \
     /* EntityTransformBuffer (a contiguous block per skeleton, from the shared */                  \
@@ -245,7 +244,6 @@ enum SystemEvent {
     X(CAMERA_KEY_DRAG_ROTATE)                                                                      \
     X(CAMERA_SCROLL_ZOOM)                                                                          \
     X(AUTO_YAW_ROTATE)                                                                             \
-    X(VOXEL_PICKING)                                                                               \
     X(DEBUG_CULLING_MINIMAP)                                                                       \
     X(PERF_STATS_OVERLAY)                                                                          \
     /* Player-facing frame-rate HUD: FPS, window-minimum FPS, frame time, */                       \

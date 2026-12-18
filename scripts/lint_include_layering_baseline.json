@@ -8,7 +8,7 @@
     "engine/command -> engine/prefabs/irreden/voxel": 2,
     "engine/render -> engine/prefabs/irreden/common": 4,
     "engine/render -> engine/prefabs/irreden/input": 1,
-    "engine/render -> engine/prefabs/irreden/render": 16,
+    "engine/render -> engine/prefabs/irreden/render": 15,
     "engine/render -> engine/prefabs/irreden/update": 1,
     "engine/render -> engine/prefabs/irreden/voxel": 1,
     "engine/video -> engine/prefabs/irreden/render": 4
@@ -16,8 +16,6 @@
   "orphans": [
     "engine/prefabs/irreden/audio/entities/entity_midi_device.hpp",
     "engine/prefabs/irreden/demo/entities/entity_example.hpp",
-    "engine/prefabs/irreden/render/systems/system_texture_scroll.hpp",
-    "engine/prefabs/irreden/render/systems/system_voxel_picking.hpp",
     "engine/prefabs/irreden/update/systems/system_action_animation.hpp",
     "engine/prefabs/irreden/update/systems/system_anim_motion_color_shift.hpp",
     "engine/prefabs/irreden/update/systems/system_animation_color.hpp",

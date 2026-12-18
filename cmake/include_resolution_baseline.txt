@@ -1,3 +1,2 @@
 # One <repo-relative file>:<irreden/include/path> per unresolved include.
 creations/demos/default/main.cpp:irreden/render/systems/system_gui_elements.hpp
-engine/prefabs/irreden/render/systems/system_texture_scroll.hpp:irreden/ir_ecs.hpp

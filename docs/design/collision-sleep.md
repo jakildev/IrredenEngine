@@ -246,7 +246,8 @@ PY
 
 Output: **23 declared-writer registrations: 18 engine, 5 demo**.
 `ACCELERATION_3D` is the positive control. The following is the full engine
-set the new matching rule excludes, grouped by its declared writes:
+set the new matching rule excludes at that base, grouped by its declared writes
+(`VOXEL_PICKING` has since been deleted, so the current set is one smaller):
 
 | Declared writes | Systems |
 |---|---|
@@ -431,7 +432,7 @@ workers, and assert identical final state and wake order.
 | Same sleep suite, hit cases | A swept mover wakes a sleeper with and without listeners, including when the target is flagged response body. Motion into an exact face wakes; stationary, tangential and separating face contact, a cell-only false positive and a mask-rejected pair do not. Multiple workers hitting it produce one wake. Two face-adjacent response bodies that finish their qualifying runs at least five updates apart both sleep and still carry the tag after 120 more updates. Waking one does not adjacency-wake the other. |
 | Same sleep suite, departure cases | Destroy, thaw, resettle, move, re-layer and unload a touching support; sleeping ids wake in the same update. Test two supports, a non-primary solid support, cross-chunk links and recycled slots. Unrelated removal and departure of a merely face-touching response body leave them asleep. |
 | Same sleep suite, API/order cases | C++ wake, Lua wake, typed overwrite, generic removal, parent change and global-input change all clear membership and the old entry. A wake while sleep is pending cancels the restricted attach. A same-flush ineligibility change makes `canApply` reject it and leaves the body in awake mover membership. Before-motion support loss integrates that update; an after-build hit patches the next consumer despite a current stamp. First-seen displacement is zero. Repeat with no registered build system. |
-| Same sleep suite, quiet case | After sleeping, 120 gravity/acceleration updates leave velocity exactly zero and translation bit-identical. The 18 engine registration exclusions and the gizmo raw paths cannot write a sleeper. A const reader still sees it. |
+| Same sleep suite, quiet case | After sleeping, 120 gravity/acceleration updates leave velocity exactly zero and translation bit-identical. The engine registration exclusions and the gizmo raw paths cannot write a sleeper. A const reader still sees it. |
 | Unit tests: `ctest --test-dir build -R 'Static|SleepPolicy' --output-on-failure` | Exercise typed, dynamic and query lanes, `AlsoWrites`, late filter changes, explicit excludes, and Lua EVAL/CODEGEN. A newly declared synthetic velocity writer is excluded without its own sleep annotation. Static-only behavior is unchanged; deriving-plus-pose-input registration still asserts. Ordinary deriving systems still consume a sleeping body's final corrected pose. |
 | Unit tests: `ctest --test-dir build -R Save --output-on-failure` | `SaveTrait.InventoryIsComplete` includes the opt-out. Round-trip a sleeper: pose/settings survive, sleep/tag/links/count do not, and first index displacement is zero. Restricted typed/dynamic/forged-snapshot attaches cannot manufacture sleep. |
 | Unit tests: `ctest --test-dir build -R 'CollisionResponse|CollisionContactTrace|CollisionSwept|LuaCollision|RhythmicLaunchRest' --output-on-failure` | Existing cases pass unedited. Pending response contacts survive promotion for their intended next update; sleeping targets remain hittable, and sleep does not fabricate enter/exit callbacks. |

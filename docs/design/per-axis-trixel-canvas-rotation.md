@@ -251,8 +251,8 @@ that same placement through the composite. The placement covers the store
 frame, the view rotation and visible triplet, the effective camera and pivot
 translation, the zoom and raster phase, the subdivision scale and the
 framebuffer extent. So camera controls finish before
-`VOXEL_TO_TRIXEL_STAGE_1`, and before `VOXEL_PICKING` when it is registered,
-and none of that state changes between the voxel stage and the composite.
+`VOXEL_TO_TRIXEL_STAGE_1`, and none of that state changes between the voxel
+stage and the composite.
 Under that contract the two derivations are equal and the image is the one
 the full lane draws, on every frame. A cycler at the pipeline's tail that
 changes the pose after presentation prepares the next frame and is within the

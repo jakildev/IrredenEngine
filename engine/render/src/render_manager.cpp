@@ -139,26 +139,6 @@ RenderManager::RenderManager(
     IREntity::setComponent(m_mainCanvas, C_Persistent{});
     IREntity::setComponent(m_backgroundCanvas, C_Persistent{});
     IREntity::setComponent(m_guiCanvas, C_Persistent{});
-    // IRECS::setComponent(
-    //     m_backgroundCanvas,
-    //     C_TextureScrollPosition{
-    //         vec2(0.0f)
-    //     }
-    // );
-    // IRECS::setComponent(
-    //     m_backgroundCanvas,
-    //     C_TextureScrollVelocity{}
-    // );
-    // IRECS::setComponent(
-    //     m_backgroundCanvas,
-    //     C_TriangleCanvasBackground{
-    //         BackgroundTypes::kGradientRandom,
-    //         colorPalette,
-    //         ivec2(IRConstants::kScreenTrixelMaxCanvasSize) /
-    //             ivec2(2)
-    //     }
-    // );
-    // m_canvasMap["background"] = m_backgroundCanvas;
     m_canvasMap["background"] = m_backgroundCanvas;
     m_canvasMap["main"] = m_mainCanvas;
     m_canvasMap["gui"] = m_guiCanvas;

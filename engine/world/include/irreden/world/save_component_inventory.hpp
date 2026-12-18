@@ -112,7 +112,6 @@
 #include <irreden/render/components/component_stateless_particle_emitters.hpp>
 #include <irreden/render/components/component_text_segment.hpp>
 #include <irreden/render/components/component_text_style.hpp>
-#include <irreden/render/components/component_texture_scroll.hpp>
 #include <irreden/render/components/component_triangle_canvas_background.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_triangles_only_set.hpp>
@@ -120,7 +119,6 @@
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_viewport_camera.hpp>
 #include <irreden/render/components/component_viewport_subject.hpp>
-#include <irreden/render/components/component_voxel_selection.hpp>
 #include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_widget_action.hpp>
@@ -378,8 +376,6 @@ IR_SAVE_OPT_IN(IRComponents::C_AnimMotionColorShift, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ProceduralAnimation, 1)
 IR_SAVE_OPT_IN(IRComponents::C_VoxelSquashStretch, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpriteAnimation, 1)
-IR_SAVE_OPT_IN(IRComponents::C_TextureScrollPosition, 1)
-IR_SAVE_OPT_IN(IRComponents::C_TextureScrollVelocity, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ParticleBurst, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpawnGlow, 1)
 IR_SAVE_OPT_IN(IRComponents::C_TriggerGlow, 1)
@@ -511,8 +507,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_WindowSizedGui)
 // setters write are owned (and saved, or not) by whatever they mutate.
 IR_SAVE_OPT_OUT(IRComponents::C_SettingsRegistry)
 IR_SAVE_OPT_IN(IRComponents::C_Splitter, 1)
-IR_SAVE_OPT_IN(IRComponents::C_VoxelSelection, 1)
-IR_SAVE_OPT_IN(IRComponents::C_VoxelSelectionHighlight, 1)
 // Version 2 appends viewClearance_; version 1 reads back through
 // SaveMigration<C_GizmoHandle> with a clearance of 0.
 IR_SAVE_OPT_IN(IRComponents::C_GizmoHandle, 2)
@@ -647,8 +641,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_LerpEntity,
     IRComponents::C_VoxelSquashStretch,
     IRComponents::C_SpriteAnimation,
-    IRComponents::C_TextureScrollPosition,
-    IRComponents::C_TextureScrollVelocity,
     IRComponents::C_ParticleBurst,
     IRComponents::C_SpawnGlow,
     IRComponents::C_TriggerGlow,
@@ -718,8 +710,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_WindowSizedGui,
     IRComponents::C_SettingsRegistry,
     IRComponents::C_Splitter,
-    IRComponents::C_VoxelSelection,
-    IRComponents::C_VoxelSelectionHighlight,
     IRComponents::C_GizmoHandle,
     IRComponents::C_ControllableUnit,
     IRComponents::C_Selected,

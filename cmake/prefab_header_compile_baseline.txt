@@ -2,7 +2,6 @@
 engine/prefabs/irreden/render/components/component_triangles_only_set.hpp
 engine/prefabs/irreden/render/lua_sprite_namespace.hpp
 engine/prefabs/irreden/render/systems/system_fog_subject_exempt_canvas.hpp
-engine/prefabs/irreden/render/systems/system_texture_scroll.hpp
 engine/prefabs/irreden/render/systems/system_update_voxel_positions_gpu.hpp
 engine/prefabs/irreden/render/trixel_glitch_math.hpp
 engine/prefabs/irreden/update/components/component_magnitude.hpp
