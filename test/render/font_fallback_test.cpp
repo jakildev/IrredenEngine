@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,15 @@ const std::filesystem::path kBitmapFontRoot = IR_TEST_FONT_DATA_DIR;
 class FontFallback : public testing::Test {
   protected:
     void SetUp() override {
-        m_manifest = std::filesystem::temp_directory_path() / "irreden-font-fallback-test.irfont";
+        // ctest runs each case in its own process, in parallel, and the temp directory is shared
+        // across worktrees — a fixed path would let sibling cases overwrite or delete each other's
+        // manifests.
+        m_directory = std::filesystem::temp_directory_path() /
+                      (std::string("irreden-font-fallback-") +
+                       testing::UnitTest::GetInstance()->current_test_info()->name() + "-" +
+                       std::to_string(std::random_device{}()));
+        std::filesystem::create_directories(m_directory);
+        m_manifest = m_directory / "manifest.irfont";
         std::ofstream stream(m_manifest);
         stream << "{\n"
                << "  \"version\": 1,\n"
@@ -34,13 +43,12 @@ class FontFallback : public testing::Test {
 
     void TearDown() override {
         std::error_code error;
-        std::filesystem::remove(m_manifest, error);
-        std::filesystem::remove(m_cycleFallback, error);
+        std::filesystem::remove_all(m_directory, error);
     }
 
     IREntity::EntityManager m_entities;
+    std::filesystem::path m_directory;
     std::filesystem::path m_manifest;
-    std::filesystem::path m_cycleFallback;
     std::string m_error;
     IRRender::FontId m_font = IRRender::kInvalidFontId;
 };
@@ -113,7 +121,7 @@ TEST_F(FontFallback, MissingEverywhereIsBox) {
 }
 
 TEST_F(FontFallback, RejectsFallbackCycle) {
-    m_cycleFallback = m_manifest.parent_path() / "irreden-font-fallback-cycle.irfont";
+    const std::filesystem::path cycleFallback = m_directory / "cycle.irfont";
     {
         std::ofstream stream(m_manifest);
         stream << "{\n"
@@ -121,11 +129,11 @@ TEST_F(FontFallback, RejectsFallbackCycle) {
                << "  \"family\": \"Cycle first\",\n"
                << "  \"outline\": \"" << (kOutlineFontRoot / "ProggyClean.ttf").generic_string()
                << "\",\n"
-               << "  \"fallback\": [\"" << m_cycleFallback.filename().string() << "\"]\n"
+               << "  \"fallback\": [\"" << cycleFallback.filename().string() << "\"]\n"
                << "}\n";
     }
     {
-        std::ofstream stream(m_cycleFallback);
+        std::ofstream stream(cycleFallback);
         stream << "{\n"
                << "  \"version\": 1,\n"
                << "  \"family\": \"Cycle second\",\n"
