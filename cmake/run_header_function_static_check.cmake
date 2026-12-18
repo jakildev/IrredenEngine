@@ -34,11 +34,7 @@ set(function_static_baseline
     "engine/prefabs/irreden/render/debug_overlay_draws.hpp:getTriangles:triangles" # frame state without an owner
     "engine/prefabs/irreden/render/debug_overlay_draws.hpp:getScreenLines:lines" # frame state without an owner
     "engine/prefabs/irreden/render/debug_overlay_draws.hpp:getScreenTriangles:triangles" # frame state without an owner
-    "engine/script/include/irreden/script/lua_modifier_bindings.hpp:bindModifierFramework::registerField:names" # registry state without an owner
-    "engine/script/include/irreden/script/lua_modifier_bindings.hpp:bindModifierFramework::registerFieldVec3:names" # registry state without an owner
-    "engine/script/include/irreden/script/lua_modifier_bindings.hpp:bindModifierFramework::registerFieldQuat:names" # registry state without an owner
     "engine/prefabs/irreden/common/modifier_field_registry.hpp:globalFieldRegistry:registry" # registry state without an owner
-    "engine/prefabs/irreden/common/modifier.hpp:registerResolverPipeline:registered" # registration latch without an owner
     "engine/prefabs/irreden/render/widgets.hpp:imageDecoder:decoder" # injectable process-global test seam
     "creations/demos/lighting/common/lighting_demo_scene.hpp:sceneState:state" # world state without an owner
 )
