@@ -27,7 +27,7 @@ struct usertype_container<std::vector<IRComponents::Modifier>>
         container_detail::usertype_container_default<std::vector<IRComponents::Modifier>>;
 
     static void arm() {
-        IRPrefab::Modifier::detail::globalFieldRegistry().armDecay();
+        IRPrefab::Modifier::detail::armDecay();
     }
 
   public:
@@ -139,7 +139,7 @@ template <> inline void bindLuaType<IRComponents::C_Modifiers>(LuaScript &luaScr
         [](C_Modifiers &c) -> std::vector<Modifier> & { return c.modifiers_; },
         [](C_Modifiers &c, std::vector<Modifier> modifiers) {
             c.modifiers_ = std::move(modifiers);
-            IRPrefab::Modifier::detail::globalFieldRegistry().armDecay();
+            IRPrefab::Modifier::detail::armDecay();
         }
     );
 }

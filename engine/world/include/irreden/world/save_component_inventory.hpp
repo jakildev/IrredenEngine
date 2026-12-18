@@ -29,6 +29,7 @@
 #include <irreden/common/components/component_cycle.hpp>
 #include <irreden/common/components/component_local_transform.hpp>
 #include <irreden/common/components/component_locked.hpp>
+#include <irreden/common/components/component_modifier_fields.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/components/component_name.hpp>
 #include <irreden/common/components/component_persistent.hpp>
@@ -271,6 +272,9 @@ IR_SAVE_OPT_OUT(IRComponents::C_MidiOut)
 // Class D — engine/ECS-internal plumbing (archetype walk excludes these entities)
 IR_SAVE_OPT_OUT(IRComponents::C_NoGlobalModifiers)
 IR_SAVE_OPT_OUT(IRComponents::C_GlobalModifiers)
+// C_ModifierFields: the world's field ids are re-registered by the code that
+// uses them at init, and no modifier record is saved to name them.
+IR_SAVE_OPT_OUT(IRComponents::C_ModifierFields)
 // Static residents (docs/design/static-residents.md). C_Settled records that
 // derived state is current, and a load restores CPU data only, so a static
 // entity loads settling and is promoted by the ordinary rule. The settings
@@ -593,6 +597,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_MidiOut,
     IRComponents::C_NoGlobalModifiers,
     IRComponents::C_GlobalModifiers,
+    IRComponents::C_ModifierFields,
     IRComponents::C_LambdaModifiers,
     IRComponents::C_Modifiers,
     IRComponents::C_EntityEventHandlers,

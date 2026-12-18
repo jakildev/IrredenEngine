@@ -5,6 +5,7 @@
 #include <irreden/common/modifier_compose.hpp>
 #include <irreden/common/modifier_field_registry.hpp>
 #include <irreden/common/systems/system_modifier_resolve_lambda.hpp>
+#include <irreden/common/transform_modifier_fields.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 
@@ -17,6 +18,7 @@ namespace {
 using IRComponents::C_Modifiers;
 using IRComponents::C_ResolvedFields;
 using IRComponents::FieldBindingId;
+using IRComponents::FieldValueType;
 using IRComponents::kInvalidFieldId;
 using IRComponents::Modifier;
 using IRComponents::ResolvedField;
@@ -79,12 +81,6 @@ TEST(ModifierRegistry, NullNameIsRejected) {
     EXPECT_EQ(registry.fieldCount(), 0u);
 }
 
-TEST(ModifierRegistry, GlobalSingletonIsStable) {
-    auto &r1 = globalFieldRegistry();
-    auto &r2 = globalFieldRegistry();
-    EXPECT_EQ(&r1, &r2);
-}
-
 TEST(ModifierRegistry, RegisterDedupReturnsSameId) {
     FieldRegistry registry;
     auto id1 = registry.registerField("foo");
@@ -109,17 +105,41 @@ TEST(ModifierRegistry, RegisterVec3DedupReturnsSameId) {
     EXPECT_NE(id1, IRComponents::kInvalidFieldId);
 }
 
-TEST(ModifierRegistry, GlobalRegistryIdStableAcrossReinit) {
-    // Simulates two World constructions: the static globalFieldRegistry()
-    // persists across EntityManager teardown/reconstruct, so re-registering
-    // the same name must return the same FieldBindingId rather than
-    // appending a fresh entry.
-    auto id1 =
-        globalFieldRegistry().registerField("test.dedup_across_world_restarts");
-    auto id2 =
-        globalFieldRegistry().registerField("test.dedup_across_world_restarts");
-    EXPECT_EQ(id1, id2);
-    EXPECT_NE(id1, IRComponents::kInvalidFieldId);
+// Each world owns its registry: a name registered in one world is absent
+// from the next, and the transform fields hold the same ids in both.
+TEST(ModifierRegistry, EachWorldRegistersItsOwnFields) {
+    const auto expectTransformFields = []() {
+        const auto translation = IRPrefab::TransformModifier::translationField();
+        const auto scale = IRPrefab::TransformModifier::scaleField();
+        EXPECT_STREQ(IRPrefab::Modifier::fieldName(translation), "TRANSFORM_TRANSLATION");
+        EXPECT_STREQ(IRPrefab::Modifier::fieldName(scale), "TRANSFORM_SCALE");
+        EXPECT_EQ(IRPrefab::Modifier::fieldType(translation), FieldValueType::VEC3);
+        EXPECT_EQ(IRPrefab::Modifier::fieldType(scale), FieldValueType::VEC3);
+    };
+    constexpr const char *kFirstWorldOnly = "test.first_world_only";
+    FieldBindingId firstTranslation = kInvalidFieldId;
+    FieldBindingId firstScale = kInvalidFieldId;
+    {
+        IREntity::EntityManager entityManager;
+        IRSystem::SystemManager systemManager;
+        IRPrefab::Modifier::registerResolverPipeline();
+        firstTranslation = IRPrefab::TransformModifier::translationField();
+        firstScale = IRPrefab::TransformModifier::scaleField();
+        const auto id = IRPrefab::Modifier::registerField(kFirstWorldOnly);
+        EXPECT_NE(id, kInvalidFieldId);
+        EXPECT_EQ(globalFieldRegistry().findFieldId(kFirstWorldOnly), id);
+        EXPECT_EQ(&globalFieldRegistry(), &globalFieldRegistry());
+        expectTransformFields();
+    }
+    {
+        IREntity::EntityManager entityManager;
+        IRSystem::SystemManager systemManager;
+        IRPrefab::Modifier::registerResolverPipeline();
+        EXPECT_EQ(globalFieldRegistry().findFieldId(kFirstWorldOnly), kInvalidFieldId);
+        EXPECT_EQ(IRPrefab::TransformModifier::translationField(), firstTranslation);
+        EXPECT_EQ(IRPrefab::TransformModifier::scaleField(), firstScale);
+        expectTransformFields();
+    }
 }
 
 // ---- Compose: structured transforms ---------------------------------------
