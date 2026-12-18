@@ -593,7 +593,6 @@ void SystemManager::registerPipelineGroups(
         }
     }
     m_systemPipelineGroups[event] = std::move(groups);
-    m_flattenedPipelinesDirty = true;
     abandonRound();
     // Seed each listed system's cadence phase from the current event
     // tick (+ its offset), so a mid-run re-registration measures elapsed
@@ -617,7 +616,6 @@ void SystemManager::appendToPipeline(IRTime::Events event, SystemId system) {
         getSystemName(system)
     );
     groups.push_back({system});
-    m_flattenedPipelinesDirty = true;
     abandonRound();
     stampCadenceJoin(event, system); // seed phase from the join tick.
 }
@@ -672,26 +670,8 @@ void SystemManager::insertSingletonGroupRelativeTo(
     );
     const std::size_t pos = after ? anchorGroup + 1 : anchorGroup;
     groups.insert(groups.begin() + static_cast<std::ptrdiff_t>(pos), std::vector<SystemId>{system});
-    m_flattenedPipelinesDirty = true;
     abandonRound();
     stampCadenceJoin(event, system); // seed phase from the join tick.
-}
-
-void SystemManager::refreshFlattenedPipelines() const {
-    if (!m_flattenedPipelinesDirty) {
-        return;
-    }
-    m_flattenedPipelines.clear();
-    for (const auto &[event, groups] : m_systemPipelineGroups) {
-        std::list<SystemId> flat;
-        for (const auto &group : groups) {
-            for (SystemId id : group) {
-                flat.push_back(id);
-            }
-        }
-        m_flattenedPipelines.emplace(event, std::move(flat));
-    }
-    m_flattenedPipelinesDirty = false;
 }
 
 void SystemManager::validateAllPipelineGroups() const {
