@@ -8,8 +8,8 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/components/component_sprite.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>

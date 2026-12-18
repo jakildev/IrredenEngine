@@ -2,7 +2,7 @@
 #define IR_VOXEL_EDITOR_ENTITY_SCENE_H
 
 #include <irreden/asset/voxel_set_format.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/common/rotation_mode.hpp>

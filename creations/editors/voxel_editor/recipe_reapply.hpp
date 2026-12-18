@@ -3,7 +3,7 @@
 
 #include "module_session_view.hpp"
 
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 
 #include <map>
 #include <optional>

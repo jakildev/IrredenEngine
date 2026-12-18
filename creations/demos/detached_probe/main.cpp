@@ -63,13 +63,13 @@
 #include <irreden/ir_constants.hpp>
 
 // COMPONENTS
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/face_occupancy.hpp>
 

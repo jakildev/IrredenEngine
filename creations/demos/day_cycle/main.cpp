@@ -43,8 +43,8 @@
 
 // Scene components.
 #include <irreden/common/command_suite_capture.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 // Scene systems.

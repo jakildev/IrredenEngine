@@ -20,7 +20,7 @@
 
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/asset/rig_format.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/dense_bridge.hpp>
 #include <irreden/ir_math.hpp>
 

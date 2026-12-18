@@ -7,7 +7,7 @@
 #include <irreden/ir_video.hpp>
 
 // Components
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>

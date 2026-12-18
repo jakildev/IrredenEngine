@@ -26,7 +26,7 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/components/component_lod_tier_override.hpp>
