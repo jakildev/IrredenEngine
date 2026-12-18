@@ -10,10 +10,10 @@
     "creations/editors/font_maker/systems/system_font_maker.hpp": 1005,
     "creations/editors/voxel_editor/entity_scene.hpp": 1225,
     "creations/editors/voxel_editor/lua_session_bindings.hpp": 1123,
-    "creations/editors/voxel_editor/main.cpp": 12949,
+    "creations/editors/voxel_editor/main.cpp": 13036,
     "creations/editors/voxel_editor/session_builder.hpp": 3008,
     "creations/editors/voxel_editor/sessions.hpp": 4032,
-    "creations/launcher/main_lua.cpp": 1268
+    "creations/launcher/main_lua.cpp": 1386
   },
   "directories": {
     "creations/demos/canvas_stress": 4467,
@@ -22,7 +22,7 @@
     "creations/demos/perf_grid": 2219,
     "creations/demos/shape_debug": 11899,
     "creations/editors/font_maker": 3864,
-    "creations/editors/voxel_editor": 34501,
-    "creations/launcher": 1268
+    "creations/editors/voxel_editor": 34602,
+    "creations/launcher": 1386
   }
 }
