@@ -87,6 +87,10 @@ class CreationSizeTest(unittest.TestCase):
         root = "creations/demos/large"
         self.add(rel, 1210)
         self.seed({rel: 1200}, {root: 1200})
+        result, output, _ = self.run_main()
+        self.assertEqual(result, 0)
+        self.assertIn("::warning", output)
+
         counts = lint.scan_tree()
         current = lint.budgets(counts, lint.load_baseline())
         with patch.object(
@@ -107,6 +111,10 @@ class CreationSizeTest(unittest.TestCase):
             self.assertIn("::warning", output.getvalue())
 
         (self.root / rel).write_text("x\n" * 1211)
+        result, output, _ = self.run_main()
+        self.assertEqual(result, 1)
+        self.assertIn("::error", output)
+
         counts = lint.scan_tree()
         current = lint.budgets(counts, lint.load_baseline())
         with patch.object(

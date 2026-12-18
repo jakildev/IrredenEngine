@@ -161,16 +161,29 @@ def write_baseline(counts, prior, path=None):
     return 0
 
 
-def report_flat(counts, current_budgets):
-    offenders = []
+def is_warnable(kind, name, baseline):
+    return kind == "directories" or name in baseline["files"]
+
+
+def report_flat(counts, current_budgets, baseline):
+    blocking = []
     for kind in ("files", "directories"):
         for name, budget in current_budgets[kind].items():
             actual = counts[kind][name]
             if actual > budget:
-                offenders.append((kind, name, actual, budget))
-    for kind, name, actual, budget in offenders:
-        print(f"{singular(kind)} {name}: {actual} lines, budget {budget}")
-    if offenders:
+                excess = actual - budget
+                annotation = (
+                    "warning"
+                    if is_warnable(kind, name, baseline) and excess <= WARN_BAND
+                    else "error"
+                )
+                print(
+                    f"::{annotation} file={name}::{singular(kind)} {name}: "
+                    f"{actual} lines, budget {budget} (+{excess})"
+                )
+                if annotation == "error":
+                    blocking.append((kind, name))
+    if blocking:
         print(
             "creation size ratchet failed; trim the source or hand-edit the "
             "baseline for reviewer-visible approval",
@@ -222,13 +235,16 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
         actual = counts[kind][name]
         budget = current_budgets[kind][name]
         excess = actual - budget
-        warnable = kind == "directories" or name in baseline["files"]
-        annotation = "warning" if warnable and excess <= WARN_BAND else "error"
+        annotation = (
+            "warning"
+            if is_warnable(kind, name, baseline) and excess <= WARN_BAND
+            else "error"
+        )
         print(
             f"::{annotation} file={name}::{singular(kind)} {name}: {actual} lines, "
             f"budget {budget} (+{excess})"
         )
-        if not warnable or excess > WARN_BAND:
+        if annotation == "error":
             blocking.append((kind, name))
     for heading, entries in (("introduced", introduced), ("inherited", inherited)):
         if entries:
@@ -263,7 +279,7 @@ def main(argv=None):
     current_budgets = budgets(counts, baseline)
     if args.against:
         return report_against(args.against, counts, current_budgets, baseline)
-    return report_flat(counts, current_budgets)
+    return report_flat(counts, current_budgets, baseline)
 
 
 if __name__ == "__main__":
