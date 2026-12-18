@@ -13,6 +13,7 @@
 #include <irreden/render/cull_viewport_state.hpp>
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/per_axis_surface_lighting.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/shape_sample_probe.hpp>
 #include <irreden/math/sdf.hpp>
 
@@ -5632,14 +5633,9 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
 } // namespace
 
 void initSystems() {
-    std::list<IRSystem::SystemId> updatePipeline{
-        IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-        IRSystem::createSystem<IRSystem::GATE_VOXEL_SETS_BY_LOD>(),
-        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-        IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-        IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-        IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>()
-    };
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
+        {.with_ = {IRPrefab::Pipeline::stage<IRSystem::GATE_VOXEL_SETS_BY_LOD>()}}
+    );
     if (g_state.scene_ == Scene::LOD_ZOOM_PROFILE) {
         // The fixture's DETACHED and DETACHED_REVOXELIZE pairs draw through
         // their own canvases.
