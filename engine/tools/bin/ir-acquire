@@ -218,7 +218,7 @@ case "$verb" in
         # A leased session's benchmark parks its lease while it queues, guarded
         # or not: another call's window must not read the waiting session as
         # busy. An unguarded call has no record to end the parker, so it
-        # follows the call until cleanup kills it.
+        # follows the call until cleanup kills it or this process dies.
         if [[ "$quiet_record" != "disabled" && -z "${IR_QUIET_TEST_NO_QUEUE_PARK:-}" \
               && -n "${IR_QUIET_OWNER:-}" && -d "$IR_LOCK_ROOT/quiet/leases/$IR_QUIET_OWNER" ]]; then
             measurement_root="${IR_QUIET_MEASURE_ROOT:-$$}"
@@ -227,7 +227,8 @@ case "$verb" in
                 quiet_parker_token="$quiet_record"
             else
                 quiet_parker_token="unguarded-$$"
-                park_args+=(--follow-call)
+                park_args+=(--follow-call --launcher-pid "$$"
+                            --launcher-owner-token "$(ir_self_owner_token)")
             fi
             ir_quiet_park "$IR_QUIET_OWNER" --measurement-root "$measurement_root" \
                 --measurement-root-token "$(ir_owner_token_for_pid "$measurement_root")" \

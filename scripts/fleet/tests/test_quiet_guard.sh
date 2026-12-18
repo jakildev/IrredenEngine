@@ -313,6 +313,60 @@ assert_eq "$(cat "$dir/unflagged.rc" 2>/dev/null)" "0" "the early unguarded run 
 assert_eq "$(head -1 "$dir/unflagged.report" 2>/dev/null)" "UNGUARDED" "the early unguarded run reports UNGUARDED"
 "$IR_ACQUIRE" --quiet-lease L drop
 
+echo "[3d] the unguarded parker ends with its launcher and its lease"
+# parker_rows <tag> — the parker rows under lease <tag>, one path per line.
+parker_rows() {
+    find "$IR_LOCK_ROOT/quiet/leases/$1/parkers" -name '*.json' 2>/dev/null
+}
+# leased_unflagged <label> — an unflagged benchmark from lease L's session that
+# runs until killed; prints the acquire's pid and its follow parker's pid.
+leased_unflagged() {
+    local label="$1" row="" acquire
+    rm -f "$TMP_ROOT/$label.pid" "$TMP_ROOT/$label.started"
+    IR_QUIET_OWNER=L "$IR_ACQUIRE" benchmark -- \
+        sh -c "echo \$\$ > '$TMP_ROOT/$label.pid'; touch '$TMP_ROOT/$label.started'; while :; do sleep .05; done" \
+        >/dev/null 2>&1 &
+    acquire=$!
+    BG_PIDS+=("$acquire")
+    wait_for_file "$TMP_ROOT/$label.started"
+    for _attempt in $(seq 1 250); do
+        row=$(parker_rows L | head -1)
+        [[ -n "$row" ]] && break
+        sleep 0.02
+    done
+    echo "$acquire $(basename "${row:-0.json}" .json)"
+}
+# wait_gone <pid> — polls up to 5 s for <pid> to exit; 0 when it did.
+wait_gone() {
+    for _attempt in $(seq 1 250); do
+        kill -0 "$1" 2>/dev/null || return 0
+        sleep 0.02
+    done
+    return 1
+}
+
+busy_lease L
+read -r ACQ_PID PARKER_PID <<< "$(leased_unflagged follow-kill)"
+assert_eq "$([[ "$PARKER_PID" -gt 0 ]] && kill -0 "$PARKER_PID" 2>/dev/null && echo live)" "live" \
+    "SIGKILL: the leased unguarded run starts a follow parker"
+kill -KILL "$ACQ_PID" "$(cat "$TMP_ROOT/follow-kill.pid")" 2>/dev/null
+wait "$ACQ_PID" 2>/dev/null
+wait_gone "$PARKER_PID"
+assert_eq "$?" "0" "SIGKILL: the follow parker exits once its launcher is gone"
+assert_eq "$(parker_rows L | wc -l | tr -d ' ')" "0" "SIGKILL: the follow parker's row is gone"
+"$IR_ACQUIRE" --quiet-lease L drop
+
+busy_lease L
+read -r ACQ_PID PARKER_PID <<< "$(leased_unflagged follow-drop)"
+"$IR_ACQUIRE" --quiet-lease L drop
+wait_gone "$PARKER_PID"
+assert_eq "$?" "0" "lease drop: the follow parker exits"
+sleep 0.5
+assert_eq "$([[ -e "$IR_LOCK_ROOT/quiet/leases/L" ]] && echo present || echo absent)" "absent" \
+    "lease drop: the follow parker does not recreate the lease"
+kill "$ACQ_PID" "$(cat "$TMP_ROOT/follow-drop.pid")" 2>/dev/null
+wait "$ACQ_PID" 2>/dev/null
+
 echo "[4] the flag does not outlive its call"
 "$IR_ACQUIRE" --quiet-guard benchmark -- true >/dev/null 2>&1
 assert_eq "$?" "0" "a flagged run with no leases exits 0"

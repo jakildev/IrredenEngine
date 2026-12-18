@@ -356,6 +356,51 @@ def windows_process_start(pid: int) -> int | None:
     return times[0] if times else None
 
 
+def process_start(pid: int, owner_token: str = "") -> int | None:
+    """An opaque start stamp, comparable only with another from this host; None if unreadable."""
+    system = platform.system()
+    if system == "Linux":
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            return int(stat[stat.rfind(")") + 2 :].split()[19])
+        except (OSError, ValueError, IndexError):
+            return None
+    if system == "Darwin":
+        info = ProcBsdInfo()
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        size = libproc.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+        if size != ctypes.sizeof(info):
+            return None
+        return int(info.start_tvsec) * 1_000_000 + int(info.start_tvusec)
+    if os.name == "nt":
+        return windows_process_start(windows_native_pid(pid, owner_token))
+    return None
+
+
+def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | None:
+    """The launcher pinned to its start stamp; None when it is already gone.
+
+    The launcher started before this process, so a pid stamped later is a
+    recycled one.
+    """
+    if not pid_alive(pid, owner_token):
+        return None
+    stamp = process_start(pid, owner_token)
+    own = process_start(os.getpid())
+    if stamp is not None and own is not None and stamp > own:
+        return None
+    return pid, owner_token, stamp
+
+
+def launcher_alive(launcher: tuple[int, str, int | None] | None) -> bool:
+    if launcher is None:
+        return False
+    pid, owner_token, stamp = launcher
+    if not pid_alive(pid, owner_token):
+        return False
+    return stamp is None or process_start(pid, owner_token) == stamp
+
+
 def descendants(root: int, children: dict[int, list[int]]) -> set[int]:
     result = {root}
     pending = [root]
@@ -593,8 +638,11 @@ def write_parker(path: Path, state: dict) -> None:
 
     The row is advisory to the holder's barrier, and coverage only accepts a
     row whose covered_through reaches the release, so a lagging row can cost a
-    measurement but never certify one. Exiting would fail the queued run.
+    measurement but never certify one. Exiting would fail the queued run. A
+    dropped lease is never recreated by a row write.
     """
+    if not (path.parent.parent / "lease.json").exists():
+        return
     try:
         atomic_json(path, state)
     except OSError as error:
@@ -625,6 +673,14 @@ def cmd_park(args: argparse.Namespace) -> int:
     measurement_root = resolve_measurement_root(measurement_root, runtime_roots)
     parker_path = path / "parkers" / f"{os.getpid()}.json"
     follow_call = getattr(args, "follow_call", False)
+    launcher = None
+    if follow_call:
+        if args.launcher_pid <= 0:
+            print("ir-acquire: park --follow-call needs --launcher-pid", file=sys.stderr)
+            return 2
+        launcher = pin_launcher(args.launcher_pid, args.launcher_owner_token)
+        if launcher is None:
+            return 0
     state = {
         "pid": os.getpid(),
         "owner_token": str(os.getpid()) if os.name == "nt" else "",
@@ -641,6 +697,11 @@ def cmd_park(args: argparse.Namespace) -> int:
         while True:
             if args.deadline and time.time() >= args.deadline:
                 return PARK_DEADLINE
+            if not (path / "lease.json").exists():
+                return 0
+            # A SIGKILLed launcher never runs the cleanup that kills this parker.
+            if follow_call and not launcher_alive(launcher):
+                return 0
             payload = status_payload(args.tag)
             if follow_call and payload["state"] in {"off", "expired", "disabled"}:
                 if state["state"] != "busy":
@@ -910,7 +971,10 @@ def parser() -> argparse.ArgumentParser:
     park.add_argument("--runtime-root", default="")
     park.add_argument("--launcher-token", default="")
     park.add_argument("--follow-call", action="store_true",
-                      help="outlive a closed window; the launcher kills it when its call ends")
+                      help="outlive a closed window until the launcher's call ends or it dies")
+    park.add_argument("--launcher-pid", type=int, default=0,
+                      help="with --follow-call: the process whose death ends the parker")
+    park.add_argument("--launcher-owner-token", default="")
     park.add_argument("--deadline", type=float, default=0.0,
                       help="epoch seconds; exit 3 if the window is still open then")
     park.set_defaults(func=cmd_park)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Windows coverage for the quiet-window process model.
 
-The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row
-and reaped-child cases run on every host; the classes gated on native Windows
-drive real MSYS processes.
+The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
+reaped-child and launcher-pin cases run on every host; the classes gated on
+native Windows drive real MSYS processes.
 """
 
 import argparse
@@ -436,6 +436,37 @@ class ReapedChildTest(unittest.TestCase):
 
     def test_reaped_child_is_not_subtracted_on_windows(self):
         self.assertEqual(self.sample("Windows"), 2.0)
+
+
+class LauncherPinTest(unittest.TestCase):
+    """A follow parker's launcher is pinned to its start stamp, never to its pid alone."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+        if self.helper.process_start(os.getpid()) is None:
+            self.skipTest("no readable process start stamp on this host")
+
+    def test_live_launcher_is_pinned_and_alive(self):
+        launcher = self.helper.pin_launcher(os.getpid(), "")
+        self.assertIsNotNone(launcher)
+        self.assertTrue(self.helper.launcher_alive(launcher))
+
+    def test_pid_started_after_the_parker_is_not_its_launcher(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.assertIsNone(self.helper.pin_launcher(child.pid, ""))
+
+    def test_recycled_pid_reads_dead(self):
+        pid, token, stamp = self.helper.pin_launcher(os.getpid(), "")
+        self.assertFalse(self.helper.launcher_alive((pid, token, stamp + 1)))
+
+    def test_exited_launcher_reads_dead(self):
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        self.assertFalse(self.helper.launcher_alive((child.pid, "", None)))
 
 
 class AtomicJsonSharingViolationTest(unittest.TestCase):
