@@ -71,12 +71,6 @@
       "stages": [
         {"glsl": "c_resolve_per_axis_blit.glsl", "args": []}
       ]
-    },
-    {
-      "name": "c_voxel_visibility_compact_ceiling",
-      "stages": [
-        {"glsl": "c_voxel_visibility_compact_ceiling.glsl", "args": []}
-      ]
     }
   ]
 }

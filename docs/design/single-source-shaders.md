@@ -6,7 +6,7 @@ rewording and #5323. The route that produces the Metal side is selected: on
 2026-12-11 the owner picked the row "(c) holds on all four" of
 [§ The decision the spike must answer](#the-decision-the-spike-must-answer)
 from the [spike's report](single-source-shaders-spike.md). The generator and
-the first 13 migrated programs are in the build
+the first 12 migrated programs are in the build
 ([§ Generated Metal source](#generated-metal-source)); later batches continue
 the migration.
 
@@ -560,8 +560,8 @@ deleted last because generation is whole-program and `ir_iso_common.metal` has
   `c_` stem in `twins` only while both dialect files exist and the stem has no
   generated-program row. These entries record backend-specific or deferred
   compute implementations without turning every ordinary compute pair into an
-  exception. The current tree has 5 compute-twin entries, 52 `ir_` twins and
-  13 generated programs.
+  exception. The current tree has 6 compute-twin entries, 52 `ir_` twins and
+  12 generated programs.
 - **Where the text lives.** In the build directory, never in the tree.
   `ir_glsl_to_msl` (`engine/render/tools/glsl_to_msl.cpp`: glslang, then
   SPIRV-Cross, both fetched and built only on a Metal configure) writes
