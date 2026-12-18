@@ -51,6 +51,7 @@ on:
       - Rules Sweep
       - Shader Parity
       - Whitespace
+      - Creation Pipelines
     types: [completed]
   workflow_dispatch:
     inputs:

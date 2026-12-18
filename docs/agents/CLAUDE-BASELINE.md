@@ -74,6 +74,7 @@ rule or protocol): [`INSTRUCTION-AUTHORING.md`](INSTRUCTION-AUTHORING.md#what-be
 | Global-state patterns · header-global ban (machine-checkable) | `.claude/rules/cpp-globals.md` |
 | Environment reads · diagnostic toggle semantics (machine-checkable) | `.claude/rules/cpp-environment.md` |
 | Text measurement through `IRPrefab::Text`, never a fixed glyph cell (machine-checkable) | `.claude/rules/cpp-text-metrics.md` |
+| Creation pipeline suites · frame hooks instead of empty-tick pseudo-systems (machine-checkable) | `.claude/rules/cpp-creation-pipelines.md` |
 | Comment policy — explain, never narrate; no issue/PR numbers (ratcheted) | `.claude/rules/comments.md` |
 | Engine executables launch only through `ir-run` / `fleet-run` (machine-checkable) | `.claude/rules/engine-process-launches.md` |
 | Running a rules detector tree-wide · the `creations/` sweep trap | `.claude/rules/README.md` |
