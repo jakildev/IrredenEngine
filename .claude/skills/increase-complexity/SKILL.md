@@ -44,9 +44,8 @@ Priority by visual impact:
 
 1. Motion / animation — `PERIODIC_IDLE`, `PERIODIC_IDLE_POSITION_OFFSET`,
    `AUTO_YAW_ROTATE`, `VELOCITY_3D`, `GRAVITY_3D`, `ANIMATION_COLOR`.
-2. Particles — `CONTACT_NOTE_BURST` / `PERIODIC_IDLE_NOTE_BURST` (spawn from
-   `C_ParticleBurst`), `SPAWN_GLOW`, `RENDER_STATELESS_PARTICLES_TO_TRIXEL`;
-   GPU particles — `UPDATE_GPU_PARTICLES`, `RENDER_GPU_PARTICLES_TO_TRIXEL`.
+2. Particles — `UPDATE_GPU_PARTICLES` with
+   `RENDER_GPU_PARTICLES_TO_TRIXEL`; `RENDER_STATELESS_PARTICLES_TO_TRIXEL`.
 3. Lighting — extra light sources, fog variation.
 4. More entities — scale the count in `initEntities()`.
 5. Interactivity — `HITBOX_MOUSE_TEST`, `SPRING_PLATFORM`.
@@ -118,7 +117,6 @@ system header before use.
 | Velocity motion | `VELOCITY_3D`, `PROPAGATE_TRANSFORM` | `C_Velocity3D` |
 | Gravity | `GRAVITY_3D` | `C_Gravity3D`, `C_Velocity3D` |
 | Colour animation | `ANIMATION_COLOR` | `C_ActionAnimation`, `C_AnimColorState`, `C_VoxelSetNew` (see header) |
-| Mouse hover glow | `HITBOX_MOUSE_TEST`, `SPAWN_GLOW` | `C_HitBox2D` |
 
 Idle-bounce order: `PERIODIC_IDLE` → `PERIODIC_IDLE_POSITION_OFFSET` → modifier
 resolver → `PROPAGATE_TRANSFORM` (already registered in most demos).
