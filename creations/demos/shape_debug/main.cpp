@@ -13,6 +13,7 @@
 #include <irreden/render/cull_viewport_state.hpp>
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/per_axis_surface_lighting.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/shape_sample_probe.hpp>
@@ -5796,20 +5797,24 @@ void initSystems() {
         );
     }
     renderPipeline.splice(renderPipeline.end(), menuRenderSystems);
-    renderPipeline.insert(
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            (trixelToFramebufferId = IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>()),
-            IRSystem::System<IRSystem::DEBUG_CULLING_MINIMAP>::create({
-                .lightVolumeSystemId_ = computeLightVolumeId,
-                .bakeSunShadowSystemId_ = bakeSunShadowMapId,
-            }),
-            // The minimap draws through the IRDebug queue; DEBUG_OVERLAY flushes and clears it.
-            IRSystem::createSystem<IRSystem::DEBUG_OVERLAY>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
+        IRPrefab::Pipeline::present({
+            .with_ = {
+                IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>(),
+                IRPrefab::Pipeline::stage<IRSystem::SPRITE_TO_SCREEN>(),
+            },
+        })
+    );
+    trixelToFramebufferId = IRSystem::findSystem(IRSystem::TRIXEL_TO_FRAMEBUFFER);
+    // The minimap draws through the IRDebug queue; DEBUG_OVERLAY flushes and clears it.
+    IRSystem::insertAfter(
+        renderPipeline,
+        IRSystem::TRIXEL_TO_FRAMEBUFFER,
+        IRSystem::System<IRSystem::DEBUG_CULLING_MINIMAP>::create({
+            .lightVolumeSystemId_ = computeLightVolumeId,
+            .bakeSunShadowSystemId_ = bakeSunShadowMapId,
+        })
     );
     if (g_state.scene_ == Scene::NATIVE_TEXT_SAMPLE ||
         g_state.scene_ == Scene::NATIVE_TEXT_FALLBACK || g_state.scene_ == Scene::GUI_TEST) {
