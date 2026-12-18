@@ -12,28 +12,45 @@
 namespace IRCatalog {
 namespace {
 
-constexpr std::array kTypes{
-    LaunchOptionType::FLAG,
-    LaunchOptionType::INT,
-    LaunchOptionType::FLOAT,
-    LaunchOptionType::STRING,
-    LaunchOptionType::OPTIONAL_INT,
-    LaunchOptionType::FLOAT_LIST,
-    LaunchOptionType::ENUM,
+template <typename Enum> struct SchemaName {
+    Enum value_;
+    const char *name_;
 };
 
-constexpr std::array kScopes{
-    LaunchOptionScope::BUILTIN,
-    LaunchOptionScope::ENGINE,
-    LaunchOptionScope::TARGET,
-};
+// One table per enum drives both directions, so the written and the accepted
+// spellings cannot drift apart.
+constexpr std::array<SchemaName<LaunchOptionType>, 7> kTypeNames{{
+    {LaunchOptionType::FLAG, "flag"},
+    {LaunchOptionType::INT, "int"},
+    {LaunchOptionType::FLOAT, "float"},
+    {LaunchOptionType::STRING, "string"},
+    {LaunchOptionType::OPTIONAL_INT, "optional_int"},
+    {LaunchOptionType::FLOAT_LIST, "float_list"},
+    {LaunchOptionType::ENUM, "enum"},
+}};
 
-template <typename Enum, std::size_t N, typename NameOf>
+constexpr std::array<SchemaName<LaunchOptionScope>, 3> kScopeNames{{
+    {LaunchOptionScope::BUILTIN, "builtin"},
+    {LaunchOptionScope::ENGINE, "engine"},
+    {LaunchOptionScope::TARGET, "target"},
+}};
+
+template <typename Enum, std::size_t N>
+const char *schemaNameOf(const std::array<SchemaName<Enum>, N> &table, Enum value) {
+    for (const auto &entry : table) {
+        if (entry.value_ == value) {
+            return entry.name_;
+        }
+    }
+    return "";
+}
+
+template <typename Enum, std::size_t N>
 std::optional<Enum>
-enumFromName(const std::array<Enum, N> &values, const std::string &name, NameOf nameOf) {
-    for (const Enum value : values) {
-        if (name == nameOf(value)) {
-            return value;
+schemaValueOf(const std::array<SchemaName<Enum>, N> &table, const std::string &name) {
+    for (const auto &entry : table) {
+        if (name == entry.name_) {
+            return entry.value_;
         }
     }
     return std::nullopt;
@@ -128,8 +145,8 @@ std::optional<LaunchOption> readOption(const IRAsset::JsonValue &value) {
     if (type == nullptr || scope == nullptr || help == nullptr) {
         return std::nullopt;
     }
-    const auto parsedType = enumFromName(kTypes, *type, launchOptionTypeName);
-    const auto parsedScope = enumFromName(kScopes, *scope, launchOptionScopeName);
+    const auto parsedType = schemaValueOf(kTypeNames, *type);
+    const auto parsedScope = schemaValueOf(kScopeNames, *scope);
     if (!parsedType || !parsedScope) {
         return std::nullopt;
     }
@@ -295,35 +312,11 @@ const char *launchDescriptorStatusName(LaunchDescriptorStatus status) {
 }
 
 const char *launchOptionTypeName(LaunchOptionType type) {
-    switch (type) {
-    case LaunchOptionType::FLAG:
-        return "flag";
-    case LaunchOptionType::INT:
-        return "int";
-    case LaunchOptionType::FLOAT:
-        return "float";
-    case LaunchOptionType::STRING:
-        return "string";
-    case LaunchOptionType::OPTIONAL_INT:
-        return "optional_int";
-    case LaunchOptionType::FLOAT_LIST:
-        return "float_list";
-    case LaunchOptionType::ENUM:
-        return "enum";
-    }
-    return "";
+    return schemaNameOf(kTypeNames, type);
 }
 
 const char *launchOptionScopeName(LaunchOptionScope scope) {
-    switch (scope) {
-    case LaunchOptionScope::BUILTIN:
-        return "builtin";
-    case LaunchOptionScope::ENGINE:
-        return "engine";
-    case LaunchOptionScope::TARGET:
-        return "target";
-    }
-    return "";
+    return schemaNameOf(kScopeNames, scope);
 }
 
 } // namespace IRCatalog

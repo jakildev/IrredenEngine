@@ -1,3 +1,4 @@
+#include <irreden/ir_args.hpp>
 #include <irreden/ir_catalog.hpp>
 
 #include <gtest/gtest.h>
@@ -5,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <variant>
 
@@ -235,6 +237,65 @@ TEST_F(LaunchDescriptorTest, StatusTypeAndScopeNamesAreTheSchemaSpellings) {
         IRCatalog::launchOptionScopeName(IRCatalog::LaunchOptionScope::BUILTIN),
         "builtin"
     );
+}
+
+// The writer (IRArgs) and the reader keep separate spelling tables; this is
+// the case that holds them together.
+TEST_F(LaunchDescriptorTest, ParserDescribeOutputReadsBackFresh) {
+    using IRCatalog::LaunchOptionScope;
+    using IRCatalog::LaunchOptionType;
+    IRArgs::Parser parser("Round trip");
+    parser.flag("--fast", "Skip the intro");
+    parser.integer("--grid", "Grid edge", 7, "-g");
+    parser.number("--zoom", "Zoom factor", 1.25f);
+    parser.string("--label", "Window label", "main");
+    parser.optionalInt("--warmup", "Warmup frames", 12);
+    parser.numbers("--sweep", "Sweep from, to, steps", 3);
+    parser.enumValue("--theme", "Colour theme", {"dark", "light", "auto"}, "light");
+    parser.positional("input", "Input file");
+    parser.variadic("rest", "Remaining files", 2);
+
+    const auto result = read(parser.describe());
+    ASSERT_EQ(result.status_, LaunchDescriptorStatus::FRESH);
+    ASSERT_TRUE(result.descriptor_.has_value());
+    EXPECT_EQ(result.descriptor_->description_, "Round trip");
+
+    std::map<std::string, const IRCatalog::LaunchOption *> byName;
+    for (const auto &option : result.descriptor_->options_) {
+        byName[option.name_] = &option;
+    }
+    const std::map<std::string, std::pair<LaunchOptionType, LaunchOptionScope>> expected{
+        {"--help", {LaunchOptionType::FLAG, LaunchOptionScope::BUILTIN}},
+        {"--describe-args", {LaunchOptionType::FLAG, LaunchOptionScope::BUILTIN}},
+        {"--window-mode", {LaunchOptionType::ENUM, LaunchOptionScope::ENGINE}},
+        {"--auto-screenshot", {LaunchOptionType::OPTIONAL_INT, LaunchOptionScope::ENGINE}},
+        {"--fast", {LaunchOptionType::FLAG, LaunchOptionScope::TARGET}},
+        {"--grid", {LaunchOptionType::INT, LaunchOptionScope::TARGET}},
+        {"--zoom", {LaunchOptionType::FLOAT, LaunchOptionScope::TARGET}},
+        {"--label", {LaunchOptionType::STRING, LaunchOptionScope::TARGET}},
+        {"--warmup", {LaunchOptionType::OPTIONAL_INT, LaunchOptionScope::TARGET}},
+        {"--sweep", {LaunchOptionType::FLOAT_LIST, LaunchOptionScope::TARGET}},
+        {"--theme", {LaunchOptionType::ENUM, LaunchOptionScope::TARGET}},
+    };
+    for (const auto &[name, typeAndScope] : expected) {
+        const auto found = byName.find(name);
+        ASSERT_NE(found, byName.end()) << name;
+        EXPECT_EQ(found->second->type_, typeAndScope.first) << name;
+        EXPECT_EQ(found->second->scope_, typeAndScope.second) << name;
+    }
+    EXPECT_EQ(byName.at("--grid")->alias_, std::optional<std::string>("-g"));
+    EXPECT_EQ(std::get<std::int64_t>(byName.at("--grid")->default_), 7);
+    EXPECT_EQ(byName.at("--warmup")->bareDefault_, 12);
+    EXPECT_EQ(byName.at("--sweep")->count_, 3);
+    EXPECT_EQ(byName.at("--theme")->choices_, (std::vector<std::string>{"dark", "light", "auto"}));
+
+    const auto &positionals = result.descriptor_->positionals_;
+    ASSERT_EQ(positionals.size(), 2u);
+    EXPECT_EQ(positionals[0].name_, "input");
+    EXPECT_FALSE(positionals[0].variadic_);
+    EXPECT_EQ(positionals[1].name_, "rest");
+    EXPECT_TRUE(positionals[1].variadic_);
+    EXPECT_EQ(positionals[1].minCount_, 2);
 }
 
 void writeText(const std::filesystem::path &path, const std::string &text) {
