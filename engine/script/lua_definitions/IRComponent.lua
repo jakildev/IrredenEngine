@@ -67,14 +67,6 @@ IRComponent.C_AnimColorState.componentId = nil
 ---@type string
 IRComponent.C_AnimColorState.typeName = nil
 
-IRComponent.C_AnimMotionColorShift = {}
-
----@type integer
-IRComponent.C_AnimMotionColorShift.componentId = nil
-
----@type string
-IRComponent.C_AnimMotionColorShift.typeName = nil
-
 IRComponent.C_AnimationClip = {}
 
 ---@type integer
@@ -283,14 +275,6 @@ IRComponent.C_NoGlobalModifiers.componentId = nil
 ---@type string
 IRComponent.C_NoGlobalModifiers.typeName = nil
 
-IRComponent.C_ParticleBurst = {}
-
----@type integer
-IRComponent.C_ParticleBurst.componentId = nil
-
----@type string
-IRComponent.C_ParticleBurst.typeName = nil
-
 IRComponent.C_PeriodicIdle = {}
 
 ---@type integer
@@ -298,14 +282,6 @@ IRComponent.C_PeriodicIdle.componentId = nil
 
 ---@type string
 IRComponent.C_PeriodicIdle.typeName = nil
-
-IRComponent.C_ReactiveReturn3D = {}
-
----@type integer
-IRComponent.C_ReactiveReturn3D.componentId = nil
-
----@type string
-IRComponent.C_ReactiveReturn3D.typeName = nil
 
 IRComponent.C_ResolvedFields = {}
 
@@ -346,14 +322,6 @@ IRComponent.C_ShapeDescriptor.componentId = nil
 
 ---@type string
 IRComponent.C_ShapeDescriptor.typeName = nil
-
-IRComponent.C_SpawnGlow = {}
-
----@type integer
-IRComponent.C_SpawnGlow.componentId = nil
-
----@type string
-IRComponent.C_SpawnGlow.typeName = nil
 
 IRComponent.C_SpringPlatform = {}
 
@@ -418,14 +386,6 @@ IRComponent.C_TriangleCanvasBackground.componentId = nil
 
 ---@type string
 IRComponent.C_TriangleCanvasBackground.typeName = nil
-
-IRComponent.C_TriggerGlow = {}
-
----@type integer
-IRComponent.C_TriggerGlow.componentId = nil
-
----@type string
-IRComponent.C_TriggerGlow.typeName = nil
 
 IRComponent.C_TrixelCanvasRenderBehavior = {}
 

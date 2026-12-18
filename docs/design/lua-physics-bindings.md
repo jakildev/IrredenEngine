@@ -209,8 +209,7 @@ events.
   should batch foreign entities into the event component instead.
 - `RHYTHMIC_LAUNCH` (`system_rhythmic_launch.hpp`) — timed launch
   trigger keyed off a spring entity.
-- `CONTACT_NOTE_BURST`, `CONTACT_TRIGGER_GLOW`,
-  `CONTACT_MIDI_TRIGGER` — fire one-shot side effects on contact.
+- `CONTACT_MIDI_TRIGGER` — fire one-shot side effects on contact.
 
 **Lua reachability today:** these systems are all bound in
 `lua_pipeline_bindings.hpp`; the
