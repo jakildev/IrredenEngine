@@ -159,7 +159,7 @@ layout(std430, binding = 5) readonly buffer PositionBuffer {
 };
 
 // 12 B per voxel — must match C_Voxel layout in
-// engine/prefabs/irreden/voxel/components/component_voxel.hpp.
+// engine/render/include/irreden/render/components/component_voxel.hpp.
 struct Voxel {
     uint colorPacked;
     uint materialFlagBone;
@@ -172,7 +172,7 @@ layout(std430, binding = 6) readonly buffer ColorBuffer {
 
 // Face-occlusion bit indices live at `2 + faceId` in `materialFlagBone`'s
 // byte 5, mirroring `IRComponents::VoxelFlags::kFaceOccluded*` in
-// engine/prefabs/irreden/voxel/components/component_voxel.hpp. The
+// engine/render/include/irreden/render/components/component_voxel.hpp. The
 // exposed-face test (visible-triplet × exposed-mask) is centralized in
 // `faceIsExposed(flagsByte, faceId)` from ir_iso_common.glsl.
 

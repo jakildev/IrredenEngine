@@ -1,20 +1,3 @@
-#ifndef COMPONENT_NAME_H
-#define COMPONENT_NAME_H
-
-#include <string>
-
-namespace IRComponents {
-
-struct C_Name {
-    std::string name_;
-
-    C_Name(std::string name)
-        : name_(name) {}
-
-    C_Name()
-        : name_("Default name component.") {}
-};
-
-} // namespace IRComponents
-
-#endif /* COMPONENT_NAME_H */
+// DEPRECATED — use <irreden/render/components/component_name.hpp> instead.
+// Remove once the module-layering forwarding window closes.
+#include <irreden/render/components/component_name.hpp>

@@ -241,7 +241,7 @@ struct ShapeRecord {
 constexpr std::uint16_t kVoxelRecordVersion = 2;
 
 /// 12 B per-voxel record. Layout MUST match `C_Voxel` (in
-/// `engine/prefabs/irreden/voxel/components/component_voxel.hpp`) so
+/// `engine/render/include/irreden/render/components/component_voxel.hpp`) so
 /// the runtime can copy disk → memory without per-field translation.
 /// `engine/asset/` lives below the prefab layer, so the format owns
 /// its own struct rather than including the component header.

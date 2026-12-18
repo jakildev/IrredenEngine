@@ -2,7 +2,7 @@
 #define IRREDEN_RENDER_VOXEL_POOL_ALLOCATION_H
 
 #include <irreden/math/ir_math_types.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 
 #include <cstddef>
 #include <span>
