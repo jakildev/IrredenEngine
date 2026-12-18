@@ -19,7 +19,8 @@ export FLEET_STATE_DIR="$TMPROOT/.fleet/state"
 export FLEET_REBASE_SCRATCH="$TMPROOT/.fleet/rebase-scratch"
 export EVENT_LOG="$TMPROOT/events.log"
 export COMMENT_LOG="$TMPROOT/comments.log"
-mkdir -p "$FLEET_STATE_DIR/projections" "$TMPROOT/bin"
+export PR_BASE_DIR="$TMPROOT/pr-bases"
+mkdir -p "$FLEET_STATE_DIR/projections" "$TMPROOT/bin" "$PR_BASE_DIR"
 touch "$EVENT_LOG"
 
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test
@@ -38,7 +39,8 @@ git -C "$AUTH" push -q origin master
 
 git -C "$AUTH" checkout -q -b parent
 printf 'parent\n' > "$AUTH/parent.txt"
-git -C "$AUTH" add parent.txt
+printf 'parent\n' > "$AUTH/conflict.txt"
+git -C "$AUTH" add parent.txt conflict.txt
 git -C "$AUTH" commit -q -m parent
 PARENT_HEAD=$(git -C "$AUTH" rev-parse HEAD)
 git -C "$AUTH" push -q origin parent
@@ -72,6 +74,7 @@ make_child child-unreadable clean
 make_child child-dry clean
 make_child child-retarget-fail clean
 make_child child-retarget-landed clean
+make_child child-push-fail clean
 make_child child-drift drift
 
 # Forks below the parent, so the only boundary it shares with it is on master.
@@ -94,9 +97,29 @@ git -C "$FLEET_ENGINE_ROOT" config commit.gpgsign false
 
 cat > "$REMOTE/hooks/post-receive" <<'HOOK'
 #!/usr/bin/env bash
-echo push >> "$EVENT_LOG"
+while read -r _old new ref; do
+    branch=${ref#refs/heads/}
+    echo push >> "$EVENT_LOG"
+    base=$(cat "$PR_BASE_DIR/$branch")
+    if git merge-tree --write-tree "refs/heads/$base" "$new" >/dev/null 2>&1; then
+        echo "runs:$new" >> "$EVENT_LOG"
+    else
+        echo "no-runs:$new" >> "$EVENT_LOG"
+    fi
+done
 HOOK
 chmod +x "$REMOTE/hooks/post-receive"
+
+cat > "$REMOTE/hooks/pre-receive" <<'HOOK'
+#!/usr/bin/env bash
+while read -r _old _new ref; do
+    if [[ "${MODE:-}" == push-fail && "$ref" == refs/heads/child-push-fail ]]; then
+        echo push-refused >> "$EVENT_LOG"
+        exit 1
+    fi
+done
+HOOK
+chmod +x "$REMOTE/hooks/pre-receive"
 
 export PARENT_HEAD PARENT_MERGE
 cat > "$TMPROOT/bin/gh" <<'GHSTUB'
@@ -140,7 +163,11 @@ if args[:2] == ["pr", "view"]:
     if fields == "state,baseRefName,labels":
         print("OPEN\tparent\tfleet:approved")
     elif fields == "baseRefName":
-        live_base = os.environ.get("LIVE_BASE", "parent")
+        live_base = os.environ.get("LIVE_BASE")
+        if live_base is None:
+            with open(os.path.join(os.environ["PR_BASE_DIR"], os.environ["CHILD_HEAD"]),
+                      encoding="utf-8") as handle:
+                live_base = handle.read().strip()
         if live_base == "unreadable":
             raise SystemExit(1)
         print(live_base)
@@ -153,7 +180,14 @@ if args[:2] == ["pr", "edit"]:
         with open(log, "a", encoding="utf-8") as handle:
             handle.write("retarget\n")
         if mode == "retarget-fail":
+            if os.environ.get("LIVE_BASE") == "master":
+                with open(os.path.join(os.environ["PR_BASE_DIR"], os.environ["CHILD_HEAD"]),
+                          "w", encoding="utf-8") as handle:
+                    handle.write("master\n")
             raise SystemExit(1)
+        with open(os.path.join(os.environ["PR_BASE_DIR"], os.environ["CHILD_HEAD"]),
+                  "w", encoding="utf-8") as handle:
+            handle.write(args[args.index("--base") + 1] + "\n")
     elif "--add-label" in args or "--remove-label" in args:
         with open(log, "a", encoding="utf-8") as handle:
             handle.write("label\n")
@@ -173,7 +207,8 @@ export PATH="$TMPROOT/bin:$PATH"
 
 slice_for() {
     local number="$1" head="$2"
-    export CHILD_PR="$number"
+    export CHILD_PR="$number" CHILD_HEAD="$head"
+    printf 'parent\n' > "$PR_BASE_DIR/$head"
     printf '{"prs":[{"repo":"engine","number":%s,"headRefName":"%s","baseRefName":"parent","mergeable":"MERGEABLE","labels":["fleet:approved"]}]}\n' \
         "$number" "$head" > "$FLEET_STATE_DIR/projections/merger.json"
     : > "$EVENT_LOG"
@@ -183,13 +218,17 @@ slice_for() {
 
 remote_sha() { git -C "$AUTH" fetch -q origin && git -C "$AUTH" rev-parse "origin/$1"; }
 
-echo "T1: orphan clean repair pushes before retarget"
+echo "T1: orphan clean repair retargets before push and starts runs"
 export MODE=orphan
 slice_for 101 child-clean
 T1=$("$REBASE" --auto --rearm-trigger 2>&1)
 assert_contains "$T1" "repaired orphaned base" "clean orphan repaired"
-assert_eq "$(sed -n '1p' "$EVENT_LOG")" push "push is the first remote mutation"
-assert_eq "$(sed -n '2p' "$EVENT_LOG")" retarget "retarget follows the push"
+assert_eq "$(sed -n '1p' "$EVENT_LOG")" retarget "retarget is the first remote mutation"
+assert_eq "$(sed -n '2p' "$EVENT_LOG")" push "push follows the retarget"
+assert_contains "$(cat "$EVENT_LOG")" "runs:$(remote_sha child-clean)" \
+    "push starts workflows against master"
+assert_absent "$(cat "$EVENT_LOG")" "no-runs:" \
+    "replayed head is never pushed against the conflicting old base"
 assert_eq "$(git -C "$AUTH" diff --name-only origin/master "$(remote_sha child-clean)")" \
     "child-clean.txt" "repaired head contains only the child change"
 
@@ -249,17 +288,17 @@ export MODE=orphan
 slice_for 108 child-dry
 before=$(remote_sha child-dry)
 T8=$("$REBASE" --auto --dry-run 2>&1)
-assert_contains "$T8" "would rebase, push, then retarget" "dry-run reports repair"
+assert_contains "$T8" "would rebase, retarget to master, then push" "dry-run reports repair"
 assert_eq "$(remote_sha child-dry)" "$before" "dry-run leaves remote head unchanged"
 assert_eq "$(cat "$EVENT_LOG")" "" "dry-run emits no remote mutation"
 
-echo "T9: retarget failure parks the already-rebased head"
+echo "T9: retarget failure parks before the replayed head is pushed"
 export MODE=retarget-fail
 slice_for 109 child-retarget-fail
 T9=$("$REBASE" --auto --rearm-trigger 2>&1)
 assert_contains "$T9" "parked for human repair" "retarget failure parks"
-assert_eq "$(cat "$EVENT_LOG")" $'push\nretarget\nlabel\ncomment' \
-    "retarget failure records push, failed retarget, then park"
+assert_eq "$(cat "$EVENT_LOG")" $'retarget\nlabel\ncomment' \
+    "retarget failure records no push before the park"
 if [[ -e "$FLEET_STATE_DIR/triggers/merger" ]]; then bad "retarget failure emits no merge target"; else ok "retarget failure emits no merge target"; fi
 
 echo "T10: a retarget that reports failure but landed is not parked"
@@ -267,7 +306,8 @@ export MODE=retarget-fail LIVE_BASE=master
 slice_for 110 child-retarget-landed
 T10=$("$REBASE" --auto --rearm-trigger 2>&1)
 assert_contains "$T10" "live base is already master" "landed retarget suppresses the park"
-assert_eq "$(cat "$EVENT_LOG")" $'push\nretarget' "landed retarget gets no label or comment"
+assert_contains "$(cat "$EVENT_LOG")" $'retarget\npush\nruns:' \
+    "landed retarget continues to the workflow-starting push"
 unset LIVE_BASE
 
 echo "T11: a child with no boundary off master parks"
@@ -293,5 +333,20 @@ for live in unreadable other; do
     assert_contains "$T13" "unknown_skipped=1" "$live live base counts as deferred"
 done
 unset LIVE_BASE
+
+echo "T14: push refusal after retarget parks the master-based old head"
+export MODE=push-fail
+slice_for 114 child-push-fail
+before=$(remote_sha child-push-fail)
+T14=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T14" "parked for human repair" "post-retarget push refusal parks"
+assert_eq "$(cat "$EVENT_LOG")" $'retarget\npush-refused\nlabel\ncomment' \
+    "push refusal records the retarget and park"
+assert_eq "$(remote_sha child-push-fail)" "$before" \
+    "push refusal leaves the remote head unchanged"
+assert_eq "$(cat "$PR_BASE_DIR/child-push-fail")" master \
+    "push refusal leaves the PR targeting master"
+assert_contains "$(cat "$COMMENT_LOG")" "targets master" \
+    "push-refusal comment names the mixed base/head state"
 
 summarize

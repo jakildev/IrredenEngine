@@ -38,8 +38,8 @@
 #   - PR carries fleet:approved and none of the skip labels below.
 #   - Stacked PRs (base != master): native-stack children stay on their current
 #     base. The narrow exception is an unlinked child whose parent merged in
-#     the claim→open window; tier-0 replays its own commits onto master, pushes,
-#     then retargets. A stacked PR whose base branch is gone goes to the LLM.
+#     the claim→open window; tier-0 replays its own commits onto master, retargets,
+#     then pushes. A stacked PR whose base branch is gone goes to the LLM.
 #   - Conflicting PRs on master: attempt the rebase anyway — it's free;
 #     an actual conflict aborts cleanly and goes to the LLM pass. The one
 #     conflict tier-0 resolves itself is a modify/delete on a retired path
@@ -489,18 +489,18 @@ PYEOF
 # A park is a claim about the PR's base, so it is made against a live read: the
 # candidate listing can trail a repair or retarget that has already landed.
 park_orphaned_base() {
-    local repo_key="$1" repo_slug="$2" pr="$3" base="$4" reason="$5" live_base
+    local repo_key="$1" repo_slug="$2" pr="$3" expected_base="$4" reason="$5" live_base
     if ! live_base=$(gh pr view "$pr" --repo "$repo_slug" \
             --json baseRefName --jq '.baseRefName' 2>/dev/null); then
         log "$repo_key#$pr: orphan park could not read the live base; deferring"
         return 3
     fi
-    if [[ "$live_base" == "master" ]]; then
+    if [[ "$live_base" == "master" && "$expected_base" != "master" ]]; then
         log "$repo_key#$pr: live base is already master; nothing to park"
         return 0
     fi
-    if [[ "$live_base" != "$base" ]]; then
-        log "$repo_key#$pr: live base moved from '$base' to '$live_base'; deferring orphan park"
+    if [[ "$live_base" != "$expected_base" ]]; then
+        log "$repo_key#$pr: live base moved from '$expected_base' to '$live_base'; deferring orphan park"
         return 3
     fi
     if (( DRY_RUN )); then
@@ -538,7 +538,7 @@ attempt_orphaned_base() {
     if [[ -z "$parent_merge_sha" ]] || ! git -C "$wt" merge-base --is-ancestor \
             "$parent_merge_sha" origin/master 2>/dev/null; then
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
-            "Orphaned from merged PR #${parent_number}, but that parent's merge commit is not on master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, push, then gh pr edit --base master."
+            "Orphaned from merged PR #${parent_number}, but that parent's merge commit is not on master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
         return $?
     fi
 
@@ -548,14 +548,14 @@ attempt_orphaned_base() {
         if [[ -z "$fork_point" ]] || git -C "$wt" merge-base --is-ancestor \
                 "$fork_point" origin/master 2>/dev/null; then
             park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
-                "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe boundary off master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, push, then gh pr edit --base master."
+                "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe boundary off master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
             return $?
         fi
         boundary="$fork_point"
     fi
 
     if (( DRY_RUN )); then
-        log "$repo_key#$pr: orphan repair would rebase, push, then retarget to master (dry-run)"
+        log "$repo_key#$pr: orphan repair would rebase, retarget to master, then push (dry-run)"
         return 0
     fi
 
@@ -565,30 +565,42 @@ attempt_orphaned_base() {
     if ! git -C "$wt" rebase --onto origin/master "$boundary" >/dev/null 2>&1; then
         git -C "$wt" rebase --abort >/dev/null 2>&1 || true
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
-            "Orphaned from merged PR #${parent_number}; the child conflicts while replaying onto master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, push, then gh pr edit --base master."
+            "Orphaned from merged PR #${parent_number}; the child conflicts while replaying onto master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
         return $?
     fi
     post_files=$(git -C "$wt" diff --name-only origin/master..HEAD | sort)
     if [[ "$pre_files" != "$post_files" ]]; then
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
-            "Orphaned from merged PR #${parent_number}; the changed-file set drifted during replay. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, push, then gh pr edit --base master."
+            "Orphaned from merged PR #${parent_number}; the changed-file set drifted during replay. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
         return $?
     fi
     if ! preflight_pr "$repo_slug" "$pr" "$base"; then
         log "$repo_key#$pr: orphan pre-push re-verify failed; deferring"
         return 3
     fi
+    # GitHub starts pull_request workflows from a push only when the pushed
+    # head merges cleanly into the PR's base at that moment; retarget first.
+    if ! gh pr edit "$pr" --repo "$repo_slug" --base master >/dev/null 2>&1; then
+        local live_base
+        if ! live_base=$(gh pr view "$pr" --repo "$repo_slug" \
+                --json baseRefName --jq '.baseRefName' 2>/dev/null); then
+            log "$repo_key#$pr: orphan retarget failed and the live base is unreadable; deferring"
+            return 3
+        fi
+        if [[ "$live_base" != "master" ]]; then
+            park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
+                "Retargeting the orphaned child to master failed before the replayed head was pushed. Replay locally with git rebase --onto origin/master ${parent_head_sha}, retarget with gh pr edit --base master, then push."
+            return $?
+        fi
+        log "$repo_key#$pr: retarget reported failure but the live base is already master; continuing"
+    fi
     if ! git -C "$wt" push origin "HEAD:refs/heads/$head" \
             --force-with-lease="refs/heads/$head:$head_sha" >/dev/null 2>&1; then
-        log "$repo_key#$pr: orphan repair push refused; deferring"
-        return 3
-    fi
-    if ! gh pr edit "$pr" --repo "$repo_slug" --base master >/dev/null 2>&1; then
-        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
-            "The orphaned child head is already rebased onto master, but retargeting failed. Only gh pr edit --base master remains. The format, instruction-size, or whitespace check may reflect the old base until retargeting completes."
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" master \
+            "The orphaned child now targets master, but its replayed head was not pushed. Replay locally with git rebase --onto origin/master ${parent_head_sha}, then push with force-with-lease."
         return $?
     fi
-    log "$repo_key#$pr: repaired orphaned base from merged PR #${parent_number}; pushed before retargeting to master"
+    log "$repo_key#$pr: repaired orphaned base from merged PR #${parent_number}; retargeted to master before pushing"
     return 0
 }
 
