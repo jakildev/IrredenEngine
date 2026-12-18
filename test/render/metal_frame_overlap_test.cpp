@@ -358,9 +358,14 @@ struct GatedFrame {
 
 // Each frame's GPU work waits on a shared event that a helper thread signals
 // @p gpuSeconds after the frame's present(), so the predictor sees a GPU frame
-// of about that length and a CPU frame of almost nothing.
-std::vector<GatedFrame>
-runGatedFrames(IRRender::RenderDevice &device, int frames, double gpuSeconds) {
+// of about that length. Frame i spends @p cpuSecondsPerFrame[i] between its
+// start and its present(), and almost nothing past the end of the list.
+std::vector<GatedFrame> runGatedFrames(
+    IRRender::RenderDevice &device,
+    int frames,
+    double gpuSeconds,
+    const std::vector<double> &cpuSecondsPerFrame = {}
+) {
     using namespace IRRender;
     auto *gate = metalDevice()->newSharedEvent();
     std::vector<GatedFrame> result;
@@ -372,14 +377,22 @@ runGatedFrames(IRRender::RenderDevice &device, int frames, double gpuSeconds) {
         device.prepareCpuFrame(true);
         gated.startWallSeconds_ = steadyClockSeconds() - wallStart;
         gated.startCpuSeconds_ = threadCpuSeconds() - cpuStart;
-        if (signaler.joinable()) {
-            signaler.join();
-        }
         metalCommandBuffer()->encodeWait(gate, static_cast<std::uint64_t>(frame));
         device.setPresentingFrame(static_cast<std::uint64_t>(frame));
+        const std::size_t index = static_cast<std::size_t>(frame - 1);
+        if (index < cpuSecondsPerFrame.size()) {
+            std::this_thread::sleep_for(
+                std::chrono::duration<double>(cpuSecondsPerFrame[index])
+            );
+        }
+        // present() joins the preceding frame, so the signaler that releases
+        // it has fired by now and joining it adds nothing to the CPU sample.
         device.present();
         gated.record_ = device.frameOverlapRecord();
         result.push_back(gated);
+        if (signaler.joinable()) {
+            signaler.join();
+        }
         signaler = std::thread([gate, frame, gpuSeconds]() {
             std::this_thread::sleep_for(std::chrono::duration<double>(gpuSeconds));
             gate->setSignaledValue(static_cast<std::uint64_t>(frame));
@@ -389,6 +402,11 @@ runGatedFrames(IRRender::RenderDevice &device, int frames, double gpuSeconds) {
     device.finish();
     gate->release();
     return result;
+}
+
+bool startsLong(const GatedFrame &frame) {
+    return frame.record_.has_value() &&
+           frame.record_->start_ == IRProfile::FrameOverlapStart::LONG_LEAD;
 }
 
 TEST_F(MetalFrameOverlapTest, WithoutFrameTimingAFrameRecordsNoOverlap) {
@@ -495,6 +513,70 @@ TEST_F(MetalFrameOverlapTest, ASpinOnlyStartWaitSpendsItsWaitOnTheCpu) {
     // the wall time, set well apart from the sleeping arm's.
     EXPECT_LT(sleepingCpu, 0.25 * sleepingWall) << sleepingCpu << " of " << sleepingWall;
     EXPECT_GT(spinningCpu, 0.5 * spinningWall) << spinningCpu << " of " << spinningWall;
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+// Against a 20 ms GPU frame long lead enters at 1.4 ms of CPU time and exits
+// below 1.0 ms; 4 ms is well above both, and an idle frame well below.
+constexpr double kGatedGpuSeconds = 0.020;
+constexpr double kLongCpuSeconds = 0.004;
+
+TEST_F(MetalFrameOverlapTest, LongCpuFramesEnterAndKeepLongLead) {
+    device_->setGpuFrameTimingEnabled(true);
+    const auto frames =
+        runGatedFrames(*device_, 8, kGatedGpuSeconds, std::vector<double>(8, kLongCpuSeconds));
+    // The second frame has no GPU estimate yet, so nothing can justify a lead.
+    ASSERT_TRUE(frames[1].record_.has_value());
+    EXPECT_EQ(frames[1].record_->start_, IRProfile::FrameOverlapStart::UNPACED);
+    EXPECT_FALSE(frames[1].record_->hasEstimates_);
+    for (std::size_t i = 2; i < frames.size(); ++i) {
+        ASSERT_TRUE(frames[i].record_.has_value());
+        EXPECT_EQ(frames[i].record_->start_, IRProfile::FrameOverlapStart::LONG_LEAD)
+            << "frame " << i;
+        EXPECT_GT(frames[i].record_->cpuSampleMs_, 3.0f);
+        EXPECT_FALSE(frames[i].record_->cpuBound_);
+    }
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+TEST_F(MetalFrameOverlapTest, AShortLatestSampleEndsLongLeadWhileTheEstimateIsStillLong) {
+    device_->setGpuFrameTimingEnabled(true);
+    const auto frames =
+        runGatedFrames(*device_, 10, kGatedGpuSeconds, std::vector<double>(6, kLongCpuSeconds));
+    ASSERT_TRUE(startsLong(frames[5]));
+    // Frame 6 is the first short CPU frame; it still starts long because
+    // frame 5's sample was long. The frame after it reads frame 6's sample.
+    ASSERT_TRUE(startsLong(frames[6]));
+    ASSERT_TRUE(frames[6].record_.has_value());
+    EXPECT_LT(frames[6].record_->cpuSampleMs_, 1.0f);
+    for (std::size_t i = 7; i < frames.size(); ++i) {
+        ASSERT_TRUE(frames[i].record_.has_value());
+        const IRProfile::FrameOverlapRecord &record = *frames[i].record_;
+        EXPECT_EQ(record.start_, IRProfile::FrameOverlapStart::SHORT_LEAD) << "frame " << i;
+        // The smoothed estimate alone would have kept this frame long.
+        EXPECT_GE(record.cpuEstimateMs_, 0.05f * record.gpuEstimateMs_) << "frame " << i;
+    }
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+TEST_F(MetalFrameOverlapTest, AShortLatestSampleKeepsShortLeadUnderALongEstimate) {
+    device_->setGpuFrameTimingEnabled(true);
+    device_->setOverlapLeadOverride(IRRender::OverlapLeadOverride::SHORT);
+    const auto pinned =
+        runGatedFrames(*device_, 6, kGatedGpuSeconds, std::vector<double>(6, kLongCpuSeconds));
+    device_->setOverlapLeadOverride(IRRender::OverlapLeadOverride::PREDICTED);
+    const auto predicted = runGatedFrames(*device_, 4, kGatedGpuSeconds);
+    ASSERT_TRUE(pinned[5].record_.has_value());
+    EXPECT_EQ(pinned[5].record_->start_, IRProfile::FrameOverlapStart::SHORT_LEAD);
+    // The first frame finds nothing executing; every later one is predicted
+    // from a long estimate and a short latest sample.
+    for (std::size_t i = 1; i < predicted.size(); ++i) {
+        ASSERT_TRUE(predicted[i].record_.has_value());
+        const IRProfile::FrameOverlapRecord &record = *predicted[i].record_;
+        EXPECT_TRUE(record.hasEstimates_);
+        EXPECT_EQ(record.start_, IRProfile::FrameOverlapStart::SHORT_LEAD) << "frame " << i;
+        EXPECT_GE(record.cpuEstimateMs_, 0.07f * record.gpuEstimateMs_) << "frame " << i;
+    }
     device_->setGpuFrameTimingEnabled(false);
 }
 

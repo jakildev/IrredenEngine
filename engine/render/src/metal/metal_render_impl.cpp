@@ -392,6 +392,7 @@ class MetalRenderDevice final : public RenderDevice {
         m_overlap = false;
         m_timingStarted = false;
         m_cpuSeconds = 0.0;
+        m_latestCpuSeconds = 0.0;
         m_submitToEndSeconds = 0.0;
         m_cpuStartSeconds = 0.0;
         m_longCpuLead = false;
@@ -557,13 +558,17 @@ class MetalRenderDevice final : public RenderDevice {
             collectSubmittedFrame(true);
         } else if (m_submittedFrame != nullptr && m_submitToEndSeconds > m_cpuSeconds &&
                    m_cpuSeconds > 0.0) {
-            const double cpuToGpuRatio = m_cpuSeconds / m_submitToEndSeconds;
             if (m_leadOverride != OverlapLeadOverride::PREDICTED) {
                 m_longCpuLead = m_leadOverride == OverlapLeadOverride::LONG;
-            } else if (m_longCpuLead) {
-                m_longCpuLead = cpuToGpuRatio >= kLongCpuExitRatio;
             } else {
-                m_longCpuLead = cpuToGpuRatio >= kLongCpuEnterRatio;
+                // The smoothed estimate alone lags a placement change by many
+                // frames: an efficiency-core sample, or the settle frames'
+                // estimate, would keep it above the threshold. Long lead also
+                // needs the latest frame's own CPU time to support it.
+                const double threshold =
+                    m_longCpuLead ? kLongCpuExitRatio : kLongCpuEnterRatio;
+                m_longCpuLead = m_cpuSeconds / m_submitToEndSeconds >= threshold &&
+                                m_latestCpuSeconds / m_submitToEndSeconds >= threshold;
             }
             const double cpuOverlapFraction =
                 m_longCpuLead ? kLongCpuOverlapFraction : kShortCpuOverlapFraction;
@@ -678,6 +683,7 @@ class MetalRenderDevice final : public RenderDevice {
         }
         if (m_cpuStartSeconds > 0.0) {
             m_cpuSeconds = m_cpuSeconds == 0.0 ? cpuSeconds : 0.9 * m_cpuSeconds + 0.1 * cpuSeconds;
+            m_latestCpuSeconds = cpuSeconds;
         }
         const double joinStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
         collectSubmittedFrame(true);
@@ -1651,6 +1657,9 @@ class MetalRenderDevice final : public RenderDevice {
     double m_submitSeconds = 0.0;
     double m_cpuStartSeconds = 0.0;
     double m_cpuSeconds = 0.0;
+    // Qualifies long lead only; the lead size and CPU-bound admission read
+    // the smoothed m_cpuSeconds.
+    double m_latestCpuSeconds = 0.0;
     double m_submitToEndSeconds = 0.0;
     GpuTimestampHandle m_nextTimestampHandle = 1;
     std::vector<MetalTimestampPair> m_timestamps;
