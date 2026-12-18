@@ -2,9 +2,9 @@
 
 ### What belongs in engine/render/ vs engine/prefabs/irreden/render/
 
-- `engine/render/` owns device and pipeline primitives every creation needs.
-  Opt-in feature state lives in `engine/prefabs/irreden/render/` behind a
-  prefab-scoped API.
+- `engine/render/` owns device and pipeline primitives every creation needs,
+  the framebuffer, canvas and camera headers among them. Opt-in feature state
+  lives in `engine/prefabs/irreden/render/` behind a prefab-scoped API.
 
 ### Name identifiers after the rendering effect, not the caller
 

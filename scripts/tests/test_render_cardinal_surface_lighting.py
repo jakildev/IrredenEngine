@@ -451,7 +451,7 @@ class CardinalSurfaceLightingTest(unittest.TestCase):
                         self.assertIn(messages[name], run.stderr)
 
     def test_cpu_distance_writes_record_canvas_content(self):
-        component_path = ("engine/prefabs/irreden/render/components/"
+        component_path = ("engine/render/include/irreden/render/components/"
                           "component_triangle_canvas_textures.hpp")
         component = (ROOT / component_path).read_text()
         texture = (ROOT / "engine/render/include/irreden/render/texture.hpp").read_text()
@@ -530,7 +530,7 @@ class CardinalSurfaceLightingTest(unittest.TestCase):
         self.assertIn("glitchSource ? shapeGlitchSourceProgram_ : shapeProgram_", selection)
         self.assertIn("glitchSource ? glitchSourceProgram_ : program_", selection)
 
-        component = (ROOT / "engine/prefabs/irreden/render/components/"
+        component = (ROOT / "engine/render/include/irreden/render/components/"
                      "component_triangle_canvas_textures.hpp").read_text()
         ensure_images = extract_function(component, "ensureGlitchPresentationImages")
         self.assertIn("if (hasGlitchPresentationImages())", ensure_images)

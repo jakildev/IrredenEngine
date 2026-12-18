@@ -522,7 +522,7 @@ class OverflowWitnessTest(unittest.TestCase):
 
     def test_the_deadband_is_the_engines(self):
         camera = (
-            Path(__file__).resolve().parents[2] / "engine/prefabs/irreden/render/camera.hpp"
+            Path(__file__).resolve().parents[2] / "engine/render/include/irreden/render/camera.hpp"
         ).read_text()
         literal = f"{RESIDUAL_YAW_DEADBAND_RAD:.0e}".replace("e-0", "e-")
         self.assertIn(f"kResidualYawDeadband = {literal}f;", camera)
