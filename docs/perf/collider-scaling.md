@@ -48,7 +48,13 @@ SCALE_STRESS colliders=<n> movers=<m> touching=<t> resting=<r> hash=<h> <System>
 ```
 
 `hash` is FNV-1a over each listener's contact state and each body's resolved
-translation and rest flag, in archetype order. If one of the first two
+translation and rest flag, in archetype order. A contact names the other
+collider by its place in spawn order, so entities and component types
+registered before the scene do not move the hash. Lines recorded in
+`events.md`, `build.md` and `detection.md` hashed raw entity ids: where
+`touching=` is above zero, compare with
+[`collider-scaling/detection-lines.md`](collider-scaling/detection-lines.md)
+instead. If one of the first two
 updates takes longer than 250 ms, the line is printed then with
 `over_cap ms=<x>` and the window closes.
 
@@ -222,7 +228,10 @@ same cell on `3e3ce3108`, the commit this slice was built on.
 | 1 | Passes at `events-movers-n100000-m10000-static`: 10,000 rows for 10,000 movers, and 12,000 pairs against a bound of 640,000 |
 | 5, worker count | Passes: w0 and wauto print the same line in all six cells |
 | 5, only movers listen | `touching=` and `hash=` move, as the rule allows: every mover now meets the static neighbour ahead of it, which does not listen |
-| 5, every collider listens | The contacts are the base's. `touching=` is equal, and the hash over the same fields with each id taken relative to the scene's first collider is equal: `5edb0adee3d29af0` at 1,000 colliders, `7cdd6dd502cc2b79` at the first update of 100,000. The printed `hash=` differs (`7faa56a8b8e9d859` against `f25f27ddb5088f6d`) because it covers raw entity ids: registering the detection now takes the id of `C_ColliderMover`, which the base registers in its first build, so every collider's id is one higher |
+| 5, every collider listens | Passes: `touching=` and `hash=` equal the merge base's. `5edb0adee3d29af0` at 1,000 colliders at tick 100, and `7cdd6dd502cc2b79` at the first update of 100,000, the only update the base prints, since it stops there over the cap. `CollisionScaleSceneTest` pins both |
+
+Every line of both trees is in
+[`collider-scaling/detection-lines.md`](collider-scaling/detection-lines.md).
 
 ### The timed keep rules
 
