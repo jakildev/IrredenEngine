@@ -17,7 +17,7 @@ inline constexpr float kFrameTimeBudgetMs = 1000.0f / 60.0f;
 
 // Number of named GPU stages in `gpuStageRegistry()`. Single source of truth
 // for both the registry array and the parallel per-stage accumulator array.
-inline constexpr std::size_t kGpuStageCount = 52;
+inline constexpr std::size_t kGpuStageCount = 54;
 
 struct GpuStageTiming {
     float canvasClearMs_ = 0.0f;
@@ -56,6 +56,7 @@ struct GpuStageTiming {
     float canvasDrawMs_ = 0.0f;
     float updateGpuParticlesMs_ = 0.0f;
     float screenTextMs_ = 0.0f;
+    float screenTextToFbMs_ = 0.0f;
     float buildLightOcclusionGridMs_ = 0.0f;
     float computeVoxelAoMs_ = 0.0f;
     float bakeSunShadowMapMs_ = 0.0f;
@@ -70,6 +71,7 @@ struct GpuStageTiming {
     float entityCanvasToFbMs_ = 0.0f;
     float resolvePerAxisScreenDepthMs_ = 0.0f;
     float fbToScreenMs_ = 0.0f;
+    float guiToScreenMs_ = 0.0f;
     // Zeroed by FRAMEBUFFER_GLITCH on every off frame: an off frame does no
     // work, so the live row must not keep the last enabled sample.
     float framebufferGlitchMs_ = 0.0f;
@@ -675,6 +677,7 @@ inline const std::array<GpuStageInfo, kGpuStageCount> &gpuStageRegistry() {
         {"canvasDraw", &GpuStageTiming::canvasDrawMs_, 0.05f},
         {"updateGpuParticles", &GpuStageTiming::updateGpuParticlesMs_, 0.05f},
         {"screenText", &GpuStageTiming::screenTextMs_, 0.05f},
+        {"screenTextToFb", &GpuStageTiming::screenTextToFbMs_, 0.05f},
         {"buildLightOcclusionGrid", &GpuStageTiming::buildLightOcclusionGridMs_, 0.10f},
         {"computeVoxelAO", &GpuStageTiming::computeVoxelAoMs_, 0.10f},
         {"bakeSunShadowMap", &GpuStageTiming::bakeSunShadowMapMs_, 0.10f},
@@ -689,6 +692,7 @@ inline const std::array<GpuStageInfo, kGpuStageCount> &gpuStageRegistry() {
         {"entityCanvasToFb", &GpuStageTiming::entityCanvasToFbMs_, 0.05f},
         {"resolvePerAxisScreenDepth", &GpuStageTiming::resolvePerAxisScreenDepthMs_, 0.05f},
         {"fbToScreen", &GpuStageTiming::fbToScreenMs_, 0.05f},
+        {"guiToScreen", &GpuStageTiming::guiToScreenMs_, 0.05f},
         {"framebufferGlitch", &GpuStageTiming::framebufferGlitchMs_, 0.05f},
         {"framebufferPostEffects", &GpuStageTiming::framebufferPostEffectsMs_, 0.05f},
         {"trixelGlitch", &GpuStageTiming::trixelGlitchMs_, 0.05f},
