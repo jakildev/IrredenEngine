@@ -2,6 +2,8 @@
 
 #include <irreden/video/video_recorder.hpp>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -23,9 +25,11 @@ constexpr int kWidth = 64;
 constexpr int kHeight = 64;
 constexpr std::size_t kQueueSize = VideoRecorder::kMaxQueuedVideoFrames;
 
-bool startRecorder(VideoRecorder &recorder, const char *fileName, bool blockWhenFull) {
+bool startRecorder(
+    VideoRecorder &recorder, const std::filesystem::path &outputPath, bool blockWhenFull
+) {
     IRVideo::VideoRecorderConfig config;
-    config.output_file_path_ = (std::filesystem::temp_directory_path() / fileName).string();
+    config.output_file_path_ = outputPath.string();
     config.width_ = kWidth;
     config.height_ = kHeight;
     config.source_width_ = kWidth;
@@ -44,12 +48,9 @@ bool submitFrame(VideoRecorder &recorder) {
 }
 
 TEST(VideoRecorderTest, StartToAnUnwritablePathFailsAndALaterStartSucceeds) {
-    const std::filesystem::path blockedPath =
-        std::filesystem::temp_directory_path() / "ir_recorder_unwritable_path.mp4";
-    const std::filesystem::path validPath =
-        std::filesystem::temp_directory_path() / "ir_recorder_recovery.mp4";
-    std::filesystem::remove_all(blockedPath);
-    std::filesystem::remove(validPath);
+    const IRTest::ScopedTempDir dir("recorder-recovery");
+    const std::filesystem::path blockedPath = dir / "unwritable_path.mp4";
+    const std::filesystem::path validPath = dir / "recovery.mp4";
     ASSERT_TRUE(std::filesystem::create_directory(blockedPath));
 
     VideoRecorder recorder;
@@ -67,18 +68,15 @@ TEST(VideoRecorderTest, StartToAnUnwritablePathFailsAndALaterStartSucceeds) {
 
     config.output_file_path_ = validPath.string();
     if (!recorder.start(config)) {
-        std::filesystem::remove_all(blockedPath);
-        std::filesystem::remove(validPath);
         GTEST_SKIP() << "no encoder in this build: " << recorder.getLastError();
     }
     recorder.stop();
-    std::filesystem::remove_all(blockedPath);
-    std::filesystem::remove(validPath);
 }
 
 TEST(VideoRecorderQueueTest, BlockingQueueWaitsForTheEncoderAndKeepsEveryFrame) {
+    const IRTest::ScopedTempDir dir("recorder-queue-blocking");
     VideoRecorder recorder;
-    if (!startRecorder(recorder, "ir_recorder_queue_blocking.mp4", true)) {
+    if (!startRecorder(recorder, dir / "queue_blocking.mp4", true)) {
         GTEST_SKIP() << "no encoder in this build: " << recorder.getLastError();
     }
     recorder.holdEncoderForTesting(true);
@@ -100,8 +98,9 @@ TEST(VideoRecorderQueueTest, BlockingQueueWaitsForTheEncoderAndKeepsEveryFrame) 
 }
 
 TEST(VideoRecorderQueueTest, DroppingQueueAcceptsEveryFrameAndCountsItsLosses) {
+    const IRTest::ScopedTempDir dir("recorder-queue-dropping");
     VideoRecorder recorder;
-    if (!startRecorder(recorder, "ir_recorder_queue_dropping.mp4", false)) {
+    if (!startRecorder(recorder, dir / "queue_dropping.mp4", false)) {
         GTEST_SKIP() << "no encoder in this build: " << recorder.getLastError();
     }
     constexpr std::size_t kOverflow = 5;

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <voxel_editor/editor_lua_host.hpp>
 #include <irreden/math/sdf.hpp>
 
@@ -161,9 +163,6 @@ void expectOneErrorAndNoEvents(
 class LuaEditorSessionBindingsTest : public testing::Test {
   protected:
     LuaEditorSessionBindingsTest() {
-        std::error_code error;
-        std::filesystem::remove_all(m_testDirectory, error);
-        std::filesystem::create_directories(m_testDirectory);
         m_lua.bindLuaDrivenEcs();
         m_host.bind(m_lua);
         const sol::protected_function_result component = m_lua.lua().safe_script(R"lua(
@@ -275,17 +274,12 @@ class LuaEditorSessionBindingsTest : public testing::Test {
         }
     }
 
-    ~LuaEditorSessionBindingsTest() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_testDirectory, error);
-    }
-
     IRScript::LuaScript m_lua;
     IREntity::EntityManager m_entityManager;
     IRSystem::SystemManager m_systemManager;
     IRVoxelEditor::ModuleHost m_host;
-    std::filesystem::path m_testDirectory =
-        std::filesystem::temp_directory_path() / "ir_lua_editor_session_bindings_test";
+    IRTest::ScopedTempDir m_tempDir{"lua-editor-session"};
+    const std::filesystem::path &m_testDirectory = m_tempDir.path();
 };
 
 TEST_F(LuaEditorSessionBindingsTest, ModuleArgReturnsLaunchValueAndEmptyDefault) {

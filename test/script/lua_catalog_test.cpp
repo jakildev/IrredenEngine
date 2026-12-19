@@ -2,12 +2,13 @@
 
 #include <gtest/gtest.h>
 
+#include "../common/scoped_temp_dir.hpp"
+
 #include "../common/multi_root_fixture.hpp"
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <random>
 #include <string>
 
 namespace {
@@ -134,8 +135,8 @@ TEST(LuaCatalogTest, MirrorsCatalogAndAssetFields) {
 }
 
 TEST(LuaCatalogTest, MirrorsPackageFlagAndArchivePath) {
-    const auto base = std::filesystem::temp_directory_path() /
-                      ("ir_lua_catalog_package_test_" + std::to_string(std::random_device{}()));
+    const IRTest::ScopedTempDir tempDir("lua-catalog-package");
+    const auto base = tempDir.path();
     std::error_code error;
     std::filesystem::create_directories(base / "creations/demos/packaged", error);
     ASSERT_FALSE(error);
@@ -161,12 +162,11 @@ TEST(LuaCatalogTest, MirrorsPackageFlagAndArchivePath) {
     )lua");
     EXPECT_TRUE(result.valid()) << sol::error(result).what();
 
-    std::filesystem::remove_all(base, error);
 }
 
 TEST(LuaCatalogTest, MirrorsLaunchDescriptorStatusAndOptions) {
-    const auto base = std::filesystem::temp_directory_path() /
-                      ("ir_lua_catalog_descriptor_test_" + std::to_string(std::random_device{}()));
+    const IRTest::ScopedTempDir tempDir("lua-catalog-descriptor");
+    const auto base = tempDir.path();
     std::error_code error;
     std::filesystem::create_directories(base / "creations/demos/described", error);
     ASSERT_FALSE(error);
@@ -223,7 +223,6 @@ TEST(LuaCatalogTest, MirrorsLaunchDescriptorStatusAndOptions) {
     )lua");
     EXPECT_TRUE(result.valid()) << sol::error(result).what();
 
-    std::filesystem::remove_all(base, error);
 }
 
 TEST(LuaCatalogTest, MirrorsRootsAndScanRoots) {
@@ -257,8 +256,8 @@ TEST(LuaCatalogTest, MirrorsRootsAndScanRoots) {
 }
 
 TEST(LuaCatalogTest, RefusesEscapingPathsBeforeScanning) {
-    const auto base = std::filesystem::temp_directory_path() /
-                      ("ir_lua_catalog_path_test_" + std::to_string(std::random_device{}()));
+    const IRTest::ScopedTempDir tempDir("lua-catalog-path");
+    const auto base = tempDir.path();
     const auto root = base / "root";
     const auto sibling = base / "root2";
     const auto outside = base / "outside";
@@ -272,7 +271,6 @@ TEST(LuaCatalogTest, RefusesEscapingPathsBeforeScanning) {
     std::filesystem::create_directory_symlink(outside, root / "escape", error);
     if (error) {
         const std::string message = error.message();
-        std::filesystem::remove_all(base, error);
         GTEST_SKIP() << "host cannot create directory symlinks: " << message;
     }
     std::filesystem::create_directory_symlink(sibling, root / "sibling", error);
@@ -301,7 +299,6 @@ TEST(LuaCatalogTest, RefusesEscapingPathsBeforeScanning) {
     expectLuaError(script, "return IRCatalog.scan{root = 'escape'}", "catalog root must stay");
     expectLuaError(script, "return IRCatalog.scan{root = 'sibling'}", "catalog root must stay");
 
-    std::filesystem::remove_all(base, error);
 }
 
 TEST(LuaCatalogTest, MirrorsProjectInventory) {

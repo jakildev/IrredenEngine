@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/asset/chunk_header.hpp>
 #include <irreden/profile/logger_spd.hpp>
@@ -11,8 +13,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -57,20 +57,6 @@ class EngineLogCapture {
 
 class FieldChunkPersistenceTest : public ::testing::Test {
   protected:
-    void SetUp() override {
-        static std::atomic<std::uint64_t> counter{0};
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        m_root = std::filesystem::temp_directory_path() /
-                 ("ir-field-persistence-" + std::to_string(stamp) + "-" +
-                  std::to_string(counter.fetch_add(1)));
-        std::filesystem::create_directories(m_root);
-    }
-
-    void TearDown() override {
-        std::error_code ec;
-        std::filesystem::remove_all(m_root, ec);
-    }
-
     FieldChunkDiskPersistence persistence(const std::string &layer = "fog") const {
         std::optional<FieldChunkDiskPersistence> created =
             FieldChunkDiskPersistence::create(m_root.string(), layer, 1);
@@ -165,7 +151,8 @@ class FieldChunkPersistenceTest : public ::testing::Test {
         return *created;
     }
 
-    std::filesystem::path m_root;
+    IRTest::ScopedTempDir m_tempDir{"field-persistence"};
+    const std::filesystem::path &m_root = m_tempDir.path();
 };
 
 TEST_F(FieldChunkPersistenceTest, CreateValidatesAuxiliarySchemas) {

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <font_maker/bdf_source.hpp>
 #include <font_maker/font_editor.hpp>
 #include <irreden/render/font_data.hpp>
@@ -43,25 +45,14 @@ const char *const kStrikes[] = {
 
 class FontMakerBdf : public testing::Test {
   protected:
-    void SetUp() override {
-        const testing::TestInfo *info = testing::UnitTest::GetInstance()->current_test_info();
-        m_dir = fs::temp_directory_path() / (std::string("font_maker_bdf_") + info->name());
-        fs::remove_all(m_dir);
-        fs::create_directories(m_dir);
-    }
-
-    void TearDown() override {
-        std::error_code error;
-        fs::remove_all(m_dir, error);
-    }
-
     fs::path copyStrike(const char *file) {
         const fs::path target = m_dir / file;
         fs::copy_file(kFontRoot / file, target);
         return target;
     }
 
-    fs::path m_dir;
+    IRTest::ScopedTempDir m_scoped{"font-maker-bdf"};
+    const fs::path &m_dir = m_scoped.path();
 };
 
 const BdfGlyph &glyphOf(const BdfSource &source, char32_t codepoint) {

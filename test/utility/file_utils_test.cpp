@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+
+#include "common/scoped_temp_dir.hpp"
 #include <irreden/utility/file_utils.hpp>
 
 #include <filesystem>
@@ -9,20 +11,8 @@ namespace {
 
 class FileUtilsTest : public testing::Test {
   protected:
-    void SetUp() override {
-        const testing::TestInfo *info = testing::UnitTest::GetInstance()->current_test_info();
-        m_root =
-            std::filesystem::temp_directory_path() / (std::string{"ir_file_utils_"} + info->name());
-        std::error_code error;
-        std::filesystem::remove_all(m_root, error);
-    }
-
-    void TearDown() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_root, error);
-    }
-
-    std::filesystem::path m_root;
+    IRTest::ScopedTempDir m_tempDir{"file-utils"};
+    const std::filesystem::path &m_root = m_tempDir.path();
 };
 
 TEST_F(FileUtilsTest, OverwritesExistingFile) {

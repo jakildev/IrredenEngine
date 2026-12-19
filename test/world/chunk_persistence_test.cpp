@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/ir_constants.hpp>
 #include <irreden/render/components/component_voxel.hpp>
@@ -7,8 +9,6 @@
 #include <irreden/world/chunk_persistence.hpp>
 #include <irreden/world/chunk_residency.hpp>
 
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <list>
@@ -33,29 +33,12 @@ constexpr std::size_t kChunkVolume = static_cast<std::size_t>(IRConstants::kChun
 
 class ChunkPersistenceFixture : public ::testing::Test {
   protected:
-    void SetUp() override {
-        // Per-test temp directory — temp_directory_path() + a unique id
-        // composed from steady_clock + a static counter so back-to-back
-        // tests don't share a directory (would race if a previous test
-        // crashed without cleanup).
-        static std::atomic<std::uint64_t> counter{0};
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        m_root = std::filesystem::temp_directory_path() /
-                 ("ir-chunk-persistence-" + std::to_string(stamp) + "-" +
-                  std::to_string(counter.fetch_add(1)));
-        std::filesystem::create_directories(m_root);
-    }
-
-    void TearDown() override {
-        std::error_code ec;
-        std::filesystem::remove_all(m_root, ec);
-    }
-
     std::string rootStr() const {
         return m_root.string();
     }
 
-    std::filesystem::path m_root;
+    IRTest::ScopedTempDir m_tempDir{"chunk-persistence"};
+    const std::filesystem::path &m_root = m_tempDir.path();
 };
 
 std::vector<IRAsset::VoxelRecord> makeRecordsWithSentinel(std::uint32_t sentinel) {

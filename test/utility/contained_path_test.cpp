@@ -1,9 +1,10 @@
 #include <gtest/gtest.h>
+
+#include "common/scoped_temp_dir.hpp"
 #include <irreden/utility/path_utils.hpp>
 
 #include <filesystem>
 #include <fstream>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -14,9 +15,7 @@ namespace {
 class ContainedPathTest : public testing::Test {
   protected:
     ContainedPathTest() {
-        const std::filesystem::path root =
-            std::filesystem::temp_directory_path() /
-            ("ir_contained_path_" + std::to_string(std::random_device{}()));
+        const std::filesystem::path root = m_tempDir.path();
         std::filesystem::create_directories(root / "base" / "sub");
         std::filesystem::create_directories(root / "base2");
         std::ofstream(root / "base" / "sub" / "file.txt") << "in";
@@ -24,11 +23,6 @@ class ContainedPathTest : public testing::Test {
         std::ofstream(root / "outside.txt") << "out";
         m_root = std::filesystem::canonical(root);
         m_base = m_root / "base";
-    }
-
-    ~ContainedPathTest() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_root, error);
     }
 
     // False when the host refuses to create directory symlinks (Windows
@@ -39,6 +33,7 @@ class ContainedPathTest : public testing::Test {
         return !error;
     }
 
+    IRTest::ScopedTempDir m_tempDir{"contained-path"};
     std::filesystem::path m_root;
     std::filesystem::path m_base;
 };

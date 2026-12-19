@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include "../common/counting_hand_off_platform.hpp"
 #include "../common/env_var.hpp"
 #include "../common/executable_file.hpp"
@@ -59,9 +61,6 @@ class GrandchildGuard {
 class ToolSpawnTest : public testing::Test {
   protected:
     void SetUp() override {
-        m_root = std::filesystem::temp_directory_path() /
-                 ("ir_tool_spawn_" +
-                  std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(m_root / "creations" / "inside");
         std::filesystem::create_directories(m_root / "creations" / "sleep");
         IRTest::writeExecutableFile(
@@ -122,8 +121,6 @@ class ToolSpawnTest : public testing::Test {
         m_parentBuildDir.reset();
         m_path.reset();
         m_wrapper.reset();
-        std::error_code error;
-        std::filesystem::remove_all(m_root, error);
     }
 
     static void drainInto(std::vector<std::string> &lines, IREngine::ToolHandle &handle) {
@@ -172,7 +169,8 @@ class ToolSpawnTest : public testing::Test {
         return spawned->poll();
     }
 
-    std::filesystem::path m_root;
+    IRTest::ScopedTempDir m_tempDir{"tool-spawn"};
+    const std::filesystem::path &m_root = m_tempDir.path();
     std::unique_ptr<IRTest::ScopedEnv> m_wrapper;
     std::unique_ptr<IRTest::ScopedEnv> m_path;
     std::unique_ptr<IRTest::ScopedEnv> m_parentBuildDir;

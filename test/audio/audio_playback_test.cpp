@@ -1,8 +1,9 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/audio/audio_playback.hpp>
 
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -138,21 +139,10 @@ void sleepMs(int milliseconds) {
 
 class AudioPlaybackTransportTest : public ::testing::Test {
   protected:
-    // CTest runs each test as its own process, in parallel and across
-    // worktrees on one host, so every test streams its own fixture: a shared
-    // path is truncated or unlinked under a concurrent reader.
+    // Every test streams its own fixture: a path shared between processes is
+    // truncated or unlinked under a concurrent reader.
     void SetUp() override {
-        static std::atomic<std::uint64_t> counter{0};
-        const auto stamp = Clock::now().time_since_epoch().count();
-        m_tone_path = std::filesystem::temp_directory_path() /
-                      ("irreden_audio_transport_tone_" + std::to_string(stamp) + "_" +
-                       std::to_string(counter.fetch_add(1)) + ".wav");
         writeToneWav(m_tone_path, kToneSeconds);
-    }
-
-    void TearDown() override {
-        std::error_code error;
-        std::filesystem::remove(m_tone_path, error);
     }
 
     SoundHandle prepareTone(bool loop = false) {
@@ -165,7 +155,8 @@ class AudioPlaybackTransportTest : public ::testing::Test {
         return seconds.value_or(-1.0);
     }
 
-    std::filesystem::path m_tone_path;
+    IRTest::ScopedTempDir m_tempDir{"audio-transport"};
+    const std::filesystem::path m_tone_path = m_tempDir / "tone.wav";
     AudioPlayback playback{PlaybackOutput::SILENT};
 };
 

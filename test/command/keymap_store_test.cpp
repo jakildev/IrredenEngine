@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "../common/scoped_temp_dir.hpp"
+
 #include <irreden/ir_command.hpp>
 #include <irreden/utility/file_utils.hpp>
 #include <irreden/command/command_manager.hpp>
@@ -7,7 +9,6 @@
 
 #include "../common/env_var.hpp"
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -43,18 +44,13 @@ void writeFile(const fs::path &path, const std::string &text) {
 class KeymapStoreTest : public testing::Test {
   protected:
     KeymapStoreTest()
-        : m_root(
-              fs::temp_directory_path() /
-              ("ir_keymap_" +
-               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))
-          )
-        , m_env(IRCommand::kPreferencesDirEnv, m_root.string().c_str())
+        : m_root("keymap")
+        , m_env(IRCommand::kPreferencesDirEnv, m_root.path().string().c_str())
         , m_path(IRCommand::keymapPathFor("test_creation")) {}
 
     ~KeymapStoreTest() override {
         std::error_code error;
         fs::permissions(m_path.parent_path(), fs::perms::owner_all, error);
-        fs::remove_all(m_root, error);
     }
 
     // One process lifetime: a fresh manager, the actions registered in the
@@ -92,7 +88,7 @@ class KeymapStoreTest : public testing::Test {
         return m_commands->actions();
     }
 
-    fs::path m_root;
+    IRTest::ScopedTempDir m_root;
     IRTest::ScopedEnv m_env;
     fs::path m_path;
     std::unique_ptr<IRCommand::CommandManager> m_commands;

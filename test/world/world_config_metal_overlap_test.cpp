@@ -1,12 +1,15 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/world/config.hpp>
 
 #include <filesystem>
 #include <fstream>
 
 TEST(WorldConfigOpenGLFramePacing, UnpacedPresetPreservesTheOneFrameBound) {
-    const auto directory = std::filesystem::temp_directory_path();
+    const IRTest::ScopedTempDir tempDir("world-config-metal-overlap");
+    const auto directory = tempDir.path();
     const auto source = directory / "ir_gl_pacing_config.lua";
     const auto preset = directory / "ir_gl_pacing_preset.lua";
     {
@@ -23,12 +26,11 @@ TEST(WorldConfigOpenGLFramePacing, UnpacedPresetPreservesTheOneFrameBound) {
     EXPECT_FALSE(unpaced["opengl_frame_pacing"].get_boolean());
     EXPECT_TRUE(unpaced["metal_frame_overlap"].get_boolean());
     EXPECT_EQ(unpaced["max_frames_in_flight"].get_integer(), 1);
-    std::filesystem::remove(source);
-    std::filesystem::remove(preset);
 }
 
 TEST(WorldConfigMetalOverlap, PresetRestoresBlockingPresentWithoutChangingOtherFields) {
-    const auto directory = std::filesystem::temp_directory_path();
+    const IRTest::ScopedTempDir tempDir("world-config-metal-overlap");
+    const auto directory = tempDir.path();
     const auto source = directory / "ir_metal_overlap_config.lua";
     const auto preset = directory / "ir_metal_overlap_preset.lua";
     {
@@ -44,12 +46,11 @@ TEST(WorldConfigMetalOverlap, PresetRestoresBlockingPresentWithoutChangingOtherF
     IREngine::WorldConfig blocking{source.string().c_str(), preset.string().c_str()};
     EXPECT_FALSE(blocking["metal_frame_overlap"].get_boolean());
     EXPECT_EQ(blocking["init_window_width"].get_integer(), 640);
-    std::filesystem::remove(source);
-    std::filesystem::remove(preset);
 }
 
 TEST(WorldConfigMetalOverlap, CpuBoundOverlapIsOffByDefaultAndSetByPresetAlone) {
-    const auto directory = std::filesystem::temp_directory_path();
+    const IRTest::ScopedTempDir tempDir("world-config-metal-overlap");
+    const auto directory = tempDir.path();
     const auto source = directory / "ir_metal_cpu_bound_overlap_config.lua";
     const auto preset = directory / "ir_metal_cpu_bound_overlap_preset.lua";
     {
@@ -67,12 +68,11 @@ TEST(WorldConfigMetalOverlap, CpuBoundOverlapIsOffByDefaultAndSetByPresetAlone) 
     EXPECT_TRUE(kept["metal_frame_overlap"].get_boolean());
     EXPECT_EQ(kept["max_frames_in_flight"].get_integer(), 1);
     EXPECT_EQ(kept["init_window_width"].get_integer(), 640);
-    std::filesystem::remove(source);
-    std::filesystem::remove(preset);
 }
 
 TEST(WorldConfigMetalOverlap, SpinOnlyStartWaitIsOffByDefaultAndSetByPresetAlone) {
-    const auto directory = std::filesystem::temp_directory_path();
+    const IRTest::ScopedTempDir tempDir("world-config-metal-overlap");
+    const auto directory = tempDir.path();
     const auto source = directory / "ir_metal_start_spin_only_config.lua";
     const auto preset = directory / "ir_metal_start_spin_only_preset.lua";
     {
@@ -90,12 +90,11 @@ TEST(WorldConfigMetalOverlap, SpinOnlyStartWaitIsOffByDefaultAndSetByPresetAlone
     EXPECT_TRUE(spinning["metal_frame_overlap"].get_boolean());
     EXPECT_FALSE(spinning["metal_cpu_bound_overlap"].get_boolean());
     EXPECT_EQ(spinning["init_window_width"].get_integer(), 640);
-    std::filesystem::remove(source);
-    std::filesystem::remove(preset);
 }
 
 TEST(WorldConfigMetalOverlap, StartSleepSlicesAreOffByDefaultAndSetByPresetAlone) {
-    const auto directory = std::filesystem::temp_directory_path();
+    const IRTest::ScopedTempDir tempDir("world-config-metal-overlap");
+    const auto directory = tempDir.path();
     const auto source = directory / "ir_metal_start_sleep_slice_config.lua";
     const auto preset = directory / "ir_metal_start_sleep_slice_preset.lua";
     {
@@ -112,12 +111,11 @@ TEST(WorldConfigMetalOverlap, StartSleepSlicesAreOffByDefaultAndSetByPresetAlone
     EXPECT_DOUBLE_EQ(sliced["metal_overlap_start_sleep_slice_ms"].get_number(), 1.0);
     EXPECT_TRUE(sliced["metal_frame_overlap"].get_boolean());
     EXPECT_FALSE(sliced["metal_overlap_start_spin_only"].get_boolean());
-    std::filesystem::remove(source);
-    std::filesystem::remove(preset);
 }
 
 TEST(WorldConfigMetalOverlap, LeadModeOverrideIsEmptyByDefaultAndSetByPresetAlone) {
-    const auto directory = std::filesystem::temp_directory_path();
+    const IRTest::ScopedTempDir tempDir("world-config-metal-overlap");
+    const auto directory = tempDir.path();
     const auto source = directory / "ir_metal_lead_mode_config.lua";
     const auto preset = directory / "ir_metal_lead_mode_preset.lua";
     {
@@ -135,6 +133,4 @@ TEST(WorldConfigMetalOverlap, LeadModeOverrideIsEmptyByDefaultAndSetByPresetAlon
     EXPECT_TRUE(pinned["metal_frame_overlap"].get_boolean());
     EXPECT_FALSE(pinned["metal_overlap_start_spin_only"].get_boolean());
     EXPECT_EQ(pinned["init_window_width"].get_integer(), 640);
-    std::filesystem::remove(source);
-    std::filesystem::remove(preset);
 }

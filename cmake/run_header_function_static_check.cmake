@@ -25,7 +25,7 @@ set(function_static_sanctioned
     "engine/prefabs/irreden/render/gpu_stage_timing.hpp:gpuStageAccumulators:instance" # process-lifetime GPU timer
     "engine/prefabs/irreden/render/gpu_substage_timing.hpp:gpuSubStageTimer:timer" # process-lifetime GPU timer
     "engine/profile/include/irreden/profile/scope_timer.hpp:cpuFrameHistogram:instance" # process-lifetime CPU profiler
-    "test/common/fog_save_root.hpp:ScopedFogSaveRoot::ScopedFogSaveRoot:counter" # process-unique test directory id
+    "test/common/scoped_temp_dir.hpp:ScopedTempDir::uniqueName:counter" # process-unique test directory id
 )
 
 set(function_static_baseline

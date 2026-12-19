@@ -3,13 +3,14 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/utility/file_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/system/system_manager.hpp>
 #include <irreden/math/sdf.hpp>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -22,21 +23,6 @@ using IRVoxelEditor::CompositeSaveTransaction;
 
 class VoxelEditorCompositeSave : public testing::Test {
   protected:
-    void SetUp() override {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        m_directory =
-            std::filesystem::temp_directory_path() / ("ir_composite_save_" + std::to_string(stamp));
-        m_owned = std::filesystem::create_directory(m_directory);
-        ASSERT_TRUE(m_owned);
-    }
-
-    void TearDown() override {
-        if (m_owned) {
-            std::error_code error;
-            std::filesystem::remove_all(m_directory, error);
-        }
-    }
-
     static void write(const std::filesystem::path &path, const std::string &text) {
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         ASSERT_TRUE(file);
@@ -58,8 +44,8 @@ class VoxelEditorCompositeSave : public testing::Test {
         write(*path, text);
     }
 
-    std::filesystem::path m_directory;
-    bool m_owned = false;
+    IRTest::ScopedTempDir m_tempDir{"composite-save"};
+    const std::filesystem::path &m_directory = m_tempDir.path();
 };
 
 TEST_F(VoxelEditorCompositeSave, PublishesBundleAndPreservesUnrelatedDocuments) {

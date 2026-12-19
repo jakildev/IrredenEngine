@@ -8,7 +8,8 @@
 #include <irreden/voxel/joint_hierarchy_gpu.hpp>
 #include <irreden/voxel/rig_bridge.hpp>
 
-#include <chrono>
+#include "common/scoped_temp_dir.hpp"
+
 #include <filesystem>
 #include <cstdint>
 #include <cstdio>
@@ -65,22 +66,13 @@ std::string readFileBytes(const std::string &path) {
 // ---- Buffer round-trips --------------------------------------------------
 
 TEST(RigFormat, SaveFailureBeforeEmittingSummary) {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto directory =
-        std::filesystem::temp_directory_path() / ("ir_rig_failure_" + std::to_string(stamp));
-    ASSERT_TRUE(std::filesystem::create_directory(directory));
-    const std::filesystem::path blocker = directory / "blocker";
-    {
-        std::ofstream file(blocker);
-        file << "regular file blocks the rig directory";
-    }
-    std::error_code error;
+    const IRTest::ScopedTempDir directory("rig-failure");
+    const std::filesystem::path blocker =
+        directory.write("blocker", "regular file blocks the rig directory");
     const std::filesystem::path rigDirectory = blocker / "nested";
     const auto saved = saveRig("rig", rigDirectory.string(), Rig{});
     EXPECT_EQ(saved.code_, BinaryIOError::OpenFailed);
     EXPECT_FALSE(std::filesystem::exists(rigDirectory / "rig.rig.json"));
-    std::filesystem::remove_all(directory, error);
-    EXPECT_FALSE(error);
 }
 
 TEST(RigFormat, EmptyRigRoundTrip) {
