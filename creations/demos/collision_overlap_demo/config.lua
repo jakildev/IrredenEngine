@@ -1,16 +1,13 @@
--- Minimal config for collision_overlap_demo. The demo proves the Lua overlap
--- callback surface; the window/render path is incidental — the proof
--- is the handler `print` lines on stdout, grep-able from a headless run.
 config = {
-    init_window_width = 640,
-    init_window_height = 360,
-    game_resolution_width = 640,
-    game_resolution_height = 360,
+    init_window_width = 1280,
+    init_window_height = 720,
+    game_resolution_width = 1280,
+    game_resolution_height = 720,
     fit_mode = "stretch",
     fullscreen = false,
     monitor_index = -1,
     monitor_name = "",
-    subdivision_mode = "none",
+    subdivision_mode = "full",
     voxel_render_subdivisions = 1,
 
     video_capture_output_file = "capture.mp4",
