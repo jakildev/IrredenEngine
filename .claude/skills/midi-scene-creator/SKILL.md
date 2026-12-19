@@ -30,12 +30,16 @@ OUTPUT_MIDI_MESSAGE_OUT --> IRAudio::sendMidiMessage --> hardware
 
 | System | Pipeline | Purpose |
 |---|---|---|
-| `INPUT_MIDI_MESSAGE_IN` | INPUT | Routes inbound MIDI from hardware into `IRAudio` buffers |
+| `MIDI_LUA_DISPATCH` | INPUT | Opt-in: calls the Lua handlers registered with `IRAudio.onMidiNoteOn` / `onMidiNoteOff` / `onMidiCC` |
 | `OUTPUT_MIDI_MESSAGE_OUT` | UPDATE | Sends `C_MidiMessage` entities tagged `C_MidiOut` to hardware |
 | `MIDI_SEQUENCE_OUT` | UPDATE | Advances `C_MidiSequence` tick counters, spawns outbound message entities |
 | `MIDI_DELAY_PROCESS` | UPDATE | Spawns a delayed message as an outbound entity when its countdown expires |
 | `CONTACT_MIDI_TRIGGER` | UPDATE | On contact enter, fires NOTE_ON and schedules NOTE_OFF via delay |
 | `PERIODIC_IDLE_MIDI_TRIGGER` | UPDATE | On periodic-idle cycle completion, fires NOTE_ON and schedules NOTE_OFF |
+
+Inbound MIDI needs no system: `MidiIn::tick()` drains every open input port
+before the INPUT pipeline runs
+([`engine/audio/CLAUDE.md`](../../../engine/audio/CLAUDE.md)).
 
 Minimal output pipeline — `LIFETIME` last, so ephemeral message entities are
 reaped after they send (pipeline order:
@@ -101,13 +105,17 @@ IRSystem::registerPipeline(
 
 | Function | Description |
 |---|---|
-| `IRAudio.openMidiOut(name)` / `IRAudio.openMidiIn(name)` | Open a port by device-name substring |
-| `IRAudio.rootNote(noteName, octave)` | MIDI note number from name + octave |
-| `IRAudio.getScaleIntervals(scaleMode)` | Interval table for a scale |
-| `IRAudio.getScaleSize(scaleMode)` | Note count of a scale |
+| `IRAudio.openMidiOut(name)` / `IRAudio.openMidiIn(name)` | Open a port by device-name substring; returns its handle, or `nil` and a message |
+| `IRAudio.midiOutPorts()` / `IRAudio.midiInPorts()` | Port names discovered at startup |
+| `IRAudio.sendNoteOn(channel, note, velocity[, port])` / `sendNoteOff` / `sendCC(channel, cc, value[, port])` | Send one message; the first output is the default port |
+| `IRAudio.sendMidiMessage(status, data1, data2[, port])` | Send raw status and data bytes |
+| `IRAudio.onMidiNoteOn(channel, fn)` / `onMidiNoteOff` / `onMidiCC` | Register an inbound handler (needs `MIDI_LUA_DISPATCH`); returns an id for `IRAudio.removeMidiHandler(id)` |
 
-Enums `MidiNote`, `NoteName`, `ScaleMode` are registered in the creation's
-`lua_bindings.cpp`. Entity creation:
+The `MidiNote` enum comes from the engine's default bindings. The music-theory
+helpers are C++ only
+(`engine/audio/include/irreden/audio/music_theory.hpp`):
+`IRAudio::rootMidiNote(name, octave)`, `getScaleIntervals(mode)` and
+`getScaleSize(mode)` over `IRNoteName` / `IRScaleMode`. Entity creation:
 
 ```lua
 local seq = C_MidiSequence.new(120, 4, 4, 2, true)
