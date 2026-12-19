@@ -226,19 +226,55 @@ same cell on `3e3ce3108`, the commit this slice was built on.
 
 ### The timed keep rules
 
-Keep rules 2, 3 and 4 are timings, and no reading of them is recorded here
-yet. Each needs a quiet host and two Release trees: the slice's, and master at
-`909fbfa8a`, the parent of the index build's merge.
+Read on `darwin-arm64-m4-max-m4-max`, 2026-12-19, from two Release trees: the
+slice at `b9a357ecc` (`binary_sha256` `00ee1930…9682a`) and master at
+`909fbfa8a` (`6ccc8aed…9bbc6d`), the parent of the index build's merge. The
+quiet guard was off, so all 160 runs are `QUIET=unguarded`, unlike the
+`QUIET=guarded` readings on master above. Each run held its own benchmark
+lease, and every one is `RESULT=CLEAN`.
 
 | # | Cells | Command |
 |---|---|---|
 | 2 and 3 | `events-movers-n100000-m10000-static`, `events-movers-n300000-m10000-static` | `python3 scripts/perf/collider_controls.py --build-dir <slice build-release> --subset detection-index --output <fresh-dir>` |
 | 4 | `events-all-n1000-m1000-dynamic`, wauto, three arms | `python3 scripts/perf/collider_controls.py --build-dir <slice build-release> --rule4-master-build-dir <master build-release> --rule4-cell detection --output <fresh-dir>` |
 
-Both read the `CollisionNotePlatform` and `DispatchLuaOverlap` rows. Rule 4
-runs 40 alternating rounds of master, the slice and master again: the slice's
-mean `Min(ms)` over the first master arm's is the gate, at most 1.10, and the
-second master arm over the first shows how much of it is noise.
+[`collider-scaling/detection.md`](collider-scaling/detection.md) is the first
+command's full output, five runs a cell.
+[`collider-scaling/detection-rule4.md`](collider-scaling/detection-rule4.md)
+is the second's, with every run of every arm.
+
+Upper bounds of `Avg(ms)`, wauto:
+
+| System | 100,000 colliders | 300,000 colliders | Rule 3 ratio, limit 1.25 |
+|---|---:|---:|---:|
+| `CollisionNotePlatform` | 1.2416 | 1.3903 | 1.12 |
+| `DispatchLuaOverlap` | 0.3127 | 0.1342 | 0.43 |
+| `BuildColliderIndex` | 1.1188 | 1.1907 | 1.06 |
+
+Rule 4 runs 40 alternating rounds of master, the slice and master again. A
+run's value is the `CollisionNotePlatform` row's `Min(ms)`:
+
+| Arm | Runs | Mean `Min(ms)` | Over master | Mean `Total(ms) / Calls` |
+|---|---:|---:|---:|---:|
+| master | 40 | 1.651175 | 1 | 2.675776 |
+| slice | 40 | 0.098475 | 0.060 | 0.431228 |
+| master-2 | 40 | 1.654200 | 1.002 | 2.675844 |
+
+| # | Reading |
+|---|---|
+| 2 (soft) | `CollisionNotePlatform` is **over** the 1.0 ms target at 1.2416 ms (3.0565 ms at w0). `DispatchLuaOverlap` is under it at 0.3127 ms |
+| 3 | Passes for both rows, at 1.12 and 0.43 |
+| 4 | Passes: the slice reads 0.060 times master, against a limit of 1.10. The second master arm puts the noise at this cell at 1.002. The slice also runs `BuildColliderIndex` here, at 0.339 ms a call, so detection and build together are 0.771 ms a call against master's 2.676 ms |
+
+- **Supported awake-mover count:** 1,000, at `events-all-n1000-m1000-dynamic`
+  (0.4625 ms). It is the only cell of this capture under 1.0 ms, and no cell
+  between 1,000 and 10,000 movers was timed.
+- **`DispatchLuaOverlap` at rule 4's cell** reads 0.054 ms a call in the slice
+  against 0.019 ms in both master arms. The rule does not grade it.
+- **`BuildColliderIndex` against § "The index build":** 1.1188 ms here, 0.7396 ms
+  there. `Velocity3D`, which this slice does not touch, also reads higher
+  (0.0284 against 0.0216 ms mean, wauto), so the two captures are not
+  comparable row for row. Rules 3 and 4 each compare readings from one session.
 
 ## Reading it again
 
