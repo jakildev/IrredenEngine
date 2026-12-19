@@ -42,7 +42,6 @@
 // Prefab systems composed into the demo's pipelines (mirrors perf_grid's
 // shape so visual output matches). Each include is required for the
 // matching `System<NAME>::create()` specialisation to link.
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
@@ -429,11 +428,6 @@ void registerLuaBindings() {
         };
         updatePipeline.splice(updatePipeline.end(), IRPrefab::Fog::revealSystems());
         IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
-        IRSystem::registerPipeline(
-            IRTime::Events::INPUT,
-            {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-        );
-
         std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
         // Once per rendered frame, ahead of every reader of pool positions.

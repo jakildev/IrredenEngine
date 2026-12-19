@@ -5,8 +5,8 @@ pointer input in INPUT. Command capture alone does not prevent both consumers
 from acting on one Alt+left or Space+left gesture.
 
 A raw-input tool owns an `IRPrefab::Camera::GestureOwnership` member from
-`irreden/render/camera_gesture.hpp`. Call `poll()` once per INPUT tick, after
-`INPUT_KEY_MOUSE`, including while the tool is disabled. A true result means the
+`irreden/render/camera_gesture.hpp`. Call `poll()` once per INPUT tick,
+including while the tool is disabled. A true result means the
 camera owns this input: settle an existing edit and suppress new edits and hover
 previews. `GIZMO_DRAG` uses this contract automatically. It finishes its current
 drag at the last applied transform; the authoring owner retains undo policy.

@@ -86,7 +86,6 @@
 #include <irreden/render/pipeline_suite_world_render.hpp>
 
 // Scene systems.
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
@@ -4226,11 +4225,6 @@ void initSystems() {
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>());
     }
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
-
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
 
     // The lighting passes feed the trixel textures that FOG_TO_TRIXEL then
     // masks. FOG_TO_TRIXEL must sit immediately AFTER LIGHTING_TO_TRIXEL and

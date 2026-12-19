@@ -1,9 +1,11 @@
 # engine/prefabs/irreden/input/ — key/mouse/gamepad + hover
 
-Hitbox-based hover/click detection, Lua component glue, and the systems that
-populate button state. Device-state components and their entity builders live
-with the underlying polling in `engine/input/`; this directory is the prefab
-ECS surface layered above them.
+Hitbox-based hover/click detection, Lua component glue, and the hover
+systems. Button state is not ECS data: `InputManager` (`engine/input/`)
+keeps it in a per-event snapshot that `World` advances before each
+pipeline, and `IRInput::checkKeyMouseButton()` reads that snapshot. The
+scroll component and its entity builder live there too; this directory is
+the prefab ECS surface layered above them.
 
 ## Key components
 
@@ -20,11 +22,6 @@ ECS surface layered above them.
   camera-transformed iso and the GUI hitbox lives in screen-space
   trixels — mixing the two coordinate systems silently mis-locates hover
   in either path.
-- `C_KeyMouseButton` — wraps the `KeyMouseButtons` enum value. One entity
-  per physical button, created at engine init.
-- `C_KeyStatus` — a button state machine
-  (`NOT_HELD`/`PRESSED`/`HELD`/`RELEASED`/`PRESSED_AND_RELEASED`) plus
-  press/release frame counts.
 - `C_MouseScroll` — ephemeral per-scroll event, owned by `InputManager` for
   one input frame.
 - `C_EntityEventHandlers` — the world's registry of Lua
@@ -41,8 +38,6 @@ ECS surface layered above them.
 
 ## Key systems
 
-- `INPUT_KEY_MOUSE` (INPUT pipeline) — converts press/release counts
-  into `C_KeyStatus` transitions.
 - `INPUT_GAMEPAD` (INPUT pipeline) — deprecated compatibility shim; matches
   no entities because `InputManager` owns gamepad polling.
 - `HITBOX_MOUSE_TEST` (INPUT pipeline) — tests `C_HitBox2D` against the
@@ -106,11 +101,8 @@ and falls through to the next priority tier.
 
 ## Entity builders
 
-- `engine/input`'s `entity_key_mouse_button.hpp` defines two prefabs:
-  - `kKeyMouseButton` — persistent button entity
-    (`C_KeyMouseButton + C_KeyStatus`).
-  - `kMouseScroll` — ephemeral scroll event, destroyed by `InputManager` on
-    its next tick.
+- `engine/input`'s `entity_key_mouse_button.hpp` defines `kMouseScroll`, the
+  ephemeral scroll event, destroyed by `InputManager` on its next tick.
 
 ## Gotchas
 
@@ -121,9 +113,9 @@ and falls through to the next priority tier.
 - **Mouse scroll is ephemeral by design.** The GLFW scroll callback
   creates one `C_MouseScroll` entity per event, which `InputManager`
   destroys at the start of its next tick. This differs from key
-  presses, which use persistent `C_KeyMouseButton + C_KeyStatus`
-  state-machine entities queryable via `IRInput::checkKeyMouseButton()`
-  at any time. Scroll is a continuous delta value, not a
+  presses, whose state lives in `InputManager`'s per-event snapshot
+  and is queryable via `IRInput::checkKeyMouseButton()` at any time.
+  Scroll is a continuous delta value, not a
   pressed/held/released state, so the ephemeral-event model fits
   the underlying GLFW push semantics naturally. Consume
   `C_MouseScroll` in the `INPUT` pipeline (the frame the entities
@@ -133,10 +125,6 @@ and falls through to the next priority tier.
   `(x, y)` sum) instead; Lua mirrors both as `IRInput.scrollDelta()` /
   `IRInput.scrollOffset()`. The query is not hover-gated — the consumer
   gates it.
-- **`C_KeyStatus` transitions after counts.** The system updates press/
-  release counts first, then transitions the state machine. If you read
-  state and counts in the same system, make sure you read them in the
-  right order.
 - **Hover callbacks are Lua-only.** `SYSTEM_ENTITY_HOVER_DETECT` stores
   `sol::protected_function`. C++ callers need to round-trip through a
   Lua registration path, or you have to add a new handler type.

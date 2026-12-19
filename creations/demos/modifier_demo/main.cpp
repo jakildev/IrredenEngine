@@ -18,7 +18,6 @@
 
 // Systems
 #include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
@@ -489,13 +488,6 @@ void initSystems() {
             consumeId,
             hudId,
             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-        }
-    );
-
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {
-            IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
         }
     );
 

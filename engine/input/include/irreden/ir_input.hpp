@@ -95,10 +95,8 @@ void injectPointerGesture(const PointerGestureEvent &event);
 void injectFileDrop(FileDropEvent event);
 /// @}
 
-/// @name Internal input counters (used by input systems, not for general use)
+/// @name Internal input counters (used by World, not for general use)
 /// @{
-int getNumButtonPressesThisFrame(KeyMouseButtons button);
-int getNumButtonReleasesThisFrame(KeyMouseButtons button);
 bool hasAnyButtonPressedThisFrame();
 /// @}
 } // namespace IRInput

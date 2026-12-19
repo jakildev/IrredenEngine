@@ -42,7 +42,6 @@
 #include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/voxel/systems/system_voxel_squash_stretch.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
@@ -154,11 +153,6 @@ void setupSystemsOnce() {
     g_systems.rebuildGridVoxelsImplicit_ =
         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>();
     g_systems.squashStretch_ = IRSystem::createSystem<IRSystem::VOXEL_SQUASH_STRETCH>();
-
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());

@@ -289,8 +289,6 @@ bool IRArgs::Parser::autoProfileBare() const;
 void initSystems() {
     using IRPrefab::Pipeline::stage;
     IRSystem::registerPipeline(IRTime::Events::UPDATE, IRPrefab::Pipeline::voxelUpdate());
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT, {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()});
 
     auto render = IRPrefab::Camera::standardControlSystems();
     render.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());

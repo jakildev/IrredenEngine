@@ -39,7 +39,6 @@
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 // Systems
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test.hpp>
 #include <irreden/render/systems/system_auto_yaw_rotate.hpp>
@@ -2622,8 +2621,7 @@ void initSystems() {
     g_state.hoverDetectSystem_ = IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>();
     IRSystem::registerPipeline(
         IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
-         IRSystem::System<IRSystem::CAMERA_SCROLL_ZOOM>::create(),
+        {IRSystem::System<IRSystem::CAMERA_SCROLL_ZOOM>::create(),
          hitboxMouse,
          g_state.hoverDetectSystem_}
     );

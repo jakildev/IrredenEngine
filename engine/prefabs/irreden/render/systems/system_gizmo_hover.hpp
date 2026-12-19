@@ -24,10 +24,10 @@ namespace IRSystem {
 // RGB. Alpha is kept, so a disabled handle covers the same pixels and still
 // publishes its entity id.
 //
-// Pipeline: INPUT, after INPUT_KEY_MOUSE (the cursor position used by the
-// previous frame's framebuffer pass is what `getEntityIdAtMouseTrixel`
-// returns; nothing in INPUT mutates it). Must come before GIZMO_DRAG so
-// press detection sees a fresh hover_.
+// Pipeline: INPUT (the cursor position used by the previous frame's
+// framebuffer pass is what `getEntityIdAtMouseTrixel` returns; nothing in
+// INPUT mutates it). Must come before GIZMO_DRAG so press detection sees a
+// fresh hover_.
 template <> struct System<GIZMO_HOVER> {
     IREntity::EntityId cursorEntity_ = IREntity::kNullEntity;
     bool enabled_ = true;

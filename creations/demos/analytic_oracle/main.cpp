@@ -53,7 +53,6 @@
 #include <irreden/render/components/component_light_blocker.hpp>
 
 // SYSTEMS
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_resolve_per_axis_screen_depth.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
@@ -107,11 +106,6 @@ int main(int argc, char **argv) {
 
 void initSystems() {
     IRSystem::registerPipeline(IRTime::Events::UPDATE, IRPrefab::Pipeline::voxelUpdate());
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
-
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
     renderPipeline.splice(

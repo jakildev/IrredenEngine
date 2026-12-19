@@ -17,7 +17,6 @@ set(header_using_directive_baseline
     "engine/prefabs/irreden/input/components/component_hitbox_2d_gui.hpp=1"
     "engine/prefabs/irreden/input/systems/system_hitbox_mouse_test.hpp=2"
     "engine/prefabs/irreden/input/systems/system_hitbox_mouse_test_gui.hpp=2"
-    "engine/prefabs/irreden/input/systems/system_input_key_mouse.hpp=3"
     "engine/prefabs/irreden/render/components/component_canvas_ao_texture.hpp=2"
     "engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp=2"
     "engine/prefabs/irreden/render/components/component_canvas_light_volume.hpp=2"

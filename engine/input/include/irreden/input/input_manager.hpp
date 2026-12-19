@@ -4,8 +4,6 @@
 #include <irreden/ir_profile.hpp>
 
 #include <irreden/input/ir_input_types.hpp>
-#include <irreden/input/components/component_keyboard_key_status.hpp>
-#include <irreden/input/components/component_key_mouse_button.hpp>
 #include <irreden/input/entities/entity_key_mouse_button.hpp>
 #include <irreden/time/ir_time_types.hpp>
 #include <irreden/window/file_drop.hpp>
@@ -92,7 +90,6 @@ class InputManager {
     bool checkButton(KeyMouseButtons button, ButtonStatuses status) const;
     IRMath::vec2 getMousePosition() const;
     int getButtonPressesThisFrame(KeyMouseButtons button) const;
-    int getButtonReleasesThisFrame(KeyMouseButtons button) const;
     bool hasAnyButtonPressedThisFrame() const;
     // This frame's summed wheel steps (+1 per event with yoffset > 0, -1 per
     // event below, the CAMERA_SCROLL_ZOOM rule) and raw offset sum. Filled in
@@ -144,7 +141,6 @@ class InputManager {
   private:
     friend struct detail::InputManagerTestAccess;
 
-    std::unordered_map<KeyMouseButtons, EntityId> m_keyMouseButtonEntities;
     std::vector<int> m_gamepadJoystickIds;
     std::vector<bool> m_gamepadsConnected;
     std::vector<GamepadButtonState> m_polledGamepadButtons;
@@ -155,7 +151,6 @@ class InputManager {
     std::vector<PointerGestureEvent> m_pointerGesturesThisFrame;
     std::vector<FileDropEvent> m_fileDropsThisFrame;
     std::vector<int> m_buttonPressesThisFrame;
-    std::vector<int> m_buttonReleasesThisFrame;
 
     std::unordered_map<IRTime::Events, EventInputState> m_eventStates;
     IRTime::Events m_currentEvent = IRTime::Events::INPUT;
@@ -207,7 +202,6 @@ class InputManager {
     // writes; the synthetic counterpart of the `tick()` GLFW drain.
     void drainInjectedInput();
 
-    void initKeyMouseButtonEntities();
     void initGamepads();
 
     EventInputState &currentEventState();

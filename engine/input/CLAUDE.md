@@ -104,8 +104,8 @@ ignored.
 
 ## `InputManager`
 
-Creates one entity per physical keyboard/mouse button. Keyboard, mouse cursor,
-and button input is snapshotted per pipeline event (INPUT, UPDATE, RENDER).
+Keyboard, mouse cursor, and button input is snapshotted per pipeline event
+(INPUT, UPDATE, RENDER); button state is not ECS data.
 Gamepad axes are latched once per frame, so every event reads the same values.
 
 ### Button state machine
@@ -158,10 +158,10 @@ Callbacks are `sol::protected_function` (Lua) or plain `std::function`
   Gotchas ("LuaScript lifetime is absolute"). Register the callback for
   the lifetime of the entity.
 - **`C_MouseScroll` is ephemeral, not persistent.** Each scroll event
-  creates a short-lived entity carrying `C_MouseScroll`. Unlike persistent key
-  state (one entity per button, alive for the session), scroll entities
-  are born per-event and `InputManager` destroys them at the start of its
-  next `tick()`, whether or not the creation registers `LIFETIME`. Systems that
+  creates a short-lived entity carrying `C_MouseScroll`. Unlike key state,
+  which lives in the per-event snapshot, scroll entities are born per-event
+  and `InputManager` destroys them at the start of its next `tick()`, whether
+  or not the creation registers `LIFETIME`. Systems that
   iterate `C_MouseScroll` must therefore accumulate deltas in their
   `endTick` rather than reading a single "current scroll" component —
   multiple scroll events can arrive in one frame, each as its own

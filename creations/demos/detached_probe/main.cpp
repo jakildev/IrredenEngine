@@ -83,7 +83,6 @@
 #include <irreden/voxel/systems/system_rebuild_detached_voxels.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
@@ -848,11 +847,6 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
-
     IRSystem::registerPipeline(
         IRTime::Events::UPDATE,
         {

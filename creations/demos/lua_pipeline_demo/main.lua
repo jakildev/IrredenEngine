@@ -38,10 +38,6 @@ IRSystem.registerPipeline(IRTime.UPDATE, {
     tickCounterSysId,
 })
 
-IRSystem.registerPipeline(IRTime.INPUT, {
-    IRSystem.systemId(SystemName.INPUT_KEY_MOUSE),
-})
-
 -- Render-glue setters. The render manager exists by the time
 -- main.lua runs, so these drive lighting from Lua without a per-creation
 -- pass-through. There is no lit geometry in this demo, so the effect isn't

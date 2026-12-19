@@ -9,7 +9,6 @@
 
 // SYSTEMS
 #include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
@@ -61,11 +60,6 @@ void initSystems() {
         {IRSystem::createSystem<IRSystem::SPRITE_ANIMATION_ADVANCE>(),
          IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
          IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>()}
-    );
-
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
     );
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();

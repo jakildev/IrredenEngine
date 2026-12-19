@@ -30,7 +30,6 @@
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 // Systems
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
@@ -1529,11 +1528,6 @@ void initSystems() {
     }
     g_state.fog_.fogRevealEvalId_ = IRSystem::findSystem(IRSystem::FOG_REVEAL_EVAL);
     IRSystem::registerPipelineGroups(IRTime::Events::UPDATE, updateGroups);
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
-
     // PERF_STATS_OVERLAY implicitly enables both timing histograms at
     // beginTick (see system_perf_stats_overlay.hpp). The flip runs every
     // frame, so disabling either flag has no effect while PERF_STATS_OVERLAY

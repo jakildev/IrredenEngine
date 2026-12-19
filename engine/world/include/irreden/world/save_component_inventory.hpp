@@ -51,8 +51,6 @@
 #include <irreden/input/components/component_entity_event_handlers.hpp>
 #include <irreden/input/components/component_hitbox_2d.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
-#include <irreden/input/components/component_key_mouse_button.hpp>
-#include <irreden/input/components/component_keyboard_key_status.hpp>
 #include <irreden/input/components/component_mouse_scroll.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/render/components/component_actions_window.hpp>
@@ -251,8 +249,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_ContactBuffer)
 IR_SAVE_OPT_OUT(IRComponents::C_ContactEvent)
 IR_SAVE_OPT_OUT(IRComponents::C_OverlapContactBatch)
 IR_SAVE_OPT_OUT(IRComponents::C_MouseScroll)
-IR_SAVE_OPT_OUT(IRComponents::C_KeyStatus)
-IR_SAVE_OPT_OUT(IRComponents::C_KeyMouseButton)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessage)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessageData)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessageStatus)
@@ -574,8 +570,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ContactEvent,
     IRComponents::C_OverlapContactBatch,
     IRComponents::C_MouseScroll,
-    IRComponents::C_KeyStatus,
-    IRComponents::C_KeyMouseButton,
     IRComponents::C_MidiMessage,
     IRComponents::C_MidiMessageData,
     IRComponents::C_MidiMessageStatus,

@@ -211,8 +211,8 @@ appear as soon as they register through a named path. The overlay's header
 names no key: the toggle registers through the same path and appears as its
 own row, so the overlay documents whichever key the creation chose.
 
-Neither `systems()` nor `inputSystems()` / `renderSystems()` auto-prepends the
-system it depends on (`TEXT_TO_TRIXEL`, `INPUT_KEY_MOUSE`). The probes answer
+Neither `systems()` nor `renderSystems()` auto-prepends the system it depends
+on (`TEXT_TO_TRIXEL`). The probes answer
 existence soundly, but the lists are built while the adopter is still
 assembling its pipeline, so "absent" and "about to be spliced in" are
 indistinguishable and "present" says nothing about order. A wrong guess

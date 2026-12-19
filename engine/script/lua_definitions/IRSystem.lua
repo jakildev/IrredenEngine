@@ -206,9 +206,6 @@ IRSystem.SystemName.IMAGE_TO_FRAMEBUFFER = nil
 IRSystem.SystemName.INPUT_GAMEPAD = nil
 
 ---@type integer
-IRSystem.SystemName.INPUT_KEY_MOUSE = nil
-
----@type integer
 IRSystem.SystemName.LAMBDA_MODIFIER_DECAY = nil
 
 ---@type integer

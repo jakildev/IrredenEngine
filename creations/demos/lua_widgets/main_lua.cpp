@@ -7,7 +7,6 @@
 #include <irreden/ir_time.hpp>
 #include <irreden/common/undo.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -90,7 +89,6 @@ void registerLuaBindings() {
 void initSystems() {
     IRPrefab::Widget::makeGuiHoverState();
     std::list<IRSystem::SystemId> inputPipeline = {
-        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
         IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>(),
     };

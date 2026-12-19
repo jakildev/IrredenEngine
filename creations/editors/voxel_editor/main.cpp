@@ -62,7 +62,6 @@
 #include <irreden/update/systems/system_lifetime.hpp>
 #include <irreden/render/systems/system_lod_update.hpp>
 #include <irreden/render/systems/system_gate_voxel_sets_by_lod.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/systems/system_gizmo_screen_space_size.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
@@ -10548,7 +10547,6 @@ void initSystems() {
         IRVoxelEditor::g_editor.actionsGuard_.capture(IRVoxelEditor::g_editor.widgetHideReasons_);
     });
     std::list<IRSystem::SystemId> inputPipeline = {
-        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
         helpPrepareSystem,
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
     };

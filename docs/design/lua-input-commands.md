@@ -448,10 +448,10 @@ just doesn't call `bindLuaCommands`.
 
 ### `engine/system/include/irreden/system/ir_system_types.hpp`
 
-No changes. Commands are not systems. The existing
-`INPUT_KEY_MOUSE` system already calls
-`CommandManager::executeUserKeyboardCommandsAll` per UPDATE; that
-system runs Lua-defined and C++-defined commands identically.
+No changes. Commands are not systems. `World::update` already calls
+`CommandManager::executeUserKeyboardCommandsAll` once per UPDATE,
+ahead of the UPDATE pipeline, and runs Lua-defined and C++-defined
+commands identically.
 
 ## Dispatch model
 
@@ -459,16 +459,16 @@ The dispatch loop runs **once per UPDATE event**, not once per pipeline
 or once per archetype. Specifically:
 
 ```
-TimeManager::tickUPDATE
-  → SystemManager runs INPUT_KEY_MOUSE
-    → InputManager::advanceInputState(UPDATE)  (sets per-event button states)
-    → CommandManager::executeUserKeyboardCommandsAll
-      → for each command in m_userCommands:
-          if (input trigger matches): command.execute()
+World::update
+  → InputManager::advanceInputState(UPDATE)  (sets per-event button states)
+  → CommandManager::executeUserKeyboardCommandsAll
+    → for each command in m_userCommands:
+        if (input trigger matches): command.execute()
+  → SystemManager runs the UPDATE pipeline
 ```
 
 A Lua-defined command's body fires in the same place a C++ command's
-body fires, on the same `INPUT_KEY_MOUSE` tick, with the same
+body fires, in the same `World::update` call, with the same
 modifier-specific-match precedence rules
 ([`command_manager.cpp:55-89`](../../engine/command/src/command_manager.cpp)).
 
@@ -519,9 +519,8 @@ plain `std::shared_ptr`-shaped object.
 
 The risk is if `World` calls into Lua-defined commands during teardown
 *after* `LuaScript` is destroyed. There is no such call path today
-(commands fire only during `INPUT_KEY_MOUSE`, which is part of the
-pipeline that stops running before `World`'s destructor body
-proceeds). PR 2 must verify this by:
+(commands fire only from `World::update`, which stops running before
+`World`'s destructor body proceeds). PR 2 must verify this by:
 
 1. Adding a test (`test/script/lua_command_test.cpp`) that registers a
    Lua command, ticks the pipeline once, then tears down the World.

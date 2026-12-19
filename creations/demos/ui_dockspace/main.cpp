@@ -15,7 +15,6 @@
 #include <irreden/ir_math.hpp>
 
 // Systems — input
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
@@ -79,7 +78,6 @@ int main(int argc, char **argv) {
 
 void initSystems() {
     std::list<IRSystem::SystemId> inputPipeline = {
-        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
     };
     inputPipeline.splice(
