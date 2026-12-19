@@ -115,7 +115,7 @@ sudo apt install -y \
     libasound2-dev libpulse-dev libjack-jackd2-dev \
     libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
     libavdevice-dev libavfilter-dev \
-    ffmpeg \
+    ffmpeg patchelf \
     clang-format clang-tidy \
     python3 python3-venv
 ```
@@ -137,6 +137,8 @@ Notes on what these give you:
 - `ffmpeg` — the CLI binary, separate from the `-dev` headers above;
   `scripts/fleet/fleet-clip` (the `attach-screenshots` skill's clip step)
   shells out to it.
+- `patchelf` — the `<target>Package` targets write each bundled library's
+  `$ORIGIN` runpath with it, and fail without it.
 - `clang-format clang-tidy` — clang-tidy backs the `lint` target. The
   distro clang-format is not the version CI gates on, and the format
   targets refuse it: once the engine is cloned, install the pinned

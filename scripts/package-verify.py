@@ -5,7 +5,11 @@ On Windows, the probe walks the built executable with the package helper's
 search directories and the audit walks the unpacked zip using only the bundle
 and ``%SystemRoot%``. On macOS, the probe exercises CMake's recursive Mach-O
 resolver and the audit inspects every unpacked Mach-O load command, rpath, and
-ad-hoc signature.
+ad-hoc signature. On Linux, the probe runs the package helper's resolver and
+ownership rule over the built executable, and the audit asks the loader
+(``ldd``, with ``LD_LIBRARY_PATH`` unset) which file every dependency of the
+unpacked executable selects: each must be in the bundle, or on the host and in
+``cmake/linux_system_library_allowlist.txt``.
 
 Build the package first (``fleet-build --target <target>Package``).
 
@@ -29,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +43,8 @@ from verify_common import select_package_zip  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WINDOWS_WALK_SCRIPT = REPO_ROOT / "cmake" / "windows_dll_walk.cmake"
 MACOS_WALK_SCRIPT = REPO_ROOT / "cmake" / "macos_bundle_dylibs.cmake"
+LINUX_WALK_SCRIPT = REPO_ROOT / "cmake" / "linux_bundle_so.cmake"
+LINUX_ALLOWLIST = REPO_ROOT / "cmake" / "linux_system_library_allowlist.txt"
 
 FFMPEG_WINDOWS_ROOT_RES = {
     "avcodec": r"^avcodec-[0-9]+\.dll$",
@@ -51,6 +58,12 @@ FFMPEG_MACOS_ROOT_RES = {
     "avutil": r"^libavutil\.[0-9]+\.dylib$",
     "swscale": r"^libswscale\.[0-9]+\.dylib$",
 }
+FFMPEG_LINUX_ROOT_RES = {
+    "avcodec": r"^libavcodec\.so\.[0-9]+$",
+    "avformat": r"^libavformat\.so\.[0-9]+$",
+    "avutil": r"^libavutil\.so\.[0-9]+$",
+    "swscale": r"^libswscale\.so\.[0-9]+$",
+}
 
 
 @dataclass
@@ -58,6 +71,33 @@ class Walk:
     resolved: list[str] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
+    owned: list[str] = field(default_factory=list)
+    promoted: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ElfDynamic:
+    needed: list[str] = field(default_factory=list)
+    rpath: str | None = None
+    runpath: str | None = None
+
+
+@dataclass
+class LddReading:
+    """The file the loader selected per dependency name; ``None`` = not found."""
+    selected: dict[str, str | None] = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+
+
+@dataclass
+class LinuxClosure:
+    in_bundle: list[str] = field(default_factory=list)
+    on_host: list[str] = field(default_factory=list)
+    outside: list[str] = field(default_factory=list)
+    unresolved: list[str] = field(default_factory=list)
+    transitive: list[str] = field(default_factory=list)
+    roots: dict[str, str] = field(default_factory=dict)
+    failures: list[str] = field(default_factory=list)
 
 
 def fail_usage(msg: str) -> None:
@@ -94,6 +134,10 @@ def parse_walk_output(output: str) -> Walk:
             walk.unresolved.append(line[5:])
         elif line.startswith("-- C "):
             walk.conflicts.append(line[5:])
+        elif line.startswith("-- B "):
+            walk.owned.append(line[5:])
+        elif line.startswith("-- P "):
+            walk.promoted.append(line[5:])
     return walk
 
 
@@ -115,9 +159,10 @@ def run_windows_walk(cmake: str, objdump: str, exe: Path, dirs: list[Path],
     return parse_walk_output(proc.stdout)
 
 
-def run_macos_walk(cmake: str, otool: str, exe: Path) -> Walk:
-    cmd = [cmake, f"-DEXE={exe.as_posix()}", f"-DOTOOL={otool}",
-           "-DREPORT_ONLY=ON", "-P", str(MACOS_WALK_SCRIPT)]
+def run_report_walk(cmake: str, script: Path, tool: str, exe: Path) -> Walk:
+    """Run a package helper in report mode; ``tool`` is its ``NAME=path`` setting."""
+    cmd = [cmake, f"-DEXE={exe.as_posix()}", f"-D{tool}",
+           "-DREPORT_ONLY=ON", "-P", str(script)]
     proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                           stdin=subprocess.DEVNULL)
     output = proc.stdout + proc.stderr
@@ -243,9 +288,10 @@ def command_path(name: str) -> str:
     return path
 
 
-def run_tool(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+def run_tool(cmd: list[str],
+             env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                          stdin=subprocess.DEVNULL)
+                          stdin=subprocess.DEVNULL, env=env)
 
 
 def macos_dependencies(otool: str, macho: Path) -> list[str]:
@@ -289,7 +335,7 @@ def dependency_leaf(reference: str) -> str:
 def check_macos_probe(cmake: str, build_dir: Path, target: str,
                       otool: str) -> bool:
     exe = find_built_exe(build_dir, target, "")
-    full = run_macos_walk(cmake, otool, exe)
+    full = run_report_walk(cmake, MACOS_WALK_SCRIPT, f"OTOOL={otool}", exe)
     closure = {Path(path).name: path for path in full.resolved}
     direct = {dependency_leaf(reference) for reference in macos_dependencies(otool, exe)
               if not is_macos_system(reference)}
@@ -374,6 +420,224 @@ def check_macos_audit(build_dir: Path, target: str, zip_path: Path | None,
     return verdict("audit", failures)
 
 
+def read_linux_allowlist(path: Path = LINUX_ALLOWLIST) -> set[str]:
+    names = {line for line in path.read_text(encoding="utf-8").splitlines()
+             if line and not line.startswith("#")}
+    if not names:
+        fail_usage(f"no library names in {path}")
+    return names
+
+
+def linux_tool_env() -> dict[str, str]:
+    """The caller's environment without loader overrides or translated output."""
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("LD_LIBRARY_PATH", "LD_PRELOAD")}
+    env["LC_ALL"] = "C"
+    return env
+
+
+def parse_readelf_dynamic(output: str) -> ElfDynamic:
+    dynamic = ElfDynamic()
+    for line in output.splitlines():
+        match = re.search(r"\((NEEDED|RPATH|RUNPATH)\)\s+[^\[]*\[(.*)\]", line)
+        if match is None:
+            continue
+        tag, value = match.groups()
+        if tag == "NEEDED":
+            dynamic.needed.append(value)
+        elif tag == "RPATH":
+            dynamic.rpath = value
+        else:
+            dynamic.runpath = value
+    return dynamic
+
+
+def parse_ldd(output: str) -> LddReading:
+    """Read ``ldd`` output; a line of any other shape is a loader error."""
+    reading = LddReading()
+    for line in filter(None, (raw.strip() for raw in output.splitlines())):
+        if re.match(r"linux-(vdso|gate)\S* \(0x", line):
+            continue
+        if match := re.match(r"(\S+) => not found$", line):
+            reading.selected[match.group(1)] = None
+        elif match := re.match(r"(\S+) => (/.*) \(0x[0-9a-f]+\)$", line):
+            reading.selected[dependency_leaf(match.group(1))] = match.group(2)
+        elif match := re.match(r"(/\S+) \(0x[0-9a-f]+\)$", line):
+            reading.selected[dependency_leaf(match.group(1))] = match.group(1)
+        else:
+            reading.errors.append(line)
+    return reading
+
+
+def grade_linux_closure(exe: str, bundle: str, staged: list[str], reading: LddReading,
+                        dynamic: Callable[[str], ElfDynamic],
+                        allowed: set[str]) -> LinuxClosure:
+    """Grade what the loader selected for ``exe`` against the bundle contract.
+
+    ``staged`` holds the library names in ``bundle``, and ``dynamic`` reads one
+    ELF file's dynamic section.
+    """
+    closure = LinuxClosure()
+    failures = closure.failures
+    direct = dynamic(exe).needed
+    in_bundle: set[str] = set()
+    unreported = []
+    host_to_bundle = []
+
+    # Breadth-first over load edges, so every name is reported with a parent.
+    queue = [(exe, name) for name in direct]
+    visited: set[str] = set()
+    while queue:
+        parent, name = queue.pop(0)
+        path = reading.selected.get(name)
+        if path is not None and path.startswith(f"{bundle}/") \
+                and not parent.startswith(f"{bundle}/"):
+            host_to_bundle.append(f"{dependency_leaf(parent)} -> {name}")
+        if name in visited:
+            continue
+        visited.add(name)
+        if name not in reading.selected:
+            unreported.append(f"{name} (needed by {dependency_leaf(parent)})")
+            continue
+        if path is None:
+            closure.unresolved.append(f"{name} (needed by {dependency_leaf(parent)})")
+            continue
+        if path.startswith(f"{bundle}/"):
+            in_bundle.add(name)
+        elif name in allowed:
+            closure.on_host.append(name)
+        else:
+            closure.outside.append(f"{name} => {path}")
+        queue += [(path, needed) for needed in dynamic(path).needed]
+
+    closure.in_bundle = sorted(in_bundle)
+    closure.transitive = sorted(in_bundle - set(direct))
+    closure.roots = {label: name for label, pattern in FFMPEG_LINUX_ROOT_RES.items()
+                     for name in direct if re.match(pattern, name) and name in in_bundle}
+
+    if reading.errors:
+        failures.append(f"the loader reported errors: {reading.errors}")
+    if closure.unresolved:
+        failures.append(f"unresolved dependencies: {closure.unresolved}")
+    if unreported:
+        failures.append(f"load edges the loader did not report: {unreported}")
+    if closure.outside:
+        failures.append("resolved outside the bundle and not platform runtime: "
+                        f"{closure.outside}")
+    if host_to_bundle:
+        failures.append("host libraries need bundled ones, which they cannot find by "
+                        f"themselves: {host_to_bundle}")
+    if unselected := sorted(set(staged) - in_bundle):
+        failures.append(f"bundled but not selected by the loader: {unselected}")
+    bad_runpaths = []
+    for path in [exe] + [f"{bundle}/{name}" for name in staged]:
+        reading_of = dynamic(path)
+        if reading_of.runpath != "$ORIGIN" or reading_of.rpath is not None:
+            bad_runpaths.append(f"{dependency_leaf(path)}: RUNPATH={reading_of.runpath} "
+                                f"RPATH={reading_of.rpath}")
+    if bad_runpaths:
+        failures.append(f"RUNPATH is not exactly $ORIGIN: {bad_runpaths}")
+    if missing := [label for label in FFMPEG_LINUX_ROOT_RES if label not in closure.roots]:
+        failures.append(f"FFmpeg roots not resolved from the bundle: {missing}")
+    if not closure.transitive:
+        failures.append("no transitive-only library is bundled")
+    return closure
+
+
+def linux_notice_failures(bundle: Path, staged: list[str]) -> tuple[int, list[str]]:
+    """The number of package notices and what the license manifest leaves out."""
+    failures = []
+    if not (bundle / "LICENSE").is_file():
+        failures.append("no LICENSE in the bundle")
+    manifest = bundle / "licenses" / "manifest.tsv"
+    rows = manifest.read_text(encoding="utf-8").splitlines()[1:] if manifest.is_file() else []
+    notices = {fields[0]: fields[3] for fields in (row.split("\t") for row in rows)
+               if len(fields) == 4}
+    unattributed = [name for name in staged
+                    if name not in notices or not (bundle / notices[name]).is_file()]
+    if unattributed:
+        failures.append(f"bundled libraries without a license notice: {unattributed}")
+    return len(set(notices.values())), failures
+
+
+def linux_dynamic_reader(readelf: str) -> Callable[[str], ElfDynamic]:
+    readings: dict[str, ElfDynamic] = {}
+
+    def read(path: str) -> ElfDynamic:
+        if path not in readings:
+            proc = run_tool([readelf, "-d", "-W", path], env=linux_tool_env())
+            if proc.returncode != 0:
+                fail_usage(f"readelf -d failed for {path}: {proc.stderr.strip()}")
+            readings[path] = parse_readelf_dynamic(proc.stdout)
+        return readings[path]
+
+    return read
+
+
+def check_linux_probe(cache: dict[str, str], cmake: str, build_dir: Path,
+                      target: str, readelf: str) -> bool:
+    objdump = cache.get("CMAKE_OBJDUMP", "")
+    if not objdump:
+        fail_usage("CMakeCache.txt lacks CMAKE_OBJDUMP")
+    exe = find_built_exe(build_dir, target, "")
+    full = run_report_walk(cmake, LINUX_WALK_SCRIPT, f"OBJDUMP={objdump}", exe)
+    direct = linux_dynamic_reader(readelf)(str(exe)).needed
+    closure = {Path(path).name: path for path in full.resolved}
+    roots = {label: closure[name] for label, pattern in FFMPEG_LINUX_ROOT_RES.items()
+             for name in direct if re.match(pattern, name) and name in closure}
+    transitive = sorted(set(full.owned) - set(direct))
+
+    print(f"probe: exe={exe}")
+    print(f"probe: resolved={len(closure)} bundle-owned={len(full.owned)} "
+          f"platform={len(closure) - len(full.owned)} transitive-only={len(transitive)}")
+    for label in FFMPEG_LINUX_ROOT_RES:
+        print(f"probe: root {label}: {roots.get(label, 'MISSING')}")
+    print(f"probe: allowlisted but bundled for what they need={full.promoted}")
+    print(f"probe: unresolved={full.unresolved} conflicts={full.conflicts}")
+
+    failures = report_failures(full, "dependencies")
+    if missing := [label for label in FFMPEG_LINUX_ROOT_RES if label not in roots]:
+        failures.append(f"FFmpeg roots not resolved directly: {missing}")
+    if not transitive:
+        failures.append("no bundled library is reachable only through another one")
+    return verdict("probe", failures)
+
+
+def check_linux_audit(build_dir: Path, target: str, zip_path: Path | None,
+                      readelf: str, ldd: str) -> bool:
+    zip_path = select_zip(build_dir, target, "linux", zip_path)
+    with tempfile.TemporaryDirectory(prefix="package-verify-") as tmp:
+        names, bundle = extract_zip(zip_path, Path(tmp).resolve(), target)
+        exe = bundle / target
+        failures = validate_archive_shape(names, bundle, exe, target)
+        print(f"audit: zip={zip_path} ({zip_path.stat().st_size} B) "
+              f"top-level={top_levels(names)}")
+        if failures:
+            return verdict("audit", failures)
+        extracted = sum(path.stat().st_size for path in bundle.rglob("*") if path.is_file())
+        staged = sorted(path.name for path in bundle.glob("*.so*"))
+        exe.chmod(0o755)
+        proc = run_tool([ldd, str(exe)], env=linux_tool_env())
+        if proc.returncode != 0:
+            return verdict("audit", [f"ldd failed on {target}: "
+                                     f"{(proc.stderr or proc.stdout).strip()}"])
+        closure = grade_linux_closure(
+            str(exe), str(bundle), staged, parse_ldd(proc.stdout),
+            linux_dynamic_reader(readelf), read_linux_allowlist())
+        notices, notice_failures = linux_notice_failures(bundle, staged)
+
+    print(f"audit: extracted={extracted} B bundled ELF={len(staged) + 1} "
+          f"({len(staged)} libraries) notices={notices}")
+    print(f"audit: selected in bundle={len(closure.in_bundle)} "
+          f"platform={len(closure.on_host)} outside={closure.outside} "
+          f"unresolved={closure.unresolved}")
+    print(f"audit: platform libraries={', '.join(sorted(closure.on_host))}")
+    for label in FFMPEG_LINUX_ROOT_RES:
+        print(f"audit: root {label}: {closure.roots.get(label, 'MISSING')}")
+    print(f"audit: transitive-only={len(closure.transitive)}")
+    return verdict("audit", closure.failures + notice_failures)
+
+
 def select_zip(build_dir: Path, target: str, platform: str,
                zip_path: Path | None) -> Path:
     try:
@@ -423,8 +687,8 @@ def main() -> int:
                         help="run only these checks (default: both)")
     args = parser.parse_args()
 
-    if sys.platform not in ("win32", "darwin"):
-        fail_usage("native Windows or macOS only")
+    if sys.platform not in ("win32", "darwin", "linux"):
+        fail_usage("native Windows, macOS or Linux only")
     build_dir = args.build_dir.resolve()
     cache = read_cache(build_dir)
     cmake = cache.get("CMAKE_COMMAND", "")
@@ -442,6 +706,13 @@ def main() -> int:
         if "audit" in checks:
             ok &= check_windows_audit(
                 cache, cmake, build_dir, args.target, args.zip, sysroot)
+    elif sys.platform == "linux":
+        readelf = command_path("readelf")
+        if "probe" in checks:
+            ok &= check_linux_probe(cache, cmake, build_dir, args.target, readelf)
+        if "audit" in checks:
+            ok &= check_linux_audit(
+                build_dir, args.target, args.zip, readelf, command_path("ldd"))
     else:
         otool = command_path("otool")
         if "probe" in checks:

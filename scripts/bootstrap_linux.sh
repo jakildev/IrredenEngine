@@ -12,6 +12,8 @@
 #   - ALSA + PulseAudio + JACK for RtAudio / RtMidi (all three are enabled
 #     by rtaudio/rtmidi autodetection whenever their dev headers are present)
 #   - FFmpeg dev libraries for IrredenEngineVideo
+#   - patchelf for the <target>Package targets, which give each bundled library
+#     an $ORIGIN runpath
 #   - Qt5 (optional) for the easy_profiler GUI target
 #   - clang-format + clang-tidy for the quality targets
 set -euo pipefail
@@ -53,6 +55,7 @@ ${SUDO} apt-get install -y \
     libavformat-dev \
     libavutil-dev \
     libswscale-dev \
+    patchelf \
     clang-format \
     clang-tidy
 
@@ -107,6 +110,7 @@ verify_tool "pkg-config finds alsa" pkg-config --exists alsa
 verify_tool "pkg-config finds libpulse-simple" pkg-config --exists libpulse-simple
 verify_tool "pkg-config finds jack" pkg-config --exists jack
 verify_tool "pkg-config finds gl" pkg-config --exists gl
+verify_tool "patchelf available (Linux packaging)" patchelf --version
 verify_tool "clang-format available" clang-format --version
 verify_tool "clang-tidy available" clang-tidy --version
 verify_tool "ruff available (fleet Python lint)" ruff --version
