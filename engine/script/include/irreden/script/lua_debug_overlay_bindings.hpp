@@ -18,10 +18,11 @@
 //
 // No GPU work crosses the Lua boundary: every binding is a thin forward to a
 // pure-`push_back` buffering call in `debug_overlay_draws.hpp`. The
-// `System<DEBUG_OVERLAY>` flush keeps sole ownership of the draw + the clear.
+// `System<DEBUG_OVERLAY>` flush keeps sole ownership of the draw + the clear,
+// and creates the world's draw queue: without that system a draw is dropped.
 //
 // IMMEDIATE MODE — the same contract as `IRGui.drawDisc`/`drawLine`: the flush
-// consumes AND clears the buffers every DEBUG_OVERLAY RENDER tick, so a draw
+// consumes AND clears the queue every DEBUG_OVERLAY RENDER tick, so a draw
 // persists only if re-issued each frame from a RENDER-phase Lua system ordered
 // BEFORE DEBUG_OVERLAY. A one-shot draw at script-load time shows for at most
 // one frame. Issuing from an UPDATE-phase system is wrong in a way that isn't

@@ -112,9 +112,6 @@ Namespace-scope mutable globals: **None.**
 
 Function-local mutable statics awaiting explicit owners ([#5627](https://github.com/jakildev/IrredenEngine/issues/5627)):
 
-- `engine/prefabs/irreden/render/debug_overlay_draws.hpp` (5) —
-  `getLines:lines`, `getCircles:circles`, `getTriangles:triangles`,
-  `getScreenLines:lines`, `getScreenTriangles:triangles`; debug-frame state.
 - `engine/prefabs/irreden/render/widgets.hpp` — `imageDecoder:decoder`;
   injectable decoder seam.
 - `creations/demos/lighting/common/lighting_demo_scene.hpp` —

@@ -14,8 +14,8 @@
 
 // The `namespace IRDebug` draw surface this system flushes. It sits in its own
 // header so non-render TUs (the Lua binding) can issue draws without the GPU
-// headers above; the buffers are shared across TUs by inline-function
-// static-local deduplication.
+// headers above.
+#include <irreden/render/components/component_debug_draw_queue.hpp>
 #include <irreden/render/debug_overlay_draws.hpp>
 
 #include <vector>
@@ -33,26 +33,32 @@ template <> struct System<DEBUG_OVERLAY> {
     // capacity carries from one flush to the next.
     std::vector<IRDebug::DebugVertex> triangleVertices_;
     std::vector<IRDebug::DebugVertex> lineVertices_;
+    // The world's draw queue, resolved in beginTick for endTick.
+    IRComponents::C_DebugDrawQueue *queue_ = nullptr;
+
+    void beginTick() {
+        queue_ = &IRDebug::ensureQueue();
+    }
 
     void tick(const C_Name &) {}
 
     void endTick() {
+        IRComponents::C_DebugDrawQueue &queue = *queue_;
         const auto viewport = IRMath::vec2(IRRender::getViewport());
         const auto framebufferScale = IRRender::windowPointsToFramebufferPx(vec2(1.0f));
         IREntity::forEachComponent<IRComponents::C_ScreenSpaceMarker>(
             [&](IREntity::EntityId, const IRComponents::C_ScreenSpaceMarker &marker) {
-                IRDebug::drawScreenMarker(marker, viewport, framebufferScale);
+                IRDebug::drawScreenMarker(queue, marker, viewport, framebufferScale);
             }
         );
-        auto &lines = IRDebug::getLines();
-        auto &circles = IRDebug::getCircles();
-        auto &triangles = IRDebug::getTriangles();
-        auto &screenLines = IRDebug::getScreenLines();
-        auto &screenTriangles = IRDebug::getScreenTriangles();
-        if (lines.empty() && circles.empty() && triangles.empty() && screenLines.empty() &&
-            screenTriangles.empty()) {
+        if (queue.empty()) {
             return;
         }
+        const auto &lines = queue.lines_;
+        const auto &circles = queue.circles_;
+        const auto &triangles = queue.triangles_;
+        const auto &screenLines = queue.screenLines_;
+        const auto &screenTriangles = queue.screenTriangles_;
 
         IRDebug::WorldToScreenCache w2s;
         w2s.refresh();
@@ -145,6 +151,7 @@ template <> struct System<DEBUG_OVERLAY> {
             }
         }
 
+        queue.clear();
         if (triangleVertices_.empty() && lineVertices_.empty())
             return;
 
@@ -216,7 +223,6 @@ template <> struct System<DEBUG_OVERLAY> {
         IRRender::device()->disableBlending();
         IRRender::device()->setDepthWrite(true);
         IRRender::device()->setDepthTest(true);
-        IRDebug::clear();
     }
 
     static SystemId create() {
@@ -257,6 +263,7 @@ template <> struct System<DEBUG_OVERLAY> {
             IRRender::kAttrListDebugVertex
         );
 
+        IRDebug::ensureQueue();
         return registerSystem<DEBUG_OVERLAY, C_Name>("DebugOverlay");
     }
 };

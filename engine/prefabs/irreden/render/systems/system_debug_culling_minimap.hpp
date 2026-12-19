@@ -14,6 +14,7 @@
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
 #include <irreden/render/systems/system_compute_light_volume.hpp>
+#include <irreden/render/components/component_debug_draw_queue.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/cull_viewport_state.hpp>
 #include <irreden/render/iso_spatial_hash.hpp>
@@ -101,15 +102,21 @@ isoToMinimapScreen(vec2 isoPosition, vec2 viewCenterIso, float scale, vec2 minim
 }
 
 inline void drawViewportOutline(
-    IsoBounds2D isoViewport, vec2 viewCenterIso, float scale, vec2 minimapCenter, vec4 borderColor
+    C_DebugDrawQueue &queue,
+    IsoBounds2D isoViewport,
+    vec2 viewCenterIso,
+    float scale,
+    vec2 minimapCenter,
+    vec4 borderColor
 ) {
     vec2 mappedMin = isoToMinimapScreen(isoViewport.min_, viewCenterIso, scale, minimapCenter);
     vec2 mappedMax = isoToMinimapScreen(isoViewport.max_, viewCenterIso, scale, minimapCenter);
     IsoBounds2D screenRect = IsoBounds2D::fromCorners(mappedMin, mappedMax);
-    IRDebug::drawRectScreen(screenRect.min_, screenRect.max_, vec4(0.0f), borderColor);
+    IRDebug::drawRectScreen(queue, screenRect.min_, screenRect.max_, vec4(0.0f), borderColor);
 }
 
 inline void drawEntityDots(
+    C_DebugDrawQueue &queue,
     const std::vector<EntityRecord> &entityRecords,
     vec2 viewCenterIso,
     float scale,
@@ -127,14 +134,16 @@ inline void drawEntityDots(
             continue;
         }
         vec4 dotColor = record.isVisible_ ? kVisibleColor : kCulledColor;
-        IRDebug::drawDotScreen(dotPosition, kDotRadius, dotColor);
+        IRDebug::drawDotScreen(queue, dotPosition, kDotRadius, dotColor);
     }
 }
 
-inline void drawFrozenIndicator(vec2 minimapOrigin, float minimapWidth, float minimapHeight) {
+inline void drawFrozenIndicator(
+    C_DebugDrawQueue &queue, vec2 minimapOrigin, float minimapWidth, float minimapHeight
+) {
     vec2 lineStart = minimapOrigin + vec2(minimapWidth - 30, minimapHeight - 8);
     vec2 lineEnd = minimapOrigin + vec2(minimapWidth - 8, minimapHeight - 8);
-    IRDebug::drawLineScreen(lineStart, lineEnd, 1.0f, 0.3f, 0.3f, 0.9f);
+    IRDebug::drawLineScreen(queue, lineStart, lineEnd, 1.0f, 0.3f, 0.3f, 0.9f);
 }
 
 // Light-domain color encodes each light's gather outcome
@@ -161,6 +170,7 @@ inline vec4 lightGatherStateColor(IRSystem::LightGatherState state, float residu
 // kLightVolumeMaxSources, so this is the sanctioned "batched foreign lookup"
 // shape (cpp-ecs.md), not the per-entity-tick footgun.
 inline void drawLightDots(
+    C_DebugDrawQueue &queue,
     const std::vector<IRSystem::LightGatherRecord> &records,
     vec2 viewCenterIso,
     float scale,
@@ -179,6 +189,7 @@ inline void drawLightDots(
             continue;
         }
         IRDebug::drawDotScreen(
+            queue,
             dotPosition,
             kDotRadius,
             lightGatherStateColor(record.state_, record.residual_)
@@ -192,6 +203,7 @@ inline void drawLightDots(
 // widens toward the sun (sun_shadow_constants.hpp), so a caster reading as a
 // member here is exactly one the bake would still pick up off-screen.
 inline void drawCasterSquares(
+    C_DebugDrawQueue &queue,
     const std::vector<IRSystem::WorldPlacedCaster> &casters,
     const IsoBounds2D &feederViewport,
     vec2 viewCenterIso,
@@ -211,6 +223,7 @@ inline void drawCasterSquares(
         }
         vec4 color = feederViewport.contains(isoPosition) ? kMemberColor : kOutsideColor;
         IRDebug::drawRectScreen(
+            queue,
             screenPos - vec2(kHalfSize),
             screenPos + vec2(kHalfSize),
             color,
@@ -241,6 +254,9 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
     // The cull viewport singleton, resolved in beginTick for the per-shape
     // tick and endTick.
     IRComponents::C_CullViewport *cullViewport_ = nullptr;
+    // The draw queue `DEBUG_OVERLAY` created, resolved in beginTick; null
+    // without that system, and the minimap then draws nothing.
+    IRComponents::C_DebugDrawQueue *debugQueue_ = nullptr;
 
     // External config type for the two-argument create() overload.
     struct Params {
@@ -268,12 +284,14 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
         spatialHash_.clear();
         pendingEntities_.clear();
         cullViewport_ = &IRRender::cullViewportSingleton();
+        debugQueue_ = IRDebug::queueOrNull();
     }
 
     void endTick() {
-        if (!cullViewport_->minimapEnabled_) {
+        if (!cullViewport_->minimapEnabled_ || debugQueue_ == nullptr) {
             return;
         }
+        C_DebugDrawQueue &queue = *debugQueue_;
         const auto &cullState = cullViewport_->viewport_;
         bool isCullingFrozen = cullState.frozen_;
         vec2 liveCameraIso = IRRender::getCameraPosition2DIso();
@@ -295,6 +313,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
             detail::computeLayout(viewportSize, screenWidthFraction_, aspectRatio_, padding_);
 
         IRDebug::drawRectScreen(
+            queue,
             layout.origin_,
             layout.origin_ + vec2(layout.width_, layout.height_),
             vec4(0.0f, 0.0f, 0.0f, 0.4f),
@@ -311,6 +330,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
         vec2 minimapCenter = layout.center();
 
         detail::drawViewportOutline(
+            queue,
             cullViewport,
             viewCenterIso,
             isoToMinimapScale,
@@ -338,6 +358,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
                 liveCameraZoom
             );
             detail::drawViewportOutline(
+                queue,
                 liveViewport,
                 viewCenterIso,
                 isoToMinimapScale,
@@ -347,6 +368,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
         }
 
         detail::drawEntityDots(
+            queue,
             entityRecords_,
             viewCenterIso,
             isoToMinimapScale,
@@ -355,7 +377,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
         );
 
         if (isCullingFrozen) {
-            detail::drawFrozenIndicator(layout.origin_, layout.width_, layout.height_);
+            detail::drawFrozenIndicator(queue, layout.origin_, layout.width_, layout.height_);
         }
 
         // Light domain: gather-state-colored dots and the pinned
@@ -364,6 +386,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
         if (lightVolumeSystemId_ != IRSystem::kNullSystemId) {
             const auto &lightRecords = IRSystem::lightGatherRecords(lightVolumeSystemId_);
             detail::drawLightDots(
+                queue,
                 lightRecords,
                 viewCenterIso,
                 isoToMinimapScale,
@@ -383,6 +406,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
             const vec3 windowHi(anchor.x + halfExtent, anchor.y + halfExtent, 0.0f);
             IsoBounds2D windowBounds = IRMath::isoAABBOfWorldAABBUnderYaw(windowLo, windowHi, 0.0f);
             detail::drawViewportOutline(
+                queue,
                 windowBounds,
                 viewCenterIso,
                 isoToMinimapScale,
@@ -400,6 +424,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
                 IRPrefab::SunShadow::shadowFeederCullViewport(0, shadowFeederParams, cullState);
             const auto &casters = IRSystem::worldPlacedCasters(bakeSunShadowSystemId_);
             detail::drawCasterSquares(
+                queue,
                 casters,
                 feederViewport,
                 viewCenterIso,
@@ -408,6 +433,7 @@ template <> struct System<DEBUG_CULLING_MINIMAP> {
                 layout.screenBounds()
             );
             detail::drawViewportOutline(
+                queue,
                 feederViewport,
                 viewCenterIso,
                 isoToMinimapScale,
