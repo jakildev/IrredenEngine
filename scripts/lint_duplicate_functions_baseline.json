@@ -11,14 +11,6 @@
     "kind": "blind",
     "count": 2,
     "members": [
-      "engine/prefabs/irreden/render/systems/system_camera_key_drag_rotate.hpp:endTick",
-      "engine/prefabs/irreden/render/systems/system_camera_mouse_rotate.hpp:endTick"
-    ]
-  },
-  {
-    "kind": "blind",
-    "count": 2,
-    "members": [
       "engine/prefabs/irreden/render/systems/system_widget_render_checkbox.hpp:tick",
       "engine/prefabs/irreden/render/systems/system_widget_render_radio.hpp:tick"
     ]
@@ -38,15 +30,6 @@
     "members": [
       "test/render/camera_mouse_rotate_reset_test.cpp:TEST_F.CameraMouseRotateResetTest.UnrelatedEntityDestructionLeavesPivotIndicatorIntact",
       "test/render/perf_stats_overlay_reset_test.cpp:TEST_F.PerfStatsOverlayResetTest.UnrelatedEntityDestructionLeavesTextEntityIntact"
-    ]
-  },
-  {
-    "kind": "exact",
-    "count": 3,
-    "members": [
-      "creations/demos/chunk_streaming_smoke/main.cpp:end",
-      "creations/demos/reposition_stress/main.cpp:end",
-      "creations/demos/z_yaw_rotation/main_static.cpp:end"
     ]
   },
   {

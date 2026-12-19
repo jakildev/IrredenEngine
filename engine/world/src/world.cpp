@@ -918,10 +918,15 @@ void World::render() {
     }
     IRRender::device()->setPresentingFrame(frameId);
     const auto previousSize = m_renderer.getGameResolution();
-    const bool followViewport =
-        IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(IRRender::getCanvas("gui"))
-            .has_value();
+    const auto guiCanvas = IRRender::getCanvas("gui");
+    const auto windowGui =
+        IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(guiCanvas);
+    const bool followViewport = windowGui.has_value();
     m_renderer.beginFrame(followViewport, IRPrefab::WindowSizedGui::resizeCanvasDrawLayers);
+    if (windowGui && (*windowGui)->rectangularDisplay_) {
+        IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas)
+            .renderedSampleLayout_ = IRRender::TrixelSampleLayout::RECTANGULAR;
+    }
     m_inputLatency.recordDrawableWait(IRRender::device()->drawableWaitSeconds());
     if (m_renderer.getGameResolution() != previousSize) {
         // A safe point for Lua to move or replace widgets, including during

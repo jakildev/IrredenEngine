@@ -19,7 +19,7 @@ creation lists its types in `lua_component_pack.hpp`; unlisted types are hidden.
 
 - The `registerType` name is the literal class name and the `IRComponent.C_Foo`
   handle key. Call `bindLuaDrivenEcs()` first, or the handle is never written, then
-  `registerStandardBindings(script)` (`lua_bindings_default.hpp`: math types, enums, text-align).
+  `registerStandardBindings(script)`.
 - **C++-component field writes:** bind scalars as member pointers; math fields
   (`{x,y,z[,w]}` via `*FromLua`, ref `C_LocalTransform`) and range-limited enums (a
   throwing setter, ref `C_VoxelSetNew.lodMin`) as `sol::property`. `setAt` writes rows.
