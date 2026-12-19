@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Collision overlap",
-  "description": "Lua collision-layer pairs that report deterministic overlap enter and exit events.",
+  "description": "A lit arena showing overlap colour changes and collision response.",
   "group": "physics",
   "tags": [
     "physics"
@@ -11,7 +11,7 @@
     {
       "name": "IRCollisionOverlapDemo",
       "display": "Collision overlap",
-      "description": "Runs Lua overlap callbacks for pickup, player, projectile, and enemy pairs.",
+      "description": "Shows moving voxel bodies, overlap enter and exit, and a response body stopping at an obstacle.",
       "presets": [
         {
           "name": "Interactive",

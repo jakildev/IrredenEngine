@@ -1,0 +1,35 @@
+{
+  "demo": "collision_overlap_demo",
+  "target": "IRCollisionOverlapDemo",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": [
+    "overlap_active",
+    "overlap_clear"
+  ],
+  "thresholds": {
+    "per_pixel_tol": 8,
+    "match_pct": 99.9,
+    "max_delta": 64,
+    "psnr_db": 35.0
+  },
+  "structural": {
+    "overlap_active": [
+      {
+        "metric": "clip",
+        "roi": [650, 400, 800, 450],
+        "roi_at": [2560, 1440],
+        "min_occupancy": 0.1
+      }
+    ],
+    "overlap_clear": [
+      {
+        "metric": "clip",
+        "roi": [650, 400, 800, 450],
+        "roi_at": [2560, 1440],
+        "min_occupancy": 0.1
+      }
+    ]
+  },
+  "notes": "Two deterministic shots from one run show the projectile yellow during active overlap and cyan after exit. The lit arena also keeps the stopped collision-response body and its orange obstacle in frame. The clip gates require foreground occupancy in the arena ROI so an accidentally blessed blank frame fails."
+}
