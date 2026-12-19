@@ -1,14 +1,9 @@
 name: Creation Size
 
+# Creation file sizes and argument counts, measured on a pull request against
+# its merge commit's first parent. Master is measured flat by ratchet-tree.yml.
+
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'creations/**'
-      - 'scripts/lint_creation_size.py'
-      - 'scripts/lint_creation_size_baseline.json'
-      - 'scripts/tests/test_lint_creation_size.py'
-      - '.github/workflows/creation-size.yml'
   pull_request:
     paths:
       - 'creations/**'
@@ -35,13 +30,9 @@ jobs:
       - name: Resolve comparison tree
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             echo "AGAINST_ARGS=--against HEAD^1" >> "$GITHUB_ENV"
-          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
-            git fetch --no-tags --depth=1 origin "$BEFORE"
-            echo "AGAINST_ARGS=--against $BEFORE" >> "$GITHUB_ENV"
           fi
       - name: Creation size suite
         run: python3 scripts/tests/test_lint_creation_size.py

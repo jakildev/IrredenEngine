@@ -457,6 +457,25 @@ class AgainstRef(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertNotIn("::warning", out)
 
+    def test_at_wall_a_flat_run_passes_the_band_and_fails_one_past_it(self):
+        for lines, size, expected in ((474, None, 0), (475, None, 1),
+                                      (None, 464 * 80 + 800, 0), (None, 464 * 80 + 801, 1)):
+            with self.subTest(lines=lines, size=size):
+                self.write({self.FLEET: lines or 1})
+                self.byte_baseline.write_text(json.dumps({self.FLEET: 464 * 80}))
+                if size:
+                    (self.root / self.FLEET).write_bytes(b"x" * size)
+                rc, out, _ = self.run_main("--at-wall")
+                self.assertEqual(rc, expected, out)
+                self.assertEqual("band)" in out, expected == 0, out)
+                self.assertEqual(self.run_main()[0], 1, "without the flag the budget is the limit")
+
+    def test_at_wall_is_a_flat_reading_only(self):
+        for other in (("--against", "HEAD"), ("--update-baseline",)):
+            with self.subTest(other=other), self.assertRaises(SystemExit) as raised:
+                self.run_main("--at-wall", *other)
+            self.assertEqual(raised.exception.code, 2)
+
     def test_a_budget_raise_is_printed_and_is_not_an_offender(self):
         base = self.commit_base({self.FLEET: 480}, {self.FLEET: 464})
         self.write({self.FLEET: 480}, {self.FLEET: 480})

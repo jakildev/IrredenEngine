@@ -48,6 +48,7 @@ if sys.platform == "win32" and not os.environ.get("PYTHONUTF8"):
 # scout is run directly or loaded by-path in the unit tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fleet_alerts
+import fleet_checks_aggregate
 import fleet_gh_fallback
 import fleet_github
 import fleet_master_ci
@@ -199,6 +200,11 @@ MASTER_CI_INTERVAL_DEFAULT_SECONDS = 15 * 60
 # steps back over those runs, at most this many (one `gh run list` page).
 MASTER_CI_WALK_LIMIT = 20
 MASTER_CI_MARKER_NAME = "master-ci.last-run"
+# Triggers that never start a run because master moved. A workflow with no other
+# is not graded: its newest master run is a manual dispatch, or predates the
+# push trigger it lost, and would be read as current for good.
+MASTER_CI_OFF_MASTER_TRIGGERS = frozenset(
+    {"pull_request", "pull_request_target", "workflow_call", "workflow_dispatch"})
 MASTER_CI_ALERT_PREFIX = fleet_master_ci.ALERT_PREFIX
 
 # The render watch is host-local and opt-in because it consumes the macOS GPU
@@ -5550,12 +5556,21 @@ def _master_ci_due(now: int | None = None) -> bool:
 
 
 def _master_ci_workflows() -> list[str]:
-    """Workflow file names under the engine checkout, sorted; [] when unreadable."""
+    """Names of the engine checkout's workflow files that something on master
+    starts, sorted; [] when unreadable. A file whose triggers cannot be read
+    stays in."""
+    names = []
     try:
-        return sorted(p.name for p in (ENGINE / ".github" / "workflows").iterdir()
-                      if p.is_file() and p.suffix in (".yml", ".yaml"))
+        for path in (ENGINE / ".github" / "workflows").iterdir():
+            if not path.is_file() or path.suffix not in (".yml", ".yaml"):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            triggers = set(fleet_checks_aggregate.workflow_triggers(text))
+            if not triggers or triggers - MASTER_CI_OFF_MASTER_TRIGGERS:
+                names.append(path.name)
     except OSError:
         return []
+    return sorted(names)
 
 
 def _master_ci_alert_path(workflow: str) -> Path:
@@ -5641,7 +5656,7 @@ def _master_ci_mark_green(workflow: str) -> None:
 
 
 def _master_ci_prune_orphans(workflows: list[str]) -> None:
-    """Drop alerts for workflows that no longer exist: they can never see a green run."""
+    """Drop alerts for workflows the lane no longer grades: they can never see a green run."""
     live = set(workflows)
     try:
         stale = [p for p in _alerts_dir().glob(f"{MASTER_CI_ALERT_PREFIX}*")
@@ -5653,7 +5668,8 @@ def _master_ci_prune_orphans(workflows: list[str]) -> None:
             path.unlink()
         except OSError:
             continue
-        log(f"master-ci: removed orphan alert {path.name} (workflow no longer exists)")
+        log(f"master-ci: removed orphan alert {path.name} "
+            "(workflow deleted or no longer run on master)")
 
 
 def _master_ci_red_workflows() -> list[str]:
@@ -5678,7 +5694,8 @@ def run_master_ci_lane() -> None:
     the alert without closing the incident. A walk that reaches anything else
     (queued or in-progress runs report an empty conclusion, plus
     cancelled/skipped/neutral) leaves both as they were.
-    A workflow with no master run (pull_request-only triggers) is a quiet skip.
+    A workflow nothing on master starts is left out (`_master_ci_workflows`); one
+    with no master run yet is a quiet skip.
     A real read miss is fail-closed: nothing written, nothing cleared, the
     deadline marker left unwritten so the next tick retries, and `_spawn_failed`
     escalates a persistent miss. The first miss breaks the pass: the retry

@@ -385,6 +385,17 @@ class AlwaysRun(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(agg.runs_on_every_pr(text), expected)
 
+    def test_trigger_names_in_every_form(self):
+        for text, expected in (
+                ("on: push\n", {"push"}),
+                ("on: [push, pull_request]\n", {"push", "pull_request"}),
+                ("on:\n  - push\n  - workflow_dispatch\n", {"push", "workflow_dispatch"}),
+                ("on:\n  push:\n    branches: [master]\n  workflow_call:\n",
+                 {"push", "workflow_call"}),
+                ("name: x\n", set())):
+            with self.subTest(text=text):
+                self.assertEqual(set(agg.workflow_triggers(text)), expected)
+
     def test_committed_tree(self):
         always = agg.always_run_workflows(REPO_ROOT)
         for path in ("comment-refs.yml", "fleet-tests.yml", "instruction-size.yml",

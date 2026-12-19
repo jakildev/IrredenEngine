@@ -1,0 +1,59 @@
+name: Ratchet Tree
+
+# The one reading of master every `--against` ratchet gets: the whole tree,
+# measured flat on every push. It stays red for as long as the tree holds a
+# finding, whichever push brought it in, so the fleet's master-CI lane
+# (fleet-state-scout) keeps an incident open until the finding is fixed.
+#
+# The ratchets' own workflows measure pull requests against the tree they were
+# built on and do not run on master. They stay separate files on purpose: a
+# workflow that is red on master excuses the same workflow on a pull request.
+#
+# No path filter and no concurrency group: each push keeps its own run, so the
+# first red one names the merge that brought the finding in. One job per
+# ratchet, so the incident names each red one.
+#
+# scripts/fleet/tests/test_ratchet_tree_workflow.py fails when a ratchet a pull
+# request runs with `--against` has no row here. shader-parity.yml is the
+# exception: its tree rules fail every run with or without `--against`.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ratchet:
+    name: ${{ matrix.ratchet }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ratchet: include-layering
+            lint: scripts/lint_include_layering.py
+          - ratchet: duplicate-functions
+            lint: scripts/lint_duplicate_functions.py
+          - ratchet: instruction-size
+            lint: scripts/lint_instruction_size.py --at-wall
+          - ratchet: instruction-refs
+            lint: scripts/lint_instruction_refs.py
+          - ratchet: comment-refs
+            lint: scripts/lint_comment_refs.py
+          - ratchet: cpp-portability
+            lint: scripts/lint_cpp_portability.py
+          - ratchet: creation-size
+            lint: scripts/lint_creation_size.py
+          - ratchet: creation-pipelines
+            lint: scripts/lint_creation_pipelines.py
+          - ratchet: tick-singletons
+            lint: scripts/fleet/lint_tick_singletons.py
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Measure the tree
+        run: python3 ${{ matrix.lint }}

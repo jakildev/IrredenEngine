@@ -150,23 +150,30 @@ def _mapping(lines):
     return keys
 
 
-def runs_on_every_pr(text):
-    """True when the workflow's pull_request trigger fires on every head push.
-    Parsed without a YAML library: `on:` has a scalar, a list, and a mapping
-    form, and the mapping's pull_request entry may carry filter keys."""
+def workflow_triggers(text):
+    """`{event: (inline value, child lines)}` for a workflow's `on:`, empty when
+    it has none. Parsed without a YAML library: `on:` has a scalar, a list, and
+    a mapping form, and only the mapping's entries carry anything."""
     lines = _strip_comments(text)
     at = next((i for i, line in enumerate(lines)
                if re.match(r"""^["']?on["']?\s*:""", line)), None)
     if at is None:
-        return False
+        return {}
     inline = lines[at].split(":", 1)[1].strip()
     if inline:
-        return "pull_request" in _flow_items(inline)
+        return {event: ("", []) for event in _flow_items(inline)}
     block, _ = _block(lines, at)
     events = _mapping(block)
     if events is None:
-        return "pull_request" in [line.strip()[2:].strip().strip("'\"")
-                                  for line in block if line.strip().startswith("- ")]
+        return {line.strip()[2:].strip().strip("'\""): ("", [])
+                for line in block if line.strip().startswith("- ")}
+    return events
+
+
+def runs_on_every_pr(text):
+    """True when the workflow's pull_request trigger fires on every head push:
+    the trigger may carry filter keys."""
+    events = workflow_triggers(text)
     if "pull_request" not in events:
         return False
     value, children = events["pull_request"]
