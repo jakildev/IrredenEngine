@@ -36,6 +36,11 @@ constants. On a pointer declaration `const` must appear on **both** ends —
 `*` inside a template argument (`std::array<const char *, N>`) belongs to the
 type argument and does not make the object a pointer.
 
+A namespace-scope `const std::unordered_map`, `std::map`, `std::vector`,
+`std::string`, `std::set`, or `std::unordered_set` must be `inline` or
+`constexpr`. A non-inline definition gives each including translation unit
+its own dynamically initialized container.
+
 ## Sanctioned patterns
 
 | State kind | Pattern | Owner / lifecycle |
@@ -96,6 +101,10 @@ code, not a violation; `extern "C"` blocks and function declarations pass;
 the module entry points `engine/*/include/irreden/ir_*.hpp` and
 `engine/include/irreden/ir_engine.hpp` are allowlisted. Keep the executor
 and this file in sync.
+
+The same executor rejects a column-0 namespace-scope non-`inline`,
+non-`constexpr` `const std::` container from the allowed container list.
+Function declarations and indented locals are not declarations of that kind.
 
 Function-local matcher contract: braces are tracked after comments and
 string, character, and raw-string literals are blanked without changing

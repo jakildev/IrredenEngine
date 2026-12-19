@@ -26,6 +26,7 @@ set(anonymous_namespace_baseline
 set(anonymous_namespace_failures "")
 set(feature_detail_namespace_failures "")
 set(header_global_failures "")
+set(const_container_failures "")
 set(file_count 0)
 
 # Runs the header-global reject chain against one already-joined declaration
@@ -49,6 +50,18 @@ macro(irreden_process_header_global_candidate line_text)
         # terminator. A whole-line scan would read a trailing comment's
         # "const" as a qualifier and pass real globals as clean.
         string(REGEX REPLACE "[=;{].*$" "" decl_head "${candidate_line}")
+        # `const std::` containers require inline storage. Unlike scalar
+        # constants, they can perform dynamic initialization in every
+        # translation unit that includes a non-inline header definition.
+        if(decl_head MATCHES "^(static[ \t]+)?const[ \t]+std::(unordered_map|map|vector|set|unordered_set)[ \t<]" OR
+           decl_head MATCHES "^(static[ \t]+)?const[ \t]+std::string[ \t]")
+            if(NOT decl_head MATCHES "\\(")
+                string(STRIP "${candidate_line}" stripped_container_line)
+                string(REPLACE ";" "\\;" stripped_container_line "${stripped_container_line}")
+                list(APPEND const_container_failures
+                    "${normalized_file_path}: ${stripped_container_line}")
+            endif()
+        endif()
         # `constexpr` always makes the declared object itself a constant.
         if(decl_head MATCHES "(^|[ \t])constexpr[ \t]")
             set(should_flag FALSE)
@@ -200,7 +213,9 @@ foreach(file_path IN LISTS QUALITY_FILES)
                 continue()
             endif()
 
-            if(NOT stripped_raw_line MATCHES "^[ \t]*(inline|extern)[ \t]")
+            if(NOT stripped_raw_line MATCHES "^[ \t]*(inline|extern)[ \t]" AND
+               NOT stripped_raw_line MATCHES "^(static[ \t]+)?const[ \t]+std::(unordered_map|map|vector|set|unordered_set)[ \t<]" AND
+               NOT stripped_raw_line MATCHES "^(static[ \t]+)?const[ \t]+std::string[ \t]")
                 continue()
             endif()
 
@@ -265,5 +280,14 @@ if(header_global_failures)
         "this one to the pattern that fits its state kind (see the table in "
         ".claude/rules/cpp-globals.md). `constexpr` / `const` constants stay allowed.\n"
         "  - ${header_global_failures_joined}"
+    )
+endif()
+
+if(const_container_failures)
+    list(JOIN const_container_failures "\n  - " const_container_failures_joined)
+    message(FATAL_ERROR
+        "Namespace-scope const std:: containers in headers must be `inline const` "
+        "(one copy per program) or `constexpr`.\n"
+        "  - ${const_container_failures_joined}"
     )
 endif()

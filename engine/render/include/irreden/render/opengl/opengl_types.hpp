@@ -18,7 +18,7 @@ using namespace IRMath;
 
 namespace IRRender {
 
-const std::unordered_map<GLenum, GLint> kMapSizeofGLType = {
+inline const std::unordered_map<GLenum, GLint> kMapSizeofGLType = {
     {GL_BYTE, sizeof(GLbyte)},
     {GL_SHORT, sizeof(GLshort)},
     {GL_INT, sizeof(GLint)},
@@ -34,7 +34,7 @@ const std::unordered_map<GLenum, GLint> kMapSizeofGLType = {
     {GL_UNSIGNED_INT_10F_11F_11F_REV, sizeof(GLuint)}
 };
 
-const std::unordered_map<GLenum, GLint> kMapUnpackAlignmentofGLType = {
+inline const std::unordered_map<GLenum, GLint> kMapUnpackAlignmentofGLType = {
     {GL_R8, 1}, {GL_RGB8, 4}, {GL_RGBA8, 4}, {GL_DEPTH24_STENCIL8, 4}
 };
 
