@@ -215,11 +215,15 @@ class JobsCase(unittest.TestCase):
     def tearDown(self):
         # Every live job, not only the ones a test expected to start: a
         # mutated guard admits extra jobs that would otherwise outlive the run.
-        for pane in (self.pane_a, self.pane_b):
-            for line in self.jobs(["list", "--json"], pane=pane).stdout.splitlines():
-                job = json.loads(line)
-                if job["status"] in ("starting", "running"):
-                    self.jobs(["kill", job["id"]], pane=pane)
+        subject = load_subject(self.subject)
+        for job_dir in self.job_dirs():
+            job = json.loads((job_dir / "meta.json").read_text())
+            if subject.effective(job)[0] in ("starting", "running"):
+                self.jobs(["kill", job["id"]], cwd=Path(job["cwd"]), assigned=False)
+        live = [job_dir for job_dir in self.job_dirs()
+                if subject.effective(json.loads((job_dir / "meta.json").read_text()))[0]
+                in ("starting", "running")]
+        self.assertEqual(live, [], f"live jobs remain: {live}")
         self._tmp.cleanup()
 
     def checkout(self, pane):
@@ -247,11 +251,12 @@ class JobsCase(unittest.TestCase):
             env["FLEET_ASSIGNED_WORKTREE"] = str(self.checkout(pane))
         return env
 
-    def jobs(self, args, pane=None, cwd=None, stdin=None):
+    def jobs(self, args, pane=None, cwd=None, stdin=None, assigned=True):
         pane = self.pane_a if pane is None else pane
         return subprocess.run([sys.executable, str(self.subject), *args],
                               cwd=cwd or self.checkout(pane),
-                              env=self.env(pane), capture_output=True, text=True, timeout=60,
+                              env=self.env(pane if assigned else None), capture_output=True,
+                              text=True, timeout=60,
                               input=stdin)
 
     def start(self, args, pane=None):
