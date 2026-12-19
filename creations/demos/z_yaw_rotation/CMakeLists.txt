@@ -33,8 +33,8 @@ endforeach()
 # attaches it as a POST_BUILD step on the primary executable itself, which
 # IRZYawInteractive never builds. Building it alone left it without its DLLs.
 # So the non-primary demo gets its own
-# irreden_stage_runtime_dlls call — a per-target POST_BUILD copy (`copy -t`,
-# idempotent and cheap) — while the directory copies stay single-owner via the
+# irreden_stage_runtime_dlls call — a per-target POST_BUILD copy, idempotent
+# and cheap — while the directory copies stay single-owner via the
 # primary's Assets target.
 list(GET IR_ZYAW_DEMO_TARGETS 0 IR_ZYAW_PRIMARY_TARGET)
 irreden_bundle_assets(${IR_ZYAW_PRIMARY_TARGET}
@@ -46,6 +46,7 @@ foreach(IR_ZYAW_DEMO_TARGET IN LISTS IR_ZYAW_DEMO_TARGETS)
     if(NOT IR_ZYAW_DEMO_TARGET STREQUAL IR_ZYAW_PRIMARY_TARGET)
         irreden_stage_runtime_dlls(${IR_ZYAW_DEMO_TARGET})
     endif()
+    irreden_args_descriptor(${IR_ZYAW_DEMO_TARGET})
 endforeach()
 
 add_custom_target(IRZYawDemos DEPENDS ${IR_ZYAW_DEMO_TARGETS})

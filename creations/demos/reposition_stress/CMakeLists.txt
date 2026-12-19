@@ -5,6 +5,7 @@ target_link_libraries(IRRepositionStress PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRRepositionStress SCRIPTS config.lua)
+irreden_args_descriptor(IRRepositionStress)
 
 # Build + launch from the exe directory (assets land via IRRepositionStressAssets).
 add_custom_target(IRRepositionStressRun

@@ -11,6 +11,7 @@ irreden_bundle_assets(IRSpriteDemo
     SCRIPTS config.lua scripts/main.lua
     EXTRA_DIRS ${PROJECT_SOURCE_DIR}/assets/demos/sprite_demo assets/sprite_demo
 )
+irreden_args_descriptor(IRSpriteDemo)
 
 add_custom_target(IRSpriteDemoRun
     COMMAND $<TARGET_FILE:IRSpriteDemo>

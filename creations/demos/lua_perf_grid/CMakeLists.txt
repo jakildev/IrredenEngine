@@ -21,6 +21,7 @@ irreden_bundle_assets(IRLuaPerfGrid
     SCRIPTS main.lua config.lua
     EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/../perf_grid/configs configs
 )
+irreden_args_descriptor(IRLuaPerfGrid)
 
 add_custom_target(IRLuaPerfGridRun
     COMMAND $<TARGET_FILE:IRLuaPerfGrid>

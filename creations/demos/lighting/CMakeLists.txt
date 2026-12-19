@@ -63,7 +63,7 @@ endforeach()
 # attaches it as a POST_BUILD step on the primary executable itself, which the
 # other 15 demos never build. Building one of those alone left it without its
 # DLLs. So each non-primary demo gets its own irreden_stage_runtime_dlls
-# call — a per-target POST_BUILD copy (`copy -t`, idempotent and cheap) — while
+# call — a per-target POST_BUILD copy (idempotent and cheap) — while
 # the directory copies stay single-owner via the primary's Assets target.
 list(GET IR_LIGHTING_DEMO_TARGETS 0 IR_LIGHTING_PRIMARY_TARGET)
 irreden_bundle_assets(${IR_LIGHTING_PRIMARY_TARGET} SCRIPTS config.lua)
@@ -72,7 +72,7 @@ foreach(IR_LIGHTING_DEMO_TARGET IN LISTS IR_LIGHTING_DEMO_TARGETS)
     if(NOT IR_LIGHTING_DEMO_TARGET STREQUAL IR_LIGHTING_PRIMARY_TARGET)
         irreden_stage_runtime_dlls(${IR_LIGHTING_DEMO_TARGET})
     endif()
+    irreden_args_descriptor(${IR_LIGHTING_DEMO_TARGET})
 endforeach()
-irreden_args_descriptor(${IR_LIGHTING_PRIMARY_TARGET})
 
 add_custom_target(IRLightingDemos DEPENDS ${IR_LIGHTING_DEMO_TARGETS})

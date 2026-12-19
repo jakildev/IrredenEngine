@@ -5,6 +5,7 @@ target_link_libraries(IRMetalClearTest PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRMetalClearTest SCRIPTS config.lua)
+irreden_args_descriptor(IRMetalClearTest)
 
 add_custom_target(IRMetalClearTestRun
     COMMAND $<TARGET_FILE:IRMetalClearTest>

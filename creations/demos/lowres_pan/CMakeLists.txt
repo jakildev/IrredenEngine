@@ -5,6 +5,7 @@ target_link_libraries(IRLowresPan PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRLowresPan SCRIPTS config.lua)
+irreden_args_descriptor(IRLowresPan)
 
 add_custom_target(IRLowresPanRun
     COMMAND $<TARGET_FILE:IRLowresPan>

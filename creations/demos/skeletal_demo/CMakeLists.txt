@@ -5,6 +5,7 @@ target_link_libraries(IRSkeletalDemo PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRSkeletalDemo SCRIPTS config.lua)
+irreden_args_descriptor(IRSkeletalDemo)
 
 add_custom_target(IRSkeletalDemoRun
     COMMAND $<TARGET_FILE:IRSkeletalDemo>

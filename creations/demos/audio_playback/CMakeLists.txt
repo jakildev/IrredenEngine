@@ -8,6 +8,7 @@ irreden_bundle_assets(IRAudioPlayback
     SCRIPTS scripts/audio_demo.lua config.lua
     EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/data/audio data/audio
 )
+irreden_args_descriptor(IRAudioPlayback)
 
 add_custom_target(IRAudioPlaybackRun
     COMMAND $<TARGET_FILE:IRAudioPlayback>

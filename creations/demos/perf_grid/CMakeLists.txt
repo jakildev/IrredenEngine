@@ -8,6 +8,7 @@ irreden_bundle_assets(IRPerfGrid
     SCRIPTS config.lua
     EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/configs configs
 )
+irreden_args_descriptor(IRPerfGrid)
 
 add_custom_target(IRPerfGridRun
     COMMAND $<TARGET_FILE:IRPerfGrid>

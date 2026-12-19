@@ -5,6 +5,7 @@ target_link_libraries(IRVoxelYaw PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRVoxelYaw SCRIPTS config.lua)
+irreden_args_descriptor(IRVoxelYaw)
 
 add_custom_target(IRVoxelYawRun
     COMMAND $<TARGET_FILE:IRVoxelYaw>

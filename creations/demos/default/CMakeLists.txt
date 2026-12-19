@@ -8,6 +8,7 @@ target_link_libraries(IRCreationDefault PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRCreationDefault SCRIPTS main.lua config.lua commands.lua)
+irreden_args_descriptor(IRCreationDefault)
 
 # Run helper target:
 # - Launches the creation executable from the build directory

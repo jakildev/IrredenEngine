@@ -11,6 +11,7 @@ target_compile_definitions(IRFontMaker PRIVATE
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRFontMaker SCRIPTS config.lua)
+irreden_args_descriptor(IRFontMaker)
 
 add_custom_target(IRFontMakerRun
     COMMAND $<TARGET_FILE:IRFontMaker>

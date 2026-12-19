@@ -5,6 +5,7 @@ target_link_libraries(IRGpuParticles PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRGpuParticles SCRIPTS config.lua)
+irreden_args_descriptor(IRGpuParticles)
 
 add_custom_target(IRGpuParticlesRun
     COMMAND $<TARGET_FILE:IRGpuParticles>

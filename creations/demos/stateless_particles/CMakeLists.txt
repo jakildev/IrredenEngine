@@ -5,6 +5,7 @@ target_link_libraries(IRStatelessParticles PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRStatelessParticles SCRIPTS config.lua)
+irreden_args_descriptor(IRStatelessParticles)
 
 add_custom_target(IRStatelessParticlesRun
     COMMAND $<TARGET_FILE:IRStatelessParticles>

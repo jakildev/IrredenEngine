@@ -15,6 +15,7 @@ irreden_bundle_assets(
         scripts/unresolved.lua
         scripts/script_error.lua
 )
+irreden_args_descriptor(IRRunVerdict)
 
 add_custom_target(IRRunVerdictRun
     COMMAND $<TARGET_FILE:IRRunVerdict>

@@ -5,6 +5,7 @@ target_link_libraries(IRCollisionOverlapDemo PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRCollisionOverlapDemo SCRIPTS main.lua response_stress.lua scale_stress.lua config.lua)
+irreden_args_descriptor(IRCollisionOverlapDemo)
 
 add_custom_target(IRCollisionOverlapDemoRun
     COMMAND $<TARGET_FILE:IRCollisionOverlapDemo>

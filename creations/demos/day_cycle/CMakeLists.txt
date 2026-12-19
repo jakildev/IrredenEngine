@@ -5,6 +5,7 @@ target_link_libraries(IRDayCycle PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRDayCycle SCRIPTS config.lua)
+irreden_args_descriptor(IRDayCycle)
 
 add_custom_target(IRDayCycleRun
     COMMAND $<TARGET_FILE:IRDayCycle>

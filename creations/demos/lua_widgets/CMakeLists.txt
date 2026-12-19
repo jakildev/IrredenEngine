@@ -8,6 +8,7 @@ target_compile_definitions(
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRLuaWidgetsDemo SCRIPTS main.lua config.lua)
+irreden_args_descriptor(IRLuaWidgetsDemo)
 
 add_custom_target(IRLuaWidgetsDemoRun
     COMMAND $<TARGET_FILE:IRLuaWidgetsDemo>

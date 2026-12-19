@@ -6,6 +6,7 @@ target_link_libraries(IRPersistRoundtrip PUBLIC IrredenEngine)
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs) and the
 # one-command bundle target IRPersistRoundtripPackage. See cmake/ir_functions.cmake.
 irreden_bundle_assets(IRPersistRoundtrip SCRIPTS config.lua)
+irreden_args_descriptor(IRPersistRoundtrip)
 irreden_package_target(IRPersistRoundtrip)
 
 # Build + launch from the exe directory (assets land via IRPersistRoundtripAssets).

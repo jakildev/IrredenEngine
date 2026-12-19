@@ -5,6 +5,7 @@ target_link_libraries(IRDetachedProbe PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRDetachedProbe SCRIPTS config.lua)
+irreden_args_descriptor(IRDetachedProbe)
 
 add_custom_target(IRDetachedProbeRun
     COMMAND $<TARGET_FILE:IRDetachedProbe>

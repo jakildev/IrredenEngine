@@ -10,6 +10,7 @@ irreden_bundle_assets(IRVoxelEditor
     SCRIPTS config.lua
     EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/test test
 )
+irreden_args_descriptor(IRVoxelEditor)
 
 # Build + launch from the exe directory (assets land via IRVoxelEditorAssets).
 add_custom_target(IRVoxelEditorRun

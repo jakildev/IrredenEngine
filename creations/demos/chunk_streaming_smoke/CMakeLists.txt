@@ -5,6 +5,7 @@ target_link_libraries(IRChunkStreamingSmoke PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRChunkStreamingSmoke SCRIPTS config.lua)
+irreden_args_descriptor(IRChunkStreamingSmoke)
 
 add_custom_target(IRChunkStreamingSmokeRun
     COMMAND $<TARGET_FILE:IRChunkStreamingSmoke>

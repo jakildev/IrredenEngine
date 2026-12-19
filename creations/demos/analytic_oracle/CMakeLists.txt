@@ -5,6 +5,7 @@ target_link_libraries(IRAnalyticOracle PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRAnalyticOracle SCRIPTS config.lua)
+irreden_args_descriptor(IRAnalyticOracle)
 
 add_custom_target(IRAnalyticOracleRun
     COMMAND $<TARGET_FILE:IRAnalyticOracle>

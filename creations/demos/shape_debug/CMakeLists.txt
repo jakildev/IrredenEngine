@@ -17,6 +17,7 @@ irreden_bundle_assets(IRShapeDebug
         ${PROJECT_SOURCE_DIR}/assets/voxel/entities/composite_proof
         assets/voxel/entities/composite_proof
 )
+irreden_args_descriptor(IRShapeDebug)
 irreden_package_target(IRShapeDebug)
 
 # Build + launch from the exe directory (assets land via IRShapeDebugAssets).
