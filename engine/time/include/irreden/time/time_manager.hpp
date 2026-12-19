@@ -69,6 +69,9 @@ class TimeManager {
     }
 
     template <Events event> double deltaTime();
+    double renderMotionDelta() {
+        return m_fixedStep ? m_profilerUpdate.deltaTimeFixed() : m_profilerRender.deltaTime();
+    }
     template <Events event> double fps();
     template <Events event> double frameTimeMs();
 

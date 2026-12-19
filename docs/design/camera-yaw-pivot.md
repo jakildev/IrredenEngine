@@ -160,7 +160,7 @@ helper.
 
    **The acquired surface's height is kept too.** `DefaultPivotLatch::surfaceHeight`
    is the world z of the point an acquisition landed on, 0 before the first. It
-   does not ride the camera: a pan moves the focus along its iso-depth plane and
+   does not ride the camera. A pan moves the focus in the current view plane and
    off the surface, so the focus's own z is no guide to the height of what the
    camera is looking at. `IRRender::getViewReferenceHeight()` returns it for the
    default pivot (the explicit focus's z otherwise, 0 in `ORIGIN` mode); the
@@ -168,17 +168,9 @@ helper.
    ([`per-axis-trixel-canvas-rotation.md`](per-axis-trixel-canvas-rotation.md)
    §"Store frame").
 
-   The live point is required, not stylistic: `IRMath::cameraMoveRelativeToYaw`
-   (the pan pre-compensation every pan system goes through) inverts
-   `d effCam / d cameraIso`, which equals `P(R_z(−yaw)·Pinv(Δ))` only while the
-   focus tracks the camera. `isoPixelToPos3D`'s depth parameter shifts along
-   `(1,1,1)` — projecting to `(0,0)` — and `o` enters the camera and the focus
-   expression as the same constant, so neither is visible to that derivative;
-   between gestures the anchor is a world point transported by the pan,
-   `F(c) = F0 + isoPixelToPos3D(c0 − c, 0)`. Latching a bare *world point*
-   instead collapses the derivative to the identity and interactive pan at any
-   non-zero yaw overshoots (at yaw 90°, a `(10,0)` drag moves content `(20,30)`).
-   The guard is the headless unit test `test/render/camera_pan_pivot_test.cpp`.
+   A pan transports the live point by updating both the raw camera and the
+   anchor's un-yawed depth. The view offset stays constant. See
+   [Panning under a pivot](#panning-under-a-pivot) for the transform.
 
    **Verification.** `test/render/default_pivot_latch_test.cpp` drives the latch
    frame by frame — pan, zoom, in-RENDER yaw mutation, background, the mode
@@ -268,26 +260,22 @@ overrides the default — used by the cursor mode and by `shape_debug
 
 ## Panning under a pivot
 
-A pan must shift on-screen content by exactly the requested iso delta at every
-yaw. Content sits at `pos3DtoPos2DIsoYawed(W, yaw) + getEffectiveCameraIso()`,
-so the pan systems need the `cameraIso` delta whose image under
-`d effCam / d cameraIso` is the requested shift. That derivative depends on the
-pivot:
+`IRRender::panCamera(Δ)` shifts the image by Δ in iso units at the current yaw.
+Mouse and Space+left drags consume each pointer displacement once. A change
+in yaw or zoom while the pointer is still must never replay an earlier drag.
 
-| pivot | `d effCam / d cameraIso` | pan delta |
-|---|---|---|
-| `ORIGIN` | identity (`effCam == cameraIso`) | the iso delta |
-| explicit focus (`setRotationPivotFocus`) | identity (`F` is a fixed world point) | the iso delta |
-| screen-center default | `P(R_z(−yaw)·Pinv(Δ))` (`F` is derived from the camera) | `IRMath::cameraMoveRelativeToYaw(Δ, yaw)` |
+With the default screen-center pivot, holding the un-yawed depth fixed would
+require dividing by `1 + 2 cos(yaw)`. That plane is edge-on at ±120°.
+Instead, `DefaultPivotLatch::pan` lifts Δ into the current view plane with
+`D = isoPixelToPos3DYawed(Δ, 0, yaw)`. Adding `pos3DtoPos2DIso(D)` to the raw
+camera and subtracting `pos3DtoDistance(D)` from the stored depth moves the
+focus from F to F − D. Its projection shifts by −Δ, so the effective camera
+shifts by Δ even at both crossings.
 
-The choice has one owner, `IRRender::cameraPanYawForPivot`, read through
-`IRRender::getCameraPanYaw()`: every pan system (`CAMERA_MOUSE_PAN`,
-`CAMERA_KEY_DRAG_PAN`, `RENDERING_VELOCITY_2D_ISO`) passes that yaw to
-`cameraMoveRelativeToYaw` and none inspects the pivot itself. Applying the
-default pivot's pre-compensation under an explicit focus skews the pan — at
-yaw 90° a `(10, 0)` drag moves content `(20, 30)` — which is the case a
-creation that pins its own focus and orbits hits on every keyboard pan.
-`test/render/camera_pan_pivot_test.cpp` guards all three rows.
+For `ORIGIN` and a fixed explicit focus, raw camera motion already maps
+one-to-one to image motion. `getCameraPanYaw()` returns zero in those modes,
+so panning adds Δ directly and leaves the stored depth alone.
+`test/render/camera_pan_pivot_test.cpp` covers the pivot modes and both crossings.
 
 ## Empirically verified
 

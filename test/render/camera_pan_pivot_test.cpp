@@ -1,27 +1,14 @@
 #include <gtest/gtest.h>
 
 #include <irreden/ir_math.hpp>
+#include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/ir_render_types.hpp>
 
 // ---------------------------------------------------------------------------
 // The CAMERA_CENTER pan invariant.
 //
-// `IRMath::cameraMoveRelativeToYaw` pre-compensates a pan so dragging moves
-// content parallel to the drag on screen at every yaw. Its derivation assumes
-// `getEffectiveCameraIso`'s focus is re-derived from the LIVE `cameraIso` every
-// frame — `d effCam / d cameraIso == P(R_z(-yaw) * Pinv(delta))`, exactly what
-// the helper inverts. The depth-aware default pivot latches only the iso DEPTH
-// and a constant view offset and keeps deriving the point live, which preserves
-// that derivative because `isoPixelToPos3D`'s depth parameter shifts along
-// (1,1,1) and projects to (0,0), and the offset enters the camera and the focus
-// expression as the same constant.
-//
-// Nothing in the tree guarded that premise: `pivot-verify.py` and
-// `jitter_probe --stationary` hold the camera fixed while sweeping yaw, which
-// is the one regime where a frozen focus and a live focus are
-// indistinguishable. These tests are the guard. They are pure math over the
-// IRMath helpers plus the focus expression `RenderManager` uses — no GPU, no
-// RenderManager — so they run headless in the normal suite.
+// Interactive panning transports the focus in the current view plane.
+// A raw camera write at fixed un-yawed depth has a different derivative.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -91,10 +78,56 @@ vec2 screenShiftUnderFixedFocus(
            effectiveCameraIso(cameraIso, focusWorld, visualYaw, viewOffsetIso);
 }
 
-// Yaws to sweep. 2pi/3 is excluded deliberately: the iso projection is
-// geometrically degenerate there (det = 1 + 2*cos(yaw) == 0) and
-// `cameraMoveRelativeToYaw` documents that it returns its input unchanged, so
-// the identity is not expected to hold.
+TEST(CameraPanPivot, ViewPlanePanIsBoundedAndScreenAlignedThroughBoth120DegreeCrossings) {
+    IRRender::DefaultPivotLatch latch;
+    vec2 camera(64.0f, -12.0f);
+    const auto effective = [&](float yaw) {
+        return effectiveCameraIso(
+            camera,
+            latch.focus(kCanvasCenterIso - camera),
+            yaw,
+            latch.viewOffsetIso()
+        );
+    };
+    latch.observeFrame(0.4f, true);
+    latch.stampSourceFrame({0.4f, 0.4f, camera, effective(0.4f), kCanvasCenterIso, 2}, true);
+    ASSERT_TRUE(latch.observeFrame(0.5f, true));
+    latch.acquire(13.0f);
+    const vec2 offset = latch.viewOffsetIso();
+    ASSERT_GT(IRMath::length(offset), 0.0f);
+
+    for (float sign : {-1.0f, 1.0f}) {
+        for (float step : {-0.01f, -0.00001f, 0.0f, 0.00001f, 0.01f}) {
+            const float yaw = sign * IRMath::kTwoPi / 3.0f + step;
+            SCOPED_TRACE(yaw);
+            for (vec2 drag : {vec2(50, 40), vec2(-50, 0), vec2(0, -40)}) {
+                const auto start = camera;
+                const auto before = effective(yaw);
+                const auto focus = latch.focus(kCanvasCenterIso - camera);
+                latch.pan(camera, drag, yaw);
+                const vec2 shift = effective(yaw) - before;
+                EXPECT_NEAR(shift.x, drag.x, 0.0002f);
+                EXPECT_NEAR(shift.y, drag.y, 0.0002f);
+                EXPECT_LE(IRMath::length(camera - start), 2.0f * IRMath::length(drag));
+                EXPECT_LE(
+                    IRMath::length(latch.focus(kCanvasCenterIso - camera) - focus),
+                    IRMath::length(drag)
+                );
+                EXPECT_EQ(latch.viewOffsetIso(), offset);
+            }
+        }
+    }
+}
+
+TEST(CameraPanPivot, IdentityPanPreservesDepthAndUsesTheExactDelta) {
+    IRRender::DefaultPivotLatch latch;
+    vec2 camera(4.0f, -7.0f);
+    latch.pan(camera, {2.5f, -0.75f}, 0.0f);
+    EXPECT_EQ(camera, vec2(6.5f, -7.75f));
+    EXPECT_EQ(latch.isoDepth(), 0.0f);
+}
+
+// The fixed-depth inverse only exists away from ±2π/3.
 const float kYaws[] = {
     0.0f,
     IRMath::kQuarterPi,
@@ -129,11 +162,10 @@ TEST(CameraPanPivot, FocusProjectionIsDepthIndependent) {
 }
 
 // ---------------------------------------------------------------------------
-// The invariant itself: a pre-compensated drag shifts content by exactly the
-// requested iso delta, at every yaw and every latched depth.
+// Fixed-depth math for callers that only have a raw camera position.
 // ---------------------------------------------------------------------------
 
-TEST(CameraPanPivot, PreCompensatedDragShiftsContentByTheDragAtEveryYawAndDepth) {
+TEST(CameraPanPivot, FixedDepthInverseShiftsContentAwayFromSingularYaws) {
     const vec2 cameraIso = vec2(64.0f, -12.0f);
     const vec2 isoDeltas[] = {vec2(10.0f, 0.0f), vec2(0.0f, 10.0f), vec2(-7.5f, 3.25f)};
 
@@ -220,9 +252,7 @@ TEST(CameraPanPivot, WorldPointLatchBreaksThePanIdentity) {
 }
 
 // ---------------------------------------------------------------------------
-// The pivot decides the pre-compensation. Pan systems read the yaw from
-// `IRRender::cameraPanYawForPivot`; with it, a pan shifts content by exactly the
-// requested delta under every pivot, not just the default one.
+// Only the default pivot transports the anchor with the camera.
 // ---------------------------------------------------------------------------
 
 TEST(CameraPanPivot, PanYawFollowsThePivot) {
@@ -253,10 +283,12 @@ TEST(CameraPanPivot, ExplicitFocusPanShiftsContentByTheDragAtEveryYaw) {
             visualYaw
         );
         for (const vec2 isoDelta : isoDeltas) {
-            const vec2 delta = IRMath::cameraMoveRelativeToYaw(isoDelta, panYaw);
+            IRRender::DefaultPivotLatch latch;
+            vec2 moved = cameraIso;
+            latch.pan(moved, isoDelta, panYaw);
             const vec2 shift = screenShiftUnderFixedFocus(
                 cameraIso,
-                delta,
+                moved - cameraIso,
                 explicitFocus,
                 visualYaw,
                 viewOffsetIso

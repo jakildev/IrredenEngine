@@ -12,6 +12,8 @@
 #include <irreden/render/components/component_camera.hpp>
 #include <irreden/render/cursor_pivot.hpp>
 
+#include <utility>
+
 namespace IRPrefab::Camera {
 
 inline const ButtonActivity &buttonActivity(const GestureInput &input, DragButton button) {
@@ -102,38 +104,50 @@ template <IRSystem::SystemName Name> struct PanDragCore {
     bool (*canStartGesture_)() = nullptr;
     IRMath::vec2 dragStartMouse_ = IRMath::vec2(0.0f);
     IRMath::vec2 dragStartCameraPos_ = IRMath::vec2(0.0f);
+    IRMath::vec2 previousMouse_ = IRMath::vec2(0.0f);
 
-    void tick(IRComponents::C_Camera &, IRComponents::C_Position2DIso &cameraPosition) {
-        const auto input = gestureInput();
+    // Each displacement belongs to the view in which it was made. Replaying
+    // the whole drag at a new yaw or zoom moves a stationary pointer's anchor.
+    IRMath::vec2 samplePan(const GestureInput &input, IRMath::vec2 mouse) {
         const auto &binding = dragBinding<Name>();
         const auto &button = buttonActivity(input, binding.button_);
         if (button.pressed_ && bindingActive(input, binding) && !dragging_ &&
             (!canStartGesture_ || canStartGesture_())) {
             dragging_ = true;
-            dragStartMouse_ = IRInput::getMousePositionScreen();
-            dragStartCameraPos_ = cameraPosition.pos_;
+            dragStartMouse_ = mouse;
+            previousMouse_ = mouse;
         }
-
-        if (dragging_ && button.held_) {
-            const IRMath::vec2 deltaPx = IRRender::windowPointsToFramebufferPx(
-                IRInput::getMousePositionScreen() - dragStartMouse_
-            );
-            const IRMath::vec2 deltaIso =
-                IRMath::screenDeltaToIsoDelta(deltaPx, IRRender::getTriangleStepSizeScreen());
-            cameraPosition.pos_ =
-                dragStartCameraPos_ +
-                IRMath::cameraMoveRelativeToYaw(deltaIso, IRRender::getCameraPanYaw());
-        } else {
+        if (!dragging_ || !button.held_) {
             dragging_ = false;
+            return IRMath::vec2(0.0f);
         }
+        return mouse - std::exchange(previousMouse_, mouse);
+    }
+
+    void tick(IRComponents::C_Camera &, IRComponents::C_Position2DIso &) {}
+
+    void endTick() {
+        const bool wasDragging = dragging_;
+        const auto delta = samplePan(gestureInput(), IRInput::getMousePositionScreen());
+        if (!wasDragging && dragging_)
+            dragStartCameraPos_ = IRRender::getCameraPosition2DIso();
+        if (delta == IRMath::vec2(0.0f))
+            return;
+        IRRender::panCamera(
+            IRMath::screenDeltaToIsoDelta(
+                IRRender::windowPointsToFramebufferPx(delta),
+                IRRender::getTriangleStepSizeScreen()
+            )
+        );
     }
 
     static IRSystem::SystemId create() {
         const auto &binding = dragBinding<Name>();
-        return IRSystem::
-            registerSystem<Name, IRComponents::C_Camera, IRComponents::C_Position2DIso>(
-                binding.registeredName_
-            );
+        return IRSystem::registerSystem<
+            Name,
+            IRComponents::C_Camera,
+            IRComponents::C_Position2DIso,
+            IRSystem::MainThread>(binding.registeredName_);
     }
 };
 

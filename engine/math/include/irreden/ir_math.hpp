@@ -1270,48 +1270,10 @@ cameraYawPivotOffset(const vec2 cameraIso, const vec3 focusWorld, const float vi
     return cameraIso - pos3DtoPos2DIsoYawed(focusWorld, visualYaw) + pos3DtoPos2DIso(focusWorld);
 }
 
-/// Returns the `cameraIso` delta that produces an on-screen shift equal to
-/// @p isoDelta when the camera is at `RotationPivotMode::CAMERA_CENTER`.
-///
-/// In `CAMERA_CENTER` mode, applying a delta `Δ` to `cameraIso` shifts
-/// on-screen content by `P(R_z(−yaw)·Pinv(Δ,0))` (where `P` is the iso
-/// projection and `Pinv` is `isoPixelToPos3D`).  This helper solves the
-/// resulting 2×2 linear system for `Δ` such that that expression equals
-/// @p isoDelta — so dragging the camera moves content parallel to the
-/// drag direction on screen at every yaw.
-///
-/// **Precondition — the screen-center default pivot only.**  In `ORIGIN`
-/// mode, and in `CAMERA_CENTER` mode with an explicit pivot focus (a fixed
-/// world point), `getEffectiveCameraIso()` moves 1:1 with `cameraIso`, so a
-/// delta `Δ = isoDelta` already produces the correct on-screen shift and this
-/// pre-compensation would skew the pan. Pan systems therefore never choose
-/// @p visualYaw themselves: they pass `IRRender::getCameraPanYaw()`, which is
-/// the camera yaw for the default pivot and 0 (this helper's identity)
-/// otherwise.
-///
-/// **Why the default pivot qualifies — its focus tracks `cameraIso`.**  The identity above
-/// holds only because `getEffectiveCameraIso`'s focus is re-derived from the
-/// live camera every frame: with `F = Pinv(canvasCenterIso − cameraIso,
-/// depth)`, `d effCam / d cameraIso` is exactly `P(R_z(−yaw)·Pinv(Δ))` — the
-/// transform this helper inverts — **at any depth**, since `Pinv`'s depth
-/// parameter shifts along `(1,1,1)`, which projects to `(0,0)`.  Latch `F` as
-/// a fixed WORLD POINT and that derivative collapses to the identity, so this
-/// pre-compensation inverts a transform that no longer applies: at
-/// `yaw = π/2` a `(10, 0)` drag moves content `(20, 30)` and pops back the
-/// moment the focus is re-derived.  A depth-aware default pivot must therefore
-/// latch the iso DEPTH and derive the point live — see
-/// `RenderManager::getDefaultRotationPivotFocus`. A constant iso offset added
-/// to both the camera and the focus expression (the default pivot's view
-/// offset) leaves the derivative unchanged. Guarded by
-/// `test/render/camera_pan_pivot_test.cpp`.
-///
-/// At `visualYaw == 0` returns @p isoDelta exactly (identity).  At
-/// `yaw = ±2π/3` the iso projection is geometrically degenerate
-/// (`det = 1 + 2·cos(yaw) ≈ 0`); the helper returns @p isoDelta unchanged.
-///
-/// ```cpp
-///   camPos.pos_ = dragStart + cameraMoveRelativeToYaw(deltaIso, IRRender::getCameraPanYaw());
-/// ```
+/// Invert the screen-center projection at a fixed un-yawed iso depth.
+/// The inverse grows without bound near ±120° and falls back to the input
+/// at the singularity. Interactive controls use `IRRender::panCamera` to
+/// move both the camera and the pivot depth in the current view plane.
 constexpr vec2 cameraMoveRelativeToYaw(const vec2 isoDelta, const float visualYaw) {
     const float c = cos(visualYaw);
     const float s = sin(visualYaw);

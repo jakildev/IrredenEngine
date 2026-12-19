@@ -21,6 +21,9 @@ TimeManager &getTimeManager();
 /// pipeline run — also safe to read from PARALLEL_FOR worker bodies within the
 /// RENDER pipeline.
 double deltaTime(Events eventType);
+/// Seconds for motion driven by RENDER. Deterministic captures advance one
+/// fixed period per image. Live rendering and real-time recording use elapsed time.
+double renderMotionDelta();
 /// Returns `true` when the UPDATE accumulator has buffered at least one frame period
 /// (1 / @ref IRConstants::kFPS).  Call in a `while` loop to drain catch-up ticks.
 bool shouldUpdate();

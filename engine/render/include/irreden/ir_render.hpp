@@ -212,8 +212,7 @@ vec3 unprojectView(vec2 iso, float depth);
 /// returns the raw camera plus the default pivot's view offset, which is zero
 /// until a rotation gesture acquires at non-zero yaw.
 vec2 getEffectiveCameraIso();
-/// Yaw every camera-pan system passes to `IRMath::cameraMoveRelativeToYaw` so
-/// the pan follows the screen axes under the active rotation pivot
+/// Yaw for transporting a pan through the active rotation pivot
 /// (@ref cameraPanYawForPivot): the camera yaw for the screen-center default
 /// pivot, 0 for an explicit focus or @c ORIGIN mode.
 float getCameraPanYaw();
@@ -433,6 +432,8 @@ IREntity::EntityId getEntityIdAtMouseTrixel();
 /// frame boundary.
 void setCameraZoom(float zoom);
 void setCameraPosition2DIso(vec2 pos);
+/// Shift content by a view-space iso delta, preserving camera velocity.
+void panCamera(vec2 deltaIso);
 /// Set the camera's continuous Z-yaw. Takes @p degrees in degrees (converted
 /// to radians internally); non-zero values switch the voxel rasterizer from
 /// the cardinal gather path to the per-axis scatter path.
