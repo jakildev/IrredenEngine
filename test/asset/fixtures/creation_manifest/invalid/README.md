@@ -14,6 +14,8 @@ before \`__\` in its filename is the key path the diagnostic must name.
   creation-relative thumbnail path.
 - \`docs[0]__*.json\`: an empty, NUL-containing, absolute, or escaping
   checkout-root-relative documentation path.
+- \`shared__*.json\` and \`shared[0]__*.json\`: a non-array \`shared\` key, or a
+  non-string or escaping checkout-root-relative shared file.
 
 \`../accepted_target_names.json\` is the positive control for names that
 resemble devices but are valid: \`NULL\`, \`LPT10\`, \`nul_x\`, and \`x.nul\`.

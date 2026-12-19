@@ -20,6 +20,10 @@
 ///       "thumbnail": "path/to.png",         optional, relative to the creation directory
 ///       "docs": ["docs/design/x.md"],       optional array, each relative to the tool
 ///                                           root (the checkout)
+///       "shared": ["assets/x.vxs"],         optional array of single files outside the
+///                                           creation's own tree that its project
+///                                           browser lists, each relative to the
+///                                           checkout; no globs or directories
 ///       "targets": [                        required array
 ///         {
 ///           "name": "IRShapeDebug",         required CMake / ir-run target; must pass
@@ -45,7 +49,7 @@
 /// whole manifest with its key path and reason, so a bad target is never
 /// offered for Build or Run:
 ///   - every `targets[].name` must pass `isTargetName`;
-///   - `thumbnail` and each `docs` entry must pass
+///   - `thumbnail` and each `docs` and `shared` entry must pass
 ///     `IRUtility::containedPathRejection` (no empty, NUL, absolute or `..`).
 /// The parser touches no filesystem. Whoever opens a path resolves it with
 /// `IRUtility::resolveContainedPath` against that key's base, which also
@@ -53,8 +57,8 @@
 ///
 /// Version history
 /// ---------------
-/// v1 (initial) — the schema above. `targets[].package` is an additive v1
-/// key: an older reader ignores it as unknown.
+/// v1 (initial) — the schema above. `targets[].package` and `shared` are
+/// additive v1 keys: an older reader ignores them as unknown.
 
 #include <cstdint>
 #include <expected>
@@ -96,6 +100,7 @@ struct CreationManifest {
     CreationKind kind_ = CreationKind::DEMO;
     std::string thumbnail_;
     std::vector<std::string> docs_;
+    std::vector<std::string> shared_;
     std::vector<CreationTarget> targets_;
 };
 

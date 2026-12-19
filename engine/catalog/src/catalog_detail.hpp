@@ -1,6 +1,8 @@
 #ifndef CATALOG_DETAIL_H
 #define CATALOG_DETAIL_H
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -14,6 +16,13 @@ namespace IRCatalog::detail {
 
 inline std::optional<std::string> readText(const std::filesystem::path &path) {
     return IRUtility::readFile(path);
+}
+
+inline std::string lowerAscii(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) {
+        return static_cast<char>(std::tolower(character));
+    });
+    return value;
 }
 
 inline double modifiedTime(const std::filesystem::path &path) {

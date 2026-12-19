@@ -13,6 +13,8 @@ on:
       - 'assets/demos/sprite_demo/**'
       - 'scripts/render-sprite-orientation-metric.py'
       - 'scripts/lua_api_definitions.py'
+      - 'scripts/lint_creation_manifests.py'
+      - 'scripts/tests/test_lint_creation_manifests.py'
       - '.luarc.json'
       - '.github/workflows/engine-tests.yml'
   pull_request:
@@ -26,6 +28,8 @@ on:
       - 'assets/demos/sprite_demo/**'
       - 'scripts/render-sprite-orientation-metric.py'
       - 'scripts/lua_api_definitions.py'
+      - 'scripts/lint_creation_manifests.py'
+      - 'scripts/tests/test_lint_creation_manifests.py'
       - '.luarc.json'
       - '.github/workflows/engine-tests.yml'
   workflow_dispatch:
@@ -83,7 +87,9 @@ jobs:
         run: cmake --preset linux-debug
 
       - name: Validate creation manifests
-        run: python3 scripts/lint_creation_manifests.py --build-dir build
+        run: |
+          python3 scripts/tests/test_lint_creation_manifests.py
+          python3 scripts/lint_creation_manifests.py --build-dir build
 
       - name: Build tests
         run: cmake --build --preset linux-tests --parallel 2

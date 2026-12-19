@@ -86,11 +86,7 @@ void addFiles(
 }
 
 bool hasExtension(const std::filesystem::path &path, std::string_view extension) {
-    std::string actual = path.extension().string();
-    std::transform(actual.begin(), actual.end(), actual.begin(), [](unsigned char character) {
-        return static_cast<char>(std::tolower(character));
-    });
-    return actual == extension;
+    return detail::lowerAscii(path.extension().string()) == extension;
 }
 
 } // namespace

@@ -123,6 +123,30 @@ targets (the lighting family). Schema v1:
   `..` is banned, and the root is the one base that names both
   `docs/design/x.md` and `creations/demos/x/README.md`. The example above
   resolves to the real `docs/design/voxel-and-sdf-rendering.md`.
+- `shared` (optional array) names single files outside the creation's own
+  tree that its project browser lists: a voxel set under `assets/`, another
+  creation's data file. Each entry is relative to the **tool root**, like
+  `docs`, and names one file: no globs, no directories. It is an additive v1
+  key. The parser applies the D4 lexical rules to each entry, the scan
+  resolves it against its root (an escape invalidates the manifest, a missing
+  file does not), and `lint_creation_manifests.py` requires a tracked file
+  outside the creation's own directory, listed once across `shared` and
+  `docs`.
+- **Ownership.** A creation owns every regular file under its directory and
+  stops at a nested creation (a subdirectory holding `creation.json`), a
+  nested checkout (one holding `.git`), a hidden or symlinked entry, the
+  generated and test trees (`build`, `build-*`, `save_files`,
+  `node_modules`, `test`, `tests`, `vendor`, `generated`) and depth 12.
+  Everything else it lists comes through `docs` or `shared`.
+  `IRCatalog::CatalogService::inventory(root, dir)` returns both sets,
+  classified into the project browser's kinds, with refused links (missing,
+  escaping, unclassified, duplicate) reported as issues instead of failing.
+  Links resolve inside the creation's own worktree root (D7-v2); a link into
+  another root reads as missing.
+- The per-creation `launcher.assets` sidecar is deprecated in favour of
+  `shared`. The inventory still reads it under its old rules and reports
+  each accepted line as a migration issue; the lint fails any tracked
+  sidecar and prints the `shared` array that replaces it.
 - Unknown keys are ignored (forward compatible); a missing required key
   (`version`, `name`, `targets[].name`) fails the manifest, and the launcher
   lists the directory as "invalid manifest" rather than hiding it.
@@ -822,7 +846,7 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
 
 | Table | Call | Owner |
 |---|---|---|
-| `IRCatalog` | `scan{ root, buildDir }`, `assets{ root }` (relative to the bound tool root); `roots()` (discovery, D7-v2), `scanRoots{ roots }` (each root against its own build tree); installed only by `bindLuaCatalog(toolRoot)` | `engine/catalog` |
+| `IRCatalog` | `scan{ root, buildDir }`, `assets{ root }` (relative to the bound tool root); `roots()` (discovery, D7-v2), `scanRoots{ roots }` (each root against its own build tree); `inventory{ root, dir }` → `{ files = { path, name, kind, origin, linked }…, issues = { path, message }… }` (D2 ownership); installed only by `bindLuaCatalog(toolRoot)` | `engine/catalog` |
 | `IREngine` | `spawnTool{ tool, target \| path [, editor] }` → handle (`poll`, `exit`, `kill`; `editor` is the optional editor name a `tool = "editor"` request launches; runs in the active root); `toolEditors()` → `{ name, found }` entries; `toolRoot()` (the base); `handOff{ argv }` → `r.verdict` (runs from `<active>/build` when a tool root is set, D5) | `engine/world` |
 | `IRGui` | `makeImage(x, y, w, h, path)`, `setImagePath(id, path)` (`path` relative to the image base bound by `bindWidgets`, D9); `isPressed(id)` | `engine/prefabs/irreden/render` |
 | `IRRender` | `viewportSubjectOversize(id)` | `engine/script` |
@@ -991,7 +1015,15 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   invalid manifests, so the lint and the launcher cannot disagree about
   what is invalid. It also checks existence, which the scan does not: every
   `thumbnail` is a tracked file under its creation directory, and every
-  `docs` entry is a tracked file under the checkout root.
+  `docs` entry is a tracked file under the checkout root. Each `shared`
+  entry is a tracked file outside the creation's own directory, listed once
+  across `shared` and `docs`. No tracked `launcher.assets` remains, and no
+  target name is declared by two manifests. Its unittest suite runs in the
+  same CI step.
+- `ctest -R CatalogInventory` — the D2 ownership rule: kinds, the stop
+  directories, `shared` / `docs` links, missing, duplicate, escaping and
+  cross-root links reported as issues, the legacy sidecar, and the refused
+  root and directory arguments.
 - `python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>` —
   `catalog_tree` (groups fold and filter), `details_build` (Build streams a
   stub tool's lines into the log and reports its exit), `run_hand_off`

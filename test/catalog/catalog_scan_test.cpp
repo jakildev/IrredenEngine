@@ -237,6 +237,50 @@ TEST(CatalogScanTest, DocsResolve) {
             kFixtureRoot / "docs/design/x.md"
         )
     );
+    EXPECT_EQ(
+        valid->manifest_->shared_,
+        (std::vector<std::string>{"assets/voxel/entities/crate.vxs"})
+    );
+}
+
+TEST(CatalogScanTest, SharedEscapeFailsTheManifestAndMissingDoesNot) {
+    const auto base = std::filesystem::temp_directory_path() / "ir_catalog_shared_scan_test";
+    const auto root = base / "root";
+    const auto outside = base / "outside";
+    std::error_code error;
+    std::filesystem::remove_all(base, error);
+
+    const auto sharedManifest = [](const std::string &shared) {
+        return R"json({"version": 1, "name": "Shared", "shared": ["assets/ok.vxs", ")json" +
+               shared + R"json("], "targets": [{"name": "IRShared"}]})json";
+    };
+    writeText(root / "assets/ok.vxs", "voxels");
+    writeText(outside / "outside.vxs", "outside");
+    writeText(root / "creations/demos/missing/creation.json", sharedManifest("assets/gone.vxs"));
+    std::filesystem::create_symlink(outside / "outside.vxs", root / "assets/escape.vxs", error);
+    if (error) {
+        std::filesystem::remove_all(base, error);
+        GTEST_SKIP() << "host cannot create file symlinks";
+    }
+    writeText(root / "creations/demos/escape/creation.json", sharedManifest("assets/escape.vxs"));
+
+    const IRCatalog::CatalogService service(root);
+    const auto catalog = service.scan();
+
+    const auto *missing = findCreation(catalog, "creations/demos/missing");
+    ASSERT_NE(missing, nullptr);
+    ASSERT_TRUE(missing->manifest_.has_value());
+    EXPECT_EQ(
+        missing->manifest_->shared_,
+        (std::vector<std::string>{"assets/ok.vxs", "assets/gone.vxs"})
+    );
+
+    const auto *escape = findCreation(catalog, "creations/demos/escape");
+    ASSERT_NE(escape, nullptr);
+    ASSERT_TRUE(escape->error_.has_value());
+    EXPECT_EQ(escape->error_->path_, "shared[1]");
+
+    std::filesystem::remove_all(base, error);
 }
 
 TEST(CatalogScanTest, ManifestPathEscape) {

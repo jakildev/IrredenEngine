@@ -5,6 +5,8 @@ IRCatalog = {}
 
 function IRCatalog.assets(...) end
 
+function IRCatalog.inventory(...) end
+
 function IRCatalog.roots(...) end
 
 function IRCatalog.scan(...) end

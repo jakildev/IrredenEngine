@@ -7,7 +7,6 @@
 #include "catalog_detail.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -31,19 +30,12 @@
 namespace IRCatalog {
 namespace {
 
-std::string lowerAscii(std::string value) {
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) {
-        return static_cast<char>(std::tolower(character));
-    });
-    return value;
-}
-
 std::string executableKey(const std::filesystem::path &path) {
     std::string name = path.filename().string();
-    if (name.size() >= 4 && lowerAscii(name.substr(name.size() - 4)) == ".exe") {
+    if (name.size() >= 4 && detail::lowerAscii(name.substr(name.size() - 4)) == ".exe") {
         name.resize(name.size() - 4);
     }
-    return IRPlatform::kIsWindows ? lowerAscii(std::move(name)) : name;
+    return IRPlatform::kIsWindows ? detail::lowerAscii(std::move(name)) : name;
 }
 
 using Executables = std::map<std::string, std::filesystem::path>;
@@ -282,8 +274,9 @@ IRAsset::ManifestError containedManifestPathError(std::string path) {
     return error;
 }
 
-// Docs resolve inside @p docsBase, the checkout the manifest belongs to; every
-// returned path is relative to @p toolRoot.
+// Docs and shared links resolve inside @p docsBase, the checkout the
+// manifest belongs to; every returned path is relative to @p toolRoot. A
+// missing link is the inventory's concern, not the manifest's.
 std::optional<IRAsset::ManifestError> resolveManifestPaths(
     IRAsset::CreationManifest &manifest,
     const std::filesystem::path &creationDirectory,
@@ -299,14 +292,22 @@ std::optional<IRAsset::ManifestError> resolveManifestPaths(
         manifest.thumbnail_ = detail::relativeString(*thumbnail, toolRoot);
     }
 
-    for (std::size_t index = 0; index < manifest.docs_.size(); ++index) {
-        const auto doc = IRUtility::resolveContainedPath(docsBase, manifest.docs_[index]);
-        if (!doc) {
-            return containedManifestPathError("docs[" + std::to_string(index) + "]");
+    const auto resolveAll = [&](std::string_view key, std::vector<std::string> &paths) {
+        for (std::size_t index = 0; index < paths.size(); ++index) {
+            const auto resolved = IRUtility::resolveContainedPath(docsBase, paths[index]);
+            if (!resolved) {
+                return std::optional{
+                    containedManifestPathError(std::string(key) + "[" + std::to_string(index) + "]")
+                };
+            }
+            paths[index] = detail::relativeString(*resolved, toolRoot);
         }
-        manifest.docs_[index] = detail::relativeString(*doc, toolRoot);
+        return std::optional<IRAsset::ManifestError>{};
+    };
+    if (auto error = resolveAll("docs", manifest.docs_)) {
+        return error;
     }
-    return std::nullopt;
+    return resolveAll("shared", manifest.shared_);
 }
 
 } // namespace
@@ -426,7 +427,7 @@ void CatalogService::scanTree(
             state.name_ = target.name_;
             state.display_ = target.display_;
             const std::string key =
-                IRPlatform::kIsWindows ? lowerAscii(target.name_) : target.name_;
+                IRPlatform::kIsWindows ? detail::lowerAscii(target.name_) : target.name_;
             const auto executable = executables.find(key);
             if (executable != executables.end()) {
                 state.built_ = true;

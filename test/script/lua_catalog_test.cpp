@@ -53,6 +53,8 @@ TEST(LuaCatalogTest, MirrorsCatalogAndAssetFields) {
         assert(valid.manifest.tags[2] == "catalog")
         assert(valid.manifest.thumbnail == "creations/demos/valid/thumbnail.png")
         assert(valid.manifest.docs[1] == "docs/design/x.md")
+        assert(#valid.manifest.shared == 1)
+        assert(valid.manifest.shared[1] == "assets/voxel/entities/crate.vxs")
         assert(valid.manifest.targets[1].name == "IRFixtureBuilt")
         assert(valid.manifest.targets[1].display == "Built fixture")
         assert(valid.manifest.targets[1].description == "Has a fake executable")
@@ -237,6 +239,50 @@ TEST(LuaCatalogTest, RefusesEscapingPathsBeforeScanning) {
     expectLuaError(script, "return IRCatalog.scan{root = 'sibling'}", "catalog root must stay");
 
     std::filesystem::remove_all(base, error);
+}
+
+TEST(LuaCatalogTest, MirrorsProjectInventory) {
+    IRScript::LuaScript script;
+    script.bindLuaCatalog(kFixtureRoot);
+    const auto result = script.lua().safe_script(R"lua(
+        local inventory = IRCatalog.inventory{ dir = "creations/demos/valid" }
+        local kinds = { docs = true, scripts = true, config = true, source = true,
+            voxel_set = true, prefab = true, png = true, data = true }
+        local byPath = {}
+        for _, file in ipairs(inventory.files) do
+            assert(kinds[file.kind], file.kind)
+            byPath[file.path] = file
+        end
+        assert(#inventory.files == 5)
+        assert(#inventory.issues == 0)
+        local shared = byPath["assets/voxel/entities/crate.vxs"]
+        assert(shared.kind == "voxel_set" and shared.origin == "shared" and shared.linked == true)
+        assert(shared.name == "assets/voxel/entities/crate.vxs")
+        local doc = byPath["docs/design/x.md"]
+        assert(doc.kind == "docs" and doc.origin == "doc" and doc.linked == true)
+        local manifest = byPath["creations/demos/valid/creation.json"]
+        assert(manifest.kind == "config" and manifest.origin == "owned" and manifest.linked == false)
+        assert(manifest.name == "creation.json")
+        assert(byPath["creations/demos/valid/thumbnail.png"].kind == "png")
+        assert(byPath["creations/demos/valid/data/readme.txt"].kind == "docs")
+        assert(byPath["creations/demos/valid/test/references/reference.png"] == nil)
+
+        local same = IRCatalog.inventory{ root = ".", dir = "creations/demos/valid" }
+        assert(#same.files == #inventory.files)
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error(result).what();
+
+    expectLuaError(script, "IRCatalog.inventory{}", "expects { dir = <creation dir> }");
+    expectLuaError(
+        script,
+        "IRCatalog.inventory{ dir = 'creations/demos/unsorted' }",
+        "is not a creation under root"
+    );
+    expectLuaError(
+        script,
+        "IRCatalog.inventory{ root = 'creations', dir = 'creations/demos/valid' }",
+        "is not a worktree root id"
+    );
 }
 
 TEST(LuaCatalogTest, UnboundStateHasNoCatalogTable) {
