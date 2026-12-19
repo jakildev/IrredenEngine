@@ -1,4 +1,5 @@
 -- A list owns a stable hit region while its visible rows and thumb change.
+local L = require("launcher_layout")
 local M = {}
 
 -- Keep the boundary outside the hit region and behind controls. A frame
@@ -25,7 +26,8 @@ function M.thumb(state, widgets)
     local x = r.x + r.w - 9
     state.y = r.y + math.floor((r.h - state.height) * state.offset / state.limit)
     widgets[#widgets+1] = IRGui.makePanel(x, r.y, 9, r.h, "", true, 2)
-    widgets[#widgets+1] = IRGui.makeButton(x, state.y, 9, state.height, "=", function() end, IRText.Size.SMALL)
+    widgets[#widgets+1] = IRGui.makeButton(x, state.y, 9, state.height, L.thumbCaption(9),
+        function() end, IRText.Size.SMALL)
     IRGui.setCoversBelow(widgets[#widgets], true)
 end
 

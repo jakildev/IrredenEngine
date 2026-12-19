@@ -233,7 +233,8 @@ end
 
 function M.new(app)
     local view = { rows = {}, widgets = {}, chrome = {}, collapsed = {}, scroll = 0, needle = "" }
-    view.panel = IRGui.makePanel(L.tree.x, L.tree.y, L.tree.w, L.tree.h, "Creations")
+    view.panel = WidgetList.mark("treePanel",
+        IRGui.makePanel(L.tree.x, L.tree.y, L.tree.w, L.tree.h, "Creations"))
     M.reflow(app, view)
     return view
 end
@@ -241,20 +242,21 @@ end
 function M.reflow(app, view)
     local current = view.filter and IRGui.textInputValue(view.filter) or view.needle
     WidgetList.clear(view.chrome)
+    WidgetList.title(view.panel, "Creations", L.tree.w)
     local f = L.tree.filter
     view.chrome[#view.chrome + 1] = IRGui.makeLabel(
         L.tree.x + 8, f.y + 6, "Search", L.muted, L.body)
-    view.filter = IRGui.makeTextInput(f.x, f.y, f.w, f.h, "", 40)
+    view.filter = WidgetList.mark("filter", IRGui.makeTextInput(f.x, f.y, f.w, f.h, "", 40))
     view.placed = { x = f.x, y = f.y, w = f.w, h = f.h }
     view.chrome[#view.chrome + 1] = view.filter
     IRGui.setTextInputValue(view.filter, current)
     view.chrome[#view.chrome + 1] = IRGui.makeButton(
-        L.tree.up.x, L.tree.up.y, L.tree.up.w, L.tree.up.h, "Prev", function()
+        L.tree.up.x, L.tree.up.y, L.tree.up.w, L.tree.up.h, L.tree.upText, function()
         view.scroll = math.max(0, view.scroll - L.tree.rows + 1)
         M.rebuild(app, view)
     end, SMALL)
     view.chrome[#view.chrome + 1] = IRGui.makeButton(
-        L.tree.down.x, L.tree.down.y, L.tree.down.w, L.tree.down.h, "Next", function()
+        L.tree.down.x, L.tree.down.y, L.tree.down.w, L.tree.down.h, L.tree.downText, function()
         view.scroll = math.min(view.scroll + L.tree.rows - 1, math.max(0, #view.rows - L.tree.rows))
         M.rebuild(app, view)
     end, SMALL)
@@ -327,7 +329,8 @@ function M.rebuild(app, view)
         view.thumbH = math.max(24, math.floor(t.h * L.tree.rows / #view.rows))
         view.thumbY = t.y + math.floor((t.h - view.thumbH) * view.scroll / limit)
         view.widgets[#view.widgets + 1] = IRGui.makePanel(t.x, t.y, t.w, t.h, "", true, 2)
-        local thumb = IRGui.makeButton(t.x, view.thumbY, t.w, view.thumbH, "=", function() end, SMALL)
+        local thumb = IRGui.makeButton(t.x, view.thumbY, t.w, view.thumbH, L.thumbCaption(t.w),
+            function() end, SMALL)
         IRGui.setCoversBelow(thumb, true)
         view.widgets[#view.widgets + 1] = thumb
     end
@@ -339,13 +342,13 @@ function M.rebuild(app, view)
         local y = L.tree.rowTop + (slot - 1) * L.tree.rowStep
         local group = row.kind == "group"
         local selected = not group and app.selectedDir == row.creation.dir
-        local text = L.fit(rowText(app, row), L.tree.w - 32, L.heading)
+        local text = L.fit(rowText(app, row), L.tree.rowTextW, L.heading)
         local color = group and L.section or (selected and L.accent or nil)
         local label = IRGui.makeLabel(L.tree.x + L.tree.indent, y + 3, text, color, L.heading)
         view.widgets[#view.widgets + 1] = label
-        view.widgets[#view.widgets + 1] = IRGui.makeHitRegion(
-            L.tree.x + 2, y, L.tree.w - 16, L.tree.rowStep, {
-                onHover = function() IRGui.setLabelText(label, text .. " <") end,
+        local region = IRGui.makeHitRegion(
+            L.tree.x + 2, y, L.tree.w - 17, L.tree.rowStep, {
+                onHover = function() IRGui.setLabelText(label, text .. L.tree.marker) end,
                 onUnhover = function() IRGui.setLabelText(label, text) end,
                 onClick = function()
                     if row.kind == "group" then
@@ -356,14 +359,19 @@ function M.rebuild(app, view)
                     end
                 end,
             })
+        IRGui.setCoversBelow(region, true)
+        view.widgets[#view.widgets + 1] = WidgetList.mark("treeRow" .. slot - 1, region)
     end
     if #view.rows == 0 then
         view.widgets[#view.widgets + 1] = IRGui.makeLabel(
-            L.tree.x + L.tree.indent, L.tree.rowTop, "No matching creations", L.muted, L.body)
+            L.tree.x + L.tree.indent, L.tree.rowTop,
+            L.pick({ "No matching creations", "No matches" }, L.tree.w - 16), L.muted, L.body)
     end
     local shown = math.min(#view.rows, L.tree.rows)
-    IRGui.setLabelText(view.countLabel, string.format("%d-%d of %d",
-        #view.rows == 0 and 0 or view.scroll + 1, view.scroll + shown, #view.rows))
+    local range = string.format("%d-%d",
+        #view.rows == 0 and 0 or view.scroll + 1, view.scroll + shown)
+    IRGui.setLabelText(view.countLabel,
+        L.pick({ range .. " of " .. #view.rows, range }, L.tree.count.w))
     report(app, view)
 end
 

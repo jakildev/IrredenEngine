@@ -46,6 +46,9 @@
 //     checkout, root-qualified presets and roots survive a save and revert,
 //     and once the worktree is deleted its stale selection launches nothing.
 
+#include "session_shots.hpp"
+#include "session_targets.hpp"
+
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_platform.hpp>
@@ -103,6 +106,7 @@
 #include <list>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -117,19 +121,6 @@ namespace IRLauncher {
 constexpr int kUpdateRequestedExit = 86;
 
 namespace {
-
-enum class Session {
-    NONE,
-    CATALOG_TREE,
-    DETAILS_BUILD,
-    DETAILS_PACKAGE,
-    RUN_HAND_OFF,
-    SETTINGS_ROUNDTRIP,
-    ASSET_PREVIEW,
-    THUMBNAIL_CHAIN,
-    DOCKSPACE_ROUNDTRIP,
-    MULTI_ROOT,
-};
 
 IRSystem::SystemId g_dispatchId = IRSystem::kNullSystemId;
 bool g_updateRequested = false;
@@ -316,314 +307,6 @@ std::optional<std::string> runDirectoryUnderRoot(const std::filesystem::path &ro
     return relative.generic_string();
 }
 
-// ── GUI sessions ──────────────────────────────────────────────────────────
-// Click positions are screen pixels: a GUI trixel is two pixels wide and one
-// tall at the 1280x720 config, and every position is the center of a widget
-// scripts/launcher_layout.lua places.
-
-using Event = IRVideo::GuiInputEvent;
-using EventType = IRVideo::GuiInputEvent::Type;
-
-constexpr IRMath::ivec2 kTreeRow0{200, 129};
-constexpr int kTreeRowStep = 26;
-constexpr IRMath::ivec2 treeRow(int row) {
-    return IRMath::ivec2(kTreeRow0.x, kTreeRow0.y + row * kTreeRowStep);
-}
-constexpr IRMath::ivec2 kFilter{200, 90};
-constexpr IRMath::ivec2 kBuildFirstTarget{466, 513};
-constexpr IRMath::ivec2 kBuildRunFirstTarget{591, 513};
-constexpr IRMath::ivec2 kRunFirstTarget{905, 513};
-constexpr IRMath::ivec2 kPackageFirstTarget{716, 513};
-constexpr IRMath::ivec2 kFavourite{928, 90};
-constexpr IRMath::ivec2 kSettings{1202, 23};
-constexpr IRMath::ivec2 kEditorHeader{704, 150};
-constexpr IRMath::ivec2 kEditorItem1{704, 178};
-constexpr IRMath::ivec2 kEditorItem2{704, 206};
-constexpr IRMath::ivec2 kSettingsSave{476, 252};
-constexpr IRMath::ivec2 kSettingsRevert{592, 252};
-constexpr IRMath::ivec2 kSettingsClose{714, 252};
-
-constexpr Event move(int frame, IRMath::ivec2 at) {
-    return {frame, EventType::MOVE, at};
-}
-constexpr Event press(int frame, IRMath::ivec2 at, IRInput::KeyMouseButtons button) {
-    return {frame, EventType::PRESS, at, IRMath::vec2(0.0f), button};
-}
-constexpr Event release(int frame, IRMath::ivec2 at, IRInput::KeyMouseButtons button) {
-    return {frame, EventType::RELEASE, at, IRMath::vec2(0.0f), button};
-}
-
-#define IR_LAUNCHER_CLICK(frame, at)                                                               \
-    move(frame, at), press((frame) + 1, at, IRInput::kMouseButtonLeft),                            \
-        release((frame) + 2, at, IRInput::kMouseButtonLeft)
-#define IR_LAUNCHER_KEY(frame, key) press(frame, kFilter, key), release((frame) + 1, kFilter, key)
-
-constexpr IRMath::ivec2 kAwayFromWidgets{640, 650};
-
-#define IR_LAUNCHER_KEY_AWAY(frame, key)                                                           \
-    press(frame, kAwayFromWidgets, key), release((frame) + 1, kAwayFromWidgets, key)
-
-constexpr Event kTreeFoldEvents[] = {IR_LAUNCHER_CLICK(0, treeRow(1))};
-constexpr Event kTreeFilterEvents[] = {
-    IR_LAUNCHER_CLICK(0, treeRow(1)),
-    IR_LAUNCHER_CLICK(4, kFilter),
-    IR_LAUNCHER_KEY(8, IRInput::kKeyButtonB),
-    IR_LAUNCHER_KEY(10, IRInput::kKeyButtonE),
-    IR_LAUNCHER_KEY(12, IRInput::kKeyButtonT),
-    IR_LAUNCHER_KEY(14, IRInput::kKeyButtonA),
-};
-// Enter drops the filter's focus, Escape (now uncaptured) clears it, and `/`
-// focuses it again with the pointer away from every widget.
-constexpr Event kTreeSlashFocusEvents[] = {
-    IR_LAUNCHER_KEY_AWAY(0, IRInput::kKeyButtonEnter),
-    IR_LAUNCHER_KEY_AWAY(4, IRInput::kKeyButtonEscape),
-    IR_LAUNCHER_KEY_AWAY(8, IRInput::kKeyButtonSlash),
-    IR_LAUNCHER_KEY_AWAY(12, IRInput::kKeyButtonA),
-    IR_LAUNCHER_KEY_AWAY(14, IRInput::kKeyButtonL),
-    IR_LAUNCHER_KEY_AWAY(16, IRInput::kKeyButtonP),
-};
-constexpr Event kBuildEvents[] = {
-    IR_LAUNCHER_CLICK(0, treeRow(2)),
-    IR_LAUNCHER_CLICK(6, kBuildFirstTarget),
-    move(60, kBuildFirstTarget),
-};
-constexpr Event kSelectAlphaEvents[] = {IR_LAUNCHER_CLICK(0, treeRow(2))};
-constexpr Event kPackageEvents[] = {
-    IR_LAUNCHER_CLICK(0, kPackageFirstTarget),
-    move(60, kPackageFirstTarget),
-};
-constexpr Event kSelectBetaEvents[] = {IR_LAUNCHER_CLICK(0, treeRow(4))};
-constexpr Event kRunEvents[] = {
-    IR_LAUNCHER_CLICK(0, treeRow(4)),
-    IR_LAUNCHER_CLICK(6, kRunFirstTarget),
-    move(90, kRunFirstTarget),
-};
-constexpr Event kFavouriteEvents[] = {
-    IR_LAUNCHER_CLICK(0, treeRow(2)),
-    IR_LAUNCHER_CLICK(6, kFavourite),
-};
-constexpr IRMath::ivec2 kAssetVoxelTab{1048, 90};
-constexpr IRMath::ivec2 kAssetPrefabTab{1106, 90};
-constexpr IRMath::ivec2 kAssetPngTab{1164, 90};
-constexpr IRMath::ivec2 kAssetRow0{1140, 171};
-constexpr IRMath::ivec2 kAssetRow1{1140, 195};
-constexpr Event kAssetPreviewEvents[] = {
-    IR_LAUNCHER_CLICK(0, kAssetPngTab),
-    IR_LAUNCHER_CLICK(8, kAssetRow0),
-    IR_LAUNCHER_CLICK(20, kAssetVoxelTab),
-    IR_LAUNCHER_CLICK(28, kAssetRow0),
-};
-constexpr Event kAssetOversizeEvents[] = {IR_LAUNCHER_CLICK(0, kAssetRow1)};
-constexpr Event kAssetPrefabEvents[] = {
-    IR_LAUNCHER_CLICK(0, kAssetPrefabTab),
-    IR_LAUNCHER_CLICK(8, kAssetRow0),
-};
-constexpr Event kOpenSettingsEvents[] = {IR_LAUNCHER_CLICK(0, kSettings)};
-constexpr Event kSaveEvents[] = {
-    IR_LAUNCHER_CLICK(0, kSettings),
-    IR_LAUNCHER_CLICK(6, kEditorHeader),
-    IR_LAUNCHER_CLICK(12, kEditorItem2),
-    IR_LAUNCHER_CLICK(18, kSettingsSave),
-};
-constexpr Event kMutateEvents[] = {
-    IR_LAUNCHER_CLICK(0, kEditorHeader),
-    IR_LAUNCHER_CLICK(6, kEditorItem1),
-    IR_LAUNCHER_CLICK(12, kSettingsClose),
-    IR_LAUNCHER_CLICK(18, kFavourite),
-};
-constexpr Event kRevertEvents[] = {
-    IR_LAUNCHER_CLICK(0, kSettings),
-    IR_LAUNCHER_CLICK(6, kSettingsRevert),
-};
-constexpr IRMath::ivec2 kCatalogSplitter{406, 240};
-constexpr IRMath::ivec2 kCatalogSplitterSaved{466, 240};
-constexpr IRMath::ivec2 kCatalogSplitterMutated{506, 240};
-constexpr IRMath::ivec2 kAssetsTitle{1140, 59};
-constexpr IRMath::ivec2 kDetailsDockTarget{734, 294};
-constexpr IRMath::ivec2 kDockSettingsSave{536, 252};
-constexpr IRMath::ivec2 kDockSettingsRevert{652, 252};
-constexpr Event kDockSaveEvents[] = {
-    move(0, kCatalogSplitter),
-    press(1, kCatalogSplitter, IRInput::kMouseButtonLeft),
-    move(4, kCatalogSplitterSaved),
-    release(5, kCatalogSplitterSaved, IRInput::kMouseButtonLeft),
-};
-constexpr Event kDockDefaultRevertEvents[] = {
-    move(0, kCatalogSplitter),
-    press(1, kCatalogSplitter, IRInput::kMouseButtonLeft),
-    move(4, kCatalogSplitterSaved),
-    release(5, kCatalogSplitterSaved, IRInput::kMouseButtonLeft),
-    IR_LAUNCHER_CLICK(10, kSettings),
-    IR_LAUNCHER_CLICK(16, kDockSettingsRevert),
-    IR_LAUNCHER_CLICK(22, kSettingsClose),
-    move(30, kSettingsClose),
-};
-constexpr Event kDockPersistEvents[] = {
-    IR_LAUNCHER_CLICK(0, kSettings),
-    IR_LAUNCHER_CLICK(8, kDockSettingsSave),
-    move(18, kDockSettingsSave),
-};
-constexpr Event kDockRevertEvents[] = {
-    move(0, kCatalogSplitterSaved),
-    press(1, kCatalogSplitterSaved, IRInput::kMouseButtonLeft),
-    move(4, kCatalogSplitterMutated),
-    release(5, kCatalogSplitterMutated, IRInput::kMouseButtonLeft),
-    IR_LAUNCHER_CLICK(10, kDockSettingsRevert),
-    move(18, kDockSettingsRevert),
-};
-constexpr Event kDockSwapEvents[] = {
-    move(0, kAssetsTitle),
-    press(1, kAssetsTitle, IRInput::kMouseButtonLeft),
-    move(4, kDetailsDockTarget),
-    release(5, kDetailsDockTarget, IRInput::kMouseButtonLeft),
-};
-// multi_root: with both roots configured the tree rows are `.`, its `multi`
-// group, Base One, the worktree, its `multi` group, Second One.
-constexpr IRMath::ivec2 kAddFirstWorktree{472, 326};
-constexpr IRMath::ivec2 kPickerHeader{480, 23};
-constexpr IRMath::ivec2 kPickerItem2{480, 79};
-constexpr IRMath::ivec2 kPresetHeader{860, 222};
-constexpr IRMath::ivec2 kPresetItem2{860, 270};
-constexpr IRMath::ivec2 kPresetItem3{860, 294};
-constexpr int kBaseOneRow = 2;
-constexpr int kSecondGroupRow = 4;
-constexpr int kSecondOneRow = 5;
-constexpr Event kMultiAddEvents[] = {
-    IR_LAUNCHER_CLICK(0, kSettings),
-    IR_LAUNCHER_CLICK(8, kAddFirstWorktree),
-    IR_LAUNCHER_CLICK(16, kSettingsClose),
-    move(24, kAwayFromWidgets),
-};
-constexpr Event kMultiSwitchEvents[] = {
-    IR_LAUNCHER_CLICK(0, kPickerHeader),
-    IR_LAUNCHER_CLICK(8, kPickerItem2),
-    move(16, kAwayFromWidgets),
-};
-// Each action waits out the previous one: one child at a time.
-constexpr Event kMultiActionEvents[] = {
-    IR_LAUNCHER_CLICK(0, treeRow(kBaseOneRow)),
-    IR_LAUNCHER_CLICK(6, kBuildFirstTarget),
-    IR_LAUNCHER_CLICK(60, kRunFirstTarget),
-    IR_LAUNCHER_CLICK(120, treeRow(kSecondOneRow)),
-    IR_LAUNCHER_CLICK(126, kBuildRunFirstTarget),
-    IR_LAUNCHER_CLICK(240, kPackageFirstTarget),
-    move(300, kAwayFromWidgets),
-};
-constexpr Event kMultiSettingsEvents[] = {
-    IR_LAUNCHER_CLICK(0, treeRow(kBaseOneRow)),
-    IR_LAUNCHER_CLICK(6, kPresetHeader),
-    IR_LAUNCHER_CLICK(12, kPresetItem2),
-    IR_LAUNCHER_CLICK(20, treeRow(kSecondOneRow)),
-    IR_LAUNCHER_CLICK(26, kPresetHeader),
-    IR_LAUNCHER_CLICK(32, kPresetItem3),
-    IR_LAUNCHER_CLICK(40, kSettings),
-    IR_LAUNCHER_CLICK(46, kSettingsSave),
-    IR_LAUNCHER_CLICK(52, kSettingsRevert),
-    IR_LAUNCHER_CLICK(60, treeRow(kSecondGroupRow)),
-    IR_LAUNCHER_CLICK(66, kSettingsSave),
-    IR_LAUNCHER_CLICK(72, kSettingsRevert),
-    move(80, kAwayFromWidgets),
-};
-constexpr Event kMultiReselectEvents[] = {
-    IR_LAUNCHER_CLICK(0, kSettingsClose),
-    IR_LAUNCHER_CLICK(6, treeRow(kSecondGroupRow)),
-    IR_LAUNCHER_CLICK(12, treeRow(kSecondOneRow)),
-    move(18, kAwayFromWidgets),
-};
-// The worktree is deleted before this shot's first event (onGuiAssertFrame).
-constexpr Event kMultiVanishedEvents[] = {
-    IR_LAUNCHER_CLICK(4, kBuildFirstTarget),
-    IR_LAUNCHER_CLICK(10, kSettings),
-    IR_LAUNCHER_CLICK(16, kSettingsRevert),
-    move(24, kAwayFromWidgets),
-};
-
-#undef IR_LAUNCHER_CLICK
-#undef IR_LAUNCHER_KEY
-#undef IR_LAUNCHER_KEY_AWAY
-
-constexpr IRVideo::GuiTestShot shot(const char *label) {
-    return {{1.0f, IRMath::vec2(0.0f), 0.0f, label}, nullptr, 0};
-}
-template <std::size_t N>
-constexpr IRVideo::GuiTestShot shot(const char *label, const Event (&events)[N]) {
-    return {{1.0f, IRMath::vec2(0.0f), 0.0f, label}, events, static_cast<int>(N)};
-}
-
-constexpr IRVideo::GuiTestShot kMainShots[] = {shot("launcher_main")};
-constexpr IRVideo::GuiTestShot kCatalogTreeShots[] = {
-    shot("catalog_tree_groups"),
-    shot("catalog_tree_fold", kTreeFoldEvents),
-    shot("catalog_tree_filter", kTreeFilterEvents),
-    shot("catalog_tree_slash_focus", kTreeSlashFocusEvents),
-};
-constexpr IRVideo::GuiTestShot kDetailsBuildShots[] = {shot("details_build", kBuildEvents)};
-constexpr IRVideo::GuiTestShot kDetailsPackageShots[] = {
-    shot("package_control_shown", kSelectAlphaEvents),
-    shot("package_built", kPackageEvents),
-    shot("package_control_absent", kSelectBetaEvents),
-};
-constexpr IRVideo::GuiTestShot kRunHandOffShots[] = {shot("run_hand_off", kRunEvents)};
-constexpr IRVideo::GuiTestShot kSettingsShots[] = {
-    shot("settings_favourite", kFavouriteEvents),
-    shot("settings_editor_fallback", kOpenSettingsEvents),
-    shot("settings_save", kSaveEvents),
-    shot("settings_mutate", kMutateEvents),
-    shot("settings_revert", kRevertEvents),
-};
-constexpr IRVideo::GuiTestShot kAssetPreviewShots[] = {
-    shot("asset_preview_switch", kAssetPreviewEvents),
-    shot("asset_preview_oversize", kAssetOversizeEvents),
-    shot("asset_preview_prefab", kAssetPrefabEvents),
-};
-constexpr IRVideo::GuiTestShot kThumbnailShots[] = {shot("thumbnail_chain")};
-constexpr IRVideo::GuiTestShot kDockspaceShots[] = {
-    shot("dockspace_initial"),
-    shot("dockspace_default_reverted", kDockDefaultRevertEvents),
-    shot("dockspace_resized", kDockSaveEvents),
-    shot("dockspace_save_clicked", kDockPersistEvents),
-    shot("dockspace_saved"),
-    shot("dockspace_reverted", kDockRevertEvents),
-    shot("dockspace_swapped", kDockSwapEvents),
-};
-
-constexpr IRVideo::GuiTestShot kMultiRootShots[] = {
-    shot("multi_root_discovered"),
-    shot("multi_root_added", kMultiAddEvents),
-    shot("multi_root_switched", kMultiSwitchEvents),
-    shot("multi_root_actions", kMultiActionEvents),
-    shot("multi_root_settings", kMultiSettingsEvents),
-    shot("multi_root_reselected", kMultiReselectEvents),
-    shot("multi_root_vanished", kMultiVanishedEvents),
-};
-constexpr int kMultiRootVanishedShot = 6;
-
-std::span<const IRVideo::GuiTestShot> sessionShots(Session session) {
-    switch (session) {
-    case Session::CATALOG_TREE:
-        return kCatalogTreeShots;
-    case Session::DETAILS_BUILD:
-        return kDetailsBuildShots;
-    case Session::DETAILS_PACKAGE:
-        return kDetailsPackageShots;
-    case Session::RUN_HAND_OFF:
-        return kRunHandOffShots;
-    case Session::SETTINGS_ROUNDTRIP:
-        return kSettingsShots;
-    case Session::ASSET_PREVIEW:
-        return kAssetPreviewShots;
-    case Session::THUMBNAIL_CHAIN:
-        return kThumbnailShots;
-    case Session::DOCKSPACE_ROUNDTRIP:
-        return kDockspaceShots;
-    case Session::MULTI_ROOT:
-        return kMultiRootShots;
-    case Session::NONE:
-        break;
-    }
-    return kMainShots;
-}
-
 // What main.lua reported under `key_`: equal to `expected_`, or containing
 // it when `contains_` is set.
 struct ReportCheck {
@@ -691,6 +374,27 @@ bool reportsEqual(const void *context, std::string &actual) {
     }
     actual = left->second == right->second ? "equal" : left->second + " != " + right->second;
     return left->second == right->second;
+}
+
+// The catalog widths the splitter passed through. A drag lands within one GUI
+// unit of its target, and a width that comes back comes back exactly.
+bool widthsMatch(const void *context, std::string &actual) {
+    const auto &check = *static_cast<const ReportCheck *>(context);
+    const auto found = g_reports.find(check.key_);
+    actual = found == g_reports.end() ? std::string{"<none>"} : found->second;
+    std::istringstream wanted{check.expected_};
+    std::istringstream seen{actual};
+    std::unordered_map<std::string, std::string> landed;
+    std::string want;
+    std::string got;
+    while (std::getline(wanted, want, '|')) {
+        if (!std::getline(seen, got, '|') || !IRArgs::isIntegerToken(got) ||
+            IRMath::abs(std::stoi(want) - std::stoi(got)) > 1 ||
+            landed.try_emplace(want, got).first->second != got) {
+            return false;
+        }
+    }
+    return !std::getline(seen, got, '|');
 }
 
 // No package archive in the base build tree: PACKAGE ran in the worktree.
@@ -770,11 +474,11 @@ const ReportCheck kThumbnailProbes{
 const ReportCheck kDockInitial{"layoutWidths", "200"};
 const ReportCheck kDockDefaultReverted{"layoutWidths", "200|230|200"};
 const ReportCheck kDockSaved{"layoutWidths", "200|230|200|230"};
-const ReportCheck kDockReverted{"layoutWidths", "200|230|200|230|249|230"};
+const ReportCheck kDockReverted{"layoutWidths", "200|230|200|230|250|230"};
 const ReportCheck kDockRestored{"layoutRestored", "true"};
-const ReportCheck kDockSwapped{"layoutPanelXs", "236|504"};
+const ReportPair kDockSwapped{"layoutPanelXs", "layoutSwappedXs"};
 const ReportCheck kDockContained{"layoutContained", "true"};
-const ReportCheck kDockPreviewRect{"layoutPreviewRect", "242,322,250,146"};
+const ReportPair kDockPreviewRect{"layoutPreviewRect", "layoutPreviewSlot"};
 
 #undef IR_LAUNCHER_FAVOURITE
 
@@ -894,15 +598,15 @@ const ShotAssertions kThumbnailAssertions[] = {
 };
 const ShotAssertions kDockspaceAssertions[] = {
     {predicate(&reportMatches, &kDockInitial, "initial_catalog_width")},
-    {predicate(&reportMatches, &kDockDefaultReverted, "default_splitter_reverted")},
-    {predicate(&reportMatches, &kDockSaved, "splitter_saved")},
-    {predicate(&reportMatches, &kDockSaved, "save_keeps_width")},
+    {predicate(&widthsMatch, &kDockDefaultReverted, "default_splitter_reverted")},
+    {predicate(&widthsMatch, &kDockSaved, "splitter_saved")},
+    {predicate(&widthsMatch, &kDockSaved, "save_keeps_width")},
     {predicate(&reportMatches, &kDockRestored, "layout_serialized_on_save")},
-    {predicate(&reportMatches, &kDockReverted, "splitter_reverted"),
+    {predicate(&widthsMatch, &kDockReverted, "splitter_reverted"),
      predicate(&reportMatches, &kDockRestored, "disk_value_restored")},
-    {predicate(&reportMatches, &kDockSwapped, "panels_swapped"),
+    {predicate(&reportsEqual, &kDockSwapped, "panels_swapped"),
      predicate(&reportMatches, &kDockContained, "zone_widgets_contained"),
-     predicate(&reportMatches, &kDockPreviewRect, "viewport_follows_assets_panel"),
+     predicate(&reportsEqual, &kDockPreviewRect, "viewport_follows_assets_panel"),
      predicate(&reportMatches, &kAssetSubjectMatches, "viewport_subject_survived")},
 };
 
@@ -946,6 +650,8 @@ const ShotAssertions kMultiRootAssertions[] = {
      predicate(&reportMatches, &kMultiBaseTree, "single_root_tree_again")},
 };
 
+const ShotAssertions kMainAssertions[] = {{}};
+
 std::span<const ShotAssertions> sessionAssertions(Session session) {
     switch (session) {
     case Session::CATALOG_TREE:
@@ -969,9 +675,10 @@ std::span<const ShotAssertions> sessionAssertions(Session session) {
     case Session::NONE:
         break;
     }
-    return {};
+    return kMainAssertions;
 }
 
+static_assert(std::size(kMainAssertions) == std::size(kMainShots));
 static_assert(std::size(kCatalogTreeAssertions) == std::size(kCatalogTreeShots));
 static_assert(std::size(kDetailsBuildAssertions) == std::size(kDetailsBuildShots));
 static_assert(std::size(kDetailsPackageAssertions) == std::size(kDetailsPackageShots));
@@ -983,26 +690,26 @@ static_assert(std::size(kDockspaceAssertions) == std::size(kDockspaceShots));
 static_assert(std::size(kMultiRootAssertions) == std::size(kMultiRootShots));
 
 IRPrefab::GuiTest::LatchState g_assertLatch;
+SessionScript g_script;
 
 void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
     if (g_session == Session::MULTI_ROOT && shotIndex == kMultiRootVanishedShot) {
         std::error_code error;
         std::filesystem::remove_all(g_multiRootBase / kSecondRoot, error);
     }
+    g_script.aim(shotIndex);
     const std::span<const ShotAssertions> assertions = sessionAssertions(g_session);
-    if (shotIndex < 0 || shotIndex >= static_cast<int>(assertions.size())) {
-        return;
-    }
     const ShotAssertions &shot = assertions[static_cast<std::size_t>(shotIndex)];
     IRPrefab::GuiTest::onFrame(
         g_assertLatch,
         shotIndex,
         isCaptureFrame,
-        sessionShots(g_session)[static_cast<std::size_t>(shotIndex)].render_.label_,
+        sessionShots(g_session)[static_cast<std::size_t>(shotIndex)].label_,
         shot.data(),
         static_cast<int>(shot.size())
     );
 }
+
 // A fresh parser contains only common options. The launcher's own flags
 // (catalog root, scripted sessions, etc.) must never leak into another target.
 void bindEngineOptions(sol::state &lua, sol::table launcher) {
@@ -1072,8 +779,14 @@ int main(int argc, char **argv) {
          "multi_root"},
         "none"
     );
+    IREngine::args().flag(
+        IRPrefab::GuiAudit::kLayoutCheckFlag,
+        IRPrefab::GuiAudit::kLayoutCheckFlagHelp
+    );
     registerLuaBindings();
     IREngine::init(argc, argv, "config.lua");
+    IRLauncher::g_assertLatch.layoutCheck_ =
+        IREngine::args().getFlag(IRPrefab::GuiAudit::kLayoutCheckFlag);
     IREntity::setComponent(
         IRRender::getCanvas("gui"),
         IRComponents::C_WindowSizedGui{.viewportOnly_ = true, .rectangularDisplay_ = true}
@@ -1154,6 +867,15 @@ void registerLuaBindings() {
                                           : IRMath::Color{0, 0, 0, 0};
         };
 
+        launcher["setPanelTitle"] = [](lua_Integer id, std::string title) {
+            IRScript::detail::requireWidget<IRComponents::C_WidgetPanel>(
+                id,
+                "IRLauncher.setPanelTitle",
+                "panel"
+            )
+                ->title_ = std::move(title);
+        };
+
         // The worker owns only paths and catalog data. Conversion and widget
         // creation stay on the Lua thread, including on a failed scan.
         auto scan = std::make_shared<std::future<IRCatalog::Catalog>>();
@@ -1212,14 +934,15 @@ void registerLuaBindings() {
                 );
             }
         };
-        launcher["fitWindow"] = []() {
+        // Gives the dock tree the canvas below the header, @p top GUI units tall.
+        launcher["fitWindow"] = [](int top) {
             const IRMath::ivec2 pixels = IRRender::getRenderManager().getGameResolution();
             const int width = pixels.x / 2;
             const int height = pixels.y;
             IRPrefab::Layout::setRoot(
                 IRPrefab::Layout::getLayout().root_,
-                {0, 50},
-                {width, IRMath::max(1, height - 50)},
+                {0, top},
+                {width, IRMath::max(1, height - top)},
                 true
             );
             IRPrefab::Layout::compute();
@@ -1350,6 +1073,9 @@ void registerLuaBindings() {
             test["report"] = [](const std::string &key, const std::string &value) {
                 IRLauncher::g_reports[key] = value;
             };
+            test["mark"] = [](std::string name, lua_Integer id) {
+                IRLauncher::g_script.mark(std::move(name), static_cast<IREntity::EntityId>(id));
+            };
             test["entityCount"] = []() {
                 return static_cast<lua_Integer>(IREntity::getLiveEntityCount());
             };
@@ -1441,16 +1167,14 @@ void initSystems() {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
 
     if (IRLauncher::g_autoWarmupFrames > 0) {
-        const std::span<const IRVideo::GuiTestShot> shots =
-            IRLauncher::sessionShots(IRLauncher::g_session);
+        IRLauncher::g_script.load(IRLauncher::sessionShots(IRLauncher::g_session));
+        const std::span<const IRVideo::GuiTestShot> shots = IRLauncher::g_script.shots();
         IRVideo::GuiTestConfig config{};
         config.warmupFrames_ = IRLauncher::g_autoWarmupFrames;
         config.settleFrames_ = 3;
         config.shots_ = shots.data();
         config.numShots_ = static_cast<int>(shots.size());
-        if (IRLauncher::g_session != IRLauncher::Session::NONE) {
-            config.onAssertFrame_ = &IRLauncher::onGuiAssertFrame;
-        }
+        config.onAssertFrame_ = &IRLauncher::onGuiAssertFrame;
         renderPipeline.push_back(IRVideo::createGuiTestSystem(config));
     }
 

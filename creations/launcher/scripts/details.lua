@@ -51,13 +51,6 @@ function M.thumbnailFor(creation, preset, assetIndex)
     return reference or (newestScreenshot and newestScreenshot.path) or M.placeholder
 end
 
-local function clip(text, cols)
-    if #text <= cols then
-        return text
-    end
-    return "..." .. text:sub(#text - cols + 4)
-end
-
 local function builtText(target)
     if not target.built then
         return "Build on first run"
@@ -67,12 +60,12 @@ end
 
 -- The newest archive on disk, which may predate the last Package run: the
 -- run's own result is its exit line in the log.
-local function packageText(target, cols)
+local function packageText(target, width)
     if target.packagePath == "" then
         return "NO PACKAGE YET"
     end
     local prefix = "LATEST "
-    return prefix .. clip(target.packagePath, cols - #prefix)
+    return prefix .. L.fitTail(target.packagePath, width - L.width(prefix))
 end
 
 local function verdictText(target)
@@ -86,7 +79,8 @@ end
 
 function M.new()
     return { widgets = {}, rows = {}, fields = {}, tracks = {}, models = {}, list = {}, options = {},
-        panel = IRGui.makePanel(L.details.x, L.details.y, L.details.w, L.details.h, "Launch") }
+        panel = WidgetList.mark("detailsPanel",
+            IRGui.makePanel(L.details.x, L.details.y, L.details.w, L.details.h, "Launch")) }
 end
 
 local function add(ids, id)
@@ -95,7 +89,7 @@ local function add(ids, id)
 end
 
 local function label(ids, x, y, text, width, color, font)
-    return add(ids, IRGui.makeLabel(x, y, L.fit(text, width, font or SMALL), color, font or SMALL))
+    return add(ids, IRGui.makeLabel(x, y, L.fit(text, width, font), color, font or SMALL))
 end
 
 local invalid = {255, 127, 118}
@@ -158,20 +152,26 @@ local function drawTargets(app, d)
     Scroll.thumb(d.list, d.rows)
     local w = r.w - (d.list.track and 12 or 0)
     local targets = app.selected().targets
+    local stateW = L.width("Unbuilt") + 22
+    local showState = w - stateW >= L.width("M") * 12
+    if not showState then stateW = 0 end
     for slot = 1, d.visible do
         local index = slot + d.list.offset
         local target = targets[index]
-        local y = r.y + (slot-1)*24
+        local y = r.y + (slot-1)*L.details.targetStep
         local selected = index == app.selectedTarget
         local title = target.display ~= "" and target.display or target.name
-        label(d.rows, r.x, y+3, (selected and "> " or "  ") .. title, w-55,
+        label(d.rows, r.x, y+3, (selected and "> " or "  ") .. title, w-stateW-5,
             selected and L.accent or nil, L.body)
-        label(d.rows, r.x+w-50, y+4, target.built and "Built" or "Unbuilt", 50,
-            target.built and L.muted or L.warning)
-        add(d.rows, IRGui.makeHitRegion(r.x, y, w, 23, { onClick = function()
-            app.selectTarget(index)
-            app.refreshDetails()
-        end }))
+        if showState then
+            label(d.rows, r.x+w-stateW, y+4, target.built and "Built" or "Unbuilt", stateW,
+                target.built and L.muted or L.warning)
+        end
+        IRGui.setCoversBelow(add(d.rows, IRGui.makeHitRegion(r.x, y, w, L.details.targetStep-1, {
+            onClick = function()
+                app.selectTarget(index)
+                app.refreshDetails()
+            end })), true)
     end
 end
 
@@ -186,38 +186,44 @@ local function filterOptions(d)
         end
     end
     WidgetList.clear(d.tracks)
-    Scroll.bind(d.options, d.tracks,
-        {x=l.left,y=d.top,w=l.w-20,h=math.max(1, math.min(#d.group, d.capacity))*28}, #d.group, d.capacity)
+    if d.capacity < 1 then
+        d.group, d.options = {}, {}
+        return
+    end
+    Scroll.bind(d.options, d.tracks, {x=l.left, y=d.top, w=l.w-20,
+        h=math.max(1, math.min(#d.group, d.capacity))*l.optionStep}, #d.group, d.capacity)
 end
 
 local function drawOptions(d)
     sync(d)
     WidgetList.clear(d.fields)
     d.inputs = {}
+    if d.capacity < 1 then return end
     Scroll.thumb(d.options, d.fields)
     local r = d.options.rect
     local width = r.w - (d.options.track and 12 or 0)
     if #d.group == 0 then label(d.fields, r.x, r.y, "No matching options", width, L.muted) end
-    local control = math.floor(width * 0.55)
+    local control, h = math.floor(width * 0.55), L.details.controlH
     for row = 1, d.capacity do
         local opt = d.group[row + d.options.offset]
         if not opt then break end
-        local y = r.y + (row-1)*28
+        local y = r.y + (row-1)*L.details.optionStep
         local x = r.x + width - control
         label(d.fields, r.x, y+4, opt.label, width-control-4, L.muted)
         local id, custom
         if opt.kind == "flag" then
-            id = IRGui.makeCheckbox(x, y, control, 24, "Enabled", opt.value, SMALL)
+            id = IRGui.makeCheckbox(x, y, control, h, "Enabled", opt.value, SMALL)
         elseif opt.items then
             local menu = control
             if opt.selected == opt.customIndex then
-                menu = math.min(72, math.floor(control * 0.48))
-                custom = add(d.fields, IRGui.makeTextInput(x+menu+3, y, control-menu-3, 24, "", 256))
+                menu = math.min(24 + L.width("M") * 12, math.floor(control * 0.48))
+                custom = add(d.fields, IRGui.makeTextInput(x+menu+3, y, control-menu-3, h, "", 256))
                 IRGui.setTextInputValue(custom, opt.value)
             end
-            id = IRGui.makeDropdown(x, y, menu, 24, opt.items, opt.selected, 24, SMALL)
+            id = IRGui.makeDropdown(x, y, menu, h, L.dropdownItems(opt.items, menu), opt.selected, h,
+                SMALL)
         else
-            id = IRGui.makeTextInput(x, y, control, 24, "", 256)
+            id = IRGui.makeTextInput(x, y, control, h, "", 256)
             IRGui.setTextInputValue(id, opt.value)
         end
         local field = {opt=opt, id=add(d.fields, id), custom=custom}
@@ -231,25 +237,24 @@ local function controls(app, d, creation)
     local x, w, y = l.left, l.w-20, l.buttonsY
     local target = creation.targets[index]
     local manifest = creation.manifest.targets[index]
-    local function button(left, top, width, text, fn)
-        add(ids, IRGui.makeButton(left, top, width, 28, text, fn, SMALL))
+    local captions, places = L.launchButtons(manifest.package)
+    local actions = {
+        Build = { "build", function() app.build(creation, target.name) end },
+        Package = { "package", function() app.package(creation, target.name) end },
+        Run = { "run", function() app.run(index) end, L.heading },
+    }
+    for slot, caption in ipairs(captions) do
+        local p = places[slot]
+        local action = actions[caption] or { "buildRun", function() app.run(index, true) end }
+        add(ids, WidgetList.mark(action[1], IRGui.makeButton(x+p.x, y+p.row*l.buttonRowStep, p.w,
+            L.bodyH+12, L.fit(caption, p.w, action[3]), action[2], action[3] or SMALL)))
     end
-    local buildW, bothW, packageW = 40, 66, 50
-    if w < 218 then buildW, bothW, packageW = 34, 51, 42 end
-    button(x, y, buildW, "Build", function() app.build(creation, target.name) end)
-    button(x+buildW+3, y, bothW, w < 218 and "Build+Run" or "Build + Run", function() app.run(index, true) end)
-    local left = x+buildW+bothW+6
-    if manifest.package then
-        button(left, y, packageW, "Package", function() app.package(creation, target.name) end)
-        left = left + packageW + 3
-    end
-    add(ids, IRGui.makeButton(left, y, x+w-left, 28, "Run", function() app.run(index) end, L.heading))
     local status = builtText(target) .. "   " .. verdictText(target)
-    if manifest.package and target.packagePath ~= "" then status = packageText(target, l.cols) end
+    if manifest.package and target.packagePath ~= "" then status = packageText(target, w) end
     d.lastStatus = nil
-    d.statusText = L.fit(status, w, SMALL)
-    d.status = label(ids, x, y-22, d.problem and "" or status, w, L.muted)
-    d.errorLabel = label(ids, x, y-22, "", w, invalid)
+    d.statusText = L.fit(status, w)
+    d.status = label(ids, x, l.statusY, d.problem and "" or status, w, L.muted)
+    d.errorLabel = label(ids, x, l.statusY, "", w, invalid)
     if IRTest then
         IRTest.report("packageControls", manifest.package and "1" or "0")
         IRTest.report("packagePaths", manifest.package and (target.name .. "=" .. target.packagePath) or "")
@@ -259,33 +264,35 @@ end
 function M.show(app, d, creation)
     M.clear(d)
     local l, ids = L.details, d.widgets
-    local x, y, w = l.left, l.y, l.w-20
+    WidgetList.title(d.panel, "Launch", l.w)
+    local x, w = l.left, l.w-20
     d.placed = { x = x, y = l.name.y, w = 0, h = 0 }
     if not creation then
         if app.loading then
-            d.loadingLabel = label(ids, x, y+30, "Loading projects...", w, L.accent, L.heading)
-            label(ids, x, y+61, "Looking for editors, demos and launch targets", w, L.muted)
+            d.loadingLabel = label(ids, x, l.empty.y, "Loading projects...", w, L.accent, L.heading)
+            label(ids, x, l.empty.y+L.headingH+11, "Looking for editors, demos and launch targets", w, L.muted)
         else
-            label(ids, x, y+30, "Choose a creation", w, L.section, L.heading)
+            label(ids, x, l.empty.y, "Choose a creation", w, L.section, L.heading)
         end
         return
     end
-    label(ids, x, y+28, catalogView.displayName(creation), w-60, nil, L.title)
     local f = l.fav
-    add(ids, IRGui.makeButton(f.x, f.y, f.w, f.h, app.settings.favourites[creation.dir]
-        and "Unpin" or "Favourite", function() app.toggleFavourite(creation.dir) end, SMALL))
+    label(ids, x, l.name.y, catalogView.displayName(creation), f.x-x-4, nil, L.title)
+    add(ids, WidgetList.mark("favourite", IRGui.makeButton(f.x, f.y, f.w, f.h,
+        app.settings.favourites[creation.dir] and "Unpin" or L.pick({ "Favourite", "Fav" }, f.w),
+        function() app.toggleFavourite(creation.dir) end, SMALL)))
     local m = creation.manifest
     local description = m and m.description or (creation.error and creation.error.message or "No creation.json")
-    label(ids, x, y+58, description, w, L.muted)
+    label(ids, x, l.descriptionY, description, w, L.muted)
     local project = creation.project
     local target = creation.targets[app.selectedTarget]
     local dir = project and target and project.locations[target.name] or creation.dir
     local a, b = l.ide, l.folder
-    add(ids, IRGui.makeButton(a.x, a.y, a.w, a.h, app.editorLabel,
+    add(ids, IRGui.makeButton(a.x, a.y, a.w, a.h, L.fit(app.editorLabel, a.w),
         function() app.openInEditor(creation.root, creation.dir) end, SMALL))
-    add(ids, IRGui.makeButton(b.x, b.y, b.w, b.h, "Folder",
+    add(ids, IRGui.makeButton(b.x, b.y, b.w, b.h, L.fit("Folder", b.w),
         function() app.openFolder(creation.root, dir) end, SMALL))
-    label(ids, x+121, y+84, clip(dir, L.columns(w-121, SMALL)), w-121, L.muted)
+    add(ids, IRGui.makeLabel(l.dir.x, l.dir.y, L.fitTail(dir, l.dir.w), L.muted, SMALL))
     if IRTest then
         IRTest.report("detailsRoot", creation.root)
         IRTest.report("detailsDocs", m and table.concat(m.docs, "|") or "")
@@ -304,17 +311,19 @@ function M.show(app, d, creation)
         d.options.offset, d.global, d.reveal, d.query = 0, false, false, ""
     end
     d.key, d.lastDir = key, creation.dir
-    label(ids, x, y+110, "Targets   " .. app.selectedTarget .. " / " .. total, w, L.section)
-    Scroll.bind(d.list, ids, {x=x, y=l.targetTop, w=w, h=d.visible*24}, total, d.visible)
+    label(ids, x, l.targetsY, "Targets   " .. app.selectedTarget .. " / " .. total, w, L.section)
+    Scroll.bind(d.list, ids, {x=x, y=l.targetTop, w=w, h=d.visible*l.targetStep}, total, d.visible)
     drawTargets(app, d)
     local presets = m.targets[app.selectedTarget].presets
     local names = {}
     for i, preset in ipairs(presets) do names[i] = preset.name end
     d.preset = app.presetIndex(key, #names)
-    local py = l.targetTop + d.visible*24+9
+    local py = l.targetTop + d.visible*l.targetStep+9
     label(ids, x, py+3, total == 1 and "Preset" or target.display, l.preset.x-x-4, L.accent, L.body)
     if #names > 0 then
-        d.dropdown = add(ids, IRGui.makeDropdown(l.preset.x, py, l.preset.w, 24, names, d.preset, 24, SMALL))
+        d.dropdown = add(ids, WidgetList.mark("preset",
+            IRGui.makeDropdown(l.preset.x, py, l.preset.w, l.controlH,
+                L.dropdownItems(names, l.preset.w), d.preset, l.controlH, SMALL)))
     end
     local preset = presets[d.preset]
     local modelKey = (creation.root or ".") .. "|" .. key .. "|" .. (preset and preset.name or "")
@@ -332,24 +341,23 @@ function M.show(app, d, creation)
     d.problem, d.problemGlobal = Options.problem(d.model)
     local count = #d.model.target
     d.global = d.global or count == 0
-    local function tab(left, width, title, active, fn)
-        add(ids, IRGui.makeButton(left, py+29, width, 23, (active and "> " or "") .. title, fn, SMALL))
+    local function tab(p, title, active, fn)
+        add(ids, IRGui.makeButton(x+p.x, py+p.y, p.w, l.tabH,
+            L.fit((active and "> " or "") .. title, p.w), fn, SMALL))
     end
     local function choose(global)
         d.options.offset, d.global, d.query = 0, global, ""
         M.show(app, d, creation)
     end
-    local nextX = x + 84
+    local tabs = L.optionTabs(count == 0)
     if count > 0 then
-        local full = w >= 264
-        local size = full and 74 or 51
-        tab(x, size, full and "Target options" or "Target", not d.global, function() choose(false) end)
-        tab(x+size+3, size, full and "Engine options" or "Engine", d.global, function() choose(true) end)
-        nextX = x + 2*size + 6
+        local full = tabs.full
+        tab(tabs.first, full and "Target options" or "Target", not d.global, function() choose(false) end)
+        tab(tabs.second, full and "Engine options" or "Engine", d.global, function() choose(true) end)
     else
-        label(ids, x, py+33, "Engine options", 81, L.section)
+        label(ids, x, py+l.tabDy+4, "Engine options", tabs.first.w, L.section)
     end
-    tab(x+w-46, 46, "Reset", false, function()
+    tab(tabs.reset, "Reset", false, function()
         M.clear(d)
         if app.optionStore and IRSave.remove(app.optionStore, modelKey) and not IRSave.save(app.optionStore) then
             app.log("Could not reset saved launch options")
@@ -357,15 +365,15 @@ function M.show(app, d, creation)
         d.models[modelKey] = nil
         choose(d.global)
     end)
-    d.top = py+60
-    local searchW = x+w-nextX-76
-    if searchW >= 34 then
-        label(ids, nextX, py+33, "Find", 24, L.muted)
-        d.search = add(ids, IRGui.makeTextInput(nextX+24, py+29, searchW, 23, d.query or "", 60))
+    d.top = py+tabs.optionsDy
+    if tabs.search then
+        label(ids, x+tabs.find.x, py+l.tabDy+4, "Find", tabs.find.w, L.muted)
+        d.search = add(ids, IRGui.makeTextInput(x+tabs.search.x, py+l.tabDy, tabs.search.w, l.tabH,
+            d.query or "", 60))
     else
         d.query = ""
     end
-    d.capacity = math.max(1, math.floor((l.optionsEnd-d.top)/28))
+    d.capacity = math.max(0, math.floor((l.optionsEnd-d.top)/l.optionStep))
     filterOptions(d)
     drawOptions(d)
     controls(app, d, creation)
@@ -383,13 +391,13 @@ function M.pollPresets(app, d)
         end
     end
     local x, y = IRLauncher.pointer()
-    local r = d.options.rect
+    local r = d.options.rect or {x=0, y=0, w=0, h=0}
     local status, problem, global = d.statusText, d.problem, d.problemGlobal
     if x >= r.x and x < r.x+r.w and y >= r.y and y < r.y+r.h then
-        local opt = d.group[d.options.offset+1+math.floor((y-r.y)/28)]
+        local opt = d.group[d.options.offset+1+math.floor((y-r.y)/L.details.optionStep)]
         if opt then
             local hint = opt.help or (opt.kind == "optionalInt" and "Frame count or auto" or opt.kind)
-            status = L.fit(opt.name .. "   " .. hint, r.w, SMALL)
+            status = L.fit(opt.name .. "   " .. hint, r.w)
             if problem then
                 local reason = Options.validate(opt)
                 if reason then problem, global = opt.name .. "   " .. reason, d.global end
@@ -398,7 +406,7 @@ function M.pollPresets(app, d)
     end
     if problem then
         local prefix = global ~= d.global and (global and "Engine   " or "Target   ") or ""
-        status = L.fit(prefix .. problem, L.details.w-20, SMALL)
+        status = L.fit(prefix .. problem, L.details.w-20)
     end
     if status ~= d.lastStatus or problem ~= d.lastProblem then
         IRGui.setLabelText(d.status, problem and "" or status)
