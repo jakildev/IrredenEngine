@@ -41,4 +41,12 @@ text = nil
 assert(status.poll(poller, 13.0, false, read) == nil and poller.row.ready, "a missing file clears nothing")
 text = "state=current\ninstalled=b\nsource=b\n"
 assert(status.poll(poller, 13.1, true, read).state == "current" and poller.row == nil)
+
+assert(status.new().row == nil)
+local banner = status.new("build-launcher/update.log")
+assert(banner.row.full:find("^Update failed") and banner.row.log == "build-launcher/update.log")
+assert(status.poll(banner, 0, false, function() return nil end) == nil and banner.row.log,
+    "without a status file the banner stands")
+assert(status.poll(banner, 1, false, read).state == "current" and banner.row == nil,
+    "the status file outranks the banner")
 print("update_status: ok")

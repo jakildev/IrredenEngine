@@ -16,8 +16,9 @@
 //
 // `--supervised` is passed only by `ir-launcher`, which reads
 // kUpdateRequestedExit from this process as "update me and relaunch".
-// `--supervisor-status` names the file in which it reports the update that runs
-// behind this window; main.lua polls it (scripts/update_status.lua).
+// It names the file in which it reports the update that runs behind this window
+// in kSupervisorStatusEnv; main.lua polls that file (scripts/update_status.lua).
+// `--update-failed` is the banner without a status file.
 //
 // Sessions (python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>
 // --catalog-root creations/launcher/test/fixture_root):
@@ -294,12 +295,19 @@ void useStubEditors() {
     setEnvVar("PATH", stubDir("stub_editors").string().c_str());
 }
 
+// Set by `ir-launcher`. A creation this launcher runs inherits it, so it counts
+// only with --supervised.
+constexpr const char *kSupervisorStatusEnv = "IR_SUPERVISOR_STATUS";
+
 // The status file the launcher polls, or nothing without a supervisor. The
 // update_status session reads its committed fixtures instead, selected by the
 // session, never by a Lua value.
 std::optional<std::string> readSupervisorStatus(const std::filesystem::path &root) {
     constexpr const char *kFixtures[] = {"skipped", "failed", "ready", "current"};
-    std::string path = IREngine::args().getString("--supervisor-status");
+    std::string path;
+    if (IREngine::args().getFlag("--supervised")) {
+        path = IRUtility::envString(kSupervisorStatusEnv);
+    }
     if (g_session == Session::UPDATE_STATUS) {
         path = fmt::format(
             "creations/launcher/test/update_status/{}.status",
@@ -1125,8 +1133,8 @@ int main(int argc, char **argv) {
     IR_LOG_INFO("Starting creation: launcher");
     IREngine::args().flag("--supervised", "Run under ir-launcher, which applies update requests");
     IREngine::args().string(
-        "--supervisor-status",
-        "Root-relative file in which ir-launcher reports the launcher's own update",
+        "--update-failed",
+        "Root-relative log of a failed update; shows the update-failed banner",
         ""
     );
     IREngine::args().string(
@@ -1256,6 +1264,10 @@ void registerLuaBindings() {
         };
         launcher["scripted"] = []() { return IREngine::args().autoScreenshotWarmupFrames() > 0; };
         launcher["catalogRoot"] = []() { return IREngine::args().getString("--catalog-root"); };
+        launcher["updateFailedLog"] = []() -> sol::optional<std::string> {
+            std::string log = IREngine::args().getString("--update-failed");
+            return log.empty() ? sol::nullopt : sol::optional<std::string>{std::move(log)};
+        };
         launcher["supervisorStatus"] = [root]() -> sol::optional<std::string> {
             auto text = IRLauncher::readSupervisorStatus(root);
             return text ? sol::optional<std::string>{std::move(*text)} : sol::nullopt;

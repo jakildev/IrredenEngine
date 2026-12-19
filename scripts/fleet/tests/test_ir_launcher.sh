@@ -109,8 +109,6 @@ case "${1:-}" in
             exit 1
         fi
         echo "v$n" > "$out/scripts/version"
-        rm -f "$out/scripts/update_status.lua"
-        [[ -e "$F/old-launcher" ]] || echo "-- stub" > "$out/scripts/update_status.lua"
         echo "data" > "$out/data/x"
         echo "obj" > "$out/CMakeFiles/main.o"
         cp "$STUB_LAUNCHER_SRC" "$out/IRLauncher"
@@ -147,7 +145,16 @@ ver=$(cat scripts/version 2>/dev/null || echo none)
 irkv=$(cat save_files/launcher.irkv 2>/dev/null || echo none)
 session=$(cat save_files/session 2>/dev/null || echo none)
 status=$(tr '\n' ' ' < ../../launch-status 2>/dev/null)
-echo "$(date +%s) $$ launch n=$n dir=$(basename "$PWD") ver=$ver irkv=$irkv session=$session jobs=${IR_BUILD_JOBS:-none} status=[$status] argv=$*" >> "$F/events.log"
+echo "$(date +%s) $$ launch n=$n dir=$(basename "$PWD") ver=$ver irkv=$irkv session=$session statusfile=${IR_SUPERVISOR_STATUS:-none} jobs=${IR_BUILD_JOBS:-none} status=[$status] argv=$*" >> "$F/events.log"
+# IRArgs exits 2 on an unknown argument. These are the ones every installed
+# copy declares, however old.
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --supervised) shift ;;
+        --window-mode|--update-failed) shift 2 || exit 2 ;;
+        *) echo "stub launcher: unknown argument $1" >&2; exit 2 ;;
+    esac
+done
 mkdir -p save_files
 [[ -f save_files/launcher.irkv ]] || echo "written-by-$ver" > save_files/launcher.irkv
 if [[ "$code" == settle* ]]; then
@@ -556,7 +563,8 @@ assert_eq "$(tree_hash)" "$BEFORE" "current and the copy it names are byte-ident
 assert_contains "$(nth_launch 3)" "dir=$ID1 ver=v1" "the previous copy is relaunched"
 assert_contains "$(nth_launch 3)" "status=[state=failed " "the relaunch is told the update failed"
 assert_contains "$(nth_launch 3)" "log=build-launcher/update.log" "with the root-relative build log"
-assert_absent "$(nth_launch 3)" "--update-failed" "and gets no argument it would reject"
+assert_contains "$(nth_launch 3)" "--supervised --update-failed build-launcher/update.log" \
+    "and in the argument a copy too old for the status file shows"
 assert_contains "$(cat "$R/build-launcher/update.log")" "stub compile failure" "the build output lands in update.log"
 if ls -d "$INST"/*.staging >/dev/null 2>&1; then bad "a .staging directory remains"; else ok "no .staging directory remains"; fi
 
@@ -1205,7 +1213,7 @@ dock_log_and_status() {
     touch "$R/untracked-local"
     set_codes settle
     launch --app-supervise
-    assert_contains "$(nth_launch 1)" "--supervisor-status build-launcher/launch-status" \
+    assert_contains "$(nth_launch 1)" "statusfile=build-launcher/launch-status" \
         "the launcher is given the status file"
     assert_eq "$(status_field "$STUB_FIX/settled" state) $(status_field "$STUB_FIX/settled" installed)" \
         "skipped $old" "a skipped update names the installed revision"
@@ -1228,19 +1236,16 @@ dock_log_and_status() {
     launch --app-supervise
     assert_log_fields "failed update" advanced yes failed
 
-    dock_fixture old-copy
-    touch "$STUB_FIX/old-launcher"
-    launch --update
+    dock_fixture banner-argument
     set_codes 0
     launch --app-supervise
-    assert_absent "$(nth_launch 1)" "--supervisor-status" "a copy without support is not given the argument"
-    assert_absent "$(nth_launch 1)" "--update-failed" "nor a banner while it is current"
+    assert_absent "$(nth_launch 1)" "--update-failed" "a current copy gets no banner argument"
     git -C "$R" commit -q --allow-empty -m "local revision"
     touch "$R/untracked-local"
     set_codes 0
     launch --app-supervise
     assert_contains "$(nth_launch 1)" "--supervised --update-failed build-launcher/launch.log" \
-        "one that is behind gets the banner it knows, with the launch log"
+        "one that is behind gets it, with the launch log"
     touch "$STUB_FIX/build-fail"
     set_codes 86 0
     launch --app-supervise

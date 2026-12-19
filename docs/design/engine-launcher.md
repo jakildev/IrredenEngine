@@ -579,16 +579,19 @@ closed. It activates itself, because a dialog from an app that is not in
 front waits unseen.
 
 **One status file is the contract between script and window.** The launcher
-gets `--supervisor-status build-launcher/launch-status`: `key=value` lines
+finds its name in `IR_SUPERVISOR_STATUS`
+(`build-launcher/launch-status`): `key=value` lines
 `state` (`checking`, `current`, `updating`, `ready`, `skipped`, `failed`),
 `installed`, `source`, `reason` and `log`, written before the launcher starts
 and replaced atomically. The launcher polls it at most once a second and
 ignores unknown keys. When the installed revision differs from the source or
 is unknown, the header says so with the state; `ready` turns "Update" into
 "Restart". `failed` shows at an unchanged revision too, since an update can be
-requested for local work. A copy without `scripts/update_status.lua` predates the argument
-and is not given it; when it is behind it gets `--update-failed` with the
-launch log, the one message it can show.
+requested for local work. The name is an environment variable and not an
+argument because an older copy exits on an unknown argument and ignores an
+unknown variable. A copy that is behind also gets `--update-failed` with the
+launch log, the one message an older copy can show; a copy that reads the
+status file shows that instead.
 
 **The launcher build takes a fixed share.** It asks for 4 CPU slots, at most
 half the budget and at least 1, unless `IR_BUILD_JOBS` or `per_build_max` is
@@ -722,8 +725,8 @@ and on first use:
 still names, and the status file says `state=failed` with the root-relative
 log of the step that failed. A background build that fails reports the same to
 the open window. The launcher shows a banner and a button that opens that log;
-a copy too old for the status file gets `--update-failed` with
-`build-launcher/update.log`. An interrupted script leaves the same states,
+the relaunch also gets `--update-failed build-launcher/update.log`, for a copy
+too old for the status file. An interrupted script leaves the same states,
 cleared by recovery at the next start.
 - Step 1 fails: nothing changes.
 - Step 2 or 3 fails or is interrupted: the `.staging` directory goes at

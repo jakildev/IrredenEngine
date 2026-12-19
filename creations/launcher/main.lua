@@ -86,7 +86,7 @@ end
 app.tree = catalogView.new(app)
 app.tree.collapsed = app.settings.collapsed
 app.details = details.new(app)
-app.updateStatus = updateStatus.new()
+app.updateStatus = updateStatus.new(IRLauncher.updateFailedLog())
 app.assetBrowser = assetsModule.new(app)
 
 local fraction = function(value, minPx, maxPx)

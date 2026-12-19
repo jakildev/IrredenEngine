@@ -1,6 +1,5 @@
--- The supervisor's update status: the `key=value` file `--supervisor-status`
--- names, and the header text it calls for. `ir-launcher` passes that argument
--- only to a copy that holds this script.
+-- The supervisor's update status: the `key=value` file `ir-launcher` names, and
+-- the header text it calls for.
 
 local M = {}
 
@@ -54,8 +53,16 @@ function M.text(row, width, fits)
     return fits(row.full, width) and row.full or row.short
 end
 
-function M.new()
-    return { text = nil, row = nil, polledAt = nil }
+-- @p failedLog is the log `--update-failed` names, or nil. Its row stands only
+-- until a status file is read.
+function M.new(failedLog)
+    local row = failedLog and {
+        full = "Update failed. Previous version",
+        short = "Update failed",
+        ready = false,
+        log = failedLog,
+    } or nil
+    return { text = nil, row = row, polledAt = nil }
 end
 
 -- Reads the file through @p read at most once a second, or on every call with

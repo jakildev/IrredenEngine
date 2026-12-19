@@ -288,7 +288,7 @@ start_log() {
     return 0
 }
 
-# write_status <state> [<reason>] [<log>] — the file --supervisor-status
+# write_status <state> [<reason>] [<log>] — the file IR_SUPERVISOR_STATUS
 # names. One writer at a time: the worker while it runs, else the supervisor.
 write_status() {
     local state="$1" reason="${2:-}" log="${3:-$LAUNCH_LOG}"
@@ -592,13 +592,6 @@ read_staged() {
 
 installed_revision() {
     cat "$INST/$1/irreden-source-revision" 2>/dev/null || true
-}
-
-# supports_status <id> — that copy takes --supervisor-status, which an older
-# launcher rejects as an unknown argument. The script that reads the file is
-# built and installed with the executable that declares the argument.
-supports_status() {
-    [[ -f "$INST/$1/scripts/update_status.lua" ]]
 }
 
 remove_dir() {
@@ -915,8 +908,10 @@ install_now() {
 
 # open_launcher <update-failed> — runs the live copy and sets LAUNCHER_RC. A
 # Dock launch starts the background update behind it, except after an update
-# that just failed: the same source would fail again. That update's status
-# stands, and a copy too old to read it gets the failed log as an argument.
+# that just failed: the same source would fail again, and that update's status
+# stands. The status file's name goes in the environment, which a copy too old
+# to read it ignores; --update-failed is the banner such a copy shows, and a
+# copy that reads the file prefers the file.
 open_launcher() {
     local failed="$1" behind=0
     local -a run args
@@ -927,9 +922,7 @@ open_launcher() {
     fi
     record "launch mode=$MODE copy=$LIVE $(revisions)"
     args=(--window-mode normal --supervised)
-    if supports_status "$LIVE"; then
-        args+=(--supervisor-status "$STATUS")
-    elif (( failed )); then
+    if (( failed )); then
         args+=(--update-failed "$LOG")
     elif (( behind )); then
         args+=(--update-failed "$LAUNCH_LOG")
@@ -945,7 +938,8 @@ open_launcher() {
             record "decision update=no $(revisions) reason=nothing newer to build"
         fi
     fi
-    run=("$IR_RUN" --build-dir "$INST/$LIVE" IRLauncher ${args[@]+"${args[@]}"})
+    run=(env IR_SUPERVISOR_STATUS="$STATUS"
+        "$IR_RUN" --build-dir "$INST/$LIVE" IRLauncher "${args[@]}")
     if (( DOCK )); then
         run=(env IR_BUILD_JOBS="$(window_build_jobs)" "${run[@]}")
     fi

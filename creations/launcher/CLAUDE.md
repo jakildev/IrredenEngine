@@ -39,8 +39,8 @@ on PATH first, or an `ir-run` that knows `--result-file`.
 - `scripts/catalog_view.lua`, `details.lua`, `log_panel.lua`, `settings.lua`,
   `assets.lua` — one zone each; `scripts/widget_list.lua` is the shared
   destroy-and-empty helper for a zone's widget ids.
-- `scripts/update_status.lua` — parses `--supervisor-status` into the header row.
-  `ir-launcher` takes this file in an installed copy as "accepts that argument".
+- `scripts/update_status.lua` — turns the status file `IR_SUPERVISOR_STATUS`
+  names, or `--update-failed` without one, into the header row.
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;
