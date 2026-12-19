@@ -296,18 +296,41 @@ python3 scripts/perf/stage_capture.py \
       --render-env IR_PERAXIS_OVERFLOW_CENSUS=1
 ```
 
+A configuration outside `IRPerfGrid` names its executable and the rows the
+capture is for:
+
+```
+python3 scripts/perf/stage_capture.py \
+  --base ~/src/IrredenEngine/.claude/worktrees/base-tree \
+  --head ~/src/IrredenEngine/.claude/worktrees/head-tree \
+  --rounds 6 \
+  --config canvas-image --target IRShapeDebug --stage canvasDraw \
+      --demo-arg --canvas-image-sample --demo-arg --canvas-image-pan \
+  --config particles --target IRGpuParticles --stage updateGpuParticles \
+      --demo-arg --particles --demo-arg 1048576 \
+  --config world-placed --target IRCanvasStress --stage bakeSunShadowMap \
+      --demo-arg --zoom --demo-arg 1 --demo-arg --no-auto-rotate \
+      --demo-arg --no-spin --demo-arg --legacy-depth-shadows \
+      --demo-arg --only --demo-arg canary
+```
+
 - **Checkouts.** Each is a built Debug checkout with its tree at
   `<checkout>/build`; nothing is built. Both may name the same checkout, an
   A/A control the report flags. Every run uses this checkout's
   `perf_grid_matrix.sh --quick` (zoom 1 and 4) from the side's checkout with
   `IRREDEN_BUILD_DIR` set to the side's tree; a run whose cell log names
-  another tree fails.
-- **Configurations.** `--config <name>` opens one; the `--demo-arg` and
-  `--render-env` flags after it are its own. `--demo-arg` takes the next token
-  verbatim. A render variable reaches a run only through `--render-env`: the
-  `repeat_profile.py` list is cleared from the inherited environment. The
-  census configuration reads back every frame, so compare its base only with
-  its head.
+  another tree fails. `IRPerfGrid` is the default target and keeps this
+  matrix unchanged. Any other `--target` runs one cell through `fleet-run
+  <target> --auto-profile <frames>` with stage timing enabled. A target is
+  resolved through its reference manifest and is not built by this tool.
+- **Configurations.** `--config <name>` opens one; `--target`, repeatable
+  `--stage`, `--demo-arg` and `--render-env` flags after it are its own.
+  `--demo-arg` takes the next token verbatim. A render variable reaches a run
+  only through `--render-env`: the `repeat_profile.py` list is cleared from the
+  inherited environment. The census configuration reads back every frame, so
+  compare its base only with its head. A non-grid target's timing preset is
+  composed over any `--config-preset` in its demo args, so the caller's preset
+  remains in force while `gpu_stage_timing` is enabled.
 - **Order.** `--rounds` (default 4) and `--frames` (default 600) apply to
   every configuration. Rounds are the outer loop; within a round each
   configuration runs as a pair, base first in odd rounds and head first in
@@ -333,7 +356,9 @@ python3 scripts/perf/stage_capture.py \
   where both sides have its row; a verdict needs 4 rounds a side in each such
   cell, else `too few rounds`, and states how many cells it rests on. A stage
   on one side only, a cell whose `Workload:` lines differ and a cell whose
-  stage formats differ get no verdict and are listed. A mover that runs with
+  stage formats differ get no verdict and are listed. A `--stage` row missing
+  on base, head or both makes the capture incomplete (exit 1), including when
+  every other row is present. A mover that runs with
   a whole-frame shift across unchanged stages is host drift: settle it with a
   rerun, and record both reports when it persists.
 - **Output.** `save_files/perf/stage-capture/<stamp>[-rerun-<name>]/` (or

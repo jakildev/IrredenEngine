@@ -26,17 +26,26 @@ FLEET_RUN_STUB = textwrap.dedent('''\
     import json, os, sys
     from pathlib import Path
     args = sys.argv[1:]
-    zoom = args[args.index("--zoom") + 1]
-    config = " ".join(args[args.index("--base-subdivisions") + 2:])
     side = json.loads(os.environ["STUB_SIDES"])[os.getcwd()]
     log = Path(os.environ["STUB_RUN_LOG"])
     prior = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    targeted = "--zoom" not in args
+    if targeted:
+        target = args[0]
+        preset = args.index("--config-preset")
+        config_args = args[preset + 2:]
+        config = " ".join(config_args)
+        zoom = target
+    else:
+        target = "IRPerfGrid"
+        zoom = args[args.index("--zoom") + 1]
+        config = " ".join(args[args.index("--base-subdivisions") + 2:])
     n = 1 + sum(p["side"] == side and p["config"] == config and p["zoom"] == zoom for p in prior)
     names = json.loads(os.environ["STUB_RENDER_NAMES"])
     with log.open("a") as out:
         render = {k: os.environ[k] for k in names if k in os.environ}
         out.write(json.dumps({"side": side, "config": config, "zoom": zoom, "n": n,
-                              "render": render}) + "\\n")
+                              "target": target, "argv": args, "render": render}) + "\\n")
     clock, step = os.environ.get("IR_STAGE_CAPTURE_CLOCK_FILE"), os.environ.get("STUB_CLOCK_STEP")
     if clock and step:
         Path(clock).write_text(repr(float(Path(clock).read_text()) + float(step)))
@@ -50,7 +59,9 @@ FLEET_RUN_STUB = textwrap.dedent('''\
     for name, rounds in script.get("stages", {}).get(key, {}).items():
         stages[name] = rounds[n - 1]
     rows = "\\n".join(f"{name} {ms:.3f} 0.100 1.000 600 {ms:.3f} 0" for name, ms in stages.items())
-    report = Path(build) / "creations/demos/perf_grid/save_files/profile_report.txt"
+    demos = {"IRPerfGrid": "perf_grid", "IRGpuParticles": "gpu_particles",
+             "IRShapeDebug": "shape_debug", "IRCanvasStress": "canvas_stress"}
+    report = Path(build) / "creations/demos" / demos[target] / "save_files/profile_report.txt"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(
         "Workload: perf_grid stub\\n"
@@ -129,6 +140,12 @@ class StageCaptureTest(unittest.TestCase):
         (tree / "CMakePresets.json").write_text("{}\n")
         (tree / "tracked.txt").write_text("one\n")
         (tree / ".gitignore").write_text("build/\nsave_files/\n")
+        for target, demo in (("IRPerfGrid", "perf_grid"), ("IRGpuParticles", "gpu_particles"),
+                             ("IRShapeDebug", "shape_debug"),
+                             ("IRCanvasStress", "canvas_stress")):
+            manifest = tree / "creations" / "demos" / demo / "test" / "references" / "manifest.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(json.dumps({"target": target}) + "\n")
         git(tree, "init", "-q")
         git(tree, "add", ".")
         git(tree, "commit", "-q", "-m", "init")
@@ -162,6 +179,9 @@ class StageCaptureTest(unittest.TestCase):
 
     CONFIG_A = ("--config", "a", "--demo-arg", "--tag", "--demo-arg", "a")
     CONFIG_B = ("--config", "b", "--demo-arg=--tag", "--demo-arg", "b")
+    PARTICLES = ("--config", "particles", "--target", "IRGpuParticles",
+                 "--stage", "updateGpuParticles", "--demo-arg", "--particles",
+                 "--demo-arg", "1048576")
 
     def test_order_alternates_each_round_and_the_moved_rule_reads_per_stage(self):
         self.separated_script()
@@ -282,6 +302,43 @@ class StageCaptureTest(unittest.TestCase):
         self.assertEqual(cells[CELLS[1]]["rounds"], {"base": 0, "head": 1})
         self.assertEqual(cells[CELLS[0]]["rounds"], {"base": 1, "head": 1})
 
+    def test_targeted_demo_is_one_cell_and_reports_its_named_stage(self):
+        values = [0.30, 0.31, 0.29, 0.30]
+        self.write_script(stages={
+            "base|--particles 1048576|IRGpuParticles": {"updateGpuParticles": values},
+            "head|--particles 1048576|IRGpuParticles": {"updateGpuParticles": values},
+        })
+        result, data = self.capture(*self.PARTICLES)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(len(self.runs()), 8)
+        self.assertEqual({run["target"] for run in self.runs()}, {"IRGpuParticles"})
+        first = self.runs()[0]
+        self.assertEqual(first["argv"][0:3], ["IRGpuParticles", "--auto-profile", "10"])
+        self.assertEqual(first["argv"][-2:], ["--particles", "1048576"])
+        config = data["reading"]["configs"]["particles"]
+        self.assertEqual(config["verdicts"]["updateGpuParticles"]["verdict"], "not moved")
+        self.assertEqual(len(config["cells"]), 1)
+
+    def test_named_stage_missing_on_one_side_is_incomplete(self):
+        values = [0.30, 0.31, 0.29, 0.30]
+        self.write_script(stages={
+            "base|--particles 1048576|IRGpuParticles": {"updateGpuParticles": values},
+        })
+        result, data = self.capture(*self.PARTICLES)
+        self.assertEqual(result.returncode, stage_capture.EXIT_INCOMPLETE)
+        self.assertTrue(any(
+            "named stage `updateGpuParticles` is missing on the head side" in message
+            for message in data["reading"]["missing_reports"]
+        ))
+
+    def test_named_stage_missing_on_both_sides_is_incomplete(self):
+        result, data = self.capture(*self.PARTICLES)
+        self.assertEqual(result.returncode, stage_capture.EXIT_INCOMPLETE)
+        self.assertTrue(any(
+            "named stage `updateGpuParticles` is missing on both sides" in message
+            for message in data["reading"]["missing_reports"]
+        ))
+
     def test_a_nonzero_driver_exit_with_every_cell_ok_reads_no_report_of_the_run(self):
         run_dir = self.root / "runs" / "r1-base"
         run_dir.mkdir(parents=True)
@@ -320,6 +377,16 @@ class ParseArgsTest(unittest.TestCase):
         with self.assertRaises(stage_capture.UsageError):
             stage_capture.parse_args(["--base", "b", "--head", "h", "--config", "x",
                                       "--render-env", "IR_NOT_A_RENDER_VAR=1"])
+
+    def test_target_and_named_stages_belong_to_their_configuration(self):
+        opts = stage_capture.parse_args([
+            "--base", "b", "--head", "h", "--config", "particles",
+            "--target", "IRGpuParticles", "--stage", "updateGpuParticles",
+            "--demo-arg", "--particles", "--demo-arg", "1048576",
+        ])
+        self.assertEqual(opts.configs[0].target, "IRGpuParticles")
+        self.assertEqual(opts.configs[0].stages, ["updateGpuParticles"])
+        self.assertEqual(opts.configs[0].demo_args, ["--particles", "1048576"])
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ DISPLAY_VALIDATORS = (
     "scripts/render-continuous-zoom-metric.py", "scripts/render-verify.py",
     "scripts/render-yaw-crossing-metric.py",
     "scripts/perf/cross_axis_contact_ao_timing.py", "scripts/perf/grid_capacity_controls.py",
-    "scripts/perf/repeat_profile.py",
+    "scripts/perf/repeat_profile.py", "scripts/perf/stage_capture.py",
     "scripts/perf/sdf_controls.py", "scripts/perf/sun_depth_slab_capture.py",
     "scripts/perf/sun_depth_slab_timing.py",
     "scripts/perf/sun_record_loss_stability.py",

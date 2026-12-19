@@ -41,6 +41,8 @@ constexpr float kLifetimeSeconds = 8.0f; // long enough that all 6 shots see liv
 constexpr vec3 kFixtureParticlePosition = vec3(1.3f, -0.7f, 0.3f);
 constexpr float kFixtureLifetimeSeconds = 3600.0f;
 constexpr Color kFixtureParticleColor = Color{255, 96, 32, 255};
+constexpr vec3 kFixtureExpiredPosition = vec3(-1.5f, 0.5f, 0.0f);
+constexpr vec3 kFixtureMovingPosition = vec3(0.0f, 1.5f, 0.0f);
 
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {0.5f, vec2(0, 0), 0.0f, "fit_field"},
@@ -50,9 +52,11 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
 
 int g_autoWarmupFrames = 0;
 int g_spawnsPerFrame = 0; // T-159 continuous-emitter verification knob
+std::uint32_t g_particleCapacity = IRRender::kGpuParticlePoolCapacity;
+std::uint32_t g_initialParticleCount = kInitialParticleCount;
 
 void seedParticles() {
-    for (int i = 0; i < kInitialParticleCount; ++i) {
+    for (std::uint32_t i = 0; i < g_initialParticleCount; ++i) {
         const vec3 pos = IRMath::randomVec(vec3(-kSpawnExtent), vec3(kSpawnExtent));
         const vec3 vel = IRMath::randomVec(vec3(-kVelocityRange), vec3(kVelocityRange));
         const Color color = IRMath::randomColor();
@@ -67,12 +71,24 @@ void seedReferenceFixtureParticle() {
         kFixtureLifetimeSeconds,
         kFixtureParticleColor
     );
+    IRPrefab::GpuParticles::spawn(
+        kFixtureExpiredPosition,
+        vec3(0.0f),
+        0.001f,
+        Color{32, 220, 255, 255}
+    );
+    IRPrefab::GpuParticles::spawn(
+        kFixtureMovingPosition,
+        vec3(100000.0f, 0.0f, 0.0f),
+        kFixtureLifetimeSeconds,
+        Color{160, 255, 48, 255}
+    );
 }
 
 void configureCanvas() {
     const IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
     IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
-    IREntity::setComponent(mainCanvas, C_GPUParticlePool{});
+    IREntity::setComponent(mainCanvas, C_GPUParticlePool{g_particleCapacity});
 }
 
 // Continuous-emitter spawner registered ahead of UPDATE_GPU_PARTICLES.
@@ -116,6 +132,11 @@ int main(int argc, char **argv) {
         "Continuous emitter: particles spawned per frame (T-159)",
         0
     );
+    IREngine::args().integer(
+        "--particles",
+        "Particle-pool size and number of long-lived particles to seed (> 0)",
+        0
+    );
     IREngine::args().flag(
         "--reference-fixture",
         "Render-reference fixture: one stationary fixed-colour particle instead of the "
@@ -127,6 +148,15 @@ int main(int argc, char **argv) {
     g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     const int spawnsPerFrame = IREngine::args().getInt("--spawns-per-frame");
     g_spawnsPerFrame = spawnsPerFrame < 0 ? 0 : spawnsPerFrame;
+    if (IREngine::args().wasProvided("--particles")) {
+        const int particles = IREngine::args().getInt("--particles");
+        if (particles < 1) {
+            IR_LOG_ERROR("--particles must be greater than zero");
+            return 2;
+        }
+        g_particleCapacity = static_cast<std::uint32_t>(particles);
+        g_initialParticleCount = g_particleCapacity;
+    }
 
     initSystems();
     initCommands();
