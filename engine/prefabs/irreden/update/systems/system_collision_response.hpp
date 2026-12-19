@@ -413,6 +413,7 @@ template <> struct System<COLLISION_RESPONSE> {
     struct alignas(64) WorkerCounts {
         std::uint64_t rows_ = 0;
         std::uint64_t pairs_ = 0;
+        std::uint64_t queriedCandidates_ = 0;
     };
 
     struct SleepResult {
@@ -440,6 +441,7 @@ template <> struct System<COLLISION_RESPONSE> {
     float deltaTime_ = 0.0f;
     std::uint64_t rows_ = 0;
     std::uint64_t pairs_ = 0;
+    std::uint64_t queriedCandidates_ = 0;
     C_ColliderIndex *index_ = nullptr;
     C_ContactBuffer *contactBuffer_ = nullptr;
     // A contact is collected only when a buffer exists and some indexed
@@ -467,6 +469,7 @@ template <> struct System<COLLISION_RESPONSE> {
         deltaTime_ = static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
         rows_ = 0;
         pairs_ = 0;
+        queriedCandidates_ = 0;
         IRPrefab::ColliderIndex::build();
         index_ = &IREntity::singleton<C_ColliderIndex>();
         contactBuffer_ = IREntity::singletonOrNull<C_ContactBuffer>();
@@ -586,6 +589,9 @@ template <> struct System<COLLISION_RESPONSE> {
                 IRPrefab::ColliderIndex::kSolid,
                 IRPrefab::ColliderIndex::kResponseBody
             );
+#ifndef IR_RELEASE
+            counts.queriedCandidates_ += hits.size();
+#endif
             for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
                 if (detail::wakesSleeper(wakeQuery, hit.record_)) {
                     wakeIds.push_back(hit.record_.id_);
@@ -694,6 +700,9 @@ template <> struct System<COLLISION_RESPONSE> {
         for (const WorkerCounts &counts : countsByWorker_) {
             rows_ += counts.rows_;
             pairs_ += counts.pairs_;
+#ifndef IR_RELEASE
+            queriedCandidates_ += counts.queriedCandidates_;
+#endif
         }
         std::vector<IREntity::EntityId> rested;
         std::vector<IREntity::EntityId> wakes;

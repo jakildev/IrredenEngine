@@ -533,7 +533,8 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     void updateHeldContacts() {
         collectEvaluatedPairs();
         heldOnlyQuiet_ = contactChanges_.empty() && evaluatedPairs_.empty() &&
-                         previousEvaluatedPairs_.empty() && !heldContacts_.empty();
+                         previousEvaluatedPairs_.empty() && releasedListeners_.empty() &&
+                         !heldContacts_.empty();
         buffer_->heldPairsChanged_ = !heldOnlyQuiet_;
         if (heldOnlyQuiet_) {
             return;
