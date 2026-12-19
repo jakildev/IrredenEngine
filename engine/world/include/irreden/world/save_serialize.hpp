@@ -31,11 +31,9 @@
 /// here — silently dropping such a component from every save is the precise
 /// failure this design exists to kill.
 ///
-/// Determinism note: the byte image of a trivially-copyable struct
-/// includes padding. Padding bytes are stable for a fixed in-memory value
-/// within a session, so a same-session double-save is byte-identical
-/// (world-snapshot criterion 6). Cross-session byte-stability of padding
-/// is a separate concern deferred to P4/W-8.
+/// A raw image includes padding. Repeated writes of an unchanged object can
+/// agree even when copying or reconstructing its value changes padding bytes.
+/// Types requiring byte-exact round trips must account for every saved byte.
 
 #include <irreden/asset/binary_io.hpp>
 
