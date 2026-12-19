@@ -1,7 +1,12 @@
 // Repeatedly inlining the analytic intersections into every sun query makes
 // NVIDIA spend tens of seconds linking each receiver variant on a cold cache.
 #ifdef GL_NV_gpu_shader5
+#if defined(IR_SKIP_CARDINAL_SURFACE) && !IR_SKIP_CARDINAL_SURFACE && IR_SHAPE_RECEIVER
+// The sampled shape pass needs more inlining to preserve shading at box edges.
+#pragma optionNV(inline 128)
+#else
 #pragma optionNV(inline 64)
+#endif
 #endif
 
 // Shared sun-shadow sampling: the FrameDataSun UBO (binding 29), the baked
