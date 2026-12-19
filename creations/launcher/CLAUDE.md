@@ -11,6 +11,7 @@ Humans start it with `ir-launcher` ([`docs/agents/BUILD.md`](../../docs/agents/B
 luajit creations/launcher/test/project_browser.lua   # luajit: build/_deps/luajit_src-src/src/luajit
 luajit creations/launcher/test/catalog_scroll.lua
 luajit creations/launcher/test/launch_descriptor.lua
+luajit creations/launcher/test/update_status.lua
 fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
 python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> \
@@ -21,7 +22,7 @@ bash scripts/fleet/tests/run_all.sh --only ir_launcher
 ```
 
 Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
-`settings_roundtrip`, `asset_preview`, `thumbnail_chain`, and
+`settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`, and
 `dockspace_roundtrip` (`main_lua.cpp` shot tables) take the fixture
 `--catalog-root`; `multi_root` takes none and generates its own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
 on PATH first, or an `ir-run` that knows `--result-file`.
@@ -38,6 +39,8 @@ on PATH first, or an `ir-run` that knows `--result-file`.
 - `scripts/catalog_view.lua`, `details.lua`, `log_panel.lua`, `settings.lua`,
   `assets.lua` — one zone each; `scripts/widget_list.lua` is the shared
   destroy-and-empty helper for a zone's widget ids.
+- `scripts/update_status.lua` — parses `--supervisor-status` into the header row.
+  `ir-launcher` takes this file in an installed copy as "accepts that argument".
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;

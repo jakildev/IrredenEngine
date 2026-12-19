@@ -1,0 +1,5 @@
+state=failed
+installed=1111111111111111111111111111111111111111
+source=2222222222222222222222222222222222222222
+reason=build failed (exit 1); see build-launcher/update.log
+log=build-launcher/update.log
