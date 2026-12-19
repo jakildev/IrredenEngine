@@ -110,6 +110,7 @@ class RenderManager {
     int getVoxelRenderEffectiveSubdivisionsForZoom(vec2 zoom) const;
     void setCameraZoom(float zoom);
     void setCameraPosition2DIso(vec2 pos);
+    void panCamera(vec2 deltaIso);
     void zoomMainBackgroundPatternIn();
     void zoomMainBackgroundPatternOut();
 
@@ -221,8 +222,7 @@ class RenderManager {
     RotationPivotMode m_rotationPivotMode = RotationPivotMode::CAMERA_CENTER;
     // Depth-aware default-pivot latch and its update policy. Only the iso DEPTH
     // and a view offset are latched — the focus POINT is re-derived from the
-    // live cameraIso on every read (see getDefaultRotationPivotFocus), which is
-    // what keeps IRMath::cameraMoveRelativeToYaw's pan identity true. The
+    // live cameraIso on every read (see getDefaultRotationPivotFocus). The
     // policy itself lives in DefaultPivotLatch so it is testable with no GPU;
     // this class owns only the readback it admits.
     DefaultPivotLatch m_defaultPivotLatch;

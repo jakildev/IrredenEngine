@@ -117,13 +117,8 @@ inline int voxelRenderEffectiveSubdivisions(
 ///   to @c ORIGIN. Engine default.
 enum class RotationPivotMode { ORIGIN = 0, CAMERA_CENTER = 1 };
 
-/// Yaw to hand `IRMath::cameraMoveRelativeToYaw` so a camera pan shifts
-/// on-screen content by exactly the requested iso delta under a given pivot.
-/// The helper inverts `d effectiveCameraIso / d cameraIso`, which departs from
-/// the identity only for the screen-center default pivot, whose focus is
-/// derived from the camera. An explicit focus is a fixed world point and
-/// @c ORIGIN has no focus: both move the effective camera 1:1 with
-/// `cameraIso`, so they take yaw 0 (the helper's identity).
+/// Only the default screen-center pivot follows the camera in world space.
+/// With a fixed focus or @c ORIGIN, raw camera deltas already move the image 1:1.
 constexpr float
 cameraPanYawForPivot(RotationPivotMode mode, bool hasExplicitFocus, float visualYaw) {
     return mode == RotationPivotMode::CAMERA_CENTER && !hasExplicitFocus ? visualYaw : 0.0f;

@@ -20,6 +20,10 @@ double deltaTime(Events eventType) {
     return 0.0;
 }
 
+double renderMotionDelta() {
+    return getTimeManager().renderMotionDelta();
+}
+
 bool shouldUpdate() {
     return getTimeManager().shouldUpdate();
 }

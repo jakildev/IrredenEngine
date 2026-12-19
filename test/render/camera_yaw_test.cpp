@@ -1,13 +1,47 @@
 #include <gtest/gtest.h>
 
 #include <irreden/render/camera.hpp>
+#include <irreden/render/systems/system_auto_yaw_rotate.hpp>
+#include <irreden/time/time_manager.hpp>
 #include <irreden/ir_math.hpp>
+
+#include <chrono>
+#include <thread>
 
 namespace {
 
 constexpr float kTolerance = 1e-5f;
 
 using IRPrefab::Camera::computeYawSplit;
+
+TEST(CameraAutoYaw, TracksRenderTimeLiveAndOneNominalFramePerDeterministicImage) {
+    IREntity::EntityManager entities;
+    IRTime::TimeManager time;
+    const auto camera = IREntity::createEntity(IRComponents::C_Camera{});
+    IREntity::setName(camera, "camera");
+    IRSystem::System<IRSystem::AUTO_YAW_ROTATE> spin;
+    spin.radiansPerFrame_ = IRMath::kPi / 360.0f;
+    time.start();
+    double elapsed = 0.0;
+    for (int ms : {2, 25, 5}) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        time.beginEvent<IRTime::RENDER>();
+        const double delta = IRTime::deltaTime(IRTime::RENDER);
+        EXPECT_EQ(IRTime::renderMotionDelta(), delta);
+        elapsed += delta;
+        spin.endTick();
+        EXPECT_NEAR(IRPrefab::Camera::getYaw(), elapsed * IRMath::kPi / 6.0, kTolerance);
+    }
+
+    time.enableFixedStep();
+    IRPrefab::Camera::setYaw(0.0f);
+    for (int frame = 0; frame < IRConstants::kFPS; ++frame) {
+        time.beginEvent<IRTime::RENDER>();
+        EXPECT_EQ(IRTime::renderMotionDelta(), IRTime::deltaTime(IRTime::UPDATE));
+        spin.endTick();
+    }
+    EXPECT_NEAR(IRPrefab::Camera::getYaw(), IRMath::kPi / 6.0f, kTolerance);
+}
 
 // ---------------------------------------------------------------------------
 // IRPrefab::Camera::detail wrap/extract behavior — exercised via the public

@@ -559,6 +559,10 @@ void setCameraPosition2DIso(vec2 pos) {
     getRenderManager().setCameraPosition2DIso(pos);
 }
 
+void panCamera(vec2 deltaIso) {
+    getRenderManager().panCamera(deltaIso);
+}
+
 void setCameraVisualYaw(float degrees) {
     IRPrefab::Camera::setYaw(IRMath::radians(degrees));
 }
