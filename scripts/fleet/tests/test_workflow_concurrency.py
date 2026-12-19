@@ -21,6 +21,7 @@ POLICY = {
     "auto-rereview.yml": NO_GROUP,
     "comment-refs.yml": PR_REPLACE,
     "creation-pipelines.yml": PR_REPLACE,
+    "creation-size.yml": PR_REPLACE,
     "cpp-portability.yml": PR_REPLACE,
     "dependency-pins.yml": BRANCH_REPLACE,
     "duplicate-functions.yml": PR_REPLACE,
