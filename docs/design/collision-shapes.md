@@ -27,9 +27,10 @@ master is listed with its file and symbol in
 
 ## Shape sources
 
-A new optional component, **`IRComponents::C_ColliderShape`**, in the update
-prefab domain beside `C_ColliderIso3DAABB`, says what the collider is. It
-belongs to collision and reads nothing from rendering.
+A new optional component, **`IRComponents::C_ColliderShape`**, says what the
+collider is. It is plain data and lives in `common/components/`, because the
+update and voxel domains both read it and may not include each other. It takes
+nothing from rendering.
 
 | Field | Meaning |
 |---|---|
@@ -40,10 +41,11 @@ belongs to collision and reads nothing from rendering.
 **Voxels** reads the `C_VoxelSetNew` on the same entity. A cell is filled when
 its authored alpha is not zero. The producer is `authoredRecords()`, which
 already hides whether the records are staged, resident in a pool or held as a
-rotation source. Collision copies what it needs from that view at a defined
-moment and keeps no pointer into a pool. It never reads GPU buffers,
-`C_ShapeDescriptor`, or the set's visibility, ghost or LOD gates: a hidden or
-culled set collides as it does when drawn, and a headless set works.
+rotation source. The voxel domain copies the filled cells out of that view at a
+defined moment ([The voxel bridge](#the-voxel-bridge)), so collision holds no
+pointer into a pool. Nothing here reads GPU buffers, `C_ShapeDescriptor`, or
+the set's visibility, ghost or LOD gates: a hidden or culled set collides as it
+does when drawn, and a headless set works.
 
 Squash-and-stretch offsets do not move the collider. They are a drawing
 effect, and a support that wobbled under a resting body would end its rest.
@@ -73,6 +75,69 @@ faces, and with them the exact stop. `IRMath::SDF::evaluate` is not used for
 contacts at all: several of its types return an approximate distance, which
 can neither bound a sweep nor give a stop.
 
+### The voxel bridge
+
+Collision lives in the update domain and cells live in the voxel domain. A
+prefab header of one may not include the other, so cells cross as plain data
+that both may include:
+
+| Piece | Domain | Does |
+|---|---|---|
+| `C_ColliderShape` | `common/` | Says that an entity wants a voxel collider |
+| **`IRComponents::C_ColliderCells`** | `common/` | One entity's filled cells in their [collision pose](#rotation): a bit per cell, the lattice's size and lower corner relative to the translation, the tight box, and whether the pose is admitted. Derived, never saved |
+| **`IRPrefab::ColliderCells`** | `common/` | Two id lists: *edited*, pushed by whoever changes cells, and *changed*, pushed by the publisher |
+| **`PUBLISH_COLLIDER_CELLS`** | `voxel/` | The only writer of `C_ColliderCells`. It alone reads `C_VoxelSetNew` and calls `IRPrefab::GridRotation` |
+| `BUILD_COLLIDER_INDEX` | `update/` | Reads `C_ColliderCells`, merges the cells and files the box |
+| `IRPrefab::ColliderShapes` | `update/` | The pair kernels, over the index's merged copy |
+
+One update runs in this order, each system in its own pipeline group:
+
+1. `PROPAGATE_TRANSFORM`.
+2. `PUBLISH_COLLIDER_CELLS` derives the entities on the edited list, those with
+   a `VOXELS` shape and no cells yet, and dynamic rotated ones. Where the
+   filled cells differ from the published ones it replaces them and puts the
+   entity on the changed list. It removes the cells of an entity that no longer
+   has a `VOXELS` shape. A first attachment is deferred and lands at the flush
+   that ends this group.
+3. `BUILD_COLLIDER_INDEX` takes the changed list, replaces the merged copy of
+   each entity on it, settled statics included, and files the new box.
+4. The consumers query the index.
+
+So cells published in an update are what that update collides with. The
+changed list holds an entity once, so it stays bounded if no index is built.
+
+A creation that uses `VOXELS` registers the publisher; one that does not pays
+nothing for it. If the publisher is missing, or runs after the build, the build
+finds a `VOXELS` shape without cells. That collider keeps its author's box,
+counts as not admitted, and is reported once. An entity spawned between the
+two systems does the same for one update.
+
+`ANALYTIC` needs no bridge: the update domain derives it from
+`C_ColliderShape` and the math layer.
+
+**Proof that neither domain reaches the other.** Slice 1 adds three source
+files to `IrredenEngineTest`, and slice 2 adds its new headers to them:
+
+| File | Includes | Fails to compile when |
+|---|---|---|
+| Update side | `collider_index.hpp`, the collision systems, the kernels | `COMPONENT_VOXEL_SET_H` or `IRREDEN_VOXEL_GRID_ROTATION_H` is defined |
+| Voxel side | The publisher, `component_voxel_set.hpp` | `COMPONENT_COLLIDER_ISO3D_AABB_H` or `IR_PREFAB_COLLIDER_INDEX_H` is defined |
+| Control | Both sides | Any of those four is **not** defined, so a renamed guard cannot make the other two pass |
+
+Include guards see indirect includes, which matters here:
+`common/static_residents.hpp` includes the voxel set, so one include of it
+would join the domains. The update-side file also runs: it writes
+`C_ColliderCells` by hand and builds an index with no voxel set. The voxel-side
+file publishes cells with no index. `prefab-header-compile` shows that each new
+header compiles alone, and the existing `common/` include check that the bridge
+itself includes neither domain.
+
+**Rejected:** a voxel include in the update domain, as two colour systems have
+today, because the rule forbids it and the list should not grow; a callback the
+index build calls into the voxel domain, because the order of work would then
+depend on who registered it; and deriving poses in `common/`, because the
+rotation mapping belongs to the voxel domain.
+
 ## Broad phase boundary
 
 `C_ColliderIso3DAABB` stays mandatory. For a shaped collider the engine owns
@@ -82,7 +147,7 @@ working for every collider.
 
 | Collider | Its box |
 |---|---|
-| Voxels | The tight box of the filled cells in their collision pose |
+| Voxels | The tight box published with the cells, in their collision pose |
 | Analytic | `IRMath::SDF::boundingHalf`; the author's `centerOffset_` is kept |
 | Shape that is not admitted (see [Rotation](#rotation)) | The box of the rotated corners of the unrotated tight box |
 | Voxels with no filled cell | Zero size, and no pair produces a contact |
@@ -98,14 +163,15 @@ entity looked up. The record gains no bytes; every static collider stores one.
 How a shaped record reaches its shape data is the implementer's choice within
 that limit.
 
-The derived shape data lives with the collider index, is rebuilt after a load
-and is never saved. `C_ColliderShape` is saved. Two entities with the same
-shape each keep their own copy.
+The merged shape data lives with the collider index. It and `C_ColliderCells`
+are derived again after a load and never saved. `C_ColliderShape` is saved. Two
+entities with the same shape each keep their own copy.
 
 ## Narrow phase
 
 One module, `IRPrefab::ColliderShapes` in the update domain, owns the pair
-kernels. `COLLISION_NOTE_PLATFORM` and `COLLISION_RESPONSE` both call it and
+kernels. It sees merged cell boxes and never a voxel set.
+`COLLISION_NOTE_PLATFORM` and `COLLISION_RESPONSE` both call it and
 neither has a kernel of its own. It returns:
 
 | Result | Meaning |
@@ -301,8 +367,9 @@ added afterwards without rounding. This has three consequences:
 - The pose depends on rotation and scale only, so a tilted body that merely
   moves keeps the same shape, and its rest stays exact.
 
-A dynamic voxel collider with a rotation derives its pose again at every index
-build. There is no comparison with the last transform, which the engine's
+`PUBLISH_COLLIDER_CELLS` derives the pose, so the mapping stays inside the
+voxel domain. A dynamic voxel collider with a rotation is derived again at
+every publish. There is no comparison with the last transform, which the engine's
 rules forbid and which the GRID rebuild does not do either. A settled static
 collider derives it once, when it settles. A sleeping one does not derive it.
 
@@ -321,7 +388,9 @@ The shape **fails closed to its box**, never to nothing: a solid must not
 vanish. This covers a scale with a zero or non-finite axis, a destination of
 more than 2,000,000 cells (the GRID rebuild's own limit), a shape over the
 limits in [Voxel kernel](#voxel-kernel), and a rotation whose slice has not
-landed. The index counts them, and the scale scene prints the count.
+landed. The publisher marks what it can judge, and the index adds the limit on
+cell boxes and shapes without cells. The index counts them all, and the scale
+scene prints the count.
 
 The set's own `unadmittedDestinationCells_` is not the signal. It depends on
 pool space and on the camera.
@@ -334,36 +403,41 @@ rounding, which rotates anchored points, as `c_revoxelize_detached` does. A
 GPU readback was rejected because it arrives frames late and not at all in a
 headless run. Parts hosted on a shared canvas stay boxes.
 
-`IRPrefab::RotationMode::setMode` marks the shape for derivation.
+`IRPrefab::RotationMode::setMode` puts the entity on the edited list.
 
 ## Edits
 
-**Decision: the mutators push, and the next index build applies.** When a
-voxel set's owner has a `VOXELS` collider, each record mutator appends the
-owner's id to a pending list, beside the call that already notes a static
-owner's change. The call uses the same worker-safe staging. It lives in
-`common/`, next to `static_notes.hpp`, because the voxel domain may not include
-the update domain. No component gets a "changed" flag.
+**Decision: the mutators push, and the next publish applies.** When a voxel
+set's owner has a `VOXELS` collider, each record mutator appends the owner's id
+to the edited list of [the voxel bridge](#the-voxel-bridge), beside the call
+that already notes a static owner's change. A flag on the set says whether its
+owner is such a collider, as `ownerStatic_` does for statics, so any other set
+pays one branch. No component gets a "changed" flag.
 
-At the start of the next index build the list is made unique and each shape is
-derived again from its authored records. Any number of edits in a tick costs
-one derivation. An edit made before the build counts in that tick, and a later
-one in the next. The edited source is always the authored cells, including
-while the set is rotated.
+The list uses per-worker staging like the static notes, but **its own lane**.
+Those notes have one consumer, `IRPrefab::Static::drain`. It takes every note
+at the end of a pipeline, which is after the index build.
+
+`PUBLISH_COLLIDER_CELLS` makes the list unique and derives each entity again
+from its authored records. Any number of edits in a tick costs one derivation.
+An edit made before the publish counts in that tick, and a later one in the
+next. The edited source is always the authored cells, including while the set
+is rotated.
 
 | Case | Rule |
 |---|---|
-| Only colours changed | The filled cells are scanned first. If they equal the shape's own, nothing else happens, so a body that flashes on a hit neither rebuilds nor wakes |
-| Static owner | `IRPrefab::Static::noteChanged` already resettles it. An edit that leaves the bound alone replaces the shape data in place |
-| Sleepers on the edited shape | A change of filled cells counts as a support change and wakes them through #5692's path |
-| The edited shape is asleep | It wakes |
+| Only colours changed | The publisher compares the filled cells with the published ones. If they are equal, nothing else happens, so a body that flashes on a hit neither rebuilds nor wakes |
+| Static owner | The index build applies the change from the changed list in the same tick, also when the bound moved. `IRPrefab::Static::noteChanged` still resettles the entity at the pipeline's end and finds its record current |
+| Sleepers on the edited shape | The changed list reports a support change, and the index build wakes them through #5692's path |
+| The edited shape is asleep | It wakes, the same way |
 | Last cell removed | The collider stays, with no contacts, until cells return |
-| `C_ColliderShape` replaced | `IRPrefab::Collision::setShape` uses the same list |
+| `C_ColliderShape` replaced | `IRPrefab::Collision::setShape` puts the entity on the edited list |
 
 Two gaps on master have to close in slice 2. A staged set's
 `resyncAfterAuthoredEdits` notifies nobody, so an edit to a headless set would
 be missed. And a set learns its owner only from `UPDATE_VOXEL_SET_CHILDREN` or
-the static drain, so attaching a shape must register the owner itself.
+the static drain, so the publisher registers the owner when it first derives an
+entity.
 
 **Rejected:** deriving again every tick, whose cost grows with cells that did
 not change; and patching only the edited range, because merged cell boxes cross
@@ -373,7 +447,8 @@ records it. The estimate is under 0.1 ms (**unverified**).
 ## Cost and measurement
 
 **The bar does not move.** Each collision system still has 1.0 ms per update
-in total, shapes included. As in the broad-phase design, a reading over it
+in total, shapes included. `PUBLISH_COLLIDER_CELLS` is one of them; with no
+edits and nothing rotated it visits no row. As in the broad-phase design, a reading over it
 does not fail the slice: the largest mover count under it is recorded as what
 is supported.
 
@@ -477,15 +552,17 @@ IRCollision.clearShape(entity) -- a plain box again, with the extents it has now
 
 - `IRCollision.setShape` and `clearShape` bind the C++ functions of the same
   names in `IRPrefab::Collision`. They run on the main thread and take effect
-  at the next index build.
+  in the next update.
 - An unknown kind, a refused type or bad parameters raise a Lua error at the
   call.
-- A shape is picked up at the first index build that sees it. Assert builds
-  report a `C_ColliderShape` without a `C_ColliderIso3DAABB`, and a `VOXELS`
-  shape without a voxel set.
-- `IRShape` is registered today only with the voxel-set binding. Slice 1 makes
-  the shape binding register it too, so a creation with round colliders needs
-  no voxels.
+- A pipeline with `VOXELS` colliders lists
+  `SystemName.PUBLISH_COLLIDER_CELLS` between `PROPAGATE_TRANSFORM` and
+  `BUILD_COLLIDER_INDEX`.
+- A shape is picked up in the first update that sees it. Assert builds report a
+  `C_ColliderShape` without a `C_ColliderIso3DAABB`, and a `VOXELS` shape that
+  has no cells, for want of a voxel set or of the publisher.
+- `IRShape` needs no voxel binding: `bindPrefabApi` registers it for every
+  Lua-driven creation.
 - Records from `IRCollision.contacts(event)` gain `normal`. The existing
   fields and the overlap callbacks keep their signatures.
 
@@ -501,8 +578,8 @@ still stopped by its box.
 
 | # | Slice | Blocked by | Validator, and the reading that proves the path ran |
 |---|---|---|---|
-| 1 | **Shape data and Lua.** `C_ColliderShape`, its save row, Lua attachment, `setShape` and `clearShape`, the engine-owned box, the cell-box merge and its limits. Contacts still use the box | #5690 | `fleet-run IrredenEngineTest --gtest_filter='ColliderShape*:LuaColliderShape*'`. An L's two cell boxes and a frame's hole are found, and the record's box equals the filled cells' tight box |
-| 2 | **Voxel events and edits.** The box-voxel and voxel-voxel kernels in `COLLISION_NOTE_PLATFORM`, the counters, the pending list, the two gaps in [Edits](#edits) | 1, #5692 | `--gtest_filter='ColliderShapeVoxel*:ColliderShapeEdit*'`. A box passing through a frame's hole reads `shaped` and `cells` above 0 with no contact, and the same box against the bar gives one. Carving the bar ends it on the next tick, for a staged set too, and wakes a sleeper on the bar. A colour-only edit derives nothing and wakes nobody |
+| 1 | **Shape data, the voxel bridge and Lua.** `C_ColliderShape`, `C_ColliderCells`, their save rows, `PUBLISH_COLLIDER_CELLS` for entities without cells, the changed list, Lua attachment, `setShape` and `clearShape`, the engine-owned box, the cell-box merge and its limits. Contacts still use the box | #5690 | `fleet-run IrredenEngineTest --gtest_filter='ColliderShape*:LuaColliderShape*'`. An L's two cell boxes and a frame's hole are found, and the record's box equals the filled cells' tight box, in the update that first sees the shape. Without the publisher the same L reads `unadmitted` 1 and keeps its author's box. The three include-proof files of [The voxel bridge](#the-voxel-bridge) are in that build, and `fleet-build --target prefab-header-compile` and `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake` pass |
+| 2 | **Voxel events and edits.** The box-voxel and voxel-voxel kernels in `COLLISION_NOTE_PLATFORM`, the counters, the edited list and its lane, the two gaps in [Edits](#edits) | 1, #5692 | `--gtest_filter='ColliderShapeVoxel*:ColliderShapeEdit*'`. A box passing through a frame's hole reads `shaped` and `cells` above 0 with no contact, and the same box against the bar gives one. A bar carved before the publish gives no contact in that tick, for a staged set too, and a sleeper on the bar wakes. A colour-only edit leaves the changed list empty and wakes nobody. The include-proof files cover the new headers and still compile |
 | 3 | **Analytic kernels.** Sphere, cylinder, cone and torus, all mixed pairs, hidden edges, `ContactRecord::normal_` | 2 | `--gtest_filter='ColliderShapeAnalytic*'`. Each matrix row with an analytic side reads `steps` above 0 and matches a dense-sampled reference for time and normal. A ball through a torus makes no contact |
 | 4a | **Response on fixed solids.** Both resolvers, and every test in the table under [Contacts and response](#contacts-and-response) | 3 | `--gtest_filter='CollisionResponse*'`, existing cases unedited. New cases read `shaped` above 0 and hold 600 bit-identical ticks |
 | 4b | **Response between shaped bodies,** under #6114's rule | 4a, #6114 | `--gtest_filter='CollisionResponseShapedBodies*'`. An L stacked on a sphere-and-box pile ends every tick with no overlap, and the order test of #6114 passes with shapes |
@@ -527,7 +604,8 @@ needed by the playground and can follow it.
 
 Read at `793ada75f`. Paths are from the repository root. #5690 (open as
 PR #6118) replaces the body of `COLLISION_NOTE_PLATFORM` with index queries.
-Nothing here relies on the part it removes.
+Nothing here relies on the part it removes. The prefab include rule is the
+"Cross-domain includes" entry of `engine/prefabs/CLAUDE.md`.
 
 | Fact | File | Symbol |
 |---|---|---|
@@ -560,6 +638,14 @@ Nothing here relies on the part it removes.
 | The static drain calls it | `engine/prefabs/irreden/common/static_residents.hpp` | `adoptOwner` |
 | Solids can be filled into a voxel set | `engine/prefabs/irreden/voxel/sdf_fill.hpp` | `fillSdf` |
 | Worker-safe change notes | `engine/prefabs/irreden/common/static_notes.hpp` | `noteChanged` |
+| Staged notes have one consumer | `engine/entity/include/irreden/entity/entity_manager.hpp` | `takeEntityNotes` |
+| It is the static drain | `engine/prefabs/irreden/common/static_residents.hpp` | `applyNotes` |
+| The world runs that drain after a pipeline | `engine/world/src/world.cpp` | `drain` |
+| Deferred attachments land between pipeline groups | `engine/system/src/system_manager.cpp` | `executePipeline` |
+| A set knows whether its owner is static | `engine/prefabs/irreden/voxel/components/component_voxel_set.hpp` | `ownerStatic_` |
+| One `common/` header already includes the voxel set | `engine/prefabs/irreden/common/static_residents.hpp` | `C_VoxelSetNew` |
+| Two update systems include the voxel set | `engine/prefabs/irreden/update/systems/system_spring_color.hpp`, `engine/prefabs/irreden/update/systems/system_animation_color.hpp` | `C_VoxelSetNew` |
+| New includes of another domain from `common/` are refused | `cmake/run_common_cross_domain_include_check.cmake` | `common_domain_baseline` |
 | The GRID mapping; an unrotated pose is not rounded | `engine/prefabs/irreden/voxel/grid_rotation.hpp` | `worldCellForGridVoxel` |
 | Its inverse | `engine/prefabs/irreden/voxel/grid_rotation.hpp` | `sourceCellForWorldCell` |
 | The detached rounding on the CPU | `engine/prefabs/irreden/voxel/grid_rotation.hpp` | `anchoredCellForDetachedVoxel` |
@@ -571,7 +657,7 @@ Nothing here relies on the part it removes.
 | Rotation modes | `engine/prefabs/irreden/common/components/component_rotation_mode.hpp` | `DETACHED_REVOXELIZE` |
 | Mode changes go through one call | `engine/prefabs/irreden/common/rotation_mode.hpp` | `setMode` |
 | Lua collision table and contact records | `engine/script/include/irreden/script/lua_collision_bindings.hpp` | `bindCollisionEvents` |
-| `IRShape` comes with the voxel-set binding | `engine/prefabs/irreden/voxel/components/component_voxel_set_lua.hpp` | `bindShapeTable` |
+| `IRShape` is bound for every Lua-driven creation | `engine/script/src/lua_bindings_prefab.cpp` | `bindShapeTable` |
 | Save rows for collision components | `engine/world/include/irreden/world/save_component_inventory.hpp` | `C_CollisionResponse` |
 | The scale scene's modes | `creations/demos/collision_overlap_demo/scale_stress.cpp` | `kModeNames` |
 | Its line and counters as read by the script | `scripts/perf/collider_controls.py` | `COUNTER_RE` |
