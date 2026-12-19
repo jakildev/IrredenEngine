@@ -1183,18 +1183,6 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_chunk_occlusion_cull.metal",
-    "name": "chunkVisible",
-    "constant": "kBufferIndex_ChunkVisibility"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_chunk_occlusion_cull.metal",
-    "name": "records",
-    "constant": "kBufferIndex_CompactedVoxelIndices"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_clear_sun_shadow_map.metal",
     "name": "sunDepthBuf",
     "constant": "kBufferIndex_SunShadowDepthMap"
@@ -1477,30 +1465,6 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
-    "name": "censusCounters",
-    "constant": "kBufferIndex_IndirectDispatchParams"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
-    "name": "frame",
-    "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
-    "name": "globals",
-    "constant": "kBufferIndex_GlobalConstantsGLSL"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_census.metal",
-    "name": "overflowLane",
-    "constant": "kBufferIndex_PerAxisResolveScratch"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_per_axis_overflow_sort.metal",
     "name": "frameData",
     "constant": "kBufferIndex_FrameDataVoxelToCanvas"
@@ -1576,12 +1540,6 @@
     "path": "engine/render/src/shaders/metal/c_render_stateless_particles_to_trixel.metal",
     "name": "frameData",
     "constant": "kBufferIndex_FrameDataStatelessParticles"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_blit.metal",
-    "name": "resolveScratch",
-    "constant": "kBufferIndex_PerAxisResolveScratch"
   },
   {
     "backend": "metal",

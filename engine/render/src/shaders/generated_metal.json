@@ -5,6 +5,72 @@
       "stages": [
         {"glsl": "c_per_axis_cell_compact.glsl", "args": []}
       ]
+    },
+    {
+      "name": "c_build_distance_hiz",
+      "stages": [
+        {"glsl": "c_build_distance_hiz.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_chunk_occlusion_cull",
+      "stages": [
+        {"glsl": "c_chunk_occlusion_cull.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_compute_voxel_ao",
+      "stages": [
+        {"glsl": "c_compute_voxel_ao.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_compute_voxel_ao_shapes",
+      "stages": [
+        {"glsl": "c_compute_voxel_ao_shapes.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_compute_voxel_ao_shapes_smooth_yaw",
+      "stages": [
+        {"glsl": "c_compute_voxel_ao_shapes_smooth_yaw.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_compute_voxel_ao_smooth_yaw",
+      "stages": [
+        {"glsl": "c_compute_voxel_ao_smooth_yaw.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_fog_to_trixel",
+      "stages": [
+        {"glsl": "c_fog_to_trixel.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_fog_to_trixel_surface",
+      "stages": [
+        {"glsl": "c_fog_to_trixel_surface.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_per_axis_occluder_reduce",
+      "stages": [
+        {"glsl": "c_per_axis_occluder_reduce.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_per_axis_overflow_census",
+      "stages": [
+        {"glsl": "c_per_axis_overflow_census.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_resolve_per_axis_blit",
+      "stages": [
+        {"glsl": "c_resolve_per_axis_blit.glsl", "args": []}
+      ]
     }
   ]
 }

@@ -321,6 +321,25 @@ class TwinEntryTest(AuditCase):
     def test_non_include_pairs_need_no_twin_entry(self):
         self.check(Tree(glsl=["c_a", "f_b"], metal=["c_a", "b"]), [])
 
+    def test_compute_twin_with_entry_passes(self):
+        tree = Tree(glsl=["c_a"], metal=["c_a"], twins=[twin("c_a")])
+        self.addCleanup(tree.close)
+        failures, counts = audit.audit(tree.root, tree.allowlist)
+        self.assertEqual(failures, [])
+        self.assertEqual(counts["compute_twin_entries"], 1)
+
+    def test_compute_twin_entry_without_pair_fails(self):
+        self.check(Tree(glsl=["c_a"], twins=[twin("c_a")]),
+                   ["missing Metal counterpart: c_a.glsl", "stale twins entry c_a"])
+
+    def test_compute_twin_entry_with_manifest_row_fails(self):
+        self.check(
+            Tree(glsl=["c_a"], metal=["c_a"], twins=[twin("c_a")],
+                 generated=[program("c_a", "c_a")]),
+            ["generated program c_a: metal/c_a.metal still exists",
+             "conflicting twins entry c_a"],
+        )
+
 
 RESOURCE_GLSL = ("layout(std430, binding = 3) buffer Counts { uint counts[]; };\n"
                  "uint total(int i) {\n    return counts[i];\n}\n")

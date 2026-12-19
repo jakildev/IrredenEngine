@@ -69,6 +69,40 @@
   ],
   "twins": [
     {
+      "stem": "c_canvas_image_to_trixel",
+      "kind": "deferred",
+      "reason": "No perf_grid configuration dispatches this entity-canvas image composite, so its generated Metal source cannot yet receive the required runtime and performance controls.",
+      "follow_up": "#6035"
+    },
+    {
+      "stem": "c_peraxis_hover_resolve",
+      "kind": "by-design",
+      "reason": "GLSL emulates OpenGL D24 conversion in double precision; Metal has no double and compares the float depths it stores."
+    },
+    {
+      "stem": "c_resolve_world_placed_depth",
+      "kind": "deferred",
+      "reason": "No perf_grid configuration creates detached entity-canvas shadow casters, so this kernel cannot yet receive the required runtime and performance controls.",
+      "follow_up": "#6035"
+    },
+    {
+      "stem": "c_trixel_to_trixel",
+      "kind": "deferred",
+      "reason": "No engine creation registers the trixel-to-trixel composite, so this kernel cannot yet receive the required runtime and performance controls.",
+      "follow_up": "#6035"
+    },
+    {
+      "stem": "c_update_gpu_particles",
+      "kind": "deferred",
+      "reason": "No perf_grid configuration registers the GPU-particle update, so this kernel cannot yet receive the required runtime and performance controls.",
+      "follow_up": "#6035"
+    },
+    {
+      "stem": "c_voxel_visibility_compact_ceiling",
+      "kind": "by-design",
+      "reason": "Generated Metal measured 11-35% slower on the voxelCompact GPU stage in all 24 head cells of the fog-ceiling IRPerfGrid configuration, against a base pair within 3%; the hand-written twin shares the compact body."
+    },
+    {
       "stem": "ir_canvas_image_sample",
       "kind": "deferred",
       "reason": "Touches a GPU resource on at least one side; how its Metal side is produced waits on the spike's route.",

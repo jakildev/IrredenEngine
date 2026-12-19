@@ -251,9 +251,9 @@ def to_host(source):
     return re.sub(r"(?<![\w.])(\d+\.\d+)(?![\w.])", r"\1f", source)
 
 
-def adapter(metal):
-    folder = SHADER_DIR / "metal" if metal else SHADER_DIR
-    suffix = ".metal" if metal else ".glsl"
+def adapter():
+    folder = SHADER_DIR
+    suffix = ".glsl"
     footprint = (folder / f"ir_per_axis_face_footprint{suffix}").read_text()
     layout = (folder / f"ir_per_axis_occluder_layout{suffix}").read_text()
     occlusion = (folder / f"ir_per_axis_occlusion{suffix}").read_text()
@@ -273,14 +273,10 @@ def adapter(metal):
             "occluderRectNearer", "occluderRectTaps", "perAxisFaceOcclusion")),
         "\n".join(functions(reduce, name) for name in ("farthestCode2x2", "quadrant")),
     ]
-    if metal:
-        kernel = reduce[reduce.index("kernel void c_per_axis_occluder_reduce("):]
-        parts.append(kernel.replace("kernel void", "void", 1))
-    else:
-        main = functions(reduce, "main")
-        parts.append(main.replace("void main()", "void main_reduce()", 1))
+    main = functions(reduce, "main")
+    parts.append(main.replace("void main()", "void main_reduce()", 1))
     body = to_host("\n".join(parts))
-    return HOST + ("#define METAL_ADAPTER\n" if metal else "") + body + CHECKS
+    return HOST + body + CHECKS
 
 
 def run_host(source):
@@ -304,33 +300,31 @@ def mutate(host, pattern, replacement):
 
 @unittest.skipUnless(COMPILER, "C++ host compiler required")
 class OverflowOcclusionTest(unittest.TestCase):
-    def test_production_pyramid_and_test_both_backends(self):
-        for metal in (False, True):
-            with self.subTest(backend="metal" if metal else "glsl"):
-                host = adapter(metal)
-                result = run_host(host)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("controls passed", result.stdout)
-                print(("metal: " if metal else "glsl: ") + result.stdout.strip())
+    def test_production_pyramid_and_controls(self):
+        host = adapter()
+        result = run_host(host)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("controls passed", result.stdout)
+        print("glsl: " + result.stdout.strip())
 
-                # A pyramid that keeps the nearest depth hides faces behind holes.
-                nearest = mutate(host, r"code = max\(code, int\(ceil\(",
-                                 "code = min(code < 0 ? 1 << 30 : code, int(ceil(")
-                self.assertNotEqual(run_host(nearest).returncode, 0)
+        # A pyramid that keeps the nearest depth hides faces behind holes.
+        nearest = mutate(host, r"code = max\(code, int\(ceil\(",
+                         "code = min(code < 0 ? 1 << 30 : code, int(ceil(")
+        self.assertNotEqual(run_host(nearest).returncode, 0)
 
-                # Slack applied toward the camera rejects faces level with their occluder.
-                slack = mutate(host, r"kOccluderDepthCodes\)\) - kOcclusionSlackCodes",
-                               "kOccluderDepthCodes)) + 4 * kOcclusionSlackCodes")
-                self.assertNotEqual(run_host(slack).returncode, 0)
+        # Slack applied toward the camera rejects faces level with their occluder.
+        slack = mutate(host, r"kOccluderDepthCodes\)\) - kOcclusionSlackCodes",
+                       "kOccluderDepthCodes)) + 4 * kOcclusionSlackCodes")
+        self.assertNotEqual(run_host(slack).returncode, 0)
 
-                # A rectangle that stops one texel short misses its far edge.
-                short = mutate(host, r"x <= texelHi\.x; \+\+x", "x < texelHi.x; ++x")
-                self.assertNotEqual(run_host(short).returncode, 0)
+        # A rectangle that stops one texel short misses its far edge.
+        short = mutate(host, r"x <= texelHi\.x; \+\+x", "x < texelHi.x; ++x")
+        self.assertNotEqual(run_host(short).returncode, 0)
 
-                # Bounds without their outward slack drop an edge sample.
-                bounds = mutate(host, r"floor\(pixelMax - 0\.5f? \+ kFootprintPixelSlack\)",
-                                "floor(pixelMax - 1.5f)")
-                self.assertNotEqual(run_host(bounds).returncode, 0)
+        # Bounds without their outward slack drop an edge sample.
+        bounds = mutate(host, r"floor\(pixelMax - 0\.5f? \+ kFootprintPixelSlack\)",
+                        "floor(pixelMax - 1.5f)")
+        self.assertNotEqual(run_host(bounds).returncode, 0)
 
 
 if __name__ == "__main__":

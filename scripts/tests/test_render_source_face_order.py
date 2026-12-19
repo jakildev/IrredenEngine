@@ -31,8 +31,6 @@ OVERFLOW_WIDTH_SITES = {
          r"gid \* kFaceSortRecordWords", 1),
         ("light reader", "c_light_overflow_faces.metal",
          r"gid \* kFaceSortRecordWords", 1),
-        ("census reader", "c_per_axis_overflow_census.metal",
-         r"gid \* kFaceSortRecordWords", 1),
     ),
 }
 

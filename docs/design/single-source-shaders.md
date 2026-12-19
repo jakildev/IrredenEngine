@@ -6,9 +6,9 @@ rewording and #5323. The route that produces the Metal side is selected: on
 2026-12-11 the owner picked the row "(c) holds on all four" of
 [§ The decision the spike must answer](#the-decision-the-spike-must-answer)
 from the [spike's report](single-source-shaders-spike.md). The generator and
-its first migrated program are in the build
-([§ Generated Metal source](#generated-metal-source)); every other program is
-still written twice.
+the first 12 migrated programs are in the build
+([§ Generated Metal source](#generated-metal-source)); later batches continue
+the migration.
 
 Every shader in the engine exists twice: GLSL for OpenGL in
 `engine/render/src/shaders/`, and Metal Shading Language (MSL) in its `metal/`
@@ -149,17 +149,15 @@ to be written cannot change the answer.
   list, and asserts the constant contains both lists in full, so a word
   dropped from it fails. Names `metal_stdlib` declares in namespace `metal`
   (`access`, `coord`, `float3`, `texture2d`) are not in the set: they are
-  not reserved, and a local or parameter of that name compiles, as
-  `int2 coord` does today under `using namespace metal`
-  (`engine/render/src/shaders/metal/c_chunk_occlusion_cull.metal:2`, `:29`).
+  not reserved, and a local or parameter of that name compiles under
+  `using namespace metal`.
   A global declaration that collides with one is caught only by compiling;
   see [§ Risks](#risks).
 - *A twin needs a reasoned entry.* A new `twins` array in
   `parity_allowlist.json` reuses the file's schema: `stem`, `kind`, `reason`,
-  and `follow_up` for a deferral. It is seeded with the 55 `ir_*` pairs still
-  twinned after this slice: 2 `by-design` (`ir_constants`,
-  `ir_voxel_dispatch`) and 53 `deferred` (29 that touch a resource on either
-  side, 24 resource-free). A twin with no entry fails, as does a stale entry.
+  and `follow_up` for a deferral. It currently records 52 `ir_*` pairs: 3
+  `by-design` and 49 `deferred`. A twin with no entry fails, as does a stale
+  entry.
 - *Growth is measured against the merge base.* A new `--against <ref>` mode,
   run by `shader-parity.yml` the way Comment refs and Instruction size run,
   reads the base tree's `twins`. An entry the base lacks fails unless it
@@ -560,6 +558,12 @@ deleted last because generation is whole-program and `ir_iso_common.metal` has
   the vertex `y` flip). The build, Shader counterpart parity and the kernel
   registry check all read this file, and no second list exists. A migrated
   program has no file under `metal/`.
+- **What remains deliberately twinned.** `parity_allowlist.json` accepts a
+  `c_` stem in `twins` only while both dialect files exist and the stem has no
+  generated-program row. These entries record backend-specific or deferred
+  compute implementations without turning every ordinary compute pair into an
+  exception. The current tree has 6 compute-twin entries, 52 `ir_` twins and
+  12 generated programs.
 - **Where the text lives.** In the build directory, never in the tree.
   `ir_glsl_to_msl` (`engine/render/tools/glsl_to_msl.cpp`: glslang, then
   SPIRV-Cross, both fetched and built only on a Metal configure) writes
