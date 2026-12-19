@@ -1552,6 +1552,62 @@ TEST_F(CollisionSleepTest, TypedPoseOverwriteWakesAndClearsOldMembership) {
     EXPECT_FALSE(IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(body));
 }
 
+TEST_F(CollisionSleepTest, TypedVelocityOverwriteWakesAndClearsOldMembership) {
+    BodySpec spec;
+    spec.position_ = vec3(0.0f, 0.0f, -0.5f);
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId body = makeBody(spec);
+    for (std::uint32_t result = 0; result < IRPrefab::Collision::kCollisionSleepRestTicks;
+         ++result) {
+        tick();
+    }
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(body));
+
+    IREntity::setComponent(body, C_Velocity3D{vec3(60.0f, 0.0f, 0.0f)});
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(body));
+    tick();
+    EXPECT_TRUE(IREntity::getComponentOptional<IRComponents::C_ColliderMover>(body));
+    EXPECT_FALSE(IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(body));
+}
+
+TEST_F(CollisionSleepTest, DestroyingBodyMidCountClearsRestEvidence) {
+    BodySpec spec;
+    spec.position_ = vec3(0.0f, 0.0f, -0.5f);
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId body = makeBody(spec);
+    tick();
+
+    auto &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    ASSERT_TRUE(index.sleepEvidence_.contains(body));
+    m_entity_manager.destroyEntity(body);
+
+    EXPECT_FALSE(index.sleepEvidence_.contains(body));
+    EXPECT_FALSE(index.queuedWakes_.contains(body));
+}
+
+TEST_F(CollisionSleepTest, DestroyingListeningSleeperClearsIndexAndWakeState) {
+    BodySpec spec;
+    spec.position_ = vec3(0.0f, 0.0f, -0.5f);
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId body = makeBody(spec);
+    IREntity::setComponent(body, C_ContactEvent{});
+    for (std::uint32_t result = 0; result < IRPrefab::Collision::kCollisionSleepRestTicks;
+         ++result) {
+        tick();
+    }
+
+    auto &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(body));
+    ASSERT_EQ(index.staticListenerCount_, 1u);
+    ASSERT_GT(index.grid_.staticEntryCount(), 0u);
+    index.queuedWakes_.insert(body);
+    m_entity_manager.destroyEntity(body);
+
+    EXPECT_FALSE(index.queuedWakes_.contains(body));
+    EXPECT_EQ(index.staticListenerCount_, 0u);
+    EXPECT_EQ(index.grid_.staticEntryCount(), 0u);
+}
+
 TEST_F(CollisionSleepTest, MovingAndDestroyingSettledSupportsWakeInThatUpdate) {
     m_system_manager.registerPipeline(
         IRTime::Events::RENDER,

@@ -272,6 +272,8 @@ inline void ensureDestroyHook(IRComponents::C_ColliderIndex &index) {
                 return;
             }
             const IREntity::EntityId id = destroyed & IREntity::IR_ENTITY_ID_BITS;
+            live->sleepEvidence_.erase(id);
+            live->queuedWakes_.erase(id);
             unlinkSleeper(*live, id);
             const auto sleepers = live->supportSleepers_.find(id);
             if (sleepers != live->supportSleepers_.end()) {
