@@ -424,6 +424,45 @@ class TestOrphanAlerts(_MasterCiCase):
         self.assertTrue(stale.exists())
 
 
+class TestGradedPopulation(_MasterCiCase):
+    """Only a workflow something on master starts is graded: one that lost its
+    push trigger would otherwise hold its last push run, red or green, for good."""
+
+    OFF_MASTER = {
+        "pr.yml": "on:\n  pull_request:\n  workflow_call:\n  workflow_dispatch:\n",
+        "target.yml": "on: [pull_request_target, workflow_dispatch]\n",
+    }
+    ON_MASTER = {
+        "both.yml": "on:\n  push:\n    branches: [master]\n  pull_request:\n",
+        "chained.yml": "on:\n  workflow_run:\n    workflows: [CI]\n",
+        "nightly.yml": "on:\n  schedule:\n    - cron: '0 0 * * *'\n",
+        "unreadable.yml": "name: no triggers here\n",
+    }
+
+    def workflows(self):
+        root = Path(self.tmp.name) / "engine"
+        directory = root / ".github" / "workflows"
+        directory.mkdir(parents=True)
+        for name, text in {**self.OFF_MASTER, **self.ON_MASTER}.items():
+            (directory / name).write_text(text)
+        with patch.object(_mod, "ENGINE", root):
+            return _mod._master_ci_workflows()
+
+    def test_only_workflows_master_starts_are_graded_and_the_rest_lose_their_alert(self):
+        workflows = self.workflows()
+        self.assertEqual(workflows, sorted(self.ON_MASTER))
+        standing = self.alert_path("pr.yml")
+        standing.parent.mkdir(exist_ok=True)
+        standing.write_text("master CI red: pr.yml\n")
+        gh = self.tick({name: _done(_run_json("failure"))
+                        for name in (*self.ON_MASTER, *self.OFF_MASTER)}, workflows=workflows)
+        self.assertFalse(standing.exists())
+        self.assertEqual([args[args.index("--workflow") + 1] for args in gh.calls
+                          if args[0] == "run"], sorted(self.ON_MASTER))
+        for name in self.ON_MASTER:
+            self.assertTrue(self.alert_path(name).exists(), name)
+
+
 class TestAlertTransitionSchedulesReconcile(_MasterCiCase):
     """Reconcile R12 removes `fleet:checks-red` from a PR whose only failure
     goes red on master, and adds it when master goes green again. Neither

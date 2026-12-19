@@ -37,6 +37,7 @@ POLICY = {
     "perf-gate.yml": PR_REPLACE,
     "pr-closes-lint.yml": PR_REPLACE,
     "python-lint.yml": BRANCH_REPLACE,
+    "ratchet-tree.yml": NO_GROUP,
     "render-harness-tests.yml": BRANCH_REPLACE,
     "restack-carry.yml": NO_GROUP,
     "rules-sweep.yml": BRANCH_REPLACE,

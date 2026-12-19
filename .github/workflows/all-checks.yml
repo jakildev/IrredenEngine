@@ -47,6 +47,7 @@ on:
       - Perf Gate
       - PR Closes Lint
       - Python Lint
+      - Ratchet Tree
       - Render Harness Tests
       - Restack carry
       - Rules Sweep

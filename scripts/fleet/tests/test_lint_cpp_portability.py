@@ -411,19 +411,18 @@ class Workflow(unittest.TestCase):
             self.fail(f"{WORKFLOW} is missing")
         self.text = WORKFLOW.read_text()
 
-    def test_both_path_blocks_cover_every_scanned_extension_and_the_lint(self):
+    def test_the_path_block_covers_every_scanned_extension_and_the_lint(self):
         blocks = re.findall(r"^    paths:\n((?:      - .*\n)+)", self.text, re.M)
-        self.assertEqual(len(blocks), 2)
+        self.assertEqual(len(blocks), 1)
         wanted = [f"'**{ext}'" for ext in sorted(TRAPS.extensions)] + [
             "'scripts/cpp_portability_traps.json'", "'scripts/lint_cpp_portability.py'",
             "'scripts/lint_comment_refs.py'", "'scripts/ratchet_against.py'",
             "'.github/workflows/cpp-portability.yml'"]
-        for block in blocks:
-            for entry in wanted:
-                self.assertIn(f"      - {entry}\n", block)
+        for entry in wanted:
+            self.assertIn(f"      - {entry}\n", blocks[0])
 
     def test_the_run_is_measured_against_the_tree_it_was_built_on(self):
-        self.assertIn('against="HEAD^1"', self.text)
+        self.assertIn("RATCHET_ARGS=--against HEAD^1", self.text)
         self.assertIn("python3 scripts/lint_cpp_portability.py $RATCHET_ARGS", self.text)
 
 

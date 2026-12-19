@@ -50,7 +50,12 @@ the warning band (`--warn-band`, default 10 lines; bytes default 800) is annotat
 `::warning` and does not fail the run: a contract sentence or two on a file
 sitting at its cap is a signal to trim, not a broken build. The band is on
 the head's excess, not on this change's delta, so the cap plus the band is a
-hard wall a series of small additions still hits. A flat run has no band.
+hard wall a series of small additions still hits.
+
+A flat run has no band: one line over budget fails it. `--at-wall` grades the
+flat run at the wall `--against` enforces instead, so a tree every pull request
+was allowed to build is green; an excess inside the band is listed, not failed.
+
 `--against` also prints every budget the head raises above the ref's
 (`budget raised: file: A -> B`), so a hand edit of the JSON is read, not
 merely diffed.
@@ -209,9 +214,12 @@ def main(argv):
     ap.add_argument("--against", metavar="REF",
                     help="split the offenders into those introduced relative to REF's tree "
                          "and those inherited from it; exit 1 only on an introduced one")
+    ap.add_argument("--at-wall", action="store_true",
+                    help="grade the flat run at budget plus the warning band, the wall "
+                         "--against enforces, instead of at the budget")
     ap.add_argument("--warn-band", metavar="LINES", type=int, default=WARN_BAND,
-                    help="with --against, an introduced excess of at most LINES is a "
-                         "warning annotation, not a failure (default %(default)s; 0 disables)")
+                    help="with --against or --at-wall, an excess of at most LINES is a "
+                         "warning, not a failure (default %(default)s; 0 disables)")
     ap.add_argument("--root", metavar="DIR", type=Path,
                     help="measure the git tree at DIR, against the baselines under "
                          "DIR/scripts/ (default: the checkout holding this script)")
@@ -225,6 +233,9 @@ def main(argv):
         BYTE_BASELINE = REPO / "scripts" / BYTE_BASELINE.name
     if args.against and args.update_baseline:
         ap.error("--against does not combine with --update-baseline")
+    if args.at_wall and (args.against or args.update_baseline):
+        ap.error("--at-wall grades a flat run; it does not combine with --against "
+                 "or --update-baseline")
 
     counts, caps = scan_tree()
     byte_counts, byte_caps = scan_bytes()
@@ -260,15 +271,12 @@ def main(argv):
                 return 2
             return 1 if line_rc == 1 or byte_rc == 1 else 0
 
-    over = sorted((rel, n, budgets[rel]) for rel, n in counts.items() if n > budgets[rel])
-    for rel, n, budget in over:
-        print(f"{rel}: {n} lines, budget {budget}")
-    byte_over = sorted((rel, n, byte_budgets[rel]) for rel, n in byte_counts.items()
-                       if n > byte_budgets[rel])
-    for rel, n, budget in byte_over:
-        print(f"{rel}: {n} bytes, budget {budget}")
+    over = flat_offenders(counts, budgets, "lines", args.warn_band if args.at_wall else 0)
+    byte_over = flat_offenders(byte_counts, byte_budgets, "bytes",
+                               BYTE_WARN_BAND if args.at_wall else 0)
     if over or byte_over:
-        print(f"\n{len(over)} instruction file(s) grew past its budget. Trim the file — "
+        print(f"\n{len({*over, *byte_over})} instruction file(s) grew past its budget. "
+              "Trim the file — "
               "point, don't dump (docs/agents/CLAUDE-BASELINE.md §\"What belongs in "
               "agent-facing docs\") — or, for a deliberate raise, edit its entry in "
               "scripts/lint_instruction_size_baseline.json by hand so the raise shows in "
@@ -278,8 +286,22 @@ def main(argv):
     byte_recorded = sum(1 for rel, n in byte_counts.items() if n > byte_caps[rel])
     print(f"ok: {len(counts)} instruction file(s), {recorded} above the class cap under a "
           f"recorded budget, {byte_recorded} above the byte cap under a recorded budget, "
-          "none above its budget")
+          f"none above its {'wall' if args.at_wall else 'budget'}")
     return 0
+
+
+def flat_offenders(counts, budgets, unit, band):
+    """Print every file over budget and return the ones past `band`."""
+    past = []
+    for rel, n in sorted(counts.items()):
+        excess = n - budgets[rel]
+        if excess <= 0:
+            continue
+        note = f" (+{excess}, within the {band}-{unit[:-1]} band)" if excess <= band else ""
+        print(f"{rel}: {n} {unit}, budget {budgets[rel]}{note}")
+        if excess > band:
+            past.append(rel)
+    return past
 
 
 def update_baseline(counts, budgets, raised, unit):
