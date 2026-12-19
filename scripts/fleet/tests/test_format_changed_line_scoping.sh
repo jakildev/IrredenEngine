@@ -192,4 +192,32 @@ assert_eq "$REMAINING" "0" "the whole added file is formatted (all of it is new)
 assert_eq "$(changed_line_count "$REPO" drift.cpp)" "" \
     "the untouched tracked file is not reformatted"
 
+echo ""
+echo "T7: a rename-only drift-carrying file is skipped"
+REPO=$(new_repo t7)
+git -C "$REPO" mv drift.cpp moved.cpp
+OUT=$(run_format_changed "$REPO" moved.cpp)
+assert_contains "$OUT" "formatted 0 file(s)" \
+    "rename-only file has no lines to format"
+assert_contains "$OUT" "1 skipped: no changed lines" \
+    "rename-only file is reported as skipped"
+assert_contains "$(cat "$REPO/moved.cpp")" "int  a( int x ){return x   +1;}" \
+    "rename-only file keeps pre-existing drift"
+
+echo ""
+echo "T8: a rename-plus-edit formats only the edited line"
+REPO=$(new_repo t8)
+git -C "$REPO" mv drift.cpp moved.cpp
+sed -i.bak 's|// MARKER|int  e( int x ){return x   +5;}|' "$REPO/moved.cpp" && rm -f "$REPO/moved.cpp.bak"
+OUT=$(run_format_changed "$REPO" moved.cpp)
+BODY=$(cat "$REPO/moved.cpp")
+assert_contains "$OUT" "formatted 1 file(s)" \
+    "rename-plus-edit file is formatted"
+assert_absent "$BODY" "int  e( int x ){return x   +5;}" \
+    "the edited line is reformatted"
+assert_contains "$BODY" "int e(int x) {" \
+    "the formatted edited line is present"
+assert_contains "$BODY" "int  a( int x ){return x   +1;}" \
+    "pre-existing drift outside the edit remains untouched"
+
 summarize "format-changed line scoping (#2719)"

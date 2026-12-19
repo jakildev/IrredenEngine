@@ -207,6 +207,23 @@ if(NOT _range_base_rc EQUAL 0 OR _range_base STREQUAL "")
         "falling back to whole-file formatting.")
 endif()
 
+# Keep rename detection outside the per-file loop: a changed branch may have
+# many format targets, but all of their old-to-new mappings come from this
+# one diff.
+set(_rename_status "")
+if(NOT _range_base STREQUAL "")
+    execute_process(
+        COMMAND git -C "${FORMAT_ROOT}" diff --name-status -M "${_range_base}"
+        OUTPUT_VARIABLE _rename_status
+        RESULT_VARIABLE _rename_status_rc
+        ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT _rename_status_rc EQUAL 0)
+        set(_rename_status "")
+    endif()
+endif()
+
 # Changed line ranges for one file, as repeated `--lines=<start>:<end>`
 # arguments — clang-format's own scoping mechanism, and how upstream
 # git-clang-format restricts its rewrites.
@@ -215,8 +232,37 @@ function(_collect_line_ranges file out_var)
     if(_range_base STREQUAL "")
         return()
     endif()
+
+    # A new-path-only pathspec prevents Git from pairing a rename, turning a
+    # rename-plus-edit into a whole-file addition. Ask for the paired old path
+    # when this file is a rename destination so the diff retains only its
+    # content hunks.
+    file(RELATIVE_PATH _relative_file "${FORMAT_ROOT}" "${file}")
+    set(_rename_source "")
+    if(NOT _rename_status STREQUAL "")
+        string(REPLACE "\n" ";" _status_lines "${_rename_status}")
+        foreach(_status_line IN LISTS _status_lines)
+            string(REPLACE "\t" ";" _status_fields "${_status_line}")
+            list(LENGTH _status_fields _status_field_count)
+            if(_status_field_count LESS 3)
+                continue()
+            endif()
+            list(GET _status_fields 0 _status)
+            list(GET _status_fields 1 _old_path)
+            list(GET _status_fields 2 _new_path)
+            if(_status MATCHES "^R[0-9]+$" AND _new_path STREQUAL _relative_file)
+                set(_rename_source "${_old_path}")
+                break()
+            endif()
+        endforeach()
+    endif()
+
+    set(_pathspec "${_relative_file}")
+    if(NOT _rename_source STREQUAL "")
+        list(PREPEND _pathspec "${_rename_source}")
+    endif()
     execute_process(
-        COMMAND git -C "${FORMAT_ROOT}" diff -U0 "${_range_base}" -- "${file}"
+        COMMAND git -C "${FORMAT_ROOT}" diff -U0 -M "${_range_base}" -- ${_pathspec}
         OUTPUT_VARIABLE _diff_out
         RESULT_VARIABLE _diff_rc
         ERROR_QUIET
