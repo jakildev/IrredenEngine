@@ -55,6 +55,11 @@ command buffer per valid frame.
 
 The between-run spread is the largest round minus the smallest. A later
 change's delta on a row has to clear that row's spread before it is a finding.
+On Apple M4 Max, also compare the report's steady-frame start-core histogram:
+repeated 1 ms pacing sleeps can move the main thread onto efficiency cores and
+make a latency row belong to a second population. The
+[core-placement record](../main-thread-core-placement/README.md) isolates that
+state and shows why five-run samples are not enough to grade it.
 
 | Scene | `input_to_present_ms` mean (spread) | p99 (spread) | `cursor_to_present_ms` mean (spread) | Frame mean ms (spread) |
 |---|---:|---:|---:|---:|
