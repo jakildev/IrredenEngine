@@ -111,8 +111,7 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
   query when two devices share a channel.
 - The buffer is cleared at the start of every `MidiIn::tick()` — no history.
   Systems must read during their tick or miss the event; a reference held
-  across frames is UB. The deprecated entity route is listed in
-  `engine/prefabs/irreden/audio/CLAUDE.md` under `## Deprecated`.
+  across frames is UB.
 - Ports open by device-name substring at `openPort()`; device names belong in
   creation config (Lua `openMidiIn` / `openMidiOut`), never in the engine.
   Reopening an open port returns its handle. Open / reopen / restore is one

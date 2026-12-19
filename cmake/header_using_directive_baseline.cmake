@@ -7,7 +7,6 @@ set(header_using_directive_baseline
     "engine/prefabs/irreden/audio/components/component_midi_channel.hpp=1"
     "engine/prefabs/irreden/audio/components/component_midi_sequence.hpp=1"
     "engine/prefabs/irreden/audio/entities/entity_midi_device.hpp=2"
-    "engine/prefabs/irreden/audio/systems/system_audio_midi_message_in.hpp=3"
     "engine/prefabs/irreden/audio/systems/system_audio_midi_message_out.hpp=3"
     "engine/prefabs/irreden/audio/systems/system_midi_delay_process.hpp=1"
     "engine/prefabs/irreden/audio/systems/system_midi_sequence_out.hpp=1"

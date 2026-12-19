@@ -78,7 +78,6 @@ enum SystemEvent {
     X(EXAMPLE)                                                                                     \
     /* Input systems */                                                                            \
     X(INPUT_KEY_MOUSE)                                                                             \
-    X(INPUT_MIDI_MESSAGE_IN)                                                                       \
     X(MIDI_LUA_DISPATCH)                                                                           \
     X(OUTPUT_MIDI_MESSAGE_OUT)                                                                     \
     /* DEPRECATED — InputManager polls gamepads; drop the registration. */                         \

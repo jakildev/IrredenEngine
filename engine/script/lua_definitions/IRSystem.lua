@@ -209,9 +209,6 @@ IRSystem.SystemName.INPUT_GAMEPAD = nil
 IRSystem.SystemName.INPUT_KEY_MOUSE = nil
 
 ---@type integer
-IRSystem.SystemName.INPUT_MIDI_MESSAGE_IN = nil
-
----@type integer
 IRSystem.SystemName.LAMBDA_MODIFIER_DECAY = nil
 
 ---@type integer
