@@ -1,18 +1,14 @@
 #include "scale_stress.hpp"
 
+#include "scale_scene.hpp"
+
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/ir_window.hpp>
 
 #include <irreden/common/static_residents.hpp>
-#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
-#include <irreden/system/components/component_static.hpp>
-#include <irreden/update/components/component_collider_iso3d_aabb.hpp>
-#include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
-#include <irreden/update/components/component_contact_event.hpp>
-#include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/systems/system_build_collider_index.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_collision_response.hpp>
@@ -22,7 +18,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
-#include <utility>
 
 namespace ScaleStress {
 
@@ -30,41 +25,16 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-enum class Mode { EVENTS_ALL, EVENTS_MOVERS, RESPONSE };
-
-// 400 unit colliders a 32-block chunk: a 20 x 20 lattice at 1.6 blocks.
-constexpr int kLatticeSide = 20;
-constexpr int kLatticePerChunk = kLatticeSide * kLatticeSide;
-constexpr float kChunkSize = 32.0f;
-constexpr float kLatticeStep = kChunkSize / static_cast<float>(kLatticeSide);
-constexpr float kHalfExtent = 0.5f;
-// A mover starts 0.25 blocks from its neighbour's face and drifts into it.
-constexpr float kMoverGap = 0.25f;
-constexpr float kMoverShift = kLatticeStep - 2.0f * kHalfExtent - kMoverGap;
-constexpr float kMoverSpeed = 0.5f;
-// Every tenth mover sits midway between two lattice rows, so it reaches the
-// neighbours ahead of it in both.
-constexpr int kTwoContactEvery = 10;
-constexpr float kTwoContactShiftY = 0.5f * kLatticeStep;
-static_assert(kTwoContactShiftY < 2.0f * kHalfExtent);
-static_assert(kLatticeStep - kTwoContactShiftY < 2.0f * kHalfExtent);
-// A body's floor sits under its bottom face (+z is down).
-constexpr float kFloorZ = kHalfExtent;
-
 constexpr int kSummaryTick = 100;
 constexpr int kTimedTicks = 2;
 constexpr double kOverCapMs = 250.0;
 
 // The mode that runs the response scene with its movers packed.
 constexpr const char *kPackedResponseName = "response-packed";
-// Lattice positions from one packed mover to the next.
-constexpr int kPackedMoverStride = 10;
 
 const char *const kModeNames[] = {"events-all", "events-movers", "response", kPackedResponseName};
 
-int g_colliders = 0;
-int g_movers = 0;
-Mode g_mode = Mode::EVENTS_ALL;
+Scene g_scene{};
 Clock::time_point g_updateStart{};
 int g_updates = 0;
 bool g_reported = false;
@@ -82,63 +52,6 @@ Mode parseMode(const std::string &name) {
     return Mode::EVENTS_ALL;
 }
 
-vec3 latticePosition(int index, int chunksPerRow) {
-    const int chunk = index / kLatticePerChunk;
-    const int cell = index % kLatticePerChunk;
-    return vec3(
-        static_cast<float>(chunk % chunksPerRow) * kChunkSize +
-            static_cast<float>(cell % kLatticeSide) * kLatticeStep,
-        static_cast<float>(chunk / chunksPerRow) * kChunkSize +
-            static_cast<float>(cell / kLatticeSide) * kLatticeStep,
-        0.0f
-    );
-}
-
-template <typename... Extra>
-void spawnNonMover(vec3 position, std::uint32_t layer, bool declareStatic, Extra &&...extra) {
-    using namespace IRComponents;
-    if (declareStatic) {
-        IREntity::createEntity(
-            C_LocalTransform{position},
-            C_ColliderIso3DAABB{vec3(kHalfExtent)},
-            C_CollisionLayer{layer, COLLISION_LAYER_DEFAULT, true},
-            C_Velocity3D{0.0f, 0.0f, 0.0f},
-            std::forward<Extra>(extra)...,
-            C_Static{}
-        );
-        return;
-    }
-    IREntity::createEntity(
-        C_LocalTransform{position},
-        C_ColliderIso3DAABB{vec3(kHalfExtent)},
-        C_CollisionLayer{layer, COLLISION_LAYER_DEFAULT, true},
-        C_Velocity3D{0.0f, 0.0f, 0.0f},
-        std::forward<Extra>(extra)...
-    );
-}
-
-void spawnMover(vec3 position, float direction) {
-    using namespace IRComponents;
-    const C_Velocity3D velocity{direction * kMoverSpeed, 0.0f, 0.0f};
-    if (g_mode == Mode::RESPONSE) {
-        IREntity::createEntity(
-            C_LocalTransform{position},
-            velocity,
-            C_ColliderIso3DAABB{vec3(kHalfExtent)},
-            C_CollisionLayer{COLLISION_LAYER_PARTICLE, COLLISION_LAYER_DEFAULT, true},
-            C_CollisionResponse{0.0f, 0.0f, true, kFloorZ}
-        );
-        return;
-    }
-    IREntity::createEntity(
-        C_LocalTransform{position},
-        C_ColliderIso3DAABB{vec3(kHalfExtent)},
-        C_CollisionLayer{COLLISION_LAYER_DEFAULT, COLLISION_LAYER_DEFAULT, true},
-        C_ContactEvent{},
-        velocity
-    );
-}
-
 struct Counters {
     const char *system_;
     std::uint64_t rows_;
@@ -147,7 +60,7 @@ struct Counters {
 
 Counters readCounters() {
     using namespace IRSystem;
-    if (g_mode == Mode::RESPONSE) {
+    if (g_scene.mode_ == Mode::RESPONSE) {
         const auto *response =
             getSystemParams<System<COLLISION_RESPONSE>>(findSystem(COLLISION_RESPONSE));
         return Counters{"CollisionResponse", response->rows_, response->pairs_};
@@ -157,32 +70,13 @@ Counters readCounters() {
     return Counters{"CollisionNotePlatform", events->rows_, events->pairs_};
 }
 
-struct Fnv1a {
-    std::uint64_t value_ = 0xcbf29ce484222325ull;
-
-    void add(std::uint64_t value) {
-        for (int byte = 0; byte < 8; ++byte) {
-            value_ = (value_ ^ ((value >> (8 * byte)) & 0xffu)) * 0x100000001b3ull;
-        }
-    }
-};
-
 // Hashes each listener's contact state and each body's resolved translation
 // and rest flag, in archetype order, which no worker count changes.
 void printSummary(const char *overCap) {
     using namespace IRComponents;
-    int touching = 0;
     int resting = 0;
     Fnv1a hash;
-    IREntity::forEachComponent<C_ContactEvent>([&](const C_ContactEvent &event) {
-        touching += event.touching_ ? 1 : 0;
-        hash.add(
-            (event.touching_ ? 1u : 0u) | (event.entered_ ? 2u : 0u) | (event.stayed_ ? 4u : 0u) |
-            (event.exited_ ? 8u : 0u)
-        );
-        hash.add(event.otherEntity_);
-        hash.add(event.count_);
-    });
+    const int touching = hashContacts(g_scene, hash);
     const auto bodies = IREntity::queryArchetypeNodesSimple(
         IREntity::getArchetype<C_WorldTransform, C_CollisionResponse>()
     );
@@ -205,8 +99,8 @@ void printSummary(const char *overCap) {
         "SCALE_STRESS colliders=%d movers=%d touching=%d resting=%d hash=%016llx "
         "%s.rows=%llu %s.pairs=%llu BuildColliderIndex.rows=%llu "
         "BuildColliderIndex.pairs=%llu%s\n",
-        g_colliders,
-        g_movers,
+        static_cast<int>(g_scene.colliders_.size()),
+        g_scene.movers_,
         touching,
         resting,
         static_cast<unsigned long long>(hash.value_),
@@ -279,59 +173,23 @@ bool requested() {
 
 void spawn() {
     const IRArgs::Parser &args = IREngine::args();
-    g_colliders = IRMath::max(1, args.getInt("--scale-colliders"));
-    const int movers = IRMath::clamp(args.getInt("--scale-movers"), 0, g_colliders);
-    const bool declareStatic = args.getFlag("--scale-static");
     const std::string modeName = args.getEnum("--scale-mode");
-    g_mode = parseMode(modeName);
+    SceneSpec spec;
+    spec.mode_ = parseMode(modeName);
+    spec.colliders_ = IRMath::max(1, args.getInt("--scale-colliders"));
+    spec.movers_ = IRMath::clamp(args.getInt("--scale-movers"), 0, spec.colliders_);
+    spec.declareStatic_ = args.getFlag("--scale-static");
+    spec.packed_ = modeName == kPackedResponseName;
     // One UPDATE per rendered frame, the condition the collision budget is
     // stated at: a cell runs the same number of updates in an
     // --auto-profile window whatever the display's refresh rate or the cell's
     // cost.
     IRTime::getTimeManager().enableFixedStep();
-
-    const int chunks = (g_colliders + kLatticePerChunk - 1) / kLatticePerChunk;
-    int chunksPerRow = 1;
-    while (chunksPerRow * chunksPerRow < chunks) {
-        ++chunksPerRow;
-    }
-    const int stride = movers == 0                       ? 0
-                       : modeName == kPackedResponseName ? kPackedMoverStride
-                                                         : g_colliders / movers;
-    g_movers = 0;
-    for (int n = 0; n < g_colliders; ++n) {
-        vec3 position = latticePosition(n, chunksPerRow);
-        if (stride > 0 && n % stride == 0 && g_movers < movers) {
-            // Alternate columns drift opposite ways, so neighbouring movers
-            // close on each other instead of travelling together.
-            const float direction = (n % kLatticeSide) % 2 == 0 ? 1.0f : -1.0f;
-            position.x += direction * kMoverShift;
-            if (g_movers % kTwoContactEvery == 0) {
-                position.y += kTwoContactShiftY;
-            }
-            spawnMover(position, direction);
-            ++g_movers;
-            continue;
-        }
-        switch (g_mode) {
-        case Mode::EVENTS_ALL:
-            spawnNonMover(
-                position,
-                COLLISION_LAYER_DEFAULT,
-                declareStatic,
-                IRComponents::C_ContactEvent{}
-            );
-            break;
-        case Mode::EVENTS_MOVERS:
-        case Mode::RESPONSE:
-            spawnNonMover(position, COLLISION_LAYER_DEFAULT, declareStatic);
-            break;
-        }
-    }
+    g_scene = spawnScene(spec);
 }
 
 bool responseMode() {
-    return g_mode == Mode::RESPONSE;
+    return g_scene.mode_ == Mode::RESPONSE;
 }
 
 IRSystem::SystemId startSystem() {

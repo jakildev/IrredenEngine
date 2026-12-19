@@ -23,9 +23,8 @@ struct C_ContactEvent {
     std::size_t count_;
     std::uint64_t tick_;
     float time_;
-    // World translation at the previous COLLISION_NOTE_PLATFORM tick: where
-    // this collider's next sweep starts. Unset until that system has seen the
-    // collider once, so a collider's first tick is never swept.
+    // DEPRECATED — nothing reads either field; C_ColliderMover holds the sweep
+    // start.
     vec3 previousTranslation_;
     bool hasPreviousTranslation_;
 

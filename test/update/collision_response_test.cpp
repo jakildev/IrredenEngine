@@ -1317,6 +1317,30 @@ TEST_F(CollisionResponseContactTest, DestroyedListenerDropsItsPendingResponseCon
     EXPECT_TRUE(IREntity::singleton<C_ContactBuffer>().records_.empty());
 }
 
+TEST_F(CollisionResponseContactTest, DestroyedOtherDropsItsPendingResponseContact) {
+    const EntityId support = IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f, 0.0f, 1.0f)},
+        C_ColliderIso3DAABB{vec3(5.0f, 5.0f, 0.5f)},
+        C_CollisionLayer{kBoxLayer, 0u, true}
+    );
+    const EntityId body = IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f, 0.0f, -0.01f)},
+        C_Velocity3D{vec3(0.0f, 0.0f, 1.0f)},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{kBodyLayer, kBoxLayer, true},
+        C_CollisionResponse{0.0f, 0.0f, true},
+        C_ContactEvent{}
+    );
+    tick();
+    ASSERT_FALSE(IREntity::singleton<C_ContactBuffer>().responsePending_.empty());
+
+    IREntity::getEntityManager().destroyEntity(support);
+    tick();
+
+    EXPECT_TRUE(IREntity::singleton<C_ContactBuffer>().records_.empty());
+    EXPECT_FALSE(IREntity::getComponent<C_ContactEvent>(body).touching_);
+}
+
 // Entity ids are never reused, so a long session hands out ever higher ones;
 // the body lookup is sized by the live bodies, and still finds each of them.
 TEST_F(CollisionResponseTest, BodyLookupIsBoundedByLiveBodiesAtHighEntityIds) {
