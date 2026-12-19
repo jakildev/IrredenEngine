@@ -6,15 +6,17 @@ enabled while any other check on the head is failing, and a check can fail
 after the approving review. R12 takes `fleet:approved` off such a PR: the
 first failed head goes to the author lane (`fleet:needs-fix`), a later
 distinct one to a human (`fleet:needs-human`). Each is a named edge in
-docs/agents/fleet-state-machine.json, followed by one comment naming every
+docs/agents/fleet-state-machine.json, preceded by one comment naming every
 failed check and its run.
 
-That comment's marker is the ledger, one entry per routed head: a head with a
-marker is never routed again. The verdict moves before the comment is posted,
-so `fleet:checks-red` on a routed PR whose head has no marker is an
-interrupted handoff, and the next pass posts the comment without touching the
-verdict. `fleet:checks-red` records that the head was routed; it names no
-owner, and it comes off when the head moves or has no failed check of its own.
+That comment's marker is the ledger. It is posted before the verdict moves, so
+no head is ever sent back without one, whatever its checks do next. The edge
+adds `fleet:checks-red`, so an entry was acted on when that label was added
+after it (`was_sent_back`). Such a head is never routed again. An entry that
+was not acted on is an interrupted handoff: the next pass moves the verdict,
+and until then the head does not count as sent back. `fleet:checks-red` names
+no owner, and it comes off when the head moves or has no failed check of its
+own.
 
 Not its own: a job GitHub never started, a workflow red on master (the
 scout's master-CI alert, or master's newest completed run), a run a later one
@@ -67,8 +69,7 @@ from fleet_gate_reader import (  # noqa: E402
 LABEL = "fleet:checks-red"
 DEFAULT_BRANCH = "master"
 APPROVED = "fleet:approved"
-# The label each route's edge adds, which is also how an interrupted handoff
-# tells which edge was applied.
+# The label each route's edge adds.
 AUTHOR_LABEL = "fleet:needs-fix"
 HUMAN_LABEL = "fleet:needs-human"
 # Labels beyond tier-0's skip set that already give an approved PR an owner.
@@ -238,8 +239,6 @@ def signature(live, master_red, by_name, issue_by_file=None):
             "approved": APPROVED in labels,
             "labeled": LABEL in labels,
             "stacked_on": stack_base(live),
-            "route": ("author" if AUTHOR_LABEL in labels
-                      else "human" if HUMAN_LABEL in labels else ""),
             "wait": wait_reason(labels, live.get("mergeable"), checks_running(rollup),
                                 stack_base(live)),
             "own": [list(f) for f in own_failures(rollup, master_red, by_name)],
@@ -269,8 +268,9 @@ def route_marker(route, head, runs):
 
 
 def routed_heads(comments):
-    """The ledger entries `route_marker` wrote, oldest first. Only a marker
-    that opens its comment counts, so a quoted one does not."""
+    """The ledger entries `route_marker` wrote, oldest first, each with the
+    time its comment was posted as `at`. Only a marker that opens its comment
+    counts, so a quoted one does not."""
     entries = []
     for row in comments or ():
         match = _ROUTE_RE.match(str(row.get("body") or ""))
@@ -281,8 +281,28 @@ def routed_heads(comments):
         except ValueError:
             continue
         if entry.get("head"):
-            entries.append(entry)
+            entries.append({**entry, "at": row.get("created_at") or ""})
     return entries
+
+
+def was_sent_back(entry, events):
+    """Whether the verdict moved after this ledger entry was posted. Only the
+    two routing edges add `fleet:checks-red`."""
+    return any(isinstance(e, dict) and e.get("event") == "labeled"
+               and (e.get("label") or {}).get("name") == LABEL
+               and (e.get("created_at") or "") >= entry["at"] for e in events or ())
+
+
+def approval_listed(events):
+    """Whether the events account for the approval an approved PR carries now.
+    The list can lag the labels; one that does not show the approval may lack
+    the handoff before it too."""
+    newest = max((e for e in events or ()
+                  if isinstance(e, dict) and e.get("event") in ("labeled", "unlabeled")
+                  and (e.get("label") or {}).get("name") == APPROVED),
+                 key=lambda e: (e.get("created_at") or "", e["event"] == "labeled"),
+                 default={})
+    return newest.get("event") == "labeled"
 
 
 def gate_reading(reader, live, open_prs, own):
@@ -324,18 +344,6 @@ def rebased_at(events):
                 if isinstance(e, dict) and e.get("event") == "base_ref_changed"), default="")
 
 
-def labeled_at(events):
-    """When the `fleet:checks-red` a PR carries now was added, or "" while
-    GitHub does not list that event: the events can lag the label, so the
-    newest one listed may be an earlier label's removal."""
-    newest = max((e for e in events or ()
-                  if isinstance(e, dict) and e.get("event") in ("labeled", "unlabeled")
-                  and (e.get("label") or {}).get("name") == LABEL),
-                 key=lambda e: (e.get("created_at") or "", e["event"] == "labeled"),
-                 default={})
-    return (newest.get("created_at") or "") if newest.get("event") == "labeled" else ""
-
-
 def inherited_marker(sig):
     issues = sorted({row[2] for row in sig.get("inherited") or []})
     return "<!-- fleet-master-ci inherited head=%s issues=%s -->" % (
@@ -349,7 +357,7 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
     read; op is None when nothing is written. `events_reader()` and
     `comments_reader()` return None, and `gates_reader(own)` raises
     Unreadable, when GitHub could not be read. `evidence` is what the comment
-    of a `route` or `finish` op says."""
+    of a `route` op says."""
     sig = signature(live, master_red, by_name, issue_by_file)
     cached_head = record.get("headRefOid") or ""
     never_started = bool(record.get("not_started")) and sig["head"] == cached_head
@@ -389,26 +397,22 @@ def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reade
     if comments is None:
         return None, "its comments could not be read", None
     routed = routed_heads(comments)
-    if any(entry["head"] == sig["head"] for entry in routed):
-        return None, ("its red head was already routed once; a human decides"
-                      if sig["approved"] else ""), None
-    if sig["approved"]:
-        op, route = "route", "human" if routed else "author"
-        if sig["wait"]:
-            return None, sig["wait"], None
-    else:
-        op, route = "finish", sig["route"]
-        if not route:
-            return "remove", f"{APPROVED} is gone", None
+    recorded = any(entry["head"] == sig["head"] for entry in routed)
+    already = "its red head was already routed once; a human decides"
+    if sig["labeled"] and recorded:
+        return None, already if sig["approved"] else "", None
+    if sig["approved"] and sig["wait"]:
+        return None, sig["wait"], None
+    if sig["labeled"]:
+        return "remove", "head %s was never handed off" % sig["head"][:9], None
     events = events_reader()
     if events is None:
         return None, "its timeline could not be read", None
-    if op == "finish":
-        labeled = labeled_at(events)
-        if not labeled:
-            return None, f"the event that added {LABEL} is not listed yet", None
-        if labeled < min(failure[2] for failure in sig["own"]):
-            return "remove", "the label was added for an earlier head", None
+    if routed and not approval_listed(events):
+        return None, f"the event that added {APPROVED} is not listed yet", None
+    sent_back = [entry for entry in routed if was_sent_back(entry, events)]
+    if any(entry["head"] == sig["head"] for entry in sent_back):
+        return None, already, None
     if sig["head"] != (record.get("headRefOid") or ""):
         return None, "the live head differs from the cached read", None
     if sig["stacked_on"] != stack_base(record):
@@ -421,9 +425,9 @@ def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reade
         return None, why, None
     if rebased_at(events) >= max(failure[2] for failure in sig["own"]):
         return None, "its failed checks ran on the base it was retargeted from", None
-    evidence = {"route": route, "head": sig["head"], "runs": runs,
-                "prior": routed[-1] if route == "human" and routed else None}
-    return op, "head %s failed %s" % (
+    evidence = {"route": "human" if sent_back else "author", "head": sig["head"],
+                "runs": runs, "prior": sent_back[-1] if sent_back else None}
+    return "route", "head %s failed %s" % (
         sig["head"][:9], ", ".join(name for name, _url in runs)), evidence
 
 
@@ -448,12 +452,13 @@ def live_read(repo, number):
 
 
 def read_events(repo, number):
-    """The PR's base changes and `fleet:checks-red` label events, or None."""
+    """The PR's base changes and its `fleet:checks-red` and `fleet:approved`
+    label events, or None."""
     try:
         proc = fleet_github.run(
             ["api", f"repos/{repo}/issues/{number}/events", "--paginate",
-             "--jq", '.[] | select(.event == "base_ref_changed" or .label.name == "%s") '
-             "| {event, created_at, label}" % LABEL],
+             "--jq", '.[] | select(.event == "base_ref_changed" or .label.name == "%s" '
+             'or .label.name == "%s") | {event, created_at, label}' % (LABEL, APPROVED)],
             capture_output=True, text=True, timeout=GH_TIMEOUT)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -539,7 +544,8 @@ def evidence_body(evidence):
 
 
 def post_evidence(repo, number, evidence_json):
-    """Post one route's comment unless the ledger already has its head."""
+    """Post one route's comment unless the ledger already has it. A retried
+    handoff whose failures changed since the entry gets a new one."""
     try:
         evidence = json.loads(evidence_json)
     except ValueError:
@@ -549,7 +555,8 @@ def post_evidence(repo, number, evidence_json):
     comments = read_comments(repo, number)
     if comments is None:
         return 1
-    if any(entry["head"] == evidence["head"] for entry in routed_heads(comments)):
+    if any(all(entry.get(key) == evidence[key] for key in ("head", "route", "runs"))
+           for entry in routed_heads(comments)):
         return 0
     try:
         fleet_master_ci.post_public_comment(

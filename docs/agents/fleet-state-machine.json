@@ -478,7 +478,7 @@
         "fleet:checks-red",
         "fleet:needs-fix"
       ],
-      "note": "Reconcile R12: the first approved head of a PR based on master with a failed check of its own goes to the author lane. Never applied to a stack child: the orphaned-base repair needs its fleet:approved. No reviewer produced this finding, so it is not verdict-needs-fix; it clears the same stale verdict state and host pins. One comment naming the failed runs follows, and its marker keeps R12 from routing the same head twice."
+      "note": "Reconcile R12: the first approved head of a PR based on master with a failed check of its own goes to the author lane. Never applied to a stack child: the orphaned-base repair needs its fleet:approved. No reviewer produced this finding, so it is not verdict-needs-fix; it clears the same stale verdict state and host pins. One comment naming the failed runs is posted first, and its marker keeps R12 from routing the same head twice."
     },
     {
       "name": "checks-red-needs-human",

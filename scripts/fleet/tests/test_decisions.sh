@@ -802,7 +802,9 @@ assert_contains "$out" \
 # Every head failed a gate that is green on master and not stale. 4301 is the
 # author's (first red head), 4302 a human's (a later one). 4303 to 4305 are
 # approved: 4303's head is in the ledger, 4304 has an entry for an earlier head
-# only, and 4305 has none. 4306 is an approved child of 4305 whose head is in the
+# only, and 4305 has none. 4308 and 4309 are approved, in the ledger and without
+# the label: only 4308's was added after its entry, so 4309 was not sent back
+# yet. 4306 is an approved child of 4305 whose head is in the
 # ledger, and 4307 a child of a branch with no open PR.
 
 python3 - "$TMP/api-default.json" "$TMP/api-routed.json" "$TMP/engine-prs-routed.json" << 'PYEOF'
@@ -815,7 +817,8 @@ labels = {4301: ["fleet:needs-fix", "fleet:checks-red"],
           4302: ["fleet:needs-human", "fleet:checks-red"],
           4303: ["fleet:approved", "fleet:checks-red"],
           4304: ["fleet:approved"], 4305: ["fleet:approved"],
-          4306: ["fleet:approved", "fleet:checks-red"], 4307: ["fleet:approved"]}
+          4306: ["fleet:approved", "fleet:checks-red"], 4307: ["fleet:approved"],
+          4308: ["fleet:approved"], 4309: ["fleet:approved"]}
 bases = {4306: "feature-4305", 4307: "feature-gone"}
 heads = {number: f"{number}" * 10 for number in labels}
 gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
@@ -826,6 +829,10 @@ for number, head in heads.items():
          "created_at": "2026-01-02T00:00:00Z"} for i, name in enumerate(gates)]
 spec["master"] = {name: {"conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}
                   for name in gates}
+spec["events"] = {number: [{"event": "labeled", "label": {"name": "fleet:checks-red"},
+                            "created_at": at}]
+                  for number, at in ((4308, "2026-01-02T02:00:00Z"),
+                                     (4309, "2026-01-01T00:00:00Z"))}
 with open(sys.argv[2], "w", encoding="utf-8") as f:
     json.dump(spec, f)
 with open(sys.argv[3], "w", encoding="utf-8") as f:
@@ -844,11 +851,12 @@ from pathlib import Path
 
 import fleet_checks_red
 
-for number, head in ((4303, "4303" * 10), (4304, "a" * 40), (4306, "4306" * 10)):
+for number, head in ((4303, "4303" * 10), (4304, "a" * 40), (4306, "4306" * 10),
+                     (4308, "4308" * 10), (4309, "4309" * 10)):
     body = fleet_checks_red.evidence_body(
         {"route": "author", "head": head, "runs": [["comment-refs", "u"]]})
     (Path(sys.argv[1]) / f"repos_jakildev_IrredenEngine_issues_{number}_comments_per_page_100"
-     ).write_text(json.dumps([{"body": body}]))
+     ).write_text(json.dumps([{"body": body, "created_at": "2026-01-02T01:00:00Z"}]))
 PYEOF
 status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-routed.json" GH_STUB_API="$TMP/api-routed" \
     run_decisions --repo=engine)
@@ -878,7 +886,9 @@ assert_contains "$decision_section" \
     "engine PR #4303  engine: red 4303  [approved again with checks still red" \
     "a routed head approved again while red is a human decision"
 assert_absent "$held_section" "#4303" "and is not a held row"
-for number in 4304 4305; do
+assert_contains "$decision_section" "engine PR #4308  engine: red 4308  [approved again" \
+    "a routed head whose label came off since is still a human decision"
+for number in 4304 4305 4309; do
     assert_contains "$held_section" "engine PR #$number" "unrouted red head $number stays held"
     assert_absent "$decision_section" "#$number" "unrouted red head $number is no decision"
 done

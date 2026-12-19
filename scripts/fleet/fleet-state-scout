@@ -3996,7 +3996,8 @@ def _checks_red_edge_items(repo, repo_state, master_ci_red, generated_at=None):
 
     Never reads the fleet:checks-red label R12 writes. Its handoff removes
     fleet:approved, so it ends the item: one more pass, which finds the
-    handoff done or finishes it. R12 covers the engine repo only, the one
+    handoff done. An interrupted one leaves the approval, so the recheck
+    period retries it. R12 covers the engine repo only, the one
     whose master the alerts describe."""
     approved_red = [pr for pr in repo_state.get("prs", [])
                     if "fleet:approved" in (pr.get("labels") or ())

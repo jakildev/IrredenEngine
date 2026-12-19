@@ -5192,8 +5192,7 @@ if (isinstance(snapshot, dict) and snapshot.get("repos")
 # engine repo, whose master is the one that lane watches.
 import fleet_checks_red as checks_red
 import fleet_gate_reader as gate_reader
-R12_VERBS = {"route": "hand off", "finish": "finish the handoff",
-             "remove": "remove " + checks_red.LABEL,
+R12_VERBS = {"route": "hand off", "remove": "remove " + checks_red.LABEL,
              "comment": "report inherited failure"}
 if (isinstance(snapshot, dict) and snapshot.get("repos")
         and topology.state_age_seconds(snapshot.get("generated_at"), 0,
@@ -5493,10 +5492,12 @@ PYEOF
                     ;;
                 checks_red)
                     # R12 writes only while the live labels, head and rollup
-                    # still read as the classifier saw them. The verdict moves
-                    # before its evidence comment is posted: a pass that dies
-                    # between the two leaves fleet:checks-red without a ledger
-                    # entry, which the next pass reads as an unfinished handoff.
+                    # still read as the classifier saw them. The evidence
+                    # comment is posted before the verdict moves, so no head is
+                    # sent back without a ledger entry: a pass that dies between
+                    # the two leaves an approved PR, which the next pass routes
+                    # without a second comment. Posting takes long enough for a
+                    # claim to land, so the state is confirmed again after it.
                     # Both comments re-read their marker before posting.
                     local k_repo k_pr k_op k_sig k_err k_route k_edge k_evidence
                     k_repo=$(reconcile_apply_field "$line" repo)
@@ -5524,14 +5525,16 @@ PYEOF
                             else
                                 echo "  reconcile --apply: R12 could not remove fleet:checks-red on $k_repo PR#$k_pr (retries next pass): ${k_err//$'\n'/ }"
                             fi
-                        elif [[ "$k_op" == "route" ]] \
-                                && ! k_err=$("$FLEET_LIB_DIR/fleet-transition" "$k_edge" "$k_pr" --repo "$k_repo" 2>&1); then
-                            echo "  reconcile --apply: R12 could not apply $k_edge on $k_repo PR#$k_pr (retries next pass; a missing label is created by fleet-labels): ${k_err//$'\n'/ }"
-                        elif k_err=$(python3 "$FLEET_LIB_DIR/fleet_checks_red.py" evidence \
+                        elif ! k_err=$(python3 "$FLEET_LIB_DIR/fleet_checks_red.py" evidence \
                                 "$k_repo" "$k_pr" "$k_evidence" 2>&1); then
-                            echo "  reconcile --apply: R12 handed $k_repo PR#$k_pr to the $k_route lane and named its failed runs"
+                            echo "  reconcile --apply: R12 left the verdict on $k_repo PR#$k_pr alone because its evidence comment failed (retries next pass): ${k_err//$'\n'/ }"
+                        elif ! python3 "$FLEET_LIB_DIR/fleet_checks_red.py" confirm \
+                                "$k_repo" "$k_pr" "$k_sig" >/dev/null 2>&1; then
+                            echo "  reconcile --apply: R12 left the verdict on $k_repo PR#$k_pr alone (its labels, head or checks moved while the evidence was posted)"
+                        elif ! k_err=$("$FLEET_LIB_DIR/fleet-transition" "$k_edge" "$k_pr" --repo "$k_repo" 2>&1); then
+                            echo "  reconcile --apply: R12 could not apply $k_edge on $k_repo PR#$k_pr (retries next pass; a missing label is created by fleet-labels): ${k_err//$'\n'/ }"
                         else
-                            echo "  reconcile --apply: R12 moved $k_repo PR#$k_pr to the $k_route lane but its evidence comment failed (the next pass posts it): ${k_err//$'\n'/ }"
+                            echo "  reconcile --apply: R12 handed $k_repo PR#$k_pr to the $k_route lane and named its failed runs"
                         fi
                     fi
                     ;;

@@ -74,7 +74,7 @@
 # An approved PR on master whose own checks are red is normally not here at all:
 # reconcile R12 moves it to the author lane, or to a human (`fleet:needs-human`,
 # a decision) on a later head. R12 routes each head once, so a head it already
-# routed that is approved again and still red is listed as a decision instead
+# sent back that is approved again and still red is listed as a decision instead
 # of a hold. A red stack child keeps its approval and stays held; its first hold
 # names the parent PR it waits on.
 #
@@ -455,18 +455,24 @@ def red_stack_child_holds(pr, prs, gate):
 
 
 def routed_red_head(reader, pr, gate):
-    """`(routed, holds)`: whether reconcile R12's ledger already has this
-    approved, still-red head, and the hold an unreadable ledger leaves. A
-    stack child is never routed, so its ledger is not read."""
+    """`(routed, holds)`: whether reconcile R12 already sent this approved,
+    still-red head back, and the hold an unreadable ledger leaves. A ledger
+    entry R12 has not acted on yet is not a handoff. A stack child is never
+    routed, so its ledger is not read."""
     if (not red_head(pr, gate) or fleet_checks_red.stack_base(pr)
             or reader.slug != fleet_checks_red.ENGINE_SLUG):
         return False, []
+    issue = f"repos/{reader.slug}/issues/{pr['number']}"
     try:
-        comments = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/comments")
+        entries = [entry for entry
+                   in fleet_checks_red.routed_heads(gh_api_list(f"{issue}/comments"))
+                   if entry["head"] == pr.get("headRefOid")]
+        if not entries or fleet_checks_red.LABEL in names(pr):
+            return bool(entries), []
+        events = gh_api_list(f"{issue}/events")
     except Unreadable as exc:
         return False, [f"red-head handoffs unreadable ({exc})"]
-    return any(entry["head"] == pr.get("headRefOid")
-               for entry in fleet_checks_red.routed_heads(comments)), []
+    return any(fleet_checks_red.was_sent_back(entry, events) for entry in entries), []
 
 
 def observe_runs(reader, pr):
