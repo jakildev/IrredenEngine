@@ -55,7 +55,6 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
 
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -1373,7 +1372,6 @@ void registerLuaBindings() {
 
 void initSystems() {
     std::list<IRSystem::SystemId> inputPipeline = {
-        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
     };
     auto widgetInputSystems = IRPrefab::Widget::inputSystems(

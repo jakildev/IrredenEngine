@@ -4,7 +4,6 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
 
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/commands/command_close_window.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
@@ -42,11 +41,6 @@ int main(int argc, char **argv) {
     IREngine::init(argc, argv, "config.lua");
     autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     seedMainFramebuffer();
-
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
 
     std::list<IRSystem::SystemId> renderPipeline = {
         IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),

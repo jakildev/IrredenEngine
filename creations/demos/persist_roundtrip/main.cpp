@@ -57,7 +57,6 @@
 #include <irreden/render/systems/system_lod_update.hpp>
 #include <irreden/voxel/systems/system_seed_staged_voxels.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
@@ -232,11 +231,6 @@ int main(int argc, char **argv) {
 // the UPDATE pipeline. SEED_STAGED_VOXELS leads UPDATE so a freshly-loaded
 // staged set attaches to the pool before UPDATE_VOXEL_SET_CHILDREN uploads it.
 void setupSystemsOnce() {
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
-
     IRSystem::registerPipeline(
         IRTime::Events::UPDATE,
         {

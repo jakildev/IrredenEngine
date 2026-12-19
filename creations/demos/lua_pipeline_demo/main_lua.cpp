@@ -21,7 +21,6 @@
 // `registerPrefabSystem<N>()` call sites so `System<N>::create()` can
 // instantiate. The modifier-resolver systems are pulled in by
 // modifier.hpp above.
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
@@ -57,7 +56,6 @@ void registerLuaBindings() {
         // Make every prefab system the demo wants to compose into
         // pipelines available to Lua via `IRSystem.systemId(SystemName.X)`.
         script.registerPrefabSystems<
-            IRSystem::INPUT_KEY_MOUSE,
             IRSystem::LIFETIME,
             IRSystem::PROPAGATE_TRANSFORM,
             IRSystem::UPDATE_VOXEL_SET_CHILDREN,

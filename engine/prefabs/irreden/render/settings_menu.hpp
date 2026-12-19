@@ -66,12 +66,9 @@ namespace IRPrefab::SettingsMenu {
 // reachable through the menu's QUIT button.
 inline constexpr int kDefaultToggleButton = IRInput::KeyMouseButtons::kKeyButtonEscape;
 
-// Splice-ready INPUT-pipeline systems.
-//
-// **Precondition: `INPUT_KEY_MOUSE` must already be in this creation's INPUT
-// pipeline, ahead of where this list is spliced** — the hover test consumes
-// the cursor state it produces. Every creation that takes keyboard input
-// already registers it.
+// Splice-ready INPUT-pipeline systems. The hover test reads the cursor from
+// `InputManager`'s per-event snapshot, which `World` advances before the
+// pipeline runs, so the list needs no input system ahead of it.
 //
 // The widget chain is ordered hover-test → shared per-kind suite → menu poll.
 // `SETTINGS_MENU` runs last so it polls state this frame's

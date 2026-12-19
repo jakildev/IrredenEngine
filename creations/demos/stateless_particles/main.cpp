@@ -8,7 +8,6 @@
 
 #include <irreden/render/components/component_stateless_particle_emitters.hpp>
 
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
@@ -142,11 +141,6 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
-
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.splice(
         renderPipeline.end(),

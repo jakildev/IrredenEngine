@@ -12,7 +12,6 @@
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/commands/command_toggle_culling_minimap.hpp>
 #include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/math/sdf.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
 #include <irreden/render/components/component_fog_field.hpp>
@@ -544,11 +543,6 @@ inline void initSystems(const DemoConfig &config) {
     updatePipeline.splice(updatePipeline.end(), IRPrefab::Fog::revealSystems());
     updatePipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>());
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
-
-    IRSystem::registerPipeline(
-        IRTime::Events::INPUT,
-        {IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()}
-    );
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());

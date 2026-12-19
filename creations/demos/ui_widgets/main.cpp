@@ -19,7 +19,6 @@
 #include <irreden/ir_math.hpp>
 
 // Systems
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/render/camera_controls.hpp>
@@ -330,7 +329,6 @@ void initSystems() {
     // per-kind apply followers, before any system that consumes the
     // result on the same frame.
     std::list<IRSystem::SystemId> inputPipeline = {
-        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
     };
     inputPipeline.splice(

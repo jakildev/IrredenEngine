@@ -53,13 +53,6 @@ vec2 getMousePositionScreen() {
     return mouse;
 }
 
-int getNumButtonPressesThisFrame(KeyMouseButtons button) {
-    return getInputManager().getButtonPressesThisFrame(button);
-}
-int getNumButtonReleasesThisFrame(KeyMouseButtons button) {
-    return getInputManager().getButtonReleasesThisFrame(button);
-}
-
 bool hasAnyButtonPressedThisFrame() {
     return getInputManager().hasAnyButtonPressedThisFrame();
 }

@@ -99,7 +99,6 @@
 // Systems composed into the pipelines (visible so createSystem<N> can
 // instantiate at the call sites).
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>

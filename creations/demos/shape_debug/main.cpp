@@ -81,7 +81,6 @@
 #include <irreden/voxel/systems/system_rebuild_detached_voxels.hpp>
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
@@ -5730,13 +5729,9 @@ void initSystems() {
         );
     }
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
-    // Settings menu rides the INPUT pipeline: its widget chain needs
-    // the cursor state INPUT_KEY_MOUSE publishes, and polling the widgets in
-    // INPUT means a toggle applies before the same frame renders.
-    std::list<IRSystem::SystemId> inputPipeline{
-        IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>()
-    };
-    inputPipeline.splice(inputPipeline.end(), IRPrefab::SettingsMenu::inputSystems());
+    // Settings menu rides the INPUT pipeline: polling the widgets in INPUT
+    // means a toggle applies before the same frame renders.
+    std::list<IRSystem::SystemId> inputPipeline = IRPrefab::SettingsMenu::inputSystems();
     if (g_state.scene_ == Scene::GUI_TEST) {
         inputPipeline.push_back(IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>());
         inputPipeline.push_back(IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>());

@@ -55,16 +55,13 @@ void EventInputState::resizeGamepads(int numGamepads) {
 
 InputManager::InputManager()
     : m_scrollEntitiesThisFrame{}
-    , m_buttonPressesThisFrame{}
-    , m_buttonReleasesThisFrame{} {
+    , m_buttonPressesThisFrame{} {
     m_buttonPressesThisFrame.resize(static_cast<int>(kNumKeyMouseButtons));
-    m_buttonReleasesThisFrame.resize(static_cast<int>(kNumKeyMouseButtons));
 
     for (IRTime::Events event : kTrackedEvents) {
         m_eventStates[event].resize(static_cast<int>(kNumKeyMouseButtons));
     }
 
-    initKeyMouseButtonEntities();
     initGamepads();
 
     g_inputManager = this;
@@ -91,7 +88,6 @@ void InputManager::tick() {
     m_pointerGesturesThisFrame.clear();
     m_fileDropsThisFrame.clear();
     std::fill(m_buttonPressesThisFrame.begin(), m_buttonPressesThisFrame.end(), 0);
-    std::fill(m_buttonReleasesThisFrame.begin(), m_buttonReleasesThisFrame.end(), 0);
 
     if (m_syntheticInputActive) {
         drainInjectedInput();
@@ -192,10 +188,6 @@ int InputManager::getButtonPressesThisFrame(KeyMouseButtons button) const {
     return m_buttonPressesThisFrame.at(static_cast<int>(button));
 }
 
-int InputManager::getButtonReleasesThisFrame(KeyMouseButtons button) const {
-    return m_buttonReleasesThisFrame.at(static_cast<int>(button));
-}
-
 bool InputManager::hasAnyButtonPressedThisFrame() const {
     for (const int presses : m_buttonPressesThisFrame) {
         if (presses > 0) {
@@ -256,7 +248,6 @@ void InputManager::applyButtonEvent(KeyMouseButtons irButton, ButtonStatuses sta
         }
     }
     if (status == ButtonStatuses::RELEASED) {
-        ++m_buttonReleasesThisFrame[irButton];
         for (auto &[event, eventState] : m_eventStates) {
             eventState.releaseAccumulator_[static_cast<int>(irButton)] = true;
         }
@@ -433,13 +424,6 @@ void InputManager::processScrolls(std::queue<std::pair<double, double>> &queueOf
         queueOfScrolls.pop();
 
         IRE_LOG_DEBUG("Processed scroll xoffset={}, yoffset={}", scroll.first, scroll.second);
-    }
-}
-
-void InputManager::initKeyMouseButtonEntities() {
-    for (int i = 0; i < KeyMouseButtons::kNumKeyMouseButtons; ++i) {
-        EntityId entityNewButton = Prefab<kKeyMouseButton>::create(static_cast<KeyMouseButtons>(i));
-        m_keyMouseButtonEntities.insert({static_cast<KeyMouseButtons>(i), entityNewButton});
     }
 }
 

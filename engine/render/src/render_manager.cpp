@@ -1,5 +1,6 @@
 #include <irreden/ir_render.hpp>
 
+#include <irreden/ir_input.hpp>
 #include <irreden/ir_window.hpp>
 
 #include <irreden/render/render_manager.hpp>
@@ -16,7 +17,6 @@
 #include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
-#include <irreden/input/systems/system_input_key_mouse.hpp>
 
 #include <irreden/common/components/component_position_2d_iso.hpp>
 #include <irreden/common/components/component_size_triangles.hpp>
