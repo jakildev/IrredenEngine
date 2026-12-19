@@ -42,6 +42,7 @@
 
 #include "playground_scene.hpp"
 #include "scale_stress.hpp"
+#include "transform_stage.hpp"
 #include "voxel_recolor.hpp"
 
 #include <cstddef>
@@ -300,17 +301,7 @@ void registerDefaultUpdatePipeline() {
         ),
         IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
     };
-    updatePipeline.splice(
-        updatePipeline.end(),
-        IRPrefab::Pipeline::voxelUpdate(
-            {.omit_ = {
-                 IRSystem::LOD_UPDATE,
-                 IRSystem::UPDATE_VOXEL_SET_CHILDREN,
-                 IRSystem::REBUILD_GRID_VOXELS,
-                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
-             }}
-        )
-    );
+    updatePipeline.splice(updatePipeline.end(), CollisionDemo::transformStage());
     updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>());
     updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>());
     updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>());

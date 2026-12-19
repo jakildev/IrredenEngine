@@ -4,12 +4,13 @@
 // The playground's simulation stages and its hit detection, apart from the
 // scene and its voxels, so a test can run them without a window.
 
+#include "transform_stage.hpp"
+
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
@@ -152,17 +153,7 @@ inline Simulation createSimulation(std::size_t bodies) {
         IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
         IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
     };
-    simulation.systems_.splice(
-        simulation.systems_.end(),
-        IRPrefab::Pipeline::voxelUpdate(
-            {.omit_ = {
-                 IRSystem::LOD_UPDATE,
-                 IRSystem::UPDATE_VOXEL_SET_CHILDREN,
-                 IRSystem::REBUILD_GRID_VOXELS,
-                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
-             }}
-        )
-    );
+    simulation.systems_.splice(simulation.systems_.end(), CollisionDemo::transformStage());
     const std::list<IRSystem::SystemId> collision = {
         IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
         IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
