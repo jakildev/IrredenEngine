@@ -8,8 +8,10 @@
 #include <irreden/job/job_manager.hpp>
 #include <irreden/time/time_manager.hpp>
 
+#include <irreden/common/static_residents.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
@@ -33,6 +35,7 @@ using IRComponents::C_CollisionLayer;
 using IRComponents::C_CollisionResponse;
 using IRComponents::C_ContactEvent;
 using IRComponents::C_LocalTransform;
+using IRComponents::C_Static;
 using IRComponents::C_Velocity3D;
 using IRMath::vec3;
 
@@ -69,10 +72,10 @@ class CollisionEventCountersTest : public testing::Test {
     IRSystem::SystemId m_events;
 };
 
-// Three listeners, two of them touching, and a non-listener collider beside
-// them that the scan never sees. Rows: 3 near-side rows in tick, 2 events
-// written and 3 previous translations refreshed in endTick. Pairs: L(L-1).
-TEST_F(CollisionEventCountersTest, CountsEveryHookAndResetsEachDispatch) {
+// Four awake colliders, one of which does not listen: one row each. The box at
+// the origin, its neighbour along x and the one along y all reach each other,
+// and each of the three pairs is swept once. The far listener finds nothing.
+TEST_F(CollisionEventCountersTest, CountsEachAwakeRecordAndEachPairOnce) {
     makeListener(vec3(0.0f));
     makeListener(vec3(1.0f, 0.0f, 0.0f));
     makeListener(vec3(20.0f, 0.0f, 0.0f));
@@ -84,18 +87,32 @@ TEST_F(CollisionEventCountersTest, CountsEveryHookAndResetsEachDispatch) {
 
     for (int i = 0; i < 2; ++i) {
         m_system_manager.executePipeline(IRTime::Events::UPDATE);
-        EXPECT_EQ(counters().rows_, 3u + 2u + 3u);
-        EXPECT_EQ(counters().pairs_, 3u * 2u);
+        EXPECT_EQ(counters().rows_, 4u);
+        EXPECT_EQ(counters().pairs_, 3u);
     }
 }
 
-TEST_F(CollisionEventCountersTest, NoContactCountsTheScanAndTheRefreshOnly) {
+// A settled static collider costs nothing until something touches it: the
+// touched listener adds one row, the 50 others none.
+TEST_F(CollisionEventCountersTest, SettledStaticsAddARowOnlyWhenTheyListenAndAreTouched) {
     makeListener(vec3(0.0f));
-    makeListener(vec3(20.0f, 0.0f, 0.0f));
-
+    for (int i = 0; i < 51; ++i) {
+        IREntity::createEntity(
+            C_LocalTransform{vec3(1.0f + 4.0f * static_cast<float>(i), 0.0f, 0.0f)},
+            C_ColliderIso3DAABB{vec3(0.55f)},
+            C_CollisionLayer{kLayer, kLayer, true},
+            C_ContactEvent{},
+            C_Static{}
+        );
+    }
     m_system_manager.executePipeline(IRTime::Events::UPDATE);
-    EXPECT_EQ(counters().rows_, 2u + 2u);
-    EXPECT_EQ(counters().pairs_, 2u * 1u);
+    EXPECT_GE(counters().rows_, 52u);
+    for (int i = 0; i < 8; ++i) {
+        IRPrefab::Static::drain();
+        m_system_manager.executePipeline(IRTime::Events::UPDATE);
+    }
+    EXPECT_EQ(counters().rows_, 1u + 1u);
+    EXPECT_EQ(counters().pairs_, 1u);
 }
 
 // Rows: each response body plus the direct-path solid list once. Pairs: every

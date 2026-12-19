@@ -1,41 +1,57 @@
 #include <gtest/gtest.h>
 
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_job.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/job/job_manager.hpp>
+#include <irreden/math/physics.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/time/time_manager.hpp>
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/components/component_static.hpp>
+#include <irreden/update/components/component_acceleration_3d.hpp>
+#include <irreden/update/components/component_collider_index.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
+#include <irreden/update/components/component_collider_mover.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_contact_event_lua.hpp>
+#include <irreden/update/components/component_rhythmic_launch.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
+#include <irreden/update/systems/system_build_collider_index.hpp>
 #include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_dispatch_lua_overlap.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
+#include <irreden/update/systems/system_rhythmic_launch.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
 
 #include <sol/sol.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <set>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 namespace {
 
+using IRComponents::C_ColliderIndex;
 using IRComponents::C_ColliderIso3DAABB;
+using IRComponents::C_ColliderMover;
 using IRComponents::C_CollisionLayer;
 using IRComponents::C_ContactBuffer;
 using IRComponents::C_ContactEvent;
 using IRComponents::C_LocalTransform;
+using IRComponents::C_RhythmicLaunch;
+using IRComponents::C_Static;
 using IRComponents::C_Velocity3D;
 using IRComponents::C_WorldTransform;
 using IREntity::EntityId;
@@ -95,6 +111,8 @@ class CollisionContactTraceTest : public testing::Test {
         m_systemManager.executePipeline(IRTime::Events::UPDATE);
     }
 
+    void runSeededLattice();
+
     PairSet referencePairs() const {
         PairSet pairs;
         for (std::size_t i = 0; i < m_entities.size(); ++i) {
@@ -111,30 +129,14 @@ class CollisionContactTraceTest : public testing::Test {
                 const vec3 displacementB = m_moving[j] && m_seen[j]
                                                ? transformB.translation_ - m_previousTranslation[j]
                                                : vec3(0.0f);
-                const vec3 relativeMotion = displacementA - displacementB;
-                if (!IRSystem::detail::broadPhaseIsoDepthSwept(
-                        transformA,
-                        colliderA,
-                        transformB,
-                        colliderB,
-                        relativeMotion
-                    )) {
-                    continue;
-                }
-                vec3 minA(0.0f);
-                vec3 maxA(0.0f);
-                vec3 minB(0.0f);
-                vec3 maxB(0.0f);
-                if (IRSystem::detail::narrowPhaseAabbSwept(
-                        transformA,
-                        colliderA,
-                        transformB,
-                        colliderB,
-                        relativeMotion,
-                        minA,
-                        maxA,
-                        minB,
-                        maxB
+                const vec3 centerA = transformA.translation_ + colliderA.centerOffset_;
+                const vec3 centerB = transformB.translation_ + colliderB.centerOffset_;
+                if (IRMath::sweptAabbOverlap(
+                        centerA - colliderA.halfExtents_,
+                        centerA + colliderA.halfExtents_,
+                        centerB - colliderB.halfExtents_,
+                        centerB + colliderB.halfExtents_,
+                        displacementA - displacementB
                     )) {
                     pairs.emplace(a, b);
                 }
@@ -173,7 +175,7 @@ class CollisionContactTraceTest : public testing::Test {
     std::vector<bool> m_wasTouching;
 };
 
-TEST_F(CollisionContactTraceTest, SeededLatticeMatchesPairReferenceFor120Ticks) {
+void CollisionContactTraceTest::runSeededLattice() {
     std::uint32_t seed = 0x5684u;
     const auto nextSeed = [&seed]() {
         seed = seed * 1664525u + 1013904223u;
@@ -235,6 +237,22 @@ TEST_F(CollisionContactTraceTest, SeededLatticeMatchesPairReferenceFor120Ticks) 
     EXPECT_GT(exits, 0);
 }
 
+TEST_F(CollisionContactTraceTest, SeededLatticeMatchesPairReferenceFor120Ticks) {
+    runSeededLattice();
+}
+
+TEST_F(CollisionContactTraceTest, SeededLatticeMatchesPairReferenceWithTwoWorkers) {
+    IRJob::JobManager jobs(2);
+    IRJob::ParallelTuning &tuning =
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_NOTE_PLATFORM>>(
+            IRSystem::findSystem(IRSystem::COLLISION_NOTE_PLATFORM)
+        )
+            ->queryTuning_;
+    tuning.minItemsToParallelize_ = 1;
+    tuning.minChunk_ = 4;
+    runSeededLattice();
+}
+
 TEST_F(CollisionContactTraceTest, TwoOverlapsChooseTheLowerOtherIdWhenTimesTie) {
     const EntityId listener = makeCollider(vec3(0.0f), false);
     const EntityId lowerCollider = makeCollider(vec3(-0.25f, 0.0f, 0.0f), false);
@@ -261,16 +279,16 @@ class CollisionContactBufferTest : public testing::Test {
         );
     }
 
+    // A collider the index last saw at `previous`, before its first build.
     EntityId makeCollider(vec3 current, vec3 previous, bool moving) {
-        C_ContactEvent event;
-        event.previousTranslation_ = previous;
-        event.hasPreviousTranslation_ = true;
+        const C_ColliderMover seen{previous, 0u, C_ColliderIndex::kNeverBuilt};
         if (moving) {
             return IREntity::createEntity(
                 C_WorldTransform{current, vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(1.0f)},
                 C_ColliderIso3DAABB{vec3(0.55f)},
                 C_CollisionLayer{kListenerLayer, kListenerLayer, true},
-                event,
+                C_ContactEvent{},
+                seen,
                 C_Velocity3D{vec3(0.0f)}
             );
         }
@@ -278,7 +296,8 @@ class CollisionContactBufferTest : public testing::Test {
             C_WorldTransform{current, vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(1.0f)},
             C_ColliderIso3DAABB{vec3(0.55f)},
             C_CollisionLayer{kListenerLayer, kListenerLayer, true},
-            event
+            C_ContactEvent{},
+            seen
         );
     }
 
@@ -511,6 +530,447 @@ TEST(CollisionContactTraceNamedCase, MoverCreatedAfterPropagateStartsAtOriginAnd
     );
     EXPECT_TRUE(IREntity::getComponent<C_ContactEvent>(mover).touching_);
     EXPECT_FALSE(IREntity::getComponent<C_ContactEvent>(mover).entered_);
+}
+
+TEST_F(LuaCollisionContactTraceTest, EnterFiresOnceForAPairWithOneListener) {
+    auto result = m_lua.lua().safe_script(R"lua(
+        enters = {}
+        IRCollision.onOverlapEnter(256, 512, function(listener, other)
+            table.insert(enters, { listener, other })
+        end)
+    )lua");
+    ASSERT_TRUE(result.valid());
+    const EntityId listener = makeCollider(vec3(0.0f), kListenerLayer, kOtherLayer);
+    const EntityId silent = IREntity::createEntity(
+        C_WorldTransform{vec3(0.5f, 0.0f, 0.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(1.0f)},
+        C_ColliderIso3DAABB{vec3(0.6f)},
+        C_CollisionLayer{kOtherLayer, kListenerLayer, true}
+    );
+
+    tick();
+    tick();
+
+    const sol::table enters = m_lua.lua()["enters"];
+    ASSERT_EQ(enters.size(), 1u);
+    EXPECT_EQ(enters[1].get<sol::table>()[1].get<EntityId>(), listener);
+    EXPECT_EQ(enters[1].get<sol::table>()[2].get<EntityId>(), silent);
+}
+
+// The collider index's view of the detection: which colliders are sources,
+// which can be hit, and who writes each listener's event.
+class CollisionIndexedContactTest : public testing::Test {
+  protected:
+    using Detection = IRSystem::System<IRSystem::COLLISION_NOTE_PLATFORM>;
+
+    CollisionIndexedContactTest()
+        : m_detection{IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()} {
+        m_systemManager.registerPipeline(
+            IRTime::Events::UPDATE,
+            {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+             m_detection}
+        );
+    }
+
+    template <typename... Extra>
+    static EntityId
+    makeBox(vec3 position, std::uint32_t layer, std::uint32_t mask, Extra &&...extra) {
+        return IREntity::createEntity(
+            C_LocalTransform{position},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{layer, mask, true},
+            std::forward<Extra>(extra)...
+        );
+    }
+
+    void tick() {
+        m_systemManager.executePipeline(IRTime::Events::UPDATE);
+    }
+
+    static const C_ContactEvent &contact(EntityId entity) {
+        return IREntity::getComponent<C_ContactEvent>(entity);
+    }
+
+    static void moveTo(EntityId entity, vec3 position) {
+        IREntity::getComponent<C_LocalTransform>(entity).translation_ = position;
+    }
+
+    IRTime::TimeManager m_timeManager;
+    IREntity::EntityManager m_entityManager;
+    IRSystem::SystemManager m_systemManager;
+    IRSystem::SystemId m_detection;
+};
+
+TEST_F(CollisionIndexedContactTest, TwoOverlappingStaticCollidersNeverMeetUntilAMoverEntersOne) {
+    const EntityId left =
+        makeBox(vec3(0.0f), kListenerLayer, kListenerLayer, C_ContactEvent{}, C_Static{});
+    const EntityId right = makeBox(
+        vec3(0.8f, 0.0f, 0.0f),
+        kListenerLayer,
+        kListenerLayer,
+        C_ContactEvent{},
+        C_Static{}
+    );
+    const EntityId mover = makeBox(vec3(-5.0f, 0.0f, 0.0f), kListenerLayer, kListenerLayer);
+    tick();
+    EXPECT_FALSE(contact(left).touching_);
+    EXPECT_FALSE(contact(right).touching_);
+
+    moveTo(mover, vec3(-0.8f, 0.0f, 0.0f));
+    tick();
+    EXPECT_TRUE(contact(left).entered_);
+    EXPECT_EQ(contact(left).otherEntity_, mover);
+    EXPECT_EQ(contact(left).count_, 1u);
+    EXPECT_FALSE(contact(right).touching_);
+}
+
+TEST_F(CollisionIndexedContactTest, AStaticListenerAgesThroughEnterStayExitAndIdle) {
+    const EntityId trigger =
+        makeBox(vec3(0.0f), kListenerLayer, kOtherLayer, C_ContactEvent{}, C_Static{});
+    const EntityId mover = makeBox(vec3(0.5f, 0.0f, 0.0f), kOtherLayer, kListenerLayer);
+    tick();
+    EXPECT_TRUE(contact(trigger).entered_);
+    tick();
+    EXPECT_TRUE(contact(trigger).stayed_);
+    EXPECT_FALSE(contact(trigger).entered_);
+
+    moveTo(mover, vec3(9.0f, 0.0f, 0.0f));
+    tick();
+    EXPECT_TRUE(contact(trigger).exited_);
+    EXPECT_FALSE(contact(trigger).touching_);
+    EXPECT_EQ(contact(trigger).otherEntity_, IREntity::kNullEntity);
+    EXPECT_EQ(contact(trigger).count_, 0u);
+    tick();
+    EXPECT_FALSE(contact(trigger).exited_);
+    EXPECT_FALSE(contact(trigger).wasTouching_);
+}
+
+TEST_F(CollisionIndexedContactTest, AListenerDeclaredStaticWhileTouchingStillExits) {
+    const EntityId listener = makeBox(vec3(0.0f), kListenerLayer, kOtherLayer, C_ContactEvent{});
+    const EntityId mover = makeBox(vec3(0.5f, 0.0f, 0.0f), kOtherLayer, kListenerLayer);
+    tick();
+    tick();
+    ASSERT_TRUE(contact(listener).stayed_);
+
+    IREntity::setComponent(listener, C_Static{});
+    tick();
+    EXPECT_TRUE(contact(listener).stayed_);
+    moveTo(mover, vec3(9.0f, 0.0f, 0.0f));
+    tick();
+    EXPECT_TRUE(contact(listener).exited_);
+    tick();
+    EXPECT_FALSE(contact(listener).exited_);
+}
+
+TEST_F(CollisionIndexedContactTest, AListenerDeclaredStaticOnItsExitTickClearsTheExit) {
+    const EntityId listener = makeBox(vec3(0.0f), kListenerLayer, kOtherLayer, C_ContactEvent{});
+    const EntityId mover = makeBox(vec3(0.5f, 0.0f, 0.0f), kOtherLayer, kListenerLayer);
+    tick();
+    tick();
+    moveTo(mover, vec3(9.0f, 0.0f, 0.0f));
+    tick();
+    ASSERT_TRUE(contact(listener).exited_);
+
+    IREntity::setComponent(listener, C_Static{});
+    tick();
+    EXPECT_FALSE(contact(listener).exited_);
+}
+
+TEST_F(CollisionIndexedContactTest, BornTouchingListenersThatTouchNothingExitOnTheirFirstTick) {
+    const EntityId awake = makeBox(vec3(0.0f), kListenerLayer, kOtherLayer, C_ContactEvent{true});
+    const EntityId still = makeBox(
+        vec3(9.0f, 0.0f, 0.0f),
+        kListenerLayer,
+        kOtherLayer,
+        C_ContactEvent{true},
+        C_Static{}
+    );
+    tick();
+    EXPECT_TRUE(contact(awake).exited_);
+    EXPECT_TRUE(contact(still).exited_);
+    EXPECT_FALSE(contact(awake).touching_);
+    EXPECT_FALSE(contact(still).touching_);
+    tick();
+    EXPECT_FALSE(contact(awake).exited_);
+    EXPECT_FALSE(contact(still).exited_);
+}
+
+TEST_F(CollisionIndexedContactTest, AFastNonListenerMeetsAThinListenerItPassedBetweenTicks) {
+    const EntityId thin = IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f)},
+        C_ColliderIso3DAABB{vec3(2.0f, 2.0f, 0.05f)},
+        C_CollisionLayer{kListenerLayer, kOtherLayer, true},
+        C_ContactEvent{}
+    );
+    const EntityId bullet =
+        makeBox(vec3(0.0f, 0.0f, -8.0f), kOtherLayer, kListenerLayer, C_Velocity3D{vec3(0.0f)});
+    tick();
+    ASSERT_FALSE(contact(thin).touching_);
+
+    moveTo(bullet, vec3(0.0f, 0.0f, 8.0f));
+    tick();
+    EXPECT_TRUE(contact(thin).entered_);
+    EXPECT_EQ(contact(thin).otherEntity_, bullet);
+    // The listener's side of the contact: the bullet came from above (-z).
+    EXPECT_EQ(contact(thin).normal_, vec3(0.0f, 0.0f, -1.0f));
+    tick();
+    EXPECT_TRUE(contact(thin).exited_);
+}
+
+TEST_F(CollisionIndexedContactTest, APairNeedsBothMasksAndBothSolid) {
+    const EntityId listener = makeBox(vec3(0.0f), kListenerLayer, kOtherLayer, C_ContactEvent{});
+    makeBox(vec3(0.2f, 0.0f, 0.0f), kOtherLayer, 0u);
+    makeBox(vec3(0.2f, 0.0f, 0.0f), kOtherLayer, 0u, C_Static{});
+    IREntity::createEntity(
+        C_LocalTransform{vec3(0.2f, 0.0f, 0.0f)},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{kOtherLayer, kListenerLayer, false},
+        C_Static{}
+    );
+    tick();
+    EXPECT_FALSE(contact(listener).touching_);
+
+    const EntityId accepting =
+        makeBox(vec3(0.2f, 0.0f, 0.0f), kOtherLayer, kListenerLayer, C_Static{});
+    tick();
+    EXPECT_TRUE(contact(listener).entered_);
+    EXPECT_EQ(contact(listener).otherEntity_, accepting);
+    EXPECT_EQ(contact(listener).count_, 1u);
+}
+
+TEST(CollisionContactTraceNamedCase, AnEntityCreatedAfterTheBuildIsFoundOnTheNextUpdate) {
+    IRTime::TimeManager timeManager;
+    IREntity::EntityManager entityManager;
+    IRSystem::SystemManager systemManager;
+    const EntityId platform = IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f)},
+        C_ColliderIso3DAABB{vec3(0.6f)},
+        C_CollisionLayer{kListenerLayer, kListenerLayer, true},
+        C_ContactEvent{}
+    );
+    const EntityId request = IREntity::createEntity(C_CreateMoverAfterPropagate{});
+    const IRSystem::SystemId spawn = IRSystem::createSystem<C_CreateMoverAfterPropagate>(
+        "CreateColliderAfterBuild",
+        [](C_CreateMoverAfterPropagate &create) {
+            if (create.spawned_ != IREntity::kNullEntity) {
+                return;
+            }
+            create.spawned_ = IREntity::createEntity(
+                C_LocalTransform{vec3(0.5f, 0.0f, 0.0f)},
+                C_ColliderIso3DAABB{vec3(0.6f)},
+                C_CollisionLayer{kListenerLayer, kListenerLayer, true},
+                C_ContactEvent{}
+            );
+        }
+    );
+    systemManager.registerPipeline(
+        IRTime::Events::UPDATE,
+        {IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+         IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
+         spawn,
+         IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()}
+    );
+
+    systemManager.executePipeline(IRTime::Events::UPDATE);
+    const EntityId late = IREntity::getComponent<C_CreateMoverAfterPropagate>(request).spawned_;
+    ASSERT_NE(late, IREntity::kNullEntity);
+    EXPECT_FALSE(IREntity::getComponent<C_ContactEvent>(late).touching_);
+    EXPECT_FALSE(IREntity::getComponent<C_ContactEvent>(platform).touching_);
+
+    systemManager.executePipeline(IRTime::Events::UPDATE);
+    EXPECT_TRUE(IREntity::getComponent<C_ContactEvent>(late).entered_);
+    EXPECT_EQ(IREntity::getComponent<C_ContactEvent>(late).otherEntity_, platform);
+    EXPECT_TRUE(IREntity::getComponent<C_ContactEvent>(platform).entered_);
+}
+
+TEST(CollisionContactTraceNamedCase, MovingAListenerAfterTheBuildAsserts) {
+    IRTime::TimeManager timeManager;
+    IREntity::EntityManager entityManager;
+    IRSystem::SystemManager systemManager;
+    const EntityId listener = IREntity::createEntity(
+        C_WorldTransform{vec3(0.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(1.0f)},
+        C_ColliderIso3DAABB{vec3(0.6f)},
+        C_CollisionLayer{kListenerLayer, kListenerLayer, true},
+        C_ContactEvent{}
+    );
+    bool move = false;
+    const IRSystem::SystemId writer = IRSystem::createSystem<C_WorldTransform>(
+        "MoveAfterBuild",
+        [&move](C_WorldTransform &transform) { transform.translation_.x += move ? 1.0f : 0.0f; }
+    );
+    systemManager.registerPipeline(
+        IRTime::Events::UPDATE,
+        {IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
+         writer,
+         IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()}
+    );
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_NO_THROW(systemManager.executePipeline(IRTime::Events::UPDATE));
+    }
+    ASSERT_FALSE(IREntity::getComponent<C_ContactEvent>(listener).touching_);
+
+    move = true;
+    EXPECT_THROW(systemManager.executePipeline(IRTime::Events::UPDATE), std::runtime_error);
+}
+
+TEST(CollisionContactTraceNamedCase, ALaunchBodyGroundsOnAColliderThatDoesNotListen) {
+    IRTime::TimeManager timeManager;
+    IREntity::EntityManager entityManager;
+    IRSystem::SystemManager systemManager;
+    systemManager.registerPipeline(
+        IRTime::Events::UPDATE,
+        {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+         IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
+         IRSystem::createSystem<IRSystem::RHYTHMIC_LAUNCH>()}
+    );
+    const EntityId platform = IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f, 0.0f, 0.5f)},
+        C_ColliderIso3DAABB{vec3(2.5f, 2.5f, 0.5f)},
+        C_CollisionLayer{kOtherLayer, kListenerLayer, true},
+        C_Static{}
+    );
+    const EntityId body = IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f, 0.0f, -3.0f)},
+        C_Velocity3D{vec3(0.0f, 0.0f, 60.0f)},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{kListenerLayer, kOtherLayer, true},
+        C_ContactEvent{},
+        C_RhythmicLaunch{1000.0f, vec3(0.0f, 0.0f, -40.0f), 1.0f, 0.0f, false}
+    );
+
+    for (int i = 0; i < 10; ++i) {
+        systemManager.executePipeline(IRTime::Events::UPDATE);
+    }
+
+    const C_RhythmicLaunch &launch = IREntity::getComponent<C_RhythmicLaunch>(body);
+    EXPECT_TRUE(launch.grounded_);
+    EXPECT_EQ(launch.lastPlatformEntity_, platform);
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_LocalTransform>(body).translation_.z, -0.5f);
+}
+
+// The contact buffer and every listener's event are a function of the
+// colliders, not of the worker count. 700 movers drift between static and
+// awake neighbours, and the query tuning splits them into small tasks.
+TEST(CollisionContactTraceWorkers, TwoWorkersProduceTheSerialBuffer) {
+    struct Snapshot {
+        std::vector<IRComponents::ContactRecord> records_;
+        std::vector<C_ContactEvent> events_;
+        std::uint64_t rows_;
+        std::uint64_t pairs_;
+    };
+    constexpr int kColliders = 1400;
+    constexpr int kTicks = 40;
+    const auto run = [](int workers) {
+        std::unique_ptr<IRJob::JobManager> jobs;
+        if (workers > 0) {
+            jobs = std::make_unique<IRJob::JobManager>(workers);
+        }
+        IRTime::TimeManager timeManager;
+        IREntity::EntityManager entityManager;
+        IRSystem::SystemManager systemManager;
+        const IRSystem::SystemId detection =
+            IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>();
+        auto *params =
+            IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_NOTE_PLATFORM>>(
+                detection
+            );
+        params->queryTuning_.minItemsToParallelize_ = 1;
+        params->queryTuning_.minChunk_ = 16;
+        systemManager.registerPipeline(
+            IRTime::Events::UPDATE,
+            {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+             detection}
+        );
+        std::vector<EntityId> listeners;
+        for (int i = 0; i < kColliders; ++i) {
+            const C_LocalTransform at{
+                vec3(1.3f * static_cast<float>(i % 40), 1.1f * static_cast<float>(i / 40), 0.0f)
+            };
+            const C_ColliderIso3DAABB box{vec3(0.5f)};
+            const C_CollisionLayer layer{kListenerLayer, kListenerLayer, true};
+            const C_Velocity3D drift{vec3((i / 2) % 2 == 0 ? 2.0f : -2.0f, 0.7f, 0.0f)};
+            switch (i % 4) {
+            case 0:
+                listeners.push_back(
+                    IREntity::createEntity(at, box, layer, C_ContactEvent{}, drift)
+                );
+                break;
+            case 1:
+                listeners.push_back(
+                    IREntity::createEntity(at, box, layer, C_ContactEvent{}, C_Static{})
+                );
+                break;
+            case 2:
+                IREntity::createEntity(at, box, layer, drift);
+                break;
+            default:
+                IREntity::createEntity(at, box, layer, C_Static{});
+                break;
+            }
+        }
+        std::vector<Snapshot> ticks;
+        for (int tick = 0; tick < kTicks; ++tick) {
+            systemManager.executePipeline(IRTime::Events::UPDATE);
+            Snapshot snapshot{
+                IREntity::singleton<C_ContactBuffer>().records_,
+                {},
+                params->rows_,
+                params->pairs_
+            };
+            for (const EntityId listener : listeners) {
+                snapshot.events_.push_back(IREntity::getComponent<C_ContactEvent>(listener));
+            }
+            ticks.push_back(std::move(snapshot));
+        }
+        return ticks;
+    };
+
+    const std::vector<Snapshot> serial = run(0);
+    const std::vector<Snapshot> parallel = run(2);
+
+    std::size_t contacts = 0;
+    for (int tick = 0; tick < kTicks; ++tick) {
+        const Snapshot &a = serial[tick];
+        const Snapshot &b = parallel[tick];
+        contacts += a.records_.size();
+        EXPECT_EQ(a.rows_, b.rows_) << "tick " << tick;
+        EXPECT_EQ(a.pairs_, b.pairs_) << "tick " << tick;
+        ASSERT_EQ(a.records_.size(), b.records_.size()) << "tick " << tick;
+        for (std::size_t i = 0; i < a.records_.size(); ++i) {
+            const auto fields = [](const IRComponents::ContactRecord &record) {
+                return std::tie(
+                    record.self_,
+                    record.other_,
+                    record.time_,
+                    record.axis_,
+                    record.sign_,
+                    record.selfLayer_,
+                    record.otherLayer_
+                );
+            };
+            ASSERT_EQ(fields(a.records_[i]), fields(b.records_[i]))
+                << "record " << i << " tick " << tick;
+        }
+        for (std::size_t i = 0; i < a.events_.size(); ++i) {
+            const auto fields = [](const C_ContactEvent &event) {
+                return std::tie(
+                    event.entered_,
+                    event.stayed_,
+                    event.exited_,
+                    event.touching_,
+                    event.otherEntity_,
+                    event.first_,
+                    event.count_,
+                    event.time_
+                );
+            };
+            ASSERT_EQ(fields(a.events_[i]), fields(b.events_[i]))
+                << "listener " << i << " tick " << tick;
+        }
+    }
+    EXPECT_GT(contacts, 0u);
 }
 
 } // namespace

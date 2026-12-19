@@ -10,12 +10,14 @@ from unittest import mock
 
 from collider_controls import (
     MIN_CALLS,
+    RULE4_CELLS,
     SUBSETS,
     baseline_verdicts,
     build_rule1_verdict,
     build_rule3_verdicts,
     classify_run,
     derived_readings,
+    detection_rule3_verdicts,
     grid,
     kept_run,
     parse_cell,
@@ -67,47 +69,75 @@ class ResponseRule4Test(unittest.TestCase):
         self.assertAlmostEqual(verdict["ratio"], 1.11)
         self.assertFalse(verdict["passed"])
 
-    def test_session_runs_forty_rounds_and_tables_min_beside_total(self):
-        def arm(name, build_dir, directory, timeout):
-            return {"response_min_ms": 0.04, "response_ms": 0.05,
-                    "build_ms": None if name == "master" else 0.02,
-                    "binary_sha256": name, "commit": f"{name}-commit"}
+    def run_session(self, cell_name, readings):
+        def arm(cell, name, build_dir, directory, timeout):
+            return {"min_ms": readings[name], "total_per_call_ms": 0.05,
+                    "build_ms": 0.02 if name == "slice" else None,
+                    "binary_sha256": str(build_dir), "commit": f"{name}-commit"}
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             output = Path(temporary_directory) / "rule4"
             with mock.patch("collider_controls.run_rule4_arm", side_effect=arm) as run, \
                     mock.patch("collider_controls.host_slug", return_value="host"):
-                self.assertEqual(run_rule4(output, Path("m"), Path("s"), 30), 0)
+                code = run_rule4(RULE4_CELLS[cell_name], output, Path("m"), Path("s"), 30)
             table = (output / "rule4.md").read_text()
+        return code, [(call.args[1], str(call.args[2])) for call in run.call_args_list], table
 
-        self.assertEqual(run.call_count, 2 * 40)
-        self.assertEqual([call.args[0] for call in run.call_args_list[:4]],
-                         ["master", "slice", "slice", "master"])
+    def test_session_runs_forty_rounds_and_tables_min_beside_total(self):
+        code, calls, table = self.run_session("response", {"master": 0.04, "slice": 0.04})
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 2 * 40)
+        self.assertEqual([name for name, _ in calls[:4]], ["master", "slice", "slice", "master"])
         self.assertIn("| 40 | slice | 0.040000 | 0.050000 | — | 0.040000 | 0.050000 "
                       "| 0.020000 |", table)
-        self.assertIn("Slice mean / master mean: `1.000` (limit 1.10)", table)
+        self.assertIn("slice mean / master mean: `1.000` (limit 1.10)", table)
+        self.assertNotIn("master-2", table)
         self.assertIn("Verdict: `PASS`", table)
 
-    def test_master_arm_accepts_a_profile_without_a_build_row(self):
+    def test_the_detection_session_reads_master_twice_and_gates_on_the_slice(self):
+        code, calls, table = self.run_session(
+            "detection", {"master": 0.04, "slice": 0.05, "master-2": 0.041})
+        self.assertEqual(code, 2)
+        self.assertEqual(len(calls), 3 * 40)
+        self.assertEqual(calls[:6], [("master", "m"), ("slice", "s"), ("master-2", "m"),
+                                     ("master-2", "m"), ("slice", "s"), ("master", "m")])
+        self.assertIn("slice mean / master mean: `1.250` (limit 1.10)", table)
+        self.assertIn("master-2 mean / master mean: `1.025` (recorded)", table)
+        self.assertIn("Verdict: `FAIL`", table)
+
+    def run_arm(self, cell_name, rows):
         with tempfile.TemporaryDirectory() as temporary_directory:
             directory = Path(temporary_directory)
             (directory / "run-1.log").write_text(CLEAN)
-            (directory / "run-1.txt").write_text(report_text({
-                "CollisionResponse": (0.1, 0.2, 600, 1200000),
-            }))
+            (directory / "run-1.txt").write_text(report_text(rows))
             (directory / "manifest.json").write_text(json.dumps({
                 "build_type": "Release",
                 "binary_sha256": "abc123",
                 "head": "master-head",
             }))
-
             with mock.patch("collider_controls.subprocess.run") as run:
                 run.return_value = subprocess.CompletedProcess([], 0)
-                result = run_rule4_arm("master", Path("master-build"), directory, 30)
+                result = run_rule4_arm(RULE4_CELLS[cell_name], "master", Path("master-build"),
+                                       directory, 30)
+        return result, run.call_args.args[0]
 
-        self.assertEqual(result["response_ms"], 0.1)
-        self.assertEqual(result["response_min_ms"], 0.1)
+    def test_master_arm_accepts_a_profile_without_a_build_row(self):
+        result, command = self.run_arm("response", {"CollisionResponse": (0.1, 0.2, 600, 1200000)})
+        self.assertEqual(result["total_per_call_ms"], 0.1)
+        self.assertEqual(result["min_ms"], 0.1)
         self.assertIsNone(result["build_ms"])
+        self.assertIn("--response-stress", command)
+
+    def test_the_detection_arm_reads_the_detection_row_of_the_all_listening_cell(self):
+        result, command = self.run_arm("detection", {
+            "CollisionNotePlatform": (2.0, 2.5, 600, 600000),
+            "CollisionResponse": (9.0, 9.0, 600, 600000)})
+        self.assertEqual(result["min_ms"], 2.0)
+        self.assertEqual(command[command.index("--scale-mode") + 1], "events-all")
+        self.assertEqual(command[command.index("--scale-colliders") + 1], "1000")
+        self.assertEqual(command[command.index("--scale-movers") + 1], "1000")
+        self.assertNotIn("--scale-static", command)
+
 
 BUILD_LINE = (
     "SCALE_STRESS colliders=100000 movers=10000 touching=1000 resting=0 hash=0123456789abcdef "
@@ -315,8 +345,36 @@ class BuildVerdictTest(unittest.TestCase):
         recorded = {cell.name: [without_system(BUILD_LINE, "BuildColliderIndex")]}
         self.assertIn("identical apart from converted counters",
                       baseline_verdicts([cell], summaries, recorded)[0])
-        recorded = {cell.name: [recorded[cell.name][0].replace("touching=1000", "touching=999")]}
+        recorded = {cell.name: [recorded[cell.name][0].replace("resting=0", "resting=1")]}
         self.assertIn("DIFFERS", baseline_verdicts([cell], summaries, recorded)[0])
+
+    def test_keep_rule_5_lets_contacts_move_only_where_only_movers_listen(self):
+        moved = BUILD_LINE.replace("touching=1000", "touching=999").replace(
+            "CollisionNotePlatform.rows=10000", "CollisionNotePlatform.rows=22000")
+        for mode, expected in (("events-movers", "only touching= and hash= moved"),
+                               ("events-all", "DIFFERS")):
+            cell = parse_cell(f"{mode}-n100000-m10000-static-wauto")
+            summaries = {cell.name: self.summary(cell, BUILD_LOG)}
+            self.assertIn(expected, baseline_verdicts([cell], summaries, {cell.name: [moved]})[0])
+
+    def test_keep_rule_3_judges_the_detection_and_dispatch_rows(self):
+        small = parse_cell("events-movers-n100000-m10000-static-wauto")
+        big = parse_cell("events-movers-n300000-m10000-static-wauto")
+
+        def summary(cell, detection, dispatch):
+            log = BUILD_LOG.replace("colliders=100000", f"colliders={cell.colliders}")
+            self.report.write_text(report_text({
+                "CollisionNotePlatform": (detection, detection, 600, 6000000),
+                "DispatchLuaOverlap": (dispatch, dispatch, 600, 600)}))
+            return summarize_cell(cell, [classify_run(cell, log, self.report)] * 2)
+
+        verdicts = detection_rule3_verdicts(
+            [small, big], {small.name: summary(small, 1.0, 0.1), big.name: summary(big, 1.2, 0.2)})
+        self.assertEqual(len(verdicts), 2)
+        self.assertIn("CollisionNotePlatform", verdicts[0])
+        self.assertIn("1.20, passes", verdicts[0])
+        self.assertIn("DispatchLuaOverlap", verdicts[1])
+        self.assertIn("2.00, fails", verdicts[1])
 
     def test_the_burst_reading_names_the_worst_dispatch_and_the_drain(self):
         cell = parse_cell("events-movers-n100000-m10000-static-wauto")

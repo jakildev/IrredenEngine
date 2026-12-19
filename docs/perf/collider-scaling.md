@@ -52,7 +52,9 @@ translation and rest flag, in archetype order. If one of the first two
 updates takes longer than 250 ms, the line is printed then with
 `over_cap ms=<x>` and the window closes.
 
-**Counters.** Both are held on the system and reset in its `beginTick`.
+**Counters.** Both are held on the system and reset in its `beginTick`. These
+are master's scans; § "The detection on the index" defines the event scan's
+counters once it queries the index.
 
 - The event scan:
   - `rows` counts a row once per hook that touches it: each listener row walked as the near side of the scan, each listener whose event `endTick` writes, and each listener row `endTick` walks to refresh its previous translation. That is 2L plus the touching listeners.
@@ -190,12 +192,60 @@ No scan reads the index yet, so the scans' rows are still master's.
 | 5 | every cell | w0 and wauto lines identical in all four pairs. The two cells with movers match `events.md`'s recorded lines apart from the build's counters; the burst cells have no recorded line |
 | Burst | `events-movers-n*-m0-static` | Every collider declared static at once. The worst dispatch is the first, which files them all: 7.9 ms at 100,000 and 22 to 23 ms at 300,000. The settling tier drains in 14 and 38 updates, at 8,192 promotions a round; the mean is that burst spread over 600 calls |
 
+## The detection on the index
+
+`COLLISION_NOTE_PLATFORM` with every awake collider querying the collider
+index across workers. Its counters then read:
+
+- `rows`: each awake collider, each other row the index build visited when the
+  detection ran the build itself, and each listener without an awake record
+  whose event was written (a static listener touched or released).
+- `pairs`: each candidate pair swept.
+
+Counts read on `darwin-arm64-m4-max-m4-max` with
+`ir-run --counts-only … IRCollisionOverlapDemo`, Release, once per cell at w0
+and once at wauto; the two lines are identical in every cell. "Base" is the
+same cell on `3e3ce3108`, the commit this slice was built on.
+
+| Cell | `rows=` | `pairs=` | `touching=` | Base `rows=` | Base `pairs=` | Base `touching=` |
+|---|---:|---:|---:|---:|---:|---:|
+| events-movers-n10000-m100-static | 100 | 110 | 100 | 200 | 9900 | 0 |
+| events-movers-n100000-m1000-static | 1000 | 1100 | 1000 | 2000 | 999000 | 0 |
+| events-movers-n100000-m10000-static | 10000 | 12000 | 10000 | 22000 | 99990000 | 2000 |
+| events-movers-n300000-m10000-static | 10000 | 11000 | 10000 | 20000 | 99990000 | 0 |
+| events-all-n1000-m1000-dynamic | 1000 | 596 | 1000 | 3000 | 999000 | 1000 |
+| events-all-n100000-m10000-static, tick 100 | 20000 | 12000 | 20000 | over the cap | — | — |
+| events-all-n100000-m10000-static, first update | 100000 | 1000 | 2000 | 202000 | 9999900000 | 2000 |
+
+| # | Reading |
+|---|---|
+| 1 | Passes at `events-movers-n100000-m10000-static`: 10,000 rows for 10,000 movers, and 12,000 pairs against a bound of 640,000 |
+| 5, worker count | Passes: w0 and wauto print the same line in all six cells |
+| 5, only movers listen | `touching=` and `hash=` move, as the rule allows: every mover now meets the static neighbour ahead of it, which does not listen |
+| 5, every collider listens | The contacts are the base's. `touching=` is equal, and the hash over the same fields with each id taken relative to the scene's first collider is equal: `5edb0adee3d29af0` at 1,000 colliders, `7cdd6dd502cc2b79` at the first update of 100,000. The printed `hash=` differs (`7faa56a8b8e9d859` against `f25f27ddb5088f6d`) because it covers raw entity ids: registering the detection now takes the id of `C_ColliderMover`, which the base registers in its first build, so every collider's id is one higher |
+
+### The timed keep rules
+
+Keep rules 2, 3 and 4 are timings, and no reading of them is recorded here
+yet. Each needs a quiet host and two Release trees: the slice's, and master at
+`909fbfa8a`, the parent of the index build's merge.
+
+| # | Cells | Command |
+|---|---|---|
+| 2 and 3 | `events-movers-n100000-m10000-static`, `events-movers-n300000-m10000-static` | `python3 scripts/perf/collider_controls.py --build-dir <slice build-release> --subset detection-index --output <fresh-dir>` |
+| 4 | `events-all-n1000-m1000-dynamic`, wauto, three arms | `python3 scripts/perf/collider_controls.py --build-dir <slice build-release> --rule4-master-build-dir <master build-release> --rule4-cell detection --output <fresh-dir>` |
+
+Both read the `CollisionNotePlatform` and `DispatchLuaOverlap` rows. Rule 4
+runs 40 alternating rounds of master, the slice and master again: the slice's
+mean `Min(ms)` over the first master arm's is the gate, at most 1.10, and the
+second master arm over the first shows how much of it is noise.
+
 ## Reading it again
 
 Re-read a subset on a release tree, on a quiet host:
 
 ```
-python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst] [--cell <name>]... [--baseline <recorded table>]...
+python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst|response-index|detection-index] [--cell <name>]... [--baseline <recorded table>]...
 ```
 
 `--baseline` (repeatable: `table.md`, `events.md`) compares each cell's

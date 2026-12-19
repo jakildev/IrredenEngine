@@ -86,16 +86,12 @@ contact events.
   `otherEntity_` + `normal_`. Already `_lua.hpp`-bound (empty ctor
   only).
 - `COLLISION_NOTE_PLATFORM` system
-  (`system_collision_note_platform.hpp`) — O(N²) all-pairs scan over
-  every `C_WorldTransform + C_ColliderIso3DAABB + C_CollisionLayer +
-  C_ContactEvent` entity, with an iso-depth broadphase
-  (`detail::broadPhaseIsoDepthSwept`) and a swept AABB narrow phase
-  (`detail::narrowPhaseAabbSwept`).
+  (`system_collision_note_platform.hpp`) — every awake collider queries
+  the collider index, with a swept AABB narrow phase
+  (`IRMath::sweptAabbHit`). A listener is a collider with
+  `C_ContactEvent`; the system rolls its enter/stay/exit flags forward.
 - `COLLISION_EVENT_CLEAR` system
-  (`system_collision_event_clear.hpp`) — clears
-  `entered_/stayed_/exited_/touching_/otherEntity_/normal_` and
-  rolls `wasTouching_` forward. Must run early-UPDATE so the next
-  collision tick re-populates from clean slate.
+  (`system_collision_event_clear.hpp`) — deprecated, does nothing.
 
 **Lua reachability today:** every component bound; both systems bound
 via `IRSystem.SystemName` (`COLLISION_NOTE_PLATFORM` line 99,
@@ -104,7 +100,7 @@ read `entered_` / `otherEntity_` / `normal_` and dispatch from Lua
 inside a Lua-defined system body. **Missing:** the underlying
 AABB overlap test as a direct Lua query
 (useful for ad-hoc "does point P overlap this entity's collider"
-without going through the per-frame all-pairs scan).
+without going through the per-frame detection).
 
 **Caveat:** the collision system's name is a historical artifact.
 `COLLISION_NOTE_PLATFORM` was generalised to any entity with the
@@ -517,7 +513,7 @@ The bulk of the binding work.
 **Acceptance:** the test fixture's `castCursorRay` round-trips
 through an `IRPrefab::Picking::castVoxelRay` call and returns the
 same `entity / worldPos / voxelPos` triple; `pointInEntity` agrees
-with `narrowPhaseAabbSwept` (zero motion) on an N=20 entity sample.
+with `IRMath::sweptAabbOverlap` (zero motion) on an N=20 entity sample.
 `fleet-build` clean on both backends.
 
 ### Follow-up C — `IRInput.registerHoverHandler` / `deregisterHoverHandler`

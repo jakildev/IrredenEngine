@@ -52,6 +52,8 @@ enum RecordFlag : std::uint32_t {
     kSwept = 1u << 3u,
     /// Reserved for sleeping bodies; no build sets it yet.
     kSleeper = 1u << 4u,
+    /// An awake record: the collider is not declared static.
+    kAwake = 1u << 5u,
 };
 
 /// Static partitions a build re-sorts at most; the rest keep their entries
@@ -394,7 +396,7 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
                  IRComponents::C_CollisionLayer>(),
              exclude
          )) {
-        std::uint32_t flags = nodeFlags(node);
+        std::uint32_t flags = nodeFlags(node) | kAwake;
         if (nodeHas(node, velocityType) && nodeHas(node, moverType)) {
             flags |= kSwept;
         }
@@ -448,7 +450,8 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
                         (*mover.layers_)[row],
                         flags
                     ),
-                    displacement
+                    displacement,
+                    slot
                 };
             }
         }
@@ -477,7 +480,7 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
 
     index.grid_.clearMovers();
     for (const Spatial::ColliderHit &hit : index.movers_) {
-        index.grid_.insertMover(hit.record_, hit.displacement_);
+        index.grid_.insertMover(hit.record_, hit.displacement_, hit.moverIndex_);
     }
     return total;
 }
