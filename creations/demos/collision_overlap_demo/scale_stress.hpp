@@ -22,6 +22,7 @@ void spawn();
 // True for a response cell, false for an event cell: scale_stress.lua
 // composes the UPDATE pipeline for it.
 bool responseMode();
+bool sleepMode();
 
 // The scene systems that bracket the UPDATE pipeline: the first stamps the
 // update's start; the last prints the SCALE_STRESS line at UPDATE tick 100,

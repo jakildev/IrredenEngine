@@ -9,6 +9,7 @@
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
+#include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
@@ -30,7 +31,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-enum class Mode { EVENTS_ALL, EVENTS_MOVERS, RESPONSE };
+enum class Mode { EVENTS_ALL, EVENTS_MOVERS, RESPONSE, RESPONSE_SLEEP };
 
 // 400 unit colliders a 32-block chunk: a 20 x 20 lattice at 1.6 blocks.
 constexpr int kLatticeSide = 20;
@@ -57,10 +58,13 @@ constexpr double kOverCapMs = 250.0;
 
 // The mode that runs the response scene with its movers packed.
 constexpr const char *kPackedResponseName = "response-packed";
+constexpr const char *kSleepResponseName = "response-sleep";
 // Lattice positions from one packed mover to the next.
 constexpr int kPackedMoverStride = 10;
 
-const char *const kModeNames[] = {"events-all", "events-movers", "response", kPackedResponseName};
+const char *const kModeNames[] = {
+    "events-all", "events-movers", "response", kPackedResponseName, kSleepResponseName
+};
 
 int g_colliders = 0;
 int g_movers = 0;
@@ -69,6 +73,7 @@ Clock::time_point g_updateStart{};
 int g_updates = 0;
 bool g_reported = false;
 bool g_settleReported = false;
+bool g_sleepBeforeReported = false;
 IRSystem::SystemId g_startSystem = IRSystem::kNullSystemId;
 IRSystem::SystemId g_summarySystem = IRSystem::kNullSystemId;
 
@@ -78,6 +83,9 @@ Mode parseMode(const std::string &name) {
     }
     if (name == kModeNames[2] || name == kPackedResponseName) {
         return Mode::RESPONSE;
+    }
+    if (name == kSleepResponseName) {
+        return Mode::RESPONSE_SLEEP;
     }
     return Mode::EVENTS_ALL;
 }
@@ -139,6 +147,18 @@ void spawnMover(vec3 position, float direction) {
     );
 }
 
+void spawnRestingBody(vec3 position) {
+    using namespace IRComponents;
+    IREntity::createEntity(
+        C_LocalTransform{position},
+        C_Velocity3D{0.0f, 0.0f, 0.0f},
+        C_Acceleration3D{0.0f, 0.0f, 60.0f},
+        C_ColliderIso3DAABB{vec3(kHalfExtent)},
+        C_CollisionLayer{COLLISION_LAYER_PARTICLE, COLLISION_LAYER_DEFAULT, true},
+        C_CollisionResponse{0.0f, 0.0f, true, kFloorZ}
+    );
+}
+
 struct Counters {
     const char *system_;
     std::uint64_t rows_;
@@ -147,7 +167,7 @@ struct Counters {
 
 Counters readCounters() {
     using namespace IRSystem;
-    if (g_mode == Mode::RESPONSE) {
+    if (g_mode == Mode::RESPONSE || g_mode == Mode::RESPONSE_SLEEP) {
         const auto *response =
             getSystemParams<System<COLLISION_RESPONSE>>(findSystem(COLLISION_RESPONSE));
         return Counters{"CollisionResponse", response->rows_, response->pairs_};
@@ -238,6 +258,20 @@ void onUpdateEnd() {
         return;
     }
     ++g_updates;
+    if (g_mode == Mode::RESPONSE_SLEEP && !g_sleepBeforeReported) {
+        g_sleepBeforeReported = true;
+        const Counters response = readCounters();
+        const auto *build =
+            IRSystem::getSystemParams<IRSystem::System<IRSystem::BUILD_COLLIDER_INDEX>>(
+                IRSystem::findSystem(IRSystem::BUILD_COLLIDER_INDEX)
+            );
+        std::printf(
+            "SCALE_STRESS_SLEEP_BEFORE CollisionResponse.rows=%llu BuildColliderIndex.rows=%llu\n",
+            static_cast<unsigned long long>(response.rows_),
+            static_cast<unsigned long long>(build->rows_)
+        );
+        std::fflush(stdout);
+    }
     reportSettled();
     const double ms =
         std::chrono::duration<double, std::milli>(Clock::now() - g_updateStart).count();
@@ -267,8 +301,9 @@ void registerArgs() {
         "--scale-mode",
         "Scaling scene: events-all (every collider listens) | events-movers (only movers "
         "listen) | response (movers are bodies, non-movers solids) | response-packed (response "
-        "with the movers ten lattice positions apart)",
-        {kModeNames[0], kModeNames[1], kModeNames[2], kModeNames[3]},
+        "with the movers ten lattice positions apart) | response-sleep (all bodies rest on the "
+        "floor and leave the awake tier)",
+        {kModeNames[0], kModeNames[1], kModeNames[2], kModeNames[3], kModeNames[4]},
         kModeNames[0]
     );
 }
@@ -301,6 +336,11 @@ void spawn() {
     g_movers = 0;
     for (int n = 0; n < g_colliders; ++n) {
         vec3 position = latticePosition(n, chunksPerRow);
+        if (g_mode == Mode::RESPONSE_SLEEP) {
+            spawnRestingBody(position);
+            ++g_movers;
+            continue;
+        }
         if (stride > 0 && n % stride == 0 && g_movers < movers) {
             // Alternate columns drift opposite ways, so neighbouring movers
             // close on each other instead of travelling together.
@@ -326,12 +366,18 @@ void spawn() {
         case Mode::RESPONSE:
             spawnNonMover(position, COLLISION_LAYER_DEFAULT, declareStatic);
             break;
+        case Mode::RESPONSE_SLEEP:
+            break;
         }
     }
 }
 
 bool responseMode() {
-    return g_mode == Mode::RESPONSE;
+    return g_mode == Mode::RESPONSE || g_mode == Mode::RESPONSE_SLEEP;
+}
+
+bool sleepMode() {
+    return g_mode == Mode::RESPONSE_SLEEP;
 }
 
 IRSystem::SystemId startSystem() {

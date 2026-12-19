@@ -12,6 +12,7 @@
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
+#include <irreden/update/collider_index.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -142,6 +143,7 @@ inline vec3 contactNormal(int axis, int sign) {
     }
     return normal;
 }
+
 } // namespace detail
 
 // Contacts are swept over the frame: a collider with a C_Velocity3D is tested
@@ -164,11 +166,13 @@ inline vec3 contactNormal(int axis, int sign) {
 // including those the lower-id rule then drops: L(L-1) for L colliders.
 template <> struct System<COLLISION_NOTE_PLATFORM> {
     C_ContactBuffer *buffer_ = nullptr;
+    IREntity::ComponentId sleepingType_ = IREntity::kNullComponent;
     std::uint64_t rows_ = 0;
     std::uint64_t pairs_ = 0;
 
     void beginTick() {
         buffer_ = &IREntity::singleton<C_ContactBuffer>();
+        sleepingType_ = IREntity::getEntityManager().findComponentType<C_Sleeping>();
         std::erase_if(buffer_->responsePending_, [](const ContactRecord &record) {
             return !IREntity::entityExists(record.self_) ||
                    !IREntity::getComponentOptional<C_ContactEvent>(record.self_) ||
@@ -229,9 +233,14 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                 auto &otherLayers = IREntity::getComponentData<C_CollisionLayer>(otherNode);
                 auto &otherEvents = IREntity::getComponentData<C_ContactEvent>(otherNode);
                 const bool otherHasVelocity = otherNode->type_.contains(velocityType);
+                const bool otherSleeping = sleepingType_ != IREntity::kNullComponent &&
+                                           otherNode->type_.contains(sleepingType_);
 
                 for (int j = 0; j < otherNode->length_; ++j) {
-                    if (otherEntities[j] <= selfEntity) {
+                    // A sleeper never owns the lower-id half of the pair,
+                    // so its awake counterpart must process it regardless
+                    // of id ordering.
+                    if (!otherSleeping && otherEntities[j] <= selfEntity) {
                         continue;
                     }
                     const C_CollisionLayer &otherLayer = otherLayers[j];
@@ -271,6 +280,20 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                     }
                     if (!hit.hit_) {
                         continue;
+                    }
+                    if (otherSleeping) {
+                        const IRPrefab::Spatial::ColliderBox startBox{
+                            selfMin - motion,
+                            selfMax - motion
+                        };
+                        const IRPrefab::Spatial::ColliderBox targetBox{otherMin, otherMax};
+                        if (IRPrefab::ColliderIndex::detail::boxesOpenOverlap(
+                                startBox,
+                                targetBox
+                            ) ||
+                            hit.axis_ != kSweptAabbNoAxis) {
+                            IRPrefab::Collision::wake(otherEntities[j]);
+                        }
                     }
                     buffer_->records_.push_back(
                         ContactRecord{
@@ -393,7 +416,8 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             const C_WorldTransform,
             C_ColliderIso3DAABB,
             C_CollisionLayer,
-            C_ContactEvent>("CollisionNotePlatform");
+            C_ContactEvent,
+            Exclude<C_Sleeping>>("CollisionNotePlatform");
     }
 };
 

@@ -113,6 +113,18 @@ TEST_F(LuaCollisionBindingsTest, LayerTableMirrorsCppEnum) {
     );
 }
 
+TEST_F(LuaCollisionBindingsTest, SleepWakeSurfaceIsReachableAndIdempotent) {
+    const EntityId entity = makeCollider(vec3(0.0f), kPlayer, kProjectile);
+    sol::state &lua = m_lua.lua();
+    lua["sleep_entity"] = entity;
+
+    EXPECT_FALSE(lua.script("return IRCollision.isSleeping(sleep_entity)").get<bool>());
+    auto result = lua.safe_script("IRCollision.wake(sleep_entity)");
+    ASSERT_TRUE(result.valid());
+    IREntity::flushStructuralChanges();
+    EXPECT_FALSE(lua.script("return IRCollision.isSleeping(sleep_entity)").get<bool>());
+}
+
 // ---- Acceptance criteria: projectile-vs-enemy AND pickup-vs-player ---------
 
 // The headline acceptance criterion: two distinct Lua handlers, keyed by
