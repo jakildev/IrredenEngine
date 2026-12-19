@@ -63,7 +63,7 @@ separate is the whole game:
 - **`R_entity`** — the entity's own world orientation (`C_LocalTransform.rotation_`),
   a full SO(3) quaternion. This is the "freely rotated entity" of the title.
 - **`R_camera`** — the world camera's orientation, `qZ(yaw) · qX(pitch)`
-  (`engine/prefabs/irreden/render/camera.hpp`, `getRotationQuat`). For world
+  (`engine/render/include/irreden/render/camera.hpp`, `getRotationQuat`). For world
   content the supported regime is Z-yaw only; pitch/roll break the iso-depth-axis
   shortcuts (`engine/render/CLAUDE.md` §"Iso-depth-axis invariant"). Yaw splits
   into a **cardinal** snap (0/90/180/270) + a continuous **residual**.

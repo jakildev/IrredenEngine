@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADER = ROOT / "engine/prefabs/irreden/render/components/canvas_shape_geometry.hpp"
+HEADER = ROOT / "engine/render/include/irreden/render/components/canvas_shape_geometry.hpp"
 COMPILER = shutil.which("c++")
 
 ADAPTER = r"""

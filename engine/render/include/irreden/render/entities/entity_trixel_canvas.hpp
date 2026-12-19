@@ -2,8 +2,8 @@
 #define ENTITY_TRIXEL_CANVAS_H
 
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/common/components/component_name.hpp>
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_name.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 
 namespace IREntity {
 
