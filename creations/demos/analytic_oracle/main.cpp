@@ -48,7 +48,7 @@
 #include <irreden/render/camera.hpp>
 
 // COMPONENTS
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 

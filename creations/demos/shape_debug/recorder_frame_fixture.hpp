@@ -5,7 +5,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_video.hpp>
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 #include <irreden/render/canvas_draw.hpp>
 #include <irreden/render/components/component_glitch_state.hpp>
 #include <irreden/render/glitch.hpp>
