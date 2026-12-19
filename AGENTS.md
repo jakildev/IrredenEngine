@@ -22,3 +22,12 @@ using it. Claude tool names mean the equivalent available Codex tools;
 Claude permission settings are not Codex permissions. Attribute work to
 the actual runtime/model, never copy a Claude co-author or generated-by
 trailer into Codex-authored work.
+
+## Interactive Codex sessions
+
+When a task changes repository files, finish by running
+[commit-and-push](.claude/skills/commit-and-push/SKILL.md) automatically.
+Publish only the session’s scoped changes. Update the existing PR for the
+same work or open a new one, then return its link. A separate publication
+request is unnecessary. Honor local-only and read-only requests, and leave
+merging to the owner.
