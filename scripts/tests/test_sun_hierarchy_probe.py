@@ -315,10 +315,9 @@ class HierarchyProbeTest(unittest.TestCase):
         )
         production = production.replace("IRMath::min", "std::min")
         schedule = extract_block(probe.LAUNCHER, "for(uint32_t stage=11;")
-        shader = (probe.ROOT / "engine/render/src/shaders/metal/"
-                  "c_per_axis_overflow_sort.metal").read_text()
-        self.assertRegex(shader, r"kSortThreads = 256u;")
-        self.assertRegex(shader, r"kSortBlockBits = 10u;")
+        shader = probe.generated_sorter_source()
+        self.assertRegex(shader, r"gl_WorkGroupSize .* uint3\(256u, 1u, 1u\)")
+        self.assertIn("uint span = 1024u;", shader)
         self.assertIn("const uint32_t sortSpan=MAX(1024,cfg[1]*8);", probe.LAUNCHER)
         self.assertIn("sortSpan/(mode==0?256:1024)", probe.LAUNCHER)
         self.assertIn("threadsPerThreadgroup:MTLSizeMake(256,1,1)", probe.LAUNCHER)

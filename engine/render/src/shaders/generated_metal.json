@@ -1,6 +1,102 @@
 {
   "programs": [
     {
+      "name": "c_clear_light_volume",
+      "stages": [
+        {"glsl": "c_clear_light_volume.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_fog_overflow_faces",
+      "stages": [
+        {"glsl": "c_fog_overflow_faces.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_per_axis_cell_finalize",
+      "stages": [
+        {"glsl": "c_per_axis_cell_finalize.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_per_axis_overflow_sort",
+      "stages": [
+        {"glsl": "c_per_axis_overflow_sort.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_propagate_light_volume",
+      "stages": [
+        {"glsl": "c_propagate_light_volume.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_resolve_per_axis_screen_depth",
+      "stages": [
+        {"glsl": "c_resolve_per_axis_screen_depth.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_revoxelize_detached",
+      "stages": [
+        {"glsl": "c_revoxelize_detached.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_seed_light_volume",
+      "stages": [
+        {"glsl": "c_seed_light_volume.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_text_to_trixel",
+      "stages": [
+        {"glsl": "c_text_to_trixel.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_trixel_glitch",
+      "stages": [
+        {"glsl": "c_trixel_glitch.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_trixel_glitch_per_axis",
+      "stages": [
+        {"glsl": "c_trixel_glitch_per_axis.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_trixel_glitch_per_axis_mark",
+      "stages": [
+        {"glsl": "c_trixel_glitch_per_axis_mark.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_trixel_glitch_per_axis_writeback",
+      "stages": [
+        {"glsl": "c_trixel_glitch_per_axis_writeback.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_update_voxel_positions",
+      "stages": [
+        {"glsl": "c_update_voxel_positions.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_voxel_visibility_compact",
+      "stages": [
+        {"glsl": "c_voxel_visibility_compact.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_voxel_winner_count",
+      "stages": [
+        {"glsl": "c_voxel_winner_count.glsl", "args": []}
+      ]
+    },
+    {
       "name": "c_per_axis_cell_compact",
       "stages": [
         {"glsl": "c_per_axis_cell_compact.glsl", "args": []}

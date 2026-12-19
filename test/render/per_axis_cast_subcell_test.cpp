@@ -450,9 +450,7 @@ TEST(PerAxisCastSubCell, EncodeDecodeRoundTripsEveryFracField) {
 // ---------------------------------------------------------------------------
 
 TEST(PerAxisCastSubCell, BothBackendsRouteTheCastThroughTheSharedFracDecode) {
-    for (const char *twin :
-         {"c_resolve_per_axis_screen_depth.glsl",
-          "metal/c_resolve_per_axis_screen_depth.metal"}) {
+    for (const char *twin : {"c_resolve_per_axis_screen_depth.glsl"}) {
         const std::string source = IRTest::readRenderShader(twin);
         EXPECT_NE(source.find("perAxisSubCellFrac("), std::string::npos)
             << twin

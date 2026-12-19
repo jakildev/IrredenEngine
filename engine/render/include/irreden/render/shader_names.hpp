@@ -28,7 +28,7 @@ const char *const kFileFragPostEffectsBloomDownsample =
     "shaders/f_post_effects_bloom_downsample.glsl";
 const char *const kFileFragPostEffectsBloomUpsample = "shaders/f_post_effects_bloom_upsample.glsl";
 // Canvas-space subject glitch over the main canvas planes (Metal mirror in
-// metal/c_trixel_glitch.metal; shared ABI in ir_glitch_common.{glsl,metal}).
+// generated Metal trixel-glitch kernel; shared ABI in ir_glitch_common.{glsl,metal}).
 const char *const kFileCompTrixelGlitch = "shaders/c_trixel_glitch.glsl";
 const char *const kFileCompTrixelGlitchPerAxis = "shaders/c_trixel_glitch_per_axis.glsl";
 const char *const kFileCompTrixelGlitchPerAxisMark = "shaders/c_trixel_glitch_per_axis_mark.glsl";
@@ -146,7 +146,7 @@ const char *const kFileCompPerAxisOccluderReduce = "shaders/c_per_axis_occluder_
 // their depth contest by record value instead of run-variant append order.
 // Dispatched only for pools whose storeTiesPossible_ flag is set — the same
 // gate the cardinal winner election takes, CPU-side on both backends.
-// Metal mirror in metal/c_per_axis_overflow_sort.metal (registered in
+// Generated Metal counterpart registered in
 // threadgroupSizeForFunctionName; NOT an image-atomic scratch consumer).
 const char *const kFileCompPerAxisOverflowSort = "shaders/c_per_axis_overflow_sort.glsl";
 const char *const kFileCompVoxelToTrixelStage2 = "shaders/c_voxel_to_trixel_stage_2.glsl";

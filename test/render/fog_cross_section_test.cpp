@@ -123,8 +123,6 @@ const std::string kMetalFogPassPath =
     std::string(IR_TEST_RENDER_SHADER_DIR) + "/metal/c_fog_to_trixel_body.metal";
 const std::string kGlslFogOverflowPath =
     std::string(IR_TEST_RENDER_SHADER_DIR) + "/c_fog_overflow_faces.glsl";
-const std::string kMetalFogOverflowPath =
-    std::string(IR_TEST_RENDER_SHADER_DIR) + "/metal/c_fog_overflow_faces.metal";
 const std::string kGlslFogShadowCasterPath =
     std::string(IR_TEST_RENDER_SHADER_DIR) + "/ir_fog_shadow_caster.glsl";
 const std::string kMetalFogShadowCasterPath =
@@ -592,8 +590,7 @@ TEST(FogCrossSectionShaderParity, IntegerFogWindowReadsAreIdenticalAcrossBackend
           kMetalCompactPathCopy,
           kMetalStage1BodyPath,
           kMetalStage2BodyPath,
-          kMetalFogPassPath,
-          kMetalFogOverflowPath}) {
+          kMetalFogPassPath}) {
         const std::string source = IRTest::readShaderFile(path);
         EXPECT_EQ(source.find("texture2d<float, access::read> canvasFogOfWar"), std::string::npos)
             << path << " still takes a float fog texture";
@@ -702,9 +699,6 @@ TEST(FogCrossSectionShaderParity, FullyRevealedSamplesSkipTheColourWrite) {
         {kGlslFogOverflowPath,
          "unpackColor(colorPacked)",
          "if (fogClassByte != kFogOverflowFieldByte)"},
-        {kMetalFogOverflowPath,
-         "unpackColor(colorPacked)",
-         "if (fogClassByte != kFogOverflowFieldByte)"},
     };
     for (const auto &[path, colourRead, bodyBranch] : kernels) {
         const std::string kernel = IRTest::readShaderFile(path);
@@ -758,22 +752,13 @@ TEST(FogCrossSectionShaderParity, OverflowFogClassEncodingIsIdenticalAcrossBacke
       << glslAppendMath;
 
     const std::string glslOverflow = IRTest::readShaderFile(kGlslFogOverflowPath);
-    const std::string metalOverflow = IRTest::readShaderFile(kMetalFogOverflowPath);
     const std::string glslDecode = extractSpan(
         glslOverflow,
         "const uint fogClassByte",
         "const uint fogClassByte",
         "\n        return;\n    }\n"
     );
-    const std::string metalDecode = extractSpan(
-        metalOverflow,
-        "const uint fogClassByte",
-        "const uint fogClassByte",
-        "\n        return;\n    }\n"
-    );
     ASSERT_FALSE(glslDecode.empty()) << "overflow fog class decode not found in GLSL";
-    ASSERT_FALSE(metalDecode.empty()) << "overflow fog class decode not found in MSL";
-    EXPECT_EQ(normalizeKernelMath(glslDecode), normalizeKernelMath(metalDecode));
     EXPECT_NE(glslDecode.find("fogClassByte != kFogOverflowFieldByte"), std::string::npos)
         << "overflow fog route must read every non-FIELD class byte as a BODY: " << glslDecode;
     EXPECT_NE(glslDecode.find("fogOverflowBodyState(fogClassByte)"), std::string::npos)
@@ -1000,7 +985,6 @@ TEST(FogCrossSectionShaderParity, ColumnTopTermIsIdenticalAcrossBackends) {
         {kGlslFogPassPath, passColumnPoint},
         {kMetalFogPassPath, passColumnPoint},
         {kGlslFogOverflowPath, overflowColumnPoint},
-        {kMetalFogOverflowPath, overflowColumnPoint},
     };
     for (const auto &[path, columnPointCall] : routes) {
         SCOPED_TRACE(path);
@@ -1174,13 +1158,11 @@ TEST(FogCrossSectionShaderParity, CeilingRetentionAndOverflowKeysAgree) {
     }
     for (const char *path :
          {"/c_per_axis_overflow_sort.glsl",
-          "/metal/c_per_axis_overflow_sort.metal",
           "/v_peraxis_scatter.glsl",
           "/metal/peraxis_scatter.metal",
           "/c_light_overflow_faces.glsl",
           "/metal/c_light_overflow_faces.metal",
-          "/c_fog_overflow_faces.glsl",
-          "/metal/c_fog_overflow_faces.metal"}) {
+          "/c_fog_overflow_faces.glsl"}) {
         const auto source = IRTest::readShaderFile(std::string(IR_TEST_RENDER_SHADER_DIR) + path);
         EXPECT_NE(source.find("overflowEntryCell("), std::string::npos) << path;
     }
@@ -1218,10 +1200,15 @@ TEST(FogCrossSectionShaderParity, CeilingSelectionBindingsAndCapSitesArePresentO
               "fogCeilingRetained(neighbour",
               "fogSelectionCell(neighbour.xy"})
             EXPECT_NE(select.find(term), std::string::npos) << term << extension;
-        for (const char *stem : {"c_fog_to_trixel_body", "c_fog_overflow_faces"}) {
+        for (const char *stem : {"c_fog_to_trixel_body"}) {
             const auto paint = read(stem);
             EXPECT_NE(paint.find("fogCeilingCutFace("), std::string::npos) << stem;
             EXPECT_LT(paint.find("fogCeilingCutFace("), paint.find("reveal.state >= 1.0")) << stem;
+        }
+        if (extension == std::string(".glsl")) {
+            const auto paint = read("c_fog_overflow_faces");
+            EXPECT_NE(paint.find("fogCeilingCutFace("), std::string::npos);
+            EXPECT_LT(paint.find("fogCeilingCutFace("), paint.find("reveal.state >= 1.0"));
         }
         const auto common = read("ir_fog_common");
         EXPECT_NE(

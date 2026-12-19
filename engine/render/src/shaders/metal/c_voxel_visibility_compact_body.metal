@@ -3,7 +3,7 @@
 // wrappers define IR_FOG_CEILING_PASS and IR_COMPACT_KERNEL_NAME, then include
 // this body after ir_iso_common.metal / ir_constants.metal /
 // ir_voxel_dispatch.metal:
-//   c_voxel_visibility_compact.metal          IR_FOG_CEILING_PASS 0
+//   generated c_voxel_visibility_compact      IR_FOG_CEILING_PASS 0
 //   c_voxel_visibility_compact_ceiling.metal  IR_FOG_CEILING_PASS 1
 // The ceiling kernel is dispatched only for a canvas whose bound fog window
 // has a ceiling-enabled source live; the 0 kernel carries no ceiling code.

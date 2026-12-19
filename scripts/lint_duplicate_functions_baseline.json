@@ -85,14 +85,6 @@
     "kind": "exact",
     "count": 2,
     "members": [
-      "engine/render/src/shaders/metal/c_trixel_glitch_per_axis.metal:trixelGlitchSubjectSlot",
-      "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal:trixelGlitchSubjectSlot"
-    ]
-  },
-  {
-    "kind": "exact",
-    "count": 2,
-    "members": [
       "test/asset/voxel_set_dense_test.cpp:expectVoxelEq",
       "test/asset/voxel_set_rle_test.cpp:expectVoxelEq"
     ]

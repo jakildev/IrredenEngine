@@ -10,6 +10,7 @@ import json
 import math
 import os
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -318,6 +319,26 @@ int main(int argc,char** argv){@autoreleasepool{
 """
 
 
+def generated_sorter_path():
+    build = Path(os.environ.get("IRREDEN_BUILD_DIR", ROOT / "build"))
+    return build / "test/render_shaders/metal/generated/c_per_axis_overflow_sort.metal"
+
+
+def generated_sorter_source():
+    source = generated_sorter_path().read_text()
+    declaration = re.compile(r"struct FrameDataVoxelToTrixel\s*\{.*?\n\};", re.DOTALL)
+    replacement = ("struct HierarchySortConfig\n{\n"
+                   "    float4 overflowSortStep;\n"
+                   "    float4 overflowScratchLayout;\n};")
+    source, count = declaration.subn(replacement, source)
+    if count != 1:
+        raise ValueError("generated sorter frame declaration no longer matches")
+    source = source.replace("FrameDataVoxelToTrixel", "HierarchySortConfig")
+    if source.count("overflowScratchLayout") < 2 or source.count("overflowSortStep") < 2:
+        raise ValueError("generated sorter frame fields no longer match")
+    return source
+
+
 def shader_source(spatial=False, diagnostic=True):
     sys.path.insert(0, str(ROOT / "scripts/tests"))
     from test_render_source_face_index import load_shader
@@ -325,13 +346,7 @@ def shader_source(spatial=False, diagnostic=True):
     folder = ROOT / "engine/render/src/shaders/metal"
     sorter = ""
     if spatial:
-        sorter = load_shader(folder, "c_per_axis_overflow_sort", "metal", dialect=True)
-        parameter = "constant FrameDataVoxelToTrixel &frameData"
-        if sorter.count(parameter) != 1:
-            raise ValueError("shared sorter frame adapter no longer matches")
-        sorter = ("struct HierarchySortConfig { float4 overflowSortStep; "
-                  "float4 overflowScratchLayout; };\n"
-                  + sorter.replace(parameter, "constant HierarchySortConfig &frameData"))
+        sorter = generated_sorter_source()
     return (f"#define IR_HIERARCHY_DIAGNOSTIC {int(diagnostic)}\n"
             + "#define IR_SUN_QUERY_STATS 0\n#include <metal_stdlib>\nusing namespace metal;\n"
             + "\n".join(load_shader(folder, name, "metal", dialect=True) for name in (
