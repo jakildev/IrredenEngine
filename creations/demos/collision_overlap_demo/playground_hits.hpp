@@ -9,6 +9,7 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
@@ -16,7 +17,6 @@
 #include <irreden/update/systems/system_build_collider_index.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_collision_response.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
 
 #include <algorithm>
@@ -151,7 +151,19 @@ inline Simulation createSimulation(std::size_t bodies) {
     simulation.systems_ = {
         IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
         IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
-        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+    };
+    simulation.systems_.splice(
+        simulation.systems_.end(),
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::UPDATE_VOXEL_SET_CHILDREN,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+             }}
+        )
+    );
+    const std::list<IRSystem::SystemId> collision = {
         IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
         IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
         IRSystem::createSystem<C_ContactBuffer>(
@@ -189,6 +201,7 @@ inline Simulation createSimulation(std::size_t bodies) {
             }
         ),
     };
+    simulation.systems_.insert(simulation.systems_.end(), collision.begin(), collision.end());
     IRSystem::setSystemParams(simulation.systems_.back(), std::move(owner));
     return simulation;
 }
