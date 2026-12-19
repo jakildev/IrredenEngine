@@ -1018,7 +1018,7 @@ void bindEngineOptions(sol::state &lua, sol::table launcher) {
     sol::table options = lua.create_table();
     int index = 1;
     IRArgs::Parser{}.forEachOption([&](const IRArgs::Parser::OptionView &opt) {
-        if (opt.name_ == "--help") {
+        if (opt.scope_ == IRArgs::Scope::BUILTIN) {
             return;
         }
         sol::table row = lua.create_table();

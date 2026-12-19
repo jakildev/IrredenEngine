@@ -2,6 +2,7 @@
 #define IR_CATALOG_CATALOG_H
 
 #include <irreden/asset/creation_manifest.hpp>
+#include <irreden/catalog/launch_descriptor.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -30,6 +31,9 @@ struct TargetState {
     /// under the build directory, for a target whose manifest sets `package`;
     /// empty when there is none. It may predate the last Package run.
     std::string packagePath_;
+    /// `<exe dir>/<name>.irargs.json`, classified against the executable;
+    /// MISSING for an unbuilt target.
+    LaunchDescriptorRead launchDescriptor_;
 };
 
 struct Creation {

@@ -32,6 +32,7 @@ add_executable(IrredenEngineTest
   catalog/catalog_assets_test.cpp
   catalog/catalog_inventory_test.cpp
   catalog/catalog_scan_test.cpp
+  catalog/launch_descriptor_test.cpp
   command/action_registry_test.cpp
   command/default_binding_manifest_test.cpp
   command/keymap_store_test.cpp

@@ -11,6 +11,7 @@ irreden_bundle_assets(
         scripts/fog_binding_selftest.lua
         scripts/fog_los_bench.lua
 )
+irreden_args_descriptor(IRFogDemo)
 
 add_custom_target(IRFogDemoRun
     COMMAND $<TARGET_FILE:IRFogDemo>

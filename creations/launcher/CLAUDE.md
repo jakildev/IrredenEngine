@@ -9,6 +9,7 @@ Humans start it with `ir-launcher` ([`docs/agents/BUILD.md`](../../docs/agents/B
 
 ```bash
 luajit creations/launcher/test/catalog_scroll.lua
+luajit creations/launcher/test/launch_descriptor.lua
 fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
 python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> \

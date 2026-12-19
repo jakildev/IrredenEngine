@@ -1,4 +1,5 @@
 add_library(IrredenEngineCatalog STATIC
+    src/launch_descriptor.cpp
     src/catalog.cpp
     src/asset_index.cpp
     src/project_inventory.cpp

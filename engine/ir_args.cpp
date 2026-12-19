@@ -133,6 +133,80 @@ bool splitInlineValue(const char *token, std::string &name, std::string &value) 
     return false;
 }
 
+const char *typeName(Type type) {
+    switch (type) {
+    case Type::FLAG:
+        return "flag";
+    case Type::INT:
+        return "int";
+    case Type::FLOAT:
+        return "float";
+    case Type::STRING:
+        return "string";
+    case Type::OPTIONAL_INT:
+        return "optional_int";
+    case Type::FLOAT_LIST:
+        return "float_list";
+    case Type::ENUM:
+        return "enum";
+    }
+    return "";
+}
+
+const char *scopeName(Scope scope) {
+    switch (scope) {
+    case Scope::BUILTIN:
+        return "builtin";
+    case Scope::ENGINE:
+        return "engine";
+    case Scope::TARGET:
+        return "target";
+    }
+    return "";
+}
+
+// JSON string literal. Bytes >= 0x80 pass through, so UTF-8 help text stays
+// readable; every other control byte takes a \u00XX escape.
+void appendJsonString(std::string &out, const std::string &text) {
+    out += '"';
+    for (const char c : text) {
+        switch (c) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20) {
+                char escape[8];
+                std::snprintf(escape, sizeof(escape), "\\u%04x", static_cast<unsigned>(c));
+                out += escape;
+            } else {
+                out += c;
+            }
+        }
+    }
+    out += '"';
+}
+
+// Shortest text that parses back to the same float; std::to_chars never
+// consults the locale.
+void appendJsonFloat(std::string &out, float value) {
+    char buffer[32];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    out.append(buffer, result.ptr);
+}
+
 } // namespace
 
 bool isIntegerToken(const std::string &token) {
@@ -147,13 +221,18 @@ bool isFloatToken(const std::string &token) {
 
 Parser::Parser(const char *programDescription, Common common)
     : m_description(programDescription != nullptr ? programDescription : "") {
-    // Built-in help — owned by the parser, free for every target.
+    // Built-ins — owned by the parser, free for every target.
     flag("--help", "Show this help and exit", "-h");
+    flag("--describe-args", "Print this program's options as a JSON launch descriptor and exit");
+    for (Entry &e : m_entries) {
+        e.scope_ = Scope::BUILTIN;
+    }
     if (common == Common::NONE) {
-        // Standalone tool: only --help. Caller declares its own flags /
+        // Standalone tool: only the built-ins. Caller declares its own flags /
         // positionals; the engine-common args would be misleading noise.
         return;
     }
+    const std::size_t firstEngineEntry = m_entries.size();
     // Engine-common args: every engine target that constructs a Parser inherits
     // these (and --help) without re-declaring. The canonical spellings are
     // preserved so existing command lines keep working.
@@ -219,6 +298,9 @@ Parser::Parser(const char *programDescription, Common common)
         "Base voxel-render subdivision count, overriding config `voxel_render_subdivisions`",
         kBaseSubdivisionsUnset
     );
+    for (std::size_t i = firstEngineEntry; i < m_entries.size(); ++i) {
+        m_entries[i].scope_ = Scope::ENGINE;
+    }
 }
 
 Parser::Entry &Parser::add(const char *name, const char *help, Type type, const char *shortAlias) {
@@ -261,13 +343,16 @@ Parser &
 Parser::integer(const char *name, const char *help, int defaultValue, const char *shortAlias) {
     Entry &e = add(name, help, Type::INT, shortAlias);
     e.intValue_ = defaultValue;
+    e.intDefault_ = defaultValue;
     return *this;
 }
 
 Parser &
 Parser::number(const char *name, const char *help, float defaultValue, const char *shortAlias) {
     Entry &e = add(name, help, Type::FLOAT, shortAlias);
+    IR_ASSERT(std::isfinite(defaultValue), "IRArgs: number() default must be finite");
     e.floatValue_ = defaultValue;
+    e.floatDefault_ = defaultValue;
     return *this;
 }
 
@@ -276,6 +361,7 @@ Parser &Parser::string(
 ) {
     Entry &e = add(name, help, Type::STRING, shortAlias);
     e.stringValue_ = defaultValue != nullptr ? defaultValue : "";
+    e.stringDefault_ = e.stringValue_;
     return *this;
 }
 
@@ -324,6 +410,7 @@ Parser &Parser::enumValue(
         e.enumValues_.push_back(a != nullptr ? a : "");
     }
     e.stringValue_ = defaultValue != nullptr ? defaultValue : "";
+    e.stringDefault_ = e.stringValue_;
     IR_ASSERT(
         std::find(e.enumValues_.begin(), e.enumValues_.end(), e.stringValue_) !=
             e.enumValues_.end(),
@@ -387,14 +474,27 @@ void Parser::parse(int argc, char **argv) {
     // any heavy init — so resolve it up front, before mutating any entry. This
     // also keeps usage() reporting the registered defaults rather than values
     // parsed from tokens that happened to precede --help on the line.
-    for (int i = 1; i < argc; ++i) {
-        std::string name;
-        std::string value;
-        splitInlineValue(argv[i], name, value);
-        const Entry *e = find(name);
-        if (e != nullptr && e->name_ == "--help") {
-            exitWithUsage(0);
+    // --describe-args gets its own complete pass after it: folding both into
+    // one first-match loop would let `--describe-args --help` skip the help.
+    const auto anyTokenNames = [&](const char *builtin) {
+        for (int i = 1; i < argc; ++i) {
+            std::string name;
+            std::string value;
+            splitInlineValue(argv[i], name, value);
+            const Entry *e = find(name);
+            if (e != nullptr && e->name_ == builtin) {
+                return true;
+            }
         }
+        return false;
+    };
+    if (anyTokenNames("--help")) {
+        exitWithUsage(0);
+    }
+    if (anyTokenNames("--describe-args")) {
+        const std::string text = describe() + "\n";
+        std::fputs(text.c_str(), stdout);
+        std::exit(0);
     }
 
     m_positionalValues.clear();
@@ -731,6 +831,88 @@ std::string Parser::subdivisionMode() const {
 int Parser::baseSubdivisions() const {
     return wasProvided("--base-subdivisions") ? getInt("--base-subdivisions")
                                               : kBaseSubdivisionsUnset;
+}
+
+std::string Parser::describe() const {
+    std::string out = R"({"format":"irargs","version":1,"description":)";
+    appendJsonString(out, m_description);
+    out += R"(,"options":[)";
+    for (std::size_t i = 0; i < m_entries.size(); ++i) {
+        const Entry &e = m_entries[i];
+        out += i == 0 ? "{" : ",{";
+        out += R"("name":)";
+        appendJsonString(out, e.name_);
+        out += R"(,"alias":)";
+        if (e.shortAlias_.empty()) {
+            out += "null";
+        } else {
+            appendJsonString(out, e.shortAlias_);
+        }
+        out += R"(,"type":")";
+        out += typeName(e.type_);
+        out += R"(","scope":")";
+        out += scopeName(e.scope_);
+        out += R"(","help":)";
+        appendJsonString(out, e.help_);
+        switch (e.type_) {
+        case Type::FLAG:
+            out += R"(,"default":false)";
+            break;
+        case Type::INT:
+            out += R"(,"default":)" + std::to_string(e.intDefault_);
+            break;
+        case Type::FLOAT:
+            out += R"(,"default":)";
+            appendJsonFloat(out, e.floatDefault_);
+            break;
+        case Type::STRING:
+            out += R"(,"default":)";
+            appendJsonString(out, e.stringDefault_);
+            break;
+        case Type::OPTIONAL_INT:
+            out += R"(,"bareDefault":)" + std::to_string(e.optionalIntDefault_);
+            break;
+        case Type::FLOAT_LIST:
+            out += R"(,"count":)" + std::to_string(e.listCount_);
+            out += R"(,"default":[)";
+            for (int k = 0; k < e.listCount_; ++k) {
+                out += k == 0 ? "0" : ",0";
+            }
+            out += "]";
+            break;
+        case Type::ENUM:
+            out += R"(,"default":)";
+            appendJsonString(out, e.stringDefault_);
+            out += R"(,"choices":[)";
+            for (std::size_t k = 0; k < e.enumValues_.size(); ++k) {
+                if (k != 0) {
+                    out += ",";
+                }
+                appendJsonString(out, e.enumValues_[k]);
+            }
+            out += "]";
+            break;
+        }
+        if (e.shadowed_) {
+            out += R"(,"shadows":true)";
+        }
+        out += "}";
+    }
+    out += R"(],"positionals":[)";
+    for (std::size_t i = 0; i < m_positionals.size(); ++i) {
+        const Positional &p = m_positionals[i];
+        out += i == 0 ? "{" : ",{";
+        out += R"("name":)";
+        appendJsonString(out, p.name_);
+        out += R"(,"help":)";
+        appendJsonString(out, p.help_);
+        out += R"(,"variadic":)";
+        out += p.variadic_ ? "true" : "false";
+        out += R"(,"minCount":)" + std::to_string(p.minCount_);
+        out += "}";
+    }
+    out += "]}";
+    return out;
 }
 
 std::string Parser::usage() const {

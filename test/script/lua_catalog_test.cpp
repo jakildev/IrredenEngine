@@ -4,6 +4,7 @@
 
 #include "../common/multi_root_fixture.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -157,6 +158,68 @@ TEST(LuaCatalogTest, MirrorsPackageFlagAndArchivePath) {
         assert(creation.manifest.targets[2].package == false)
         assert(creation.targets[1].packagePath == "build/IRPack-linux-x86_64.zip")
         assert(creation.targets[2].packagePath == "")
+    )lua");
+    EXPECT_TRUE(result.valid()) << sol::error(result).what();
+
+    std::filesystem::remove_all(base, error);
+}
+
+TEST(LuaCatalogTest, MirrorsLaunchDescriptorStatusAndOptions) {
+    const auto base = std::filesystem::temp_directory_path() /
+                      ("ir_lua_catalog_descriptor_test_" + std::to_string(std::random_device{}()));
+    std::error_code error;
+    std::filesystem::create_directories(base / "creations/demos/described", error);
+    ASSERT_FALSE(error);
+    std::filesystem::create_directories(base / "build", error);
+    ASSERT_FALSE(error);
+    std::ofstream(base / "creations/demos/described/creation.json") << R"json({
+  "version": 1,
+  "name": "Described",
+  "targets": [{"name": "IRDescribed"}, {"name": "IRUnbuilt"}]
+})json";
+    const auto executable = base / "build/IRDescribed.exe";
+    std::ofstream(executable) << "exe";
+    std::filesystem::permissions(
+        executable,
+        std::filesystem::perms::owner_exec,
+        std::filesystem::perm_options::add,
+        error
+    );
+    ASSERT_FALSE(error);
+    const auto descriptor = base / "build/IRDescribed.irargs.json";
+    std::ofstream(descriptor) << R"json({"format":"irargs","version":1,"description":"",
+"options":[
+{"name":"--help","alias":"-h","type":"flag","scope":"builtin","help":"Help","default":false},
+{"name":"--zoom","alias":null,"type":"float","scope":"target","help":"Zoom","default":1.5},
+{"name":"--auto-screenshot","alias":null,"type":"optional_int","scope":"engine","help":"Shot","bareDefault":10},
+{"name":"--sweep","alias":null,"type":"float_list","scope":"target","help":"Sweep","count":2,"default":[0,0]},
+{"name":"--window-mode","alias":null,"type":"enum","scope":"engine","help":"Mode","default":"normal","choices":["normal","hidden"]},
+{"name":"--auto-profile","alias":null,"type":"flag","scope":"target","help":"Profile","default":false,"shadows":true}
+],"positionals":[]})json";
+    std::filesystem::last_write_time(
+        descriptor,
+        std::filesystem::last_write_time(executable) + std::chrono::seconds(5)
+    );
+
+    IRScript::LuaScript script;
+    script.bindLuaCatalog(base);
+    const auto result = script.lua().safe_script(R"lua(
+        local targets = IRCatalog.scan{}.creations[1].targets
+        local described = targets[1].launchOptions
+        assert(described.status == "fresh")
+        local options = described.options
+        assert(#options == 6)
+        assert(options[1].name == "--help" and options[1].alias == "-h")
+        assert(options[1].scope == "builtin" and options[1].type == "flag")
+        assert(options[1].default == false)
+        assert(options[2].alias == nil and options[2].default == 1.5)
+        assert(options[3].type == "optional_int" and options[3].bareDefault == 10)
+        assert(options[3].default == nil)
+        assert(options[4].count == 2 and #options[4].default == 2)
+        assert(options[5].default == "normal" and options[5].choices[2] == "hidden")
+        assert(options[6].shadows == true and options[5].shadows == nil)
+        assert(targets[2].launchOptions.status == "missing")
+        assert(targets[2].launchOptions.options == nil)
     )lua");
     EXPECT_TRUE(result.valid()) << sol::error(result).what();
 

@@ -1,14 +1,23 @@
 #include <gtest/gtest.h>
+#include <irreden/asset/json_reader.hpp>
 #include <irreden/ir_args.hpp>
 #include <irreden/ir_engine.hpp>
 #include <irreden/render/ir_render_types.hpp>
 
 #include "env_var.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cstdio>
 #include <span>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -91,7 +100,7 @@ TEST(IRArgsOptionViewTest, StandaloneToolDoesNotAdvertiseEngineOptions) {
     Parser parser(nullptr, Common::NONE);
     std::vector<std::string> names;
     parser.forEachOption([&](const Parser::OptionView &option) { names.push_back(option.name_); });
-    EXPECT_EQ(names, (std::vector<std::string>{"--help"}));
+    EXPECT_EQ(names, (std::vector<std::string>{"--help", "--describe-args"}));
 }
 
 // ─────────────────────────────────────────────
@@ -1011,3 +1020,339 @@ TEST(IRArgsExitAfterFramesDeathTest, StandaloneParserRejectsTheFlag) {
     EXPECT_EQ(p.usage().find("--exit-after-frames"), std::string::npos);
     expectStandaloneParserRejects("--exit-after-frames", "5");
 }
+
+// ─────────────────────────────────────────────
+// describe() / --describe-args
+// ─────────────────────────────────────────────
+
+namespace {
+
+IRAsset::JsonValue parseDescriptor(const Parser &parser) {
+    auto parsed = IRAsset::parseJson(parser.describe());
+    EXPECT_TRUE(parsed.has_value()) << parser.describe();
+    return parsed ? *parsed : IRAsset::JsonValue{};
+}
+
+const IRAsset::JsonArray &descriptorOptions(const IRAsset::JsonValue &descriptor) {
+    static const IRAsset::JsonArray empty;
+    const auto *options = descriptor.find("options");
+    return options != nullptr && options->asArray() != nullptr ? *options->asArray() : empty;
+}
+
+const IRAsset::JsonValue *descriptorOption(const IRAsset::JsonValue &descriptor, const char *name) {
+    for (const auto &option : descriptorOptions(descriptor)) {
+        const auto *optionName = option.find("name");
+        if (optionName != nullptr && optionName->asString() != nullptr &&
+            *optionName->asString() == name) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+std::string stringField(const IRAsset::JsonValue *object, const char *key) {
+    if (object == nullptr) {
+        return "<no object>";
+    }
+    const auto *value = object->find(key);
+    return value != nullptr && value->asString() != nullptr ? *value->asString() : "<missing>";
+}
+
+std::vector<std::string> optionNames(const IRAsset::JsonValue &descriptor) {
+    std::vector<std::string> names;
+    for (const auto &option : descriptorOptions(descriptor)) {
+        names.push_back(stringField(&option, "name"));
+    }
+    return names;
+}
+
+// One registration of every type, with non-zero defaults where a type has one.
+void registerEveryType(Parser &parser) {
+    parser.flag("--fast", "Skip the intro");
+    parser.integer("--grid", "Grid edge", 7, "-g");
+    parser.number("--zoom", "Zoom factor", 1.25f);
+    parser.string("--label", "Window label", "main");
+    parser.optionalInt("--warmup", "Warmup frames", 12);
+    parser.numbers("--sweep", "Sweep from, to, steps", 3);
+    parser.enumValue("--theme", "Colour theme", {"dark", "light", "auto"}, "light");
+}
+
+TEST(IRArgsDescribeTest, TopLevelCarriesFormatVersionAndDescriptionButNoProgram) {
+    Parser p("fog — what it does.");
+    const auto descriptor = parseDescriptor(p);
+    ASSERT_TRUE(descriptor.isObject());
+    EXPECT_EQ(stringField(&descriptor, "format"), "irargs");
+    ASSERT_NE(descriptor.find("version"), nullptr);
+    EXPECT_EQ(descriptor.find("version")->asInt(), 1);
+    EXPECT_EQ(stringField(&descriptor, "description"), "fog — what it does.");
+    EXPECT_EQ(descriptor.find("program"), nullptr);
+    ASSERT_NE(descriptor.find("positionals"), nullptr);
+    EXPECT_TRUE(descriptor.find("positionals")->isArray());
+    const auto unnamed = parseDescriptor(Parser{});
+    EXPECT_EQ(stringField(&unnamed, "description"), "");
+}
+
+TEST(IRArgsDescribeTest, EveryTypeCarriesItsTypedRegistrationDefault) {
+    Parser p(nullptr, Common::NONE);
+    registerEveryType(p);
+    const auto descriptor = parseDescriptor(p);
+
+    const auto *fast = descriptorOption(descriptor, "--fast");
+    ASSERT_NE(fast, nullptr);
+    EXPECT_EQ(stringField(fast, "type"), "flag");
+    EXPECT_EQ(fast->find("default")->asBool(), false);
+    EXPECT_TRUE(fast->find("alias")->isNull());
+
+    const auto *grid = descriptorOption(descriptor, "--grid");
+    ASSERT_NE(grid, nullptr);
+    EXPECT_EQ(stringField(grid, "type"), "int");
+    EXPECT_EQ(grid->find("default")->asInt(), 7);
+    EXPECT_EQ(stringField(grid, "alias"), "-g");
+
+    const auto *zoom = descriptorOption(descriptor, "--zoom");
+    ASSERT_NE(zoom, nullptr);
+    EXPECT_EQ(stringField(zoom, "type"), "float");
+    EXPECT_EQ(static_cast<float>(*zoom->find("default")->asNumber()), 1.25f);
+
+    const auto *label = descriptorOption(descriptor, "--label");
+    ASSERT_NE(label, nullptr);
+    EXPECT_EQ(stringField(label, "type"), "string");
+    EXPECT_EQ(stringField(label, "default"), "main");
+
+    const auto *warmup = descriptorOption(descriptor, "--warmup");
+    ASSERT_NE(warmup, nullptr);
+    EXPECT_EQ(stringField(warmup, "type"), "optional_int");
+    EXPECT_EQ(warmup->find("bareDefault")->asInt(), 12);
+    EXPECT_EQ(warmup->find("default"), nullptr);
+
+    const auto *sweep = descriptorOption(descriptor, "--sweep");
+    ASSERT_NE(sweep, nullptr);
+    EXPECT_EQ(stringField(sweep, "type"), "float_list");
+    EXPECT_EQ(sweep->find("count")->asInt(), 3);
+    ASSERT_NE(sweep->find("default")->asArray(), nullptr);
+    EXPECT_EQ(sweep->find("default")->asArray()->size(), 3u);
+    for (const auto &value : *sweep->find("default")->asArray()) {
+        EXPECT_EQ(value.asNumber(), 0.0);
+    }
+
+    const auto *theme = descriptorOption(descriptor, "--theme");
+    ASSERT_NE(theme, nullptr);
+    EXPECT_EQ(stringField(theme, "type"), "enum");
+    EXPECT_EQ(stringField(theme, "default"), "light");
+    const auto *choices = theme->find("choices")->asArray();
+    ASSERT_NE(choices, nullptr);
+    std::vector<std::string> choiceNames;
+    for (const auto &choice : *choices) {
+        choiceNames.push_back(*choice.asString());
+    }
+    EXPECT_EQ(choiceNames, (std::vector<std::string>{"dark", "light", "auto"}));
+}
+
+TEST(IRArgsDescribeTest, EngineIntegerSentinelsAreWrittenAsPlainIntegers) {
+    const auto descriptor = parseDescriptor(Parser{});
+    const auto *workers = descriptorOption(descriptor, "--worker-threads");
+    ASSERT_NE(workers, nullptr);
+    EXPECT_EQ(workers->find("default")->asInt(), kWorkerThreadsUnset);
+    const auto *subdivisions = descriptorOption(descriptor, "--base-subdivisions");
+    ASSERT_NE(subdivisions, nullptr);
+    EXPECT_EQ(subdivisions->find("default")->asInt(), kBaseSubdivisionsUnset);
+}
+
+TEST(IRArgsDescribeTest, ScopesSeparateBuiltinEngineAndTargetOptions) {
+    Parser p;
+    p.flag("--mine", "Target option");
+    const auto descriptor = parseDescriptor(p);
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--help"), "scope"), "builtin");
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--help"), "alias"), "-h");
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--describe-args"), "scope"), "builtin");
+    EXPECT_TRUE(descriptorOption(descriptor, "--describe-args")->find("alias")->isNull());
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--auto-profile"), "scope"), "engine");
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--mine"), "scope"), "target");
+
+    const auto *windowMode = descriptorOption(descriptor, "--window-mode");
+    ASSERT_NE(windowMode, nullptr);
+    EXPECT_EQ(stringField(windowMode, "scope"), "engine");
+    EXPECT_EQ(stringField(windowMode, "type"), "enum");
+    EXPECT_EQ(windowMode->find("choices")->asArray()->size(), 4u);
+}
+
+TEST(IRArgsDescribeTest, ShadowingRedeclarationKeepsTheEngineSlotAndIsTheOnlyShadow) {
+    const auto engineNames = optionNames(parseDescriptor(Parser{}));
+    const auto engineSlot = std::find(engineNames.begin(), engineNames.end(), "--auto-profile");
+    ASSERT_NE(engineSlot, engineNames.end());
+
+    Parser p;
+    p.flag("--auto-profile", "Creation timing switch");
+    p.flag("--after", "Registered after the shadow");
+    const auto descriptor = parseDescriptor(p);
+    const auto names = optionNames(descriptor);
+    const auto slot = std::find(names.begin(), names.end(), "--auto-profile");
+    ASSERT_NE(slot, names.end());
+    EXPECT_EQ(slot - names.begin(), engineSlot - engineNames.begin());
+    EXPECT_EQ(names.back(), "--after");
+
+    const auto *shadow = descriptorOption(descriptor, "--auto-profile");
+    EXPECT_EQ(stringField(shadow, "scope"), "target");
+    EXPECT_EQ(stringField(shadow, "type"), "flag");
+    EXPECT_EQ(stringField(shadow, "help"), "Creation timing switch");
+    EXPECT_EQ(shadow->find("default")->asBool(), false);
+    ASSERT_NE(shadow->find("shadows"), nullptr);
+    EXPECT_EQ(shadow->find("shadows")->asBool(), true);
+    for (const auto &option : descriptorOptions(descriptor)) {
+        if (&option != shadow) {
+            EXPECT_EQ(option.find("shadows"), nullptr) << stringField(&option, "name");
+        }
+    }
+}
+
+TEST(IRArgsDescribeTest, OptionsFollowDeclarationOrderNotUsageOrder) {
+    Parser p(nullptr, Common::NONE);
+    p.flag("--zz", "Declared first");
+    p.flag("--aa", "Declared second");
+    EXPECT_EQ(
+        optionNames(parseDescriptor(p)),
+        (std::vector<std::string>{"--help", "--describe-args", "--zz", "--aa"})
+    );
+    const std::string text = p.usage();
+    EXPECT_LT(text.find("--aa"), text.find("--zz"));
+}
+
+TEST(IRArgsDescribeTest, PositionalsCarryVariadicMinCount) {
+    Parser p(nullptr, Common::NONE);
+    p.positional("input", "Input file");
+    p.variadic("rest", "More files", 2);
+    const auto descriptor = parseDescriptor(p);
+    const auto *positionals = descriptor.find("positionals")->asArray();
+    ASSERT_NE(positionals, nullptr);
+    ASSERT_EQ(positionals->size(), 2u);
+    const auto &input = (*positionals)[0];
+    EXPECT_EQ(stringField(&input, "name"), "input");
+    EXPECT_EQ(stringField(&input, "help"), "Input file");
+    EXPECT_EQ(input.find("variadic")->asBool(), false);
+    EXPECT_EQ(input.find("minCount")->asInt(), 0);
+    const auto &rest = (*positionals)[1];
+    EXPECT_EQ(stringField(&rest, "name"), "rest");
+    EXPECT_EQ(rest.find("variadic")->asBool(), true);
+    EXPECT_EQ(rest.find("minCount")->asInt(), 2);
+}
+
+TEST(IRArgsDescribeTest, HelpTextEscapesRoundTripExactly) {
+    const std::string help = "Say \"hi\" \\ to C:\\path\nnext\tline\x01"
+                             "end é";
+    Parser p(nullptr, Common::NONE);
+    p.flag("--odd", help.c_str());
+    EXPECT_EQ(stringField(descriptorOption(parseDescriptor(p), "--odd"), "help"), help);
+}
+
+TEST(IRArgsDescribeTest, ParsingNeverChangesTheDescriptor) {
+    Parser p;
+    registerEveryType(p);
+    const std::string before = p.describe();
+
+    Argv values(
+        {"prog",          "--fast", "--grid",           "99", "--zoom", "8.5", "--label", "other",
+         "--warmup",      "40",     "--sweep",          "1",  "2",      "3",   "--theme", "dark",
+         "--window-mode", "hidden", "--worker-threads", "4"}
+    );
+    p.parse(values.argc(), values.argv());
+    ASSERT_EQ(p.getInt("--grid"), 99);
+    ASSERT_EQ(p.getInt("--warmup"), 40);
+    ASSERT_EQ(p.getEnum("--theme"), "dark");
+    const std::string afterValues = p.describe();
+
+    Argv renamed({"/x/other-name"});
+    p.parse(renamed.argc(), renamed.argv());
+    const std::string afterRename = p.describe();
+
+    EXPECT_EQ(afterValues, before);
+    EXPECT_EQ(afterRename, before);
+    const auto descriptor = parseDescriptor(p);
+    EXPECT_EQ(descriptorOption(descriptor, "--grid")->find("default")->asInt(), 7);
+    EXPECT_EQ(
+        static_cast<float>(*descriptorOption(descriptor, "--zoom")->find("default")->asNumber()),
+        1.25f
+    );
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--label"), "default"), "main");
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--theme"), "default"), "light");
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--window-mode"), "default"), "normal");
+}
+
+TEST(IRArgsDescribeTest, StandaloneParserListsOnlyBuiltinsAndItsOwnOptions) {
+    Parser p(nullptr, Common::NONE);
+    p.integer("--threshold", "Per-channel tolerance", 0);
+    const auto descriptor = parseDescriptor(p);
+    EXPECT_EQ(
+        optionNames(descriptor),
+        (std::vector<std::string>{"--help", "--describe-args", "--threshold"})
+    );
+    EXPECT_EQ(stringField(descriptorOption(descriptor, "--threshold"), "scope"), "target");
+}
+
+TEST(IRArgsDescribeDeathTest, NonFiniteFloatDefaultAsserts) {
+    Parser p(nullptr, Common::NONE);
+    EXPECT_DEBUG_DEATH(
+        p.number("--zoom", "Zoom", std::numeric_limits<float>::infinity()),
+        "default must be finite"
+    );
+}
+
+TEST(IRArgsDescribeTest, OptionViewReportsBuiltinScope) {
+    Parser p;
+    p.flag("--mine", "Target option");
+    std::vector<std::string> builtins;
+    p.forEachOption([&](const Parser::OptionView &option) {
+        if (option.scope_ == Scope::BUILTIN) {
+            builtins.push_back(option.name_);
+        } else if (option.name_ == "--mine") {
+            EXPECT_EQ(option.scope_, Scope::TARGET);
+        } else {
+            EXPECT_EQ(option.scope_, Scope::ENGINE) << option.name_;
+        }
+    });
+    EXPECT_EQ(builtins, (std::vector<std::string>{"--help", "--describe-args"}));
+}
+
+// Death-test regexes match the child's stderr, so the statement points stdout
+// at stderr before parse() prints.
+void parseWithStdoutOnStderr(Parser &parser, std::vector<std::string> tokens) {
+    std::fflush(stdout);
+    ::dup2(2, 1);
+    Argv args(std::move(tokens));
+    parser.parse(args.argc(), args.argv());
+}
+
+TEST(IRArgsDescribeDeathTest, DescribeArgsPrintsTheDescriptorAndExitsWithCode0) {
+    Parser p;
+    EXPECT_EXIT(
+        parseWithStdoutOnStderr(p, {"prog", "--describe-args"}),
+        ::testing::ExitedWithCode(0),
+        "^.\"format\":\"irargs\""
+    );
+}
+
+TEST(IRArgsDescribeDeathTest, HelpWinsInEitherOrder) {
+    Parser p;
+    for (const auto &tokens : std::vector<std::vector<std::string>>{
+             {"prog", "--describe-args", "--help"},
+             {"prog", "--help", "--describe-args"},
+             {"prog", "-h", "--describe-args"},
+         }) {
+        EXPECT_EXIT(
+            parseWithStdoutOnStderr(p, tokens),
+            ::testing::ExitedWithCode(0),
+            "^Usage: prog"
+        ) << tokens[1]
+          << " " << tokens[2];
+    }
+}
+
+TEST(IRArgsDescribeDeathTest, DescribeArgsExitsBeforeValidatingOtherTokens) {
+    Parser p;
+    EXPECT_EXIT(
+        parseWithStdoutOnStderr(p, {"prog", "--describe-args", "--no-such-arg"}),
+        ::testing::ExitedWithCode(0),
+        "^.\"format\":\"irargs\""
+    );
+}
+
+} // namespace

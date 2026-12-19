@@ -83,7 +83,10 @@ working `--help` / `--auto-screenshot` / `--auto-record` / `--auto-record-realti
 
 Value-taking args accept both `--name value` and `--name=value`. `--help`
 prints the auto-generated usage and `exit(0)`; an unknown arg or bad positional
-count prints an error + usage and `exit(2)`. `creations/demos/fog_demo/main.cpp`
+count prints an error + usage and `exit(2)`. `--describe-args` (every parser,
+`--help` wins over it) prints the JSON launch descriptor and `exit(0)`;
+`irreden_args_descriptor(<target>)` writes it beside the exe at build time
+(`docs/design/engine-launcher.md` "Launch descriptor"). `creations/demos/fog_demo/main.cpp`
 is the reference adoption.
 
 Do **not** add a new `for (i…) std::strcmp(argv[i], "--foo")` parse loop to a
