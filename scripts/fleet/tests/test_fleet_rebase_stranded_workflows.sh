@@ -198,6 +198,11 @@ reset_state
 python3 -c 'import json,os; p=os.environ["STUB_STATE"]; s=json.load(open(p)); s["close_fails"]=True; json.dump(s,open(p,"w"))'
 "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
 assert_eq "$(calls)" "close comment" "refused close is recorded and commented once"
+"$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+"$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+assert_eq "$(calls)" "close comment" "failed close is not retried or re-commented"
+assert_eq "$(jq -r '.status' "$FLEET_STATE_DIR/stranded-pr-repair/engine-44.json")" \
+    "failed" "repeated passes preserve the failed memo"
 python3 -c 'import json,os; p=os.environ["STUB_STATE"]; s=json.load(open(p)); s["state"]="CLOSED"; s["close_fails"]=False; json.dump(s,open(p,"w"))'
 "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
 assert_eq "$(calls)" "close comment" "failure memo does not reopen a human-closed PR"
