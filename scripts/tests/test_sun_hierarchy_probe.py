@@ -304,6 +304,10 @@ class HierarchyProbeTest(unittest.TestCase):
         self.assertIn("blocks(records,recordId,point,64.0)", timed)
 
     @unittest.skipUnless(shutil.which("c++"), "C++ compiler required")
+    @unittest.skipUnless(
+        probe.generated_sorter_path().is_file(),
+        "generated Metal sorter requires a configured Metal build",
+    )
     def test_probe_merge_schedule_matches_production(self):
         folder = probe.ROOT / "engine/prefabs/irreden/render"
         system = (folder / "overflow_sort_plan.hpp").read_text()
