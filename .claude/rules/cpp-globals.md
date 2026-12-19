@@ -110,12 +110,7 @@ entries. A brace-stack desynchronization fails the check.
 
 Namespace-scope mutable globals: **None.**
 
-Function-local mutable statics awaiting explicit owners ([#5627](https://github.com/jakildev/IrredenEngine/issues/5627)):
-
-- `engine/prefabs/irreden/render/widgets.hpp` — `imageDecoder:decoder`;
-  injectable decoder seam.
-- `creations/demos/lighting/common/lighting_demo_scene.hpp` —
-  `sceneState:state`; demo world state.
+Function-local mutable statics awaiting explicit owners: **None.**
 
 Add an entry — with its tracking issue — when a sweep finds a violation that
 cannot be migrated on the spot; drop it when the issue closes. Namespace-scope

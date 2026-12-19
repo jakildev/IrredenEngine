@@ -799,24 +799,13 @@ inline bool decodeImageTexels(
     return true;
 }
 
-// The decoder every image load goes through. Tests swap in a stub that
-// records each call, so a refused path is proven never to reach the file.
-inline ImageDecoder &imageDecoder() {
-    static ImageDecoder decoder = &decodeImageTexels;
-    return decoder;
-}
-
-inline void loadImageTexels(IRComponents::C_WidgetImage &image, IRMath::ivec2 size) {
+inline void
+loadImageTexels(IRComponents::C_WidgetImage &image, IRMath::ivec2 size, ImageDecoder decoder) {
     const WidgetTheme &theme = defaultTheme();
     image.texelSize_ = IRMath::max(size, IRMath::ivec2(0));
     image.error_.clear();
-    image.loaded_ = imageDecoder()(
-        image.path_,
-        image.texelSize_,
-        theme.backgroundIdle_,
-        image.texels_,
-        image.error_
-    );
+    image.loaded_ =
+        decoder(image.path_, image.texelSize_, theme.backgroundIdle_, image.texels_, image.error_);
     if (image.loaded_) {
         return;
     }
@@ -837,10 +826,15 @@ inline void loadImageTexels(IRComponents::C_WidgetImage &image, IRMath::ivec2 si
 
 } // namespace detail
 
-inline IREntity::EntityId makeImage(IRMath::ivec2 pos, IRMath::ivec2 size, std::string path) {
+inline IREntity::EntityId makeImage(
+    IRMath::ivec2 pos,
+    IRMath::ivec2 size,
+    std::string path,
+    detail::ImageDecoder decoder = &detail::decodeImageTexels
+) {
     IRComponents::C_WidgetImage imageData;
     imageData.path_ = std::move(path);
-    detail::loadImageTexels(imageData, size);
+    detail::loadImageTexels(imageData, size, decoder);
     return IREntity::createEntity(
         IRComponents::C_Widget{IRComponents::WidgetKind::IMAGE, size},
         IRComponents::C_GuiPosition{pos},
@@ -849,15 +843,31 @@ inline IREntity::EntityId makeImage(IRMath::ivec2 pos, IRMath::ivec2 size, std::
     );
 }
 
-inline void setImagePath(IREntity::EntityId widget, std::string path) {
+inline void setImagePath(
+    IREntity::EntityId widget,
+    std::string path,
+    detail::ImageDecoder decoder = &detail::decodeImageTexels
+) {
     auto &image = IREntity::getComponent<IRComponents::C_WidgetImage>(widget);
     image.path_ = std::move(path);
-    detail::loadImageTexels(image, IREntity::getComponent<IRComponents::C_Widget>(widget).size_);
+    detail::loadImageTexels(
+        image,
+        IREntity::getComponent<IRComponents::C_Widget>(widget).size_,
+        decoder
+    );
 }
 
-inline void setImageSize(IREntity::EntityId widget, IRMath::ivec2 size) {
+inline void setImageSize(
+    IREntity::EntityId widget,
+    IRMath::ivec2 size,
+    detail::ImageDecoder decoder = &detail::decodeImageTexels
+) {
     IREntity::getComponent<IRComponents::C_Widget>(widget).size_ = size;
-    detail::loadImageTexels(IREntity::getComponent<IRComponents::C_WidgetImage>(widget), size);
+    detail::loadImageTexels(
+        IREntity::getComponent<IRComponents::C_WidgetImage>(widget),
+        size,
+        decoder
+    );
 }
 
 // Empty when the image decoded; otherwise the load failure, naming the path.

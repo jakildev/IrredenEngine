@@ -29,8 +29,6 @@ set(function_static_sanctioned
 )
 
 set(function_static_baseline
-    "engine/prefabs/irreden/render/widgets.hpp:imageDecoder:decoder" # injectable process-global test seam
-    "creations/demos/lighting/common/lighting_demo_scene.hpp:sceneState:state" # world state without an owner
 )
 
 set(function_static_config_failures "")
