@@ -317,7 +317,7 @@ PY
 }
 # The comments a route of <head> by a failed linux-build leaves behind.
 seed_routed() {  # <route> <head>
-    PYTHONPATH="$SCRIPT_DIR" python3 - "$1" "$2" "$STUB_DATA/comments.json" <<'PY'
+    PYTHONPATH="$SCRIPT_DIR" python3 - "$1" "$2" "$STUB_DATA/comments.json" <<'PY' || bad "fixture: no ledger entry seeded"
 import json, os, sys
 import fleet_checks_red as subject
 route, head, path = sys.argv[1:]
@@ -360,10 +360,12 @@ for edit in json.load(open(path)).get("5101", []) if os.path.exists(path) else [
 print(" ".join(sorted(names)))
 PY
 }
-comment_body() {  # <index>
+comment_body() {  # <index>; empty when no such comment was posted
     python3 - "$STUB_DATA/comments.json" "$1" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1]))["5101"][int(sys.argv[2])]["body"])
+import json, os, sys
+path, index = sys.argv[1], int(sys.argv[2])
+bodies = json.load(open(path)).get("5101", []) if os.path.exists(path) else []
+print(bodies[index]["body"] if index < len(bodies) else "")
 PY
 }
 assert_quiet() {  # <case>: a full --apply pass makes no finding and no write
@@ -439,7 +441,7 @@ echo "--- control: a quoted marker is not a ledger entry"
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
 seed_routed author "$H1"
-python3 - "$STUB_DATA/comments.json" <<'PY'
+python3 - "$STUB_DATA/comments.json" <<'PY' || bad "fixture: no ledger entry to quote"
 import json, sys
 data = json.load(open(sys.argv[1]))
 data["5101"][0]["body"] = "> " + data["5101"][0]["body"]
