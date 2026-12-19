@@ -8,9 +8,9 @@ CPU work started on an efficiency core, and the predictor's CPU sample against
 the main thread's on-CPU time, split by the core class each frame started on
 and by the bytes it staged.
 
-The efficiency-core set is host-specific: pass the `pthread_cpu_number_np`
-values of the host's efficiency cores with --efficiency-cores (an Apple M4 Max
-reports 0-3). `--json` writes the summaries for a record.
+The report supplies the validated host-specific efficiency-core set. An
+explicit --efficiency-cores overrides it for older reports. `--json` writes
+the summaries for a record.
 """
 
 import argparse
@@ -29,6 +29,9 @@ INTEGER_COLUMNS = {
 }
 TEXT_COLUMNS = {"start"}
 START_MODES = ("joined", "unpaced", "short", "long")
+REPORTED_EFFICIENCY_CORES = re.compile(
+    r"^Steady efficiency-core starts: \d+/\d+ \([\d.]+%\) cores=(\S+)$", re.M
+)
 
 
 def parse_cores(text: str) -> frozenset[int]:
@@ -43,6 +46,11 @@ def parse_cores(text: str) -> frozenset[int]:
         else:
             cores.add(int(part))
     return frozenset(cores)
+
+
+def reported_efficiency_cores(text: str) -> frozenset[int] | None:
+    matched = REPORTED_EFFICIENCY_CORES.search(text)
+    return parse_cores(matched.group(1)) if matched else None
 
 
 def parse_value(column: str, token: str):
@@ -199,8 +207,8 @@ def fmt(value, digits: int = 3) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("reports", nargs="+", type=Path)
-    parser.add_argument("--efficiency-cores", required=True, type=parse_cores,
-                        help="pthread_cpu_number_np values of the efficiency cores, e.g. 0-3")
+    parser.add_argument("--efficiency-cores", type=parse_cores,
+                        help="override the report's validated efficiency-core ids")
     parser.add_argument("--json", type=Path, help="write the summaries here")
     args = parser.parse_args(argv)
 
@@ -208,11 +216,16 @@ def main(argv: list[str]) -> int:
     print("report steady modes(j/u/s/l) e_start p_cpu_sample p_on_cpu e_on_cpu "
           "on_cpu staged_kb in_flight latency")
     for path in args.reports:
-        records = parse_records(path.read_text())
+        text = path.read_text()
+        records = parse_records(text)
         if not records:
             print(f"{path}: no frame overlap records", file=sys.stderr)
             return 2
-        summary = summarize(records, args.efficiency_cores)
+        efficiency_cores = args.efficiency_cores or reported_efficiency_cores(text)
+        if efficiency_cores is None:
+            print(f"{path}: no validated efficiency-core ids", file=sys.stderr)
+            return 2
+        summary = summarize(records, efficiency_cores)
         summaries[str(path)] = summary
         modes = summary["start_modes"]
         classes = summary["by_core_class"]

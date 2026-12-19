@@ -6,7 +6,7 @@ core class and staging."""
 
 import unittest
 
-from frame_overlap_records import parse_cores, parse_records, summarize
+from frame_overlap_records import parse_cores, parse_records, reported_efficiency_cores, summarize
 
 HEADER = (
     "--- Frame overlap records (per frame, in order; - = absent) ---\n"
@@ -72,6 +72,13 @@ class ParseTest(unittest.TestCase):
     def test_core_lists_take_ranges_and_singles(self):
         self.assertEqual(parse_cores("0-3"), frozenset({0, 1, 2, 3}))
         self.assertEqual(parse_cores("0,2, 5-6"), frozenset({0, 2, 5, 6}))
+
+    def test_the_report_supplies_validated_efficiency_cores(self):
+        text = "Steady efficiency-core starts: 2/5 (40.00%) cores=0-3\n"
+        self.assertEqual(reported_efficiency_cores(text), frozenset({0, 1, 2, 3}))
+        self.assertIsNone(
+            reported_efficiency_cores("Steady efficiency-core starts: not measured\n")
+        )
 
 
 class SummarizeTest(unittest.TestCase):

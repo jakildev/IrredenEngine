@@ -102,6 +102,10 @@ INPUT_LATENCY_OBSERVED_RE = re.compile(
     r"^End observed by the CPU after the end event: mean=(-?[\d.]+)ms max=(-?[\d.]+)ms; "
     r"clock mapping error <= ([\d.]+)ms$"
 )
+INPUT_LATENCY_CORE_HISTOGRAM_RE = re.compile(r"^Steady frame start cores:(.*) of (\d+)$")
+INPUT_LATENCY_EFFICIENCY_RE = re.compile(
+    r"^Steady efficiency-core starts: (?:not measured|(\d+)/(\d+) \(([\d.]+)%\) cores=(\S+))$"
+)
 WITNESS_YAW_RE = re.compile(
     r"^Camera yaw: first=(-?[\d.]+)deg last=(-?[\d.]+)deg travel=([\d.]+)deg samples=(\d+)$"
 )
@@ -330,6 +334,9 @@ class InputLatency:
     observed_lag_max_ms: Optional[float] = None
     clock_mapping_error_ms: Optional[float] = None
     series: List[Optional[float]] = field(default_factory=list)
+    start_core_histogram: Dict[int, int] = field(default_factory=dict)
+    efficiency_start_share: Optional[float] = None
+    efficiency_core_ids: Optional[str] = None
 
     @property
     def measured(self) -> bool:
@@ -621,6 +628,19 @@ def parse_report(path: Path, cell_id: str) -> CellReport:
             if m:
                 (latency.observed_lag_mean_ms, latency.observed_lag_max_ms,
                  latency.clock_mapping_error_ms) = (float(m.group(i)) for i in range(1, 4))
+                continue
+            m = INPUT_LATENCY_CORE_HISTOGRAM_RE.match(s)
+            if m:
+                latency.start_core_histogram = {
+                    int(core): int(count)
+                    for token in m.group(1).split()
+                    for core, count in [token.split("=", 1)]
+                }
+                continue
+            m = INPUT_LATENCY_EFFICIENCY_RE.match(s)
+            if m and m.group(1) is not None:
+                latency.efficiency_start_share = float(m.group(3)) / 100.0
+                latency.efficiency_core_ids = m.group(4)
         elif section == "input_latency_series":
             if report.input_latency is not None:
                 report.input_latency.series.extend(

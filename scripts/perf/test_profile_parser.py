@@ -622,6 +622,8 @@ INPUT_LATENCY_SECTION = (
     "frame_start_to_submit_ms: mean=4.000 p99=4.000 max=4.000\n"
     "submit_to_present_ms: mean=2.000 p99=2.000 max=2.000\n"
     "Frames in flight at frame start: max=0\n"
+    "Steady frame start cores: 0=2 4=3 of 5\n"
+    "Steady efficiency-core starts: 2/5 (40.00%) cores=0-3\n"
     "End observed by the CPU after the end event: mean=0.050ms max=0.050ms; "
     "clock mapping error <= 0.0001ms\n"
     "\n"
@@ -665,6 +667,9 @@ class InputLatencyParserTest(unittest.TestCase):
         metric = latency.metrics["input_to_present"]
         self.assertEqual((metric.mean, metric.p99, metric.max_), (12.0, 14.0, 14.0))
         self.assertEqual(latency.max_frames_in_flight, 0)
+        self.assertEqual(latency.start_core_histogram, {0: 2, 4: 3})
+        self.assertAlmostEqual(latency.efficiency_start_share, 0.4)
+        self.assertEqual(latency.efficiency_core_ids, "0-3")
         self.assertEqual(latency.observed_lag_mean_ms, 0.05)
         self.assertEqual(latency.clock_mapping_error_ms, 0.0001)
         self.assertEqual(latency.series, [100.0, 100.0, 10.0, 12.0, None, 14.0, 10.0, 14.0])
@@ -729,6 +734,8 @@ class InputLatencyParserTest(unittest.TestCase):
             '"%s: mean=%.3f p99=%.3f max=%.3f\\n"',
             '"Frames in flight at frame start: not measured\\n\\n"',
             '"Frames in flight at frame start: max=%u\\n"',
+            '"Steady frame start cores:"',
+            '"Steady efficiency-core starts: %zu/%zu (%.2f%%) cores="',
             '"End observed by the CPU after the end event: mean=%.3fms max=%.3fms; "',
             '"clock mapping error <= %.4fms\\n\\n"',
             '"--- Input to present (ms, in order; - = no end) ---\\n"',

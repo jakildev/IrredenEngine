@@ -94,6 +94,28 @@ TEST(WorldConfigMetalOverlap, SpinOnlyStartWaitIsOffByDefaultAndSetByPresetAlone
     std::filesystem::remove(preset);
 }
 
+TEST(WorldConfigMetalOverlap, StartSleepSlicesAreOffByDefaultAndSetByPresetAlone) {
+    const auto directory = std::filesystem::temp_directory_path();
+    const auto source = directory / "ir_metal_start_sleep_slice_config.lua";
+    const auto preset = directory / "ir_metal_start_sleep_slice_preset.lua";
+    {
+        std::ofstream out{source};
+        out << "config = { init_window_width = 640 }\n";
+    }
+    {
+        std::ofstream out{preset};
+        out << "config = { metal_overlap_start_sleep_slice_ms = 1.0 }\n";
+    }
+    IREngine::WorldConfig defaults{source.string().c_str()};
+    EXPECT_DOUBLE_EQ(defaults["metal_overlap_start_sleep_slice_ms"].get_number(), 0.0);
+    IREngine::WorldConfig sliced{source.string().c_str(), preset.string().c_str()};
+    EXPECT_DOUBLE_EQ(sliced["metal_overlap_start_sleep_slice_ms"].get_number(), 1.0);
+    EXPECT_TRUE(sliced["metal_frame_overlap"].get_boolean());
+    EXPECT_FALSE(sliced["metal_overlap_start_spin_only"].get_boolean());
+    std::filesystem::remove(source);
+    std::filesystem::remove(preset);
+}
+
 TEST(WorldConfigMetalOverlap, LeadModeOverrideIsEmptyByDefaultAndSetByPresetAlone) {
     const auto directory = std::filesystem::temp_directory_path();
     const auto source = directory / "ir_metal_lead_mode_config.lua";

@@ -310,6 +310,21 @@ struct InputLatencySummary {
     uint64_t presentedSubmissions_ = 0;
 };
 
+/// Host facts used to classify sampled CPU ids. Apple documents the
+/// performance-level counts but not their mapping to `pthread_cpu_number_np`
+/// ids, so only explicitly validated topologies return a classification.
+struct CpuPerformanceTopology {
+    std::string brand_;
+    std::string level0Name_;
+    std::string level1Name_;
+    int level0LogicalCpus_ = 0;
+    int level1LogicalCpus_ = 0;
+    int performanceLevels_ = 0;
+};
+
+std::optional<std::vector<int16_t>>
+efficiencyCoreIdsForTopology(const CpuPerformanceTopology &topology);
+
 /// Aggregated data for a profile report, populated by World at shutdown.
 struct ProfileReport {
     std::string workload_;
