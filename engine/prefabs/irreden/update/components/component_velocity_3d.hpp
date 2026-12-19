@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_constants.hpp>
+#include <irreden/entity/ir_entity_types.hpp>
 
 using namespace IRMath;
 
@@ -29,5 +30,9 @@ struct C_Velocity3D {
 };
 
 } // namespace IRComponents
+
+namespace IREntity {
+template <> inline constexpr bool kSleepVelocityWrite<IRComponents::C_Velocity3D> = true;
+} // namespace IREntity
 
 #endif /* COMPONENT_VELOCITY_3D_H */

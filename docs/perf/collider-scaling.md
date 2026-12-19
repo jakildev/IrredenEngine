@@ -31,7 +31,7 @@ neighbour ahead of it in both rows.
 | `--scale-colliders` | the cell's N |
 | `--scale-movers` | M; every (N / M)th lattice collider moves |
 | `--scale-static` | non-movers carry `C_Static` (declared); without it they are undeclared |
-| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed |
+| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed. `response-sleep`: all 10,000 response bodies rest on the floor and leave the awake tier |
 | `--worker-threads` | `0` (`w0`, inline-serial) or `-1` (`wauto`, the automatic count) |
 
 The scene switches on fixed-step pacing, so every cell runs exactly one
@@ -285,12 +285,27 @@ run's value is the `CollisionNotePlatform` row's `Min(ms)`:
   (0.0284 against 0.0216 ms mean, wauto), so the two captures are not
   comparable row for row. Rules 3 and 4 each compare readings from one session.
 
+## Collision sleep control
+
+Read on `darwin-arm64-m4-max-m4-max` from this slice's release tree, twice per
+worker setting. This is a count and determinism control, not a timing matrix:
+10,000 floor-resting response bodies first prove that both systems visit all
+awake rows, then prove that promotion removes every sleeper from both walks.
+
+| Workers | Before promotion | After promotion |
+|---|---|---|
+| w0 | `CollisionResponse.rows=10000 BuildColliderIndex.rows=10000` | `resting=10000 hash=eb5e9b522c01ed71 CollisionResponse.rows=0 BuildColliderIndex.rows=0` |
+| wauto | `CollisionResponse.rows=10000 BuildColliderIndex.rows=10000` | `resting=10000 hash=eb5e9b522c01ed71 CollisionResponse.rows=0 BuildColliderIndex.rows=0` |
+
+Both repeats produced the same row counts and hash in each setting, and w0
+matched wauto.
+
 ## Reading it again
 
 Re-read a subset on a release tree, on a quiet host:
 
 ```
-python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst|response-index|detection-index] [--cell <name>]... [--baseline <recorded table>]...
+python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst|response-index|detection-index|sleep] [--cell <name>]... [--baseline <recorded table>]...
 ```
 
 `--baseline` (repeatable: `table.md`, `events.md`) compares each cell's

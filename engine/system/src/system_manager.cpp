@@ -204,6 +204,7 @@ SystemId SystemManager::createSystemDynamic(
     newRecord.relationTick_ = [](EntityRecord) {};
     newRecord.concurrency_ = concurrency;
     newRecord.writeGuard_ = detail::writeGuardOf(writes);
+    newRecord.sleepVelocityWrite_ = detail::sleepVelocityWriteOf(writes);
     newRecord.cadence_ = cadence;
     newRecord.cadenceOffset_ = offset;
     return addSystem(std::move(newRecord));
@@ -252,7 +253,8 @@ void SystemManager::applyStaticPolicy(SystemRecord &system) {
     system.excludeArchetype_ = detail::applyStaticExclusion(
         system.declaredExcludeArchetype_,
         system.writeGuard_,
-        detail::isDeriving(system.declaredExcludeArchetype_, system.gatesSettled_)
+        detail::isDeriving(system.declaredExcludeArchetype_, system.gatesSettled_),
+        system.sleepVelocityWrite_
     );
 }
 

@@ -109,7 +109,8 @@ class SystemManager {
         std::uint32_t cadence = 1,
         std::uint32_t offset = 0,
         SystemAccess accessDescriptor = {},
-        IREntity::StaticGuard writeGuard = IREntity::StaticGuard::NONE
+        IREntity::StaticGuard writeGuard = IREntity::StaticGuard::NONE,
+        bool sleepVelocityWrite = false
     ) {
         SystemRecord newRecord;
         newRecord.name_ = std::move(name);
@@ -124,6 +125,7 @@ class SystemManager {
         newRecord.grainSize_ = grainSize;
         newRecord.access_ = accessDescriptor;
         newRecord.writeGuard_ = writeGuard;
+        newRecord.sleepVelocityWrite_ = sleepVelocityWrite;
         newRecord.gatesSettled_ = accessDescriptor.gatesSettled_;
         newRecord.cadence_ = cadence;
         newRecord.cadenceOffset_ = offset;
@@ -558,6 +560,7 @@ class SystemManager {
         // Static-resident matching policy inputs: the highest guard over the
         // lane's write set, and whether the system carries GatesSettled.
         IREntity::StaticGuard writeGuard_ = IREntity::StaticGuard::NONE;
+        bool sleepVelocityWrite_ = false;
         bool gatesSettled_ = false;
 
         /// Run 1-in-N phase ticks (1 = every tick).

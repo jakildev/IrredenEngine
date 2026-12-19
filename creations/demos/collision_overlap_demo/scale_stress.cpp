@@ -31,14 +31,18 @@ constexpr double kOverCapMs = 250.0;
 
 // The mode that runs the response scene with its movers packed.
 constexpr const char *kPackedResponseName = "response-packed";
+constexpr const char *kSleepResponseName = "response-sleep";
 
-const char *const kModeNames[] = {"events-all", "events-movers", "response", kPackedResponseName};
+const char *const kModeNames[] = {
+    "events-all", "events-movers", "response", kPackedResponseName, kSleepResponseName
+};
 
 Scene g_scene{};
 Clock::time_point g_updateStart{};
 int g_updates = 0;
 bool g_reported = false;
 bool g_settleReported = false;
+bool g_sleepBeforeReported = false;
 IRSystem::SystemId g_startSystem = IRSystem::kNullSystemId;
 IRSystem::SystemId g_summarySystem = IRSystem::kNullSystemId;
 
@@ -48,6 +52,9 @@ Mode parseMode(const std::string &name) {
     }
     if (name == kModeNames[2] || name == kPackedResponseName) {
         return Mode::RESPONSE;
+    }
+    if (name == kSleepResponseName) {
+        return Mode::RESPONSE_SLEEP;
     }
     return Mode::EVENTS_ALL;
 }
@@ -60,7 +67,7 @@ struct Counters {
 
 Counters readCounters() {
     using namespace IRSystem;
-    if (g_scene.mode_ == Mode::RESPONSE) {
+    if (g_scene.mode_ == Mode::RESPONSE || g_scene.mode_ == Mode::RESPONSE_SLEEP) {
         const auto *response =
             getSystemParams<System<COLLISION_RESPONSE>>(findSystem(COLLISION_RESPONSE));
         return Counters{"CollisionResponse", response->rows_, response->pairs_};
@@ -132,6 +139,20 @@ void onUpdateEnd() {
         return;
     }
     ++g_updates;
+    if (g_scene.mode_ == Mode::RESPONSE_SLEEP && !g_sleepBeforeReported) {
+        g_sleepBeforeReported = true;
+        const Counters response = readCounters();
+        const auto *build =
+            IRSystem::getSystemParams<IRSystem::System<IRSystem::BUILD_COLLIDER_INDEX>>(
+                IRSystem::findSystem(IRSystem::BUILD_COLLIDER_INDEX)
+            );
+        std::printf(
+            "SCALE_STRESS_SLEEP_BEFORE CollisionResponse.rows=%llu BuildColliderIndex.rows=%llu\n",
+            static_cast<unsigned long long>(response.rows_),
+            static_cast<unsigned long long>(build->rows_)
+        );
+        std::fflush(stdout);
+    }
     reportSettled();
     const double ms =
         std::chrono::duration<double, std::milli>(Clock::now() - g_updateStart).count();
@@ -161,8 +182,9 @@ void registerArgs() {
         "--scale-mode",
         "Scaling scene: events-all (every collider listens) | events-movers (only movers "
         "listen) | response (movers are bodies, non-movers solids) | response-packed (response "
-        "with the movers ten lattice positions apart)",
-        {kModeNames[0], kModeNames[1], kModeNames[2], kModeNames[3]},
+        "with the movers ten lattice positions apart) | response-sleep (all bodies rest on the "
+        "floor and leave the awake tier)",
+        {kModeNames[0], kModeNames[1], kModeNames[2], kModeNames[3], kModeNames[4]},
         kModeNames[0]
     );
 }
@@ -189,7 +211,11 @@ void spawn() {
 }
 
 bool responseMode() {
-    return g_scene.mode_ == Mode::RESPONSE;
+    return g_scene.mode_ == Mode::RESPONSE || g_scene.mode_ == Mode::RESPONSE_SLEEP;
+}
+
+bool sleepMode() {
+    return g_scene.mode_ == Mode::RESPONSE_SLEEP;
 }
 
 IRSystem::SystemId startSystem() {
