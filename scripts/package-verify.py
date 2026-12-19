@@ -531,10 +531,10 @@ def grade_linux_closure(exe: str, bundle: str, staged: list[str], reading: LddRe
         failures.append(f"bundled but not selected by the loader: {unselected}")
     bad_runpaths = []
     for path in [exe] + [f"{bundle}/{name}" for name in staged]:
-        reading_of = dynamic(path)
-        if reading_of.runpath != "$ORIGIN" or reading_of.rpath is not None:
-            bad_runpaths.append(f"{dependency_leaf(path)}: RUNPATH={reading_of.runpath} "
-                                f"RPATH={reading_of.rpath}")
+        section = dynamic(path)
+        if section.runpath != "$ORIGIN" or section.rpath is not None:
+            bad_runpaths.append(f"{dependency_leaf(path)}: RUNPATH={section.runpath} "
+                                f"RPATH={section.rpath}")
     if bad_runpaths:
         failures.append(f"RUNPATH is not exactly $ORIGIN: {bad_runpaths}")
     if missing := [label for label in FFMPEG_LINUX_ROOT_RES if label not in closure.roots]:

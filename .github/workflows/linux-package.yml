@@ -7,7 +7,7 @@ name: Linux Package
 
 on:
   push:
-    branches: [master, claude/6136-linux-package-bundle]
+    branches: [master]
     paths:
       - 'cmake/linux_bundle_so.cmake'
       - 'cmake/linux_system_library_allowlist.txt'
@@ -66,6 +66,13 @@ jobs:
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
             libavdevice-dev libavfilter-dev
 
+      # The loader cases skip without gcc, objdump or patchelf, and a skipped
+      # suite reads green.
+      - name: Closure rules and loader cases
+        run: |
+          python3 scripts/tests/test_package_verify.py -v 2>&1 | tee suite.log
+          grep -E '^OK$' suite.log
+
       - name: Configure
         run: cmake --preset linux-debug
 
@@ -92,30 +99,6 @@ jobs:
           test "$code" -eq 1
           grep -F 'audit: FAIL' "$broken/audit.log" | grep -F "$library"
 
-      - name: TEMPORARY record
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p rec/x && unzip -q build/IRShapeDebug-linux-x86_64.zip -d rec/x
-          export LC_ALL=C
-          exe=rec/x/IRShapeDebug/IRShapeDebug
-          chmod +x "$exe"
-          ldd "$(realpath $exe)" > rec/ldd.txt || true
-          cmake -DEXE=$(find build/creations -name IRShapeDebug -type f) -DOBJDUMP=$(which objdump) -DREPORT_ONLY=ON -P cmake/linux_bundle_so.cmake > rec/report.txt 2>&1 || true
-          readelf -d -W "$exe" rec/x/IRShapeDebug/*.so* > rec/readelf-bundle.txt
-          sed -n 's/.* => \(\/.*\) (0x.*/\1/p' rec/ldd.txt | grep -v "$PWD" | sort -u | xargs readelf -d -W > rec/readelf-host.txt
-          cp rec/x/IRShapeDebug/licenses/manifest.tsv rec/ || true
-          rm -rf rec/x
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: rec
-          path: rec
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: zip
-          path: build/IRShapeDebug-linux-x86_64.zip
-          compression-level: 0
       - name: Run the package in a container without FFmpeg
         run: >-
           docker run --rm --volume "$PWD:/engine:ro" ubuntu:24.04
