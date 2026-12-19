@@ -5519,13 +5519,28 @@ PYEOF
                     echo "  reconcile --apply: $v_line"
                     ;;
                 mark_ready)
-                    local m_repo m_pr m_err
+                    # The live re-read, not gh's exit code, decides what the
+                    # drift counter sees: a repaired draft is no longer drift,
+                    # and an accepted call nobody could re-read proves neither.
+                    local m_repo m_pr m_err m_ok=1 m_draft m_outcome=""
                     m_repo=$(reconcile_apply_field "$line" repo)
                     m_pr=$(reconcile_apply_field "$line" pr)
-                    if m_err=$(gh pr ready "$m_pr" --repo "$m_repo" 2>&1); then
+                    m_err=$(gh pr ready "$m_pr" --repo "$m_repo" 2>&1) || m_ok=0
+                    m_draft=$(gh pr view "$m_pr" --repo "$m_repo" --json isDraft,state \
+                        --jq '.state == "OPEN" and .isDraft' 2>/dev/null | tr -d '\r') || m_draft=""
+                    if [[ "$m_draft" == "false" ]]; then
+                        m_outcome="repaired"
                         echo "  reconcile --apply: R15 marked $m_repo PR#$m_pr ready for review"
-                    else
+                    elif [[ $m_ok -eq 0 ]]; then
                         echo "  reconcile --apply: R15 could not mark $m_repo PR#$m_pr ready (retries next tick): ${m_err//$'\n'/ }" >&2
+                    elif [[ "$m_draft" == "true" ]]; then
+                        echo "  reconcile --apply: R15 could not mark $m_repo PR#$m_pr ready (retries next tick): gh reported success but it is still a draft" >&2
+                    else
+                        m_outcome="unknown"
+                        echo "  reconcile --apply: R15 could not re-read $m_repo PR#$m_pr after marking it ready (checked next tick)" >&2
+                    fi
+                    if [[ -n "$m_outcome" ]]; then
+                        printf 'R15:%s:pr:%s %s\n' "$m_repo" "$m_pr" "$m_outcome" >> "$work/repair-outcomes"
                     fi
                     ;;
                 # heal_design_unblock (R7) is deliberately NOT applied here — it
@@ -5565,7 +5580,7 @@ PYEOF
     # deduped fleet:state-drift issue after surviving N --apply ticks.
     if [[ $do_apply -eq 1 ]]; then
         reconcile_escalate_drift "$findings" "$state_dir" "${FLEET_RECONCILE_DRIFT_TICKS:-3}" \
-            "$source_failures" "${repos[*]}"
+            "$source_failures" "${repos[*]}" "$work/repair-outcomes"
     fi
 
     # ---- write the structured drift report -------------------------------
@@ -5631,7 +5646,7 @@ reconcile_open_drift_trackers() {
         2>/dev/null
 }
 
-# reconcile_escalate_drift <findings-jsonl> <state-dir> <threshold> <source-failures> <scanned-repos>
+# reconcile_escalate_drift <findings-jsonl> <state-dir> <threshold> <source-failures> <scanned-repos> [<repair-outcomes>]
 #   Persistence-gated, deduped escalation of flag-only drift (R2/R6/...).
 #   Maintains a per-key tick counter in <state-dir>/drift-persistence.json:
 #   every flag-only finding (apply == null), and every repair finding marked
@@ -5643,6 +5658,9 @@ reconcile_open_drift_trackers() {
 #   its scan could have seen it: while <source-failures> is non-zero, or for
 #   a key whose repo is outside <scanned-repos>, the key is carried with its
 #   missing count unchanged, and a degraded tick never closes a tracker.
+#   The findings predate this tick's repairs, so <repair-outcomes> (one
+#   "<key> repaired|unknown" line each) corrects them: a repaired key is
+#   dropped, and an unknown one is carried unchanged.
 #   When ANY key crosses <threshold>
 #   ticks, file or update a SINGLE open fleet:state-drift tracking issue on the
 #   engine repo (deduped — body refreshed in place, never one issue per tick).
@@ -5651,7 +5669,7 @@ reconcile_open_drift_trackers() {
 #   Mutates local state + a GH issue, so cmd_reconcile only calls it on --apply.
 reconcile_escalate_drift() {
     local findings="$1" state_dir="$2" threshold="$3"
-    local source_failures="${4:-0}" scanned_repos="${5:-}"
+    local source_failures="${4:-0}" scanned_repos="${5:-}" repair_outcomes="${6:-}"
     local persist_file="$state_dir/drift-persistence.json"
     local now body_file
     now=$(date +%s)
@@ -5662,6 +5680,7 @@ reconcile_escalate_drift() {
     persistent_count=$(NOW="$now" THRESHOLD="$threshold" PERSIST="$persist_file" \
         BODY="$body_file" SOURCE_FAILURES="$source_failures" \
         SCANNED_REPOS="$scanned_repos" PUBLIC_REPO="$FLEET_GITHUB_REPO" \
+        REPAIR_OUTCOMES="$repair_outcomes" \
         python3 - "$findings" <<'PYEOF'
 import sys, os, json
 try:
@@ -5700,17 +5719,22 @@ except Exception:
 # the auto-fix rules can't clear; only these accrue persistence and escalate.
 # A finding stamped escalate=False is expected long-lived state (a claim whose
 # owner is still working it), not drift, and never accrues. A repair marked
-# escalate_unrepaired accrues too: seeing it again means the repair did not
-# hold.
+# escalate_unrepaired accrues too, unless this tick's repair outcome says
+# otherwise.
 def accrues(f):
     if f.get("apply"):
         return f.get("escalate_unrepaired") is True
     return f.get("escalate", True) is not False
 
-accruing = [f for f in findings if accrues(f)]
-
 def key(f):
     return "%s:%s:%s:%s" % (f["rule"], f["repo"], f["target_kind"], f["target"])
+
+outcomes = {}
+if os.path.exists(os.environ["REPAIR_OUTCOMES"]):
+    with open(os.environ["REPAIR_OUTCOMES"]) as fh:
+        outcomes = dict(line.split() for line in fh)
+
+accruing = [f for f in findings if accrues(f) and key(f) not in outcomes]
 
 with open(persist_path + ".lock", "a") as _lock_fh:
     _flock_ex(_lock_fh)
@@ -5736,9 +5760,9 @@ with open(persist_path + ".lock", "a") as _lock_fh:
     # ticks, so the tracker it feeds outlives a one-tick gap in the scan; it
     # drops, and resets to zero, once it has been absent for threshold ticks.
     for k, prev in state.items():
-        if k in seen or not isinstance(prev, dict):
+        if k in seen or not isinstance(prev, dict) or outcomes.get(k) == "repaired":
             continue
-        if degraded or prev.get("repo") not in scanned:
+        if degraded or prev.get("repo") not in scanned or k in outcomes:
             seen[k] = dict(prev)
             continue
         missing = int(prev.get("missing", 0)) + 1

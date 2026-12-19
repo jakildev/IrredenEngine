@@ -9,7 +9,10 @@
 #     number and repo
 #   - no finding: fleet:wip, human:wip, not a draft, an unlabelled draft
 #   - a repair that fails every tick files the fleet:state-drift tracker at
-#     the tick threshold and not before; one that succeeds files none
+#     the tick threshold and not before; one that succeeds files none, even
+#     when it first succeeds on the threshold tick
+#   - the live draft state decides: an accepted call that changed nothing
+#     counts, and one that could not be re-read neither counts nor resets
 
 set -euo pipefail
 
@@ -56,7 +59,7 @@ reset_arm() {
     rm -rf "$FLEET_STATE_DIR" "$FLEET_CLAIMS_DIR" "$FLEET_RESERVATIONS_DIR"
     mkdir -p "$FLEET_STATE_DIR" "$FLEET_CLAIMS_DIR" "$FLEET_RESERVATIONS_DIR"
     : > "$GH_STUB_LOG"
-    unset GH_STUB_READY
+    unset GH_STUB_READY GH_STUB_VIEW
     python3 - "$GH_STUB_STATE" "$REPO" <<'PY'
 import json, sys
 author = ["fleet:author-codex", "fleet:authored-on-macos"]
@@ -91,7 +94,11 @@ f["target"] for f in json.load(open(sys.argv[1]))["findings"] if f["rule"] == "R
 }
 drafts() { jq -r '[.pulls | to_entries[] | select(.value.draft) | .key] | sort | join(" ")' "$GH_STUB_STATE" | tr -d '\r'; }
 ready_calls() { grep '^pr ready ' "$GH_STUB_LOG" | sort || true; }
-trackers() { jq -r '[.issues[] | select(.labels | index("fleet:state-drift"))] | length' "$GH_STUB_STATE" | tr -d '\r'; }
+r15_counts() {
+    jq -r '[to_entries[] | select(.value.rule == "R15") | "\(.value.target)=\(.value.count)"] | sort | join(" ")' \
+        "$FLEET_STATE_DIR/drift-persistence.json" | tr -d '\r'
+}
+trackers() { jq -r '[.issues[] | select(.state == "open" and (.labels | index("fleet:state-drift")))] | length' "$GH_STUB_STATE" | tr -d '\r'; }
 
 echo "== dry run names each ownerless draft and writes nothing =="
 reset_arm
@@ -126,6 +133,47 @@ run_reconcile --apply
 assert_eq "$(trackers)" "1" "tick 3 files the tracker"
 assert_contains "$(jq -r '.issues[].body' "$GH_STUB_STATE")" "| R15 | $REPO | pr #901 | 3 |" \
     "the tracker names the rule and the PR"
+unset GH_STUB_READY
+run_reconcile --apply
+assert_eq "$(drafts)" "903 904 906" "the repair takes once GitHub accepts it"
+assert_eq "$(trackers)" "0" "a confirmed repair closes the tracker on its own tick"
+
+echo "== a repair that first succeeds on the threshold tick files nothing =="
+reset_arm
+export GH_STUB_READY=fail
+run_reconcile --apply
+run_reconcile --apply
+assert_eq "$(r15_counts)" "901=2 902=2 907=2" "two failed ticks are counted"
+unset GH_STUB_READY
+run_reconcile --apply
+assert_eq "$(drafts)" "903 904 906" "the threshold tick repairs every draft"
+assert_eq "$(r15_counts)" "" "a confirmed repair clears its count"
+assert_eq "$(trackers)" "0" "the threshold tick files no tracker"
+
+echo "== an accepted call that changes nothing is a failed repair =="
+reset_arm
+export GH_STUB_READY=drop
+run_reconcile --apply
+assert_contains "$(cat "$TMPROOT/out")" "PR#901 ready (retries next tick): gh reported success but it is still a draft" \
+    "the unchanged draft is reported"
+assert_absent "$(cat "$TMPROOT/out")" "R15 marked" "no repair is claimed"
+run_reconcile --apply
+run_reconcile --apply
+assert_eq "$(trackers)" "1" "it files the tracker at the threshold"
+
+echo "== a repair nobody could re-read leaves the count alone =="
+reset_arm
+export GH_STUB_READY=fail
+run_reconcile --apply
+run_reconcile --apply
+export GH_STUB_READY=drop GH_STUB_VIEW=fail
+run_reconcile --apply
+assert_contains "$(cat "$TMPROOT/out")" "R15 could not re-read $REPO PR#901" "the failed read is reported"
+assert_eq "$(r15_counts)" "901=2 902=2 907=2" "the count neither grows nor resets"
+assert_eq "$(trackers)" "0" "an unread repair files no tracker"
+unset GH_STUB_VIEW
+run_reconcile --apply
+assert_eq "$(trackers)" "1" "the next confirmed failure reaches the threshold"
 unset GH_STUB_READY
 
 assert_eq "$(cat "$GH_STUB_MISSES")" "" "stub modeled every call"

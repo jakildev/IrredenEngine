@@ -12,6 +12,7 @@ Env:
                     GitHub's GraphQL rate-limit error; `api` still answers
   GH_STUB_READY     "fail": `pr ready` is refused. "drop": it reports success
                     and changes nothing
+  GH_STUB_VIEW      "fail": `pr|issue view` is refused
 
 State:
   {"repo": "o/r",
@@ -210,7 +211,8 @@ VALUE_FLAGS = {"--repo": "repo", "-R": "repo", "--json": "json", "--jq": "jq", "
                "--state": "state", "-s": "state", "--limit": "limit", "-L": "limit",
                "--base": "base", "-B": "base", "--head": "head", "-H": "head",
                "--search": "search", "-S": "search", "--title": "title", "-t": "title",
-               "--body": "body", "-b": "body", "--body-file": "body_file", "-F": "body_file"}
+               "--body": "body", "-b": "body", "--body-file": "body_file", "-F": "body_file",
+               "--comment": "comment", "-c": "comment"}
 LIST_FLAGS = {"--label": "label", "-l": "label", "--add-label": "add", "--remove-label": "remove"}
 
 
@@ -250,6 +252,8 @@ def emit(opts, value):
 
 
 def gql_view(state, kind, opts, number):
+    if os.environ.get("GH_STUB_VIEW") == "fail":
+        die("error connecting to api.github.com\n")
     rec_kind, _rec = record(state, number)
     if rec_kind is None or (kind == "pr" and rec_kind != "pr"):
         what = "PullRequest" if kind == "pr" else "issue or pull request"
@@ -316,6 +320,19 @@ def gql_ready(state, opts, lists, number):
     die(f'\u2713 {name} is marked as "ready for review"\n', 0)
 
 
+def gql_close(state, opts, lists, number):
+    if lists or set(opts) - {"repo", "comment"}:
+        die("unknown flag\n")
+    rec = state["issues"].get(number)
+    if rec is None:
+        die(f"GraphQL: Could not resolve to an Issue with the number of {number}.\n")
+    if "comment" in opts:
+        add_comment(state, number, opts["comment"])
+    rec["state"] = "closed"
+    save(state)
+    die(f"\u2713 Closed issue {state['repo']}#{number} ({rec['title']})\n", 0)
+
+
 def body_of(opts):
     if "body_file" in opts:
         with open(opts["body_file"], encoding="utf-8") as f:
@@ -378,7 +395,9 @@ def graphql(argv):
                 and query.count('"') == 2):
             miss(argv, "search")
         lists.setdefault("label", []).append(query[len('label:"'):-1])
-    if verb in ("view", "edit", "comment", "ready"):
+    if "comment" in opts and verb != "close":
+        die("unknown flag: --comment\n")
+    if verb in ("view", "edit", "comment", "ready", "close"):
         if len(pos) != 1 or not pos[0].isdigit():
             miss(argv, "non-numeric target")
         number = pos[0]
@@ -394,6 +413,8 @@ def graphql(argv):
         gql_comment(state, kind, opts, number)
     elif (kind, verb) == ("pr", "ready"):
         gql_ready(state, opts, lists, number)
+    elif (kind, verb) == ("issue", "close"):
+        gql_close(state, opts, lists, number)
     elif (kind, verb) == ("issue", "create"):
         gql_create(state, opts, lists)
     else:
