@@ -499,6 +499,29 @@ assert_contains "$out" "$R12_FINISH to a human" "the next pass finishes the huma
 assert_contains "$(comment_body 1)" "The earlier head \`111111111\` failed:" "naming both heads"
 assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-human" "and stays parked"
 
+echo "=== 4d. the label's event is not listed yet when the handoff is retried ==="
+for earlier in "" "2026-11-10T09:00:00Z 2026-11-10T10:00:00Z"; do
+    case="${earlier:+an earlier label came and went}"
+    case="${case:-no label event at all}"
+    arm "fleet:approved" red "$H1"
+    live "fleet:approved" "$H1" "$RED_BUILD"
+    if [[ -n "$earlier" ]]; then
+        event labeled "${earlier% *}"
+        event unlabeled "${earlier#* }"
+    fi
+    : > "$STUB_DATA/comment-fails"
+    reconcile --apply >/dev/null
+    rm -f "$STUB_DATA/comment-fails"
+    assert_quiet "$case"
+    assert_contains "$LAST_OUT" "is not listed yet" "$case: the pass says why"
+    assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-fix" "$case: the label stays"
+    event labeled "2026-11-10T12:30:00Z"
+    : > "$CALLS"; out=$(reconcile --apply)
+    assert_contains "$out" "$R12_FINISH to the author lane" "$case: a later pass sees the event and finishes"
+    assert_eq "$(edits)/$(commented)" "0/1" "$case: with the one comment"
+    assert_quiet "$case: after the finished comment"
+done
+
 echo "=== 5a. the label stays while a routed head is red ==="
 for labels in "fleet:needs-fix,fleet:checks-red" "fleet:needs-human,fleet:checks-red" "human:re-review,fleet:checks-red"; do
     arm "$labels" red "$H1"
@@ -621,6 +644,11 @@ LIVE_BASE="$PARENT" live "fleet:approved" "$H1" "$RED_BUILD"
 out=$(reconcile --apply)
 assert_contains "$out" "R12 left $SLUG PR#5101 alone" "the apply arm's re-read sees the new base"
 assert_eq "$(writes)" 0 "nothing is written to a PR that became a stack child"
+echo "--- retargeted to master since the scout's read, the event not listed yet"
+ARM_BASE="$PARENT" arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+assert_quiet "a head the scout still saw stacked"
+assert_contains "$LAST_OUT" "the live base differs from the cached read" "the pass says why"
 echo "--- retargeted to master after its checks failed"
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"

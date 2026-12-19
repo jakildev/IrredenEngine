@@ -325,10 +325,15 @@ def rebased_at(events):
 
 
 def labeled_at(events):
-    """When `fleet:checks-red` was last added, or ""."""
-    return max((e.get("created_at") or "" for e in events or ()
-                if isinstance(e, dict) and e.get("event") == "labeled"
-                and (e.get("label") or {}).get("name") == LABEL), default="")
+    """When the `fleet:checks-red` a PR carries now was added, or "" while
+    GitHub does not list that event: the events can lag the label, so the
+    newest one listed may be an earlier label's removal."""
+    newest = max((e for e in events or ()
+                  if isinstance(e, dict) and e.get("event") in ("labeled", "unlabeled")
+                  and (e.get("label") or {}).get("name") == LABEL),
+                 key=lambda e: (e.get("created_at") or "", e["event"] == "labeled"),
+                 default={})
+    return (newest.get("created_at") or "") if newest.get("event") == "labeled" else ""
 
 
 def inherited_marker(sig):
@@ -351,7 +356,7 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
     if (sig["open"] and sig["own"] and not never_started
             and (sig["approved"] or sig["labeled"])):
         op, why, evidence = _decide_failed_head(
-            sig, cached_head, events_reader, comments_reader, gates_reader)
+            sig, record, events_reader, comments_reader, gates_reader)
         return op, why, sig, evidence
     if sig["labeled"]:
         if not sig["open"]:
@@ -375,7 +380,7 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
     return None, "", sig, None
 
 
-def _decide_failed_head(sig, cached_head, events_reader, comments_reader, gates_reader):
+def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reader):
     """(op, reason, evidence) for an open head with a failed check of its own
     on a PR that is approved or labeled."""
     if sig["stacked_on"]:
@@ -398,10 +403,16 @@ def _decide_failed_head(sig, cached_head, events_reader, comments_reader, gates_
     events = events_reader()
     if events is None:
         return None, "its timeline could not be read", None
-    if op == "finish" and labeled_at(events) < min(failure[2] for failure in sig["own"]):
-        return "remove", "the label was added for an earlier head", None
-    if sig["head"] != cached_head:
+    if op == "finish":
+        labeled = labeled_at(events)
+        if not labeled:
+            return None, f"the event that added {LABEL} is not listed yet", None
+        if labeled < min(failure[2] for failure in sig["own"]):
+            return "remove", "the label was added for an earlier head", None
+    if sig["head"] != (record.get("headRefOid") or ""):
         return None, "the live head differs from the cached read", None
+    if sig["stacked_on"] != stack_base(record):
+        return None, "the live base differs from the cached read", None
     try:
         state, why, runs = gates_reader(sig["own"])
     except (Unreadable, KeyError, TypeError, ValueError) as exc:
