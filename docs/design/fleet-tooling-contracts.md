@@ -439,13 +439,16 @@ higher pull request of a native stack merges everything below it in one
 action, with no restack in between, so it has no wait.
 
 **What `fleet-decisions` carries.** For a gate with no completed run on the
-head, it follows trusted `restack-carry` checks back through earlier restacks
-and reads the first head that ran the gate. Trusted means: from the Actions
-app, passing, and naming a full sha. The walk is bounded at 16 markers,
-because the child at position p is restacked p−1 times before its turn.
-Failures carry as failures, and every carried reading names its source head.
-The carry saves the wait on the gates GitHub does not require. `fleet-tests`
-alone runs about 20 minutes when it is not path-skipped.
+head, and for any other workflow still running there, it follows trusted
+`restack-carry` checks back through earlier restacks and reads the first head
+that ran it. The second kind matters because the long checks are path-filtered,
+so they are not gates, and they are what keeps the merge box `UNSTABLE` after
+the lints finish. Trusted means: from the Actions app, passing, and naming a
+full sha. The walk is bounded at 16 markers, because the child at position p is
+restacked p−1 times before its turn. Failures carry as failures, and every
+carried reading names its source head. The carry saves the wait on the gates
+GitHub does not require. `fleet-tests` alone runs about 20 minutes when it is
+not path-skipped.
 
 **What it never carries.**
 - It never replaces a completed run on the head itself.
@@ -456,6 +459,8 @@ alone runs about 20 minutes when it is not path-skipped.
   `UNKNOWN` (GitHub has not computed the state) are holds that name the
   restacked head and say there is nothing to trigger. `UNSTABLE` is accounted
   for by the carry note, and `CLEAN` passes as it would anyway.
+- It never lets the carry note cover a workflow nothing has read. One still
+  running on the head that no head in the chain finished is a hold of its own.
 - It never makes a carried failure a stale-refresh candidate. Tier-0's
   stale classification reads only the head's own runs, so a carried red stays
   a hold until the head runs the gate itself.

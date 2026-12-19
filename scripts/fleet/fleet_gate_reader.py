@@ -9,6 +9,7 @@ import re
 import subprocess
 
 import fleet_github
+import fleet_merge_class
 import fleet_not_started
 
 FAILED = {"failure", "timed_out", "startup_failure"}
@@ -354,6 +355,20 @@ class GateReader:
         )
         return source if FULL_SHA_RE.match(source) and source != sha else None
 
+    def unfinished(self, sha):
+        """Workflows with a run on `sha` that has not completed. Path-filtered
+        workflows count: GitHub reports UNSTABLE for them too. The re-review
+        run does not, because `fleet-decisions` holds on it separately."""
+        return {
+            run.get("path", "").split("@", 1)[0]
+            for run in self.all_runs(sha)
+            if run.get("status") != "completed"
+            and fleet_merge_class.rereview_state(
+                run.get("name"), run.get("status"), run.get("conclusion")
+            )
+            is None
+        }
+
     def carry_missing(self, sha, latest):
         """Fill `latest`'s missing workflows from the head a restack-carry check
         names, following up to CARRY_HOPS checks back; `{path: source sha}` for
@@ -362,8 +377,9 @@ class GateReader:
         carried = {}
         seen = {sha}
         source = sha
+        wanted = self.unfinished(sha).union(self.gates)
         for _ in range(CARRY_HOPS):
-            if all(path in latest for path in self.gates):
+            if all(path in latest for path in wanted):
                 break
             source = self.carry_source(source)
             if source is None or source in seen:
@@ -410,6 +426,14 @@ class GateReader:
             f"restack-carry check on head {short} proves its patch equals that head's"
             for source, paths in carried_by_source(carried)
         ]
+        if carried:
+            # A carry note accounts for UNSTABLE, so a running workflow that
+            # no head in the chain finished needs a hold of its own.
+            holds += [
+                f"{path} is still running on head {short} and no carried head "
+                "finished it — nothing to trigger"
+                for path in sorted(self.unfinished(sha) - set(latest) - set(self.gates))
+            ]
         head_not_started = False
         for path, run in sorted(latest.items()):
             on = f"head {short}" + (

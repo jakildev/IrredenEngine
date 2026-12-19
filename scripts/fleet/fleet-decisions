@@ -42,13 +42,15 @@
 # A stacked head that GitHub restacked without changing its patch carries no
 # runs of its own yet. When fleet_restack_carry.py proved the patch equal, it
 # left a `restack-carry` check (GitHub Actions app, external id naming the old
-# head) on the new head; a workflow with no completed run on the head is then
-# read from the old head's latest run instead, failures included, following
-# the chain of markers back through earlier restacks, and the reading names
-# the head it came from (`carried from <sha>`). A completed run on the head
-# itself always wins. The required contexts still run on the new head (GitHub
-# keeps a required context closed while its own run is pending), so a carried
-# reading never clears a PR GitHub's merge box still holds.
+# head) on the new head; a workflow with no completed run on the head, a
+# path-filtered one still running there included, is then read from the old
+# head's latest run instead, failures included, following the chain of markers
+# back through earlier restacks, and the reading names the head it came from
+# (`carried from <sha>`). A running workflow no head in the chain finished is a
+# hold. A completed run on the head itself always wins. The required contexts
+# still run on the new head (GitHub keeps a required context closed while its
+# own run is pending), so a carried reading never clears a PR GitHub's merge
+# box still holds.
 #
 # A push keeps `fleet:approved` until the head's "Auto re-review" run has
 # looked at it, so an approved PR is held while that run is unfinished, or
