@@ -20,6 +20,7 @@
 #include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/script/lua_bindings_default.hpp>
 
 // Prefab systems composed into the pipelines (visible so System<N>::create()
@@ -177,6 +178,7 @@ void registerLuaBindings() {
                                                                 vec3 velocity,
                                                                 Color color) {
             return IREntity::createEntity(
+                C_Name{"Collision body"},
                 C_LocalTransform{position},
                 C_ColliderIso3DAABB{vec3(size) * 0.5f},
                 C_CollisionLayer{layer, collidesWith, solid},
@@ -194,6 +196,7 @@ void registerLuaBindings() {
                                                                   Color color,
                                                                   float restitution) {
             return IREntity::createEntity(
+                C_Name{"Response body"},
                 C_LocalTransform{position},
                 C_ColliderIso3DAABB{vec3(size) * 0.5f},
                 C_CollisionLayer{layer, collidesWith, true},
@@ -214,6 +217,7 @@ void registerLuaBindings() {
                                                                   float minX,
                                                                   float maxX) {
             return IREntity::createEntity(
+                C_Name{"Overlap mover"},
                 C_LocalTransform{position},
                 C_ColliderIso3DAABB{vec3(size) * 0.5f},
                 C_CollisionLayer{layer, collidesWith, true},
@@ -227,6 +231,7 @@ void registerLuaBindings() {
 
         script.lua()["IREntity"]["spawnVisibleBody"] = [](vec3 position, ivec3 size, Color color) {
             return IREntity::createEntity(
+                C_Name{"Arena body"},
                 C_LocalTransform{position},
                 C_VoxelSetNew{size, color, EntityAnchor::CENTER}
             );
