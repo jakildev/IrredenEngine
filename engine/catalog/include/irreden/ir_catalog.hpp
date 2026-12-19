@@ -30,8 +30,8 @@ class CatalogService {
     /// @p root is a live worktree root id; @p dir is a tool-root-relative
     /// creation directory (`Creation::dir_`) under `<root>/creations/`, outside
     /// any `.claude` directory, holding `creation.json`. Either failing raises
-    /// `std::invalid_argument`. Links (`docs`, `shared`, `launcher.assets`)
-    /// resolve inside @p root only; a bad link is an issue, never a raise.
+    /// `std::invalid_argument`. Links (`docs`, `shared`) resolve
+    /// inside @p root only; a bad link is an issue, never a raise.
     ProjectInventory inventory(std::string_view root, std::string_view dir) const;
 
     const std::filesystem::path &toolRoot() const {

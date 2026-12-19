@@ -279,49 +279,6 @@ TEST(CatalogInventoryTest, RefusesBadRootsAndDirectories) {
     }
 }
 
-TEST(CatalogInventoryTest, LegacySidecarLinksIndexedAssetsWithAMigrationIssue) {
-    const InventoryTree tree("ir_catalog_inventory_legacy_test");
-    writeText(tree.root() / "assets/voxel/entities/sub/hero.prefab.lua", "return {}");
-    writeText(tree.root() / "assets/prefabs/tree.prefab.lua", "return {}");
-    writeText(tree.root() / "assets/foo.png", "png");
-    tree.writeManifest(R"("docs/design/x.md")", "");
-    writeText(
-        tree.root() / kOwner / "launcher.assets",
-        "# shared assets\n"
-        "\n"
-        "assets/voxel/entities/crate.vxs\n"
-        "  assets/voxel/entities/sub/hero.prefab.lua  \r\n"
-        "assets/prefabs/tree.prefab.lua\n"
-        "assets/foo.png\n"
-        "creations/demos/other/data/table.csv\n"
-    );
-
-    const IRCatalog::CatalogService service(tree.root());
-    const auto inventory = service.inventory(".", kOwner);
-    const auto files = listing(inventory);
-
-    for (const char *path :
-         {"assets/voxel/entities/crate.vxs",
-          "assets/voxel/entities/sub/hero.prefab.lua",
-          "assets/prefabs/tree.prefab.lua"}) {
-        ASSERT_EQ(files.count(path), 1u) << path;
-        EXPECT_EQ(files.at(path).second, ProjectFileOrigin::LEGACY_LINK) << path;
-        ASSERT_EQ(issuesAbout(inventory, path), 1u) << path;
-    }
-    EXPECT_EQ(files.at("assets/voxel/entities/crate.vxs").first, ProjectFileKind::VOXEL_SET);
-    EXPECT_EQ(files.at("assets/prefabs/tree.prefab.lua").first, ProjectFileKind::PREFAB);
-    EXPECT_EQ(files.count("assets/foo.png"), 0u);
-    EXPECT_EQ(issuesAbout(inventory, "assets/foo.png"), 1u);
-    EXPECT_EQ(files.count("creations/demos/other/data/table.csv"), 0u);
-    EXPECT_EQ(issuesAbout(inventory, "creations/demos/other/data/table.csv"), 1u);
-    EXPECT_EQ(inventory.issues_.size(), 5u);
-    for (const auto &issue : inventory.issues_) {
-        if (issue.path_ == "assets/prefabs/tree.prefab.lua") {
-            EXPECT_NE(issue.message_.find("shared"), std::string::npos) << issue.message_;
-        }
-    }
-}
-
 TEST(CatalogInventoryTest, UnparsableManifestKeepsOwnedFilesAndReportsIt) {
     const InventoryTree tree("ir_catalog_inventory_bad_manifest_test");
     writeText(tree.root() / kOwner / "creation.json", R"({"version": 1, "shared": "x"})");
