@@ -72,7 +72,7 @@ reset_case() {
     : > "$GH_STUB_LOG"
     : > "$GH_STUB_MISSES"
     rm -rf "$FLEET_STATE_DIR/usage"
-    unset GH_STUB_THROTTLE FLEET_ROLE FLEET_RUNTIME
+    unset GH_STUB_THROTTLE GH_STUB_READY FLEET_ROLE FLEET_RUNTIME
 }
 
 run_stamp() {
@@ -84,6 +84,12 @@ run_stamp() {
 
 labels_now() { jq -c '.pulls["7"].labels' "$GH_STUB_STATE"; }
 labels_of() { jq -c --arg n "$1" '.pulls[$n].labels' "$GH_STUB_STATE"; }
+draft_of() { jq -c --arg n "$1" '.pulls[$n].draft' "$GH_STUB_STATE"; }
+ready_calls() { grep -c '^pr ready ' "$GH_STUB_LOG" || true; }
+make_drafts() {
+    jq '.pulls[].draft=true' "$GH_STUB_STATE" > "$TMPROOT/drafts.json"
+    mv "$TMPROOT/drafts.json" "$GH_STUB_STATE"
+}
 
 reset_case
 FLEET_PR_STAMP_KERNEL=Darwin run_stamp fresh 7 --repo engine
@@ -92,6 +98,31 @@ assert_eq "$(cat "$TMPROOT/fresh.out")" '["fleet:author-claude","fleet:authored-
     "fresh PR prints the report line"
 assert_contains "$(labels_now)" 'fleet:author-claude' "fresh PR gets author label"
 assert_contains "$(labels_now)" 'fleet:authored-on-macos' "fresh PR gets host label"
+assert_eq "$(ready_calls)" "0" "a PR that is not a draft makes no pr ready call"
+
+for runtime in claude codex; do
+    reset_case
+    make_drafts
+    FLEET_PR_STAMP_KERNEL=Darwin run_stamp "draft-$runtime" 7 --repo engine --runtime "$runtime"
+    assert_eq "$(cat "$TMPROOT/draft-$runtime.rc")" "0" "$runtime draft passes"
+    assert_eq "$(draft_of 7)" "false" "$runtime draft is marked ready"
+    assert_eq "$(draft_of 8)" "true" "$runtime stamp touches no other PR"
+    assert_eq "$(cat "$TMPROOT/draft-$runtime.out")" \
+        "[\"fleet:author-$runtime\",\"fleet:authored-on-macos\"]" \
+        "$runtime draft keeps the one-line label report"
+    assert_contains "$(cat "$TMPROOT/draft-$runtime.err")" 'marked ready for review' \
+        "$runtime draft says it was marked ready"
+done
+
+for mode in fail drop; do
+    reset_case
+    make_drafts
+    GH_STUB_READY=$mode FLEET_PR_STAMP_KERNEL=Darwin run_stamp "ready-$mode" 7 --repo engine
+    assert_eq "$(cat "$TMPROOT/ready-$mode.rc")" "1" "pr ready $mode: still a draft exits 1"
+    assert_contains "$(cat "$TMPROOT/ready-$mode.err")" 'still a draft' \
+        "pr ready $mode: the refusal names the draft"
+    assert_contains "$(labels_now)" 'fleet:author-claude' "pr ready $mode: labels still land"
+done
 
 reset_case
 jq '.pulls["7"].labels=["fleet:author-codex"]' "$GH_STUB_STATE" > "$TMPROOT/swap.json"
@@ -110,6 +141,7 @@ assert_absent "$(labels_now)" 'fleet:authored-on-' "unrecognized host adds no ho
 reset_case
 GH_STUB_THROTTLE=1 FLEET_PR_STAMP_KERNEL=Darwin run_stamp fallback 7 --repo game
 assert_eq "$(cat "$TMPROOT/fallback.rc")" "0" "GraphQL refusal falls back to REST"
+assert_eq "$(ready_calls)" "0" "throttled non-draft makes no pr ready call"
 assert_contains "$(cat "$GH_STUB_LOG")" 'api -X POST repos/acme/widgets/issues/7/labels' \
     "REST fallback writes labels"
 if [[ -f "$FLEET_STATE_DIR/usage/github-user-graphql.rejected.json" ]]; then
@@ -156,6 +188,17 @@ assert_eq "$(cat "$TMPROOT/infer.rc")" "0" "trailered head infers claude"
 assert_eq "$(cat "$TMPROOT/infer.out")" '["fleet:author-claude"]' \
     "inferred stamp reports the author label alone"
 assert_absent "$(labels_now)" 'fleet:authored-on-' "inference adds no host label"
+
+reset_case
+make_drafts
+run_stamp infer-draft 7 --repo engine --infer
+assert_eq "$(cat "$TMPROOT/infer-draft.rc")" "0" "a draft still infers"
+assert_eq "$(draft_of 7)" "true" "--infer leaves a draft as it was"
+run_stamp backfill-draft --backfill --repo engine
+assert_eq "$(cat "$TMPROOT/backfill-draft.rc")" "0" "backfill passes over drafts"
+assert_eq "$(draft_of 7)$(draft_of 8)$(draft_of 9)" "truetruetrue" \
+    "--backfill leaves every draft as it was"
+assert_eq "$(ready_calls)" "0" "--infer and --backfill make no pr ready call"
 
 reset_case
 run_stamp infer-none 8 --repo engine --infer

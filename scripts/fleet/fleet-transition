@@ -12,6 +12,9 @@
 # It then writes the *effective* delta (only remove labels actually
 # present, only add labels actually absent) in a single `gh ... edit`
 # call. Re-applying a transition is a clean no-op.
+# An edge declaring "requires_ready": true also ends with the PR not a draft:
+# a draft is marked ready BEFORE any label moves, so a refusal leaves the
+# labels (and so the PR's owner) as they were.
 #
 # A hand-typed `gh pr edit <N> --remove-label A --remove-label B
 #   --add-label C` is NOT atomic: gh processes removals left-to-right and
@@ -32,7 +35,8 @@
 #
 # Exit status:
 #   0  transition applied, or already satisfied (idempotent no-op)
-#   1  a gh call failed, or the labels did not converge after apply
+#   1  a gh call failed, the PR is still a draft on an edge that requires it
+#      ready, or the labels did not converge after apply
 #   2  usage / validation error (unknown edge, scope mismatch, bad data
 #      file) — no writes performed
 #
@@ -154,6 +158,12 @@ scope=$(jq -r '.scope' <<<"$edge" | tr -d '\r')
 mapfile -t want_remove < <(jq -r '.remove[]?' <<<"$edge" | tr -d '\r')
 mapfile -t want_add    < <(jq -r '.add[]?'    <<<"$edge" | tr -d '\r')
 
+requires_ready=$(jq -r '.requires_ready // false' <<<"$edge" | tr -d '\r')
+if [[ "$requires_ready" == "true" && "$scope" != "pr" ]]; then
+    echo "$PROG: transition '$transition' declares requires_ready but is scope=$scope; only a PR has a draft state." >&2
+    exit 2
+fi
+
 # Typo protection: every label the edge names must be a real node.
 unknown=()
 for l in ${want_remove[@]+"${want_remove[@]}"} ${want_add[@]+"${want_add[@]}"}; do
@@ -188,6 +198,19 @@ if ! current=$(fetch_labels); then
     exit 1
 fi
 
+fetch_is_draft() {  # echoes true|false; non-zero when it cannot be read
+    local draft
+    draft=$(gh pr view "$number" ${repo_args[@]+"${repo_args[@]}"} --json isDraft --jq '.isDraft' 2>/dev/null | tr -d '\r') || return 1
+    [[ "$draft" == "true" || "$draft" == "false" ]] || return 1
+    echo "$draft"
+}
+
+is_draft="false"
+if [[ "$requires_ready" == "true" ]] && ! is_draft=$(fetch_is_draft); then
+    echo "$PROG: could not read the draft state of pr #$number; no changes made." >&2
+    exit 1
+fi
+
 # ----------------------------------------------------------------------
 # Compute the effective delta against the LIVE set (idempotency)
 # ----------------------------------------------------------------------
@@ -198,7 +221,7 @@ for l in ${want_remove[@]+"${want_remove[@]}"}; do has_label "$l" && del+=("$l")
 for l in ${want_add[@]+"${want_add[@]}"}; do has_label "$l" || add+=("$l"); done
 
 describe="$gh_kind #$number: $transition"
-if [[ ${#del[@]} -eq 0 && ${#add[@]} -eq 0 ]]; then
+if [[ ${#del[@]} -eq 0 && ${#add[@]} -eq 0 && "$is_draft" == "false" ]]; then
     echo "$PROG: $describe — already satisfied; no-op."
     exit 0
 fi
@@ -209,9 +232,27 @@ for l in ${del[@]+"${del[@]}"}; do edit_args+=(--remove-label "$l"); done
 
 if [[ "$dry_run" -eq 1 ]]; then
     echo "$PROG: [dry-run] $describe"
+    [[ "$is_draft" == "true" ]] && echo "  ~ draft:  mark ready for review"
     [[ ${#add[@]} -gt 0 ]] && echo "  + add:    ${add[*]}"
     [[ ${#del[@]} -gt 0 ]] && echo "  - remove: ${del[*]}"
     exit 0
+fi
+
+summary=""
+if [[ "$is_draft" == "true" ]]; then
+    if ! ready_err=$(gh pr ready "$number" ${repo_args[@]+"${repo_args[@]}"} 2>&1); then
+        echo "$PROG: gh pr ready failed for #$number; it is still a draft and no label was changed: $ready_err" >&2
+        exit 1
+    fi
+    if [[ "$(fetch_is_draft)" != "false" ]]; then
+        echo "$PROG: pr #$number is not confirmed ready after gh pr ready; no label was changed." >&2
+        exit 1
+    fi
+    summary+=" marked ready"
+    if [[ ${#edit_args[@]} -eq 0 ]]; then
+        echo "$PROG: $describe —${summary}"
+        exit 0
+    fi
 fi
 
 # ----------------------------------------------------------------------
@@ -256,7 +297,6 @@ if verify_and_residual; then
     fi
 fi
 
-summary=""
 [[ ${#add[@]} -gt 0 ]] && summary+=" +[${add[*]}]"
 [[ ${#del[@]} -gt 0 ]] && summary+=" -[${del[*]}]"
 echo "$PROG: $describe —${summary}"

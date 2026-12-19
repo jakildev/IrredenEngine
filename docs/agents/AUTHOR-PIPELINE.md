@@ -154,12 +154,13 @@ table against the plan.
 the WIP label, strip a trailing `[WIP]` from the title (a squash-merge
 writes the title into master's history), and release the claim.
 Unverifiable on this host is never a reason to leave `fleet:wip` on: record
-the host limitation in the acceptance evidence row, then remove the label so
-the PR is reviewable and the cross-host smoke lane can pick it up:
+the host limitation in the acceptance evidence row, then hand the PR off so it
+is reviewable and the cross-host smoke lane can pick it up. `hand-to-review`
+marks a draft ready, then removes the label; non-zero means the PR is still yours:
 
 ```
 # engine task
-gh pr edit <N> --remove-label "fleet:wip"
+fleet-transition hand-to-review <N>
 gh pr view <N> --json title --jq .title
 # When the printed title ends in [WIP]:
 gh pr edit <N> --title "<title without trailing [WIP]>"
@@ -167,8 +168,8 @@ fleet-claim release <issue-#>
 ```
 
 Game task (you `cd`'d into the game worktree at claim time): add `--repo
-jakildev/irreden` to each `gh` call and use `fleet-claim --repo game
-release <issue-#>`. Paste the PR URL.
+jakildev/irreden` to each `gh` / `fleet-transition` call and use
+`fleet-claim --repo game release <issue-#>`. Paste the PR URL.
 
 `fleet-claim release` clears the FS lock and the worktree reservation.
 The issue's `fleet:claim-<host>-<agent>` and `fleet:in-progress` stay

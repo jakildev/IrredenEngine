@@ -10,6 +10,8 @@ Env:
   GH_STUB_MISSES    one line per call shape the stub does not model
   GH_STUB_THROTTLE  non-empty: every `pr|issue` subcommand is refused with
                     GitHub's GraphQL rate-limit error; `api` still answers
+  GH_STUB_READY     "fail": `pr ready` is refused. "drop": it reports success
+                    and changes nothing
 
 State:
   {"repo": "o/r",
@@ -293,6 +295,27 @@ def gql_edit(state, kind, opts, lists, number):
     out(url + "\n")
 
 
+def gql_ready(state, opts, lists, number):
+    if lists or set(opts) - {"repo"}:
+        die("unknown flag\n")
+    rec = state["pulls"].get(number)
+    if rec is None:
+        die(f"GraphQL: Could not resolve to a PullRequest with the number of {number}.\n")
+    name = f"Pull request {state['repo']}#{number}"
+    if rec["state"] != "open":
+        die(f"X {name} is closed. Only draft pull requests can be marked as "
+            '"ready for review"\n')
+    mode = os.environ.get("GH_STUB_READY", "")
+    if mode == "fail":
+        die("GraphQL: Resource not accessible by integration (markPullRequestReadyForReview)\n")
+    if not rec["draft"]:
+        die(f'! {name} is already "ready for review"\n', 0)
+    if mode != "drop":
+        rec["draft"] = False
+        save(state)
+    die(f'\u2713 {name} is marked as "ready for review"\n', 0)
+
+
 def body_of(opts):
     if "body_file" in opts:
         with open(opts["body_file"], encoding="utf-8") as f:
@@ -349,8 +372,13 @@ def graphql(argv):
     if "repo" in opts and opts["repo"] != state["repo"]:
         die(f"GraphQL: Could not resolve to a Repository with the name '{opts['repo']}'.\n")
     if "search" in opts:
-        miss(argv, "search")
-    if verb in ("view", "edit", "comment"):
+        # The one modeled query: `label:"<name>"`, which is --label.
+        query = opts.pop("search")
+        if not (verb == "list" and query.startswith('label:"') and query.endswith('"')
+                and query.count('"') == 2):
+            miss(argv, "search")
+        lists.setdefault("label", []).append(query[len('label:"'):-1])
+    if verb in ("view", "edit", "comment", "ready"):
         if len(pos) != 1 or not pos[0].isdigit():
             miss(argv, "non-numeric target")
         number = pos[0]
@@ -364,10 +392,27 @@ def graphql(argv):
         gql_edit(state, kind, opts, lists, number)
     elif verb == "comment":
         gql_comment(state, kind, opts, number)
+    elif (kind, verb) == ("pr", "ready"):
+        gql_ready(state, opts, lists, number)
     elif (kind, verb) == ("issue", "create"):
         gql_create(state, opts, lists)
     else:
         miss(argv, "subcommand")
+
+
+def label_create(argv):
+    flags = {"--repo": "repo", "--description": "description", "--color": "color"}
+    rest_args = argv[3:]
+    if len(argv) < 3 or len(rest_args) % 2 or set(rest_args[::2]) - set(flags):
+        miss(argv, "label create flag")
+    opts = {flags[k]: v for k, v in zip(rest_args[::2], rest_args[1::2])}
+    state = load()
+    if argv[2] in state["labels"]:
+        die(f'label with name "{argv[2]}" already exists; use `--force` to update '
+            "its color and description\n")
+    state["labels"][argv[2]] = {"description": opts.get("description", ""),
+                                "color": opts.get("color", "ededed")}
+    save(state)
 
 
 # --- REST arm (gh api ...) ---------------------------------------------------------------
@@ -454,9 +499,12 @@ def rest(argv):
         not_found()
     parts = [urllib.parse.unquote(p) for p in path[len(prefix):].split("/")]
     if method == "GET":
-        if paginate and parts[-1] != "reviews":
+        if paginate and parts[-1] != "reviews" and parts != ["issues"]:
             miss(argv, "paginate")
         body = rest_get(state, parts, query)
+        if (paginate and parts == ["issues"]
+                and len(body) >= int(query.get("per_page", ["30"])[0])):
+            miss(argv, "paginate past one page")
         if body is None:
             miss(argv, "route")
     elif method == "DELETE" and len(parts) == 4 and parts[0] == "issues" and parts[2] == "labels":
@@ -499,6 +547,8 @@ def main():
         rest(argv)
     elif len(argv) >= 2 and argv[0] in ("pr", "issue"):
         graphql(argv)
+    elif argv[:2] == ["label", "create"]:
+        label_create(argv)
     else:
         miss(argv, "command")
 

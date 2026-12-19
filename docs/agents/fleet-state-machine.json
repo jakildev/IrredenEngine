@@ -395,6 +395,17 @@
   ],
   "transitions": [
     {
+      "name": "hand-to-review",
+      "scope": "pr",
+      "owner": "author",
+      "requires_ready": true,
+      "remove": [
+        "fleet:wip"
+      ],
+      "add": [],
+      "note": "The author is done: the PR enters the review lane. requires_ready marks a GitHub draft ready before the label comes off, because the lane skips drafts. AUTHOR-PIPELINE.md Finalize; FLEET-FEEDBACK-HANDLING.md step e for a resumed PR."
+    },
+    {
       "name": "verdict-approve",
       "scope": "pr",
       "owner": "reviewer",

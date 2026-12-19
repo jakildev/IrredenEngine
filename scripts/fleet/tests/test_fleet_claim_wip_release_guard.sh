@@ -71,7 +71,7 @@ guard_rc=$?
 set -e
 assert_eq "$guard_rc" "1" "WIP-backed release fails"
 assert_contains "$guard_output" "#800" "warning names the WIP PR"
-assert_contains "$guard_output" 'gh pr edit 800 --remove-label "fleet:wip"' \
+assert_contains "$guard_output" 'fleet-transition hand-to-review 800 --repo jakildev/IrredenEngine' \
     "warning gives the finalize command"
 [[ -d "$FLEET_CLAIMS_DIR/700" ]] \
     && ok "failed release leaves the filesystem claim intact" \

@@ -26,6 +26,7 @@
 #   T13: every verdict edge consumes the re-review triggers
 #   T13b: the retired severity verdict is rejected as an unknown edge,
 #        with no gh I/O and no surviving node/transition reference
+#   T16: hand-to-review marks a draft ready before it drops fleet:wip
 #   T14: design-block clears a live fleet verdict tier (needs-fix/has-nits)
 #        regardless of which lane parked the PR
 
@@ -359,14 +360,14 @@ chmod +x "$BIN2/gh"
 export GH_STUB_STATE="$TMPROOT/stub-state.json" GH_STUB_LOG="$TMPROOT/stub.log"
 export GH_STUB_MISSES="$TMPROOT/stub-misses" FLEET_STATE_DIR="$TMPROOT/fleet-state"
 : >"$GH_STUB_MISSES"
-seed_stub() {  # seed_stub <kind> <N> <label...>: one target, every state-machine label
+seed_stub() {  # seed_stub <kind> <N> <label...>: one target, every state-machine label; SEED_DRAFT=1 makes a PR a draft
     python3 - "$STATE_MACHINE" "$GH_STUB_STATE" "$@" <<'PY'
-import json, sys
+import json, os, sys
 sm, out, kind, number, *labels = sys.argv[1:]
 rec = {"title": "t", "body": "b", "state": "open", "labels": labels, "comments": [],
        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"}
 if kind == "pr":
-    rec.update(head="h", sha="0" * 40, base="master", draft=False, merged_at=None, mergeable=True)
+    rec.update(head="h", sha="0" * 40, base="master", draft=os.environ.get("SEED_DRAFT") == "1", merged_at=None, mergeable=True)
 state = {"repo": "acme/widgets", "reviews": {}, "pulls": {}, "issues": {},
          "labels": {l["name"]: {"description": l.get("description"), "color": l.get("color", "ededed")}
                     for l in json.load(open(sm))["labels"]}}
@@ -405,7 +406,48 @@ assert_eq "$throttled" "$plain" "T15 throttled issue-scope edge matches the unth
 assert_eq "$plain" "0|fleet:opus fleet:queued" "T15 issue-scope edge applied"
 throttled=$(throttle_arm 1 verdict-approve issue 302 fleet:needs-fix)
 assert_eq "${throttled%%|*}" "2" "T15 throttled scope mismatch still exits 2"
-assert_eq "$(cat "$GH_STUB_MISSES")" "" "T15 every stub invocation was modeled"
+
+# === T16: hand-to-review → ready first, then the label ====================
+echo "T16: hand-to-review ends with the PR ready and without fleet:wip"
+hand_off() {  # hand_off <draft 0|1> <label...> [-- <flag...>]: prints "rc|draft|labels"
+    local rc=0 draft="$1"
+    shift
+    local -a labels=() flags=()
+    while [[ $# -gt 0 && "$1" != "--" ]]; do labels+=("$1"); shift; done
+    [[ $# -gt 0 ]] && shift && flags=("$@")
+    SEED_DRAFT="$draft" seed_stub pr 310 ${labels[@]+"${labels[@]}"}
+    : >"$GH_STUB_LOG"
+    PATH="$BIN2:$PATH" "$WRAPPER" hand-to-review 310 ${flags[@]+"${flags[@]}"} >"$TMPROOT/out" 2>&1 || rc=$?
+    echo "$rc|$(jq -r '.pulls["310"].draft' "$GH_STUB_STATE")|$(stub_labels 310)"
+}
+stub_calls() { grep -cE "$1" "$GH_STUB_LOG" || true; }
+assert_eq "$(hand_off 1 fleet:wip fleet:author-codex)" "0|false|fleet:author-codex" \
+    "T16 a draft with fleet:wip ends ready and without the label"
+assert_eq "$(grep -oE '^pr (ready|edit)' "$GH_STUB_LOG" | tr '\n' ' ')" "pr ready pr edit " \
+    "T16 ready comes before the label edit"
+assert_eq "$(GH_STUB_READY=fail hand_off 1 fleet:wip)" "1|true|fleet:wip" \
+    "T16 a failing gh pr ready exits non-zero with fleet:wip still on"
+assert_eq "$(GH_STUB_READY=drop hand_off 1 fleet:wip)" "1|true|fleet:wip" \
+    "T16 a pr ready that does not take exits non-zero with fleet:wip still on"
+assert_eq "$(hand_off 1 fleet:changes-made)" "0|false|fleet:changes-made" \
+    "T16 a draft without fleet:wip is still marked ready"
+assert_eq "$(stub_calls '^pr edit ')" "0" "T16 no label edit when there is no label to move"
+assert_eq "$(hand_off 0 fleet:wip)" "0|false|" "T16 a PR that is not a draft drops fleet:wip"
+assert_eq "$(stub_calls '^pr ready ')" "0" "T16 no pr ready call for a PR that is not a draft"
+assert_eq "$(GH_STUB_THROTTLE=1 hand_off 0 fleet:wip)" "0|false|" \
+    "T16 throttled: a PR that is not a draft still hands off"
+assert_eq "$(hand_off 0)" "0|false|" "T16 an already satisfied PR exits 0"
+grep -q "already satisfied" "$TMPROOT/out" && \
+    { PASS=$((PASS+1)); echo "  ok: T16 reports already-satisfied"; } || \
+    { FAIL=$((FAIL+1)); echo "  FAIL: T16 reports already-satisfied"; }
+assert_eq "$(hand_off 1 fleet:wip -- --dry-run)" "0|true|fleet:wip" "T16 --dry-run writes nothing"
+assert_eq "$(stub_calls '^pr (ready|edit) ')" "0" "T16 --dry-run makes no write call"
+grep -q "mark ready for review" "$TMPROOT/out" && \
+    { PASS=$((PASS+1)); echo "  ok: T16 --dry-run reports the pending ready"; } || \
+    { FAIL=$((FAIL+1)); echo "  FAIL: T16 --dry-run reports the pending ready"; }
+SEED_DRAFT=1 throttle_arm 0 verdict-approve pr 311 fleet:needs-fix >/dev/null
+assert_eq "$(stub_calls 'isDraft|^pr ready ')" "0" "T16 a verdict edge makes no draft read"
+assert_eq "$(cat "$GH_STUB_MISSES")" "" "T15/T16 every stub invocation was modeled"
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

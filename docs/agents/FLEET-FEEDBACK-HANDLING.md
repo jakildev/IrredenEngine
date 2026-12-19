@@ -346,7 +346,8 @@ re-review:
 - `fleet:needs-fix`: `gh pr edit <N> --add-label "fleet:changes-made"`
 - `fleet:has-nits` — no label; `auto-rereview.yml` swaps `fleet:approved`
   for `human:re-review` on your push. Never re-add `fleet:approved`.
-- `fleet:design-unblocked` — no label; the PR re-enters review on push.
+- `fleet:design-unblocked` — no label to add; a finished PR still carrying
+  `fleet:wip` goes through `fleet-transition hand-to-review <N>`.
 
 Then, every path:
 

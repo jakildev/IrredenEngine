@@ -27,7 +27,6 @@ EXEMPT = {
     ("fleet-claim", "_sweep_stale_prefix_holders"): (1, "label-only edits send no text"),
     ("fleet-claim", "cmd_claim"): (1, "label-only edit sends no text"),
     ("fleet-claim", "cmd_claim_base"): (1, "help-text example is not executed"),
-    ("fleet-claim", "cmd_release"): (1, "label-only edits send no text"),
     ("fleet-claim", "cmd_planning_claim"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_cleanup_sweep_label"): (1, "label-only edit sends no text"),
     ("fleet-claim", "cmd_cleanup_gh"): (5, "embedded reconcile code sends labels only"),
