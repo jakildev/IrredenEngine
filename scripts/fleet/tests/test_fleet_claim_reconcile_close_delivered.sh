@@ -225,8 +225,8 @@ label() {  # <label> on both the queued listing and the live issue
     edit "$STUB_DATA/issues.json" "d[0]['labels'].append({'name': '$1'})"
     edit "$STUB_DATA/issue-6100.json" "d['labels'].append({'name': '$1'})"
 }
-OPEN_PR='{"number": 6400, "headRefName": "claude/6100-again", "labels": [], "body": ""}'
-OPEN_PR_CLOSES='{"number": 6400, "headRefName": "claude/fleet-topic", "labels": [], "body": "Closes #6100"}'
+OPEN_PR='{"number": 6400, "headRefName": "claude/6100-again", "labels": [], "isDraft": false, "body": ""}'
+OPEN_PR_CLOSES='{"number": 6400, "headRefName": "claude/fleet-topic", "labels": [], "isDraft": false, "body": "Closes #6100"}'
 reconcile() { "$FLEET_CLAIM" reconcile "$@" --repo "$SLUG" 2>&1 || true; }
 closes()   { grep -c '^issue close ' "$CALLS" || true; }
 comments() { grep -c '^issue comment ' "$CALLS" || true; }
@@ -277,9 +277,9 @@ assert_contains "$out" "$FIX: delivered by merged PR #6200" "report-only prints 
 assert_eq "$(closes) $(comments) $(ledger_lines)" "0 0 0" "report-only writes nothing"
 
 echo "=== 3. no close: the classifier's conditions ==="
-arm; edit "$STUB_DATA/prs.json" "d.append($OPEN_PR)"
+arm; edit "$STUB_DATA/prs.json" "d.append(json.loads('$OPEN_PR'))"
 no_close "open PR on the issue's branch" "an open PR resolves it"
-arm; edit "$STUB_DATA/prs.json" "d.append($OPEN_PR_CLOSES)"
+arm; edit "$STUB_DATA/prs.json" "d.append(json.loads('$OPEN_PR_CLOSES'))"
 no_close "open PR closing the issue" "an open PR resolves it"
 arm; edit "$STATE" "$ROW['inflight_pr'] = {'number': 6400}"
 no_close "in-flight PR on the row" "an open PR resolves it"
@@ -303,7 +303,7 @@ arm; edit "$STATE" "$ROW['updatedAt'] = '2026-11-22T10:00:01Z'"
 no_close "row newer than the decline"
 arm; : > "$STUB_DATA/fail-pr-list"
 no_close "failed PR listing" "R13 skipped $SLUG this pass"
-arm; edit "$STUB_DATA/prs.json" "d.extend({'number': 7000 + i, 'headRefName': 'x', 'labels': [], 'body': ''} for i in range(300))"
+arm; edit "$STUB_DATA/prs.json" "d.extend({'number': 7000 + i, 'headRefName': 'x', 'labels': [], 'isDraft': False, 'body': ''} for i in range(300))"
 no_close "PR listing at its limit" "R13 skipped $SLUG this pass"
 
 echo "=== 4. no close: the apply arm's live re-reads ==="
@@ -360,7 +360,7 @@ assert_contains "$(cat "$LEDGER" 2>/dev/null || true)" '"commented": false' "the
 
 echo "=== 7. a PR parked on the closed issue is released in the same pass ==="
 arm
-edit "$STUB_DATA/prs.json" "d.append({'number': 6500, 'headRefName': 'claude/6499-parked', 'body': 'Parked-until: #6100', 'labels': [{'name': 'fleet:wip'}, {'name': 'fleet:awaiting-infra'}]})"
+edit "$STUB_DATA/prs.json" "d.append({'number': 6500, 'headRefName': 'claude/6499-parked', 'body': 'Parked-until: #6100', 'isDraft': False, 'labels': [{'name': 'fleet:wip'}, {'name': 'fleet:awaiting-infra'}]})"
 out=$(reconcile --apply)
 assert_eq "$(closes)" 1 "the issue closes"
 assert_eq "$(grep -cxF -- "issue edit 6500 --repo $SLUG --remove-label fleet:awaiting-infra" "$CALLS" || true)" 1 "R8 lifts the park"

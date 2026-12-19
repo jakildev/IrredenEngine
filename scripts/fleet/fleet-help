@@ -304,7 +304,8 @@ Parallel-agent fleet (tmux + Claude)
   fleet-codex --help             Codex worker/architect launch and permission checks
   fleet-runtime --help           provider routing and PR author provenance
   fleet-pr-stamp <PR> --repo <engine|game|owner/repo> [--runtime claude|codex | --infer]
-                                 apply and verify PR author/runtime host labels; --infer stamps
+                                 apply and verify PR author/runtime host labels, and mark a
+                                 draft ready for review; --infer stamps
                                  fleet:author-claude from the head commit's Claude trailer
   fleet-pr-stamp --backfill --repo <engine|game|owner/repo>
                                  --infer over every open PR still missing a fleet:author-* label

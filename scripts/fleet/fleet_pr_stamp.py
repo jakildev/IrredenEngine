@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Apply and verify a pull request's author-runtime and author-host labels.
+"""Apply and verify a pull request's author labels, and mark a draft ready.
 
     fleet-pr-stamp <PR> --repo <r> [--runtime claude|codex]
         Stamp fleet:author-<runtime> and fleet:authored-on-<host>, then read
-        both back. The author-side gate commit-and-push runs after PR open.
+        both back. A draft is marked ready for review: the review lane skips
+        drafts, so work in progress is the fleet:wip label alone. The
+        author-side gate commit-and-push runs after PR open.
     fleet-pr-stamp <PR> --repo <r> --infer
         Stamp fleet:author-claude when the head commit carries the Claude
         co-author trailer. Codex work carries no trailer, so nothing is
         inferred from its absence. No host label: the author host is not
-        inferable from another host.
+        inferable from another host. Draft state is never touched: the caller
+        is not the author.
     fleet-pr-stamp --backfill --repo <r>
         --infer over every open PR that carries no fleet:author-* label.
 
-Exit 0: stamped or already stamped. 1: a label write or read-back failed.
+Exit 0: stamped or already stamped. 1: a label write or read-back failed, or
+the PR is still a draft.
 2: usage. 3: --infer found no Claude co-author trailer; nothing written.
 """
 
@@ -109,6 +113,40 @@ def _read_back(pr, repo, expected, host, report=True):
     return 1 if failed else 0
 
 
+def _draft_state(pr, repo):
+    """True or False, or None when the PR's draft state cannot be read."""
+    view = _pr_fields(pr, repo, "isDraft")
+    if view is None:
+        return None
+    draft = view.get("isDraft")
+    if not isinstance(draft, bool):
+        print_error(f"{pr}: invalid draft read", "no isDraft field")
+        return None
+    return draft
+
+
+def ensure_ready(pr, repo):
+    """Mark a draft ready and read it back; True when the PR is not a draft.
+
+    `gh pr ready` has no REST fallback, so a PR that is not a draft must never
+    reach it: the gate would then fail whenever GraphQL is throttled."""
+    draft = _draft_state(pr, repo)
+    if draft is None:
+        return False
+    if not draft:
+        return True
+    proc = fleet_runtime.github_call(["pr", "ready", pr, "--repo", repo])
+    if proc.returncode != 0:
+        print_error(f"{pr}: still a draft, gh pr ready failed", proc)
+        return False
+    if _draft_state(pr, repo) is not False:
+        print(f"fleet-pr-stamp: {pr}: still a draft after gh pr ready", file=sys.stderr)
+        return False
+    print(f"fleet-pr-stamp: {pr}: was a draft, marked ready for review "
+          "(work in progress is the fleet:wip label)", file=sys.stderr)
+    return True
+
+
 def stamp_and_verify(pr, repo, runtime, kernel):
     failed = False
     try:
@@ -126,6 +164,9 @@ def stamp_and_verify(pr, repo, runtime, kernel):
         if proc.returncode != 0:
             print_error("host label write failed", proc)
             failed = True
+
+    if not ensure_ready(pr, resolved_repo):
+        failed = True
 
     rc = _read_back(pr, resolved_repo, {f"fleet:author-{runtime}"}, host)
     return 1 if failed else rc

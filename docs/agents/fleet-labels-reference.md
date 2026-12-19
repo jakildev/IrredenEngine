@@ -266,19 +266,19 @@ Protocol: [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md).
   `fleet:human-deferred` + `fleet:changes-made` in one call, keep
   `fleet:approved`). Re-adding `human:needs-fix` forces AMEND.
 - `fleet:human-amending` — "hold merge, fixes pending."
-- `fleet:human-deferred` — concerns filed as a follow-up, PR internally OK.
-  Not a merge gate (every PR is human-merged) and the merger does not skip
-  it. Scoped to the diff at defer time: whoever pushes new commits drops it
-  and the PR re-enters review, honoring the linked issue without re-raising.
+- `fleet:human-deferred` — concerns filed as a follow-up, PR internally OK. Not a merge gate
+  (every PR is human-merged); the merger does not skip it. Scoped to the diff at defer time: new
+  commits drop it and the PR re-enters review, honoring the linked issue without re-raising.
 - `human:wip` — **human** is editing the PR; every agent stands off.
-- `fleet:wip` — **author worker or campaign driver** while a PR is not ready for
-  review; reviewers skip it. Not on Cursor / human-ready PRs; not on issues.
-- `fleet:stalled` — hourly `fleet-stalled-sweep`, **scout**-spawned on the
-  authoritative poller: a `fleet:wip` PR idle 7+ days by `updatedAt` takes the
-  label plus one comment; `human:wip` / `fleet:awaiting-infra` exempt, design
-  parks not. Removal bumps `updatedAt`, re-arming the timer; the sweep drops
-  the label once `fleet:wip` is off. Closing the PR is the reap path —
-  `cleanup --gh` then sweeps the issue's claim labels once the TTL passes.
+- `fleet:wip` — **author worker or campaign driver** while a PR is not ready for review;
+  reviewers skip it. Not on Cursor / human-ready PRs; not on issues. It is the only WIP mark: a
+  fleet PR is never a GitHub draft (the review lane skips drafts; `fleet-transition
+  hand-to-review <N>`, `fleet-pr-stamp` and R15 mark one ready).
+- `fleet:stalled` — hourly `fleet-stalled-sweep`, **scout**-spawned on the authoritative
+  poller: a `fleet:wip` PR idle 7+ days by `updatedAt` takes the label plus one comment;
+  `human:wip` / `fleet:awaiting-infra` exempt, design parks not. Removal bumps `updatedAt`,
+  re-arming the timer; the sweep drops the label once `fleet:wip` is off. Closing the PR is the
+  reap path — `cleanup --gh` then sweeps the issue's claim labels once the TTL passes.
 
 ## Escalation and parks
 
@@ -398,11 +398,10 @@ reviewer convention the merger's auto-close reads; it is not in the catalog.
 
 ## Retired
 
-`human:review-plan`, and the stacking labels `fleet:stacked`,
-`fleet:awaiting-base`, `fleet:needs-base-update`, `fleet:stacked-rebase`,
-`fleet:fork-of-other-pr` (native stacks own that state;
-`scripts/fleet/legacy/stacked-prs/README.md`). A straggler is inert:
-treat it as skip/handoff, never re-apply.
+`human:review-plan`, and the stacking labels `fleet:stacked`, `fleet:awaiting-base`,
+`fleet:needs-base-update`, `fleet:stacked-rebase`, `fleet:fork-of-other-pr` (native stacks own
+that state; `scripts/fleet/legacy/stacked-prs/README.md`). A straggler is inert: treat it as
+skip/handoff, never re-apply.
 
 ## Reconcile
 
@@ -417,7 +416,8 @@ backing issue to `fleet:opus` while any of its PRs carries a design-lane label, 
 opus+-only resume tier has a class to dispatch), R10 (remove this host's `fleet:amending-*`
 label whose owner is dead or unvouched past the TTL, through `cleanup --gh`'s locked sweep),
 R12 (`fleet:checks-red`, live-confirmed, engine PRs only, on the host whose master-CI watch
-is fresh), R13 (close a queued issue whose worker decline and branch match name one merged
-PR), and R14 (drop a PR's host pin under a feedback tier applied after it). R2 (same claim
-reading on a wip PR), R6, and R11 (a same-repo `Blocked by:` ref that 404s) stay flag-only.
-Runs at `fleet-up` boot and on each queue-manager edge.
+is fresh), R13 (close a queued issue whose worker decline and branch match name one merged PR),
+R14 (drop a PR's host pin under a feedback tier applied after it), and R15 (mark ready a
+fleet-labelled draft without `fleet:wip` / `human:wip`; failing repairs join the drift tracker).
+R2 (same claim reading on a wip PR), R6, and R11 (a same-repo `Blocked by:` ref that 404s) stay
+flag-only. Runs at `fleet-up` boot and on each queue-manager edge.

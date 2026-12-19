@@ -190,8 +190,8 @@ landed on its files. Only the fresh path runs the startup that corrects it.
       this pass that should not?
    b. Confirm `gh pr view <N> --json mergeable` for every PR in the stack;
       resolve conflicts bottom-up.
-   c. Remove `fleet:wip` and add `fleet:approved` on each PR, and record in
-      the PR body under `## Campaign review` which reviewer ran and what it
+   c. Run `fleet-transition hand-to-review <N>` and add `fleet:approved` on
+      each PR, and record in the PR body under `## Campaign review` which reviewer ran and what it
       found. The campaign is the reviewer of record for its own stack; the
       post-merge smoke lane still runs.
    d. Add a `## Ledger` checkpoint row and tell the human the merge order
