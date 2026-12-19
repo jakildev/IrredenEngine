@@ -5,8 +5,9 @@ Runs a named subset of IRCollisionOverlapDemo's scale-scene grid through
 repeat_profile.py, one run per cell per round, forward on odd rounds and reverse
 on even rounds. Each run is a release `--auto-profile` window under the benchmark
 lease; the scene runs one UPDATE per rendered frame. Run it bare, not
-inside an outer `ir-acquire benchmark` hold, so every run takes its own guarded
-quiet window.
+inside an outer `ir-acquire benchmark` hold. Under `IR_QUIET_GUARD=on` every run
+takes its own guarded quiet window; under the default guard (off) every run is
+unguarded.
 
 A cell counts only when its counted system's row reaches MIN_CALLS calls and
 the log carries the scene's SCALE_STRESS line. A cell whose line carries the

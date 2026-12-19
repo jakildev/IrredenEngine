@@ -12,9 +12,12 @@
 #   ir-acquire benchmark -- <cmd...>      # take (budget-1) CPU + GPU + perf
 #   ir-acquire --info                     # show what's currently held
 #   ir-acquire --queue-timeout            # print the resolved queue bound (s)
-#   ir-acquire --quiet-status [--json]    # show benchmark quiet-window state
-#   ir-acquire --quiet-disable [reason]   # run benchmarks without the window
-#   ir-acquire --quiet-enable             # restore guarded benchmarks
+#   ir-acquire --quiet-guard benchmark -- <cmd...>
+#                                         # benchmark inside a quiet window
+#   ir-acquire --quiet-status [--json]    # show quiet-window state and guard
+#   ir-acquire --quiet-disable [reason]   # host kill switch: no window at all
+#   ir-acquire --quiet-enable             # remove the switch; benchmarks follow
+#                                         # [quiet] guard and --quiet-guard
 #   ir-acquire --lease-release TOKEN      # lend the gpu lock (see below)
 #   ir-acquire --lease-reacquire TOKEN    # take a lent gpu lock back
 #
@@ -24,6 +27,11 @@
 #                     (default: IR_QUEUE_TIMEOUT → host.toml →
 #                     concurrency.toml, 600). Time parked behind a benchmark
 #                     quiet window does not consume this bound.
+#   --quiet-guard     benchmark only: raise the quiet window for this one call
+#                     whatever [quiet] guard says (env IR_QUIET_GUARD →
+#                     host.toml → concurrency.toml, default off). The window
+#                     is the call's own record, so it ends with the call. The
+#                     --quiet-disable switch still wins.
 #
 # Reservation semantics — "acquire-late, release-early":
 #   Hold a lock for the operation that needs it and nothing more. The script
@@ -53,6 +61,7 @@ source "$HELPERS"
 
 quiet_record=""
 quiet_parker_pid=""
+quiet_parker_token=""
 
 lease_token=""
 hold_sleeper_pid=""
@@ -65,7 +74,7 @@ cleanup() {
         wait "$quiet_parker_pid" 2>/dev/null || true
         # On Windows the kill skips the parker's own cleanup, leaving its row behind.
         python3 "$IR_QUIET_HELPER" park-drop "$IR_QUIET_OWNER" \
-            --launcher-token "$quiet_record" || true
+            --launcher-token "$quiet_parker_token" || true
     fi
     ir_release_all
 }
@@ -83,11 +92,13 @@ usage() {
 
 nonblock=false
 timeout_secs=""
+quiet_guard_flag=false
 
 # Pre-verb flags
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --nonblock) nonblock=true; shift ;;
+        --quiet-guard) quiet_guard_flag=true; shift ;;
         --timeout)  timeout_secs="$2"; shift 2 ;;
         --info)
             ir_print_lock_state
@@ -154,6 +165,11 @@ verb="$1"
 shift
 export IR_QUIET_ACQUIRE_VERB="$verb"
 
+if $quiet_guard_flag && [[ "$verb" != "benchmark" ]]; then
+    echo "ir-acquire: --quiet-guard applies only to benchmark, not '$verb'" >&2
+    exit 2
+fi
+
 acquire_args=()
 $nonblock && acquire_args+=(--nonblock)
 [[ -n "$timeout_secs" ]] && acquire_args+=(--timeout "$timeout_secs")
@@ -175,20 +191,48 @@ case "$verb" in
         ir_acquire_exclusive lock perf ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     benchmark)
-        quiet_record="$(python3 "$IR_QUIET_HELPER" record-create \
-            --pid "$$" --owner "${IR_QUIET_OWNER:-}" \
-            --owner-token "$(ir_self_owner_token)" \
-            --linger "$(ir_quiet_linger)" --maximum "$(ir_quiet_max)" \
-            --drain "$(ir_quiet_drain)" --settle-cpu "$(ir_quiet_settle_cpu)" \
-            --settle-sample "$(ir_quiet_settle_sample)")"
-        if [[ "$quiet_record" == "disabled" ]]; then
-            echo "ir-acquire: QUIET-UNGUARDED (quiet window disabled)" >&2
+        quiet_guard=on
+        $quiet_guard_flag || quiet_guard="$(ir_quiet_guard)"
+        case "$quiet_guard" in
+            on|off) ;;
+            *)
+                echo "ir-acquire: [quiet] guard must be on or off, got '$quiet_guard'" >&2
+                exit 2
+                ;;
+        esac
+        if [[ "$quiet_guard" == "off" ]]; then
+            echo "ir-acquire: QUIET-UNGUARDED (quiet guard off; --quiet-guard raises the window)" >&2
             [[ -n "${IR_QUIET_REPORT_FILE:-}" ]] && printf 'UNGUARDED\n' > "$IR_QUIET_REPORT_FILE"
-        elif [[ -z "${IR_QUIET_TEST_NO_QUEUE_PARK:-}" && -n "${IR_QUIET_OWNER:-}" && -d "$IR_LOCK_ROOT/quiet/leases/$IR_QUIET_OWNER" ]]; then
+        else
+            quiet_record="$(python3 "$IR_QUIET_HELPER" record-create \
+                --pid "$$" --owner "${IR_QUIET_OWNER:-}" \
+                --owner-token "$(ir_self_owner_token)" \
+                --linger "$(ir_quiet_linger)" --maximum "$(ir_quiet_max)" \
+                --drain "$(ir_quiet_drain)" --settle-cpu "$(ir_quiet_settle_cpu)" \
+                --settle-sample "$(ir_quiet_settle_sample)")"
+            if [[ "$quiet_record" == "disabled" ]]; then
+                echo "ir-acquire: QUIET-UNGUARDED (quiet window disabled)" >&2
+                [[ -n "${IR_QUIET_REPORT_FILE:-}" ]] && printf 'UNGUARDED\n' > "$IR_QUIET_REPORT_FILE"
+            fi
+        fi
+        # A leased session's benchmark parks its lease while it queues, guarded
+        # or not: another call's window must not read the waiting session as
+        # busy. An unguarded call has no record to end the parker, so it
+        # follows the call until cleanup kills it or this process dies.
+        if [[ "$quiet_record" != "disabled" && -z "${IR_QUIET_TEST_NO_QUEUE_PARK:-}" \
+              && -n "${IR_QUIET_OWNER:-}" && -d "$IR_LOCK_ROOT/quiet/leases/$IR_QUIET_OWNER" ]]; then
             measurement_root="${IR_QUIET_MEASURE_ROOT:-$$}"
+            park_args=()
+            if [[ -n "$quiet_record" ]]; then
+                quiet_parker_token="$quiet_record"
+            else
+                quiet_parker_token="unguarded-$$"
+                park_args+=(--follow-call --launcher-pid "$$"
+                            --launcher-owner-token "$(ir_self_owner_token)")
+            fi
             ir_quiet_park "$IR_QUIET_OWNER" --measurement-root "$measurement_root" \
                 --measurement-root-token "$(ir_owner_token_for_pid "$measurement_root")" \
-                --launcher-token "$quiet_record" &
+                --launcher-token "$quiet_parker_token" ${park_args[@]+"${park_args[@]}"} &
             quiet_parker_pid=$!
         fi
         # The canonical heavy-measurement lock. cpu = budget-1 leaves one

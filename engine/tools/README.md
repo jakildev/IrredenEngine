@@ -120,7 +120,27 @@ original holder. The lease record lives under `leases/<token>/`, and the
 holder's exit trap drops it. Contract:
 [`docs/design/engine-hand-off.md`](../../docs/design/engine-hand-off.md).
 
-`ir-acquire benchmark` also raises a quiet window under the lock root. Every
+The benchmark quiet window is **off by default**: `[quiet] guard = "off"` in
+`concurrency.toml`, resolved like every other key (env `IR_QUIET_GUARD` →
+host.toml → `concurrency.toml`; only `on` and `off` are valid, anything else
+makes `ir-acquire benchmark` exit 2 before it takes a lock). With the guard
+off, `ir-acquire benchmark` takes the same cpu, gpu and perf locks, raises no
+window, writes `UNGUARDED` to `IR_QUIET_REPORT_FILE`, and `ir-run` prints
+`QUIET=unguarded`. A leased session's unguarded benchmark still parks its
+lease while it queues, so another call's window does not read it as busy. That
+parker ends with the call, with a SIGKILLed `ir-acquire`, or with the lease it
+started under; a new lease on the same tag does not keep it alive.
+
+One run is guarded with `ir-acquire --quiet-guard benchmark -- <cmd>`, or with
+`IR_QUIET_GUARD=on` prefixed to the one command whose launcher builds the
+`ir-acquire benchmark` call itself (`IR_QUIET_GUARD=on ir-run … --auto-profile
+N`). The window lives only in that call's record, so it ends with the call (after
+the stamped linger) on any exit, a signal or SIGKILL included. On the fleet host
+the guard stays off: the human or the architect session running a capture at
+the owner's cue turns it on for that one command, never exports it into a
+session, and a dispatched session never turns it on by its own judgment.
+
+A guarded `ir-acquire benchmark` raises a quiet window under the lock root. Every
 dispatched fleet session holds a lease; the dispatcher stops launching, tool
 hooks and queued lock users park, and the benchmark waits until every live
 lease has a quiet process tree. Exit 75 means the drain deadline expired and
@@ -155,8 +175,12 @@ window closed.
 
 The `[quiet]` values in `concurrency.toml` are stamped on each request so all
 readers sharing the lock root agree. `ir-acquire --quiet-disable [reason]`
-writes the host-wide switch and makes subsequent runs explicitly unguarded;
-`--quiet-enable` restores the guard, and `--quiet-status [--json]` reports it.
+writes the host-wide kill switch: every later run is unguarded, `--quiet-guard`
+included, and a flip during a hold breaches it. The switch lives under the lock
+root, so a reboot clears it. `--quiet-enable` removes the switch; benchmarks
+then follow `[quiet] guard` and `--quiet-guard`. `--quiet-status [--json]`
+reports the window state and `guard=on|off|invalid`, what an unflagged
+benchmark from the same environment would get (`off` under the switch).
 On native Windows a lease's process tree is the Win32 creator links overlaid
 with each runtime's own process table (`<runtime>/usr/bin/ps.exe` for the
 lease holder's runtime and the parker's). An MSYS `exec` leaves the new image

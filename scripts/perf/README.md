@@ -11,6 +11,14 @@ shadows, and overflow budgets stay explicit. Use `--dry-run` to inspect the exac
 commands before reserving a quiet host. Timed results do not replace the separate
 prepass-rejection, receiver-shadow, and crowded-overflow oracles.
 
+The benchmark quiet guard is off by default (`[quiet] guard`,
+[`engine/tools/README.md`](../../engine/tools/README.md)), so a bare
+`ir-acquire benchmark` or `ir-run --auto-profile` reports `QUIET=unguarded`.
+`capacity_envelope.py` and `repeat_profile.py`'s shape scenes accept only
+`QUIET=guarded` runs: a capture that needs them, run at the owner's cue,
+prefixes the one command with `IR_QUIET_GUARD=on`, and a hand-wrapped command
+uses `ir-acquire --quiet-guard benchmark -- …`.
+
 The [current qualification](../../docs/perf/capacity-envelope/README.md) records
 the measured Metal shortfall and the still-unqualified Windows/OpenGL row.
 
@@ -33,7 +41,7 @@ only runs whose manifests carry the same list.
 ## Surface-lighting scene controls
 
 ```bash
-ir-acquire benchmark -- python3 scripts/perf/surface_lighting_controls.py --output /tmp/surface-lighting-controls
+ir-acquire --quiet-guard benchmark -- python3 scripts/perf/surface_lighting_controls.py --output /tmp/surface-lighting-controls
 ```
 
 The fog-free `IRCanvasStress` matrix compares cardinal and continuous-yaw GRID
@@ -103,7 +111,7 @@ query as correct. Use a new output directory and a configured, freshly built
 On macOS:
 
 ```bash
-IR_QUIET_REPORT_FILE=/tmp/sun-query-probe.quiet ir-acquire benchmark -- python3 scripts/perf/sun_query_probe.py --output /tmp/sun-query-probe
+IR_QUIET_REPORT_FILE=/tmp/sun-query-probe.quiet ir-acquire --quiet-guard benchmark -- python3 scripts/perf/sun_query_probe.py --output /tmp/sun-query-probe
 ```
 
 This measures the production cascade sampler against

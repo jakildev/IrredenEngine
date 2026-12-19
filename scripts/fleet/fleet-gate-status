@@ -546,6 +546,8 @@ if quiet_record:
     )
 elif quiet_switch:
     quiet_detail = f" reason={quiet_switch.get('reason', '-')}"
+if quiet_window.get("guard"):
+    quiet_detail += f" guard={quiet_window['guard']}"
 print(f"Quiet window: {quiet_state}{quiet_detail}")
 print()
 

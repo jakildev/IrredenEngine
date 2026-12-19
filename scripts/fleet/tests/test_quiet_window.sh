@@ -20,6 +20,9 @@ assert_eq "$DEFAULT_ROOT_EXPORTED" "true" \
 export IR_LOCK_ROOT="$TMP_ROOT/locks"
 export FLEET_STATE_DIR="$TMP_ROOT/fleet-state"
 export FLEET_CONF=/dev/null
+# Every window asserted here is opted in; test_quiet_guard.sh owns the default.
+export IR_QUIET_GUARD=on
+export IR_HOST_TOML="$TMP_ROOT/no-host.toml"
 export IR_QUIET_LINGER=0
 export IR_QUIET_MAX=10
 export IR_QUIET_DRAIN=1
@@ -50,6 +53,18 @@ cleanup() {
     rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
+
+# parker_dir <tag> — where the parkers of the lease now holding <tag> keep rows.
+parker_dir() {
+    python3 - "$IR_LOCK_ROOT/quiet/leases/$1" <<'PY' | tr -d '\r'
+import json
+import pathlib
+import sys
+
+lease = pathlib.Path(sys.argv[1])
+print((lease / "parkers" / json.loads((lease / "lease.json").read_text())["id"]).as_posix())
+PY
+}
 
 start_holder() {
     rm -f "$HOG_MARKER" "$HOG_START" "$HOG_END"
@@ -369,9 +384,10 @@ assert_absent "$OUT" 'dead-holder' "dead-holder leases are ignored and reaped"
 sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease killed-parker create "$HOLDER_PID"
-mkdir -p "$IR_LOCK_ROOT/quiet/leases/killed-parker/parkers"
+PARKERS=$(parker_dir killed-parker)
+mkdir -p "$PARKERS"
 printf '{"pid":999999,"state":"parked","quiet_since":0,"covered_through":9999999999}\n' \
-    > "$IR_LOCK_ROOT/quiet/leases/killed-parker/parkers/dead.json"
+    > "$PARKERS/dead.json"
 OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
 assert_contains "$OUT" '"tag": "killed-parker"' "live lease remains visible after its parker dies"
 assert_contains "$OUT" '"state": "busy"' "killed parker makes its lease busy"
@@ -386,9 +402,10 @@ HOLDER_PID=$!
 RECORD=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
     --pid "$$" --owner delayed --linger 0 --maximum .1 --drain .1 \
     --settle-cpu .25 --settle-sample .05)
-mkdir -p "$IR_LOCK_ROOT/quiet/leases/delayed-drain/parkers"
+PARKERS=$(parker_dir delayed-drain)
+mkdir -p "$PARKERS"
 printf '{"pid":%s,"state":"parked","quiet_since":0,"covered_through":9999999999}\n' \
-    "$HOLDER_PID" > "$IR_LOCK_ROOT/quiet/leases/delayed-drain/parkers/$HOLDER_PID.json"
+    "$HOLDER_PID" > "$PARKERS/$HOLDER_PID.json"
 sleep .2
 OUT=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" barrier "$RECORD" 2>&1)
 RC=$?

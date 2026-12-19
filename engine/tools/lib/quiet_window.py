@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(os.environ["IR_LOCK_ROOT"]) / "quiet"
 RECORDS = ROOT / "records"
 LEASES = ROOT / "leases"
+DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
 REQUIRED_RECORD_FIELDS = frozenset(
     {"pid", "phase", "requested_at", "linger_seconds", "max_seconds"}
@@ -56,6 +57,11 @@ def replace_retrying_sharing_violation(source: str, destination: Path) -> None:
 
 def atomic_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    replace_json(path, value)
+
+
+def replace_json(path: Path, value: dict) -> None:
+    """Write through a temp file beside `path`; creates no directory."""
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -356,6 +362,51 @@ def windows_process_start(pid: int) -> int | None:
     return times[0] if times else None
 
 
+def process_start(pid: int, owner_token: str = "") -> int | None:
+    """An opaque start stamp, comparable only with another from this host; None if unreadable."""
+    system = platform.system()
+    if system == "Linux":
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            return int(stat[stat.rfind(")") + 2 :].split()[19])
+        except (OSError, ValueError, IndexError):
+            return None
+    if system == "Darwin":
+        info = ProcBsdInfo()
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        size = libproc.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+        if size != ctypes.sizeof(info):
+            return None
+        return int(info.start_tvsec) * 1_000_000 + int(info.start_tvusec)
+    if os.name == "nt":
+        return windows_process_start(windows_native_pid(pid, owner_token))
+    return None
+
+
+def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | None:
+    """The launcher pinned to its start stamp; None when it is already gone.
+
+    The launcher started before this process, so a pid stamped later is a
+    recycled one.
+    """
+    if not pid_alive(pid, owner_token):
+        return None
+    stamp = process_start(pid, owner_token)
+    own = process_start(os.getpid())
+    if stamp is not None and own is not None and stamp > own:
+        return None
+    return pid, owner_token, stamp
+
+
+def launcher_alive(launcher: tuple[int, str, int | None] | None) -> bool:
+    if launcher is None:
+        return False
+    pid, owner_token, stamp = launcher
+    if not pid_alive(pid, owner_token):
+        return False
+    return stamp is None or process_start(pid, owner_token) == stamp
+
+
 def descendants(root: int, children: dict[int, list[int]]) -> set[int]:
     result = {root}
     pending = [root]
@@ -414,6 +465,25 @@ def lease_path(tag: str) -> Path:
     return LEASES / tag
 
 
+def discard_lease(path: Path) -> None:
+    """Move the lease aside in one step, then delete it.
+
+    The rename leaves no moment at which a parker's row write can land in a
+    half-deleted lease. Windows refuses it while a file inside is held open, so
+    the in-place delete covers a rename that never lands.
+    """
+    dropped = DROPPED / uuid.uuid4().hex
+    try:
+        DROPPED.mkdir(parents=True, exist_ok=True)
+        replace_retrying_sharing_violation(str(path), dropped)
+    except FileNotFoundError:
+        return
+    except OSError:
+        shutil.rmtree(path, ignore_errors=True)
+        return
+    shutil.rmtree(dropped, ignore_errors=True)
+
+
 def parker_alive(row: dict) -> bool:
     """The row's writer is still running: a Windows pid recycled to another process is not."""
     pid = int(row.get("pid", 0))
@@ -426,9 +496,18 @@ def parker_alive(row: dict) -> bool:
     return windows_process_start(windows_native_pid(pid, owner_token)) == start_time
 
 
-def live_parkers(path: Path) -> list[dict]:
+def parker_dir(path: Path, meta: dict) -> Path:
+    """Where the parkers of the lease `meta` describes keep their rows.
+
+    The lease id is part of the path, so a row published late by a dropped
+    lease's parker is never read as a row of the lease that took its tag.
+    """
+    return path / "parkers" / str(meta.get("id", ""))
+
+
+def live_parkers(path: Path, meta: dict) -> list[dict]:
     rows = []
-    for entry in (path / "parkers").glob("*.json"):
+    for entry in parker_dir(path, meta).glob("*.json"):
         row = read_json(entry)
         if row and parker_alive(row):
             rows.append(row)
@@ -444,9 +523,9 @@ def lease_rows() -> list[dict]:
         if not pid_alive(
             int(meta.get("holder_pid", 0)), str(meta.get("owner_token", ""))
         ):
-            shutil.rmtree(path, ignore_errors=True)
+            discard_lease(path)
             continue
-        parkers = live_parkers(path)
+        parkers = live_parkers(path, meta)
         meta["state"] = (
             "parked"
             if parkers and all(row.get("state") == "parked" for row in parkers)
@@ -506,7 +585,7 @@ def status_payload(owner: str | None) -> dict:
     disabled = disabled_row()
     leases = lease_rows()
     if disabled:
-        return {"state": "disabled", "switch": disabled, "leases": leases}
+        return {"state": "disabled", "switch": disabled, "leases": leases, "guard": "off"}
     records = record_rows(owner)
     in_force = [row for row in records if row["state"] not in {"expired"}]
     selected = min(in_force or records, key=lambda row: row["requested_at"], default=None)
@@ -534,10 +613,11 @@ def event(kind: str, tag: str, detail: str = "") -> None:
 
 def cmd_lease_create(args: argparse.Namespace) -> int:
     path = lease_path(args.tag)
-    path.mkdir(parents=True, exist_ok=True)
+    discard_lease(path)
     atomic_json(
         path / "lease.json",
         {
+            "id": uuid.uuid4().hex,
             "tag": args.tag,
             "holder_pid": args.pid,
             "owner_token": args.owner_token,
@@ -550,15 +630,15 @@ def cmd_lease_create(args: argparse.Namespace) -> int:
 
 def cmd_lease_drop(args: argparse.Namespace) -> int:
     event("lease-dropped", args.tag)
-    shutil.rmtree(lease_path(args.tag), ignore_errors=True)
+    discard_lease(lease_path(args.tag))
     return 0
 
 
-def excluded_roots(path: Path, own_pid: int, measurement_root: int) -> set[int]:
+def excluded_roots(path: Path, meta: dict, own_pid: int, measurement_root: int) -> set[int]:
     roots = {own_pid}
     if measurement_root > 0:
         roots.add(measurement_root)
-    for row in live_parkers(path):
+    for row in live_parkers(path, meta):
         roots.add(int(row["pid"]))
         root = int(row.get("measurement_root", 0))
         if root > 0:
@@ -588,15 +668,34 @@ def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, .
     return 0
 
 
+def bind_parker(path: Path, meta: dict) -> Path | None:
+    """The row directory of the lease `meta` describes, created; None when that lease is gone.
+
+    Reading `meta` again after the directory exists proves which lease holds it.
+    The directory goes away with its lease and no writer recreates it, so a row
+    write after a drop has nowhere to land.
+    """
+    rows = parker_dir(path, meta)
+    try:
+        rows.parent.mkdir(exist_ok=True)
+        rows.mkdir(exist_ok=True)
+    except FileNotFoundError:
+        return None
+    return rows if read_json(path / "lease.json") == meta else None
+
+
 def write_parker(path: Path, state: dict) -> None:
     """A failed write leaves the last row standing; the parker keeps sampling.
 
     The row is advisory to the holder's barrier, and coverage only accepts a
     row whose covered_through reaches the release, so a lagging row can cost a
-    measurement but never certify one. Exiting would fail the queued run.
+    measurement but never certify one. Exiting would fail the queued run. A
+    missing directory means the lease is gone, which the parker's loop handles.
     """
     try:
-        atomic_json(path, state)
+        replace_json(path, state)
+    except FileNotFoundError:
+        return
     except OSError as error:
         print(f"ir-acquire: parker row write failed, parker continues: {error}", file=sys.stderr)
 
@@ -605,6 +704,10 @@ def write_parker(path: Path, state: dict) -> None:
 # waiter's queue bound has run out (concurrency_helpers.sh
 # _ir_quiet_defer_nonbenchmark).
 PARK_DEADLINE = 3
+
+# How often a `park --follow-call` parker looks for another session's window
+# while none is open.
+FOLLOW_CALL_POLL_SECONDS = 0.25
 
 
 def cmd_park(args: argparse.Namespace) -> int:
@@ -619,7 +722,15 @@ def cmd_park(args: argparse.Namespace) -> int:
         named = (owner_token_root(str(meta.get("owner_token", ""))), args.runtime_root)
         runtime_roots = tuple({Path(root) for root in named if root})
     measurement_root = resolve_measurement_root(measurement_root, runtime_roots)
-    parker_path = path / "parkers" / f"{os.getpid()}.json"
+    follow_call = getattr(args, "follow_call", False)
+    launcher = None
+    if follow_call:
+        if args.launcher_pid <= 0:
+            print("ir-acquire: park --follow-call needs --launcher-pid", file=sys.stderr)
+            return 2
+        launcher = pin_launcher(args.launcher_pid, args.launcher_owner_token)
+        if launcher is None:
+            return 0
     state = {
         "pid": os.getpid(),
         "owner_token": str(os.getpid()) if os.name == "nt" else "",
@@ -631,12 +742,29 @@ def cmd_park(args: argparse.Namespace) -> int:
     }
     if os.name == "nt":
         state["start_time"] = windows_process_start(os.getpid()) or 0
-    write_parker(parker_path, state)
+    rows = bind_parker(path, meta)
+    if rows is None:
+        return 0
+    parker_path = rows / f"{os.getpid()}.json"
     try:
+        write_parker(parker_path, state)
         while True:
             if args.deadline and time.time() >= args.deadline:
                 return PARK_DEADLINE
+            if read_json(path / "lease.json") != meta:
+                return 0
+            # A SIGKILLed launcher never runs the cleanup that kills this parker.
+            if follow_call and not launcher_alive(launcher):
+                return 0
             payload = status_payload(args.tag)
+            if follow_call and payload["state"] in {"off", "expired", "disabled"}:
+                if state["state"] != "busy":
+                    state["state"] = "busy"
+                    state["quiet_since"] = now()
+                    state["covered_through"] = now()
+                    write_parker(parker_path, state)
+                time.sleep(FOLLOW_CALL_POLL_SECONDS)
+                continue
             if payload["state"] in {"off", "expired", "disabled"}:
                 state["state"] = "busy"
                 state["quiet_since"] = now()
@@ -666,7 +794,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                     )
                     if os.name == "nt"
                     else int(meta["holder_pid"]),
-                    excluded_roots(path, os.getpid(), measurement_root),
+                    excluded_roots(path, meta, os.getpid(), measurement_root),
                     sample,
                     runtime_roots,
                 )
@@ -696,7 +824,9 @@ def cmd_park_drop(args: argparse.Namespace) -> int:
     sweep would keep. An empty token matches nothing, since every parker outside a
     benchmark carries an empty one.
     """
-    for entry in (lease_path(args.tag) / "parkers").glob("*.json"):
+    path = lease_path(args.tag)
+    meta = read_json(path / "lease.json") or {}
+    for entry in parker_dir(path, meta).glob("*.json"):
         row = read_json(entry)
         if row is None:
             continue
@@ -710,7 +840,13 @@ def cmd_park_drop(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
+    """`guard` is what an unflagged benchmark from the caller's environment gets.
+
+    The switch forces it off. The exit code tracks only the window, so a bad
+    configured value is reported, never turned into a status failure.
+    """
     payload = status_payload(args.owner)
+    payload.setdefault("guard", args.guard)
     if args.json:
         print(json.dumps(payload, sort_keys=True))
     else:
@@ -724,7 +860,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             detail = f" reason={switch.get('reason', '-')} age={int(now() - float(switch['at']))}s"
         busy = payload.get("busy", 0)
         parked = payload.get("parked", 0)
-        print(f"{payload['state']}{detail} busy={busy} parked={parked}")
+        print(f"{payload['state']}{detail} busy={busy} parked={parked} guard={payload['guard']}")
     return 0 if payload["state"] in {"waiting", "draining", "held", "linger"} else 1
 
 
@@ -890,6 +1026,11 @@ def parser() -> argparse.ArgumentParser:
     park.add_argument("--measurement-root-token", default="")
     park.add_argument("--runtime-root", default="")
     park.add_argument("--launcher-token", default="")
+    park.add_argument("--follow-call", action="store_true",
+                      help="outlive a closed window until the launcher's call ends or it dies")
+    park.add_argument("--launcher-pid", type=int, default=0,
+                      help="with --follow-call: the process whose death ends the parker")
+    park.add_argument("--launcher-owner-token", default="")
     park.add_argument("--deadline", type=float, default=0.0,
                       help="epoch seconds; exit 3 if the window is still open then")
     park.set_defaults(func=cmd_park)
@@ -900,6 +1041,7 @@ def parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status")
     status.add_argument("--owner")
     status.add_argument("--json", action="store_true")
+    status.add_argument("--guard", choices=("on", "off", "invalid"), default="off")
     status.set_defaults(func=cmd_status)
     disable = sub.add_parser("disable")
     disable.add_argument("reason", nargs="?")

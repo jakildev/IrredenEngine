@@ -22,6 +22,9 @@ cleanup() {
 }
 trap cleanup EXIT
 export IR_LOCK_ROOT="$TMP_ROOT/locks"
+# Every window asserted here is opted in; test_quiet_guard.sh owns the default.
+export IR_QUIET_GUARD=on
+export IR_HOST_TOML="$TMP_ROOT/no-host.toml"
 export IR_QUIET_LINGER=0 IR_QUIET_MAX=10 IR_QUIET_DRAIN=3
 export IR_QUIET_SETTLE_CPU=.25 IR_QUIET_SETTLE_SAMPLE=.05
 export PATH="$REPO_ROOT/engine/tools/bin:$REPO_ROOT/scripts/fleet:$PATH"
