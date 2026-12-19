@@ -51,7 +51,6 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
 };
 
 int g_autoWarmupFrames = 0;
-int g_spawnsPerFrame = 0; // T-159 continuous-emitter verification knob
 std::uint32_t g_particleCapacity = IRRender::kGpuParticlePoolCapacity;
 std::uint32_t g_initialParticleCount = kInitialParticleCount;
 
@@ -91,32 +90,6 @@ void configureCanvas() {
     IREntity::setComponent(mainCanvas, C_GPUParticlePool{g_particleCapacity});
 }
 
-// Continuous-emitter spawner registered ahead of UPDATE_GPU_PARTICLES.
-// One pool-iterating system that calls writeSlot N times per frame —
-// every call is appended to the pool's pending list and flushed by
-// UPDATE_GPU_PARTICLES as a single contiguous-run subData (the common
-// case for sequential indices from `reserveSlot()`).
-IRSystem::SystemId createContinuousSpawnerSystem(int spawnsPerFrame) {
-    return IRSystem::createSystem<C_GPUParticlePool>(
-        "GpuParticleContinuousSpawn",
-        [spawnsPerFrame](C_GPUParticlePool &pool) {
-            for (int i = 0; i < spawnsPerFrame; ++i) {
-                const std::uint32_t slot = pool.reserveSlot();
-                if (slot == C_GPUParticlePool::kInvalidSlot) {
-                    return;
-                }
-                const vec3 pos = IRMath::randomVec(vec3(-kSpawnExtent), vec3(kSpawnExtent));
-                const vec3 vel = IRMath::randomVec(vec3(-kVelocityRange), vec3(kVelocityRange));
-                const Color color = IRMath::randomColor();
-                pool.writeSlot(
-                    slot,
-                    IRRender::GpuParticle{pos, kLifetimeSeconds, vel, color.toPackedRGBA()}
-                );
-            }
-        }
-    );
-}
-
 } // namespace
 
 void initSystems();
@@ -127,11 +100,6 @@ int main(int argc, char **argv) {
     // Register the custom flag on the engine-owned parser before init, which
     // runs the single strict parse (engine-common + this) — see engine/CLAUDE.md
     // "CLI args go through IRArgs".
-    IREngine::args().integer(
-        "--spawns-per-frame",
-        "Continuous emitter: particles spawned per frame (T-159)",
-        0
-    );
     IREngine::args().integer(
         "--particles",
         "Particle-pool size and number of long-lived particles to seed (> 0)",
@@ -146,8 +114,6 @@ int main(int argc, char **argv) {
     IR_LOG_INFO("Starting creation: gpu_particles");
     IREngine::init(argc, argv);
     g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
-    const int spawnsPerFrame = IREngine::args().getInt("--spawns-per-frame");
-    g_spawnsPerFrame = spawnsPerFrame < 0 ? 0 : spawnsPerFrame;
     if (IREngine::args().wasProvided("--particles")) {
         const int particles = IREngine::args().getInt("--particles");
         if (particles < 1) {
@@ -178,11 +144,6 @@ void initSystems() {
             IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
         }
     );
-    if (g_spawnsPerFrame > 0) {
-        // Insert spawner ahead of UPDATE_GPU_PARTICLES so its writes land
-        // in the same-frame pending-list flush.
-        renderPipeline.push_back(createContinuousSpawnerSystem(g_spawnsPerFrame));
-    }
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_GPU_PARTICLES>());
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDER_GPU_PARTICLES_TO_TRIXEL>());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
