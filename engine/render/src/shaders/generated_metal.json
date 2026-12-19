@@ -7,6 +7,24 @@
       ]
     },
     {
+      "name": "c_canvas_image_to_trixel",
+      "stages": [
+        {"glsl": "c_canvas_image_to_trixel.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_resolve_world_placed_depth",
+      "stages": [
+        {"glsl": "c_resolve_world_placed_depth.glsl", "args": []}
+      ]
+    },
+    {
+      "name": "c_update_gpu_particles",
+      "stages": [
+        {"glsl": "c_update_gpu_particles.glsl", "args": []}
+      ]
+    },
+    {
       "name": "c_build_distance_hiz",
       "stages": [
         {"glsl": "c_build_distance_hiz.glsl", "args": []}

@@ -45,6 +45,11 @@ waits and adds no lookup to the per-frame timing brackets.
   gpu_stage_timing.hpp`); `GpuStageTimingObserver` writes a START timestamp
   before the tick and an END after it
   (`gpu_stage_timing_observer.hpp`).
+- **Demo-specific rows are ordinary stage rows.** `canvasDraw` brackets the
+  canvas draw system, including image composites, and `updateGpuParticles`
+  brackets the particle update dispatch. They let the interleaved capture read
+  kernels whose dispatching demos are outside `IRPerfGrid`; each row still
+  measures the complete tagged system tick, not one kernel in isolation.
 - **Each row reports two figures: exclusive time, the stage's cost, and its
   window.** Exclusive time is the time during which the stage's own encoders
   were executing on the GPU. The window runs from the stage's first encoder

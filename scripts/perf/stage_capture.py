@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stage_capture.py — interleaved base and head IRPerfGrid capture, read per GPU stage.
+"""stage_capture.py — interleaved base and head capture, read per GPU stage.
 
 Runs `perf_grid_matrix.sh --quick` against two built checkouts, alternating
 the side that goes first each round, over named configurations, inside one
@@ -8,7 +8,8 @@ writes a report that can be posted on a PR as it stands.
 
 Usage:
     scripts/perf/stage_capture.py --base <checkout> --head <checkout>
-        --config <name> [--demo-arg <v>]... [--render-env NAME=VALUE]...
+        --config <name> [--target <exe>] [--stage <row>]...
+        [--demo-arg <v>]... [--render-env NAME=VALUE]...
         [--config <name> ...]
         [--rounds 4] [--frames 600] [--rerun <name>=<rounds>] [--out <dir>]
 
@@ -102,6 +103,8 @@ def acquire_tool() -> str:
 @dataclass
 class Config:
     name: str
+    target: str = "IRPerfGrid"
+    stages: List[str] = field(default_factory=list)
     demo_args: List[str] = field(default_factory=list)
     render_env: Dict[str, str] = field(default_factory=dict)
 
@@ -138,7 +141,8 @@ def positive_int(flag: str, text: str) -> int:
 def parse_args(argv: Sequence[str]) -> Options:
     """Hand-rolled because a `--demo-arg` value may itself start with `--`."""
     opts = Options()
-    value_flags = {"--base", "--head", "--config", "--demo-arg", "--render-env",
+    value_flags = {"--base", "--head", "--config", "--target", "--stage",
+                   "--demo-arg", "--render-env",
                    "--rounds", "--frames", "--rerun", "--out"}
     i = 0
     while i < len(argv):
@@ -167,11 +171,21 @@ def parse_args(argv: Sequence[str]) -> Options:
             if any(config.name == value for config in opts.configs):
                 raise UsageError(f"configuration {value!r} is given twice")
             opts.configs.append(Config(value))
-        elif flag in ("--demo-arg", "--render-env"):
+        elif flag in ("--target", "--stage", "--demo-arg", "--render-env"):
             if not opts.configs:
                 raise UsageError(f"{flag} must follow the --config it belongs to")
             config = opts.configs[-1]
-            if flag == "--demo-arg":
+            if flag == "--target":
+                if not re.fullmatch(r"IR[A-Za-z0-9]+", value):
+                    raise UsageError(f"target {value!r} must be an IR executable name")
+                config.target = value
+            elif flag == "--stage":
+                if not CONFIG_NAME_RE.match(value):
+                    raise UsageError(f"stage name {value!r} must match {CONFIG_NAME_RE.pattern}")
+                if value in config.stages:
+                    raise UsageError(f"stage {value!r} is given twice in {config.name!r}")
+                config.stages.append(value)
+            elif flag == "--demo-arg":
                 config.demo_args.append(value)
             else:
                 name, has_value, setting = value.partition("=")
@@ -285,37 +299,150 @@ def build_dir_failure(run_dir: Path, build_dir: Path) -> Optional[str]:
     return None
 
 
+def target_demo_dir(checkout: Path, target: str) -> Path:
+    matches = []
+    for manifest_path in (checkout / "creations" / "demos").glob(
+        "*/test/references/manifest.json"
+    ):
+        try:
+            manifest = json.loads(manifest_path.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if manifest.get("target") == target:
+            matches.append(manifest_path.parents[2].name)
+    if len(matches) != 1:
+        raise UsageError(
+            f"target {target!r} needs exactly one demo manifest, found {len(matches)}"
+        )
+    return checkout / "build" / "creations" / "demos" / matches[0]
+
+
+def targeted_demo_argv(
+    checkout: Path, config: Config, frames: int, run_dir: Path
+) -> Tuple[List[str], Path]:
+    demo_dir = target_demo_dir(checkout, config.target)
+    args = list(config.demo_args)
+    preset_value = None
+    for index, value in enumerate(args):
+        if value == "--config-preset":
+            if index + 1 >= len(args):
+                raise UsageError("--config-preset in demo args needs a value")
+            if preset_value is not None:
+                raise UsageError("demo args name --config-preset more than once")
+            preset_value = args[index + 1]
+        elif value.startswith("--config-preset="):
+            if preset_value is not None:
+                raise UsageError("demo args name --config-preset more than once")
+            preset_value = value.partition("=")[2]
+    if preset_value is not None:
+        cleaned = []
+        skip = False
+        for value in args:
+            if skip:
+                skip = False
+                continue
+            if value == "--config-preset":
+                skip = True
+                continue
+            if value.startswith("--config-preset="):
+                continue
+            cleaned.append(value)
+        args = cleaned
+    preset = run_dir / "gpu-stage-timing.lua"
+    lines = []
+    if preset_value is not None:
+        source = Path(preset_value)
+        if not source.is_absolute():
+            source = demo_dir / source
+        if not source.is_file():
+            raise UsageError(f"config preset {preset_value!r} does not exist for {config.target}")
+        lines.append(f"dofile({json.dumps(str(source.resolve()))})")
+    lines += ["config = config or {}", "config.gpu_stage_timing = true",
+              "config.gpu_stage_timing_legacy = false"]
+    preset.write_text("\n".join(lines) + "\n")
+    argv = ["fleet-run", config.target, "--auto-profile", str(frames),
+            "--config-preset", str(preset), *args]
+    return argv, demo_dir / "save_files" / "profile_report.txt"
+
+
+def run_targeted_side(
+    plan: dict, config: Config, round_index: int, side: str, run_dir: Path
+) -> Tuple[int, str, Optional[str]]:
+    checkout = Path(plan["sides"][side])
+    try:
+        argv, report = targeted_demo_argv(checkout, config, plan["frames"], run_dir)
+    except UsageError as error:
+        return EXIT_USAGE, str(error), str(error)
+    report.unlink(missing_ok=True)
+    started_ns = time.time_ns()
+    result = subprocess.run(
+        platform_launch_argv(argv),
+        cwd=checkout,
+        env=run_environment(checkout, config),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    log = result.stdout
+    (run_dir / "target.log").write_text(log)
+    fresh = report.is_file() and report.stat().st_mtime_ns >= started_ns
+    cell_id = f"target={config.target},args={' '.join(config.demo_args) or '(none)'}"
+    cell_report = "target.txt"
+    status = "ok" if result.returncode == 0 and fresh else "failed"
+    if fresh:
+        shutil.copy2(report, run_dir / cell_report)
+    manifest = {"cells": [{"id": cell_id, "status": status,
+                            "exit_status": result.returncode, "report": cell_report}]}
+    (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    failure = None
+    if result.returncode != 0:
+        failure = f"fleet-run exited {result.returncode}"
+    elif not fresh:
+        failure = "fleet-run wrote no fresh profile report"
+    return result.returncode, log, failure
+
+
 def run_side(plan: dict, config: Config, round_index: int, side: str) -> dict:
     checkout = Path(plan["sides"][side])
     label = f"sc{plan['capture_id']}-{config.name}-r{round_index}-{side}"
-    argv = [DRIVER.as_posix(), "--quick", "--frames", str(plan["frames"]), "--label", label]
-    for value in config.demo_args:
-        argv += ["--demo-arg", value]
     started = now()
-    result = subprocess.run(platform_launch_argv(argv), cwd=checkout,
-                            env=run_environment(checkout, config),
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    ended = now()
     run_rel = Path("runs") / config.name / f"r{round_index}-{side}"
     run_dir = Path(plan["capture_dir"]) / run_rel
-    failure = None
-    match = DRIVER_OUT_RE.search(result.stdout)
-    driver_out = Path(match.group(1).strip()) if match else None
-    if driver_out is None or not driver_out.is_dir():
-        failure = "the driver reported no output dir"
-    elif checkout / "save_files" / "perf" not in driver_out.resolve().parents:
-        failure = f"the driver wrote {driver_out}, outside the side's checkout"
-    if driver_out is not None and driver_out.is_dir():
-        run_dir.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(driver_out), str(run_dir))
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "driver.log").write_text(result.stdout)
+    if config.target == "IRPerfGrid":
+        argv = [DRIVER.as_posix(), "--quick", "--frames", str(plan["frames"]),
+                "--label", label]
+        for value in config.demo_args:
+            argv += ["--demo-arg", value]
+        result = subprocess.run(platform_launch_argv(argv), cwd=checkout,
+                                env=run_environment(checkout, config),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        result_code, output, targeted_failure = result.returncode, result.stdout, None
+    else:
+        result_code, output, targeted_failure = run_targeted_side(
+            plan, config, round_index, side, run_dir
+        )
+    ended = now()
+    failure = None
+    if config.target == "IRPerfGrid":
+        match = DRIVER_OUT_RE.search(output)
+        driver_out = Path(match.group(1).strip()) if match else None
+        if driver_out is None or not driver_out.is_dir():
+            failure = "the driver reported no output dir"
+        elif checkout / "save_files" / "perf" not in driver_out.resolve().parents:
+            failure = f"the driver wrote {driver_out}, outside the side's checkout"
+        if driver_out is not None and driver_out.is_dir():
+            shutil.rmtree(run_dir)
+            shutil.move(str(driver_out), str(run_dir))
+    else:
+        failure = targeted_failure
+    (run_dir / "driver.log").write_text(output)
     if failure is None:
         failure = build_dir_failure(run_dir, checkout / "build")
     print(f"stage_capture: {config.name} round {round_index} {side}: "
-          f"driver exit {result.returncode}{'; FAILED: ' + failure if failure else ''}", flush=True)
+          f"driver exit {result_code}{'; FAILED: ' + failure if failure else ''}", flush=True)
     return {"config": config.name, "round": round_index, "side": side,
-            "run_dir": run_rel.as_posix(), "driver_exit": result.returncode,
+            "run_dir": run_rel.as_posix(), "driver_exit": result_code,
             "started": started, "ended": ended, "failure": failure}
 
 
@@ -509,9 +636,24 @@ def read_capture(capture_dir: Path, runs: List[dict], configs: List[Config]) -> 
             side_runs = [r for r in runs if r["config"] == config.name and r["side"] == side]
             sides[side], missing = load_side(capture_dir, side_runs)
             missing_all += missing
+        for stage in config.stages:
+            absent = []
+            for side in SIDES:
+                reports = [report for cell_reports in sides[side].values()
+                           for report in cell_reports]
+                if not reports or any(report.gpu_by_name(stage) is None for report in reports):
+                    absent.append(side)
+            if absent:
+                missing_all.append(
+                    f"{config.name}: named stage `{stage}` is missing on "
+                    + ("both sides" if len(absent) == 2 else f"the {absent[0]} side")
+                )
         cells = {cell_id: read_cell(sides["base"].get(cell_id, []), sides["head"].get(cell_id, []))
                  for cell_id in sorted(set(sides["base"]) | set(sides["head"]))}
-        reading[config.name] = {"cells": cells, "verdicts": stage_verdicts(cells)}
+        verdicts = stage_verdicts(cells)
+        if config.stages:
+            verdicts = {stage: verdicts[stage] for stage in config.stages if stage in verdicts}
+        reading[config.name] = {"cells": cells, "verdicts": verdicts}
     return {"configs": reading, "missing_reports": missing_all}
 
 
@@ -552,7 +694,9 @@ def render_markdown(data: dict) -> str:
     guard = data["guard"]["outcome"]
     causes = data["guard"]["causes"]
     lines.append(f"- Guard: {guard}" + (f" ({'; '.join(causes)})" if causes else ""))
-    lines.append(f"- Matrix: `perf_grid_matrix.sh --quick`, {data['frames']} frames a cell")
+    targets = {config["target"] for config in data["configurations"]}
+    matrix = "`perf_grid_matrix.sh --quick`" if targets == {"IRPerfGrid"} else "configured targets"
+    lines.append(f"- Runs: {matrix}, {data['frames']} frames a cell")
     completed = ", ".join(f"`{name}` {count}" for name, count in data["completed_rounds"].items())
     lines.append(f"- Rounds: {data['rounds']} requested; completed: {completed}")
     stop = data["budget_stop"]
@@ -564,7 +708,9 @@ def render_markdown(data: dict) -> str:
     for config in data["configurations"]:
         args = " ".join(config["demo_args"]) or "(none)"
         env = ", ".join(f"{k}={v}" for k, v in config["render_env"].items()) or "none"
-        lines.append(f"  - `{config['name']}`: demo args `{args}`; render variables {env}")
+        stages = ", ".join(f"`{stage}`" for stage in config["stages"]) or "all rows"
+        lines.append(f"  - `{config['name']}`: target `{config['target']}`; stages {stages}; "
+                     f"demo args `{args}`; render variables {env}")
     failed = [r for r in data["runs"] if r["failure"]]
     lines.append("- Failed runs: " + ("none" if not failed else ""))
     lines += [f"  - {r['config']} round {r['round']} {r['side']}: {r['failure']}" for r in failed]
