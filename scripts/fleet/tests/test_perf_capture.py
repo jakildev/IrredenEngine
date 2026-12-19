@@ -266,6 +266,8 @@ class StateAndReportTests(unittest.TestCase):
         now = datetime.fromisoformat("2026-12-19T01:00:00-08:00")
         self.assertTrue(within_window(now, "00:00-07:00", 600))
         self.assertFalse(within_window(now.replace(hour=6, minute=55), "00:00-07:00", 600))
+        with self.assertRaises(RequestError):
+            within_window(now, "00:99-07:00", 600)
         self.assertFalse(idle_ready(0, 14 * 60, 15 * 60))
         self.assertTrue(idle_ready(0, 15 * 60, 15 * 60))
         self.assertEqual(acquisition_layer("scripts/perf/stage_capture.py"), "tool")

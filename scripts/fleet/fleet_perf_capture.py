@@ -347,6 +347,14 @@ def within_window(now: datetime, window: str, timeout_seconds: int) -> bool:
         end_hour, end_minute = (int(part) for part in end_text.split(":"))
     except (ValueError, TypeError) as error:
         raise RequestError("FLEET_CAPTURE_WINDOW must be HH:MM-HH:MM") from error
+    if not (
+        0 <= start_hour <= 23
+        and 0 <= start_minute <= 59
+        and 0 <= end_hour <= 24
+        and 0 <= end_minute <= 59
+        and (end_hour < 24 or end_minute == 0)
+    ):
+        raise RequestError("capture window contains an invalid clock time")
     minute = now.hour * 60 + now.minute
     start = start_hour * 60 + start_minute
     end = end_hour * 60 + end_minute
