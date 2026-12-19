@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 """Ratchet: a prefab system's `tick` / `endTick` may not gain a call to a
-helper that hides an `IREntity::singleton*<...>` lookup.
+helper that hides an `IREntity::singleton*<...>` or `findSingleton<...>` lookup.
 
 `.claude/rules/cpp-ecs-smells.md` bans the singleton family inside `tick` and
 `endTick` (resolve it once in `beginTick` and cache it) and detects the
-literal `singleton(OrNull|Entity|EntityOrNull)?<` spelling. Prefab headers
-wrap that call in one-line accessors (`IRPrefab::Layout::getLayout`), which
-the regex cannot see, so a per-entity singleton lookup behind a wrapper
-passes review. This lint follows the wrappers.
+literal `(singleton(OrNull|Entity|EntityOrNull)?|findSingleton)<` spelling.
+Prefab headers wrap that call in one-line accessors
+(`IRPrefab::Layout::getLayout`), which the regex cannot see, so a per-entity
+singleton lookup behind a wrapper passes review. This lint follows the
+wrappers.
 
 Population: tracked `*.hpp` files under `engine/prefabs/`.
 
 - A *direct wrapper* is a function whose whole body is one `return`
   statement whose expression contains `IREntity::singleton`,
-  `singletonOrNull`, `singletonEntity` or `singletonEntityOrNull` followed by
-  `<`. The expression may go on past the call (`...().theme_`) but holds no
-  brace, so a `create()` returning `createSystem(..., [] { ... })` is not
-  a wrapper.
+  `singletonOrNull`, `singletonEntity`, `singletonEntityOrNull` or
+  `findSingleton` followed by `<`. The expression may go on past the call
+  (`...().theme_`) but holds no brace, so a `create()` returning
+  `createSystem(..., [] { ... })` is not a wrapper.
 - A *forwarding wrapper* is a function whose whole body is one `return`
   statement calling a direct wrapper (`getNode` returning
   `getLayout().nodes_[idx]`). Exactly one forwarding layer is followed; a
@@ -78,7 +79,8 @@ BASELINE = Path(__file__).resolve().with_name("lint_tick_singletons_baseline.jso
 SCAN_ROOT = "engine/prefabs/"
 TICK_NAMES = ("tick", "endTick")
 
-SINGLETON_RE = re.compile(r"\bIREntity\s*::\s*singleton(?:OrNull|Entity|EntityOrNull)?\s*<")
+SINGLETON_RE = re.compile(
+    r"\bIREntity\s*::\s*(?:singleton(?:OrNull|Entity|EntityOrNull)?|findSingleton)\s*<")
 RETURN_BODY_RE = re.compile(r"\s*return\b(.*);\s*", re.DOTALL)
 CALL_RE = re.compile(r"(?<![\w.:])(?<!->)((?:\w+\s*::\s*)*)(\w+)\s*\(")
 USING_NS_RE = re.compile(r"\busing\s+namespace\s+((?:\w+\s*::\s*)*\w+)\s*;")

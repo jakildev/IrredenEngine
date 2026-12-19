@@ -32,15 +32,7 @@ inline FieldRegistry &globalFieldRegistry() {
 // worker may call it during a tick. A system that pushes per row resolves it
 // once in `beginTick` instead.
 inline FieldRegistry *fieldRegistryOrNull() {
-    IREntity::EntityManager &manager = IREntity::getEntityManager();
-    const IREntity::ComponentId type = manager.findComponentType<IRComponents::C_ModifierFields>();
-    if (type == IREntity::kNullComponent)
-        return nullptr;
-    const IREntity::EntityId entity = manager.getSingletonByComponentIdOrNull(type);
-    if (entity == IREntity::kNullEntity)
-        return nullptr;
-    auto *fields =
-        IREntity::getComponentOptional<IRComponents::C_ModifierFields>(entity).value_or(nullptr);
+    auto *fields = IREntity::findSingleton<IRComponents::C_ModifierFields>();
     return fields ? &fields->registry_ : nullptr;
 }
 

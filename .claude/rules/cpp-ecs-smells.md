@@ -29,8 +29,8 @@ In any system `tick` function:
     `getComponentOptional` on the canvas — O(canvases), and the
     template-param fix would drop the canvases without it. Don't flag.
 - **`IREntity::singleton<C_Foo>()` family inside `tick`/`endTick`** (not
-  `beginTick`). Match `singleton(OrNull|Entity|EntityOrNull)?<` — the
-  `…OrNull` spellings are the ones `engine/entity/CLAUDE.md` §"Pre-destroy
+  `beginTick`). Match `(singleton(OrNull|Entity|EntityOrNull)?|findSingleton)<`
+  — `findSingleton` is the one `engine/entity/CLAUDE.md` §"Pre-destroy
   hooks" directs authors to. The cost is a singleton-cache lookup on top of
   the full `getComponent` cost. Fix: resolve once in `beginTick`, cache the
   pointer, read the cache from `tick`/`endTick` — exemplar

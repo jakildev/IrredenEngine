@@ -337,6 +337,24 @@ template <typename Component> Component *singletonOrNull() {
     return opt.has_value() ? *opt : nullptr;
 }
 
+/// The singleton's row, or null when this world has none. Unlike
+/// `singletonOrNull`, it neither registers `Component` nor drops the cache
+/// entry of a destroyed singleton, so tick code and pre-destroy hooks may
+/// call it. The pointer is valid until the next structural change.
+template <typename Component> Component *findSingleton() {
+    EntityManager &manager = getEntityManager();
+    const ComponentId type = manager.template findComponentType<Component>();
+    if (type == kNullComponent) {
+        return nullptr;
+    }
+    const auto &cache = manager.singletonEntityCache();
+    const auto cached = cache.find(type);
+    if (cached == cache.end()) {
+        return nullptr;
+    }
+    return getComponentOptional<Component>(cached->second).value_or(nullptr);
+}
+
 } // namespace IREntity
 
 #endif /* IR_ENTITY_H */

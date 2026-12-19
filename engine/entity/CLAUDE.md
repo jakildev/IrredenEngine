@@ -117,8 +117,8 @@ During a callback:
 - Peer mutation and deferred peer destruction are allowed; eager reentrant
   destruction should be avoided.
 - Do not lazy-create a singleton during `destroyAllEntities()`, directly or
-  through another service. Use `singletonEntityOrNull<T>()` or
-  `singletonOrNull<T>()`.
+  through another service. Here and in tick code, look one up with
+  `findSingleton<T>()`: null when absent, and it never registers `T`.
 - A hook replacing an existing teardown path preserves all of that path's
   invariants, not only its entity-id cleanup. The owning subsystem must keep
   derived state consistent; see
