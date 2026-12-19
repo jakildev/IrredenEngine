@@ -169,7 +169,7 @@ after the summary — its URLs are already pinned to the media-branch commit.
 
 For interactive Codex Desktop publication on Windows, add
 `--label fleet:needs-macos-smoke` to creation, including
-for non-render changes. Use `--draft` only on explicit request. When updating
+for non-render changes. Omit `--draft` for fleet PRs. When updating
 an existing PR, check the current head and reuse its verified macOS evidence
 if still valid. Otherwise add the smoke request with `gh pr edit`. After
 stamping, read back the head, draft state and labels. A smoke request records
