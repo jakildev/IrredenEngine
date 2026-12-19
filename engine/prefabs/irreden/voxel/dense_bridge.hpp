@@ -19,7 +19,7 @@
 
 #include <irreden/asset/voxel_set_format.hpp>
 
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 #include <cstddef>

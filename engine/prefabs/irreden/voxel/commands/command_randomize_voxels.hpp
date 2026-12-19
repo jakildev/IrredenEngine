@@ -7,7 +7,7 @@
 #include <irreden/ir_system.hpp>
 
 #include <irreden/common/components/component_locked.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 namespace IRCommand {

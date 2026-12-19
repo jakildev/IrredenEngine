@@ -16,7 +16,7 @@
 // C_AngularVelocity, so PARALLEL_FOR is safe. Impulses arrive from outside
 // this tick (another system, a command handler).
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/update/components/component_angular_velocity.hpp>

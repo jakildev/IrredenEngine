@@ -50,7 +50,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
 #include <irreden/voxel/components/component_joint.hpp>
 #include <irreden/voxel/components/component_skeleton.hpp>

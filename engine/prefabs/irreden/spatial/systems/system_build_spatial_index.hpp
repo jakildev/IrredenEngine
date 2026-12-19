@@ -4,7 +4,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
 
 namespace IRSystem {

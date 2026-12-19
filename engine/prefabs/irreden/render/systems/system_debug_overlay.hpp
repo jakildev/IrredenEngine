@@ -6,7 +6,7 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/render/shader_names.hpp>
 
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/render/buffer.hpp>
 #include <irreden/render/shader.hpp>
 #include <irreden/render/vao.hpp>

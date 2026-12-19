@@ -35,7 +35,7 @@
 // same convention.
 
 #include <irreden/ir_math.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 
 #include <utility>
 

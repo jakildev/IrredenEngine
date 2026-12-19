@@ -19,7 +19,7 @@
 /// specialization says so (see the render / voxel / audio serializer headers).
 
 #include <irreden/common/components/component_cycle.hpp>
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/common/components/component_stopwatch.hpp>
 #include <irreden/common/components/component_timer.hpp>
 #include <irreden/system/components/component_static.hpp>

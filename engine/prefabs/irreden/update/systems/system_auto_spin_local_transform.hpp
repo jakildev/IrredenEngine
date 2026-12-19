@@ -15,7 +15,7 @@
 // its own C_AutoSpin — same shape as VELOCITY_3D, so PARALLEL_FOR is safe.
 
 #include <irreden/common/components/component_auto_spin.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 

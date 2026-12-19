@@ -9,7 +9,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 
 namespace IRPrefab::Skeleton {
 

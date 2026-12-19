@@ -4,7 +4,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/buffer.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>

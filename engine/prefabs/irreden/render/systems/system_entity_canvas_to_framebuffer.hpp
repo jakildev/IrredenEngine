@@ -19,7 +19,7 @@
 #include <irreden/render/gpu_stage_timing_observer.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_frame_data_trixel_to_framebuffer.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/entity_canvas.hpp>
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/gather_filter_diagnostic.hpp>

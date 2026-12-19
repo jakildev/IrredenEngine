@@ -19,8 +19,8 @@
 #include <irreden/ir_render.hpp>
 
 #include <irreden/common/components/component_rotation_mode.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/common/static_residents.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/canvas_part.hpp>

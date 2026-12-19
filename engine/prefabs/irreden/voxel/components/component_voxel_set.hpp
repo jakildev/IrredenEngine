@@ -6,7 +6,7 @@
 
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/common/static_notes.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/face_occupancy.hpp>
 #include <irreden/voxel/voxel_pool_api.hpp>
 

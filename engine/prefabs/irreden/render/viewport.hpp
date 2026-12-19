@@ -19,8 +19,8 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 #include <irreden/common/components/entity_anchor.hpp>
 #include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_camera.hpp>

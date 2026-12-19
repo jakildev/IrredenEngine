@@ -29,7 +29,7 @@
 #include <irreden/render/components/component_frame_data_trixel_to_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/components/component_window_sized_gui.hpp>
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gpu_substage_timing.hpp>
 #include <irreden/render/gather_filter_diagnostic.hpp>

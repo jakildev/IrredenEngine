@@ -49,7 +49,7 @@
 #include <irreden/render/voxel_dispatch_grid.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 
 #include <cstdint>
 #include <cstring>

@@ -11,7 +11,7 @@
 #include <irreden/math/sdf.hpp>
 
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/canvas_clear.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>

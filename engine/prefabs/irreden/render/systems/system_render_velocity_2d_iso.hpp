@@ -8,8 +8,8 @@
 #include <irreden/render/camera.hpp>
 #include <irreden/render/components/component_camera.hpp>
 #include <irreden/render/components/component_zoom_level.hpp>
-#include <irreden/common/components/component_position_2d_iso.hpp>
-#include <irreden/update/components/component_velocity_2d_iso.hpp>
+#include <irreden/render/components/component_position_2d_iso.hpp>
+#include <irreden/render/components/component_velocity_2d_iso.hpp>
 
 using namespace IRComponents;
 

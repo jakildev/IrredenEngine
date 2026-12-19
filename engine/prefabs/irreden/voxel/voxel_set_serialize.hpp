@@ -36,7 +36,7 @@
 // into the widely-included component header, so the render-neutral layering of
 // `component_voxel_set.hpp` is preserved.
 
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/world/save_migration.hpp>
 #include <irreden/world/save_serialize.hpp>

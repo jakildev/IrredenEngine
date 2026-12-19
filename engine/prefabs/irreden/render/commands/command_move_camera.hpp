@@ -5,7 +5,7 @@
 #include <irreden/ir_entity.hpp>
 
 #include <irreden/render/components/component_camera.hpp>
-#include <irreden/update/components/component_velocity_2d_iso.hpp>
+#include <irreden/render/components/component_velocity_2d_iso.hpp>
 
 namespace IRCommand {
 

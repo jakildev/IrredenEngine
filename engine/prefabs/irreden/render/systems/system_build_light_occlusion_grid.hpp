@@ -31,7 +31,7 @@
 #include <irreden/render/gpu_stage_timing_observer.hpp>
 #include <irreden/render/ir_render_types.hpp>
 
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_canvas_camera.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>

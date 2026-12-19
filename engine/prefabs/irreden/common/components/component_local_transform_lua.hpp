@@ -1,7 +1,7 @@
 #ifndef COMPONENT_LOCAL_TRANSFORM_LUA_H
 #define COMPONENT_LOCAL_TRANSFORM_LUA_H
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/script/ir_script_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 

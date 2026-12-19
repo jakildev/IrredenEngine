@@ -23,8 +23,8 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
 
-#include <irreden/common/components/component_name.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/render/components/component_name.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/static_residents.hpp>
 #include <irreden/render/components/component_fog_exempt.hpp>

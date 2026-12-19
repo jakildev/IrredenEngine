@@ -18,7 +18,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/common/components/component_persistent.hpp>
+#include <irreden/entity/components/component_persistent.hpp>
 #include <irreden/render/canvas_part.hpp>
 #include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_local_rotation.hpp>
@@ -29,7 +29,7 @@
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/entities/entity_trixel_canvas.hpp>
 #include <irreden/render/entities/entity_voxel_pool_canvas.hpp>
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/voxel_pool_teardown.hpp>
 

@@ -4,7 +4,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
-#include <irreden/common/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
 #include <irreden/render/components/component_canvas_draw_layer.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 

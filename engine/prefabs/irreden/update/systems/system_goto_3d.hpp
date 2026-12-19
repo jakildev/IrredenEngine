@@ -1,7 +1,7 @@
 #ifndef SYSTEM_GOTO_3D_H
 #define SYSTEM_GOTO_3D_H
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/update/components/component_goto_easing_3d.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/math/easing_functions.hpp>

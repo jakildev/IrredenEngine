@@ -24,7 +24,7 @@
 #include <irreden/render/vao.hpp>
 #include <irreden/ir_system.hpp>
 
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/render/canvas_draw.hpp>
 #include <irreden/render/components/component_canvas_draw_images.hpp>
 #include <irreden/render/components/component_framebuffer_image_queue.hpp>
