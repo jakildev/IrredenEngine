@@ -50,6 +50,11 @@ waits and adds no lookup to the per-frame timing brackets.
   brackets the particle update dispatch. They let the interleaved capture read
   kernels whose dispatching demos are outside `IRPerfGrid`; each row still
   measures the complete tagged system tick, not one kernel in isolation.
+- **The GUI composite and framebuffer text passes have rows.** `guiToScreen`
+  brackets `GUI_CANVAS_TO_SCREEN` and `screenTextToFb` brackets
+  `SCREEN_TEXT_TO_FRAMEBUFFER`. `GpuStageRegistry.EveryTaggedStageNameHasARegistryRow`
+  fails when a `tagGpuStage` literal under `engine/` has no row, so a new tag
+  and its registry row land together.
 - **Each row reports two figures: exclusive time, the stage's cost, and its
   window.** Exclusive time is the time during which the stage's own encoders
   were executing on the GPU. The window runs from the stage's first encoder
