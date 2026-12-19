@@ -7,6 +7,7 @@ set(RENDER_CORE_SRC
     src/render_manager.cpp
     src/rendering_rm.cpp
     src/shader.cpp
+    src/shader_sources.cpp
     src/startup.cpp
     src/texture.cpp
     src/vao.cpp

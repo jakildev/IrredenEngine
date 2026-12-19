@@ -56,10 +56,10 @@ TEST_F(WorldConfigWindowModeTest, DefaultsToNormal) {
     EXPECT_EQ(static_cast<WindowMode>(config["window_mode"].get_enum()), WindowMode::NORMAL);
 }
 
-TEST_F(WorldConfigWindowModeTest, LoadingScreenDefaultsToInteractiveOpenGLAndAllowsOptOut) {
+TEST_F(WorldConfigWindowModeTest, LoadingScreenDefaultsOnAndAllowsOptOut) {
     IREngine::WorldConfig defaults{writeConfig("")};
     EXPECT_TRUE(defaults["loading_screen"].get_boolean());
-    EXPECT_EQ(defaults.showLoadingScreen(), IRPlatform::kIsOpenGL);
+    EXPECT_TRUE(defaults.showLoadingScreen());
     IREngine::WorldConfig disabled{writeConfig("loading_screen = false,")};
     EXPECT_FALSE(disabled.showLoadingScreen());
 }

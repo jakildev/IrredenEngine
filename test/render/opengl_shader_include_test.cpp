@@ -1,34 +1,20 @@
 #include <gtest/gtest.h>
 
-// The GLSL `#include` resolver lives in the OpenGL backend TU
-// (engine/render/src/opengl/opengl_shader.cpp), which compiles only under
-// IRREDEN_GRAPHICS_BACKEND=OPENGL. Under the Metal backend this file is an
-// empty translation unit — the same guard shape gpu_compute_dispatch_test.cpp
-// uses for its backend-specific halves.
+#include <irreden/render/shader_sources.hpp>
 #if defined(IR_GRAPHICS_OPENGL)
-
 #include <irreden/render/opengl/opengl_shader.hpp>
-#include <irreden/utility/file_utils.hpp>
+#endif
 
 #include <filesystem>
 #include <fstream>
-#include <sstream>
 #include <string>
 
-// Contract tests for IRRender::detail::resolveShaderIncludes: the
-// resolver expands nested `#include "…"` recursively, and pastes each file at
-// most once per canonical path.
-//
-// Neither property is exercised by compiling the shader tree: every shipped
-// wrapper still lists its full prerequisite chain, so nothing under
-// engine/render/src/shaders/ currently depends on recursive resolution. These
-// tests are the only guard on it.
-//
-// Pure string/filesystem logic — no GL context is created or needed.
-
+// Both include dialects are pure filesystem operations, even on a host
+// without the corresponding graphics backend.
 namespace {
 
-using IRRender::detail::resolveShaderIncludes;
+using IRRender::detail::ShaderDialect;
+using IRRender::detail::ShaderSources;
 
 class GlslIncludeResolver : public ::testing::Test {
   protected:
@@ -57,7 +43,11 @@ class GlslIncludeResolver : public ::testing::Test {
     }
 
     std::string resolve(const std::string &source) {
-        return resolveShaderIncludes(source, m_dir);
+#if defined(IR_GRAPHICS_OPENGL)
+        return IRRender::detail::resolveShaderIncludes(source, m_dir);
+#else
+        return ShaderSources{}.expand(source, m_dir).value();
+#endif
     }
 
     // Resolves a source read from a real file, passing its path so the visited
@@ -65,11 +55,7 @@ class GlslIncludeResolver : public ::testing::Test {
     // uses, where the caller holds `ShaderStage::getFilepath()`.
     std::string resolveFile(const std::string &relativePath) {
         const std::filesystem::path path = m_dir / relativePath;
-        return resolveShaderIncludes(
-            IRUtility::readFile(path).value_or(std::string{}),
-            path.parent_path(),
-            path
-        );
+        return ShaderSources{}.load(path, ShaderDialect::GLSL).value();
     }
 
     static int countOccurrences(const std::string &haystack, const std::string &needle) {
@@ -87,20 +73,47 @@ class GlslIncludeResolver : public ::testing::Test {
 TEST_F(GlslIncludeResolver, SharedSourcesKeepIncludeOrderAndCyclesLocalToEachStage) {
     writeShader("a.glsl", "A\n#include \"b.glsl\"\n");
     writeShader("b.glsl", "B\n#include \"a.glsl\"\n");
-    IRRender::detail::ShaderSources sources;
+    ShaderSources sources;
     const auto a = m_dir / "a.glsl";
     const auto b = m_dir / "b.glsl";
-    EXPECT_EQ(sources.expand(sources.read(a), m_dir, a), "A\nB\n\n");
-    EXPECT_EQ(sources.expand(sources.read(b), m_dir, b), "B\nA\n\n");
+    EXPECT_EQ(sources.load(a, ShaderDialect::GLSL), "A\nB\n\n");
+    EXPECT_EQ(sources.load(b, ShaderDialect::GLSL), "B\nA\n\n");
 }
 
 TEST_F(GlslIncludeResolver, SourceSnapshotIsLimitedToOneStartup) {
-    IRRender::detail::ShaderSources sources;
+    ShaderSources sources;
     writeShader("shared.glsl", "original");
     EXPECT_EQ(sources.expand("#include \"shared.glsl\"", m_dir), "original\n\n");
     writeShader("shared.glsl", "updated");
     EXPECT_EQ(sources.expand("#include \"./shared.glsl\"", m_dir), "original\n\n");
     EXPECT_EQ(resolve("#include \"shared.glsl\""), "updated\n\n");
+}
+
+TEST_F(GlslIncludeResolver, MetalKeepsSystemIncludesAndExpandsSharedFragmentsOncePerLibrary) {
+    writeShader("common.glsl", "shared\n#include \"./metal/a.metal\"\n");
+    writeShader("metal/a.metal", "#include <metal_stdlib>\n#include\t\"../common.glsl\"\nA");
+    writeShader("b.metal", "#include\"common.glsl\"\n#include \"./common.glsl\"\nB\n");
+    ShaderSources sources;
+    EXPECT_EQ(
+        sources.load(m_dir / "metal/a.metal", ShaderDialect::METAL),
+        "#include <metal_stdlib>\nshared\nA\n"
+    );
+    writeShader("common.glsl", "updated\n");
+    EXPECT_EQ(
+        sources.load(m_dir / "b.metal", ShaderDialect::METAL),
+        "shared\n#include <metal_stdlib>\nA\nB\n"
+    );
+    EXPECT_EQ(ShaderSources{}.load(m_dir / "b.metal", ShaderDialect::METAL), "updated\nB\n");
+}
+
+TEST_F(GlslIncludeResolver, MissingMetalIncludeNamesTheFileAndCanBeRetried) {
+    writeShader("root.metal", "#include \"missing.metal\"\n");
+    ShaderSources sources;
+    auto result = sources.load(m_dir / "root.metal", ShaderDialect::METAL);
+    ASSERT_FALSE(result);
+    EXPECT_NE(result.error().find("missing.metal"), std::string::npos);
+    writeShader("missing.metal", "restored");
+    EXPECT_EQ(sources.load(m_dir / "root.metal", ShaderDialect::METAL), "restored\n");
 }
 
 // Baseline: a source with no directives is passed through unchanged.
@@ -235,5 +248,3 @@ TEST_F(GlslIncludeResolver, SelfIncludedPrerequisiteIsANoOpWhenWrapperAlreadyInc
 }
 
 } // namespace
-
-#endif // IR_GRAPHICS_OPENGL
