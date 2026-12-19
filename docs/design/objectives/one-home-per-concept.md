@@ -85,3 +85,4 @@ green on every check it sees.
 | Date | Epic / issue | Delta |
 |---|---|---|
 | 2026-12-08 | — | objective seeded from the coherence audit |
+| 2026-12-18 | #5380 | line budget: five entry files over 2,000 lines became four (`voxel_editor` 13,196 → 13,091, `shape_debug` 7,477 → 8,005, `fog_demo` 5,951 → 5,688, `canvas_stress` 4,514 → 4,225; `perf_grid` 2,550 → 1,942); `scripts/lint_creation_size.py` ratchets every file and directory total. Lit stage order: 18 hand-listed copies became one (`kWorldRender`), no creation lists `LIGHTING_TO_TRIXEL` by hand, 20 creation files still create some stage of the table themselves (mostly `VOXEL_TO_TRIXEL_STAGE_1` in unlit demos); `scripts/lint_creation_pipelines.py` hand-listed suite stages 143 → 120, empty-tick systems 52 → 23. Measured on master `ea8b1a1d2`; neither creation checkbox ticks |

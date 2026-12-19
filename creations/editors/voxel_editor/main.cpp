@@ -12071,9 +12071,6 @@ void initEntities() {
         );
     }
 
-    IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
-
     // Render the GUI at native framebuffer resolution so panels/text are
     // small and crisp instead of the coarse iso-canvas default. The editor
     // lays its widgets out relative to the resulting GUI canvas size below.
