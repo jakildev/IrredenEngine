@@ -289,11 +289,23 @@ void registerDefaultPipelines(int autoWarmupFrames) {
             }
         ),
         IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
-        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-        IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>(),
-        IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
-        IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>(),
-        IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP),
+    };
+    updatePipeline.splice(
+        updatePipeline.end(),
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::UPDATE_VOXEL_SET_CHILDREN,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+             }}
+        )
+    );
+    updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>());
+    updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>());
+    updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>());
+    updatePipeline.push_back(IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP));
+    updatePipeline.push_back(
         IRSystem::
             createSystem<IRComponents::C_VoxelSetNew, IRComponents::C_CollisionDemoAppearance>(
                 "CollisionDemoAppearance",
@@ -322,8 +334,8 @@ void registerDefaultPipelines(int autoWarmupFrames) {
                     );
                     appearance.applied_ = appearance.active_;
                 }
-            ),
-    };
+            )
+    );
     updatePipeline.splice(
         updatePipeline.end(),
         IRPrefab::Pipeline::voxelUpdate({.omit_ = {IRSystem::PROPAGATE_TRANSFORM}})
