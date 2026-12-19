@@ -21,6 +21,4 @@ target_link_libraries(
 target_link_libraries(
     IrredenEngineCommand PRIVATE
     IrredenEngineUtility
-    # command_manager.cpp still includes the MIDI input system header.
-    IrredenEngineAudio
 )
