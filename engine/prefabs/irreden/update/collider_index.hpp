@@ -57,6 +57,7 @@ enum RecordFlag : std::uint32_t {
 /// Static partitions a build re-sorts at most; the rest keep their entries
 /// in the unsorted tail that queries scan, until a later build.
 inline constexpr std::size_t kStaticSortsPerBuild = 64;
+inline constexpr std::size_t kMaxDirectResponseSolids = 64;
 
 /// One build's work. `rows_` is each row or record the build touched: awake
 /// movers, settling rows and evicted rows. `pairs_` counts candidate pairs
@@ -80,16 +81,28 @@ inline Spatial::ColliderBox worldBox(
 
 inline Spatial::ColliderRecord record(
     IREntity::EntityId entity,
-    const Spatial::ColliderBox &box,
+    const IRComponents::C_WorldTransform &transform,
+    const IRComponents::C_ColliderIso3DAABB &collider,
     const IRComponents::C_CollisionLayer &layer,
     std::uint32_t nodeFlags
 ) {
+    const IRMath::vec3 translationMagnitude = IRMath::abs(transform.translation_);
+    const IRMath::vec3 offsetMagnitude = IRMath::abs(collider.centerOffset_);
+    const IRMath::vec3 halfMagnitude = IRMath::abs(collider.halfExtents_);
+    const float contactMagnitude =
+        IRMath::max(
+            translationMagnitude.x,
+            IRMath::max(translationMagnitude.y, translationMagnitude.z)
+        ) +
+        IRMath::max(offsetMagnitude.x, IRMath::max(offsetMagnitude.y, offsetMagnitude.z)) +
+        IRMath::max(halfMagnitude.x, IRMath::max(halfMagnitude.y, halfMagnitude.z));
     return Spatial::ColliderRecord{
         entity,
-        box,
+        worldBox(transform, collider),
         layer.layer_,
         layer.collidesWithMask_,
-        nodeFlags | (layer.isSolid_ ? kSolid : 0u)
+        nodeFlags | (layer.isSolid_ ? kSolid : 0u),
+        contactMagnitude
     };
 }
 
@@ -99,7 +112,8 @@ inline IRComponents::C_ColliderIndexed membershipOf(const Spatial::ColliderRecor
         filed.box_.max_,
         filed.layer_,
         filed.mask_,
-        filed.flags_
+        filed.flags_,
+        filed.contactMagnitude_
     };
 }
 
@@ -108,7 +122,8 @@ inline bool filedFrom(
 ) {
     return membership.filedMin_ == current.box_.min_ && membership.filedMax_ == current.box_.max_ &&
            membership.filedLayer_ == current.layer_ && membership.filedMask_ == current.mask_ &&
-           membership.filedFlags_ == current.flags_;
+           membership.filedFlags_ == current.flags_ &&
+           membership.filedContactMagnitude_ == current.contactMagnitude_;
 }
 
 inline bool nodeHas(const IREntity::ArchetypeNode *node, IREntity::ComponentId component) {
@@ -132,16 +147,72 @@ inline IREntity::EntityId rowEntity(const IREntity::ArchetypeNode *node, int row
     return node->entities_[row] & IREntity::IR_ENTITY_ID_BITS;
 }
 
+inline bool responseSolid(std::uint32_t flags) {
+    return (flags & kSolid) != 0u && (flags & kResponseBody) == 0u;
+}
+
+inline Spatial::ColliderRecord
+filedRecord(IREntity::EntityId entity, const IRComponents::C_ColliderIndexed &membership) {
+    return Spatial::ColliderRecord{
+        entity,
+        Spatial::ColliderBox{membership.filedMin_, membership.filedMax_},
+        membership.filedLayer_,
+        membership.filedMask_,
+        membership.filedFlags_,
+        membership.filedContactMagnitude_
+    };
+}
+
+inline void removeStaticResponseSolid(
+    IRComponents::C_ColliderIndex &index, IREntity::EntityId entity, std::uint32_t filedFlags
+) {
+    IR_ASSERT(index.staticSolidCount_ > 0, "Collider index static solid count underflow");
+    if ((filedFlags & kListener) != 0u) {
+        IR_ASSERT(index.staticListenerCount_ > 0, "Collider index static listener count underflow");
+        --index.staticListenerCount_;
+    }
+    const std::size_t previousCount = index.staticSolidCount_--;
+    if (previousCount > kMaxDirectResponseSolids) {
+        index.rebuildStaticResponseSolids_ = index.staticSolidCount_ <= kMaxDirectResponseSolids;
+        return;
+    }
+    if (index.rebuildStaticResponseSolids_) {
+        return;
+    }
+    const auto found = std::find_if(
+        index.staticResponseSolids_.begin(),
+        index.staticResponseSolids_.end(),
+        [entity](const Spatial::ColliderRecord &record) { return record.id_ == entity; }
+    );
+    IR_ASSERT(found != index.staticResponseSolids_.end(), "Static response solid is untracked");
+    index.staticResponseSolids_.erase(found);
+}
+
+inline void addStaticResponseSolid(
+    IRComponents::C_ColliderIndex &index, const Spatial::ColliderRecord &record
+) {
+    ++index.staticSolidCount_;
+    if ((record.flags_ & kListener) != 0u) {
+        ++index.staticListenerCount_;
+    }
+    if (index.staticSolidCount_ > kMaxDirectResponseSolids) {
+        index.staticResponseSolids_.clear();
+        index.rebuildStaticResponseSolids_ = false;
+        return;
+    }
+    if (!index.rebuildStaticResponseSolids_) {
+        index.staticResponseSolids_.push_back(record);
+    }
+}
+
 /// The first-sight filing of `entity` by the last build, or null.
-inline const Spatial::ColliderGridRemoval *
+inline const Spatial::ColliderRecord *
 firstSightOf(const IRComponents::C_ColliderIndex &index, IREntity::EntityId entity) {
     const auto found = std::lower_bound(
         index.firstSight_.begin(),
         index.firstSight_.end(),
         entity,
-        [](const Spatial::ColliderGridRemoval &filed, IREntity::EntityId id) {
-            return filed.id_ < id;
-        }
+        [](const Spatial::ColliderRecord &filed, IREntity::EntityId id) { return filed.id_ < id; }
     );
     return found != index.firstSight_.end() && found->id_ == entity ? &*found : nullptr;
 }
@@ -167,8 +238,14 @@ inline void ensureDestroyHook(IRComponents::C_ColliderIndex &index) {
             if (indexed) {
                 removal.box_ =
                     Spatial::ColliderBox{indexed.value()->filedMin_, indexed.value()->filedMax_};
-            } else if (const Spatial::ColliderGridRemoval *filed = firstSightOf(*live, id)) {
-                removal = *filed;
+                if (detail::responseSolid(indexed.value()->filedFlags_)) {
+                    removeStaticResponseSolid(*live, id, indexed.value()->filedFlags_);
+                }
+            } else if (const Spatial::ColliderRecord *filed = firstSightOf(*live, id)) {
+                removal.box_ = filed->box_;
+                if (detail::responseSolid(filed->flags_)) {
+                    removeStaticResponseSolid(*live, id, filed->flags_);
+                }
             } else {
                 return;
             }
@@ -200,6 +277,9 @@ inline std::uint64_t evict(IRComponents::C_ColliderIndex &index) {
         const auto &indexed = IREntity::getComponentData<IRComponents::C_ColliderIndexed>(node);
         for (int row = 0; row < node->length_; ++row) {
             const IREntity::EntityId entity = rowEntity(node, row);
+            if (responseSolid(indexed[row].filedFlags_)) {
+                removeStaticResponseSolid(index, entity, indexed[row].filedFlags_);
+            }
             index.removals_.push_back(
                 Spatial::ColliderGridRemoval{
                     entity,
@@ -255,11 +335,14 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
         for (int row = 0; row < node->length_; ++row) {
             const IREntity::EntityId entity = rowEntity(node, row);
             const Spatial::ColliderRecord current =
-                record(entity, worldBox(transforms[row], colliders[row]), layers[row], flags);
+                record(entity, transforms[row], colliders[row], layers[row], flags);
             if (indexed == nullptr) {
                 index.adopted_.push_back(current);
-                index.firstSight_.push_back(Spatial::ColliderGridRemoval{entity, current.box_});
+                index.firstSight_.push_back(current);
                 memberships.push_back(membershipOf(current));
+                if (responseSolid(current.flags_)) {
+                    addStaticResponseSolid(index, current);
+                }
                 continue;
             }
             IRComponents::C_ColliderIndexed &membership = (*indexed)[row];
@@ -273,6 +356,12 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                     Spatial::ColliderBox{membership.filedMin_, membership.filedMax_}
                 }
             );
+            if (responseSolid(membership.filedFlags_)) {
+                removeStaticResponseSolid(index, entity, membership.filedFlags_);
+            }
+            if (responseSolid(current.flags_)) {
+                addStaticResponseSolid(index, current);
+            }
             membership = membershipOf(current);
         }
         if (indexed == nullptr) {
@@ -354,7 +443,8 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
                 index.movers_[slot] = Spatial::ColliderHit{
                     record(
                         rowEntity(mover.node_, row),
-                        worldBox(transform, (*mover.colliders_)[row]),
+                        transform,
+                        (*mover.colliders_)[row],
                         (*mover.layers_)[row],
                         flags
                     ),
@@ -392,6 +482,45 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
     return total;
 }
 
+inline bool
+removedThisBuild(const IRComponents::C_ColliderIndex &index, IREntity::EntityId entity) {
+    const auto found = std::lower_bound(
+        index.removals_.begin(),
+        index.removals_.end(),
+        entity,
+        [](const Spatial::ColliderGridRemoval &removal, IREntity::EntityId id) {
+            return removal.id_ < id;
+        }
+    );
+    return found != index.removals_.end() && found->id_ == entity;
+}
+
+inline void rebuildStaticResponseSolids(IRComponents::C_ColliderIndex &index) {
+    index.staticResponseSolids_.clear();
+    for (IREntity::ArchetypeNode *node : IREntity::queryArchetypeNodesSimple(
+             IREntity::getArchetype<IRComponents::C_ColliderIndexed>()
+         )) {
+        const auto &memberships = IREntity::getComponentData<IRComponents::C_ColliderIndexed>(node);
+        for (int row = 0; row < node->length_; ++row) {
+            const IREntity::EntityId entity = rowEntity(node, row);
+            if (removedThisBuild(index, entity) || !responseSolid(memberships[row].filedFlags_)) {
+                continue;
+            }
+            index.staticResponseSolids_.push_back(filedRecord(entity, memberships[row]));
+        }
+    }
+    for (const Spatial::ColliderRecord &adopted : index.adopted_) {
+        if (responseSolid(adopted.flags_)) {
+            index.staticResponseSolids_.push_back(adopted);
+        }
+    }
+    IR_ASSERT(
+        index.staticResponseSolids_.size() == index.staticSolidCount_,
+        "Collider index static response-solid rebuild count differs"
+    );
+    index.rebuildStaticResponseSolids_ = false;
+}
+
 } // namespace detail
 
 /// The index, or null before the first build.
@@ -425,6 +554,13 @@ inline BuildCounts build() {
     std::sort(
         index.firstSight_.begin(),
         index.firstSight_.end(),
+        [](const Spatial::ColliderRecord &a, const Spatial::ColliderRecord &b) {
+            return a.id_ < b.id_;
+        }
+    );
+    std::sort(
+        index.removals_.begin(),
+        index.removals_.end(),
         [](const Spatial::ColliderGridRemoval &a, const Spatial::ColliderGridRemoval &b) {
             return a.id_ < b.id_;
         }
@@ -435,6 +571,30 @@ inline BuildCounts build() {
     }
     counts.rows_ += detail::rebinMovers(index, tick);
     index.grid_.build(kStaticSortsPerBuild);
+    if (index.rebuildStaticResponseSolids_) {
+        detail::rebuildStaticResponseSolids(index);
+    }
+    index.solidCount_ = index.staticSolidCount_;
+    index.listenerCount_ = index.staticListenerCount_;
+    index.responseSolids_ = index.staticResponseSolids_;
+    for (const Spatial::ColliderHit &mover : index.movers_) {
+        if ((mover.record_.flags_ & kListener) != 0u) {
+            ++index.listenerCount_;
+        }
+        if (detail::responseSolid(mover.record_.flags_)) {
+            ++index.solidCount_;
+            if (index.solidCount_ <= kMaxDirectResponseSolids) {
+                index.responseSolids_.push_back(mover.record_);
+            } else {
+                index.responseSolids_.clear();
+            }
+        }
+    }
+    IR_ASSERT(
+        index.solidCount_ > kMaxDirectResponseSolids ||
+            index.responseSolids_.size() == index.solidCount_,
+        "Collider index direct response-solid list differs from its count"
+    );
     return counts;
 }
 

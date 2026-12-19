@@ -31,7 +31,7 @@ neighbour ahead of it in both rows.
 | `--scale-colliders` | the cell's N |
 | `--scale-movers` | M; every (N / M)th lattice collider moves |
 | `--scale-static` | non-movers carry `C_Static` (declared); without it they are undeclared |
-| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids |
+| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed |
 | `--worker-threads` | `0` (`w0`, inline-serial) or `-1` (`wauto`, the automatic count) |
 
 The scene switches on fixed-step pacing, so every cell runs exactly one

@@ -45,6 +45,7 @@ TARGET = "IRCollisionOverlapDemo"
 PROFILE_FRAMES = 600
 MIN_CALLS = 300
 BUILD_SYSTEM = "BuildColliderIndex"
+RESPONSE_SYSTEM = "CollisionResponse"
 SYSTEMS = (
     "Velocity3D", "PropagateTransform", BUILD_SYSTEM, "CollisionNotePlatform",
     "DispatchLuaOverlap", "CollisionResponse",
@@ -54,11 +55,18 @@ COLLIDERS = (1_000, 10_000, 100_000, 300_000)
 # Moving share in percent; 300,000 colliders also take 10,000 movers (3.3%).
 SHARES = (0, 1, 10, 100)
 EXTRA_MOVERS = {300_000: (10_000,)}
+# The demo's `response-packed` mode: movers this many lattice positions apart,
+# closer than colliders / movers.
+PACKED_STRIDE = 10
+# Response cells read in that mode: (N, M).
+PACKED = ((300_000, 10_000),)
 WORKERS = {"w0": "0", "wauto": "-1"}
 # ir-run verdicts of a busy host, not of the run: the round is retried.
 RETRY_RESULTS = ("HOST-NOT-QUIET", "LOCK-FAILED", "CONTAMINATED")
 RETRIES = 6
 RETRY_WAIT_SECONDS = 60
+RULE4_ROUNDS = 40
+RULE4_MAX_RATIO = 1.10
 
 LINE_RE = re.compile(
     r"SCALE_STRESS colliders=(?P<colliders>\d+) movers=(?P<movers>\d+) "
@@ -78,11 +86,15 @@ class Cell:
     movers: int
     declared: bool
     workers: str
+    # Lattice positions from one mover to the next: PACKED_STRIDE, or 0 to
+    # spread the movers evenly, colliders / movers apart.
+    stride: int = 0
 
     @property
     def name(self) -> str:
         static = "static" if self.declared else "dynamic"
-        return f"{self.mode}-n{self.colliders}-m{self.movers}-{static}-{self.workers}"
+        packed = f"-s{self.stride}" if self.stride else ""
+        return f"{self.mode}-n{self.colliders}-m{self.movers}-{static}{packed}-{self.workers}"
 
     @property
     def base(self) -> str:
@@ -95,7 +107,7 @@ class Cell:
 
     def demo_args(self) -> list[str]:
         return [
-            "--scale-stress", "--scale-mode", self.mode,
+            "--scale-stress", "--scale-mode", f"{self.mode}-packed" if self.stride else self.mode,
             "--scale-colliders", str(self.colliders), "--scale-movers", str(self.movers),
             *(["--scale-static"] if self.declared else []),
             "--worker-threads", WORKERS[self.workers],
@@ -105,15 +117,20 @@ class Cell:
 
 def parse_cell(name: str) -> Cell:
     match = re.fullmatch(
-        r"(?P<mode>[a-z-]+)-n(?P<n>\d+)-m(?P<m>\d+)-(?P<static>static|dynamic)-(?P<w>w0|wauto)",
+        r"(?P<mode>[a-z-]+)-n(?P<n>\d+)-m(?P<m>\d+)-(?P<static>static|dynamic)"
+        r"(?:-s(?P<s>[1-9]\d*))?-(?P<w>w0|wauto)",
         name,
     )
     if match is None or match["mode"] not in MODES:
         raise ValueError(f"not a cell name: {name}")
     cell = Cell(match["mode"], int(match["n"]), int(match["m"]), match["static"] == "static",
-                match["w"])
+                match["w"], int(match["s"] or 0))
     if cell.movers > cell.colliders:
         raise ValueError(f"{name}: more movers than colliders")
+    if cell.stride and (cell.mode != "response" or cell.stride != PACKED_STRIDE):
+        raise ValueError(f"{name}: only response cells pack, at a stride of {PACKED_STRIDE}")
+    if cell.stride and cell.stride * (cell.movers - 1) >= cell.colliders:
+        raise ValueError(f"{name}: the stride places movers past the last collider")
     return cell
 
 
@@ -128,6 +145,9 @@ def grid() -> list[Cell]:
                 for mode in MODES:
                     for workers in WORKERS:
                         cells.append(Cell(mode, colliders, count, declared, workers))
+    for colliders, movers in PACKED:
+        for workers in WORKERS:
+            cells.append(Cell("response", colliders, movers, True, workers, PACKED_STRIDE))
     return cells
 
 
@@ -147,6 +167,7 @@ SUBSETS = {
         "response-n100000-m10000-static",
         "response-n100000-m10000-dynamic",
         "response-n300000-m10000-static",
+        "response-n300000-m10000-static-s10",
         "events-all-n1000-m1000-dynamic",
         "events-movers-n100000-m10000-static",
         "events-movers-n300000-m10000-static",
@@ -160,6 +181,13 @@ SUBSETS = {
     "build": both_workers(
         "events-movers-n100000-m10000-static",
         "events-movers-n300000-m10000-static",
+    ),
+    # Rule 3's cells, and beside them the same movers packed ten lattice
+    # positions apart into the first third of the chunks (recorded, not a gate).
+    "response-index": both_workers(
+        "response-n100000-m10000-static",
+        "response-n300000-m10000-static",
+        "response-n300000-m10000-static-s10",
     ),
     # Every collider declared static at once and nothing moving: the build
     # row reads the settling tier draining.
@@ -290,6 +318,124 @@ def run_cell(cell: Cell, directory: Path, runner_options: list[str]) -> dict:
     raise AssertionError("unreachable")
 
 
+def rule4_reading(values: list[float]) -> dict:
+    """One arm of response keep rule 4: every run's response-row `Min(ms)`."""
+    return {"runs": len(values), "mean_ms": statistics.mean(values)}
+
+
+def rule4_verdict(master_values: list[float], slice_values: list[float]) -> dict:
+    """The slice passes when its mean over master's is at or under RULE4_MAX_RATIO."""
+    master = rule4_reading(master_values)
+    slice_reading = rule4_reading(slice_values)
+    ratio = slice_reading["mean_ms"] / master["mean_ms"]
+    return {"master": master, "slice": slice_reading, "ratio": ratio,
+            "passed": ratio <= RULE4_MAX_RATIO}
+
+
+def run_rule4_arm(name: str, build_dir: Path, directory: Path, timeout: int) -> dict:
+    """One guarded response-stress run from one of rule 4's two Release trees."""
+    runner = Path(__file__).with_name("repeat_profile.py")
+    for attempt in range(RETRIES + 1):
+        command = [
+            sys.executable, str(runner), "--target", TARGET, "--repeats", "1",
+            "--output", str(directory), "--timeout", str(timeout),
+            "--build-dir", str(build_dir), "--allow-unsupported-gpu-frame", "--",
+            "--response-stress", "--worker-threads", "-1", "--auto-profile",
+            str(PROFILE_FRAMES),
+        ]
+        completed = subprocess.run(command)
+        log_path = directory / "run-1.log"
+        log_text = log_path.read_text() if log_path.exists() else ""
+        result = run_result(log_text)
+        if completed.returncode == 0 and result == "CLEAN":
+            report = parse_report(directory / "run-1.txt", f"rule4-{name}")
+            response = report.system_by_name(RESPONSE_SYSTEM)
+            build = report.system_by_name(BUILD_SYSTEM)
+            if response is None or response.calls == 0:
+                raise ValueError(f"rule4-{name}: response row has no calls")
+            if name == "slice" and (build is None or build.calls == 0):
+                raise ValueError("rule4-slice: build row has no calls")
+            manifest = json.loads((directory / "manifest.json").read_text())
+            if manifest["build_type"] != "Release":
+                raise ValueError(f"rule4-{name}: not a Release tree")
+            return {
+                "response_min_ms": response.min_ms,
+                "response_ms": response.total_ms / response.calls,
+                "build_ms": None if build is None else build.total_ms / build.calls,
+                "binary_sha256": manifest["binary_sha256"],
+                "commit": manifest["head"],
+            }
+        if result not in RETRY_RESULTS or attempt == RETRIES:
+            raise ValueError(f"rule4-{name}: repeat_profile.py failed; inspect {log_path}")
+        set_aside(directory)
+        time.sleep(RETRY_WAIT_SECONDS)
+    raise AssertionError("unreachable")
+
+
+def write_rule4_summary(output: Path, host: str, runs: list[dict]) -> dict:
+    master_values = [run["master"]["response_min_ms"] for run in runs]
+    slice_values = [run["slice"]["response_min_ms"] for run in runs]
+    verdict = rule4_verdict(master_values, slice_values)
+    lines = [
+        f"- Host: `{host}`",
+        f"- Master commit `{runs[0]['master']['commit'][:9]}`, binary SHA-256: "
+        f"`{runs[0]['master']['binary_sha256']}`",
+        f"- Slice commit `{runs[0]['slice']['commit'][:9]}`, binary SHA-256: "
+        f"`{runs[0]['slice']['binary_sha256']}`",
+        "- A run's value is the response row's `Min(ms)`; `Total(ms) / Calls` beside it.",
+        "",
+        "| Round | First arm | Master response Min(ms) | Master Total / Calls "
+        "| Master build Total / Calls | Slice response Min(ms) | Slice Total / Calls "
+        "| Slice build Total / Calls |",
+        "|---:|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for run in runs:
+        master_build = run["master"]["build_ms"]
+        lines.append(
+            f"| {run['round']} | {run['first']} | {run['master']['response_min_ms']:.6f} "
+            f"| {run['master']['response_ms']:.6f} "
+            f"| {'—' if master_build is None else f'{master_build:.6f}'} "
+            f"| {run['slice']['response_min_ms']:.6f} | {run['slice']['response_ms']:.6f} "
+            f"| {run['slice']['build_ms']:.6f} |"
+        )
+    master_totals = [run["master"]["response_ms"] for run in runs]
+    slice_totals = [run["slice"]["response_ms"] for run in runs]
+    lines += [
+        "",
+        f"Master Min(ms): mean=`{verdict['master']['mean_ms']}` over "
+        f"{verdict['master']['runs']} runs",
+        f"Slice Min(ms): mean=`{verdict['slice']['mean_ms']}` over "
+        f"{verdict['slice']['runs']} runs",
+        f"Slice mean / master mean: `{verdict['ratio']:.3f}` (limit {RULE4_MAX_RATIO:.2f})",
+        f"Total / Calls means: master=`{statistics.mean(master_totals)}`, "
+        f"slice=`{statistics.mean(slice_totals)}`",
+        f"Verdict: `{'PASS' if verdict['passed'] else 'FAIL'}`"
+        + ("" if len(runs) >= RULE4_ROUNDS else f" (partial: {len(runs)}/{RULE4_ROUNDS} rounds)"),
+    ]
+    (output / "rule4.md").write_text("\n".join(lines) + "\n")
+    payload = {"host": host, "runs": runs, "verdict": verdict}
+    (output / "rule4.json").write_text(json.dumps(payload, indent=2) + "\n")
+    return verdict
+
+
+def run_rule4(output: Path, master_build: Path, slice_build: Path, timeout: int) -> int:
+    output.mkdir(parents=True, exist_ok=False)
+    host = host_slug()
+    runs = []
+    verdict = None
+    for round_index in range(1, RULE4_ROUNDS + 1):
+        order = ("master", "slice") if round_index % 2 else ("slice", "master")
+        result = {"round": round_index, "first": order[0]}
+        for arm in order:
+            build_dir = master_build if arm == "master" else slice_build
+            directory = output / f"round-{round_index}" / arm
+            result[arm] = run_rule4_arm(arm, build_dir, directory, timeout)
+        runs.append(result)
+        verdict = write_rule4_summary(output, host, runs)
+    print(output / "rule4.md")
+    return 0 if verdict["passed"] else 2
+
+
 def summarize_cell(cell: Cell, runs: list[dict]) -> dict:
     over_cap = [run for run in runs if run["kind"] == "over-cap"]
     if over_cap:
@@ -383,10 +529,37 @@ def build_rule3_verdicts(cells: list[Cell], summaries: dict[str, dict]) -> list[
     return lines
 
 
+def response_rule3_verdicts(cells: list[Cell], summaries: dict[str, dict]) -> list[str]:
+    """Keep rule 3 for the indexed response: 300,000 colliders with 10,000
+    movers must stay within 1.25 times the 100,000-collider rule-2 reading."""
+    lines = []
+    for cell in cells:
+        if cell.mode != "response" or cell.colliders != 300_000 \
+                or cell.movers != 10_000 or cell.workers != "wauto" or not cell.declared:
+            continue
+        reference = Cell("response", 100_000, 10_000, True, "wauto")
+        big = summaries.get(cell.name, {}).get("systems", {}).get(RESPONSE_SYSTEM)
+        small = summaries.get(reference.name, {}).get("systems", {}).get(RESPONSE_SYSTEM)
+        if not big or not small or big["upper_bound_95_ms"] is None \
+                or small["upper_bound_95_ms"] is None:
+            continue
+        ratio = big["upper_bound_95_ms"] / small["upper_bound_95_ms"]
+        if cell.stride:
+            label = f"Packed cell (recorded, not a gate), {RESPONSE_SYSTEM} upper bound"
+            verdict = "recorded"
+        else:
+            label = f"Keep rule 3, {RESPONSE_SYSTEM} upper bound"
+            verdict = "passes" if ratio <= 1.25 else "fails"
+        lines.append(f"| {label} against {reference.base} "
+                     f"| {cell.base} | {big['upper_bound_95_ms']:.4f} / "
+                     f"{small['upper_bound_95_ms']:.4f} ms = {ratio:.2f}, {verdict} |")
+    return lines
+
+
 def baseline_verdicts(cells: list[Cell], summaries: dict[str, dict],
                       baseline: dict[str, list[str]]) -> list[str]:
     """Keep rule 5 against the previous slice: each line equal to the recorded
-    one once the build's own counters are taken out."""
+    one once new build counters and converted response counters are taken out."""
     lines = []
     for cell in cells:
         summary = summaries.get(cell.name)
@@ -394,9 +567,15 @@ def baseline_verdicts(cells: list[Cell], summaries: dict[str, dict],
         if summary is None or recorded is None:
             continue
         texts = [summary["line"]] if summary["kind"] == "over-cap" else summary["lines"]
-        stripped = {without_system(text, BUILD_SYSTEM).split(" over_cap")[0] for text in texts}
-        expected = {text.split(" over_cap")[0] for text in recorded}
-        value = "identical apart from the build's counters" if stripped == expected \
+        ignored = (BUILD_SYSTEM, RESPONSE_SYSTEM) if cell.mode == "response" else (BUILD_SYSTEM,)
+        stripped = texts
+        expected = recorded
+        for system in ignored:
+            stripped = [without_system(text, system) for text in stripped]
+            expected = [without_system(text, system) for text in expected]
+        stripped = {text.split(" over_cap")[0] for text in stripped}
+        expected = {text.split(" over_cap")[0] for text in expected}
+        value = "identical apart from converted counters" if stripped == expected \
             else "DIFFERS"
         lines.append(f"| SCALE_STRESS line against the baseline | {cell.name} | {value} |")
     return lines
@@ -463,7 +642,7 @@ def derived_readings(cells: list[Cell], summaries: dict[str, dict],
                 if bound <= SOFT_TARGET_MS and (best is None or cell.movers > best.movers):
                     supported[cell.mode] = cell
         if cell.workers == "wauto":
-            lines.append(f"| Keep rule 1 on master | {cell.base} "
+            lines.append(f"| Keep rule 1, {cell.counted_system} | {cell.base} "
                          f"| {rule1_verdict(cell, summary)} |")
             lines.append(f"| Keep rule 1, {BUILD_SYSTEM} | {cell.base} "
                          f"| {build_rule1_verdict(cell, summary)} |")
@@ -483,6 +662,7 @@ def derived_readings(cells: list[Cell], summaries: dict[str, dict],
         lines.append(f"| Largest {mode} cell under {SOFT_TARGET_MS} ms | {cell.base} "
                      f"| {cell.movers} awake movers |")
     lines += build_rule3_verdicts(cells, summaries)
+    lines += response_rule3_verdicts(cells, summaries)
     if baseline:
         lines += baseline_verdicts(cells, summaries, baseline)
     return lines
@@ -582,6 +762,8 @@ def main() -> int:
     build = parser.add_mutually_exclusive_group()
     build.add_argument("--release", action="store_true", help="the worktree's build-release")
     build.add_argument("--build-dir", type=Path, help="an explicit release tree")
+    parser.add_argument("--rule4-master-build-dir", type=Path,
+                        help="run the alternating response keep-rule cell against this master tree")
     parser.add_argument("--subset", choices=SUBSETS, default="table")
     parser.add_argument("--cell", action="append", default=[],
                         help="a cell name, repeatable; replaces --subset")
@@ -596,6 +778,15 @@ def main() -> int:
                         help="a recorded summary table whose SCALE_STRESS lines rule 5 compares "
                              "against, apart from the build's counters; repeatable")
     args = parser.parse_args()
+    if args.rule4_master_build_dir is not None:
+        if args.build_dir is None or args.release:
+            parser.error("--rule4-master-build-dir requires --build-dir for the slice tree")
+        return run_rule4(
+            args.output.resolve(),
+            args.rule4_master_build_dir.resolve(),
+            args.build_dir.resolve(),
+            args.timeout,
+        )
     baseline = read_baseline(args.baseline) if args.baseline else None
     if args.list:
         print("\n".join(cell.name for cell in grid()))

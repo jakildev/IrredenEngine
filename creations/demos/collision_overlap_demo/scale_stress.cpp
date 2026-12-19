@@ -55,7 +55,12 @@ constexpr int kSummaryTick = 100;
 constexpr int kTimedTicks = 2;
 constexpr double kOverCapMs = 250.0;
 
-const char *const kModeNames[] = {"events-all", "events-movers", "response"};
+// The mode that runs the response scene with its movers packed.
+constexpr const char *kPackedResponseName = "response-packed";
+// Lattice positions from one packed mover to the next.
+constexpr int kPackedMoverStride = 10;
+
+const char *const kModeNames[] = {"events-all", "events-movers", "response", kPackedResponseName};
 
 int g_colliders = 0;
 int g_movers = 0;
@@ -71,7 +76,7 @@ Mode parseMode(const std::string &name) {
     if (name == kModeNames[1]) {
         return Mode::EVENTS_MOVERS;
     }
-    if (name == kModeNames[2]) {
+    if (name == kModeNames[2] || name == kPackedResponseName) {
         return Mode::RESPONSE;
     }
     return Mode::EVENTS_ALL;
@@ -261,8 +266,9 @@ void registerArgs() {
     args.enumValue(
         "--scale-mode",
         "Scaling scene: events-all (every collider listens) | events-movers (only movers "
-        "listen) | response (movers are bodies, non-movers solids)",
-        {kModeNames[0], kModeNames[1], kModeNames[2]},
+        "listen) | response (movers are bodies, non-movers solids) | response-packed (response "
+        "with the movers ten lattice positions apart)",
+        {kModeNames[0], kModeNames[1], kModeNames[2], kModeNames[3]},
         kModeNames[0]
     );
 }
@@ -276,7 +282,8 @@ void spawn() {
     g_colliders = IRMath::max(1, args.getInt("--scale-colliders"));
     const int movers = IRMath::clamp(args.getInt("--scale-movers"), 0, g_colliders);
     const bool declareStatic = args.getFlag("--scale-static");
-    g_mode = parseMode(args.getEnum("--scale-mode"));
+    const std::string modeName = args.getEnum("--scale-mode");
+    g_mode = parseMode(modeName);
     // One UPDATE per rendered frame, the condition the collision budget is
     // stated at: a cell runs the same number of updates in an
     // --auto-profile window whatever the display's refresh rate or the cell's
@@ -288,7 +295,9 @@ void spawn() {
     while (chunksPerRow * chunksPerRow < chunks) {
         ++chunksPerRow;
     }
-    const int stride = movers > 0 ? g_colliders / movers : 0;
+    const int stride = movers == 0                       ? 0
+                       : modeName == kPackedResponseName ? kPackedMoverStride
+                                                         : g_colliders / movers;
     g_movers = 0;
     for (int n = 0; n < g_colliders; ++n) {
         vec3 position = latticePosition(n, chunksPerRow);

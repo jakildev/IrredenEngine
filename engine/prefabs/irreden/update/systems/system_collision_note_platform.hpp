@@ -169,7 +169,16 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
 
     void beginTick() {
         buffer_ = &IREntity::singleton<C_ContactBuffer>();
-        buffer_->records_.clear();
+        std::erase_if(buffer_->responsePending_, [](const ContactRecord &record) {
+            return !IREntity::entityExists(record.self_) ||
+                   !IREntity::getComponentOptional<C_ContactEvent>(record.self_) ||
+                   !IREntity::entityExists(record.other_);
+        });
+        buffer_->records_.assign(
+            buffer_->responsePending_.begin(),
+            buffer_->responsePending_.end()
+        );
+        buffer_->responsePending_.clear();
         ++buffer_->tick_;
         rows_ = 0;
         pairs_ = 0;
@@ -292,6 +301,40 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
 
     void endTick() {
         auto &records = buffer_->records_;
+        std::sort(
+            records.begin(),
+            records.end(),
+            [](const ContactRecord &a, const ContactRecord &b) {
+                if (a.self_ != b.self_) {
+                    return a.self_ < b.self_;
+                }
+                if (a.other_ != b.other_) {
+                    return a.other_ < b.other_;
+                }
+                if (a.time_ != b.time_) {
+                    return a.time_ < b.time_;
+                }
+                const bool aHasFace = a.axis_ != kSweptAabbNoAxis;
+                const bool bHasFace = b.axis_ != kSweptAabbNoAxis;
+                if (aHasFace != bHasFace) {
+                    return aHasFace;
+                }
+                if (a.axis_ != b.axis_) {
+                    return a.axis_ < b.axis_;
+                }
+                return a.sign_ < b.sign_;
+            }
+        );
+        records.erase(
+            std::unique(
+                records.begin(),
+                records.end(),
+                [](const ContactRecord &a, const ContactRecord &b) {
+                    return a.self_ == b.self_ && a.other_ == b.other_;
+                }
+            ),
+            records.end()
+        );
         std::sort(
             records.begin(),
             records.end(),

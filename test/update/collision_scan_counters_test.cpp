@@ -98,9 +98,8 @@ TEST_F(CollisionEventCountersTest, NoContactCountsTheScanAndTheRefreshOnly) {
     EXPECT_EQ(counters().pairs_, 2u * 1u);
 }
 
-// Rows: each row the beginTick snapshot reads (every non-body collider,
-// solid or not) plus each body. Pairs: each solid a solid body is tested
-// against; a non-solid body tests none.
+// Rows: each response body plus the direct-path solid list once. Pairs: every
+// direct-path solid each solid body tests.
 class CollisionResponseCountersTest : public testing::Test {
   protected:
     static constexpr int kSolids = 3;
@@ -146,8 +145,8 @@ class CollisionResponseCountersTest : public testing::Test {
             IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response);
         for (int i = 0; i < 2; ++i) {
             m_system_manager.executePipeline(IRTime::Events::UPDATE);
-            EXPECT_EQ(response->rows_, kSolids + kNonSolids + kSolidBodies + 1u);
-            EXPECT_EQ(response->pairs_, static_cast<std::uint64_t>(kSolidBodies) * kSolids);
+            EXPECT_EQ(response->rows_, kSolidBodies + 1u + kSolids);
+            EXPECT_EQ(response->pairs_, kSolidBodies * kSolids);
         }
     }
 
@@ -157,7 +156,7 @@ class CollisionResponseCountersTest : public testing::Test {
     IRSystem::SystemId m_response;
 };
 
-TEST_F(CollisionResponseCountersTest, InlineSerialCountsEachBodyAndSnapshotRow) {
+TEST_F(CollisionResponseCountersTest, InlineSerialCountsEachBodyQuery) {
     buildScene();
     expectCountsForTwoDispatches();
 }

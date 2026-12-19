@@ -90,14 +90,13 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `COLLISION_RESPONSE` — bounces, slides and rests bodies on solid AABBs and
   their floor plane. Body: `C_LocalTransform`, `C_WorldTransform`,
   `C_Velocity3D`, `C_ColliderIso3DAABB`, `C_CollisionLayer`,
-  `C_CollisionResponse`, no `C_ContactEvent` needed. Solid: any solid
-  collider without `C_CollisionResponse`, snapshotted in `beginTick`; only
-  the body's mask is read. Slot: after `VELOCITY_3D` and
-  `PROPAGATE_TRANSFORM` (and `COLLISION_NOTE_PLATFORM`), with **no
+  `C_CollisionResponse`, no `C_ContactEvent` needed. Solids are indexed solid colliders without `C_CollisionResponse`; only the body's mask is read.
+  Up to 64, a bounded index-record list feeds the dispatch; above it, bodies query the grid (tests may set the limit to zero). Slot: after `VELOCITY_3D`,
+  `PROPAGATE_TRANSFORM`, and `COLLISION_NOTE_PLATFORM` when present, with **no
   `C_Velocity3D` writer between** — the sweep start is `world − v·dt`.
   Resolves z, x, y, each axis stopping exactly on the nearest face; an
   upward contact slower than `restSpeed_` rests, so rest needs
-  `g·dt < restSpeed_`. `contactTolUlps_` (8) only classifies contacts.
+  `g·dt < restSpeed_`. Resolved listener contacts join the next batch without duplication; `contactTolUlps_` (8) only classifies contacts.
 - `BUILD_COLLIDER_INDEX` (collision domain) — keeps the `C_ColliderIndex`
   singleton through `IRPrefab::ColliderIndex::build` (`collider_index.hpp`,
   [design](../../../../docs/design/collision-broad-phase.md)). A `C_Static`
@@ -109,7 +108,8 @@ in the `UPDATE` pipeline unless explicitly noted.
   a second build in one update is a no-op, and the system asserts on it.
 - The collision scans and the build count one dispatch's work in `rows_` and
   `pairs_` (read with `getSystemParams`; the response sums per-worker slots in
-  `endTick`). `scripts/perf/collider_controls.py` reads them.
+  `endTick`). The direct path counts its list once in `rows_` and every test in
+  `pairs_`; `scripts/perf/collider_controls.py` reads both.
 - `PERIODIC_IDLE` — advances per-entity `C_PeriodicIdle` timer.
 - `PERIODIC_IDLE_POSITION_OFFSET` — upserts the resolved bob value as a
   vec3 ADD modifier on the entity's `C_Modifiers` each tick via

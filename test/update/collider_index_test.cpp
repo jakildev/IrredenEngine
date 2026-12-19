@@ -67,6 +67,29 @@ class ColliderIndexTest : public testing::Test {
         );
     }
 
+    EntityId makeResponseStatic(vec3 position) {
+        return IREntity::createEntity(
+            C_LocalTransform{position},
+            C_ColliderIso3DAABB{kHalfExtent},
+            C_CollisionLayer{1u, 0u, true},
+            C_Static{}
+        );
+    }
+
+    std::vector<EntityId> makeResponseStatics(std::size_t count) {
+        std::vector<EntityId> entities;
+        entities.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            entities.push_back(
+                makeResponseStatic(kStart + vec3(static_cast<float>(i), 0.0f, 0.0f))
+            );
+        }
+        for (int frameIndex = 0; frameIndex < kSettleFrames; ++frameIndex) {
+            frame();
+        }
+        return entities;
+    }
+
     EntityId makeMover(vec3 position, bool withVelocity) {
         if (withVelocity) {
             return IREntity::createEntity(
@@ -212,6 +235,59 @@ TEST_F(ColliderIndexTest, DestroyBeforeTheMembershipFlushRemovesTheEntry) {
 
     frame();
     EXPECT_EQ(staticEntries(), 1u);
+}
+
+TEST_F(ColliderIndexTest, ConsecutiveDestroysCrossingTheDirectLimitRebuildTheList) {
+    std::vector<EntityId> statics =
+        makeResponseStatics(ColliderIndex::kMaxDirectResponseSolids + 1u);
+    ASSERT_EQ(index().staticSolidCount_, ColliderIndex::kMaxDirectResponseSolids + 1u);
+
+    IREntity::getEntityManager().destroyEntity(statics[0]);
+    IREntity::getEntityManager().destroyEntity(statics[1]);
+    frame();
+
+    EXPECT_EQ(index().staticSolidCount_, ColliderIndex::kMaxDirectResponseSolids - 1u);
+    EXPECT_EQ(index().staticResponseSolids_.size(), ColliderIndex::kMaxDirectResponseSolids - 1u);
+}
+
+TEST_F(ColliderIndexTest, ConsecutiveThawsCrossingTheDirectLimitRebuildTheList) {
+    std::vector<EntityId> statics =
+        makeResponseStatics(ColliderIndex::kMaxDirectResponseSolids + 1u);
+    ASSERT_EQ(index().staticSolidCount_, ColliderIndex::kMaxDirectResponseSolids + 1u);
+
+    Static::thaw(statics[0]);
+    Static::thaw(statics[1]);
+    frame();
+
+    EXPECT_EQ(index().staticSolidCount_, ColliderIndex::kMaxDirectResponseSolids - 1u);
+    EXPECT_EQ(index().staticResponseSolids_.size(), ColliderIndex::kMaxDirectResponseSolids - 1u);
+}
+
+TEST_F(ColliderIndexTest, ResetGameplayCrossingTheDirectLimitDoesNotReadAnEmptyList) {
+    makeResponseStatics(ColliderIndex::kMaxDirectResponseSolids + 36u);
+    ASSERT_GT(index().staticSolidCount_, ColliderIndex::kMaxDirectResponseSolids);
+
+    EXPECT_NO_THROW(IREntity::resetGameplay());
+}
+
+// A world teardown takes the index with it; the index the next scene builds in
+// the same manager must be the only one a destroy updates.
+TEST_F(ColliderIndexTest, DestroyAfterAWorldTeardownAndRebuildUpdatesTheCountsOnce) {
+    makeResponseStatics(3u);
+    ASSERT_EQ(index().staticSolidCount_, 3u);
+    m_entityManager.destroyAllEntities();
+
+    const std::vector<EntityId> statics = makeResponseStatics(3u);
+    ASSERT_EQ(index().staticSolidCount_, 3u);
+    ASSERT_EQ(index().staticResponseSolids_.size(), 3u);
+
+    EXPECT_NO_THROW(IREntity::getEntityManager().destroyEntity(statics[1]));
+
+    EXPECT_EQ(index().staticSolidCount_, 2u);
+    ASSERT_EQ(index().staticResponseSolids_.size(), 2u);
+    EXPECT_EQ(index().staticResponseSolids_[0].id_, statics[0]);
+    EXPECT_EQ(index().staticResponseSolids_[1].id_, statics[2]);
+    EXPECT_EQ(staticEntries(), 2u);
 }
 
 TEST_F(ColliderIndexTest, ResettleFilesTheColliderAgainFromItsNewBox) {

@@ -43,11 +43,20 @@ struct C_ColliderIndex {
     // The UPDATE tick of the last build, and of the build before it.
     std::uint64_t tick_ = kNeverBuilt;
     std::uint64_t previousTick_ = kNeverBuilt;
+    std::size_t staticSolidCount_ = 0;
+    std::size_t solidCount_ = 0;
+    // Listeners a response contact can name: static response solids that
+    // listen, plus every awake collider that listens.
+    std::size_t staticListenerCount_ = 0;
+    std::size_t listenerCount_ = 0;
+    std::vector<IRPrefab::Spatial::ColliderRecord> staticResponseSolids_;
+    std::vector<IRPrefab::Spatial::ColliderRecord> responseSolids_;
+    bool rebuildStaticResponseSolids_ = false;
     IREntity::PreDestroyHookId destroyHook_ = IREntity::kInvalidPreDestroyHookId;
     // The statics the last build filed for the first time, sorted by id. Their
     // memberships attach at the next structural flush, so until then this is
     // the destroy hook's only record of the boxes they were filed under.
-    std::vector<IRPrefab::Spatial::ColliderGridRemoval> firstSight_;
+    std::vector<IRPrefab::Spatial::ColliderRecord> firstSight_;
 
     // Build scratch, kept for its capacity.
     std::vector<IRPrefab::Spatial::ColliderGridRemoval> removals_;
@@ -55,6 +64,13 @@ struct C_ColliderIndex {
     std::vector<ColliderIndexMoverNode> moverNodes_;
     std::vector<int> moverNodeLengths_;
     std::vector<IRJob::RowChunk> chunks_;
+
+    // The manager keeps its hooks across `destroyAllEntities`, so a hook left
+    // behind would run beside the next index's own on every destroy.
+    void onDestroy() {
+        IREntity::getEntityManager().unregisterPreDestroyHook(destroyHook_);
+        destroyHook_ = IREntity::kInvalidPreDestroyHookId;
+    }
 };
 
 } // namespace IRComponents
