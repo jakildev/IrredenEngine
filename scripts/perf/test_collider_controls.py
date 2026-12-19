@@ -15,6 +15,7 @@ from collider_controls import (
     baseline_verdicts,
     build_rule1_verdict,
     build_rule3_verdicts,
+    cadence_verdicts,
     classify_run,
     derived_readings,
     detection_rule3_verdicts,
@@ -171,8 +172,9 @@ class GridTest(unittest.TestCase):
     def test_grid_covers_every_axis_of_the_design(self):
         cells = grid()
         # 4 collider counts x 4 shares, plus 10,000 movers at 300,000; x static
-        # x mode x workers; plus the packed response cell at both worker settings.
-        self.assertEqual(len(cells), (4 * 4 + 1) * 2 * 3 * 2 + 4)
+        # x mode x workers; plus the packed, the sleeping, the chunk-change and the
+        # three cadence-4 cells, each at both worker settings.
+        self.assertEqual(len(cells), (4 * 4 + 1) * 2 * 3 * 2 + 2 * 6)
         self.assertIn("response-n300000-m10000-static-s10-wauto", {cell.name for cell in cells})
         self.assertEqual(len({cell.name for cell in cells}), len(cells))
         self.assertIn("response-n300000-m10000-static-wauto", {cell.name for cell in cells})
@@ -208,6 +210,17 @@ class GridTest(unittest.TestCase):
         args = cell.demo_args()
         self.assertEqual(args[args.index("--scale-mode") + 1], "response-packed")
         self.assertEqual(cell.counted_system, "CollisionResponse")
+
+    def test_a_cadence_cell_names_its_twin_and_reads_its_system(self):
+        cell = parse_cell("events-movers-cadence4-n100000-m10000-static-w0")
+        args = cell.demo_args()
+        self.assertEqual(args[args.index("--scale-mode") + 1], "events-movers-cadence4")
+        self.assertEqual(cell.twin.name, "events-movers-n100000-m10000-static-w0")
+        self.assertEqual(cell.counted_system, "CollisionNotePlatform")
+        response = parse_cell("response-cadence4-n100000-m10000-static-w0")
+        self.assertEqual(response.counted_system, "CollisionResponse")
+        self.assertIsNone(cell.twin.twin)
+        self.assertIsNone(parse_cell("events-movers-chunk-change-n1000-m100-static-w0").twin)
 
     def test_malformed_cells_are_rejected(self):
         for name in ("response-n10-m20-static-w0", "orbit-n10-m1-static-w0",
@@ -581,6 +594,63 @@ class VerdictTest(unittest.TestCase):
         self.assertIn("ms, over |", lines)
         self.assertIn("| Largest response cell under 1.0 ms | response-n10000-m100-static "
                       "| 100 awake movers |", lines)
+
+
+class CadenceTest(unittest.TestCase):
+    """A system split into class rows, read beside its unclassed twin."""
+
+    SLOW = parse_cell("events-movers-cadence4-n10000-m1000-static-w0")
+    TOTALS = ("SCALE_STRESS_TOTALS updates=100 CollisionNotePlatform.rows={0} "
+              "CollisionNotePlatform.pairs={0} BuildColliderIndex.rows={0}\n")
+    CHANGE = "SCALE_STRESS_CHUNK_CHANGE update=52 rows=40 ms=0.1250 quiet_ms=0.0100\n"
+
+    def classify(self, cell, rows, log):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "run-1.txt"
+            report.write_text(report_text(rows))
+            return classify_run(cell, log + CONTROL_LOG, report)
+
+    def slow_run(self):
+        return self.classify(self.SLOW, {
+            "CollisionNotePlatform": (0.10, 0.9, 600, 0),
+            "CollisionNotePlatform[1]": (0.60, 0.7, 150, 150000),
+            "BuildColliderIndex": (0.25, 2.0, 600, 0),
+        }, self.TOTALS.format(25000))
+
+    def test_a_systems_class_rows_sum_into_its_reading(self):
+        row = self.slow_run()["systems"]["CollisionNotePlatform"]
+        self.assertAlmostEqual(row["avg_ms"], (0.10 * 600 + 0.60 * 150) / 600)
+        self.assertEqual((row["calls"], row["entities"]), (600, 150000))
+        self.assertEqual(row["max_ms"], 0.9)
+        self.assertEqual(row["class_calls"], {"1": 150})
+
+    def test_the_verdict_sets_the_cell_beside_its_twin(self):
+        twin_run = self.classify(self.SLOW.twin, {
+            "CollisionNotePlatform": (1.00, 1.1, 600, 600000),
+            "BuildColliderIndex": (1.00, 2.0, 600, 0),
+        }, self.TOTALS.format(100000))
+        cells = [self.SLOW.twin, self.SLOW]
+        summaries = {self.SLOW.twin.name: summarize_cell(self.SLOW.twin, [twin_run]),
+                     self.SLOW.name: summarize_cell(self.SLOW, [self.slow_run()])}
+        text = "\n".join(cadence_verdicts(cells, summaries))
+        self.assertIn("| CollisionNotePlatform[1] calls against 4 updates a call "
+                      f"| {self.SLOW.name} | 150 of 600 |", text)
+        self.assertIn("| 25000 / 100000 |", text)
+        self.assertIn("0.2500 / 1.0000 ms = 0.250 |", text)
+
+    def test_a_cadence_cell_with_no_class_row_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "no class row"):
+            self.classify(self.SLOW, {"CollisionNotePlatform": (1.0, 1.1, 600, 0)}, "")
+
+    def test_the_chunk_change_cell_needs_and_records_its_line(self):
+        cell = parse_cell("events-movers-chunk-change-n10000-m1000-static-w0")
+        rows = {"CollisionNotePlatform": (1.0, 1.1, 600, 0)}
+        with self.assertRaisesRegex(ValueError, "CHUNK_CHANGE"):
+            self.classify(cell, rows, "")
+        run = self.classify(cell, rows, self.CHANGE)
+        verdicts = cadence_verdicts([cell], {cell.name: summarize_cell(cell, [run])})
+        self.assertEqual(len(verdicts), 1)
+        self.assertIn("40 rows in update 52: 0.1250 ms, 0.0100 ms with no change", verdicts[0])
 
 
 class ResummarizeTest(unittest.TestCase):

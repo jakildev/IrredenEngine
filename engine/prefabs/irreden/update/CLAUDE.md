@@ -53,7 +53,8 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `PREFAB_LOD_PARTS` — spawns and destroys composite prefab parts as the
   root's resolved tier enters and leaves their bands; `MAIN_THREAD`, after
   `LOD_UPDATE`. Contract: `docs/design/lod-strategy.md` §"Phase 2 — prefab-manifest composition".
-- `VELOCITY_3D` — applies `velocity * deltaTime(UPDATE)` to position.
+- `VELOCITY_3D` — applies velocity over its class's interval. It and both
+  collision scans are [cadence-classed](../../../../docs/design/cadence-classes.md).
 - `GRAVITY_3D` — accumulates gravity into velocity.
 - `VELOCITY_DRAG` — applies drag, hover damping, post-hover reset.
 - `ANIMATION_COLOR` — plays an `AnimationClip` on a voxel set via HSV blending.
@@ -63,10 +64,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   and a listener's `C_ContactEvent` names its earliest (ties to the lower other
   id). Any solid collider that accepts the listener can be hit; two `C_Static`
   ones never meet. A collider with `C_Velocity3D` is swept over its
-  `C_WorldTransform` displacement since the last build, so it never tunnels; its
-  first tick is not swept. It ages every event itself. A collider built inside
-  another is born touching (`C_ContactEvent{true}`, Lua
-  `C_ContactEvent.new(true)`): its first overlap is a stay, never an enter.
+  displacement since its class's last build, so it never tunnels; its first
+  tick is not swept. A collider built inside another is born touching
+  (`C_ContactEvent{true}`): its first overlap is a stay, never an enter.
 - `RHYTHMIC_LAUNCH` — launches a grounded `C_RhythmicLaunch` body by its
   impulse every period and lands it on the platform its contact names. A
   grounded body rides the platform it touches, adopting one it was built on
@@ -99,10 +99,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   singleton through `IRPrefab::ColliderIndex::build` (`collider_index.hpp`,
   [design](../../../../docs/design/collision-broad-phase.md)). A `C_Static`
   collider is filed while it settles (`C_ColliderIndexed` holds the record
-  it was filed from) and not visited once settled; a thaw, a stripped
-  collider or its destruction takes it out. Every other collider is an awake mover, re-binned
-  each build; `C_ColliderMover` holds its sweep start and record index, valid
-  while its `tick_` is the index's. Slot: right after `PROPAGATE_TRANSFORM`;
+  it was filed from) and not visited once settled. Every other collider is an
+  awake mover, re-binned when its class is due; `setClassCollides` takes a class
+  out. `C_ColliderMover` holds its sweep start and record. Slot: right after `PROPAGATE_TRANSFORM`;
   a second build in one update is a no-op, and the system asserts on it.
 - The collision scans and the build count one dispatch's work in `rows_` and
   `pairs_` (read with `getSystemParams`; the response sums per-worker slots in

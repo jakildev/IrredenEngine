@@ -33,6 +33,8 @@
 #include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_dispatch_lua_overlap.hpp>
+#include <irreden/world/systems/system_assign_cadence_class.hpp>
+#include <irreden/world/systems/system_propagate_chunk_membership.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
@@ -252,6 +254,9 @@ void registerLuaBindings() {
         scaleStress["sleepMode"] = &ScaleStress::sleepMode;
         scaleStress["startSystem"] = &ScaleStress::startSystem;
         scaleStress["summarySystem"] = &ScaleStress::summarySystem;
+        scaleStress["classedMode"] = &ScaleStress::classedMode;
+        scaleStress["assignStartSystem"] = &ScaleStress::assignStartSystem;
+        scaleStress["assignEndSystem"] = &ScaleStress::assignEndSystem;
         script.lua()["IRScaleStress"] = scaleStress;
 
         if (ScaleStress::requested() || IREngine::args().getFlag("--response-stress")) {
@@ -264,6 +269,8 @@ void registerLuaBindings() {
                 IRSystem::COLLISION_NOTE_PLATFORM,
                 IRSystem::DISPATCH_LUA_OVERLAP,
                 IRSystem::COLLISION_RESPONSE,
+                IRSystem::PROPAGATE_CHUNK_MEMBERSHIP,
+                IRSystem::ASSIGN_CADENCE_CLASS,
                 IRSystem::TRIXEL_TO_FRAMEBUFFER,
                 IRSystem::FRAMEBUFFER_TO_SCREEN,
                 IRSystem::GUI_CANVAS_TO_SCREEN>();

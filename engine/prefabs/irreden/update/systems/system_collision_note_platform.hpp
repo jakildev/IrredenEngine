@@ -9,19 +9,23 @@
 #include <irreden/math/physics.hpp>
 
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/cadence_class_tags.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/collider_index.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collider_mover.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
+#include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <vector>
 
 using namespace IRComponents;
@@ -63,20 +67,72 @@ struct ContactGroup {
     bool written_;
 };
 
-struct ContactPairState {
+// No cadence class: the contact does not stand on that system's account.
+inline constexpr CadenceClassId kNoClock = std::numeric_limits<CadenceClassId>::max();
+
+// A contact between two filed colliders. It stands until a test of the pair
+// finds it gone or a collider leaves the index. `detection_` and `response_`
+// are the cadence classes whose next dispatch of this system and of
+// COLLISION_RESPONSE tests the pair, each set while that system's last test
+// found the contact. A dormant contact has no awake collider and is tested by
+// neither.
+struct StandingContact {
     HeldContactPair pair_;
     bool listensA_ = false;
     bool listensB_ = false;
+    bool dormant_ = false;
+    CadenceClassId detection_ = kNoClock;
+    CadenceClassId response_ = kNoClock;
 };
 
-inline bool contactPairStateLess(const ContactPairState &left, const ContactPairState &right) {
+inline bool standingContactLess(const StandingContact &left, const StandingContact &right) {
     return left.pair_.a_ < right.pair_.a_ ||
            (left.pair_.a_ == right.pair_.a_ && left.pair_.b_ < right.pair_.b_);
 }
 
-inline bool contactPairStateEqual(const ContactPairState &left, const ContactPairState &right) {
+inline bool sameContact(const StandingContact &left, const StandingContact &right) {
     return left.pair_.a_ == right.pair_.a_ && left.pair_.b_ == right.pair_.b_;
 }
+
+// One listening side of a contact this update did not test.
+struct HeldListener {
+    IREntity::EntityId listener_;
+    IREntity::EntityId other_;
+    bool dormant_;
+};
+
+inline bool heldListenerLess(const HeldListener &left, const HeldListener &right) {
+    return left.listener_ < right.listener_ ||
+           (left.listener_ == right.listener_ && left.other_ < right.other_);
+}
+
+// A static listener first filed while `untested_` classes of colliders had no
+// test due: its first event waits for them.
+struct FirstSightListener {
+    IREntity::EntityId listener_;
+    std::uint8_t untested_;
+};
+
+// What the collision systems make of an entity now.
+struct ColliderState {
+    bool filed_ = false;
+    bool awake_ = false;
+    bool sleeping_ = false;
+    bool body_ = false;
+    bool sampled_ = false;
+    CadenceClassId class_ = kDefaultCadenceClass;
+};
+
+// How a pair of awake colliders is tested from the side of one of them.
+enum class PairTest : std::uint8_t {
+    // One clock: the lower id tests the pair, both motions swept.
+    BOTH_SWEPT,
+    // The other collider is of a slower class: a box at its last sample.
+    OTHER_HELD,
+    // The other collider is of a faster class, and its own query tests the
+    // pair.
+    OTHER_TESTS
+};
 
 // The sweep of one pair, `lower` being the lower entity id's record, so both
 // contacts of the pair come from one result. Rounding can lose a landing that
@@ -150,7 +206,7 @@ inline bool contactPairLess(const ListenerContact &a, const ListenerContact &b) 
 // C_ContactEvent; any collider whose layer accepts it can be hit.
 //
 // Every awake collider (one not declared C_Static) queries the collider index
-// along its displacement since the previous update, so a fast body never
+// along its displacement since it was last sampled, so a fast body never
 // passes through a thin one between two ticks, whichever of the two listens.
 // The displacement is measured on C_WorldTransform, so it holds under a
 // rotated or scaled parent and whatever moved the collider; a collider with no
@@ -158,18 +214,31 @@ inline bool contactPairLess(const ListenerContact &a, const ListenerContact &b) 
 // collider moved by a direct write (a teleport) is swept along the jump. Two
 // colliders declared C_Static are never tested against each other.
 //
+// Cadence classes (docs/design/cadence-classes.md): a collider is sampled, and
+// its pairs tested, in the updates its class is due in. In a pair of two
+// classes only the faster one's motion is swept; the slower one is a box at its
+// last sample. A contact stands from one test of its pair to the next. Its
+// listener's event is written in the update that tested the pair, whatever the
+// listener's class, its `entered_` and `exited_` are cleared in the update
+// after, and `touching_` stands until the next test.
+//
+// The class 0 dispatch does the work of every due class, since the buffer is
+// one sorted range per update and a class no listener is in gets no dispatch.
+// The dispatch of a class above 0 writes the events of its rows.
+//
 // Slot: after PROPAGATE_TRANSFORM and, when registered, BUILD_COLLIDER_INDEX;
 // with no current index the system builds it. Nothing may write a collider's
 // C_WorldTransform, box or layer between the build and this system, which
 // assert builds check on every awake listener. It runs on the main thread, in
 // its own pipeline group, and fans its queries out itself.
 //
-// The row tick writes every awake listener the index has seen before; endTick
-// writes the rest by entity id: static listeners touched by this update or
-// released by it, and listeners the index first saw this update. A listener
+// The row tick writes every awake listener the index has seen before; class 0's
+// endTick writes the rest by entity id: static listeners, and listeners whose
+// class is not due, touched by this update or released by it, and listeners the
+// index first saw this update. A listener
 // created after the build is written from the next update on.
 //
-// `rows_` and `pairs_` count one dispatch's work, read after it through
+// `rows_` and `pairs_` count one update's work, read after it through
 // getSystemParams (docs/design/collision-broad-phase.md, "The measurement
 // slice"). `rows_` is each awake record, each other row the index build
 // visited when this dispatch ran it, and each listener without an awake record
@@ -188,6 +257,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
 #else
     static constexpr bool kCheckListenerRows = true;
 #endif
+    static constexpr bool kCadenceClassed = true;
 
     // A query costs about a microsecond, far more than the row work the
     // default tuning is sized for.
@@ -201,39 +271,71 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     std::vector<WorkerScratch> workers_;
     std::vector<detail::ListenerContact> contacts_;
     std::vector<detail::ContactGroup> groups_;
-    std::vector<detail::ContactPairState> evaluatedPairs_;
-    std::vector<detail::ContactPairState> nextEvaluatedPairs_;
-    std::vector<detail::ContactPairState> previousEvaluatedPairs_;
-    std::vector<detail::ContactPairState> heldContacts_;
-    std::vector<detail::ContactPairState> nextHeldContacts_;
-    std::vector<IREntity::EntityId> contactChanges_;
-    bool heldOnlyQuiet_ = false;
-    // Index into groups_ per awake record, or kNoContactGroup.
+    // Index into groups_ per sampled collider, or kNoContactGroup.
     std::vector<std::uint32_t> groupByMover_;
-    // Sorted ids of the listeners whose event the previous dispatch left
-    // touching, or released by entity id: the ones that may need another write.
-    std::vector<IREntity::EntityId> previousListeners_;
-    std::vector<IREntity::EntityId> previousEvaluatedListeners_;
-    std::vector<IREntity::EntityId> releasedListeners_;
+
+    // The class being dispatched.
+    CadenceClassId class_ = kDefaultCadenceClass;
+    // By the testing collider's class, then the other's.
+    std::array<std::array<detail::PairTest, kCadenceClassCount>, kCadenceClassCount> pairTests_{};
+    // The updates one class's sweep covers: the scale of its contacts' times.
+    std::array<float, kCadenceClassCount> sweepTicks_{};
+    // One bit per class: whose pairs this update tests, and whose bodies
+    // COLLISION_RESPONSE resolved since the last update. A class out of
+    // collision is in both, so a contact on its clock does not outlive it.
+    std::uint8_t tested_ = 0;
+    std::uint8_t resolved_ = 0;
+    std::uint8_t previousFresh_ = 0;
+    // Whether this update's build, and the last update's, sampled a collider of
+    // a class above 0.
+    bool otherClassesSampled_ = false;
+    bool otherClassesWereSampled_ = false;
+
+    // The contacts the next update does not test again, sorted by pair. One it
+    // does, a contact on class 0's detection alone, is in `previousContacts_`
+    // only, so an update that changes no standing contact sorts no pairs.
+    std::vector<detail::StandingContact> standing_;
+    std::vector<detail::StandingContact> nextStanding_;
+    std::vector<detail::StandingContact> found_;
+    std::vector<detail::StandingContact> previousFound_;
+    std::vector<detail::ListenerContact> previousContacts_;
+    // Whether the last update found a contact of `standing_`: the next one
+    // lists it as held.
+    bool standingFound_ = false;
+    // One bit per class with a contact on its clock.
+    std::uint8_t standingDetection_ = 0;
+    std::uint8_t standingResponse_ = 0;
+    std::vector<detail::HeldListener> heldListeners_;
+    std::vector<IREntity::EntityId> contactChanges_;
+    CadenceClassTags classTags_{};
+
+    // Listeners whose last write set `entered_` or `exited_` and that no row
+    // tick is due to write next update.
+    std::vector<IREntity::EntityId> edges_;
+    // Listeners endTick settles by entity id.
+    std::vector<IREntity::EntityId> unsettled_;
+    std::vector<detail::FirstSightListener> firstSight_;
 
     void beginTick() {
+        class_ = dispatchClass(COLLISION_NOTE_PLATFORM);
+        if (class_ != kDefaultCadenceClass) {
+            return;
+        }
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
         buffer_ = &IREntity::singleton<C_ContactBuffer>();
         ++buffer_->tick_;
         const IRPrefab::ColliderIndex::BuildCounts build = IRPrefab::ColliderIndex::build();
         C_ColliderIndex &index = IREntity::singleton<C_ColliderIndex>();
         index_ = &index;
+        classTags_ = CadenceClassTags::find();
         contactChanges_.clear();
         contactChanges_.swap(index.contactChanged_);
-        std::sort(contactChanges_.begin(), contactChanges_.end());
-        contactChanges_.erase(
-            std::unique(contactChanges_.begin(), contactChanges_.end()),
-            contactChanges_.end()
-        );
+        sortUnique(contactChanges_);
         rows_ = build.built_ ? build.rows_ : index_->movers_.size();
+        planPairTests();
         queryMovers();
+        previousContacts_.swap(contacts_);
         mergeContacts();
-        updateHeldContacts();
         groupContacts();
     }
 
@@ -249,21 +351,33 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             writeEvent(event, nullptr);
             return;
         }
+        const IRPrefab::Spatial::ColliderRecord &record = index_->movers_[mover.record_].record_;
         if constexpr (kCheckListenerRows) {
-            checkListenerRow(transform, collider, layer, index_->movers_[mover.record_].record_);
+            checkListenerRow(transform, collider, layer, record);
         }
         const std::uint32_t group = groupByMover_[mover.record_];
         if (group == detail::kNoContactGroup) {
-            writeEvent(event, nullptr);
-            return;
+            writeUntouched(record.id_, event);
+        } else {
+            groups_[group].written_ = true;
+            writeEvent(event, &groups_[group]);
         }
-        groups_[group].written_ = true;
-        writeEvent(event, &groups_[group]);
+        // Class 0's rows are written again next update; another class's edge
+        // would stand until the class is next due.
+        if (class_ != kDefaultCadenceClass) {
+            noteEdge(record.id_, event);
+        }
     }
 
     void endTick() {
+        if (class_ != kDefaultCadenceClass) {
+            return;
+        }
+        unsettled_.insert(unsettled_.end(), edges_.begin(), edges_.end());
+        edges_.clear();
         for (const detail::ContactGroup &group : groups_) {
-            if (group.written_) {
+            if (group.written_ || (group.moverRecord_ != detail::kNoMoverRecord &&
+                                   writtenByRow(colliderState(group.listener_)))) {
                 continue;
             }
             const auto event = IREntity::getComponentOptional<C_ContactEvent>(group.listener_);
@@ -271,22 +385,23 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                 continue;
             }
             writeEvent(**event, &group);
+            noteEdge(group.listener_, **event);
             if (group.moverRecord_ == detail::kNoMoverRecord) {
                 ++rows_;
             }
         }
-        if (heldOnlyQuiet_) {
-            return;
+        sortUnique(unsettled_);
+        for (const IREntity::EntityId listener : unsettled_) {
+            rows_ += settleListener(listener) ? 1u : 0u;
         }
-        writeHeldTransitions();
-        releaseUntouchedListeners();
-        releaseFirstSeenListeners();
-        rememberListeners();
+        unsettled_.clear();
+        clearEdgesOfChangedRows();
+        settleFirstSeenListeners();
     }
 
     static SystemId create() {
         IREntity::singletonEntity<C_ContactBuffer>();
-        return registerSystem<
+        const SystemId id = registerSystem<
             COLLISION_NOTE_PLATFORM,
             const C_WorldTransform,
             const C_ColliderIso3DAABB,
@@ -296,9 +411,54 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             Exclude<C_Static>,
             Exclude<C_Sleeping>,
             MainThread>("CollisionNotePlatform");
+        IRPrefab::Collision::applyClassCollides(id);
+        return id;
     }
 
   private:
+    static void sortUnique(std::vector<IREntity::EntityId> &ids) {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    }
+
+    static bool holds(std::uint8_t classes, CadenceClassId cls) {
+        return (classes & IRPrefab::ColliderIndex::classBit(cls)) != 0u;
+    }
+
+    // Whether `a` samples its colliders more often than `b`; classes of one
+    // cadence rank by id.
+    static bool fasterClass(CadenceClassId a, CadenceClassId b) {
+        const std::uint32_t cadenceA = getCadenceClassCadence(a);
+        const std::uint32_t cadenceB = getCadenceClassCadence(b);
+        return cadenceA < cadenceB || (cadenceA == cadenceB && a < b);
+    }
+
+    void planPairTests() {
+        tested_ = index_->freshClasses_ | index_->disabledClasses_;
+        resolved_ = previousFresh_ | index_->disabledClasses_;
+        previousFresh_ = index_->freshClasses_;
+        otherClassesWereSampled_ = otherClassesSampled_;
+        otherClassesSampled_ = index_->classBegin_[1] != index_->movers_.size();
+        for (CadenceClassId self = 0; self < kCadenceClassCount; ++self) {
+            sweepTicks_[self] =
+                self == kDefaultCadenceClass
+                    ? 1.0f
+                    : IRMath::max(
+                          1.0f,
+                          static_cast<float>(cadenceClassTicks(IRTime::Events::UPDATE, self))
+                      );
+            for (CadenceClassId other = 0; other < kCadenceClassCount; ++other) {
+                const bool oneClock = self == other || (holds(index_->freshClasses_, other) &&
+                                                        getCadenceClassCadence(self) ==
+                                                            getCadenceClassCadence(other));
+                pairTests_[self][other] = oneClock ? detail::PairTest::BOTH_SWEPT
+                                          : fasterClass(self, other)
+                                              ? detail::PairTest::OTHER_HELD
+                                              : detail::PairTest::OTHER_TESTS;
+            }
+        }
+    }
+
     void queryMovers() {
         const std::size_t slots = static_cast<std::size_t>(IRJob::workerCount()) + 1u;
         if (workers_.size() < slots) {
@@ -332,8 +492,9 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         }
     }
 
-    // A pair is found by one side only: by the awake one, and by the lower
-    // entity id when both are awake.
+    // A pair is found by one side only: by the awake one, and when both are
+    // awake by the one of the faster class, or of one clock by the lower
+    // entity id.
     void queryMover(std::uint32_t moverRecord, WorkerScratch &worker) const {
         using namespace IRPrefab::ColliderIndex;
         const IRPrefab::Spatial::ColliderHit &mover = index_->movers_[moverRecord];
@@ -343,16 +504,35 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         }
         const bool selfListens = (self.flags_ & kListener) != 0u;
         const std::uint32_t required = selfListens ? kSolid : kSolid | kListener;
-        index_->grid_.query(detail::contactQuery(mover), worker.hits_, required);
-        for (const IRPrefab::Spatial::ColliderHit &hit : worker.hits_) {
+        const CadenceClassId selfClass = recordClass(self);
+        IRPrefab::ColliderIndex::detail::queryColliders(
+            *index_,
+            detail::contactQuery(mover),
+            worker.hits_,
+            required
+        );
+        for (IRPrefab::Spatial::ColliderHit &hit : worker.hits_) {
             const IRPrefab::Spatial::ColliderRecord &other = hit.record_;
             if ((other.flags_ & required) != required || (other.mask_ & self.layer_) == 0u) {
                 continue;
             }
             const bool otherAwake = (other.flags_ & kAwake) != 0u;
             const bool selfIsLower = self.id_ < other.id_;
-            if (otherAwake && !selfIsLower) {
-                continue;
+            CadenceClassId clock = selfClass;
+            bool otherSampled = false;
+            if (otherAwake) {
+                const CadenceClassId otherClass = recordClass(other);
+                const detail::PairTest test = pairTests_[selfClass][otherClass];
+                if (test == detail::PairTest::OTHER_TESTS ||
+                    (test == detail::PairTest::BOTH_SWEPT && !selfIsLower)) {
+                    continue;
+                }
+                if (test == detail::PairTest::OTHER_HELD) {
+                    hit.displacement_ = vec3(0.0f);
+                } else {
+                    clock = IRMath::min(selfClass, otherClass);
+                }
+                otherSampled = holds(index_->freshClasses_, otherClass);
             }
             ++worker.pairs_;
             const SweptAabbHit touch =
@@ -369,7 +549,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                     worker.wakes_.push_back(other.id_);
                 }
             }
-            const float time = touch.fraction_ - 1.0f;
+            const float time = sweepTicks_[clock] * (touch.fraction_ - 1.0f);
             const int selfSign = selfIsLower ? touch.sign_ : -touch.sign_;
             if (selfListens) {
                 worker.contacts_.push_back(
@@ -381,7 +561,8 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                             touch.axis_,
                             selfSign,
                             self.layer_,
-                            other.layer_
+                            other.layer_,
+                            clock
                         },
                         moverRecord
                     }
@@ -397,24 +578,35 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                             touch.axis_,
                             -selfSign,
                             other.layer_,
-                            self.layer_
+                            self.layer_,
+                            clock
                         },
-                        otherAwake ? hit.moverIndex_ : detail::kNoMoverRecord
+                        otherSampled ? hit.moverIndex_ : detail::kNoMoverRecord
                     }
                 );
             }
         }
     }
 
-    // The detection's contacts and the response's pending ones, one per ordered
-    // pair, sorted by listener, time and other entity.
+    // Files the detection's contacts and the response's pending ones, one per
+    // ordered pair, sorted by listener, time and other entity, and carries the
+    // standing contacts over them.
     void mergeContacts() {
         contacts_.clear();
         for (const WorkerScratch &worker : workers_) {
             contacts_.insert(contacts_.end(), worker.contacts_.begin(), worker.contacts_.end());
         }
+        const std::size_t detected = contacts_.size();
+        const bool pending = appendPendingContacts();
+        if (!pending && standingUntouched()) {
+            buffer_->heldPairsChanged_ = !previousContacts_.empty();
+            queueReleasedByIdListeners();
+        } else {
+            collectFoundPairs(detected);
+            updateStandingContacts();
+        }
         // The detection files a pair once, so only a pending record can repeat one.
-        if (appendPendingContacts()) {
+        if (pending) {
             std::sort(contacts_.begin(), contacts_.end(), detail::contactPairLess);
             contacts_.erase(
                 std::unique(
@@ -459,121 +651,273 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         return contacts_.size() > detected;
     }
 
-    static detail::ContactPairState pairState(const ContactRecord &record) {
+    static detail::StandingContact foundPair(const ContactRecord &record, bool byResponse) {
+        detail::StandingContact contact;
         if (record.self_ < record.other_) {
-            return detail::ContactPairState{
-                HeldContactPair{record.self_, record.other_, record.selfLayer_, record.otherLayer_},
-                true,
-                false
-            };
+            contact.pair_ =
+                HeldContactPair{record.self_, record.other_, record.selfLayer_, record.otherLayer_};
+            contact.listensA_ = true;
+        } else {
+            contact.pair_ =
+                HeldContactPair{record.other_, record.self_, record.otherLayer_, record.selfLayer_};
+            contact.listensB_ = true;
         }
-        return detail::ContactPairState{
-            HeldContactPair{record.other_, record.self_, record.otherLayer_, record.selfLayer_},
-            false,
-            true
-        };
+        (byResponse ? contact.response_ : contact.detection_) = record.clock_;
+        return contact;
     }
 
-    void collectEvaluatedPairs() {
-        nextEvaluatedPairs_.clear();
-        nextEvaluatedPairs_.reserve(buffer_->records_.size());
-        for (const ContactRecord &record : buffer_->records_) {
-            nextEvaluatedPairs_.push_back(pairState(record));
+    // The pairs of `contacts_`, whose first `detected` entries this dispatch's
+    // queries found.
+    void collectFoundPairs(std::size_t detected) {
+        found_.clear();
+        found_.reserve(contacts_.size());
+        for (std::size_t i = 0; i < contacts_.size(); ++i) {
+            found_.push_back(foundPair(contacts_[i].record_, i >= detected));
         }
-        std::sort(
-            nextEvaluatedPairs_.begin(),
-            nextEvaluatedPairs_.end(),
-            detail::contactPairStateLess
-        );
+        mergePairs(found_);
+    }
+
+    // The last update's contacts on class 0's detection alone. A pair that is
+    // also in `standing_` is dropped for its entry there.
+    void collectPreviousPairs() {
+        previousFound_.clear();
+        for (const detail::ListenerContact &contact : previousContacts_) {
+            if (contact.record_.clock_ == kDefaultCadenceClass) {
+                previousFound_.push_back(foundPair(contact.record_, false));
+            }
+        }
+        mergePairs(previousFound_);
+        std::erase_if(previousFound_, [this](const detail::StandingContact &contact) {
+            return std::binary_search(
+                standing_.begin(),
+                standing_.end(),
+                contact,
+                detail::standingContactLess
+            );
+        });
+    }
+
+    // Sorts by pair and joins the entries of one pair.
+    static void mergePairs(std::vector<detail::StandingContact> &pairs) {
+        std::sort(pairs.begin(), pairs.end(), detail::standingContactLess);
         std::size_t out = 0;
-        for (const detail::ContactPairState &pair : nextEvaluatedPairs_) {
-            if (out > 0 && detail::contactPairStateEqual(nextEvaluatedPairs_[out - 1], pair)) {
-                nextEvaluatedPairs_[out - 1].listensA_ =
-                    nextEvaluatedPairs_[out - 1].listensA_ || pair.listensA_;
-                nextEvaluatedPairs_[out - 1].listensB_ =
-                    nextEvaluatedPairs_[out - 1].listensB_ || pair.listensB_;
+        for (const detail::StandingContact &contact : pairs) {
+            if (out == 0 || !detail::sameContact(pairs[out - 1], contact)) {
+                pairs[out++] = contact;
                 continue;
             }
-            nextEvaluatedPairs_[out++] = pair;
+            detail::StandingContact &merged = pairs[out - 1];
+            merged.listensA_ = merged.listensA_ || contact.listensA_;
+            merged.listensB_ = merged.listensB_ || contact.listensB_;
+            merged.detection_ = IRMath::min(merged.detection_, contact.detection_);
+            merged.response_ = IRMath::min(merged.response_, contact.response_);
         }
-        nextEvaluatedPairs_.resize(out);
-        evaluatedPairs_.swap(nextEvaluatedPairs_);
+        pairs.resize(out);
     }
 
-    bool isEvaluated(const detail::ContactPairState &pair) const {
-        return std::binary_search(
-            evaluatedPairs_.begin(),
-            evaluatedPairs_.end(),
-            pair,
-            detail::contactPairStateLess
-        );
+    // Whether this update tested class 0's pairs alone, no collider changed,
+    // and every standing contact is listed as held and is none of those pairs.
+    // Then the held lists stay as they are, and the last update's other
+    // contacts were all tested again.
+    bool standingUntouched() const {
+        return contactChanges_.empty() && index_->disabledClasses_ == 0u && !otherClassesSampled_ &&
+               !standingFound_ && (standingDetection_ & tested_) == 0u && standingResponse_ == 0u;
     }
 
-    bool endpointChanged(const detail::ContactPairState &pair) const {
-        return std::binary_search(contactChanges_.begin(), contactChanges_.end(), pair.pair_.a_) ||
-               std::binary_search(contactChanges_.begin(), contactChanges_.end(), pair.pair_.b_);
+    // This update may have released a listener of the last update's contacts
+    // that no class 0 row tick writes: one without a record then, or one of a
+    // class that was sampled then and is not now.
+    void queueReleasedByIdListeners() {
+        for (const detail::ListenerContact &contact : previousContacts_) {
+            if (otherClassesWereSampled_ || contact.moverRecord_ == detail::kNoMoverRecord) {
+                unsettled_.push_back(contact.record_.self_);
+            }
+        }
     }
 
-    bool shouldHold(const detail::ContactPairState &pair) const {
-        if (!IREntity::entityExists(pair.pair_.a_) || !IREntity::entityExists(pair.pair_.b_)) {
+    bool endpointChanged(const detail::StandingContact &contact) const {
+        return !contactChanges_.empty() && (std::binary_search(
+                                                contactChanges_.begin(),
+                                                contactChanges_.end(),
+                                                contact.pair_.a_
+                                            ) ||
+                                            std::binary_search(
+                                                contactChanges_.begin(),
+                                                contactChanges_.end(),
+                                                contact.pair_.b_
+                                            ));
+    }
+
+    detail::ColliderState colliderState(IREntity::EntityId entity) const {
+        detail::ColliderState state;
+        IREntity::EntityManager &entities = IREntity::getEntityManager();
+        const IREntity::EntityRecord *record = entities.findRecord(entity);
+        if (record == nullptr || record->archetypeNode == nullptr) {
+            return state;
+        }
+        const IREntity::ArchetypeNode *node = record->archetypeNode;
+        using IRPrefab::ColliderIndex::detail::nodeHas;
+        state.sleeping_ = nodeHas(node, entities.findComponentType<C_Sleeping>());
+        state.awake_ = !state.sleeping_ && !nodeHas(node, entities.findComponentType<C_Static>());
+        state.class_ = classTags_.classOf(node->type_);
+        state.filed_ = nodeHas(node, entities.findComponentType<C_WorldTransform>()) &&
+                       nodeHas(node, entities.findComponentType<C_ColliderIso3DAABB>()) &&
+                       nodeHas(node, entities.findComponentType<C_CollisionLayer>()) &&
+                       !(state.awake_ && holds(index_->disabledClasses_, state.class_));
+        state.body_ = nodeHas(node, entities.findComponentType<C_CollisionResponse>());
+        state.sampled_ = nodeHas(node, entities.findComponentType<C_ColliderMover>());
+        return state;
+    }
+
+    // Puts an untested contact on the clocks its colliders are on now. Returns
+    // false when it has ended: a collider is gone, both are static, or the
+    // classes that could still hold it have just been tested.
+    bool rehome(detail::StandingContact &contact) const {
+        const detail::ColliderState a = colliderState(contact.pair_.a_);
+        const detail::ColliderState b = colliderState(contact.pair_.b_);
+        const bool detected = contact.dormant_ || contact.detection_ != detail::kNoClock;
+        const bool resolved = contact.dormant_ || contact.response_ != detail::kNoClock;
+        contact.dormant_ = false;
+        contact.detection_ = detail::kNoClock;
+        contact.response_ = detail::kNoClock;
+        if (!a.filed_ || !b.filed_) {
             return false;
         }
-        const auto a = IREntity::getComponentOptional<C_ColliderIndexed>(pair.pair_.a_);
-        const auto b = IREntity::getComponentOptional<C_ColliderIndexed>(pair.pair_.b_);
-        if (!a || !b) {
-            return false;
+        if (!a.awake_ && !b.awake_) {
+            contact.dormant_ = a.sleeping_ || b.sleeping_;
+            return contact.dormant_;
         }
-        const std::uint32_t aFlags = a.value()->filedFlags_;
-        const std::uint32_t bFlags = b.value()->filedFlags_;
-        const bool sleeper = ((aFlags | bFlags) & IRPrefab::ColliderIndex::kSleeper) != 0u;
-        const bool awake = ((aFlags | bFlags) & IRPrefab::ColliderIndex::kAwake) != 0u;
-        return sleeper && !awake;
+        const CadenceClassId clock = !a.awake_                         ? b.class_
+                                     : !b.awake_                       ? a.class_
+                                     : fasterClass(a.class_, b.class_) ? a.class_
+                                                                       : b.class_;
+        if (detected && !holds(tested_, clock)) {
+            contact.detection_ = clock;
+        }
+        const detail::ColliderState &body = a.body_ ? a : b;
+        if (resolved && body.body_ && body.awake_ && !holds(resolved_, body.class_)) {
+            contact.response_ = body.class_;
+        }
+        return contact.detection_ != detail::kNoClock || contact.response_ != detail::kNoClock;
     }
 
-    void updateHeldContacts() {
-        collectEvaluatedPairs();
-        heldOnlyQuiet_ = contactChanges_.empty() && evaluatedPairs_.empty() &&
-                         previousEvaluatedPairs_.empty() && releasedListeners_.empty() &&
-                         !heldContacts_.empty();
-        buffer_->heldPairsChanged_ = !heldOnlyQuiet_;
-        if (heldOnlyQuiet_) {
-            return;
+    void queueListeners(const detail::StandingContact &contact) {
+        if (contact.listensA_) {
+            unsettled_.push_back(contact.pair_.a_);
         }
-        nextHeldContacts_.clear();
-        nextHeldContacts_.reserve(heldContacts_.size() + evaluatedPairs_.size());
-        for (const detail::ContactPairState &held : heldContacts_) {
-            if (isEvaluated(held)) {
-                continue;
+        if (contact.listensB_) {
+            unsettled_.push_back(contact.pair_.b_);
+        }
+    }
+
+    // Drops the clocks that have just tested `contact` without finding it.
+    void dropTestedClocks(detail::StandingContact &contact) const {
+        if (contact.detection_ != detail::kNoClock && holds(tested_, contact.detection_)) {
+            contact.detection_ = detail::kNoClock;
+        }
+        if (contact.response_ != detail::kNoClock && holds(resolved_, contact.response_)) {
+            contact.response_ = detail::kNoClock;
+        }
+    }
+
+    void holdContact(const detail::StandingContact &contact) {
+        nextStanding_.push_back(contact);
+        buffer_->heldPairs_.push_back(contact.pair_);
+        if (contact.listensA_) {
+            heldListeners_.push_back({contact.pair_.a_, contact.pair_.b_, contact.dormant_});
+        }
+        if (contact.listensB_) {
+            heldListeners_.push_back({contact.pair_.b_, contact.pair_.a_, contact.dormant_});
+        }
+    }
+
+    void keepFoundContact(
+        const detail::StandingContact &found, const detail::StandingContact *previous
+    ) {
+        detail::StandingContact contact = found;
+        if (previous != nullptr) {
+            detail::StandingContact kept = *previous;
+            dropTestedClocks(kept);
+            if (kept.detection_ != detail::kNoClock || kept.response_ != detail::kNoClock) {
+                contact.listensA_ = contact.listensA_ || kept.listensA_;
+                contact.listensB_ = contact.listensB_ || kept.listensB_;
             }
-            if (!endpointChanged(held) || shouldHold(held)) {
-                nextHeldContacts_.push_back(held);
+            if (contact.detection_ == detail::kNoClock) {
+                contact.detection_ = kept.detection_;
+            }
+            if (contact.response_ == detail::kNoClock) {
+                contact.response_ = kept.response_;
             }
         }
-        for (const detail::ContactPairState &previous : previousEvaluatedPairs_) {
-            if (!isEvaluated(previous) && shouldHold(previous)) {
-                nextHeldContacts_.push_back(previous);
+        if (contact.detection_ != kDefaultCadenceClass || contact.response_ != detail::kNoClock) {
+            nextStanding_.push_back(contact);
+            standingFound_ = true;
+        }
+    }
+
+    void keepUntestedContact(const detail::StandingContact &previous) {
+        detail::StandingContact contact = previous;
+        dropTestedClocks(contact);
+        const bool clocked =
+            contact.detection_ != detail::kNoClock || contact.response_ != detail::kNoClock;
+        if (endpointChanged(previous) || !(contact.dormant_ || clocked)) {
+            contact = previous;
+            if (!rehome(contact)) {
+                queueListeners(previous);
+                return;
+            }
+            if (contact.dormant_ && !previous.dormant_) {
+                queueListeners(previous);
             }
         }
-        std::sort(nextHeldContacts_.begin(), nextHeldContacts_.end(), detail::contactPairStateLess);
-        std::size_t out = 0;
-        for (const detail::ContactPairState &pair : nextHeldContacts_) {
-            if (out > 0 && detail::contactPairStateEqual(nextHeldContacts_[out - 1], pair)) {
-                nextHeldContacts_[out - 1].listensA_ =
-                    nextHeldContacts_[out - 1].listensA_ || pair.listensA_;
-                nextHeldContacts_[out - 1].listensB_ =
-                    nextHeldContacts_[out - 1].listensB_ || pair.listensB_;
-                continue;
-            }
-            nextHeldContacts_[out++] = pair;
-        }
-        nextHeldContacts_.resize(out);
-        heldContacts_.swap(nextHeldContacts_);
+        holdContact(contact);
+    }
+
+    // Carries the last update's contacts over this update's tests.
+    void updateStandingContacts() {
+        buffer_->heldPairsChanged_ = true;
+        standingFound_ = false;
+        collectPreviousPairs();
+        const auto middle = static_cast<std::ptrdiff_t>(standing_.size());
+        standing_.insert(standing_.end(), previousFound_.begin(), previousFound_.end());
+        std::inplace_merge(
+            standing_.begin(),
+            standing_.begin() + middle,
+            standing_.end(),
+            detail::standingContactLess
+        );
+        nextStanding_.clear();
+        nextStanding_.reserve(standing_.size() + found_.size());
+        heldListeners_.clear();
         buffer_->heldPairs_.clear();
-        buffer_->heldPairs_.reserve(heldContacts_.size());
-        for (const detail::ContactPairState &held : heldContacts_) {
-            buffer_->heldPairs_.push_back(held.pair_);
+        auto found = found_.begin();
+        for (const detail::StandingContact &previous : standing_) {
+            for (; found != found_.end() && detail::standingContactLess(*found, previous);
+                 ++found) {
+                keepFoundContact(*found, nullptr);
+            }
+            if (found != found_.end() && detail::sameContact(*found, previous)) {
+                keepFoundContact(*found, &previous);
+                ++found;
+            } else {
+                keepUntestedContact(previous);
+            }
         }
-        previousEvaluatedPairs_ = evaluatedPairs_;
+        for (; found != found_.end(); ++found) {
+            keepFoundContact(*found, nullptr);
+        }
+        standing_.swap(nextStanding_);
+        std::sort(heldListeners_.begin(), heldListeners_.end(), detail::heldListenerLess);
+        standingDetection_ = 0u;
+        standingResponse_ = 0u;
+        for (const detail::StandingContact &contact : standing_) {
+            if (contact.detection_ != detail::kNoClock) {
+                standingDetection_ |= IRPrefab::ColliderIndex::classBit(contact.detection_);
+            }
+            if (contact.response_ != detail::kNoClock) {
+                standingResponse_ |= IRPrefab::ColliderIndex::classBit(contact.response_);
+            }
+        }
     }
 
     void groupContacts() {
@@ -638,65 +982,65 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         );
     }
 
-    bool touchedNow(IREntity::EntityId listener) const {
-        const auto found = std::lower_bound(
-            groups_.begin(),
-            groups_.end(),
+    std::span<const detail::HeldListener> heldContactsOf(IREntity::EntityId listener) const {
+        const auto first = std::lower_bound(
+            heldListeners_.begin(),
+            heldListeners_.end(),
             listener,
-            [](const detail::ContactGroup &group, IREntity::EntityId id) {
-                return group.listener_ < id;
+            [](const detail::HeldListener &held, IREntity::EntityId id) {
+                return held.listener_ < id;
             }
         );
-        return (found != groups_.end() && found->listener_ == listener) ||
-               heldOther(listener) != IREntity::kNullEntity;
-    }
-
-    IREntity::EntityId heldOther(IREntity::EntityId listener) const {
-        IREntity::EntityId other = IREntity::kNullEntity;
-        for (const detail::ContactPairState &held : heldContacts_) {
-            if (held.listensA_ && held.pair_.a_ == listener) {
-                other = other == IREntity::kNullEntity ? held.pair_.b_
-                                                       : IRMath::min(other, held.pair_.b_);
-            }
-            if (held.listensB_ && held.pair_.b_ == listener) {
-                other = other == IREntity::kNullEntity ? held.pair_.a_
-                                                       : IRMath::min(other, held.pair_.a_);
-            }
+        auto last = first;
+        while (last != heldListeners_.end() && last->listener_ == listener) {
+            ++last;
         }
-        return other;
+        return {first, last};
     }
 
-    void writeHeldEvent(C_ContactEvent &event, IREntity::EntityId other) const {
+    // The event of a listener no test of this update touched: a stay while a
+    // contact of it is held, else no contact. A held contact on a clock keeps
+    // the counterpart and normal its last test named; a listener left with
+    // other contacts names the lowest of them, with no normal.
+    void writeUntouched(IREntity::EntityId listener, C_ContactEvent &event) const {
+        const std::span<const detail::HeldListener> held = heldContactsOf(listener);
+        if (held.empty()) {
+            writeEvent(event, nullptr);
+            return;
+        }
+        const bool primaryStands =
+            std::any_of(held.begin(), held.end(), [&event](const detail::HeldListener &contact) {
+                return !contact.dormant_ && contact.other_ == event.otherEntity_;
+            });
+        if (!primaryStands) {
+            event.otherEntity_ = held.front().other_;
+            event.normal_ = vec3(0.0f);
+        }
         event.wasTouching_ = event.touching_;
         event.touching_ = true;
         event.entered_ = false;
         event.stayed_ = true;
         event.exited_ = false;
-        event.otherEntity_ = other;
-        event.normal_ = vec3(0.0f);
         event.first_ = 0;
         event.count_ = 0;
         event.tick_ = buffer_->tick_;
         event.time_ = 0.0f;
     }
 
-    void writeHeldTransitions() {
-        for (IREntity::EntityId listener : previousEvaluatedListeners_) {
-            if (touchedByEvaluatedContact(listener)) {
-                continue;
-            }
-            const IREntity::EntityId other = heldOther(listener);
-            if (other == IREntity::kNullEntity) {
-                continue;
-            }
-            const auto event = IREntity::getComponentOptional<C_ContactEvent>(listener);
-            if (event) {
-                writeHeldEvent(**event, other);
-            }
+    void noteEdge(IREntity::EntityId listener, const C_ContactEvent &event) {
+        if (event.entered_ || event.exited_) {
+            edges_.push_back(listener);
         }
     }
 
-    bool touchedByEvaluatedContact(IREntity::EntityId listener) const {
+    // Whether a later class dispatch of this update writes the listener's event.
+    static bool writtenByRow(const detail::ColliderState &listener) {
+        return listener.filed_ && listener.awake_ && listener.sampled_ &&
+               listener.class_ != kDefaultCadenceClass &&
+               cadenceClassDue(IRTime::Events::UPDATE, listener.class_);
+    }
+
+    bool touchedByTest(IREntity::EntityId listener) const {
         const auto found = std::lower_bound(
             groups_.begin(),
             groups_.end(),
@@ -708,43 +1052,69 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         return found != groups_.end() && found->listener_ == listener;
     }
 
-    // Writes no contact to a listener this dispatch has not written yet.
-    // Returns whether it wrote.
-    bool releaseListener(IREntity::EntityId listener) {
-        if (heldOther(listener) != IREntity::kNullEntity) {
+    // Writes the event of a listener no test of this update touched, unless
+    // this update wrote it already or a row tick will. Returns whether it wrote
+    // a release. A listener of a class out of collision keeps its event, less
+    // the edge flags.
+    bool settleListener(IREntity::EntityId listener) {
+        if (touchedByTest(listener)) {
             return false;
         }
         const auto event = IREntity::getComponentOptional<C_ContactEvent>(listener);
         if (!event || (*event)->tick_ == buffer_->tick_) {
             return false;
         }
-        writeEvent(**event, nullptr);
-        if ((*event)->exited_) {
-            releasedListeners_.push_back(listener);
+        const detail::ColliderState state = colliderState(listener);
+        if (writtenByRow(state)) {
+            return false;
         }
-        return true;
+        if (state.awake_ && holds(index_->disabledClasses_, state.class_)) {
+            (*event)->entered_ = false;
+            (*event)->exited_ = false;
+            return false;
+        }
+        writeUntouched(listener, **event);
+        noteEdge(listener, **event);
+        return !(*event)->touching_;
     }
 
-    void releaseUntouchedListeners() {
-        releasedListeners_.clear();
-        std::size_t group = 0;
-        for (const IREntity::EntityId listener : previousListeners_) {
-            while (group < groups_.size() && groups_[group].listener_ < listener) {
-                ++group;
-            }
-            if (group == groups_.size() || groups_[group].listener_ != listener) {
-                rows_ += releaseListener(listener) ? 1u : 0u;
+    // A listener that left class 0 carries the edge its last row tick wrote.
+    void clearEdgesOfChangedRows() {
+        for (const IREntity::EntityId changed : contactChanges_) {
+            const auto event = IREntity::getComponentOptional<C_ContactEvent>(changed);
+            if (event && ((*event)->entered_ || (*event)->exited_)) {
+                rows_ += settleListener(changed) ? 1u : 0u;
             }
         }
     }
 
     // A listener built touching (`C_ContactEvent{true}`) or just declared
-    // static holds an event no row tick writes; its first filing releases it.
-    void releaseFirstSeenListeners() {
+    // static holds an event no row tick writes; its first filing settles it,
+    // once every class has been tested against it.
+    void settleFirstSeenListeners() {
         using IRPrefab::ColliderIndex::kListener;
+        std::uint8_t untested = 0u;
+        for (CadenceClassId cls = 1; cls < kCadenceClassCount; ++cls) {
+            if (!holds(tested_, cls) && !index_->partitions_[cls - 1].movers_.empty()) {
+                untested |= IRPrefab::ColliderIndex::classBit(cls);
+            }
+        }
+        std::erase_if(firstSight_, [this](detail::FirstSightListener &waiting) {
+            waiting.untested_ &= static_cast<std::uint8_t>(~tested_);
+            if (waiting.untested_ != 0u) {
+                return false;
+            }
+            rows_ += settleListener(waiting.listener_) ? 1u : 0u;
+            return true;
+        });
         for (const IRPrefab::Spatial::ColliderRecord &filed : index_->adopted_) {
-            if ((filed.flags_ & kListener) != 0u && !touchedNow(filed.id_)) {
-                rows_ += releaseListener(filed.id_) ? 1u : 0u;
+            if ((filed.flags_ & kListener) == 0u) {
+                continue;
+            }
+            if (untested != 0u) {
+                firstSight_.push_back({filed.id_, untested});
+            } else {
+                rows_ += settleListener(filed.id_) ? 1u : 0u;
             }
         }
         for (std::size_t node = 0; node < index_->moverNodes_.size(); ++node) {
@@ -756,39 +1126,10 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                 movers.firstRecord_ + static_cast<std::uint32_t>(index_->moverNodeLengths_[node]);
             for (std::uint32_t record = movers.firstRecord_; record < end; ++record) {
                 if (groupByMover_[record] == detail::kNoContactGroup) {
-                    releaseListener(index_->movers_[record].record_.id_);
+                    settleListener(index_->movers_[record].record_.id_);
                 }
             }
         }
-    }
-
-    void rememberListeners() {
-        previousListeners_.clear();
-        previousEvaluatedListeners_.clear();
-        for (const detail::ContactGroup &group : groups_) {
-            previousListeners_.push_back(group.listener_);
-            previousEvaluatedListeners_.push_back(group.listener_);
-        }
-        for (const detail::ContactPairState &held : heldContacts_) {
-            if (held.listensA_) {
-                previousListeners_.push_back(held.pair_.a_);
-            }
-            if (held.listensB_) {
-                previousListeners_.push_back(held.pair_.b_);
-            }
-        }
-        if (!releasedListeners_.empty()) {
-            previousListeners_.insert(
-                previousListeners_.end(),
-                releasedListeners_.begin(),
-                releasedListeners_.end()
-            );
-        }
-        std::sort(previousListeners_.begin(), previousListeners_.end());
-        previousListeners_.erase(
-            std::unique(previousListeners_.begin(), previousListeners_.end()),
-            previousListeners_.end()
-        );
     }
 };
 

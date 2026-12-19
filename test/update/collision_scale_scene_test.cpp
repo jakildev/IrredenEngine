@@ -9,10 +9,13 @@
 #include <irreden/job/job_manager.hpp>
 #include <irreden/time/time_manager.hpp>
 
+#include <irreden/common/static_residents.hpp>
 #include <irreden/update/systems/system_build_collider_index.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
+#include <irreden/world/systems/system_assign_cadence_class.hpp>
+#include <irreden/world/systems/system_propagate_chunk_membership.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -97,6 +100,95 @@ TEST(CollisionScaleSceneTest, EntitiesCreatedBeforeTheSceneLeaveTheHashAlone) {
         contactsOf({.spec_ = kThousandAllMoving, .ticks_ = 100, .entitiesBefore_ = 37}),
         kThousandAllMovingAtTick100
     );
+}
+
+// What kMeasured updates of a cell did after its warm-up.
+struct Work {
+    std::uint64_t rows_ = 0;
+    std::uint64_t pairs_ = 0;
+    std::uint64_t buildRows_ = 0;
+    std::uint64_t retagged_ = 0;
+    int touching_ = 0;
+};
+
+constexpr int kWarmUp = 20;
+constexpr int kMeasured = 40;
+
+Work workOf(const ScaleStress::SceneSpec &spec, bool slowFirstChunkAfterWarmUp = false) {
+    IRTime::TimeManager timeManager;
+    IREntity::EntityManager entityManager;
+    IRSystem::SystemManager systemManager;
+    const IRSystem::SystemId build = IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>();
+    const IRSystem::SystemId detect = IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>();
+    const IRSystem::SystemId assign = IRSystem::createSystem<IRSystem::ASSIGN_CADENCE_CLASS>();
+    systemManager.registerPipeline(
+        IRTime::Events::UPDATE,
+        {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+         build,
+         detect,
+         IRSystem::createSystem<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>(),
+         assign}
+    );
+    // A static round ends with a RENDER pass; the warm-up settles the scene.
+    systemManager.registerPipeline(
+        IRTime::Events::RENDER,
+        {IRSystem::createFrameSystem("ScaleSceneRender", []() {})}
+    );
+    const ScaleStress::Scene scene = ScaleStress::spawnScene(spec);
+    for (int tick = 0; tick < kWarmUp; ++tick) {
+        systemManager.executePipeline(IRTime::Events::UPDATE);
+        systemManager.executePipeline(IRTime::Events::RENDER);
+        IRPrefab::Static::drain();
+    }
+    EXPECT_EQ(IRPrefab::Static::stats().settling_, 0u);
+    if (slowFirstChunkAfterWarmUp) {
+        ScaleStress::slowFirstChunk();
+    }
+    using namespace IRSystem;
+    Work work;
+    for (int tick = 0; tick < kMeasured; ++tick) {
+        systemManager.executePipeline(IRTime::Events::UPDATE);
+        work.rows_ += getSystemParams<System<COLLISION_NOTE_PLATFORM>>(detect)->rows_;
+        work.pairs_ += getSystemParams<System<COLLISION_NOTE_PLATFORM>>(detect)->pairs_;
+        work.buildRows_ += getSystemParams<System<BUILD_COLLIDER_INDEX>>(build)->rows_;
+        work.retagged_ += getSystemParams<System<ASSIGN_CADENCE_CLASS>>(assign)->retagged_;
+    }
+    ScaleStress::Fnv1a hash;
+    work.touching_ = ScaleStress::hashContacts(scene, hash);
+    return work;
+}
+
+TEST(CollisionScaleSceneTest, ACadenceFourSceneDoesAQuarterOfItsTwinsWork) {
+    for (const bool declareStatic : {false, true}) {
+        ScaleStress::SceneSpec spec{
+            .mode_ = ScaleStress::Mode::EVENTS_MOVERS,
+            .colliders_ = 2000,
+            .movers_ = declareStatic ? 200 : 2000,
+            .declareStatic_ = declareStatic
+        };
+        const Work twin = workOf(spec);
+        spec.slowChunks_ = ScaleStress::SlowChunks::ALL;
+        const Work slow = workOf(spec);
+        EXPECT_EQ(twin.buildRows_, static_cast<std::uint64_t>(kMeasured * spec.movers_));
+        EXPECT_EQ(slow.buildRows_ * 4, twin.buildRows_);
+        EXPECT_EQ(slow.rows_ * 4, twin.rows_);
+        EXPECT_GT(slow.pairs_, 0u);
+        EXPECT_GT(slow.touching_, 0);
+        EXPECT_EQ(slow.touching_, twin.touching_);
+    }
+}
+
+TEST(CollisionScaleSceneTest, OneChunksClassChangeMovesOnlyItsMovers) {
+    const ScaleStress::SceneSpec spec{
+        .mode_ = ScaleStress::Mode::EVENTS_MOVERS,
+        .colliders_ = 2000,
+        .movers_ = 200,
+        .declareStatic_ = true,
+        .slowChunks_ = ScaleStress::SlowChunks::FIRST_LATER
+    };
+    EXPECT_EQ(workOf(spec).retagged_, 0u);
+    EXPECT_EQ(workOf(spec, true).retagged_, 40u);
 }
 
 } // namespace

@@ -31,7 +31,7 @@ neighbour ahead of it in both rows.
 | `--scale-colliders` | the cell's N |
 | `--scale-movers` | M; every (N / M)th lattice collider moves |
 | `--scale-static` | non-movers carry `C_Static` (declared); without it they are undeclared |
-| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed. `response-sleep`: all 10,000 response bodies rest on the floor and leave the awake tier |
+| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed. `response-sleep`: all 10,000 response bodies rest on the floor and leave the awake tier. `events-all-cadence4`, `events-movers-cadence4`, `response-cadence4`: that mode with every chunk in a cadence class that runs every fourth update. `events-movers-chunk-change`: `events-movers` whose first chunk joins that class after update 50 |
 | `--worker-threads` | `0` (`w0`, inline-serial) or `-1` (`wauto`, the automatic count) |
 
 The scene switches on fixed-step pacing, so every cell runs exactly one
@@ -46,6 +46,13 @@ At UPDATE tick 100 a scene system prints one line, which the script reads:
 ```
 SCALE_STRESS colliders=<n> movers=<m> touching=<t> resting=<r> hash=<h> <System>.rows=<r> <System>.pairs=<p>
 ```
+
+A second line, `SCALE_STRESS_TOTALS updates=100 …`, sums the same counters over
+the 100 updates, since a classed cell does a class's work only in the updates
+the class is due in. `events-movers-chunk-change` also prints
+`SCALE_STRESS_CHUNK_CHANGE update=<u> rows=<r> ms=<t> quiet_ms=<q>`: the rows
+retagged, and the time from before `ASSIGN_CADENCE_CLASS` to after the
+structural flush that ends its group, beside the same step of update 48.
 
 `hash` is FNV-1a over each listener's contact state and each body's resolved
 translation and rest flag, in archetype order. A contact names the other
@@ -300,19 +307,64 @@ awake rows, then prove that promotion removes every sleeper from both walks.
 Both repeats produced the same row counts and hash in each setting, and w0
 matched wauto.
 
+## Cadence classes
+
+A cadence-4 cell is its twin with every chunk of the scene in class 1 at
+cadence 4 (`setChunkClass`, `setCadenceClass`). The chunk-change cell starts
+with no chunk in a class and puts the first one in after update 50. Both run
+`PROPAGATE_CHUNK_MEMBERSHIP` and `ASSIGN_CADENCE_CLASS`.
+
+Counts read on `darwin-arm64-m4-max-m4-max`, 2026-12-19, with
+`ir-run --release --counts-only IRCollisionOverlapDemo …`, Release, once per
+cell at w0 and once at wauto; the two lines are identical in every cell. `rows`
+and `pairs` are the counted system's over the first 100 updates, from
+`SCALE_STRESS_TOTALS`.
+
+| Cell | `rows` | Twin `rows` | `pairs` | Twin `pairs` | `hash=`, cell and twin |
+|---|---:|---:|---:|---:|---|
+| events-all-cadence4-n1000-m1000-dynamic | 28000 | 100000 | 16688 | 59600 | `5edb0adee3d29af0` |
+| events-movers-cadence4-n100000-m10000-static | 280000 | 1000000 | 226000 | 881000 | `6ec6c90f72cc84f7` |
+| response-cadence4-n100000-m10000-static | 280000 | 1000000 | 198000 | 781000 | `bd0be656c71878a5` |
+
+- **Rows:** the 28 sampled updates are the first four, which run before a row
+  can take its tag, and the 24 updates from 8 to 100 the class is due in.
+- **Calls:** over the 600-update window the class rows read 149 calls each
+  (`Velocity3D[1]`, `CollisionNotePlatform[1]`, `CollisionResponse[1]`), and
+  each visits every mover on each call. The class 0 row keeps its 600 calls
+  and visits the movers in the first four updates only.
+- **Which row holds the cost:** `CollisionNotePlatform` tests the pairs of
+  every due class in its class 0 dispatch, so a cell's detection cost is the
+  sum of the system's rows. `collider_controls.py` sums them.
+- **State:** each cell ends update 100 in its twin's state, contacts included.
+- **Chunk change:** `events-movers-chunk-change-n100000-m10000-static` prints
+  `SCALE_STRESS_CHUNK_CHANGE update=52 rows=40`: the chunk's 40 movers change
+  class in the first update the new class is due in, and its 360 static rows
+  stay.
+
+Every other cell of the recorded subsets prints the line it printed before
+cadence classes: the event and burst cells against their recorded lines, the
+response and sleep cells against a run of the merge base, `d2b9c4fa2`.
+
+No timing is recorded here. The keep rules need a guarded capture on a quiet
+host:
+
+```
+python3 scripts/perf/collider_controls.py --release --output <fresh-dir> --subset cadence --repeats 5
+```
+
 ## Reading it again
 
 Re-read a subset on a release tree, on a quiet host:
 
 ```
-python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst|response-index|detection-index|sleep] [--cell <name>]... [--baseline <recorded table>]...
+python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst|response-index|detection-index|sleep|cadence] [--cell <name>]... [--baseline <recorded table>]...
 ```
 
 `--baseline` (repeatable: `table.md`, `events.md`) compares each cell's
 `SCALE_STRESS` line with the recorded line for the same cell, ignoring the
 index build's counters.
 
-`--list` prints the full grid of 204 cells. `--resume` continues a directory
+`--list` prints the full grid of 216 cells. `--resume` continues a directory
 and keeps every round it finished. `--resummarize` rebuilds `summary.md` from
 the kept runs. Record the new rows with their host slug and commit, and
 compare only readings from one host.

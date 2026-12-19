@@ -4,8 +4,9 @@
 [`collision-broad-phase.md`](collision-broad-phase.md). The repository owner
 decides it by merging this page: a merge accepts the scheduler shape, the
 names and the rules below. One question stays open with the owner, in
-[§ The owner's open question](#the-owners-open-question). Nothing here is
-implemented.
+[§ The owner's open question](#the-owners-open-question). Both slices are in
+the tree; [§ As built](#as-built-slice-10b) states what slice 10b settled that
+the rules below leave open.
 
 A region that ticks every kth update costs 1/k of the awake cost on average.
 The collision design names two ways to give one system a dispatch per cadence
@@ -326,6 +327,17 @@ Two consequences of the longer step, both inside one class:
 - **The path.** Under a constant acceleration a, one step of k updates carries
   a body k(k - 1)/2 × a × dt² further than k single steps: a/600 blocks a
   dispatch at cadence 4, which is 0.05 blocks at 30 blocks/s².
+
+### As built (slice 10b)
+
+| Point | What the tree does |
+|---|---|
+| Who runs the detection | `COLLISION_NOTE_PLATFORM` tests every due class's pairs, merges the buffer and writes the by-id events in its class 0 dispatch. A class above 0 with no listener row has no dispatch, and its movers still need their pairs tested. Its `CollisionNotePlatform[c]` rows time the writes to that class's own listeners, so a class's cost is the sum over the system's rows |
+| A contact no test covered this update | Stands. A contact records which class's test keeps it, for the detection and for the response apart, and leaves the buffer when that class tests the pair and does not find it, or when a collider leaves the index. `C_ContactBuffer::heldPairs_` carries it to the Lua dispatch, as it carries a sleeper's |
+| Two classes due at the same cadence | Share a clock: both motions are swept and the lower id tests the pair, as inside one class |
+| A row that changed class | The build finds it itself, by comparing the class in the row's record with its tag, so `ASSIGN_CADENCE_CLASS` notifies nobody. The change wakes a sleeper |
+| A class out of collision | `IRPrefab::Collision::setClassCollides(cls, false)`. Its static and sleeping colliders stay filed and can still be hit |
+| Sleep | Counts 30 dispatches of the body's own class, so a cadence-4 body sleeps after 120 updates at rest |
 
 ## The error of a contact between classes
 

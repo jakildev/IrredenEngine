@@ -176,6 +176,7 @@
 #include <irreden/voxel/components/component_voxel_pool_teardown_hook.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_squash_stretch.hpp>
+#include <irreden/world/components/component_chunk_cadence_classes.hpp>
 
 #include <tuple>
 
@@ -277,6 +278,7 @@ IR_SAVE_OPT_OUT(IRComponents::C_StaticState)
 // creation's per-chunk policy, which it sets again after a load. Class 1
 // represents the C_CadenceClass<N> family.
 IR_SAVE_OPT_OUT(IRComponents::C_CadenceClass<1>)
+IR_SAVE_OPT_OUT(IRComponents::C_ChunkCadenceClasses)
 // The collider index (docs/design/collision-broad-phase.md) is derived from
 // the colliders: a load restores a static collider as settling, and the next
 // build files it and every awake collider again.
@@ -704,6 +706,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_Persistent,
     IRComponents::C_Locked,
     IRComponents::C_CadenceClass<1>,
+    IRComponents::C_ChunkCadenceClasses,
     IRComponents::C_ColliderIndex,
     IRComponents::C_ColliderIndexed,
     IRComponents::C_ColliderMover,
