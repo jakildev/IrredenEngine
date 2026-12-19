@@ -20,10 +20,12 @@
 #include <irreden/math/easing_functions.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -722,8 +724,61 @@ TEST(SaveSerializers, GotoEasing3DRoundTripsTheAuthoredCurve) {
     EXPECT_EQ(restored.currentFrame_, 17);
     EXPECT_FALSE(restored.done_);
 
-    // Raw-image serialization includes padding that memberwise copies need not preserve.
     expectConsumesAllBytes(gotoComp);
+    expectReserializesIdentically(gotoComp);
+}
+
+TEST(SaveSerializers, GotoEasing3DInitializesEverySavedByte) {
+    const auto constructAndSave = [](std::byte pattern) {
+        alignas(C_GotoEasing3D) std::array<std::byte, sizeof(C_GotoEasing3D)> storage;
+        storage.fill(pattern);
+        auto *value = ::new (storage.data()) C_GotoEasing3D{
+            IRMath::vec3{1.0f, 2.0f, 3.0f},
+            IRMath::vec3{4.0f, 5.0f, 6.0f},
+            2.0f,
+            IRMath::kBounceEaseOut
+        };
+        value->currentFrame_ = 17;
+        return serialize(*value);
+    };
+    const auto bytes = constructAndSave(std::byte{0x11});
+    ASSERT_EQ(bytes.size(), 40u);
+    EXPECT_EQ(bytes, constructAndSave(std::byte{0xee}));
+    EXPECT_EQ(bytes[37], 0);
+    EXPECT_EQ(bytes[38], 0);
+    EXPECT_EQ(bytes[39], 0);
+}
+
+TEST(SaveSerializers, GotoEasing3DPreservesLegacyTailAcrossCopies) {
+    using Goto = C_GotoEasing3D;
+    for (const auto pattern : {0x11, 0xee}) {
+        Goto source{
+            IRMath::vec3{1.0f, 2.0f, 3.0f},
+            IRMath::vec3{4.0f, 5.0f, 6.0f},
+            2.0f,
+            IRMath::kBounceEaseOut
+        };
+        source.currentFrame_ = 17;
+        auto bytes = serialize(source);
+        ASSERT_EQ(bytes.size(), 40u);
+        std::fill(bytes.begin() + 37, bytes.end(), pattern);
+        IRAsset::MemoryBinaryReader reader(bytes.data(), bytes.size());
+        auto result = IRWorld::SaveSerialize<Goto>::read(reader);
+        ASSERT_TRUE(result.ok());
+        ASSERT_EQ(reader.remaining(), 0u);
+        const Goto copy = result.value_;
+        Goto assigned;
+        assigned = copy;
+        for (const Goto *value : std::array<const Goto *, 3>{&result.value_, &copy, &assigned}) {
+            ASSERT_EQ(value->easingFunction_, source.easingFunction_);
+            ASSERT_EQ(value->startPos_, source.startPos_);
+            ASSERT_EQ(value->endPos_, source.endPos_);
+            ASSERT_EQ(value->durationFrames_, source.durationFrames_);
+            ASSERT_EQ(value->currentFrame_, 17);
+            ASSERT_FALSE(value->done_);
+            EXPECT_EQ(serialize(*value), bytes);
+        }
+    }
 }
 
 TEST(SaveSerializers, RotationTargetRoundTripsTheAuthoredCurve) {
