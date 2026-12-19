@@ -113,13 +113,7 @@ editorFitZoom(float currentZoom, IRMath::vec2 projectedSize, IRMath::vec2 availa
 inline void moveEditorViewBy(IRMath::vec2 delta) {
     const IRMath::vec2 framebufferDelta = IRRender::windowPointsToFramebufferPx(delta) -
                                           IRRender::windowPointsToFramebufferPx(IRMath::vec2(0.0f));
-    IRRender::setCameraPosition2DIso(
-        IRRender::getCameraPosition2DIso() +
-        IRMath::cameraMoveRelativeToYaw(
-            framebufferDelta / IRRender::getTriangleStepSizeScreen(),
-            IRRender::getCameraPanYaw()
-        )
-    );
+    IRRender::panCamera(framebufferDelta / IRRender::getTriangleStepSizeScreen());
 }
 
 // Points are the world-space corners of the selected volume or preview copies.

@@ -44,10 +44,8 @@ struct DefaultPivotSourceFrame {
 //
 // The latch is ROTATION-scoped. It acquires once per rotation gesture — the
 // frame yaw starts moving, at any yaw — from the surface under the crosshair
-// in the frame before, and holds that anchor for the gesture. A pan or zoom
-// never re-latches: between gestures the anchor rides the camera so the pan
-// identity `IRMath::cameraMoveRelativeToYaw` pre-compensates holds, and
-// nothing about the view jumps when the camera stops.
+// in the frame before, and holds that anchor for the gesture. A pan transports
+// the anchor without sampling another surface.
 //
 // State is an un-yawed iso DEPTH and a view offset in iso units. The focus is
 // `isoPixelToPos3D(viewCenterIso − viewOffsetIso, isoDepth)` — derived live
@@ -168,6 +166,20 @@ class DefaultPivotLatch {
         m_surfaceHeight = world.z;
         m_viewOffsetIso =
             source.canvasCenterIso_ - source.cameraIso_ - IRMath::pos3DtoPos2DIso(world);
+    }
+
+    // At ±120° the plane of constant un-yawed depth is edge-on to the
+    // camera. Move in the current view plane instead, carrying both the
+    // un-yawed projection and depth of the displacement. The focus moves
+    // opposite to the requested motion of the image.
+    void pan(IRMath::vec2 &cameraIso, IRMath::vec2 deltaIso, float panYaw) {
+        if (panYaw == 0.0f) {
+            cameraIso += deltaIso;
+            return;
+        }
+        const auto worldDelta = IRMath::isoPixelToPos3DYawed(deltaIso, 0.0f, panYaw);
+        cameraIso += IRMath::pos3DtoPos2DIso(worldDelta);
+        m_isoDepth -= IRMath::pos3DtoDistance(worldDelta);
     }
 
     // The anchor under the view center @p viewCenterIso (`canvasCenterIso −

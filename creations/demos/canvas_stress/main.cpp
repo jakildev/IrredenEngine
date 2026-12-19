@@ -159,14 +159,11 @@ enum SpawnGroup : std::uint32_t {
     kGroupResidency = 1u << 20,
 };
 
-// 0.5 degrees per frame → full revolution in ~720 frames (~12 s at 60 fps)
+// 30 degrees per second, one revolution per 720 fixed capture frames.
 constexpr float kYawDeltaPerFrame = IRMath::kPi / 360.0f;
 
-// SO(3) camera-rotate canary. Per-frame rates are chosen so the three axes
-// never re-align at the same phase inside a normal capture window — GRID
-// canvases stay axis-aligned (only Z reaches them via the yaw helpers)
-// while DETACHED canvases tilt continuously, exercising the per-canvas
-// SO(3) bake.
+// Distinct axis rates keep the full rotation from repeating during a capture.
+// GRID sees only Z yaw. DETACHED picks up all three axes through PROPAGATE_CANVAS_ROTATION.
 constexpr float kFullRotateYawPerFrame = IRMath::kPi / 540.0f; // ~3 rev / 1080 fr
 constexpr float kFullRotatePitchPerFrame = IRMath::kPi / 720.0f;
 constexpr float kFullRotatePitchYPerFrame =
@@ -2626,7 +2623,8 @@ void initSystems() {
          g_state.hoverDetectSystem_}
     );
 
-    std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
+    auto cameraControls = IRPrefab::Camera::standardControlSystems();
+    std::list<IRSystem::SystemId> renderPipeline;
 
     if (g_state.settings_.autoRotate_) {
         renderPipeline.push_back(
@@ -2635,16 +2633,16 @@ void initSystems() {
     }
 
     if (g_state.settings_.fullRotate_) {
-        // SO(3) camera driver — composes per-frame X/Y/Z spins into the
-        // camera's C_LocalTransform.rotation_ via setRotationQuat. GRID canvases
-        // see only the Z-component (via IRPrefab::Camera::getYaw); DETACHED canvases
-        // pick up the full quat through PROPAGATE_CANVAS_ROTATION.
         renderPipeline.push_back(IRSystem::createFrameSystem("AutoFullRotate", []() {
+            const float scale = IRSystem::System<IRSystem::AUTO_YAW_ROTATE>::frameScale();
             const vec4 delta = IRMath::quatMul(
-                IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), kFullRotateYawPerFrame),
+                IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), kFullRotateYawPerFrame * scale),
                 IRMath::quatMul(
-                    IRMath::quatAxisAngle(vec3(0.0f, 1.0f, 0.0f), kFullRotatePitchYPerFrame),
-                    IRMath::quatAxisAngle(vec3(1.0f, 0.0f, 0.0f), kFullRotatePitchPerFrame)
+                    IRMath::quatAxisAngle(
+                        vec3(0.0f, 1.0f, 0.0f),
+                        kFullRotatePitchYPerFrame * scale
+                    ),
+                    IRMath::quatAxisAngle(vec3(1.0f, 0.0f, 0.0f), kFullRotatePitchPerFrame * scale)
                 )
             );
             IRPrefab::Camera::setRotationQuat(
@@ -2653,6 +2651,8 @@ void initSystems() {
         }));
     }
 
+    // Pan in the same view the geometry passes will draw.
+    renderPipeline.splice(renderPipeline.end(), cameraControls);
     if (g_state.settings_.noLighting_) {
         const IRSystem::SystemId voxelStage =
             IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>();

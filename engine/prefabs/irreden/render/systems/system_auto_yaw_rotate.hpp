@@ -2,6 +2,7 @@
 #define SYSTEM_AUTO_YAW_ROTATE_H
 
 #include <irreden/ir_system.hpp>
+#include <irreden/ir_time.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/components/component_camera.hpp>
 
@@ -9,14 +10,17 @@ using namespace IRComponents;
 
 namespace IRSystem {
 
-// Rotates the camera's Z-yaw by a fixed angle each frame. Anchored on
-// C_Camera so endTick fires exactly once per camera entity per frame.
+// Rates are expressed per nominal engine frame, including during fixed-step capture.
 template <> struct System<AUTO_YAW_ROTATE> {
     float radiansPerFrame_ = 0.0f;
 
+    static float frameScale() {
+        return static_cast<float>(IRTime::renderMotionDelta() * IRConstants::kFPS);
+    }
+
     void tick(C_Camera &) {}
     void endTick() {
-        IRPrefab::Camera::rotateYaw(radiansPerFrame_);
+        IRPrefab::Camera::rotateYaw(radiansPerFrame_ * frameScale());
     }
 
     static SystemId create(float radiansPerFrame) {

@@ -106,27 +106,9 @@ formulas. The convention is world→view = R\_z(−yaw), so view→world = R\_z(
 - `IRMath::faceDeformationMatrix(face, residualYaw)` — 2×2 matrix that maps a
   face's un-yawed iso-pixel offset to its offset under a residual yaw
   (residualYaw ∈ [−π/4, π/4]). GPU mirror: `faceDeformationMatrix`.
-- `IRMath::cameraMoveRelativeToYaw(isoDelta, visualYaw)` — returns the
-  `cameraIso` delta that produces an on-screen shift equal to `isoDelta`
-  under the screen-center default pivot (solves the 2×2 iso-projection system;
-  identity at yaw=0; degenerate-guard at yaw=±2π/3). **Default pivot only** —
-  an explicit pivot focus and `ORIGIN` mode move the effective camera 1:1, so
-  they need the identity. A pan system never picks the yaw itself; it passes
-  `IRRender::getCameraPanYaw()` (0 outside the default pivot):
-  ```cpp
-  camPos.pos_ = dragStart + cameraMoveRelativeToYaw(isoDelta, IRRender::getCameraPanYaw());
-  ```
-  **Why the default pivot qualifies: its focus tracks `cameraIso`.** The
-  pre-compensation inverts `d effCam / d cameraIso`, which equals
-  `P(R_z(−yaw)·Pinv(Δ))` only while the focus is re-derived from the live
-  camera each frame — at any focus *depth*, since `isoPixelToPos3D`'s depth
-  parameter shifts along `(1,1,1)` and projects to `(0,0)`. Latch the focus as
-  a fixed **world point** and that derivative becomes the identity, so pan at
-  any non-zero yaw moves content in the wrong direction and pops back when the
-  focus re-derives. A depth-aware pivot latches the iso **depth** (plus a
-  constant view offset) and derives the point live
-  (`RenderManager::getDefaultRotationPivotFocus`);
-  `test/render/camera_pan_pivot_test.cpp` guards it.
+- `IRMath::cameraMoveRelativeToYaw` inverts the projection at fixed
+  un-yawed depth and is singular at ±120°. For interactive pans use
+  [`IRRender::panCamera`](../../docs/design/camera-yaw-pivot.md#panning-under-a-pivot).
 
 **Split helpers** (live in `engine/prefabs/irreden/render/camera.hpp`):
 

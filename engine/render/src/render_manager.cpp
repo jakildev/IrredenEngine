@@ -501,16 +501,8 @@ vec2 RenderManager::getViewCenterIso() const {
 vec3 RenderManager::getDefaultRotationPivotFocus() const {
     if (IRPrefab::Camera::isSpatialViewEnabled() && m_spatialPivotState.hasDefault())
         return m_spatialPivotState.defaultFocus();
-    // The anchor under the viewport center — the POINT is derived live from
-    // the current camera, only the DEPTH and the view offset are held. That
-    // split is load-bearing, not a style choice: `isoPixelToPos3D`'s depth
-    // parameter shifts along (1,1,1), which projects to (0,0), so the focus
-    // tracks `cameraIso` one-for-one at every latched depth, and
-    // `d getEffectiveCameraIso() / d cameraIso` stays exactly the transform
-    // `IRMath::cameraMoveRelativeToYaw` pre-compensates a pan by.
-    // Latching F as a bare WORLD POINT instead freezes it against cameraIso,
-    // that derivative collapses to the identity, and interactive pan at any
-    // non-zero yaw moves content in the wrong direction.
+    // A pan changes both the camera position and the un-yawed depth
+    // needed to recover the transported focus.
     return m_defaultPivotLatch.focus(getViewCenterIso());
 }
 
@@ -640,6 +632,11 @@ void RenderManager::setCameraZoom(float zoom) {
 void RenderManager::setCameraPosition2DIso(vec2 pos) {
     IREntity::setComponent(m_camera, C_Position2DIso{pos});
     IREntity::setComponent(m_camera, C_Velocity2DIso{vec2(0.0f, 0.0f)});
+}
+
+void RenderManager::panCamera(vec2 deltaIso) {
+    auto &cameraIso = IREntity::getComponent<C_Position2DIso>(m_camera).pos_;
+    m_defaultPivotLatch.pan(cameraIso, deltaIso, getCameraPanYaw());
 }
 
 void RenderManager::zoomMainBackgroundPatternIn() {

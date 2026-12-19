@@ -16,6 +16,29 @@ constexpr ButtonActivity kHeld{false, true, false};
 constexpr ButtonActivity kRelease{false, false, true};
 constexpr GestureControls kAllControls{true, true, true, true};
 
+TEST(CameraGesture, PanConsumesEachPointerDisplacementOnce) {
+    const auto verify =
+        []<IRSystem::SystemName Name>(GestureInput input, ButtonActivity GestureInput::*button) {
+            PanDragCore<Name> pan;
+            input.*button = kPress;
+            EXPECT_EQ(pan.samplePan(input, {640, 360}), IRMath::vec2(0));
+            input.*button = kHeld;
+            EXPECT_EQ(pan.samplePan(input, {740, 400}), IRMath::vec2(100, 40));
+            EXPECT_EQ(pan.samplePan(input, {740, 400}), IRMath::vec2(0));
+            EXPECT_EQ(pan.samplePan(input, {738, 407}), IRMath::vec2(-2, 7));
+            input.*button = kRelease;
+            EXPECT_EQ(pan.samplePan(input, {738, 407}), IRMath::vec2(0));
+            EXPECT_FALSE(pan.dragging_);
+            input.*button = kPress;
+            EXPECT_EQ(pan.samplePan(input, {10, 20}), IRMath::vec2(0));
+        };
+    verify.template operator()<IRSystem::CAMERA_MOUSE_PAN>({}, &GestureInput::middle_);
+    verify.template operator()<IRSystem::CAMERA_KEY_DRAG_PAN>(
+        {.space_ = true},
+        &GestureInput::left_
+    );
+}
+
 TEST(CameraGesture, MissingControlsLeaveModifierClicksAvailable) {
     GestureOwnership owner;
     GestureInput input{kPress, kPress, true, true, true};
