@@ -33,11 +33,13 @@ FLEET_RUN_STUB = textwrap.dedent('''\
     if targeted:
         target = args[0]
         preset = args.index("--config-preset")
+        preset_lines = Path(args[preset + 1]).read_text().splitlines()
         config_args = args[preset + 2:]
         config = " ".join(config_args)
         zoom = target
     else:
         target = "IRPerfGrid"
+        preset_lines = None
         zoom = args[args.index("--zoom") + 1]
         config = " ".join(args[args.index("--base-subdivisions") + 2:])
     n = 1 + sum(p["side"] == side and p["config"] == config and p["zoom"] == zoom for p in prior)
@@ -45,7 +47,8 @@ FLEET_RUN_STUB = textwrap.dedent('''\
     with log.open("a") as out:
         render = {k: os.environ[k] for k in names if k in os.environ}
         out.write(json.dumps({"side": side, "config": config, "zoom": zoom, "n": n,
-                              "target": target, "argv": args, "render": render}) + "\\n")
+                              "target": target, "argv": args, "render": render,
+                              "preset": preset_lines}) + "\\n")
     clock, step = os.environ.get("IR_STAGE_CAPTURE_CLOCK_FILE"), os.environ.get("STUB_CLOCK_STEP")
     if clock and step:
         Path(clock).write_text(repr(float(Path(clock).read_text()) + float(step)))
@@ -318,6 +321,72 @@ class StageCaptureTest(unittest.TestCase):
         config = data["reading"]["configs"]["particles"]
         self.assertEqual(config["verdicts"]["updateGpuParticles"]["verdict"], "not moved")
         self.assertEqual(len(config["cells"]), 1)
+
+    def test_targeted_demo_composes_the_callers_relative_preset(self):
+        sources = {}
+        for side, tree in self.trees.items():
+            demo_dir = tree / "build" / "creations" / "demos" / "gpu_particles"
+            demo_dir.mkdir(parents=True)
+            sources[side] = demo_dir / "caller.lua"
+            sources[side].write_text("config = { caller = true }\n")
+        config = (
+            "--config", "particles", "--target", "IRGpuParticles",
+            "--stage", "updateGpuParticles",
+            "--demo-arg", "--config-preset", "--demo-arg", "caller.lua",
+            "--demo-arg", "--particles", "--demo-arg", "1048576",
+        )
+        self.write_script(stages={
+            "base|--particles 1048576|IRGpuParticles": {"updateGpuParticles": [0.3]},
+            "head|--particles 1048576|IRGpuParticles": {"updateGpuParticles": [0.3]},
+        })
+        result, _ = self.capture(*config, rounds=1)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        for run in self.runs():
+            expected_source = sources[run["side"]].resolve()
+            self.assertEqual(run["preset"], [
+                f"dofile({json.dumps(str(expected_source))})",
+                "config = config or {}",
+                "config.gpu_stage_timing = true",
+                "config.gpu_stage_timing_legacy = false",
+            ])
+            self.assertEqual(run["argv"].count("--config-preset"), 1)
+            self.assertNotIn("caller.lua", run["argv"])
+            self.assertEqual(run["argv"][-2:], ["--particles", "1048576"])
+
+    def test_targeted_demo_accepts_the_equals_preset_form(self):
+        checkout = self.trees["base"]
+        demo_dir = checkout / "build" / "creations" / "demos" / "gpu_particles"
+        demo_dir.mkdir(parents=True)
+        source = demo_dir / "caller.lua"
+        source.write_text("config = { caller = true }\n")
+        run_dir = self.root / "preset-run"
+        run_dir.mkdir()
+        config = stage_capture.Config(
+            name="particles", target="IRGpuParticles",
+            demo_args=["--config-preset=caller.lua", "--particles", "1048576"],
+        )
+        argv, _ = stage_capture.targeted_demo_argv(checkout, config, 10, run_dir)
+        self.assertEqual(argv[-2:], ["--particles", "1048576"])
+        self.assertEqual((run_dir / "gpu-stage-timing.lua").read_text().splitlines()[0],
+                         f"dofile({json.dumps(str(source.resolve()))})")
+
+    def test_targeted_demo_rejects_invalid_caller_presets(self):
+        checkout = self.trees["base"]
+        run_dir = self.root / "invalid-preset-run"
+        run_dir.mkdir()
+        cases = (
+            (["--config-preset"], "needs a value"),
+            (["--config-preset", "missing.lua"], "does not exist"),
+            (["--config-preset", "one.lua", "--config-preset=two.lua"],
+             "more than once"),
+        )
+        for demo_args, message in cases:
+            with self.subTest(demo_args=demo_args):
+                config = stage_capture.Config(
+                    name="particles", target="IRGpuParticles", demo_args=demo_args,
+                )
+                with self.assertRaisesRegex(stage_capture.UsageError, message):
+                    stage_capture.targeted_demo_argv(checkout, config, 10, run_dir)
 
     def test_named_stage_missing_on_one_side_is_incomplete(self):
         values = [0.30, 0.31, 0.29, 0.30]
