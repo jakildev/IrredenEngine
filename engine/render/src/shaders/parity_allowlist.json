@@ -69,33 +69,14 @@
   ],
   "twins": [
     {
-      "stem": "c_canvas_image_to_trixel",
-      "kind": "deferred",
-      "reason": "No perf_grid configuration dispatches this entity-canvas image composite, so its generated Metal source cannot yet receive the required runtime and performance controls.",
-      "follow_up": "#6035"
-    },
-    {
       "stem": "c_peraxis_hover_resolve",
       "kind": "by-design",
       "reason": "GLSL emulates OpenGL D24 conversion in double precision; Metal has no double and compares the float depths it stores."
     },
     {
-      "stem": "c_resolve_world_placed_depth",
-      "kind": "deferred",
-      "reason": "No perf_grid configuration creates detached entity-canvas shadow casters, so this kernel cannot yet receive the required runtime and performance controls.",
-      "follow_up": "#6035"
-    },
-    {
       "stem": "c_trixel_to_trixel",
-      "kind": "deferred",
-      "reason": "No engine creation registers the trixel-to-trixel composite, so this kernel cannot yet receive the required runtime and performance controls.",
-      "follow_up": "#6035"
-    },
-    {
-      "stem": "c_update_gpu_particles",
-      "kind": "deferred",
-      "reason": "No perf_grid configuration registers the GPU-particle update, so this kernel cannot yet receive the required runtime and performance controls.",
-      "follow_up": "#6035"
+      "kind": "by-design",
+      "reason": "No engine creation dispatches the trixel-to-trixel composite, so there is no runtime speed reading for a generated Metal kernel."
     },
     {
       "stem": "c_voxel_visibility_compact_ceiling",

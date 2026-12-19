@@ -198,7 +198,8 @@ const char *const kFileCompVoxelWinnerCount = "shaders/c_voxel_winner_count.glsl
 // face-local per-axis voxel canvases into a screen-space
 // front-most iso-depth scratch SSBO; the blit pass materializes that scratch
 // into the resolve R32I texture BAKE_SUN_SHADOW_MAP reads via its cardinal
-// path. The screen-depth pass remains hand-written on Metal; the blit is generated.
+// path. The screen-depth pass remains hand-written on Metal; the world-placed
+// resolve and blit are generated.
 const char *const kFileCompResolvePerAxisScreenDepth =
     "shaders/c_resolve_per_axis_screen_depth.glsl";
 const char *const kFileCompPerAxisHoverResolve = "shaders/c_peraxis_hover_resolve.glsl";
@@ -209,8 +210,7 @@ const char *const kFileCompResolvePerAxisBlit = "shaders/c_resolve_per_axis_blit
 // The world-placed detached re-voxelize sun-shadow cast is a scatter pass that
 // re-projects an opt-in detached canvas's model-frame distances into
 // the same screen-space scratch layout as the per-axis resolve; reuses
-// kFileCompResolvePerAxisBlit for the scratch→texture blit. Metal mirror in
-// metal/c_resolve_world_placed_depth.metal.
+// kFileCompResolvePerAxisBlit for the scratch→texture blit.
 const char *const kFileCompResolveWorldPlacedDepth = "shaders/c_resolve_world_placed_depth.glsl";
 const char *const kFileCompClearSunShadowMap = "shaders/c_clear_sun_shadow_map.glsl";
 const char *const kFileCompBuildSunHierarchy = "shaders/c_build_sun_hierarchy.glsl";
