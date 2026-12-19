@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for reconcile R12: an approved PR whose head has a failed check of its
-# own is handed to an owner, once per head.
+# Tests for reconcile R12: an approved PR on master whose head has a failed
+# check of its own is handed to an owner, once per head.
 #
 #   first head        one pass swaps fleet:approved for fleet:needs-fix and
 #                     posts one comment naming every failed check and its run;
@@ -17,6 +17,8 @@
 #   not its own       red on master (alert or newest run), never started, a
 #                     replaced run, stale runs tier-0 refreshes, the all-checks
 #                     aggregate: no transition, no handoff comment
+#   stack child       a head based on another PR's branch, or retargeted since
+#                     its checks failed, keeps its approval and gets no write
 #   not yet           a running check or run, a claim, another owner label and
 #                     an unmergeable head write nothing
 #   inherited         an all-inherited red names its tracker once
@@ -66,7 +68,8 @@ import json, os, re, sys
 data = os.environ["STUB_DATA"]
 argv = sys.argv[1:]
 LABEL = "fleet:checks-red"
-EVENTS_JQ = '.[] | select(.label.name == "%s") | {event, created_at, label}' % LABEL
+EVENTS_JQ = ('.[] | select(.event == "base_ref_changed" or .label.name == "%s") '
+             '| {event, created_at, label}' % LABEL)
 SLUG = "repos/jakildev/IrredenEngine"
 
 def load(name, default):
@@ -259,7 +262,8 @@ AGGREGATE_RED="all-checks:@status:FAILURE::2026-11-10T12:07:00Z"
 # Fresh surfaces for PR 5101: <cached-labels> <cached-checks> <cached-head>
 # [not_started]. The reconcile PR list carries the same labels. The state
 # record sits under the repo key $ARM_REPO_KEY (default engine); ARM_CHILD=1
-# adds an open PR stacked on this one.
+# adds an open PR stacked on this one, and ARM_BASE=<branch> bases this one on
+# an open parent PR's branch.
 arm() {
     rm -rf "$FLEET_CLAIMS_DIR" "$FLEET_RESERVATIONS_DIR" "$FLEET_HEARTBEATS_DIR" \
         "$FLEET_STATE_DIR" "$FLEET_ORPHANS_DIR" "$FLEET_ALERTS_DIR" "$STUB_DATA"
@@ -268,18 +272,21 @@ arm() {
         "$FLEET_ALERTS_DIR" "$STUB_DATA"
     date +%s > "$FLEET_STATE_DIR/seen-hashes/master-ci.last-run"
     python3 - "$1" "$2" "$3" "${4:-}" "$STUB_DATA/prs.json" "$FLEET_STATE_DIR/state.json" \
-        "${ARM_REPO_KEY:-engine}" "${ARM_CHILD:-}" <<'PY'
+        "${ARM_REPO_KEY:-engine}" "${ARM_CHILD:-}" "${ARM_BASE:-master}" <<'PY'
 import json, sys, time
-labels, checks, head, not_started, prs_path, state_path, repo_key, child = sys.argv[1:]
+labels, checks, head, not_started, prs_path, state_path, repo_key, child, base = sys.argv[1:]
 labels = [l for l in labels.split(",") if l]
 json.dump([{"number": 5101, "headRefName": "claude/fleet-thing-5100",
             "body": "Closes #5100", "labels": [{"name": l} for l in labels]}],
           open(prs_path, "w"))
 record = {"number": 5101, "labels": sorted(labels), "checks": checks, "headRefOid": head,
-          "headRefName": "claude/fleet-thing-5100", "baseRefName": "master"}
+          "headRefName": "claude/fleet-thing-5100", "baseRefName": base}
 if not_started:
     record["not_started"] = not_started
 records = [record]
+if base != "master":
+    records.append({"number": 5103, "labels": ["fleet:approved"], "checks": "green",
+                    "headRefOid": "d" * 40, "headRefName": base, "baseRefName": "master"})
 if child:
     records.append({"number": 5102, "labels": [], "checks": "green", "headRefOid": "c" * 40,
                     "headRefName": "claude/child", "baseRefName": "claude/fleet-thing-5100"})
@@ -311,7 +318,8 @@ import json, os, sys
 event, at, path = sys.argv[1:]
 data = json.load(open(path)) if os.path.exists(path) else {}
 data.setdefault("5101", []).append({"event": event, "created_at": at,
-                                    "label": {"name": "fleet:checks-red"}})
+                                    "label": {"name": "fleet:checks-red"}
+                                    if event.endswith("labeled") else None})
 json.dump(data, open(path, "w"))
 PY
 }
@@ -381,10 +389,10 @@ R12_HUMAN="[R12 fix ] $SLUG pr#5101: hand off to a human"
 R12_FINISH="[R12 fix ] $SLUG pr#5101: finish the handoff"
 R12_REMOVE="[R12 fix ] $SLUG pr#5101: remove fleet:checks-red"
 
-echo "=== 1. first failed head: back to the author, naming every failed run ==="
-INCIDENT="fleet:approved,fleet:authored-on-macos,fleet:author-codex"
-arm "$INCIDENT" red "$H1"
-live "$INCIDENT" "$H1" "$GREEN_SET,$RED_PERF,fleet-tests:Fleet Tests:COMPLETED:FAILURE:2026-11-10T12:21:00Z:703,$AGGREGATE_RED"
+echo "=== 1. first failed head on master: back to the author, naming every failed run ==="
+ON_MASTER="fleet:approved,fleet:authored-on-macos,fleet:author-codex"
+arm "$ON_MASTER" red "$H1"
+live "$ON_MASTER" "$H1" "$GREEN_SET,$RED_PERF,fleet-tests:Fleet Tests:COMPLETED:FAILURE:2026-11-10T12:21:00Z:703,$AGGREGATE_RED"
 out=$(reconcile)
 assert_contains "$out" "$R12_AUTHOR: head 111111111 failed fleet-tests, perf-gate" "report-only names the PR and the failed checks"
 assert_eq "$(writes)" 0 "report-only writes nothing"
@@ -562,10 +570,6 @@ live "fleet:approved" "$H1" "$RED_BUILD"
 master_run engine-tests.yml success "2026-11-10T13:00:00Z"
 out=$(reconcile --apply)
 assert_contains "$out" "$R12_AUTHOR" "a stale head with an open child is not tier-0's, so it is routed"
-arm "fleet:approved" red "$H1"
-LIVE_BASE="claude/parent" live "fleet:approved" "$H1" "$RED_BUILD"
-out=$(reconcile --apply)
-assert_contains "$out" "$R12_AUTHOR" "a stacked head is routed"
 
 echo "=== 6e. not its own: a later run of the workflow replaced it ==="
 arm "fleet:approved" red "$H1"
@@ -590,6 +594,47 @@ printf 'master CI red: engine-tests.yml\n' > "$FLEET_ALERTS_DIR/scout-master-ci-
 out=$(reconcile --apply)
 assert_contains "$out" "$R12_REMOVE: head 111111111 has no failed check of its own" "a failure master now shares is reported for removal"
 assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
+
+echo "=== 6h. a stack child keeps its approval ==="
+# A recorded case: an approved child of an open parent. Both workflows are green
+# on master, and the failures are in files the child's diff does not touch: its
+# parent's branch lacked fixes master already had. R12 cannot see that from the
+# checks, only that the base is another PR's branch.
+PARENT="claude/5690-detection-index"
+CHILD_RED="$GREEN_SET,perf-gate:Perf Gate:COMPLETED:FAILURE:2026-12-19T14:33:30Z:702,fleet-tests:Fleet Tests:COMPLETED:FAILURE:2026-12-19T14:48:09Z:703,gate:Fleet Tests:COMPLETED:FAILURE:2026-12-19T14:48:19Z:703,$AGGREGATE_RED"
+for labels in "$ON_MASTER" "$ON_MASTER,fleet:checks-red"; do
+    ARM_BASE="$PARENT" arm "$labels" red "$H1"
+    LIVE_BASE="$PARENT" live "$labels" "$H1" "$CHILD_RED"
+    assert_quiet "stack child ($labels)"
+    assert_contains "$LAST_OUT" "stacked on $PARENT" "the pass names the base it waits on"
+    assert_eq "$(labels_now)" "$(tr ',' '\n' <<< "$labels" | sort | xargs)" "the approval and every other label stay"
+done
+echo "--- a child moved off approval by hand is not read as an interrupted handoff"
+ARM_BASE="$PARENT" arm "fleet:needs-fix,fleet:checks-red" red "$H1"
+LIVE_BASE="$PARENT" live "fleet:needs-fix,fleet:checks-red" "$H1" "$CHILD_RED"
+event labeled "2026-12-19T15:00:00Z"
+assert_quiet "stack child on fleet:needs-fix"
+echo "--- stacked between the classifier's read and the write"
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+LIVE_BASE="$PARENT" live "fleet:approved" "$H1" "$RED_BUILD"
+out=$(reconcile --apply)
+assert_contains "$out" "R12 left $SLUG PR#5101 alone" "the apply arm's re-read sees the new base"
+assert_eq "$(writes)" 0 "nothing is written to a PR that became a stack child"
+echo "--- retargeted to master after its checks failed"
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+event base_ref_changed "2026-11-10T12:30:00Z"
+assert_quiet "a retargeted head whose checks ran on the old base"
+assert_contains "$LAST_OUT" "the base it was retargeted from" "the pass says why"
+master_run engine-tests.yml success "2026-11-10T13:00:00Z"
+assert_quiet "the same head once master has a newer run"
+assert_contains "$LAST_OUT" "tier-0 refreshes the branch" "tier-0 takes it, approval intact"
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+event base_ref_changed "2026-11-10T11:00:00Z"
+out=$(reconcile --apply)
+assert_contains "$out" "$R12_AUTHOR" "control: a failure after the retarget is routed"
 
 echo "=== 7. not yet: nothing is written while the head cannot be judged ==="
 for cached in unread red; do

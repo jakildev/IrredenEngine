@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconcile R12: give an approved PR's own red checks an owner.
+"""Reconcile R12: give an approved master-based PR's own red checks an owner.
 
 Branch protection requires five lint contexts, so GitHub's merge button stays
 enabled while any other check on the head is failing, and a check can fail
@@ -22,6 +22,11 @@ of the same workflow replaced, and the `all-checks` commit status, which
 fails whenever any other check does. Required and non-required checks count
 alike. Any open PR whose failures are all in master-red workflows gets one
 comment per head and tracker set instead.
+
+A stack child is never routed. Its red can come from its parent's branch,
+which can lack a fix master already has, and tier-0 replays a child whose
+parent merged only while the child carries `fleet:approved`. The same holds
+for a head retargeted since its checks failed: they ran on the old base.
 
 Nothing is routed while the head cannot be judged or already has an owner
 (`wait_reason`), or while tier-0 will refresh the branch because every failed
@@ -60,6 +65,7 @@ from fleet_gate_reader import (  # noqa: E402
 )
 
 LABEL = "fleet:checks-red"
+DEFAULT_BRANCH = "master"
 APPROVED = "fleet:approved"
 # The label each route's edge adds, which is also how an interrupted handoff
 # tells which edge was applied.
@@ -179,9 +185,17 @@ def checks_running(rollup):
     return any(isinstance(node, dict) and check_run_unfinished(node) for node in rollup or ())
 
 
-def wait_reason(labels, mergeable, running):
+def stack_base(pr):
+    """The branch a stack child sits on, or "" for a PR based on master."""
+    base = pr.get("baseRefName") or DEFAULT_BRANCH
+    return "" if base == DEFAULT_BRANCH else base
+
+
+def wait_reason(labels, mergeable, running, stacked_on=""):
     """Why an approved red head is not judged yet, or "". The scout projects
     this same reading, so the head is looked at again when it changes."""
+    if stacked_on:
+        return f"it is stacked on {stacked_on}, so the failure can come from that branch"
     if any(label.startswith(CLAIM_PREFIXES) for label in labels):
         return "a claim label is held"
     if any(label in OWNED_LABELS or REBASE_SKIP_LABEL_RE.search(label) for label in labels):
@@ -223,9 +237,11 @@ def signature(live, master_red, by_name, issue_by_file=None):
             "open": (live.get("state") or "OPEN") == "OPEN",
             "approved": APPROVED in labels,
             "labeled": LABEL in labels,
+            "stacked_on": stack_base(live),
             "route": ("author" if AUTHOR_LABEL in labels
                       else "human" if HUMAN_LABEL in labels else ""),
-            "wait": wait_reason(labels, live.get("mergeable"), checks_running(rollup)),
+            "wait": wait_reason(labels, live.get("mergeable"), checks_running(rollup),
+                                stack_base(live)),
             "own": [list(f) for f in own_failures(rollup, master_red, by_name)],
             "inherited": inherited if failures and len(inherited) == len(failures) else []}
 
@@ -302,6 +318,12 @@ def gate_reading(reader, live, open_prs, own):
     return "route", verdict["reason"], runs
 
 
+def rebased_at(events):
+    """When the PR last changed base, or ""."""
+    return max((e.get("created_at") or "" for e in events or ()
+                if isinstance(e, dict) and e.get("event") == "base_ref_changed"), default="")
+
+
 def labeled_at(events):
     """When `fleet:checks-red` was last added, or ""."""
     return max((e.get("created_at") or "" for e in events or ()
@@ -356,6 +378,8 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
 def _decide_failed_head(sig, cached_head, events_reader, comments_reader, gates_reader):
     """(op, reason, evidence) for an open head with a failed check of its own
     on a PR that is approved or labeled."""
+    if sig["stacked_on"]:
+        return None, sig["wait"], None
     comments = comments_reader()
     if comments is None:
         return None, "its comments could not be read", None
@@ -371,11 +395,11 @@ def _decide_failed_head(sig, cached_head, events_reader, comments_reader, gates_
         op, route = "finish", sig["route"]
         if not route:
             return "remove", f"{APPROVED} is gone", None
-        events = events_reader()
-        if events is None:
-            return None, "its timeline could not be read", None
-        if labeled_at(events) < min(failure[2] for failure in sig["own"]):
-            return "remove", "the label was added for an earlier head", None
+    events = events_reader()
+    if events is None:
+        return None, "its timeline could not be read", None
+    if op == "finish" and labeled_at(events) < min(failure[2] for failure in sig["own"]):
+        return "remove", "the label was added for an earlier head", None
     if sig["head"] != cached_head:
         return None, "the live head differs from the cached read", None
     try:
@@ -384,6 +408,8 @@ def _decide_failed_head(sig, cached_head, events_reader, comments_reader, gates_
         return None, f"its workflow runs could not be read ({exc})", None
     if state != "route":
         return None, why, None
+    if rebased_at(events) >= max(failure[2] for failure in sig["own"]):
+        return None, "its failed checks ran on the base it was retargeted from", None
     evidence = {"route": route, "head": sig["head"], "runs": runs,
                 "prior": routed[-1] if route == "human" and routed else None}
     return op, "head %s failed %s" % (
@@ -411,11 +437,12 @@ def live_read(repo, number):
 
 
 def read_events(repo, number):
-    """Every `fleet:checks-red` label event on the PR, or None."""
+    """The PR's base changes and `fleet:checks-red` label events, or None."""
     try:
         proc = fleet_github.run(
             ["api", f"repos/{repo}/issues/{number}/events", "--paginate",
-             "--jq", '.[] | select(.label.name == "%s") | {event, created_at, label}' % LABEL],
+             "--jq", '.[] | select(.event == "base_ref_changed" or .label.name == "%s") '
+             "| {event, created_at, label}" % LABEL],
             capture_output=True, text=True, timeout=GH_TIMEOUT)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None

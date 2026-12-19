@@ -312,7 +312,7 @@
       "name": "fleet:checks-red",
       "scope": "pr",
       "color": "e99695",
-      "description": "Evidence, not an owner: fleet-claim reconcile R12 took fleet:approved off this PR because its head has a completed, failed check of its own (not red on master, not a job GitHub never started, not stale runs tier-0 refreshes). The owner is the label the same edge adds: fleet:needs-fix on the first such head, fleet:needs-human on a later one; R12's comment names the failed runs. R12 removes it when the head moves or has no such failure. No lane filter, trigger hash, merger skip set or auto-merge blocking set reads it"
+      "description": "Evidence, not an owner: fleet-claim reconcile R12 took fleet:approved off this PR, based on master, because its head has a completed, failed check of its own (not red on master, not a job GitHub never started, not stale runs tier-0 refreshes). The owner is the label the same edge adds: fleet:needs-fix on the first such head, fleet:needs-human on a later one; R12's comment names the failed runs. A stack child keeps fleet:approved and waits on its parent PR. R12 removes it when the head moves or has no such failure. No lane filter, trigger hash, merger skip set or auto-merge blocking set reads it"
     },
     {
       "name": "fleet:human-deferred",
@@ -478,7 +478,7 @@
         "fleet:checks-red",
         "fleet:needs-fix"
       ],
-      "note": "Reconcile R12: the first approved head of a PR with a failed check of its own goes to the author lane. No reviewer produced this finding, so it is not verdict-needs-fix; it clears the same stale verdict state and host pins. One comment naming the failed runs follows, and its marker keeps R12 from routing the same head twice."
+      "note": "Reconcile R12: the first approved head of a PR based on master with a failed check of its own goes to the author lane. Never applied to a stack child: the orphaned-base repair needs its fleet:approved. No reviewer produced this finding, so it is not verdict-needs-fix; it clears the same stale verdict state and host pins. One comment naming the failed runs follows, and its marker keeps R12 from routing the same head twice."
     },
     {
       "name": "checks-red-needs-human",
@@ -499,7 +499,7 @@
         "fleet:checks-red",
         "fleet:needs-human"
       ],
-      "note": "Reconcile R12: a later, distinct approved head of the same PR failed a check of its own, so a human decides instead of a second author round. Replacing fleet:needs-human with fleet:needs-fix returns it to the author; removing fleet:needs-human returns it to review."
+      "note": "Reconcile R12: a later, distinct approved head of the same PR, still based on master, failed a check of its own, so a human decides instead of a second author round. Replacing fleet:needs-human with fleet:needs-fix returns it to the author; removing fleet:needs-human returns it to review."
     },
     {
       "name": "verdict-needs-opus-recheck",

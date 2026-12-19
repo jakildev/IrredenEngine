@@ -609,6 +609,8 @@ class ApprovedRedEdge(unittest.TestCase):
                  _open_pr(7, ["fleet:approved"], "red", checks_running=True)),
                 ("a claim held",
                  _open_pr(7, ["fleet:approved", "fleet:amending-mac-pool-1"], "red")),
+                ("stacked on an open parent",
+                 _open_pr(7, ["fleet:approved"], "red", baseRefName="claude/parent")),
                 ("mergeability unknown",
                  _open_pr(7, ["fleet:approved"], "red", mergeable="UNKNOWN"))):
             with self.subTest(label=label):

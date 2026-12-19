@@ -31,6 +31,8 @@
 #     admitted by the author lane, a parked one is a decision, and a routed
 #     head approved again while still red is a decision, not a hold; with no
 #     marker for the head it stays held, and an unreadable ledger is a hold
+#   - a red stack child stays held even with a marker, and its first hold names
+#     the parent PR it waits on, or says that its base has no open PR
 #   - headline decision count = merge queue + decisions
 #   - unreachable repo is skipped with a warning, not fatal
 #   - both repos reachable at once: each repo's manifest-indexed artifacts
@@ -800,7 +802,8 @@ assert_contains "$out" \
 # Every head failed a gate that is green on master and not stale. 4301 is the
 # author's (first red head), 4302 a human's (a later one). 4303 to 4305 are
 # approved: 4303's head is in the ledger, 4304 has an entry for an earlier head
-# only, and 4305 has none.
+# only, and 4305 has none. 4306 is an approved child of 4305 whose head is in the
+# ledger, and 4307 a child of a branch with no open PR.
 
 python3 - "$TMP/api-default.json" "$TMP/api-routed.json" "$TMP/engine-prs-routed.json" << 'PYEOF'
 import json
@@ -811,7 +814,9 @@ with open(sys.argv[1], encoding="utf-8") as f:
 labels = {4301: ["fleet:needs-fix", "fleet:checks-red"],
           4302: ["fleet:needs-human", "fleet:checks-red"],
           4303: ["fleet:approved", "fleet:checks-red"],
-          4304: ["fleet:approved"], 4305: ["fleet:approved"]}
+          4304: ["fleet:approved"], 4305: ["fleet:approved"],
+          4306: ["fleet:approved", "fleet:checks-red"], 4307: ["fleet:approved"]}
+bases = {4306: "feature-4305", 4307: "feature-gone"}
 heads = {number: f"{number}" * 10 for number in labels}
 gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
 for number, head in heads.items():
@@ -826,7 +831,7 @@ with open(sys.argv[2], "w", encoding="utf-8") as f:
 with open(sys.argv[3], "w", encoding="utf-8") as f:
     json.dump([{"number": number, "title": f"engine: red {number}", "url": "u",
                 "headRefOid": heads[number], "headRefName": f"feature-{number}",
-                "baseRefName": "master", "mergeable": "MERGEABLE",
+                "baseRefName": bases.get(number, "master"), "mergeable": "MERGEABLE",
                 "mergeStateStatus": "UNSTABLE",
                 "labels": [{"name": name} for name in labels[number]]}
                for number in labels], f)
@@ -839,7 +844,7 @@ from pathlib import Path
 
 import fleet_checks_red
 
-for number, head in ((4303, "4303" * 10), (4304, "a" * 40)):
+for number, head in ((4303, "4303" * 10), (4304, "a" * 40), (4306, "4306" * 10)):
     body = fleet_checks_red.evidence_body(
         {"route": "author", "head": head, "runs": [["comment-refs", "u"]]})
     (Path(sys.argv[1]) / f"repos_jakildev_IrredenEngine_issues_{number}_comments_per_page_100"
@@ -877,6 +882,13 @@ for number in 4304 4305; do
     assert_contains "$held_section" "engine PR #$number" "unrouted red head $number stays held"
     assert_absent "$decision_section" "#$number" "unrouted red head $number is no decision"
 done
+first_hold() { grep -A1 "engine PR #$1 " <<< "$held_section" | tail -1; }
+assert_contains "$(first_hold 4306)" "hold: waits on parent PR #4305 (feature-4305)" \
+    "a red stack child's first hold names its parent PR"
+assert_absent "$decision_section" "#4306" "a stack child in the ledger is no decision"
+assert_contains "$(first_hold 4307)" "hold: its base feature-gone has no open PR" \
+    "a red child of a branch with no open PR says so"
+assert_absent "$(first_hold 4305)" "waits on" "a red head on master names no parent"
 status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-routed.json" GH_STUB_API="$TMP/api-routed" \
     GH_STUB_API_FAIL_PATH="repos_jakildev_IrredenEngine_issues_4303_comments_per_page_100" \
     run_decisions --repo=engine)

@@ -71,11 +71,12 @@
 # merge queue instead, uncounted; a run that cannot be read fully stays an
 # ordinary failure.
 #
-# An approved PR whose own checks are red is normally not here at all: reconcile
-# R12 moves it to the author lane, or to a human (`fleet:needs-human`, a
-# decision) on a later head. R12 routes each head once, so a head it already
+# An approved PR on master whose own checks are red is normally not here at all:
+# reconcile R12 moves it to the author lane, or to a human (`fleet:needs-human`,
+# a decision) on a later head. R12 routes each head once, so a head it already
 # routed that is approved again and still red is listed as a decision instead
-# of a hold.
+# of a hold. A red stack child keeps its approval and stays held; its first hold
+# names the parent PR it waits on.
 #
 # Read-only on GitHub: changes no labels. The only state it writes is its own
 # seen markers, so each line of a host-local log renders in exactly one digest:
@@ -430,14 +431,35 @@ def stale_refresh_holds(reader, pr, prs, reading):
     )
 
 
-def routed_red_head(reader, pr, gate):
-    """`(routed, holds)`: whether reconcile R12's ledger already has this
-    approved, still-red head, and the hold an unreadable ledger leaves."""
-    red = any(" failed on head " in hold for hold in gate) or (
+def red_head(pr, gate):
+    """Whether an approved head has a failed check no refresh will clear."""
+    return any(" failed on head " in hold for hold in gate) or (
         fleet_checks_red.LABEL in names(pr) and pr.get("mergeStateStatus") == "UNSTABLE"
         and not any(hold.startswith("stale failed checks:") for hold in gate)
     )
-    if not red or reader.slug != fleet_checks_red.ENGINE_SLUG:
+
+
+def red_stack_child_holds(pr, prs, gate):
+    """What a red stack child waits on: its base branch's PR."""
+    base = fleet_checks_red.stack_base(pr)
+    if not base or not red_head(pr, gate):
+        return []
+    parent = next((row for row in prs if row.get("headRefName") == base), None)
+    if parent is None:
+        return [f"its base {base} has no open PR, and a failed check here can come from "
+                "that branch: tier-0 replays this PR onto master if that branch merged, "
+                "otherwise retarget it"]
+    return [f"waits on parent PR #{parent['number']} ({base}): a failed check here can "
+            "come from that branch, and this PR is replayed onto master once the parent "
+            "merges"]
+
+
+def routed_red_head(reader, pr, gate):
+    """`(routed, holds)`: whether reconcile R12's ledger already has this
+    approved, still-red head, and the hold an unreadable ledger leaves. A
+    stack child is never routed, so its ledger is not read."""
+    if (not red_head(pr, gate) or fleet_checks_red.stack_base(pr)
+            or reader.slug != fleet_checks_red.ENGINE_SLUG):
         return False, []
     try:
         comments = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/comments")
@@ -543,6 +565,7 @@ for repo, prs, issues, reader in repos:
             ]
             wip_mismatch = bool(WIP_TITLE_RE.search(pr["title"])) and "fleet:wip" not in labels
             gate = rereview_hold_reasons(reader, pr) + gate
+            gate = red_stack_child_holds(pr, prs, gate) + gate
             routed, unread = routed_red_head(reader, pr, gate)
             if routed:
                 tags.append(

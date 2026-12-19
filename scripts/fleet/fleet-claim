@@ -4401,9 +4401,9 @@ cmd_check_stale() {
 # is parked in the design lane, so the opus+-only resume tier has a
 # permitted class to dispatch; R10 removes this host's fleet:amending-* label
 # whose owner is provably gone or unvouched past the TTL; R11 flags a queued
-# task whose same-repo Blocked-by ref 404s; R12 takes fleet:approved off a PR
-# whose head failed a check of its own, to the author lane the first time and
-# to a human on a later head; R13 closes a queued issue a merged PR delivered
+# task whose same-repo Blocked-by ref 404s; R12 takes fleet:approved off a
+# master-based PR whose head failed a check of its own, to the author lane the
+# first time and to a human on a later head; R13 closes a queued issue a merged PR delivered
 # and a worker declined as delivered by that PR; R14 removes a PR's host pin when a
 # feedback tier was applied after it, so any host can take the review; R15
 # marks a fleet PR ready when it is a GitHub draft without a WIP label, and
@@ -7581,7 +7581,8 @@ commands:
                                   R11   (flag-only) task whose same-repo
                                         Blocked-by ref 404s in state.json
                                         (`blocked_by_unresolvable`);
-                                  R12   approved PR whose head has a failed
+                                  R12   approved PR on master (never a
+                                        stack child) whose head has a failed
                                         check of its own (not red on master,
                                         not a job GitHub never started, not
                                         stale runs tier-0 refreshes) → swap

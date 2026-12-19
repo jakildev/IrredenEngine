@@ -1116,8 +1116,8 @@ _CHECK_READ_SIGNALS = frozenset({"merge-ready", "checks-red", "checks-unread"})
 
 def _check_reading_prs(repo, prs):
     """The PRs whose `checks` some lane acts on: the merger signal's, and
-    every approved engine head reconcile R12 could route, whatever its base
-    or pending smoke."""
+    every approved engine head reconcile R12 could route, pending smoke or
+    not."""
     def read(pr):
         labels = set(pr.get("labels") or ())
         if _merger_action_signal(labels, pr.get("mergeable"),
@@ -1125,7 +1125,8 @@ def _check_reading_prs(repo, prs):
                                  pr.get("checks")) in _CHECK_READ_SIGNALS:
             return True
         return (repo == fleet_checks_red.ENGINE_SLUG and "fleet:approved" in labels
-                and not fleet_checks_red.wait_reason(labels, pr.get("mergeable"), False))
+                and not fleet_checks_red.wait_reason(
+                    labels, pr.get("mergeable"), False, fleet_checks_red.stack_base(pr)))
     return [pr for pr in prs if read(pr)]
 
 
@@ -3987,10 +3988,11 @@ CHECKS_RED_RECHECK_SECONDS = 600
 
 def _checks_red_edge_items(repo, repo_state, master_ci_red, generated_at=None):
     """Reconcile R12's edges: an approved head turning red, the end of it, the
-    end of whatever R12 waits for on it (`waiting`: a running check, a claim,
-    mergeability), and, while any such head exists, a master-CI alert raised
-    or cleared (it moves which of those failures are the PR's own). A head
-    with nothing to wait for also changes once per recheck period.
+    end of whatever R12 waits for on it (`waiting`: a stack parent, a running
+    check, a claim, mergeability), and, while any such head exists, a
+    master-CI alert raised or cleared (it moves which of those failures are
+    the PR's own). A head with nothing to wait for also changes once per
+    recheck period.
 
     Never reads the fleet:checks-red label R12 writes. Its handoff removes
     fleet:approved, so it ends the item: one more pass, which finds the
@@ -4004,7 +4006,8 @@ def _checks_red_edge_items(repo, repo_state, master_ci_red, generated_at=None):
     items = []
     for pr in approved_red:
         waiting = fleet_checks_red.wait_reason(
-            pr.get("labels") or (), pr.get("mergeable"), pr.get("checks_running"))
+            pr.get("labels") or (), pr.get("mergeable"), pr.get("checks_running"),
+            fleet_checks_red.stack_base(pr))
         items.append({"kind": "approved_red", "repo": repo,
                       "pr": pr.get("number"), "head": pr.get("headRefOid", ""),
                       "waiting": waiting, "recheck": 0 if waiting else period})

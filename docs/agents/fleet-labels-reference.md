@@ -244,9 +244,9 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
   never removed by an agent ([`auto-merge-lane.md`](../design/auto-merge-lane.md)).
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
-- `fleet:checks-red` — **reconcile R12** handed an engine PR's own red head to the label beside it:
-  `fleet:needs-fix` (first one) or `fleet:needs-human` (a later one); its comment names the runs. Not
-  for a failure red on master, never started, or stale on an idle mergeable branch (tier-0 refreshes).
+- `fleet:checks-red` — **reconcile R12** handed an approved master-based engine PR's own red head to
+  `fleet:needs-fix` (first) or `fleet:needs-human` (later); its comment names the runs. Not for one red
+  on master, never started, or stale (tier-0). A stack child keeps `fleet:approved` and waits on its parent.
 - `fleet:merger-cooldown` — **merger** touched the PR; skip until the next
   iteration.
 - `fleet:sweep-cooldown` — **`fleet-claim cleanup --gh`** removed the PR's
