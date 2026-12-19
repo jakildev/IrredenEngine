@@ -7,19 +7,19 @@
 # so a mutating git operation (commit, branch checkout, detached PR checkout,
 # stash) run from a main clone contaminates a checkout another agent owns.
 #
-# Invariant: every agent operates inside `<clone>/.claude/worktrees/<name>`,
-# and a main-clone toplevel never contains the `/.claude/worktrees/` path
-# segment — a toplevel without it is a main clone.
+# Fleet worktrees use .claude/worktrees/<name>. Codex Desktop puts the
+# repository below the name, so the final basename cannot identify the
+# session. Require Git's linked-worktree metadata for that layout.
 #
 # Read-only `git -C <main-clone> …` calls (fetch, ls-tree, show) are not
 # guarded; only mutation points wire this in.
 #
 # Usage
 # -----
-#   fleet-assert-worktree [expected-worktree-basename]
+#   fleet-assert-worktree [expected-worktree-name]
 #
 # With no argument it asserts only "cwd is some fleet worktree". Pass the
-# agent's worktree basename (e.g. worker-2) to additionally assert
+# agent's worktree name (e.g. worker-2) to additionally assert
 # the cwd worktree IS that one — callers that know their own identity
 # (role docs) get the stronger cross-agent guard for free.
 #
@@ -71,7 +71,16 @@ if [[ -n "${FLEET_ALLOW_MAIN_CLONE:-}" ]]; then
     exit 0
 fi
 
-if [[ "$toplevel" != */.claude/worktrees/* ]]; then
+actual=$(basename "$toplevel")
+if [[ "$toplevel" =~ /\.codex/worktrees/([^/]+)/[^/]+$ ]]; then
+    actual=${BASH_REMATCH[1]}
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    gitdir=$(git rev-parse --absolute-git-dir)
+    if [[ "$gitdir" != "$common"/worktrees/* || ! -f "$gitdir/gitdir" ]]; then
+        echo "fleet-assert-worktree: NOT a linked Codex worktree: $toplevel" >&2
+        exit 1
+    fi
+elif [[ "$toplevel" != */.claude/worktrees/* ]]; then
     cat >&2 <<EOF
 fleet-assert-worktree: REFUSING to proceed — cwd is NOT a fleet worktree.
 
@@ -84,12 +93,12 @@ collisions and stranded / clobbered work.
 
 Fix: cd into your assigned worktree, e.g.
   cd <clone>/.claude/worktrees/<your-agent-name>
+  cd ~/.codex/worktrees/<name>/<repo>
 then re-run. (Human-only override: FLEET_ALLOW_MAIN_CLONE=1.)
 EOF
     exit 1
 fi
 
-actual=$(basename "$toplevel")
 if [[ -n "$expected" && "$actual" != "$expected" ]]; then
     cat >&2 <<EOF
 fleet-assert-worktree: WRONG worktree — expected '$expected' but cwd is '$actual'.
