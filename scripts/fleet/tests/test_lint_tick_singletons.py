@@ -160,6 +160,20 @@ class Fires(Fixture):
         self.assertEqual(rc, 1, out)
         self.assertIn("System<FX_WIDGET>::endTick calls IRPrefab::Layout::getLayout", out)
 
+    def test_find_singleton_wrapper_is_a_direct_wrapper(self):
+        self.write("engine/prefabs/fixture/fx_queue.hpp", """\
+#pragma once
+namespace IRPrefab::Queue {
+inline C_Queue *queueOrNull() {
+    return IREntity::findSingleton<IRComponents::C_Queue>();
+}
+} // namespace IRPrefab::Queue
+""")
+        self.write(SYSTEM, system_src(tick="        IRPrefab::Queue::queueOrNull();"))
+        rc, out, _ = self.run_lint()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("System<FX_WIDGET>::tick calls IRPrefab::Queue::queueOrNull", out)
+
     def test_each_call_is_a_site(self):
         self.write(SYSTEM, system_src(
             tick="        getLayout(); getLayout();",

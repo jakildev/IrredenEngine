@@ -154,19 +154,16 @@ inline IRComponents::C_StaticState &state() {
 // per field in a build with logging, so the limit is visible where it bites.
 inline void warnGlobalChangeMissesSettled([[maybe_unused]] IRComponents::FieldBindingId field) {
 #ifndef IR_RELEASE
-    IREntity::EntityManager &entities = IREntity::getEntityManager();
     const IREntity::ComponentId settledTag = settledTagOrNull();
     if (settledTag == IREntity::kNullComponent ||
         IREntity::queryArchetypeNodesSimple(IREntity::Archetype{settledTag}).empty()) {
         return;
     }
-    const IREntity::ComponentId stateType =
-        entities.findComponentType<IRComponents::C_StaticState>();
-    if (stateType == IREntity::kNullComponent ||
-        entities.getSingletonByComponentIdOrNull(stateType) == IREntity::kNullEntity) {
+    auto *staticState = IREntity::findSingleton<IRComponents::C_StaticState>();
+    if (staticState == nullptr) {
         return;
     }
-    std::vector<IRComponents::FieldBindingId> &warned = state().warnedGlobalFields_;
+    std::vector<IRComponents::FieldBindingId> &warned = staticState->warnedGlobalFields_;
     if (std::find(warned.begin(), warned.end(), field) != warned.end()) {
         return;
     }
@@ -346,16 +343,8 @@ inline void applyNotes(IRComponents::C_StaticState &drainState) {
 // Step 2: a global-modifier change the drain has not seen restarts every
 // settling entity at once.
 inline void raiseGlobalFloor(IRComponents::C_StaticState &drainState) {
-    IREntity::EntityManager &entities = IREntity::getEntityManager();
-    const IREntity::ComponentId globalsType =
-        entities.findComponentType<IRComponents::C_GlobalModifiers>();
-    std::uint64_t revision = 0;
-    if (globalsType != IREntity::kNullComponent) {
-        const IREntity::EntityId globals = entities.getSingletonByComponentIdOrNull(globalsType);
-        if (globals != IREntity::kNullEntity) {
-            revision = entities.getComponent<IRComponents::C_GlobalModifiers>(globals).revision_;
-        }
-    }
+    const auto *globals = IREntity::findSingleton<IRComponents::C_GlobalModifiers>();
+    const std::uint64_t revision = globals != nullptr ? globals->revision_ : 0;
     if (revision != drainState.seenGlobalRevision_) {
         drainState.seenGlobalRevision_ = revision;
         IRSystem::raiseSettleFloor();

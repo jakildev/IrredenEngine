@@ -509,6 +509,43 @@ TEST_F(IREntityTest, SingletonOrNullReturnsValidAfterCreate) {
     EXPECT_EQ(ptr->counter_, 7);
 }
 
+// Must be named by one test only: the case needs a type nothing has registered.
+struct FindSingletonUnregistered {
+    int value_ = 0;
+};
+
+TEST_F(IREntityTest, FindSingletonLeavesAnUnregisteredTypeUnregistered) {
+    const auto entitiesBefore = m_entity_manager.getLiveEntityCount();
+
+    EXPECT_EQ(IREntity::findSingleton<FindSingletonUnregistered>(), nullptr);
+    EXPECT_EQ(
+        m_entity_manager.findComponentType<FindSingletonUnregistered>(),
+        IREntity::kNullComponent
+    );
+    EXPECT_EQ(m_entity_manager.getLiveEntityCount(), entitiesBefore);
+
+    // Control: the registering lookup is visible to the assertion above.
+    EXPECT_EQ(IREntity::singletonOrNull<FindSingletonUnregistered>(), nullptr);
+    EXPECT_NE(
+        m_entity_manager.findComponentType<FindSingletonUnregistered>(),
+        IREntity::kNullComponent
+    );
+}
+
+TEST_F(IREntityTest, FindSingletonReturnsTheLiveRowAndKeepsAStaleCacheEntry) {
+    TestSingleton &live = IREntity::singleton<TestSingleton>();
+    EXPECT_EQ(IREntity::findSingleton<TestSingleton>(), &live);
+
+    m_entity_manager.destroyEntity(IREntity::singletonEntity<TestSingleton>());
+    const auto cachedBefore = m_entity_manager.singletonEntityCache().size();
+    EXPECT_EQ(IREntity::findSingleton<TestSingleton>(), nullptr);
+    EXPECT_EQ(m_entity_manager.singletonEntityCache().size(), cachedBefore);
+
+    // Control: the evicting lookup drops the entry the line above kept.
+    EXPECT_EQ(IREntity::singletonEntityOrNull<TestSingleton>(), IREntity::kNullEntity);
+    EXPECT_EQ(m_entity_manager.singletonEntityCache().size(), cachedBefore - 1);
+}
+
 TEST_F(IREntityTest, SingletonLazyRecreateAfterExternalDestroy) {
     auto firstEntity = IREntity::singletonEntity<TestSingleton>();
     IREntity::singleton<TestSingleton>().counter_ = 99;
