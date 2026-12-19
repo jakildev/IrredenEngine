@@ -50,12 +50,14 @@ accepts or how fast a kernel runs is marked **unverified** where it stands.
    #5323](#linkage-and-why-slice-1-waits-on-5323)).
 
 6. **A kernel migrates only if it stays as fast.** Each batch names the
-   `perf_grid` configurations (demo args and render variables) that dispatch
-   its kernels. At the owner's cue before merge, the architect session runs
-   the interleaved stage capture (`scripts/perf/stage_capture.py`) on them
-   and posts its report on the PR. A kernel whose stage reads moved slower
-   stays hand-written, with item 7's `by-design` entry. This gates each
-   migration; the spike's reading does not stand in for it.
+   configurations (target, demo args, render variables and GPU stage row) that
+   dispatch its kernels. `IRPerfGrid` remains the default target. A kernel no
+   `IRPerfGrid` run dispatches is read in the creation that dispatches it; one
+   no creation dispatches stays hand-written with item 7's `by-design` entry.
+   At the owner's cue before merge, the architect session runs the interleaved
+   stage capture (`scripts/perf/stage_capture.py`) and posts its report on the
+   PR. A kernel whose stage reads moved slower stays hand-written. This gates
+   each migration; the spike's reading does not stand in for it.
 7. **Any kernel may opt out.** A kernel stays hand-written on Metal wherever
    a backend-specific implementation is wanted. The cost is a `by-design`
    entry with a one-line reason in the `twins` array of

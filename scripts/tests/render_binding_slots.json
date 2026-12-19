@@ -1177,12 +1177,6 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_canvas_image_to_trixel.metal",
-    "name": "commands",
-    "constant": "kBufferIndex_GlyphDrawCommands"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_clear_sun_shadow_map.metal",
     "name": "sunDepthBuf",
     "constant": "kBufferIndex_SunShadowDepthMap"
@@ -1567,30 +1561,6 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_world_placed_depth.metal",
-    "name": "casterFrame",
-    "constant": "kBufferIndex_RevoxelizeDetachedParams"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_world_placed_depth.metal",
-    "name": "fogObservers",
-    "constant": "kBufferIndex_FogObservers"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_world_placed_depth.metal",
-    "name": "frameData",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_world_placed_depth.metal",
-    "name": "resolveScratch",
-    "constant": "kBufferIndex_PerAxisResolveScratch"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
     "name": "activeMask",
     "constant": "kBufferIndex_VoxelActiveMask"
@@ -1756,18 +1726,6 @@
     "path": "engine/render/src/shaders/metal/c_trixel_to_trixel.metal",
     "name": "frameData",
     "constant": "kBufferIndex_FrameDataTrixelToTrixel"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_update_gpu_particles.metal",
-    "name": "frameData",
-    "constant": "kBufferIndex_FrameDataGpuParticles"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_update_gpu_particles.metal",
-    "name": "particles",
-    "constant": "kBufferIndex_GpuParticleData"
   },
   {
     "backend": "metal",

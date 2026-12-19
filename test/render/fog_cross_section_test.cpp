@@ -1232,7 +1232,6 @@ TEST(FogCrossSectionShaderParity, CeilingSelectionBindingsAndCapSitesArePresentO
              {"c_bake_voxel_sun_faces",
               "c_bake_box_sun_shadow",
               "c_bake_sun_shadow_map_body",
-              "c_resolve_world_placed_depth",
               "c_shapes_to_trixel_body"}) {
             const auto caster = read(stem);
             EXPECT_NE(caster.find("fogShadowCell("), std::string::npos) << stem;
@@ -1240,6 +1239,11 @@ TEST(FogCrossSectionShaderParity, CeilingSelectionBindingsAndCapSitesArePresentO
                 caster.find(extension == std::string(".glsl") ? "binding = 4" : "texture(4)"),
                 std::string::npos
             ) << stem;
+        }
+        if (extension == std::string(".glsl")) {
+            const auto generatedCaster = read("c_resolve_world_placed_depth");
+            EXPECT_NE(generatedCaster.find("fogShadowCell("), std::string::npos);
+            EXPECT_NE(generatedCaster.find("binding = 4"), std::string::npos);
         }
         const auto iso = read("ir_iso_common");
         for (const char *helper :
@@ -1304,7 +1308,6 @@ TEST(FogCrossSectionShaderParity, CeilingShadowCasterPolicyAndBakeRoutesStayBack
          {"c_bake_voxel_sun_faces",
           "c_bake_box_sun_shadow",
           "c_bake_sun_shadow_map_body",
-          "c_resolve_world_placed_depth",
           "c_shapes_to_trixel_body"}) {
         SCOPED_TRACE(stem);
         const std::string glslRoute =
@@ -1315,6 +1318,10 @@ TEST(FogCrossSectionShaderParity, CeilingShadowCasterPolicyAndBakeRoutesStayBack
         EXPECT_NE(glslRoute.find("fogFieldCastsSunShadow("), std::string::npos);
         EXPECT_NE(metalRoute.find("fogFieldCastsSunShadow("), std::string::npos);
     }
+    const std::string generatedRoute = IRTest::readShaderFile(
+        std::string(IR_TEST_RENDER_SHADER_DIR) + "/c_resolve_world_placed_depth.glsl"
+    );
+    EXPECT_NE(generatedRoute.find("fogFieldCastsSunShadow("), std::string::npos);
 }
 
 // Test E, part 7: the BODY branch of the fog pass — the pixel takes the

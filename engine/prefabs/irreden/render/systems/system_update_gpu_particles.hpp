@@ -9,6 +9,7 @@
 
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/components/component_gpu_particle_pool.hpp>
+#include <irreden/render/gpu_stage_timing_observer.hpp>
 
 #include <memory>
 #include <vector>
@@ -98,6 +99,7 @@ template <> struct System<UPDATE_GPU_PARTICLES> {
             });
 
         setSystemParams(systemId, std::move(paramsOwner));
+        IRRender::tagGpuStage(systemId, "updateGpuParticles");
         return systemId;
     }
 };
