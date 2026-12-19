@@ -4,6 +4,12 @@ Stage, commit, push a feature branch, and open a PR against the repo's
 default branch. Never commit to the default branch. Invoke only when the
 user asks.
 
+For interactive Codex Desktop work on Windows, a request to implement and
+finish a change includes committing the scoped edits, pushing the feature
+branch and opening a ready-for-review PR unless the user limits publication.
+Run `fleet-assert-worktree <name>` in the assigned linked checkout. Keep the
+normal checks and hooks enabled. Never set the main-clone override.
+
 Each repo's `.claude/skills/commit-and-push/SKILL.md` is a thin wrapper that
 points here and answers the delta keys below
 ([`docs/design/skill-sharing.md`](../../design/skill-sharing.md)). A step
@@ -160,6 +166,14 @@ empty body and nothing reports it), as is `$(cat <<'EOF' …)` (the
 shell-substitution gate) and `printf … > file` (the Bash tool blocks `>`).
 If the **screenshot skill** ran, fold its snippet in as printed, straight
 after the summary — its URLs are already pinned to the media-branch commit.
+
+For interactive Codex Desktop publication on Windows, add
+`--label fleet:needs-macos-smoke` to creation, including
+for non-render changes. Omit `--draft` for fleet PRs. When updating
+an existing PR, check the current head and reuse its verified macOS evidence
+if still valid. Otherwise add the smoke request with `gh pr edit`. After
+stamping, read back the head, draft state and labels. A smoke request records
+pending work and does not certify a pass.
 
 Single-task common case:
 

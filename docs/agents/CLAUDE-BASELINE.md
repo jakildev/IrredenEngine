@@ -264,8 +264,9 @@ restrictions.
   `<engine-clone>/.claude/worktrees/<your-basename>/`.
 - **Mutating git flows assert their worktree first.** `commit-and-push`,
   `start-next-task`, and `fleet-pr-checkout-detached` run
-  `fleet-assert-worktree` (exit 1 outside a `.claude/worktrees/*` tree);
-  `cd` into your worktree and retry. Only a human in a deliberate
+  `fleet-assert-worktree`. Use `.claude/worktrees/<name>` or a Git-linked
+  `.codex/worktrees/<name>/<repo>` checkout. Pass the session name as
+  the expected identity in either layout. Only a human in a deliberate
   main-clone session sets `FLEET_ALLOW_MAIN_CLONE=1`.
 - **`refs/stash` is shared across all worktrees — never use positional
   stash refs.** A bare `git stash pop` / `drop` / `stash@{N}` races a
