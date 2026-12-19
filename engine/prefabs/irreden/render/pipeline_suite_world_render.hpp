@@ -23,6 +23,11 @@
 
 namespace IRPrefab::Pipeline {
 
+/// Controls the active-canvas setup performed after the world stages are created.
+struct WorldRenderOptions {
+    bool attachLighting_ = true;
+};
+
 namespace detail {
 
 constexpr bool
@@ -48,14 +53,19 @@ static_assert(
 /// `VOXEL_TO_TRIXEL_STAGE_1`, `COMPUTE_VOXEL_AO`, `BAKE_SUN_SHADOW_MAP`,
 /// `COMPUTE_SUN_SHADOW`, `COMPUTE_LIGHT_VOLUME`, `LIGHTING_TO_TRIXEL`) and each
 /// optional stage in @p with, in table order, and returns them in that order.
-/// Then attaches the lit-canvas components to the active canvas
-/// (`Lighting::attachToCanvas`), so call it after `IREngine::init`. A creation
-/// that lists any of these stages itself cannot also call this:
+/// With the default options, attaches the lit-canvas components to the active
+/// canvas (`Lighting::attachToCanvas`), so call it after `IREngine::init`. Set
+/// `attachLighting_` false when the stages must remain registered while the
+/// active canvas intentionally uses the unlit route. A creation that lists any
+/// of these stages itself cannot also call this:
 /// `createSystem<N>` asserts on a second registration.
-inline std::list<IRSystem::SystemId> worldRender(std::vector<Stage> with = {}) {
+inline std::list<IRSystem::SystemId>
+worldRender(std::vector<Stage> with = {}, WorldRenderOptions options = {}) {
     std::list<IRSystem::SystemId> ids =
         detail::createSuite<kWorldRender>({.with_ = std::move(with), .omit_ = {}});
-    Lighting::attachToCanvas(IRRender::getActiveCanvasEntity());
+    if (options.attachLighting_) {
+        Lighting::attachToCanvas(IRRender::getActiveCanvasEntity());
+    }
     return ids;
 }
 

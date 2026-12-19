@@ -13,6 +13,9 @@
 #include <irreden/render/cull_viewport_state.hpp>
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/per_axis_surface_lighting.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/shape_sample_probe.hpp>
 #include <irreden/math/sdf.hpp>
 
@@ -5606,15 +5609,10 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
     }
     if (pivotVerifyIsDefaultBlock()) {
         // Ahead of the shot cycler, so each frame is read before a new
-        // shot's pose lands. C_VoxelSetNew is the archetype filter only
-        // because the system needs SOME filter; beginTick runs regardless.
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_VoxelSetNew>(
-                "ShapeDebugPivotFocusTrack",
-                [](const C_VoxelSetNew &) {},
-                []() { trackPivotFocusFrame(); }
-            )
-        );
+        // shot's pose lands.
+        renderPipeline.push_back(IRSystem::createFrameSystem("ShapeDebugPivotFocusTrack", []() {
+            trackPivotFocusFrame();
+        }));
     }
     if (useGuiTestCycler) {
         IRVideo::GuiTestConfig guiCfg{};
@@ -5631,15 +5629,37 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
 
 } // namespace
 
+namespace {
+
+IRSystem::SystemId createResolveAfterDistanceHiZ() {
+    IRSystem::createSystem<IRSystem::COMPUTE_DISTANCE_HIZ>();
+    return IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>();
+}
+
+bool activeCanvasUsesLighting() {
+    switch (g_state.scene_) {
+    case Scene::ROTATION_PICK:
+    case Scene::NATIVE_TEXT_SAMPLE:
+    case Scene::NATIVE_TEXT_FALLBACK:
+    case Scene::TEXT_SIZE_SAMPLE:
+    case Scene::VOXEL_TEXT_SAMPLE:
+    case Scene::PIVOT_VERIFY:
+    case Scene::PIVOT_FOCUS_DEMO:
+        return false;
+    case Scene::ZOOM_CALIBRATION:
+    case Scene::ZOOM_SWEEP:
+        return g_state.gatherFilterFixture_;
+    default:
+        return true;
+    }
+}
+
+} // namespace
+
 void initSystems() {
-    std::list<IRSystem::SystemId> updatePipeline{
-        IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-        IRSystem::createSystem<IRSystem::GATE_VOXEL_SETS_BY_LOD>(),
-        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-        IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-        IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-        IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>()
-    };
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
+        {.with_ = {IRPrefab::Pipeline::stage<IRSystem::GATE_VOXEL_SETS_BY_LOD>()}}
+    );
     if (g_state.scene_ == Scene::LOD_ZOOM_PROFILE) {
         // The fixture's DETACHED and DETACHED_REVOXELIZE pairs draw through
         // their own canvases.
@@ -5651,10 +5671,14 @@ void initSystems() {
         // After LOD_UPDATE, so the parts follow this tick's tier, and before
         // PROPAGATE_TRANSFORM, so a part spawned this tick is placed this tick
         // and a part's spin reaches its world transform the tick it turns.
-        const auto propagate = std::next(updatePipeline.begin(), 2);
-        updatePipeline.insert(propagate, IRSystem::createSystem<IRSystem::PREFAB_LOD_PARTS>());
-        updatePipeline.insert(
-            propagate,
+        IRSystem::insertBefore(
+            updatePipeline,
+            IRSystem::PROPAGATE_TRANSFORM,
+            IRSystem::createSystem<IRSystem::PREFAB_LOD_PARTS>()
+        );
+        IRSystem::insertBefore(
+            updatePipeline,
+            IRSystem::PROPAGATE_TRANSFORM,
             IRSystem::createSystem<IRSystem::AUTO_SPIN_LOCAL_TRANSFORM>()
         );
     }
@@ -5670,18 +5694,12 @@ void initSystems() {
     // arriving colours against the departing pose's uploaded state and captures
     // as a blend of the two.
     //
-    // The swap targets one known entity, so it runs in beginTick rather than a
-    // per-entity tick (.claude/rules/cpp-ecs.md, alternative 3). C_VoxelSetNew
-    // is the archetype filter only because the system needs SOME filter; the
-    // per-entity function is deliberately empty.
+    // The swap targets one known entity, so it is a frame system rather than a
+    // per-entity tick (.claude/rules/cpp-ecs.md, alternative 3).
     if (!g_state.loadVxsPath_.empty() && g_state.vxsFrame_ < 0) {
-        updatePipeline.push_front(
-            IRSystem::createSystem<IRComponents::C_VoxelSetNew>(
-                "ShapeDebugVxsPlayback",
-                [](const IRComponents::C_VoxelSetNew &) {},
-                []() { tickVxsPlayback(); }
-            )
-        );
+        updatePipeline.push_front(IRSystem::createFrameSystem("ShapeDebugVxsPlayback", []() {
+            tickVxsPlayback();
+        }));
     }
     if (g_state.gatherFilterFixture_) {
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>());
@@ -5689,9 +5707,8 @@ void initSystems() {
     }
     if (g_state.scene_ == Scene::GUI_TEST) {
         updatePipeline.push_front(
-            IRSystem::createSystem<C_VoxelSetNew>(
+            IRSystem::createFrameSystem(
                 "PresentedPickDestroyFixture",
-                [](const C_VoxelSetNew &) {},
                 &destroyPresentedPickFixtureOnUpdate
             )
         );
@@ -5739,38 +5756,41 @@ void initSystems() {
     // rigs a set, so the default scene stays byte-identical.
     const IRSystem::SystemId updateJointMatricesId =
         IRSystem::createSystem<IRSystem::UPDATE_JOINT_MATRICES>();
-    // Captured for the culling minimap's light + caster domains —
-    // the minimap reads these systems' per-frame gather state back rather
-    // than re-running its own light/caster query. Assigned in-place inside
-    // the initializer list below (NOT hoisted out as their own create()
-    // calls) — a braced-init-list evaluates left-to-right, and
-    // BAKE_SUN_SHADOW_MAP::create() depends on a named resource
-    // RESOLVE_PER_AXIS_SCREEN_DEPTH::create() creates earlier in this same
-    // list; calling create() early breaks that ordering.
-    IRSystem::SystemId bakeSunShadowMapId = IRSystem::kNullSystemId;
-    IRSystem::SystemId computeLightVolumeId = IRSystem::kNullSystemId;
-    IRSystem::SystemId trixelToFramebufferId = IRSystem::kNullSystemId;
-    renderPipeline.insert(
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            updateJointMatricesId,
-            updateVoxelPositionsId,
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            // Hi-Z max-depth mip chain over the (now final) distance texture,
-            // for next frame's voxel occlusion cull. Produces
-            // only — renders unchanged.
-            IRSystem::createSystem<IRSystem::COMPUTE_DISTANCE_HIZ>(),
-            IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
-            (bakeSunShadowMapId = IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>()),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            (computeLightVolumeId = IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>()),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-        }
+        IRPrefab::Pipeline::worldRender(
+            {
+                IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
+                {
+                    IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
+                    &createResolveAfterDistanceHiZ,
+                },
+            },
+            {.attachLighting_ = activeCanvasUsesLighting()}
+        )
     );
+    IRSystem::insertAfter(
+        renderPipeline,
+        IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
+        updateJointMatricesId
+    );
+    IRSystem::insertAfter(renderPipeline, IRSystem::UPDATE_JOINT_MATRICES, updateVoxelPositionsId);
+    // Hi-Z remains a shape_debug-only stage rather than optional suite
+    // membership. Its RESOLVE factory creates it at the original rank, while
+    // this anchor preserves the original pipeline order.
+    IRSystem::insertBefore(
+        renderPipeline,
+        IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
+        IRSystem::findSystem(IRSystem::COMPUTE_DISTANCE_HIZ)
+    );
+
+    // Captured for the culling minimap's light + caster domains. The suite
+    // registered both systems while preserving their create dependencies.
+    const IRSystem::SystemId bakeSunShadowMapId =
+        IRSystem::findSystem(IRSystem::BAKE_SUN_SHADOW_MAP);
+    const IRSystem::SystemId computeLightVolumeId =
+        IRSystem::findSystem(IRSystem::COMPUTE_LIGHT_VOLUME);
     // Registry-driven command help overlay, F1. TEXT_TO_TRIXEL first —
     // shape_debug had no GUI text before, and the overlay needs its GUI-canvas
     // clear plus the shared text GPU resources. Both land before
@@ -5780,11 +5800,10 @@ void initSystems() {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
     if (g_state.scene_ == Scene::NATIVE_TEXT_SAMPLE) {
         auto scratch = std::make_unique<IRRender::RectFillScratch>();
-        const auto system = IRSystem::createSystem<C_GuiCanvas>(
-            "NativeTextSampleCover",
-            [](const C_GuiCanvas &) {},
-            [params = scratch.get()]() { queueNativeTextSampleCover(*params); }
-        );
+        const auto system =
+            IRSystem::createFrameSystem("NativeTextSampleCover", [params = scratch.get()]() {
+                queueNativeTextSampleCover(*params);
+            });
         IRSystem::setSystemParams(system, std::move(scratch));
         renderPipeline.push_back(system);
     }
@@ -5804,156 +5823,146 @@ void initSystems() {
         );
     }
     renderPipeline.splice(renderPipeline.end(), menuRenderSystems);
-    renderPipeline.insert(
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            (trixelToFramebufferId = IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>()),
-            IRSystem::System<IRSystem::DEBUG_CULLING_MINIMAP>::create({
-                .lightVolumeSystemId_ = computeLightVolumeId,
-                .bakeSunShadowSystemId_ = bakeSunShadowMapId,
-            }),
-            // The minimap draws through the IRDebug queue; DEBUG_OVERLAY flushes and clears it.
-            IRSystem::createSystem<IRSystem::DEBUG_OVERLAY>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-        }
+        IRPrefab::Pipeline::present({
+            .with_ = {
+                IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>(),
+                IRPrefab::Pipeline::stage<IRSystem::SPRITE_TO_SCREEN>(),
+            },
+        })
+    );
+    // The minimap draws through the IRDebug queue; DEBUG_OVERLAY flushes and clears it.
+    IRSystem::insertAfter(
+        renderPipeline,
+        IRSystem::TRIXEL_TO_FRAMEBUFFER,
+        IRSystem::System<IRSystem::DEBUG_CULLING_MINIMAP>::create({
+            .lightVolumeSystemId_ = computeLightVolumeId,
+            .bakeSunShadowSystemId_ = bakeSunShadowMapId,
+        })
     );
     if (g_state.scene_ == Scene::NATIVE_TEXT_SAMPLE ||
         g_state.scene_ == Scene::NATIVE_TEXT_FALLBACK || g_state.scene_ == Scene::GUI_TEST) {
         // The framebuffer pass draws the text while the GUI is pixelated; the
         // later framebuffer producers insert between it and the composite.
-        renderPipeline.insert(
-            std::next(
-                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId)
-            ),
+        IRSystem::insertAfter(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
             IRSystem::createSystem<IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER>()
         );
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
     }
     if (g_state.gatherFilterFixture_ || g_state.scene_ == Scene::LOD_ZOOM_PROFILE) {
-        renderPipeline.insert(
-            std::next(
-                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId)
-            ),
+        IRSystem::insertAfter(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
             IRSystem::createSystem<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>()
         );
     }
     if (g_state.scene_ == Scene::CANVAS_IMAGE_SAMPLE) {
         // The draws are queued, then flushed, immediately before the composite.
-        const auto composite =
-            std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId);
-        renderPipeline.insert(
-            composite,
-            {
-                IRSystem::createSystem<IRComponents::C_CanvasDrawLayer>(
-                    "ShapeDebugCanvasImageSample",
-                    [](const IRComponents::C_CanvasDrawLayer &) {},
-                    []() { queueCanvasImageSample(); }
-                ),
-                IRSystem::createSystem<IRSystem::CANVAS_DRAW>(),
-            }
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::createFrameSystem("ShapeDebugCanvasImageSample", []() {
+                queueCanvasImageSample();
+            })
+        );
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::createSystem<IRSystem::CANVAS_DRAW>()
         );
     }
     if (framebufferImageScene()) {
         // The layer's draws flush immediately before the composite; the
         // framebuffer images land on the composite's depth right after it.
-        renderPipeline.insert(
-            std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
-            {
-                IRSystem::createSystem<IRComponents::C_CanvasDrawLayer>(
-                    "ShapeDebugFramebufferImageSample",
-                    [](const IRComponents::C_CanvasDrawLayer &) {},
-                    []() { queueFramebufferImageSample(); }
-                ),
-                IRSystem::createSystem<IRSystem::CANVAS_DRAW>(),
-            }
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::createFrameSystem("ShapeDebugFramebufferImageSample", []() {
+                queueFramebufferImageSample();
+            })
         );
-        renderPipeline.insert(
-            std::next(
-                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId)
-            ),
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::createSystem<IRSystem::CANVAS_DRAW>()
+        );
+        IRSystem::insertAfter(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
             IRSystem::createSystem<IRSystem::IMAGE_TO_FRAMEBUFFER>()
         );
     }
     if (g_state.scene_ == Scene::VIEWPORT_PORTRAIT || g_state.scene_ == Scene::LOD_ZOOM_PROFILE) {
         // The sync feeds the viewport's pool before the voxel raster reads it;
         // the composite lands on top of the world + GUI composite.
-        renderPipeline.insert(
-            std::find(
-                renderPipeline.begin(),
-                renderPipeline.end(),
-                IRSystem::findSystem(IRSystem::VOXEL_TO_TRIXEL_STAGE_1)
-            ),
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::VOXEL_TO_TRIXEL_STAGE_1,
             IRSystem::createSystem<IRSystem::SYNC_VIEWPORT_SUBJECTS>()
         );
-        renderPipeline.insert(
-            std::next(
-                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId)
-            ),
+        IRSystem::insertAfter(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
             IRSystem::createSystem<IRSystem::VIEWPORT_TO_FRAMEBUFFER>()
         );
     }
     if (g_state.recorderFrameProbe_) {
-        renderPipeline.insert(
-            std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
-            {
-                IRSystem::createSystem<IRComponents::C_CanvasDrawLayer>(
-                    "ShapeDebugRecorderFrameProbe",
-                    [](const IRComponents::C_CanvasDrawLayer &) {},
-                    []() { g_state.recorderFrame_.queueFrame(); }
-                ),
-                IRSystem::createSystem<IRSystem::CANVAS_DRAW>(),
-            }
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::createFrameSystem("ShapeDebugRecorderFrameProbe", []() {
+                g_state.recorderFrame_.queueFrame();
+            })
+        );
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::createSystem<IRSystem::CANVAS_DRAW>()
         );
     }
     if (g_state.glitchMode_ != IRShapeDebug::GlitchFixture::Mode::NONE ||
         g_state.recorderFrameProbe_) {
-        renderPipeline.insert(
-            std::find(
-                renderPipeline.begin(),
-                renderPipeline.end(),
-                IRSystem::findSystem(IRSystem::FRAMEBUFFER_TO_SCREEN)
-            ),
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::FRAMEBUFFER_TO_SCREEN,
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_GLITCH>()
         );
     }
     if (g_state.glitchSubject_.mode_ != IRShapeDebug::GlitchSubjectFixture::Mode::NONE) {
         // Immediately before the composite: shape_debug registers no fog, so
         // lighting is the last main-canvas colour producer.
-        const auto trixelGlitch = renderPipeline.insert(
-            std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
             IRSystem::createSystem<IRSystem::TRIXEL_GLITCH>()
         );
         // Capture runs only: the probes read the canvas back, which a profiled
         // run must not pay for.
         if (g_state.glitchSubject_.captures() && g_state.autoWarmupFrames_ > 0) {
-            renderPipeline.insert(
-                trixelGlitch,
-                IRSystem::createSystem<IRComponents::C_GlitchSubject>(
-                    "ShapeDebugGlitchSubjectPreProbe",
-                    [](const IRComponents::C_GlitchSubject &) {},
-                    []() { g_state.glitchSubject_.preGlitchFrame(); }
-                )
+            IRSystem::insertBefore(
+                renderPipeline,
+                IRSystem::TRIXEL_GLITCH,
+                IRSystem::createFrameSystem("ShapeDebugGlitchSubjectPreProbe", []() {
+                    g_state.glitchSubject_.preGlitchFrame();
+                })
             );
-            renderPipeline.insert(
-                std::next(trixelGlitch),
-                IRSystem::createSystem<IRComponents::C_GlitchSubject>(
-                    "ShapeDebugGlitchSubjectPostProbe",
-                    [](const IRComponents::C_GlitchSubject &) {},
-                    []() { g_state.glitchSubject_.postGlitchFrame(); }
-                )
+            IRSystem::insertAfter(
+                renderPipeline,
+                IRSystem::TRIXEL_GLITCH,
+                IRSystem::createFrameSystem("ShapeDebugGlitchSubjectPostProbe", []() {
+                    g_state.glitchSubject_.postGlitchFrame();
+                })
             );
         }
         if (g_state.glitchSubject_.mode_ ==
                 IRShapeDebug::GlitchSubjectFixture::Mode::CHOREOGRAPHY &&
             IRSystem::findSystem(IRSystem::FRAMEBUFFER_GLITCH) == IRSystem::kNullSystemId) {
-            renderPipeline.insert(
-                std::find(
-                    renderPipeline.begin(),
-                    renderPipeline.end(),
-                    IRSystem::findSystem(IRSystem::FRAMEBUFFER_TO_SCREEN)
-                ),
+            IRSystem::insertBefore(
+                renderPipeline,
+                IRSystem::FRAMEBUFFER_TO_SCREEN,
                 IRSystem::createSystem<IRSystem::FRAMEBUFFER_GLITCH>()
             );
         }
@@ -5961,12 +5970,9 @@ void initSystems() {
     if (g_state.postEffectsMode_ != IRShapeDebug::PostEffectsFixture::Mode::NONE) {
         // After the glitch pass when a glitch fixture registered one: the
         // post effects read whatever is presented when they run.
-        renderPipeline.insert(
-            std::find(
-                renderPipeline.begin(),
-                renderPipeline.end(),
-                IRSystem::findSystem(IRSystem::FRAMEBUFFER_TO_SCREEN)
-            ),
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::FRAMEBUFFER_TO_SCREEN,
             IRSystem::createSystem<IRSystem::FRAMEBUFFER_POST_EFFECTS>()
         );
     }
@@ -5976,13 +5982,12 @@ void initSystems() {
         IREngine::args().autoProfileFrames() == 0
     );
 
-    if (IREngine::args().autoProfileFrames() > 0) {
-        IRSystem::SystemId autoProfileId = IRSystem::createSystem<C_VoxelSetNew>(
-            "AutoProfile",
-            [](C_VoxelSetNew &) {},
-            []() {
+    const int autoProfileFrames = IREngine::args().autoProfileFrames();
+    if (autoProfileFrames > 0) {
+        IRSystem::SystemId autoProfileId =
+            IRSystem::createFrameSystem("AutoProfile", [autoProfileFrames]() {
                 ++g_state.autoProfileCount_;
-                if (g_state.autoProfileCount_ >= IREngine::args().autoProfileFrames()) {
+                if (g_state.autoProfileCount_ >= autoProfileFrames) {
                     if (g_state.sdfVoxelMemory_.has_value()) {
                         const auto process = IRProfile::processMemoryStats();
                         const auto gpu = IRRender::device()->gpuMemoryStats();
@@ -6008,8 +6013,7 @@ void initSystems() {
                         false
                     );
                 }
-            }
-        );
+            });
         renderPipeline.push_back(autoProfileId);
     }
 
@@ -6018,11 +6022,7 @@ void initSystems() {
         g_state.rotationPickMode_ == RotationPickMode::CUBE) {
         IRInput::beginSyntheticInput();
         renderPipeline.push_front(
-            IRSystem::createSystem<C_VoxelSetNew>(
-                "RotationPickSweep",
-                [](C_VoxelSetNew &) {},
-                &tickRotationPickSweep
-            )
+            IRSystem::createFrameSystem("RotationPickSweep", &tickRotationPickSweep)
         );
     }
     if (g_state.rotationPickMode_ == RotationPickMode::GUI) {
@@ -6053,8 +6053,9 @@ void initSystems() {
         cfg.numShots_ = static_cast<int>(g_state.rotationPick_.shots_.size());
         cfg.onAssertFrame_ = &onRotationPickGuiFrame;
         cfg.capturePoseWriteFrame_ = g_state.capturePoseWriteFrame_;
-        renderPipeline.insert(
-            std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
             IRVideo::createGuiTestSystem(cfg)
         );
         keepFullOverflowLaneForGuiCycler();
@@ -6086,19 +6087,16 @@ void initSystems() {
             // draw, so a HOVERED_ENTITY_ID read after it sees the reset, never the
             // completed previous frame. Every widget renderer has already run at
             // this point, so the click targets the hook resolves are current.
-            renderPipeline.insert(
-                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
+            IRSystem::insertBefore(
+                renderPipeline,
+                IRSystem::TRIXEL_TO_FRAMEBUFFER,
                 IRVideo::createGuiTestSystem(cfg)
             );
             keepFullOverflowLaneForGuiCycler();
             // At the tail, past every pass that draws to the screen target.
-            renderPipeline.push_back(
-                IRSystem::createSystem<C_VoxelSetNew>(
-                    "GuiTestScreenProbe",
-                    [](C_VoxelSetNew &) {},
-                    []() { readScreenProbe(); }
-                )
-            );
+            renderPipeline.push_back(IRSystem::createFrameSystem("GuiTestScreenProbe", []() {
+                readScreenProbe();
+            }));
             break;
         }
         case Scene::CONTINUOUS_ZOOM_GUI_TEST: {
@@ -6111,8 +6109,9 @@ void initSystems() {
             cfg.capturePoseWriteFrame_ = g_state.capturePoseWriteFrame_;
             // Ahead of the composite for the same reason as --gui-test: the hover
             // readback has to be taken before TRIXEL_TO_FRAMEBUFFER resets it.
-            renderPipeline.insert(
-                std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId),
+            IRSystem::insertBefore(
+                renderPipeline,
+                IRSystem::TRIXEL_TO_FRAMEBUFFER,
                 IRVideo::createGuiTestSystem(cfg)
             );
             keepFullOverflowLaneForGuiCycler();
@@ -6125,23 +6124,15 @@ void initSystems() {
     }
     IRVideo::appendAutoRecordIfRequested(renderPipeline, g_state.autoRecordFrames_);
     if (g_state.lateCameraWriteTest_) {
-        const auto composite =
-            std::find(renderPipeline.begin(), renderPipeline.end(), trixelToFramebufferId);
-        renderPipeline.insert(
-            composite,
-            IRSystem::createSystem<C_VoxelSetNew>(
-                "LateCameraWrite",
-                [](C_VoxelSetNew &) {},
-                &writeLateCamera
-            )
+        IRSystem::insertBefore(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::createFrameSystem("LateCameraWrite", &writeLateCamera)
         );
-        renderPipeline.insert(
-            std::next(composite),
-            IRSystem::createSystem<C_VoxelSetNew>(
-                "LateCameraWriteProbe",
-                [](C_VoxelSetNew &) {},
-                &probeLateCamera
-            )
+        IRSystem::insertAfter(
+            renderPipeline,
+            IRSystem::TRIXEL_TO_FRAMEBUFFER,
+            IRSystem::createFrameSystem("LateCameraWriteProbe", &probeLateCamera)
         );
     }
 
@@ -6767,23 +6758,11 @@ bool spinShapeTypeFromName(const std::string &name, IRRender::ShapeType &out) {
     return false;
 }
 
-// Canvas lighting setup shared by the full fixture scene and the --spin-shape
-// single-shape scene: the main (voxel-pool) canvas needs the AO / sun-shadow /
-// light-volume textures + C_TrixelCanvasRenderBehavior, or the lighting
-// systems' archetype filter skips it and the shapes render unlit.
+// Lighting settings shared by the full fixture scene and the --spin-shape
+// single-shape scene. worldRender() owns the active canvas attachment.
 void setupCanvasLighting() {
     EntityId mainCanvas = IRRender::getActiveCanvasEntity();
     IR_LOG_INFO("Active canvas entity: {}", mainCanvas);
-
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
-
-    // The voxel-pool canvas prefab doesn't include this component, so the
-    // AO / sun-shadow / light-volume / lighting systems' archetype filter
-    // wouldn't otherwise match the main canvas and they'd silently skip it.
-    IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
 
     // Default sun direction: high and slightly off-axis so every demo
     // shape casts a visible shadow without any further setup.
@@ -7259,9 +7238,8 @@ void initGlitchFixture() {
     GlitchFixture::spawnSentinel();
     IRSystem::insertIntoPipelineBefore(
         IRTime::Events::RENDER,
-        IRSystem::createSystem<IRComponents::C_GlitchState>(
+        IRSystem::createFrameSystem(
             "ShapeDebugGlitchMover",
-            [](const IRComponents::C_GlitchState &) {},
             [mover]() {
                 IREntity::getComponent<C_LocalTransform>(mover).translation_ =
                     GlitchFixture::moverPosition();
@@ -7297,9 +7275,8 @@ void initGlitchSubjectFixture() {
     }
     IRSystem::insertIntoPipelineBefore(
         IRTime::Events::RENDER,
-        IRSystem::createSystem<IRComponents::C_GlitchState>(
+        IRSystem::createFrameSystem(
             "ShapeDebugGlitchSubjectControl",
-            [](const IRComponents::C_GlitchState &) {},
             []() { g_state.glitchSubject_.controlFrame(); }
         ),
         IRSystem::findSystem(IRSystem::VOXEL_TO_TRIXEL_STAGE_1)
