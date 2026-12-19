@@ -5,7 +5,7 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/profile/process_memory.hpp>
 #include <irreden/common/components/component_auto_spin.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_light_source.hpp>

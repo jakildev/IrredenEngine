@@ -9,7 +9,7 @@
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_video.hpp>
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 #include <irreden/update/systems/system_propagate_transform.hpp>

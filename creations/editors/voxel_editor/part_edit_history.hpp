@@ -3,7 +3,7 @@
 
 #include "entity_scene.hpp"
 
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 
 #include <optional>
 #include <string>

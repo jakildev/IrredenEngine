@@ -61,8 +61,8 @@
 
 // Scene components.
 #include <irreden/common/command_suite_capture.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>

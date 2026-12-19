@@ -10,7 +10,7 @@
 #include <irreden/render/camera_gesture.hpp>
 #include <irreden/render/depth_tested_primitives.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 #include "animation.hpp"

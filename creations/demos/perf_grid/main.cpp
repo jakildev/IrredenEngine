@@ -14,7 +14,7 @@
 
 // Components
 #include <irreden/common/components/component_modifiers.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_static_settings.hpp>
 #include <irreden/common/static_residents.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>

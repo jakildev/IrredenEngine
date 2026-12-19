@@ -24,7 +24,7 @@
 // Components the demo spawns from Lua (the *_lua.hpp headers pull in the base
 // component + the kHasLuaBinding trait).
 #include <irreden/common/components/component_local_transform_lua.hpp>
-#include <irreden/common/components/component_name.hpp>
+#include <irreden/render/components/component_name.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb_lua.hpp>
 #include <irreden/update/components/component_collision_layer_lua.hpp>
 #include <irreden/update/components/component_contact_event_lua.hpp>

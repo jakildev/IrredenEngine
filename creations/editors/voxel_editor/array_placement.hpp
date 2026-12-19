@@ -1,8 +1,8 @@
 #ifndef IR_VOXEL_EDITOR_ARRAY_PLACEMENT_H
 #define IR_VOXEL_EDITOR_ARRAY_PLACEMENT_H
 
-#include <irreden/common/components/component_local_transform.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/ir_math.hpp>
 
 namespace IRVoxelEditor {

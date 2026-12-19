@@ -1,7 +1,7 @@
 #pragma once
 
 #include <irreden/ir_math.hpp>
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 #include <vector>
 
 // Frame-by-frame animation state for the voxel editor (T-214, F-1.4).

@@ -27,8 +27,8 @@
 #include "lua_perf_grid_codegen.hpp"
 
 // Engine components touched by the demo's grid + render pipeline.
-#include <irreden/common/components/component_name.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/render/components/component_name.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/modifier.hpp>

@@ -17,9 +17,9 @@
 
 // Components
 #include <irreden/common/components/component_auto_spin.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
-#include <irreden/common/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_camera.hpp>
 #include <irreden/render/components/component_canvas_part.hpp>
 #include <irreden/render/components/component_canvas_residency.hpp>

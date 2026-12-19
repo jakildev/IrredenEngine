@@ -17,7 +17,7 @@
 #include <irreden/asset/rig_format.hpp>
 
 #include <irreden/voxel/components/component_skeleton.hpp>
-#include <irreden/common/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
