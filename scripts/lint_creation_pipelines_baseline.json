@@ -116,8 +116,8 @@
   "empty_ticks": 2
  },
  "creations/editors/voxel_editor/main.cpp": {
-  "suite_stages": 23,
-  "empty_ticks": 29
+  "suite_stages": 0,
+  "empty_ticks": 0
  },
  "creations/launcher/main_lua.cpp": {
   "suite_stages": 4,

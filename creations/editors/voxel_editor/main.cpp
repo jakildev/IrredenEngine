@@ -31,9 +31,6 @@
 #include <irreden/voxel/components/component_skeleton.hpp>
 #include <irreden/voxel/rig_bridge.hpp>
 #include <irreden/voxel/sdf_fill.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/components/component_camera.hpp>
@@ -88,6 +85,9 @@
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/camera_gesture.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_gizmo_hover.hpp>
 #include <irreden/render/systems/system_gizmo_drag.hpp>
@@ -9143,9 +9143,8 @@ void initSystems() {
     };
     auto loftRenderData = std::make_unique<LoftRenderParams>();
     auto *lrp = loftRenderData.get();
-    auto loftRenderSystem = IRSystem::createSystem<C_GuiElement>(
+    auto loftRenderSystem = IRSystem::createFrameSystem(
         "EditorLoftRender",
-        [](const C_GuiElement &) {},
         [lrp]() {
             lrp->canvas_ =
                 &IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
@@ -9228,9 +9227,8 @@ void initSystems() {
         int lines_ = 1;
         ivec2 textPos_{0};
     };
-    auto dockRenderSystem = IRSystem::createSystem<C_GuiElement>(
+    auto dockRenderSystem = IRSystem::createFrameSystem(
         "EditorDockBackdrop",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             auto &canvas =
@@ -9244,9 +9242,8 @@ void initSystems() {
     );
     auto helpRenderData = std::make_unique<HelpRenderParams>();
     auto *hrp = helpRenderData.get();
-    auto helpRenderSystem = IRSystem::createSystem<C_GuiElement>(
+    auto helpRenderSystem = IRSystem::createFrameSystem(
         "EditorHelpRender",
-        [](const C_GuiElement &) {},
         [hrp]() {
             hrp->text_ = IRPrefab::Text::resolve(IRVoxelEditor::helpTextSpec());
             const ivec2 cell(
@@ -9324,9 +9321,8 @@ void initSystems() {
     };
     auto loftInputData = std::make_unique<LoftInputParams>();
     auto *lip = loftInputData.get();
-    auto loftInputSystem = IRSystem::createSystem<C_GuiElement>(
+    auto loftInputSystem = IRSystem::createFrameSystem(
         "EditorLoftInput",
-        [](const C_GuiElement &) {},
         [lip]() { lip->mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels(); },
         [lip]() {
             if (IRVoxelEditor::authoringInteractionBlocked() ||
@@ -9409,34 +9405,25 @@ void initSystems() {
     // update the active index, and mirror the selection bit onto every
     // swatch so the render system can highlight the active one. Runs
     // in INPUT, AFTER WIDGET_INPUT so `fireAction_` is already set for
-    // this frame's clicks. Uses a tag component as the archetype filter
-    // — needs to fire even when there are zero matching entities, so we
-    // use C_GuiElement (every widget carries it) and only act in
-    // beginTick/endTick.
-    auto paletteUpdateSystem = IRSystem::createSystem<C_GuiElement>(
-        "EditorPaletteUpdate",
-        [](const C_GuiElement &) {},
-        []() {
+    // this frame's clicks.
+    auto paletteUpdateSystem =
+        IRSystem::createFrameSystem("EditorPaletteUpdate", []() {
             if (!IRVoxelEditor::authoringInteractionBlocked())
                 IRVoxelEditor::g_editor.paletteUi_.update(
                     IRVoxelEditor::g_editor.palette_,
                     IRVoxelEditor::g_editor.activeSwatchIdx_
                 );
-        }
-    );
+        });
 
     // Bone-paint selector. Clicking a swatch sets activeBoneIdx_
     // and reconciles the selected-bit so the renderer highlights the active bone.
-    auto bonePaintUpdateSystem = IRSystem::createSystem<C_GuiElement>(
-        "EditorBonePaintUpdate",
-        [](const C_GuiElement &) {},
-        []() {
+    auto bonePaintUpdateSystem =
+        IRSystem::createFrameSystem("EditorBonePaintUpdate", []() {
             updateSwatchSelection(
                 IRVoxelEditor::g_editor.bonePaint_.boneSwatches_,
                 IRVoxelEditor::g_editor.bonePaint_.activeBoneIdx_
             );
-        }
-    );
+        });
 
     // Place / erase / fill driver. Three left-click gestures:
     //   Ctrl + left-click       → face-fill (flood-fill the hit face's axis-plane)
@@ -9446,9 +9433,8 @@ void initSystems() {
     // I modifies any of the place gestures: the hit face's normal inverts, so
     // the edit lands on the far side of the clicked face (editTargetCell).
     // Right-drag belongs to camera orbit.
-    auto placeEraseSystem = IRSystem::createSystem<C_GuiElement>(
+    auto placeEraseSystem = IRSystem::createFrameSystem(
         "EditorPlaceErase",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             IRVoxelEditor::updateWorkspaces();
@@ -9828,19 +9814,21 @@ void initSystems() {
         }
     );
 
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-         IRSystem::createSystem<IRSystem::GATE_VOXEL_SETS_BY_LOD>(),
-         IRSystem::createSystem<IRSystem::GIZMO_SCREEN_SPACE_SIZE>(),
-         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-         IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>(),
-         IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>(),
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
+        {.with_ = {IRPrefab::Pipeline::stage<IRSystem::GATE_VOXEL_SETS_BY_LOD>()}}
+    );
+    IRSystem::insertBefore(
+        updatePipeline,
+        IRSystem::PROPAGATE_TRANSFORM,
+        IRSystem::createSystem<IRSystem::GIZMO_SCREEN_SPACE_SIZE>()
+    );
+    updatePipeline.insert(
+        updatePipeline.end(),
+        {IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>(),
          IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>(),
          IRSystem::createSystem<IRSystem::LIFETIME>()}
     );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     // INPUT pipeline. WIDGET_INPUT writes per-widget hover/press/fire
     // state; the palette poller reads that state to set the active
@@ -9850,15 +9838,11 @@ void initSystems() {
     // edit path either.
     auto rotState = std::make_shared<RotateParams>();
     rotState->focusOptions_.resolveSurface_ = &IRVoxelEditor::resolveOrbitFocus;
-    const auto scrollSystem = IRSystem::createSystem<C_Camera, IRSystem::MainThread>(
-        "EditorViewportScroll",
-        [](C_Camera &) {},
-        [rotState]() { IRVoxelEditor::updateViewportScroll(*rotState); }
-    );
-    auto rotateSystem = IRSystem::createSystem<C_Camera, IRSystem::MainThread>(
-        "EditorViewportRotate",
-        [](C_Camera &) {},
-        [rotState]() {
+    const auto scrollSystem = IRSystem::createFrameSystem("EditorViewportScroll", [rotState]() {
+        IRVoxelEditor::updateViewportScroll(*rotState);
+    });
+    auto rotateSystem =
+        IRSystem::createFrameSystem("EditorViewportRotate", [rotState]() {
             if (IRVoxelEditor::g_editor.lodPreview_.active()) {
                 rotState->anchor_.end();
                 rotState->dragging_ = false;
@@ -9942,8 +9926,7 @@ void initSystems() {
                 rotState->anchor_.end();
                 rotState->dragging_ = false;
             }
-        }
-    );
+        });
     IRPrefab::CursorPivot::installOrbitAnchorPreDestroyHook(
         rotState,
         [](const auto &owner) -> IRPrefab::CursorPivot::OrbitAnchor & { return owner->anchor_; },
@@ -9959,10 +9942,8 @@ void initSystems() {
     // When not pressed, mirrors g_editor.anim_.activeFrame_ back onto the slider so
     // keyboard nav and playback keep the thumb in sync. Also pulls the FPS
     // slider value into g_editor.anim_.fps_ each tick.
-    auto scrubberSystem = IRSystem::createSystem<C_GuiElement>(
-        "EditorScrubberSync",
-        [](const C_GuiElement &) {},
-        []() {
+    auto scrubberSystem =
+        IRSystem::createFrameSystem("EditorScrubberSync", []() {
             if (IRVoxelEditor::authoringInteractionBlocked())
                 return;
             if (IRVoxelEditor::g_editor.scrubberSlider_ == IREntity::kNullEntity)
@@ -9993,30 +9974,21 @@ void initSystems() {
                     IRVoxelEditor::g_editor.anim_.fps_ = fps;
                 }
             }
-        }
-    );
+        });
 
-    // Frame-based animation playback. Runs once per RENDER tick
-    // in beginTick over C_Camera (the singleton camera entity), so
-    // the swap lands BEFORE this frame's voxel-to-trixel stages read
-    // C_VoxelSetNew::voxels_. Use the camera archetype filter because
-    // we need a one-shot per-frame fire regardless of voxel-set state;
-    // the per-entity tick is a no-op, all work happens in beginTick.
+    // Frame-based animation playback runs before the voxel-to-trixel stages
+    // read C_VoxelSetNew::voxels_.
     // tickPlayback returns the next frame index via out-param without
     // touching g_editor.anim_.activeFrame_ — that lets switchToFrame snapshot
     // the old active frame's voxels before swapping in the new one.
-    auto animPlaybackSystem = IRSystem::createSystem<C_Camera>(
-        "EditorAnimPlayback",
-        [](C_Camera &) {},
-        []() {
-            if (IRVoxelEditor::g_editor.entitySceneMode_)
-                return;
-            const float dt = static_cast<float>(IRTime::deltaTime(IRTime::Events::RENDER));
-            int next = 0;
-            if (IRVoxelEditor::tickPlayback(IRVoxelEditor::g_editor.anim_, dt, next))
-                IRVoxelEditor::switchToFrame(next);
-        }
-    );
+    auto animPlaybackSystem = IRSystem::createFrameSystem("EditorAnimPlayback", []() {
+        if (IRVoxelEditor::g_editor.entitySceneMode_)
+            return;
+        const float dt = static_cast<float>(IRTime::deltaTime(IRTime::Events::RENDER));
+        int next = 0;
+        if (IRVoxelEditor::tickPlayback(IRVoxelEditor::g_editor.anim_, dt, next))
+            IRVoxelEditor::switchToFrame(next);
+    });
 
     // LOD panel sync. Runs in INPUT after WIDGET_APPLY_SLIDER and
     // WIDGET_APPLY_CHECKBOX so this frame's drag or click is committed. A slider
@@ -10024,9 +9996,8 @@ void initSystems() {
     // fine <= coarse by moving the slider not being dragged. The tier pin is
     // staged and flushes at this system's group boundary, before the UPDATE
     // LOD gate reads it.
-    auto lodPanelSyncSystem = IRSystem::createSystem<C_GuiElement>(
+    auto lodPanelSyncSystem = IRSystem::createFrameSystem(
         "EditorLodPanelSync",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             using namespace IRVoxelEditor;
@@ -10085,9 +10056,8 @@ void initSystems() {
         }
     );
 
-    auto partSizePanelSyncSystem = IRSystem::createSystem<C_GuiElement>(
+    auto partSizePanelSyncSystem = IRSystem::createFrameSystem(
         "EditorPartSizePanelSync",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             using namespace IRVoxelEditor;
@@ -10108,9 +10078,8 @@ void initSystems() {
     //   - checkbox click → toggleLayerVisibility + applyLayerVisibility
     //   - add/delete buttons → addLayer / deleteLayer with voxel migration
     //   - layer manager state always mirrored to list items and checkbox
-    auto layerSyncSystem = IRSystem::createSystem<C_GuiElement>(
+    auto layerSyncSystem = IRSystem::createFrameSystem(
         "EditorLayerSync",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             using namespace IRVoxelEditor;
@@ -10237,9 +10206,8 @@ void initSystems() {
     // Shape bake system: runs in INPUT after WIDGET_APPLY_LIST so the
     // list selection is committed, and after WIDGET_APPLY_SLIDER so slider
     // values are committed. Reads the BAKE button and fires applyFillSDF.
-    auto bakeSystem = IRSystem::createSystem<C_GuiElement>(
+    auto bakeSystem = IRSystem::createFrameSystem(
         "EditorBake",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             using namespace IRVoxelEditor;
@@ -10285,9 +10253,8 @@ void initSystems() {
         }
     );
 
-    auto arraySystem = IRSystem::createSystem<C_GuiElement>(
+    auto arraySystem = IRSystem::createFrameSystem(
         "EditorArray",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             using namespace IRVoxelEditor;
@@ -10365,9 +10332,8 @@ void initSystems() {
     // field edits. Runs after WIDGET_APPLY_LIST / WIDGET_APPLY_SLIDER /
     // WIDGET_APPLY_TEXT_INPUT so this frame's selection and values are
     // committed.
-    auto recipesSystem = IRSystem::createSystem<C_GuiElement>(
+    auto recipesSystem = IRSystem::createFrameSystem(
         "EditorRecipes",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             if (IRVoxelEditor::authoringInteractionBlocked())
@@ -10391,24 +10357,21 @@ void initSystems() {
     IRVoxelEditor::g_editor.gizmoDragSystem_ = gizmoDragId;
     IRVoxelEditor::setTransformMode(false);
     // Recipe handles: runs after GIZMO_HOVER, whose hover flag starts a drag.
-    auto recipeHandleSystem = IRSystem::createSystem<C_GuiElement>(
+    auto recipeHandleSystem = IRSystem::createFrameSystem(
         "EditorRecipeHandles",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             if (!IRVoxelEditor::authoringInteractionBlocked())
                 IRVoxelEditor::updateRecipeHandleDrag();
         }
     );
-    auto partTransformHistorySystem = IRSystem::createSystem<C_GuiElement>(
+    auto partTransformHistorySystem = IRSystem::createFrameSystem(
         "EditorPartTransformHistory",
-        [](const C_GuiElement &) {},
         []() {},
         []() { IRVoxelEditor::updatePartTransformHistory(); }
     );
-    auto jointBindSyncSystem = IRSystem::createSystem<C_GuiElement>(
+    auto jointBindSyncSystem = IRSystem::createFrameSystem(
         "EditorJointBindSync",
-        [](const C_GuiElement &) {},
         []() {},
         [gizmoDragId]() {
             const auto *drag =
@@ -10436,9 +10399,8 @@ void initSystems() {
     // "bone_N" default), mirrors activeJointIdx_ <-> list selection, handles
     // rename button (writes C_JointName), and reparent button (rewrites
     // CHILD_OF + updates parentIdx_ + refreshes bindPose_).
-    auto jointTreeSyncSystem = IRSystem::createSystem<C_GuiElement>(
+    auto jointTreeSyncSystem = IRSystem::createFrameSystem(
         "EditorJointTreeSync",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             using namespace IRVoxelEditor;
@@ -10554,26 +10516,22 @@ void initSystems() {
         }
     );
 
-    const auto documentSystem = IRSystem::createSystem<C_GuiElement>(
+    const auto documentSystem = IRSystem::createFrameSystem(
         "EditorDocuments",
-        [](const C_GuiElement &) {},
         []() {},
         []() { IRVoxelEditor::updateDocuments(); }
     );
 
-    const auto motionPreviewSystem = IRSystem::createSystem<C_GuiElement>(
+    const auto motionPreviewSystem = IRSystem::createFrameSystem(
         "EditorMotionPreview",
-        [](const C_GuiElement &) {},
         []() {},
         []() {
             IRVoxelEditor::updateLodComparison();
             IRVoxelEditor::updateMotionPreview();
         }
     );
-    const auto helpPrepareSystem = IRSystem::createSystem<C_GuiElement>(
-        "EditorHelpPrepare",
-        [](const C_GuiElement &) {},
-        []() {
+    const auto helpPrepareSystem =
+        IRSystem::createFrameSystem("EditorHelpPrepare", []() {
             const bool helpOpened = IRVoxelEditor::g_editor.helpGuard_.prepare(
                 IRVoxelEditor::g_editor.widgetHideReasons_
             );
@@ -10584,18 +10542,11 @@ void initSystems() {
                 IRVoxelEditor::settleDocumentEdits();
                 IRVoxelEditor::setTransformMode(false);
             }
-        }
-    );
-    const auto helpCaptureSystem = IRSystem::createSystem<C_GuiElement>(
-        "EditorHelpCapture",
-        [](const C_GuiElement &) {},
-        []() {
-            IRVoxelEditor::g_editor.helpGuard_.capture();
-            IRVoxelEditor::g_editor.actionsGuard_.capture(
-                IRVoxelEditor::g_editor.widgetHideReasons_
-            );
-        }
-    );
+        });
+    const auto helpCaptureSystem = IRSystem::createFrameSystem("EditorHelpCapture", []() {
+        IRVoxelEditor::g_editor.helpGuard_.capture();
+        IRVoxelEditor::g_editor.actionsGuard_.capture(IRVoxelEditor::g_editor.widgetHideReasons_);
+    });
     std::list<IRSystem::SystemId> inputPipeline = {
         IRSystem::createSystem<IRSystem::INPUT_KEY_MOUSE>(),
         helpPrepareSystem,
@@ -10643,20 +10594,6 @@ void initSystems() {
     );
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
-    // GPU voxel-position prepass + joint skin-matrix upload +
-    // per-voxel bone→slot seeding — the FK live-deform substrate.
-    // UPDATE_JOINT_MATRICES must run AFTER PROPAGATE_TRANSFORM
-    // (UPDATE pipeline, earlier this frame) and BEFORE
-    // UPDATE_VOXEL_POSITIONS_GPU so binding 18 holds the skin matrices when
-    // the prepass dispatches. Both are no-ops until a voxel set opts in via
-    // gpuTransformSlot_ (the seeded rig does), so an unrigged scene renders
-    // byte-identically. Created up-front so their SystemIds can order the
-    // render pipeline below.
-    const IRSystem::SystemId updateVoxelPositionsId =
-        IRSystem::createSystem<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>();
-    const IRSystem::SystemId updateJointMatricesId =
-        IRSystem::createSystem<IRSystem::UPDATE_JOINT_MATRICES>();
-
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     IRPrefab::Camera::setGestureStartPredicate(IRVoxelEditor::canStartEditorCameraGesture);
     IRPrefab::Camera::setCursorPivotByDefault(true);
@@ -10674,27 +10611,20 @@ void initSystems() {
         ->canStartGesture_ = legacyRotateStart;
     renderPipeline.push_front(animPlaybackSystem);
     renderPipeline.push_front(rotateSystem);
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<C_Camera>(
-                "EditorLodStableView",
-                [](const C_Camera &) {},
-                []() { IRVoxelEditor::holdLodComparisonView(); }
-            ),
-            IRSystem::createSystem<IRSystem::BUILD_LIGHT_OCCLUSION_GRID>(),
-            updateJointMatricesId,
-            updateVoxelPositionsId,
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_VOXEL_AO>(),
-            IRSystem::createSystem<IRSystem::BAKE_SUN_SHADOW_MAP>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_SUN_SHADOW>(),
-            IRSystem::createSystem<IRSystem::COMPUTE_LIGHT_VOLUME>(),
-            IRSystem::createSystem<IRSystem::LIGHTING_TO_TRIXEL>(),
-        }
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    std::list<IRSystem::SystemId> worldPipeline = IRPrefab::Pipeline::worldRender(
+        {IRPrefab::Pipeline::stage<IRSystem::UPDATE_JOINT_MATRICES>(),
+         IRPrefab::Pipeline::stage<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>(),
+         IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()}
     );
+    IRSystem::insertBefore(
+        worldPipeline,
+        IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
+        IRSystem::createFrameSystem("EditorLodStableView", []() {
+            IRVoxelEditor::holdLodComparisonView();
+        })
+    );
+    renderPipeline.splice(renderPipeline.end(), worldPipeline);
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
         {IRComponents::WidgetKind::PANEL,
          IRComponents::WidgetKind::IMAGE,
@@ -10720,28 +10650,29 @@ void initSystems() {
     // above) and before the composite.
     renderPipeline.splice(renderPipeline.end(), IRPrefab::PerfHud::systems());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::HelpOverlay::systems());
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::TRIXEL_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>(),
-            IRSystem::createSystem<C_Camera>(
-                "EditorAuthoringPrimitives",
-                [](const C_Camera &) {},
-                []() { IRVoxelEditor::drawAuthoringPrimitives(); }
-            ),
-            IRSystem::createSystem<IRSystem::DEBUG_OVERLAY>(),
-            IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-            IRSystem::createSystem<C_Camera>(
-                "EditorLodCapture",
-                [](const C_Camera &) {},
-                []() { IRVoxelEditor::captureLodComparison(); }
-            ),
-            IRSystem::createSystem<IRSystem::SPRITE_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::GUI_CANVAS_TO_SCREEN>(),
-            IRSystem::createSystem<IRSystem::SCREEN_TEXT>(),
-        }
+    std::list<IRSystem::SystemId> presentPipeline = IRPrefab::Pipeline::present(
+        {.with_ = {
+             IRPrefab::Pipeline::stage<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>(),
+             IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>(),
+             IRPrefab::Pipeline::stage<IRSystem::SPRITE_TO_SCREEN>(),
+             IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()
+         }}
     );
+    IRSystem::insertAfter(
+        presentPipeline,
+        IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER,
+        IRSystem::createFrameSystem("EditorAuthoringPrimitives", []() {
+            IRVoxelEditor::drawAuthoringPrimitives();
+        })
+    );
+    IRSystem::insertAfter(
+        presentPipeline,
+        IRSystem::FRAMEBUFFER_TO_SCREEN,
+        IRSystem::createFrameSystem("EditorLodCapture", []() {
+            IRVoxelEditor::captureLodComparison();
+        })
+    );
+    renderPipeline.splice(renderPipeline.end(), presentPipeline);
 
     if (IREngine::args().autoScreenshotWarmupFrames() > 0) {
         IRVideo::GuiTestConfig cfg{};
@@ -10765,11 +10696,9 @@ void initSystems() {
     }
 
     if (IRVoxelEditor::g_editor.profileFrames_ > 0) {
-        renderPipeline.push_back(
-            IRSystem::createSystem<C_Camera>(
-                "EditorShadowProfile",
-                [](C_Camera &) {},
-                []() {
+        renderPipeline
+            .push_back(
+                IRSystem::createFrameSystem("EditorShadowProfile", []() {
                     using namespace IRVoxelEditor;
                     if (++g_editor.profileFramesSeen_ < g_editor.profileFrames_)
                         return;
@@ -10794,9 +10723,8 @@ void initSystems() {
                         g_editor.profileFailed_ ? 0 : 1
                     );
                     IRWindow::closeWindow();
-                }
-            )
-        );
+                })
+            );
     }
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
@@ -12146,11 +12074,7 @@ void initEntities() {
     }
 
     IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    const ivec2 canvasSize = IREntity::getComponent<C_TriangleCanvasTextures>(mainCanvas).size_;
     IREntity::setComponent(mainCanvas, C_TrixelCanvasRenderBehavior{});
-    IREntity::setComponent(mainCanvas, C_CanvasAOTexture{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasSunShadow{canvasSize});
-    IREntity::setComponent(mainCanvas, C_CanvasLightVolume{});
 
     // Render the GUI at native framebuffer resolution so panels/text are
     // small and crisp instead of the coarse iso-canvas default. The editor
