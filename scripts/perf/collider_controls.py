@@ -52,7 +52,7 @@ SYSTEMS = (
     "Velocity3D", "PropagateTransform", BUILD_SYSTEM, DETECTION_SYSTEM,
     DISPATCH_SYSTEM, RESPONSE_SYSTEM,
 )
-MODES = ("events-all", "events-movers", "response")
+MODES = ("events-all", "events-movers", "response", "response-sleep")
 COLLIDERS = (1_000, 10_000, 100_000, 300_000)
 # Moving share in percent; 300,000 colliders also take 10,000 movers (3.3%).
 SHARES = (0, 1, 10, 100)
@@ -78,6 +78,9 @@ LINE_RE = re.compile(
 )
 COUNTER_RE = re.compile(r"(\w+)\.(rows|pairs)=(\d+)")
 SETTLED_RE = re.compile(r"SCALE_STRESS_SETTLED updates=(\d+)")
+SLEEP_BEFORE_RE = re.compile(
+    r"SCALE_STRESS_SLEEP_BEFORE CollisionResponse.rows=(\d+) BuildColliderIndex.rows=(\d+)"
+)
 BASELINE_RE = re.compile(r"^\| (?P<cell>[a-z0-9-]+) \| `(?P<line>SCALE_STRESS [^`]+)` \|$")
 
 
@@ -105,7 +108,11 @@ class Cell:
 
     @property
     def counted_system(self) -> str:
-        return RESPONSE_SYSTEM if self.mode == "response" else DETECTION_SYSTEM
+        return (
+            RESPONSE_SYSTEM
+            if self.mode in ("response", "response-sleep")
+            else DETECTION_SYSTEM
+        )
 
     def demo_args(self) -> list[str]:
         return [
@@ -144,12 +151,13 @@ def grid() -> list[Cell]:
         movers += list(EXTRA_MOVERS.get(colliders, ()))
         for count in movers:
             for declared in (False, True):
-                for mode in MODES:
+                for mode in MODES[:3]:
                     for workers in WORKERS:
                         cells.append(Cell(mode, colliders, count, declared, workers))
     for colliders, movers in PACKED:
         for workers in WORKERS:
             cells.append(Cell("response", colliders, movers, True, workers, PACKED_STRIDE))
+    cells.extend(both_workers("response-sleep-n10000-m10000-dynamic"))
     return cells
 
 
@@ -212,6 +220,7 @@ SUBSETS = {
         "events-movers-n100000-m1000-static",
         "events-movers-n10000-m100-static",
     ),
+    "sleep": both_workers("response-sleep-n10000-m10000-dynamic"),
 }
 
 
@@ -272,6 +281,17 @@ def classify_run(cell: Cell, log_text: str, report_path: Path | None) -> dict:
     if line["colliders"] != cell.colliders or line["movers"] != cell.movers:
         raise ValueError(f"{cell.name}: the scene built {line['colliders']} colliders and "
                          f"{line['movers']} movers")
+    if cell.mode == "response-sleep":
+        before = SLEEP_BEFORE_RE.findall(log_text)
+        if not before or int(before[-1][0]) == 0 or int(before[-1][1]) == 0:
+            raise ValueError(f"{cell.name}: sleep control has no nonzero before row")
+        response_rows = line["counters"].get("CollisionResponse.rows")
+        build_rows = line["counters"].get("BuildColliderIndex.rows")
+        if response_rows != 0 or build_rows != 0 or line["resting"] != cell.colliders:
+            raise ValueError(
+                f"{cell.name}: sleepers stayed in the awake tier "
+                f"(response={response_rows}, build={build_rows}, resting={line['resting']})"
+            )
     systems = {}
     for name in SYSTEMS:
         system = report.system_by_name(name)

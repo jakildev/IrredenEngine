@@ -95,8 +95,12 @@ template <> struct System<DISPATCH_LUA_OVERLAP> {
     void tick(C_ContactBuffer &buffer) {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
 
+        if (buffer.records_.empty() && !buffer.heldPairsChanged_) {
+            return;
+        }
+
         currentPairs_.clear();
-        currentPairs_.reserve(buffer.records_.size() / 2);
+        currentPairs_.reserve(buffer.records_.size() / 2 + buffer.heldPairs_.size());
         for (const ContactRecord &record : buffer.records_) {
             if (record.self_ < record.other_) {
                 currentPairs_.push_back(
@@ -117,6 +121,11 @@ template <> struct System<DISPATCH_LUA_OVERLAP> {
                     }
                 );
             }
+        }
+        for (const HeldContactPair &held : buffer.heldPairs_) {
+            currentPairs_.push_back(
+                detail::OverlapPair{held.a_, held.b_, held.layerA_, held.layerB_}
+            );
         }
         std::sort(currentPairs_.begin(), currentPairs_.end(), detail::overlapPairLess);
         currentPairs_.erase(

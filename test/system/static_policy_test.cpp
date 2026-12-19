@@ -9,6 +9,7 @@
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/job/job_manager.hpp>
 #include <irreden/system/components/component_static.hpp>
+#include <irreden/update/components/component_velocity_3d.hpp>
 
 #include "../common/settle_now.hpp"
 
@@ -140,6 +141,20 @@ TEST_F(StaticPolicy, AlsoWritesCountsAsADeclaredWrite) {
     const SystemId unrelated = IRSystem::createSystem<C_PolicyA>("Unrelated", [](C_PolicyA &) {});
     EXPECT_EQ(visits(foreignWriter), 1);
     EXPECT_EQ(visits(unrelated), 3) << "a system that names no pose component is unchanged";
+}
+
+TEST_F(StaticPolicy, SleepPolicyAlsoWritesVelocityAddsTheSleepingExclusion) {
+    static_assert(
+        IRSystem::detail::sleepVelocityWriteOf<IRSystem::AlsoWrites<IRComponents::C_Velocity3D>>()
+    );
+    const IREntity::Archetype effective = IRSystem::detail::applyStaticExclusion(
+        {},
+        IREntity::StaticGuard::NONE,
+        false,
+        IRSystem::detail::sleepVelocityWriteOf<IRSystem::AlsoWrites<IRComponents::C_Velocity3D>>()
+    );
+    EXPECT_TRUE(effective.contains(IREntity::getComponentType<IRComponents::C_Sleeping>()));
+    EXPECT_FALSE(effective.contains(IREntity::getComponentType<IRComponents::C_Static>()));
 }
 
 TEST_F(StaticPolicy, RegisterSystemLaneMatchesTheSameRows) {

@@ -215,7 +215,8 @@ constexpr SystemId createSystem(
             cadence,
             offset,
             accessDescriptor,
-            detail::writeGuardOf<TickComponents...>());
+            detail::writeGuardOf<TickComponents...>(),
+            detail::sleepVelocityWriteOf<TickComponents...>());
 }
 
 // Create a prefab system
@@ -619,7 +620,12 @@ void executeQueryDynamic(
     }
     detail::walkQueryNodes(
         includeArchetype,
-        detail::applyStaticExclusion(excludeArchetype, detail::writeGuardOf(writes), false),
+        detail::applyStaticExclusion(
+            excludeArchetype,
+            detail::writeGuardOf(writes),
+            false,
+            detail::sleepVelocityWriteOf(writes)
+        ),
         std::forward<PerNodeFn>(body)
     );
 }
@@ -639,30 +645,26 @@ template <typename... Cs> struct RunQueryRows<TypeList<Cs...>> {
     run(const IREntity::Archetype &includeArchetype,
         const IREntity::Archetype &excludeArchetype,
         FunctionTick &&tick) {
-        walkQueryNodes(
-            includeArchetype,
-            excludeArchetype,
-            [&tick](IREntity::ArchetypeNode *node) {
-                auto columns = std::tie(IREntity::getComponentData<Cs>(node)...);
-                if constexpr (InvocableWithComponents<FunctionTick, Cs...>) {
-                    for (int i = 0; i < node->length_; ++i) {
-                        std::apply([&](auto &...cols) { tick(cols[i]...); }, columns);
-                    }
-                } else if constexpr (InvocableWithEntityId<FunctionTick, Cs...>) {
-                    auto &entities = node->entities_;
-                    for (int i = 0; i < node->length_; ++i) {
-                        std::apply([&](auto &...cols) { tick(entities[i], cols[i]...); }, columns);
-                    }
-                } else {
-                    static_assert(
-                        false,
-                        "executeQuery<Cs...>: the tick must match tick(Cs&...) or "
-                        "tick(EntityId, Cs&...). For whole-archetype batch access, "
-                        "call executeQueryDynamic directly."
-                    );
+        walkQueryNodes(includeArchetype, excludeArchetype, [&tick](IREntity::ArchetypeNode *node) {
+            auto columns = std::tie(IREntity::getComponentData<Cs>(node)...);
+            if constexpr (InvocableWithComponents<FunctionTick, Cs...>) {
+                for (int i = 0; i < node->length_; ++i) {
+                    std::apply([&](auto &...cols) { tick(cols[i]...); }, columns);
                 }
+            } else if constexpr (InvocableWithEntityId<FunctionTick, Cs...>) {
+                auto &entities = node->entities_;
+                for (int i = 0; i < node->length_; ++i) {
+                    std::apply([&](auto &...cols) { tick(entities[i], cols[i]...); }, columns);
+                }
+            } else {
+                static_assert(
+                    false,
+                    "executeQuery<Cs...>: the tick must match tick(Cs&...) or "
+                    "tick(EntityId, Cs&...). For whole-archetype batch access, "
+                    "call executeQueryDynamic directly."
+                );
             }
-        );
+        });
     }
 };
 
@@ -693,7 +695,12 @@ void executeQuery(FunctionTick &&tick) {
     constexpr IREntity::StaticGuard writeGuard = detail::writeGuardOf<QueryComponents...>();
     detail::RunQueryRows<IncludedList>::run(
         includeArchetype,
-        detail::applyStaticExclusion(excludeArchetype, writeGuard, false),
+        detail::applyStaticExclusion(
+            excludeArchetype,
+            writeGuard,
+            false,
+            detail::sleepVelocityWriteOf<QueryComponents...>()
+        ),
         std::forward<FunctionTick>(tick)
     );
 }
