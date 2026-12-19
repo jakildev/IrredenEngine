@@ -63,6 +63,21 @@ struct ContactGroup {
     bool written_;
 };
 
+struct ContactPairState {
+    HeldContactPair pair_;
+    bool listensA_ = false;
+    bool listensB_ = false;
+};
+
+inline bool contactPairStateLess(const ContactPairState &left, const ContactPairState &right) {
+    return left.pair_.a_ < right.pair_.a_ ||
+           (left.pair_.a_ == right.pair_.a_ && left.pair_.b_ < right.pair_.b_);
+}
+
+inline bool contactPairStateEqual(const ContactPairState &left, const ContactPairState &right) {
+    return left.pair_.a_ == right.pair_.a_ && left.pair_.b_ == right.pair_.b_;
+}
+
 // The sweep of one pair, `lower` being the lower entity id's record, so both
 // contacts of the pair come from one result. Rounding can lose a landing that
 // ends flush with a face when the pair is tested from one side only, so a miss
@@ -186,11 +201,19 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     std::vector<WorkerScratch> workers_;
     std::vector<detail::ListenerContact> contacts_;
     std::vector<detail::ContactGroup> groups_;
+    std::vector<detail::ContactPairState> evaluatedPairs_;
+    std::vector<detail::ContactPairState> nextEvaluatedPairs_;
+    std::vector<detail::ContactPairState> previousEvaluatedPairs_;
+    std::vector<detail::ContactPairState> heldContacts_;
+    std::vector<detail::ContactPairState> nextHeldContacts_;
+    std::vector<IREntity::EntityId> contactChanges_;
+    bool heldOnlyQuiet_ = false;
     // Index into groups_ per awake record, or kNoContactGroup.
     std::vector<std::uint32_t> groupByMover_;
     // Sorted ids of the listeners whose event the previous dispatch left
     // touching, or released by entity id: the ones that may need another write.
     std::vector<IREntity::EntityId> previousListeners_;
+    std::vector<IREntity::EntityId> previousEvaluatedListeners_;
     std::vector<IREntity::EntityId> releasedListeners_;
 
     void beginTick() {
@@ -198,10 +221,19 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         buffer_ = &IREntity::singleton<C_ContactBuffer>();
         ++buffer_->tick_;
         const IRPrefab::ColliderIndex::BuildCounts build = IRPrefab::ColliderIndex::build();
-        index_ = &IREntity::singleton<C_ColliderIndex>();
+        C_ColliderIndex &index = IREntity::singleton<C_ColliderIndex>();
+        index_ = &index;
+        contactChanges_.clear();
+        contactChanges_.swap(index.contactChanged_);
+        std::sort(contactChanges_.begin(), contactChanges_.end());
+        contactChanges_.erase(
+            std::unique(contactChanges_.begin(), contactChanges_.end()),
+            contactChanges_.end()
+        );
         rows_ = build.built_ ? build.rows_ : index_->movers_.size();
         queryMovers();
         mergeContacts();
+        updateHeldContacts();
         groupContacts();
     }
 
@@ -243,6 +275,10 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                 ++rows_;
             }
         }
+        if (heldOnlyQuiet_) {
+            return;
+        }
+        writeHeldTransitions();
         releaseUntouchedListeners();
         releaseFirstSeenListeners();
         rememberListeners();
@@ -423,6 +459,122 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         return contacts_.size() > detected;
     }
 
+    static detail::ContactPairState pairState(const ContactRecord &record) {
+        if (record.self_ < record.other_) {
+            return detail::ContactPairState{
+                HeldContactPair{record.self_, record.other_, record.selfLayer_, record.otherLayer_},
+                true,
+                false
+            };
+        }
+        return detail::ContactPairState{
+            HeldContactPair{record.other_, record.self_, record.otherLayer_, record.selfLayer_},
+            false,
+            true
+        };
+    }
+
+    void collectEvaluatedPairs() {
+        nextEvaluatedPairs_.clear();
+        nextEvaluatedPairs_.reserve(buffer_->records_.size());
+        for (const ContactRecord &record : buffer_->records_) {
+            nextEvaluatedPairs_.push_back(pairState(record));
+        }
+        std::sort(
+            nextEvaluatedPairs_.begin(),
+            nextEvaluatedPairs_.end(),
+            detail::contactPairStateLess
+        );
+        std::size_t out = 0;
+        for (const detail::ContactPairState &pair : nextEvaluatedPairs_) {
+            if (out > 0 && detail::contactPairStateEqual(nextEvaluatedPairs_[out - 1], pair)) {
+                nextEvaluatedPairs_[out - 1].listensA_ =
+                    nextEvaluatedPairs_[out - 1].listensA_ || pair.listensA_;
+                nextEvaluatedPairs_[out - 1].listensB_ =
+                    nextEvaluatedPairs_[out - 1].listensB_ || pair.listensB_;
+                continue;
+            }
+            nextEvaluatedPairs_[out++] = pair;
+        }
+        nextEvaluatedPairs_.resize(out);
+        evaluatedPairs_.swap(nextEvaluatedPairs_);
+    }
+
+    bool isEvaluated(const detail::ContactPairState &pair) const {
+        return std::binary_search(
+            evaluatedPairs_.begin(),
+            evaluatedPairs_.end(),
+            pair,
+            detail::contactPairStateLess
+        );
+    }
+
+    bool endpointChanged(const detail::ContactPairState &pair) const {
+        return std::binary_search(contactChanges_.begin(), contactChanges_.end(), pair.pair_.a_) ||
+               std::binary_search(contactChanges_.begin(), contactChanges_.end(), pair.pair_.b_);
+    }
+
+    bool shouldHold(const detail::ContactPairState &pair) const {
+        if (!IREntity::entityExists(pair.pair_.a_) || !IREntity::entityExists(pair.pair_.b_)) {
+            return false;
+        }
+        const auto a = IREntity::getComponentOptional<C_ColliderIndexed>(pair.pair_.a_);
+        const auto b = IREntity::getComponentOptional<C_ColliderIndexed>(pair.pair_.b_);
+        if (!a || !b) {
+            return false;
+        }
+        const std::uint32_t aFlags = a.value()->filedFlags_;
+        const std::uint32_t bFlags = b.value()->filedFlags_;
+        const bool sleeper = ((aFlags | bFlags) & IRPrefab::ColliderIndex::kSleeper) != 0u;
+        const bool awake = ((aFlags | bFlags) & IRPrefab::ColliderIndex::kAwake) != 0u;
+        return sleeper && !awake;
+    }
+
+    void updateHeldContacts() {
+        collectEvaluatedPairs();
+        heldOnlyQuiet_ = contactChanges_.empty() && evaluatedPairs_.empty() &&
+                         previousEvaluatedPairs_.empty() && !heldContacts_.empty();
+        buffer_->heldPairsChanged_ = !heldOnlyQuiet_;
+        if (heldOnlyQuiet_) {
+            return;
+        }
+        nextHeldContacts_.clear();
+        nextHeldContacts_.reserve(heldContacts_.size() + evaluatedPairs_.size());
+        for (const detail::ContactPairState &held : heldContacts_) {
+            if (isEvaluated(held)) {
+                continue;
+            }
+            if (!endpointChanged(held) || shouldHold(held)) {
+                nextHeldContacts_.push_back(held);
+            }
+        }
+        for (const detail::ContactPairState &previous : previousEvaluatedPairs_) {
+            if (!isEvaluated(previous) && shouldHold(previous)) {
+                nextHeldContacts_.push_back(previous);
+            }
+        }
+        std::sort(nextHeldContacts_.begin(), nextHeldContacts_.end(), detail::contactPairStateLess);
+        std::size_t out = 0;
+        for (const detail::ContactPairState &pair : nextHeldContacts_) {
+            if (out > 0 && detail::contactPairStateEqual(nextHeldContacts_[out - 1], pair)) {
+                nextHeldContacts_[out - 1].listensA_ =
+                    nextHeldContacts_[out - 1].listensA_ || pair.listensA_;
+                nextHeldContacts_[out - 1].listensB_ =
+                    nextHeldContacts_[out - 1].listensB_ || pair.listensB_;
+                continue;
+            }
+            nextHeldContacts_[out++] = pair;
+        }
+        nextHeldContacts_.resize(out);
+        heldContacts_.swap(nextHeldContacts_);
+        buffer_->heldPairs_.clear();
+        buffer_->heldPairs_.reserve(heldContacts_.size());
+        for (const detail::ContactPairState &held : heldContacts_) {
+            buffer_->heldPairs_.push_back(held.pair_);
+        }
+        previousEvaluatedPairs_ = evaluatedPairs_;
+    }
+
     void groupContacts() {
         groups_.clear();
         groupByMover_.assign(index_->movers_.size(), detail::kNoContactGroup);
@@ -494,12 +646,73 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                 return group.listener_ < id;
             }
         );
+        return (found != groups_.end() && found->listener_ == listener) ||
+               heldOther(listener) != IREntity::kNullEntity;
+    }
+
+    IREntity::EntityId heldOther(IREntity::EntityId listener) const {
+        IREntity::EntityId other = IREntity::kNullEntity;
+        for (const detail::ContactPairState &held : heldContacts_) {
+            if (held.listensA_ && held.pair_.a_ == listener) {
+                other = other == IREntity::kNullEntity ? held.pair_.b_
+                                                       : IRMath::min(other, held.pair_.b_);
+            }
+            if (held.listensB_ && held.pair_.b_ == listener) {
+                other = other == IREntity::kNullEntity ? held.pair_.a_
+                                                       : IRMath::min(other, held.pair_.a_);
+            }
+        }
+        return other;
+    }
+
+    void writeHeldEvent(C_ContactEvent &event, IREntity::EntityId other) const {
+        event.wasTouching_ = event.touching_;
+        event.touching_ = true;
+        event.entered_ = false;
+        event.stayed_ = true;
+        event.exited_ = false;
+        event.otherEntity_ = other;
+        event.normal_ = vec3(0.0f);
+        event.first_ = 0;
+        event.count_ = 0;
+        event.tick_ = buffer_->tick_;
+        event.time_ = 0.0f;
+    }
+
+    void writeHeldTransitions() {
+        for (IREntity::EntityId listener : previousEvaluatedListeners_) {
+            if (touchedByEvaluatedContact(listener)) {
+                continue;
+            }
+            const IREntity::EntityId other = heldOther(listener);
+            if (other == IREntity::kNullEntity) {
+                continue;
+            }
+            const auto event = IREntity::getComponentOptional<C_ContactEvent>(listener);
+            if (event) {
+                writeHeldEvent(**event, other);
+            }
+        }
+    }
+
+    bool touchedByEvaluatedContact(IREntity::EntityId listener) const {
+        const auto found = std::lower_bound(
+            groups_.begin(),
+            groups_.end(),
+            listener,
+            [](const detail::ContactGroup &group, IREntity::EntityId id) {
+                return group.listener_ < id;
+            }
+        );
         return found != groups_.end() && found->listener_ == listener;
     }
 
     // Writes no contact to a listener this dispatch has not written yet.
     // Returns whether it wrote.
     bool releaseListener(IREntity::EntityId listener) {
+        if (heldOther(listener) != IREntity::kNullEntity) {
+            return false;
+        }
         const auto event = IREntity::getComponentOptional<C_ContactEvent>(listener);
         if (!event || (*event)->tick_ == buffer_->tick_) {
             return false;
@@ -550,15 +763,31 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
 
     void rememberListeners() {
         previousListeners_.clear();
+        previousEvaluatedListeners_.clear();
         for (const detail::ContactGroup &group : groups_) {
             previousListeners_.push_back(group.listener_);
+            previousEvaluatedListeners_.push_back(group.listener_);
         }
-        if (releasedListeners_.empty()) {
-            return;
+        for (const detail::ContactPairState &held : heldContacts_) {
+            if (held.listensA_) {
+                previousListeners_.push_back(held.pair_.a_);
+            }
+            if (held.listensB_) {
+                previousListeners_.push_back(held.pair_.b_);
+            }
         }
-        previousListeners_
-            .insert(previousListeners_.end(), releasedListeners_.begin(), releasedListeners_.end());
+        if (!releasedListeners_.empty()) {
+            previousListeners_.insert(
+                previousListeners_.end(),
+                releasedListeners_.begin(),
+                releasedListeners_.end()
+            );
+        }
         std::sort(previousListeners_.begin(), previousListeners_.end());
+        previousListeners_.erase(
+            std::unique(previousListeners_.begin(), previousListeners_.end()),
+            previousListeners_.end()
+        );
     }
 };
 

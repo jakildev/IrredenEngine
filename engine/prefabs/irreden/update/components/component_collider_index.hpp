@@ -98,6 +98,9 @@ struct C_ColliderIndex {
     std::unordered_map<IREntity::EntityId, std::vector<IREntity::EntityId>> supportSleepers_;
     std::unordered_map<IREntity::EntityId, std::vector<IREntity::EntityId>> sleeperSupports_;
     std::unordered_set<IREntity::EntityId> queuedWakes_;
+    // Filing transitions consumed by collision detection to end or resume
+    // held contacts without scanning dormant pairs on quiet updates.
+    std::vector<IREntity::EntityId> contactChanged_;
     bool globalInputsInitialized_ = false;
     std::uint64_t globalModifierRevision_ = 0;
     IRMath::vec3 gravityVector_{0.0f};
