@@ -59,7 +59,7 @@ struct FrameDataLightingToTrixel {
 // read only `worldOriginVoxel` (`.xyz` = the volume's camera-anchored world
 // origin; `.w` = the has-SPOT flag).
 //
-// c_propagate_light_volume.metal keeps its own copy of this layout: it is the
+// The generated propagation kernel keeps its own copy of this layout: it is the
 // one consumer that does not include this fragment, which would pull the
 // light-source list + SPOT/ACES helpers into a kernel dispatched up to 32× a
 // frame. Keep the two in lockstep.

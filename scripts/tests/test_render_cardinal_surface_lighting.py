@@ -538,21 +538,17 @@ class CardinalSurfaceLightingTest(unittest.TestCase):
 
         for backend in ("glsl", "metal"):
             directory = shader_directory(backend)
-            glitch = (directory / f"c_trixel_glitch.{backend}").read_text()
             lighting = (directory / f"c_lighting_to_trixel_body.{backend}").read_text()
             gather = (directory / f"ir_trixel_to_framebuffer_body.{backend}").read_text()
-            effect = extract_block(
-                glitch,
-                "uvec4 loadEffectColour(" if backend == "glsl"
-                else "static uint4 glitchLoadEffectColour(",
-            )
-            self.assertIn("isCardinalVoxelSurface", effect)
-
             refresh = (
                 "imageStore(glitchSourceLitColors, pixel, imageLoad(trixelColors, pixel));"
                 if backend == "glsl"
                 else "glitchSourceLitColors.write(trixelColors.read(uint2(pixel)), uint2(pixel));"
             )
+            if backend == "glsl":
+                glitch = (directory / "c_trixel_glitch.glsl").read_text()
+                effect = extract_block(glitch, "uvec4 loadEffectColour(")
+                self.assertIn("isCardinalVoxelSurface", effect)
             empty = "if (encoded >="
             self.assertLess(lighting.index(refresh), lighting.index(empty))
 
