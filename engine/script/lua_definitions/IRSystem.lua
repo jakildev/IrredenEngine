@@ -32,9 +32,6 @@ IRSystem.SystemName.ANGULAR_VELOCITY_DAMPED = nil
 IRSystem.SystemName.ANIMATION_COLOR = nil
 
 ---@type integer
-IRSystem.SystemName.ANIMATION_MOTION_COLOR_SHIFT = nil
-
----@type integer
 IRSystem.SystemName.AUTO_SPIN_LOCAL_TRANSFORM = nil
 
 ---@type integer
@@ -96,12 +93,6 @@ IRSystem.SystemName.COMPUTE_VOXEL_AO = nil
 
 ---@type integer
 IRSystem.SystemName.CONTACT_MIDI_TRIGGER = nil
-
----@type integer
-IRSystem.SystemName.CONTACT_NOTE_BURST = nil
-
----@type integer
-IRSystem.SystemName.CONTACT_TRIGGER_GLOW = nil
 
 ---@type integer
 IRSystem.SystemName.CYCLE_BOUNDARY_DETECT = nil
@@ -278,9 +269,6 @@ IRSystem.SystemName.PERIODIC_IDLE = nil
 IRSystem.SystemName.PERIODIC_IDLE_MIDI_TRIGGER = nil
 
 ---@type integer
-IRSystem.SystemName.PERIODIC_IDLE_NOTE_BURST = nil
-
----@type integer
 IRSystem.SystemName.PERIODIC_IDLE_POSITION_OFFSET = nil
 
 ---@type integer
@@ -297,9 +285,6 @@ IRSystem.SystemName.PROPAGATE_CHUNK_MEMBERSHIP = nil
 
 ---@type integer
 IRSystem.SystemName.PROPAGATE_TRANSFORM = nil
-
----@type integer
-IRSystem.SystemName.REACTIVE_RETURN_3D = nil
 
 ---@type integer
 IRSystem.SystemName.REBUILD_DETACHED_VOXELS = nil
@@ -351,9 +336,6 @@ IRSystem.SystemName.SHAPES_TO_TRIXEL = nil
 
 ---@type integer
 IRSystem.SystemName.SIM_CLOCK_ADVANCE = nil
-
----@type integer
-IRSystem.SystemName.SPAWN_GLOW = nil
 
 ---@type integer
 IRSystem.SystemName.SPRING_COLOR = nil

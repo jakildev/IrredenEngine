@@ -140,7 +140,6 @@
 #include <irreden/update/components/component_angular_velocity.hpp>
 #include <irreden/update/components/component_anim_clip_color_track.hpp>
 #include <irreden/update/components/component_anim_color_state.hpp>
-#include <irreden/update/components/component_anim_motion_color_shift.hpp>
 #include <irreden/update/components/component_animation_clip.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
 #include <irreden/update/components/component_collider_indexed.hpp>
@@ -159,16 +158,12 @@
 #include <irreden/update/components/component_lifetime.hpp>
 #include <irreden/update/components/component_magnitude.hpp>
 #include <irreden/update/components/component_overlap_contact_batch.hpp>
-#include <irreden/update/components/component_particle_burst.hpp>
 #include <irreden/update/components/component_periodic_idle.hpp>
 #include <irreden/update/components/component_prefab_parts.hpp>
 #include <irreden/update/components/component_procedural_animation.hpp>
-#include <irreden/update/components/component_reactive_return_3d.hpp>
 #include <irreden/update/components/component_rhythmic_launch.hpp>
 #include <irreden/update/components/component_rotation_target.hpp>
-#include <irreden/update/components/component_spawn_glow.hpp>
 #include <irreden/update/components/component_spring_platform.hpp>
-#include <irreden/update/components/component_trigger_glow.hpp>
 #include <irreden/render/components/component_velocity_2d_iso.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/components/component_velocity_drag.hpp>
@@ -354,7 +349,6 @@ IR_SAVE_OPT_IN(IRComponents::C_Acceleration3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Gravity3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_HasGravity, 1)
 IR_SAVE_OPT_IN(IRComponents::C_GotoEasing3D, 1)
-IR_SAVE_OPT_IN(IRComponents::C_ReactiveReturn3D, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpringPlatform, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ColliderIso3DAABB, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionLayer, 1)
@@ -377,13 +371,9 @@ IR_SAVE_OPT_IN(IRComponents::C_AnimationClip, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ActionAnimation, 1)
 IR_SAVE_OPT_IN(IRComponents::C_AnimClipColorTrack, 1)
 IR_SAVE_OPT_IN(IRComponents::C_AnimColorState, 1)
-IR_SAVE_OPT_IN(IRComponents::C_AnimMotionColorShift, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ProceduralAnimation, 1)
 IR_SAVE_OPT_IN(IRComponents::C_VoxelSquashStretch, 1)
 IR_SAVE_OPT_IN(IRComponents::C_SpriteAnimation, 1)
-IR_SAVE_OPT_IN(IRComponents::C_ParticleBurst, 1)
-IR_SAVE_OPT_IN(IRComponents::C_SpawnGlow, 1)
-IR_SAVE_OPT_IN(IRComponents::C_TriggerGlow, 1)
 IR_SAVE_OPT_IN(IRComponents::C_RhythmicLaunch, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_ShapeDescriptor, 2)
 IR_SAVE_OPT_IN(IRComponents::C_TriangleCanvasBackground, 1)
@@ -623,7 +613,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_Gravity3D,
     IRComponents::C_HasGravity,
     IRComponents::C_GotoEasing3D,
-    IRComponents::C_ReactiveReturn3D,
     IRComponents::C_SpringPlatform,
     IRComponents::C_ColliderIso3DAABB,
     IRComponents::C_CollisionLayer,
@@ -642,14 +631,10 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ActionAnimation,
     IRComponents::C_AnimClipColorTrack,
     IRComponents::C_AnimColorState,
-    IRComponents::C_AnimMotionColorShift,
     IRComponents::C_ProceduralAnimation,
     IRComponents::C_LerpEntity,
     IRComponents::C_VoxelSquashStretch,
     IRComponents::C_SpriteAnimation,
-    IRComponents::C_ParticleBurst,
-    IRComponents::C_SpawnGlow,
-    IRComponents::C_TriggerGlow,
     IRComponents::C_RhythmicLaunch,
     IRComponents::C_ShapeDescriptor,
     IRComponents::C_TriangleCanvasBackground,

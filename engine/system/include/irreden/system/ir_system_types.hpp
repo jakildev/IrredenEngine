@@ -95,17 +95,13 @@ enum SystemEvent {
     X(PERIODIC_IDLE)                                                                               \
     X(PERIODIC_IDLE_POSITION_OFFSET)                                                               \
     X(PERIODIC_IDLE_MIDI_TRIGGER)                                                                  \
-    X(PERIODIC_IDLE_NOTE_BURST)                                                                    \
     X(COLLISION_EVENT_CLEAR)                                                                       \
     X(COLLISION_NOTE_PLATFORM)                                                                     \
     X(DISPATCH_LUA_OVERLAP)                                                                        \
     X(COLLISION_RESPONSE)                                                                          \
     X(BUILD_COLLIDER_INDEX)                                                                        \
-    X(REACTIVE_RETURN_3D)                                                                          \
     X(CONTACT_MIDI_TRIGGER)                                                                        \
     X(MIDI_NOTE_SPACING)                                                                           \
-    X(CONTACT_NOTE_BURST)                                                                          \
-    X(CONTACT_TRIGGER_GLOW)                                                                        \
     X(VELOCITY_DRAG)                                                                               \
     X(MIDI_DELAY_PROCESS)                                                                          \
     X(PROPAGATE_TRANSFORM)                                                                         \
@@ -143,10 +139,8 @@ enum SystemEvent {
     X(LIFETIME)                                                                                    \
     X(MIDI_SEQUENCE_OUT)                                                                           \
     X(RHYTHMIC_LAUNCH)                                                                             \
-    X(SPAWN_GLOW)                                                                                  \
     X(ACTION_ANIMATION)                                                                            \
     X(ANIMATION_COLOR)                                                                             \
-    X(ANIMATION_MOTION_COLOR_SHIFT)                                                                \
     X(SPRING_PLATFORM)                                                                             \
     X(SPRING_COLOR)                                                                                \
     X(SPRITE_ANIMATION_ADVANCE)                                                                    \

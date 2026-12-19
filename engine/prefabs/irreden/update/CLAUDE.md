@@ -11,8 +11,6 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `C_Gravity3D` — direction + magnitude (`test/update/gravity_test.cpp`).
 - `C_AnimationClip` — an array of animation phases.
 - `C_ActionAnimation` — playback state for the above.
-- `C_ParticleBurst` — one-shot particle spawn config (direction override,
-  face bias, gravity mode).
 - `C_PeriodicIdle` — sine/easing position offset for drift.
 - `C_Lifetime` — integer countdown; destroyed when ≤ 0.
 - `C_RotationTarget` — drives local rotation from a normalized control input
