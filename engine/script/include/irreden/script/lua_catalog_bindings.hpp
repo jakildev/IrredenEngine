@@ -77,8 +77,6 @@ inline const char *projectFileOriginName(IRCatalog::ProjectFileOrigin origin) {
         return "doc";
     case IRCatalog::ProjectFileOrigin::SHARED:
         return "shared";
-    case IRCatalog::ProjectFileOrigin::LEGACY_LINK:
-        return "legacy_link";
     }
     throw std::invalid_argument("unknown project file origin");
 }

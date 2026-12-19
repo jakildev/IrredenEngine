@@ -143,10 +143,11 @@ targets (the lighting family). Schema v1:
   escaping, unclassified, duplicate) reported as issues instead of failing.
   Links resolve inside the creation's own worktree root (D7-v2); a link into
   another root reads as missing.
-- The per-creation `launcher.assets` sidecar is deprecated in favour of
-  `shared`. The inventory still reads it under its old rules and reports
-  each accepted line as a migration issue; the lint fails any tracked
-  sidecar and prints the `shared` array that replaces it.
+  The launcher's project browser lists exactly this result and logs each issue
+  to Activity.
+- Nothing reads a per-creation `launcher.assets` sidecar; `shared` is the only
+  way to link a file. The lint fails any tracked sidecar and prints the
+  `shared` array that replaces it.
 - Unknown keys are ignored (forward compatible); a missing required key
   (`version`, `name`, `targets[].name`) fails the manifest, and the launcher
   lists the directory as "invalid manifest" rather than hiding it.
@@ -1095,8 +1096,8 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   same CI step.
 - `ctest -R CatalogInventory` — the D2 ownership rule: kinds, the stop
   directories, `shared` / `docs` links, missing, duplicate, escaping and
-  cross-root links reported as issues, the legacy sidecar, and the refused
-  root and directory arguments.
+  cross-root links reported as issues, and the refused root and directory
+  arguments.
 - `python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>` —
   `catalog_tree` (groups fold and filter), `details_build` (Build streams a
   stub tool's lines into the log and reports its exit), `run_hand_off`

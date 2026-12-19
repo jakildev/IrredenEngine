@@ -1,26 +1,6 @@
--- A project owns its source tree up to the next manifest. Files outside
--- that tree must be linked individually by the project.
+-- IRCatalog.inventory decides which files a creation owns or links, and the
+-- kind of each. This module adds target locations and option sources.
 local M = {}
-local types = {
-    md = "docs", txt = "docs", rst = "docs", lua = "scripts", json = "config",
-    toml = "config", ini = "config", yaml = "config", yml = "config",
-    cpp = "source", hpp = "source", h = "source", c = "source",
-    glsl = "source", metal = "source", py = "source", cmake = "source",
-    vxs = "voxel_set", png = "png", wav = "data", mp3 = "data", ogg = "data",
-    vox = "data", obj = "data", jpg = "data", jpeg = "data", mid = "data",
-    csv = "data", irkv = "data",
-}
-
-function M.kind(path)
-    local name = path:lower():match("[^/]+$")
-    if not name or name == "claude.md" or name == "agents.md" or name:match("%.vxs%.json$") then return end
-    if name == "cmakelists.txt" then return "source" end
-    if name:match("%.prefab%.lua$") then return "prefab" end
-    if name == "config.lua" or name == "settings.lua" or path:match("/presets/.*%.lua$") or path:match("/configs/.*%.lua$") then
-        return "config"
-    end
-    return types[name:match("%.([%w]+)$")]
-end
 
 local function under(path, dir)
     return path:sub(1, #dir + 1) == dir .. "/"
@@ -31,28 +11,28 @@ function M.load(creation, index, log)
     local dir = creation.dir
     local project = { files = {}, locations = {}, sources = {}, declarations = {} }
     creation.project = project
+    local ok, inventory = pcall(IRCatalog.inventory, { root = creation.root, dir = dir })
+    if not ok then
+        log("Project files unavailable: " .. dir .. ": " .. tostring(inventory))
+        return project
+    end
     local indexed, seen = {}, {}
     for _, item in ipairs(index.entries) do indexed[item.path] = item end
-    local function add(path, linked)
-        if seen[path] then return end
-        local item = indexed[path]
-        local kind = M.kind(path)
-        if not kind and not item then return end
-        seen[path] = true
-        local relative = under(path, dir) and path:sub(#dir + 2) or path
-        local file = { path = path, name = relative, linked = linked,
-            fields = item and item.fields or {}, parts = item and item.parts or {},
-            kind = item and item.kind ~= "data" and item.kind or kind or "data" }
-        project.files[#project.files + 1] = file
-        if relative:match("CMakeLists%.txt$") then
-            local cmake = (IRLauncher.readProjectText(path) or ""):gsub("#[^\n]*", "")
+    for _, file in ipairs(inventory.files) do
+        local item = indexed[file.path]
+        seen[file.path] = true
+        project.files[#project.files + 1] = { path = file.path, name = file.name, kind = file.kind,
+            linked = file.linked, fields = item and item.fields or {}, parts = item and item.parts or {} }
+        if file.name:match("CMakeLists%.txt$") then
+            local cmake = (IRLauncher.readProjectText(file.path) or ""):gsub("#[^\n]*", "")
             for target in cmake:gmatch("add_executable%s*%(%s*([%w_]+)") do
-                project.locations[target] = path:match("(.+)/")
+                project.locations[target] = file.path:match("(.+)/")
             end
         end
     end
-    for _, path in ipairs(creation.manifest.docs) do add(path, not under(path, dir)) end
-    for _, path in ipairs(IRLauncher.projectFiles(dir)) do add(path, false) end
+    for _, issue in ipairs(inventory.issues) do
+        log("Project files: " .. issue.path .. ": " .. issue.message)
+    end
     -- Projects using CMake helpers can supply the source directory and
     -- shared parser files. Only paths already inventoried are eligible.
     local targets = IRLauncher.readProjectText(dir .. "/launcher.targets") or ""
@@ -70,18 +50,6 @@ function M.load(creation, index, log)
             end
         elseif line:match("^%s*[^%s#]") then
             log("Invalid launcher target: " .. line)
-        end
-    end
-    local links = IRLauncher.readProjectText(dir .. "/launcher.assets") or ""
-    local prefix = creation.root == "." and "" or creation.root .. "/"
-    for line in links:gmatch("[^\r\n]+") do
-        local path = line:match("^%s*(.-)%s*$")
-        if path ~= "" and path:sub(1, 1) ~= "#" then
-            if not path:match("^assets/") or path:find("..", 1, true) or path:find("[:\\]") or not indexed[prefix .. path] then
-                log("Unknown shared asset: " .. path)
-            else
-                add(prefix .. path, true)
-            end
         end
     end
     return project

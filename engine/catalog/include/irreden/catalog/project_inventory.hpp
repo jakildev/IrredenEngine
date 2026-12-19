@@ -23,10 +23,9 @@ enum class ProjectFileKind : std::uint8_t {
 /// Why a file belongs to the inventory, in precedence order: a file reached
 /// two ways is listed once under the earliest origin.
 enum class ProjectFileOrigin : std::uint8_t {
-    OWNED = 0,   ///< under the creation's directory, inside its boundary
-    DOC,         ///< a `creation.json` `docs` entry outside the owned set
-    SHARED,      ///< a `creation.json` `shared` entry
-    LEGACY_LINK, ///< a line of the deprecated `launcher.assets` sidecar
+    OWNED = 0, ///< under the creation's directory, inside its boundary
+    DOC,       ///< a `creation.json` `docs` entry outside the owned set
+    SHARED,    ///< a `creation.json` `shared` entry
 };
 
 struct ProjectFile {
@@ -46,8 +45,7 @@ struct InventoryIssue {
     std::string message_;
 };
 
-/// Files sorted by `path_`; issues in manifest order (docs, shared, then the
-/// legacy sidecar).
+/// Files sorted by `path_`; issues in manifest order (docs, then shared).
 struct ProjectInventory {
     std::vector<ProjectFile> files_;
     std::vector<InventoryIssue> issues_;
