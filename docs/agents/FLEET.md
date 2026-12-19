@@ -307,9 +307,9 @@ force-push
 ([`native-stacked-prs-migration.md`](../design/native-stacked-prs-migration.md)).
 The merger labels an accidental fork (`baseRefName` `master` with commits from
 another open PR) `fleet:needs-info`. If a parent merges during claim→open,
-`claim-base` / link replay-retarget-push; review rejects misses and tier-0
-repairs or parks approved orphans. The push must follow the retarget so GitHub
-starts workflows against the final base; close and reopen a head pushed first.
+`claim-base` / link replay-retarget-push; review rejects misses and tier-0 repairs
+or parks approved orphans. A push must follow retarget; if hand replay reverses
+them, the scout's unread-check row wakes `fleet-rebase` to close/reopen once.
 
 ### Cross-author stacking (scheduler)
 

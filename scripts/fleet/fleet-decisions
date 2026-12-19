@@ -96,6 +96,7 @@ export FLEET_LIB_DIR
 unset _fleet_decisions_self
 
 FLEET_HOME="${FLEET_HOME:-$HOME/.fleet}"
+export FLEET_HOME
 REPOS=("jakildev/IrredenEngine" "jakildev/irreden")
 
 resolve_repo() {
@@ -271,10 +272,64 @@ from fleet_gate_reader import (  # noqa: E402
     classify_pr,
     gh_api,
     gh_api_list,
+    stranded_eligible_shape,
+    stranded_state,
 )
 
 
-def gate_holds(reader, pr):
+def repair_record(repo, number):
+    path = os.path.join(
+        os.environ["FLEET_HOME"], "state", "stranded-pr-repair",
+        f"{repo}-{number}.json",
+    )
+    try:
+        with open(path, encoding="utf-8") as record_file:
+            value = json.load(record_file)
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _seconds_since(timestamp):
+    import datetime
+
+    try:
+        then = datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return (datetime.datetime.now(datetime.timezone.utc) - then).total_seconds()
+
+
+def closed_repair_records(repo, slug):
+    directory = os.path.join(
+        os.environ["FLEET_HOME"], "state", "stranded-pr-repair"
+    )
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    found = []
+    prefix = f"{repo}-"
+    for name in names:
+        if not name.startswith(prefix) or not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(directory, name), encoding="utf-8") as record_file:
+                record = json.load(record_file)
+            if record.get("status") != "repairing":
+                continue
+            live = gh_api(f"repos/{slug}/pulls/{record['pr']}")
+        except (OSError, ValueError, KeyError, Unreadable):
+            continue
+        if (live or {}).get("state") == "closed" and not live.get("merged_at"):
+            found.append({
+                "number": record["pr"],
+                "title": "stranded-workflow repair left this PR closed",
+            })
+    return found
+
+
+def gate_holds(reader, pr, prs, repo):
     """`(holds, notes, awaiting, head_not_started, carried)` for `pr`; an
     unreadable answer is a hold of its own."""
     sha = pr.get("headRefOid")
@@ -284,35 +339,30 @@ def gate_holds(reader, pr):
         reading = reader.holds(sha)
         if pr.get("mergeable") != "MERGEABLE" or not reading[2]:
             return reading
-        run_paths = {
-            run.get("path", "").split("@", 1)[0]
-            for run in reader.all_runs(sha)
-        }
-        missing_paths = [path for path in reader.gates if path not in run_paths]
-        if not missing_paths:
-            return reading
         try:
-            events = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/events")
+            stranded = stranded_state(reader, pr)
         except (Unreadable, KeyError, TypeError, ValueError):
             return reading
-        base_changes = [
-            event["created_at"]
-            for event in events
-            if event.get("event") == "base_ref_changed"
-        ]
-        head_pushes = [
-            event["created_at"]
-            for event in events
-            if event.get("event") == "head_ref_force_pushed"
-            and event.get("commit_id") == sha
-        ]
-        if not base_changes or not head_pushes or max(base_changes) <= max(head_pushes):
+        if stranded["state"] not in {"repairable", "reopened"}:
             return reading
+        missing_paths = stranded["missing"]
         short = sha[:9]
+        record = repair_record(repo, pr["number"])
+        owner_action = bool(record and record.get("status") == "failed")
+        if stranded["state"] == "reopened":
+            age = _seconds_since(stranded.get("reopened_at"))
+            owner_action = owner_action or (age is not None and age >= 300)
+        excluded = stranded_eligible_shape(pr, prs)
+        if owner_action or excluded:
+            remedy = "close and reopen the PR to trigger it"
+        elif stranded["state"] == "reopened":
+            remedy = "tier-0 reopened the PR; waiting for workflow delivery"
+        else:
+            remedy = "tier-0 will close and reopen the PR"
         replacements = {
             f"{path} has no completed run on head {short} — Update branch to trigger it":
             f"{path} has no workflow run on head {short} after its base changed — "
-            "close and reopen the PR to trigger it"
+            f"{remedy}"
             for path in missing_paths
         }
         awaiting = [replacements.get(line, line) for line in reading[2]]
@@ -457,7 +507,7 @@ for repo, prs, issues, reader in repos:
         labels = names(pr)
         if "fleet:approved" in labels:
             gate, notes, awaiting, head_not_started, carried = stale_refresh_holds(
-                reader, pr, prs, gate_holds(reader, pr)
+                reader, pr, prs, gate_holds(reader, pr, prs, repo)
             )
             # A smoke label is smoke debt that rides onto the merged PR, not
             # a merge hold (FLEET-CROSS-HOST-SMOKE.md § "Ledger, not a gate").
@@ -482,6 +532,8 @@ for repo, prs, issues, reader in repos:
             )
         if tags:
             decisions.append((repo, "PR", pr, tags))
+    for record in closed_repair_records(repo, reader.slug):
+        decisions.append((repo, "PR", record, ["reopen after tier-0 repair failure"]))
     # Every PR's runs are read before any is filtered: whether the repo's jobs
     # start at all is a property of the repo, not of the PR read first.
     first_not_started = reader.not_starting_since()

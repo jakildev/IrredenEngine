@@ -676,10 +676,20 @@ retarget_block() {
     awk -v head="engine PR #$1 " '/^  [a-z]+ PR #/{on = index($0, head) > 0} on' "$TMP/out.txt"
 }
 assert_contains "$(retarget_block 6101)" \
-    "hold: .github/workflows/instruction-size.yml has no workflow run on head 610161016 after its base changed — close and reopen the PR to trigger it" \
-    "push-before-retarget head names close and reopen"
+    "hold: .github/workflows/instruction-size.yml has no workflow run on head 610161016 after its base changed — tier-0 will close and reopen the PR" \
+    "push-before-retarget head names the tier-0 repair"
 assert_absent "$(retarget_block 6101)" "Update branch" \
     "push-before-retarget head does not advise Update branch"
+mkdir -p "$TMP/fleet-home/state/stranded-pr-repair"
+cat > "$TMP/fleet-home/state/stranded-pr-repair/engine-6101.json" <<'EOF'
+{"repo":"engine","slug":"jakildev/IrredenEngine","pr":6101,"head":"6101610161016101610161016101610161016101","status":"failed","commented":true}
+EOF
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-retarget.json" GH_STUB_API="$TMP/api-retarget" \
+    run_decisions --repo=engine)
+assert_eq "$status" "0" "failed-repair digest exits 0"
+assert_contains "$(retarget_block 6101)" "close and reopen the PR to trigger it" \
+    "a failed tier-0 repair becomes an owner action"
+rm -f "$TMP/fleet-home/state/stranded-pr-repair/engine-6101.json"
 for number in 6102 6103 6104 6105; do
     assert_contains "$(retarget_block "$number")" "Update branch to trigger it" \
         "control PR $number keeps the ordinary missing-run remedy"

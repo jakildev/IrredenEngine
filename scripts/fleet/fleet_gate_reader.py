@@ -519,6 +519,103 @@ def label_names(pr):
     }
 
 
+def _check_run_unfinished(check):
+    """Whether a rollup row is an unfinished CheckRun, not a StatusContext."""
+    kind = check.get("__typename")
+    if kind == "StatusContext" or (kind is None and "status" not in check):
+        return False
+    return str(check.get("status") or "").upper() not in {"", "COMPLETED"}
+
+
+def _check_failed(check):
+    value = str(check.get("conclusion") or check.get("state") or "").lower()
+    return value in FAILED | {"error"}
+
+
+def stranded_eligible_shape(pr, open_prs):
+    """Return the exclusion for a PR tier-0 must not close and reopen."""
+    labels = label_names(pr)
+    if pr.get("baseRefName") != "master":
+        return "base is not master"
+    if pr.get("mergeable") != "MERGEABLE":
+        return "not mergeable"
+    if any(label.startswith(CLAIM_PREFIXES) for label in labels):
+        return "claim label"
+    if any(REBASE_SKIP_LABEL_RE.search(label) for label in labels):
+        return "skip label"
+    head = pr.get("headRefName")
+    if any(
+        child.get("number") != pr.get("number")
+        and child.get("baseRefName") == head
+        for child in open_prs
+    ):
+        return "open child"
+    return ""
+
+
+def stranded_state(reader, pr):
+    """Classify a head whose retarget may have missed pull_request workflows.
+
+    The result's ``state`` is ``repairable`` only before the first reopen for
+    the newest base change. ``reopened`` preserves the same evidence for the
+    digest when workflows still did not start after a repair.
+    """
+    sha = pr.get("headRefOid")
+    if not sha:
+        raise Unreadable("PR has no head sha")
+    reader.load()
+    runs = reader.all_runs(sha)
+    run_paths = {
+        run.get("path", "").split("@", 1)[0]
+        for run in runs
+    }
+    missing = [path for path in reader.gates if path not in run_paths]
+    if not missing:
+        return {"state": "no", "reason": "every gate has a run", "missing": []}
+    if any(run.get("status") != "completed" for run in runs):
+        return {"state": "no", "reason": "head has an in-flight run", "missing": missing}
+    if any(run.get("conclusion") in FAILED for run in runs):
+        return {"state": "no", "reason": "head has a failed run", "missing": missing}
+    if any(_check_failed(check) for check in pr.get("statusCheckRollup") or []):
+        return {"state": "no", "reason": "head has a failed check", "missing": missing}
+    if any(_check_run_unfinished(check) for check in pr.get("statusCheckRollup") or []):
+        return {"state": "no", "reason": "head has an in-flight check run", "missing": missing}
+
+    events = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/events")
+    base_changes = [
+        event.get("created_at", "")
+        for event in events
+        if event.get("event") == "base_ref_changed" and event.get("created_at")
+    ]
+    head_pushes = [
+        event.get("created_at", "")
+        for event in events
+        if event.get("event") == "head_ref_force_pushed"
+        and event.get("commit_id") == sha
+        and event.get("created_at")
+    ]
+    if not base_changes or not head_pushes:
+        return {"state": "no", "reason": "event evidence incomplete", "missing": missing}
+    base_changed_at = max(base_changes)
+    pushed_at = max(head_pushes)
+    if base_changed_at <= pushed_at:
+        return {"state": "no", "reason": "head push is newer than base change", "missing": missing}
+    reopened = [
+        event.get("created_at", "")
+        for event in events
+        if event.get("event") == "reopened"
+        and event.get("created_at", "") > base_changed_at
+    ]
+    return {
+        "state": "reopened" if reopened else "repairable",
+        "reason": "reopened after base change" if reopened else "",
+        "missing": missing,
+        "base_changed_at": base_changed_at,
+        "pushed_at": pushed_at,
+        "reopened_at": max(reopened) if reopened else "",
+    }
+
+
 def eligible_shape(pr, open_prs):
     labels = label_names(pr)
     if "fleet:approved" not in labels:
@@ -620,9 +717,30 @@ def classify_repo(slug):
     return rows
 
 
+def classify_stranded_repo(slug):
+    reader = GateReader(slug)
+    prs = _live_prs(slug)
+    rows = []
+    for pr in sorted(prs, key=lambda row: (row.get("createdAt", ""), row["number"])):
+        reason = stranded_eligible_shape(pr, prs)
+        if reason:
+            rows.append({**pr, "state": "no", "reason": reason, "missing": []})
+            continue
+        try:
+            verdict = stranded_state(reader, pr)
+        except (Unreadable, KeyError, TypeError, ValueError) as exc:
+            verdict = {
+                "state": "unreadable",
+                "reason": f"unreadable: {exc}",
+                "missing": [],
+            }
+        rows.append({**pr, **verdict})
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("classify", "skip-regex"))
+    parser.add_argument("command", choices=("classify", "stranded", "skip-regex"))
     parser.add_argument("--repo")
     parser.add_argument("--eligible-only", action="store_true")
     args = parser.parse_args()
@@ -630,10 +748,17 @@ def main():
         print(REBASE_SKIP_LABEL_RE.pattern)
         return
     if not args.repo:
-        parser.error("classify requires --repo")
-    rows = classify_repo(args.repo)
+        parser.error(f"{args.command} requires --repo")
+    rows = (
+        classify_stranded_repo(args.repo)
+        if args.command == "stranded"
+        else classify_repo(args.repo)
+    )
     if args.eligible_only:
-        rows = [row for row in rows if row["eligible"]]
+        rows = [
+            row for row in rows
+            if row.get("eligible") or row.get("state") == "repairable"
+        ]
     json.dump(rows, os.sys.stdout, separators=(",", ":"))
     os.sys.stdout.write("\n")
 

@@ -4131,10 +4131,12 @@ _MERGER_LLM_SKIP_PREFIXES = ("fleet:amending-", "fleet:claim-")
 def project_merger(state):
     """Stable hash-input rows that represent work requiring a merger tick.
 
-    Besides approved conflicts and orphan checks, two unapproved conflicts
-    wake tier-0 so it can route the PR to the LLM pass: a conflicting
-    native-stack root, and a conflicting stacked child whose open upstream
-    is approved. Merger-toggled labels remain outside every row predicate.
+    Besides approved conflicts and orphan checks, unread checks on an
+    approved master-based head wake tier-0 so it can detect workflows missed
+    by a push-before-retarget. Two unapproved conflicts also wake tier-0 so it
+    can route the PR to the LLM pass: a conflicting native-stack root, and a
+    conflicting stacked child whose open upstream is approved. Merger-toggled
+    labels remain outside every row predicate.
     """
     items = []
     for repo, repo_state in state["repos"].items():
@@ -4170,8 +4172,21 @@ def project_merger(state):
             )
             if stale_refresh_wake:
                 signal = "stale-check-refresh"
+            stranded_workflow_wake = (
+                "fleet:approved" in labels
+                and pr.get("mergeable") == "MERGEABLE"
+                and pr.get("baseRefName", "master") == "master"
+                and pr.get("checks") == "unread"
+                and not pr.get("not_started")
+                and not labels & _MERGER_PROJECTION_SKIP_LABELS
+                and not any(label.startswith(STALE_REFRESH_CLAIM_PREFIXES)
+                            for label in labels)
+                and pr.get("headRefName") not in open_child_bases
+            )
+            if stranded_workflow_wake:
+                signal = "stranded-workflow-repair"
             if signal != "needs-resolve":
-                if signal == "stale-check-refresh":
+                if signal in {"stale-check-refresh", "stranded-workflow-repair"}:
                     items.append({"repo": repo, "pr": pr["number"], "signal": signal})
                     continue
                 base_ref = pr.get("baseRefName", "master")
