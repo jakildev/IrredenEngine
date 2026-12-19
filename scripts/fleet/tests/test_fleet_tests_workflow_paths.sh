@@ -158,6 +158,7 @@ OUT_OF_TREE_SUBJECTS=(
     'docs/design/skill-sharing.md'
     'docs/design/voxel-occlusion-culling.md'
     'engine/CLAUDE.md'
+    'engine/data/images/irreden_engine_logo_v6_alpha.png'
     'engine/render/CLAUDE.md'
     'engine/render/include/irreden/render/gl_wrap/GL.h'
     'engine/render/include/irreden/render/metal/metal_runtime.hpp'
