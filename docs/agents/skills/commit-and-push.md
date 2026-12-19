@@ -1,13 +1,13 @@
 # commit-and-push — shared flow
 
 Stage, commit, push a feature branch, and open a PR against the repo's
-default branch. Never commit to the default branch. Invoke only when the
-user asks.
+default branch. Never commit to the default branch. Invoke on a publication
+request or under the repository’s standing publication instructions. See
+[interactive Codex sessions](../../../AGENTS.md#interactive-codex-sessions).
 
-For interactive Codex Desktop work on Windows, a request to implement and
-finish a change includes committing the scoped edits, pushing the feature
-branch and opening a ready-for-review PR unless the user limits publication.
-Run `fleet-assert-worktree <name>` in the assigned linked checkout. Keep the
+For interactive Codex Desktop work on Windows, use a ready-for-review PR
+unless the user limits publication. Run
+`fleet-assert-worktree <name>` in the assigned linked checkout. Keep the
 normal checks and hooks enabled. Never set the main-clone override.
 
 Each repo's `.claude/skills/commit-and-push/SKILL.md` is a thin wrapper that

@@ -11,7 +11,8 @@ description: >-
 # commit-and-push (Irreden Engine)
 
 **The flow lives in [`docs/agents/skills/commit-and-push.md`](../../../docs/agents/skills/commit-and-push.md).**
-Read it first, then apply the deltas below. Invoke only when asked.
+Read it first, then apply the deltas below. For the interactive Codex trigger,
+see [AGENTS.md](../../../AGENTS.md#interactive-codex-sessions).
 
 ## Deltas (Irreden Engine)
 
