@@ -428,13 +428,11 @@ of work and not what this design note exists to plan.
 
 ### Non-AABB collider shapes (sphere / capsule / arbitrary mesh)
 
-`C_ColliderIso3DAABB` is the only collider component. Sphere/circle
-tests would need a new collider component, a new collision system
-(or extending `COLLISION_NOTE_PLATFORM` to dispatch by collider
-type), and a new pair test. The existing `C_HitboxCircle`
-component (`component_hitbox_circle.hpp`) exists but is not
-consumed by any system — historical dead code or aspirational.
-Out of scope.
+Not part of this note. `C_ColliderIso3DAABB` is the only collider
+component today. [`collision-shapes.md`](collision-shapes.md) designs
+voxel-shaped and round colliders beside it, including how Lua attaches
+one; capsules and meshes are in neither note. `C_HitboxCircle`
+(`component_hitbox_circle.hpp`) is not a collider.
 
 ### Layer enum exposure to Lua
 
