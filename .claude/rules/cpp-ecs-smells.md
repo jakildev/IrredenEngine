@@ -105,9 +105,7 @@ count; `scripts/fleet/lint_tick_singletons_baseline.json` names each site.
 A header may leave this list or lower its count, never join or grow it;
 update both together (`--update-baseline` rewrites the JSON).
 
-- `engine/prefabs/irreden/render/systems/system_help_overlay.hpp`: 1
 - `engine/prefabs/irreden/render/systems/system_layout_compute.hpp`: 1
-- `engine/prefabs/irreden/render/systems/system_perf_hud.hpp`: 1
 - `engine/prefabs/irreden/render/systems/system_widget_input_panel_drag.hpp`: 3
 - `engine/prefabs/irreden/render/systems/system_widget_input_splitter.hpp`: 4
 - `engine/prefabs/irreden/render/systems/system_widget_render_dock_preview.hpp`: 3
