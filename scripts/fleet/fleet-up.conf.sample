@@ -588,3 +588,7 @@
 # FLEET_CODEX_EFFORT_SONNET="medium"
 # FLEET_CODEX_EFFORT_REVIEW="high"
 # See docs/agents/CODEX.md for permission checks and architect launch.
+# Idle performance-capture lane (macOS only).
+# FLEET_CAPTURE_IDLE_SECONDS=900
+# FLEET_CAPTURE_WINDOW="00:00-07:00"
+# FLEET_CAPTURE_OVERDUE_SECONDS=7200

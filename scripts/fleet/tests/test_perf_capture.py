@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Hermetic acceptance tests for the no-model idle performance-capture lane."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+FLEET = ROOT / "scripts" / "fleet"
+SUBJECTS = (
+    FLEET / "fleet-perf-capture",
+    FLEET / "fleet_perf_capture.py",
+    FLEET / "fleet_perf_witness.py",
+)
+missing = [str(path) for path in SUBJECTS if not path.is_file()]
+if missing:
+    print(f"SKIP: missing subject(s): {', '.join(missing)}", file=sys.stderr)
+    raise SystemExit(3)
+sys.path.insert(0, str(FLEET))
+
+from fleet_perf_capture import (  # noqa: E402
+    LABEL,
+    RequestError,
+    acquisition_layer,
+    authorize_request,
+    fetch_reachable_commit,
+    idle_ready,
+    missing_report_parts,
+    parse_request,
+    prune_terminal,
+    redact_report,
+    report_parts,
+    substitute_args,
+    validate_tool_args,
+    within_window,
+)
+
+
+def request_data(**updates):
+    value = {
+        "version": 1,
+        "tool": "scripts/perf/repeat_profile.py",
+        "checkouts": [
+            {
+                "name": "head",
+                "commit": "a" * 40,
+                "ref": "pr-head",
+                "build": "release",
+                "targets": ["IRShapeDebug"],
+            }
+        ],
+        "args": ["--build-dir", "{head.build}", "--output-placeholder", "safe"],
+        "timeout_seconds": 600,
+    }
+    value.update(updates)
+    return value
+
+
+def body(value=None):
+    return "intro\n```fleet-perf-capture\n" + json.dumps(value or request_data()) + "\n```\n"
+
+
+class RequestParserTests(unittest.TestCase):
+    def test_well_formed_block(self):
+        request = parse_request(body())
+        self.assertEqual(request.checkouts[0].name, "head")
+        self.assertEqual(len(request.request_hash), 64)
+
+    def test_malformed_blocks(self):
+        cases = [
+            body() + body(),
+            body(request_data(checkouts=[{"name": "head"}])),
+            body({**request_data(), "surprise": True}),
+            body(request_data(timeout_seconds="600")),
+        ]
+        for value in cases:
+            with self.subTest(value=value[:40]), self.assertRaises(RequestError):
+                parse_request(value)
+
+    def test_untrusted_tool_and_shell_syntax_never_reach_tool(self):
+        with self.assertRaises(RequestError):
+            parse_request(body(request_data(tool="scripts/perf/ci_gate.py")))
+        with self.assertRaises(RequestError):
+            parse_request(body(request_data(args=["{head.build}; touch /tmp/pwned"])))
+        with self.assertRaises(RequestError):
+            parse_request(body(request_data(args=["../../private-input"])))
+
+    def test_body_edit_requires_label_reapplication(self):
+        request = parse_request(body())
+        common = dict(
+            request=request,
+            created_at="2026-12-19T01:00:00Z",
+            labels=[LABEL],
+        )
+        with self.assertRaises(RequestError):
+            authorize_request(
+                **common,
+                last_edited_at="2026-12-19T03:00:00Z",
+                label_applied_at="2026-12-19T02:00:00Z",
+            )
+        authorize_request(
+            **common,
+            last_edited_at="2026-12-19T03:00:00Z",
+            label_applied_at="2026-12-19T03:00:01Z",
+        )
+
+    def test_every_allowlisted_tool_uses_its_native_parser(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cases = (
+                (
+                    "scripts/perf/stage_capture.py",
+                    [
+                        {
+                            "name": "base",
+                            "commit": "a" * 40,
+                            "ref": "pr-base",
+                            "build": "release",
+                            "targets": ["IRPerfGrid"],
+                        },
+                        {
+                            "name": "head",
+                            "commit": "b" * 40,
+                            "ref": "pr-head",
+                            "build": "release",
+                            "targets": ["IRPerfGrid"],
+                        },
+                    ],
+                    [
+                        "--base",
+                        "{base.checkout}",
+                        "--head",
+                        "{head.checkout}",
+                        "--config",
+                        "table",
+                        "--target",
+                        "IRPerfGrid",
+                    ],
+                ),
+                (
+                    "scripts/perf/collider_controls.py",
+                    [
+                        {
+                            "name": "head",
+                            "commit": "a" * 40,
+                            "ref": "pr-head",
+                            "build": "release",
+                            "targets": ["IRShapeDebug"],
+                        }
+                    ],
+                    ["--build-dir", "{head.build}", "--repeats", "2"],
+                ),
+                (
+                    "scripts/perf/repeat_profile.py",
+                    [
+                        {
+                            "name": "head",
+                            "commit": "a" * 40,
+                            "ref": "pr-head",
+                            "build": "release",
+                            "targets": ["IRShapeDebug"],
+                        }
+                    ],
+                    [
+                        "--build-dir",
+                        "{head.build}",
+                        "--target",
+                        "IRShapeDebug",
+                        "--",
+                        "--auto-profile",
+                        "10",
+                        "--yaw",
+                        "0",
+                        "--zoom",
+                        "4",
+                        "--sdf-voxel-scene",
+                        "off",
+                        "--config-preset",
+                        "configs/perf/sdf-off.lua",
+                    ],
+                ),
+            )
+            for tool, checkouts, args in cases:
+                with self.subTest(tool=tool):
+                    request = parse_request(
+                        body(request_data(tool=tool, checkouts=checkouts, args=args))
+                    )
+                    roots = {
+                        checkout.name: {
+                            "checkout": root / "worktrees" / checkout.name,
+                            "build": root / "builds" / checkout.name,
+                        }
+                        for checkout in request.checkouts
+                    }
+                    native = validate_tool_args(
+                        request, ROOT, substitute_args(request, roots), root / "output"
+                    )
+                    self.assertTrue(native)
+
+
+class ReachabilityTests(unittest.TestCase):
+    def run_git(self, root, *args):
+        return subprocess.run(
+            ["git", "-C", str(root), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def test_only_declared_ref_ancestors_are_accepted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bare = root / "origin.git"
+            work = root / "work"
+            subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+            subprocess.run(["git", "init", str(work)], check=True, capture_output=True)
+            self.run_git(work, "config", "user.email", "test@example.invalid")
+            self.run_git(work, "config", "user.name", "Test")
+            (work / "value").write_text("main\n")
+            self.run_git(work, "add", "value")
+            self.run_git(work, "commit", "-m", "main")
+            main_commit = self.run_git(work, "rev-parse", "HEAD")
+            self.run_git(work, "branch", "-M", "master")
+            self.run_git(work, "remote", "add", "origin", str(bare))
+            self.run_git(work, "push", "origin", "master")
+            self.run_git(work, "checkout", "--orphan", "private")
+            (work / "value").write_text("private\n")
+            self.run_git(work, "add", "value")
+            self.run_git(work, "commit", "-m", "private")
+            private_commit = self.run_git(work, "rev-parse", "HEAD")
+            checkout = parse_request(
+                body(
+                    request_data(
+                        checkouts=[
+                            {
+                                "name": "main",
+                                "commit": main_commit,
+                                "ref": "master",
+                                "build": "debug",
+                                "targets": ["IRShapeDebug"],
+                            }
+                        ],
+                        args=["--build-dir", "{main.build}"],
+                    )
+                )
+            ).checkouts[0]
+            fetch_reachable_commit(
+                work, checkout, item_kind="issue", item_number=1, trusted_ref="refs/heads/master"
+            )
+            bad = type(checkout)(
+                checkout.name, private_commit, checkout.ref, checkout.build, checkout.targets
+            )
+            with self.assertRaises(RequestError):
+                fetch_reachable_commit(
+                    work, bad, item_kind="issue", item_number=1, trusted_ref="refs/heads/master"
+                )
+
+
+class StateAndReportTests(unittest.TestCase):
+    def test_idle_window_and_native_acquisition_layers(self):
+        now = datetime.fromisoformat("2026-12-19T01:00:00-08:00")
+        self.assertTrue(within_window(now, "00:00-07:00", 600))
+        self.assertFalse(within_window(now.replace(hour=6, minute=55), "00:00-07:00", 600))
+        self.assertFalse(idle_ready(0, 14 * 60, 15 * 60))
+        self.assertTrue(idle_ready(0, 15 * 60, 15 * 60))
+        self.assertEqual(acquisition_layer("scripts/perf/stage_capture.py"), "tool")
+        self.assertEqual(acquisition_layer("scripts/perf/collider_controls.py"), "fleet-run")
+        self.assertEqual(acquisition_layer("scripts/perf/repeat_profile.py"), "fleet-run")
+
+    def test_redaction_parts_and_terminal_pruning(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            local = root / "checkout"
+            report = redact_report(f"report from {local}\n", {local: "{head.checkout}"})
+            self.assertNotIn(str(root), report)
+            parts = report_parts(
+                report * 20,
+                request_hash="f" * 64,
+                attempt=1,
+                host_lines=["- CPU busy 10%"],
+                limit=300,
+            )
+            self.assertGreater(len(parts), 1)
+            self.assertTrue(all("fleet-perf-capture:" in part for part in parts))
+            self.assertEqual(missing_report_parts(parts, [parts[0]]), parts[1:])
+            comment = root / "comment.md"
+            comment.write_text(parts[0])
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(FLEET / "fleet_public_text.py"),
+                    "--target-repo",
+                    "jakildev/IrredenEngine",
+                    "--text-file",
+                    str(comment),
+                    "--git-root",
+                    str(ROOT),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            terminal = root / "owed" / "pr-1" / ("f" * 64)
+            terminal.mkdir(parents=True)
+            (terminal / "state.json").write_text(
+                json.dumps(
+                    {
+                        "terminal": True,
+                        "terminal_at": 1,
+                    }
+                )
+            )
+            interrupted = root / "owed" / "pr-2" / ("e" * 64)
+            interrupted.mkdir(parents=True)
+            (interrupted / "state.json").write_text(json.dumps({"terminal": False}))
+            prune_terminal(root, now=604802)
+            self.assertFalse(terminal.exists())
+            self.assertTrue(interrupted.exists())
+
+
+class LaneParkMatrixTests(unittest.TestCase):
+    def test_every_projection_and_live_gate_names_the_park(self):
+        subjects = {
+            "task projection": ROOT / "scripts/fleet/fleet-state-scout",
+            "claim backstops": ROOT / "scripts/fleet/fleet-claim",
+            "rebase gate": ROOT / "scripts/fleet/fleet_gate_reader.py",
+            "merge gate": ROOT / "scripts/fleet/fleet_merge_class.py",
+        }
+        for name, path in subjects.items():
+            with self.subTest(name=name):
+                self.assertIn(LABEL, path.read_text())
+        scout = subjects["task projection"].read_text()
+        for set_name in (
+            "_TASK_QUEUE_PARK_LABELS",
+            "WORKER_SKIP_LABELS",
+            "REVIEW_SKIP_LABELS",
+            "SEMANTIC_CONFLICT_EXCLUDE_LABELS",
+            "_MERGER_PROJECTION_SKIP_LABELS",
+        ):
+            start = scout.index(set_name)
+            self.assertIn(LABEL, scout[start : start + 3000], set_name)
+        self.assertIn(
+            "fleet_gate_reader.py\" skip-regex",
+            (ROOT / "scripts/fleet/fleet-rebase").read_text(),
+        )
+        self.assertIn(
+            "import fleet_merge_class as mc",
+            (ROOT / "scripts/fleet/fleet-automerge").read_text(),
+        )
+        claim = subjects["claim backstops"].read_text()
+        self.assertIn(LABEL, claim[claim.index("_cross_lane_precheck") :])
+        self.assertIn("_refuse_if_perf_capture_parked", claim)
+
+    def test_dispatcher_publishes_record_under_shared_lock(self):
+        dispatcher = (ROOT / "scripts/fleet/fleet-dispatcher").read_text()
+        acquire = dispatcher.index('fleet_pid_lock_acquire "$DISPATCH_ADMISSION_LOCK"')
+        active = dispatcher.index('[[ -f "$PERF_CAPTURE_ACTIVE" ]]', acquire)
+        publish = dispatcher.index("write_dispatch_record", active)
+        release = dispatcher.index('fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK"', publish)
+        self.assertLess(acquire, active)
+        self.assertLess(active, publish)
+        self.assertLess(publish, release)
+
+        runner = (ROOT / "scripts/fleet/fleet-perf-capture").read_text()
+        validate = runner.index("argv = validate_tool_args")
+        build = runner.index("build_checkouts(request", validate)
+        self.assertLess(validate, build)
+
+
+class AdmissionLockTests(unittest.TestCase):
+    def lock_call(self, lock, function, *args):
+        return subprocess.run(
+            [
+                shutil.which("bash") or "bash",
+                "-c",
+                'source "$1"\n"$2" "${@:3}"',
+                "perf-lock-test",
+                str(FLEET / "fleet-common.sh"),
+                function,
+                str(lock),
+                *map(str, args),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_live_owner_identity_and_dead_owner_recovery(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / "admission.lock.d"
+            sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+            try:
+                self.assertEqual(
+                    self.lock_call(lock, "fleet_pid_lock_acquire", sleeper.pid).returncode, 0
+                )
+                token = (lock / "token").read_text().strip()
+                self.assertNotEqual(
+                    self.lock_call(lock, "fleet_pid_lock_acquire", os.getpid()).returncode, 0
+                )
+                self.assertNotEqual(
+                    self.lock_call(lock, "fleet_pid_lock_release", "wrong_identity").returncode,
+                    0,
+                )
+                self.assertTrue(lock.exists())
+                self.assertEqual(
+                    self.lock_call(lock, "fleet_pid_lock_release", token).returncode, 0
+                )
+            finally:
+                sleeper.terminate()
+                sleeper.wait()
+            self.assertEqual(self.lock_call(lock, "fleet_pid_lock_acquire", 99999999).returncode, 0)
+            stale_token = (lock / "token").read_text().strip()
+            self.assertEqual(
+                self.lock_call(lock, "fleet_pid_lock_acquire", os.getpid()).returncode, 0
+            )
+            live_token = (lock / "token").read_text().strip()
+            self.assertNotEqual(stale_token, live_token)
+            self.assertEqual(
+                self.lock_call(lock, "fleet_pid_lock_release", live_token).returncode, 0
+            )
+
+    def test_forced_admission_orders_have_one_winner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            lock = state / "dispatch-admission.lock.d"
+            dispatch = state / "dispatch.json"
+            active = state / "active.json"
+
+            self.assertEqual(
+                self.lock_call(lock, "fleet_pid_lock_acquire", os.getpid()).returncode, 0
+            )
+            token = (lock / "token").read_text().strip()
+            dispatch.write_text(json.dumps({"pid": os.getpid()}))
+            self.assertEqual(self.lock_call(lock, "fleet_pid_lock_release", token).returncode, 0)
+            self.assertTrue(dispatch.exists())
+            self.assertFalse(active.exists())
+
+            dispatch.unlink()
+            self.assertEqual(
+                self.lock_call(lock, "fleet_pid_lock_acquire", os.getpid()).returncode, 0
+            )
+            token = (lock / "token").read_text().strip()
+            active.write_text(json.dumps({"pid": os.getpid()}))
+            self.assertEqual(self.lock_call(lock, "fleet_pid_lock_release", token).returncode, 0)
+            self.assertTrue(active.exists())
+            self.assertFalse(dispatch.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

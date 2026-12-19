@@ -79,6 +79,8 @@ STATE_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}"
 export FLEET_STATE_DIR="$STATE_DIR"
 TRIGGERS_DIR="$STATE_DIR/triggers"
 DISPATCH_DIR="$STATE_DIR/dispatch"
+DISPATCH_ADMISSION_LOCK="$STATE_DIR/dispatch-admission.lock.d"
+PERF_CAPTURE_ACTIVE="$STATE_DIR/perf-capture-active.json"
 RATE_LIMIT_DIR="$STATE_DIR/rate-limit"
 USAGE_DIR="$STATE_DIR/usage"
 RESERVATIONS_DIR="${FLEET_RESERVATIONS_DIR:-$HOME/.fleet/reservations}"
@@ -160,6 +162,7 @@ else
     # The singleton lock refuses rather than falling back to the external
     # `mkdir`, which is not exclusive under uutils coreutils.
     fleet_pid_lock_acquire() { return 1; }
+    fleet_pid_lock_release() { return 1; }
     FLEET_PID_LOCK_BROKEN=""
     FLEET_MKDIR_EXCL_MISSING=1
     # Unreachable in practice (fleet_parse_target refuses above, so no lane
@@ -4517,9 +4520,28 @@ dispatch_role() {
         # Only the target-bound branch above resolves the basename; every
         # record carries it, so a targetless launch resolves it here.
         [[ -n "$pane_basename" ]] || pane_basename=$(pane_worktree_basename "$pane_id") || true
+        if ! fleet_pid_lock_acquire "$DISPATCH_ADMISSION_LOCK" "$$"; then
+            ASSIGN_BLOCK_REASON="capture-admission-lock-held"
+            assign_budget_hit=1
+            break
+        fi
+        local admission_token
+        admission_token=$(cat "$DISPATCH_ADMISSION_LOCK/token" 2>/dev/null || true)
+        if [[ -f "$PERF_CAPTURE_ACTIVE" ]]; then
+            fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK" "$admission_token" || true
+            ASSIGN_BLOCK_REASON="performance-capture-active"
+            assign_budget_hit=1
+            break
+        fi
         write_dispatch_record "$role" "$pane_id" "$(dispatch_class_key "$role")" "$target_arg" \
             "$pane_basename" "$launch_runtime" "${ASSIGN_RUNTIME:+$ASSIGN_CLASS}" \
             "$USAGE_RETEST_RECORD" "$USAGE_RETEST_OBSERVED" "$USAGE_RETEST_STARTED" "$USAGE_RETEST_TOKEN"
+        fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK" "$admission_token" || {
+            rm -f "$(dispatch_record "$pane_id")"
+            ASSIGN_BLOCK_REASON="capture-admission-release-failed"
+            assign_budget_hit=1
+            break
+        }
         if ! dispatch_send_keys -t "$pane_id" C-u "$cmd" C-m; then
             log "send-keys timeout/failed for $role -> $pane_id; trying next idle pane"
             rm -f "$(dispatch_record "$pane_id")"

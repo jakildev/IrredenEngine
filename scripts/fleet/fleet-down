@@ -186,6 +186,16 @@ if [[ -f "$DISPATCHER_PID_FILE" ]]; then
     rm -f "$DISPATCHER_PID_FILE"
 fi
 
+PERF_CAPTURE_PID_FILE="$HOME/.fleet/state/perf-capture.pid"
+if [[ -f "$PERF_CAPTURE_PID_FILE" ]]; then
+    perf_capture_pid=$(cat "$PERF_CAPTURE_PID_FILE" 2>/dev/null || true)
+    if [[ -n "$perf_capture_pid" ]] && kill -0 "$perf_capture_pid" 2>/dev/null; then
+        echo "fleet-down: stopping fleet-perf-capture (pid $perf_capture_pid)"
+        kill -TERM "$perf_capture_pid" 2>/dev/null || true
+    fi
+    rm -f "$PERF_CAPTURE_PID_FILE"
+fi
+
 # Clear the boot-mode sentinel the dispatcher reads (fleet-up rewrites it on the
 # next boot). Removing it on shutdown keeps a stale dry-run sentinel from gating
 # a later live boot whose fleet-up predates the sentinel write.

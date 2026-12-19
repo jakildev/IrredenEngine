@@ -301,6 +301,7 @@ Parallel-agent fleet (tmux + Claude)
                                  role woke / didn't wake without hand-reading
                                  ~/.fleet/state/{triggers,seen-hashes,projections}
   fleet-dispatcher               assigned-job dispatcher (generic worker pool)
+  fleet-perf-capture             macOS no-model idle performance-capture daemon
   fleet-codex --help             Codex worker/architect launch and permission checks
   fleet-runtime --help           provider routing and PR author provenance
   fleet-pr-stamp <PR> --repo <engine|game|owner/repo> [--runtime claude|codex | --infer]

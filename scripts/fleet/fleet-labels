@@ -103,6 +103,7 @@ LABELS=(
     "fleet:runtime-claude|d4c5f9|Assign this item to Claude"
     "fleet:scope-shipped|fbca04|Issue scope already landed under a different T-NNN; queue-manager skipped ingest; human should close"
     "fleet:needs-human|fbca04|Fleet can't finish autonomously (e.g. gated self-config); human acts. Held, keeps human:approved"
+    "fleet:needs-perf-capture|fbca04|PR or issue owes an idle-host performance capture; all fleet action is parked"
     "fleet:state-drift|fbca04|reconcile found claim-surface drift persisting N ticks; one deduped tracking issue for a human"
     "fleet:coding-improvement|c2e0c6|Worker-filed: a fix revealed a generalizable rule for the fleet's dev procedures; human triages"
     "fleet:triage-recommend|d4c5f9|Dry-run triage verdict posted as a ## Triage comment; inert - human reads, decides, removes"

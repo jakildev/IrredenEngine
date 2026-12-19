@@ -1603,6 +1603,7 @@ _TASK_QUEUE_PARK_LABELS = frozenset({
     "fleet:gated",
     "fleet:scope-shipped",
     "human:owned",
+    "fleet:needs-perf-capture",
 })
 
 # The ingest holds deliberately left inside fetch_human_approved's result. The
@@ -2693,6 +2694,7 @@ SEMANTIC_CONFLICT_EXCLUDE_LABELS = frozenset({
     "fleet:wip", "human:wip", "human:needs-fix", "human:blocker",
     "fleet:awaiting-base",
     "fleet:fork-of-other-pr", "fleet:design-blocked", "fleet:design-proposed",
+    "fleet:needs-perf-capture",
 })
 # What makes a stacked child's upstream count as reviewed for the
 # fleet:awaiting-upstream-review gate (REVIEWER-PROTOCOL.md step 3).
@@ -2737,6 +2739,7 @@ REVIEW_SKIP_LABELS = frozenset({
     # and no blocker change. Resume signal is `fleet-claim reconcile`'s
     # auto-un-park removing the label once the blocker closes.
     "fleet:awaiting-infra",
+    "fleet:needs-perf-capture",
 })
 # Dynamic per-host claim prefixes that also bar reviewer pickup. A worker
 # amending a fleet:needs-fix PR holds fleet:amending-<host>-<agent> (minted
@@ -3691,6 +3694,7 @@ SEMANTIC_CONFLICT_SKIP_PREFIXES = WORKER_SKIP_PREFIXES + (
 WORKER_SKIP_LABELS = frozenset({
     "fleet:needs-opus-recheck", "fleet:design-blocked", "fleet:design-proposed",
     "fleet:awaiting-infra", "fleet:needs-human",
+    "fleet:needs-perf-capture",
 })
 # Only the fleet-owned tiers are suppressible by transient lane state.
 # human:needs-fix / human:blocker outrank that state, but persistent PR
@@ -4072,6 +4076,7 @@ _MERGER_PROJECTION_SKIP_LABELS = frozenset({
     # re-entry is the human removing the label, not the merger re-finding
     # the same target on the next projection.
     "fleet:needs-human",
+    "fleet:needs-perf-capture",
 })
 
 

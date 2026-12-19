@@ -259,13 +259,24 @@ never across simplify, commit, drafting, or feedback. This applies to every call
 `ir-acquire` wrapper. Launch executables only through `ir-run` / `fleet-run`: on native Windows it holds the gpu lock
 because a second live GL context stalls shader links for minutes ([`BUILD.md`](BUILD.md) §"`ir-build` / `ir-run`").
 The `benchmark` quiet window is **off by default** (`[quiet] guard` in `engine/tools/concurrency.toml`): a benchmark
-takes its locks and reports `QUIET=unguarded`. Only a capture run at the owner's cue, by the human or the architect
-session running it, guards its one command with `ir-acquire --quiet-guard benchmark` or an `IR_QUIET_GUARD=on` prefix,
-never exported; a dispatched session never turns it on by its own judgment. A guarded window prevents launches and
+takes its locks and reports `QUIET=unguarded`. A guarded window prevents launches and
 parks every leased dispatch until quiet (exit 0 `QUIET=guarded` = covered, 75 = undrained, 76 = contaminated; hooks:
 [`CODEX.md`](CODEX.md) §"Quiet-window hook"). Human sessions, daemons, non-fleet processes, double-forks, the
 measurement subtree and sub-sample Windows children stay outside it. The host kill switch over every guard is
 `ir-acquire --quiet-disable [reason]`; tuning: [`engine/tools/README.md`](../../engine/tools/README.md).
+
+An engine PR or issue can owe a no-model idle capture by carrying
+`fleet:needs-perf-capture` and one strict JSON `fleet-perf-capture` fence. The
+macOS `fleet-perf-capture` daemon accepts only its three registered `scripts/perf/`
+tools, verifies the live label was applied after the body revision and each
+declared commit is reachable from its declared engine ref, then waits for 15
+continuous agent-free minutes in the 00:00–07:00 window. A shared admission
+lock makes the capture record and dispatcher record mutually exclusive; the
+label independently parks every task, feedback, review, conflict, rebase, and
+merge lane. The tool keeps its native benchmark acquisition layer, every engine
+run records CPU and live-dispatch witnesses, and a disturbed attempt retries
+once at the next idle window. Only a clean, sanitized, fully posted report
+removes the label. This admission lane never enables the quiet guard.
 
 ### Window mode
 

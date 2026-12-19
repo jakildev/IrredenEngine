@@ -370,6 +370,21 @@ _refuse_if_closed() {
     return 0
 }
 
+_refuse_if_perf_capture_parked() {
+    local target="$1" repo="$2" context="$3" labels
+    [[ "$target" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
+    if ! labels=$(gh api "repos/${repo}/issues/${target}/labels" --paginate \
+            --jq '.[].name' 2>/dev/null); then
+        echo "fleet-claim $context: could not confirm performance-capture park state on $repo#$target" >&2
+        return 1
+    fi
+    if [[ $'\n'"$labels"$'\n' == *$'\nfleet:needs-perf-capture\n'* ]]; then
+        echo "fleet-claim $context: $repo#$target is parked for an owed performance capture" >&2
+        return 1
+    fi
+    return 0
+}
+
 # write_orphan_sentinel <repo> <issue-or-pr> <label> <reason>
 #   Drops a JSON sentinel under ~/.fleet/orphans/ so the cleanup pass
 #   retries the failed --remove-label later.
@@ -1727,6 +1742,7 @@ cmd_claim() {
     if ! _refuse_if_closed "$issue_num" "$(repo_from_ns)" "claim"; then
         return 1
     fi
+    _refuse_if_perf_capture_parked "$issue_num" "$(repo_from_ns)" "claim" || return 1
 
     # Freshness gate: refuse the claim if the main clone — whose
     # blocked_by parser + stack-base resolver this script imports — is behind
@@ -2685,6 +2701,10 @@ _cross_lane_precheck() {
     [[ "$err_file" == /dev/null ]] || rm -f "$err_file"
     [[ -n "$info" ]] || return 1
     labels=$(_issue_info_field labels "$info")
+    if [[ " $labels " == *" fleet:needs-perf-capture "* ]]; then
+        echo "fleet-claim ${cmd_name}: PR#${target} is parked for an owed performance capture" >&2
+        return 1
+    fi
     host=$(derive_host)
     suffix="${host}-${agent}"
     own_label="${prefix}${suffix}"
