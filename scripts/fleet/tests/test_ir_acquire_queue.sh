@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ir-acquire liveness while queued: CPU slot walks serialize on the cpu/walk
-# gate, two full-budget benchmarks both get their slots, and a signal ends a
-# queued requester or a no-command hold instead of resuming it.
+# gate, a request short of slots holds none, two full-budget benchmarks both
+# get their slots, and a signal ends a queued requester or a no-command hold
+# instead of resuming it.
 #
 # Every case runs on its own lock root. SIGINT is not exercised: a background
 # job of a non-interactive shell starts with it ignored, and bash cannot trap
@@ -119,6 +120,32 @@ assert_eq "$WAIT_RC" "0" "the requester takes a dead holder's gate and runs"
 assert_eq "$([[ -e "$CASE/M" ]] && echo ran || echo held)" "ran" "the command ran after the gate freed"
 assert_eq "$([[ -e "$IR_LOCK_ROOT/cpu/walk/owner" ]] && echo held || echo free)" "free" \
     "the gate is released once the walk ends"
+
+echo "== a request too large for the free slots holds none of them"
+case_root short
+export IR_CPU_BUDGET=14
+"$ACQUIRE" cpu 8 -- sh -c 'echo $$ > "$1"; exec sleep 300' _ "$CASE/held-pid" & holder=$!
+PIDS+=("$holder")
+wait_for 5 test -f "$IR_LOCK_ROOT/cpu/slot-8/owner"
+"$ACQUIRE" --timeout 30 cpu 10 -- touch "$CASE/M" 2>"$CASE/err" & waiter=$!
+PIDS+=("$waiter")
+wait_for 5 test -d "$IR_LOCK_ROOT/.held/$waiter"
+samples=0 seen=0
+until (( SECONDS >= ${sample_end:=$(( SECONDS + 3 ))} )); do
+    samples=$(( samples + 1 ))
+    [[ $'\n'"$(slot_owners)"$'\n' != *$'\n'"$waiter"$'\n'* ]] || seen=$(( seen + 1 ))
+done
+(( samples >= 50 )) && ok "the slots were read $samples times" || bad "only $samples reads"
+assert_eq "$seen" "0" "no read shows a slot the waiter took"
+small_rc=0
+"$ACQUIRE" --timeout 5 cpu 2 -- true 2>/dev/null || small_rc=$?
+assert_eq "$small_rc" "0" "a two-slot request is granted while it waits"
+assert_eq "$([[ -e "$CASE/M" ]] && echo ran || echo waiting)" "waiting" "the large request is still waiting"
+kill -KILL "$holder" "$(cat "$CASE/held-pid")" 2>/dev/null
+wait "$holder" 2>/dev/null
+wait_bounded "$waiter" 15
+assert_eq "$WAIT_RC" "0" "a dead holder's slots count as free"
+unset IR_CPU_BUDGET
 
 echo "== two full-budget benchmarks both get their slots"
 case_root livelock

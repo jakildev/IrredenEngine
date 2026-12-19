@@ -15,8 +15,13 @@
 #   mv      passes through, except the step-4 replace of installed/current,
 #           which can fail or park on a barrier (fixture files).
 #   date    passes through, except the <id> stamp, which can be pinned.
+#   osascript  the build notice: stays up until signalled, or exits 0 as a
+#           pressed Stop button does.
 # The stub IRLauncher logs a timestamp, its pid and argv, and exits with the
-# next code from the fixture's codes file ("hold" waits for a release file).
+# next code from the fixture's codes file. "hold[N]" waits for a release file
+# and exits N; "settle[N]" waits until the background update has settled, writes a setting
+# and exits N; "build" starts a Build in its own process group, as the real
+# launcher does, and holds.
 # The shipped script reads none of the stubs' configuration.
 
 set -uo pipefail
@@ -50,7 +55,8 @@ mkdir -p "$HOME"
 export IR_LOCK_ROOT="$TMP/locks"
 export IR_HOST_TOML="$TMP/no-host.toml"
 unset IR_QUIET_OWNER IR_QUIET_ACQUIRE_VERB IRREDEN_BUILD_DIR IR_RUN_WRAPPER \
-    IR_ACQUIRE_HOLDER_PID IR_ACQUIRE_HOLDER_WINPID IR_ACQUIRE_HELD_VERB 2>/dev/null || true
+    IR_ACQUIRE_HOLDER_PID IR_ACQUIRE_HOLDER_WINPID IR_ACQUIRE_HELD_VERB \
+    IR_CPU_BUDGET IR_BUILD_JOBS IR_FLEET_WORKERS 2>/dev/null || true
 
 STUB="$TMP/stub-bin"
 mkdir -p "$STUB"
@@ -75,6 +81,7 @@ case "${1:-}" in
         [[ -n "$b" ]] || { echo "stub cmake: configure without -B" >&2; exit 99; }
         mkdir -p "$b"
         echo "# stub cache" > "$b/CMakeCache.txt"
+        echo "# stub makefile" > "$b/Makefile"
         exit 0
         ;;
     --build)
@@ -86,6 +93,12 @@ case "${1:-}" in
         done
         [[ "$target" != "cmake_check_build_system" ]] || exit 0
         [[ "$target" == "IRLauncher" ]] || { echo "stub cmake: unmodeled target '$target'" >&2; exit 99; }
+        [[ -f "$b/Makefile" ]] || { echo "stub cmake: no build files in $b" >&2; exit 1; }
+        if [[ -e "$F/build-hold" ]]; then
+            touch "$F/build-up"
+            i=0
+            while [[ ! -e "$F/build-release" ]] && (( i < 1200 )); do sleep 0.05; i=$(( i + 1 )); done
+        fi
         n=$(( $(cat "$F/builds" 2>/dev/null || echo 0) + 1 ))
         echo "$n" > "$F/builds"
         out="$b/creations/launcher"
@@ -96,6 +109,8 @@ case "${1:-}" in
             exit 1
         fi
         echo "v$n" > "$out/scripts/version"
+        rm -f "$out/scripts/update_status.lua"
+        [[ -e "$F/old-launcher" ]] || echo "-- stub" > "$out/scripts/update_status.lua"
         echo "data" > "$out/data/x"
         echo "obj" > "$out/CMakeFiles/main.o"
         cp "$STUB_LAUNCHER_SRC" "$out/IRLauncher"
@@ -130,14 +145,35 @@ code=$(sed -n "${n}p" "$F/codes" 2>/dev/null)
 code="${code:-0}"
 ver=$(cat scripts/version 2>/dev/null || echo none)
 irkv=$(cat save_files/launcher.irkv 2>/dev/null || echo none)
-echo "$(date +%s) $$ launch n=$n dir=$(basename "$PWD") ver=$ver irkv=$irkv argv=$*" >> "$F/events.log"
+session=$(cat save_files/session 2>/dev/null || echo none)
+status=$(tr '\n' ' ' < ../../launch-status 2>/dev/null)
+echo "$(date +%s) $$ launch n=$n dir=$(basename "$PWD") ver=$ver irkv=$irkv session=$session jobs=${IR_BUILD_JOBS:-none} status=[$status] argv=$*" >> "$F/events.log"
 mkdir -p save_files
 [[ -f save_files/launcher.irkv ]] || echo "written-by-$ver" > save_files/launcher.irkv
-if [[ "$code" == "hold" ]]; then
+if [[ "$code" == settle* ]]; then
+    i=0
+    while grep -qE '^state=(checking|updating)$' ../../launch-status && (( i < 1200 )); do
+        sleep 0.05; i=$(( i + 1 ))
+    done
+    cp ../../launch-status "$F/settled"
+    echo "set-in-launch-$n" > save_files/session
+    code="${code#settle}"
+    code="${code:-0}"
+fi
+if [[ "$code" == "build" ]]; then
+    set -m
+    sleep 300 &
+    set +m
+    echo "$!" >> "$F/pids"
+    echo "$!" > "$F/launcher-build"
+    code="hold"
+fi
+if [[ "$code" == hold* ]]; then
     touch "$F/launcher-up"
     i=0
     while [[ ! -e "$F/launcher-release" ]] && (( i < 1200 )); do sleep 0.05; i=$(( i + 1 )); done
-    code=0
+    code="${code#hold}"
+    code="${code:-0}"
 fi
 echo "$(date +%s) $$ exit n=$n code=$code" >> "$F/events.log"
 exit "$code"
@@ -196,6 +232,21 @@ if [[ -e "${STUB_FIX:-/nonexistent}/uname-linux" ]]; then
     exit 0
 fi
 exec "$REAL_UNAME" "$@"
+EOF
+
+cat > "$STUB/osascript" <<'EOF'
+#!/usr/bin/env bash
+set -u
+F="$STUB_FIX"
+echo "$$" >> "$F/pids"
+[[ "$*" == *"display dialog"*'buttons {"Stop"}'* ]] || { echo "stub osascript: unmodeled script: $*" >&2; exit 99; }
+[[ ! -e "$F/notice-fail" ]] || exit 1
+trap 'echo "$(date +%s) $$ notice-closed" >> "$F/events.log"; exit 143' TERM
+echo "$(date +%s) $$ notice-open $*" >> "$F/events.log"
+touch "$F/notice-up"
+i=0
+while [[ ! -e "$F/notice-stop" ]] && (( i < 2400 )); do sleep 0.05; i=$(( i + 1 )); done
+echo "button returned:Stop"
 EOF
 
 cat > "$STUB/sips" <<'EOF'
@@ -258,8 +309,11 @@ new_fixture() {
     : > "$STUB_FIX/events.log"
     : > "$STUB_FIX/cmake.log"
     : > "$STUB_FIX/pids"
+    export IR_LOCK_ROOT="$TMP/$1.locks"
     LAUNCHER="$R/engine/tools/bin/ir-launcher"
     INST="$R/build-launcher/installed"
+    LAUNCH_LOG="$R/build-launcher/launch.log"
+    STATUS="$R/build-launcher/launch-status"
 }
 
 set_codes() {
@@ -373,6 +427,71 @@ advance_remote() {
     git -C "$REMOTE_WORK" push -q origin master
 }
 
+status_field() { sed -n "s/^$2=//p" "$1" 2>/dev/null; }
+
+# start_supervisor — the Dock supervisor in the background, pid in S. Execed
+# with SIGINT and SIGTERM at their defaults: a background job of this shell
+# ignores SIGINT, and bash cannot trap a signal that was ignored on entry.
+start_supervisor() {
+    python3 -c 'import os, signal, sys
+for name in (signal.SIGINT, signal.SIGTERM):
+    signal.signal(name, signal.SIG_DFL)
+os.execv(sys.argv[1], sys.argv[1:])' "$LAUNCHER" --app-supervise \
+        > "$STUB_FIX/supervisor.out" 2>&1 &
+    S=$!
+    echo "$S" >> "$STUB_FIX/pids"
+}
+
+# hold_slots <count> — another process holds <count> of 14 CPU slots.
+hold_slots() {
+    export IR_CPU_BUDGET=14
+    "$R/engine/tools/bin/ir-acquire" cpu "$1" -- sh -c \
+        "touch '$STUB_FIX/slots-held'; while [ ! -e '$STUB_FIX/slots-release' ]; do sleep 0.05; done" &
+    HOLDER=$!
+    echo "$HOLDER" >> "$STUB_FIX/pids"
+    wait_for "$STUB_FIX/slots-held" 100
+}
+release_slots() {
+    touch "$STUB_FIX/slots-release"
+    wait "$HOLDER" 2>/dev/null
+    unset IR_CPU_BUDGET
+}
+
+# descendants <pid> — every live process below <pid>.
+descendants() {
+    ps -A -o pid= -o ppid= | awk -v root="$1" '
+        { parent[$1] = $2 }
+        END {
+            for (pid in parent) {
+                at = pid
+                for (hops = 0; at > 1 && at != root && hops < 256; hops++) at = parent[at]
+                if (at == root && pid != root) print pid
+            }
+        }'
+}
+
+# wait_until <tenths> <cmd...> — polls <cmd> until it succeeds.
+wait_until() {
+    local tenths="$1" i
+    shift
+    for (( i = 0; i < tenths * 2; i++ )); do
+        "$@" >/dev/null 2>&1 && return 0
+        sleep 0.05
+    done
+    return 1
+}
+
+# dock_fixture <name> — a checkout with a remote, an installed copy at the
+# source revision, and no launch recorded yet.
+dock_fixture() {
+    new_fixture "$1"
+    touch "$STUB_FIX/uname-darwin"
+    setup_remote
+    launch --update
+    : > "$STUB_FIX/events.log"
+    rm -f "$LAUNCH_LOG" "$STATUS"
+}
+
 # --- T0: usage ---------------------------------------------------------------
 echo "T0: usage"
 new_fixture usage
@@ -421,7 +540,7 @@ ID2=$(current)
 assert_contains "$(nth_launch 2)" "dir=$ID2 ver=v2 irkv=written-by-v1" \
     "the second launch runs the new copy with launcher.irkv carried over"
 assert_eq "$(installed_dirs)" "$ID2 " "installed/ holds exactly one directory, the one current names"
-assert_absent "$(nth_launch 2)" "--update-failed" "a successful update relaunches without the banner flag"
+assert_contains "$(nth_launch 2)" "status=[state=current " "a successful update relaunches with nothing to report"
 
 # --- T3: failed update -------------------------------------------------------------
 echo "T3: failed update keeps the live copy byte-identical"
@@ -435,8 +554,9 @@ launch
 assert_eq "$RC" "0" "the relaunched copy's exit code ends the loop"
 assert_eq "$(tree_hash)" "$BEFORE" "current and the copy it names are byte-identical after the failed build"
 assert_contains "$(nth_launch 3)" "dir=$ID1 ver=v1" "the previous copy is relaunched"
-assert_contains "$(nth_launch 3)" "--update-failed build-launcher/update.log" \
-    "the relaunch gets --update-failed with the root-relative log"
+assert_contains "$(nth_launch 3)" "status=[state=failed " "the relaunch is told the update failed"
+assert_contains "$(nth_launch 3)" "log=build-launcher/update.log" "with the root-relative build log"
+assert_absent "$(nth_launch 3)" "--update-failed" "and gets no argument it would reject"
 assert_contains "$(cat "$R/build-launcher/update.log")" "stub compile failure" "the build output lands in update.log"
 if ls -d "$INST"/*.staging >/dev/null 2>&1; then bad "a .staging directory remains"; else ok "no .staging directory remains"; fi
 
@@ -452,7 +572,7 @@ launch
 assert_eq "$RC" "0" "a failed commit relaunches and ends with its code"
 assert_eq "$(builds)" "2" "the update build ran"
 assert_contains "$(nth_launch 3)" "dir=$ID1" "the old <id> runs"
-assert_contains "$(nth_launch 3)" "--update-failed build-launcher/update.log" "the old <id> runs with --update-failed"
+assert_contains "$(nth_launch 3)" "status=[state=failed " "the old <id> is told the update failed"
 assert_eq "$(installed_dirs)" "$ID1 " "the new directory is gone after the pass"
 assert_eq "$(tree_hash)" "$BEFORE" "installed/ is unchanged by the failed commit"
 
@@ -682,14 +802,18 @@ launch_app_bare_path
 assert_eq "$RC" "0" "the installed app restores build tools under Finder's bare PATH"
 OLD=$(current)
 advance_remote "revision B"
-set_codes 0
+set_codes settle86 0
+B0=$(builds)
 launch_app
 assert_eq "$RC" "0" "the Dock entry follows a clean default branch update"
+assert_eq "$(status_field "$STUB_FIX/settled" state)" "ready" "the open window is told the update is ready"
+assert_contains "$(nth_launch 1)" "ver=v1" "the launch opens the installed copy first"
+assert_eq "$(( $(builds) - B0 ))" "1" "the update builds once; exit 86 reopens without another build"
 NEW=$(current)
 [[ "$NEW" != "$OLD" ]] && ok "the source revision change installs a new launcher" \
     || bad "the launcher did not refresh after the source update"
-assert_contains "$(nth_launch 1)" "ver=v2 irkv=written-by-v1" \
-    "the updated launcher keeps the previous settings"
+assert_contains "$(nth_launch 2)" "ver=v2 irkv=written-by-v1 session=set-in-launch-1" \
+    "the updated launcher keeps the settings, those written while it built included"
 assert_eq "$(git -C "$R" rev-parse HEAD)" "$(git --git-dir="$REMOTE" rev-parse master)" \
     "the clean default branch fast-forwards to the remote tip"
 assert_eq "$(bundle_text_hash)" "$HASH1" "the app path, identity and managed text survive the update"
@@ -723,13 +847,13 @@ new_fixture app-preserve
 touch "$STUB_FIX/uname-darwin"
 setup_remote
 launch --install-app
-set_codes 0
+set_codes settle
 launch_app
 BASE_CURRENT=$(current)
 advance_remote "dirty remote"
 echo local > "$R/untracked-local"
 STATE_BEFORE=$(snapshot_git_state)
-set_codes 0
+set_codes settle
 launch_app
 assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
     "untracked work preserves the branch, HEAD, index, worktree and local refs"
@@ -737,7 +861,7 @@ assert_eq "$(current)" "$BASE_CURRENT" "untracked work keeps the installed launc
 rm "$R/untracked-local"
 echo local >> "$R/CMakePresets.json"
 STATE_BEFORE=$(snapshot_git_state)
-set_codes 0
+set_codes settle
 launch_app
 assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
     "tracked modifications preserve the branch, HEAD, index, worktree and local refs"
@@ -745,19 +869,19 @@ assert_eq "$(current)" "$BASE_CURRENT" "tracked modifications keep the installed
 git -C "$R" restore CMakePresets.json
 git -C "$R" checkout -qb topic
 STATE_BEFORE=$(snapshot_git_state)
-set_codes 0
+set_codes settle
 launch_app
 assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
     "another branch preserves the branch, HEAD, index, worktree and local refs"
 git -C "$R" checkout -q master
 git -C "$R" checkout -q --detach
 STATE_BEFORE=$(snapshot_git_state)
-set_codes 0
+set_codes settle
 launch_app
 assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
     "detached HEAD preserves the branch, HEAD, index, worktree and local refs"
 git -C "$R" checkout -q master
-set_codes 0
+set_codes settle
 launch_app
 UPDATED=$(current)
 git -C "$R" config user.name fixture
@@ -767,7 +891,7 @@ git -C "$R" add local-only
 git -C "$R" commit -qm "local divergence"
 advance_remote "remote divergence"
 STATE_BEFORE=$(snapshot_git_state)
-set_codes 0
+set_codes settle
 launch_app
 assert_eq "$(snapshot_git_state)" "$STATE_BEFORE" \
     "non-fast-forward history preserves the branch, HEAD, index, worktree and local refs"
@@ -777,12 +901,12 @@ new_fixture app-fallback
 touch "$STUB_FIX/uname-darwin"
 setup_remote
 launch --install-app
-set_codes 0
+set_codes settle
 launch_app
 OLD=$(current)
 OLD_HEAD=$(git -C "$R" rev-parse HEAD)
 git -C "$R" remote set-url origin "$TMP/missing-remote"
-set_codes 0
+set_codes settle
 launch_app
 assert_eq "$RC" "0" "an unavailable remote still launches offline"
 assert_eq "$(git -C "$R" rev-parse HEAD)" "$OLD_HEAD" "offline launch leaves source unchanged"
@@ -790,12 +914,14 @@ assert_eq "$(current)" "$OLD" "offline launch keeps the selected installation"
 git -C "$R" remote set-url origin "$REMOTE"
 advance_remote "build failure revision"
 touch "$STUB_FIX/build-fail"
-set_codes 0
+set_codes settle
 launch_app
 assert_eq "$RC" "0" "a failed refresh build falls back to the selected launcher"
 assert_eq "$(current)" "$OLD" "failed refresh does not select a partial runtime"
-assert_contains "$(nth_launch 1)" "--update-failed build-launcher/update.log" \
-    "failed refresh exposes the actionable update log"
+assert_eq "$(status_field "$STUB_FIX/settled" state) $(status_field "$STUB_FIX/settled" log)" \
+    "failed build-launcher/update.log" "failed refresh exposes the actionable update log"
+assert_eq "$(status_field "$STUB_FIX/settled" installed)" "$OLD_HEAD" \
+    "failed refresh names the installed revision"
 
 new_fixture app-first-fail
 touch "$STUB_FIX/uname-darwin" "$STUB_FIX/build-fail"
@@ -807,14 +933,397 @@ launch_app
 [[ ! -e "$INST/current" ]] && ok "first-use failure selects no partial runtime" \
     || bad "first-use failure selected a runtime"
 
-# --- T14: no leftovers ------------------------------------------------------------------
-echo "T14: no logged pid outlives the script"
+# --- T14: Dock sessions -----------------------------------------------------------------
+#
+# One function per row, each on its own fixture and lock root. They read the
+# process table and need job control, which native Windows has neither of; the
+# Dock app is macOS only.
+
+has_descendant() { # <pid> <pattern> — a live process below <pid> matches.
+    local p
+    for p in $(descendants "$1"); do
+        ps -p "$p" -o command= 2>/dev/null | grep -qE -- "$2" && return 0
+    done
+    return 1
+}
+still_alive() { # <pid...> — those that are.
+    local p out=""
+    for p in "$@"; do kill -0 "$p" 2>/dev/null && out="$out $p"; done
+    echo "$out"
+}
+status_is() { [[ "$(status_field "$STATUS" state)" == "$1" ]]; }
+launcher_builds() { grep -c -- "--build .* --target IRLauncher" "$STUB_FIX/cmake.log"; }
+supervisor_rc() { # <tenths> — waits for S; sets RC, 999 when it had to be killed.
+    if exited_within "$S" "$1"; then RC=0; wait "$S" || RC=$?; else RC=999; fi
+}
+# A remote that accepts the connection and then says nothing.
+hang_remote() {
+    git -C "$R" config protocol.ext.allow always
+    git -C "$R" remote set-url origin "ext::sleep 299"
+}
+assert_log_fields() { # <label> <refresh> <update> <outcome>
+    local line
+    assert_contains "$(head -n 1 "$LAUNCH_LOG")" "Z " "$1: entries carry the time"
+    grep -qE "^[0-9T:-]+Z [0-9]+ refresh result=$2 reason=.+" "$LAUNCH_LOG" \
+        && ok "$1: the refresh result and reason are logged" || bad "$1: no refresh result=$2"
+    line=$(grep -E " decision update=$3 " "$LAUNCH_LOG" | head -n 1)
+    [[ "$line" =~ installed=[0-9a-f]{40}\ source=[0-9a-f]{40}\ reason=.+ ]] \
+        && ok "$1: the update decision names both revisions and a reason" || bad "$1: decision line: $line"
+    grep -qE " outcome state=$4( |\$)" "$LAUNCH_LOG" \
+        && ok "$1: the outcome is logged" || bad "$1: no outcome state=$4"
+}
+
+dock_window_first() {
+    echo "T14: the window opens before the build, which waits without holding slots"
+    local rc
+    dock_fixture window-first
+    advance_remote "revision B"
+    hold_slots 11
+    set_codes hold
+    : > "$STUB_FIX/cmake.log"
+    start_supervisor
+    wait_for "$STUB_FIX/launcher-up" 50 && ok "the launcher starts within 5 s of a launch whose build must wait" \
+        || bad "the launcher did not start within 5 s"
+    wait_until 150 has_descendant "$S" "ir-acquire cpu 4 " \
+        && ok "the background build asks for 4 of 14 slots" || bad "no 4-slot request below the supervisor"
+    assert_eq "$(launcher_builds)" "0" "no build ran before the window"
+    rc=0
+    "$R/engine/tools/bin/ir-acquire" --timeout 5 cpu 2 -- true 2>/dev/null || rc=$?
+    assert_eq "$rc" "0" "a two-slot request is granted while the launcher build waits"
+    assert_contains "$(nth_launch 1)" "jobs=10 status=[state=checking installed=$(git -C "$R" rev-parse HEAD~1) " \
+        "the launcher gets the other 10 slots and a status naming the installed revision"
+    release_slots
+    wait_until 150 status_is ready && ok "the status reaches ready with the window still open" \
+        || bad "status: $(cat "$STATUS")"
+    assert_contains "$(cat "$STUB_FIX/cmake.log")" "-j4 --target IRLauncher" "the build runs with the jobs it acquired"
+    assert_contains "$(nth_launch 1)" "dir=$(current) " "current still names the open copy"
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 100
+    assert_eq "$RC" "0" "a normal quit exits 0"
+    assert_eq "$(cat "$INST/$(current)/scripts/version")" "v2" "a normal quit leaves current on the new copy"
+    assert_eq "$(grep -c ' launch n=' "$STUB_FIX/events.log")" "1" "a normal quit reopens nothing"
+}
+
+dock_hanging_remote() {
+    echo "T14: a remote that hangs delays nothing"
+    local before
+    dock_fixture hanging-remote
+    hang_remote
+    set_codes hold
+    start_supervisor
+    wait_for "$STUB_FIX/launcher-up" 50 && ok "the launcher starts within 5 s" || bad "the launcher waited for the remote"
+    wait_until 100 has_descendant "$S" "sleep 299" || bad "the fetch is not running"
+    before=$(descendants "$S")
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 100
+    assert_eq "$RC" "0" "quitting cancels the fetch"
+    assert_eq "$(still_alive $before)" "" "nothing of the session outlives the quit"
+}
+
+dock_cancel() {
+    echo "T14: quitting during the build cancels it"
+    local before old
+    dock_fixture cancel
+    old=$(current)
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-hold"
+    set_codes hold
+    start_supervisor
+    wait_for "$STUB_FIX/build-up" 150 || bad "the background build never started"
+    before=$(descendants "$S")
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 100
+    assert_eq "$RC" "0" "the supervisor exits with the launcher's code"
+    assert_eq "$(still_alive $before)" "" "the build is gone"
+    assert_eq "$(current)" "$old" "current keeps the old copy"
+    assert_contains "$(cat "$LAUNCH_LOG")" "outcome state=cancelled" "the cancelled update is logged"
+}
+
+dock_update_while_building() {
+    echo "T14: Update pressed while the build runs finishes that build"
+    dock_fixture update-early
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-hold"
+    set_codes hold86 0
+    : > "$STUB_FIX/cmake.log"
+    start_supervisor
+    wait_for "$STUB_FIX/build-up" 150 || bad "the background build never started"
+    touch "$STUB_FIX/launcher-release"
+    wait_for "$STUB_FIX/notice-up" 100 && ok "a notice covers the wait" || bad "no notice while the build finishes"
+    touch "$STUB_FIX/build-release"
+    supervisor_rc 200
+    assert_eq "$RC" "0" "the session ends with the reopened copy's code"
+    assert_contains "$(nth_launch 2)" "ver=v2" "the new copy reopens"
+    assert_eq "$(launcher_builds)" "1" "no second build starts"
+}
+
+dock_broken_copy() {
+    echo "T14: a broken installed copy is replaced"
+    dock_fixture broken
+    advance_remote "revision B"
+    set_codes 1 0
+    launch --app-supervise
+    assert_eq "$RC" "0" "the session ends with the new copy's code"
+    assert_contains "$(nth_launch 2)" "ver=v2" "the new copy is installed and opened"
+    assert_eq "$(cat "$STUB_FIX/launches")" "2" "it is opened once"
+    assert_contains "$(cat "$STUB_FIX/events.log")" "notice-closed" "the notice is gone"
+
+    dock_fixture broken-twice
+    advance_remote "revision B"
+    set_codes 1 1 0
+    launch --app-supervise
+    assert_eq "$RC $(cat "$STUB_FIX/launches")" "1 2" "a new copy that fails too ends the session"
+}
+
+dock_first_build() {
+    echo "T14: the first build shows a notice"
+    local open build closed before
+    new_fixture first-build
+    touch "$STUB_FIX/uname-darwin"
+    setup_remote
+    set_codes 0
+    launch --app-supervise
+    assert_eq "$RC" "0" "the first launch builds, installs and opens"
+    open=$(grep -n ' notice-open ' "$STUB_FIX/events.log" | head -n 1 | cut -d: -f1)
+    build=$(grep -n -- "--build .* --target IRLauncher" "$STUB_FIX/events.log" | head -n 1 | cut -d: -f1)
+    closed=$(grep -n ' notice-closed' "$STUB_FIX/events.log" | head -n 1 | cut -d: -f1)
+    if [[ -n "$open" && -n "$build" && -n "$closed" ]] && (( open < build && build < closed )); then
+        ok "the notice opens before the build and closes after it"
+    else
+        bad "notice open=$open build=$build closed=$closed"
+    fi
+
+    new_fixture first-stop
+    touch "$STUB_FIX/uname-darwin" "$STUB_FIX/build-hold"
+    setup_remote
+    start_supervisor
+    wait_for "$STUB_FIX/build-up" 150 || bad "the first build never started"
+    wait_for "$STUB_FIX/notice-up" 100 || bad "no notice"
+    before=$(descendants "$S")
+    touch "$STUB_FIX/notice-stop"
+    supervisor_rc 100
+    assert_eq "$RC" "0" "Stop ends the launch"
+    assert_eq "$(still_alive $before)" "" "Stop ends the build"
+    assert_eq "$(current)" "<none>" "a stopped first build installs nothing"
+
+    new_fixture first-no-notice
+    touch "$STUB_FIX/uname-darwin" "$STUB_FIX/notice-fail"
+    setup_remote
+    set_codes 0
+    launch --app-supervise
+    assert_eq "$RC $(cat "$STUB_FIX/launches")" "0 1" "a notice that cannot be shown does not stop the build"
+}
+
+# stop_case <stage> <SIG> <rc>
+stop_case() {
+    local stage="$1" sig="$2" want="$3" before rc
+    dock_fixture "stop-$stage-$sig"
+    set_codes hold
+    case "$stage" in
+        refresh) hang_remote ;;
+        lock) advance_remote "revision B"; hold_slots 11 ;;
+        build) advance_remote "revision B"; touch "$STUB_FIX/build-hold" ;;
+        launcher) set_codes build ;;
+    esac
+    start_supervisor
+    wait_for "$STUB_FIX/launcher-up" 100
+    case "$stage" in
+        refresh) wait_until 100 has_descendant "$S" "sleep 299" ;;
+        lock) wait_until 150 has_descendant "$S" "ir-acquire cpu 4 " ;;
+        build) wait_for "$STUB_FIX/build-up" 150 ;;
+        launcher) wait_for "$STUB_FIX/launcher-build" 100 && wait_until 150 status_is current ;;
+    esac || bad "$sig in $stage: the stage was never reached"
+    before=$(descendants "$S")
+    kill -"$sig" "$S"
+    supervisor_rc 100
+    assert_eq "$RC" "$want" "$sig in $stage: the supervisor ends"
+    [[ -n "$before" ]] || bad "$sig in $stage: nothing was running"
+    assert_eq "$(still_alive $before)" "" "$sig in $stage: no process is left"
+    assert_eq "$(lock_holder)" "none" "$sig in $stage: the launcher lock is free"
+    rc=0
+    IR_CPU_BUDGET=14 "$R/engine/tools/bin/ir-acquire" --timeout 5 \
+        cpu "$([[ "$stage" == lock ]] && echo 3 || echo 14)" -- true 2>/dev/null || rc=$?
+    assert_eq "$rc" "0" "$sig in $stage: every slot it wanted is free"
+    [[ "$stage" != lock ]] || release_slots
+}
+
+dock_nothing_survives() {
+    echo "T14: a signal ends everything the supervisor started"
+    local stage
+    for stage in refresh lock build launcher; do
+        stop_case "$stage" TERM 143
+        stop_case "$stage" INT 130
+    done
+}
+
+dock_signal_in_merge() {
+    echo "T14: a signal never interrupts the fast-forward"
+    local i
+    dock_fixture merge
+    git -C "$R" config filter.slow.clean cat
+    git -C "$R" config filter.slow.smudge "sh -c 'sleep 0.1; cat'"
+    mkdir -p "$R/.git/info"
+    echo '*.slow filter=slow' > "$R/.git/info/attributes"
+    for (( i = 0; i < 12; i++ )); do echo "file $i" > "$REMOTE_WORK/f$i.slow"; done
+    git -C "$REMOTE_WORK" add .
+    advance_remote "slow files"
+    set_codes hold
+    start_supervisor
+    # The second of the twelve files: the tree is part new, part old.
+    wait_for "$R/f1.slow" 150 || bad "the fast-forward never started"
+    kill -TERM "$S"
+    supervisor_rc 150
+    assert_eq "$RC" "143" "the supervisor ends"
+    assert_eq "$(git -C "$R" status --porcelain)" "" "the checkout is clean"
+    assert_eq "$(git -C "$R" rev-parse HEAD)" "$(git --git-dir="$REMOTE" rev-parse master)" \
+        "the fast-forward completed"
+}
+
+dock_staged_survives() {
+    echo "T14: a staged copy outlives an interrupted supervisor"
+    local built
+    dock_fixture staged
+    advance_remote "revision B"
+    set_codes hold
+    start_supervisor
+    wait_until 200 status_is ready || bad "the update was never staged"
+    kill -TERM "$S"
+    supervisor_rc 100
+    built=$(builds)
+    set_codes settle
+    launch --app-supervise
+    assert_contains "$(nth_launch 1)" "ver=v2" "the next launch opens the staged copy"
+    assert_eq "$(builds)" "$built" "without another build"
+}
+
+dock_log_and_status() {
+    echo "T14: every decision is on disk and a stale copy says so"
+    local old size
+    dock_fixture log-skipped
+    old=$(git -C "$R" rev-parse HEAD)
+    git -C "$R" commit -q --allow-empty -m "local revision"
+    touch "$R/untracked-local"
+    set_codes settle
+    launch --app-supervise
+    assert_contains "$(nth_launch 1)" "--supervisor-status build-launcher/launch-status" \
+        "the launcher is given the status file"
+    assert_eq "$(status_field "$STUB_FIX/settled" state) $(status_field "$STUB_FIX/settled" installed)" \
+        "skipped $old" "a skipped update names the installed revision"
+    assert_eq "$(status_field "$STUB_FIX/settled" reason)" "checkout has local changes" "and the reason"
+    assert_log_fields "skipped refresh" skipped no skipped
+
+    dock_fixture log-update
+    advance_remote "revision B"
+    set_codes settle
+    launch --app-supervise
+    assert_log_fields "refresh and update" advanced yes installed
+    set_codes settle
+    launch --app-supervise
+    assert_eq "$(status_field "$STUB_FIX/settled" state)" "current" "an up-to-date copy reads current"
+
+    dock_fixture log-failed
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-fail"
+    set_codes settle
+    launch --app-supervise
+    assert_log_fields "failed update" advanced yes failed
+
+    dock_fixture old-copy
+    touch "$STUB_FIX/old-launcher"
+    launch --update
+    set_codes 0
+    launch --app-supervise
+    assert_absent "$(nth_launch 1)" "--supervisor-status" "a copy without support is not given the argument"
+    assert_absent "$(nth_launch 1)" "--update-failed" "nor a banner while it is current"
+    git -C "$R" commit -q --allow-empty -m "local revision"
+    touch "$R/untracked-local"
+    set_codes 0
+    launch --app-supervise
+    assert_contains "$(nth_launch 1)" "--supervised --update-failed build-launcher/launch.log" \
+        "one that is behind gets the banner it knows, with the launch log"
+    touch "$STUB_FIX/build-fail"
+    set_codes 86 0
+    launch --app-supervise
+    assert_contains "$(nth_launch 2)" "--supervised --update-failed build-launcher/update.log" \
+        "and after a failed update, with the build log"
+
+    dock_fixture log-bound
+    yes "2026-01-01T00:00:00Z 1 note filler" | head -c 300000 > "$LAUNCH_LOG"
+    launch --update
+    size=$(wc -c < "$LAUNCH_LOG" | tr -d ' ')
+    (( size > 100000 && size < 262144 )) && ok "the log is cut, not emptied" || bad "launch.log is $size bytes"
+    assert_contains "$(head -n 1 "$LAUNCH_LOG")" "2026-01-01T00:00:00Z 1 note filler" "it starts at a whole line"
+    set_codes hold
+    start_supervisor
+    wait_for "$STUB_FIX/launcher-up" 100
+    launch --app-supervise
+    assert_eq "$RC" "1" "a second Dock launch is refused"
+    assert_contains "$(cat "$LAUNCH_LOG")" "outcome state=refused" "and the refusal is logged"
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 150
+}
+
+dock_build_share() {
+    echo "T14: the launcher build's share of the CPU budget"
+    new_fixture share
+    IR_CPU_BUDGET=14 launch --update
+    IR_CPU_BUDGET=4 launch --update
+    IR_CPU_BUDGET=1 launch --update
+    IR_CPU_BUDGET=14 IR_BUILD_JOBS=2 launch --update
+    assert_eq "$(sed -n 's/.* -j\([0-9]*\) --target IRLauncher$/\1/p' "$STUB_FIX/cmake.log" | tr '\n' ' ')" \
+        "4 2 1 2 " "4 at budget 14, 2 at 4, 1 at 1, and an explicit IR_BUILD_JOBS wins"
+    dock_fixture share-window
+    set_codes 0
+    IR_CPU_BUDGET=14 IR_BUILD_JOBS=2 launch --app-supervise
+    assert_contains "$(nth_launch 1)" "jobs=2 " "an explicit IR_BUILD_JOBS reaches a Build in the window"
+}
+
+dock_source_moves() {
+    echo "T14: a copy is stamped with the revision it was built from"
+    local built
+    dock_fixture moving
+    built=$(git -C "$R" rev-parse HEAD)
+    touch "$STUB_FIX/build-hold"
+    "$LAUNCHER" --update > "$STUB_FIX/update.out" 2>&1 &
+    S=$!
+    wait_for "$STUB_FIX/build-up" 150 || bad "the build never started"
+    git -C "$R" commit -q --allow-empty -m "moved during the build"
+    touch "$STUB_FIX/build-release"
+    supervisor_rc 150
+    assert_eq "$RC" "0" "the update completes"
+    assert_eq "$(cat "$INST/$(current)/irreden-source-revision")" "$built" "the stamp is the revision before the build"
+
+    rm -f "$STUB_FIX/build-hold" "$R/build-launcher/Makefile"
+    launch --update
+    assert_eq "$RC" "0" "a tree whose configure was cut short is configured again"
+}
+
+case "$("$REAL_UNAME" -s)" in
+    MINGW*|MSYS*|CYGWIN*) echo "T14: skipped on native Windows" ;;
+    *)
+        dock_window_first
+        dock_hanging_remote
+        dock_cancel
+        dock_update_while_building
+        dock_broken_copy
+        dock_first_build
+        dock_nothing_survives
+        dock_signal_in_merge
+        dock_staged_survives
+        dock_log_and_status
+        dock_build_share
+        dock_source_moves
+        ;;
+esac
+
+# --- T15: no leftovers ------------------------------------------------------------------
+echo "T15: no logged pid outlives the script"
 alive=""
 for f in "$TMP"/*.fix/pids; do
     [[ -f "$f" ]] || continue
     while IFS= read -r p; do
         [[ -n "$p" ]] || continue
-        kill -0 "$p" 2>/dev/null && alive="$alive $p"
+        kill -0 "$p" 2>/dev/null && alive="$alive [$f: $(ps -p "$p" 2>/dev/null | tail -n 1)]"
     done < "$f"
 done
 assert_eq "$alive" "" "every launcher pid the stubs logged has exited"

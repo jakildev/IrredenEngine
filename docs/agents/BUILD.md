@@ -342,11 +342,10 @@ and launches with the correct working directory.
 
 `ir-launcher` builds and runs `IRLauncher`, the GUI hub for this checkout
 (`--update` rebuilds and reinstalls without launching; non-zero on failure).
-- It builds into `build-launcher/`, apart from `build/`, and runs the copy
-  `build-launcher/installed/current` names; a build is installed only after it
-  succeeds, and the old copy goes only once the new one is live.
-- "Update launcher" exits the app; the script rebuilds and relaunches. A failed
-  update relaunches the old copy with a banner and `build-launcher/update.log`.
+- It builds into `build-launcher/` and runs the copy `installed/current` names there.
+- "Update" exits the app; the script rebuilds and relaunches. A failed update
+  relaunches the old copy with a banner and `build-launcher/update.log`. The build
+  takes 4 CPU slots, at most half the budget; `IR_BUILD_JOBS` or `per_build_max` overrides it.
 - One launcher per checkout: a second `ir-launcher` prints the holder's pid and
   exits 1. Design: [`engine-launcher.md`](../design/engine-launcher.md) §D6.
 - Settings → WORKTREES adds this checkout's `.claude/worktrees/*`; the header
@@ -360,8 +359,9 @@ Install from the engine checkout the app should follow, then keep it in the Dock
 engine/tools/bin/ir-launcher --install-app
 open "$HOME/Applications/Irreden.app"
 ```
-The stable path is `$HOME/Applications/Irreden.app` and the identifier is `dev.jakil.irreden.launcher`. Dock launches fast-forward only a clean default-branch checkout, preserve all local work and fall back offline or after a failed build (`build-launcher/update.log`).
-Reopen after recovery, use `engine/tools/bin/ir-launcher --update` to refresh only the launcher, or `--uninstall-app` to remove only the managed app. Uninstall retains the checkout and `build-launcher/` (logs and settings included); remove that directory separately to discard state.
+`--install-app` records the caller's `PATH`: run it from the terminal whose tools the app should use, and again after changing that `PATH`. The stable path is `$HOME/Applications/Irreden.app` and the identifier is `dev.jakil.irreden.launcher`.
+A Dock launch opens the installed copy at once, then fast-forwards a clean default-branch checkout and builds the update behind the window; "Restart" or the next launch opens it. Local work is preserved. Diagnose a launch that shows nothing in `build-launcher/launch.log`: source refresh, revisions, update decision and outcome.
+Use `engine/tools/bin/ir-launcher --update` to refresh only the launcher, or `--uninstall-app` to remove only the managed app. Uninstall retains the checkout and `build-launcher/` (logs and settings included); remove that directory separately to discard state.
 Install and uninstall refuse a foreign app at the stable path.
 
 ## Packaging a distributable bundle

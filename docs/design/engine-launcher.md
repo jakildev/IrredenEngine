@@ -529,17 +529,78 @@ running program.
   before the link. A build that fails to compile can still leave new
   `scripts/` beside the old executable.
 
-**`ir-launcher` is the supervisor, and the update happens after the engine
-exits.** The script never `exec`s. It loops:
+**`ir-launcher` is the supervisor, and an update is committed after the
+engine exits.** It loops:
 1. It runs the installed launcher and waits for it. `ir-run`'s interactive
    path `exec`s the executable, so the exit code reaches the script
    unchanged.
-2. If the exit code is `kUpdateRequestedExit`, it updates, then goes back
-   to step 1. The value is chosen apart from 0, 1, 2, `ir-run`'s 75 and 76,
-   and the signal range from 128 up.
+2. If the exit code is `kUpdateRequestedExit`, it installs an update and goes
+   back to step 1. The value is chosen apart from 0, 1, 2, `ir-run`'s 75 and
+   76, and the signal range from 128 up.
 3. Any other exit code ends the loop, and the script exits with that code.
 
-The in-app "Update launcher" button calls `IRLauncher.requestUpdate()`. This
+After a commit it releases the lock and `exec`s itself, so the supervisor and
+the copy it opens come from one source.
+
+**A Dock launch opens first and updates behind the window.** The installed
+copy starts before any network or build step. A background worker then
+refreshes the source (below), builds, and stops at a complete
+`installed/<id>.staging/` named by `build-launcher/staged`. It never writes
+`current`: the commit (steps 3–5 below, with the live `save_files/` carried
+then) waits until the launcher has closed, so settings changed during the
+session are kept. How a session ends:
+
+| The launcher | The update | What happens |
+|---|---|---|
+| exits 86 | staged | commit and reopen, no build |
+| exits 86 | running | finish it under the notice, commit, reopen |
+| exits 86 | ended with nothing staged | a foreground build under the notice |
+| exits 0 | staged | commit; the next launch is new |
+| exits 0 | running | cancel; compiled objects stay |
+| fails | staged or running | finish, commit, reopen once |
+
+The last row is how a broken installed copy is replaced from the Dock. "Once"
+survives the `exec` as an internal flag. A staged copy whose supervisor was
+interrupted is kept by recovery and committed by the next launch.
+
+With no window to show, the script shows an `osascript` notice with a Stop
+button: on first use, and for any build that runs after the launcher has
+closed. It activates itself, because a dialog from an app that is not in
+front waits unseen.
+
+**One status file is the contract between script and window.** The launcher
+gets `--supervisor-status build-launcher/launch-status`: `key=value` lines
+`state` (`checking`, `current`, `updating`, `ready`, `skipped`, `failed`),
+`installed`, `source`, `reason` and `log`, written before the launcher starts
+and replaced atomically. The launcher polls it at most once a second and
+ignores unknown keys. When the installed revision differs from the source or
+is unknown, the header says so with the state; `ready` turns "Update" into
+"Restart". `failed` shows at an unchanged revision too, since an update can be
+requested for local work. A copy without `scripts/update_status.lua` predates the argument
+and is not given it; when it is behind it gets `--update-failed` with the
+launch log, the one message it can show.
+
+**The launcher build takes a fixed share.** It asks for 4 CPU slots, at most
+half the budget and at least 1, unless `IR_BUILD_JOBS` or `per_build_max` is
+set. Four is the measured size: it was granted beside live fleet builds and
+rebuilt a two-month-old tree in about three minutes. A Dock launcher's
+environment caps its own Builds at the rest of the budget, or a Build pressed
+in the window would wait for the background update.
+
+**Nothing outlives the supervisor.** The launcher, the worker, each build and
+the notice run in process groups of their own. On SIGINT, SIGTERM and cancel
+the script collects the group of every descendant, a Build the launcher
+started included, sends SIGTERM, waits a bounded time, then sends SIGKILL.
+The fast-forward is the exception: a signal during `git merge` leaves the
+user's checkout half updated, so it always finishes first. Native Windows has
+no Dock mode and forwards the signal to its one child.
+
+`build-launcher/launch.log` records each launch: the time, the refresh result
+and reason, both revisions, the update decision, the outcome, and a launch
+refused because another holds the lock. It is cut to its newest half at
+256 KiB.
+
+The in-app "Update" button calls `IRLauncher.requestUpdate()`. This
 is a launcher-local binding that `main_lua.cpp` registers; it is not part of
 the engine-wide `IREngine` table. The call sets a flag and closes the
 window. `main` returns `kUpdateRequestedExit` after `IREngine::gameLoop()`
@@ -589,12 +650,13 @@ lock.
   path.
 
 **The update step** commits with one atomic file replace:
-1. The script builds `IRLauncher` in `build-launcher/` and writes the output
-   to `build-launcher/update.log`.
-2. It copies the new executable directory into `installed/<id>.staging/`,
-   and copies the live installation's `save_files/` (which holds
-   `launcher.irkv`, D8) into it.
-3. It renames `installed/<id>.staging/` to `installed/<id>/`. The directory
+1. The script reads `HEAD`, builds `IRLauncher` in `build-launcher/` and
+   writes the output to `build-launcher/update.log`.
+2. It copies the new executable directory into `installed/<id>.staging/` with
+   the revision read in step 1, and names it in `build-launcher/staged`. A
+   checkout that moved during the build then reads as ahead of the copy.
+3. It copies the live installation's `save_files/` (which holds
+   `launcher.irkv`, D8) into it and renames `installed/<id>.staging/` to `installed/<id>/`. The directory
    is now complete.
 4. It writes `installed/current.tmp` and replaces `installed/current` with
    it in one rename (`mv -f`: `rename(2)` on POSIX; MSYS2's `mv` is
@@ -615,16 +677,14 @@ stable while the installed launcher changes. The checked-in Irreden logo is
 converted with macOS `sips` and `iconutil` during installation; launching the
 app needs no packaging tool.
 
-The app launch first offers the checkout a conservative source update. It
+The worker of an app launch offers the checkout a conservative source update. It
 fetches `origin` and fast-forwards only when the worktree is completely clean,
 the checked-out branch is `origin`'s symbolic default branch, and the remote
 tip descends from the current commit. It rechecks the worktree, branch and HEAD
 after the fetch. Dirty and untracked work, another branch, detached HEAD,
 missing default-branch metadata, divergence, and fetch failure leave the
-checkout unchanged and continue with the selected installation. After a
-fast-forward the supervisor re-executes from the updated script before it
-examines the installed source revision. A clean checkout advanced locally can
-therefore refresh the launcher while offline.
+checkout unchanged and continue with the selected installation. A clean
+checkout advanced locally can still refresh the launcher while offline.
 
 Installation and removal fail closed around a foreign app at the managed path.
 The ownership marker binds the bundle to its checkout, and uninstall verifies
@@ -639,7 +699,8 @@ never removed before the new one is live.
 
 **Recovery** runs under the lock, first in every loop pass, in `--update`,
 and on first use:
-- Remove every `installed/*.staging/`.
+- Remove every `installed/*.staging/` but the complete one
+  `build-launcher/staged` names, which still waits for its commit.
 - If `current` names a directory holding the executable, remove every other
   `installed/*/`: the orphan of a crash between steps 3 and 5, or of a
   failed step 4.
@@ -648,9 +709,11 @@ and on first use:
   directories.
 
 **Failure arms.** A failure in steps 1–4 relaunches the copy `current`
-still names with `--update-failed build-launcher/update.log`. The previous
-launcher comes back with a banner and an "Open log in IDE" button that
-opens that root-relative path. An interrupted script leaves the same states,
+still names, and the status file says `state=failed` with the root-relative
+log of the step that failed. A background build that fails reports the same to
+the open window. The launcher shows a banner and a button that opens that log;
+a copy too old for the status file gets `--update-failed` with
+`build-launcher/update.log`. An interrupted script leaves the same states,
 cleared by recovery at the next start.
 - Step 1 fails: nothing changes.
 - Step 2 or 3 fails or is interrupted: the `.staging` directory goes at
@@ -661,7 +724,7 @@ cleared by recovery at the next start.
   recovery, never fatal.
 
 An interrupt anywhere leaves at most one `.staging` directory and one
-orphan. No process waits for its parent, and no child outlives the engine.
+orphan. No process waits for its parent, and no child outlives the script.
 Nothing has an installed executable open while the update runs, which
 matters on Windows, where a running `.exe` cannot be overwritten or
 removed.
@@ -1027,12 +1090,12 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   - **Failed update.** The stub build fails after staging a new
     `scripts/` file. `current` and the directory it names are
     byte-identical before and after (a hashed tree listing), the relaunch
-    gets `--update-failed build-launcher/update.log`, and no `.staging`
-    directory remains.
+    finds `state=failed` and `build-launcher/update.log` in the status file,
+    and no `.staging` directory remains.
   - **Commit failure.** A `mv` stub on the suite's `PATH` makes step 4's
     replace fail, the same seam as the stub `cmake` and `ir-run`; the
-    shipped script has no runtime env seam. The old `<id>` runs with
-    `--update-failed`, and the new directory is gone after the pass.
+    shipped script has no runtime env seam. The old `<id>` runs
+    with `state=failed`, and the new directory is gone after the pass.
   - **Interrupted swap.** Three pre-seeded states, each followed by one
     pass: (a) an `installed/<x>.staging/`; (b) a complete orphan
     `installed/<y>/` while `current` names `<z>`; (c) no `current`, with an
@@ -1065,6 +1128,13 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     shipped script has no seam for it.
   - **Unique ids.** A `date` stub returns one fixed stamp. Two sequential
     `--update` runs still produce two different `<id>`s.
+  - **Dock sessions** (POSIX). The launcher starts within 5 s while another
+    process holds the CPU slots or the remote hangs, and before any build.
+    Each row of the session table ends as it says. SIGTERM and SIGINT in the
+    refresh, the lock wait, the build and a running launcher with a live
+    Build leave no process and no lock. A signal during the fast-forward
+    leaves `git status` clean. `launch.log` and `launch-status` hold the
+    fields above for a skipped refresh, an update and a failed update.
   - **No leftovers.** After the script exits, no pid it logged is alive.
   - **Pass-through.** Any other exit code ends the loop with that code and no
     build. `--update` alone runs one update and exits non-zero on a failed
