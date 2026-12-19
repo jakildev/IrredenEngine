@@ -29,4 +29,5 @@ irreden_bundle_assets(IRLauncher SCRIPTS
     scripts/settings.lua
     scripts/assets.lua
     scripts/widget_list.lua
+    EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/test/presets test/presets
 )

@@ -6,16 +6,8 @@ local Details = require("details")
 local Scroll = require("scroll")
 local M = {}
 local SMALL = IRText.Size.SMALL
-local KINDS = {
-    { key = "voxel_set", label = "VOX" },
-    { key = "prefab", label = "PFB" },
-    { key = "png", label = "PNG" },
-    { key = "data", label = "Data" },
-    { key = "docs", label = "Docs" },
-    { key = "scripts", label = "Lua" },
-    { key = "config", label = "Cfg" },
-    { key = "source", label = "Code" },
-}
+-- In the order of the layout's tab captions.
+local KINDS = { "voxel_set", "prefab", "png", "data", "docs", "scripts", "config", "source" }
 
 local function basename(path)
     return path:match("([^/]+)$") or path
@@ -99,12 +91,20 @@ local function report(browser, kind, path)
 end
 
 local function addMetadata(browser, asset)
-    local name = asset.name or basename(asset.path)
     local prefix = asset.linked and "Link: " or ""
-    local cols = L.columns(L.assets.listWidth, SMALL)
-    if #name+#prefix > cols then name = "..." .. name:sub(4-cols+#prefix) end
+    local name = L.fitTail(asset.name or basename(asset.path), L.assets.listWidth - L.width(prefix))
     addPreview(browser, IRGui.makeLabel(L.assets.left, L.assets.metadataTop,
         prefix .. name, L.muted, SMALL))
+end
+
+local function addNotice(browser, text, color)
+    local p = L.assets.preview
+    return addPreview(browser, IRGui.makeLabel(p.x, p.y, L.fit(text, p.w), color, SMALL))
+end
+
+local function addOversizeNotice(browser)
+    local text = L.pick({ "TOO LARGE TO PREVIEW", "TOO LARGE" }, L.assets.preview.w)
+    return addNotice(browser, text)
 end
 
 local function placeViewport(browser)
@@ -113,14 +113,14 @@ local function placeViewport(browser)
     IRRender.setViewportRect(slot.viewport, p.x, p.y, p.w, p.h)
     slot.drag = IRGui.makeHitRegion(p.x, p.y, p.w, p.h, {})
     slot.placed = { x = p.x, y = p.y, w = p.w, h = p.h }
-    local choices = { "Fit", 2, 4, 8, 16 }
-    local step = math.floor((p.w + 2) / #choices)
+    local choices, step, gap = L.zoomChoices(p.w)
     if not slot.manualZoom then
         slot.zoom = fitZoom(slot.bounds, p)
         IRRender.setViewportCamera(slot.viewport, slot.zoom, slot.yaw)
     end
     for index, choice in ipairs(choices) do
-        addPreview(browser, IRGui.makeButton(p.x + (index - 1) * step, p.y + p.h + 3, step - 2, 24,
+        addPreview(browser, IRGui.makeButton(p.x + (index - 1) * step, p.y + p.h + 3, step - gap,
+            L.assets.zoomH,
             choice == "Fit" and choice or tostring(choice) .. "X", function()
                 slot.manualZoom = choice ~= "Fit"
                 slot.zoom = slot.manualZoom and choice or fitZoom(slot.bounds, p)
@@ -151,10 +151,10 @@ local function readText(browser, asset)
     local slot, r = browser.preview, L.assets.preview
     local text = IRLauncher.readProjectText(asset.path)
     if not text then
-        addPreview(browser, IRGui.makeLabel(r.x, r.y, "No text preview", L.muted, SMALL))
+        addNotice(browser, "No text preview", L.muted)
         return
     end
-    local columns = math.max(4, L.columns(r.w-3, SMALL))
+    local columns = L.columns(r.w-3)
     slot.text, slot.lines, slot.offset = {}, {}, 0
     for line in (text .. "\n"):gmatch("([^\n]*)\n") do
         line = line:gsub("\t", "  "):gsub("%c", ""):gsub("[\128-\255]+", "?")
@@ -168,13 +168,13 @@ local function readText(browser, asset)
         end
         slot.text[#slot.text+1] = line:sub(start)
     end
-    local n = math.floor((r.h+28)/18)
+    local n, step = L.assets.lines, L.assets.lineStep
     for i = 1, n do
-        slot.lines[i] = IRGui.makeLabel(r.x, r.y+(i-1)*18, "", nil, SMALL)
+        slot.lines[i] = IRGui.makeLabel(r.x, r.y+(i-1)*step, "", nil, SMALL)
         addPreview(browser, slot.lines[i])
     end
     slot.limit = math.max(0, #slot.text - n)
-    slot.rect = {x=r.x,y=r.y,w=r.w,h=n*18}
+    slot.rect = {x=r.x,y=r.y,w=r.w,h=n*step}
     Scroll.frame(slot.widgets, slot.rect)
     drawText(slot)
 end
@@ -194,8 +194,7 @@ local function preview(browser, asset)
         browser.preview.bounds = asset.fields.bounds
         local x, y, z = dimensions(asset.fields.bounds)
         if x and (x > 64 or y > 64 or z > 64) then
-            browser.preview.oversize = addPreview(browser,
-                IRGui.makeLabel(p.x, p.y, "TOO LARGE TO PREVIEW", nil, SMALL))
+            browser.preview.oversize = addOversizeNotice(browser)
             if IRTest then
                 IRTest.report("assetOversize", "true")
             end
@@ -206,7 +205,7 @@ local function preview(browser, asset)
                 makeViewport(browser,
                     IREntity.createPreviewEntity(C_LocalTransform.new(vec3.new(0, 0, 0)), value))
             else
-                addPreview(browser, IRGui.makeLabel(p.x, p.y, "LOAD FAILED", nil, SMALL))
+                addNotice(browser, "LOAD FAILED")
                 browser.app.log("preview failed: " .. tostring(value))
             end
         end
@@ -218,7 +217,7 @@ local function preview(browser, asset)
         if ok and entity then
             makeViewport(browser, entity)
         else
-            addPreview(browser, IRGui.makeLabel(p.x, p.y, "LOAD FAILED", nil, SMALL))
+            addNotice(browser, "LOAD FAILED")
             browser.app.log("preview failed: " .. tostring(ok and err or entity))
         end
     else
@@ -239,19 +238,20 @@ local function drawRows(browser)
     for i = 1, a.rows do
         local file = files[list.offset+i]
         if not file then break end
-        local name = file.name or basename(file.path)
-        local cols = L.columns(w-8, SMALL)
-        if #name > cols then name = "..." .. name:sub(4-cols) end
-        add(browser, IRGui.makeButton(a.left, a.rowTop+(i-1)*24, w, 22, name,
-            function() preview(browser, file) end, SMALL))
+        local name = L.fitTail(file.name or basename(file.path), w - 8)
+        add(browser, WidgetList.mark("assetRow" .. i - 1, IRGui.makeButton(a.left,
+            a.rowTop+(i-1)*a.rowStep, w, a.rowStep-2, name, function() preview(browser, file) end, SMALL)))
     end
     if #files == 0 then
-        add(browser, IRGui.makeLabel(a.left, a.rowTop, browser.project and "No matching files" or
-            "Choose a project", L.muted, SMALL))
+        add(browser, IRGui.makeLabel(a.left, a.rowTop, browser.project and
+            L.pick({ "No matching files", "No files" }, w) or
+            L.pick({ "Choose a project", "No project" }, w), L.muted, SMALL))
     end
-    IRGui.setLabelText(browser.countLabel, string.format("%s  %d-%d / %d",
-        KINDS[browser.kind].label, #files == 0 and 0 or list.offset+1,
-        math.min(#files, list.offset+a.rows), #files))
+    local range = string.format("%d-%d", #files == 0 and 0 or list.offset+1,
+        math.min(#files, list.offset+a.rows))
+    IRGui.setLabelText(browser.countLabel, L.pick({
+        string.format("%s  %s / %d", a.tabs[browser.kind], range, #files),
+        range .. "/" .. #files, range }, a.listWidth))
 end
 
 function M.rebuild(browser, keepPreview)
@@ -263,14 +263,14 @@ function M.rebuild(browser, keepPreview)
     local a = L.assets
     local files = {}
     for _, file in ipairs(browser.files) do
-        if file.kind == KINDS[browser.kind].key and
+        if file.kind == KINDS[browser.kind] and
             (file.name or file.path):lower():find(browser.query:lower(), 1, true) then
             files[#files+1] = file
         end
     end
     browser.filtered = files
     WidgetList.clear(browser.tracks)
-    Scroll.bind(browser.list, browser.tracks, {x=a.left,y=a.rowTop,w=a.listWidth,h=a.rows*24}, #files, a.rows)
+    Scroll.bind(browser.list, browser.tracks, {x=a.left,y=a.rowTop,w=a.listWidth,h=a.rows*a.rowStep}, #files, a.rows)
     drawRows(browser)
     return files
 end
@@ -281,29 +281,34 @@ function M.new(app)
         kind = 5, query = "", list = {}, files = {}, tracks = {}, widgets = {}, chrome = {},
         preview = { yaw = 0, widgets = {} }, sequence = {},
     }
-    browser.panel = IRGui.makePanel(L.assets.x, L.assets.y, L.assets.w, L.assets.h, "Project files")
+    browser.panel = WidgetList.mark("assetsPanel",
+        IRGui.makePanel(L.assets.x, L.assets.y, L.assets.w, L.assets.h, "Project files"))
     M.reflow(browser)
     return browser
 end
 
 local function buildChrome(browser)
     local a, ids = L.assets, browser.chrome
+    WidgetList.title(browser.panel, "Project files", a.w)
     for index, kind in ipairs(KINDS) do
-        local x = a.left + ((index-1)%4)*a.tabStep
-        local y = a.tabY + math.floor((index-1)/4)*26
-        ids[#ids+1] = IRGui.makeButton(x, y, a.tabWidth, 24, kind.label, function()
-            browser.kind, browser.list.offset = index, 0
-            M.rebuild(browser)
-        end, SMALL)
+        local x = a.left + ((index-1)%a.tabColumns)*a.tabStep
+        local y = a.tabY + math.floor((index-1)/a.tabColumns)*a.tabRowStep
+        ids[#ids+1] = WidgetList.mark("assetTab:" .. kind,
+            IRGui.makeButton(x, y, a.tabWidth, a.tabH, a.tabs[index], function()
+                browser.kind, browser.list.offset = index, 0
+                M.rebuild(browser)
+            end, SMALL))
     end
-    ids[#ids+1] = IRGui.makeLabel(a.left, a.y+85, "Find", L.muted, SMALL)
-    browser.filter = IRGui.makeTextInput(a.left+24, a.y+79, a.listWidth-24, 25, "", 60)
+    local f = a.filter
+    ids[#ids+1] = IRGui.makeLabel(a.left, f.y+6, "Find", L.muted, SMALL)
+    browser.filter = IRGui.makeTextInput(f.x, f.y, f.w, f.h, "", 60)
     IRGui.setTextInputValue(browser.filter, browser.query)
     ids[#ids+1] = browser.filter
     browser.countLabel = IRGui.makeLabel(a.count.x, a.count.y, "", L.section, SMALL)
     ids[#ids+1] = browser.countLabel
+    local editor = browser.app.editorLabel or "VS Code"
     ids[#ids+1] = IRGui.makeButton(a.ide.x, a.ide.y, a.ide.w, a.ide.h,
-        "Open file in " .. (browser.app.editorLabel or "VS Code"), function() M.openSelected(browser) end, SMALL)
+        L.pick({ "Open file in " .. editor, "Open file", "Open" }, a.ide.w - 4), function() M.openSelected(browser) end, SMALL)
     browser.open = ids[#ids]
 end
 
@@ -331,7 +336,7 @@ function M.select(browser, project, target)
         for _, file in ipairs(browser.files) do
             if file.kind == key then
                 for i, kind in ipairs(KINDS) do
-                    if kind.key == key then browser.kind = i end
+                    if kind == key then browser.kind = i end
                 end
                 M.reflow(browser)
                 if key == "docs" or key == "scripts" or key == "config" then preview(browser, file) end
@@ -352,6 +357,8 @@ function M.reflow(browser)
     local slot = browser.preview
     local liveViewport = selected and slot.viewport
     local oversize = slot.oversize ~= nil
+    -- Entity counts compare only within one layout.
+    browser.firstVoxelCount, browser.selectionFrames = nil, 0
     WidgetList.clear(browser.chrome)
     clearWidgets(browser)
     buildChrome(browser)
@@ -367,9 +374,7 @@ function M.reflow(browser)
         addMetadata(browser, selected)
         placeViewport(browser)
         if oversize then
-            slot.oversize = addPreview(browser,
-                IRGui.makeLabel(L.assets.preview.x, L.assets.preview.y,
-                    "TOO LARGE TO PREVIEW", nil, SMALL))
+            slot.oversize = addOversizeNotice(browser)
         end
     elseif selected then
         preview(browser, selected)
@@ -397,8 +402,7 @@ function M.poll(browser)
         slot.lastMouseX = nil
     end
     if slot.viewport and not slot.oversize and IRRender.viewportSubjectOversize(slot.viewport) then
-        slot.oversize = addPreview(browser,
-            IRGui.makeLabel(L.assets.preview.x, L.assets.preview.y, "TOO LARGE TO PREVIEW", nil, SMALL))
+        slot.oversize = addOversizeNotice(browser)
         IRRender.setViewportVisible(slot.viewport, false)
         if IRTest then
             IRTest.report("assetOversize", "true")
@@ -431,7 +435,7 @@ function M.previewIndex(browser, kindKey, index)
     -- The preview regression fixture explicitly supplies its test library.
     if IRTest and not browser.project then browser.files = browser.index.entries end
     for kindIndex, kind in ipairs(KINDS) do
-        if kind.key == kindKey then
+        if kind == kindKey then
             browser.kind = kindIndex
             local assets = M.rebuild(browser)
             if assets[index] then

@@ -1,107 +1,449 @@
--- One horizontal GUI unit spans two device pixels at the launcher resolution.
--- main_lua.cpp's GUI sessions click the centers of these controls.
+-- Leaf-relative geometry for every zone. One horizontal GUI unit spans two
+-- device pixels. Text is drawn at the display's text scale while the dock tree
+-- is not, so a length that holds text is the run's measured extent plus fixed
+-- padding, and a control its leaf has no room for is left out.
 local L = {
     body = { size = 16 }, title = { size = 24 }, heading = { size = 20 },
     accent = { 109, 232, 209 }, muted = { 165, 186, 207 },
     section = { 139, 195, 250 }, warning = { 255, 198, 112 },
 }
 
+-- The header inset and the chevron reserve of a dropdown, both sides.
+local DROPDOWN_INSET = 24
+local HINT = "/ Search    B Build    Enter Run"
+local TAB_CAPTIONS = { "VOX", "PFB", "PNG", "Data", "Docs", "Lua", "Cfg", "Code" }
+local SHORT_TAB_CAPTIONS = { "VOX", "PFB", "PNG", "Dat", "Doc", "Lua", "Cfg", "Src" }
+
 local function rect(x, y, w, h)
     return { x = x, y = y, w = w, h = h }
 end
 
-L.header = rect(0, 0, 640, 46)
-L.header.settings = rect(568, 8, 64, 30)
-L.header.update = rect(500, 8, 62, 30)
-L.header.banner = { x = 128, y = 15 }
-L.header.openLog = rect(420, 8, 74, 30)
-L.header.picker = rect(136, 9, 200, 28)
-L.header.pickerBesideBanner = rect(272, 9, 140, 28)
+-- @p spec is nil for a caption drawn at `IRText.Size.SMALL`: widgets draw that
+-- in the default font at the body size, while IRText.measure reads it as the
+-- fixed lattice glyphs.
+function L.width(text, spec)
+    return (IRText.measure(text, spec or L.body))
+end
 
 function L.columns(width, spec)
-    local advance = IRText.measure("M", spec or L.body)
-    return math.max(4, math.floor(width / math.max(1, advance)))
+    return math.max(4, math.floor(width / math.max(1, L.width("M", spec))))
+end
+
+-- The longest whole-character cut of @p text that fits @p width with an
+-- ellipsis, or nothing when not even the ellipsis fits.
+local function elide(text, width, spec, keepTail)
+    if L.width(text, spec) <= width then
+        return text
+    end
+    local starts = {}
+    for index = 1, #text do
+        local byte = text:byte(index)
+        if byte < 0x80 or byte >= 0xC0 then
+            starts[#starts + 1] = index
+        end
+    end
+    starts[#starts + 1] = #text + 1
+    local function cut(count)
+        if keepTail then
+            return "..." .. text:sub(starts[#starts - count])
+        end
+        return text:sub(1, starts[count + 1] - 1) .. "..."
+    end
+    if L.width(cut(0), spec) > width then
+        return ""
+    end
+    local low, high = 0, #starts - 1
+    while low < high do
+        local middle = math.ceil((low + high) / 2)
+        if L.width(cut(middle), spec) <= width then
+            low = middle
+        else
+            high = middle - 1
+        end
+    end
+    return cut(low)
 end
 
 function L.fit(text, width, spec)
-    local columns = L.columns(width, spec)
-    if #text <= columns then
-        return text
-    end
-    return text:sub(1, columns - 3) .. "..."
+    return elide(text, width, spec, false)
 end
 
-function L.update(tree, details, assets, log)
-    L.tree = tree
-    tree.filter = rect(tree.x + 48, tree.y + 26, tree.w - 56, 28)
-    tree.rowTop, tree.rowStep, tree.indent = tree.y + 66, 26, 8
-    tree.rows = math.max(1, math.floor((tree.h - 106) / tree.rowStep))
-    local footer = tree.y + tree.h - 36
-    tree.up = rect(tree.x + 8, footer, 32, 28)
-    tree.down = rect(tree.x + 44, footer, 32, 28)
-    tree.track = rect(tree.x + tree.w - 15, tree.rowTop, 9, tree.rows * tree.rowStep - 2)
-    tree.count = { x = tree.x + 82, y = footer + 6 }
+function L.fitTail(text, width, spec)
+    return elide(text, width, spec, true)
+end
 
+-- The first of @p choices that fits @p width, else the last one elided.
+function L.pick(choices, width, spec)
+    for _, text in ipairs(choices) do
+        if L.width(text, spec) <= width then
+            return text
+        end
+    end
+    return L.fit(choices[#choices], width, spec)
+end
+
+function L.dropdownItems(items, width, spec)
+    local shown = {}
+    for index, text in ipairs(items) do
+        shown[index] = L.fitTail(text, width - DROPDOWN_INSET, spec)
+    end
+    return shown
+end
+
+-- A track keeps its width, so its thumb drops the grip the text outgrows.
+function L.thumbCaption(width)
+    return L.width("=") <= width and "=" or ""
+end
+
+-- Widths for a row of captions and their paddings. Past @p available the
+-- padding shrinks first, then the captions, which the caller elides.
+function L.widths(captions, paddings, available)
+    local widths, text, padding = {}, 0, 0
+    for index, caption in ipairs(captions) do
+        widths[index] = L.width(caption)
+        text, padding = text + widths[index], padding + paddings[index]
+    end
+    local slack = math.max(0, math.min(1, (available - text) / padding))
+    local scale = math.min(1, available / text)
+    for index, width in ipairs(widths) do
+        widths[index] = math.max(1, math.floor(width * scale) + math.floor(paddings[index] * slack))
+    end
+    return widths
+end
+
+-- Places @p widths left to right, wrapping a run that passes @p available to a
+-- new row. Returns an `{ x, w, row }` per run, rows from 0, and the row count.
+function L.flow(widths, available, gap)
+    local placed, x, row = {}, 0, 0
+    for index, width in ipairs(widths) do
+        width = math.min(width, available)
+        if x > 0 and x + width > available then
+            x, row = 0, row + 1
+        end
+        placed[index] = { x = x, w = width, row = row }
+        x = x + width + gap
+    end
+    return placed, row + 1
+end
+
+-- Takes the line heights text draws at now. True when a metric moved since the
+-- last call: the native route goes live after the scripts load, and the text
+-- scale follows the display, so every zone then needs a new layout.
+function L.refreshMetrics()
+    local key = {}
+    for _, name in ipairs({ "body", "heading", "title" }) do
+        local width, height = IRText.measure("M", L[name])
+        L[name .. "H"] = height
+        key[#key + 1] = width .. "x" .. height
+    end
+    local metrics = table.concat(key, "|")
+    local changed = metrics ~= L.metrics
+    L.metrics = metrics
+    L.titleBar = L.bodyH + 8
+    L.dockTop = L.titleH + 26
+    return changed
+end
+
+function L.updateHeader(width, failedUpdate)
+    local b = L.bodyH
+    local header = rect(0, 0, width, L.titleH + 22)
+    local function middle(height)
+        return math.floor((header.h - height) / 2)
+    end
+    header.name = { x = 10, y = middle(L.titleH) }
+    header.product = { x = header.name.x + L.width("Irreden", L.title) + 8, y = middle(L.headingH) }
+    local right = width - 8
+    local function button(caption, padding)
+        local w = L.width(caption) + padding
+        right = right - w
+        local r = rect(right, middle(b + 14), w, b + 14)
+        right = right - 6
+        return r
+    end
+    header.settings = button("Settings", 32)
+    header.update = button("Update", 38)
+    header.openLog = button("UPDATE LOG", 34)
+    local controls = (failedUpdate and header.openLog or header.update).x
+    local left = header.product.x + L.width("Launcher", L.heading)
+    if left > controls - 4 then
+        left, header.product = header.product.x - 8, nil
+    end
+
+    local function picker(x, w, limit)
+        w = math.min(w, limit - x - 4)
+        return w > DROPDOWN_INSET + L.width("...") and rect(x, middle(b + 12), w, b + 12) or nil
+    end
+    if failedUpdate then
+        local x = left + 28
+        local long, short = "Update failed. Previous version", "Update failed"
+        local wide = x + L.width(long) + 72 <= header.openLog.x - 4
+        local text = wide and long or L.fit(short, header.openLog.x - x - 4)
+        header.banner = { x = x, y = middle(b), text = text }
+        header.picker = picker(x + L.width(text) + (wide and 20 or 34), 140, controls)
+    else
+        header.picker = picker(left + 36, 160 + L.width("M") * 10, controls)
+        local hintX = header.update.x - 22 - L.width(HINT)
+        local taken = header.picker and header.picker.x + header.picker.w or left
+        if hintX >= taken + 14 then
+            header.hint = { x = hintX, y = middle(b), text = HINT }
+        end
+    end
+    L.header = header
+end
+
+local function updateTree(tree)
+    local b = L.bodyH
+    local control = b + 12
+    L.tree = tree
+    local fieldX = tree.x + 24 + L.width("Search")
+    tree.filter = rect(fieldX, tree.y + L.titleBar + 2, tree.x + tree.w - 8 - fieldX, control)
+    tree.rowTop, tree.rowStep, tree.indent = tree.filter.y + control + 12, L.headingH + 6, 8
+    local footer = tree.y + tree.h - control - 8
+    tree.rows = math.max(0, math.floor((footer - 4 - tree.rowTop) / tree.rowStep))
+    local widths = L.widths({ "Prev", "Next" }, { 16, 16 }, tree.w - 16)
+    tree.up = rect(tree.x + 8, footer, widths[1], control)
+    tree.down = rect(tree.up.x + tree.up.w + 4, footer, widths[2], control)
+    tree.upText, tree.downText = L.pick({ "Prev", "<" }, widths[1]), L.pick({ "Next", ">" }, widths[2])
+    tree.track = rect(tree.x + tree.w - 15, tree.rowTop, 9, tree.rows * tree.rowStep - 2)
+    -- A hovered row appends its marker, which must stay clear of the track.
+    tree.marker = " <"
+    tree.rowTextW = tree.w - 23 - L.width(tree.marker, L.heading)
+    local countX = tree.down.x + tree.down.w + 6
+    tree.count = { x = countX, y = footer + 6, w = tree.x + tree.w - 4 - countX }
+end
+
+local function updateSettings(details)
+    local b = L.bodyH
+    local x, y, w, right = details.left, details.y, details.w - 20, details.x + details.w - 10
+    local control = b + 12
+    local titleY = y + L.titleBar + 4
+    local labelY = titleY + L.titleH + 10
+    local editorY = labelY + b + 8
+    local favouritesY = editorY + control + 46
+    local buttonY = favouritesY + b + 12
+    local widths = { L.width("Save") + 32, L.width("Revert") + 32, L.width("Close") + 30 }
+    details.compact = w < widths[1] + widths[2] + widths[3] + 46
+    if details.compact then
+        local third = math.floor((w - 4) / 3)
+        local narrow = third < L.width("Revert")
+        for index, caption in ipairs({ "Save", "Revert", "Close" }) do
+            widths[index] = narrow and L.width(caption) + 8 or third
+        end
+    end
+    local placed, rows = L.flow(widths, w, details.compact and 2 or 6)
+    local function button(index)
+        local p = placed[index]
+        return rect(x + p.x, buttonY + p.row * (control + 2), p.w, control)
+    end
+    local rootsY = buttonY + control + 18 + (rows - 1) * (control + 2)
+    local top = rootsY + b + 12
+    local rootW = L.width("DROP") + 28
+    local settings = {
+        title = { x = x, y = titleY }, editorLabel = { x = x, y = labelY },
+        editor = rect(x, editorY, math.min(128 + 18 * L.width("M"), w), control),
+        favourites = { x = x, y = favouritesY },
+        save = button(1), revert = button(2), close = button(3),
+    }
+    settings.roots = {
+        title = { x = x, y = rootsY, w = w - rootW - 4 }, x = x, top = top, step = b + 16,
+        rows = math.max(1, math.floor((y + details.h - top - 4) / (b + 16))),
+        buttonW = rootW, buttonH = control, labelDx = rootW + 6,
+        more = rect(right - rootW, rootsY - 6, rootW, b + 10),
+    }
+    L.settings = settings
+end
+
+local function updateDetails(details)
+    local b = L.bodyH
     L.details = details
     local x, y, w, h = details.x + 10, details.y, details.w - 20, details.h
     local right = x + w
-    details.left, details.cols = x, L.columns(w)
-    details.compact = w < 200
-    details.name = { x = x, y = y + 28 }
-    details.fav = rect(right - 56, y + 26, 56, 28)
-    details.ide = rect(x, y + 79, 66, 25)
-    details.folder = rect(x + 69, y + 79, 48, 25)
-    details.targetTop, details.targetStep = y + 132, 24
-    details.targets = math.max(2, math.floor((h - 258) / 51))
-    details.buttonsY = y + h - 40
-    details.optionsEnd = y + h - 66
-    details.preset = rect(right - math.floor(w / 2), details.targetTop + details.targets * 24 + 9,
-        math.floor(w / 2), 24)
-    L.settings = {
-        title = { x = x, y = y + 28 }, editorLabel = { x = x, y = y + 62 },
-        editor = rect(x, y + 86, math.min(200, w), 28),
-        favourites = { x = x, y = y + 160 },
-        save = rect(x, y + 188, 48, 28), revert = rect(x + 54, y + 188, 56, 28),
-        close = rect(x + 116, y + 188, 50, 28),
-        roots = { title = { x = x, y = y + 234 }, x = x, top = y + 262, step = 32,
-            rows = math.max(1, math.floor((h - 266) / 32)),
-            buttonW = 44, buttonH = 28, labelDx = 50,
-            more = rect(right - 44, y + 228, 44, 26) },
-    }
-
-    if details.compact then
-        local third = math.floor((w - 4) / 3)
-        L.settings.save = rect(x, y + 188, third, 28)
-        L.settings.revert = rect(x + third + 2, y + 188, third, 28)
-        L.settings.close = rect(x + 2 * (third + 2), y + 188, third, 28)
-    end
-
-    L.assets = assets
-    x, y, w, h = assets.x + 6, assets.y, assets.w - 12, assets.h
-    assets.left, assets.listWidth = x, w
-    assets.tabY, assets.tabStep = y + 26, math.floor((w + 2) / 4)
-    assets.tabWidth = assets.tabStep - 2
-    assets.rowTop, assets.rowStep = y + 110, 24
-    assets.rows = math.max(3, math.floor((h - 360) / 24))
-    local bottom = assets.rowTop + assets.rows * assets.rowStep
-    assets.count = { x = x, y = bottom + 5 }
-    assets.metadataTop = bottom + 22
-    local top = bottom + 42
-    assets.preview = rect(x, top, w, math.max(40, y + h - top - 70))
-    assets.ide = rect(x, y + h - 32, w, 26)
-
-    L.log = log
-    x, y, w, h = log.x + 8, log.y, log.w - 16, log.h
-    log.result = { x = x, y = y + 28 }
-    log.lineTop, log.lineStep, log.cols = y + 54, 20, L.columns(w)
-    log.rows = math.max(1, math.floor((h - 92) / log.lineStep))
-    footer = y + h - 34
-    log.up = rect(x, footer, 34, 26)
-    log.down = rect(x + 38, footer, 34, 26)
-    log.tail = rect(x + 76, footer, 44, 26)
-    log.open = rect(x + w - 68, footer, 68, 26)
+    details.left = x
+    details.name = { x = x, y = y + L.titleBar + 4 }
+    details.empty = { x = x, y = y + L.titleBar + 6 }
+    local favW = math.min(w, L.width("Favourite") + 20)
+    details.fav = rect(right - favW, y + L.titleBar + 2, favW, b + 12)
+    details.descriptionY = math.max(details.name.y + L.titleH + 6,
+        details.fav.y + details.fav.h + 4)
+    local toolY, toolH = details.descriptionY + b + 5, b + 9
+    local tools = L.widths({ "VS Code", "Folder" }, { 38, 24 }, w - 7)
+    details.ide = rect(x, toolY, tools[1], toolH)
+    details.folder = rect(x + tools[1] + 3, toolY, tools[2], toolH)
+    local dirX = details.folder.x + details.folder.w + 4
+    details.dir = { x = dirX, y = toolY + 5, w = math.max(0, right - dirX) }
+    details.targetsY = toolY + toolH + 6
+    details.targetTop, details.targetStep = details.targetsY + b + 6, b + 8
+    details.optionStep, details.controlH = b + 12, b + 8
+    -- Below the targets: the preset, the option tabs, then the option rows.
+    details.tabDy, details.tabH = details.controlH + 5, b + 7
+    details.optionsDy = L.optionTabs(false).optionsDy
+    local _, _, rows = L.launchButtons(true)
+    details.buttonRowStep = b + 14
+    details.buttonsY = y + h - b - 24 - (rows - 1) * details.buttonRowStep
+    details.statusY = details.buttonsY - b - 6
+    details.optionsEnd = details.statusY - 4
+    -- The targets and the option rows split what the fixed controls leave.
+    details.targets = math.max(1, math.floor(
+        (details.optionsEnd - details.targetTop - details.optionsDy) /
+        (details.targetStep + details.optionStep - 1)))
+    details.preset = rect(right - math.floor(w / 2),
+        details.targetTop + details.targets * details.targetStep + 9,
+        math.floor(w / 2), details.controlH)
+    updateSettings(details)
 end
 
+-- The option controls right of a target's preset, offsets from the pane's left
+-- edge and from the preset's top: both tabs (or the one caption), the search
+-- field when its row has room, and Reset.
+function L.optionTabs(single)
+    local details = L.details
+    local w = details.w - 20
+    local resetW, findW = L.width("Reset") + 26, L.width("Find") + 8
+    local tabs, widths = {}, nil
+    if single then
+        widths = { math.min(L.width("Engine options") + 25, w - resetW - 3), resetW }
+        if widths[1] < L.width("Engine options") then
+            widths[1] = L.width("Engine options")
+        end
+    else
+        local full, least = L.width("> Target options") + 10, L.width("> Target")
+        tabs.full = w >= 2 * full + findW + resetW + 46
+        local tab = tabs.full and full or math.min(least + 19, math.floor((w - resetW - 6) / 2))
+        tab = math.max(tab, least)
+        widths = { tab, tab, resetW }
+    end
+    local placed, rows = L.flow(widths, w, 3)
+    for _, p in ipairs(placed) do
+        p.y = details.tabDy + p.row * (details.tabH + 3)
+    end
+    tabs.reset = placed[#placed]
+    tabs.first, tabs.second = placed[1], not single and placed[2] or nil
+    tabs.optionsDy = details.tabDy + rows * (details.tabH + 3) + 5
+    if rows == 1 then
+        tabs.reset.x = w - resetW
+        local last = tabs.second or tabs.first
+        local findX = last.x + last.w + 3
+        local searchW = w - findX - findW - resetW - 6
+        if searchW >= 34 then
+            tabs.find = { x = findX, w = findW }
+            tabs.search = { x = findX + findW, w = searchW }
+        end
+    end
+    return tabs
+end
+
+-- The launch row: captions, their places, and the row count. Run comes last
+-- and takes what its row leaves.
+function L.launchButtons(package)
+    local w, runW = L.details.w - 20, L.width("Run", L.heading)
+    local function fill(captions, paddings)
+        local widths, total = {}, 0
+        for index, text in ipairs(captions) do
+            widths[index] = L.width(text) + paddings[index]
+            total = total + widths[index] + 3
+        end
+        return captions, widths, total
+    end
+    local captions, widths, total = fill({ "Build", "Build + Run", "Package" }, { 20, 22, 22 })
+    if w < total + runW + 38 then
+        captions, widths, total = fill({ "Build", "Build+Run", "Package" }, { 14, 15, 14 })
+    end
+    if not package then
+        captions[3], widths[3] = nil, nil
+    end
+    captions[#captions + 1], widths[#widths + 1] = "Run", runW + 4
+    local placed, rows = L.flow(widths, w, 3)
+    placed[#placed].w = w - placed[#placed].x
+    return captions, placed, rows
+end
+
+local function updateAssets(assets)
+    local b = L.bodyH
+    L.assets = assets
+    local x, y, w, h = assets.x + 6, assets.y, assets.w - 12, assets.h
+    assets.left, assets.listWidth = x, w
+    local function columns(captions)
+        local widest = 0
+        for _, text in ipairs(captions) do
+            widest = math.max(widest, L.width(text))
+        end
+        return math.min(4, math.floor((w + 2) / (widest + 6)))
+    end
+    assets.tabs, assets.tabColumns = TAB_CAPTIONS, columns(TAB_CAPTIONS)
+    if assets.tabColumns < 2 then
+        assets.tabs = SHORT_TAB_CAPTIONS
+        assets.tabColumns = math.max(1, columns(SHORT_TAB_CAPTIONS))
+    end
+    assets.tabY, assets.tabStep = y + L.titleBar + 2, math.floor((w + 2) / assets.tabColumns)
+    assets.tabWidth, assets.tabH, assets.tabRowStep = assets.tabStep - 2, b + 8, b + 10
+    local findW = L.width("Find") + 8
+    local filterY = assets.tabY + math.ceil(#assets.tabs / assets.tabColumns) * assets.tabRowStep + 1
+    assets.filter = rect(x + findW, filterY, w - findW, b + 9)
+    assets.rowTop, assets.rowStep = filterY + b + 15, b + 8
+    local labels, controls, imageH = 2 * b + 10, 2 * b + 38, 138
+    local function previewH(rows)
+        return y + h - assets.rowTop - rows * assets.rowStep - labels - controls
+    end
+    assets.rows = math.max(3, math.floor((previewH(0) - imageH) / assets.rowStep))
+    while assets.rows > 1 and previewH(assets.rows) < 40 do
+        assets.rows = assets.rows - 1
+    end
+    local bottom = assets.rowTop + assets.rows * assets.rowStep
+    assets.count = { x = x, y = bottom + 5 }
+    assets.metadataTop = bottom + b + 6
+    assets.preview = rect(x, bottom + labels, w, math.max(8, previewH(assets.rows)))
+    assets.zoomH, assets.lineStep = b + 8, b + 2
+    assets.lines = math.max(1, math.floor((assets.preview.h + b + 12) / assets.lineStep))
+    assets.ide = rect(x, y + h - b - 16, w, b + 10)
+end
+
+-- The zoom buttons a preview @p width wide has room for.
+function L.zoomChoices(width)
+    for _, choices in ipairs({ { "Fit", 2, 4, 8, 16 }, { "Fit", 4, 16 }, { "Fit", 8 } }) do
+        local step = math.floor((width + 2) / #choices)
+        local widest = math.max(L.width("Fit"), L.width("16X"))
+        if widest < step then
+            return choices, step, widest <= step - 2 and 2 or 1
+        end
+    end
+    return { "Fit" }, width, 0
+end
+
+local function updateLog(log)
+    local b = L.bodyH
+    L.log = log
+    local x, y, w, h = log.x + 8, log.y, log.w - 16, log.h
+    log.left, log.width = x, w
+    log.lineStep = b + 4
+    local footer, bottom = y + h - b - 18, y + h
+    -- Output lines come first: the buttons, then the result, give way to one.
+    local withResult, without = y + L.titleBar + b + 14, y + L.titleBar + 7
+    local lineH = log.lineStep + 4
+    local showFooter = footer - withResult >= lineH
+    local showResult = bottom - withResult >= lineH
+    log.lineTop = showResult and withResult or without
+    log.result = showResult and { x = x, y = y + L.titleBar + 4 } or nil
+    log.rows = math.max(0, math.floor(
+        ((showFooter and footer or bottom) - 4 - log.lineTop) / log.lineStep))
+    log.up, log.down, log.tail, log.open = nil, nil, nil, nil
+    if showFooter then
+        local widths = L.widths({ "Up", "Down", "Latest", "Open log" }, { 26, 18, 20, 36 }, w - 12)
+        log.up = rect(x, footer, widths[1], b + 10)
+        log.down = rect(x + widths[1] + 4, footer, widths[2], b + 10)
+        log.tail = rect(log.down.x + widths[2] + 4, footer, widths[3], b + 10)
+        log.open = rect(x + w - widths[4], footer, widths[4], b + 10)
+    end
+end
+
+function L.update(tree, details, assets, log)
+    updateTree(tree)
+    updateDetails(details)
+    updateAssets(assets)
+    updateLog(log)
+end
+
+L.refreshMetrics()
+L.updateHeader(640, false)
 L.update(rect(0, 50, 200, 488), rect(206, 50, 292, 488),
     rect(504, 50, 136, 488), rect(0, 544, 640, 176))
 

@@ -371,6 +371,11 @@ def report_gui_asserts(output: str, prefix: str = "",
     return assertions, hung, failures, missing_shots
 
 
+# An IREngine.handOff child logs into its parent's output between these lines.
+HAND_OFF_RE = re.compile(
+    r"IREngine\.handOff: suspending for .*?(?:IREngine\.handOff: resumed|\Z)", re.DOTALL)
+
+
 def parse_gui_layout(output: str) -> tuple[list[dict[str, str]], dict[int, int]]:
     """Extract the layout audit's finding rows and its per-shot summary counts."""
     findings = [
@@ -388,7 +393,9 @@ def report_gui_layout(output: str, prefix: str = "",
 
     Fails when no shot logged a summary, when a shot announced by ``GuiTest
     i/N:`` logged none (it never reached the audit), and, unless
-    ``allow_findings``, when any summary counts a finding."""
+    ``allow_findings``, when any summary counts a finding. Shots of a target
+    the run hands off to are not part of the audit."""
+    output = HAND_OFF_RE.sub("", output)
     findings, summaries = parse_gui_layout(output)
     missing = sorted(set(range(announced_shot_count(output))) - set(summaries))
     print()
