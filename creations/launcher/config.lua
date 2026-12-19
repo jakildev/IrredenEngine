@@ -1,5 +1,5 @@
 -- IRLauncher config. 1280x720 / gui_scale = 1 gives the 640x720 GUI trixels
--- scripts/launcher_layout.lua lays out and the GUI sessions click against.
+-- scripts/launcher_layout.lua lays out at text scale 1.
 config = {
     desktop_window = true,
     desktop_min_width = 1000,

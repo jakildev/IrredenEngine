@@ -41,5 +41,6 @@ irreden_bundle_assets(IRLauncher SCRIPTS
     scripts/assets.lua
     scripts/widget_list.lua
     scripts/update_status.lua
+    EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/test/presets test/presets
 )
 irreden_args_descriptor(IRLauncher)
