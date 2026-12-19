@@ -9,6 +9,7 @@
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
+#include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_contact_event_lua.hpp>
 #include <irreden/update/components/component_spring_platform.hpp>
@@ -26,6 +27,7 @@ namespace {
 
 using IRComponents::C_ColliderIso3DAABB;
 using IRComponents::C_CollisionLayer;
+using IRComponents::C_ContactBuffer;
 using IRComponents::C_ContactEvent;
 using IRComponents::C_SpringPlatform;
 using IRComponents::C_WorldTransform;
@@ -123,6 +125,50 @@ TEST_F(LuaCollisionBindingsTest, SleepWakeSurfaceIsReachableAndIdempotent) {
     ASSERT_TRUE(result.valid());
     IREntity::flushStructuralChanges();
     EXPECT_FALSE(lua.script("return IRCollision.isSleeping(sleep_entity)").get<bool>());
+}
+
+TEST_F(LuaCollisionBindingsTest, HeldPairDoesNotFabricateLuaEdges) {
+    m_lua.lua().script(R"lua(
+        enters = 0
+        exits = 0
+        IRCollision.onOverlapEnter(PROJECTILE, ENEMY, function(a, b) enters = enters + 1 end)
+        IRCollision.onOverlapExit(PROJECTILE, ENEMY, function(a, b) exits = exits + 1 end)
+    )lua");
+    auto *dispatch = IRSystem::getSystemParams<IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP>>(
+        IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP)
+    );
+    ASSERT_NE(dispatch, nullptr);
+    C_ContactBuffer buffer;
+    buffer.records_.push_back(
+        IRComponents::ContactRecord{10u, 20u, 0.0f, 0, 1, kProjectile, kEnemy}
+    );
+    buffer.records_.push_back(
+        IRComponents::ContactRecord{10u, 30u, 0.0f, 2, 1, kProjectile, kEnemy}
+    );
+    dispatch->tick(buffer);
+    EXPECT_EQ(m_lua.lua()["enters"].get<int>(), 2);
+    EXPECT_EQ(m_lua.lua()["exits"].get<int>(), 0);
+
+    buffer.records_.clear();
+    buffer.records_.push_back(
+        IRComponents::ContactRecord{10u, 30u, 0.0f, 0, 1, kProjectile, kEnemy}
+    );
+    buffer.heldPairs_.push_back(IRComponents::HeldContactPair{10u, 20u, kProjectile, kEnemy});
+    buffer.heldPairsChanged_ = true;
+    dispatch->tick(buffer);
+    EXPECT_EQ(m_lua.lua()["enters"].get<int>(), 2);
+    EXPECT_EQ(m_lua.lua()["exits"].get<int>(), 0);
+
+    buffer.records_.clear();
+    dispatch->tick(buffer);
+    EXPECT_EQ(m_lua.lua()["enters"].get<int>(), 2);
+    EXPECT_EQ(m_lua.lua()["exits"].get<int>(), 1);
+
+    buffer.heldPairs_.clear();
+    buffer.heldPairsChanged_ = true;
+    dispatch->tick(buffer);
+    EXPECT_EQ(m_lua.lua()["enters"].get<int>(), 2);
+    EXPECT_EQ(m_lua.lua()["exits"].get<int>(), 2);
 }
 
 // ---- Acceptance criteria: projectile-vs-enemy AND pickup-vs-player ---------

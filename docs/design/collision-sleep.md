@@ -189,13 +189,51 @@ The index builder has its own explicit exclusion: its mover walk excludes
 sleeper's record is a target, never a query source, in either collision
 consumer. The pre-index detection fallback, if #5690 has not landed when
 #5692 lands, must honor the same source/target distinction. Collision event
-aging and callback dispatch still run; sleep creates no perpetual contact
-and does not resubmit an old response record every update.
+aging and callback dispatch still run under the held-contact contract below;
+sleep creates no perpetual record and does not resubmit an old response
+record every update.
 
 **Rejected:** per-system handwritten exclusions miss the next velocity
 writer; treating a sleeper as `C_Settled` would violate that tag's static
 companion invariant and freeze derived state too early. A per-row sleep
 branch keeps dispatch proportional to the sleeping population.
+
+## Held contacts
+
+Falling asleep or waking does not itself create an enter or exit in
+`C_ContactEvent` or Lua. A contact ends only when an evaluation finds it gone
+or one of its colliders leaves the index. `COLLISION_NOTE_PLATFORM` owns this
+continuity; `DISPATCH_LUA_OVERLAP` consumes its pair set without reading sleep
+state.
+
+A contact becomes held on the first update that does not evaluate it while
+both colliders still exist and are filed, neither has an awake record, and at
+least one is asleep. A pair with an awake side is evaluated normally. Two
+static colliders with no sleeper retain the ordinary static contract.
+
+- Entering the held state fires no Lua callback. When a listener's last
+  evaluated contact leaves and a held contact remains, its event is written
+  once as a stay: `touching_` and `stayed_` are true, `entered_` and `exited_`
+  are false, and `otherEntity_` is the lowest held counterpart id. The range
+  is empty. If evaluated contacts remain, they continue to own the event.
+- `C_ContactBuffer::records_` never contains a held contact, so
+  `IRCollision.contacts(event)` omits it. A listener whose contacts are all
+  held is touching with an empty list.
+- When either collider becomes awake, the first detection carrying its awake
+  record evaluates the pair. A pair still touching is a stay; a separated
+  pair exits once. Destruction or loss of index filing exits once on the next
+  detection without waking the surviving sleeper. A static collider that is
+  re-filed with a changed box, layer, or solid flag wakes the linked sleeper,
+  after which the same evaluated rule applies.
+- Holding begins and ends with bounded transition work. Quiet updates write no
+  event or contact record and do not walk the held set. The response's
+  per-body path is unchanged, and sleeping build/response `rows=0` remains
+  valid.
+
+The held set is transient, unsaved state and is deterministic with inline or
+parallel jobs. Freezing the only sleeper in a pair ends the hold when the
+other side is static; if the other side is asleep, that sleeper continues to
+hold the pair.
 
 ## Reproduced writer census
 
@@ -435,7 +473,7 @@ workers, and assert identical final state and wake order.
 | Same sleep suite, quiet case | After sleeping, 120 gravity/acceleration updates leave velocity exactly zero and translation bit-identical. The engine registration exclusions and the gizmo raw paths cannot write a sleeper. A const reader still sees it. |
 | Unit tests: `ctest --test-dir build -R 'Static|SleepPolicy' --output-on-failure` | Exercise typed, dynamic and query lanes, `AlsoWrites`, late filter changes, explicit excludes, and Lua EVAL/CODEGEN. A newly declared synthetic velocity writer is excluded without its own sleep annotation. Static-only behavior is unchanged; deriving-plus-pose-input registration still asserts. Ordinary deriving systems still consume a sleeping body's final corrected pose. |
 | Unit tests: `ctest --test-dir build -R Save --output-on-failure` | `SaveTrait.InventoryIsComplete` includes the opt-out. Round-trip a sleeper: pose/settings survive, sleep/tag/links/count do not, and first index displacement is zero. Restricted typed/dynamic/forged-snapshot attaches cannot manufacture sleep. |
-| Unit tests: `ctest --test-dir build -R 'CollisionResponse|CollisionContactTrace|CollisionSwept|LuaCollision|RhythmicLaunchRest' --output-on-failure` | Existing cases pass unedited. Pending response contacts survive promotion for their intended next update; sleeping targets remain hittable, and sleep does not fabricate enter/exit callbacks. |
+| Unit tests: `ctest --test-dir build -R 'CollisionResponse|CollisionContactTrace|CollisionSwept|LuaCollision|RhythmicLaunchRest' --output-on-failure` | Existing cases pass unedited. Pending response contacts survive promotion for their intended next update; sleeping targets remain hittable. Listening sleepers on a settled box, inside a settled zone, and beside another sleeper keep one contact across promotion, 120 quiet updates, wake and re-promotion without a fabricated edge. Destruction, support loss and typed movement end the held pair once; held-plus-evaluated contacts keep the held primary without hiding the evaluated pair's Lua exit. Results and wake order match inline and two-worker runs. |
 | Collider scaling: resting-pile cell in `scripts/perf/collider_controls.py` (planned by the broad-phase/perf children; run after that path lands) | 10,000 resting response bodies on floor/static support geometry: nonzero build/response `rows=` before sleep, then `rows=0` for **both** after all promotions drain. This does not add body-against-body stacking. Release measurement includes transition bookkeeping, with no sleeper scan hidden outside the counters. |
 | Collider scaling: wake and worker controls | Disturb one support and record the affected bodies/rows; no unaffected sleeper is walked. Record a mass wake separately. Every `SCALE_STRESS` result including `hash=` agrees at `--worker-threads 0` and automatic workers. |
 | Perf gate: `bash scripts/tests/run_all.sh scripts/perf` (the planned `test_collider_controls.py` is not present until the broad-phase/perf children land) | `PASS  test_collider_controls.py` covers before/after sleeping rows and rejects a fabricated nonzero idle row. Record host via `ir-host-probe --slug` for every real scaling row. |
