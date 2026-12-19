@@ -22,7 +22,8 @@
 //   * catalog_tree — the fixture groups, a fold, a filter that narrows the
 //     tree to one creation, and `/` focusing the filter with no click.
 //   * details_build — Build on the fixture's stub target streams the stub
-//     tool's three lines into the log and reports exit 0.
+//     tool's three lines into the log and reports exit 0; the project
+//     browser previews the one file that creation owns.
 //   * details_package — the package-enabled stub target shows one PACKAGE
 //     control and no archive; PACKAGE builds `IRLauncherStubPackage` through
 //     the stub, and the rescan finds and shows the archive it wrote. A target
@@ -43,7 +44,8 @@
 //     settings panel adds the worktree, the root groups and the picker
 //     appear, a picker switch changes the active root and its asset index in
 //     the same process, Build / Run / Package run in each creation's own
-//     checkout, root-qualified presets and roots survive a save and revert,
+//     checkout, the project browser previews the worktree's own linked doc,
+//     root-qualified presets and roots survive a save and revert,
 //     and once the worktree is deleted its stale selection launches nothing.
 
 #include <irreden/ir_engine.hpp>
@@ -729,6 +731,7 @@ const ReportCheck kStubLines[] = {
 };
 const ReportCheck kBuildExit{"buildExit", "IRLauncherStub=0"};
 const ReportCheck kBuildExitLogged{"log", "BUILD IRLauncherStub exit 0", true};
+const ReportCheck kOwnedFilePreviewed{"assetPath", IR_LAUNCHER_FAVOURITE "/creation.json"};
 const ReportCheck kOnePackageControl{"packageControls", "1"};
 const ReportCheck kNoPackageControl{"packageControls", "0"};
 const ReportCheck kNoArchiveYet{"packagePaths", "IRLauncherStub="};
@@ -818,6 +821,7 @@ const ReportCheck kMultiSecondArchive{
 };
 const ReportCheck kMultiSecondDetails{"detailsRoot", IR_LAUNCHER_SECOND};
 const ReportCheck kMultiSecondDocs{"detailsDocs", IR_LAUNCHER_SECOND "/docs/root.md"};
+const ReportCheck kMultiSecondDocPreviewed{"assetPath", IR_LAUNCHER_SECOND "/docs/root.md"};
 const ReportCheck kMultiFiveLaunches{"launches", "5"};
 const ReportCheck kMultiPresets{
     "presets", IR_LAUNCHER_SECOND "/creations/one|IRLauncherStub=3,creations/one|IRLauncherStub=2"
@@ -849,7 +853,8 @@ const ShotAssertions kDetailsBuildAssertions[] = {
      predicate(&reportMatches, &kStubLines[1], "stub_line_2"),
      predicate(&reportMatches, &kStubLines[2], "stub_line_3"),
      predicate(&reportMatches, &kBuildExit, "build_exit"),
-     predicate(&reportMatches, &kBuildExitLogged, "exit_logged")},
+     predicate(&reportMatches, &kBuildExitLogged, "exit_logged"),
+     predicate(&reportMatches, &kOwnedFilePreviewed, "owned_file_previewed")},
 };
 const ShotAssertions kDetailsPackageAssertions[] = {
     {predicate(&reportMatches, &kOnePackageControl, "package_control_shown"),
@@ -930,6 +935,7 @@ const ShotAssertions kMultiRootAssertions[] = {
      predicate(&baseHasNoArchive, nullptr, "no_archive_in_base_tree"),
      predicate(&reportMatches, &kMultiSecondDetails, "details_show_root"),
      predicate(&reportMatches, &kMultiSecondDocs, "docs_from_second_root"),
+     predicate(&reportMatches, &kMultiSecondDocPreviewed, "linked_doc_previewed"),
      predicate(&reportMatches, &kMultiFiveLaunches, "five_launches")},
     {predicate(&reportMatches, &kMultiPresets, "presets_keyed_by_creation"),
      predicate(&reportMatches, &kMultiBothRoots, "roots_reloaded"),
@@ -1273,43 +1279,6 @@ void registerLuaBindings() {
                 throw sol::error{"IRLauncher.spawnBaseTool: " + handle.error()};
             }
             return std::move(*handle);
-        };
-        launcher["projectFiles"] = [root](const std::string &dir, sol::this_state state) {
-            namespace fs = std::filesystem;
-            sol::state_view lua(state);
-            auto paths = lua.create_table();
-            const auto base = IRUtility::resolveContainedPath(root, dir);
-            std::error_code error;
-            if (!base || !fs::is_regular_file(*base / "creation.json", error)) {
-                return paths;
-            }
-            fs::recursive_directory_iterator it(
-                *base,
-                fs::directory_options::skip_permission_denied,
-                error
-            );
-            const fs::recursive_directory_iterator end;
-            int count = 0;
-            for (; !error && it != end; it.increment(error)) {
-                const auto &path = it->path();
-                const auto name = path.filename().string();
-                if (name.starts_with('.') || it->is_symlink(error) ||
-                    !IRUtility::isWithinDirectory(*base, fs::weakly_canonical(path, error))) {
-                    it.disable_recursion_pending();
-                    continue;
-                }
-                if (it->is_directory(error)) {
-                    if (name == "build" || name.starts_with("build-") || name == "save_files" ||
-                        name == "node_modules" || name == "test" || name == "tests" ||
-                        name == "vendor" || name == "generated" || it.depth() >= 12 ||
-                        fs::exists(path / "creation.json", error)) {
-                        it.disable_recursion_pending();
-                    }
-                } else if (it->is_regular_file(error)) {
-                    paths[++count] = dir + "/" + path.lexically_relative(*base).generic_string();
-                }
-            }
-            return paths;
         };
         // Only text previews and parser declarations need file contents. Never
         // execute a project's scripts or start its executable to inspect it.

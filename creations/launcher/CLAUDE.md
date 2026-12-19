@@ -8,6 +8,7 @@ Humans start it with `ir-launcher` ([`docs/agents/BUILD.md`](../../docs/agents/B
 ## Validators
 
 ```bash
+luajit creations/launcher/test/project_browser.lua   # luajit: build/_deps/luajit_src-src/src/luajit
 luajit creations/launcher/test/catalog_scroll.lua
 luajit creations/launcher/test/launch_descriptor.lua
 fleet-build --target IRLauncher

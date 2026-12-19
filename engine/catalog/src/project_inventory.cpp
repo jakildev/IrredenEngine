@@ -21,7 +21,7 @@
 namespace IRCatalog {
 namespace {
 
-// The launcher project browser's walk limit.
+// The walk enters no directory nested deeper than this below the creation.
 constexpr int kMaxOwnedDepth = 12;
 
 struct ExtensionKind {
@@ -66,9 +66,10 @@ std::optional<ProjectFileKind> extensionKind(std::string_view lowerName) {
     return std::nullopt;
 }
 
-// The launcher's `project.lua` `M.kind`, rule for rule: @p path is
+// The kind the file's name gives it, or nullopt for an agent-instruction file,
+// a voxel-set metadata file or an unknown extension. @p path is
 // tool-root-relative, and only its file name is case-folded.
-std::optional<ProjectFileKind> launcherKind(std::string_view path) {
+std::optional<ProjectFileKind> kindFromName(std::string_view path) {
     const std::size_t slash = path.rfind('/');
     const std::string name = detail::lowerAscii(
         std::string(slash == std::string_view::npos ? path : path.substr(slash + 1))
@@ -96,10 +97,10 @@ bool hasComponent(const std::filesystem::path &path, std::string_view component)
     });
 }
 
-// The launcher rule first; a file it leaves unclassified under a `data/`
+// The name's kind first; a file it leaves unclassified under a `data/`
 // directory of @p name is DATA, matching the asset index.
 std::optional<ProjectFileKind> classify(std::string_view path, std::string_view name) {
-    if (const auto kind = launcherKind(path)) {
+    if (const auto kind = kindFromName(path)) {
         return kind;
     }
     if (hasComponent(std::filesystem::path(std::string(name)).parent_path(), "data")) {
@@ -130,38 +131,8 @@ const char *originLabel(ProjectFileOrigin origin) {
         return "a docs entry";
     case ProjectFileOrigin::SHARED:
         return "a shared entry";
-    case ProjectFileOrigin::LEGACY_LINK:
-        return "a launcher.assets line";
     }
     return "an earlier entry";
-}
-
-// The asset index's membership rule for a root-relative `assets/` path:
-// voxel sets and prefabs under `assets/voxel/entities/`, prefabs under
-// `assets/prefabs/`, outside any directory the index walk skips.
-bool isIndexedAssetPath(std::string_view path) {
-    const std::filesystem::path relative{std::string(path)};
-    const std::filesystem::path parent = relative.parent_path();
-    for (const auto &part : parent) {
-        if (detail::skipDirectory(part)) {
-            return false;
-        }
-    }
-    const std::string name = relative.filename().string();
-    const bool prefab = name.ends_with(".prefab.lua");
-    if (path.starts_with("assets/voxel/entities/")) {
-        return prefab || detail::lowerAscii(relative.extension().string()) == ".vxs";
-    }
-    return prefab && path.starts_with("assets/prefabs/");
-}
-
-std::string_view trimmed(std::string_view line) {
-    constexpr std::string_view kSpace = " \t\r\n\f\v";
-    const std::size_t first = line.find_first_not_of(kSpace);
-    if (first == std::string_view::npos) {
-        return {};
-    }
-    return line.substr(first, line.find_last_not_of(kSpace) - first + 1);
 }
 
 std::expected<IRAsset::CreationManifest, IRAsset::ManifestError>
@@ -211,26 +182,25 @@ class InventoryBuilder {
     }
 
     /// Lists @p entry, resolved inside the root, under @p origin; @p key names
-    /// it in issues. Returns the listed path, or nullopt when it was refused
-    /// or already listed.
-    std::optional<std::string>
-    addLink(std::string_view entry, ProjectFileOrigin origin, const std::string &key) {
+    /// it in issues. A refused entry is an issue, as is one already listed,
+    /// except a doc inside the owned tree.
+    void addLink(std::string_view entry, ProjectFileOrigin origin, const std::string &key) {
         if (const auto reason = IRUtility::containedPathRejection(entry)) {
             addIssue(std::string(entry), key + ": " + std::string(*reason));
-            return std::nullopt;
+            return;
         }
         const std::string lexical = lexicalPath(entry);
         const auto resolved = IRUtility::resolveContainedPath(m_root, entry);
         if (!resolved) {
             addIssue(lexical, key + " leaves its worktree root");
-            return std::nullopt;
+            return;
         }
         const std::filesystem::path rootRelative = resolved->lexically_relative(m_root);
         std::error_code error;
         if (hasComponent(rootRelative, ".claude") ||
             !std::filesystem::is_regular_file(*resolved, error)) {
             addIssue(lexical, key + " names no file in this worktree root");
-            return std::nullopt;
+            return;
         }
 
         ProjectFile file;
@@ -240,7 +210,7 @@ class InventoryBuilder {
         const auto kind = classify(file.path_, file.name_);
         if (!kind) {
             addIssue(file.path_, key + " is not a project file type");
-            return std::nullopt;
+            return;
         }
         file.kind_ = *kind;
 
@@ -251,25 +221,10 @@ class InventoryBuilder {
             if (!docInOwnedTree) {
                 addIssue(file.path_, key + " duplicates " + originLabel(found->second.origin_));
             }
-            return std::nullopt;
+            return;
         }
         std::string path = file.path_;
-        m_files.emplace(path, std::move(file));
-        return path;
-    }
-
-    void addLegacyLinks(std::string_view text) {
-        std::size_t lineNumber = 0;
-        std::size_t start = 0;
-        while (start <= text.size()) {
-            std::size_t stop = text.find('\n', start);
-            if (stop == std::string_view::npos) {
-                stop = text.size();
-            }
-            ++lineNumber;
-            addLegacyLine(trimmed(text.substr(start, stop - start)), lineNumber);
-            start = stop + 1;
-        }
+        m_files.emplace(std::move(path), std::move(file));
     }
 
     void addIssue(std::string path, std::string message) {
@@ -292,28 +247,6 @@ class InventoryBuilder {
             .lexically_normal()
             .lexically_relative(m_toolRoot)
             .generic_string();
-    }
-
-    // The launcher accepted a sidecar line only when it named an indexed
-    // asset, so a refused line stays refused here.
-    void addLegacyLine(std::string_view line, std::size_t lineNumber) {
-        if (line.empty() || line.front() == '#') {
-            return;
-        }
-        const std::string key = "launcher.assets line " + std::to_string(lineNumber);
-        const bool indexed =
-            line.starts_with("assets/") && line.find("..") == std::string_view::npos &&
-            line.find_first_of(":\\") == std::string_view::npos && isIndexedAssetPath(line);
-        const auto resolved =
-            indexed ? IRUtility::resolveContainedPath(m_root, line) : std::nullopt;
-        if (!resolved ||
-            *resolved != (m_root / std::filesystem::path(std::string(line))).lexically_normal()) {
-            addIssue(std::string(line), key + " names no indexed asset under assets/");
-            return;
-        }
-        if (const auto path = addLink(line, ProjectFileOrigin::LEGACY_LINK, key)) {
-            addIssue(*path, key + " is deprecated: move this path to creation.json \"shared\"");
-        }
     }
 
     const std::filesystem::path &m_toolRoot;
@@ -378,12 +311,6 @@ ProjectInventory CatalogService::inventory(std::string_view root, std::string_vi
         );
     }
 
-    const auto legacy = IRUtility::resolveContainedPath(*directory, "launcher.assets");
-    if (legacy && std::filesystem::is_regular_file(*legacy, error)) {
-        if (const auto legacyText = detail::readText(*legacy)) {
-            builder.addLegacyLinks(*legacyText);
-        }
-    }
     return std::move(builder).finish();
 }
 

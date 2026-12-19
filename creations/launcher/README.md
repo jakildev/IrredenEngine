@@ -58,12 +58,13 @@ exact selection in the configured editor. Drag voxel previews to rotate them.
   whitespace-separated row names a target, its project-relative directory
   containing CMakeLists.txt and any shared option declaration files.
   For example, `IRExample demos/example include/common_args.hpp`.
-- To link engine content, add `launcher.assets` beside the manifest. Put one
-  exact checkout-relative path per line from the engine asset index, such as
-  `assets/voxel/entities/example.vxs`. No wildcards or parent traversal.
-  Invalid links appear in Activity. Links are references and do not copy data
-  or change packaging.
-- Both files allow blank lines and full-line comments starting with #.
+  Blank lines and full-line comments starting with # are allowed.
+- To link a file outside the project, list it in the `shared` array of
+  `creation.json`: `"shared": ["assets/voxel/entities/example.vxs"]`. Each
+  entry is one exact checkout-relative path to a file of any kind above. No
+  wildcards, directories or parent traversal. `docs` links guides the same
+  way. Invalid links appear in Activity. Links are references and do not copy
+  data or change packaging.
 
 Run `luajit creations/launcher/test/project_browser.lua`,
 `luajit creations/launcher/test/catalog_scroll.lua` and

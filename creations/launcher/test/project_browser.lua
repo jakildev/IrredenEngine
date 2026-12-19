@@ -1,7 +1,6 @@
 package.path = "creations/launcher/scripts/?.lua;" .. package.path
 local Project, Options = require("project"), require("options")
 local dir = "creations/demo"
-local docs = {"docs/guide.md", dir .. "/README.md"}
 local source = [[
     // args.flag("--obsolete", "unused");
     args.enumValue("--mode", "View (scene)", {"day", "night"}, "night");
@@ -15,7 +14,7 @@ local text = {
     [dir .. "/two/CMakeLists.txt"] = "add_executable(IRSecond main.cpp)",
     [dir .. "/one/main.cpp"] = source,
     [dir .. "/two/main.cpp"] = 'args.flag("--other", "Other")',
-    [dir .. "/launcher.assets"] = "# selected links\nassets/yes.vxs\n../outside.png\n",
+    [dir .. "/launcher.targets"] = "# helper targets\n\nIRSecond two one/main.cpp gone_args.hpp\nIRLost absent\n",
 }
 -- The details_build GUI session covers the real IRArgs numeric converters.
 IRLauncher = {
@@ -27,19 +26,70 @@ IRLauncher = {
         {name="--auto-screenshot", type=4, bare=17}, {name="--config-preset", type=3},
         {name="--auto-profile", type=4, bare=300}, {name="--engine-extra", type=0},
     },
-    projectFiles = function()
-        return {dir.."/one/CMakeLists.txt", dir.."/one/main.cpp", dir.."/two/CMakeLists.txt",
-            dir.."/two/main.cpp", dir.."/settings.lua", dir.."/README.md", dir.."/scripts/start.lua"}
-    end,
     readProjectText = function(path) return text[path] end,
 }
+-- `odd.lua` has a kind its extension would not give it.
+local function owned(name, kind) return {path=dir.."/"..name, name=name, kind=kind, origin="owned", linked=false} end
+local function link(path, kind, origin) return {path=path, name=path, kind=kind, origin=origin, linked=true} end
+local calls, inventory = {}, {
+    files = {
+        owned("README.md", "docs"), owned("odd.lua", "data"), owned("one/CMakeLists.txt", "source"),
+        owned("one/main.cpp", "source"), owned("scripts/start.lua", "scripts"), owned("settings.lua", "config"),
+        owned("two/CMakeLists.txt", "source"), owned("two/main.cpp", "source"),
+        link("assets/yes.vxs", "voxel_set", "shared"), link("docs/guide.md", "docs", "doc"),
+        link("notes/plain.csv", "data", "shared"),
+    },
+    issues = {
+        {path="assets/missing.vxs", message="shared[2] names no file in this worktree root"},
+        {path="../outside.png", message="shared[3]: leaves the root"},
+    },
+}
+IRCatalog = {inventory = function(options)
+    calls[#calls+1] = options
+    return inventory
+end}
 local errors = {}
-local p = Project.load({dir=dir, root=".", manifest={docs=docs}}, {entries={
-    {path="assets/yes.vxs", kind="voxel_set"}, {path="assets/no.vxs", kind="voxel_set"},
-    {path="creations/other/data/file.png", kind="png"},
-}}, function(e) errors[#errors+1]=e end)
-assert(#errors == 1)
-assert(Project.kind("demo/configs/wide.lua") == "config")
+local function log(e) errors[#errors+1] = e end
+local index = {entries={
+    {path="assets/yes.vxs", kind="voxel_set", fields={mode="solid"}, parts={"body"}},
+    {path="assets/no.vxs", kind="voxel_set", fields={}, parts={}},
+    {path="creations/other/data/file.png", kind="png", fields={}, parts={}},
+}}
+local creation = {dir=dir, root=".claude/worktrees/wt", manifest={}}
+local p = Project.load(creation, index, log)
+assert(#calls == 1 and calls[1].root == ".claude/worktrees/wt" and calls[1].dir == dir)
+assert(Project.load(creation, index, log) == p and #calls == 1)
+local function logged(text)
+    local count = 0
+    for _, line in ipairs(errors) do count = count + (line:find(text, 1, true) and 1 or 0) end
+    return count
+end
+assert(logged("assets/missing.vxs") == 1 and logged("names no file in this worktree root") == 1)
+assert(logged("../outside.png") == 1 and logged("leaves the root") == 1)
+assert(logged("gone_args.hpp") == 1 and logged("IRLost absent") == 1 and #errors == 4)
+local byPath = {}
+for _, file in ipairs(p.files) do byPath[file.path] = file end
+assert(#p.files == #inventory.files and not byPath["assets/no.vxs"])
+assert(byPath[dir.."/odd.lua"].kind == "data" and byPath[dir.."/odd.lua"].name == "odd.lua")
+local voxels, plain = byPath["assets/yes.vxs"], byPath["notes/plain.csv"]
+assert(voxels.linked and voxels.fields.mode == "solid" and voxels.parts[1] == "body")
+assert(plain.linked and plain.kind == "data" and not next(plain.fields) and #plain.parts == 0)
+assert(p.locations.IRSecond == dir.."/two" and not p.locations.IRLost)
+assert(p.declarations.IRSecond[dir.."/one/main.cpp"] and not p.declarations.IRSecond[dir.."/gone_args.hpp"])
+
+-- A launcher.targets row alone places a target that no CMakeLists declares.
+text[dir.."/two/CMakeLists.txt"] = "irreden_demo(IRSecond)"
+local helper = Project.load({dir=dir, root="."}, index, function() end)
+assert(helper.locations.IRSecond == dir.."/two" and helper.locations.IRFirst == dir.."/one")
+
+-- A root or directory that vanished since the scan raises.
+local failures, listInventory = {}, IRCatalog.inventory
+IRCatalog.inventory = function() error("not a live worktree root") end
+local vanished = Project.load({dir=dir, root="gone"}, index, function(e) failures[#failures+1] = e end)
+assert(#vanished.files == 0 and #failures == 1 and failures[1]:find("not a live worktree root", 1, true))
+assert(not next(vanished.locations))
+IRCatalog.inventory = listInventory
+
 local files = Project.forTarget(p, "IRFirst")
 assert(files[1].name == "README.md")
 local kinds = {}
@@ -47,7 +97,7 @@ for _, file in ipairs(files) do
     assert(not file.path:find("/two/") and not file.path:find("no.vxs") and not file.path:find("other"))
     kinds[file.kind] = (kinds[file.kind] or 0)+1
 end
-assert(kinds.docs == 2 and kinds.config == 1 and kinds.voxel_set == 1 and kinds.scripts == 1)
+assert(kinds.docs == 2 and kinds.config == 1 and kinds.voxel_set == 1 and kinds.scripts == 1 and kinds.data == 2)
 local model = Options.new(Project.sources(p,"IRFirst",dir), {"--wire","--mode","night","--custom","demo"})
 local m = model.byName
 assert(#model.target == 5 and not m["--other"] and not m["--obsolete"])
@@ -62,7 +112,7 @@ m["--point"].value = "9"
 assert(not Options.argv(model, "normal"))
 local function file(path, content)
     path = dir .. "/" .. path
-    p.files[#p.files+1] = {path=path, name=path, kind=Project.kind(path)}
+    p.files[#p.files+1] = {path=path, name=path}
     text[path] = content
 end
 file("one/configs/wide.lua", "-- sample\nconfig = { width = 1000 }")
