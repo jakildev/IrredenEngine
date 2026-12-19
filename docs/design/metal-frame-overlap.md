@@ -81,14 +81,18 @@ with fewer latency records than timed frames writes no rows. The measurement-onl
 `WorldConfig::metal_overlap_start_spin_only` (default false, set only by perf
 presets) replaces the pacing sleep before a frame's CPU start with an active
 wait, so an experimental arm can hold the schedule while changing how the
-main thread waits. `WorldConfig::metal_overlap_test_lead_mode` (default empty,
-also preset-only) pins the lead to `"short"` or `"long"` while the predictor
-keeps sampling and recording its estimates, so an arm can hold the mode while
-the work and the waits stay free. Under a presented window, a long lead's
-sleeping start wait can move the main thread onto an efficiency core. The
-work there is about three times slower, and the inflated sample holds the
-long lead
+main thread waits. `WorldConfig::metal_overlap_start_sleep_slice_ms` (default
+zero, also preset-only) splits that sleep into bounded slices to measure the
+effect of repeated wakeups. `WorldConfig::metal_overlap_test_lead_mode`
+(default empty, also preset-only) pins the lead to `"short"` or `"long"` while
+the predictor keeps sampling and recording its estimates, so an arm can hold
+the mode while the work and the waits stay free. Repeated 1 ms sleeps, not
+lead mode, make efficiency-core starts common on the measured M4 Max. The
+work there is about three times slower, and an inflated sample can then hold
+the long lead
 ([presented-diagnosis record](../perf/metal-frame-overlap/presented-diagnosis/README.md)).
+The [core-placement record](../perf/main-thread-core-placement/README.md)
+separates wake count from lead mode across offscreen and presented runs.
 
 The short-CPU mode begins with a 19% CPU lead. Metal's bounded controller adds 5 μs
 after a frame misses the overlap start and removes 0.5 μs after a hit, which
