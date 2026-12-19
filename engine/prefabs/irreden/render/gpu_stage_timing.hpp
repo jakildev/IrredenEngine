@@ -17,7 +17,7 @@ inline constexpr float kFrameTimeBudgetMs = 1000.0f / 60.0f;
 
 // Number of named GPU stages in `gpuStageRegistry()`. Single source of truth
 // for both the registry array and the parallel per-stage accumulator array.
-inline constexpr std::size_t kGpuStageCount = 54;
+inline constexpr std::size_t kGpuStageCount = 57;
 
 struct GpuStageTiming {
     float canvasClearMs_ = 0.0f;
@@ -55,6 +55,9 @@ struct GpuStageTiming {
     float textToTrixelMs_ = 0.0f;
     float canvasDrawMs_ = 0.0f;
     float updateGpuParticlesMs_ = 0.0f;
+    float voxelWinnerCountMs_ = 0.0f;
+    float revoxelizeDetachedMs_ = 0.0f;
+    float updateVoxelPositionsMs_ = 0.0f;
     float screenTextMs_ = 0.0f;
     float screenTextToFbMs_ = 0.0f;
     float buildLightOcclusionGridMs_ = 0.0f;
@@ -676,6 +679,9 @@ inline const std::array<GpuStageInfo, kGpuStageCount> &gpuStageRegistry() {
         {"textToTrixel", &GpuStageTiming::textToTrixelMs_, 0.05f},
         {"canvasDraw", &GpuStageTiming::canvasDrawMs_, 0.05f},
         {"updateGpuParticles", &GpuStageTiming::updateGpuParticlesMs_, 0.05f},
+        {"voxelWinnerCount", &GpuStageTiming::voxelWinnerCountMs_, 0.0f},
+        {"revoxelizeDetached", &GpuStageTiming::revoxelizeDetachedMs_, 0.0f},
+        {"updateVoxelPositions", &GpuStageTiming::updateVoxelPositionsMs_, 0.0f},
         {"screenText", &GpuStageTiming::screenTextMs_, 0.05f},
         {"screenTextToFb", &GpuStageTiming::screenTextToFbMs_, 0.05f},
         {"buildLightOcclusionGrid", &GpuStageTiming::buildLightOcclusionGridMs_, 0.10f},

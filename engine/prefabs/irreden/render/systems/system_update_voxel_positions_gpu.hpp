@@ -42,6 +42,7 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/render/shader.hpp>
 #include <irreden/render/shader_names.hpp>
+#include <irreden/render/gpu_substage_timing.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 
@@ -247,7 +248,10 @@ template <> struct System<UPDATE_VOXEL_POSITIONS_GPU> {
         // the heavy STAGE_1 system header.
         constexpr int kLocalSize = 64;
         const ivec2 grid = voxelDispatchGridForCount(IRMath::divCeil(liveCount, kLocalSize));
-        IRRender::device()->dispatchCompute(grid.x, grid.y, 1);
+        {
+            IRRender::GpuSubStageScope gpuScope("updateVoxelPositions");
+            IRRender::device()->dispatchCompute(grid.x, grid.y, 1);
+        }
         IRRender::device()->memoryBarrier(BarrierType::SHADER_STORAGE);
     }
 

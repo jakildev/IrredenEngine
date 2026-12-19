@@ -433,8 +433,8 @@ target_link_libraries(IrredenEngineTest PUBLIC
 
 # The headless-GPU tests (fixtures in common/headless_gpu.hpp) compile real
 # engine shaders by absolute path so they resolve regardless of cwd (the engine
-# itself chdir's to the exe dir at boot; the tests never do). The shader source
-# tree is engine/render/src/shaders/.
+# itself chdir's to the exe dir at boot; the tests never do). Refresh the mirror
+# from scratch so removed source twins cannot survive an incremental build.
 #
 # IR_TEST_GPU_SHADER_DIR points at the test-local shader tree
 # (test/render/shaders/) holding the tiny purpose-built kernels the headless-GPU
@@ -444,8 +444,19 @@ target_link_libraries(IrredenEngineTest PUBLIC
 # the Metal pipeline resolves the `metal/` subdir + `.metal` sibling from a
 # `.glsl`-shaped path, exactly like the engine shader dir. A GL probe reaches
 # the engine shaders it includes by relative path from this directory.
+set(IR_TEST_RENDER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/render_shaders")
+add_custom_target(IrredenEngineTestShaders
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${IR_TEST_RENDER_SHADER_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/engine/render/src/shaders"
+        "${IR_TEST_RENDER_SHADER_DIR}"
+    VERBATIM
+)
+irreden_stage_generated_metal(IrredenEngineTestShaders "${IR_TEST_RENDER_SHADER_DIR}")
+add_dependencies(IrredenEngineTest IrredenEngineTestShaders)
+
 target_compile_definitions(IrredenEngineTest PRIVATE
-    IR_TEST_RENDER_SHADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/src/shaders"
+    IR_TEST_RENDER_SHADER_DIR="${IR_TEST_RENDER_SHADER_DIR}"
     IR_TEST_ENGINE_DIR="${CMAKE_SOURCE_DIR}/engine"
     IR_TEST_GPU_SHADER_DIR="${CMAKE_SOURCE_DIR}/test/render/shaders"
     IR_TEST_FONT_DATA_DIR="${CMAKE_SOURCE_DIR}/engine/data/fonts/irreden_mono"
