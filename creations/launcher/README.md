@@ -66,5 +66,6 @@ exact selection in the configured editor. Drag voxel previews to rotate them.
 - Both files allow blank lines and full-line comments starting with #.
 
 Run `luajit creations/launcher/test/project_browser.lua`,
-`luajit creations/launcher/test/catalog_scroll.lua` and
+`luajit creations/launcher/test/catalog_scroll.lua`,
+`luajit creations/launcher/test/update_status.lua` and
 `luajit creations/launcher/test/launch_descriptor.lua` from the repository root.
