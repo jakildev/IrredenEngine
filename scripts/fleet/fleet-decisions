@@ -21,6 +21,9 @@
 # merges on its old checks. Nothing fleet-side can block a merge, so the hold
 # line is the reading the human merges against. An unreadable coverage answer
 # prints its own hold; it is never a clean one.
+# When an approved, mergeable head was pushed before its latest base change and
+# a gate has no run of any status, the remedy is close and reopen, not Update
+# branch: the base edit did not emit a pull_request event for the final head.
 #
 # A red that master already carries is told apart from the PR's own. When the
 # head and master both failed a workflow whose jobs annotate their failed
@@ -278,7 +281,42 @@ def gate_holds(reader, pr):
     if not sha:
         return ["gate coverage unreadable (no head sha)"], [], [], False, {}
     try:
-        return reader.holds(sha)
+        reading = reader.holds(sha)
+        if pr.get("mergeable") != "MERGEABLE" or not reading[2]:
+            return reading
+        run_paths = {
+            run.get("path", "").split("@", 1)[0]
+            for run in reader.all_runs(sha)
+        }
+        missing_paths = [path for path in reader.gates if path not in run_paths]
+        if not missing_paths:
+            return reading
+        try:
+            events = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/events")
+        except (Unreadable, KeyError, TypeError, ValueError):
+            return reading
+        base_changes = [
+            event["created_at"]
+            for event in events
+            if event.get("event") == "base_ref_changed"
+        ]
+        head_pushes = [
+            event["created_at"]
+            for event in events
+            if event.get("event") == "head_ref_force_pushed"
+            and event.get("commit_id") == sha
+        ]
+        if not base_changes or not head_pushes or max(base_changes) <= max(head_pushes):
+            return reading
+        short = sha[:9]
+        replacements = {
+            f"{path} has no completed run on head {short} — Update branch to trigger it":
+            f"{path} has no workflow run on head {short} after its base changed — "
+            "close and reopen the PR to trigger it"
+            for path in missing_paths
+        }
+        awaiting = [replacements.get(line, line) for line in reading[2]]
+        return reading[0], reading[1], awaiting, reading[3], reading[4]
     except (Unreadable, KeyError, TypeError, ValueError) as e:
         return [f"gate coverage unreadable ({e})"], [], [], False, {}
 

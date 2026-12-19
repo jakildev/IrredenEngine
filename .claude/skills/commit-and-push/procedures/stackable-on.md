@@ -32,6 +32,10 @@ way, so always resolve the base the same way and let the value decide.
        if ! git rebase --onto origin/master "$merged_parent_sha"; then
            exit 1
        fi
+       existing=$(gh pr list --head "$branch" --state open --json url -q '.[0].url')
+       if [[ -n "$existing" ]]; then
+           gh pr edit "$existing" --base master
+       fi
        if ! git push origin "HEAD:refs/heads/$branch" \
                --force-with-lease="refs/heads/$branch:$pushed_sha"; then
            exit 1
@@ -39,8 +43,10 @@ way, so always resolve the base the same way and let the value decide.
    fi
    ```
    A no-op for normal claims (no `.meta` sidecar → prints `master`), so
-   safe to run unconditionally. A merged blocker must replay and push here,
-   before the open/reconcile fence can retarget or create the PR on `master`.
+   safe to run unconditionally. A merged blocker must replay here. An existing
+   PR is retargeted before the push so that push starts workflows against
+   `master`; with no PR yet, push first and let the open fence create it on
+   `master`.
    A non-zero `claim-base` stops publication.
 
 ## Open (or reconcile) the PR — idempotent

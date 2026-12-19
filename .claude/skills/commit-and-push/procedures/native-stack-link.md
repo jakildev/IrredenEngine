@@ -37,11 +37,11 @@ elif [[ -n "$merged_parent" ]]; then
     if ! git rebase --onto origin/master "$parent_sha"; then
         exit 1
     fi
+    gh pr edit "$child_pr" --base master
     if ! git push origin "HEAD:refs/heads/$branch" \
             --force-with-lease="refs/heads/$branch:$pushed_sha"; then
         exit 1
     fi
-    gh pr edit "$child_pr" --base master
 else
     echo "native-stack-link: no open PR for base $base — skipping link" >&2
 fi
@@ -52,8 +52,9 @@ fi
   means Stacked PRs is not enabled for the repo — surface to the human,
   don't retry.
 - A merged parent is not a skipped link: replay only the child's commits,
-  push, then retarget to `master`, in that order. A genuinely missing parent
-  remains an ordinary branch-based PR and must be surfaced in the report.
+  retarget to `master`, then push. The push starts `pull_request` workflows
+  against the final base. A genuinely missing parent remains an ordinary
+  branch-based PR and must be surfaced in the report.
 - Never write `Stacked on:` / `Full chain:` body lines and never add a
   stack label — membership is the server object (`baseRefName !=
   "master"` + the PR header's stack badge).

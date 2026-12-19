@@ -191,6 +191,8 @@ for job_id, annotations in spec.get("annotations", {}).items():
 for sha, checks in spec.get("carry_checks", {}).items():
     put(f"repos/{slug}/commits/{sha}/check-runs?check_name=restack-carry&filter=all&per_page=100",
         {"total_count": len(checks), "check_runs": checks})
+for issue, events in spec.get("events", {}).items():
+    put_list(f"repos/{slug}/issues/{issue}/events?per_page=100", events)
 PYEOF
 
 # The default fixture: three gates and two path-filtered workflows; every
@@ -611,6 +613,77 @@ assert_eq "$status" "0" "an API failure is not fatal to the digest"
 assert_contains "$out" \
     "hold: gate coverage unreadable (gh api repos/jakildev/IrredenEngine: gh: API rate limit exceeded (HTTP 403))" \
     "an API failure prints an unreadable hold, never a clean reading"
+
+# --- retargeted heads with no workflow run ----------------------------------
+
+python3 - "$TMP/api-retarget.json" "$TMP/engine-prs-retarget.json" <<'PYEOF'
+import json
+import sys
+
+unfiltered = "on:\n  push:\n    branches: [master]\n  pull_request:\n"
+heads = {number: f"{number}" * 10 for number in range(6101, 6106)}
+
+
+def push_event(number, created):
+    return {"event": "head_ref_force_pushed", "created_at": created,
+            "commit_id": heads[number]}
+
+
+def base_event(created):
+    return {"event": "base_ref_changed", "created_at": created}
+
+
+spec = {
+    "workflows": {"instruction-size.yml": unfiltered},
+    "runs": {
+        heads[6101]: [], heads[6102]: [],
+        heads[6103]: [{"id": 6103, "path": ".github/workflows/instruction-size.yml",
+                       "status": "queued", "conclusion": None,
+                       "created_at": "2026-12-18T01:02:00Z"}],
+        heads[6104]: [], heads[6105]: [],
+    },
+    "events": {
+        "6101": [push_event(6101, "2026-12-18T01:00:00Z"),
+                 base_event("2026-12-18T01:01:00Z")],
+        "6102": [base_event("2026-12-18T01:00:00Z"),
+                 push_event(6102, "2026-12-18T01:01:00Z")],
+        "6103": [push_event(6103, "2026-12-18T01:00:00Z"),
+                 base_event("2026-12-18T01:01:00Z")],
+        "6104": [push_event(6104, "2026-12-18T01:00:00Z"),
+                 base_event("2026-12-18T01:01:00Z")],
+    },
+}
+prs = [
+    {"number": number, "title": f"fleet: retarget control {number}", "url": "u",
+     "headRefOid": heads[number], "headRefName": f"feature-{number}",
+     "baseRefName": "master",
+     "mergeable": "CONFLICTING" if number == 6104 else "MERGEABLE",
+     "labels": [{"name": "fleet:approved"}]}
+    for number in heads
+]
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump(spec, f)
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(prs, f)
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-retarget" "$TMP/api-retarget.json"
+
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-retarget.json" GH_STUB_API="$TMP/api-retarget" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "retarget reading exits 0"
+retarget_block() {
+    awk -v head="engine PR #$1 " '/^  [a-z]+ PR #/{on = index($0, head) > 0} on' "$TMP/out.txt"
+}
+assert_contains "$(retarget_block 6101)" \
+    "hold: .github/workflows/instruction-size.yml has no workflow run on head 610161016 after its base changed — close and reopen the PR to trigger it" \
+    "push-before-retarget head names close and reopen"
+assert_absent "$(retarget_block 6101)" "Update branch" \
+    "push-before-retarget head does not advise Update branch"
+for number in 6102 6103 6104 6105; do
+    assert_contains "$(retarget_block "$number")" "Update branch to trigger it" \
+        "control PR $number keeps the ordinary missing-run remedy"
+done
 
 # --- merge queue split: ready apart from held --------------------------------
 #

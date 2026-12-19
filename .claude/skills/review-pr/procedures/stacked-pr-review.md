@@ -9,8 +9,8 @@ review it as standalone and flag the stale line as a nit.
 ## Merged-parent gate
 
 Before approving a non-`master` child, run this check with its live base and
-number. Exit 1 means needs-fix: the child must be replayed, pushed, and only
-then retargeted.
+number. Exit 1 means needs-fix: the child must be replayed, retargeted, and
+then pushed so the push starts workflows against the final base.
 
 ```bash
 base=<the child's baseRefName>
@@ -27,7 +27,7 @@ stacked=$(jq -r "any(.[][] | select(.open) | .pull_requests[]; .number == ${chil
 if [[ -z "$open_parent" && -n "$merged_parent" && "$stacked" != "true" ]]; then
     parent_sha=$(jq -r ".[] | select(.number == ${merged_parent}) | .headRefOid" \
         <<< "$parent_rows")
-    echo "not approvable: merged parent #${merged_parent}; run git rebase --onto origin/master ${parent_sha}, push, then gh pr edit --base master" >&2
+    echo "not approvable: merged parent #${merged_parent}; run git rebase --onto origin/master ${parent_sha}, gh pr edit --base master, then push" >&2
     exit 1
 fi
 echo "approvable"

@@ -43,7 +43,7 @@ sed -i.bak 's/^base=<the child.*/base="parent"/; s/^child_pr=.*/child_pr=200/' "
 
 cat > "$TMPROOT/bin/fleet-claim" <<'STUB'
 #!/usr/bin/env bash
-if [[ "$MODE" == merged || "$MODE" == rebase-fail ]]; then
+if [[ "$MODE" == merged || "$MODE" == merged-existing || "$MODE" == rebase-fail ]]; then
     echo "fleet-claim claim-base: blocker PR #90 merged after the claim; run: git rebase --onto origin/master abc123" >&2
     echo master
 else
@@ -91,6 +91,9 @@ if args[:2] == ["pr", "list"]:
         if mode in {"open", "both", "page2"}:
             rows.append(opened)
         print(json.dumps(rows))
+    elif "--head" in args and args[args.index("--head") + 1] == "child":
+        if mode == "merged-existing":
+            print("https://example.test/pr/200")
     else:
         pass
     raise SystemExit(0)
@@ -132,6 +135,13 @@ bash -c 'source "$1"; source "$2"' _ "$TMPROOT/stackable.sh" "$TMPROOT/open.sh" 
 assert_eq "$(cat "$EVENT_LOG")" $'rebase\npush\ncreate:master' \
     "claim→open merged repair is ordered"
 
+echo "T1b: stackable-on retargets an existing PR before the replay push"
+export MODE=merged-existing
+: > "$EVENT_LOG"
+bash -c 'source "$1"; source "$2"' _ "$TMPROOT/stackable.sh" "$TMPROOT/open.sh" >/dev/null
+assert_eq "$(sed -n '1,3p' "$EVENT_LOG")" $'rebase\nretarget:master\npush' \
+    "existing claim→open repair retargets before push"
+
 echo "T2: stackable-on open row does not replay"
 export MODE=open
 : > "$EVENT_LOG"
@@ -158,8 +168,8 @@ echo "T3: native link state table"
 run_native open
 assert_eq "$(cat "$EVENT_LOG")" "link:91:200" "open parent creates a stack"
 run_native merged
-assert_eq "$(cat "$EVENT_LOG")" $'rebase\npush\nretarget:master' \
-    "merged parent repairs in D2 order"
+assert_eq "$(cat "$EVENT_LOG")" $'rebase\nretarget:master\npush' \
+    "merged parent retargets before push"
 set +e
 run_native rebase-fail
 NATIVE_FAIL_RC=$?
@@ -188,6 +198,8 @@ echo "T4: reviewer rejects only an unlinked merged-parent child"
 run_review merged
 assert_eq "$REVIEW_RC" 1 "orphan review fence fails"
 assert_contains "$(cat "$TMPROOT/review.err")" "not approvable" "orphan verdict is explicit"
+assert_contains "$(cat "$TMPROOT/review.err")" \
+    "gh pr edit --base master, then push" "reviewer names retarget-before-push order"
 run_review open
 assert_eq "$REVIEW_RC" 0 "open-parent child remains approvable"
 run_review linked
