@@ -163,9 +163,18 @@ entity looked up. The record gains no bytes; every static collider stores one.
 How a shaped record reaches its shape data is the implementer's choice within
 that limit.
 
-The merged shape data lives with the collider index. It and `C_ColliderCells`
-are derived again after a load and never saved. `C_ColliderShape` is saved. Two
-entities with the same shape each keep their own copy.
+The merged shape data lives with the collider index. Two entities with the same
+shape each keep their own copy.
+
+**Saving.** Every engine component needs a save decision, so both get a line in
+`save_component_inventory.hpp`:
+
+| Component | Decision | After a load |
+|---|---|---|
+| `C_ColliderShape` | `IR_SAVE_OPT_IN`, version 1 | Restored as authored |
+| `C_ColliderCells` | `IR_SAVE_OPT_OUT`, beside `C_ColliderIndex` | Absent, so the first publish derives it from the restored voxel set |
+
+The merged data is part of `C_ColliderIndex`, which is already opted out.
 
 ## Narrow phase
 
@@ -578,7 +587,7 @@ still stopped by its box.
 
 | # | Slice | Blocked by | Validator, and the reading that proves the path ran |
 |---|---|---|---|
-| 1 | **Shape data, the voxel bridge and Lua.** `C_ColliderShape`, `C_ColliderCells`, their save rows, `PUBLISH_COLLIDER_CELLS` for entities without cells, the changed list, Lua attachment, `setShape` and `clearShape`, the engine-owned box, the cell-box merge and its limits. Contacts still use the box | #5690 | `fleet-run IrredenEngineTest --gtest_filter='ColliderShape*:LuaColliderShape*'`. An L's two cell boxes and a frame's hole are found, and the record's box equals the filled cells' tight box, in the update that first sees the shape. Without the publisher the same L reads `unadmitted` 1 and keeps its author's box. The three include-proof files of [The voxel bridge](#the-voxel-bridge) are in that build, and `fleet-build --target prefab-header-compile` and `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake` pass |
+| 1 | **Shape data, the voxel bridge and Lua.** `C_ColliderShape` (saved), `C_ColliderCells` (opted out of saving), `PUBLISH_COLLIDER_CELLS` for entities without cells, the changed list, Lua attachment, `setShape` and `clearShape`, the engine-owned box, the cell-box merge and its limits. Contacts still use the box | #5690 | `fleet-run IrredenEngineTest --gtest_filter='ColliderShape*:LuaColliderShape*'`. An L's two cell boxes and a frame's hole are found, and the record's box equals the filled cells' tight box, in the update that first sees the shape. Without the publisher the same L reads `unadmitted` 1 and keeps its author's box. A world saved with that L loads with its `C_ColliderShape` and no `C_ColliderCells`, and the first publish gives the same cells as before the save. The three include-proof files of [The voxel bridge](#the-voxel-bridge) are in that build, and `fleet-build --target prefab-header-compile` and `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake` pass |
 | 2 | **Voxel events and edits.** The box-voxel and voxel-voxel kernels in `COLLISION_NOTE_PLATFORM`, the counters, the edited list and its lane, the two gaps in [Edits](#edits) | 1, #5692 | `--gtest_filter='ColliderShapeVoxel*:ColliderShapeEdit*'`. A box passing through a frame's hole reads `shaped` and `cells` above 0 with no contact, and the same box against the bar gives one. A bar carved before the publish gives no contact in that tick, for a staged set too, and a sleeper on the bar wakes. A colour-only edit leaves the changed list empty and wakes nobody. The include-proof files cover the new headers and still compile |
 | 3 | **Analytic kernels.** Sphere, cylinder, cone and torus, all mixed pairs, hidden edges, `ContactRecord::normal_` | 2 | `--gtest_filter='ColliderShapeAnalytic*'`. Each matrix row with an analytic side reads `steps` above 0 and matches a dense-sampled reference for time and normal. A ball through a torus makes no contact |
 | 4a | **Response on fixed solids.** Both resolvers, and every test in the table under [Contacts and response](#contacts-and-response) | 3 | `--gtest_filter='CollisionResponse*'`, existing cases unedited. New cases read `shaped` above 0 and hold 600 bit-identical ticks |
@@ -658,7 +667,7 @@ Nothing here relies on the part it removes. The prefab include rule is the
 | Mode changes go through one call | `engine/prefabs/irreden/common/rotation_mode.hpp` | `setMode` |
 | Lua collision table and contact records | `engine/script/include/irreden/script/lua_collision_bindings.hpp` | `bindCollisionEvents` |
 | `IRShape` is bound for every Lua-driven creation | `engine/script/src/lua_bindings_prefab.cpp` | `bindShapeTable` |
-| Save rows for collision components | `engine/world/include/irreden/world/save_component_inventory.hpp` | `C_CollisionResponse` |
+| Save decisions for collision components, in and out | `engine/world/include/irreden/world/save_component_inventory.hpp` | `C_CollisionResponse`, `C_ColliderIndex` |
 | The scale scene's modes | `creations/demos/collision_overlap_demo/scale_stress.cpp` | `kModeNames` |
 | Its line and counters as read by the script | `scripts/perf/collider_controls.py` | `COUNTER_RE` |
 | The script's subsets | `scripts/perf/collider_controls.py` | `SUBSETS` |
