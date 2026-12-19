@@ -270,6 +270,7 @@ IR_SAVE_OPT_OUT(IRComponents::C_ModifierFields)
 // entity loads settling and is promoted by the ordinary rule. The settings
 // and the transition step's state are the session's.
 IR_SAVE_OPT_OUT(IRComponents::C_Settled)
+IR_SAVE_OPT_OUT(IRComponents::C_Sleeping)
 IR_SAVE_OPT_OUT(IRComponents::C_StaticSettings)
 IR_SAVE_OPT_OUT(IRComponents::C_StaticState)
 // Cadence class tags (docs/design/cadence-classes.md) are derived from the
@@ -708,6 +709,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ColliderMover,
     IRComponents::C_Static,
     IRComponents::C_Settled,
+    IRComponents::C_Sleeping,
     IRComponents::C_StaticSettings,
     IRComponents::C_StaticState,
     IRComponents::C_Name,

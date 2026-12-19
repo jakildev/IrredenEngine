@@ -19,6 +19,8 @@
 #include <irreden/ir_time.hpp>
 
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/spatial/collider_grid.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
@@ -31,10 +33,16 @@
 #include <irreden/update/components/component_velocity_3d.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
+
+namespace IRPrefab::Collision {
+void wake(IREntity::EntityId entity);
+void drainWakes();
+} // namespace IRPrefab::Collision
 
 namespace IRPrefab::ColliderIndex {
 
@@ -72,6 +80,16 @@ struct BuildCounts {
 };
 
 namespace detail {
+
+inline bool boxesOpenOverlap(const Spatial::ColliderBox &a, const Spatial::ColliderBox &b) {
+    return a.max_.x > b.min_.x && a.min_.x < b.max_.x && a.max_.y > b.min_.y &&
+           a.min_.y < b.max_.y && a.max_.z > b.min_.z && a.min_.z < b.max_.z;
+}
+
+inline bool boxesClosedOverlap(const Spatial::ColliderBox &a, const Spatial::ColliderBox &b) {
+    return a.max_.x >= b.min_.x && a.min_.x <= b.max_.x && a.max_.y >= b.min_.y &&
+           a.min_.y <= b.max_.y && a.max_.z >= b.min_.z && a.min_.z <= b.max_.z;
+}
 
 inline Spatial::ColliderBox worldBox(
     const IRComponents::C_WorldTransform &transform,
@@ -165,6 +183,26 @@ filedRecord(IREntity::EntityId entity, const IRComponents::C_ColliderIndexed &me
     };
 }
 
+inline void unlinkSleeper(IRComponents::C_ColliderIndex &index, IREntity::EntityId sleeper) {
+    const auto found = index.sleeperSupports_.find(sleeper);
+    if (found == index.sleeperSupports_.end()) {
+        return;
+    }
+    for (IREntity::EntityId support : found->second) {
+        auto reverse = index.supportSleepers_.find(support);
+        if (reverse == index.supportSleepers_.end()) {
+            continue;
+        }
+        std::erase(reverse->second, sleeper);
+        if (reverse->second.empty()) {
+            index.supportSleepers_.erase(reverse);
+        }
+    }
+    index.sleeperSupports_.erase(found);
+}
+
+inline bool removedThisBuild(const IRComponents::C_ColliderIndex &index, IREntity::EntityId entity);
+
 inline void removeStaticResponseSolid(
     IRComponents::C_ColliderIndex &index, IREntity::EntityId entity, std::uint32_t filedFlags
 ) {
@@ -234,14 +272,29 @@ inline void ensureDestroyHook(IRComponents::C_ColliderIndex &index) {
                 return;
             }
             const IREntity::EntityId id = destroyed & IREntity::IR_ENTITY_ID_BITS;
+            unlinkSleeper(*live, id);
+            const auto sleepers = live->supportSleepers_.find(id);
+            if (sleepers != live->supportSleepers_.end()) {
+                const std::vector<IREntity::EntityId> dependents = sleepers->second;
+                for (IREntity::EntityId dependent : dependents) {
+                    IRPrefab::Collision::wake(dependent);
+                }
+            }
             const auto indexed =
                 IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(destroyed);
             Spatial::ColliderGridRemoval removal{id, {}};
             if (indexed) {
                 removal.box_ =
                     Spatial::ColliderBox{indexed.value()->filedMin_, indexed.value()->filedMax_};
-                if (detail::responseSolid(indexed.value()->filedFlags_)) {
+                if (!removedThisBuild(*live, id) &&
+                    detail::responseSolid(indexed.value()->filedFlags_)) {
                     removeStaticResponseSolid(*live, id, indexed.value()->filedFlags_);
+                }
+                if (!removedThisBuild(*live, id) &&
+                    (indexed.value()->filedFlags_ & (kSleeper | kListener)) ==
+                        (kSleeper | kListener)) {
+                    IR_ASSERT(live->staticListenerCount_ > 0, "Sleeper listener count underflow");
+                    --live->staticListenerCount_;
                 }
             } else if (const Spatial::ColliderRecord *filed = firstSightOf(*live, id)) {
                 removal.box_ = filed->box_;
@@ -253,6 +306,26 @@ inline void ensureDestroyHook(IRComponents::C_ColliderIndex &index) {
             }
             live->grid_.removeStatics(std::span<const Spatial::ColliderGridRemoval>(&removal, 1));
         });
+    index.trackedChangeHook_ =
+        IREntity::getEntityManager().registerTrackedChangeHook([](IREntity::EntityId changed) {
+            IRComponents::C_ColliderIndex *live =
+                IREntity::singletonOrNull<IRComponents::C_ColliderIndex>();
+            if (live == nullptr) {
+                return;
+            }
+            const auto dependents = live->supportSleepers_.find(changed);
+            if (dependents != live->supportSleepers_.end()) {
+                const std::vector<IREntity::EntityId> sleepers = dependents->second;
+                for (IREntity::EntityId sleeper : sleepers) {
+                    IRPrefab::Collision::wake(sleeper);
+                }
+            }
+            const auto membership =
+                IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(changed);
+            if (membership && (membership.value()->filedFlags_ & kSleeper) != 0u) {
+                IRPrefab::Collision::wake(changed);
+            }
+        });
 }
 
 /// Evict: a row that carries a membership but is no longer a static
@@ -260,6 +333,8 @@ inline void ensureDestroyHook(IRComponents::C_ColliderIndex &index) {
 inline std::uint64_t evict(IRComponents::C_ColliderIndex &index) {
     IREntity::EntityManager &entities = IREntity::getEntityManager();
     const IREntity::ComponentId staticTag = entities.findComponentType<IRComponents::C_Static>();
+    const IREntity::ComponentId sleepingTag =
+        entities.findComponentType<IRComponents::C_Sleeping>();
     const IREntity::Archetype collider = IREntity::getArchetype<
         IRComponents::C_WorldTransform,
         IRComponents::C_ColliderIso3DAABB,
@@ -268,19 +343,33 @@ inline std::uint64_t evict(IRComponents::C_ColliderIndex &index) {
     for (IREntity::ArchetypeNode *node : IREntity::queryArchetypeNodesSimple(
              IREntity::getArchetype<IRComponents::C_ColliderIndexed>()
          )) {
-        if (nodeHas(node, staticTag) && std::includes(
-                                            node->type_.begin(),
-                                            node->type_.end(),
-                                            collider.begin(),
-                                            collider.end()
-                                        )) {
+        if ((nodeHas(node, staticTag) || nodeHas(node, sleepingTag)) && std::includes(
+                                                                            node->type_.begin(),
+                                                                            node->type_.end(),
+                                                                            collider.begin(),
+                                                                            collider.end()
+                                                                        )) {
             continue;
         }
         const auto &indexed = IREntity::getComponentData<IRComponents::C_ColliderIndexed>(node);
         for (int row = 0; row < node->length_; ++row) {
             const IREntity::EntityId entity = rowEntity(node, row);
+            if ((indexed[row].filedFlags_ & kSleeper) != 0u) {
+                unlinkSleeper(index, entity);
+            }
+            const auto sleepers = index.supportSleepers_.find(entity);
+            if (sleepers != index.supportSleepers_.end()) {
+                const std::vector<IREntity::EntityId> dependents = sleepers->second;
+                for (IREntity::EntityId dependent : dependents) {
+                    IRPrefab::Collision::wake(dependent);
+                }
+            }
             if (responseSolid(indexed[row].filedFlags_)) {
                 removeStaticResponseSolid(index, entity, indexed[row].filedFlags_);
+            }
+            if ((indexed[row].filedFlags_ & (kSleeper | kListener)) == (kSleeper | kListener)) {
+                IR_ASSERT(index.staticListenerCount_ > 0, "Sleeper listener count underflow");
+                --index.staticListenerCount_;
             }
             index.removals_.push_back(
                 Spatial::ColliderGridRemoval{
@@ -351,6 +440,13 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
             if (filedFrom(membership, current)) {
                 continue;
             }
+            const auto sleepers = index.supportSleepers_.find(entity);
+            if (sleepers != index.supportSleepers_.end()) {
+                const std::vector<IREntity::EntityId> dependents = sleepers->second;
+                for (IREntity::EntityId dependent : dependents) {
+                    IRPrefab::Collision::wake(dependent);
+                }
+            }
             index.adopted_.push_back(current);
             index.removals_.push_back(
                 Spatial::ColliderGridRemoval{
@@ -379,13 +475,19 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
 inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint64_t tick) {
     IREntity::EntityManager &entities = IREntity::getEntityManager();
     const IREntity::ComponentId staticTag = entities.findComponentType<IRComponents::C_Static>();
+    const IREntity::ComponentId sleepingTag =
+        entities.findComponentType<IRComponents::C_Sleeping>();
     const IREntity::ComponentId moverType =
         IREntity::getComponentType<IRComponents::C_ColliderMover>();
     const IREntity::ComponentId velocityType =
         entities.findComponentType<IRComponents::C_Velocity3D>();
-    const IREntity::Archetype exclude = staticTag == IREntity::kNullComponent
-                                            ? IREntity::Archetype{}
-                                            : IREntity::Archetype{staticTag};
+    IREntity::Archetype exclude;
+    if (staticTag != IREntity::kNullComponent) {
+        exclude.insert(staticTag);
+    }
+    if (sleepingTag != IREntity::kNullComponent) {
+        exclude.insert(sleepingTag);
+    }
     index.moverNodes_.clear();
     index.moverNodeLengths_.clear();
     std::uint32_t total = 0;
@@ -481,6 +583,12 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
     index.grid_.clearMovers();
     for (const Spatial::ColliderHit &hit : index.movers_) {
         index.grid_.insertMover(hit.record_, hit.displacement_, hit.moverIndex_);
+        index.maxContactMagnitude_ =
+            IRMath::max(index.maxContactMagnitude_, hit.record_.contactMagnitude_);
+    }
+    for (const Spatial::ColliderRecord &filed : index.adopted_) {
+        index.maxContactMagnitude_ =
+            IRMath::max(index.maxContactMagnitude_, filed.contactMagnitude_);
     }
     return total;
 }
@@ -537,6 +645,7 @@ inline const IRComponents::C_ColliderIndex *indexOrNull() {
 /// sweep-state attaches it queues apply at the next structural flush.
 inline BuildCounts build() {
     IR_ASSERT_MAIN_THREAD();
+    IRPrefab::Collision::drainWakes();
     IRComponents::C_ColliderIndex &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
     const std::uint64_t tick = IRSystem::getEventTickCount(IRTime::Events::UPDATE);
     if (index.tick_ == tick) {
@@ -602,5 +711,351 @@ inline BuildCounts build() {
 }
 
 } // namespace IRPrefab::ColliderIndex
+
+namespace IRPrefab::Collision {
+
+inline constexpr std::uint32_t kCollisionSleepRestTicks = 30;
+
+namespace detail {
+
+class SleepAttachKeyOwner {
+  public:
+    static void request(IREntity::EntityId entity, IRComponents::C_ColliderIndexed membership) {
+        IREntity::getEntityManager()
+            .attachEngineComponentDeferred<
+                IRComponents::C_Sleeping,
+                IRComponents::C_ColliderIndexed,
+                IRComponents::C_ColliderMover>(
+                entity,
+                IREntity::EngineAttachKey<IRComponents::C_Sleeping>{},
+                membership,
+                &SleepAttachKeyOwner::canApply,
+                &SleepAttachKeyOwner::didApply
+            );
+    }
+
+    static void cancel(IREntity::EntityId entity) {
+        IREntity::getEntityManager().cancelEngineComponentDeferred<IRComponents::C_Sleeping>(
+            entity,
+            IREntity::EngineAttachKey<IRComponents::C_Sleeping>{}
+        );
+    }
+
+    static bool canApply(IREntity::EntityId entity) {
+        IRComponents::C_ColliderIndex *index =
+            IREntity::singletonOrNull<IRComponents::C_ColliderIndex>();
+        if (index == nullptr || index->queuedWakes_.contains(entity)) {
+            return false;
+        }
+        const auto evidence = index->sleepEvidence_.find(entity);
+        if (evidence == index->sleepEvidence_.end() ||
+            evidence->second.count_ < kCollisionSleepRestTicks) {
+            return false;
+        }
+        IREntity::EntityManager &entities = IREntity::getEntityManager();
+        const IREntity::EntityRecord *record = entities.findRecord(entity);
+        if (record == nullptr || record->archetypeNode == nullptr ||
+            entities.getParent(entity) != IREntity::kNullEntity) {
+            return false;
+        }
+        const auto &type = record->archetypeNode->type_;
+        const IREntity::ComponentId staticTag =
+            entities.findComponentType<IRComponents::C_Static>();
+        const IREntity::ComponentId sleepingTag =
+            entities.findComponentType<IRComponents::C_Sleeping>();
+        const IREntity::ComponentId lambdas =
+            entities.findComponentType<IRComponents::C_LambdaModifiers>();
+        return (staticTag == IREntity::kNullComponent || !type.contains(staticTag)) &&
+               (sleepingTag == IREntity::kNullComponent || !type.contains(sleepingTag)) &&
+               (lambdas == IREntity::kNullComponent || !type.contains(lambdas)) &&
+               type.contains(entities.getComponentType<IRComponents::C_CollisionResponse>()) &&
+               type.contains(entities.getComponentType<IRComponents::C_ColliderMover>());
+    }
+
+    static void didApply(IREntity::EntityId entity) {
+        IRComponents::C_ColliderIndex &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+        const auto indexed =
+            IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(entity);
+        IR_ASSERT(indexed.has_value(), "Sleeping collider lacks index membership");
+        const IRComponents::C_ColliderIndexed &membership = *indexed.value();
+        index.grid_.insertStatic(ColliderIndex::detail::filedRecord(entity, membership));
+        index.maxContactMagnitude_ =
+            IRMath::max(index.maxContactMagnitude_, membership.filedContactMagnitude_);
+        if ((membership.filedFlags_ & ColliderIndex::kListener) != 0u) {
+            ++index.staticListenerCount_;
+        }
+        const auto evidence = index.sleepEvidence_.find(entity);
+        if (evidence != index.sleepEvidence_.end()) {
+            index.sleeperSupports_[entity] = evidence->second.supports_;
+            for (IREntity::EntityId support : evidence->second.supports_) {
+                index.supportSleepers_[support].push_back(entity);
+            }
+            index.sleepEvidence_.erase(evidence);
+        }
+        index.tick_ = IRComponents::C_ColliderIndex::kNeverBuilt;
+    }
+};
+
+inline bool sameSettings(
+    const IRComponents::CollisionSleepEvidence &evidence,
+    const IRComponents::C_CollisionResponse &response
+) {
+    return evidence.restitution_ == response.restitution_ &&
+           evidence.friction_ == response.friction_ && evidence.restSpeed_ == response.restSpeed_ &&
+           evidence.floorZ_ == response.floorZ_ && evidence.hasFloor_ == response.hasFloor_ &&
+           evidence.restOnSupport_ == response.restOnSupport_;
+}
+
+inline bool sameCollider(
+    const IRComponents::CollisionSleepEvidence &evidence,
+    const IRComponents::C_ColliderIso3DAABB &collider,
+    const IRComponents::C_CollisionLayer &layer
+) {
+    return evidence.collider_.halfExtents_ == collider.halfExtents_ &&
+           evidence.collider_.centerOffset_ == collider.centerOffset_ &&
+           evidence.layer_.layer_ == layer.layer_ &&
+           evidence.layer_.collidesWithMask_ == layer.collidesWithMask_ &&
+           evidence.layer_.isSolid_ == layer.isSolid_;
+}
+
+} // namespace detail
+
+/// Records one completed response result. Returns true when the body has
+/// reached the promotion threshold on this result.
+inline bool observeRested(
+    IREntity::EntityId entity,
+    const IRComponents::C_LocalTransform &local,
+    const IRComponents::C_WorldTransform &world,
+    const IRComponents::C_Velocity3D &velocity,
+    const IRComponents::C_ColliderIso3DAABB &collider,
+    const IRComponents::C_CollisionLayer &layer,
+    const IRComponents::C_CollisionResponse &response,
+    std::span<IREntity::EntityId> supports,
+    bool floorSupport,
+    std::uint64_t tick
+) {
+    IRComponents::C_ColliderIndex &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    const IRMath::vec3 speed = velocity.velocity_;
+    const bool zeroFinite = speed == IRMath::vec3(0.0f) && std::isfinite(speed.x) &&
+                            std::isfinite(speed.y) && std::isfinite(speed.z);
+    IREntity::EntityManager &entities = IREntity::getEntityManager();
+    const IREntity::EntityRecord *record = entities.findRecord(entity);
+    const IREntity::ComponentId staticTag = entities.findComponentType<IRComponents::C_Static>();
+    const IREntity::ComponentId sleepingTag =
+        entities.findComponentType<IRComponents::C_Sleeping>();
+    const IREntity::ComponentId lambdas =
+        entities.findComponentType<IRComponents::C_LambdaModifiers>();
+    const bool eligible =
+        record != nullptr && record->archetypeNode != nullptr &&
+        entities.getParent(entity) == IREntity::kNullEntity &&
+        (staticTag == IREntity::kNullComponent ||
+         !record->archetypeNode->type_.contains(staticTag)) &&
+        (sleepingTag == IREntity::kNullComponent ||
+         !record->archetypeNode->type_.contains(sleepingTag)) &&
+        (lambdas == IREntity::kNullComponent || !record->archetypeNode->type_.contains(lambdas)) &&
+        response.restOnSupport_ && response.resting_ && zeroFinite;
+    if (!eligible) {
+        index.sleepEvidence_.erase(entity);
+        return false;
+    }
+
+    const auto validEnd =
+        std::remove_if(supports.begin(), supports.end(), [&entities](IREntity::EntityId support) {
+            const IREntity::EntityRecord *supportRecord = entities.findRecord(support);
+            if (supportRecord == nullptr || supportRecord->archetypeNode == nullptr) {
+                return true;
+            }
+            const auto &type = supportRecord->archetypeNode->type_;
+            const IREntity::ComponentId staticTag =
+                entities.findComponentType<IRComponents::C_Static>();
+            const IREntity::ComponentId settledTag =
+                entities.findComponentType<IRComponents::C_Settled>();
+            return staticTag == IREntity::kNullComponent ||
+                   settledTag == IREntity::kNullComponent || !type.contains(staticTag) ||
+                   !type.contains(settledTag);
+        });
+    supports = supports.first(static_cast<std::size_t>(validEnd - supports.begin()));
+    std::sort(supports.begin(), supports.end());
+    supports = supports.first(
+        static_cast<std::size_t>(std::unique(supports.begin(), supports.end()) - supports.begin())
+    );
+    if (!floorSupport && supports.empty()) {
+        index.sleepEvidence_.erase(entity);
+        return false;
+    }
+
+    auto &evidence = index.sleepEvidence_[entity];
+    const bool consecutive = evidence.count_ > 0 && evidence.lastTick_ + 1 == tick &&
+                             evidence.localTranslation_ == local.translation_ &&
+                             evidence.worldTranslation_ == world.translation_ &&
+                             detail::sameCollider(evidence, collider, layer) &&
+                             detail::sameSettings(evidence, response) &&
+                             evidence.floorSupport_ == floorSupport &&
+                             std::equal(
+                                 evidence.supports_.begin(),
+                                 evidence.supports_.end(),
+                                 supports.begin(),
+                                 supports.end()
+                             );
+    evidence.count_ = consecutive ? evidence.count_ + 1u : 1u;
+    evidence.lastTick_ = tick;
+    evidence.localTranslation_ = local.translation_;
+    evidence.worldTranslation_ = world.translation_;
+    evidence.collider_ = collider;
+    evidence.layer_ = layer;
+    evidence.restitution_ = response.restitution_;
+    evidence.friction_ = response.friction_;
+    evidence.restSpeed_ = response.restSpeed_;
+    evidence.floorZ_ = response.floorZ_;
+    evidence.hasFloor_ = response.hasFloor_;
+    evidence.restOnSupport_ = response.restOnSupport_;
+    evidence.floorSupport_ = floorSupport;
+    evidence.supports_.assign(supports.begin(), supports.end());
+    return evidence.count_ == kCollisionSleepRestTicks;
+}
+
+inline std::size_t sleepRested(std::span<const IREntity::EntityId> entities) {
+    IRComponents::C_ColliderIndex &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    IREntity::EntityManager &manager = IREntity::getEntityManager();
+    std::size_t skipped = 0;
+    for (IREntity::EntityId entity : entities) {
+        entity &= IREntity::IR_ENTITY_ID_BITS;
+        if (!detail::SleepAttachKeyOwner::canApply(entity)) {
+            ++skipped;
+            continue;
+        }
+        const auto world = IREntity::getComponentOptional<IRComponents::C_WorldTransform>(entity);
+        const auto collider =
+            IREntity::getComponentOptional<IRComponents::C_ColliderIso3DAABB>(entity);
+        const auto layer = IREntity::getComponentOptional<IRComponents::C_CollisionLayer>(entity);
+        if (!world || !collider || !layer) {
+            ++skipped;
+            continue;
+        }
+        IRPrefab::Spatial::ColliderRecord filed = ColliderIndex::detail::record(
+            entity,
+            *world.value(),
+            *collider.value(),
+            *layer.value(),
+            ColliderIndex::detail::nodeFlags(manager.findRecord(entity)->archetypeNode) |
+                ColliderIndex::kSleeper
+        );
+        std::vector<IRPrefab::Spatial::ColliderHit> touching;
+        index.grid_.query(
+            IRPrefab::Spatial::ColliderHit{filed, IRMath::vec3(0.0f)},
+            touching,
+            ColliderIndex::kSolid,
+            ColliderIndex::kResponseBody
+        );
+        auto evidence = index.sleepEvidence_.find(entity);
+        IR_ASSERT(evidence != index.sleepEvidence_.end(), "Sleep promotion lacks rest evidence");
+        for (const IRPrefab::Spatial::ColliderHit &hit : touching) {
+            if (hit.record_.id_ == entity || (hit.record_.flags_ & ColliderIndex::kSolid) == 0u ||
+                (hit.record_.flags_ & ColliderIndex::kResponseBody) != 0u ||
+                !ColliderIndex::detail::boxesClosedOverlap(filed.box_, hit.record_.box_)) {
+                continue;
+            }
+            const IREntity::EntityRecord *support = manager.findRecord(hit.record_.id_);
+            const IREntity::ComponentId staticTag =
+                manager.findComponentType<IRComponents::C_Static>();
+            const IREntity::ComponentId settledTag =
+                manager.findComponentType<IRComponents::C_Settled>();
+            if (support != nullptr && support->archetypeNode != nullptr &&
+                staticTag != IREntity::kNullComponent && settledTag != IREntity::kNullComponent &&
+                support->archetypeNode->type_.contains(staticTag) &&
+                support->archetypeNode->type_.contains(settledTag)) {
+                evidence->second.supports_.push_back(hit.record_.id_);
+            }
+        }
+        std::sort(evidence->second.supports_.begin(), evidence->second.supports_.end());
+        evidence->second.supports_.erase(
+            std::unique(evidence->second.supports_.begin(), evidence->second.supports_.end()),
+            evidence->second.supports_.end()
+        );
+        if (!evidence->second.floorSupport_ && evidence->second.supports_.empty()) {
+            ++skipped;
+            continue;
+        }
+        detail::SleepAttachKeyOwner::request(entity, ColliderIndex::detail::membershipOf(filed));
+    }
+    return skipped;
+}
+
+inline void wake(IREntity::EntityId entity) {
+    entity &= IREntity::IR_ENTITY_ID_BITS;
+    detail::SleepAttachKeyOwner::cancel(entity);
+    IRComponents::C_ColliderIndex *index =
+        IREntity::singletonOrNull<IRComponents::C_ColliderIndex>();
+    if (index == nullptr) {
+        return;
+    }
+    index->sleepEvidence_.erase(entity);
+    if (!index->queuedWakes_.insert(entity).second) {
+        return;
+    }
+
+    const auto membership = IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(entity);
+    if (membership && (membership.value()->filedFlags_ & ColliderIndex::kSleeper) != 0u) {
+        const IRComponents::C_ColliderIndexed filed = *membership.value();
+        const Spatial::ColliderGridRemoval removal{
+            entity,
+            Spatial::ColliderBox{filed.filedMin_, filed.filedMax_}
+        };
+        index->grid_.removeStatics(std::span<const Spatial::ColliderGridRemoval>(&removal, 1));
+        if (ColliderIndex::detail::responseSolid(filed.filedFlags_)) {
+            ColliderIndex::detail::removeStaticResponseSolid(*index, entity, filed.filedFlags_);
+        }
+        if ((filed.filedFlags_ & (ColliderIndex::kSleeper | ColliderIndex::kListener)) ==
+            (ColliderIndex::kSleeper | ColliderIndex::kListener)) {
+            IR_ASSERT(index->staticListenerCount_ > 0, "Sleeper listener count underflow");
+            --index->staticListenerCount_;
+        }
+        ColliderIndex::detail::unlinkSleeper(*index, entity);
+        const auto world = IREntity::getComponentOptional<IRComponents::C_WorldTransform>(entity);
+        if (world) {
+            IREntity::setComponentDeferred(
+                entity,
+                IRComponents::C_ColliderMover{
+                    world.value()->translation_,
+                    0u,
+                    IRComponents::C_ColliderIndex::kNeverBuilt
+                }
+            );
+        }
+        IREntity::removeComponentDeferred<IRComponents::C_ColliderIndexed>(entity);
+        IREntity::removeComponentDeferred<IRComponents::C_Sleeping>(entity);
+        index->tick_ = IRComponents::C_ColliderIndex::kNeverBuilt;
+    }
+}
+
+inline bool isSleeping(IREntity::EntityId entity) {
+    return IREntity::getComponentOptional<IRComponents::C_Sleeping>(entity).has_value();
+}
+
+inline void drainWakes() {
+    IRComponents::C_ColliderIndex *index =
+        IREntity::singletonOrNull<IRComponents::C_ColliderIndex>();
+    if (index == nullptr) {
+        return;
+    }
+    std::vector<IREntity::EntityId> completed;
+    for (IREntity::EntityId entity : index->queuedWakes_) {
+        if (isSleeping(entity)) {
+            continue;
+        }
+        ColliderIndex::detail::unlinkSleeper(*index, entity);
+        if (const auto response =
+                IREntity::getComponentOptional<IRComponents::C_CollisionResponse>(entity)) {
+            response.value()->resting_ = false;
+        }
+        index->tick_ = IRComponents::C_ColliderIndex::kNeverBuilt;
+        completed.push_back(entity);
+    }
+    for (IREntity::EntityId entity : completed) {
+        index->queuedWakes_.erase(entity);
+    }
+}
+
+} // namespace IRPrefab::Collision
 
 #endif /* IR_PREFAB_COLLIDER_INDEX_H */

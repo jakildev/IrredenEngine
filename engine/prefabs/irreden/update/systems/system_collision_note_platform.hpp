@@ -164,6 +164,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     struct alignas(64) WorkerScratch {
         std::vector<IRPrefab::Spatial::ColliderHit> hits_;
         std::vector<detail::ListenerContact> contacts_;
+        std::vector<IREntity::EntityId> wakes_;
         std::uint64_t pairs_ = 0;
     };
 
@@ -257,6 +258,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             const C_ColliderMover,
             C_ContactEvent,
             Exclude<C_Static>,
+            Exclude<C_Sleeping>,
             MainThread>("CollisionNotePlatform");
     }
 
@@ -268,6 +270,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         }
         for (WorkerScratch &worker : workers_) {
             worker.contacts_.clear();
+            worker.wakes_.clear();
             worker.pairs_ = 0;
         }
         IRJob::parallelForAutoGrain(
@@ -281,8 +284,15 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             queryTuning_
         );
         pairs_ = 0;
+        std::vector<IREntity::EntityId> wakes;
         for (const WorkerScratch &worker : workers_) {
             pairs_ += worker.pairs_;
+            wakes.insert(wakes.end(), worker.wakes_.begin(), worker.wakes_.end());
+        }
+        std::sort(wakes.begin(), wakes.end());
+        wakes.erase(std::unique(wakes.begin(), wakes.end()), wakes.end());
+        for (IREntity::EntityId sleeper : wakes) {
+            IRPrefab::Collision::wake(sleeper);
         }
     }
 
@@ -313,6 +323,15 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                 selfIsLower ? detail::sweptPairHit(mover, hit) : detail::sweptPairHit(hit, mover);
             if (!touch.hit_) {
                 continue;
+            }
+            if ((other.flags_ & kSleeper) != 0u) {
+                IRPrefab::Spatial::ColliderBox start = self.box_;
+                start.min_ -= mover.displacement_;
+                start.max_ -= mover.displacement_;
+                if (IRPrefab::ColliderIndex::detail::boxesOpenOverlap(start, other.box_) ||
+                    touch.axis_ != kSweptAabbNoAxis) {
+                    worker.wakes_.push_back(other.id_);
+                }
             }
             const float time = touch.fraction_ - 1.0f;
             const int selfSign = selfIsLower ? touch.sign_ : -touch.sign_;

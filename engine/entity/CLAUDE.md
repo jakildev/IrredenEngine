@@ -74,16 +74,15 @@ component's own header, are recorded per `ComponentId` by `registerComponent<T>`
 [static residents](../../docs/design/static-residents.md):
 
 - `kStaticGuard<T>` (`NONE` / `INPUT` / `DERIVED`), read by the system layer
-  through `EntityManager::staticGuard(id)`.
+  through `EntityManager::staticGuard(id)`; `kSleepVelocityWrite<T>` marks sleep velocity writers.
 - `kClearedByForeignMove<T>`: dropped by every archetype move that does not
   name it. Each node caches the bit, so other moves pay one boolean test.
 - `kTracksInputChanges<T>`: a parent-link change, the parent's destruction or a
   `setComponent` overwrite drops the cleared components down the tracked subtree.
 
-Every move that drops a cleared component, by name or not, logs the id for one
-main-thread consumer (`takeTrackedChanges`); `stageEntityNote` /
-`takeEntityNotes` carry opaque notes from any thread to it.
-`EngineAttach<T>` restricts attaching `T` (`C_Settled`) to
+Every cleared-component drop logs the id for `takeTrackedChanges` and synchronous
+`registerTrackedChangeHook` observers; entity notes carry opaque values from any thread.
+`EngineAttach<T>` restricts attaching engine-owned tags to
 `attachEngineComponentDeferred<T>(id, EngineAttachKey<T>)`: typed lanes require
 `GenericAttachable<T>`, by-id and restore lanes refuse, move primitives assert.
 

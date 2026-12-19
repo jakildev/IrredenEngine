@@ -19,6 +19,10 @@ IRCollision.Layer.COLLISION_LAYER_PARTICLE = nil
 
 function IRCollision.contacts(...) end
 
+function IRCollision.isSleeping(...) end
+
 function IRCollision.onOverlapEnter(...) end
 
 function IRCollision.onOverlapExit(...) end
+
+function IRCollision.wake(...) end

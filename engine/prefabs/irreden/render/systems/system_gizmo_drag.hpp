@@ -373,7 +373,9 @@ template <> struct System<GIZMO_DRAG> {
     }
 
     void applyDrag() {
-        auto &anchorLocal = IREntity::getComponent<IRComponents::C_LocalTransform>(dragAnchor_);
+        IRComponents::C_LocalTransform anchorLocal =
+            IREntity::getComponent<IRComponents::C_LocalTransform>(dragAnchor_);
+        bool writesAnchor = false;
 
         switch (dragKind_) {
         case IRComponents::GizmoKind::TRANSLATE_ARROW: {
@@ -386,6 +388,7 @@ template <> struct System<GIZMO_DRAG> {
                                           dragAxisWorld_,
                                           dragStartParentWorld_
                                       );
+            writesAnchor = true;
             break;
         }
         case IRComponents::GizmoKind::ROTATE_RING: {
@@ -402,6 +405,7 @@ template <> struct System<GIZMO_DRAG> {
                 dragStartAnchorRot_,
                 IRMath::quatAxisAngle(axisToUnit(dragAxis_), delta)
             );
+            writesAnchor = true;
             break;
         }
         case IRComponents::GizmoKind::SCALE_STICK: {
@@ -436,6 +440,12 @@ template <> struct System<GIZMO_DRAG> {
         }
         default:
             break;
+        }
+        if (writesAnchor) {
+            // A typed overwrite clears collision sleep (and static settling)
+            // before publishing the edited pose; do not retain a row
+            // reference across that structural boundary.
+            IREntity::setComponent(dragAnchor_, anchorLocal);
         }
     }
 

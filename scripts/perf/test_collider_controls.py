@@ -50,6 +50,15 @@ CLEAN = "\nir-run: QUIET=guarded\nir-run: RESULT=CLEAN exe=IRCollisionOverlapDem
 CRASH = "\nir-run: RESULT=CRASH exe=IRCollisionOverlapDemo exit=134 signal=SIGABRT\n"
 CONTROL_LOG = CONTROL_LINE + CLEAN
 OVER_CAP_LOG = OVER_CAP_LINE + CLEAN
+SLEEP_LINE = (
+    "SCALE_STRESS colliders=10000 movers=10000 touching=0 resting=10000 "
+    "hash=0123456789abcdef CollisionResponse.rows=0 CollisionResponse.pairs=0 "
+    "BuildColliderIndex.rows=0 BuildColliderIndex.pairs=0"
+)
+SLEEP_LOG = (
+    "SCALE_STRESS_SLEEP_BEFORE CollisionResponse.rows=10000 BuildColliderIndex.rows=10000\n"
+    + SLEEP_LINE + CLEAN
+)
 
 
 class ResponseRule4Test(unittest.TestCase):
@@ -163,11 +172,12 @@ class GridTest(unittest.TestCase):
         cells = grid()
         # 4 collider counts x 4 shares, plus 10,000 movers at 300,000; x static
         # x mode x workers; plus the packed response cell at both worker settings.
-        self.assertEqual(len(cells), (4 * 4 + 1) * 2 * 3 * 2 + 2)
+        self.assertEqual(len(cells), (4 * 4 + 1) * 2 * 3 * 2 + 4)
         self.assertIn("response-n300000-m10000-static-s10-wauto", {cell.name for cell in cells})
         self.assertEqual(len({cell.name for cell in cells}), len(cells))
         self.assertIn("response-n300000-m10000-static-wauto", {cell.name for cell in cells})
         self.assertIn("events-movers-n1000-m0-dynamic-w0", {cell.name for cell in cells})
+        self.assertIn("response-sleep-n10000-m10000-dynamic-w0", {cell.name for cell in cells})
 
     def test_cell_names_round_trip_to_demo_arguments(self):
         cell = parse_cell("response-n100000-m10000-static-w0")
@@ -449,6 +459,19 @@ class VerdictTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "built"):
             classify_run(parse_cell("response-n10000-m100-dynamic-w0"), CONTROL_LOG,
                          self.report)
+
+    def test_sleep_cell_requires_nonzero_before_and_zero_idle_rows(self):
+        self.write_report(600)
+        cell = parse_cell("response-sleep-n10000-m10000-dynamic-w0")
+        self.assertEqual(classify_run(cell, SLEEP_LOG, self.report)["kind"], "measured")
+        with self.assertRaisesRegex(ValueError, "sleepers stayed"):
+            classify_run(
+                cell,
+                SLEEP_LOG.replace("CollisionResponse.rows=0", "CollisionResponse.rows=1", 1),
+                self.report,
+            )
+        with self.assertRaisesRegex(ValueError, "no nonzero before"):
+            classify_run(cell, SLEEP_LINE + CLEAN, self.report)
 
     def test_summary_bounds_the_mean_of_the_runs(self):
         runs = []

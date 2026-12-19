@@ -22,6 +22,14 @@ namespace IRSystem::detail {
 class SettlePromoter;
 } // namespace IRSystem::detail
 
+namespace IRPrefab::Collision::detail {
+class SleepAttachKeyOwner;
+} // namespace IRPrefab::Collision::detail
+
+namespace IRComponents {
+struct C_CollisionResponse;
+}
+
 namespace IRComponents {
 
 /// The owner's declaration that an entity's pose inputs are fixed.
@@ -64,6 +72,10 @@ struct C_Static {
 /// move that does not name it. Only `IRSystem::promoteSettled` attaches it.
 struct C_Settled {};
 
+/// Engine-owned transient tag for a rested collision-response body. It is
+/// never serialized and only the collision sleep transition may attach it.
+struct C_Sleeping {};
+
 } // namespace IRComponents
 
 namespace IREntity {
@@ -71,11 +83,19 @@ namespace IREntity {
 template <> inline constexpr bool kClearedByForeignMove<IRComponents::C_Settled> = true;
 // A static entity's world transform depends on its parent chain.
 template <> inline constexpr bool kTracksInputChanges<IRComponents::C_Static> = true;
+template <> inline constexpr bool kClearedByForeignMove<IRComponents::C_Sleeping> = true;
+template <> inline constexpr bool kTracksInputChanges<IRComponents::C_Sleeping> = true;
 
 template <> struct EngineAttach<IRComponents::C_Settled> {
     static constexpr bool kRestricted = true;
     using KeyOwner = IRSystem::detail::SettlePromoter;
     using Companion = IRComponents::C_Static;
+};
+
+template <> struct EngineAttach<IRComponents::C_Sleeping> {
+    static constexpr bool kRestricted = true;
+    using KeyOwner = IRPrefab::Collision::detail::SleepAttachKeyOwner;
+    using Companion = IRComponents::C_CollisionResponse;
 };
 
 } // namespace IREntity

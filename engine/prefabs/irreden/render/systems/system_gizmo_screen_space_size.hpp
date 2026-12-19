@@ -121,7 +121,8 @@ template <> struct System<GIZMO_SCREEN_SPACE_SIZE> {
             IREntity::getArchetype<
                 IRComponents::C_GizmoHandle,
                 IRComponents::C_ShapeDescriptor,
-                IRComponents::C_Modifiers>()
+                IRComponents::C_Modifiers>(),
+            IREntity::getArchetype<IRComponents::C_Sleeping>()
         );
         if (nodes.empty()) {
             return;
