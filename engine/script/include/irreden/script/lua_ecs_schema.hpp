@@ -4,6 +4,7 @@
 #define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -53,27 +54,19 @@ struct SystemSpec {
 };
 
 inline const char *fieldKindName(FieldKind kind) {
-    switch (kind) {
-    case FieldKind::INT32:
-        return "int32";
-    case FieldKind::FLOAT:
-        return "float";
-    case FieldKind::BOOL:
-        return "bool";
-    case FieldKind::STRING:
-        return "string";
-    case FieldKind::FUNCTION:
-        return "function";
-    case FieldKind::TABLE:
-        return "table";
-    case FieldKind::VEC3:
-        return "vec3";
-    case FieldKind::IVEC3:
-        return "ivec3";
-    case FieldKind::VEC4:
-        return "vec4";
-    }
-    return "?";
+    constexpr std::array names{
+        "int32",
+        "float",
+        "bool",
+        "string",
+        "function",
+        "table",
+        "vec3",
+        "ivec3",
+        "vec4",
+    };
+    const auto index = static_cast<std::size_t>(kind);
+    return index < names.size() ? names[index] : "?";
 }
 
 namespace detail {

@@ -4,6 +4,7 @@
 #include <irreden/ir_job.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <string>
 
@@ -19,19 +20,9 @@ struct WalkReport {
 thread_local WalkReport *t_walkReport = nullptr;
 
 const char *pipelineEventName(IRTime::Events event) {
-    switch (event) {
-    case IRTime::UPDATE:
-        return "UPDATE";
-    case IRTime::RENDER:
-        return "RENDER";
-    case IRTime::INPUT:
-        return "INPUT";
-    case IRTime::START:
-        return "START";
-    case IRTime::END:
-        return "END";
-    }
-    return "UNKNOWN";
+    constexpr std::array names{"UPDATE", "RENDER", "INPUT", "START", "END"};
+    const auto index = static_cast<std::size_t>(event);
+    return index < names.size() ? names[index] : "UNKNOWN";
 }
 
 // Installs a report for the dispatch running on this thread and restores the
