@@ -30,44 +30,7 @@ const float kAOMinDistanceSquared = 1.0e-6;
 // the next tread (d ~ 1) works.
 const float kAOStaircaseStepHeight = 0.5;
 
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;
-    uniform ivec2 trixelCanvasOffsetZ1;
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    // Smooth-camera-Z-yaw per-axis route selector (mirrors
-    // FrameDataVoxelToCanvas::perAxisRoute_). 0 = single-canvas raster; nonzero
-    // = lighting a per-axis canvas, so reconstruct world-pos face-locally.
-    uniform int perAxisRoute;
-    uniform ivec2 canvasSizePixels;
-    uniform ivec2 cullIsoMin;
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;
-    uniform float rasterYaw;
-    uniform float residualYaw;
-    uniform float _yawPadding;            // isDetachedCanvas in the full UBO
-    uniform vec4 _faceDeformPadding[3];   // faceDeform[3] in the full UBO
-    // Per-slot world FaceId (0..5), the table the stage-1 raster encodes slots
-    // against. AO maps the decoded depth slot → world FaceId via this lookup so
-    // the outward-normal step uses the rotation-aware six-face normal.
-    uniform ivec4 visibleFaceIds;
-    // Members between here and perAxisStoreFrame are declared only to reach
-    // its std140 offset.
-    uniform vec4 _voxelDepthAxisPadding;
-    uniform vec4 _detachedWorldReceivePadding;
-    uniform ivec4 _visibleIsoBoundsPadding;
-    uniform ivec4 _resolveFeederPadding;
-    uniform ivec4 _overflowScratchLayoutPadding;
-    uniform ivec4 _overflowSortStepPadding;
-    uniform vec4 _detachedViewToWorldPadding;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into.
-    uniform ivec4 perAxisStoreFrame;
-    ivec4 _fogCeilingPadding;
-    vec4 cameraViewRotation;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 // Sun lighting state. Only `aoEnabled` is read by this shader; the block
 // is kept in lockstep with `FrameDataSun` in ir_render_types.hpp so the

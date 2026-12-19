@@ -10,12 +10,8 @@
 // Shared stage-2 compute BODY. This is an include-FRAGMENT, not a standalone
 // shader: the thin wrappers supply the `#version`, the
 // `#define IR_STORE_WINNER_ELECTION {0|1}`, and the prerequisite includes, then
-// `#include` this body. The body lists NO `#include`s of its own because its
-// prerequisite chain is macro-PARAMETERIZED: ir_voxel_face_select.glsl reads the
-// wrapper's IR_VOXEL_FOG_GRID_BINDING and this body reads
-// IR_STORE_WINNER_ELECTION, so a self-include could resolve above the wrapper's
-// `#define`. Each wrapper MUST include, with each macro defined before the first
-// include that reads it:
+// include this body. Only the macro-free frame block can be included here.
+// Macro-dependent includes must follow their definitions in each wrapper:
 //   #define IR_STORE_WINNER_ELECTION {0|1}
 //   #define IR_VOXEL_FOG_GRID_BINDING 3
 //   #include "ir_iso_common.glsl"
@@ -58,65 +54,7 @@ layout(std430, binding = 8) buffer SourceVoxelFaces {
 layout(local_size_x = 2, local_size_y = 3, local_size_z = 8) in;
 #endif
 
-
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;
-    uniform ivec2 trixelCanvasOffsetZ1;
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    // 1 + the face axis the IR_PER_AXIS_PASS kernel colours; the general
-    // kernels never read it.
-    uniform int perAxisRoute;
-    uniform ivec2 canvasSizePixels;
-    uniform ivec2 cullIsoMin;
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;
-    uniform float rasterYaw;
-    uniform float residualYaw;
-    // 1.0 for a detached entity canvas, 0.0 for the world canvas.
-    uniform float isDetachedCanvas;
-    // Per-slot 2x2 deformation matrix packed column-major: `.xy` = column 0,
-    // `.zw` = column 1.
-    uniform vec4 faceDeform[3];
-    // Per-slot world FaceId (0..5); `.w` != 0 marks a re-voxelize dispatch.
-    uniform ivec4 visibleFaceIds;
-    // Model-frame iso depth axis `R⁻¹·(1,1,1)` for the per-voxel occlusion
-    // metric. Stage 2 MUST read the same axis stage 1 wrote the distance tap
-    // on, or its depth re-test rejects every detached color tap off a snap.
-    // (1,1,1) for world / identity, so the GRID path matches the fixed iso
-    // axis. Offset 144, matching the CPU struct + stage 1's binding-7 layout.
-    uniform vec4 voxelDepthAxis;
-    // detachedWorldReceive_ (offset 160): `.xyz` = the world cell origin of a
-    // world-placed detached re-voxelize solid (`roundVec3HalfUp(translation)`),
-    // `.w` = 1.0 when world-placed, else 0.0. Stage 2 reads it to recover each
-    // detached voxel's WORLD column for the fog cut-face predicate, mirroring
-    // stage 1 + the c_lighting_to_trixel recovery. All-zero on the world /
-    // per-axis / screen-locked canvas.
-    uniform vec4 detachedWorldReceive;
-    // Un-widened iso cull viewport for the depth-only feeder path:
-    // .xy = floor(min), .zw = ceil(max). A voxel inside [cullIsoMin, cullIsoMax]
-    // but OUTSIDE this box is an off-screen shadow feeder — stage 2 skips its
-    // colour/entity-id taps (stage 1 still wrote its full-res depth). Matches
-    // FrameDataVoxelToCanvas::visibleIsoBounds_ (offset 176).
-    uniform ivec4 visibleIsoBounds;
-    // Reserved; no shader reads it (std140 layout shared by binding-7 shaders).
-    uniform int resolveMode;
-    uniform int occlusionCullMipCount;
-    uniform int feederSubCap;
-    uniform int feederPassTailBase;
-    uniform ivec4 overflowScratchLayout;
-    uniform ivec4 overflowSortStep;
-    uniform vec4 detachedViewToWorld;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into. FrameDataVoxelToCanvas::perAxisStoreFrame_ (offset 256).
-    uniform ivec4 perAxisStoreFrame;
-    // .x non-zero while the bound fog window has a ceiling-enabled source
-    // live; face selection's one-uniform ceiling gate.
-    // FrameDataVoxelToCanvas::fogCeilingEnabled_ (offset 272).
-    uniform ivec4 fogCeilingEnabled;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 layout(std430, binding = 5) readonly buffer PositionBuffer {
     vec4 positions[];
@@ -361,7 +299,7 @@ void main() {
     const VoxelFaceSelect sel = selectVoxelFace(
         faceId, reVoxelize, voxels[voxelIndex].reserved, flagsByte,
         voxelPosition, faceSelectRoute, isDetachedCanvas, detachedWorldReceive,
-        detachedViewToWorld, fogCeilingEnabled.x
+        voxelDetachedViewToWorld, voxelFogCeilingEnabled.x
     );
     if (!sel.keepFace) return;
     faceId = sel.faceId;
