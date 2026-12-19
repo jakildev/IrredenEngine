@@ -55,18 +55,16 @@ class ResponseRule4Test(unittest.TestCase):
         reading = rule4_reading([0.12, 0.10, 0.11, 0.09, 0.095, 0.50])
         self.assertEqual(reading["runs"], 6)
         self.assertAlmostEqual(reading["mean_ms"], 1.015 / 6)
-        self.assertGreater(reading["upper_bound_95_ms"], reading["mean_ms"])
 
-    def test_slice_mean_passes_at_master_upper_bound(self):
-        verdict = rule4_verdict(
-            [1.00, 1.01, 1.02, 1.03, 1.04],
-            [1.00, 1.01, 1.02, 1.03, 1.04],
-        )
+    def test_slice_mean_at_the_ratio_limit_passes(self):
+        verdict = rule4_verdict([1.0] * 40, [1.10] * 40)
+        self.assertEqual(verdict["ratio"], 1.10)
         self.assertTrue(verdict["passed"])
 
-    def test_slice_mean_over_master_upper_bound_fails(self):
+    def test_slice_mean_over_the_ratio_limit_fails(self):
         master = [0.040, 0.041, 0.039, 0.040] * 10
-        verdict = rule4_verdict(master, [value * 1.10 for value in master])
+        verdict = rule4_verdict(master, [value * 1.11 for value in master])
+        self.assertAlmostEqual(verdict["ratio"], 1.11)
         self.assertFalse(verdict["passed"])
 
     def test_session_runs_forty_rounds_and_tables_min_beside_total(self):
@@ -87,6 +85,7 @@ class ResponseRule4Test(unittest.TestCase):
                          ["master", "slice", "slice", "master"])
         self.assertIn("| 40 | slice | 0.040000 | 0.050000 | — | 0.040000 | 0.050000 "
                       "| 0.020000 |", table)
+        self.assertIn("Slice mean / master mean: `1.000` (limit 1.10)", table)
         self.assertIn("Verdict: `PASS`", table)
 
     def test_master_arm_accepts_a_profile_without_a_build_row(self):

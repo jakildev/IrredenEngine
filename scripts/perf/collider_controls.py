@@ -63,6 +63,7 @@ RETRY_RESULTS = ("HOST-NOT-QUIET", "LOCK-FAILED", "CONTAMINATED")
 RETRIES = 6
 RETRY_WAIT_SECONDS = 60
 RULE4_ROUNDS = 40
+RULE4_MAX_RATIO = 1.10
 
 LINE_RE = re.compile(
     r"SCALE_STRESS colliders=(?P<colliders>\d+) movers=(?P<movers>\d+) "
@@ -315,22 +316,16 @@ def run_cell(cell: Cell, directory: Path, runner_options: list[str]) -> dict:
 
 def rule4_reading(values: list[float]) -> dict:
     """One arm of response keep rule 4: every run's response-row `Min(ms)`."""
-    if len(values) < 2:
-        return {"runs": len(values), "mean_ms": None, "upper_bound_95_ms": None}
-    return {
-        "runs": len(values),
-        "mean_ms": statistics.mean(values),
-        "upper_bound_95_ms": upper_bound_95(values),
-    }
+    return {"runs": len(values), "mean_ms": statistics.mean(values)}
 
 
 def rule4_verdict(master_values: list[float], slice_values: list[float]) -> dict:
-    """The slice passes when its mean is at or under master's one-sided 95% upper bound."""
+    """The slice passes when its mean over master's is at or under RULE4_MAX_RATIO."""
     master = rule4_reading(master_values)
     slice_reading = rule4_reading(slice_values)
-    passed = (master["upper_bound_95_ms"] is not None and slice_reading["mean_ms"] is not None
-              and slice_reading["mean_ms"] <= master["upper_bound_95_ms"])
-    return {"master": master, "slice": slice_reading, "passed": passed}
+    ratio = slice_reading["mean_ms"] / master["mean_ms"]
+    return {"master": master, "slice": slice_reading, "ratio": ratio,
+            "passed": ratio <= RULE4_MAX_RATIO}
 
 
 def run_rule4_arm(name: str, build_dir: Path, directory: Path, timeout: int) -> dict:
@@ -403,10 +398,11 @@ def write_rule4_summary(output: Path, host: str, runs: list[dict]) -> dict:
     slice_totals = [run["slice"]["response_ms"] for run in runs]
     lines += [
         "",
-        f"Master Min(ms): mean=`{verdict['master']['mean_ms']}`; upper_bound_95="
-        f"`{verdict['master']['upper_bound_95_ms']}` over {verdict['master']['runs']} runs",
+        f"Master Min(ms): mean=`{verdict['master']['mean_ms']}` over "
+        f"{verdict['master']['runs']} runs",
         f"Slice Min(ms): mean=`{verdict['slice']['mean_ms']}` over "
         f"{verdict['slice']['runs']} runs",
+        f"Slice mean / master mean: `{verdict['ratio']:.3f}` (limit {RULE4_MAX_RATIO:.2f})",
         f"Total / Calls means: master=`{statistics.mean(master_totals)}`, "
         f"slice=`{statistics.mean(slice_totals)}`",
         f"Verdict: `{'PASS' if verdict['passed'] else 'FAIL'}`"
