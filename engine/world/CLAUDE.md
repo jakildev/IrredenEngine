@@ -1,8 +1,8 @@
 # engine/world/ — the runtime root
 
-`World` (`include/irreden/world.hpp`) is the one-per-process object that
-owns every manager, runs the loop, and tears everything down. It is
-constructed by `IREngine::init()`; nothing else constructs one. Rationale for
+`World` (`include/irreden/world.hpp`) owns every manager, runs the loop, tears
+everything down, and hosts prefab-binding composition such as command dispatch.
+Only `IREngine::init()` constructs it. Rationale for
 the persistence rules below:
 [`docs/design/world-snapshot-persistence.md`](../../docs/design/world-snapshot-persistence.md);
 streaming design: [`docs/design/world-streaming.md`](../../docs/design/world-streaming.md).

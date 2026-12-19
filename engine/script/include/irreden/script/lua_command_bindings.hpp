@@ -208,7 +208,7 @@ inline void bindInputEnums(LuaScript &script) {
 
 // Expose `IRCommand.{bindPrefab, createCommand, fire, fireByName}` as
 // Lua functions. `IRCommand.bindPrefab` forwards to
-// `IRCommand::bindPrefabCommand` (one switch in ir_command.cpp).
+// `IRCommand::bindPrefabCommand` (the prefab dispatch implementation).
 // `IRCommand.createCommand` captures the Lua closure into a
 // protected_function and registers a wrapper that traps errors
 // in-VM so a Lua-body error doesn't propagate up the dispatch loop

@@ -199,7 +199,7 @@ Paths in this table are under `engine/<module>/include/irreden/` or
 | `render` | 5 | `render_manager.cpp:21-25` | data those entities carry (`:68`, `:93`, `:96`, `:137-141`, `:167`) | Move the type down (`C_Persistent` into `engine/entity`, the rest into `engine/render`) |
 | `render` | 2 | `render/render_manager.hpp:16`; `render/voxel_pool_allocation.hpp:5` | the allocation record holds a span of `C_Voxel` (`voxel_pool_allocation.hpp:60`) | Move the type down |
 | `render` | 1 | `render_manager.cpp:9` | voxel-pool canvases and pool forwarding | Invert the builder; move the forwarding up |
-| `command` | 18 | `ir_command.cpp:10-29` | runtime dispatch from a `CommandNames` value to `Command<NAME>::create()` (`:38-65`, `:107`, `:136`) | Move the code up |
+| `command` | 18 | `command_prefab_dispatch.cpp:6-23` | runtime dispatch from a `CommandNames` value to `Command<NAME>::create()` (`:31-59`, `:99`, `:120`) | Move the code up |
 | `command` | 2 | `command/command_manager.hpp:11`; `command_manager.cpp:6` | no tag is named in the module; `:6` is the only includer of the MIDI-in system header | Drop `command_manager.hpp:11` (slice 3); `:6` leaves with its header in #5491 |
 | `command` | 1 | `command_manager.cpp:5` | the `INPUT_GAMEPAD` system header, not named in the file | Drop (slice 3) |
 
@@ -507,7 +507,7 @@ a path under `engine/prefabs/`: the graph predicts 23 on an OpenGL host and 22
 on Metal (one of the 23 is `opengl_render_impl.cpp`), then 0. Second, touch
 `component_voxel_pool.hpp`, which stays a prefab, rebuild `IrredenEngine`,
 and record which library archives are rewritten and the wall time, median of
-three: the graph says two lower objects recompile today (`ir_command.cpp`,
+three: the graph says two lower objects recompile today (`command_prefab_dispatch.cpp`,
 `render_manager.cpp`) and none after. A clean build is the control.
 
 ## What is not worth doing
