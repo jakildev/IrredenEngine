@@ -1,20 +1,8 @@
 {
- "engine/prefabs/irreden/render/systems/system_help_overlay.hpp": {
-  "count": 1,
-  "sites": {
-   "System<HELP_OVERLAY>::endTick -> IRPrefab::Widget::defaultTheme": 1
-  }
- },
  "engine/prefabs/irreden/render/systems/system_layout_compute.hpp": {
   "count": 1,
   "sites": {
    "System<LAYOUT_COMPUTE>::tick -> IRPrefab::Layout::getNode": 1
-  }
- },
- "engine/prefabs/irreden/render/systems/system_perf_hud.hpp": {
-  "count": 1,
-  "sites": {
-   "System<PERF_HUD>::endTick -> IRPrefab::Widget::defaultTheme": 1
   }
  },
  "engine/prefabs/irreden/render/systems/system_widget_input_panel_drag.hpp": {

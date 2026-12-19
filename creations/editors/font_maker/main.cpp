@@ -22,6 +22,7 @@
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
+#include <irreden/render/text_default.hpp>
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/input/commands/command_close_window.hpp>
 #include <irreden/render/commands/command_gui_zoom.hpp>
@@ -915,6 +916,9 @@ int main(int argc, char **argv) {
         "none"
     );
     IREngine::init(argc, argv);
+    const IRRender::FontId builtin = IRPrefab::Text::builtinFont();
+    IR_ASSERT(builtin != IRRender::kInvalidFontId, "IRFontMaker needs the bundled font");
+    IRPrefab::Text::setDefault(builtin, 12);
     g_session = sessionFromName(IREngine::args().getEnum("--font-maker-test"));
 
     Editor &editor = g_app.editor_;

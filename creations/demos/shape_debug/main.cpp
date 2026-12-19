@@ -3647,6 +3647,9 @@ constexpr VisibleProbe kHelpVisibleProbe{&IRPrefab::HelpOverlay::isVisible, true
 constexpr VisibleProbe kHelpHiddenProbe{&IRPrefab::HelpOverlay::isVisible, false};
 constexpr GlyphCountProbe kHelpGlyphsProbe{&IRPrefab::HelpOverlay::lastGlyphCommandCount, true};
 constexpr GlyphCountProbe kHelpNoGlyphsProbe{&IRPrefab::HelpOverlay::lastGlyphCommandCount, false};
+constexpr GlyphCountProbe kHelpNativeGlyphsProbe{
+    &IRPrefab::HelpOverlay::lastNativeInstanceCount, true
+};
 
 // The overlay wraps a row to the GUI canvas, so on a narrow canvas an entry
 // spans lines, its words separated by a newline and a hanging indent.
@@ -3859,6 +3862,9 @@ constexpr char kCameraSuiteEntry[] = "CAMERA UP - PAN THE CAMERA UP WHILE HELD";
 const IRPrefab::GuiTest::Assertion kHelpOpenAssertions[] = {
     IRPrefab::GuiTest::predicate(&visibleProbePredicate, &kHelpVisibleProbe, "overlay_visible"),
     IRPrefab::GuiTest::predicate(&glyphCountProbePredicate, &kHelpGlyphsProbe, "glyphs_batched"),
+    IRPrefab::GuiTest::predicate(
+        &glyphCountProbePredicate, &kHelpNativeGlyphsProbe, "native_glyph_instances"
+    ),
     IRPrefab::GuiTest::predicate(
         &helpOverlayCameraEntryPredicate, kCameraSuiteEntry, "camera_entry_described"
     ),
@@ -4461,6 +4467,8 @@ static_assert(
 // corner. Identified by the events the shot carries — the label is not
 // constexpr-comparable, and kMenuOpenEvents IS what "opens the menu" means here.
 constexpr int kNativeWidgetFirstShotIndex = kPresentedPickDestroyedShotIndex + 5;
+constexpr int kHelpOpenShotIndex = kNativeWidgetFirstShotIndex - 4;
+constexpr int kPerfHudClosedShotIndex = kNativeWidgetFirstShotIndex - 1;
 constexpr int kNativeHiddenShotIndex = kNativeWidgetFirstShotIndex + 2;
 constexpr int kNativeTextScaleOneShotIndex = kNativeWidgetFirstShotIndex + 4;
 constexpr int kNativeWidgetShotCount = 6;
@@ -4958,7 +4966,14 @@ void onHelpOverlayAssertFrame(int shotIndex, bool isCaptureFrame) {
     onDragPanAssertFrame(shotIndex, kHelpDragPanShotIndex);
     const bool nativeShot = shotIndex >= kNativeWidgetFirstShotIndex &&
                             shotIndex < kNativeWidgetFirstShotIndex + kNativeWidgetShotCount;
+    const bool nativeOverlayShot =
+        shotIndex >= kHelpOpenShotIndex && shotIndex <= kPerfHudClosedShotIndex;
     setNativeWidgetFixtureActive(nativeShot);
+    if (nativeOverlayShot) {
+        auto &theme = IRPrefab::Widget::defaultTheme();
+        theme.font_ = IRPrefab::Text::builtinFont();
+        theme.sizePx_ = kNativeWidgetSizePx;
+    }
     if (shotIndex == kNativeTextScaleOneShotIndex - 1) {
         g_state.nativeWidgets_.textScaleBefore_ = IRPrefab::Text::textScaleSetting();
     } else if (shotIndex == kNativeTextScaleOneShotIndex) {

@@ -160,7 +160,8 @@ template <> struct System<SETTINGS_MENU> {
         const std::string hint = controlsHintText();
         IRPrefab::SettingsMenu::LayoutInput layoutInput;
         layoutInput.canvasSize_ = canvasSize;
-        const IRPrefab::Text::TextSpec textSpec = IRPrefab::Widget::detail::widgetTextSpec();
+        const IRPrefab::Text::TextSpec textSpec =
+            IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
         layoutInput.hintTextWidth_ = IRPrefab::Text::measure(hint, textSpec).size_.x;
         layoutInput.rows_.reserve(settings.size());
         const int dropdownPadding = IRPrefab::Widget::defaultTheme().padding_;
@@ -172,7 +173,12 @@ template <> struct System<SETTINGS_MENU> {
                 for (const std::string &item : setting.enumLabels_) {
                     rowInput.controlMinWidth_ = IRMath::max(
                         rowInput.controlMinWidth_,
-                        IRPrefab::Widget::detail::dropdownMinimumWidth(item, dropdownPadding)
+                        IRPrefab::Widget::detail::dropdownHorizontalInset(dropdownPadding) +
+                            IRPrefab::Widget::detail::kDropdownTextParityAllowance +
+                            IRPrefab::Text::measure(item, textSpec).size_.x +
+                            IRPrefab::Widget::detail::kDropdownTextChevronGap +
+                            IRPrefab::Widget::detail::kDropdownChevronWidth +
+                            IRPrefab::Widget::detail::dropdownHorizontalInset(dropdownPadding)
                     );
                 }
             }
