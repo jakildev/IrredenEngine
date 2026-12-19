@@ -22,18 +22,19 @@ def run(run_id, path, conclusion, created, status="completed"):
 
 
 class FakeReader(subject.GateReader):
-    def __init__(self, runs, masters=None, suites=None):
+    def __init__(self, runs, masters=None, suites=None, gates=None):
         super().__init__("owner/repo")
         self.runs = runs
         self.masters_fixture = masters or {}
         self.suites_fixture = suites or {}
+        self.gates_fixture = gates or []
 
     def all_runs(self, _sha):
         return self.runs
 
     def load(self):
         self.branch = "master"
-        self.gates = []
+        self.gates = self.gates_fixture
 
     def load_branch(self):
         self.branch = "master"
@@ -208,6 +209,90 @@ class Eligibility(unittest.TestCase):
         self.assertEqual(rows[0]["reason"], "head has no failed check")
         classify.assert_called_once()
         self.assertEqual(classify.call_args.args[1]["number"], 7)
+
+
+class StrandedHead(unittest.TestCase):
+    def setUp(self):
+        self.sha = "a" * 40
+        self.gates = [".github/workflows/a.yml", ".github/workflows/b.yml"]
+        self.pr = {
+            "number": 7,
+            "headRefName": "feature",
+            "headRefOid": self.sha,
+            "baseRefName": "master",
+            "mergeable": "MERGEABLE",
+            "labels": [],
+            "statusCheckRollup": [{
+                "__typename": "StatusContext", "state": "PENDING",
+            }],
+        }
+        self.events = [
+            {"event": "head_ref_force_pushed", "commit_id": self.sha,
+             "created_at": "2026-01-01T00:00:00Z"},
+            {"event": "base_ref_changed", "created_at": "2026-01-01T00:01:00Z"},
+        ]
+
+    @mock.patch.object(subject, "gh_api_list")
+    def test_pending_status_context_does_not_hide_stranded_head(self, api_list):
+        api_list.return_value = self.events
+        reader = FakeReader(
+            [run(1, self.gates[0], "success", "2026-01-01")], gates=self.gates
+        )
+        result = subject.stranded_state(reader, self.pr)
+        self.assertEqual(result["state"], "repairable")
+        self.assertEqual(result["missing"], [self.gates[1]])
+
+    @mock.patch.object(subject, "gh_api_list")
+    def test_reopen_is_completion_memory(self, api_list):
+        api_list.return_value = self.events + [
+            {"event": "reopened", "created_at": "2026-01-01T00:02:00Z"},
+        ]
+        result = subject.stranded_state(FakeReader([], gates=self.gates), self.pr)
+        self.assertEqual(result["state"], "reopened")
+
+    @mock.patch.object(subject, "gh_api_list")
+    def test_failed_and_unfinished_runs_are_excluded(self, api_list):
+        api_list.return_value = self.events
+        failed = FakeReader(
+            [run(1, self.gates[0], "failure", "2026-01-01")], gates=self.gates
+        )
+        self.assertEqual(subject.stranded_state(failed, self.pr)["reason"],
+                         "head has a failed run")
+        running = FakeReader(
+            [run(1, self.gates[0], None, "2026-01-01", "in_progress")],
+            gates=self.gates,
+        )
+        self.assertEqual(subject.stranded_state(running, self.pr)["reason"],
+                         "head has an in-flight run")
+
+    @mock.patch.object(subject, "gh_api_list")
+    def test_event_order_and_unfinished_check_run_are_excluded(self, api_list):
+        api_list.return_value = list(reversed(self.events))
+        newer_push = {**self.events[0], "created_at": "2026-01-01T00:02:00Z"}
+        api_list.return_value.append(newer_push)
+        reader = FakeReader([], gates=self.gates)
+        self.assertEqual(subject.stranded_state(reader, self.pr)["reason"],
+                         "head push is newer than base change")
+        pr = {**self.pr, "statusCheckRollup": [{
+            "__typename": "CheckRun", "status": "IN_PROGRESS",
+        }]}
+        self.assertEqual(subject.stranded_state(reader, pr)["reason"],
+                         "head has an in-flight check run")
+        pr = {**self.pr, "statusCheckRollup": [{
+            "__typename": "StatusContext", "state": "FAILURE",
+        }]}
+        self.assertEqual(subject.stranded_state(reader, pr)["reason"],
+                         "head has a failed check")
+
+    def test_shape_does_not_require_approval_but_excludes_branch_owners(self):
+        self.assertEqual(subject.stranded_eligible_shape(self.pr, [self.pr]), "")
+        claimed = {**self.pr, "labels": [{"name": "fleet:claim-host"}]}
+        self.assertEqual(subject.stranded_eligible_shape(claimed, [claimed]),
+                         "claim label")
+        child = {**self.pr, "number": 8, "headRefName": "child",
+                 "baseRefName": "feature"}
+        self.assertEqual(subject.stranded_eligible_shape(self.pr, [self.pr, child]),
+                         "open child")
 
 
 if __name__ == "__main__":

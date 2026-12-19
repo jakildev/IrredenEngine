@@ -345,6 +345,29 @@ mechanical conflict, file-set drift, refused lease, or failed live preflight
 therefore cannot loop against the same master head. Unreadable classification,
 child/compare reads, and the repository queue gate do not consume that memo.
 
+## Restarting workflows after a push-before-retarget
+
+A force-pushed head followed by a base change can receive no `pull_request`
+workflow run: the push was conflicting against the old base, while the base edit
+emits only `edited`. `fleet-rebase` repairs that shape after a five-minute
+delivery window by closing and immediately reopening the PR. The scout wakes
+tier-0 from an approved master-based PR's unread check state; approval is not a
+repair precondition once a pass is running.
+
+The shared gate reader requires a gate with no run of any status on the head,
+no failed or unfinished workflow run, and a latest base change newer than the
+force-push event naming that head. A later reopen is GitHub-backed completion
+memory, so the same retarget is never repaired twice. Claims, park labels,
+non-master bases, conflicts and open children exclude the repair.
+
+Tier-0 records the repository, PR and head atomically before closing and sets a
+retry deadline before either mutation. Every later pass settles records first:
+an open or merged PR drops the record; a closed, unmerged PR on the recorded
+head is reopened. A refused close becomes a failure memo and cannot reopen a
+later human close. The digest asks the owner only for such a failed attempt, a
+record still closed, or a reopen after which runs remain absent past the same
+delivery window.
+
 ## Restack carry: what a patch-equal restack keeps
 
 When a native stack's parent merges, GitHub retargets the child and rebases it
