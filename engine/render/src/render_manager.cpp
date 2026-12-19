@@ -14,7 +14,6 @@
 #include <irreden/render/camera.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
-#include <irreden/render/components/component_window_sized_gui.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 
@@ -874,11 +873,8 @@ void RenderManager::resizeGuiCanvas(ivec2 newSize) {
 }
 
 void RenderManager::stampGuiCanvasSampleLayout() {
-    const auto windowGui = IREntity::getComponentOptional<C_WindowSizedGui>(m_guiCanvas);
-    const bool rectangular =
-        m_guiFullResolution || (windowGui && (*windowGui)->rectangularDisplay_);
     IREntity::getComponent<C_TriangleCanvasTextures>(m_guiCanvas).renderedSampleLayout_ =
-        rectangular ? TrixelSampleLayout::RECTANGULAR : TrixelSampleLayout::LOCAL_TRIANGLES;
+        m_guiFullResolution ? TrixelSampleLayout::RECTANGULAR : TrixelSampleLayout::LOCAL_TRIANGLES;
 }
 
 void RenderManager::setGuiScale(int scale) {
