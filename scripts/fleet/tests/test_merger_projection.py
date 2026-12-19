@@ -479,8 +479,30 @@ class SignalSemantics(unittest.TestCase):
     def test_a_running_check_is_unread_not_red(self):
         pr = _pr(101, labels=["fleet:approved"], checks="unread")
         self.assertEqual(_signal(pr), "checks-unread")
-        self.assertEqual(project_merger(_state([pr])), [])
+        self.assertEqual(project_merger(_state([pr])), [{
+            "repo": "engine", "pr": 101, "signal": "stranded-workflow-repair",
+        }])
         self.assertEqual(slice_merger(_state([pr]))["merger_candidates"], [])
+
+    def test_stranded_workflow_wake_exclusions(self):
+        cases = {
+            "green": [_pr(101, labels=["fleet:approved"], checks="green")],
+            "stacked": [_pr(101, labels=["fleet:approved"], base="parent",
+                            checks="unread")],
+            "unapproved": [_pr(101, checks="unread")],
+            "claim": [_pr(101, labels=["fleet:approved", "fleet:claim-host"],
+                          checks="unread")],
+            "open-child": [
+                _pr(101, labels=["fleet:approved"], head="parent", checks="unread"),
+                _pr(102, base="parent", head="child"),
+            ],
+        }
+        for name, prs in cases.items():
+            with self.subTest(name=name):
+                self.assertNotIn(
+                    "stranded-workflow-repair",
+                    {row["signal"] for row in project_merger(_state(prs))},
+                )
 
     def test_green_checks_are_merge_ready(self):
         self.assertEqual(_signal(_pr(101, labels=["fleet:approved"], checks="green")),
@@ -490,11 +512,11 @@ class SignalSemantics(unittest.TestCase):
         # A schema-4 record has no key; the schema bump refetches it.
         self.assertEqual(_signal(_pr(101, labels=["fleet:approved"])), "merge-ready")
 
-    def test_check_state_flip_does_not_arm_the_merger(self):
+    def test_check_state_flip_selects_distinct_tier_zero_work(self):
         conflict = _pr(102, labels=["fleet:approved"], mergeable="CONFLICTING")
         hashes = {_hash(_state([_pr(101, labels=["fleet:approved"], checks=checks), conflict]))
                   for checks in ("red", "unread", "green")}
-        self.assertEqual(len(hashes), 2)
+        self.assertEqual(len(hashes), 3)
 
     def test_approved_needs_fix_not_merge_ready(self):
         # fleet:approved + human:needs-fix must yield no signal (not

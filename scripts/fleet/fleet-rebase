@@ -51,6 +51,9 @@
 #   - An approved, mergeable, master-based PR whose failed checks are all
 #     stale is refreshed after live eligibility checks. At most one branch is
 #     refreshed per pass, and no repository with queued Actions work is used.
+#   - A mergeable, master-based PR whose push predates its base change and has
+#     required workflows with no run is closed and immediately reopened. The
+#     repair preserves the head and review state and is crash-recoverable.
 #
 # Stale-label cleanup — two label shapes that no longer describe the PR they
 # sit on, and that would otherwise park it outside every automated lane
@@ -87,6 +90,9 @@ STATE_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}"
 SLICE="$STATE_DIR/projections/merger.json"
 TRIGGERS_DIR="$STATE_DIR/triggers"
 SCRATCH_ROOT="${FLEET_REBASE_SCRATCH:-$HOME/.fleet/rebase-scratch}"
+STRANDED_REPAIR_DIR="$STATE_DIR/stranded-pr-repair"
+STRANDED_MIN_AGE_SECONDS=300
+STRANDED_RETRY_SECONDS=60
 
 # Network-call timeout guard. Sourcing fleet-net.sh installs git()/gh()
 # shadow wrappers that bound every network op with a timeout, so a black-holed
@@ -386,6 +392,201 @@ repo_slug_for() {
         game)   echo "jakildev/irreden" ;;
         *)      echo "" ;;
     esac
+}
+
+repair_record_path() {
+    echo "$STRANDED_REPAIR_DIR/$1-$2.json"
+}
+
+write_repair_record() {
+    local repo_key="$1" pr="$2" head_sha="$3" status="$4" commented="${5:-false}"
+    local path tmp slug
+    path=$(repair_record_path "$repo_key" "$pr")
+    slug=$(repo_slug_for "$repo_key")
+    mkdir -p "$STRANDED_REPAIR_DIR"
+    tmp=$(mktemp "$STRANDED_REPAIR_DIR/.repair.XXXXXX")
+    jq -cn --arg repo "$repo_key" --arg slug "$slug" --argjson pr "$pr" \
+        --arg head "$head_sha" --arg status "$status" --argjson commented "$commented" \
+        '{repo:$repo,slug:$slug,pr:$pr,head:$head,status:$status,commented:$commented}' > "$tmp"
+    mv "$tmp" "$path"
+}
+
+repair_state() {
+    local slug="$1" pr="$2"
+    gh pr view "$pr" --repo "$slug" --json state,headRefOid \
+        --jq '[.state,.headRefOid] | @tsv' 2>/dev/null | tr -d '\r'
+}
+
+post_repair_failure_once() {
+    local record="$1" step="$2" slug pr repo_key head status comment
+    local public_text_error public_text_rc=0
+    [[ "$(jq -r '.commented // false' "$record" 2>/dev/null | tr -d '\r')" == "true" ]] && return 0
+    slug=$(jq -r '.slug' "$record" | tr -d '\r')
+    pr=$(jq -r '.pr' "$record" | tr -d '\r')
+    repo_key=$(jq -r '.repo' "$record" | tr -d '\r')
+    head=$(jq -r '.head' "$record" | tr -d '\r')
+    status=$(jq -r '.status' "$record" | tr -d '\r')
+    comment="Tier-0 could not complete the stranded-workflow repair on head ${head:0:9}: manually ${step} this PR. — fleet-rebase"
+    public_text_error=$(printf '%s\n' "$comment" | \
+        python3 "$FLEET_LIB_DIR/fleet_public_text.py" --target-repo "$slug" \
+            --text-file - --git-root "$ENGINE" 2>&1 | tr -d '\r') || public_text_rc=$?
+    if (( public_text_rc != 0 )); then
+        log "$repo_key#$pr: repair-failure comment refused by public-text gate: $public_text_error"
+        return 0
+    fi
+    if gh pr comment "$pr" --repo "$slug" --body "$comment" \
+        >/dev/null 2>&1; then
+        write_repair_record "$repo_key" "$pr" "$head" "$status" true
+    fi
+}
+
+settle_stranded_repairs() {
+    (( DRY_RUN )) && return 0
+    [[ -d "$STRANDED_REPAIR_DIR" ]] || return 0
+    local record repo_key slug pr head status live state live_head
+    for record in "$STRANDED_REPAIR_DIR"/*.json; do
+        [[ -e "$record" ]] || continue
+        status=$(jq -r '.status // empty' "$record" 2>/dev/null | tr -d '\r') || continue
+        [[ "$status" == "repairing" ]] || continue
+        repo_key=$(jq -r '.repo' "$record" | tr -d '\r')
+        slug=$(jq -r '.slug' "$record" | tr -d '\r')
+        pr=$(jq -r '.pr' "$record" | tr -d '\r')
+        head=$(jq -r '.head' "$record" | tr -d '\r')
+        if ! live=$(repair_state "$slug" "$pr"); then
+            log "$repo_key#$pr: stranded-repair state unreadable; retrying later"
+            defer_tier0 "$STRANDED_RETRY_SECONDS"
+            continue
+        fi
+        IFS=$'\t' read -r state live_head <<< "$live"
+        if [[ "$state" == "OPEN" || "$state" == "MERGED" || "$live_head" != "$head" ]]; then
+            rm -f "$record"
+            continue
+        fi
+        if [[ "$state" != "CLOSED" ]]; then
+            defer_tier0 "$STRANDED_RETRY_SECONDS"
+            continue
+        fi
+        defer_tier0 "$STRANDED_RETRY_SECONDS"
+        gh pr reopen "$pr" --repo "$slug" >/dev/null 2>&1 || true
+        if live=$(repair_state "$slug" "$pr"); then
+            IFS=$'\t' read -r state live_head <<< "$live"
+            if [[ "$state" == "OPEN" && "$live_head" == "$head" ]]; then
+                rm -f "$record"
+                log "$repo_key#$pr: recovered an interrupted close and reopened the PR"
+                continue
+            fi
+        fi
+        post_repair_failure_once "$record" "reopen"
+    done
+}
+
+timestamp_epoch() {
+    python3 - "$1" <<'PYEOF'
+import datetime
+import sys
+
+try:
+    value = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+except ValueError:
+    raise SystemExit(1)
+print(int(value.timestamp()))
+PYEOF
+}
+
+repair_stranded_pr() {
+    local repo_key="$1" pr="$2" expected_head="$3" repo_slug="$4"
+    local rows row base_changed changed_epoch now record close_rc live state live_head
+    if ! rows=$(python3 "$FLEET_LIB_DIR/fleet_gate_reader.py" stranded \
+            --repo "$repo_slug" 2>/dev/null); then
+        log "$repo_key#$pr: stranded classifier unreadable during live re-read"
+        defer_tier0 "$STRANDED_RETRY_SECONDS"
+        return 0
+    fi
+    row=$(jq -c --argjson pr "$pr" --arg head "$expected_head" \
+        '.[] | select(.number == $pr and .headRefOid == $head and .state == "repairable")' \
+        <<< "$rows" | tr -d '\r')
+    if [[ -z "$row" ]]; then
+        log "$repo_key#$pr: stranded shape changed during live re-read; retrying later"
+        defer_tier0 "$STRANDED_RETRY_SECONDS"
+        return 0
+    fi
+    base_changed=$(jq -r '.base_changed_at' <<< "$row" | tr -d '\r')
+    if ! changed_epoch=$(timestamp_epoch "$base_changed"); then
+        defer_tier0 "$STRANDED_RETRY_SECONDS"
+        return 0
+    fi
+    now="${FLEET_REBASE_NOW:-$(date +%s)}"
+    if (( now - changed_epoch < STRANDED_MIN_AGE_SECONDS )); then
+        defer_tier0 "$((STRANDED_MIN_AGE_SECONDS - (now - changed_epoch) + 1))"
+        log "$repo_key#$pr: base change is inside the ${STRANDED_MIN_AGE_SECONDS}s delivery window"
+        return 0
+    fi
+    if (( DRY_RUN )); then
+        log "$repo_key#$pr: stranded workflow head would be closed and reopened (dry-run)"
+        return 0
+    fi
+
+    write_repair_record "$repo_key" "$pr" "$expected_head" repairing false
+    record=$(repair_record_path "$repo_key" "$pr")
+    defer_tier0 "$STRANDED_RETRY_SECONDS"
+    close_rc=0
+    gh pr close "$pr" --repo "$repo_slug" >/dev/null 2>&1 || close_rc=$?
+    if ! live=$(repair_state "$repo_slug" "$pr"); then
+        log "$repo_key#$pr: state unreadable after close; recovery record retained"
+        return 0
+    fi
+    IFS=$'\t' read -r state live_head <<< "$live"
+    if [[ "$state" == "OPEN" ]]; then
+        write_repair_record "$repo_key" "$pr" "$expected_head" failed false
+        post_repair_failure_once "$record" "close and reopen"
+        log "$repo_key#$pr: close refused (exit $close_rc); failed memo retained"
+        return 0
+    fi
+    if [[ "$state" != "CLOSED" || "$live_head" != "$expected_head" ]]; then
+        rm -f "$record"
+        log "$repo_key#$pr: live state changed during close; repair stopped"
+        return 0
+    fi
+
+    gh pr reopen "$pr" --repo "$repo_slug" >/dev/null 2>&1 || true
+    if live=$(repair_state "$repo_slug" "$pr"); then
+        IFS=$'\t' read -r state live_head <<< "$live"
+        if [[ "$state" == "OPEN" && "$live_head" == "$expected_head" ]]; then
+            rm -f "$record"
+            log "$repo_key#$pr: closed and reopened stranded head ${expected_head:0:9}"
+            return 0
+        fi
+    fi
+    post_repair_failure_once "$record" "reopen"
+    log "$repo_key#$pr: reopen incomplete; recovery record retained"
+}
+
+repair_stranded_heads() {
+    local repo_key repo_slug repo_path rows row pr head state reason
+    for repo_key in engine game; do
+        repo_slug=$(repo_slug_for "$repo_key")
+        repo_path=$(repo_path_for "$repo_key")
+        [[ -e "$repo_path/.git" ]] || continue
+        if ! rows=$(python3 "$FLEET_LIB_DIR/fleet_gate_reader.py" stranded \
+                --repo "$repo_slug" 2>/dev/null); then
+            log "$repo_key: stranded classifier unreadable; retrying later"
+            defer_tier0 "$STRANDED_RETRY_SECONDS"
+            continue
+        fi
+        while IFS= read -r row; do
+            [[ -n "$row" ]] || continue
+            pr=$(jq -r '.number' <<< "$row" | tr -d '\r')
+            head=$(jq -r '.headRefOid' <<< "$row" | tr -d '\r')
+            state=$(jq -r '.state' <<< "$row" | tr -d '\r')
+            reason=$(jq -r '.reason // empty' <<< "$row" | tr -d '\r')
+            if [[ "$state" == "repairable" ]]; then
+                repair_stranded_pr "$repo_key" "$pr" "$head" "$repo_slug"
+            elif [[ "$state" == "unreadable" || "$reason" == "head has an in-flight run" || "$reason" == "head has an in-flight check run" ]]; then
+                log "$repo_key#$pr: stranded-workflow classification deferred ($reason)"
+                defer_tier0 "$STRANDED_RETRY_SECONDS"
+            fi
+        done < <(jq -c '.[]' <<< "$rows")
+    done
 }
 
 # Ensure a detached scratch worktree exists for the repo; echo its path.
@@ -993,6 +1194,9 @@ refresh_one_stale_head() {
         log "$repo_key: no stale-check refresh candidate admitted"
     done
 }
+
+settle_stranded_repairs
+repair_stranded_heads
 
 if [[ ! -f "$SLICE" ]]; then
     log "no merger slice at $SLICE; nothing to do"
