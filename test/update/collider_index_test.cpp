@@ -270,6 +270,26 @@ TEST_F(ColliderIndexTest, ResetGameplayCrossingTheDirectLimitDoesNotReadAnEmptyL
     EXPECT_NO_THROW(IREntity::resetGameplay());
 }
 
+// A world teardown takes the index with it; the index the next scene builds in
+// the same manager must be the only one a destroy updates.
+TEST_F(ColliderIndexTest, DestroyAfterAWorldTeardownAndRebuildUpdatesTheCountsOnce) {
+    makeResponseStatics(3u);
+    ASSERT_EQ(index().staticSolidCount_, 3u);
+    m_entityManager.destroyAllEntities();
+
+    const std::vector<EntityId> statics = makeResponseStatics(3u);
+    ASSERT_EQ(index().staticSolidCount_, 3u);
+    ASSERT_EQ(index().staticResponseSolids_.size(), 3u);
+
+    EXPECT_NO_THROW(IREntity::getEntityManager().destroyEntity(statics[1]));
+
+    EXPECT_EQ(index().staticSolidCount_, 2u);
+    ASSERT_EQ(index().staticResponseSolids_.size(), 2u);
+    EXPECT_EQ(index().staticResponseSolids_[0].id_, statics[0]);
+    EXPECT_EQ(index().staticResponseSolids_[1].id_, statics[2]);
+    EXPECT_EQ(staticEntries(), 2u);
+}
+
 TEST_F(ColliderIndexTest, ResettleFilesTheColliderAgainFromItsNewBox) {
     const EntityId collider = makeStatic(kStart);
     settle(collider);

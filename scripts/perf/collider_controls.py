@@ -55,8 +55,11 @@ COLLIDERS = (1_000, 10_000, 100_000, 300_000)
 # Moving share in percent; 300,000 colliders also take 10,000 movers (3.3%).
 SHARES = (0, 1, 10, 100)
 EXTRA_MOVERS = {300_000: (10_000,)}
-# Response cells whose movers are packed closer than colliders / movers: (N, M, stride).
-PACKED = ((300_000, 10_000, 10),)
+# The demo's `response-packed` mode: movers this many lattice positions apart,
+# closer than colliders / movers.
+PACKED_STRIDE = 10
+# Response cells read in that mode: (N, M).
+PACKED = ((300_000, 10_000),)
 WORKERS = {"w0": "0", "wauto": "-1"}
 # ir-run verdicts of a busy host, not of the run: the round is retried.
 RETRY_RESULTS = ("HOST-NOT-QUIET", "LOCK-FAILED", "CONTAMINATED")
@@ -83,8 +86,8 @@ class Cell:
     movers: int
     declared: bool
     workers: str
-    # Lattice positions from one mover to the next; 0 spreads the movers
-    # evenly, colliders / movers apart.
+    # Lattice positions from one mover to the next: PACKED_STRIDE, or 0 to
+    # spread the movers evenly, colliders / movers apart.
     stride: int = 0
 
     @property
@@ -104,10 +107,9 @@ class Cell:
 
     def demo_args(self) -> list[str]:
         return [
-            "--scale-stress", "--scale-mode", self.mode,
+            "--scale-stress", "--scale-mode", f"{self.mode}-packed" if self.stride else self.mode,
             "--scale-colliders", str(self.colliders), "--scale-movers", str(self.movers),
             *(["--scale-static"] if self.declared else []),
-            *(["--scale-mover-stride", str(self.stride)] if self.stride else []),
             "--worker-threads", WORKERS[self.workers],
             "--auto-profile", str(PROFILE_FRAMES),
         ]
@@ -125,6 +127,8 @@ def parse_cell(name: str) -> Cell:
                 match["w"], int(match["s"] or 0))
     if cell.movers > cell.colliders:
         raise ValueError(f"{name}: more movers than colliders")
+    if cell.stride and (cell.mode != "response" or cell.stride != PACKED_STRIDE):
+        raise ValueError(f"{name}: only response cells pack, at a stride of {PACKED_STRIDE}")
     if cell.stride and cell.stride * (cell.movers - 1) >= cell.colliders:
         raise ValueError(f"{name}: the stride places movers past the last collider")
     return cell
@@ -141,9 +145,9 @@ def grid() -> list[Cell]:
                 for mode in MODES:
                     for workers in WORKERS:
                         cells.append(Cell(mode, colliders, count, declared, workers))
-    for colliders, movers, stride in PACKED:
+    for colliders, movers in PACKED:
         for workers in WORKERS:
-            cells.append(Cell("response", colliders, movers, True, workers, stride))
+            cells.append(Cell("response", colliders, movers, True, workers, PACKED_STRIDE))
     return cells
 
 

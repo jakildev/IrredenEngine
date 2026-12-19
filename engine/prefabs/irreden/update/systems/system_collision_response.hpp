@@ -17,6 +17,7 @@
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 
+#include <bit>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -62,6 +63,60 @@ struct ResolvedCollisionContact {
     std::uint32_t solidFlags_;
     int axis_;
     int sign_;
+};
+
+// One dispatch's map from a body's entity id to its record in the index's
+// mover array: open addressing with linear probing, at most half full. Sized
+// by the bodies of the dispatch, never by their ids, which only ever grow.
+class BodyRecordTable {
+  public:
+    // Empties the table and makes room for `bodies` inserts, keeping its
+    // allocation.
+    void reset(std::size_t bodies) {
+        slots_.assign(bodies == 0u ? 0u : std::bit_ceil(2u * bodies), Slot{});
+    }
+
+    void insert(IREntity::EntityId entity, std::uint32_t record) {
+        std::size_t slot = home(entity);
+        while (slots_[slot].entity_ != IREntity::kNullEntity) {
+            slot = (slot + 1u) & (slots_.size() - 1u);
+        }
+        slots_[slot] = Slot{entity, record};
+    }
+
+    // Null when the body has no record this dispatch.
+    const std::uint32_t *find(IREntity::EntityId entity) const {
+        if (slots_.empty()) {
+            return nullptr;
+        }
+        std::size_t slot = home(entity);
+        while (slots_[slot].entity_ != IREntity::kNullEntity) {
+            if (slots_[slot].entity_ == entity) {
+                return &slots_[slot].record_;
+            }
+            slot = (slot + 1u) & (slots_.size() - 1u);
+        }
+        return nullptr;
+    }
+
+    std::size_t size() const {
+        return slots_.size();
+    }
+
+  private:
+    struct Slot {
+        IREntity::EntityId entity_ = IREntity::kNullEntity;
+        std::uint32_t record_ = 0;
+    };
+
+    // Multiplicative hash, its top bits: bodies spawned a fixed number of ids
+    // apart would share their low bits.
+    std::size_t home(IREntity::EntityId entity) const {
+        const std::uint64_t mixed = static_cast<std::uint64_t>(entity) * 0x9e3779b97f4a7c15ull;
+        return static_cast<std::size_t>(mixed >> (64 - std::countr_zero(slots_.size())));
+    }
+
+    std::vector<Slot> slots_;
 };
 
 inline float maxAbsComponent(vec3 value) {
@@ -333,11 +388,6 @@ template <> struct System<COLLISION_RESPONSE> {
         std::uint64_t pairs_ = 0;
     };
 
-    struct BodyRecordLookup {
-        std::uint64_t tick_ = C_ColliderIndex::kNeverBuilt;
-        std::uint32_t record_ = 0;
-    };
-
     // Assert builds check every body's row against its index record, so they
     // fill the body lookup whether or not a contact is delivered.
 #ifdef IR_RELEASE
@@ -366,7 +416,7 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<detail::ResolvedCollisionContact>> contactsByWorker_;
     std::vector<std::vector<ContactRecord>> contactRecordsByWorker_;
     std::vector<WorkerCounts> countsByWorker_;
-    std::vector<BodyRecordLookup> bodyRecords_;
+    detail::BodyRecordTable bodyRecords_;
 
     void beginTick() {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
@@ -476,12 +526,12 @@ template <> struct System<COLLISION_RESPONSE> {
         counts.pairs_ += selectedSolids.size();
 
         std::uint32_t bodyFlags = 0u;
-        const std::size_t entityIndex =
-            static_cast<std::size_t>(entity & IREntity::IR_ENTITY_ID_BITS);
-        if ((deliverContacts_ || kCheckBodyRows) && entityIndex < bodyRecords_.size() &&
-            bodyRecords_[entityIndex].tick_ == index_->tick_) {
-            const IRPrefab::Spatial::ColliderRecord &record =
-                index_->movers_[bodyRecords_[entityIndex].record_].record_;
+        const std::uint32_t *bodyRecord =
+            deliverContacts_ || kCheckBodyRows
+                ? bodyRecords_.find(entity & IREntity::IR_ENTITY_ID_BITS)
+                : nullptr;
+        if (bodyRecord != nullptr) {
+            const IRPrefab::Spatial::ColliderRecord &record = index_->movers_[*bodyRecord].record_;
             IR_ASSERT(
                 record.id_ == entity,
                 "Collision response index record belongs to another body"
@@ -567,17 +617,19 @@ template <> struct System<COLLISION_RESPONSE> {
     }
 
     void fillBodyRecords() {
+        std::size_t bodies = 0;
+        for (const IRPrefab::Spatial::ColliderHit &mover : index_->movers_) {
+            if ((mover.record_.flags_ & IRPrefab::ColliderIndex::kResponseBody) != 0u) {
+                ++bodies;
+            }
+        }
+        bodyRecords_.reset(bodies);
         for (std::uint32_t record = 0; record < index_->movers_.size(); ++record) {
             const IRPrefab::Spatial::ColliderRecord &mover = index_->movers_[record].record_;
             if ((mover.flags_ & IRPrefab::ColliderIndex::kResponseBody) == 0u) {
                 continue;
             }
-            const std::size_t entityIndex =
-                static_cast<std::size_t>(mover.id_ & IREntity::IR_ENTITY_ID_BITS);
-            if (bodyRecords_.size() <= entityIndex) {
-                bodyRecords_.resize(entityIndex + 1u);
-            }
-            bodyRecords_[entityIndex] = BodyRecordLookup{index_->tick_, record};
+            bodyRecords_.insert(mover.id_ & IREntity::IR_ENTITY_ID_BITS, record);
         }
     }
 

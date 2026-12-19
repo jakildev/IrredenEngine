@@ -64,6 +64,13 @@ struct C_ColliderIndex {
     std::vector<ColliderIndexMoverNode> moverNodes_;
     std::vector<int> moverNodeLengths_;
     std::vector<IRJob::RowChunk> chunks_;
+
+    // The manager keeps its hooks across `destroyAllEntities`, so a hook left
+    // behind would run beside the next index's own on every destroy.
+    void onDestroy() {
+        IREntity::getEntityManager().unregisterPreDestroyHook(destroyHook_);
+        destroyHook_ = IREntity::kInvalidPreDestroyHookId;
+    }
 };
 
 } // namespace IRComponents

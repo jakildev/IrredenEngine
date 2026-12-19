@@ -161,19 +161,19 @@ class GridTest(unittest.TestCase):
             parse_cell("events-all-n1000-m10-dynamic-wauto").demo_args().index(
                 "--worker-threads") + 1], "-1")
 
-    def test_packed_cell_passes_its_stride_to_the_scene(self):
+    def test_packed_cell_selects_the_packed_response_mode(self):
         cell = parse_cell("response-n300000-m10000-static-s10-wauto")
         self.assertEqual(cell.stride, 10)
         self.assertEqual(cell.base, "response-n300000-m10000-static-s10")
         args = cell.demo_args()
-        self.assertEqual(args[args.index("--scale-mover-stride") + 1], "10")
-        self.assertNotIn("--scale-mover-stride",
-                         parse_cell("response-n300000-m10000-static-wauto").demo_args())
+        self.assertEqual(args[args.index("--scale-mode") + 1], "response-packed")
+        self.assertEqual(cell.counted_system, "CollisionResponse")
 
     def test_malformed_cells_are_rejected(self):
         for name in ("response-n10-m20-static-w0", "orbit-n10-m1-static-w0",
                      "response-n10-m1-static-w2", "response-n100-m20-static-s10-w0",
-                     "response-n100-m2-static-s0-w0"):
+                     "response-n100-m2-static-s0-w0", "response-n100-m2-static-s5-w0",
+                     "events-all-n100-m2-static-s10-w0"):
             with self.assertRaises(ValueError):
                 parse_cell(name)
 

@@ -24,6 +24,7 @@
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -1314,6 +1315,45 @@ TEST_F(CollisionResponseContactTest, DestroyedListenerDropsItsPendingResponseCon
 
     EXPECT_NO_THROW(tick());
     EXPECT_TRUE(IREntity::singleton<C_ContactBuffer>().records_.empty());
+}
+
+// Entity ids are never reused, so a long session hands out ever higher ones;
+// the body lookup is sized by the live bodies, and still finds each of them.
+TEST_F(CollisionResponseTest, BodyLookupIsBoundedByLiveBodiesAtHighEntityIds) {
+    IREntity::singleton<C_ContactBuffer>();
+    constexpr int kRounds = 4;
+    constexpr int kBodies = 20;
+    constexpr EntityId kIdsPerRound = 100'000u;
+    for (int round = 0; round < kRounds; ++round) {
+        m_entity_manager.advanceEntityIdWatermark(kIdsPerRound * static_cast<EntityId>(round + 1));
+        std::vector<EntityId> scene;
+        std::vector<EntityId> bodies;
+        scene.push_back(makeBox(vec3(0.0f, 0.0f, 1.0f), vec3(100.0f, 5.0f, 0.5f)));
+        for (int i = 0; i < kBodies; ++i) {
+            BodySpec spec;
+            spec.position_ = vec3(2.0f * static_cast<float>(i), 0.0f, -0.01f);
+            spec.velocity_ = vec3(0.0f, 0.0f, 1.0f);
+            spec.response_ = C_CollisionResponse{0.0f, 0.0f, true};
+            bodies.push_back(makeBody(spec));
+            IREntity::setComponent(bodies.back(), C_ContactEvent{});
+        }
+        ASSERT_GE(bodies.front(), kIdsPerRound);
+        tick();
+
+        std::vector<EntityId> listeners;
+        for (const IRComponents::ContactRecord &record :
+             IREntity::singleton<C_ContactBuffer>().responsePending_) {
+            listeners.push_back(record.self_);
+        }
+        std::sort(listeners.begin(), listeners.end());
+        EXPECT_EQ(listeners, bodies);
+        EXPECT_LE(responseSystem().bodyRecords_.size(), 4u * static_cast<std::size_t>(kBodies));
+
+        scene.insert(scene.end(), bodies.begin(), bodies.end());
+        for (const EntityId entity : scene) {
+            m_entity_manager.destroyEntity(entity);
+        }
+    }
 }
 
 TEST_F(CollisionResponseTest, TwoFrameRatesLandOnTheSameFace) {
