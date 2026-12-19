@@ -207,20 +207,56 @@ class OwnershipTests(unittest.TestCase):
 
 
 class NoticeTests(unittest.TestCase):
+    NOTICE = "licenses/libx264-164/copyright"
+    ROW = f"{CODEC}\t/usr/lib/{CODEC}\tlibx264-164\t{NOTICE}\tx264\t2:0.164.3108-1\n"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bundle = Path(tmp.name)
+        self.texts = self.bundle / "licenses" / "common-licenses"
+        self.texts.mkdir(parents=True)
+        (self.texts / "GPL-2").write_text("the full text")
+        (self.bundle / self.NOTICE).parent.mkdir()
+        (self.bundle / self.NOTICE).write_text(
+            "On Debian systems, the complete text of the GNU General Public License\n"
+            "version 2 can be found in `/usr/share/common-licenses/GPL-2'.\n")
+        (self.bundle / "LICENSE").write_text("MIT")
+        self.write_manifest(self.ROW)
+
+    def write_manifest(self, row: str) -> None:
+        (self.bundle / "licenses" / "manifest.tsv").write_text("header\n" + row)
+
+    def failures(self, *staged: str) -> list[str]:
+        return package_verify.linux_notice_failures(self.bundle, list(staged))[2]
+
+    def test_a_complete_bundle_passes(self) -> None:
+        self.assertEqual(package_verify.linux_notice_failures(self.bundle, [CODEC]),
+                         (1, 1, []))
+
     def test_every_library_needs_a_manifest_row_and_its_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            bundle = Path(tmp)
-            (bundle / "licenses" / "libx264-164").mkdir(parents=True)
-            (bundle / "LICENSE").write_text("MIT")
-            (bundle / "licenses" / "manifest.tsv").write_text(
-                "library\tsource\tpackage\tnotice\n"
-                f"{CODEC}\t/usr/lib/{CODEC}\tlibx264-164\tlicenses/libx264-164/copyright\n")
-            _, failures = package_verify.linux_notice_failures(bundle, [CODEC])
-            self.assertIn(CODEC, failures[0])
-            (bundle / "licenses" / "libx264-164" / "copyright").write_text("GPL")
-            self.assertEqual(package_verify.linux_notice_failures(bundle, [CODEC]), (1, []))
-            _, failures = package_verify.linux_notice_failures(bundle, [CODEC, AVCODEC])
-            self.assertIn(AVCODEC, failures[0])
+        self.assertIn(AVCODEC, self.failures(CODEC, AVCODEC)[0])
+        (self.bundle / self.NOTICE).unlink()
+        self.assertIn(CODEC, self.failures(CODEC)[0])
+
+    def test_every_library_needs_a_source_version(self) -> None:
+        self.write_manifest(self.ROW.replace("2:0.164.3108-1", ""))
+        self.assertIn(CODEC, self.failures(CODEC)[0])
+
+    def test_a_referenced_license_text_must_be_in_the_bundle(self) -> None:
+        (self.texts / "GPL-2").unlink()
+        self.assertEqual(self.failures(CODEC), [
+            "license texts the notices refer to are not in the bundle: ['GPL-2']"])
+
+    def test_reference_spellings_found_in_ubuntu_notices(self) -> None:
+        root = "/usr/share/common-licenses/"
+        for text, names in (
+                (f"`{root}LGPL-2.1'.", {"LGPL-2.1"}), (f"{root}GPL-3.", {"GPL-3"}),
+                (f"\u2018{root}GPL-2\u2019.", {"GPL-2"}), (f"({root}GPL-3)", {"GPL-3"}),
+                (f"`{root}{{MPL-1.1,GPL-2,LGPL-2.1}}'.", {"MPL-1.1", "GPL-2", "LGPL-2.1"}),
+                (f"{root}GPL {root}Apache-2.0\".", {"GPL", "Apache-2.0"})):
+            with self.subTest(text=text):
+                self.assertEqual(package_verify.common_license_references(text), names)
 
 
 @unittest.skipUnless(CAN_LOAD, f"needs Linux with {', '.join(LOADER_TOOLS)}")
@@ -234,11 +270,15 @@ class LoaderTests(unittest.TestCase):
         self.host = self.root / "host"
         self.dest = self.root / "stage"
         self.docs = self.root / "doc"
-        for directory in (self.host, self.dest, self.docs / "pkg"):
+        self.texts = self.root / "common-licenses"
+        for directory in (self.host, self.dest, self.docs / "pkg", self.texts):
             directory.mkdir(parents=True)
-        (self.docs / "pkg" / "copyright").write_text("terms")
+        (self.texts / "GPL-3").write_text("the full text")
+        (self.texts / "GPL").symlink_to("GPL-3")
+        (self.docs / "pkg" / "copyright").write_text("see /usr/share/common-licenses/GPL.")
         self.dpkg = self.root / "dpkg-query"
-        self.dpkg.write_text('#!/bin/sh\necho "pkg:amd64: $2"\n')
+        self.dpkg.write_text('#!/bin/sh\nif [ "$1" = -S ]; then echo "pkg:amd64: $2"\n'
+                             "else printf 'src\\t1.0-1\\n'; fi\n")
         self.dpkg.chmod(0o755)
         self.allowlist = self.root / "allowlist.txt"
         self.allowlist.write_text(
@@ -269,7 +309,8 @@ class LoaderTests(unittest.TestCase):
             ["cmake", f"-DEXE={self.exe}", f"-DDEST={self.dest}",
              f"-DOBJDUMP={shutil.which('objdump')}", f"-DLICENSE_FILE={REPO_ROOT / 'LICENSE'}",
              f"-DALLOWLIST={self.allowlist}", f"-DDPKG_QUERY={self.dpkg}",
-             f"-DDOC_ROOT={self.docs}", "-P", str(BUNDLER)], capture_output=True, text=True)
+             f"-DDOC_ROOT={self.docs}", f"-DCOMMON_LICENSES={self.texts}",
+             "-P", str(BUNDLER)], capture_output=True, text=True)
 
     def test_the_loader_selects_the_staged_parent_and_child(self) -> None:
         sources = sorted(self.host.iterdir())
@@ -287,6 +328,21 @@ class LoaderTests(unittest.TestCase):
             self.assertEqual(ldd.selected[name], str(self.dest / name))
         shutil.rmtree(self.host)
         self.assertEqual(subprocess.run([str(self.exe)]).returncode, 42)
+
+    def test_the_staged_notices_satisfy_the_audit(self) -> None:
+        proc = self.bundle()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            package_verify.linux_notice_failures(
+                self.dest, ["libparent.so.1", "libchild.so.1"]), (1, 1, []))
+        self.assertIn("\tsrc\t1.0-1\n", (self.dest / "licenses" / "manifest.tsv").read_text())
+        self.assertFalse((self.dest / "licenses" / "common-licenses" / "GPL").is_symlink())
+
+    def test_absent_license_texts_are_fatal(self) -> None:
+        shutil.rmtree(self.texts)
+        proc = self.bundle()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no license texts in", proc.stderr)
 
     def test_an_unresolved_dependency_is_fatal(self) -> None:
         (self.host / "libchild.so.1").unlink()

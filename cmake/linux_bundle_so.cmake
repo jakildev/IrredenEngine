@@ -4,7 +4,7 @@
 #   cmake -DEXE=<staged exe> -DDEST=<staging dir> -DOBJDUMP=<objdump>
 #         -DLICENSE_FILE=<repository LICENSE>
 #         [-DPATCHELF=<path>] [-DDPKG_QUERY=<path>] [-DALLOWLIST=<file>]
-#         [-DDOC_ROOT=<dir>] -P linux_bundle_so.cmake
+#         [-DDOC_ROOT=<dir>] [-DCOMMON_LICENSES=<dir>] -P linux_bundle_so.cmake
 #
 # Report mode, used by scripts/package-verify.py:
 #   cmake -DEXE=<built exe> -DOBJDUMP=<objdump> -DREPORT_ONLY=ON
@@ -23,14 +23,17 @@
 #
 # Every bundle-owned library is copied next to the executable under the name
 # its load edges use, and it and the executable get DT_RUNPATH=$ORIGIN. Only
-# staged copies are written. The bundle also gets the repository LICENSE, the
-# Debian copyright file of every package that owns a copied library, and
-# licenses/manifest.tsv, which maps each library to both. Ownership comes from
-# dpkg, so packaging needs a Debian-family host.
+# staged copies are written. The bundle also gets the repository LICENSE and,
+# under licenses/, the Debian copyright file of every package that owns a copied
+# library, the common license texts those files refer to instead of quoting, and
+# manifest.tsv, which maps each library to its package, its notice and the exact
+# source package it was built from. Ownership comes from dpkg, so packaging
+# needs a Debian-family host.
 #
 # An unresolved dependency, one name claimed by two different files, a library
-# without an owner or a notice, and a failed copy or rewrite are all fatal: the
-# caller zips only after this script succeeds.
+# without an owner, a notice or a source version, absent common license texts,
+# and a failed copy or rewrite are all fatal: the caller zips only after this
+# script succeeds.
 #
 # Status lines, one per item:
 #   -- R <resolved path>          -- U <unresolved name>
@@ -137,6 +140,13 @@ if(NOT REPORT_ONLY)
     if(NOT DOC_ROOT)
         set(DOC_ROOT "/usr/share/doc")
     endif()
+    if(NOT COMMON_LICENSES)
+        set(COMMON_LICENSES "/usr/share/common-licenses")
+    endif()
+    file(GLOB _license_texts "${COMMON_LICENSES}/*")
+    if(NOT _license_texts)
+        message(FATAL_ERROR "linux_bundle_so: no license texts in ${COMMON_LICENSES}")
+    endif()
 endif()
 
 set(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM "linux+elf")
@@ -223,6 +233,18 @@ function(_linux_owning_package real output_var)
     message(FATAL_ERROR "linux_bundle_so: no Debian package owns ${real}")
 endfunction()
 
+# Sets `output_var` to "<source package>\t<source version>" of a binary package.
+function(_linux_source_package package output_var)
+    execute_process(
+        COMMAND "${DPKG_QUERY}" -W "-f=\${source:Package}\t\${source:Version}\n" "${package}"
+        OUTPUT_VARIABLE _answer
+        RESULT_VARIABLE _result)
+    if(NOT _result EQUAL 0 OR NOT _answer MATCHES "^([^\t\n]+\t[^\t\n]+)\n")
+        message(FATAL_ERROR "linux_bundle_so: dpkg records no source version of ${package}")
+    endif()
+    set(${output_var} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+endfunction()
+
 function(_linux_set_origin_runpath elf)
     execute_process(
         COMMAND "${PATCHELF}" --set-rpath "$ORIGIN" "${elf}"
@@ -234,7 +256,15 @@ function(_linux_set_origin_runpath elf)
 endfunction()
 
 configure_file("${LICENSE_FILE}" "${DEST}/LICENSE" COPYONLY)
-set(_manifest "library\tsource\tpackage\tnotice\n")
+# Several texts are symlinks to a numbered version; the bundle gets real files.
+file(MAKE_DIRECTORY "${DEST}/licenses/common-licenses")
+foreach(_text IN LISTS _license_texts)
+    get_filename_component(_name "${_text}" NAME)
+    file(REAL_PATH "${_text}" _real)
+    file(COPY_FILE "${_real}" "${DEST}/licenses/common-licenses/${_name}")
+endforeach()
+
+set(_manifest "library\tpath\tpackage\tnotice\tsource package\tsource version\n")
 set(_packages "")
 foreach(_name IN LISTS _owned)
     file(REAL_PATH "${_path_${_name}}" _real)
@@ -254,11 +284,12 @@ foreach(_name IN LISTS _owned)
         endif()
         file(MAKE_DIRECTORY "${DEST}/licenses/${_package}")
         file(COPY_FILE "${_source_notice}" "${DEST}/${_notice}")
+        _linux_source_package("${_package}" _source_${_package})
         list(APPEND _packages "${_package}")
     endif()
-    string(APPEND _manifest "${_name}\t${_real}\t${_package}\t${_notice}\n")
+    string(APPEND _manifest
+        "${_name}\t${_real}\t${_package}\t${_notice}\t${_source_${_package}}\n")
 endforeach()
-file(MAKE_DIRECTORY "${DEST}/licenses")
 file(WRITE "${DEST}/licenses/manifest.tsv" "${_manifest}")
 _linux_set_origin_runpath("${EXE}")
 

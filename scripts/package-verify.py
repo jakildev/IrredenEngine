@@ -9,7 +9,8 @@ ad-hoc signature. On Linux, the probe runs the package helper's resolver and
 ownership rule over the built executable, and the audit asks the loader
 (``ldd``, with ``LD_LIBRARY_PATH`` unset) which file every dependency of the
 unpacked executable selects: each must be in the bundle, or on the host and in
-``cmake/linux_system_library_allowlist.txt``.
+``cmake/linux_system_library_allowlist.txt``. Every bundled library must also have
+its license notice, the license texts that notice names, and a source version.
 
 Build the package first (``fleet-build --target <target>Package``).
 
@@ -544,20 +545,43 @@ def grade_linux_closure(exe: str, bundle: str, staged: list[str], reading: LddRe
     return closure
 
 
-def linux_notice_failures(bundle: Path, staged: list[str]) -> tuple[int, list[str]]:
-    """The number of package notices and what the license manifest leaves out."""
+def common_license_references(notice: str) -> set[str]:
+    """The texts a Debian copyright file names under /usr/share/common-licenses.
+
+    The names sit in prose, so sentence punctuation can follow them, and one
+    reference can list several names in braces.
+    """
+    references: set[str] = set()
+    for group, name in re.findall(
+            r"/common-licenses/(?:\{([^}]*)\}|([A-Za-z0-9][A-Za-z0-9.+-]*))", notice):
+        names = group.split(",") if group else [name]
+        references.update(entry.strip().rstrip(".") for entry in names)
+    return references
+
+
+def linux_notice_failures(bundle: Path, staged: list[str]) -> tuple[int, int, list[str]]:
+    """The notice count, the count of common texts they name, and the gaps."""
     failures = []
     if not (bundle / "LICENSE").is_file():
         failures.append("no LICENSE in the bundle")
     manifest = bundle / "licenses" / "manifest.tsv"
     rows = manifest.read_text(encoding="utf-8").splitlines()[1:] if manifest.is_file() else []
     notices = {fields[0]: fields[3] for fields in (row.split("\t") for row in rows)
-               if len(fields) == 4}
+               if len(fields) == 6 and all(fields)}
     unattributed = [name for name in staged
                     if name not in notices or not (bundle / notices[name]).is_file()]
     if unattributed:
-        failures.append(f"bundled libraries without a license notice: {unattributed}")
-    return len(set(notices.values())), failures
+        failures.append("bundled libraries without a license notice or source version: "
+                        f"{unattributed}")
+    referenced: set[str] = set()
+    for notice in set(notices.values()):
+        if (bundle / notice).is_file():
+            referenced |= common_license_references(
+                (bundle / notice).read_text(encoding="utf-8", errors="replace"))
+    if absent := sorted(name for name in referenced
+                        if not (bundle / "licenses" / "common-licenses" / name).is_file()):
+        failures.append(f"license texts the notices refer to are not in the bundle: {absent}")
+    return len(set(notices.values())), len(referenced), failures
 
 
 def linux_dynamic_reader(readelf: str) -> Callable[[str], ElfDynamic]:
@@ -624,10 +648,11 @@ def check_linux_audit(build_dir: Path, target: str, zip_path: Path | None,
         closure = grade_linux_closure(
             str(exe), str(bundle), staged, parse_ldd(proc.stdout),
             linux_dynamic_reader(readelf), read_linux_allowlist())
-        notices, notice_failures = linux_notice_failures(bundle, staged)
+        notices, texts, notice_failures = linux_notice_failures(bundle, staged)
 
     print(f"audit: extracted={extracted} B bundled ELF={len(staged) + 1} "
-          f"({len(staged)} libraries) notices={notices}")
+          f"({len(staged)} libraries) notices={notices} "
+          f"license texts referenced={texts}")
     print(f"audit: selected in bundle={len(closure.in_bundle)} "
           f"platform={len(closure.on_host)} outside={closure.outside} "
           f"unresolved={closure.unresolved}")

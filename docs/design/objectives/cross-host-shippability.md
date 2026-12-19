@@ -42,6 +42,9 @@ each host. On Linux a library may stay outside the bundle only when
 `cmake/linux_system_library_allowlist.txt` names it and everything it needs.
 `linux-package.yml` builds and audits that archive on every PR that touches the
 packaging files and runs it in a container without FFmpeg.
+No archive is cleared for public distribution: each bundles GPL and LGPL
+libraries without their source or an offer of it, and only the Linux one
+carries license notices (#6158).
 `scripts/package-smoke.py` (#4765, PR #4778) is the automated clean-box smoke: it unpacks the package, restores the archived
 mode bits and launches the executable through `fleet-run`, with the host's
 clean-box restriction applied by `ir-run`'s child options (`--child-env` /
@@ -74,4 +77,4 @@ oldest from 2026-09-21 and 2026-08-21, so row 4 stays open.
 | 2026-10-27 | #4765 | `scripts/package-smoke.py` automates the clean-box smoke via new `ir-run` child options (`--child-env` / `--child-unset` / `--child-prefix`) that restrict only the packaged executable. macOS arm measured: `IRShapeDebug` runs CLEAN under the Homebrew-denial `sandbox-exec` profile with `DYLD_*` unset; an archive missing `libglfw.3.dylib` fails with the dyld error. The per-host smoke row stays open until the Windows (#4774) and Linux (#4775) arms land. |
 | 2026-10-28 | #4774, #4775 | Windows and Linux arms approved for their native runs (`fleet:agent-approved`, plan-residual of #4765; host-pinned) |
 | 2026-10-31 | #4774 | Windows arm measured natively: `scripts/package-smoke.py` passes on `IRShapeDebug` (`RESULT=CLEAN`), and an archive missing `avcodec-62.dll` fails (`exit=127`, `RESULT=FAIL`). The harness now passes the clean-box `PATH` in MSYS POSIX form, because the Windows form is split at the drive colons. It also reads `SystemRoot` case-insensitively, because native Python spells it `SYSTEMROOT`. Row 2 stays open for the Linux arm (#4775). |
-| 2026-12-19 | #6136 | Linux package bundles the exe's ELF closure (FFmpeg + codecs) with `$ORIGIN` runpaths and license notices. `linux-package.yml` audits the archive and runs `IRShapeDebug` CLEAN in an Ubuntu 24.04 container without FFmpeg. The per-host smoke row stays open for the fleet-host run and its loader-failure control (#4775). |
+| 2026-12-19 | #6136 | Linux package bundles the exe's ELF closure (FFmpeg + codecs) with `$ORIGIN` runpaths, license notices and the license texts they name. `linux-package.yml` audits the archive and runs `IRShapeDebug` CLEAN in an Ubuntu 24.04 container without FFmpeg. The per-host smoke row stays open for the fleet-host run and its loader-failure control (#4775). |

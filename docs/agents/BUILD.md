@@ -378,13 +378,16 @@ The archive holds one `<target>/` folder — the executable, its `data/`,
 `shaders/`, `scripts/` (the exe-relative layout `IREngine::init` resolves
 via `current_path(exeDir)`), and the platform runtime libraries — so it
 runs by double-click on a clean box. `IRShapeDebug` is the reference.
+**No archive is cleared for public distribution:** each bundles GPL and LGPL
+libraries without their source or an offer of it (#6158).
 
 - **Linux** — `cmake/linux_bundle_so.cmake` copies the exe's transitive ELF
   closure (FFmpeg, its codecs) next to it with `RUNPATH=$ORIGIN`, except the
   platform runtime in `cmake/linux_system_library_allowlist.txt`. A listed
   library is copied too when anything it needs is: a host library never looks
-  in the bundle. `licenses/` holds the Debian copyright files and
-  `manifest.tsv`. Needs `patchelf` and a Debian-family host; an unresolved or
+  in the bundle. `licenses/` holds the Debian copyright files, the common
+  license texts they name, and `manifest.tsv` (each library's source package
+  and version). Needs `patchelf` and a Debian-family host; an unresolved or
   conflicting dependency or a missing notice fails with no archive. The
   `IRShapeDebug` debug zip is ~158 MiB (~460 MiB extracted, 140 libraries).
 - **Windows** — `cmake/windows_bundle_dlls.cmake` walks the exe's PE imports
