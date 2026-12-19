@@ -360,6 +360,7 @@ add_executable(IrredenEngineTest
   utility/ir_utility_test.cpp
   update/collider_index_test.cpp
   update/collision_contact_trace_test.cpp
+  update/collision_playground_test.cpp
   update/collision_scale_scene_test.cpp
   update/collision_response_test.cpp
   update/collision_scan_counters_test.cpp
@@ -532,7 +533,8 @@ target_include_directories(IrredenEngineTest PRIVATE
 # editors/font_maker/font_maker_bdf_test.cpp drives its BDF source model on copies of the
 # committed strikes (IR_TEST_FONT_DATA_DIR).
 target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creations/editors)
-# update/collision_scale_scene_test.cpp builds the collider scaling scene's cells.
+# update/collision_scale_scene_test.cpp builds the collider scaling scene's cells;
+# update/collision_playground_test.cpp runs the playground's simulation stages.
 target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creations/demos)
 target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_FONT_HEADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/include/irreden/render"

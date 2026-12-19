@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Collision overlap",
-  "description": "A lit arena showing overlap colour changes and collision response.",
+  "description": "A lit playground of 300 bouncing mixed-shape bodies, and a small scene explaining overlap and response.",
   "group": "physics",
   "tags": [
     "physics"
@@ -11,11 +11,14 @@
     {
       "name": "IRCollisionOverlapDemo",
       "display": "Collision overlap",
-      "description": "Shows moving voxel bodies, overlap enter and exit, and a response body stopping at an obstacle.",
+      "description": "The playground launches mixed-shape voxel bodies around a walled arena; each flashes yellow on a hit. The screenshot preset shows overlap enter and exit, and a response body stopping at an obstacle.",
       "presets": [
         {
           "name": "Interactive",
-          "args": []
+          "args": [
+            "--config-preset",
+            "configs/playground.lua"
+          ]
         },
         {
           "name": "Screenshot",

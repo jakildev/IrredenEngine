@@ -8,6 +8,9 @@
 //
 // `--scale-stress` runs `scale_stress.lua`: the collider scaling scene of
 // scale_stress.cpp, read by scripts/perf/collider_controls.py.
+//
+// `--config-preset configs/playground.lua` opens the playground of
+// playground_scene.hpp instead.
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_video.hpp>
@@ -37,11 +40,15 @@
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 
+#include "playground_scene.hpp"
 #include "scale_stress.hpp"
+#include "voxel_recolor.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <list>
+#include <optional>
 
 namespace IRComponents {
 
@@ -65,6 +72,8 @@ constexpr IRVideo::AutoScreenshotShot kDefaultShots[] = {
     {4.0f, vec2(0, 0), 0.0f, "overlap_active"},
     {4.0f, vec2(0, 0), 0.0f, "overlap_clear"},
 };
+
+constexpr int kDefaultSettleFrames = 40;
 
 constexpr IRVideo::AutoScreenshotShot kStressShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "collision_overlap_demo"},
@@ -273,7 +282,7 @@ void registerLuaBindings() {
     });
 }
 
-void registerDefaultPipelines(int autoWarmupFrames) {
+void registerDefaultUpdatePipeline() {
     std::list<IRSystem::SystemId> updatePipeline = {
         IRSystem::createSystem<
             IRComponents::C_LocalTransform,
@@ -317,22 +326,7 @@ void registerDefaultPipelines(int autoWarmupFrames) {
                     }
                     const Color color =
                         appearance.active_ ? appearance.overlap_ : appearance.normal_;
-                    for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-                        voxelSet.voxels_[i].color_ = color;
-                        voxelSet.mirrorToRotationSource(i);
-                    }
-                    // Both demo colours are opaque and keep identical bounds, so
-                    // refresh only their GPU records. Marking cull bounds dirty
-                    // would needlessly rebuild the pool-wide bounds mid-demo.
-                    IRPrefab::VoxelPool::withPoolByEntity(
-                        voxelSet.canvasEntity_,
-                        [&](IRComponents::C_VoxelPool &pool) {
-                            pool.markRecordsChanged(
-                                voxelSet.voxelStartIdx_,
-                                static_cast<std::size_t>(voxelSet.numVoxels_)
-                            );
-                        }
-                    );
+                    CollisionDemo::recolorOccupied(voxelSet, color);
                     appearance.applied_ = appearance.active_;
                 }
             )
@@ -342,16 +336,15 @@ void registerDefaultPipelines(int autoWarmupFrames) {
         IRPrefab::Pipeline::voxelUpdate({.omit_ = {IRSystem::PROPAGATE_TRANSFORM}})
     );
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
+}
 
+template <std::size_t N>
+void registerRenderPipeline(
+    int autoWarmupFrames, int settleFrames, const IRVideo::AutoScreenshotShot (&shots)[N]
+) {
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Pipeline::worldRender();
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
-    if (autoWarmupFrames > 0) {
-        IRVideo::AutoScreenshotConfig cfg{};
-        cfg.warmupFrames_ = autoWarmupFrames;
-        cfg.settleFrames_ = 40;
-        IRVideo::setAutoScreenshotShots(cfg, kDefaultShots);
-        renderPipeline.push_back(IRVideo::createAutoScreenshotSystem(cfg));
-    }
+    IRVideo::appendAutoScreenshotIfRequested(renderPipeline, autoWarmupFrames, shots, settleFrames);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
@@ -369,14 +362,22 @@ int main(int argc, char **argv) {
     autoWarmupFrames = args.autoScreenshotWarmupFrames();
     g_responseStress = args.getFlag("--response-stress");
     const bool scaleStress = ScaleStress::requested();
-    IREngine::runScript(
-        scaleStress        ? "scale_stress.lua"
-        : g_responseStress ? "response_stress.lua"
-                           : "main.lua"
-    );
-
-    if (!scaleStress && !g_responseStress) {
-        registerDefaultPipelines(autoWarmupFrames);
+    const std::optional<Playground::Config> playground =
+        scaleStress || g_responseStress ? std::nullopt
+                                        : Playground::readPreset(args.configPreset());
+    if (playground) {
+        Playground::spawn();
+        IRSystem::registerPipeline(
+            IRTime::Events::UPDATE,
+            Playground::createUpdatePipeline(*playground)
+        );
+        registerRenderPipeline(autoWarmupFrames, Playground::kShotSettleFrames, Playground::kShots);
+    } else if (scaleStress || g_responseStress) {
+        IREngine::runScript(scaleStress ? "scale_stress.lua" : "response_stress.lua");
+    } else {
+        IREngine::runScript("main.lua");
+        registerDefaultUpdatePipeline();
+        registerRenderPipeline(autoWarmupFrames, kDefaultSettleFrames, kDefaultShots);
     }
 
     const int autoProfileFrames = args.autoProfileFrames();
