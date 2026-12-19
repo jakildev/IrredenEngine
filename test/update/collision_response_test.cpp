@@ -1925,16 +1925,23 @@ TEST_F(CollisionSleepTest, SweptResponseBodyWakesSleepingTarget) {
 }
 
 TEST_F(CollisionSleepTest, GridPathFiltersAwakeResponseNeighbours) {
+#ifdef IR_RELEASE
+    GTEST_SKIP() << "Raw grid candidate instrumentation is available only in assert builds";
+#endif
     setDirectSolidLimit(0u);
-    BodySpec left;
-    left.position_ = vec3(-0.5f, 0.0f, -0.5f);
-    left.mask_ = kBodyLayer;
-    left.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
-    BodySpec right = left;
-    right.position_.x = 0.5f;
-    makeBody(left);
-    makeBody(right);
+    makeBox(vec3(1000.0f, 0.0f, 0.0f), vec3(0.5f));
+    constexpr int kSide = 30;
+    BodySpec body;
+    body.mask_ = kBodyLayer;
+    body.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    for (int y = 0; y < kSide; ++y) {
+        for (int x = 0; x < kSide; ++x) {
+            body.position_ = vec3(static_cast<float>(x), static_cast<float>(y), -0.5f);
+            makeBody(body);
+        }
+    }
 
+    tick();
     tick();
 
     EXPECT_EQ(responseSystem().pairs_, 0u);
@@ -2096,7 +2103,9 @@ TEST_F(CollisionSleepTest, LambdaModifiersRefusePromotion) {
     }
 
     EXPECT_FALSE(IRPrefab::Collision::isSleeping(body));
-    EXPECT_FALSE(IREntity::singleton<IRComponents::C_ColliderIndex>().sleepEvidence_.contains(body));
+    EXPECT_FALSE(
+        IREntity::singleton<IRComponents::C_ColliderIndex>().sleepEvidence_.contains(body)
+    );
 }
 
 TEST_F(CollisionSleepTest, SameFlushIneligibilityMakesSleepAttachReject) {
@@ -2331,10 +2340,7 @@ TEST_F(CollisionSleepTest, ResettledAndRelayeredSupportsWakeInThatUpdate) {
     const EntityId relayeredBody = makeSleepingBodyOnSupport(4.0f);
 
     IRPrefab::Static::resettle(resettledSupport);
-    IREntity::setComponent(
-        relayeredSupport,
-        C_CollisionLayer{kBodyLayer, 0u, true}
-    );
+    IREntity::setComponent(relayeredSupport, C_CollisionLayer{kBodyLayer, 0u, true});
     tick();
 
     EXPECT_FALSE(IRPrefab::Collision::isSleeping(resettledBody));
