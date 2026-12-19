@@ -782,7 +782,8 @@ inline void resolveShots(Recipe &recipe) {
 // Reads one OccupancyCheck against the live editable set. Wired as a
 // GuiTest PREDICATE assertion so session state checks share the harness's
 // single GUI-ASSERT emitter instead of hand-rolling the log line per check.
-// Defined in main.cpp, where the editable-set entity handle lives.
+// Every predicate below is defined under session_checks/ and reads its context
+// through boundCheck<T>(), which also yields the editor it checks.
 bool evaluateOccupancyCheck(const void *context, std::string &actual);
 bool evaluateSceneUiPressCheck(const void *context, std::string &actual);
 bool evaluatePartTransformCheck(const void *context, std::string &actual);
@@ -805,46 +806,42 @@ bool evaluatePartSpinCheck(const void *context, std::string &actual);
 bool evaluatePartModeDropdownCheck(const void *context, std::string &actual);
 bool evaluateEditorInputCheck(const void *context, std::string &actual);
 
-// Read one PartsListCheck / CameraZoomCheck. Defined in main.cpp, where the
-// PARTS list widget and the entity scene live.
+// Read one PartsListCheck / CameraZoomCheck.
 bool evaluatePartsListCheck(const void *context, std::string &actual);
 bool evaluateCameraZoomCheck(const void *context, std::string &actual);
 
 // Reads one PickCheck through the editor's edit pick. Same PREDICATE channel
-// as evaluateOccupancyCheck. Defined in main.cpp, beside the pick itself.
+// as evaluateOccupancyCheck.
 bool evaluatePickCheck(const void *context, std::string &actual);
 
 // Sweeps the rendered frame for agreement with the edit pick; reads one
-// PickMatchesRenderCheck. Defined in main.cpp.
+// PickMatchesRenderCheck.
 bool evaluatePickMatchesRender(const void *context, std::string &actual);
 
 // Reads one FillGhostCheck against the fill tool's ghost shape and the main
-// canvas's entity ids. Defined in main.cpp, where the ghost entity lives.
+// canvas's entity ids.
 bool evaluateFillGhostCheck(const void *context, std::string &actual);
 
 // Reads one SliderCheck against the live widget its target_ names. Same
 // PREDICATE channel as evaluateOccupancyCheck, for the same reason: the
-// widget entity ids don't exist at recipe-build time. Defined in main.cpp,
-// where the ANIM panel's slider entity handles live.
+// widget entity ids don't exist at recipe-build time.
 bool evaluateSliderCheck(const void *context, std::string &actual);
 
 // Reads one ComponentCheck / PanelLabelCheck against the loaded module.
-// Defined in main.cpp, where the module host and its docked panels live.
 bool evaluateComponentCheck(const void *context, std::string &actual);
 bool evaluatePanelLabelCheck(const void *context, std::string &actual);
 bool evaluateRecipePagerCheck(const void *context, std::string &actual);
 
 // Read one PartGateCheck / ManifestCheck against the live entity scene and the
-// file its last save wrote. Defined in main.cpp, where the scene lives.
+// file its last save wrote.
 bool evaluatePartGateCheck(const void *context, std::string &actual);
 bool evaluateManifestCheck(const void *context, std::string &actual);
 
-// Reads one ComponentValueCheck against the entity scene. Defined in main.cpp,
-// where the entity scene and the module's Lua state live.
+// Reads one ComponentValueCheck against the entity scene.
 bool evaluateComponentValueCheck(const void *context, std::string &actual);
 
 // Read one PartExtentCheck / MirrorCheck / LoftMaskCheck against the live
-// part, the editor's symmetry state and the loft masks. Defined in main.cpp.
+// part, the editor's symmetry state and the loft masks.
 bool evaluatePartExtentCheck(const void *context, std::string &actual);
 bool evaluateMirrorCheck(const void *context, std::string &actual);
 bool evaluateLoftMaskCheck(const void *context, std::string &actual);

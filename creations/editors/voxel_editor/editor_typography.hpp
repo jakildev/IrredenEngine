@@ -7,6 +7,9 @@
 #include <string>
 
 namespace IRVoxelEditor {
+// Panel titles draw the bold strike at this size.
+inline constexpr int kPanelTitleSizePx = 16;
+
 inline IREntity::EntityId makeEditorPanel(
     IRMath::ivec2 pos,
     IRMath::ivec2 size,

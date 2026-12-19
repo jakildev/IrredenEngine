@@ -1,6 +1,15 @@
 set(IR_VOXEL_EDITOR_RUNTIME_DIR ${CMAKE_CURRENT_BINARY_DIR})
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${IR_VOXEL_EDITOR_RUNTIME_DIR})
-add_executable(IRVoxelEditor main.cpp)
+add_executable(IRVoxelEditor
+    main.cpp
+    session_checks/camera_checks.cpp
+    session_checks/part_checks.cpp
+    session_checks/pick_checks.cpp
+    session_checks/session_driver.cpp
+    session_checks/session_specs.cpp
+    session_checks/standing_checks.cpp
+    session_checks/workflow_checks.cpp
+)
 target_link_libraries(IRVoxelEditor PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs) plus the

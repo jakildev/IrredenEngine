@@ -10,8 +10,8 @@
     "creations/editors/font_maker/systems/system_font_maker.hpp": 1005,
     "creations/editors/voxel_editor/entity_scene.hpp": 1225,
     "creations/editors/voxel_editor/lua_session_bindings.hpp": 1123,
-    "creations/editors/voxel_editor/main.cpp": 13167,
-    "creations/editors/voxel_editor/session_builder.hpp": 3008,
+    "creations/editors/voxel_editor/main.cpp": 9611,
+    "creations/editors/voxel_editor/session_builder.hpp": 2987,
     "creations/editors/voxel_editor/sessions.hpp": 4041,
     "creations/launcher/main_lua.cpp": 1425
   },

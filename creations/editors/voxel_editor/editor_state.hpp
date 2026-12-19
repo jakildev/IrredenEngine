@@ -43,6 +43,7 @@
 #include "part_size_panel.hpp"
 #include "screen_alignment.hpp"
 #include "sculpt_panel.hpp"
+#include "session_checks/session_check_binding.hpp"
 #include "sessions.hpp"
 #include "shape_placement.hpp"
 #include "shapes_panel.hpp"
@@ -53,6 +54,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -330,7 +332,10 @@ struct EditorState {
     IRPrefab::GuiTest::LatchState guiAssertLatch_;
     int sessionAssertShotIndex_ = -1;
     int sessionAssertFrame_ = 0;
+    std::array<IRVideo::GuiTestShot, kGuiTestShotCount> standingShots_{};
     std::array<std::vector<IRPrefab::GuiTest::Assertion>, kGuiTestShotCount> shotAssertions_;
+    // Predicate contexts point into this, so it must not relocate its elements.
+    std::deque<SessionCheckBinding> checkBindings_;
     float probePanPeakSpeed_ = 0.0f;
     EditorLayerManager layerManager_;
     IREntity::EntityId sceneVoxelSetEntity_ = IREntity::kNullEntity;

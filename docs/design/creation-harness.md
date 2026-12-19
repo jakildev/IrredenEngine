@@ -461,7 +461,7 @@ and the anonymous-namespace globals (`main.cpp:511`, `:6410`) move to a header.
 
 | Seam | Proof |
 |---|---|
-| 1. Session evaluators: read-only over editor state and called only from the assert-frame hook, so a pure move | GUI behaviour on the default table and every named session; Render regression 2/2 |
+| 1. Session evaluators (done, in `creations/editors/voxel_editor/session_checks/`): called only from the assert-frame hook, and some prepare editor state before they read it, so the move keeps callback order and per-frame mutation | GUI behaviour on the default table and every named session; Render regression 2/2 |
 | 2. Commands | GUI behaviour on `actions_workflow` and `actions_restart` |
 | 3. Panels, one per PR, largest first | GUI behaviour on that panel's session with `--gui-layout-check` |
 | 4. Tools, then document | the sessions that drive each tool; GUI behaviour on `document_workflow` |

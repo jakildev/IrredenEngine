@@ -123,7 +123,7 @@
 //
 // `module_loaded` proves the `--module <dir>` seam against whatever module is
 // loaded: its expectations come from `<dir>/session_expect.lua` (resolved into
-// a ModuleSessionSpec in main.cpp), so no module content is named here. It
+// a ModuleSessionSpec in session_checks/), so no module content is named here. It
 // reads the registry enumeration and the docked panels (each must draw a
 // label with the expected text, whatever else it draws), then applies one recipe
 // through the RECIPES panel and undoes it.
@@ -375,7 +375,7 @@ constexpr bool usesComponentSpec(Id id) {
            id == Id::COMPONENT_FIELD_KEY;
 }
 
-// What module_loaded asserts, resolved in main.cpp from the loaded module and
+// What module_loaded asserts, resolved in session_checks/ from the loaded module and
 // its session_expect.lua. Cells are set-local, already evaluated through the
 // recipe — a recipe is pure, so the prediction is the cells Apply will write.
 struct ModuleSessionSpec {
@@ -405,7 +405,7 @@ struct ModuleSessionSpec {
     std::vector<std::string> errors_;
 };
 
-// What a component session does, resolved in main.cpp from the loaded module
+// What a component session does, resolved in session_checks/ from the loaded module
 // and the session's session_expect.lua entry.
 struct ComponentAttachSpec {
     std::string session_;
@@ -430,7 +430,7 @@ constexpr const char *kCompositeProofSpinComponent = "C_AutoSpin";
 constexpr float kCompositeProofSpinRate = 0.02f;
 constexpr const char *kCompositeProofSpinLiteral = "{ axis = { 0, 0, 1 }, radiansPerFrame = 0.02 }";
 
-// What composite_proof authors from the loaded module, resolved in main.cpp
+// What composite_proof authors from the loaded module, resolved in session_checks/
 // from the sidecar's `compositeProof` entry at kCompositeProofPartSize.
 struct CompositeProofSpec {
     ModuleSessionSpec stem_;
