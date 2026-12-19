@@ -7,6 +7,7 @@
 
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/math/ir_math_types.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
@@ -64,6 +65,7 @@ struct C_ColliderIndex {
     // The UPDATE tick of the last build, and of the build before it.
     std::uint64_t tick_ = kNeverBuilt;
     std::uint64_t previousTick_ = kNeverBuilt;
+    bool rebuildRequired_ = false;
     std::size_t staticSolidCount_ = 0;
     std::size_t solidCount_ = 0;
     // Listeners a response contact can name: static response solids that
@@ -96,6 +98,9 @@ struct C_ColliderIndex {
     std::unordered_map<IREntity::EntityId, std::vector<IREntity::EntityId>> supportSleepers_;
     std::unordered_map<IREntity::EntityId, std::vector<IREntity::EntityId>> sleeperSupports_;
     std::unordered_set<IREntity::EntityId> queuedWakes_;
+    bool globalInputsInitialized_ = false;
+    std::uint64_t globalModifierRevision_ = 0;
+    IRMath::vec3 gravityVector_{0.0f};
 
     // The manager keeps its hooks across `destroyAllEntities`, so a hook left
     // behind would run beside the next index's own on every destroy.

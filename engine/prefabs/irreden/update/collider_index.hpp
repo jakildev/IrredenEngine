@@ -21,6 +21,7 @@
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
+#include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/spatial/collider_grid.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
@@ -30,6 +31,7 @@
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
+#include <irreden/update/components/component_gravity_3d.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 
 #include <algorithm>
@@ -42,6 +44,8 @@
 namespace IRPrefab::Collision {
 void wake(IREntity::EntityId entity);
 void drainWakes();
+void wakeForGlobalInputChanges(IRComponents::C_ColliderIndex &index);
+void auditSleepingInputs(const IRComponents::C_ColliderIndex &index);
 } // namespace IRPrefab::Collision
 
 namespace IRPrefab::ColliderIndex {
@@ -647,16 +651,21 @@ inline const IRComponents::C_ColliderIndex *indexOrNull() {
 /// sweep-state attaches it queues apply at the next structural flush.
 inline BuildCounts build() {
     IR_ASSERT_MAIN_THREAD();
-    IRPrefab::Collision::drainWakes();
     IRComponents::C_ColliderIndex &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    IRPrefab::Collision::wakeForGlobalInputChanges(index);
+    IRPrefab::Collision::drainWakes();
+    IRPrefab::Collision::auditSleepingInputs(index);
     const std::uint64_t tick = IRSystem::getEventTickCount(IRTime::Events::UPDATE);
-    if (index.tick_ == tick) {
+    if (index.tick_ == tick && !index.rebuildRequired_) {
         return BuildCounts{};
     }
     IR_PROFILE_SCOPE("buildColliderIndex");
     detail::ensureDestroyHook(index);
-    index.previousTick_ = index.tick_;
-    index.tick_ = tick;
+    if (index.tick_ != tick) {
+        index.previousTick_ = index.tick_;
+        index.tick_ = tick;
+    }
+    index.rebuildRequired_ = false;
 
     BuildCounts counts;
     counts.built_ = true;
@@ -717,6 +726,79 @@ inline BuildCounts build() {
 namespace IRPrefab::Collision {
 
 inline constexpr std::uint32_t kCollisionSleepRestTicks = 30;
+
+inline void wakeForGlobalInputChanges(IRComponents::C_ColliderIndex &index) {
+    const IRComponents::C_GlobalModifiers *globals =
+        IREntity::singletonOrNull<IRComponents::C_GlobalModifiers>();
+    const std::uint64_t modifierRevision = globals == nullptr ? 0u : globals->revision_;
+    const IRComponents::C_Gravity3D *gravity =
+        IREntity::singletonOrNull<IRComponents::C_Gravity3D>();
+    const IRMath::vec3 gravityVector =
+        gravity == nullptr ? IRMath::vec3(0.0f) : gravity->getVector();
+    if (!index.globalInputsInitialized_) {
+        index.globalInputsInitialized_ = true;
+        index.globalModifierRevision_ = modifierRevision;
+        index.gravityVector_ = gravityVector;
+        return;
+    }
+    const bool modifiersChanged = index.globalModifierRevision_ != modifierRevision;
+    const bool gravityChanged = index.gravityVector_ != gravityVector;
+    index.globalModifierRevision_ = modifierRevision;
+    index.gravityVector_ = gravityVector;
+    if (!modifiersChanged && !gravityChanged) {
+        return;
+    }
+    std::vector<IREntity::EntityId> wakes;
+    wakes.reserve(index.sleeperSupports_.size());
+    for (const auto &[sleeper, supports] : index.sleeperSupports_) {
+        (void)supports;
+        const bool affectedByGravity =
+            gravityChanged &&
+            IREntity::getComponentOptional<IRComponents::C_HasGravity>(sleeper).has_value();
+        const bool affectedByModifiers =
+            modifiersChanged &&
+            IREntity::getComponentOptional<IRComponents::C_Modifiers>(sleeper).has_value() &&
+            !IREntity::getComponentOptional<IRComponents::C_NoGlobalModifiers>(sleeper).has_value();
+        if (affectedByGravity || affectedByModifiers) {
+            wakes.push_back(sleeper);
+        }
+    }
+    for (IREntity::EntityId sleeper : wakes) {
+        wake(sleeper);
+    }
+}
+
+inline void auditSleepingInputs(const IRComponents::C_ColliderIndex &index) {
+#ifndef IR_RELEASE
+    for (const auto &[sleeper, supports] : index.sleeperSupports_) {
+        (void)supports;
+        const auto membership =
+            IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(sleeper);
+        const auto world = IREntity::getComponentOptional<IRComponents::C_WorldTransform>(sleeper);
+        const auto collider =
+            IREntity::getComponentOptional<IRComponents::C_ColliderIso3DAABB>(sleeper);
+        const auto layer = IREntity::getComponentOptional<IRComponents::C_CollisionLayer>(sleeper);
+        const auto velocity = IREntity::getComponentOptional<IRComponents::C_Velocity3D>(sleeper);
+        if (!membership || !world || !collider || !layer || !velocity) {
+            continue;
+        }
+        const Spatial::ColliderRecord current = ColliderIndex::detail::record(
+            sleeper,
+            **world,
+            **collider,
+            **layer,
+            membership.value()->filedFlags_
+        );
+        IR_ASSERT(
+            ColliderIndex::detail::filedFrom(**membership, current) &&
+                velocity.value()->velocity_ == IRMath::vec3(0.0f),
+            "Sleeping collider inputs changed without requesting wake"
+        );
+    }
+#else
+    (void)index;
+#endif
+}
 
 namespace detail {
 
@@ -794,7 +876,7 @@ class SleepAttachKeyOwner {
             }
             index.sleepEvidence_.erase(evidence);
         }
-        index.tick_ = IRComponents::C_ColliderIndex::kNeverBuilt;
+        index.rebuildRequired_ = true;
     }
 };
 
@@ -1012,6 +1094,7 @@ inline void wake(IREntity::EntityId entity) {
             IR_ASSERT(index->staticListenerCount_ > 0, "Sleeper listener count underflow");
             --index->staticListenerCount_;
         }
+        membership.value()->filedFlags_ &= ~(ColliderIndex::kSleeper | ColliderIndex::kListener);
         ColliderIndex::detail::unlinkSleeper(*index, entity);
         const auto world = IREntity::getComponentOptional<IRComponents::C_WorldTransform>(entity);
         if (world) {
@@ -1026,7 +1109,7 @@ inline void wake(IREntity::EntityId entity) {
         }
         IREntity::removeComponentDeferred<IRComponents::C_ColliderIndexed>(entity);
         IREntity::removeComponentDeferred<IRComponents::C_Sleeping>(entity);
-        index->tick_ = IRComponents::C_ColliderIndex::kNeverBuilt;
+        index->rebuildRequired_ = true;
     }
 }
 
@@ -1050,7 +1133,7 @@ inline void drainWakes() {
                 IREntity::getComponentOptional<IRComponents::C_CollisionResponse>(entity)) {
             response.value()->resting_ = false;
         }
-        index->tick_ = IRComponents::C_ColliderIndex::kNeverBuilt;
+        index->rebuildRequired_ = true;
         completed.push_back(entity);
     }
     for (IREntity::EntityId entity : completed) {

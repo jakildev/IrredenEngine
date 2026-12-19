@@ -580,7 +580,12 @@ template <> struct System<COLLISION_RESPONSE> {
                 ),
                 velocity.velocity_ * vec3(deltaTime_)
             };
-            index_->grid_.query(query, hits);
+            index_->grid_.query(
+                query,
+                hits,
+                IRPrefab::ColliderIndex::kSolid,
+                IRPrefab::ColliderIndex::kResponseBody
+            );
             for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
                 if (detail::wakesSleeper(wakeQuery, hit.record_)) {
                     wakeIds.push_back(hit.record_.id_);
