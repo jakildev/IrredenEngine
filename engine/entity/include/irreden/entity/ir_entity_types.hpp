@@ -50,6 +50,11 @@ enum class StaticGuard : std::uint8_t { NONE, INPUT, DERIVED };
 /// every translation unit that names the component sees the same value.
 template <typename Component> inline constexpr StaticGuard kStaticGuard = StaticGuard::NONE;
 
+/// True when writing `Component` changes velocity and therefore must not
+/// match an engine-sleeping row. This stays separate from `kStaticGuard`:
+/// velocity is not a pose input and must not change the static contract.
+template <typename Component> inline constexpr bool kSleepVelocityWrite = false;
+
 /// True for a component that does not survive an archetype move it is not
 /// part of: attaching or detaching any other component, or changing the
 /// parent relation, drops it from the destination archetype.

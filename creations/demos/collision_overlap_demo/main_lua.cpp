@@ -183,6 +183,7 @@ void registerLuaBindings() {
         sol::table scaleStress = script.lua().create_table();
         scaleStress["spawn"] = &ScaleStress::spawn;
         scaleStress["responseMode"] = &ScaleStress::responseMode;
+        scaleStress["sleepMode"] = &ScaleStress::sleepMode;
         scaleStress["startSystem"] = &ScaleStress::startSystem;
         scaleStress["summarySystem"] = &ScaleStress::summarySystem;
         script.lua()["IRScaleStress"] = scaleStress;

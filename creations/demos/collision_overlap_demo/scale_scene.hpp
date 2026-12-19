@@ -9,6 +9,7 @@
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/system/components/component_static.hpp>
+#include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
@@ -23,7 +24,7 @@
 
 namespace ScaleStress {
 
-enum class Mode { EVENTS_ALL, EVENTS_MOVERS, RESPONSE };
+enum class Mode { EVENTS_ALL, EVENTS_MOVERS, RESPONSE, RESPONSE_SLEEP };
 
 // 400 unit colliders a 32-block chunk: a 20 x 20 lattice at 1.6 blocks.
 inline constexpr int kLatticeSide = 20;
@@ -119,6 +120,19 @@ inline IREntity::EntityId spawnMover(Mode mode, IRMath::vec3 position, float dir
     );
 }
 
+inline IREntity::EntityId spawnRestingBody(IRMath::vec3 position) {
+    using namespace IRComponents;
+    using IRMath::vec3;
+    return IREntity::createEntity(
+        C_LocalTransform{position},
+        C_Velocity3D{0.0f, 0.0f, 0.0f},
+        C_Acceleration3D{0.0f, 0.0f, 60.0f},
+        C_ColliderIso3DAABB{vec3(kHalfExtent)},
+        C_CollisionLayer{COLLISION_LAYER_PARTICLE, COLLISION_LAYER_DEFAULT, true},
+        C_CollisionResponse{0.0f, 0.0f, true, kFloorZ}
+    );
+}
+
 inline Scene spawnScene(const SceneSpec &spec) {
     const int chunks = (spec.colliders_ + kLatticePerChunk - 1) / kLatticePerChunk;
     int chunksPerRow = 1;
@@ -133,6 +147,11 @@ inline Scene spawnScene(const SceneSpec &spec) {
     scene.colliders_.reserve(static_cast<std::size_t>(spec.colliders_));
     for (int n = 0; n < spec.colliders_; ++n) {
         IRMath::vec3 position = latticePosition(n, chunksPerRow);
+        if (spec.mode_ == Mode::RESPONSE_SLEEP) {
+            scene.colliders_.push_back(spawnRestingBody(position));
+            ++scene.movers_;
+            continue;
+        }
         if (stride > 0 && n % stride == 0 && scene.movers_ < spec.movers_) {
             // Alternate columns drift opposite ways, so neighbouring movers
             // close on each other instead of travelling together.

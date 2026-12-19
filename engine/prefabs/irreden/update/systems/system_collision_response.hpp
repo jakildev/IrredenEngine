@@ -7,6 +7,7 @@
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/math/physics.hpp>
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
@@ -64,6 +65,32 @@ struct ResolvedCollisionContact {
     int axis_;
     int sign_;
 };
+
+inline bool wakesSleeper(
+    const IRPrefab::Spatial::ColliderHit &query, const IRPrefab::Spatial::ColliderRecord &sleeper
+) {
+    if ((sleeper.flags_ & IRPrefab::ColliderIndex::kSleeper) == 0u) {
+        return false;
+    }
+    const IRPrefab::Spatial::ColliderBox start{
+        query.record_.box_.min_ - query.displacement_,
+        query.record_.box_.max_ - query.displacement_
+    };
+    if (IRPrefab::ColliderIndex::detail::boxesOpenOverlap(start, sleeper.box_)) {
+        return true;
+    }
+    if (query.displacement_ == vec3(0.0f)) {
+        return false;
+    }
+    const IRMath::SweptAabbHit hit = IRMath::sweptAabbHit(
+        query.record_.box_.min_,
+        query.record_.box_.max_,
+        sleeper.box_.min_,
+        sleeper.box_.max_,
+        query.displacement_
+    );
+    return hit.hit_ && hit.axis_ != IRMath::kSweptAabbNoAxis;
+}
 
 // One dispatch's map from a body's entity id to its record in the index's
 // mover array: open addressing with linear probing, at most half full. Sized
@@ -388,6 +415,19 @@ template <> struct System<COLLISION_RESPONSE> {
         std::uint64_t pairs_ = 0;
     };
 
+    struct SleepResult {
+        IREntity::EntityId entity_;
+        C_LocalTransform local_;
+        C_WorldTransform world_;
+        C_Velocity3D velocity_;
+        C_ColliderIso3DAABB collider_;
+        C_CollisionLayer layer_;
+        C_CollisionResponse response_;
+        std::size_t supportOffset_ = 0;
+        std::size_t supportCount_ = 0;
+        bool floorSupport_ = false;
+    };
+
     // Assert builds check every body's row against its index record, so they
     // fill the body lookup whether or not a contact is delivered.
 #ifdef IR_RELEASE
@@ -415,8 +455,12 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<detail::CollisionSolid>> solidsByWorker_;
     std::vector<std::vector<detail::ResolvedCollisionContact>> contactsByWorker_;
     std::vector<std::vector<ContactRecord>> contactRecordsByWorker_;
+    std::vector<std::vector<SleepResult>> sleepResultsByWorker_;
+    std::vector<std::vector<IREntity::EntityId>> sleepSupportsByWorker_;
+    std::vector<std::vector<IREntity::EntityId>> wakeIdsByWorker_;
     std::vector<WorkerCounts> countsByWorker_;
     detail::BodyRecordTable bodyRecords_;
+    bool useDirectSolids_ = false;
 
     void beginTick() {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
@@ -433,7 +477,8 @@ template <> struct System<COLLISION_RESPONSE> {
             "Collision response direct-solid limit exceeds its fixed maximum"
         );
         directSolids_.clear();
-        if (solidCount_ <= directSolidLimit_) {
+        useDirectSolids_ = solidCount_ <= directSolidLimit_ && index_->sleeperSupports_.empty();
+        if (useDirectSolids_) {
             IR_ASSERT(
                 index_->responseSolids_.size() == solidCount_,
                 "Collision response direct-solid list differs from its count"
@@ -454,6 +499,9 @@ template <> struct System<COLLISION_RESPONSE> {
             solidsByWorker_.resize(slots);
             contactsByWorker_.resize(slots);
             contactRecordsByWorker_.resize(slots);
+            sleepResultsByWorker_.resize(slots);
+            sleepSupportsByWorker_.resize(slots);
+            wakeIdsByWorker_.resize(slots);
         }
         for (std::vector<detail::CollisionCandidate> &candidates : candidatesByWorker_) {
             candidates.reserve(solidCount_);
@@ -476,6 +524,15 @@ template <> struct System<COLLISION_RESPONSE> {
         for (std::vector<ContactRecord> &records : contactRecordsByWorker_) {
             records.clear();
             records.reserve(6u);
+        }
+        for (std::vector<SleepResult> &results : sleepResultsByWorker_) {
+            results.clear();
+        }
+        for (std::vector<IREntity::EntityId> &supports : sleepSupportsByWorker_) {
+            supports.clear();
+        }
+        for (std::vector<IREntity::EntityId> &ids : wakeIdsByWorker_) {
+            ids.clear();
         }
         if (countsByWorker_.size() < slots) {
             countsByWorker_.resize(slots);
@@ -500,21 +557,34 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<detail::CollisionSolid> &solids = solidsByWorker_[worker];
         std::vector<detail::ResolvedCollisionContact> &contacts = contactsByWorker_[worker];
         std::vector<ContactRecord> &contactRecords = contactRecordsByWorker_[worker];
+        std::vector<SleepResult> &sleepResults = sleepResultsByWorker_[worker];
+        std::vector<IREntity::EntityId> &sleepSupports = sleepSupportsByWorker_[worker];
+        std::vector<IREntity::EntityId> &wakeIds = wakeIdsByWorker_[worker];
         WorkerCounts &counts = countsByWorker_[worker];
         ++counts.rows_;
         const vec3 integrated = worldTransform.translation_;
         solids.clear();
         std::span<const detail::CollisionSolid> selectedSolids;
-        if (layer.isSolid_ && solidCount_ <= directSolidLimit_) {
+        if (layer.isSolid_ && useDirectSolids_) {
             selectedSolids = directSolids_;
         } else if (layer.isSolid_) {
-            index_->grid_.query(
-                gridQuery(entity, worldTransform, velocity, collider, layer, response),
-                hits,
-                IRPrefab::ColliderIndex::kSolid,
-                IRPrefab::ColliderIndex::kResponseBody
-            );
+            const IRPrefab::Spatial::ColliderHit query =
+                gridQuery(entity, worldTransform, velocity, collider, layer, response);
+            const IRPrefab::Spatial::ColliderHit wakeQuery{
+                IRPrefab::ColliderIndex::detail::record(
+                    entity,
+                    worldTransform,
+                    collider,
+                    layer,
+                    0u
+                ),
+                velocity.velocity_ * vec3(deltaTime_)
+            };
+            index_->grid_.query(query, hits);
             for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
+                if (detail::wakesSleeper(wakeQuery, hit.record_)) {
+                    wakeIds.push_back(hit.record_.id_);
+                }
                 if ((hit.record_.flags_ & IRPrefab::ColliderIndex::kSolid) == 0u ||
                     (hit.record_.flags_ & IRPrefab::ColliderIndex::kResponseBody) != 0u) {
                     continue;
@@ -555,9 +625,32 @@ template <> struct System<COLLISION_RESPONSE> {
             deltaTime_,
             contactTolUlps_,
             candidates,
-            deliverContacts_ ? &contacts : nullptr
+            &contacts
         );
         localTransform.translation_ += worldTransform.translation_ - integrated;
+
+        const std::size_t supportOffset = sleepSupports.size();
+        for (const detail::ResolvedCollisionContact &contact : contacts) {
+            sleepSupports.push_back(contact.solid_);
+        }
+        const bool floorSupport =
+            response.hasFloor_ && response.resting_ &&
+            worldTransform.translation_.z + collider.centerOffset_.z + collider.halfExtents_.z ==
+                response.floorZ_;
+        sleepResults.push_back(
+            SleepResult{
+                entity,
+                localTransform,
+                worldTransform,
+                velocity,
+                collider,
+                layer,
+                response,
+                supportOffset,
+                sleepSupports.size() - supportOffset,
+                floorSupport
+            }
+        );
 
         if (!deliverContacts_) {
             return;
@@ -597,6 +690,41 @@ template <> struct System<COLLISION_RESPONSE> {
             rows_ += counts.rows_;
             pairs_ += counts.pairs_;
         }
+        std::vector<IREntity::EntityId> rested;
+        std::vector<IREntity::EntityId> wakes;
+        for (const std::vector<IREntity::EntityId> &workerWakes : wakeIdsByWorker_) {
+            wakes.insert(wakes.end(), workerWakes.begin(), workerWakes.end());
+        }
+        std::sort(wakes.begin(), wakes.end());
+        wakes.erase(std::unique(wakes.begin(), wakes.end()), wakes.end());
+        for (IREntity::EntityId entity : wakes) {
+            IRPrefab::Collision::wake(entity);
+        }
+        const std::uint64_t tick = IRSystem::getEventTickCount(IRTime::Events::UPDATE);
+        for (std::size_t worker = 0; worker < sleepResultsByWorker_.size(); ++worker) {
+            const std::vector<SleepResult> &results = sleepResultsByWorker_[worker];
+            std::vector<IREntity::EntityId> &supports = sleepSupportsByWorker_[worker];
+            for (const SleepResult &result : results) {
+                if (IRPrefab::Collision::observeRested(
+                        result.entity_,
+                        result.local_,
+                        result.world_,
+                        result.velocity_,
+                        result.collider_,
+                        result.layer_,
+                        result.response_,
+                        std::span<IREntity::EntityId>(supports)
+                            .subspan(result.supportOffset_, result.supportCount_),
+                        result.floorSupport_,
+                        tick
+                    )) {
+                    rested.push_back(result.entity_);
+                }
+            }
+        }
+        std::sort(rested.begin(), rested.end());
+        rested.erase(std::unique(rested.begin(), rested.end()), rested.end());
+        IRPrefab::Collision::sleepRested(rested);
         if (contactBuffer_ == nullptr) {
             return;
         }
@@ -655,8 +783,10 @@ template <> struct System<COLLISION_RESPONSE> {
             IRMath::max(detail::maxAbsComponent(start), detail::maxAbsComponent(integrated)) +
             detail::maxAbsComponent(collider.centerOffset_) +
             detail::maxAbsComponent(collider.halfExtents_);
-        const float queryPad =
-            3.0f * detail::collisionContactTolerance(queryMagnitude, contactTolUlps_);
+        const float queryPad = 3.0f * detail::collisionContactTolerance(
+                                          IRMath::max(queryMagnitude, index_->maxContactMagnitude_),
+                                          contactTolUlps_
+                                      );
         queryBox.min_ -= vec3(queryPad);
         queryBox.max_ += vec3(queryPad);
         return IRPrefab::Spatial::ColliderHit{

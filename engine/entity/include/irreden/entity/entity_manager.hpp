@@ -13,9 +13,12 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <set>
 #include <span>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 
 // TODO: a component should be registered with a size so it
 // can be copied around generically just as data.
@@ -39,10 +42,18 @@ struct PendingComponentRemoval {
 using PreDestroyHook = std::function<void(EntityId)>;
 using PreDestroyHookId = std::uint32_t;
 inline constexpr PreDestroyHookId kInvalidPreDestroyHookId = 0;
+using TrackedChangeHook = std::function<void(EntityId)>;
+using TrackedChangeHookId = std::uint32_t;
+inline constexpr TrackedChangeHookId kInvalidTrackedChangeHookId = 0;
 
 struct PreDestroyHookEntry {
     PreDestroyHookId id_;
     PreDestroyHook hook_;
+};
+
+struct TrackedChangeHookEntry {
+    TrackedChangeHookId id_;
+    TrackedChangeHook hook_;
 };
 
 // Per-worker staging buffer for deferred structural mutations
@@ -279,6 +290,7 @@ class EntityManager {
         recordComponentTraits(
             componentId,
             kStaticGuard<std::remove_cv_t<Component>>,
+            kSleepVelocityWrite<std::remove_cv_t<Component>>,
             kClearedByForeignMove<std::remove_cv_t<Component>>,
             kTracksInputChanges<std::remove_cv_t<Component>>,
             EngineAttach<std::remove_cv_t<Component>>::kRestricted
@@ -344,6 +356,12 @@ class EntityManager {
         return it == m_staticGuards.end() ? StaticGuard::NONE : it->second;
     }
 
+    /// Whether writing this runtime component is a velocity write for the
+    /// sleeping-row matching policy.
+    bool sleepVelocityWrite(ComponentId componentType) const {
+        return m_sleepVelocityWrites.contains(componentType);
+    }
+
     /// Whether `componentType` was registered with `kClearedByForeignMove`.
     bool isClearedByForeignMove(ComponentId componentType) const {
         return std::find(
@@ -389,9 +407,67 @@ class EntityManager {
                 entity,
                 getComponentType<Component>(),
                 getComponentType<typename EngineAttach<Component>::Companion>(),
+                kNullComponent,
+                kNullComponent,
                 [](IComponentData *column) {
                     castComponentDataPointer<Component>(column)->dataVector.emplace_back();
-                }
+                },
+                {},
+                nullptr,
+                nullptr
+            }
+        );
+    }
+
+    /// Restricted attach with one atomic transition component and one
+    /// removed component. `canApply` is rechecked after all earlier staged
+    /// changes; `didApply` runs synchronously after the completed row move.
+    template <typename Component, typename TransitionComponent, typename RemovedComponent>
+        requires(EngineAttach<Component>::kRestricted)
+    void attachEngineComponentDeferred(
+        EntityId entity,
+        EngineAttachKey<Component>,
+        TransitionComponent transition,
+        bool (*canApply)(EntityId),
+        void (*didApply)(EntityId)
+    ) {
+        IR_ASSERT(
+            isMainThreadForDeferred(),
+            "EntityManager::attachEngineComponentDeferred must run on the main thread"
+        );
+        m_pendingEngineAttaches.push_back(
+            PendingEngineAttach{
+                entity,
+                getComponentType<Component>(),
+                getComponentType<typename EngineAttach<Component>::Companion>(),
+                getComponentType<TransitionComponent>(),
+                getComponentType<RemovedComponent>(),
+                [](IComponentData *column) {
+                    castComponentDataPointer<Component>(column)->dataVector.emplace_back();
+                },
+                [value = std::move(transition)](IComponentData *column, int row, bool existed) {
+                    auto &data = castComponentDataPointer<TransitionComponent>(column)->dataVector;
+                    if (existed) {
+                        data[static_cast<std::size_t>(row)] = value;
+                    } else {
+                        data.push_back(value);
+                    }
+                },
+                canApply,
+                didApply
+            }
+        );
+    }
+
+    template <typename Component>
+        requires(EngineAttach<Component>::kRestricted)
+    void cancelEngineComponentDeferred(EntityId entity, EngineAttachKey<Component>) {
+        const ComponentId component = getComponentType<Component>();
+        std::erase_if(
+            m_pendingEngineAttaches,
+            [this, entity, component](const PendingEngineAttach &attach) {
+                return entityBits(attach.entity_) == entityBits(entity) &&
+                       attach.component_ == component;
             }
         );
     }
@@ -749,6 +825,11 @@ class EntityManager {
     PreDestroyHookId registerPreDestroyHook(PreDestroyHook hook);
     void unregisterPreDestroyHook(PreDestroyHookId id);
 
+    /// Observe the ids appended to the tracked-change log without consuming
+    /// that log. Hooks run after the row reaches its destination archetype.
+    TrackedChangeHookId registerTrackedChangeHook(TrackedChangeHook hook);
+    void unregisterTrackedChangeHook(TrackedChangeHookId id);
+
     /// Singleton-component support. One entity per component type, cached
     /// by `ComponentId`. The cache is lazily validated: if the cached
     /// entity has been destroyed (e.g. by `destroyAllEntities`), the next
@@ -792,7 +873,12 @@ class EntityManager {
         EntityId entity_;
         ComponentId component_;
         ComponentId companion_;
+        ComponentId transitionComponent_;
+        ComponentId removedComponent_;
         void (*appendDefaultRow_)(IComponentData *column);
+        std::function<void(IComponentData *, int, bool)> applyTransition_;
+        bool (*canApply_)(EntityId);
+        void (*didApply_)(EntityId);
     };
 
     // The new-archetype half of `setComponent`, its only caller.
@@ -853,6 +939,7 @@ class EntityManager {
     // session ever approaches the cap, switch to a tiered allocator.
     std::atomic<EntityId> m_nextEntityId{IR_RESERVED_ENTITIES};
     std::unordered_map<ComponentId, StaticGuard> m_staticGuards;
+    std::unordered_set<ComponentId> m_sleepVelocityWrites;
     std::vector<ComponentId> m_foreignClearedComponents;
     std::vector<ComponentId> m_parentChainComponents;
     std::vector<ComponentId> m_restrictedComponents;
@@ -865,6 +952,8 @@ class EntityManager {
     std::vector<PreDestroyHookEntry> m_preDestroyHooks;
     PreDestroyHookId m_nextPreDestroyHookId{1};
     bool m_preDestroyHookIterating{false};
+    std::vector<TrackedChangeHookEntry> m_trackedChangeHooks;
+    TrackedChangeHookId m_nextTrackedChangeHookId{1};
     // Set for the span of `destroyAllEntities`: peers die in index order
     // there, so no hook may run against them (see registerPreDestroyHook).
     bool m_preDestroyHooksSuppressed{false};
@@ -885,6 +974,7 @@ class EntityManager {
     void recordComponentTraits(
         ComponentId componentType,
         StaticGuard guard,
+        bool sleepVelocityWrite,
         bool foreignCleared,
         bool tracksInputChanges,
         bool restricted
@@ -909,6 +999,7 @@ class EntityManager {
     /// when its node tracks input changes. `withDescendants` does the same
     /// down the tracked subtree, for a change the descendants compose under.
     void handleInputChange(EntityId entity, bool withDescendants = true);
+    void recordTrackedChange(EntityId entity);
     void handleInputChangeOfChildren(EntityId parent);
     // Removes from `type` every cleared-by-foreign-move component of
     // `fromNode` other than `named`. True when it removed one.

@@ -35,6 +35,7 @@
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
+#include <irreden/update/collider_index.hpp>
 #include <irreden/update/systems/system_dispatch_lua_overlap.hpp>
 
 #include <cstddef>
@@ -49,18 +50,14 @@ namespace IRScript::detail {
 inline IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP> *resolveOverlapDispatch() {
     const IRSystem::SystemId id = IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP);
     if (id == IRSystem::kNullSystemId) {
-        throw sol::error{
-            "IRCollision.onOverlap*: DISPATCH_LUA_OVERLAP is not registered "
-            "— the C++ creation must call "
-            "LuaScript::registerPrefabSystem<IRSystem::DISPATCH_LUA_OVERLAP>() "
-            "and add it to the UPDATE pipeline before main.lua registers handlers"
-        };
+        throw sol::error{"IRCollision.onOverlap*: DISPATCH_LUA_OVERLAP is not registered "
+                         "— the C++ creation must call "
+                         "LuaScript::registerPrefabSystem<IRSystem::DISPATCH_LUA_OVERLAP>() "
+                         "and add it to the UPDATE pipeline before main.lua registers handlers"};
     }
     auto *system = IRSystem::getSystemParams<IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP>>(id);
     if (system == nullptr) {
-        throw sol::error{
-            "IRCollision.onOverlap*: overlap dispatch system params are null"
-        };
+        throw sol::error{"IRCollision.onOverlap*: overlap dispatch system params are null"};
     }
     return system;
 }
@@ -77,7 +74,7 @@ inline void bindCollisionEvents(LuaScript &script) {
 
     if (!collision["Layer"].valid()) {
         sol::table layer = lua.create_table();
-#define IR_BIND_COLLISION_LAYER(name) \
+#define IR_BIND_COLLISION_LAYER(name)                                                              \
     layer[#name] = static_cast<lua_Integer>(IRComponents::CollisionLayerMask::name)
         IR_BIND_COLLISION_LAYER(COLLISION_LAYER_DEFAULT);
         IR_BIND_COLLISION_LAYER(COLLISION_LAYER_NOTE_BLOCK);
@@ -110,6 +107,13 @@ inline void bindCollisionEvents(LuaScript &script) {
             }
             return result;
         });
+
+    collision["wake"] = [](lua_Integer entity) {
+        IRPrefab::Collision::wake(static_cast<IREntity::EntityId>(entity));
+    };
+    collision["isSleeping"] = [](lua_Integer entity) {
+        return IRPrefab::Collision::isSleeping(static_cast<IREntity::EntityId>(entity));
+    };
 
     collision["onOverlapEnter"] =
         [](lua_Integer layerA, lua_Integer layerB, sol::protected_function fn) {

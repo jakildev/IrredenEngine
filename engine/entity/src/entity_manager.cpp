@@ -42,12 +42,16 @@ void EntityManager::cacheComponentType(std::size_t slot, ComponentId componentTy
 void EntityManager::recordComponentTraits(
     ComponentId componentType,
     StaticGuard guard,
+    bool sleepVelocityWrite,
     bool foreignCleared,
     bool tracksInputChanges,
     bool restricted
 ) {
     if (guard != StaticGuard::NONE) {
         m_staticGuards.emplace(componentType, guard);
+    }
+    if (sleepVelocityWrite) {
+        m_sleepVelocityWrites.insert(componentType);
     }
     if (foreignCleared) {
         m_foreignClearedComponents.push_back(componentType);
@@ -91,7 +95,7 @@ void EntityManager::removeForeignClearedRows(
         }
     }
     if (dropped) {
-        m_trackedChanges.push_back(entityBits(entity));
+        recordTrackedChange(entity);
     }
 }
 
@@ -102,6 +106,14 @@ void EntityManager::takeTrackedChanges(std::vector<EntityId> &out) {
     );
     out.insert(out.end(), m_trackedChanges.begin(), m_trackedChanges.end());
     m_trackedChanges.clear();
+}
+
+void EntityManager::recordTrackedChange(EntityId entity) {
+    const EntityId id = entityBits(entity);
+    m_trackedChanges.push_back(id);
+    for (const TrackedChangeHookEntry &entry : m_trackedChangeHooks) {
+        entry.hook_(id);
+    }
 }
 
 void EntityManager::reserveRows(ArchetypeNode *node, int rows) {
@@ -131,7 +143,7 @@ void EntityManager::handleInputChange(EntityId entity, bool withDescendants) {
         }
     }
     if (!logged) {
-        m_trackedChanges.push_back(entityBits(entity));
+        recordTrackedChange(entity);
     }
     if (withDescendants) {
         handleInputChangeOfChildren(entity);
@@ -417,6 +429,22 @@ void EntityManager::unregisterPreDestroyHook(PreDestroyHookId id) {
     }
 }
 
+TrackedChangeHookId EntityManager::registerTrackedChangeHook(TrackedChangeHook hook) {
+    IR_ASSERT(static_cast<bool>(hook), "registerTrackedChangeHook called with empty hook");
+    const TrackedChangeHookId id = m_nextTrackedChangeHookId++;
+    m_trackedChangeHooks.push_back(TrackedChangeHookEntry{id, std::move(hook)});
+    return id;
+}
+
+void EntityManager::unregisterTrackedChangeHook(TrackedChangeHookId id) {
+    if (id == kInvalidTrackedChangeHookId) {
+        return;
+    }
+    std::erase_if(m_trackedChangeHooks, [id](const TrackedChangeHookEntry &entry) {
+        return entry.id_ == id;
+    });
+}
+
 void EntityManager::destroyComponents(EntityId entity) {
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_ENTITY_OPS);
     EntityRecord &record = getRecord(entity);
@@ -619,6 +647,53 @@ void EntityManager::applyPendingEngineAttaches() {
         }
         const Archetype &type = record->archetypeNode->type_;
         if (!type.contains(attach.companion_) || type.contains(attach.component_)) {
+            continue;
+        }
+        if (attach.canApply_ != nullptr && !attach.canApply_(entityBits(attach.entity_))) {
+            continue;
+        }
+        if (attach.transitionComponent_ != kNullComponent) {
+            ArchetypeNode *fromNode = record->archetypeNode;
+            const unsigned int fromRow = static_cast<unsigned int>(record->row);
+            Archetype destination = fromNode->type_;
+            destination.insert(attach.component_);
+            destination.insert(attach.transitionComponent_);
+            destination.erase(attach.removedComponent_);
+            for (ComponentId cleared : m_foreignClearedComponents) {
+                if (cleared != attach.component_) {
+                    destination.erase(cleared);
+                }
+            }
+            Archetype kept;
+            std::set_intersection(
+                fromNode->type_.begin(),
+                fromNode->type_.end(),
+                destination.begin(),
+                destination.end(),
+                std::inserter(kept, kept.end())
+            );
+            const bool transitionExisted = fromNode->type_.contains(attach.transitionComponent_);
+            ArchetypeNode *toNode = m_archetypeGraph.findCreateArchetypeNode(destination);
+            moveEntityByArchetype(*record, kept, fromNode, toNode);
+            for (ComponentId dropped : fromNode->type_) {
+                if (!kept.contains(dropped)) {
+                    fromNode->components_.at(dropped)->removeDataAndPack(static_cast<int>(fromRow));
+                }
+            }
+            attach.appendDefaultRow_(toNode->components_.at(attach.component_).get());
+            attach.applyTransition_(
+                toNode->components_.at(attach.transitionComponent_).get(),
+                record->row,
+                transitionExisted
+            );
+            IR_ASSERT(
+                toNode->components_.at(attach.component_)->size() == toNode->length_ &&
+                    toNode->components_.at(attach.transitionComponent_)->size() == toNode->length_,
+                "attachEngineComponentDeferred transition columns out of sync"
+            );
+            if (attach.didApply_ != nullptr) {
+                attach.didApply_(entityBits(attach.entity_));
+            }
             continue;
         }
         ArchetypeNode *toNode = moveForAddedComponent(*record, attach.component_);
@@ -923,7 +998,7 @@ void EntityManager::setChildOfRelation(EntityId entity, RelationId relation) {
     if (tracksChain) {
         // The link is a pose input of the entity and of everything below it.
         if (!cleared) {
-            m_trackedChanges.push_back(entityBits(entity));
+            recordTrackedChange(entity);
         }
         handleInputChangeOfChildren(entity);
     }
@@ -1221,7 +1296,7 @@ void EntityManager::removeComponentById(
         // Removing a cleared component by name is logged like a foreign
         // drop, so its consumer re-judges the entity either way.
         if (isClearedByForeignMove(componentType)) {
-            m_trackedChanges.push_back(entityBits(entity));
+            recordTrackedChange(entity);
         }
     }
 
