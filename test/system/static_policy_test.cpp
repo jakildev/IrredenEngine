@@ -145,15 +145,13 @@ TEST_F(StaticPolicy, AlsoWritesCountsAsADeclaredWrite) {
 
 TEST_F(StaticPolicy, SleepPolicyAlsoWritesVelocityAddsTheSleepingExclusion) {
     static_assert(
-        IRSystem::detail::sleepVelocityWriteOf<
-            IRSystem::AlsoWrites<IRComponents::C_Velocity3D>>()
+        IRSystem::detail::sleepVelocityWriteOf<IRSystem::AlsoWrites<IRComponents::C_Velocity3D>>()
     );
     const IREntity::Archetype effective = IRSystem::detail::applyStaticExclusion(
         {},
         IREntity::StaticGuard::NONE,
         false,
-        IRSystem::detail::sleepVelocityWriteOf<
-            IRSystem::AlsoWrites<IRComponents::C_Velocity3D>>()
+        IRSystem::detail::sleepVelocityWriteOf<IRSystem::AlsoWrites<IRComponents::C_Velocity3D>>()
     );
     EXPECT_TRUE(effective.contains(IREntity::getComponentType<IRComponents::C_Sleeping>()));
     EXPECT_FALSE(effective.contains(IREntity::getComponentType<IRComponents::C_Static>()));
