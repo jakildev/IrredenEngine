@@ -14,9 +14,10 @@ no head is ever sent back without one, whatever its checks do next. The edge
 adds `fleet:checks-red`, so an entry was acted on when that label was added
 after it (`was_sent_back`). Such a head is never routed again. An entry that
 was not acted on is an interrupted handoff: the next pass moves the verdict,
-and until then the head does not count as sent back. `fleet:checks-red` names
-no owner, and it comes off when the head moves or has no failed check of its
-own.
+and until then the head does not count as sent back. Anyone can comment on a
+public PR, so a marker counts only in a comment the fleet posted
+(`from_fleet`). `fleet:checks-red` names no owner, and it comes off when the
+head moves or has no failed check of its own.
 
 Not its own: a job GitHub never started, a workflow red on master (the
 scout's master-CI alert, or master's newest completed run), a run a later one
@@ -267,12 +268,25 @@ def route_marker(route, head, runs):
     return "<!-- fleet-checks-red %s -->" % entry.replace("--", "-\\u002d")
 
 
+def from_fleet(row):
+    """Whether the engine repo's owner is behind a REST comment, directly or
+    through a GitHub App they own. Each host posts as its own App, so the App is
+    recognized by its owner, not by this host's configured id. A person posting
+    through an App is judged by their own account."""
+    author = row.get("user") or {}
+    if author.get("type") == "Bot":
+        author = (row.get("performed_via_github_app") or {}).get("owner") or {}
+    return author.get("login") == ENGINE_SLUG.split("/")[0]
+
+
 def routed_heads(comments):
-    """The ledger entries `route_marker` wrote, oldest first, each with the
-    time its comment was posted as `at`. Only a marker that opens its comment
-    counts, so a quoted one does not."""
+    """The ledger entries the fleet posted with `route_marker`, oldest first,
+    each with the time its comment was posted as `at`. Only a marker that opens
+    its comment counts, so a quoted one does not."""
     entries = []
     for row in comments or ():
+        if not from_fleet(row):
+            continue
         match = _ROUTE_RE.match(str(row.get("body") or ""))
         if not match:
             continue
@@ -351,6 +365,10 @@ def inherited_marker(sig):
     )
 
 
+def inherited_reported(comments, marker):
+    return any(from_fleet(row) and marker in str(row.get("body") or "") for row in comments)
+
+
 def decide(record, live, events_reader, comments_reader, gates_reader, master_red,
            by_name, issue_by_file):
     """(op, reason, sig, evidence) for one cached candidate after its live
@@ -378,8 +396,7 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
         comments = comments_reader()
         if comments is None:
             return None, "its comments could not be read", sig, None
-        marker = inherited_marker(sig)
-        if any(marker in str(comment.get("body") or "") for comment in comments):
+        if inherited_reported(comments, inherited_marker(sig)):
             return None, "", sig, None
         issues = sorted({row[2] for row in sig["inherited"]})
         return "comment", "all failed workflows are red on master; tracker%s %s" % (
@@ -587,7 +604,7 @@ def comment(repo, number, sig_json):
     if comments is None:
         return 1
     marker = inherited_marker(sig)
-    if any(marker in str(row.get("body") or "") for row in comments):
+    if inherited_reported(comments, marker):
         return 0
     issue_rows = {}
     for name, workflow, issue, _completed_at in sig["inherited"]:

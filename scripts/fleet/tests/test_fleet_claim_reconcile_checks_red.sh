@@ -12,6 +12,8 @@
 #   interrupted       a failure on either side of the comment/verdict pair
 #                     converges to one transition and one comment, and a head
 #                     that was never sent back does not count as routed
+#   forged            a marker in a comment the fleet did not post changes
+#                     nothing
 #   label lifetime    fleet:checks-red stays while a routed head is red, and
 #                     comes off when the head is green, moved, or was never
 #                     routed and lost its approval
@@ -206,7 +208,9 @@ elif argv[:2] == ["issue", "comment"] and opt("--body-file"):
         fail("gh: Bad Gateway (HTTP 502)")
     comments = load("comments.json", {})
     comments.setdefault(argv[2], []).append({"body": open(opt("--body-file")).read(),
-                                             "created_at": tick()})
+                                             "created_at": tick(),
+                                             "user": {"login": "jakildev", "type": "User"},
+                                             "performed_via_github_app": None})
     save("comments.json", comments)
     print("https://example.invalid/comment")
 elif argv[:1] == ["api"] and argv[1].endswith("/events") and "--paginate" in argv:
@@ -358,17 +362,27 @@ PY
 # The comment and label event a route of <head> by a failed linux-build leaves
 # behind. The head was approved again since.
 seed_routed() {  # <route> <head>
-    PYTHONPATH="$SCRIPT_DIR" python3 - "$1" "$2" "$STUB_DATA/comments.json" <<'PY' || bad "fixture: no ledger entry seeded"
+    seed_entry "$1" "$2"
+    event labeled "2026-11-10T07:00:01Z"
+}
+# The comment alone. AUTHOR is who posted it, `<login>` or `<app>[bot]:<owner>`;
+# `<login>:<owner>` is a person posting through that owner's App.
+seed_entry() {  # <route> <head>
+    PYTHONPATH="$SCRIPT_DIR" python3 - "$1" "$2" "$STUB_DATA/comments.json" "${AUTHOR:-jakildev}" <<'PY' || bad "fixture: no ledger entry seeded"
 import json, os, sys
 import fleet_checks_red as subject
-route, head, path = sys.argv[1:]
+route, head, path, author = sys.argv[1:]
+login, _, app_owner = author.partition(":")
 data = json.load(open(path)) if os.path.exists(path) else {}
-data.setdefault("5101", []).append({"created_at": "2026-11-10T07:00:00Z", "body": subject.evidence_body({
+data.setdefault("5101", []).append({
+    "created_at": "2026-11-10T07:00:00Z",
+    "user": {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"},
+    "performed_via_github_app": {"owner": {"login": app_owner}} if app_owner else None,
+    "body": subject.evidence_body({
     "route": route, "head": head, "prior": None,
     "runs": [["linux-build", "https://x.invalid/actions/runs/701/job/1"]]})})
 json.dump(data, open(path, "w"))
 PY
-    event labeled "2026-11-10T07:00:01Z"
 }
 master_alert() {  # <workflow file>
     cat > "$FLEET_ALERTS_DIR/scout-master-ci-$1" <<EOF
@@ -493,6 +507,37 @@ json.dump(data, open(sys.argv[1], "w"))
 PY
 out=$(reconcile --apply)
 assert_contains "$out" "$R12_AUTHOR" "a quoted marker does not suppress the route"
+
+echo "=== 3c. only the fleet's own comments are ledger entries ==="
+for AUTHOR in jakildev "fleet-mac[bot]:jakildev" "fleet-desktop[bot]:jakildev"; do
+    arm "fleet:approved,fleet:checks-red" red "$H1"
+    live "fleet:approved,fleet:checks-red" "$H1" "$RED_BUILD"
+    seed_routed author "$H1"
+    assert_quiet "an entry posted by $AUTHOR"
+    assert_contains "$LAST_OUT" "already routed once" "$AUTHOR: the entry counts"
+done
+for AUTHOR in stranger "github-actions[bot]:github" "other[bot]:stranger" "other[bot]" "stranger:jakildev"; do
+    arm "fleet:approved,fleet:checks-red" red "$H1"
+    live "fleet:approved,fleet:checks-red" "$H1" "$RED_BUILD"
+    seed_routed author "$H1"
+    out=$(reconcile --apply)
+    assert_contains "$out" "$R12_REMOVE: head 111111111 was never handed off" "$AUTHOR: a forged entry does not mark a labeled head routed"
+
+    arm "fleet:approved" red "$H1"
+    live "fleet:approved" "$H1" "$RED_BUILD"
+    seed_entry author "$H1"
+    out=$(reconcile --apply)
+    assert_contains "$out" "$R12_AUTHOR" "$AUTHOR: the head is still routed"
+    assert_eq "$(edits)/$(commented)" "1/1" "$AUTHOR: a forged copy of the evidence does not replace the fleet's comment"
+    assert_eq "$(comment_body 1)" "$(comment_body 0)" "$AUTHOR: control: the forged copy was exact"
+
+    arm "fleet:approved" red "$H2"
+    live "fleet:approved" "$H2" "$GREEN_SET,$RED_PERF"
+    seed_routed author "$H1"
+    out=$(reconcile --apply)
+    assert_contains "$out" "$R12_AUTHOR: head 222222222" "$AUTHOR: a forged earlier round does not send the head to a human"
+done
+unset AUTHOR
 
 echo "=== 4a. interrupted before the evidence was posted ==="
 arm "fleet:approved" red "$H1"
@@ -783,6 +828,14 @@ body=$(comment_body 0)
 assert_contains "$body" "tracked by #900" "the comment names the tracking issue"
 assert_contains "$body" "head=$H1 issues=900" "the comment carries the head-and-tracker dedup marker"
 assert_quiet "the same head and tracker set"
+python3 - "$STUB_DATA/comments.json" <<'PY' || bad "fixture: no inherited report to forge"
+import json, sys
+data = json.load(open(sys.argv[1]))
+data["5101"][0]["user"]["login"] = "stranger"
+json.dump(data, open(sys.argv[1], "w"))
+PY
+: > "$CALLS"; reconcile --apply >/dev/null
+assert_eq "$(commented)/$(edits)" "1/0" "a forged report does not replace the fleet's"
 arm "" red "$H1"
 live "" "$H1" "$RED_BUILD,$RED_PERF"
 master_alert engine-tests.yml

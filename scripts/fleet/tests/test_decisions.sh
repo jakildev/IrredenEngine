@@ -805,7 +805,8 @@ assert_contains "$out" \
 # only, and 4305 has none. 4308 and 4309 are approved, in the ledger and without
 # the label: only 4308's was added after its entry, so 4309 was not sent back
 # yet. 4306 is an approved child of 4305 whose head is in the
-# ledger, and 4307 a child of a branch with no open PR.
+# ledger, and 4307 a child of a branch with no open PR. 4310 and 4311 match 4303
+# and 4308, but a stranger posted their entries. A fleet App posted 4308's.
 
 python3 - "$TMP/api-default.json" "$TMP/api-routed.json" "$TMP/engine-prs-routed.json" << 'PYEOF'
 import json
@@ -818,7 +819,8 @@ labels = {4301: ["fleet:needs-fix", "fleet:checks-red"],
           4303: ["fleet:approved", "fleet:checks-red"],
           4304: ["fleet:approved"], 4305: ["fleet:approved"],
           4306: ["fleet:approved", "fleet:checks-red"], 4307: ["fleet:approved"],
-          4308: ["fleet:approved"], 4309: ["fleet:approved"]}
+          4308: ["fleet:approved"], 4309: ["fleet:approved"],
+          4310: ["fleet:approved", "fleet:checks-red"], 4311: ["fleet:approved"]}
 bases = {4306: "feature-4305", 4307: "feature-gone"}
 heads = {number: f"{number}" * 10 for number in labels}
 gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
@@ -832,6 +834,7 @@ spec["master"] = {name: {"conclusion": "success", "created_at": "2026-01-01T00:0
 spec["events"] = {number: [{"event": "labeled", "label": {"name": "fleet:checks-red"},
                             "created_at": at}]
                   for number, at in ((4308, "2026-01-02T02:00:00Z"),
+                                     (4311, "2026-01-02T02:00:00Z"),
                                      (4309, "2026-01-01T00:00:00Z"))}
 with open(sys.argv[2], "w", encoding="utf-8") as f:
     json.dump(spec, f)
@@ -851,12 +854,18 @@ from pathlib import Path
 
 import fleet_checks_red
 
-for number, head in ((4303, "4303" * 10), (4304, "a" * 40), (4306, "4306" * 10),
-                     (4308, "4308" * 10), (4309, "4309" * 10)):
+owner = {"user": {"login": "jakildev", "type": "User"}, "performed_via_github_app": None}
+app = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
+       "performed_via_github_app": {"owner": {"login": "jakildev"}}}
+stranger = {"user": {"login": "stranger", "type": "User"}, "performed_via_github_app": None}
+for number, head, author in (
+        (4303, "4303" * 10, owner), (4304, "a" * 40, owner), (4306, "4306" * 10, owner),
+        (4308, "4308" * 10, app), (4309, "4309" * 10, owner),
+        (4310, "4310" * 10, stranger), (4311, "4311" * 10, stranger)):
     body = fleet_checks_red.evidence_body(
         {"route": "author", "head": head, "runs": [["comment-refs", "u"]]})
     (Path(sys.argv[1]) / f"repos_jakildev_IrredenEngine_issues_{number}_comments_per_page_100"
-     ).write_text(json.dumps([{"body": body, "created_at": "2026-01-02T01:00:00Z"}]))
+     ).write_text(json.dumps([{**author, "body": body, "created_at": "2026-01-02T01:00:00Z"}]))
 PYEOF
 status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-routed.json" GH_STUB_API="$TMP/api-routed" \
     run_decisions --repo=engine)
@@ -888,7 +897,7 @@ assert_contains "$decision_section" \
 assert_absent "$held_section" "#4303" "and is not a held row"
 assert_contains "$decision_section" "engine PR #4308  engine: red 4308  [approved again" \
     "a routed head whose label came off since is still a human decision"
-for number in 4304 4305 4309; do
+for number in 4304 4305 4309 4310 4311; do
     assert_contains "$held_section" "engine PR #$number" "unrouted red head $number stays held"
     assert_absent "$decision_section" "#$number" "unrouted red head $number is no decision"
 done
