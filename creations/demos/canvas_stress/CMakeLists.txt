@@ -5,6 +5,7 @@ target_link_libraries(IRCanvasStress PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRCanvasStress SCRIPTS config.lua)
+irreden_args_descriptor(IRCanvasStress)
 
 add_custom_target(IRCanvasStressRun
     COMMAND $<TARGET_FILE:IRCanvasStress>

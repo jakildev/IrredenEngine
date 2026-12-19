@@ -242,10 +242,19 @@ before any window, graphics, audio or simulation work.
 
 `irreden_args_descriptor(<target>)` (`cmake/ir_functions.cmake`, opt-in,
 called after the target's asset and DLL staging) adds a last POST_BUILD step
-that writes the output to `<exe dir>/<target>.irargs.json` through a temp
-file and a rename (`cmake/run_args_descriptor.cmake`). A run that fails warns,
-removes the old file and never fails the build. The launcher never runs a
-target to ask for its options.
+that writes the last non-empty stdout line to
+`<exe dir>/<target>.irargs.json` through a temp file and a rename
+(`cmake/run_args_descriptor.cmake`). The line must be JSON with
+`format: "irargs"`; a run that fails or produces another shape warns, removes
+the old file and never fails the build. Descriptor launches and Windows DLL
+staging share a runtime-directory lock. The launcher never runs a target to
+ask for its options.
+
+The descriptor reports the parser state at `parse()`. An option registered
+before `IREngine::init(argc, argv)` appears with `scope: "target"` regardless
+of which language registered it. Lua runs after `parse()` and has no IRArgs
+binding, so Lua-registered options cannot be launch options and do not appear
+in the descriptor.
 
 Schema v1:
 

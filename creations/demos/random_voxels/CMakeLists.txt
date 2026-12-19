@@ -5,6 +5,7 @@ target_link_libraries(IRRandomVoxels PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRRandomVoxels SCRIPTS config.lua)
+irreden_args_descriptor(IRRandomVoxels)
 
 add_custom_target(IRRandomVoxelsRun
     COMMAND $<TARGET_FILE:IRRandomVoxels>

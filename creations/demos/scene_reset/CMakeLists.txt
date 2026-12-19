@@ -6,6 +6,7 @@ target_link_libraries(IRSceneReset PUBLIC IrredenEngine)
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs) and the
 # one-command bundle target IRSceneResetPackage. See cmake/ir_functions.cmake.
 irreden_bundle_assets(IRSceneReset SCRIPTS config.lua)
+irreden_args_descriptor(IRSceneReset)
 irreden_package_target(IRSceneReset)
 
 # Build + launch from the exe directory (assets land via IRSceneResetAssets).

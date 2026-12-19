@@ -12,6 +12,7 @@ irreden_bundle_assets(
         scripts/procedural_voxel_recipe.lua
         scripts/tests/procedural_voxel_recipe_test.lua
 )
+irreden_args_descriptor(IRLuaPipelineDemo)
 
 add_custom_target(IRLuaPipelineDemoRun
     COMMAND $<TARGET_FILE:IRLuaPipelineDemo>

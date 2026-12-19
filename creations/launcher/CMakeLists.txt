@@ -30,3 +30,4 @@ irreden_bundle_assets(IRLauncher SCRIPTS
     scripts/assets.lua
     scripts/widget_list.lua
 )
+irreden_args_descriptor(IRLauncher)

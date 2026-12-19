@@ -9,6 +9,7 @@ irreden_bundle_assets(IRUIWidgetsDemo
     EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/data data/ui_widgets
         ${CMAKE_CURRENT_SOURCE_DIR}/configs configs
 )
+irreden_args_descriptor(IRUIWidgetsDemo)
 
 add_custom_target(IRUIWidgetsDemoRun
     COMMAND $<TARGET_FILE:IRUIWidgetsDemo>

@@ -1079,6 +1079,7 @@ void registerEveryType(Parser &parser) {
 
 TEST(IRArgsDescribeTest, TopLevelCarriesFormatVersionAndDescriptionButNoProgram) {
     Parser p("fog — what it does.");
+    EXPECT_EQ(p.describe().find('\n'), std::string::npos);
     const auto descriptor = parseDescriptor(p);
     ASSERT_TRUE(descriptor.isObject());
     EXPECT_EQ(stringField(&descriptor, "format"), "irargs");

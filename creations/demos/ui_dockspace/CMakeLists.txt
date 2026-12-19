@@ -5,6 +5,7 @@ target_link_libraries(IRUIDockspace PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
 irreden_bundle_assets(IRUIDockspace SCRIPTS config.lua)
+irreden_args_descriptor(IRUIDockspace)
 
 add_custom_target(IRUIDockspaceRun
     COMMAND $<TARGET_FILE:IRUIDockspace>

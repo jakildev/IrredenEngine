@@ -237,8 +237,11 @@ function(irreden_stage_runtime_dlls target)
         add_custom_command(
             TARGET ${target}
             POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:${target}> $<TARGET_RUNTIME_DLLS:${target}>
-            COMMAND_EXPAND_LISTS
+            COMMAND ${CMAKE_COMMAND}
+                -DOUT_DIR=$<TARGET_FILE_DIR:${target}>
+                "-DDLLS_JOINED=$<JOIN:$<TARGET_RUNTIME_DLLS:${target}>,|>"
+                -P ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/stage_runtime_dlls.cmake
+            VERBATIM
         )
     endif()
 endfunction()
