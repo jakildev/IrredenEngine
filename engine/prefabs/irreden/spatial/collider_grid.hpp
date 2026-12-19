@@ -34,6 +34,9 @@ struct ColliderRecord {
 struct ColliderHit {
     ColliderRecord record_;
     IRMath::vec3 displacement_{};
+    // The caller's own index of a mover, returned with each of its hits; 0 for
+    // a static.
+    std::uint32_t moverIndex_ = 0;
 };
 
 // A static collider to take out of the grid, with the box it was filed with.
@@ -62,11 +65,13 @@ class ColliderGrid {
     static constexpr int kCoarseCellEdge = 16;
 
     void insertStatic(const ColliderRecord &record) {
-        insert(record, IRMath::vec3(0.0f), false);
+        insert(ColliderHit{record}, false);
     }
 
-    void insertMover(const ColliderRecord &record, IRMath::vec3 displacement) {
-        insert(record, displacement, true);
+    void insertMover(
+        const ColliderRecord &record, IRMath::vec3 displacement, std::uint32_t moverIndex = 0
+    ) {
+        insert(ColliderHit{record, displacement, moverIndex}, true);
     }
 
     // Starts a mover rebuild while retaining every partition and vector.
@@ -378,8 +383,8 @@ class ColliderGrid {
         return index;
     }
 
-    void insert(const ColliderRecord &record, IRMath::vec3 displacement, bool mover) {
-        const ColliderBox bounds = filedBox(record.box_, displacement);
+    void insert(const ColliderHit &hit, bool mover) {
+        const ColliderBox bounds = filedBox(hit.record_.box_, hit.displacement_);
         const int edge = levelEdge(bounds);
         forEachChunk(bounds, [&](IRMath::ivec3 chunkCoord, IRWorld::Chunk::ChunkKey key) {
             Partition &partition = m_partitions[acquirePartition(key)];
@@ -388,14 +393,7 @@ class ColliderGrid {
                 if (!mover) {
                     partition.staticLevels_ |= kChunkLevel;
                 }
-                entries.push_back(
-                    Entry{
-                        ColliderHit{record, displacement},
-                        bounds,
-                        kChunkSlot,
-                        detail::cellKey(chunkCoord)
-                    }
-                );
+                entries.push_back(Entry{hit, bounds, kChunkSlot, detail::cellKey(chunkCoord)});
                 return;
             }
             forEachSlot(bounds, chunkCoord, edge, [&](std::uint16_t slot) {
@@ -410,12 +408,7 @@ class ColliderGrid {
                     local / (cellsPerAxis * cellsPerAxis)
                 };
                 entries.push_back(
-                    Entry{
-                        ColliderHit{record, displacement},
-                        bounds,
-                        slot,
-                        detail::cellKey(chunkCoord * cellsPerAxis + localCell)
-                    }
+                    Entry{hit, bounds, slot, detail::cellKey(chunkCoord * cellsPerAxis + localCell)}
                 );
             });
         });

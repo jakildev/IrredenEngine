@@ -125,9 +125,8 @@ pattern (`C_ActiveLodLevel` ← `LOD_UPDATE`; `C_GlobalModifiers`):
 ## What consumes this
 
 - Lua neighbour / collision / boids / flow-field systems (the #1354 motivation).
-- A future C++ collision broadphase could replace the O(N²) all-pairs scan in
-  `system_collision_note_platform.hpp` with a `queryAabb` per collider — out of
-  scope here, but the surface is designed to serve it.
+- Not C++ collision detection: `system_collision_note_platform.hpp` queries its
+  own index ([`collision-broad-phase.md`](collision-broad-phase.md)).
 
 ## Migration status
 

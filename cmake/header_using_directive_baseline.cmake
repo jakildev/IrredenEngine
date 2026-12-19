@@ -82,7 +82,6 @@ set(header_using_directive_baseline
     "engine/prefabs/irreden/update/systems/system_angular_velocity_damped.hpp=2"
     "engine/prefabs/irreden/update/systems/system_animation_color.hpp=2"
     "engine/prefabs/irreden/update/systems/system_auto_spin_local_transform.hpp=2"
-    "engine/prefabs/irreden/update/systems/system_collision_event_clear.hpp=1"
     "engine/prefabs/irreden/update/systems/system_collision_note_platform.hpp=2"
     "engine/prefabs/irreden/update/systems/system_collision_response.hpp=2"
     "engine/prefabs/irreden/update/systems/system_cycle_boundary_detect.hpp=1"

@@ -58,17 +58,15 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `VELOCITY_DRAG` — applies drag, hover damping, post-hover reset.
 - `ANIMATION_COLOR` — plays an `AnimationClip` on a voxel set via HSV blending.
 - `LIFETIME` — decrements `C_Lifetime`; destroys entities at zero.
-- `COLLISION_NOTE_PLATFORM` (collision domain) — broad+narrow-phase AABB
-  overlap detector. Appends every contact to `C_ContactBuffer`, then gives
-  each listener the earliest contact (ties to the lower other id) as its
-  `C_ContactEvent` primary and range.
-  Contacts are swept: a collider with `C_Velocity3D` is tested over its
-  `C_WorldTransform` displacement since the system's previous tick (stored on
-  `C_ContactEvent` by its `endTick`) relative to the other box, so a fast body
-  never tunnels through a thin one, under any parent transform; a collider's
-  first tick is not swept. A collider built inside another is born touching
-  (`C_ContactEvent{true}`, Lua `C_ContactEvent.new(true)`): its first overlap
-  is a stay, never an enter, so nothing keyed on `entered_` fires at the build.
+- `COLLISION_NOTE_PLATFORM` (collision domain) — every awake collider queries
+  the collider index across workers; each contact lands in `C_ContactBuffer`,
+  and a listener's `C_ContactEvent` names its earliest (ties to the lower other
+  id). Any solid collider that accepts the listener can be hit; two `C_Static`
+  ones never meet. A collider with `C_Velocity3D` is swept over its
+  `C_WorldTransform` displacement since the last build, so it never tunnels; its
+  first tick is not swept. It ages every event itself. A collider built inside
+  another is born touching (`C_ContactEvent{true}`, Lua
+  `C_ContactEvent.new(true)`): its first overlap is a stay, never an enter.
 - `RHYTHMIC_LAUNCH` — launches a grounded `C_RhythmicLaunch` body by its
   impulse every period and lands it on the platform its contact names. A
   grounded body rides the platform it touches, adopting one it was built on
@@ -182,6 +180,8 @@ in the `UPDATE` pipeline unless explicitly noted.
 
 ## Deprecated
 
+- `COLLISION_EVENT_CLEAR` (a no-op) and `C_ContactEvent`'s
+  `previousTranslation_` / `hasPreviousTranslation_` (unread).
 - `System<GRAVITY_3D>::gravity()` — use the `C_Gravity3D` singleton;
   owner-approved removal is tracked by issue #5289.
 - `C_OverlapContactBatch` and `ContactPair` — use `C_ContactBuffer`; removal

@@ -5,27 +5,19 @@
 
 #include <irreden/update/components/component_contact_event.hpp>
 
-using namespace IRComponents;
+#include <vector>
 
 namespace IRSystem {
 
+// DEPRECATED — COLLISION_NOTE_PLATFORM ages the events it writes; this system
+// does nothing.
 template <> struct System<COLLISION_EVENT_CLEAR> {
     static SystemId create() {
-        return createSystem<C_ContactEvent>(
+        return createSystem<IRComponents::C_ContactEvent>(
             "CollisionEventClear",
-            [](C_ContactEvent &contactEvent) {
-                contactEvent.wasTouching_ = contactEvent.touching_;
-                contactEvent.entered_ = false;
-                contactEvent.stayed_ = false;
-                contactEvent.exited_ = contactEvent.wasTouching_;
-                contactEvent.touching_ = false;
-                contactEvent.otherEntity_ = IREntity::kNullEntity;
-                contactEvent.normal_ = vec3(0.0f);
-                contactEvent.first_ = 0;
-                contactEvent.count_ = 0;
-                contactEvent.tick_ = 0;
-                contactEvent.time_ = 0.0f;
-            }
+            [](const IREntity::Archetype &,
+               std::vector<IREntity::EntityId> &,
+               std::vector<IRComponents::C_ContactEvent> &) {}
         );
     }
 };
