@@ -1,27 +1,34 @@
 #!/usr/bin/env bash
-# Tests for reconcile R12: fleet:checks-red on an approved PR whose head has a
-# failed check of its own.
+# Tests for reconcile R12: an approved PR whose head has a failed check of its
+# own is handed to an owner, once per head.
 #
-#   positive fire     approved + a failed linux-build is a finding; --apply
-#                     makes exactly one write, adding the label, no comment
-#   removal           one write each: head green, a new head still running,
-#                     fleet:approved gone
-#   once per failure  a label event after the failure blocks the add; a
-#                     later head's failure is labeled
-#   not its own       a workflow red on master (its master-CI alert), and a
-#                     job GitHub never started, give no finding and no write;
-#                     a labeled PR whose failure goes red on master loses it;
-#                     the all-checks aggregate is never a failure of its own
-#   unfinished        a check still running is not a failure
+#   first head        one pass swaps fleet:approved for fleet:needs-fix and
+#                     posts one comment naming every failed check and its run;
+#                     the same head again writes nothing
+#   already labeled   an approved head labeled before it was ever routed is
+#                     routed the same way
+#   later head        a second distinct failed head goes to fleet:needs-human
+#                     and its comment names both heads' runs; no loop after it
+#   interrupted       a failure on either side of the verdict/comment pair
+#                     converges to one transition and one comment
+#   label lifetime    fleet:checks-red stays while a routed head is red, and
+#                     comes off when the head is green, moved, or was never
+#                     routed and lost its approval
+#   not its own       red on master (alert or newest run), never started, a
+#                     replaced run, stale runs tier-0 refreshes, the all-checks
+#                     aggregate: no transition, no handoff comment
+#   not yet           a running check or run, a claim, another owner label and
+#                     an unmergeable head write nothing
+#   inherited         an all-inherited red names its tracker once
 #   live confirmation the classifier's live read, and the apply arm's re-read,
 #                     each block a write the cache alone would make
-#   gates             a missing label is reported once, not retried; a host
-#                     with no fresh master-CI watch reports and writes nothing;
-#                     a repo whose master no master-CI lane watches is skipped
+#   gates             no fresh master-CI watch, an unreadable answer, or a repo
+#                     no master-CI lane watches: nothing is written
 #
 # gh is a fail-closed PATH stub answering from canned JSON and logging every
-# call; state.json, the master-CI marker and the alert files are real files
-# under a sandboxed HOME.
+# call. Label edits take effect on every later read. A head's workflow runs are
+# derived from its rollup. state.json, the master-CI marker and the alert files
+# are real files under a sandboxed HOME.
 
 set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -55,11 +62,12 @@ mkdir -p "$STUB_DATA"
 CALLS="$STUB_DATA/calls.log"
 STUB_BIN="$TMPROOT/bin"; mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/gh_stub.py" <<'PY'
-import json, os, sys
+import json, os, re, sys
 data = os.environ["STUB_DATA"]
 argv = sys.argv[1:]
 LABEL = "fleet:checks-red"
 EVENTS_JQ = '.[] | select(.label.name == "%s") | {event, created_at, label}' % LABEL
+SLUG = "repos/jakildev/IrredenEngine"
 
 def load(name, default):
     try:
@@ -68,55 +76,138 @@ def load(name, default):
     except (OSError, ValueError):
         return default
 
+def save(name, value):
+    with open(os.path.join(data, name), "w") as fh:
+        json.dump(value, fh)
+
 def opt(flag):
     return argv[argv.index(flag) + 1] if flag in argv else None
+
+def opts(flag):
+    return [argv[i + 1] for i, arg in enumerate(argv) if arg == flag]
+
+def flag_file(name):
+    return os.path.exists(os.path.join(data, name))
+
+def fail(text, code=1):
+    print(text, file=sys.stderr)
+    sys.exit(code)
+
+def edited(number, labels):
+    """`labels` with every edit made so far applied."""
+    names = [l["name"] for l in labels]
+    for edit in load("edits.json", {}).get(str(number), []):
+        names = [n for n in names if n not in edit["remove"]]
+        names += [n for n in edit["add"] if n not in names]
+    return [{"name": n} for n in names]
+
+def live(number, advance):
+    """The queued live read: served in order, the last one repeating."""
+    reads = load("live-%s.json" % number, None)
+    if reads is None:
+        fail("gh stub: no live fixture for PR %s" % number)
+    n = load("live-%s.count" % number, 0)
+    if advance:
+        save("live-%s.count" % number, n + 1)
+    else:
+        n = max(n - 1, 0)
+    read = dict(reads[min(n, len(reads) - 1)])
+    read["labels"] = edited(number, read["labels"])
+    return read
+
+def run_id(node):
+    match = re.search(r"/actions/runs/(\d+)/", node.get("detailsUrl") or "")
+    return int(match.group(1)) if match else None
+
+def head_runs(sha):
+    """The workflow runs behind the head's rollup, plus runs-extra.json."""
+    runs = {}
+    for read in load("live-5101.json", []):
+        if read["headRefOid"] != sha:
+            continue
+        for node in read["statusCheckRollup"]:
+            if run_id(node) is None:
+                continue
+            runs[run_id(node)] = {
+                "id": run_id(node), "created_at": "2026-11-10T11:30:00Z",
+                "path": ".github/workflows/%s.yml" % node["workflowName"].lower().replace(" ", "-"),
+                "status": node["status"].lower(),
+                "conclusion": (node["conclusion"] or "").lower() or None}
+    return list(runs.values()) + load("runs-extra.json", [])
+
+def api(path):
+    if flag_file("api-fails"):
+        fail("gh: Bad Gateway (HTTP 502)")
+    if path == SLUG:
+        return {"default_branch": "master"}
+    match = re.match(SLUG + r"/actions/runs\?head_sha=(\w+)&per_page=100$", path)
+    if match:
+        return {"workflow_runs": head_runs(match.group(1))}
+    match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
+                     r"&status=completed&per_page=20$", path)
+    if match:
+        run = {"id": 9001, "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
+        run.update(load("master.json", {}).get(match.group(1), {}))
+        return {"workflow_runs": [run]}
+    match = re.match(SLUG + r"/actions/runs/(\d+)/jobs\?per_page=100$", path)
+    if match:
+        conclusion = "success" if match.group(1) == "9001" else "failure"
+        job = {"id": int(match.group(1)) * 10, "conclusion": conclusion, "steps": [{"number": 1}]}
+        if match.group(1) in load("never-started.json", []):
+            job["steps"] = []
+        return {"jobs": [job]}
+    match = re.match(SLUG + r"/check-runs/(\d+)/annotations\?per_page=100$", path)
+    if match:
+        never = str(int(match.group(1)) // 10) in load("never-started.json", [])
+        return [{"annotation_level": "failure", "message": "spending limit"}] if never else []
+    if path.startswith(SLUG + "/compare/master..."):
+        return {"status": "ahead", "total_commits": 1, "commits": [{"parents": [{}]}]}
+    return None
 
 with open(os.path.join(data, "calls.log"), "a") as fh:
     fh.write(" ".join(argv) + "\n")
 
 if argv[:2] == ["pr", "list"]:
-    print(json.dumps(load("prs.json", [])))
+    print(json.dumps([dict(pr, labels=edited(pr["number"], pr["labels"]))
+                      for pr in load("prs.json", [])]))
 elif argv[:2] == ["issue", "list"]:
     print("[]")
-elif argv[:2] == ["pr", "view"] and opt("--json"):
-    # A list of reads is served in order, the last one repeating.
-    reads = load("live-%s.json" % argv[2], None)
-    if reads is None:
-        print("gh stub: no live fixture for PR %s" % argv[2], file=sys.stderr)
-        sys.exit(1)
-    count_path = os.path.join(data, "live-%s.count" % argv[2])
-    try:
-        n = int(open(count_path).read())
-    except (OSError, ValueError):
-        n = 0
-    open(count_path, "w").write(str(n + 1))
-    print(json.dumps(reads[min(n, len(reads) - 1)]))
-elif argv[:2] == ["issue", "edit"] and (opt("--add-label") or opt("--remove-label")):
-    if opt("--add-label") and os.path.exists(os.path.join(data, "label-missing")):
-        print("'%s' not found" % opt("--add-label"), file=sys.stderr)
-        sys.exit(1)
+elif argv[:2] == ["pr", "view"] and opt("--json") == "labels" and opt("--jq") == ".labels[].name":
+    for label in live(argv[2], advance=False)["labels"]:
+        print(label["name"])
+elif argv[:2] == ["pr", "view"] and "statusCheckRollup" in (opt("--json") or ""):
+    print(json.dumps(live(argv[2], advance=True)))
+elif argv[:2] in (["pr", "edit"], ["issue", "edit"]) and (opts("--add-label") or opts("--remove-label")):
+    if flag_file("edit-fails"):
+        fail("'%s' not found" % LABEL)
+    edits = load("edits.json", {})
+    edits.setdefault(argv[2], []).append({"add": opts("--add-label"),
+                                          "remove": opts("--remove-label")})
+    save("edits.json", edits)
 elif argv[:2] == ["issue", "comment"] and opt("--body-file"):
-    body = open(opt("--body-file")).read()
+    if flag_file("comment-fails"):
+        fail("gh: Bad Gateway (HTTP 502)")
     comments = load("comments.json", {})
-    comments.setdefault(argv[2], []).append({"body": body})
-    json.dump(comments, open(os.path.join(data, "comments.json"), "w"))
+    comments.setdefault(argv[2], []).append({"body": open(opt("--body-file")).read()})
+    save("comments.json", comments)
     print("https://example.invalid/comment")
 elif argv[:1] == ["api"] and argv[1].endswith("/events") and "--paginate" in argv:
     if opt("--jq") != EVENTS_JQ:
-        print("gh stub: unmodelled --jq %r" % opt("--jq"), file=sys.stderr)
-        sys.exit(64)
+        fail("gh stub: unmodelled --jq %r" % opt("--jq"), 64)
     n = argv[1].split("/issues/")[1].split("/")[0]
     for e in load("events.json", {}).get(n, []):
-        if (e.get("label") or {}).get("name") == LABEL:
-            print(json.dumps({"event": e["event"], "created_at": e["created_at"],
-                              "label": e["label"]}))
+        print(json.dumps(e))
 elif argv[:1] == ["api"] and "/comments?per_page=100" in argv[1] and "--slurp" in argv:
+    if flag_file("comments-unreadable"):
+        fail("gh: Bad Gateway (HTTP 502)")
     n = argv[1].split("/issues/")[1].split("/")[0]
     print(json.dumps([load("comments.json", {}).get(n, [])]))
 elif argv[:2] == ["api", "--paginate"] and "labels=fleet:state-drift" in argv[2]:
     pass  # no open drift tracker
 elif argv[:1] == ["repo"]:
     sys.exit(1)
+elif argv[:1] == ["api"] and len(argv) == 2 and api(argv[1]) is not None:
+    print(json.dumps(api(argv[1])))
 else:
     print("gh stub: unmodelled call: %s" % " ".join(argv), file=sys.stderr)
     with open(os.path.join(data, "unmodelled.log"), "a") as fh:
@@ -135,31 +226,40 @@ H1="1111111110000000000000000000000000000001"
 H2="2222222220000000000000000000000000000002"
 T_FAIL="2026-11-10T12:06:46Z"
 
-# A rollup: <name>:<workflow>:<status>:<conclusion>:<completedAt>, comma-separated.
-# The workflow `@status` makes a commit StatusContext: <context>:@status:<state>::<startedAt>.
+# A rollup: <name>:<workflow>:<status>:<conclusion>:<completedAt>[:<run id>],
+# comma-separated. Without a run id each check gets one from its name. The
+# workflow `@status` makes a commit StatusContext:
+# <context>:@status:<state>::<startedAt>.
 rollup() {
     python3 - "$1" <<'PY'
-import json, sys
+import json, sys, zlib
 out = []
 for spec in filter(None, sys.argv[1].split(",")):
-    name, wf, status, conclusion, done = spec.split(":", 4)
+    name, wf, status, conclusion, rest = spec.split(":", 4)
     if wf == "@status":
         out.append({"__typename": "StatusContext", "context": name, "state": status,
-                    "startedAt": done or None, "targetUrl": "https://x/" + name})
+                    "startedAt": rest or None, "targetUrl": "https://x.invalid/" + name})
         continue
+    done, sep, run = rest.partition("Z:")
+    done += "Z" if sep else ""
+    run = run or str(10000 + zlib.crc32(name.encode()) % 80000)
     out.append({"__typename": "CheckRun", "name": name, "workflowName": wf,
                 "status": status, "conclusion": conclusion or None,
-                "completedAt": done or None, "detailsUrl": "https://x/" + name})
+                "completedAt": done or None,
+                "detailsUrl": "https://x.invalid/actions/runs/%s/job/1" % run})
 print(json.dumps(out))
 PY
 }
 GREEN_SET="comment-refs:Comment Refs:COMPLETED:SUCCESS:2026-11-10T11:30:00Z,whitespace:Whitespace:COMPLETED:SUCCESS:2026-11-10T11:30:00Z"
-RED_BUILD="$GREEN_SET,linux-build:Engine Tests:COMPLETED:FAILURE:$T_FAIL"
+RED_BUILD="$GREEN_SET,linux-build:Engine Tests:COMPLETED:FAILURE:$T_FAIL:701"
+GREEN_BUILD="$GREEN_SET,linux-build:Engine Tests:COMPLETED:SUCCESS:$T_FAIL:701"
+RED_PERF="perf-gate:Perf Gate:COMPLETED:FAILURE:$T_FAIL:702"
 AGGREGATE_RED="all-checks:@status:FAILURE::2026-11-10T12:07:00Z"
 
 # Fresh surfaces for PR 5101: <cached-labels> <cached-checks> <cached-head>
 # [not_started]. The reconcile PR list carries the same labels. The state
-# record sits under the repo key $ARM_REPO_KEY (default engine).
+# record sits under the repo key $ARM_REPO_KEY (default engine); ARM_CHILD=1
+# adds an open PR stacked on this one.
 arm() {
     rm -rf "$FLEET_CLAIMS_DIR" "$FLEET_RESERVATIONS_DIR" "$FLEET_HEARTBEATS_DIR" \
         "$FLEET_STATE_DIR" "$FLEET_ORPHANS_DIR" "$FLEET_ALERTS_DIR" "$STUB_DATA"
@@ -168,31 +268,38 @@ arm() {
         "$FLEET_ALERTS_DIR" "$STUB_DATA"
     date +%s > "$FLEET_STATE_DIR/seen-hashes/master-ci.last-run"
     python3 - "$1" "$2" "$3" "${4:-}" "$STUB_DATA/prs.json" "$FLEET_STATE_DIR/state.json" \
-        "${ARM_REPO_KEY:-engine}" <<'PY'
+        "${ARM_REPO_KEY:-engine}" "${ARM_CHILD:-}" <<'PY'
 import json, sys, time
-labels, checks, head, not_started, prs_path, state_path, repo_key = sys.argv[1:]
+labels, checks, head, not_started, prs_path, state_path, repo_key, child = sys.argv[1:]
 labels = [l for l in labels.split(",") if l]
 json.dump([{"number": 5101, "headRefName": "claude/fleet-thing-5100",
             "body": "Closes #5100", "labels": [{"name": l} for l in labels]}],
           open(prs_path, "w"))
-record = {"number": 5101, "labels": sorted(labels), "checks": checks,
-          "headRefOid": head, "headRefName": "claude/fleet-thing-5100"}
+record = {"number": 5101, "labels": sorted(labels), "checks": checks, "headRefOid": head,
+          "headRefName": "claude/fleet-thing-5100", "baseRefName": "master"}
 if not_started:
     record["not_started"] = not_started
+records = [record]
+if child:
+    records.append({"number": 5102, "labels": [], "checks": "green", "headRefOid": "c" * 40,
+                    "headRefName": "claude/child", "baseRefName": "claude/fleet-thing-5100"})
 json.dump({"generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "repos": {repo_key: {"prs": [record], "tasks": {"open": [], "in_progress": []}}}},
+           "repos": {repo_key: {"prs": records, "tasks": {"open": [], "in_progress": []}}}},
           open(state_path, "w"))
 PY
     : > "$CALLS"
 }
 # One live read of PR 5101 (repeat the call to queue further reads):
-# <labels> <head> <rollup-spec>
+# <labels> <head> <rollup-spec>; LIVE_MERGEABLE and LIVE_BASE override.
 live() {
-    python3 - "$1" "$2" "$(rollup "$3")" "$STUB_DATA/live-5101.json" <<'PY'
+    python3 - "$1" "$2" "$(rollup "$3")" "$STUB_DATA/live-5101.json" \
+        "${LIVE_MERGEABLE:-MERGEABLE}" "${LIVE_BASE:-master}" <<'PY'
 import json, os, sys
-labels, head, rollup, path = sys.argv[1:]
+labels, head, rollup, path, mergeable, base = sys.argv[1:]
 reads = json.load(open(path)) if os.path.exists(path) else []
 reads.append({"number": 5101, "state": "OPEN", "headRefOid": head,
+              "headRefName": "claude/fleet-thing-5100", "baseRefName": base,
+              "mergeable": mergeable,
               "labels": [{"name": l} for l in labels.split(",") if l],
               "statusCheckRollup": json.loads(rollup)})
 json.dump(reads, open(path, "w"))
@@ -208,234 +315,371 @@ data.setdefault("5101", []).append({"event": event, "created_at": at,
 json.dump(data, open(path, "w"))
 PY
 }
+# The comments a route of <head> by a failed linux-build leaves behind.
+seed_routed() {  # <route> <head>
+    PYTHONPATH="$SCRIPT_DIR" python3 - "$1" "$2" "$STUB_DATA/comments.json" <<'PY'
+import json, os, sys
+import fleet_checks_red as subject
+route, head, path = sys.argv[1:]
+data = json.load(open(path)) if os.path.exists(path) else {}
+data.setdefault("5101", []).append({"body": subject.evidence_body({
+    "route": route, "head": head, "prior": None,
+    "runs": [["linux-build", "https://x.invalid/actions/runs/701/job/1"]]})})
+json.dump(data, open(path, "w"))
+PY
+}
+master_alert() {  # <workflow file>
+    cat > "$FLEET_ALERTS_DIR/scout-master-ci-$1" <<EOF
+master CI red: $1
+workflow=$1
+run=700
+sha=$H1
+created_at=2026-11-10T12:00:00Z
+url=https://example.invalid/runs/700
+issue=900
+EOF
+}
+master_run() {  # <workflow file> <conclusion> <created_at>
+    printf '{"%s": {"conclusion": "%s", "created_at": "%s"}}\n' "$1" "$2" "$3" > "$STUB_DATA/master.json"
+}
 reconcile() { "$FLEET_CLAIM" reconcile "$@" --repo "${RECONCILE_SLUG:-$SLUG}" 2>&1 || true; }
 writes() { grep -cE '^(issue|pr) (edit|comment)|^api .*-X' "$CALLS" || true; }
-added()   { grep -cxF -- "issue edit 5101 --repo $SLUG --add-label fleet:checks-red" "$CALLS" || true; }
+edits() { grep -cE '^(issue|pr) edit 5101 ' "$CALLS" || true; }
 removed() { grep -cxF -- "issue edit 5101 --repo $SLUG --remove-label fleet:checks-red" "$CALLS" || true; }
 commented() { grep -c '^issue comment 5101 ' "$CALLS" || true; }
 unmodelled() { cat "$STUB_DATA/unmodelled.log" 2>/dev/null || true; }
-R12_ADD="[R12 fix ] $SLUG pr#5101: add fleet:checks-red"
+labels_now() {  # the labels of the last live read after every edit, sorted
+    python3 - "$STUB_DATA" <<'PY'
+import json, os, sys
+data = sys.argv[1]
+names = [l["name"] for l in json.load(open(os.path.join(data, "live-5101.json")))[-1]["labels"]]
+path = os.path.join(data, "edits.json")
+for edit in json.load(open(path)).get("5101", []) if os.path.exists(path) else []:
+    names = [n for n in names if n not in edit["remove"]]
+    names += [n for n in edit["add"] if n not in names]
+print(" ".join(sorted(names)))
+PY
+}
+comment_body() {  # <index>
+    python3 - "$STUB_DATA/comments.json" "$1" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["5101"][int(sys.argv[2])]["body"])
+PY
+}
+assert_quiet() {  # <case>: a full --apply pass makes no finding and no write
+    local out
+    : > "$CALLS"; out=$(reconcile --apply)
+    assert_absent "$out" "[R12" "$1: no finding"
+    assert_eq "$(writes)" 0 "$1: nothing is written"
+    assert_eq "$(unmodelled)" "" "$1: no unmodelled gh call"
+    LAST_OUT="$out"
+}
+R12_AUTHOR="[R12 fix ] $SLUG pr#5101: hand off to the author lane"
+R12_HUMAN="[R12 fix ] $SLUG pr#5101: hand off to a human"
+R12_FINISH="[R12 fix ] $SLUG pr#5101: finish the handoff"
 R12_REMOVE="[R12 fix ] $SLUG pr#5101: remove fleet:checks-red"
 
-echo "=== 1. positive fire: approved + a failed linux-build ==="
-arm "fleet:approved" red "$H1"
-live "fleet:approved" "$H1" "$RED_BUILD"
+echo "=== 1. first failed head: back to the author, naming every failed run ==="
+INCIDENT="fleet:approved,fleet:authored-on-macos,fleet:author-codex"
+arm "$INCIDENT" red "$H1"
+live "$INCIDENT" "$H1" "$GREEN_SET,$RED_PERF,fleet-tests:Fleet Tests:COMPLETED:FAILURE:2026-11-10T12:21:00Z:703,$AGGREGATE_RED"
 out=$(reconcile)
-assert_contains "$out" "$R12_ADD: failed on head 111111111: linux-build" "report-only names the PR and the failed check"
+assert_contains "$out" "$R12_AUTHOR: head 111111111 failed fleet-tests, perf-gate" "report-only names the PR and the failed checks"
 assert_eq "$(writes)" 0 "report-only writes nothing"
 : > "$CALLS"; out=$(reconcile --apply)
-assert_contains "$out" "R12 added fleet:checks-red on $SLUG PR#5101" "--apply reports the add"
-assert_eq "$(added)" 1 "--apply adds the label once"
-assert_eq "$(writes)" 1 "exactly one write"
-assert_absent "$(cat "$CALLS")" "comment" "no comment is posted"
+assert_contains "$out" "R12 handed $SLUG PR#5101 to the author lane" "--apply reports the handoff"
+assert_eq "$(labels_now)" "fleet:author-codex fleet:authored-on-macos fleet:checks-red fleet:needs-fix" "approved is swapped for needs-fix, checks-red added"
+assert_eq "$(edits)" 1 "the verdict moves in one edit"
+assert_eq "$(commented)" 1 "one comment is posted"
+body=$(comment_body 0)
+assert_contains "$body" "\`perf-gate\`: https://x.invalid/actions/runs/702/job/1" "the comment names perf-gate and its run"
+assert_contains "$body" "\`fleet-tests\`: https://x.invalid/actions/runs/703/job/1" "the comment names fleet-tests and its run"
+assert_absent "$body" "all-checks" "the aggregate status is not named"
 assert_eq "$(unmodelled)" "" "no unmodelled gh call"
 report=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"])' "$FLEET_STATE_DIR/drift-report.json")
 assert_contains "$report" "'R12': 1" "the drift report's summary counts R12"
+assert_quiet "the same head again"
 
-echo "=== 2a. removal: the head is green ==="
-arm "fleet:approved,fleet:checks-red" green "$H1"
-live "fleet:approved,fleet:checks-red" "$H1" "$GREEN_SET,linux-build:Engine Tests:COMPLETED:SUCCESS:$T_FAIL"
+echo "=== 2. an approved head labeled before it was ever routed ==="
+arm "fleet:approved,fleet:checks-red" red "$H1"
+live "fleet:approved,fleet:checks-red" "$H1" "$RED_BUILD"
+event labeled "2026-11-10T13:00:00Z"
+out=$(reconcile --apply)
+assert_contains "$out" "$R12_AUTHOR" "a label newer than the failure does not suppress the route"
+assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-fix" "the verdict moves"
+assert_eq "$(commented)" 1 "one comment is posted"
+
+echo "=== 3. a later failed head goes to a human, once ==="
+arm "fleet:approved,fleet:has-nits" red "$H2"
+live "fleet:approved,fleet:has-nits" "$H2" "$GREEN_SET,$RED_PERF"
+seed_routed author "$H1"
+out=$(reconcile --apply)
+assert_contains "$out" "$R12_HUMAN: head 222222222 failed perf-gate" "the second head is a human handoff"
+assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-human" "approved is swapped for needs-human, not needs-fix"
+assert_eq "$(edits)" 1 "in one edit"
+assert_eq "$(commented)" 1 "one comment is posted"
+body=$(comment_body 1)
+assert_contains "$body" "\`perf-gate\`: https://x.invalid/actions/runs/702/job/1" "it names this head's run"
+assert_contains "$body" "The earlier head \`111111111\` failed:" "it names the earlier head"
+assert_contains "$body" "\`linux-build\`: https://x.invalid/actions/runs/701/job/1" "it names the earlier head's run"
+assert_contains "$body" "replace \`fleet:needs-human\` with \`fleet:needs-fix\`" "it says how to return the PR to the author"
+assert_contains "$body" "remove \`fleet:needs-human\`" "it says how to return the PR to review"
+assert_quiet "the parked head, second pass"
+assert_quiet "the parked head, third pass"
+
+echo "=== 3b. a routed head approved again while still red is not routed again ==="
+for route in author human; do
+    arm "fleet:approved,fleet:checks-red" red "$H1"
+    live "fleet:approved,fleet:checks-red" "$H1" "$RED_BUILD"
+    seed_routed "$route" "$H1"
+    assert_quiet "re-approved after the $route route"
+    assert_contains "$LAST_OUT" "already routed once" "the pass says why"
+done
+echo "--- control: a quoted marker is not a ledger entry"
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+seed_routed author "$H1"
+python3 - "$STUB_DATA/comments.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+data["5101"][0]["body"] = "> " + data["5101"][0]["body"]
+json.dump(data, open(sys.argv[1], "w"))
+PY
+out=$(reconcile --apply)
+assert_contains "$out" "$R12_AUTHOR" "a quoted marker does not suppress the route"
+
+echo "=== 4a. interrupted before the verdict moved ==="
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+: > "$STUB_DATA/edit-fails"
+out=$(reconcile --apply)
+assert_contains "$out" "R12 could not apply checks-red-needs-fix on $SLUG PR#5101" "the failed transition is reported"
+assert_eq "$(commented)" 0 "no evidence is posted for a verdict that did not move"
+rm -f "$STUB_DATA/edit-fails"
+: > "$CALLS"; out=$(reconcile --apply)
+assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-fix" "the next pass moves the verdict"
+assert_eq "$(edits)/$(commented)" "1/1" "with one edit and one comment"
+assert_quiet "after the retried transition"
+
+echo "=== 4b. interrupted between the verdict and the comment ==="
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+: > "$STUB_DATA/comment-fails"
+out=$(reconcile --apply)
+assert_contains "$out" "its evidence comment failed" "the failed comment is reported"
+assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-fix" "the verdict has moved"
+event labeled "2026-11-10T12:30:00Z"
+rm -f "$STUB_DATA/comment-fails"
+: > "$CALLS"; out=$(reconcile --apply)
+assert_contains "$out" "$R12_FINISH to the author lane" "the next pass finishes the handoff"
+assert_eq "$(edits)/$(commented)" "0/1" "with the comment alone, the verdict untouched"
+assert_contains "$(comment_body 0)" "\`linux-build\`" "the late comment names the failed check"
+assert_quiet "after the finished comment"
+
+echo "=== 4c. the human route interrupted between the verdict and the comment ==="
+arm "fleet:approved" red "$H2"
+live "fleet:approved" "$H2" "$GREEN_SET,$RED_PERF"
+seed_routed author "$H1"
+: > "$STUB_DATA/comment-fails"
+reconcile --apply >/dev/null
+event labeled "2026-11-10T12:30:00Z"
+rm -f "$STUB_DATA/comment-fails"
+: > "$CALLS"; out=$(reconcile --apply)
+assert_contains "$out" "$R12_FINISH to a human" "the next pass finishes the human handoff"
+assert_contains "$(comment_body 1)" "The earlier head \`111111111\` failed:" "naming both heads"
+assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-human" "and stays parked"
+
+echo "=== 5a. the label stays while a routed head is red ==="
+for labels in "fleet:needs-fix,fleet:checks-red" "fleet:needs-human,fleet:checks-red" "human:re-review,fleet:checks-red"; do
+    arm "$labels" red "$H1"
+    live "$labels" "$H1" "$RED_BUILD"
+    seed_routed author "$H1"
+    assert_quiet "$labels"
+done
+
+echo "=== 5b. removal: green, running, moved, never routed ==="
+arm "fleet:needs-fix,fleet:checks-red" green "$H1"
+live "fleet:needs-fix,fleet:checks-red" "$H1" "$GREEN_BUILD"
 out=$(reconcile --apply)
 assert_contains "$out" "$R12_REMOVE: head 111111111 has no failed check of its own" "a green head is reported for removal"
-assert_eq "$(removed)" 1 "the label is removed"
-assert_eq "$(writes)" 1 "exactly one write"
-
-echo "=== 2b. removal: a new head was pushed and its checks are running ==="
-arm "fleet:approved,fleet:checks-red" unread "$H2"
-live "fleet:approved,fleet:checks-red" "$H2" "$GREEN_SET,linux-build:Engine Tests:IN_PROGRESS::"
+assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
+arm "fleet:needs-fix,fleet:checks-red" unread "$H2"
+live "fleet:needs-fix,fleet:checks-red" "$H2" "$GREEN_SET,linux-build:Engine Tests:IN_PROGRESS::"
 out=$(reconcile --apply)
 assert_contains "$out" "$R12_REMOVE: head 222222222 has no failed check of its own" "a running new head is reported for removal"
-assert_eq "$(removed)" 1 "the label is removed"
-assert_eq "$(writes)" 1 "exactly one write"
-
-echo "=== 2c. removal: fleet:approved is gone ==="
+assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
+arm "fleet:needs-fix,fleet:checks-red" red "$H2"
+live "fleet:needs-fix,fleet:checks-red" "$H2" "$GREEN_SET,linux-build:Engine Tests:COMPLETED:FAILURE:2026-11-10T15:00:00Z"
+seed_routed author "$H1"
+event labeled "2026-11-10T13:00:00Z"
+out=$(reconcile --apply)
+assert_contains "$out" "$R12_REMOVE: the label was added for an earlier head" "a new red head is not read as an interrupted handoff"
+assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
 arm "fleet:checks-red,human:re-review" red "$H1"
 live "fleet:checks-red,human:re-review" "$H1" "$RED_BUILD"
 out=$(reconcile --apply)
-assert_contains "$out" "$R12_REMOVE: fleet:approved is gone" "a lost approval is reported for removal"
-assert_eq "$(removed)" 1 "the label is removed"
-assert_eq "$(writes)" 1 "exactly one write"
+assert_contains "$out" "$R12_REMOVE: fleet:approved is gone" "an unrouted head that lost its approval is reported for removal"
+assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
 
-echo "=== 3. once per failure ==="
-arm "fleet:approved" red "$H1"
-live "fleet:approved" "$H1" "$RED_BUILD"
-event labeled "2026-11-10T13:00:00Z"
-event unlabeled "2026-11-10T14:00:00Z"
-out=$(reconcile --apply)
-assert_absent "$out" "[R12" "a label removed after this failure is not re-added"
-assert_eq "$(writes)" 0 "nothing is written"
-arm "fleet:approved" red "$H2"
-live "fleet:approved" "$H2" "$GREEN_SET,linux-build:Engine Tests:COMPLETED:FAILURE:2026-11-10T15:00:00Z"
-event labeled "2026-11-10T13:00:00Z"
-event unlabeled "2026-11-10T14:00:00Z"
-out=$(reconcile --apply)
-assert_contains "$out" "$R12_ADD: failed on head 222222222" "a later head's failure is reported"
-assert_eq "$(added)" 1 "a later head's failure is labeled"
-assert_eq "$(writes)" 1 "exactly one write"
-
-echo "=== 4a. not its own: the workflow is red on master ==="
+echo "=== 6a. not its own: the workflow has a master-CI alert ==="
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
 printf 'master CI red: engine-tests.yml\n' > "$FLEET_ALERTS_DIR/scout-master-ci-engine-tests.yml"
-out=$(reconcile --apply)
-assert_absent "$out" "[R12" "an inherited master red is not reported"
-assert_eq "$(writes)" 0 "nothing is written"
-rm -f "$STUB_DATA"/live-5101.*; live "fleet:approved" "$H1" "$RED_BUILD,perf-gate:Perf Gate:COMPLETED:FAILURE:$T_FAIL"
+assert_quiet "inherited master red"
+rm -f "$STUB_DATA"/live-5101.*; live "fleet:approved" "$H1" "$RED_BUILD,$RED_PERF"
 : > "$CALLS"; out=$(reconcile --apply)
-assert_contains "$out" "$R12_ADD: failed on head 111111111: perf-gate" "control: a failure master does not share is still the PR's own"
-assert_eq "$(added)" 1 "control: and it is labeled"
+assert_contains "$out" "$R12_AUTHOR: head 111111111 failed perf-gate" "control: a failure master does not share is still routed"
+assert_absent "$(comment_body 0)" "linux-build" "control: and the inherited one is not named"
 
-echo "=== 4b. not its own: a job GitHub never started ==="
+echo "=== 6b. not its own: master's newest run failed before the alert exists ==="
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+master_run engine-tests.yml failure "2026-11-10T13:00:00Z"
+assert_quiet "red on master's newest run"
+assert_contains "$LAST_OUT" "red on master" "the pass says why"
+
+echo "=== 6c. not its own: GitHub never started the job ==="
 arm "fleet:approved" red "$H1" "The job was not started because your spending limit needs to be increased."
 live "fleet:approved" "$H1" "$RED_BUILD"
+assert_quiet "a never-started head"
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD,$RED_PERF"
+echo '["702"]' > "$STUB_DATA/never-started.json"
 out=$(reconcile --apply)
-assert_absent "$out" "[R12" "a never-started failure is not reported"
-assert_eq "$(writes)" 0 "nothing is written"
+assert_contains "$out" "$R12_AUTHOR: head 111111111 failed linux-build" "control: a real failure beside a never-started one is routed"
+assert_absent "$(comment_body 0)" "perf-gate" "control: and the never-started one is not named"
 
-echo "=== 4c. not its own any more: a labeled PR's failure goes red on master ==="
-arm "fleet:approved,fleet:checks-red" red "$H1"
-live "fleet:approved,fleet:checks-red" "$H1" "$RED_BUILD"
+echo "=== 6d. tier-0 owns it: every failed run is stale relative to master ==="
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+master_run engine-tests.yml success "2026-11-10T13:00:00Z"
+assert_quiet "a stale red head"
+assert_contains "$LAST_OUT" "tier-0 refreshes the branch" "the pass names the owner"
+ARM_CHILD=1 arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+master_run engine-tests.yml success "2026-11-10T13:00:00Z"
 out=$(reconcile --apply)
-assert_absent "$out" "[R12" "control: master green, a labeled own failure keeps its label"
-assert_eq "$(writes)" 0 "control: nothing is written"
-assert_eq "$(grep -c '^pr view 5101' "$CALLS" || true)" 0 "control: master green costs no live read"
-printf 'master CI red: engine-tests.yml\n' > "$FLEET_ALERTS_DIR/scout-master-ci-engine-tests.yml"
-: > "$CALLS"; out=$(reconcile --apply)
-assert_contains "$out" "$R12_REMOVE: head 111111111 has no failed check of its own" "a failure master now shares is reported for removal"
-assert_eq "$(removed)" 1 "the label is removed"
-assert_eq "$(writes)" 1 "exactly one write"
-rm -f "$STUB_DATA"/live-5101.*; live "fleet:approved,fleet:checks-red" "$H1" "$RED_BUILD,perf-gate:Perf Gate:COMPLETED:FAILURE:$T_FAIL"
-: > "$CALLS"; out=$(reconcile --apply)
-assert_absent "$out" "[R12" "control: an own failure beside the inherited one keeps the label"
-assert_eq "$(writes)" 0 "control: nothing is written beside an own failure"
+assert_contains "$out" "$R12_AUTHOR" "a stale head with an open child is not tier-0's, so it is routed"
+arm "fleet:approved" red "$H1"
+LIVE_BASE="claude/parent" live "fleet:approved" "$H1" "$RED_BUILD"
+out=$(reconcile --apply)
+assert_contains "$out" "$R12_AUTHOR" "a stacked head is routed"
 
-echo "=== 4d. not its own: the all-checks aggregate beside an inherited master red ==="
+echo "=== 6e. not its own: a later run of the workflow replaced it ==="
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+cat > "$STUB_DATA/runs-extra.json" <<'JSON'
+[{"id": 790, "created_at": "2026-11-10T11:45:00Z", "path": ".github/workflows/engine-tests.yml",
+  "status": "completed", "conclusion": "success"}]
+JSON
+assert_quiet "a replaced run"
+
+echo "=== 6f. the all-checks aggregate beside an inherited master red ==="
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$GREEN_SET,fleet-tests:Fleet Tests:COMPLETED:FAILURE:$T_FAIL,$AGGREGATE_RED"
 printf 'master CI red: fleet-tests.yml\n' > "$FLEET_ALERTS_DIR/scout-master-ci-fleet-tests.yml"
-out=$(reconcile --apply)
-assert_absent "$out" "[R12" "a failed all-checks over an inherited red is not reported"
-assert_eq "$(writes)" 0 "nothing is written for the aggregate"
-assert_eq "$(unmodelled)" "" "no unmodelled gh call"
+assert_quiet "a failed all-checks over an inherited red"
 
-echo "=== 4e. the all-checks aggregate beside an own failure ==="
-arm "fleet:approved" red "$H1"
-live "fleet:approved" "$H1" "$RED_BUILD,$AGGREGATE_RED"
+echo "=== 6g. a routed head whose failure goes red on master loses the label ==="
+arm "fleet:needs-fix,fleet:checks-red" red "$H1"
+live "fleet:needs-fix,fleet:checks-red" "$H1" "$RED_BUILD"
+seed_routed author "$H1"
+printf 'master CI red: engine-tests.yml\n' > "$FLEET_ALERTS_DIR/scout-master-ci-engine-tests.yml"
 out=$(reconcile --apply)
-assert_contains "$out" "$R12_ADD: failed on head 111111111: linux-build"$'\n' "the own failure is reported, the aggregate is not named"
-assert_eq "$(added)" 1 "the own failure is labeled"
-assert_eq "$(writes)" 1 "exactly one write"
+assert_contains "$out" "$R12_REMOVE: head 111111111 has no failed check of its own" "a failure master now shares is reported for removal"
+assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
 
-echo "=== 4f. an unapproved PR whose failures are all inherited names the tracker once ==="
-arm "" red "$H1"
-live "" "$H1" "$RED_BUILD"
-cat > "$FLEET_ALERTS_DIR/scout-master-ci-engine-tests.yml" <<EOF
-master CI red: engine-tests.yml
-workflow=engine-tests.yml
-run=700
-sha=$H1
-created_at=2026-11-10T12:00:00Z
-url=https://example.invalid/runs/700
-issue=900
-EOF
-out=$(reconcile --apply)
-assert_contains "$out" "report inherited failure: all failed workflows are red on master; tracker #900" "the inherited report names its tracker"
-assert_contains "$out" "R12 reported inherited master failure on $SLUG PR#5101" "the apply arm posts the report"
-assert_eq "$(commented)" 1 "one inherited report is posted"
-body=$(python3 - "$STUB_DATA/comments.json" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1]))["5101"][0]["body"])
-PY
-)
-assert_contains "$body" "tracked by #900" "the comment names the tracking issue"
-assert_contains "$body" "head=$H1 issues=900" "the comment carries the head-and-tracker dedup marker"
-: > "$CALLS"
-out=$(reconcile --apply)
-assert_absent "$out" "report inherited failure" "the same head and tracker set is deduplicated"
-assert_eq "$(commented)" 0 "the second pass posts no comment"
-
-echo "=== 4g. one own failure beside an inherited one gets no inherited report ==="
-arm "" red "$H1"
-live "" "$H1" "$RED_BUILD,perf-gate:Perf Gate:COMPLETED:FAILURE:$T_FAIL"
-cat > "$FLEET_ALERTS_DIR/scout-master-ci-engine-tests.yml" <<EOF
-master CI red: engine-tests.yml
-workflow=engine-tests.yml
-run=700
-sha=$H1
-created_at=2026-11-10T12:00:00Z
-url=https://example.invalid/runs/700
-issue=900
-EOF
-out=$(reconcile --apply)
-assert_absent "$out" "report inherited failure" "a mixed own and inherited red gets no inherited comment"
-assert_eq "$(commented)" 0 "nothing is posted for a mixed red"
-
-echo "=== 5. unfinished is not failed ==="
+echo "=== 7. not yet: nothing is written while the head cannot be judged ==="
 for cached in unread red; do
     arm "fleet:approved" "$cached" "$H1"
     live "fleet:approved" "$H1" "$GREEN_SET,linux-build:Engine Tests:IN_PROGRESS::"
-    out=$(reconcile --apply)
-    assert_absent "$out" "[R12" "a running check is no finding (cached reading: $cached)"
-    assert_eq "$(writes)" 0 "nothing is written (cached reading: $cached)"
+    assert_quiet "only a running check (cached reading: $cached)"
+done
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD,fleet-tests:Fleet Tests:IN_PROGRESS::"
+assert_quiet "a failed check beside a running one"
+assert_contains "$LAST_OUT" "still running" "the pass says what it waits for"
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+master_run engine-tests.yml success "2026-11-10T13:00:00Z"
+echo '[{"id": 791, "created_at": "2026-11-10T11:30:00Z", "path": ".github/workflows/fleet-tests.yml", "status": "in_progress", "conclusion": null}]' > "$STUB_DATA/runs-extra.json"
+assert_quiet "a stale failure beside a run still in flight"
+assert_contains "$LAST_OUT" "still in flight" "the pass says what it waits for"
+for held in fleet:amending-mac-pool-1 fleet:reviewing-mac-pool-1 fleet:claim-mac-pool-1 \
+    fleet:resolving-mac-pool-1 human:needs-fix fleet:semantic-conflict fleet:gated; do
+    arm "fleet:approved,$held" red "$H1"
+    live "fleet:approved,$held" "$H1" "$RED_BUILD"
+    assert_quiet "$held"
+done
+for mergeable in UNKNOWN CONFLICTING; do
+    arm "fleet:approved" red "$H1"
+    LIVE_MERGEABLE="$mergeable" live "fleet:approved" "$H1" "$RED_BUILD"
+    assert_quiet "mergeable=$mergeable"
 done
 
-echo "=== 6. live confirmation ==="
-arm "fleet:approved" red "$H1"
-live "fleet:approved" "$H1" "$GREEN_SET,linux-build:Engine Tests:COMPLETED:SUCCESS:$T_FAIL"
+echo "=== 8. an unapproved PR whose failures are all inherited names the tracker once ==="
+arm "" red "$H1"
+live "" "$H1" "$RED_BUILD"
+master_alert engine-tests.yml
 out=$(reconcile --apply)
-assert_absent "$out" "[R12" "a live green blocks a cached red"
-assert_eq "$(writes)" 0 "nothing is written on a live green"
+assert_contains "$out" "report inherited failure: all failed workflows are red on master; tracker #900" "the inherited report names its tracker"
+assert_contains "$out" "R12 reported inherited master failure on $SLUG PR#5101" "the apply arm posts the report"
+assert_eq "$(commented)/$(edits)" "1/0" "one inherited report is posted and no label moves"
+body=$(comment_body 0)
+assert_contains "$body" "tracked by #900" "the comment names the tracking issue"
+assert_contains "$body" "head=$H1 issues=900" "the comment carries the head-and-tracker dedup marker"
+assert_quiet "the same head and tracker set"
+arm "" red "$H1"
+live "" "$H1" "$RED_BUILD,$RED_PERF"
+master_alert engine-tests.yml
+assert_quiet "an unapproved own failure beside an inherited one"
+
+echo "=== 9. live confirmation ==="
 arm "fleet:approved" red "$H1"
-live "fleet:approved" "$H2" "$GREEN_SET,linux-build:Engine Tests:COMPLETED:FAILURE:2026-11-10T15:00:00Z"
-out=$(reconcile --apply)
-assert_absent "$out" "[R12" "a live head that differs from the cache blocks the add"
-assert_eq "$(writes)" 0 "nothing is written on a moved head"
+live "fleet:approved" "$H1" "$GREEN_BUILD"
+assert_quiet "a live green under a cached red"
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H2" "$RED_BUILD"
+assert_quiet "a live head that differs from the cache"
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
-live "fleet:approved" "$H1" "$GREEN_SET,linux-build:Engine Tests:COMPLETED:SUCCESS:$T_FAIL"
+live "fleet:approved" "$H1" "$GREEN_BUILD"
 out=$(reconcile --apply)
-assert_contains "$out" "$R12_ADD" "the classifier's live read finds the failure"
+assert_contains "$out" "$R12_AUTHOR" "the classifier's live read finds the failure"
 assert_contains "$out" "R12 left $SLUG PR#5101 alone" "the apply arm's re-read sees the head go green"
 assert_eq "$(writes)" 0 "nothing is written when the re-read disagrees"
-
-echo "=== 7. a missing label is reported once, not retried ==="
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
-: > "$STUB_DATA/label-missing"
+live "fleet:approved,fleet:amending-mac-pool-1" "$H1" "$RED_BUILD"
 out=$(reconcile --apply)
-assert_contains "$out" "R12 could not add fleet:checks-red on $SLUG PR#5101 (not retried" "the failed add is reported"
-assert_contains "$out" "not found" "the report carries gh's error"
-assert_eq "$(added)" 1 "one attempt, no retry"
+assert_contains "$out" "R12 left $SLUG PR#5101 alone" "a claim taken between the reads blocks the write"
+assert_eq "$(writes)" 0 "nothing is written under the new claim"
 
-echo "=== 8. a host with no fresh master-CI watch reports and writes nothing ==="
+echo "=== 10. an unreadable answer writes nothing ==="
+for broken in comments-unreadable api-fails; do
+    arm "fleet:approved" red "$H1"
+    live "fleet:approved" "$H1" "$RED_BUILD"
+    : > "$STUB_DATA/$broken"
+    assert_quiet "$broken"
+    assert_contains "$LAST_OUT" "could not be read" "$broken: the pass says why"
+done
+
+echo "=== 11. a host with no fresh master-CI watch reports and writes nothing ==="
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
 rm -f "$FLEET_STATE_DIR/seen-hashes/master-ci.last-run"
-out=$(reconcile --apply)
-assert_absent "$out" "[R12" "no marker: no finding"
-assert_eq "$(writes)" 0 "no marker: nothing written"
+assert_quiet "no marker"
 echo $(( $(date +%s) - 3 * 900 - 60 )) > "$FLEET_STATE_DIR/seen-hashes/master-ci.last-run"
-out=$(reconcile --apply)
-assert_absent "$out" "[R12" "a stale marker: no finding"
-assert_eq "$(writes)" 0 "a stale marker: nothing written"
+assert_quiet "a stale marker"
 
-echo "=== 9. a repo whose master no master-CI lane watches is skipped ==="
+echo "=== 12. a repo whose master no master-CI lane watches is skipped ==="
 GAME_SLUG="jakildev/irreden"
 ARM_REPO_KEY=game arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
-out=$(RECONCILE_SLUG="$GAME_SLUG" reconcile --apply)
-assert_absent "$out" "[R12" "an approved red game PR is no finding"
-assert_eq "$(writes)" 0 "nothing is written"
+RECONCILE_SLUG="$GAME_SLUG" assert_quiet "an approved red game PR"
 assert_eq "$(grep -c '^pr view 5101' "$CALLS" || true)" 0 "and it costs no live read"
-assert_eq "$(unmodelled)" "" "no unmodelled gh call"
 ARM_REPO_KEY=game arm "fleet:approved,fleet:checks-red" green "$H1"
 live "fleet:approved,fleet:checks-red" "$H1" "$GREEN_SET"
-out=$(RECONCILE_SLUG="$GAME_SLUG" reconcile --apply)
-assert_absent "$out" "[R12" "a labeled game PR is left alone"
-assert_eq "$(writes)" 0 "nothing is removed either"
-arm "fleet:approved" red "$H1"
-live "fleet:approved" "$H1" "$RED_BUILD"
-out=$(reconcile --apply)
-assert_eq "$(added)" 1 "control: the same fixture under the engine repo is labeled"
+RECONCILE_SLUG="$GAME_SLUG" assert_quiet "a labeled game PR"
 
 summarize "reconcile R12 fleet:checks-red"

@@ -311,6 +311,10 @@ class GateReader:
             )
         return self.head_runs[sha]
 
+    def in_flight(self, sha):
+        return any(run.get("status") in {"queued", "in_progress"}
+                   for run in self.all_runs(sha))
+
     def latest_runs(self, sha):
         latest = {}
         for run in self.all_runs(sha):
@@ -456,7 +460,7 @@ class GateReader:
         """Return stale run descriptions, or an exclusion reason."""
         self.load_branch()
         runs = self.all_runs(sha)
-        if any(run.get("status") in {"queued", "in_progress"} for run in runs):
+        if self.in_flight(sha):
             return [], "head has an in-flight run"
         latest = {}
         for run in runs:
@@ -519,7 +523,7 @@ def label_names(pr):
     }
 
 
-def _check_run_unfinished(check):
+def check_run_unfinished(check):
     """Whether a rollup row is an unfinished CheckRun, not a StatusContext."""
     kind = check.get("__typename")
     if kind == "StatusContext" or (kind is None and "status" not in check):
@@ -578,7 +582,7 @@ def stranded_state(reader, pr):
         return {"state": "no", "reason": "head has a failed run", "missing": missing}
     if any(_check_failed(check) for check in pr.get("statusCheckRollup") or []):
         return {"state": "no", "reason": "head has a failed check", "missing": missing}
-    if any(_check_run_unfinished(check) for check in pr.get("statusCheckRollup") or []):
+    if any(check_run_unfinished(check) for check in pr.get("statusCheckRollup") or []):
         return {"state": "no", "reason": "head has an in-flight check run", "missing": missing}
 
     events = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/events")

@@ -71,6 +71,12 @@
 # merge queue instead, uncounted; a run that cannot be read fully stays an
 # ordinary failure.
 #
+# An approved PR whose own checks are red is normally not here at all: reconcile
+# R12 moves it to the author lane, or to a human (`fleet:needs-human`, a
+# decision) on a later head. R12 routes each head once, so a head it already
+# routed that is approved again and still red is listed as a decision instead
+# of a hold.
+#
 # Read-only on GitHub: changes no labels. The only state it writes is its own
 # seen markers, so each line of a host-local log renders in exactly one digest:
 # ~/.fleet/triage/.decisions-seen for the fleet:agent-approved stamps in
@@ -213,6 +219,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
+import fleet_checks_red  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
@@ -423,6 +430,23 @@ def stale_refresh_holds(reader, pr, prs, reading):
     )
 
 
+def routed_red_head(reader, pr, gate):
+    """`(routed, holds)`: whether reconcile R12's ledger already has this
+    approved, still-red head, and the hold an unreadable ledger leaves."""
+    red = any(" failed on head " in hold for hold in gate) or (
+        fleet_checks_red.LABEL in names(pr) and pr.get("mergeStateStatus") == "UNSTABLE"
+        and not any(hold.startswith("stale failed checks:") for hold in gate)
+    )
+    if not red or reader.slug != fleet_checks_red.ENGINE_SLUG:
+        return False, []
+    try:
+        comments = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/comments")
+    except Unreadable as exc:
+        return False, [f"red-head handoffs unreadable ({exc})"]
+    return any(entry["head"] == pr.get("headRefOid")
+               for entry in fleet_checks_red.routed_heads(comments)), []
+
+
 def observe_runs(reader, pr):
     """Feed `pr`'s runs to the repo-level reading. An unreadable answer is
     dropped: an unapproved PR has no merge-queue row to carry the hold."""
@@ -505,6 +529,7 @@ for repo, prs, issues, reader in repos:
     approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt, wip)
     for pr in prs:
         labels = names(pr)
+        tags = [DECISION_TAGS[label] for label in labels if label in DECISION_TAGS]
         if "fleet:approved" in labels:
             gate, notes, awaiting, head_not_started, carried = stale_refresh_holds(
                 reader, pr, prs, gate_holds(reader, pr, prs, repo)
@@ -518,11 +543,18 @@ for repo, prs, issues, reader in repos:
             ]
             wip_mismatch = bool(WIP_TITLE_RE.search(pr["title"])) and "fleet:wip" not in labels
             gate = rereview_hold_reasons(reader, pr) + gate
-            approved.append((pr, "fleet:has-nits" in labels, gate, notes, awaiting,
-                             head_not_started, carried, smoke_debt, wip_mismatch))
+            routed, unread = routed_red_head(reader, pr, gate)
+            if routed:
+                tags.append(
+                    "approved again with checks still red: merge it as it is, or "
+                    "replace fleet:approved with fleet:needs-fix"
+                )
+            else:
+                approved.append((pr, "fleet:has-nits" in labels, gate + unread, notes,
+                                 awaiting, head_not_started, carried, smoke_debt,
+                                 wip_mismatch))
         else:
             observe_runs(reader, pr)
-        tags = [DECISION_TAGS[label] for label in labels if label in DECISION_TAGS]
         owner_labels = [label for label in labels if label.startswith("fleet:claim-")]
         owner_verdicts = sorted(OWNER_VERDICT_LABELS & set(labels))
         if owner_labels and owner_verdicts:
