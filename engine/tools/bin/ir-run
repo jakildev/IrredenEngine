@@ -1304,7 +1304,7 @@ while true; do
         fi
         [[ $exit_code -eq 0 ]] && exit 0 || exit 1
     fi
-    if [[ -n "$READY_FILE" && ! -s "$READY_FILE" ]]; then
+    if [[ -n "$acquire_verb" && -n "$READY_FILE" && ! -s "$READY_FILE" ]]; then
         # Still queued on the lock: the run clock has not started.
         if (( SECONDS - queue_start >= queue_note )); then
             echo "ir-run: queued on the $acquire_verb lock for" \
