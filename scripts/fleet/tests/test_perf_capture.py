@@ -142,12 +142,29 @@ class RequestParserTests(unittest.TestCase):
     def test_ref_selector_grammar_is_shared_with_the_runner(self):
         self.assertEqual(validate_ref_selector("pr", 7, "pr-head"), "refs/pull/7/head")
         self.assertEqual(validate_ref_selector("issue", 1, "master"), "refs/heads/master")
+        resolve_pr_base = mock.Mock(return_value="base-9")
+        self.assertEqual(
+            validate_ref_selector(
+                "issue", 1, "pr:9:head", resolve_pr_base=resolve_pr_base
+            ),
+            "refs/pull/9/head",
+        )
+        resolve_pr_base.assert_called_once_with(9)
         self.assertEqual(
             validate_ref_selector(
                 "issue", 1, "pr:9:base", resolve_pr_base=lambda number: f"base-{number}"
             ),
             "refs/heads/base-9",
         )
+        with self.assertRaisesRegex(RequestError, "not an open engine PR"):
+            validate_ref_selector(
+                "issue",
+                1,
+                "pr:9:head",
+                resolve_pr_base=mock.Mock(
+                    side_effect=RequestError("declared PR 9 is not an open engine PR")
+                ),
+            )
         with self.assertRaises(RequestError):
             validate_ref_selector("issue", 1, "refs/heads/private")
 

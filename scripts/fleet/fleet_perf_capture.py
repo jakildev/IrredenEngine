@@ -234,10 +234,11 @@ def validate_ref_selector(
     if match is None:
         raise RequestError("issue checkout refs must be master or pr:<number>:head|base")
     pr_number, side = match.groups()
+    if resolve_pr_base is None:
+        raise RequestError("issue PR selectors require the resolved open PR base branch")
+    base = resolve_pr_base(int(pr_number))
     if side == "base":
-        if resolve_pr_base is None:
-            raise RequestError("issue PR-base selectors require the resolved open PR base branch")
-        return f"refs/heads/{resolve_pr_base(int(pr_number))}"
+        return f"refs/heads/{base}"
     return f"refs/pull/{pr_number}/head"
 
 
