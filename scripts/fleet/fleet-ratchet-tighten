@@ -19,7 +19,6 @@ import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import ratchet_registry  # noqa: E402
 
-
 BRANCH = "fleet/ratchet-tighten"
 TITLE = "build: tighten ratchet baselines"
 REPO = "jakildev/IrredenEngine"

@@ -180,6 +180,8 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/lint_include_layering.py'
     'scripts/lint_instruction_size.py'
     'scripts/lint_instruction_size_baseline.json'
+    'scripts/check_ratchet_baseline_edits.py'
+    'scripts/ratchet_registry.py'
     'scripts/macos_dock_smoke.py'
     'scripts/ratchet_against.py'
     'scripts/shader_parity_audit.py'

@@ -20,8 +20,18 @@ CHECKS = (
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--against", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--against")
+    mode.add_argument("--flat", action="store_true")
     args = parser.parse_args(argv)
+    if args.flat:
+        for name in CHECKS:
+            checked = subprocess.run(
+                ["cmake", f"-DPROJECT_ROOT={ROOT}", "-P", str(ROOT / "cmake" / name)],
+                check=False)
+            if checked.returncode:
+                return checked.returncode
+        return 0
     with tempfile.TemporaryDirectory(prefix="cmake-ratchet-base.") as directory:
         base = Path(directory) / "worktree"
         add = subprocess.run(

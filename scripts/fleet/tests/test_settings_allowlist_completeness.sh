@@ -34,6 +34,7 @@ done
 # leaves this list and gains an allow entry in the same change.
 EXEMPT=(
     "fleet-automerge"                    # dispatcher-only tier-0 merge lane; every role is DENIED it
+    "fleet-ratchet-tighten"               # dispatcher-only tier-0 branch writer
     "fleet-common.sh"                    # sourced library
     "fleet-clone-freshness.sh"           # sourced library
     "fleet-net.sh"                       # sourced library

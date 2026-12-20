@@ -153,8 +153,8 @@ class Scanning(TempTree):
         rc, out, err = self.run_main()
         self.assertEqual(rc, 1)
         self.assertIn(".claude/agents/review-new.md: 121 lines, budget 120", out)
-        self.assertIn("by hand", err)
-        self.assertIn("lint_instruction_size_baseline.json", err)
+        self.assertIn("human:baseline-raise", err)
+        self.assertIn("repository owner", err)
 
     def test_over_budget_fails_and_names_only_the_offender(self):
         self.add("docs/agents/FLEET.md", 1000)

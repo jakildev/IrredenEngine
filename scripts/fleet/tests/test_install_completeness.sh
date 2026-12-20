@@ -42,6 +42,7 @@ ALLOWLIST=(
                                    # module beside its own path, so a ~/bin
                                    # symlink would not work
     "fleet-migrate-plan-files"    # one-off migration, run by path from the repo
+    "fleet-ratchet-grade"         # trusted workflow job, invoked by repository path
 )
 
 is_allowlisted() {

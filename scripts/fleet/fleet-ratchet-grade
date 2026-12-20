@@ -17,7 +17,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import fleet_baseline_status as status  # noqa: E402
 import fleet_github  # noqa: E402
 
-
 REPO = "jakildev/IrredenEngine"
 
 
