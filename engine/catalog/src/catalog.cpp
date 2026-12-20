@@ -139,7 +139,8 @@ double newestBuildInput(const std::filesystem::path &directory, bool recursive) 
                 path.filename() == "save_files")
                 iterator.disable_recursion_pending();
         } else if (std::filesystem::is_regular_file(status) && isBuildInput(path)) {
-            newest = std::max(newest, detail::modifiedTime(path));
+            if (const double modified = detail::modifiedTime(path); modified > newest)
+                newest = modified;
         }
         iterator.increment(error);
     }
@@ -460,11 +461,12 @@ void CatalogService::scanTree(
     const auto archives = findArchives(resolvedBuildDir);
     double sharedInputTime = 0.0;
     if (!executables.empty()) {
-        sharedInputTime = std::max({
+        const double sharedInputs[] = {
             detail::modifiedTime(resolvedRoot / "CMakeLists.txt"),
             newestBuildInput(resolvedRoot / "engine", true),
             newestBuildInput(resolvedRoot / "cmake", true),
-        });
+        };
+        sharedInputTime = *std::ranges::max_element(sharedInputs);
     }
     std::map<std::pair<std::filesystem::path, bool>, double> sourceTimes;
     const auto sourceTime = [&sourceTimes](const std::filesystem::path &path, bool recursive) {
@@ -521,19 +523,19 @@ void CatalogService::scanTree(
                     executable->second.parent_path().lexically_relative(resolvedBuildDir);
                 const auto sourceDir =
                     IRUtility::resolveContainedPath(resolvedRoot, outputDir.generic_string());
-                double inputTime = std::max(sharedInputTime, sourceTime(directory, false));
-                if (sourceDir) {
+                state.rebuildSuggested_ =
+                    state.mtime_ != 0.0 &&
+                    (sharedInputTime > state.mtime_ || sourceTime(directory, false) > state.mtime_);
+                if (!state.rebuildSuggested_ && sourceDir) {
                     const auto relative = sourceDir->lexically_relative(directory);
                     if (!relative.empty() && *relative.begin() != "..") {
-                        inputTime = std::max(inputTime, sourceTime(*sourceDir, true));
                         const auto stagedScripts = executable->second.parent_path() / "scripts";
                         state.rebuildSuggested_ =
+                            (state.mtime_ != 0.0 && sourceTime(*sourceDir, true) > state.mtime_) ||
                             hasNewerStagedScript(*sourceDir, stagedScripts) ||
                             hasNewerStagedScript(*sourceDir / "scripts", stagedScripts);
                     }
                 }
-                state.rebuildSuggested_ =
-                    state.rebuildSuggested_ || (state.mtime_ != 0.0 && inputTime > state.mtime_);
                 state.launchDescriptor_ = readLaunchDescriptor(
                     executable->second.parent_path() / (target.name_ + ".irargs.json"),
                     state.mtime_
