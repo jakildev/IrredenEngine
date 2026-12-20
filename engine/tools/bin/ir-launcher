@@ -1002,13 +1002,13 @@ end_session() {
 # supervisor and the copy it opens come from one source. `exec` keeps the pid,
 # and the lock refuses a holder with its own pid, so it is released first.
 reopen() {
-    local -a args=()
-    (( ! DOCK )) || args+=(--app-supervise)
+    local -a flags=()
+    (( ! DOCK )) || flags+=(--app-supervise)
     # Carried across the exec, or a launcher that fails at startup would
     # rebuild and reopen without end.
-    (( LAUNCHER_RC == 0 || LAUNCHER_RC == UPDATE_REQUESTED_EXIT )) || args+=(--reopened)
+    (( LAUNCHER_RC == 0 || LAUNCHER_RC == UPDATE_REQUESTED_EXIT )) || flags+=(--reopened)
     release_lock
-    exec "$SCRIPT_PATH" ${args[@]+"${args[@]}"}
+    exec "$SCRIPT_PATH" ${flags[@]+"${flags[@]}"}
 }
 
 supervise() {
