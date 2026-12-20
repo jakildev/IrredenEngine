@@ -8,13 +8,19 @@
 #         echo "SKIP: $CF_SKIP_REASON" >&2
 #     fi
 #
-# The candidate is $CLANG_FORMAT_BIN when set, else `clang-format` on PATH.
+# The candidate is $CLANG_FORMAT_BIN when set, else the developer virtual
+# environment's, else `clang-format` on PATH — the checker's own order.
 # On success CF_BIN holds its absolute path and CLANG_FORMAT_BIN is exported
 # to it, so every executor the suite drives selects that same binary over any
 # configured fallback. On failure CF_SKIP_REASON says why.
 
 resolve_pinned_clang_format() {
-    local root="$1" requested="${CLANG_FORMAT_BIN:-clang-format}" out
+    local root="$1" requested="${CLANG_FORMAT_BIN:-}" out
+    local venv_bin="${HOME:-}/.venvs/irreden-dev/bin/clang-format"
+    if [[ -z "$requested" ]]; then
+        requested=clang-format
+        [[ -n "${HOME:-}" && -e "$venv_bin" ]] && requested="$venv_bin"
+    fi
     CF_BIN=""
     CF_SKIP_REASON=""
     if ! CF_BIN=$(command -v "$requested" 2>/dev/null); then

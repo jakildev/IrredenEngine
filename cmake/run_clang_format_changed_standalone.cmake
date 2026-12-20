@@ -4,9 +4,9 @@
 #         [-DFORMAT_DIFF_BASE=<commit>] \
 #         -P cmake/run_clang_format_changed_standalone.cmake
 #
-# The CLANG_FORMAT_BIN environment variable outranks the -D value, and the
-# selected binary must match requirements-dev.txt
-# (cmake/ir_clang_format_pin.cmake).
+# The CLANG_FORMAT_BIN environment variable and then the developer virtual
+# environment outrank the -D value, and the selected binary must match
+# requirements-dev.txt (cmake/ir_clang_format_pin.cmake).
 #
 # run_clang_format_changed.cmake hard-requires QUALITY_FILE_LIST — a
 # build-tree artifact (${PROJECT_BINARY_DIR}/irreden_quality_files.cmake,

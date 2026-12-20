@@ -1023,7 +1023,7 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
 - Launch descriptor: `IrredenEngineTest --gtest_filter='IRArgsDescribe*:LaunchDescriptorTest.*:CatalogLaunchDescriptorScanTest.*:LuaCatalogTest.*'`
   (the descriptor's fields, order and argv invariance; the freshness and
   per-field validation matrix; the scan and Lua seam), and
-  `luajit creations/launcher/test/launch_descriptor.lua` (the details model's
+  `fleet-luajit creations/launcher/test/launch_descriptor.lua` (the details model's
   descriptor source, its fallback, and the rebuild after a build and rescan).
 - `ctest -R 'WidgetImage'` — the image path check over a fixture base, with
   a stub decoder that records each call. These raise from both `makeImage`

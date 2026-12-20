@@ -690,6 +690,13 @@ _ir_lock_detach() {
     rm -rf "$gone" 2>/dev/null || true
 }
 
+# _ir_wait_expired <elapsed> <bound> — true once a wait has lasted <bound>
+# seconds. <elapsed> is a difference of whole-second stamps, so it can read one
+# more than the time that passed; only a reading above the bound proves it.
+_ir_wait_expired() {
+    (( $1 > $2 ))
+}
+
 # Acquire a single named exclusive lock. Blocks until available or timeout.
 # Usage: ir_acquire_exclusive <name> <subdir> [--nonblock] [--timeout SECS]
 ir_acquire_exclusive() {
@@ -729,7 +736,7 @@ ir_acquire_exclusive() {
             return 1
         fi
         now="$(date +%s)"
-        if (( eligible_elapsed + now - eligible_started >= timeout )); then
+        if _ir_wait_expired "$(( eligible_elapsed + now - eligible_started ))" "$timeout"; then
             echo "ir-acquire: timeout waiting for lock $name ($subdir, ${timeout}s)" >&2
             return 1
         fi
@@ -843,7 +850,7 @@ ir_acquire_cpu() {
         local now elapsed
         now="$(date +%s)"
         elapsed=$(( now - started ))
-        if (( elapsed >= timeout )); then
+        if _ir_wait_expired "$elapsed" "$timeout"; then
             echo "ir-acquire: timeout waiting for $want CPU slots (${timeout}s)" >&2
             return 1
         fi
@@ -1159,7 +1166,7 @@ _ir_lease_reacquire() {
         # owner exits.
         _ir_try_lock "$lockdir" "$holder" "$owner" && break
         now="$(date +%s)"
-        if (( now - started >= timeout )); then
+        if _ir_wait_expired "$(( now - started ))" "$timeout"; then
             echo "ir-acquire: timeout reacquiring the gpu lock (${timeout}s)" >&2
             return 1
         fi

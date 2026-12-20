@@ -176,17 +176,17 @@ file(s) examined)` / `<N> changed file(s) examined, 0 on the quality list`.
 
 Root `requirements-dev.txt` pins clang-format, ruff and Pillow; CI installs it,
 and every format target refuses another clang-format version (naming the
-selected path and both versions) before touching a file. A set
-`CLANG_FORMAT_BIN` outranks the build cache's binary on every run, so no
-reconfigure is needed. Install into a venv (PEP 668 blocks a system pip),
-export the formatter in the profile fleet panes start from (`~/.zshrc`,
-`~/.bashrc`), and restart the fleet:
+selected path and both versions) before touching a file. One-time setup:
 
 ```bash
-python3 -m venv ~/.venvs/irreden-dev
-~/.venvs/irreden-dev/bin/python -m pip install -r requirements-dev.txt
-export CLANG_FORMAT_BIN="$HOME/.venvs/irreden-dev/bin/clang-format"
+python3 -m venv ~/.venvs/irreden-dev && ~/.venvs/irreden-dev/bin/python -m pip install -r requirements-dev.txt
 ```
+
+Each run uses `CLANG_FORMAT_BIN` if set, else that venv's clang-format, else
+the build cache's. A wrong version at the first one present fails.
+
+**LuaJIT.** `fleet-luajit <script.lua>` runs the `luajit` on PATH, else (the
+macOS case) the newest `build*/_deps/luajit_src-src/src/luajit` in your checkout.
 
 Python under `scripts/` is linted with that ruff (`ruff check [--fix]
 scripts/`; CI: `python-lint.yml`); `ruff.toml` pins the rules and enumerates
