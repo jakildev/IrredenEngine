@@ -562,14 +562,16 @@
 # (docs/agents/FLEET.md "Who merges"). This conf is the ONLY enablement
 # input: the executor ignores its environment and takes no class flag, and a
 # malformed value enables nothing. Classes: `rebless` (reference re-blesses
-# and PR screenshots), `docs` (Markdown outside the instruction tiers), `all`
-# (every path, the fleet's own tooling, CI and instructions included: the
-# review verdict becomes the merge decision). Review the operator dry-run
+# and PR screenshots), `docs` (Markdown outside the instruction tiers),
+# `ratchet` (registered debt baselines only; also enables
+# fleet-ratchet-tighten), and `all` (every path, the fleet's own tooling, CI
+# and instructions included: the review verdict becomes the merge decision).
+# Review the operator dry-run
 # (`fleet-automerge --dry-run`, or `fleet-merge-preview`) before the first
 # enablement, and grant the fleet's GitHub App "Contents: read & write"
 # first: the lane merges as the App, and a read-only App turns every attempt
 # into a merge-failed event.
-# FLEET_AUTOMERGE_CLASSES="rebless"
+# FLEET_AUTOMERGE_CLASSES="rebless ratchet"
 # Repo keys the lane may merge in (engine, game); unset or empty = engine
 # only. The class list above applies to every repo named here, so leave out
 # a repo you merge by hand. Before adding game, run `fleet-labels` so that

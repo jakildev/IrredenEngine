@@ -22,19 +22,20 @@ pin every arm.
 
 A PR's **complete** live changed-file set (`pulls/<N>/files`, paginated, and
 its count checked against `changedFiles`) classifies as the narrowest of
-`auto:rebless`, `auto:docs`, `auto:mixed`, `auto:all`; an empty set is
-`human` and never merges:
+`auto:rebless`, `auto:docs`, `auto:ratchet`, `auto:mixed`, `auto:all`; an
+empty set is `human` and never merges:
 
 | class | every path matches |
 |---|---|
 | `rebless` | `**/test/references/**` not nested inside another `test/` or `tests/` tree (a test fixture's own references), `docs/pr-screenshots/**` |
 | `docs` | `*.md`, excluding `.claude/**`, `docs/agents/**`, `docs/design/objectives/**` and every `CLAUDE.md` basename |
+| `ratchet` | registered shrink-only debt files from `scripts/ratchet_registry.py` |
 | `all` | any path: engine and creation code, tests, CI workflows, `scripts/fleet/**`, `.claude/**`, every instruction file |
 
-A set drawing on `rebless` and `docs` is `auto:mixed` and needs both enabled
-(or `all`); one path outside their union makes the set `auto:all`, which only
-`all` grants. Enabling `all` grants every non-empty set, and the ledger still
-records the narrowest class. A non-Markdown file under `docs/design/**` is
+A set drawing on multiple narrow classes is `auto:mixed` and needs each one
+enabled (or `all`); one path outside their union makes the set `auto:all`,
+which only `all` grants. Enabling `all` grants every non-empty set, and the
+ledger still records the narrowest class. A non-Markdown file under `docs/design/**` is
 never `docs`. The `rebless` rule names no repo's layout, so it holds in every
 enabled repo; the `docs` exclusions are the engine's instruction tiers, so
 enabling `docs` in another repo first confirms that repo's tiers are covered.
@@ -82,8 +83,11 @@ narrower classes are the ways to keep one for a human click.
    edit lands on a push, and the merge box shows only the later one. A
    cancelled run with nothing green after it still refuses, and so does a
    failure whatever ran after it.
-5. The path class is enabled (above).
-6. Approval provenance: a lane account's non-empty review on the current
+5. A current green `baseline-edits` answer whose base, owner label and master
+   rule blobs all match.
+6. The path class is enabled (above). A `ratchet` head is also re-read against
+   master immediately before merge and refused if any entry adds or raises.
+7. Approval provenance: a lane account's non-empty review on the current
    head, or a completed `Auto re-review` workflow run on the head while
    `fleet:approved` is still live (the mechanical-rebase and docs-only pushes
    that workflow keeps the label across), plus the newest such review.
@@ -93,10 +97,10 @@ narrower classes are the ways to keep one for a human click.
    the open trackers merges (`master_red_block_reason`). The tracker list is
    read once a run, and only when a PR has passed every gate above; an
    unreadable list refuses.
-8. The hold window: `fleet:approved`'s newest `labeled` event is at least
+9. The hold window: `fleet:approved`'s newest `labeled` event is at least
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
-9. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
+10. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
    `human:hold` on the PR (covered by gate 3; never removed by an agent).
 
 A missing, empty or unreadable field refuses. A refusal is logged with the
@@ -118,8 +122,8 @@ one quoted or bare shell word (an unterminated quote, text glued to a closing
 quote, a second word) enables nothing. `FLEET_AUTOMERGE_REPOS` lists repo keys
 (`engine`, `game`); unset or empty means `engine` alone. The class list is one
 list for every enabled repo, so a repo the human merges by hand stays out of
-`FLEET_AUTOMERGE_REPOS`. The dispatcher spawns
-`fleet-automerge --auto --repo <key>` for `engine` then `game` ahead of
+`FLEET_AUTOMERGE_REPOS`. The dispatcher runs `fleet-ratchet-tighten`, then
+spawns `fleet-automerge --auto --repo <key>` for `engine` then `game` ahead of
 `fleet-rebase`, in one background chain joined by `;`, so a refusal, failure,
 disabled lane or repo outside the opt-in still hands the tick to tier-0's
 rebase pass; a state-dir lock serializes runs. A disabled lane logs once

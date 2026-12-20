@@ -15,10 +15,13 @@ PR_REPLACE = "pr-replace"
 BRANCH_REPLACE = "branch-replace"
 ALL_CHECKS = "all-checks"
 FLEET_TESTS = "fleet-tests"
+SERIAL = "serial"
 
 POLICY = {
     "all-checks.yml": ALL_CHECKS,
     "auto-rereview.yml": NO_GROUP,
+    "baseline-edits.yml": SERIAL,
+    "baseline-edits-label.yml": SERIAL,
     "comment-refs.yml": PR_REPLACE,
     "creation-pipelines.yml": PR_REPLACE,
     "creation-size.yml": PR_REPLACE,
@@ -146,6 +149,10 @@ def policy_errors(name: str, text: str) -> list[str]:
         group, cancel = _top_policy(text)
     except AssertionError as exc:
         return [str(exc)]
+    if mode == SERIAL:
+        if group != "baseline-edits-grader" or cancel != "false":
+            errors.append("serial grader must share one non-cancelling group")
+        return errors
     if cancel != "true":
         errors.append("top-level replacement is not cancel-in-progress")
 

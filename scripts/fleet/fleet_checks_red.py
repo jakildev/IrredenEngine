@@ -61,8 +61,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_baseline_status  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_trust  # noqa: E402
@@ -291,6 +293,24 @@ def signature(live, master_red, by_name, issue_by_file=None):
     labels = label_names(live)
     issue_by_file = issue_by_file or {}
     rollup = live.get("statusCheckRollup")
+    baseline_reading = None
+    if live.get("_baseline_status_checked"):
+        rules = live.get("_baseline_rules")
+        if rules:
+            baseline_reading = fleet_baseline_status.read(
+                live.get("_baseline_status"),
+                base=live.get("_baseline_base_tip") or DEFAULT_BRANCH,
+                labelled=fleet_baseline_status.OWNER_LABEL in labels,
+                registry_oid=rules[0], check_oid=rules[1],
+            )
+        else:
+            baseline_reading = fleet_baseline_status.Reading(
+                "held", "baseline-edits rules are unreadable")
+        if baseline_reading.state != "red":
+            rollup = [node for node in (rollup or ())
+                      if not (isinstance(node, dict)
+                              and node.get("__typename") == "StatusContext"
+                              and node.get("context") == fleet_baseline_status.CONTEXT)]
     failures = failed_checks(rollup)
     readings = live.get("suiteReadings") or {}
     related = {"own": [], "inherited": [], "unread": []}
@@ -309,6 +329,8 @@ def signature(live, master_red, by_name, issue_by_file=None):
             "stacked_on": stack_base(live),
             "wait": wait_reason(labels, live.get("mergeable"), checks_running(rollup),
                                 stack_base(live)),
+            "baseline_held": (baseline_reading.reason
+                              if baseline_reading and baseline_reading.state == "held" else ""),
             "own": [list(f) for f in related["own"]],
             "unread": [f[0] for f in related["unread"]],
             "suites": {run_id: {"shared": reading["shared"], "head_only": reading["head_only"]}
@@ -445,6 +467,8 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
         op, why, evidence = _decide_failed_head(
             sig, record, events_reader, comments_reader, gates_reader)
         return op, why, sig, evidence
+    if sig["labeled"] and sig.get("baseline_held") and not sig["own"]:
+        return None, sig["baseline_held"], sig, None
     if sig["labeled"]:
         if not sig["open"]:
             why = "the PR is no longer open"
@@ -545,7 +569,22 @@ def _gh_json(args):
 
 def live_read(repo, number):
     found = _gh_json(["pr", "view", str(number), "--repo", repo, "--json", LIVE_FIELDS])
-    return found if isinstance(found, dict) else None
+    if not isinstance(found, dict):
+        return None
+    if repo != ENGINE_SLUG:
+        return found
+    found["_baseline_status_checked"] = True
+    payload = _gh_json(["api", f"repos/{repo}/commits/{found.get('headRefOid')}/status"])
+    found["_baseline_status"] = fleet_baseline_status.latest_status(payload or {})
+    root = default_workflows_dir().parent.parent
+    found["_baseline_rules"] = fleet_baseline_status.rule_oids(root)
+    base = found.get("baseRefName") or DEFAULT_BRANCH
+    if base == DEFAULT_BRANCH:
+        found["_baseline_base_tip"] = DEFAULT_BRANCH
+    else:
+        ref = _gh_json(["api", f"repos/{repo}/git/ref/heads/{quote(base, safe='')}"])
+        found["_baseline_base_tip"] = ((ref or {}).get("object") or {}).get("sha")
+    return found
 
 
 def read_events(repo, number):

@@ -422,11 +422,6 @@ def ratchet_rows(clusters, baseline):
         key = row_key(cluster.members)
         rows[key] = (cluster.count, budget)
         details[key] = (cluster, budget, reason)
-    for entry_index in stale:
-        entry = baseline[entry_index]
-        key = row_key(entry["members"])
-        rows[key] = (1, 0)
-        details[key] = (entry, 0, "stale")
     return rows, details, matches
 
 
@@ -544,10 +539,11 @@ def main(argv):
     for detail in offenders:
         print_offender(detail)
     for entry_index in stale:
+        print("notice: stale baseline entry; master tightening will remove it")
         print_offender((baseline[entry_index], 0, "stale"))
     for cluster, budget in lower:
         print(f"baseline can lower: {cluster.kind} count {budget} -> {cluster.count}")
-    if offenders or stale:
+    if offenders:
         return 1
     print(f"ok: {len(clusters)} duplicate cluster(s) within baseline")
     return 0

@@ -305,6 +305,8 @@ FLEET_REBASE_SRC="$SCRIPT_DIR/fleet-rebase"
 FLEET_REBASE_DEST="$HOME/bin/fleet-rebase"
 FLEET_AUTOMERGE_SRC="$SCRIPT_DIR/fleet-automerge"
 FLEET_AUTOMERGE_DEST="$HOME/bin/fleet-automerge"
+FLEET_RATCHET_TIGHTEN_SRC="$SCRIPT_DIR/fleet-ratchet-tighten"
+FLEET_RATCHET_TIGHTEN_DEST="$HOME/bin/fleet-ratchet-tighten"
 FLEET_MERGE_PREVIEW_SRC="$SCRIPT_DIR/fleet-merge-preview"
 FLEET_MERGE_PREVIEW_DEST="$HOME/bin/fleet-merge-preview"
 FLEET_GH_TOKEN_SRC="$SCRIPT_DIR/fleet-gh-token"
@@ -690,6 +692,11 @@ fi
 if [[ -f "$FLEET_AUTOMERGE_SRC" ]]; then
     ln -sf "$FLEET_AUTOMERGE_SRC" "$FLEET_AUTOMERGE_DEST"
     echo "symlinked $FLEET_AUTOMERGE_DEST -> $FLEET_AUTOMERGE_SRC"
+fi
+
+if [[ -f "$FLEET_RATCHET_TIGHTEN_SRC" ]]; then
+    ln -sf "$FLEET_RATCHET_TIGHTEN_SRC" "$FLEET_RATCHET_TIGHTEN_DEST"
+    echo "symlinked $FLEET_RATCHET_TIGHTEN_DEST -> $FLEET_RATCHET_TIGHTEN_SRC"
 fi
 
 if [[ -f "$FLEET_MERGE_PREVIEW_SRC" ]]; then

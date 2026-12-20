@@ -61,6 +61,7 @@
 # Installed to ~/bin/fleet-automerge by scripts/fleet/install.sh.
 
 import argparse
+import base64
 import datetime as dt
 import json
 import os
@@ -74,10 +75,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import fleet_baseline_status  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 import fleet_review_replay  # noqa: E402
 import fleet_trust  # noqa: E402
+
+sys.path.insert(0, str(HERE.parent))
+import ratchet_registry  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
 PROG = "fleet-automerge"
@@ -296,6 +301,48 @@ def check_block_reason(rollup):
     return None
 
 
+def baseline_block_reason(slug, view, labels):
+    if slug != "jakildev/IrredenEngine":
+        return None
+    payload = gh_json(["api", f"repos/{slug}/commits/{view['headRefOid']}/status"])
+    current = fleet_baseline_status.latest_status(payload)
+    if current is None:
+        return "baseline-edits has no answer"
+    rules = []
+    for path in fleet_baseline_status.RULE_PATHS:
+        row = gh_json(["api", f"repos/{slug}/contents/{path}", "--method", "GET",
+                       "-f", "ref=master"])
+        oid = row.get("sha") if isinstance(row, dict) else None
+        if not oid:
+            return "baseline-edits rules are unreadable"
+        rules.append(oid)
+    reading = fleet_baseline_status.read(
+        current, base="master",
+        labelled=fleet_baseline_status.OWNER_LABEL in labels,
+        registry_oid=rules[0], check_oid=rules[1],
+    )
+    return None if reading.state == "green" else reading.reason
+
+
+def ratchet_content_block_reason(slug, head, files):
+    for path in files:
+        rows = []
+        for ref in ("master", head):
+            row = gh_json(["api", f"repos/{slug}/contents/{path}", "--method", "GET",
+                           "-f", f"ref={ref}"])
+            try:
+                rows.append(base64.b64decode(row["content"]).decode("utf-8"))
+            except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+                return f"cannot read {path} at {ref}: {exc}"
+        try:
+            ok, reason = ratchet_registry.lowers_only(path, rows[0], rows[1])
+        except ratchet_registry.RegistryError as exc:
+            return str(exc)
+        if not ok:
+            return f"{path} {reason}"
+    return None
+
+
 def provenance_of(view, head, authors):
     """The approval chain: the newest non-empty review on the current head,
     or the newest non-empty review plus an auto-rereview run on the head that
@@ -403,9 +450,16 @@ def assess(slug, number, enablement, now, master_red, repo_on=True):
     reason = check_block_reason(view["statusCheckRollup"])
     if reason:
         return refuse(reason)
+    reason = baseline_block_reason(slug, view, labels)
+    if reason:
+        return refuse(reason)
     eligible, reason = mc.grant(verdict, enablement.classes)
     if not eligible:
         return refuse(reason)
+    if verdict.classes == frozenset({"ratchet"}):
+        reason = ratchet_content_block_reason(slug, head, files)
+        if reason:
+            return refuse(reason)
     if not repo_on:
         return refuse(f"{kind}: repo not in FLEET_AUTOMERGE_REPOS")
     provenance = provenance_of(view, head, authors)

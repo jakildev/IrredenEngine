@@ -193,8 +193,16 @@ put(f"repos/{slug}/contents/.github/workflows?ref=master", [
 for name, text in spec["workflows"].items():
     put(f"repos/{slug}/contents/.github/workflows/{name}?ref=master",
         {"content": base64.b64encode(text.encode()).decode()})
+registry_oid = "1" * 40
+checker_oid = "2" * 40
+put(f"repos/{slug}/contents/scripts/ratchet_registry.py?ref=master", {"sha": registry_oid})
+put(f"repos/{slug}/contents/scripts/check_ratchet_baseline_edits.py?ref=master",
+    {"sha": checker_oid})
 for sha, runs in spec["runs"].items():
     put_list(f"repos/{slug}/actions/runs?head_sha={sha}&per_page=100", runs, "workflow_runs")
+    put(f"repos/{slug}/commits/{sha}/status", {"statuses": [{
+        "context": "baseline-edits", "state": "SUCCESS",
+        "description": f"b:master;l:0;r:{registry_oid};c:{checker_oid}"}]})
 default_ids = iter(range(80000, 90000))
 for name, value in spec.get("master", {}).items():
     runs = [{"id": next(default_ids), **(run if isinstance(run, dict) else {"conclusion": run})}
@@ -262,7 +270,7 @@ mkdir -p "$TMP/bin"
 export FIXTURES_DIR="$TMP"
 cat > "$TMP/bin/gh" << 'PYEOF'
 #!/usr/bin/env python3
-import os, sys
+import json, os, re, sys
 
 FIXTURES = os.environ["FIXTURES_DIR"]
 args = sys.argv[1:]
@@ -301,6 +309,20 @@ if args[:1] == ["api"]:
     if os.path.isfile(f):
         with open(f, "r", encoding="utf-8") as fh:
             sys.stdout.write(fh.read())
+        sys.exit(0)
+    if re.fullmatch(r"repos_jakildev_IrredenEngine_commits_[0-9a-f]+_status", translated):
+        registry_oid, checker_oid = "1" * 40, "2" * 40
+        head = translated.removeprefix("repos_jakildev_IrredenEngine_commits_").removesuffix("_status")
+        prs_path = os.environ.get("GH_STUB_ENGINE_PRS") or os.path.join(FIXTURES, "engine-prs.json")
+        with open(prs_path, encoding="utf-8") as fh:
+            pr = next((row for row in json.load(fh) if row.get("headRefOid") == head), {})
+        base = "9" * 40 if pr.get("baseRefName", "master") != "master" else "master"
+        sys.stdout.write(json.dumps({"statuses": [{
+            "context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:{base};l:0;r:{registry_oid};c:{checker_oid}"}]}))
+        sys.exit(0)
+    if translated.startswith("repos_jakildev_IrredenEngine_git_ref_heads_"):
+        sys.stdout.write(json.dumps({"object": {"sha": "9" * 40}}))
         sys.exit(0)
     sys.stderr.write("gh: Not Found (HTTP 404)\n")
     sys.exit(1)

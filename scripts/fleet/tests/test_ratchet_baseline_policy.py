@@ -1,0 +1,176 @@
+"""Focused tests for the default-branch ratchet policy and freshness proof."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "fleet"))
+
+import check_ratchet_baseline_edits as edits  # noqa: E402
+import fleet_baseline_status as status  # noqa: E402
+import ratchet_against  # noqa: E402
+import ratchet_registry  # noqa: E402
+
+
+class RegistryPolicy(unittest.TestCase):
+    def test_every_discovered_debt_baseline_is_registered_or_left_out(self):
+        discovered = ratchet_registry.discover_baselines(ROOT)
+        accounted = set(ratchet_registry.registry_paths()) | set(ratchet_registry.LEFT_OUT)
+        self.assertEqual(discovered - accounted, set())
+
+    def test_integer_map_only_lowers_or_drops(self):
+        path = "scripts/lint_instruction_size_baseline.json"
+        self.assertTrue(ratchet_registry.lowers_only(path, '{"a": 4, "b": 2}', '{"a": 3}')[0])
+        ok, reason = ratchet_registry.lowers_only(path, '{"a": 4}', '{"a": 5}')
+        self.assertFalse(ok)
+        self.assertIn("raises a", reason)
+        ok, reason = ratchet_registry.lowers_only(path, '{"a": 4}', '{"a": 4, "b": 1}')
+        self.assertFalse(ok)
+        self.assertIn("adds b", reason)
+
+    def test_text_formats_are_normalized(self):
+        count_path = "cmake/header_using_directive_baseline.cmake"
+        before = 'set(header_using_directive_baseline\n  "a.hpp=2"\n)\n'
+        after = 'set(header_using_directive_baseline\n  "a.hpp=1"\n)\n'
+        self.assertTrue(ratchet_registry.lowers_only(count_path, before, after)[0])
+        set_path = "cmake/include_resolution_baseline.txt"
+        self.assertTrue(ratchet_registry.lowers_only(set_path, "a\nb\n", "a\n")[0])
+        self.assertFalse(ratchet_registry.lowers_only(set_path, "a\n", "a\nb\n")[0])
+
+
+class EditFixture(unittest.TestCase):
+    BASELINE = "scripts/lint_instruction_size_baseline.json"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Ratchet Test")
+        self.write(self.BASELINE, '{"docs/a.md": 4}\n')
+        self.write("source.txt", "base\n")
+        self.commit("base")
+        self.git("tag", "base")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def commit(self, message):
+        self.git("add", ".")
+        self.git("commit", "-qm", message)
+
+    def grade(self, allow=False):
+        return edits.grade(self.root, "HEAD", "base", "base", allow)
+
+    def test_baseline_only_lowering_passes(self):
+        self.write(self.BASELINE, '{"docs/a.md": 3}\n')
+        self.commit("lower")
+        self.assertTrue(self.grade().ok)
+
+    def test_baseline_raise_fails_but_owner_override_passes(self):
+        self.write(self.BASELINE, '{"docs/a.md": 5}\n')
+        self.commit("raise")
+        verdict = self.grade()
+        self.assertFalse(verdict.ok)
+        self.assertIn("tightening PRs only lower", verdict.reason)
+        self.assertIn("git restore --source", verdict.restore)
+        self.assertTrue(self.grade(allow=True).ok)
+
+    def test_mixed_source_and_baseline_edit_fails(self):
+        self.write(self.BASELINE, '{"docs/a.md": 3}\n')
+        self.write("source.txt", "changed\n")
+        self.commit("mixed")
+        verdict = self.grade()
+        self.assertFalse(verdict.ok)
+        self.assertIn("ordinary PR", verdict.reason)
+
+
+class FreshnessPolicy(unittest.TestCase):
+    REGISTRY = "1" * 40
+    CHECK = "2" * 40
+
+    def reading(self, state_name="SUCCESS", description=None, **inputs):
+        expected = {
+            "base": "3" * 40,
+            "labelled": False,
+            "registry_oid": self.REGISTRY,
+            "check_oid": self.CHECK,
+        }
+        expected.update(inputs)
+        payload = {
+            "context": status.CONTEXT,
+            "state": state_name,
+            "description": description
+            or status.description(
+                expected["base"], expected["labelled"], self.REGISTRY, self.CHECK
+            ),
+        }
+        return status.read(payload, **expected)
+
+    def test_current_success_and_failure_are_green_and_red(self):
+        self.assertEqual(self.reading().state, "green")
+        self.assertEqual(self.reading("FAILURE").state, "red")
+
+    def test_changed_base_label_or_rules_holds(self):
+        current = status.description("3" * 40, False, self.REGISTRY, self.CHECK)
+        for key, value in (
+            ("base", "4" * 40),
+            ("labelled", True),
+            ("registry_oid", "5" * 40),
+            ("check_oid", "6" * 40),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(self.reading(description=current, **{key: value}).state, "held")
+
+    def test_unreadable_or_pending_holds(self):
+        self.assertEqual(
+            status.read(
+                None,
+                base="master",
+                labelled=False,
+                registry_oid=self.REGISTRY,
+                check_oid=self.CHECK,
+            ).state,
+            "held",
+        )
+        self.assertEqual(self.reading("PENDING").state, "held")
+
+
+class TightBasePolicy(unittest.TestCase):
+    def test_base_actual_caps_recorded_budget(self):
+        head = {"a": (4, 10)}
+        base = {"a": (3, 10)}
+        with mock.patch.dict(os.environ, {"RATCHET_TIGHT_BASE": "1"}, clear=False):
+            self.assertEqual(ratchet_against.split(head, base), (["a"], []))
+
+    def test_owner_override_keeps_recorded_budget(self):
+        head = {"a": (4, 10)}
+        base = {"a": (3, 10)}
+        with mock.patch.dict(
+            os.environ,
+            {"RATCHET_TIGHT_BASE": "1", "RATCHET_ALLOW_BASELINE_RAISE": "1"},
+            clear=False,
+        ):
+            self.assertEqual(ratchet_against.split(head, base), ([], []))
+
+
+if __name__ == "__main__":
+    unittest.main()

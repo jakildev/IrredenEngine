@@ -393,6 +393,12 @@
       "description": "Human hold on a PR: the tier-0 auto-merge lane (fleet-automerge) never merges it; never removed by an agent"
     },
     {
+      "name": "human:baseline-raise",
+      "scope": "pr",
+      "color": "5319e7",
+      "description": "Owner permits this PR to raise a registered ratchet baseline; agents never apply or remove"
+    },
+    {
       "name": "fleet:auto-merged",
       "scope": "pr",
       "color": "0e8a16",

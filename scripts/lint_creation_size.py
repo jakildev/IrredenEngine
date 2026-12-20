@@ -124,12 +124,6 @@ def baseline_errors(baseline, counts=None):
         root = creation_root(rel)
         if root not in baseline["directories"]:
             errors.append(f"baseline file {rel} has no directory total for {root}")
-    if counts is not None:
-        for root in baseline.get("flags", {}):
-            if root not in counts["directories"]:
-                errors.append(
-                    f"baseline flags entry {root} names a creation with no tracked source"
-                )
     return errors
 
 
@@ -360,6 +354,9 @@ def main(argv=None):
         for error in errors:
             print(error, file=sys.stderr)
         return 1
+    stale_flags = sorted(set(baseline.get("flags", {})) - set(counts["directories"]))
+    for root in stale_flags:
+        print(f"notice: baseline flags entry {root} is stale; master tightening will remove it")
     print_flag_totals(counts)
     current_budgets = budgets(counts, baseline)
     if args.against:

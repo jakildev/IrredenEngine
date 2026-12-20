@@ -30,6 +30,8 @@ SLUG = "jakildev/IrredenEngine"
 NOW = "2026-10-20T12:00:00Z"
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
+REGISTRY_OID = "c" * 40
+CHECKER_OID = "d" * 40
 GREEN = [{"__typename": "CheckRun", "name": "linux-build", "workflowName": "Engine Tests",
           "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://x/1"},
          {"__typename": "CheckRun", "name": "closes-lint", "workflowName": "PR closes lint",
@@ -222,6 +224,15 @@ def main():
     if argv[:1] == ["api"]:
         path = argv[1]; jq = opt(argv, "--jq")
         parts = path.split("/")
+        if len(parts) == 6 and parts[3] == "commits" and parts[5] == "status":
+            rec = next((row for row in state["pulls"].values()
+                        if row["head"] == parts[4]), None) or die("no head " + parts[4], 1)
+            print(json.dumps({"statuses": [rec["baseline_status"]]})); return
+        if len(parts) >= 5 and parts[3] == "contents":
+            rel = "/".join(parts[4:])
+            oid = state.get("rule_oids", {}).get(rel)
+            if not oid: die("no content " + rel, 1)
+            print(json.dumps({"sha": oid})); return
         num = parts[4]; rec = state["pulls"].get(num) or die("no PR " + num, 1)
         if parts[3] == "pulls" and parts[5:6] == ["merge-async"]:
             if parts[6:] != ["uuid-" + num]: die("gh: Not Found (HTTP 404)", 1)
@@ -302,6 +313,10 @@ def eligible_pr(number, head, labels=None, **over):
            "events": [{"event": "labeled", "label": {"name": "fleet:approved"},
                        "created_at": "2026-10-20T11:05:00Z"}],
            "comments": []}
+    rec["baseline_status"] = {
+        "context": "baseline-edits", "state": "SUCCESS",
+        "description": f"b:master;l:0;r:{REGISTRY_OID};c:{CHECKER_OID}",
+    }
     rec.update(over)
     return rec
 
@@ -345,7 +360,10 @@ class AutomergeCase(unittest.TestCase):
         self.conf.write_text(text, encoding="utf-8")
 
     def set_state(self, pulls, **extra):
-        state = {"repo": SLUG, "pulls": pulls, **extra}
+        state = {"repo": SLUG, "pulls": pulls,
+                 "rule_oids": {"scripts/ratchet_registry.py": REGISTRY_OID,
+                                "scripts/check_ratchet_baseline_edits.py": CHECKER_OID},
+                 **extra}
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
 
     def state(self):

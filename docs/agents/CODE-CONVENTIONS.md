@@ -50,8 +50,9 @@ prototype-phase infixes (`Test`, `New`, `Tmp`) in production function names;
   class and namespace body): it leaks into every includer. Qualify the name
   or put the `using` inside the function that needs it. Executed as a
   ratchet by `cmake/run_header_using_directive_check.cmake`; the per-file
-  counts in `cmake/header_using_directive_baseline.cmake` only shrink, so
-  lower an entry when you remove a directive. Removing the directive in
+  counts only shrink. Ordinary PRs leave stale entries alone; the master-side
+  ratchet tightener owns baseline reductions. A raise requires the repository
+  owner's `human:baseline-raise` label. Removing the directive in
   `ir_constants.hpp` is a separate sequenced change.
 - **Components hold data; systems do work.** A component method reads or
   writes only its own fields; anything that looks up another entity by a

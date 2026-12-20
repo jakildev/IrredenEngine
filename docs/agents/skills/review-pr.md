@@ -173,6 +173,10 @@ A check with no completed run on the head is unread, not green — say so. A
 verdict written from the diff alone, with a red rollup unmentioned, is the
 gap that let regressions merge under approval.
 
+For the engine's `baseline-edits` status, use its shared three-way reading:
+current green passes, current red is needs-fix, and a missing, pending or
+input-stale answer is unread. Never turn the unread state into needs-fix.
+
 ### 4b. Grade acceptance against the originating issue
 
 When the repo defines an **acceptance grader** and the body carries `Closes

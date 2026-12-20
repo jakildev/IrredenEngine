@@ -11,6 +11,10 @@ concurrency:
   group: duplicate-functions-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  RATCHET_TIGHT_BASE: ${{ github.repository == 'jakildev/IrredenEngine' && '1' || '0' }}
+  RATCHET_ALLOW_BASELINE_RAISE: ${{ contains(github.event.pull_request.labels.*.name, 'human:baseline-raise') && '1' || '0' }}
+
 permissions:
   contents: read
 

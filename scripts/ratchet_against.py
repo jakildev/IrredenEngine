@@ -14,6 +14,7 @@ each ratchet measures one working tree (the checkout holding the script, or
 the one its `--root` names) and reads the base from that tree's object store.
 """
 import io
+import os
 import subprocess
 
 
@@ -27,11 +28,15 @@ def split(head, base):
     from `base` has an excess of 0 there. A path is introduced when its excess
     on the head is above the base's excess floored at 0, else inherited."""
     introduced, inherited = [], []
+    tight_base = os.environ.get("RATCHET_TIGHT_BASE") == "1"
+    allow_raise = os.environ.get("RATCHET_ALLOW_BASELINE_RAISE") == "1"
     for rel, (count, budget) in sorted(head.items()):
+        before = base.get(rel)
+        if before and tight_base and not allow_raise:
+            budget = min(budget, before[0], before[1])
         over = count - budget
         if over <= 0:
             continue
-        before = base.get(rel)
         prior = max(before[0] - before[1], 0) if before else 0
         (introduced if over > prior else inherited).append(rel)
     return introduced, inherited
