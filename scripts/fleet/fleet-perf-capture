@@ -32,6 +32,7 @@ from fleet_perf_capture import (  # noqa: E402
     idle_ready,
     live_dispatches,
     missing_report_parts,
+    parse_ref_selector,
     parse_request,
     prune_terminal,
     redact_report,
@@ -186,25 +187,20 @@ class AdmissionLock:
 
 
 def trusted_ref(candidate: Candidate, checkout_ref: str, repo: str) -> str:
+    pr_number, side = parse_ref_selector(candidate.kind, candidate.number, checkout_ref)
     if candidate.kind == "pr":
-        if checkout_ref == "pr-head":
-            return f"refs/pull/{candidate.number}/head"
-        if checkout_ref == "pr-base" and candidate.base_ref:
+        if side == "head":
+            return f"refs/pull/{pr_number}/head"
+        if side == "base" and candidate.base_ref:
             return f"refs/heads/{candidate.base_ref}"
         raise RequestError("PR checkout refs must be pr-head or pr-base")
-    if checkout_ref == "master":
+    if side == "master":
         return "refs/heads/master"
-    import re
-
-    match = re.fullmatch(r"pr:([1-9][0-9]*):(head|base)", checkout_ref)
-    if match is None:
-        raise RequestError("issue checkout refs must be master or pr:<number>:head|base")
-    number, side = match.groups()
-    pull = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]).stdout)
+    pull = json.loads(gh(["api", f"repos/{repo}/pulls/{pr_number}"]).stdout)
     if pull.get("state") != "open" or pull.get("base", {}).get("repo", {}).get("full_name") != repo:
-        raise RequestError(f"declared PR {number} is not an open engine PR")
+        raise RequestError(f"declared PR {pr_number} is not an open engine PR")
     if side == "head":
-        return f"refs/pull/{number}/head"
+        return f"refs/pull/{pr_number}/head"
     return f"refs/heads/{pull['base']['ref']}"
 
 
@@ -653,16 +649,16 @@ def tick(args: argparse.Namespace) -> bool:
             return False
     finally:
         admission.release()
+    idle_stamp = state_dir / "perf-capture-idle-since"
+    if live_dispatches(state_dir / "dispatch"):
+        idle_stamp.unlink(missing_ok=True)
+        return False
     candidates = fetch_candidates(args.repo)
     if not candidates:
         return False
     now = datetime.now().astimezone()
     window = os.environ.get("FLEET_CAPTURE_WINDOW", "00:00-07:00")
     idle_seconds = int(os.environ.get("FLEET_CAPTURE_IDLE_SECONDS", "900"))
-    idle_stamp = state_dir / "perf-capture-idle-since"
-    if live_dispatches(state_dir / "dispatch"):
-        idle_stamp.unlink(missing_ok=True)
-        return False
     if not idle_stamp.exists():
         idle_stamp.parent.mkdir(parents=True, exist_ok=True)
         idle_stamp.write_text(str(time.time()))
@@ -677,6 +673,7 @@ def tick(args: argparse.Namespace) -> bool:
         timeout = request.timeout_seconds if request else 1
         if within_window(now, window, timeout):
             if process_candidate(args.repo, candidate, capture_root, state_dir):
+                idle_stamp.unlink(missing_ok=True)
                 return True
     return False
 

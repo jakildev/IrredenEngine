@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shutil
@@ -10,8 +12,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from argparse import Namespace
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 FLEET = ROOT / "scripts" / "fleet"
@@ -33,7 +37,9 @@ from fleet_perf_capture import (  # noqa: E402
     authorize_request,
     fetch_reachable_commit,
     idle_ready,
+    live_dispatches,
     missing_report_parts,
+    parse_ref_selector,
     parse_request,
     prune_terminal,
     redact_report,
@@ -42,6 +48,15 @@ from fleet_perf_capture import (  # noqa: E402
     validate_tool_args,
     within_window,
 )
+from fleet_perf_witness import main as witness_main  # noqa: E402
+
+RUNNER_LOADER = importlib.machinery.SourceFileLoader(
+    "fleet_perf_capture_runner", str(FLEET / "fleet-perf-capture")
+)
+RUNNER_SPEC = importlib.util.spec_from_loader(RUNNER_LOADER.name, RUNNER_LOADER)
+RUNNER = importlib.util.module_from_spec(RUNNER_SPEC)
+sys.modules[RUNNER_LOADER.name] = RUNNER
+RUNNER_LOADER.exec_module(RUNNER)
 
 
 def request_data(**updates):
@@ -66,6 +81,18 @@ def request_data(**updates):
 
 def body(value=None):
     return "intro\n```fleet-perf-capture\n" + json.dumps(value or request_data()) + "\n```\n"
+
+
+def dispatch_record(wrapper_pid):
+    return {
+        "role": "worker",
+        "pane": "pool-3",
+        "class": "opus",
+        "dispatched_at": "2026-12-19T00:00:00Z",
+        "dispatched_epoch": 1,
+        "wrapper_pid": wrapper_pid,
+        "claim_marker": 1,
+    }
 
 
 class RequestParserTests(unittest.TestCase):
@@ -111,6 +138,13 @@ class RequestParserTests(unittest.TestCase):
             last_edited_at="2026-12-19T03:00:00Z",
             label_applied_at="2026-12-19T03:00:01Z",
         )
+
+    def test_ref_selector_grammar_is_shared_with_the_runner(self):
+        self.assertEqual(parse_ref_selector("pr", 7, "pr-head"), (7, "head"))
+        self.assertEqual(parse_ref_selector("issue", 1, "master"), (None, "master"))
+        self.assertEqual(parse_ref_selector("issue", 1, "pr:9:base"), (9, "base"))
+        with self.assertRaises(RequestError):
+            parse_ref_selector("issue", 1, "refs/heads/private")
 
     def test_every_allowlisted_tool_uses_its_native_parser(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -274,6 +308,85 @@ class StateAndReportTests(unittest.TestCase):
         self.assertEqual(acquisition_layer("scripts/perf/collider_controls.py"), "fleet-run")
         self.assertEqual(acquisition_layer("scripts/perf/repeat_profile.py"), "fleet-run")
 
+    def test_real_dispatch_records_and_witness_report_live_overlap(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dispatch = root / "dispatch"
+            dispatch.mkdir()
+            (dispatch / "unstamped.json").write_text(json.dumps(dispatch_record(0)))
+            (dispatch / "running.json").write_text(json.dumps(dispatch_record(os.getpid())))
+            (dispatch / "stale.json").write_text(json.dumps(dispatch_record(99999999)))
+            (dispatch / "legacy.json").write_text(json.dumps({"pid": os.getpid()}))
+            self.assertEqual(live_dispatches(dispatch), ["running", "unstamped"])
+
+            output = root / "witness.jsonl"
+            environment = {
+                "FLEET_PERF_WITNESS_FILE": str(output),
+                "FLEET_PERF_RUN_ID": "test-run",
+                "FLEET_DISPATCH_DIR": str(dispatch),
+            }
+            with mock.patch.dict(os.environ, environment, clear=False), mock.patch(
+                "fleet_perf_witness.cpu_sample",
+                return_value={"source": "test", "busy_percent": 0.0, "idle_percent": 100.0},
+            ):
+                self.assertEqual(witness_main(["--", sys.executable, "-c", "pass"]), 0)
+            witness = json.loads(output.read_text())
+            self.assertEqual(witness["overlap"], ["running", "unstamped"])
+
+    def test_tick_requires_fresh_idle_interval_after_dispatch_and_capture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state = root / "state"
+            dispatch = state / "dispatch"
+            dispatch.mkdir(parents=True)
+            idle_stamp = state / "perf-capture-idle-since"
+            idle_stamp.write_text("1")
+            record = dispatch / "pending.json"
+            record.write_text(json.dumps(dispatch_record(0)))
+            candidate = RUNNER.Candidate(
+                "pr",
+                1,
+                body(),
+                "2026-12-19T00:00:00Z",
+                None,
+                "2026-12-19T00:00:01Z",
+                (LABEL,),
+                "master",
+            )
+            environment = {
+                "FLEET_CAPTURE_ROOT": str(root / "captures"),
+                "FLEET_STATE_DIR": str(state),
+                "FLEET_CAPTURE_IDLE_SECONDS": "900",
+                "FLEET_CAPTURE_TEST_PLATFORM": "1",
+            }
+            with mock.patch.dict(os.environ, environment, clear=False), mock.patch.object(
+                RUNNER, "AdmissionLock"
+            ) as lock_type, mock.patch.object(
+                RUNNER, "clear_stale_active", return_value=True
+            ), mock.patch.object(
+                RUNNER, "fetch_candidates", return_value=[candidate]
+            ) as fetch, mock.patch.object(
+                RUNNER, "within_window", return_value=True
+            ), mock.patch.object(
+                RUNNER, "process_candidate", return_value=True
+            ) as process:
+                lock_type.return_value.acquire.return_value = True
+                self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+                self.assertFalse(idle_stamp.exists())
+                fetch.assert_not_called()
+
+                record.unlink()
+                with mock.patch.object(RUNNER.time, "time", return_value=1000):
+                    self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+                self.assertEqual(idle_stamp.read_text(), "1000")
+                with mock.patch.object(RUNNER.time, "time", return_value=1839):
+                    self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+                process.assert_not_called()
+                with mock.patch.object(RUNNER.time, "time", return_value=1900):
+                    self.assertTrue(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+                process.assert_called_once()
+                self.assertFalse(idle_stamp.exists())
+
     def test_redaction_parts_and_terminal_pruning(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -430,16 +543,19 @@ class AdmissionLockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             state = Path(temporary)
             lock = state / "dispatch-admission.lock.d"
-            dispatch = state / "dispatch.json"
+            dispatch_dir = state / "dispatch"
+            dispatch_dir.mkdir()
+            dispatch = dispatch_dir / "dispatch-id.json"
             active = state / "active.json"
 
             self.assertEqual(
                 self.lock_call(lock, "fleet_pid_lock_acquire", os.getpid()).returncode, 0
             )
             token = (lock / "token").read_text().strip()
-            dispatch.write_text(json.dumps({"pid": os.getpid()}))
+            dispatch.write_text(json.dumps(dispatch_record(0)))
             self.assertEqual(self.lock_call(lock, "fleet_pid_lock_release", token).returncode, 0)
             self.assertTrue(dispatch.exists())
+            self.assertEqual(live_dispatches(dispatch_dir), ["dispatch-id"])
             self.assertFalse(active.exists())
 
             dispatch.unlink()

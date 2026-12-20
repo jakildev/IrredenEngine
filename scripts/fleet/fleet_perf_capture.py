@@ -213,21 +213,28 @@ def authorize_request(
         raise RequestError("capture request changed during the attempt")
 
 
-def validate_ref_selector(kind: str, number: int, selector: str) -> str:
+def parse_ref_selector(kind: str, number: int, selector: str) -> tuple[int | None, str]:
     if kind == "pr":
         if selector == "pr-head":
-            return f"refs/pull/{number}/head"
+            return number, "head"
         if selector == "pr-base":
-            raise RequestError("pr-base requires the declaring PR's resolved base branch")
+            return number, "base"
         raise RequestError("PR checkout refs must be pr-head or pr-base")
     if selector == "master":
-        return "refs/heads/master"
+        return None, "master"
     match = re.fullmatch(r"pr:([1-9][0-9]*):(head|base)", selector)
     if match is None:
         raise RequestError("issue checkout refs must be master or pr:<number>:head|base")
     pr_number, side = match.groups()
+    return int(pr_number), side
+
+
+def validate_ref_selector(kind: str, number: int, selector: str) -> str:
+    pr_number, side = parse_ref_selector(kind, number, selector)
+    if side == "master":
+        return "refs/heads/master"
     if side == "base":
-        raise RequestError("issue PR-base selectors require the resolved open PR base branch")
+        raise RequestError("PR-base selectors require the resolved open PR base branch")
     return f"refs/pull/{pr_number}/head"
 
 
@@ -331,11 +338,16 @@ def live_dispatches(dispatch_dir: Path) -> list[str]:
     for path in dispatch_dir.glob("*.json"):
         try:
             record = json.loads(path.read_text())
-            pid = int(record.get("pid", 0))
+            pid = int(record["wrapper_pid"])
+            if pid == 0:
+                active.append(path.stem)
+                continue
             if pid > 0:
                 os.kill(pid, 0)
-                active.append(str(record.get("dispatch_id") or path.stem))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                active.append(path.stem)
+        except PermissionError:
+            active.append(path.stem)
+        except (OSError, KeyError, ValueError, TypeError, json.JSONDecodeError):
             continue
     return sorted(active)
 
