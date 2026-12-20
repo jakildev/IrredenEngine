@@ -43,6 +43,7 @@ on:
       - Include Layering
       - Instruction Refs
       - Instruction Size
+      - Linux Package
       - No Plan Files
       - Perf Gate
       - PR Closes Lint

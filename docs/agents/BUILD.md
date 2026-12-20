@@ -378,9 +378,18 @@ The archive holds one `<target>/` folder — the executable, its `data/`,
 `shaders/`, `scripts/` (the exe-relative layout `IREngine::init` resolves
 via `current_path(exeDir)`), and the platform runtime libraries — so it
 runs by double-click on a clean box. `IRShapeDebug` is the reference.
+**No archive is cleared for public distribution:** each bundles GPL and LGPL
+libraries without their source or an offer of it (#6158).
 
-- **Linux** — FetchContent deps default to static (top-level
-  `CMakeLists.txt`); `$ORIGIN` rpath covers any remaining `.so`.
+- **Linux** — `cmake/linux_bundle_so.cmake` copies the exe's transitive ELF
+  closure (FFmpeg, its codecs) next to it with `RUNPATH=$ORIGIN`, except the
+  platform runtime in `cmake/linux_system_library_allowlist.txt`. A listed
+  library is copied too when anything it needs is: a host library never looks
+  in the bundle. `licenses/` holds the Debian copyright files, the common
+  license texts they name, and `manifest.tsv` (each library's source package
+  and version). Needs `patchelf` and a Debian-family host; an unresolved or
+  conflicting dependency or a missing notice fails with no archive. The
+  `IRShapeDebug` debug zip is ~158 MiB (~460 MiB extracted, 140 libraries).
 - **Windows** — `cmake/windows_bundle_dlls.cmake` walks the exe's PE imports
   transitively (`file(GET_RUNTIME_DEPENDENCIES)` with the toolchain's
   `objdump`) and copies every DLL resolved outside `%SystemRoot%` next to the
@@ -391,19 +400,17 @@ runs by double-click on a clean box. `IRShapeDebug` is the reference.
   and the previous zip is deleted first, so a failed run leaves no archive.
   The FFmpeg closure dominates the DLL payload: the `IRShapeDebug`
   debug-preset bundle is ~104 DLLs / ~168 MiB uncompressed (~59 MiB
-  compressed) beside a ~278 MiB debug exe, a ~124 MiB zip. To check a
-  bundle, run `python3 scripts/package-verify.py [--target <target>]`
-  (resolver probe over the built exe plus a closure audit of the unzipped
-  package), then the clean-box smoke below.
+  compressed) beside a ~278 MiB debug exe, a ~124 MiB zip.
 - **macOS** — `cmake/macos_bundle_dylibs.cmake` uses CMake's Mach-O runtime
   resolver to copy the complete non-system dylib closure next to the exe. It
   rewrites every non-system load edge and copied install ID to
   `@loader_path/<leaf>`, removes package-manager-prefix rpaths, and ad-hoc
   signs each dylib before signing the executable. Unresolved dependencies or
-  conflicting leaf names fail before archive creation. Run
-  `python3 scripts/package-verify.py [--target <target>]` after packaging to
-  exercise the recursive resolver and audit every extracted Mach-O, including
-  signatures, load commands, rpaths, and the transitive-only count.
+  conflicting leaf names fail before archive creation.
+
+**Closure check.** After packaging, `python3 scripts/package-verify.py
+[--target <target>]` probes the resolver over the built exe and audits the
+extracted archive's closure. `linux-package.yml` runs it in hosted CI.
 
 **Clean-box smoke.** After `fleet-build --target <target>Package`, run
 `python3 scripts/package-smoke.py --target <target> --build-dir build`. It
@@ -415,7 +422,7 @@ prints `ir-run: RESULT=CLEAN`, then `package-smoke: RESULT=PASS`; another
 verdict prints `RESULT=FAIL`. macOS also prints `isolation=applied` (Homebrew
 reads denied) or `isolation=skipped`, which is not clean-box evidence: run it
 from a normal shell, as a sandboxed process cannot nest `sandbox-exec`. The
-macOS and Windows arms are measured; `scripts/tests/test_package_smoke.py`
-pins Linux until a native run.
+macOS and Windows arms are measured on fleet hosts; the Linux arm runs under
+Xvfb in `linux-package.yml` and has no fleet-host run yet.
 
 Packaging never runs as part of a normal `--target <exe>` build.

@@ -1,0 +1,106 @@
+name: Linux Package
+
+# Builds the packaged IRShapeDebug on Ubuntu 24.04, audits the archive, proves
+# the audit names a deleted library, and runs the package in a fresh container
+# that has no FFmpeg. The hermetic suite runs here as well as in
+# render-harness-tests.yml because its loader cases need gcc and patchelf.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'cmake/linux_bundle_so.cmake'
+      - 'cmake/linux_system_library_allowlist.txt'
+      - 'cmake/ir_functions.cmake'
+      - 'engine/video/CMakeLists.txt'
+      - 'engine/audio/CMakeLists.txt'
+      - 'engine/tools/bin/ir-run'
+      - 'creations/demos/shape_debug/CMakeLists.txt'
+      - 'scripts/package-verify.py'
+      - 'scripts/package-smoke.py'
+      - 'scripts/verify_common.py'
+      - 'scripts/linux-package-clean-box.sh'
+      - 'scripts/tests/test_package_verify.py'
+      - 'scripts/tests/fixtures/linux_package/**'
+      - '.github/workflows/linux-package.yml'
+  pull_request:
+    paths:
+      - 'cmake/linux_bundle_so.cmake'
+      - 'cmake/linux_system_library_allowlist.txt'
+      - 'cmake/ir_functions.cmake'
+      - 'engine/video/CMakeLists.txt'
+      - 'engine/audio/CMakeLists.txt'
+      - 'engine/tools/bin/ir-run'
+      - 'creations/demos/shape_debug/CMakeLists.txt'
+      - 'scripts/package-verify.py'
+      - 'scripts/package-smoke.py'
+      - 'scripts/verify_common.py'
+      - 'scripts/linux-package-clean-box.sh'
+      - 'scripts/tests/test_package_verify.py'
+      - 'scripts/tests/fixtures/linux_package/**'
+      - '.github/workflows/linux-package.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: linux-package-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-13 g++-13 cmake ninja-build pkg-config patchelf \
+            libgl1-mesa-dev libglu1-mesa-dev xorg-dev \
+            libasound2-dev libpulse-dev libjack-jackd2-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+            libavdevice-dev libavfilter-dev
+
+      # The loader cases skip without gcc, objdump or patchelf, and a skipped
+      # suite reads green.
+      - name: Closure rules and loader cases
+        run: |
+          python3 scripts/tests/test_package_verify.py -v 2>&1 | tee suite.log
+          grep -E '^OK$' suite.log
+
+      - name: Configure
+        run: cmake --preset linux-debug
+
+      - name: Build the package
+        run: scripts/fleet/fleet-build --target IRShapeDebugPackage
+
+      - name: Probe the resolver and audit the archive
+        run: python3 scripts/package-verify.py --target IRShapeDebug
+
+      - name: The audit names a deleted FFmpeg library
+        shell: bash
+        run: |
+          broken="$RUNNER_TEMP/broken"
+          mkdir -p "$broken"
+          unzip -q build/IRShapeDebug-linux-x86_64.zip -d "$broken"
+          library="$(basename "$broken"/IRShapeDebug/libavcodec.so.*)"
+          rm "$broken/IRShapeDebug/$library"
+          (cd "$broken" && zip -qr IRShapeDebug-linux-x86_64.zip IRShapeDebug)
+          set +e
+          python3 scripts/package-verify.py --check audit \
+            --zip "$broken/IRShapeDebug-linux-x86_64.zip" | tee "$broken/audit.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -eq 1
+          grep -F 'audit: FAIL' "$broken/audit.log" | grep -F "$library"
+
+      - name: Run the package in a container without FFmpeg
+        run: >-
+          docker run --rm --volume "$PWD:/engine:ro" ubuntu:24.04
+          bash /engine/scripts/linux-package-clean-box.sh
+          /engine/build/IRShapeDebug-linux-x86_64.zip

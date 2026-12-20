@@ -473,8 +473,13 @@ endfunction()
 #            searching the exe dir, IRREDEN_FFMPEG_ROOT/bin, then the
 #            compiler's bin dir. An unresolved import or a DLL name claimed by
 #            two files fails the target before the zip is written.
-#   Linux:   deps default to static (top-level CMakeLists.txt), so usually
-#            nothing to bundle; $ORIGIN rpath covers any shared .so left.
+#   Linux:   cmake/linux_bundle_so.cmake copies every library the exe needs,
+#            directly or not, that cmake/linux_system_library_allowlist.txt does
+#            not leave to the host (FFmpeg and its codec libraries, mostly),
+#            gives each ELF RUNPATH $ORIGIN, and stages the license notices.
+#            Needs patchelf and a Debian-family host. An unresolved or
+#            conflicting dependency or a missing notice fails the target before
+#            the zip is written.
 #   macOS:   cmake/macos_bundle_dylibs.cmake resolves the complete non-system
 #            Mach-O dependency closure, copies it next to the executable,
 #            rewrites every local load edge and install ID to @loader_path,
@@ -536,6 +541,13 @@ function(irreden_package_target target)
                 -DEXE=${_staged_exe} -DDEST=${_stage}
                 -DINSTALL_NAME_TOOL=${CMAKE_INSTALL_NAME_TOOL}
                 -P ${PROJECT_SOURCE_DIR}/cmake/macos_bundle_dylibs.cmake)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND _pkg_cmds
+            COMMAND ${CMAKE_COMMAND}
+                -DEXE=${_staged_exe} -DDEST=${_stage}
+                -DOBJDUMP=${CMAKE_OBJDUMP}
+                -DLICENSE_FILE=${PROJECT_SOURCE_DIR}/LICENSE
+                -P ${PROJECT_SOURCE_DIR}/cmake/linux_bundle_so.cmake)
     endif()
 
     # Zip from the package root so the archive holds a single top-level
@@ -546,13 +558,6 @@ function(irreden_package_target target)
     list(APPEND _pkg_cmds
         COMMAND ${CMAKE_COMMAND} -E chdir ${_pkg_root}
             ${CMAKE_COMMAND} -E tar cf ${_zip} --format=zip ${target})
-
-    # Linux note: no runtime libs are staged because FetchContent deps default
-    # to static there (top-level CMakeLists.txt), so the exe is self-contained.
-    # If a Linux build ever enables BUILD_SHARED_LIBS, the staged exe would
-    # need a `patchelf --set-rpath '$ORIGIN'` step + the shared .so copied in —
-    # INSTALL_RPATH alone doesn't help, since manual-copy packaging bypasses
-    # CMake's install() rpath rewrite.
 
     add_custom_target(${target}Package
         ${_pkg_cmds}

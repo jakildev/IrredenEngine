@@ -20,8 +20,9 @@ launches it, and the wrapper is this checkout's ``scripts/fleet/fleet-run``
            is a usage error
   Linux    unsets LD_LIBRARY_PATH
 
-Build the package first (``fleet-build --target <target>Package``). A
-fleet-host validator: it needs a display, so hosted CI runs only its suite.
+Build the package first (``fleet-build --target <target>Package``). It needs a
+display. Hosted CI runs the Linux arm under Xvfb (linux-package.yml) and only
+the suite for the other two.
 
 Usage:
   package-smoke.py [--target NAME] [--build-dir DIR] [--zip FILE] [--frames N]
