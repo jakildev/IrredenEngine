@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# fleet-luajit — run LuaJIT with the given arguments.
+#
+#   fleet-luajit creations/launcher/test/project_browser.lua
+#
+# Execs the first interpreter found, so its output and exit status are the
+# caller's:
+#   1. `luajit` on PATH;
+#   2. the newest build*/_deps/luajit_src-src/src/luajit[.exe] of the Git
+#      checkout the command runs in. Any engine build produces one.
+#
+# With neither it prints one line naming both places and exits 2. It never
+# configures or builds a tree, and never looks in another checkout.
+#
+# Every argument goes to the interpreter, --help included.
+
+set -uo pipefail
+
+if path_bin=$(type -P luajit); then
+    exec "$path_bin" "$@"
+fi
+
+VENDORED='build*/_deps/luajit_src-src/src/luajit'
+
+# From the working directory, not from this script: ~/bin/fleet-luajit is a
+# symlink into the main clone, whose build trees are not the caller's.
+root=$(git rev-parse --show-toplevel 2>/dev/null) || root=""
+
+newest=""
+if [[ -n "$root" ]]; then
+    for candidate in "$root"/build*/_deps/luajit_src-src/src/luajit{,.exe}; do
+        [[ -f "$candidate" && -x "$candidate" ]] || continue
+        # Strictly newer, so equal mtimes keep the first in glob order.
+        if [[ -z "$newest" || "$candidate" -nt "$newest" ]]; then
+            newest="$candidate"
+        fi
+    done
+fi
+
+if [[ -n "$newest" ]]; then
+    exec "$newest" "$@"
+fi
+
+echo "fleet-luajit: no luajit on PATH, and no $VENDORED under ${root:-$PWD (not a Git checkout)}" >&2
+exit 2

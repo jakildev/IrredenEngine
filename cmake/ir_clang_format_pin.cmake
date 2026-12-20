@@ -4,11 +4,14 @@
 #
 # Selection, highest first:
 #   1. the CLANG_FORMAT_BIN environment variable, when non-empty;
-#   2. the path the caller passes (a configured target's cached find_program
+#   2. $HOME/.venvs/irreden-dev/bin/clang-format, when it exists — the
+#      virtual environment the remedy below installs;
+#   3. the path the caller passes (a configured target's cached find_program
 #      result, or the standalone wrapper's -DCLANG_FORMAT_BIN / discovery).
-# The environment wins so a pinned install made after configure takes effect
-# without touching a build tree's cache. A wrong override fails; it never
-# falls back to the passed path.
+# The first two outrank the passed path so a pinned install made after
+# configure takes effect without touching a build tree's cache. The first one
+# present is the only one considered: a wrong version there fails rather than
+# falling through to the next.
 #
 # Script-mode safe: it only reads a file and runs the binary. Run directly it
 # checks the selected binary and exits non-zero on a mismatch:
@@ -17,12 +20,14 @@
 
 function(_irreden_clang_format_remedy pin_file out_var)
     string(CONCAT _text
-        "Install the pinned tools into a virtual environment and point "
-        "CLANG_FORMAT_BIN at its formatter (docs/agents/BUILD.md, "
-        "\"Pinned development tools\"):\n"
-        "  python3 -m venv \"$HOME/.venvs/irreden-dev\"\n"
-        "  \"$HOME/.venvs/irreden-dev/bin/python\" -m pip install -r \"${pin_file}\"\n"
-        "  export CLANG_FORMAT_BIN=\"$HOME/.venvs/irreden-dev/bin/clang-format\"")
+        "Install the pinned tools; format runs pick them up from there "
+        "(docs/agents/BUILD.md, \"Pinned development tools\"):\n"
+        "  python3 -m venv \"$HOME/.venvs/irreden-dev\" && "
+        "\"$HOME/.venvs/irreden-dev/bin/python\" -m pip install -r \"${pin_file}\"")
+    if(NOT "$ENV{CLANG_FORMAT_BIN}" STREQUAL "")
+        string(APPEND _text
+            "\nCLANG_FORMAT_BIN is set and outranks that install; unset it.")
+    endif()
     set(${out_var} "${_text}" PARENT_SCOPE)
 endfunction()
 
@@ -56,6 +61,13 @@ function(irreden_select_pinned_clang_format out_var passed_bin pin_file)
     get_filename_component(pin_file "${pin_file}" ABSOLUTE)
     set(_bin "$ENV{CLANG_FORMAT_BIN}")
     set(_origin "CLANG_FORMAT_BIN environment variable")
+    if(_bin STREQUAL "" AND NOT "$ENV{HOME}" STREQUAL "")
+        set(_venv_bin "$ENV{HOME}/.venvs/irreden-dev/bin/clang-format")
+        if(EXISTS "${_venv_bin}")
+            set(_bin "${_venv_bin}")
+            set(_origin "developer virtual environment")
+        endif()
+    endif()
     if(_bin STREQUAL "")
         set(_bin "${passed_bin}")
         set(_origin "configured/-D path")

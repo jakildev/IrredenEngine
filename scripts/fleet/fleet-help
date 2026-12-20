@@ -106,6 +106,16 @@ witness — polls ~/.fleet/heartbeats for stale mtimes.
 See scripts/fleet/witness header.
 EOF
             ;;
+        fleet-luajit)
+            cat <<'EOF'
+fleet-luajit — run LuaJIT; every argument goes to the interpreter.
+
+  fleet-luajit creations/launcher/test/project_browser.lua
+
+Uses luajit on PATH, else the newest build*/_deps/luajit_src-src/src/luajit of
+the checkout it runs in, else exits 2. Never builds anything.
+EOF
+            ;;
         fleet-edit)
             cat <<'EOF'
 fleet-edit — exact string replacement via Python3.
@@ -195,6 +205,10 @@ Engine build / run (everyday dev)
       The pane's own scratch dir (/tmp/fleet-<pane>), deletes bounded to it,
       the pane worktrees' build*/ and git-ignored or __pycache__ paths, and
       reaping an orphan the pane owns (cwd in those roots; not via fleet-jobs).
+
+  fleet-luajit <script.lua> [args...]
+      Runs LuaJIT: the one on PATH, else the newest one this checkout's
+      build trees hold. For headless Lua validators.
 
   fleet-debug [--batch] <target-or-exe> [-- program-args...]
       Builds with fleet-build, cd's beside data/shaders/scripts, then starts

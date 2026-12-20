@@ -81,7 +81,7 @@ exact selection in the configured editor. Drag voxel previews to rotate them.
   way. Invalid links appear in Activity. Links are references and do not copy
   data or change packaging.
 
-Run `luajit creations/launcher/test/project_browser.lua`,
-`luajit creations/launcher/test/catalog_scroll.lua`,
-`luajit creations/launcher/test/update_status.lua` and
-`luajit creations/launcher/test/launch_descriptor.lua` from the repository root.
+Run `fleet-luajit creations/launcher/test/project_browser.lua`,
+`fleet-luajit creations/launcher/test/catalog_scroll.lua`,
+`fleet-luajit creations/launcher/test/update_status.lua` and
+`fleet-luajit creations/launcher/test/launch_descriptor.lua` from the repository root.

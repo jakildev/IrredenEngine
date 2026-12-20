@@ -142,10 +142,9 @@ Notes on what these give you:
 - `clang-format clang-tidy` — clang-tidy backs the `lint` target. The
   distro clang-format is not the version CI gates on, and the format
   targets refuse it: once the engine is cloned, install the pinned
-  `requirements-dev.txt` into a venv (`python3-venv` above is what allows
-  that under PEP 668) and export `CLANG_FORMAT_BIN` in `~/.bashrc` (the
-  profile fleet panes start from) — `docs/agents/BUILD.md` §"Pinned development
-  tools" has the three commands. Restart the fleet after adding it.
+  `requirements-dev.txt` into `~/.venvs/irreden-dev` (`python3-venv` above is
+  what allows that under PEP 668), where the format targets look —
+  `docs/agents/BUILD.md` §"Pinned development tools" has the command.
 
 ### Configure git inside WSL
 
@@ -236,10 +235,9 @@ Notes on what these give you:
   Neither Homebrew clang-format is the version CI gates on (configure
   prefers the `llvm` keg's, which lags), and the format targets refuse
   both: once the engine is cloned, install the pinned
-  `requirements-dev.txt` into a venv and export `CLANG_FORMAT_BIN` in
-  `~/.zshrc` (the profile fleet panes start from) — `docs/agents/BUILD.md`
-  §"Pinned development tools" has the three commands. Restart the fleet
-  after adding it.
+  `requirements-dev.txt` into `~/.venvs/irreden-dev`, where the format
+  targets look — `docs/agents/BUILD.md` §"Pinned development tools" has the
+  command.
 - `node` — for npm-installing Claude Code later. Skip if you prefer
   nvm (`brew install nvm` and run its post-install instructions).
 - The Metal backend itself doesn't need any brew packages; it links

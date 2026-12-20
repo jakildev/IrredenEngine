@@ -8,11 +8,11 @@ Humans start it with `ir-launcher` ([`docs/agents/BUILD.md`](../../docs/agents/B
 ## Validators
 
 ```bash
-luajit creations/launcher/test/project_browser.lua   # luajit: build/_deps/luajit_src-src/src/luajit
-luajit creations/launcher/test/catalog_scroll.lua
-luajit creations/launcher/test/text_scale_layout.lua
-luajit creations/launcher/test/launch_descriptor.lua
-luajit creations/launcher/test/update_status.lua
+fleet-luajit creations/launcher/test/project_browser.lua
+fleet-luajit creations/launcher/test/catalog_scroll.lua
+fleet-luajit creations/launcher/test/text_scale_layout.lua
+fleet-luajit creations/launcher/test/launch_descriptor.lua
+fleet-luajit creations/launcher/test/update_status.lua
 fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
 python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> --gui-layout-check \
