@@ -14,7 +14,7 @@
 #include <irreden/render/spatial_pivot_state.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
 
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 
 #include <array>
 #include <chrono>
@@ -160,6 +160,8 @@ class RenderManager {
     // A higher layer decides whether framebuffer targets follow the window
     // and owns any prefab resources that must follow the same resize.
     void beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2));
+    void
+    beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2), bool rectangularGuiDisplay);
     void renderFrame();
     void presentFrame();
     // Acquire the depth-aware default pivot focus if this frame starts a
@@ -207,6 +209,7 @@ class RenderManager {
     EntityId m_backgroundCanvas;
     int m_guiScale = 1;
     bool m_guiFullResolution = false;
+    bool m_rectangularGuiDisplay = false;
     EntityId m_guiCanvas;
     // EntityId m_playerCanvas;
     EntityId m_camera;
