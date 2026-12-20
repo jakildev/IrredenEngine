@@ -167,6 +167,7 @@ DENY["push-protected"] = cases(
     "fleet_feature",
     # Every refspec spelling whose destination is a protected branch.
     "git push origin master",
+    'git pu""sh origin master',
     "git push origin main",
     "git push origin HEAD:master",
     "git push origin HEAD:main",
@@ -350,6 +351,7 @@ DENY["merge"] = cases(
     "fleet_feature",
     # gh pr merge.
     "gh pr merge",
+    "gh pr mer\\ge 123",
     "gh pr merge 123",
     "gh pr merge 123 --squash",
     "gh pr merge 123 --squash --delete-branch",
@@ -547,6 +549,7 @@ DENY["skip-hooks"] = cases(
 DENY["commit-protected"] = cases(
     "fleet_master",
     "git commit",
+    "git com'm'it",
     'git commit -m "wip"',
     'git commit -am "wip"',
     "git commit -a -m wip",
@@ -608,6 +611,41 @@ LEAVES = [
     ("X=1 cd /tmp", "/tmp"),
     ("cd /tmp 2>/dev/null", "/tmp"),
     ('eval "cd /tmp"', "/tmp"),
+    # Wrappers that run the builtin in the same shell, with their options.
+    ("time cd /tmp", "/tmp"),
+    ("time -p cd /tmp", "/tmp"),
+    ("time -- cd /tmp", "/tmp"),
+    ("time -p -- cd /tmp", "/tmp"),
+    ("time ! cd /tmp", "/tmp"),
+    ("time X=1 cd /tmp", "/tmp"),
+    ("time { cd /tmp; }", "/tmp"),
+    ("time -p { ls; cd /tmp; }", "/tmp"),
+    ("command -p cd /tmp", "/tmp"),
+    ("command -- cd /tmp", "/tmp"),
+    ("command -p -- cd /tmp", "/tmp"),
+    ("command -p pushd /tmp", "/tmp"),
+    ("builtin -- cd /tmp", "/tmp"),
+    ("builtin command -p cd /tmp", "/tmp"),
+    ("command -p builtin -- cd /tmp", "/tmp"),
+    ('eval -- "cd /tmp"', "/tmp"),
+    ('builtin eval "cd /tmp"', "/tmp"),
+    ('builtin -- eval "cd /tmp"', "/tmp"),
+    ('command -p eval "cd /tmp"', "/tmp"),
+    ('time -p eval "cd /tmp"', "/tmp"),
+    # Quoting inside the command word.
+    ("c\\d /tmp", "/tmp"),
+    ("\\c\\d /tmp", "/tmp"),
+    ('c""d /tmp', "/tmp"),
+    ("c''d /tmp", "/tmp"),
+    ('"c"d /tmp', "/tmp"),
+    ("'c''d' /tmp", "/tmp"),
+    ("c$''d /tmp", "/tmp"),
+    ('c$"d" /tmp', "/tmp"),
+    ("c\\\nd /tmp", "/tmp"),
+    ('pu""shd /tmp', "/tmp"),
+    ("p\\ushd /tmp", "/tmp"),
+    ("eval 'c\"\"d /tmp'", "/tmp"),
+    ('eval "c\\\\d /tmp"', "/tmp"),
     # Anywhere on the line.
     ("git status\ncd /tmp\nls", "/tmp"),
     ("cd /tmp && git status", "/tmp"),
@@ -668,6 +706,13 @@ STAYS = cases(
     "env -C /tmp ls",
     "git -C /tmp status",
     "command -v cd",
+    "command -pv cd /tmp",
+    "builtin -p cd /tmp",
+    "command time -p cd /tmp",
+    "env eval 'cd /tmp'",
+    "time { ls; cd /tmp; } | cat",
+    "time -p { ls; cd /tmp; } &",
+    "time -p ls /tmp",
     # A target only the shell knows.
     'cd "$D"',
     'cd "$D" && cd ..',
@@ -1542,15 +1587,16 @@ class Shim(unittest.TestCase):
                 self.assertIn("Usage: fleet-guard-bash < hook-input.json", text)
                 self.assertNotIn("set -uo pipefail", text)
 
-    def test_every_denied_command_carries_a_trigger_word(self):
-        found = re.search(r"^TRIGGER_RE='([^']+)'$", SHIM.read_text(encoding="utf-8"), re.M)
-        self.assertIsNotNone(found, "TRIGGER_RE not found in the shim")
-        self.assertGreaterEqual(len(found.group(1).split("|")), 3)
-        trigger = re.compile(found.group(1), re.I)
-        for rule, table in DENY.items():
-            for command, _ in table:
-                with self.subTest(rule=rule, command=command):
-                    self.assertRegex(json.dumps(expand(command)), trigger)
+    def test_every_denied_command_starts_the_policy(self):
+        self.assertGreaterEqual(len(DENY), 5)
+        for bash in BASHES:
+            env, marker = self.python_stub()
+            for rule, table in DENY.items():
+                for command, _ in table:
+                    with self.subTest(bash=bash, rule=rule, command=command):
+                        self.shim(bash, self.payload(expand(command), "/fixture/cwd"), env)
+                        self.assertTrue(marker.exists(), "the shim skipped the policy")
+                    marker.unlink(missing_ok=True)
 
 
 class Registration(unittest.TestCase):

@@ -91,7 +91,8 @@ _MAX_NESTING = 8
 
 _COMPOUND_OPENERS = frozenset({"{", "case", "for", "if", "select", "until", "while"})
 _COMPOUND_CLOSERS = frozenset({"}", "done", "esac", "fi"})
-_COMPOUND_JOINTS = frozenset({"!", "do", "elif", "else", "then"})
+# `time` is a keyword, so a compound command may follow it and its options.
+_COMPOUND_JOINTS = frozenset({"!", "do", "elif", "else", "then", "time", "-p", "--"})
 
 
 class _Scope:
@@ -535,6 +536,7 @@ _KEYWORDS = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!"
 # short options whose value is optional and attached). What follows the
 # options is the command the wrapper runs.
 _WRAPPERS = {
+    "builtin": ("", (), ""),
     "command": ("", (), ""),
     "exec": ("a", (), ""),
     "nohup": ("", (), ""),
@@ -588,11 +590,33 @@ def _unwrap(words, cwd):
                     cwd = _resolve_dir(cwd, given[flag])
 
 
+def _peel(argv):
+    """Drop the wrapper `argv` starts with and its options; [] when one stops it running the rest.
+
+    `time` and `command` still run what follows with `-p`; `builtin` has no options.
+    """
+    options, rest = _options(argv[1:], leading_only=True)
+    harmless = () if argv[0] == "builtin" else ("-p",)
+    return rest if all(name in harmless for name, _ in options) else []
+
+
+def _own_call(words):
+    """The call `words` makes in its own shell, past `time`, `builtin` and `command`.
+
+    Only a builtin called this way can move the session: after any other
+    wrapper, or a `time` that follows one of these, a separate program runs.
+    """
+    argv, _ = _strip_prefix(words)
+    while argv and argv[0] == "time":
+        argv, _ = _strip_prefix(_peel(argv))
+    while argv and argv[0] in ("builtin", "command"):
+        argv = _peel(argv)
+    return argv
+
+
 def _directory_builtin(words):
     """The `cd`, `pushd` or `popd` call that `words` makes in its own shell, or None."""
-    argv, _ = _strip_prefix(words)
-    while argv and argv[0] in ("builtin", "command", "time"):
-        argv = argv[1:]
+    argv = _own_call(words)
     return argv if argv and argv[0] in ("cd", "pushd", "popd") else None
 
 
@@ -721,7 +745,8 @@ def simple_commands(line, cwd, depth=0, in_session=True):
             script = _dash_c_script(argv[1:])
             persists = False
         elif command.name == "eval":
-            script = " ".join(argv[1:])
+            script = " ".join(argv[2:] if argv[1:2] == ["--"] else argv[1:])
+            persists = persists and _own_call(words)[:1] == ["eval"]
         if script is None:
             yield command
         else:

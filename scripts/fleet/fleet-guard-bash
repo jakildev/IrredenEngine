@@ -31,11 +31,25 @@ fi
 
 # Every policy match needs one of these words somewhere in the command, so
 # hook input without any of them is allowed here. Matched case-insensitively
-# against the raw JSON. tests/test_fleet_guard_bash.py fails when a command
-# the policy denies carries none of them. `cd` needs the separator after it:
-# the hexadecimal ids in every hook input spell it often. What precedes it
-# proves nothing, because a newline in the JSON is a backslash and an `n`.
-TRIGGER_RE='push|commit|merge|updateref|protection|heads|cd[^a-z0-9_-]'
+# against the raw JSON. tests/test_fleet_guard_bash.py fails when the shim
+# skips a command the policy denies.
+#
+# The shell drops quotes, backslashes and escaped newlines inside a word, so
+# `c""d` runs `cd`. GLUE is what those look like in JSON, where a newline is a
+# backslash and an `n`. It may match too much: that only starts Python.
+#
+# `cd` needs the separator after it: the hexadecimal ids in every hook input
+# spell it often. What precedes it proves nothing, because of that same `n`.
+GLUE="[\\\\\"'\$n]*"
+TRIGGER_RE=""
+for word in push commit merge updateref protection heads cd; do
+    spelled="${word:0:1}"
+    for ((at = 1; at < ${#word}; at++)); do
+        spelled+="$GLUE${word:at:1}"
+    done
+    TRIGGER_RE+="${TRIGGER_RE:+|}$spelled"
+done
+TRIGGER_RE+='[^a-z0-9_-]'
 
 # Best effort, and built from builtins where bash allows: this runs when
 # python3 is missing, which is also when PATH is least trustworthy.
