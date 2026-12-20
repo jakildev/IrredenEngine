@@ -925,6 +925,19 @@ ir_stop_launch() {
     fi
 }
 
+ir_handle_termination() {
+    local signal_number="$1" kill_pid
+    if [[ -n "${PID:-}" && -n "${KILL_GRACE:-}" ]] && kill -0 "$PID" 2>/dev/null; then
+        kill_pid="$PID"
+        [[ -n "${READY_FILE:-}" && -s "$READY_FILE" ]] && kill_pid="$(<"$READY_FILE")"
+        ir_stop_launch "$kill_pid"
+    fi
+    exit $((128 + signal_number))
+}
+
+trap 'ir_handle_termination 15' TERM
+trap 'ir_handle_termination 2' INT
+
 # Waits for the output tees, at most KILL_GRACE. A tee still open after that
 # is held by a descendant the exe left behind: once the launch itself has
 # exited, its process group (started under `set -m`, so its pgid is PID) is

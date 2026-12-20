@@ -50,6 +50,8 @@ case "${1:-} ${2:-}" in
             : > "$CLAIM_RUN/pre-${CLAIMANT}"
             race_await pre $CLAIM_PEERS || exit 1
             printf '{"state":"OPEN","labels":[],"body":""}\n'
+        elif [[ "$CLAIM_MODE" == perf-park ]]; then
+            printf '{"state":"OPEN","labels":[{"name":"fleet:needs-perf-capture"}],"body":""}\n'
         else
             printf '{"state":"OPEN","labels":[],"body":""}\n'
         fi
@@ -328,6 +330,25 @@ run_single() {
 
 run_single normal 0 "uncontested candidate succeeds"
 assert_eq "$(cat "$CLAIM_RUN/get-solo")" 2 "uncontested success requires two GETs"
+
+reset_fixture
+export CLAIM_MODE=perf-park CLAIMANT=solo FLEET_CLAIM_NO_SLEEP=1
+if review_claim_as mac 7004 >"$TMPROOT/park.out" 2>"$TMPROOT/park.err"; then
+    park_rc=0
+else
+    park_rc=$?
+fi
+assert_eq "$park_rc" 1 "performance-capture park refuses a stale projected review claim"
+assert_absent "$(cat "$CLAIM_LOG")" "POST" "performance-capture park refuses before mutation"
+
+reset_fixture
+export CLAIM_MODE=normal CLAIMANT=solo FLEET_CLAIM_NO_SLEEP=1
+if review_claim_as mac 7004 >"$TMPROOT/unpark.out" 2>"$TMPROOT/unpark.err"; then
+    unpark_rc=0
+else
+    unpark_rc=$?
+fi
+assert_eq "$unpark_rc" 0 "removing only the performance-capture park restores review eligibility"
 
 run_single confirmation-race 1 "competitor appearing at confirmation refuses success"
 assert_eq "$(label_count)" 1 "confirmation refusal removes only the candidate"

@@ -79,6 +79,8 @@ STATE_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}"
 export FLEET_STATE_DIR="$STATE_DIR"
 TRIGGERS_DIR="$STATE_DIR/triggers"
 DISPATCH_DIR="$STATE_DIR/dispatch"
+DISPATCH_ADMISSION_LOCK="$STATE_DIR/dispatch-admission.lock.d"
+PERF_CAPTURE_ACTIVE="$STATE_DIR/perf-capture-active.json"
 RATE_LIMIT_DIR="$STATE_DIR/rate-limit"
 
 # Poll the supported model-free Codex account endpoint from the dispatcher,
@@ -172,6 +174,7 @@ else
     # The singleton lock refuses rather than falling back to the external
     # `mkdir`, which is not exclusive under uutils coreutils.
     fleet_pid_lock_acquire() { return 1; }
+    fleet_pid_lock_release() { return 1; }
     FLEET_PID_LOCK_BROKEN=""
     FLEET_MKDIR_EXCL_MISSING=1
     # Unreachable in practice (fleet_parse_target refuses above, so no lane
@@ -3987,6 +3990,21 @@ count_panes_reserved_for_other_roles() {
     printf '%s\n' "$reserved"
 }
 
+release_unlaunched_assignment() {
+    local target_arg="$1" pane_basename="$2" reason="$3" keep_pinned="${4:-}"
+    if [[ -n "$USAGE_RETEST_RECORD" ]]; then
+        usage_retest_rollback "$USAGE_RETEST_RECORD" "$USAGE_RETEST_STARTED" \
+            "$USAGE_RETEST_TOKEN" || true
+    fi
+    if [[ -n "$ASSIGN_PINNED" && "$keep_pinned" == "keep-pinned" ]]; then
+        return
+    elif [[ -n "$ASSIGN_PINNED" ]]; then
+        abandon_release "$target_arg" "$pane_basename" "$reason"
+    elif [[ -n "$target_arg" ]]; then
+        fleet_release_assignment "$target_arg" "$pane_basename"
+    fi
+}
+
 dispatch_role() {
     local role="$1"
     local trigger_file="$TRIGGERS_DIR/$role"
@@ -4363,6 +4381,11 @@ dispatch_role() {
             gap_blocked=1
             break
         fi
+        if [[ -f "$PERF_CAPTURE_ACTIVE" ]]; then
+            ASSIGN_BLOCK_REASON="performance-capture-active"
+            assign_budget_hit=1
+            break
+        fi
         # Assignment before launch: a live dispatch of a target-bound role
         # carries exactly one pre-claimed item. Attempted here — after every
         # skip/stagger gate above — so a claim is never taken for a pane that
@@ -4536,25 +4559,39 @@ dispatch_role() {
         # Only the target-bound branch above resolves the basename; every
         # record carries it, so a targetless launch resolves it here.
         [[ -n "$pane_basename" ]] || pane_basename=$(pane_worktree_basename "$pane_id") || true
+        if ! fleet_pid_lock_acquire "$DISPATCH_ADMISSION_LOCK" "$$"; then
+            ASSIGN_BLOCK_REASON="capture-admission-lock-held"
+            assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "capture admission lock held before launch" keep-pinned
+            break
+        fi
+        local admission_token
+        admission_token=$(cat "$DISPATCH_ADMISSION_LOCK/token" 2>/dev/null || true)
+        if [[ -f "$PERF_CAPTURE_ACTIVE" ]]; then
+            fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK" "$admission_token" || true
+            ASSIGN_BLOCK_REASON="performance-capture-active"
+            assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "performance capture won admission before launch" keep-pinned
+            break
+        fi
         write_dispatch_record "$role" "$pane_id" "$(dispatch_class_key "$role")" "$target_arg" \
             "$pane_basename" "$launch_runtime" "${ASSIGN_RUNTIME:+$ASSIGN_CLASS}" \
             "$USAGE_RETEST_RECORD" "$USAGE_RETEST_OBSERVED" "$USAGE_RETEST_STARTED" "$USAGE_RETEST_TOKEN"
+        fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK" "$admission_token" || {
+            rm -f "$(dispatch_record "$pane_id")"
+            ASSIGN_BLOCK_REASON="capture-admission-release-failed"
+            assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "capture admission lock release failed before launch" keep-pinned
+            break
+        }
         if ! dispatch_send_keys -t "$pane_id" C-u "$cmd" C-m; then
             log "send-keys timeout/failed for $role -> $pane_id; trying next idle pane"
             rm -f "$(dispatch_record "$pane_id")"
-            if [[ -n "$USAGE_RETEST_RECORD" ]]; then
-                usage_retest_rollback "$USAGE_RETEST_RECORD" "$USAGE_RETEST_STARTED" \
-                    "$USAGE_RETEST_TOKEN" || true
-            fi
-            # Error-path release: the launch failed AFTER a successful
-            # pre-claim. Release under the same basename (any other name
-            # would no-op) and let the next pane re-attempt the claim. A
-            # pinned target also loses the session it was held for.
-            if [[ -n "$ASSIGN_PINNED" ]]; then
-                abandon_release "$target_arg" "$pane_basename" "pinned resume failed to launch"
-            elif [[ -n "$target_arg" ]]; then
-                fleet_release_assignment "$target_arg" "$pane_basename"
-            fi
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "pinned resume failed to launch"
             continue
         fi
         LAST_DISPATCH_EPOCH=$now_epoch

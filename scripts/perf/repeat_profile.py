@@ -966,7 +966,7 @@ def run_profile(command, root, log_path, binary, sample_seconds, sample_delay):
     return exit_code, sampling
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=TARGETS, default="IRPerfGrid")
     build_selection = parser.add_mutually_exclusive_group()
@@ -1009,7 +1009,12 @@ def main() -> int:
         help="seconds after discovering this run’s demo before sampling",
     )
     parser.add_argument("demo_args", nargs=argparse.REMAINDER)
-    args = parser.parse_args()
+    return parser
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.repeats < 1 or args.timeout < 1:
         parser.error("repeats and timeout must be positive")
     if (
@@ -1020,13 +1025,10 @@ def main() -> int:
         parser.error("CPU sampling duration and delay must be finite and nonnegative")
     if args.cpu_sample_seconds and platform.system() != "Darwin":
         parser.error("CPU sampling currently requires macOS /usr/bin/sample")
-    render_environment = {name: os.environ.get(name) for name in RENDER_EXPERIMENT_ENV}
     for assignment in args.render_env:
-        name, separator, value = assignment.partition("=")
+        name, separator, _value = assignment.partition("=")
         if not separator or name not in RENDER_EXPERIMENT_ENV:
             parser.error("--render-env requires a known NAME=VALUE render variable")
-        render_environment[name] = value
-        os.environ[name] = value
     demo_args = args.demo_args[1:] if args.demo_args[:1] == ["--"] else args.demo_args
     if "--auto-profile" not in demo_args:
         parser.error("demo arguments must include --auto-profile")
@@ -1045,6 +1047,22 @@ def main() -> int:
         demo_args = [*demo_args, "--window-mode", "offscreen"]
     if any(argument.split("=", 1)[0] == "--capture-frame" for argument in demo_args):
         parser.error("--capture-frame puts a screenshot readback inside the timed window")
+    args.validated_demo_args = demo_args
+    args.canvas_frames = canvas_frames
+    args.shape_args = shape_args
+    return args
+
+
+def main() -> int:
+    args = parse_args()
+    render_environment = {name: os.environ.get(name) for name in RENDER_EXPERIMENT_ENV}
+    for assignment in args.render_env:
+        name, _separator, value = assignment.partition("=")
+        render_environment[name] = value
+        os.environ[name] = value
+    demo_args = args.validated_demo_args
+    canvas_frames = args.canvas_frames
+    shape_args = args.shape_args
     root = Path(__file__).resolve().parents[2]
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)

@@ -1043,6 +1043,7 @@ def build_report(args):
     runtimes = collect_runtimes(conf, state_dir, alerts_dir, state_dir / "state.json", rows)
     dpid, dalive = pid_alive(state_dir / "dispatcher.pid")
     spid, salive = pid_alive(state_dir / "scout.pid")
+    cpid, calive = pid_alive(state_dir / "perf-capture.pid")
     try:
         mode = (state_dir / "dispatch-mode").read_text().strip()
     except OSError:
@@ -1053,6 +1054,8 @@ def build_report(args):
         profile = "full"
     daemons = {"dispatcher": {"pid": dpid, "alive": dalive},
                "scout": {"pid": spid, "alive": salive, "processes": scout_process_count()},
+               "perf_capture": {"pid": cpid, "alive": calive,
+                                "active": (state_dir / "perf-capture-active.json").exists()},
                "mode": mode, "profile": profile}
     alerts = collect_alerts(alerts_dir)
     worktrees = collect_worktree_leaks()

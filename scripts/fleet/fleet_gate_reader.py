@@ -39,7 +39,8 @@ REBASE_SKIP_LABEL_RE = re.compile(
     r"fleet:semantic-conflict|fleet:wip|human:wip|fleet:needs-fix|"
     r"human:needs-fix|human:blocker|human:re-review|fleet:design-blocked|"
     r"fleet:amending-|fleet:claim-|"
-    r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human"
+    r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human|"
+    r"fleet:needs-perf-capture"
 )
 
 

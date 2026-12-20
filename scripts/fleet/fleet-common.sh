@@ -484,6 +484,46 @@ fleet_pid_lock_acquire() {
     _fleet_pid_lock_publish "$dir" "$pid" "${FLEET_PID_LOCK_PUBLISH_HOLD:-}"
 }
 
+# fleet_pid_lock_release <dir> <token> — remove only the publication whose
+# token the caller observed after acquiring it. A renamed replacement is never
+# removed, even when a process id has been recycled.
+fleet_pid_lock_release() {
+    if (( $# != 2 )) || [[ -z "$1" || -z "$2" ]]; then
+        echo "fleet_pid_lock_release: expected a lock path and owner token" >&2
+        return 2
+    fi
+    python3 -c '
+import os, re, shutil, sys
+lock, token = os.path.normpath(sys.argv[1]), sys.argv[2]
+if not re.fullmatch(r"[A-Za-z0-9_]+", token):
+    sys.exit(2)
+try:
+    with open(os.path.join(lock, "token")) as f:
+        current = f.read().strip()
+except OSError:
+    sys.exit(1)
+if current != token:
+    sys.exit(1)
+aside = "%s.release-%d" % (lock, os.getpid())
+try:
+    os.rename(lock, aside)
+except OSError:
+    sys.exit(1)
+try:
+    with open(os.path.join(aside, "token")) as f:
+        moved = f.read().strip()
+except OSError:
+    moved = ""
+if moved != token:
+    try:
+        os.rename(aside, lock)
+    except OSError:
+        pass
+    sys.exit(1)
+shutil.rmtree(aside)
+' "$1" "$2"
+}
+
 # Shared by the identity reader and the break step: a lock's identity is its
 # token, or its inode for a token-less directory another protocol left.
 _FLEET_PID_LOCK_PY='

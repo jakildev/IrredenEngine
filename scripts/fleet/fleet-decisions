@@ -226,6 +226,7 @@ import fleet_checks_red  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
+from fleet_perf_capture import LABEL as PERF_CAPTURE_LABEL  # noqa: E402
 
 SHORT = {"jakildev/IrredenEngine": "engine", "jakildev/irreden": "game"}
 
@@ -241,6 +242,7 @@ WIP_TITLE_RE = re.compile(r"\[WIP\]")
 CI_DRAIN_THRESHOLD = 12
 UNTRIAGED_DRAIN_THRESHOLD = 12
 FEEDBACK_STALE_DAYS = 14
+PERF_CAPTURE_OVERDUE_SECONDS = int(os.environ.get("FLEET_CAPTURE_OVERDUE_SECONDS", "7200"))
 
 # label -> human-readable decision tag; presence on an open PR/issue means
 # a human (or human-cued architect) action is the only way it moves again.
@@ -553,6 +555,36 @@ coding_improvements = 0
 untriaged = []
 status = []        # (repo, open_prs, queued, needs_plan)
 master_red = []    # (repo, issue, newest_event_or_error)
+perf_captures = []  # (repo, kind, item, age_seconds, runner_state)
+
+
+def capture_state(kind, number):
+    root = os.path.join(os.environ["FLEET_HOME"], "captures", "owed", f"{kind}-{number}")
+    states = []
+    try:
+        paths = [os.path.join(root, child, "state.json") for child in os.listdir(root)]
+    except OSError:
+        return "waiting-hours"
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as state_file:
+                state = json.load(state_file)
+            states.append((os.path.getmtime(path), state.get("status") or "waiting-idle"))
+        except (OSError, ValueError):
+            continue
+    return max(states, default=(0, "waiting-idle"))[1]
+
+
+def capture_age(reader, kind, item):
+    try:
+        events = gh_api_list(f"repos/{reader.slug}/issues/{item['number']}/events")
+    except Unreadable:
+        return None
+    applied = [event["created_at"] for event in events
+               if event.get("event") == "labeled"
+               and (event.get("label") or {}).get("name") == PERF_CAPTURE_LABEL
+               and event.get("created_at")]
+    return _seconds_since(max(applied)) if applied else None
 
 for repo, prs, issues, reader in repos:
     queued = needs_plan = 0
@@ -560,6 +592,9 @@ for repo, prs, issues, reader in repos:
     for pr in prs:
         labels = names(pr)
         tags = [DECISION_TAGS[label] for label in labels if label in DECISION_TAGS]
+        if PERF_CAPTURE_LABEL in labels:
+            perf_captures.append((repo, "PR", pr, capture_age(reader, "pr", pr),
+                                  capture_state("pr", pr["number"])))
         if "fleet:approved" in labels:
             gate, notes, awaiting, head_not_started, carried = stale_refresh_holds(
                 reader, pr, prs, gate_holds(reader, pr, prs, repo)
@@ -612,6 +647,9 @@ for repo, prs, issues, reader in repos:
         merge_queue.append((repo, pr, has_nits, holds, list(notes) + smoke_debt, wip_mismatch))
     for issue in issues:
         labels = names(issue)
+        if PERF_CAPTURE_LABEL in labels:
+            perf_captures.append((repo, "issue", issue, capture_age(reader, "issue", issue),
+                                  capture_state("issue", issue["number"])))
         if "fleet:master-red" in labels:
             try:
                 comments = gh_api_list(
@@ -767,7 +805,7 @@ for raw in am_bytes[am_start:am_end].split(b"\n"):
     if repo in in_scope and entry.get("event") in ("merge", "rollback", "merge-failed"):
         automerges.append((repo, entry))
 
-total = len(merge_queue) + len(decisions) + len(closeouts) + len(master_red)
+total = len(merge_queue) + len(decisions) + len(closeouts) + len(master_red) + len(perf_captures)
 scope = "+".join(repo for repo, _, _, _ in repos)
 ready = [row for row in merge_queue if not row[3]]
 held = [row for row in merge_queue if row[3]]
@@ -814,6 +852,15 @@ if decisions:
     print(f"\n## Decisions ({len(decisions)})")
     for repo, kind, item, tags in decisions:
         print(f"  {repo} {kind} #{item['number']}  {item['title']}  [{'; '.join(tags)}]")
+
+if perf_captures:
+    print(f"\n## Owed performance captures ({len(perf_captures)})")
+    for repo, kind, item, age, runner_state in perf_captures:
+        age_text = "age unreadable" if age is None else f"{int(age // 60)}m old"
+        overdue = age is not None and age >= PERF_CAPTURE_OVERDUE_SECONDS
+        marker = "OVERDUE — " if overdue else ""
+        print(f"  {repo} {kind} #{item['number']}  {item['title']}  "
+              f"[{marker}{age_text}; {runner_state}]")
 
 if closeouts:
     print(f"\n## Shadowed queued close-outs ({len(closeouts)})")

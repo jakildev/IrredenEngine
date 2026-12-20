@@ -43,7 +43,7 @@ BLOCKING_EXACT = frozenset({
     "fleet:wip", "human:wip", "fleet:fork-of-other-pr", "fleet:design-blocked",
     "fleet:design-proposed", "fleet:needs-info", "fleet:gated",
     "human:needs-fix", "human:blocker", "fleet:needs-fix", "human:re-review",
-    "fleet:needs-human",
+    "fleet:needs-human", "fleet:needs-perf-capture",
     "fleet:semantic-conflict",
     "fleet:has-nits", "fleet:needs-opus-recheck", "fleet:changes-made",
     "fleet:awaiting-upstream-review", "fleet:human-amending", "fleet:stalled",

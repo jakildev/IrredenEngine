@@ -405,6 +405,44 @@ assert_absent "$decisions_source" "parked_until_issue_numbers" \
 parked_tokens=$(grep -c 'Parked-until' "$FLEET_DECISIONS")
 assert_eq "$parked_tokens" "1" "Parked-until appears only in the rendered survey result"
 
+# Capture debt is informational before two hours and overdue at two hours.
+cat > "$TMP/engine-issues-captures.json" <<'EOF'
+[
+  {"number": 6101, "title": "capture: almost overdue", "url": "u",
+   "labels": [{"name": "fleet:needs-perf-capture"}]},
+  {"number": 6102, "title": "capture: overdue", "url": "u",
+   "labels": [{"name": "fleet:needs-perf-capture"}]}
+]
+EOF
+cp -R "$TMP/api-default" "$TMP/api-captures"
+python3 - "$TMP/api-captures" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+root = Path(sys.argv[1])
+now = datetime.now(timezone.utc)
+for number, seconds in ((6101, 7140), (6102, 7200)):
+    stamp = (now - timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+    name = f"repos_jakildev_IrredenEngine_issues_{number}_events_per_page_100"
+    (root / name).write_text(json.dumps([
+        {"event": "labeled", "created_at": stamp,
+         "label": {"name": "fleet:needs-perf-capture"}}
+    ]))
+PYEOF
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "capture-debt run exits 0"
+assert_contains "$out" "Owed performance captures (2)" "capture debt gets its own section"
+almost_line=$(grep "capture: almost overdue" "$TMP/out.txt")
+overdue_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_contains "$almost_line" "119m old" "a 1h59m capture remains informational"
+assert_absent "$almost_line" "OVERDUE" "a 1h59m capture is not overdue"
+assert_contains "$overdue_line" "OVERDUE" "a two-hour capture is overdue"
+assert_contains "$overdue_line" "waiting-hours" "capture debt names its runner state"
+
 rm -f "$TMP/fleet-home/state/declined/task-engine-204"
 status=$(run_decisions --repo=engine)
 out=$(cat "$TMP/out.txt")

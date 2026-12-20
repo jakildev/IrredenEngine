@@ -347,6 +347,11 @@ export FLEET_CONCURRENCY_MERGER
 # init. Unset knobs stay unset (ir-run then applies its own defaults).
 if [[ -n "${FLEET_RUN_DEFAULT_TIMEOUT:-}" ]]; then export FLEET_RUN_DEFAULT_TIMEOUT; fi
 if [[ -n "${FLEET_WINDOW_MODE:-}" ]]; then export FLEET_WINDOW_MODE; fi
+if [[ -n "${FLEET_CAPTURE_IDLE_SECONDS:-}" ]]; then export FLEET_CAPTURE_IDLE_SECONDS; fi
+if [[ -n "${FLEET_CAPTURE_WINDOW:-}" ]]; then export FLEET_CAPTURE_WINDOW; fi
+if [[ -n "${FLEET_CAPTURE_OVERDUE_SECONDS:-}" ]]; then
+    export FLEET_CAPTURE_OVERDUE_SECONDS
+fi
 # Every launch from a pane is unattended, so a direct ir-run there (perf
 # scripts, a Codex runtime) keeps demos off the screen exactly as fleet-run
 # does; a human's own shell never carries the marker.
@@ -2046,6 +2051,34 @@ else
     nohup env ${_dispatcher_env[@]+"${_dispatcher_env[@]}"} "$dispatcher_cmd" >>"$dispatcher_log" 2>&1 &
     disown
     echo "fleet-up: launched fleet-dispatcher (pid $!, log $dispatcher_log)"
+fi
+
+# The macOS capture lane is a no-model daemon. Its own idle/window gates keep
+# it dormant until an authorized request can run.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    perf_capture_cmd=""
+    if command -v fleet-perf-capture >/dev/null 2>&1; then
+        perf_capture_cmd="fleet-perf-capture"
+    elif [[ -x "$ENGINE/scripts/fleet/fleet-perf-capture" ]]; then
+        perf_capture_cmd="$ENGINE/scripts/fleet/fleet-perf-capture"
+    fi
+    if [[ -n "$perf_capture_cmd" ]]; then
+        perf_capture_pid_file="$HOME/.fleet/state/perf-capture.pid"
+        if [[ -f "$perf_capture_pid_file" ]]; then
+            old_pid=$(cat "$perf_capture_pid_file" 2>/dev/null || true)
+            if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
+                kill -TERM "$old_pid" 2>/dev/null || true
+                sleep 1
+            fi
+        fi
+        perf_capture_log="$HOME/.fleet/logs/perf-capture.log"
+        nohup env FLEET_GH_ACTOR=perf-capture \
+            ${_gh_daemon_env[@]+"${_gh_daemon_env[@]}"} \
+            "$perf_capture_cmd" >>"$perf_capture_log" 2>&1 &
+        printf '%s\n' "$!" >"$perf_capture_pid_file"
+        disown
+        echo "fleet-up: launched fleet-perf-capture (pid $!, log $perf_capture_log)"
+    fi
 fi
 
 # ----------------------------------------------------------------------

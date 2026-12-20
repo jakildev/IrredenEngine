@@ -247,7 +247,7 @@ census=$(scan census "$SCRIPT_DIR")
 printf '%s\n' "$census" | sed 's/^/    /'
 expected="fleet-claim 3
 fleet-common.sh 1
-fleet-dispatcher 1
+fleet-dispatcher 2
 fleet-gh-token 1
 fleet-queue-ingest 1
 fleet-rebase 1"

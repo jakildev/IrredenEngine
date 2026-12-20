@@ -15,6 +15,12 @@
       "description": "Fleet can't complete this autonomously (e.g. a gated self-config edit, or a second approved head of one PR with red checks of its own); a human must act. Parks the issue out of the queue while KEEPING human:approved; clears when the human resolves it (ingest re-queues) or closes the issue"
     },
     {
+      "name": "fleet:needs-perf-capture",
+      "scope": "issue",
+      "color": "fbca04",
+      "description": "PR or issue owes an authorized idle-host performance capture; every fleet lane parks until the no-model runner posts a clean report"
+    },
+    {
       "name": "fleet:state-drift",
       "scope": "issue",
       "color": "fbca04",

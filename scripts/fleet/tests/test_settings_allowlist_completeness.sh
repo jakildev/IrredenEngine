@@ -47,6 +47,7 @@ EXEMPT=(
     "fleet-quiet-wait"                   # hook wired by fleet-up / dispatch wrap
     "fleet-stalled-sweep"                # scout-invoked idle sweep
     "fleet-render-watch"                 # scout-invoked macOS reference sweep
+    "fleet-perf-capture"                 # fleet-up-invoked macOS no-model daemon
     "fleet-queue-backfill-model-labels"  # one-time human backfill
     "fleet-worktree-sweep"               # fleet-health runs its listing in-process; --prune
                                          # (incl. --dirty-too deletion) is a human cleanup step
