@@ -15,14 +15,13 @@
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 
-#include <irreden/common/components/component_position_2d_iso.hpp>
-#include <irreden/common/components/component_size_triangles.hpp>
-#include <irreden/common/components/component_persistent.hpp>
-#include <irreden/common/components/component_tags_all.hpp>
-#include <irreden/update/components/component_velocity_2d_iso.hpp>
+#include <irreden/entity/components/component_persistent.hpp>
 #include <irreden/render/components/component_camera.hpp>
+#include <irreden/render/components/component_gui_canvas.hpp>
+#include <irreden/render/components/component_position_2d_iso.hpp>
+#include <irreden/render/components/component_size_triangles.hpp>
+#include <irreden/render/components/component_velocity_2d_iso.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -369,8 +368,15 @@ void RenderManager::beginFrame() {
 }
 
 void RenderManager::beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2)) {
+    beginFrame(followViewport, onFramebufferResize, false);
+}
+
+void RenderManager::beginFrame(
+    bool followViewport, void (*onFramebufferResize)(ivec2), bool rectangularGuiDisplay
+) {
     m_cursorSampleSeconds = steadyClockSeconds();
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_RENDER);
+    m_rectangularGuiDisplay = rectangularGuiDisplay;
 
     IRWindow::getFramebufferSize(m_viewport);
     IRWindow::getWindowSize(m_windowExtentPoints);
@@ -871,7 +877,8 @@ void RenderManager::resizeGuiCanvas(ivec2 newSize) {
 
 void RenderManager::stampGuiCanvasSampleLayout() {
     IREntity::getComponent<C_TriangleCanvasTextures>(m_guiCanvas).renderedSampleLayout_ =
-        m_guiFullResolution ? TrixelSampleLayout::RECTANGULAR : TrixelSampleLayout::LOCAL_TRIANGLES;
+        m_guiFullResolution || m_rectangularGuiDisplay ? TrixelSampleLayout::RECTANGULAR
+                                                       : TrixelSampleLayout::LOCAL_TRIANGLES;
 }
 
 void RenderManager::setGuiScale(int scale) {
