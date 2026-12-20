@@ -51,6 +51,8 @@
 #     surface movement, which the worker absorbs at pickup instead
 #   - acceptance commands without tracked sources, flat green ratchet promises,
 #     misplaced --record-control, and green workflows excluded by Affected files
+#   - a gated self-config path named in Affected files
+#     (fleet_gated_self_config.py)
 #
 # Source of truth: scripts/fleet/fleet-plan-lint in the engine repo.
 set -euo pipefail
