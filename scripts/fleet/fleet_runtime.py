@@ -13,6 +13,7 @@ from pathlib import Path
 
 import fleet_decline
 import fleet_github
+from fleet_codex_usage import closed as codex_closed
 
 RUNTIMES = ("claude", "codex")
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
@@ -171,12 +172,15 @@ def _balanced(available, target):
     return available[index % len(available)]
 
 
-def choose_runtime(kind, record, target, env, claude_gate="open", declined_runtime=None):
+def choose_runtime(kind, record, target, env, claude_gate="open", declined_runtime=None,
+                   codex_gate="open"):
     available = sorted({x.strip() for x in env.get("FLEET_RUNTIMES", "claude").split(",")})
     if not available or any(x not in RUNTIMES for x in available):
         raise ValueError("FLEET_RUNTIMES must contain claude and/or codex")
     if claude_gate not in ("open", "closed"):
         raise ValueError("Claude gate must be open or closed")
+    if codex_gate not in ("open", "closed"):
+        raise ValueError("Codex gate must be open or closed")
     labels = {x["name"] if isinstance(x, dict) else x for x in record.get("labels") or []}
     authors = [x for x in RUNTIMES if f"fleet:author-{x}" in labels]
     if len(authors) > 1:
@@ -229,6 +233,9 @@ def choose_runtime(kind, record, target, env, claude_gate="open", declined_runti
     if chosen == "claude" and claude_gate == "closed" and "codex" in available \
             and not gate_fixed and declined_runtime != "codex":
         chosen = "codex"
+    if chosen == "codex" and codex_gate == "closed" and "claude" in available \
+            and claude_gate == "open" and not gate_fixed and declined_runtime != "claude":
+        chosen = "claude"
     if chosen == declined_runtime:
         raise DeclinedRuntimeWithheld(f"withheld by {declined_runtime} decline memory")
     if chosen not in available:
@@ -267,14 +274,14 @@ def review_class(role, cls, record, env):
     return stamped if stamped in ("sonnet", "opus") else cls
 
 
-def route(data, target, role, cls, model, effort, env, claude_gate="open"):
+def route(data, target, role, cls, model, effort, env, claude_gate="open", codex_gate="open"):
     kind, record = target_record(data, target)
     parts = target.split(":")
     extra = parts[3] if len(parts) == 4 else None
     decline = fleet_decline.metadata(kind, record, role, extra)
     declined_runtime = decline.get("runtime") if decline and decline.get("class") == "sandbox" \
         else None
-    runtime = choose_runtime(kind, record, target, env, claude_gate, declined_runtime)
+    runtime = choose_runtime(kind, record, target, env, claude_gate, declined_runtime, codex_gate)
     cls = cls or ROLE_CLASSES.get(role, "opus")
     if kind == "review":
         routed = review_class(role, cls, record, env)
@@ -289,11 +296,13 @@ def route(data, target, role, cls, model, effort, env, claude_gate="open"):
     return resolve_assignment(runtime, role, cls, model, effort, env, record.get("effort"))
 
 
-def route_role(role, cls, model, effort, claude_gate, env):
+def route_role(role, cls, model, effort, claude_gate, env, codex_gate="open"):
     if role not in BATCH_ROLES:
         raise ValueError("unknown target-less role")
     if claude_gate not in ("open", "closed"):
         raise ValueError("Claude gate must be open or closed")
+    if codex_gate not in ("open", "closed"):
+        raise ValueError("Codex gate must be open or closed")
     available = sorted({x.strip() for x in env.get("FLEET_RUNTIMES", "claude").split(",")})
     if not available or any(x not in RUNTIMES for x in available):
         raise ValueError("FLEET_RUNTIMES must contain claude and/or codex")
@@ -305,6 +314,9 @@ def route_role(role, cls, model, effort, claude_gate, env):
             "claude" not in available or claude_gate == "closed") else "claude"
     else:
         raise ValueError("FLEET_WORKER_RUNTIME must be balanced, claude, or codex")
+    if runtime == "codex" and codex_gate == "closed" and policy == "balanced" \
+            and "claude" in available and claude_gate == "open":
+        runtime = "claude"
     if runtime not in available:
         raise ValueError(f"required runtime {runtime} unavailable on this host")
     return resolve_assignment(runtime, role, cls, model, effort, env)
@@ -360,10 +372,7 @@ def stamp(pr, repo, runtime):
 
 
 def ready(state):
-    path = Path(state) / "runtime-cooldown/codex.json"
-    if path.exists() and json.loads(path.read_text()).get("until", 0) > time.time():
-        return False
-    return True
+    return not codex_closed(state)
 
 
 def resume_route(path, env):
@@ -396,9 +405,11 @@ def main(argv=None):
     for name in ("slice", "target", "role", "cls", "model", "effort"):
         p.add_argument(name)
     p.add_argument("claude_gate", nargs="?", choices=("open", "closed"), default="open")
+    p.add_argument("codex_gate", nargs="?", choices=("open", "closed"), default="open")
     p = subs.add_parser("route-role", help="select a provider for a target-less batch role")
     for name in ("role", "cls", "model", "effort", "claude_gate"):
         p.add_argument(name)
+    p.add_argument("codex_gate", nargs="?", choices=("open", "closed"), default="open")
     p = subs.add_parser("stamp", help="record the provider that last authored this PR")
     p.add_argument("pr")
     p.add_argument("--repo", required=True)
@@ -435,14 +446,15 @@ def main(argv=None):
             stamp(args.pr, args.repo, args.runtime)
         elif args.command == "route-role":
             result = route_role(args.role, args.cls, args.model, args.effort,
-                                args.claude_gate, os.environ)
+                                args.claude_gate, os.environ, args.codex_gate)
             if state:
                 routing_problem(state, key)
             print(" ".join(result))
         else:
             data = json.loads(Path(args.slice).read_text())
             result = route(data, args.target, args.role, args.cls,
-                           args.model, args.effort, os.environ, args.claude_gate)
+                           args.model, args.effort, os.environ, args.claude_gate,
+                           args.codex_gate)
             if state:
                 routing_problem(state, key)
             print(" ".join(result))

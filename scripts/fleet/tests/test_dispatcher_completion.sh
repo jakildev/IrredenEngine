@@ -573,7 +573,11 @@ assert_contains "$out" "dispatch for worker on %1 completed" "dead wrapper: comp
 # launches into the session wall released the claim and wrote a handoff).
 RL_DIR="$FLEET_STATE_DIR/rate-limit"; mkdir -p "$RL_DIR"
 STREAK="$FLEET_STATE_DIR/empty-streak/worker__opus"
-quota_marker() { date +%s > "$RL_DIR/pane-$1.ts"; }
+quota_marker() {
+    local suffix=""
+    [[ "${2:-claude}" == codex ]] && suffix=".codex"
+    date +%s > "$RL_DIR/pane-$1${suffix}.ts"
+}
 
 echo "T15: a wall exit mid-task hands the grant back and keeps claim + session"
 issue "$CLAIM"                                   # label standing: the contract would say abandoned
@@ -596,6 +600,20 @@ assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "2" "the pre-launch grant is han
 [[ ! -f "$FLEET_STATE_DIR/dispatch/pane-1.json" ]] && ok "record consumed" || bad "record left"
 git -C "$WT" checkout -q -- tracked.txt
 
+echo "T15b: a Codex wall marker keeps mid-task work and returns its grant"
+printf '2' > "$COUNTS_DIR/task-engine-42"
+printf '{"session":"codex-abc"}\n' > "$FLEET_SESSIONS_DIR/pool-3.session.json"
+printf 'mid-task Codex edit\n' > "$WT/tracked.txt"
+record 1 task:engine:42 "" "" "" codex; : > "$CLAIM_LOG"; quota_marker 1 codex
+out=$(complete)
+assert_contains "$out" "target=task:engine:42, verdict=quota" "Codex marker gives verdict=quota"
+assert_contains "$out" "usage limit hit by pool-3 mid-task — claim and session kept" "Codex mid-task claim kept"
+assert_eq "$(cat "$CLAIM_LOG")" "" "Codex mid-task claim left standing"
+assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "1" "Codex pre-launch grant handed back"
+[[ -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "Codex session sidecar kept" || bad "Codex sidecar cleared"
+git -C "$WT" checkout -q -- tracked.txt
+rm -f "$RL_DIR/pane-1.codex.ts"
+
 echo "T16: a wall exit before any work releases the claim so another provider can take it"
 git -C "$WT" checkout -q -b claude/pool-3-scratch      # idle: scratch branch, clean tree
 printf '1' > "$COUNTS_DIR/task-engine-42"
@@ -606,6 +624,16 @@ assert_eq "$(cat "$CLAIM_LOG")" "release 42" "task claim released (lock, label, 
 [[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "a lone grant is cleared outright" || bad "dispatch counter left at $(cat "$COUNTS_DIR/task-engine-42")"
 [[ ! -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "sidecar cleared — next launch goes fresh" || bad "sidecar left"
 [[ ! -f "$STREAK" ]] && ok "empty-exit streak untouched" || bad "empty-exit streak bumped"
+
+echo "T16b: a Codex wall before work releases the claim and returns its grant"
+printf '1' > "$COUNTS_DIR/task-engine-42"
+record 1 task:engine:42 "" "" "" codex; : > "$CLAIM_LOG"; quota_marker 1 codex
+out=$(complete)
+assert_contains "$out" "target=task:engine:42, verdict=quota" "idle Codex marker gives verdict=quota"
+assert_contains "$out" "usage limit hit by pool-3 before any work — claim released" "idle Codex claim released"
+assert_eq "$(cat "$CLAIM_LOG")" "release 42" "idle Codex task claim released"
+[[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "idle Codex grant cleared" || bad "idle Codex dispatch counter left"
+rm -f "$RL_DIR/pane-1.codex.ts"
 
 echo "T17: a marker older than the dispatch is not this dispatch's verdict"
 printf '%s' "$(( DISPATCHED - 60 ))" > "$RL_DIR/pane-1.ts"

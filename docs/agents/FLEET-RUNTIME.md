@@ -54,6 +54,12 @@ churn on the target, `declined` for the explicit record above, `abandoned` for
 a standing claim with no record, and `unknown` when the timeline cannot be
 read. Noop, declined, and abandoned exits count as empty for lane backoff.
 
+A provider usage-wall death is folded before those target verdicts for both
+Claude and Codex. It returns the dispatch grant and leaves lane backoff and
+handoff state untouched. An idle launch releases its claim; a launch with
+in-flight work keeps its claim and resumable session until that provider's
+gate reopens.
+
 | kind | the dispatcher ran | you release with |
 |---|---|---|
 | `task` | `claim <N> <basename>` — FS lock, `fleet:claim-*`, a fresh worktree reservation with no branch | `release <N>` |

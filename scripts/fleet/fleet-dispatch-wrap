@@ -651,7 +651,7 @@ TRIGGERS_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}/triggers"
 QUOTA_SEEN=0
 [[ -f "$FLEET_QUOTA_FLAG" ]] && QUOTA_SEEN=1
 rm -f "$FLEET_QUOTA_FLAG"
-if [[ "$FLEET_RUNTIME" == claude ]] && { [[ "$rc" == "2" ]] || (( rc != 0 && QUOTA_SEEN )); }; then
+if { [[ "$FLEET_RUNTIME" == claude && "$rc" == "2" ]] || (( rc != 0 && QUOTA_SEEN )); }; then
     # Usage-limit (quota) exit — long cooldown via the .ts marker, and re-arm
     # the role. The dispatcher consumed the trigger at launch, and nothing
     # else re-arms a mid-task resume: the claim took the item out of the
@@ -663,7 +663,11 @@ if [[ "$FLEET_RUNTIME" == claude ]] && { [[ "$rc" == "2" ]] || (( rc != 0 && QUO
     # the launching call has returned, and keeps the trigger while the
     # reserved pane cools down, until the window reopens.
     mkdir -p "$TRIGGERS_DIR"
-    date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.ts"
+    if [[ "$FLEET_RUNTIME" == codex ]]; then
+        date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.codex.ts"
+    else
+        date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.ts"
+    fi
     touch "$TRIGGERS_DIR/$ROLE"
     echo "fleet-dispatch-wrap: usage limit on $ROLE ($PANE_KEY, rc=$rc); wrote usage-limit cooldown + re-armed $ROLE" >&2
 elif [[ "$FLEET_RUNTIME" == codex && "$ROLE" =~ ^(merger|epic-steward|design-answerer)$ ]] \

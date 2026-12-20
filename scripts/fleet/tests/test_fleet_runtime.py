@@ -19,6 +19,27 @@ import fleet_runtime as runtime
 
 
 class Routing(unittest.TestCase):
+    def test_closed_codex_gate_moves_only_unfixed_choices(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "codex"}
+        self.assertEqual(runtime.choose_runtime("task", {}, "task:engine:1", env,
+                                               codex_gate="closed"), "codex")
+        balanced = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced"}
+        codex_target = next(
+            f"task:engine:{number}" for number in range(1, 100)
+            if runtime.choose_runtime("task", {}, f"task:engine:{number}", balanced) == "codex")
+        self.assertEqual(runtime.choose_runtime("task", {}, codex_target, balanced,
+                                               codex_gate="closed"), "claude")
+        self.assertEqual(runtime.choose_runtime("task", {}, codex_target, balanced,
+                                               claude_gate="closed", codex_gate="closed"),
+                         "codex")
+
+    def test_closed_codex_gate_keeps_cross_provider_review_fixed(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced",
+               "FLEET_CROSS_PROVIDER_REVIEW": "1"}
+        record = {"labels": ["fleet:author-claude"]}
+        self.assertEqual(runtime.choose_runtime("review", record, "review:engine:2", env,
+                                               codex_gate="closed"), "codex")
+
     def test_targetless_role_routing(self):
         cases = (
             ({}, "epic-steward", "opus", "opus", "xhigh", "open",

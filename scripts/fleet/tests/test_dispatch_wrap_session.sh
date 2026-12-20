@@ -585,6 +585,11 @@ if [[ "$1" == sandbox ]]; then
     shift
     exec "$@"
 fi
+if [[ -n "${STUB_CODEX_QUOTA:-}" ]]; then
+    [[ -n "${FLEET_QUOTA_FLAG:-}" ]] && touch "$FLEET_QUOTA_FLAG"
+    echo "You've hit your usage limit" >&2
+    exit 1
+fi
 read -ra shell <<<"$STUB_TOOL_SHELL"
 PATH="$STUB_LOGIN_PATH:$PATH" "${shell[@]}" \
     'whence -w gh 2>/dev/null || type -t gh; gh issue view 7; echo "rc=$?"' >> "$STUB_TOOL_LOG" 2>&1
@@ -617,6 +622,17 @@ for path in sorted(root.rglob("*.json")) if root.is_dir() else []:
 PYEOF
 )"
     assert_eq "$events" "sonnet-reviewer codex graphql read" "exactly one event, the Codex role's"
+    rm -f "$FLEET_STATE_DIR/rate-limit/pane-9.ts" \
+        "$FLEET_STATE_DIR/rate-limit/pane-9.codex.ts" "$FLEET_STATE_DIR/triggers/$codex_role"
+    ( cd "$CODEX_WT" && env -u 'BASH_FUNC_gh%%' STUB_CODEX_QUOTA=1 \
+        "$WRAP" pane-9 gpt-5.6-terra high "$codex_role" "" live \
+        target=review:engine:77 codex sonnet >/dev/null 2>>"$TMPROOT/stderr.log" ) || true
+    [[ -f "$FLEET_STATE_DIR/rate-limit/pane-9.codex.ts" ]] \
+        && ok "Codex rc=1 with the quota flag writes the Codex marker" \
+        || bad "Codex quota exit wrote no Codex marker"
+    [[ ! -f "$FLEET_STATE_DIR/rate-limit/pane-9.ts" ]] \
+        && ok "Codex quota exit does not write the Claude marker" \
+        || bad "Codex quota exit wrote the Claude marker"
     cp "$TMPROOT/codex.saved" "$BIN/codex"
     cp "$TMPROOT/git.saved" "$BIN/git"
     ;;
