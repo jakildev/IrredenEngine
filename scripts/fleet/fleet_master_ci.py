@@ -82,6 +82,30 @@ def read_alerts(alerts_dir: Path) -> dict[str, dict]:
     return alerts
 
 
+def alerted_issues(alerts_dir: Path) -> set[int] | None:
+    """Tracker numbers the standing alerts name, or None when the set is
+    unknown: the directory or an alert cannot be read, or an alert names no
+    tracker. Unlike `read_alerts`, an empty result means master is green."""
+    issues = set()
+    try:
+        names = os.listdir(alerts_dir)
+    except FileNotFoundError:
+        return issues
+    except OSError:
+        return None
+    for name in names:
+        if not name.startswith(ALERT_PREFIX):
+            continue
+        try:
+            payload = parse_alert((Path(alerts_dir) / name).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
+        if not payload["issue"]:
+            return None
+        issues.add(payload["issue"])
+    return issues
+
+
 def _run(args: list[str]) -> subprocess.CompletedProcess:
     try:
         result = fleet_github.run(

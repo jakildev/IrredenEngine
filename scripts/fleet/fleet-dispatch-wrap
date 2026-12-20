@@ -565,6 +565,18 @@ fi
 mkdir -p "$STATE_DIR/dispatch-current" 2>/dev/null || true
 printf '%s\n' "$DISPATCH_ID" > "$STATE_DIR/dispatch-current/$worktree_name" 2>/dev/null || true
 
+# The checkout directory this script lives in, through the ~/bin symlink: the
+# python modules beside it are not installed there.
+_runtime_dir() {
+    local self="${BASH_SOURCE[0]}" dir
+    while [[ -L "$self" ]]; do
+        dir="$(cd "$(dirname "$self")" && pwd)"
+        self="$(readlink "$self")"
+        [[ "$self" = /* ]] || self="$dir/$self"
+    done
+    (cd "$(dirname "$self")" && pwd)
+}
+
 # --fallback-model only exists in print mode, which is exactly this path. When
 # the dispatcher hands us a chain (fresh fable dispatch), claude retries on the
 # fallback model(s) if $MODEL is overloaded. Resume targets one specific session,
@@ -582,6 +594,14 @@ else
         CLAUDE_ARGS+=(--fallback-model "$FALLBACK_MODEL")
     fi
     PROMPT="/role-$ROLE $ROLE_MODE"
+    # A target issue that merged work already names with `Refs` is briefed
+    # below the slash command. fleet_codex.py adds the same text itself.
+    if [[ "$FLEET_RUNTIME" == claude && "${FLEET_DISPATCH_KIND:-}" =~ ^(task|stack|plan)$ ]]; then
+        _brief=$(python3 "$(_runtime_dir)/fleet_task_class.py" --merged-refs-brief \
+            "$STATE_DIR/state.json" "$FLEET_DISPATCH_TARGET" 2>/dev/null | tr -d '\r') || _brief=""
+        [[ -z "$_brief" ]] || PROMPT+=$'\n\n'"$_brief"
+        unset _brief
+    fi
     if (( _resume_role )); then
         [[ "$FLEET_RUNTIME" == codex ]] && SESSION_ID=""
         _sidecar_tmp=$(mktemp "$SESSIONS_DIR/.session.XXXXXX")
@@ -631,15 +651,8 @@ if [[ "${FLEET_GH_ACCOUNTING:-}" == "1" && -f "${FLEET_GH_LAUNCHER:-}" ]]; then
 fi
 
 if [[ "$FLEET_RUNTIME" == codex ]]; then
-    _runtime_self="${BASH_SOURCE[0]}"
-    while [[ -L "$_runtime_self" ]]; do
-        _runtime_dir="$(cd "$(dirname "$_runtime_self")" && pwd)"
-        _runtime_self="$(readlink "$_runtime_self")"
-        [[ "$_runtime_self" = /* ]] || _runtime_self="$_runtime_dir/$_runtime_self"
-    done
-    _runtime_dir="$(cd "$(dirname "$_runtime_self")" && pwd)"
     export FLEET_CODEX_SIDECAR="$SIDECAR"
-    python3 "$_runtime_dir/fleet_codex.py" --role "$ROLE" --model "$MODEL" \
+    python3 "$(_runtime_dir)/fleet_codex.py" --role "$ROLE" --model "$MODEL" \
         --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID"
     rc=$?
 else

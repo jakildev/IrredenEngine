@@ -1,5 +1,6 @@
 """Codex transport tests use synthetic events and never launch a paid model."""
 
+import contextlib
 import io
 import json
 import re
@@ -29,6 +30,49 @@ class Transport(unittest.TestCase):
         text = codex.prompt("worker", "live", "task:engine:123")
         self.assertIn("fleet-pr-stamp", text)
         self.assertNotIn("fleet-runtime stamp", text)
+
+    def test_merged_refs_brief_precedes_the_work_instructions(self):
+        rows = [{"issue": 123, "pr": 30, "mergedAt": "2026-12-03T10:00:00Z"}]
+
+        def launched(state_text, target, *extra):
+            """(the prompt --print-launch carries, the prompt with no brief)"""
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                worktree = root / ".claude/worktrees/pool-1"
+                commands = worktree / ".claude/commands"
+                commands.mkdir(parents=True)
+                (commands / "role-worker.md").write_text("role\n")
+                state = root / "state"
+                state.mkdir()
+                if state_text is not None:
+                    (state / "state.json").write_text(state_text)
+                env = {"FLEET_STATE_DIR": str(state), "FLEET_DISPATCH_TARGET": target,
+                       "HOME": str(root), "PATH": codex.os.environ["PATH"]}
+                out = io.StringIO()
+                with patch.dict(codex.os.environ, env, clear=True), \
+                        patch.object(codex.Path, "cwd", return_value=worktree), \
+                        patch.object(codex, "writable_roots", return_value=[]), \
+                        contextlib.redirect_stdout(out):
+                    self.assertEqual(
+                        codex.main(["--role", "worker", "--print-launch", *extra]), 0)
+                return (json.loads(out.getvalue())[-1],
+                        codex.prompt("worker", "live", target, worktree))
+
+        text = json.dumps({"repos": {"engine": {"merged_refs": rows}}})
+        for target in ("task:engine:123", "plan:engine:123", "stack:engine:123:9"):
+            with self.subTest(target):
+                briefed, plain = launched(text, target)
+                self.assertNotEqual(briefed, plain)
+                self.assertIn("PR #30 (merged 2026-12-03)", briefed)
+                self.assertLess(briefed.index("PR #30"),
+                                briefed.index("Follow FLEET-RUNTIME.md"))
+        for state_text, target, extra in (
+                (text, "task:engine:124", ()), (text, "feedback:engine:123", ()),
+                (None, "task:engine:123", ()), ("{not json", "task:engine:123", ()),
+                (text, "task:engine:123", ("--resume", "sid"))):
+            with self.subTest(target=target, extra=extra):
+                launch, plain = launched(state_text, target, *extra)
+                self.assertEqual(launch, plain)
 
     def test_batch_role_prompts_and_target_guards(self):
         for role in codex.BATCH_ROLES:

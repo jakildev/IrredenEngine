@@ -1753,7 +1753,7 @@ _EPIC_ADOPT_APPROVAL_LABELS = frozenset({"human:approved",
                                          "fleet:agent-approved"})
 
 
-def fetch_epic_backrefs(repo):
+def fetch_epic_backrefs(repo, open_scan=None):
     # Every open issue that declares epic membership, reduced at fetch time to
     # {number, title, epics, approved} — bodies never reach state.json.
     # Label-blind on purpose: a follow-up filed unlabeled (the TASK-FILING.md
@@ -1764,28 +1764,39 @@ def fetch_epic_backrefs(repo):
     # can wait for the verdict the protocol requires. PRs are dropped before
     # parsing: their bodies carry prose back-refs that are not membership
     # declarations.
+    #
+    # `open_scan`, when given, is filled with what build_merged_refs needs from
+    # the same read: `eligible` maps every open number seen to whether it can
+    # carry a merged_refs row (an issue, not a PR and not an epic umbrella),
+    # and `complete` is False when the page cap cut the window. A failed read
+    # leaves it empty.
     raw = _rest_list(repo, "issues", {"state": "open"},
                      per_page=EPIC_BACKREFS_PER_PAGE,
                      max_pages=EPIC_BACKREFS_MAX_PAGES)
     if raw is None:
         return None
+    complete = len(raw) < EPIC_BACKREFS_PER_PAGE * EPIC_BACKREFS_MAX_PAGES
     _note_page_cap(
         "epic_backrefs", "epic-backrefs", _epic_backrefs_truncated_streak,
-        repo, len(raw) < EPIC_BACKREFS_PER_PAGE * EPIC_BACKREFS_MAX_PAGES,
-        EPIC_BACKREFS_MAX_PAGES)
+        repo, complete, EPIC_BACKREFS_MAX_PAGES)
     backrefs = []
+    eligible = {}
     for issue in raw:
         if _is_pull_request(issue):
+            eligible[issue.get("number", 0)] = False
             continue
+        names = {label.get("name") if isinstance(label, dict) else label
+                 for label in issue.get("labels") or []}
+        eligible[issue.get("number", 0)] = "fleet:epic" not in names
         epics = epic_refs(issue.get("body"))
         if epics:
-            names = {label.get("name") if isinstance(label, dict) else label
-                     for label in issue.get("labels") or []}
             backrefs.append({"number": issue.get("number", 0),
                              "title": issue.get("title", "") or "",
                              "epics": epics,
                              "approved": bool(
                                  names & _EPIC_ADOPT_APPROVAL_LABELS)})
+    if open_scan is not None:
+        open_scan.update(eligible=eligible, complete=complete)
     backrefs.sort(key=lambda issue: issue["number"])
     return backrefs
 
@@ -1877,6 +1888,7 @@ RECENT_MERGED_INCOMPLETE_REPEAT_TICKS = 120
 # like _state_size_over_streak: the scout is a loop.
 _recent_merged_incomplete_streak = {}
 _epic_backrefs_truncated_streak = {}
+_merged_refs_truncated_streak = {}
 
 
 def _page_cap_alert_path(alert_tag, repo) -> Path:
@@ -1884,7 +1896,13 @@ def _page_cap_alert_path(alert_tag, repo) -> Path:
 
 
 def _note_page_cap(field, alert_tag, streaks, repo, complete, pages):
-    """Escalate-then-quiet for a paginated fetch that hit its page cap.
+    """`_note_window_cap` for a paginated fetch that hit its page cap."""
+    _note_window_cap(field, alert_tag, streaks, repo, complete,
+                     f"window incomplete after {pages} pages", f"pages={pages}")
+
+
+def _note_window_cap(field, alert_tag, streaks, repo, complete, reason, detail):
+    """Escalate-then-quiet for a section that could not hold its whole window.
 
     Loud on the tick that crosses and every Nth tick after; the alert file is
     rewritten every capped tick (once stderr is quiet it is the only
@@ -1904,8 +1922,7 @@ def _note_page_cap(field, alert_tag, streaks, repo, complete, pages):
     streak += 1
     streaks[repo] = streak
     if streak == 1 or streak % RECENT_MERGED_INCOMPLETE_REPEAT_TICKS == 0:
-        log(f"{repo} {field}: window incomplete after {pages} pages "
-            f"[tick {streak}]")
+        log(f"{repo} {field}: {reason} [tick {streak}]")
     try:
         path = _page_cap_alert_path(alert_tag, repo)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1913,14 +1930,74 @@ def _note_page_cap(field, alert_tag, streaks, repo, complete, pages):
             path,
             f"{field} window guard\n"
             f"repo={repo}\n"
-            f"pages={pages}\n"
+            f"{detail}\n"
             f"consecutive_ticks={streak}\n",
         )
     except OSError:
         pass
 
 
-def fetch_recent_merged_prs(repo, limit=30):
+# Rows `merged_refs` keeps per repository, across every issue. One aggregate
+# bound, so no mix of issues can spend the state.json size budget.
+MERGED_REFS_CAP = 64
+
+
+def _merged_refs_by_pr(pulls, repo):
+    """{PR number: its merged_refs rows} for REST records of merged PRs.
+
+    A PR that names no issue maps to an empty list: having been read is itself
+    evidence, since its current body replaces whatever was carried for it. An
+    issue the same body also closes gets no row."""
+    out = {}
+    for pr in pulls:
+        number = pr.get("number")
+        body = pr.get("body") or ""
+        closed, _other_repo = split_closed_issue_refs(body, repo)
+        base = (pr.get("base") or {}).get("ref", "") or ""
+        rows = []
+        for issue in body_referenced_issue_numbers(body, repo):
+            if issue in closed:
+                continue
+            row = {"issue": issue, "pr": number, "mergedAt": pr["merged_at"]}
+            if base != "master":
+                row["baseRefName"] = base
+            rows.append(row)
+        out[number] = rows
+    return out
+
+
+def build_merged_refs(previous, merged_by_pr, open_scan, closed_numbers=frozenset()):
+    """`(rows, truncated)`: the merged_refs section for one repository.
+
+    `previous` is the section as last written, `merged_by_pr` this tick's
+    _merged_refs_by_pr, `open_scan` what fetch_epic_backrefs filled, and
+    `closed_numbers` issues this tick read as closed. Either scan empty means
+    that read failed: openness or the references are unknown, so the previous
+    section stands unchanged. A capped open scan says nothing about a number it
+    did not list, so such a row is admitted and kept until a complete scan
+    settles it, unless the issue is known closed.
+    """
+    if merged_by_pr is None or not open_scan:
+        return previous, False
+    eligible = open_scan["eligible"]
+    rows = [row for row in previous if row.get("pr") not in merged_by_pr]
+    for pr_rows in merged_by_pr.values():
+        rows.extend(pr_rows)
+
+    def keeps(row):
+        issue = row.get("issue")
+        if issue in eligible:
+            return eligible[issue]
+        return not open_scan["complete"] and issue not in closed_numbers
+
+    rows = sorted((row for row in rows if keeps(row)),
+                  key=lambda row: (row.get("mergedAt", ""), row.get("pr", 0),
+                                   row.get("issue", 0)),
+                  reverse=True)
+    return rows[:MERGED_REFS_CAP], len(rows) > MERGED_REFS_CAP
+
+
+def fetch_recent_merged_prs(repo, limit=30, refs_scan=None):
     # Most recent N merged PRs, used by the queue-manager projection so a
     # fresh merge changes the projection hash and fires queue-manager via
     # the normal scout-driven trigger path. Without this signal,
@@ -1971,6 +2048,10 @@ def fetch_recent_merged_prs(repo, limit=30):
     # label/comment churn that moves a merge between pages changes the
     # fetch cost but not the projection — the quiescence property above
     # (no spurious re-fire while no new PR merges) holds.
+    #
+    # `refs_scan`, when given, receives `by_pr`: the `Refs` rows of every
+    # merged PR on the pages read, past the `limit` window included. Its
+    # presence never changes which pages are read.
     per_page = 100
     max_pages = 3
     seen = {}
@@ -1996,6 +2077,8 @@ def fetch_recent_merged_prs(repo, limit=30):
                 break
     _note_page_cap("recent_merged_prs", "recent-merged",
                    _recent_merged_incomplete_streak, repo, complete, max_pages)
+    if refs_scan is not None:
+        refs_scan["by_pr"] = _merged_refs_by_pr(seen.values(), repo)
 
     merged = sorted(seen.values(), key=lambda pr: pr["merged_at"],
                     reverse=True)[:limit]
@@ -2184,14 +2267,28 @@ def _epic_is_managed(body):
     return bool(_EPIC_CHILDREN_HEADING_RE.search(body or ""))
 
 
+# The steward's record, on a child's own checklist row, that it has accounted
+# for a merged PR that left the child open. The only spelling that counts: a
+# bare `#N` later on the row is prose.
+_PARTIAL_PR_MARKER_RE = re.compile(r"<!-- fleet-partial-pr:(\d+) -->")
+
+
 def _parse_epic_checklist(body):
-    """[{number, checked}] for every `- [ ] #N` / `- [x] #N` row in an
-    umbrella body, in document order. Indented sub-bullets count; lines
-    without a checkbox or without a `#N` ref do not."""
-    return [
-        {"number": int(m.group(2)), "checked": m.group(1) in "xX"}
-        for m in _EPIC_CHECKLIST_RE.finditer(body or "")
-    ]
+    """[{number, checked, partial_prs}] for every `- [ ] #N` / `- [x] #N` row
+    in an umbrella body, in document order. Indented sub-bullets count; lines
+    without a checkbox or without a `#N` ref do not. `partial_prs` is the
+    sorted PR numbers the row's `fleet-partial-pr` markers name."""
+    body = body or ""
+    out = []
+    for m in _EPIC_CHECKLIST_RE.finditer(body):
+        row = body[m.start():].split("\n", 1)[0]
+        out.append({
+            "number": int(m.group(2)),
+            "checked": m.group(1) in "xX",
+            "partial_prs": sorted(
+                {int(n) for n in _PARTIAL_PR_MARKER_RE.findall(row)}),
+        })
+    return out
 
 
 # Blocker-declaration parsing — canonical `**Blocked by:** #N`, inline-bold
@@ -4522,6 +4619,11 @@ def project_epic_steward(state):
                    nothing (no perma-trigger).
     - rollup     — unchecked checklist child that is closed; gone when the
                    steward ticks the box.
+    - partial    — open, unticked checklist child a merged PR names with
+                   `Refs` (a `merged_refs` row), one per PR; gone when the
+                   steward marks that PR on the child's own checklist row
+                   (`partial_prs`). Both inputs are in state.json, so a
+                   follower projects what its leader does.
     - adopt      — APPROVED open issue (human:approved or
                    fleet:agent-approved) whose body declares membership in #U
                    (the label-blind `epic_backrefs` scan) absent from that
@@ -4543,9 +4645,9 @@ def project_epic_steward(state):
     item: the steward has already audited it and recorded the park, so
     re-arming on it only re-audits. The label's removal is the re-fire edge —
     the same shape _epic_design_prs gives a design-proposed PR whose proposal
-    is pending. rollup, adopt and design keep their own rules: a rollup is a
-    child-state edge the steward has not yet seen, and the label stays on
-    while the epic's other children keep merging.
+    is pending. rollup, partial, adopt and design keep their own rules: a
+    rollup or a partial is a child-state edge the steward has not yet seen, and
+    the label stays on while the epic's other children keep merging.
     """
     items = []
     for repo, repo_state in state["repos"].items():
@@ -4554,6 +4656,9 @@ def project_epic_steward(state):
             continue
         adopt = _epic_adopt_candidates(repo_state)
         adopting = {cand["epic"] for cand in adopt}
+        merged_by_issue = {}
+        for row in repo_state.get("merged_refs", []):
+            merged_by_issue.setdefault(row.get("issue"), []).append(row.get("pr"))
         for epic in epics:
             number = epic.get("number")
             checklist = epic.get("checklist", [])
@@ -4563,10 +4668,18 @@ def project_epic_steward(state):
                                   "epic": number})
                 continue
             for entry in checklist:
-                if entry.get("closed") and not entry.get("checked"):
+                if entry.get("checked"):
+                    continue
+                child = entry.get("number")
+                if entry.get("closed"):
                     items.append({"kind": "rollup", "repo": repo,
-                                  "epic": number,
-                                  "child": entry.get("number")})
+                                  "epic": number, "child": child})
+                    continue
+                for pr in merged_by_issue.get(child, []):
+                    if pr not in entry.get("partial_prs", []):
+                        items.append({"kind": "partial", "repo": repo,
+                                      "epic": number, "child": child,
+                                      "pr": pr})
             if set(epic.get("labels", [])) & _EPIC_PARKED_LABELS:
                 continue
             if (all(entry.get("closed") for entry in checklist)
@@ -6233,6 +6346,11 @@ def collect_state():
         # ETag-cache desync → fetch_prs falls through to a live GraphQL fetch.
         return _prev_repos.get(repo_key, {}).get(field)
 
+    # What two fetchers below learn beyond their own section; merged_refs is
+    # built from the pair once both have returned.
+    refs_scans = {key: {} for key in repos}
+    open_scans = {key: {} for key in repos}
+
     fetch_specs = []
     if "engine" in repos:
         fetch_specs += [
@@ -6244,11 +6362,13 @@ def collect_state():
             ("engine", "closed_fleet_queued",
              lambda: fetch_closed_fleet_queued("jakildev/IrredenEngine")),
             ("engine", "recent_merged_prs",
-             lambda: fetch_recent_merged_prs("jakildev/IrredenEngine")),
+             lambda: fetch_recent_merged_prs(
+                 "jakildev/IrredenEngine", refs_scan=refs_scans["engine"])),
             ("engine", "tasks", lambda: fetch_task_queue("jakildev/IrredenEngine")),
             ("engine", "epics", lambda: fetch_epics("jakildev/IrredenEngine")),
             ("engine", "epic_backrefs",
-             lambda: fetch_epic_backrefs("jakildev/IrredenEngine")),
+             lambda: fetch_epic_backrefs(
+                 "jakildev/IrredenEngine", open_scan=open_scans["engine"])),
         ]
     if "game" in repos:
         fetch_specs += [
@@ -6258,10 +6378,14 @@ def collect_state():
             ("game", "plan_review", lambda: fetch_plan_review("jakildev/irreden")),
             ("game", "human_approved", lambda: fetch_human_approved("jakildev/irreden")),
             ("game", "closed_fleet_queued", lambda: fetch_closed_fleet_queued("jakildev/irreden")),
-            ("game", "recent_merged_prs", lambda: fetch_recent_merged_prs("jakildev/irreden")),
+            ("game", "recent_merged_prs",
+             lambda: fetch_recent_merged_prs(
+                 "jakildev/irreden", refs_scan=refs_scans["game"])),
             ("game", "tasks", lambda: fetch_task_queue("jakildev/irreden")),
             ("game", "epics", lambda: fetch_epics("jakildev/irreden")),
-            ("game", "epic_backrefs", lambda: fetch_epic_backrefs("jakildev/irreden")),
+            ("game", "epic_backrefs",
+             lambda: fetch_epic_backrefs(
+                 "jakildev/irreden", open_scan=open_scans["game"])),
         ]
 
     _degraded = []
@@ -6312,6 +6436,25 @@ def collect_state():
                 _held_empty.append(key)
                 continue
             repos[repo_key][field] = result
+
+    for repo_key, repo_state in repos.items():
+        # A suspected transient empty proves no issue closed, and a section
+        # served from the last snapshot proves nothing about this tick.
+        open_scan = ({} if f"{repo_key}.epic_backrefs" in _held_empty
+                     else open_scans[repo_key])
+        closed = (frozenset() if f"{repo_key}.closed_fleet_queued" in _degraded
+                  else _closed_issue_numbers(repo_state))
+        rows, truncated = build_merged_refs(
+            _prev(repo_key, "merged_refs") or [],
+            refs_scans[repo_key].get("by_pr"), open_scan,
+            {int(number) for number in closed})
+        repo_state["merged_refs"] = rows
+        if refs_scans[repo_key] and open_scan:
+            _note_window_cap(
+                "merged_refs", "merged-refs", _merged_refs_truncated_streak,
+                REPO_SWEEP_SLUGS[repo_key], not truncated,
+                f"more than {MERGED_REFS_CAP} rows; the oldest were dropped",
+                f"cap={MERGED_REFS_CAP}")
 
     state = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

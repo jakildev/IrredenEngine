@@ -15,6 +15,7 @@ from pathlib import Path
 from fleet_codex_doctor import probe, probe_display
 from fleet_codex_policy import check, prepare
 from fleet_runtime import BATCH_ROLES, CODEX_MODELS, atomic_json
+from fleet_task_class import merged_refs_brief_from
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = ("worker", "sonnet-reviewer", "opus-reviewer", "smoke-worker", "merger",
@@ -47,7 +48,7 @@ def quiet_hook_override():
     )
 
 
-def prompt(role, mode, target, worktree=None):
+def prompt(role, mode, target, worktree=None, brief=""):
     if role not in ROLES or mode not in ("live", "dry-run", "review-only"):
         raise ValueError("unsupported Codex role or mode")
     role_path = (worktree or ROOT) / ".claude" / "commands" / f"role-{role}.md"
@@ -83,6 +84,7 @@ def prompt(role, mode, target, worktree=None):
         f"Read AGENTS.md and docs/agents/CODEX.md, then {role_path}. "
         f"Execute that role in {mode} mode. Runtime is codex, not Claude. "
         f"Your assigned target is {target or 'the human-driven architect conversation'}. "
+        f"{brief + ' ' if brief else ''}"
         "Follow FLEET-RUNTIME.md's target and completion contracts. "
         "Do not discover or claim a different item. Read the complete issue/PR thread. "
         "Use the available Codex tools for referenced Claude tool names. "
@@ -244,8 +246,10 @@ def run(args):
         paths = ", ".join(str(path) for path in unexpected)
         print(f"fleet-codex: quiet hook disabled; unexpected Codex configuration: {paths}",
               file=sys.stderr)
+    brief = "" if args.resume else merged_refs_brief_from(state / "state.json", target)
     argv = command(args.model, args.effort, worktree, writable_roots(worktree, state),
-                   prompt(args.role, args.mode, target, worktree), args.resume, args.interactive,
+                   prompt(args.role, args.mode, target, worktree, brief),
+                   args.resume, args.interactive,
                    allow_quiet_hook=not unexpected)
     if args.print_launch:
         print(json.dumps(argv))

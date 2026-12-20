@@ -58,7 +58,8 @@ section grows a field — that is the omission this table exists to close.
 | `human_approved` | `number, title, labels, updatedAt, blocked` | `human:approved` + `fleet:agent-approved` open issues, deduped; up to 300 each (600 combined) |
 | `closed_fleet_queued` | `number` | closed `fleet:queued` issues, newest 100 |
 | `recent_merged_prs` | `number, title, headRefName, baseRefName, mergedAt` | newest 30 merges by `mergedAt` (any PR number), from up to 3 newest-updated closed pages; a cap hit writes `${FLEET_ALERTS_DIR:-~/.fleet/alerts}/state-scout-recent-merged-<owner>-<repo>` while it holds |
-| `epics` | `number, title, labels, updatedAt, checklist, managed` | open `fleet:epic` issues, one REST page (100) |
+| `merged_refs` | `issue, pr, mergedAt`, and `baseRefName` when it is not `master` | one row per (open issue, merged PR whose body says `Refs` and not `Closes`), newest merge first, 64 rows per repo across all issues; no `fleet:epic` issue. Built from the `recent_merged_prs` pages and the `epic_backrefs` scan, and carried forward until a complete scan shows the issue closed; either read failing leaves the section as it was. Past the cap the oldest rows go and `${FLEET_ALERTS_DIR:-~/.fleet/alerts}/state-scout-merged-refs-<owner>-<repo>` is written while it holds |
+| `epics` | `number, title, labels, updatedAt, checklist, managed` | open `fleet:epic` issues, one REST page (100); `checklist[]` = `number, checked, partial_prs, closed`, where `partial_prs` lists the PRs named by `<!-- fleet-partial-pr:N -->` markers on that child's row |
 | `epic_backrefs` | `number, title, epics, approved` | open issues (any labels) whose body declares epic membership (`fleet_epic_membership.py`), from up to 10 REST pages (1000 issues + PRs); a cap hit writes `${FLEET_ALERTS_DIR:-~/.fleet/alerts}/state-scout-epic-backrefs-<owner>-<repo>` while it holds |
 | `tasks.open` / `tasks.in_progress` | `status, title, summary, id, model, effort, labels, owner, area, blocked_by, blocked, has_open_blocker, needs_gl_host, needs_host, backend_symmetric, issue, updatedAt` | open `fleet:queued` issues minus `fleet:needs-human`/`fleet:plan-review`/`fleet:gated`, up to 200 (2 REST pages) |
 | `tasks.done` | `id` | one record per `closed_fleet_queued` entry — same 100-item cap, not an independent population |
@@ -141,10 +142,21 @@ fresh worker on this repo can advance the work, so the dispatcher does not
 elect the task and `fleet-claim claim` refuses it. A `claude/<N>-…` / `codex/<N>-…` branch or
 a bare `Closes #N` in the other repo is that repo's #N and never tags here.
 
-Coverage is the fresh-merge window only: the scout reads the already-cached
-`recent_merged_prs[]` (30 records per repo), so an older shadowing merge leaves
-no tag. Absence of the field is
-not evidence that nothing shipped.
+The branch match covers the fresh-merge window only: the scout reads the
+already-cached `recent_merged_prs[]` (30 records per repo), so an older
+shadowing merge leaves no tag. Absence of the field is not evidence that
+nothing shipped.
+
+### `merged_refs`: partial deliveries
+
+A merged PR that says `Refs #N` leaves #N open, and this section is the record.
+Three readers use it: the launch prompt of a `task`, `stack` or `plan` target
+names the PRs and asks for a comparison before any other work;
+`fleet-claim reconcile` R16 prints one line per row; and an open, unticked epic
+child with a row its `partial_prs` does not name raises the steward's `partial`
+trigger. It is advisory. It never gates pickup and is never closing evidence,
+and a missing row may be an evicted one, so absence does not prove that nothing
+was partly delivered.
 
 ## Repo slug discovery
 
