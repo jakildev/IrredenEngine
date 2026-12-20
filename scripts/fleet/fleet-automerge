@@ -620,7 +620,7 @@ def async_wait_secs():
 
 def merge_async(slug, assessment):
     """Request a squash of the classified head through the asynchronous merge
-    endpoint and wait for the PR to read MERGED. Returns ("merged", ""),
+    endpoint and wait for the PR to read MERGED at that head. Returns ("merged", ""),
     ("failed", message) or ("pending", request uuid or "")."""
     request = {"sha": assessment.head, "merge_method": "squash", "merge_action": "direct_merge",
                "commit_title": squash_subject(assessment), "commit_message": assessment.body}
@@ -640,18 +640,27 @@ def merge_async(slug, assessment):
     details = data.get("details") if isinstance(data, dict) else None
     details = details if isinstance(details, dict) else {}
     uuid = str(details.get("uuid") or "")
-    # HTTP 409 names a request already in flight for this PR: wait on that one.
-    if rc != 0 and not ("HTTP 409" in err and uuid):
-        return "failed", (err.strip() or out.strip())[:300]
+    # HTTP 409 names a request already in flight for this PR. Waiting on it is
+    # this merge only when it carries the classified head: an older request
+    # would merge a head nobody assessed.
+    if rc != 0:
+        if not ("HTTP 409" in err and uuid):
+            return "failed", (err.strip() or out.strip())[:300]
+        expected = str(details.get("expected_head_sha") or "")
+        if expected != assessment.head:
+            return "failed", ("an asynchronous merge request for head "
+                              f"{expected[:9] or '(unnamed)'} is already in flight")
     if isinstance(data, dict) and data.get("status") == "failed":
         return "failed", str(details.get("message") or "asynchronous merge failed")[:300]
     deadline = time.monotonic() + async_wait_secs()
     while True:
         try:
             post = gh_json(["pr", "view", str(assessment.number), "--repo", slug,
-                            "--json", "state"])
+                            "--json", "state,headRefOid"])
             if post.get("state") == "MERGED":
-                return "merged", ""
+                if post.get("headRefOid") == assessment.head:
+                    return "merged", ""
+                return "failed", "asynchronous merge: the PR is MERGED at another head"
         except GhError:
             pass
         status, message = async_result(slug, assessment.number, uuid)

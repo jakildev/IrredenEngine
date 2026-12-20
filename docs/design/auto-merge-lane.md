@@ -147,7 +147,11 @@ subject GitHub's own merge button writes; at most one per run.
 GitHub refuses that call for a member of a stack. The lane then requests the
 same squash (head, subject, body, `merge_action: direct_merge`) through
 `PUT /repos/<slug>/pulls/<N>/merge-async`, the endpoint a stack member
-requires, and reads the PR until it is `MERGED` (90 s). The base gate keeps
+requires, and reads the PR until it is `MERGED` at that head (90 s); a PR
+merged at another head is a `merge-failed`. A `409` naming a request already in
+flight is waited on only when its `expected_head_sha` is the classified head;
+any other is a `merge-failed`, since it would merge a head the lane never
+assessed. The base gate keeps
 this to one PR: a master-based stack member is the stack's bottom, so the
 request has no downstack to carry along. The asynchronous path leaves the
 head branch in place, since the stack's retarget is GitHub's to finish. A

@@ -169,6 +169,19 @@ def main():
             save(state)
             sys.stdout.write(json.dumps({"message": "Not ready"}))
             die("gh: Pull request is not ready to be merged (HTTP 400)", 1)
+        inflight = rec.get("inflight")
+        if inflight:
+            # A request already in flight: 409 naming it. `completes` merges the
+            # PR at that request's head, as GitHub would finish it.
+            details = {"uuid": "uuid-" + num}
+            if inflight.get("head"):
+                details["expected_head_sha"] = inflight["head"]
+            if inflight.get("completes"):
+                rec.update(state="MERGED", head=inflight["head"], merge_sha="e" * 40)
+            save(state)
+            sys.stdout.write(json.dumps({"message": "A merge request is already in progress",
+                                         "details": details}))
+            die("gh: A merge request is already in progress (HTTP 409)", 1)
         if body.get("sha") != rec["head"]:
             save(state); die("gh: head mismatch (HTTP 409)", 1)
         if mode == "merged":
@@ -176,6 +189,8 @@ def main():
             rec["merged_subject"] = body.get("commit_title")
             rec["merged_body"] = body.get("commit_message")
             state["merges"] = state.get("merges", 0) + 1
+        if mode == "merged_elsewhere":
+            rec.update(state="MERGED", head="b" * 40, merge_sha="e" * 40)
         save(state)
         print(json.dumps({"status": "pending", "details": {
             "message": "queued", "uuid": "uuid-" + num, "merge_method": "squash",
@@ -832,6 +847,39 @@ class StackMember(AutomergeCase):
         self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertEqual(self.events("merge-failed")[0]["error"], "merge conflict")
+
+    def test_an_in_flight_request_for_another_head_is_not_this_merge(self):
+        for completes in (False, True):
+            with self.subTest(completes=completes):
+                self.ledger.unlink(missing_ok=True)
+                self.stack(inflight={"head": HEAD_B, "completes": completes})
+                result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                self.assertIn("merged=0", result.stderr)
+                self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
+                failed = self.events("merge-failed")[0]
+                self.assertEqual(failed["head"], HEAD_A)
+                self.assertIn("for head bbbbbbbbb is already in flight", failed["error"])
+                self.assertNotIn("fleet:auto-merged", self.state()["pulls"]["10"]["labels"])
+
+    def test_an_in_flight_request_naming_no_head_is_not_this_merge(self):
+        self.stack(inflight={"completes": False})
+        self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
+        self.assertIn("(unnamed) is already in flight", self.events("merge-failed")[0]["error"])
+
+    def test_an_in_flight_request_for_the_classified_head_is_waited_on(self):
+        self.stack(inflight={"head": HEAD_A, "completes": True})
+        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.assertIn("merged=1", result.stderr)
+        self.assertEqual([e["event"] for e in self.events()], ["merge", "audit-complete"])
+        self.assertEqual(self.events("merge")[0]["head"], HEAD_A)
+
+    def test_a_merge_at_another_head_while_polling_is_not_this_merge(self):
+        self.stack(**{"async": "merged_elsewhere"})
+        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.assertIn("merged=0", result.stderr)
+        self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
+        self.assertIn("MERGED at another head", self.events("merge-failed")[0]["error"])
 
     def test_a_request_in_flight_is_settled_by_a_later_run(self):
         self.set_state({"10": eligible_pr(10, HEAD_A, stack=True, **{"async": "pending"}),
