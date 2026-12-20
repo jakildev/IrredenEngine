@@ -204,7 +204,11 @@ function app.refreshPicker()
             end
         end
         local hp = app.updateStatus.row and L.header.pickerBesideBanner or L.header.picker
-        picker.id = IRGui.makeDropdown(hp.x, hp.y, hp.w, hp.h, picker.roots, picker.selected, hp.h,
+        local width = hp.w
+        if app.updateStatus.windowsShortcut then
+            width = math.max(1, math.min(width, L.header.update.x - hp.x - 4))
+        end
+        picker.id = IRGui.makeDropdown(hp.x, hp.y, width, hp.h, picker.roots, picker.selected, hp.h,
             SMALL)
         picker.widgets[1] = picker.id
     end
@@ -569,15 +573,19 @@ local function buildHeader()
     widgets[#widgets + 1] = IRGui.makeLabel(10, 11, "Irreden", L.accent, L.title)
     local heading = "Launcher"
     widgets[#widgets + 1] = IRGui.makeLabel(60, 13, heading, nil, L.heading)
-    if not banner and width >= 640 then
+    local pull = app.updateStatus.windowsShortcut
+    if not pull and not banner and width >= 640 then
         widgets[#widgets + 1] = IRGui.makeLabel(width - 290, 15, "/ Search    B Build    Enter Run", L.muted, L.body)
     end
     local hs = L.header.settings
     widgets[#widgets + 1] = IRGui.makeButton(hs.x, hs.y, hs.w, hs.h, "Settings", function() app.openSettings() end, SMALL)
-    local updateLabel = banner and banner.ready and "Restart" or "Update"
+    local updateLabel = pull and "Pull updates" or (banner and banner.ready and "Restart" or "Update")
+    local hu = L.header.update
+    hu.w = pull and 94 or 62
+    hu.x = hs.x - hu.w - 6
     if IRLauncher.requestUpdate then
-        local hu = L.header.update
         widgets[#widgets + 1] = IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, updateLabel, function()
+            if busy(updateLabel) or app.pendingRun then return end
             settingsModule.save(app.settings)
             IRLauncher.requestUpdate()
         end, SMALL)
@@ -619,7 +627,9 @@ local function pollUpdateStatus()
     if not status then
         return false
     end
-    if app.updateStatus.row and status.state ~= "checking" then
+    if status.mode == "windows" then
+        app.log(status.reason)
+    elseif app.updateStatus.row and status.state ~= "checking" then
         app.log("UPDATE " .. status.state .. ": " .. status.reason)
     end
     return true
@@ -631,7 +641,6 @@ local function fitWindow()
     if width == L.header.w and #headerWidgets > 0 then return end
     L.header.w = width
     L.header.settings.x = width - 72
-    L.header.update.x = width - 140
     L.header.openLog.x = width - 220
     L.header.pickerBesideBanner.x = width < 548 and 214 or 272
     L.header.pickerBesideBanner.w = math.min(140, L.header.openLog.x - L.header.pickerBesideBanner.x - 4)
@@ -644,6 +653,12 @@ fitWindow()
 -- builds it, Escape clears the filter and the selection. A focused text input
 -- captures keys, so typing into the filter never fires these.
 local KEY, PRESSED = IRInput.InputType.KEY_MOUSE, IRInput.ButtonStatus.PRESSED
+IRCommand.createCommand(KEY, PRESSED, IRInput.Key.F5, function()
+    IREntity.deferredCall(function()
+        if app.loading or busy("Refresh") then return end
+        app.rescan()
+    end)
+end, nil, nil, "Refresh", "Refresh target build status")
 IRCommand.createCommand(KEY, PRESSED, IRInput.Key.SLASH, function()
     IRGui.focus(app.tree.filter)
 end, nil, nil, "Filter", "Focus the catalog filter")

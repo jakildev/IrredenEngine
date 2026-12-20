@@ -83,6 +83,7 @@ TEST(LuaCatalogTest, MirrorsCatalogAndAssetFields) {
         assert(valid.targets[2].name == "IRFixtureMissing")
         assert(valid.targets[2].display == "Missing fixture")
         assert(valid.targets[2].built == false)
+        assert(valid.targets[2].rebuildSuggested == false)
         assert(valid.targets[2].exePath == "")
         assert(valid.targets[2].mtime == 0)
         assert(valid.targets[2].lastRun == nil)

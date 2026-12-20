@@ -14,7 +14,7 @@ local PHRASES = {
 
 -- Unknown keys are ignored, so a newer supervisor can add one.
 function M.parse(text)
-    local status = { state = "", installed = "unknown", source = "unknown", reason = "", log = "" }
+    local status = { state = "", installed = "unknown", source = "unknown", reason = "", log = "", mode = "" }
     for line in (text or ""):gmatch("[^\r\n]+") do
         local key, value = line:match("^([%w_]+)=(.*)$")
         if key and status[key] then
@@ -79,6 +79,7 @@ function M.poll(self, now, every, read)
     self.text = text
     local status = M.parse(text)
     self.row = M.describe(status)
+    self.windowsShortcut = status.mode == "windows"
     return status
 end
 

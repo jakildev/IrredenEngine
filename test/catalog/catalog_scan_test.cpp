@@ -44,6 +44,54 @@ std::string manifestWithPaths(const std::string &thumbnail, const std::string &d
 })json";
 }
 
+TEST(CatalogScanTest, SuggestsRebuildForNewerTargetAndSharedInputs) {
+    const IRTest::ScopedTempDir tree("catalog-rebuild");
+    const auto project = std::filesystem::path("creations/demos/family");
+    tree.write(
+        project / "creation.json",
+        R"json({"version":1,"name":"Family","targets":[{"name":"IRA"},{"name":"IRB"},{"name":"IRC"}]})json"
+    );
+    const auto aExecutable = tree / "build" / project / "first/IRA.exe";
+    const auto bExecutable = tree / "build" / project / "second/IRB.exe";
+    IRTest::writeExecutableFile(aExecutable, "exe");
+    IRTest::writeExecutableFile(bExecutable, "exe");
+    const auto aSource = tree.write(project / "first/main.cpp", "");
+    const auto engineSource = tree.write("engine/shared.cpp", "");
+    const auto time = std::filesystem::file_time_type::clock::now();
+    const auto older = time - std::chrono::hours(1);
+    std::filesystem::last_write_time(aExecutable, older);
+    std::filesystem::last_write_time(bExecutable, older);
+    std::filesystem::last_write_time(aSource, time);
+    std::filesystem::last_write_time(engineSource, older);
+
+    const IRCatalog::CatalogService service(tree.path());
+    const auto first = service.scan();
+    ASSERT_EQ(first.creations_.size(), 1u);
+    const auto &targets = first.creations_.front().targets_;
+    ASSERT_EQ(targets.size(), 3u);
+    EXPECT_TRUE(targets[0].rebuildSuggested_);
+    EXPECT_FALSE(targets[1].rebuildSuggested_);
+    EXPECT_FALSE(targets[2].built_);
+    EXPECT_FALSE(targets[2].rebuildSuggested_);
+
+    std::filesystem::last_write_time(engineSource, time);
+    const auto shared = service.scan();
+    EXPECT_TRUE(shared.creations_.front().targets_[1].rebuildSuggested_);
+    std::filesystem::last_write_time(bExecutable, time + std::chrono::hours(1));
+    const auto rebuilt = service.scan();
+    EXPECT_FALSE(rebuilt.creations_.front().targets_[1].rebuildSuggested_);
+
+    const auto staged = tree.write("build" / project / "second/scripts/main.lua", "return 1");
+    const auto script = tree.write(project / "second/main.lua", "return 2");
+    std::filesystem::last_write_time(staged, older);
+    std::filesystem::last_write_time(script, time);
+    const auto scriptEdited = service.scan();
+    EXPECT_TRUE(scriptEdited.creations_.front().targets_[1].rebuildSuggested_);
+    std::filesystem::copy_file(script, staged, std::filesystem::copy_options::overwrite_existing);
+    const auto scriptStaged = service.scan();
+    EXPECT_FALSE(scriptStaged.creations_.front().targets_[1].rebuildSuggested_);
+}
+
 TEST(CatalogScanTest, FixtureTree) {
     const IRCatalog::CatalogService service(kFixtureRoot);
     const auto start = std::chrono::steady_clock::now();
