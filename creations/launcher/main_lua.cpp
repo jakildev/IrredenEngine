@@ -107,6 +107,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -719,45 +720,44 @@ const ShotAssertions kMultiRootAssertions[] = {
 
 const ShotAssertions kMainAssertions[] = {{}};
 
-std::span<const ShotAssertions> sessionAssertions(Session session) {
+/// One session's shots and what each of them asserts, row for row.
+struct SessionTable {
+    std::span<const SessionShot> shots_;
+    std::span<const ShotAssertions> assertions_;
+
+    template <std::size_t N>
+    SessionTable(const SessionShot (&shots)[N], const ShotAssertions (&assertions)[N])
+        : shots_{shots}
+        , assertions_{assertions} {}
+};
+
+SessionTable sessionTable(Session session) {
     switch (session) {
     case Session::CATALOG_TREE:
-        return kCatalogTreeAssertions;
+        return {kCatalogTreeShots, kCatalogTreeAssertions};
     case Session::DETAILS_BUILD:
-        return kDetailsBuildAssertions;
+        return {kDetailsBuildShots, kDetailsBuildAssertions};
     case Session::DETAILS_PACKAGE:
-        return kDetailsPackageAssertions;
+        return {kDetailsPackageShots, kDetailsPackageAssertions};
     case Session::RUN_HAND_OFF:
-        return kRunHandOffAssertions;
+        return {kRunHandOffShots, kRunHandOffAssertions};
     case Session::SETTINGS_ROUNDTRIP:
-        return kSettingsAssertions;
+        return {kSettingsShots, kSettingsAssertions};
     case Session::ASSET_PREVIEW:
-        return kAssetPreviewAssertions;
+        return {kAssetPreviewShots, kAssetPreviewAssertions};
     case Session::THUMBNAIL_CHAIN:
-        return kThumbnailAssertions;
+        return {kThumbnailShots, kThumbnailAssertions};
     case Session::DOCKSPACE_ROUNDTRIP:
-        return kDockspaceAssertions;
+        return {kDockspaceShots, kDockspaceAssertions};
     case Session::UPDATE_STATUS:
-        return kUpdateStatusAssertions;
+        return {kUpdateStatusShots, kUpdateStatusAssertions};
     case Session::MULTI_ROOT:
-        return kMultiRootAssertions;
+        return {kMultiRootShots, kMultiRootAssertions};
     case Session::NONE:
         break;
     }
-    return kMainAssertions;
+    return {kMainShots, kMainAssertions};
 }
-
-static_assert(std::size(kMainAssertions) == std::size(kMainShots));
-static_assert(std::size(kCatalogTreeAssertions) == std::size(kCatalogTreeShots));
-static_assert(std::size(kDetailsBuildAssertions) == std::size(kDetailsBuildShots));
-static_assert(std::size(kDetailsPackageAssertions) == std::size(kDetailsPackageShots));
-static_assert(std::size(kRunHandOffAssertions) == std::size(kRunHandOffShots));
-static_assert(std::size(kSettingsAssertions) == std::size(kSettingsShots));
-static_assert(std::size(kAssetPreviewAssertions) == std::size(kAssetPreviewShots));
-static_assert(std::size(kThumbnailAssertions) == std::size(kThumbnailShots));
-static_assert(std::size(kDockspaceAssertions) == std::size(kDockspaceShots));
-static_assert(std::size(kUpdateStatusAssertions) == std::size(kUpdateStatusShots));
-static_assert(std::size(kMultiRootAssertions) == std::size(kMultiRootShots));
 
 IRPrefab::GuiTest::LatchState g_assertLatch;
 SessionScript g_script;
@@ -768,16 +768,16 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         std::filesystem::remove_all(g_multiRootBase / kSecondRoot, error);
     }
     g_script.aim(shotIndex);
-    const std::span<const ShotAssertions> assertions = sessionAssertions(g_session);
+    const SessionTable table = sessionTable(g_session);
     if (g_session == Session::UPDATE_STATUS) {
         g_updateStatusShot = shotIndex;
     }
-    const ShotAssertions &shot = assertions[static_cast<std::size_t>(shotIndex)];
+    const ShotAssertions &shot = table.assertions_[static_cast<std::size_t>(shotIndex)];
     IRPrefab::GuiTest::onFrame(
         g_assertLatch,
         shotIndex,
         isCaptureFrame,
-        sessionShots(g_session)[static_cast<std::size_t>(shotIndex)].label_,
+        table.shots_[static_cast<std::size_t>(shotIndex)].label_,
         shot.data(),
         static_cast<int>(shot.size())
     );
@@ -1208,7 +1208,7 @@ void initSystems() {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
 
     if (IRLauncher::g_autoWarmupFrames > 0) {
-        IRLauncher::g_script.load(IRLauncher::sessionShots(IRLauncher::g_session));
+        IRLauncher::g_script.load(IRLauncher::sessionTable(IRLauncher::g_session).shots_);
         const std::span<const IRVideo::GuiTestShot> shots = IRLauncher::g_script.shots();
         IRVideo::GuiTestConfig config{};
         config.warmupFrames_ = IRLauncher::g_autoWarmupFrames;
