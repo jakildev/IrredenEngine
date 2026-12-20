@@ -8,6 +8,7 @@
 #include <irreden/render/buffer.hpp>
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/gpu_readback_ring.hpp>
+#include <irreden/render/presented_main_color.hpp>
 #include <irreden/render/presented_pick.hpp>
 #include <irreden/render/render_settings.hpp>
 #include <irreden/render/renderer_impl.hpp>
@@ -156,6 +157,10 @@ class RenderManager {
         return m_settings;
     }
 
+    PresentedMainColorSlot &presentedMainColorSlot() {
+        return m_presentedMainColorSlot;
+    }
+
     void beginFrame();
     // A higher layer decides whether framebuffer targets follow the window
     // and owns any prefab resources that must follow the same resize.
@@ -256,6 +261,7 @@ class RenderManager {
     void drainCompletedMouseTrixelPicks();
     int m_voxelRenderSubdivisions = 1;
     RenderSettings m_settings;
+    PresentedMainColorSlot m_presentedMainColorSlot;
 
     void initRenderingSystems();
     void initRenderingResources();

@@ -418,6 +418,14 @@ std::uint64_t newestCompletedMouseTrixelPickFrameId();
 /// GPU-timeline copy of the current hover buffer, tagged with this frame's id
 /// and render-time cursor. Called after the final hover writer.
 void publishMouseTrixelPick(Buffer *hoverBuffer);
+/// Called by a screen pass once its draw is encoded: @p color, the pass's
+/// output, is what this RENDER tick presents in place of the main framebuffer's
+/// own colour. The last publisher of a tick wins.
+void publishPresentedMainColor(const Texture2D *color);
+/// The image published on the current RENDER tick, or null when no pass
+/// published one and the composite is presented. Call after the screen passes
+/// ran this tick.
+const Texture2D *presentedMainColorOrNull();
 /// Entity id of the voxel under the mouse cursor, read from the entity-id GPU texture.
 IREntity::EntityId getEntityIdAtMouseTrixel();
 /// @}

@@ -4,6 +4,7 @@ set(RENDER_CORE_SRC
     src/ir_render.cpp
     src/buffer.cpp
     src/framebuffer.cpp
+    src/presented_main_color.cpp
     src/render_manager.cpp
     src/rendering_rm.cpp
     src/shader.cpp
