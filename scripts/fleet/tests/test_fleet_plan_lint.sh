@@ -358,6 +358,9 @@ GATED_UNNORMALIZED = GOOD.replace(
     "- `./.claude/commands/role-worker.md` - the same file again\n"
     "- `docs/../.claude//agents/foo.md` - one sentence\n"
     "- `.claude/agents/../rules/comments.md` - resolves outside the gate")
+GATED_BACKSLASH = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n- `.claude\\commands\\role-worker.md` - one sentence\n- `foo.cpp`")
 NON_GATED_CLAUDE = GOOD.replace(
     "### Affected files\n- foo.cpp",
     "### Affected files\n- `.claude/rules/comments.md` - one sentence\n- `foo.cpp`")
@@ -417,6 +420,7 @@ F = {
   "148": {"title": "non-gated claude path task", "comments": [{"body": NON_GATED_CLAUDE}]},
   "149": {"title": "gated path in prose task", "comments": [{"body": GATED_IN_PROSE}]},
   "150": {"title": "unnormalized gated path task", "comments": [{"body": GATED_UNNORMALIZED}]},
+  "151": {"title": "backslash gated path task", "comments": [{"body": GATED_BACKSLASH}]},
 }
 print(json.dumps(F.get(num, {"title": "missing", "comments": []})))
 PYEOF
@@ -650,6 +654,32 @@ unnormalized_count=$(printf '%s\n' "$unnormalized_out" | grep -c "gated self-con
 if [ "$unnormalized_count" = 1 ]; then ok "two spellings of one gated path warn once, under its normalized name"; else bad "expected one role-worker.md warning, got $unnormalized_count: [$unnormalized_out]"; fi
 case "$unnormalized_out" in *"gated self-config .claude/agents/foo.md:"*) ok "gated path behind .. and // still warns";; *) bad "unnormalized .claude/agents path evaded the warning: [$unnormalized_out]";; esac
 case "$unnormalized_out" in *"comments.md"*) bad "path that resolves outside the gate was flagged: [$unnormalized_out]";; *) ok "path that resolves outside the gate stays quiet";; esac
+backslash_out=$("$LINT" 151 2>&1 || true)
+case "$backslash_out" in *"gated self-config .claude/commands/role-worker.md:"*) ok "backslash spelling of a gated path warns under its slash name";; *) bad "backslash spelling evaded the warning: [$backslash_out]";; esac
+
+# Native Windows on any host: the lint's python starts with os.path.normpath
+# replaced by ntpath's, which returns backslashes.
+WINPATH_SHIM="$TMPROOT/winpath-shim"
+mkdir -p "$WINPATH_SHIM"
+cat > "$WINPATH_SHIM/sitecustomize.py" <<'PYEOF'
+import ntpath
+import os
+import types
+
+windows_path = types.ModuleType("os.path")
+windows_path.__dict__.update(os.path.__dict__)
+windows_path.normpath = ntpath.normpath
+os.path = windows_path
+PYEOF
+winpath_probe=$(PYTHONPATH="$WINPATH_SHIM" python3 -c 'import os; print(os.path.normpath("a/b"))')
+if [ "$winpath_probe" = 'a\b' ]; then ok "Windows normpath shim is active"; else bad "Windows normpath shim inactive: [$winpath_probe]"; fi
+winpath_out=$(PYTHONPATH="$WINPATH_SHIM" "$LINT" 147 2>&1 || true)
+for gated_path in .claude/commands/role-worker.md .claude/agents/foo.md .claude/skills/foo/SKILL.md; do
+    case "$winpath_out" in
+        *"gated self-config $gated_path:"*) ok "Windows normpath: warning names $gated_path";;
+        *) bad "Windows normpath: warning absent for $gated_path: [$winpath_out]";;
+    esac
+done
 non_gated_out=$("$LINT" 148 2>&1 || true)
 case "$non_gated_out" in *"gated self-config"*) bad "non-gated .claude/rules path false-fired: [$non_gated_out]";; *) ok "non-gated .claude/rules/comments.md stays quiet";; esac
 prose_out=$("$LINT" 149 2>&1 || true)

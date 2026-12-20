@@ -66,6 +66,7 @@ import fnmatch
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -420,7 +421,10 @@ for line in affected_text.splitlines():
 affected = [path for path in affected
             if "/" in path or "." in Path(path).name]
 
-for path in dict.fromkeys(os.path.normpath(path) for path in affected):
+# Repository paths use "/" on every host; os.path.normpath would emit "\" on
+# native Windows and miss the gate.
+for path in dict.fromkeys(
+        posixpath.normpath(path.replace("\\", "/")) for path in affected):
     if is_gated_self_config(path):
         warn.append(
             f"Affected files names gated self-config {path}: no dispatched role "
