@@ -13,6 +13,7 @@
 #   failures          a failed close writes nothing else; a failed comment is
 #                     recorded and not retried
 #   park release      a PR parked on the issue is un-parked in the same pass
+#   refs row          a merged PR that only `Refs` the issue closes nothing
 #
 # gh is a fail-closed PATH stub answering from canned JSON and logging every
 # call; state.json and the decline memory are real files under a sandboxed
@@ -366,7 +367,15 @@ assert_eq "$(closes)" 1 "the issue closes"
 assert_eq "$(grep -cxF -- "issue edit 6500 --repo $SLUG --remove-label fleet:awaiting-infra" "$CALLS" || true)" 1 "R8 lifts the park"
 assert_eq "$(unmodelled)" "" "no unmodelled gh call"
 
-echo "=== 8. stub fidelity ==="
+echo "=== 8. a merged Refs PR is not delivery evidence ==="
+arm; rm -f "$FLEET_STATE_DIR/declined/task-engine-6100"
+edit "$STATE" "d['repos']['engine']['merged_refs'] = [{'issue': 6100, 'pr': 6200, 'mergedAt': '$STAMP'}]"
+before=$(cat "$STUB_DATA/issue-6100.json" "$STUB_DATA/issues.json")
+no_close "merged_refs row with no delivered decline" "[R16 flag] $SLUG issue#6100: open, and merged PR #6200"
+assert_eq "$(grep -cE '^(issue|pr) (edit|close|comment|reopen)' "$CALLS" || true)" 0 "no write of any kind"
+assert_eq "$(cat "$STUB_DATA/issue-6100.json" "$STUB_DATA/issues.json")" "$before" "the issue's state and labels are unchanged"
+
+echo "=== 9. stub fidelity ==="
 arm
 assert_eq "$(gh issue close 6100 --repo "$SLUG" --reason delivered >/dev/null 2>&1; echo $?)" 1 "the stub rejects a close reason gh rejects"
 assert_eq "$(gh issue close 6100 --repo "$SLUG" --body x >/dev/null 2>&1; echo $?)" 64 "the stub rejects a flag gh issue close does not take"

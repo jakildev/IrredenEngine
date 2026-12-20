@@ -419,5 +419,5 @@ R12 (hand off an approved engine PR's own red checks, on the host whose master-C
 fresh), R13 (close a queued issue whose worker decline and branch match name one merged PR),
 R14 (drop a PR's host pin under a feedback tier applied after it), and R15 (mark ready a
 fleet-labelled draft without `fleet:wip` / `human:wip`; failing repairs join the drift tracker).
-R2 (same claim reading on a wip PR), R6, and R11 (a same-repo `Blocked by:` ref that 404s) stay
-flag-only. Runs at `fleet-up` boot and on each queue-manager edge.
+R2 (same claim reading on a wip PR), R6, R11 (a same-repo `Blocked by:` ref that 404s) and R16 (an open
+issue a merged PR `Refs`; a green incident) are flag-only. Runs at `fleet-up` boot and queue-manager edges.

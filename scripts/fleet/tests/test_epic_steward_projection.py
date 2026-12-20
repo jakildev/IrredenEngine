@@ -10,6 +10,7 @@ self-trigger the role forever.
 """
 import importlib.machinery
 import importlib.util
+import json
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -85,11 +86,12 @@ def _backref(num, *epics, title="task", approved=True):
 
 def _state(*, epics=None, prs=None, tasks_open=None, tasks_in_progress=None,
            human_approved=None, needs_plan=None, closed_fleet_queued=None,
-           epic_backrefs=None, repo="engine", path=""):
+           epic_backrefs=None, merged_refs=None, repo="engine", path=""):
     return {"repos": {repo: {
         "path": path,
         "epics": epics or [],
         "epic_backrefs": epic_backrefs or [],
+        "merged_refs": merged_refs or [],
         "prs": prs or [],
         "tasks": {"open": tasks_open or [],
                   "in_progress": tasks_in_progress or [],
@@ -181,6 +183,69 @@ class RollupOp(unittest.TestCase):
     def test_open_unchecked_child_emits_nothing(self):
         self.assertEqual(project_epic_steward(
             _state(epics=[_epic(10, checklist=[_entry(11)])])), [])
+
+
+class PartialOp(unittest.TestCase):
+    """An open child a merged PR names with `Refs` wakes the steward until the
+    child's own checklist row carries that PR's marker."""
+
+    _MERGED = [{"issue": 11, "pr": 30, "mergedAt": "2026-12-01T00:00:00Z"}]
+    _ITEM = {"kind": "partial", "repo": "engine", "epic": 10, "child": 11, "pr": 30}
+
+    def _leader(self, row, merged_refs=None, labels=None, closed=False):
+        """Leader state from a real umbrella body through the shipped fetch."""
+        raw = [{"number": 10, "title": "epic", "updated_at": "2026-12-01T00:00:00Z",
+                "labels": [{"name": name} for name in labels or ["fleet:epic"]],
+                "body": f"## Children\n\n{row}\n- [ ] #12 sibling\n"}]
+        with patch.object(_mod, "_rest_list", return_value=raw):
+            epics = fetch_epics("jakildev/IrredenEngine")
+        for entry in epics[0]["checklist"]:
+            entry["closed"] = closed and entry["number"] == 11
+        return _state(epics=epics,
+                      merged_refs=self._MERGED if merged_refs is None else merged_refs)
+
+    def _items(self, *args, **kwargs):
+        """The projection, equal on the leader and on a follower that holds
+        nothing but the serialized state."""
+        state = self._leader(*args, **kwargs)
+        items = project_epic_steward(state)
+        self.assertEqual(project_epic_steward(json.loads(json.dumps(state))), items)
+        return items
+
+    def test_unmarked_child_emits_partial(self):
+        self.assertEqual(self._items("- [ ] #11 first"), [self._ITEM])
+
+    def test_canonical_marker_clears_it(self):
+        self.assertEqual(self._items("- [ ] #11 first <!-- fleet-partial-pr:30 -->"), [])
+
+    def test_unrelated_ref_on_the_row_still_emits(self):
+        self.assertEqual(self._items("- [ ] #11 first, see #30"), [self._ITEM])
+
+    def test_each_pr_needs_its_own_marker(self):
+        merged = [*self._MERGED, {"issue": 11, "pr": 31,
+                                  "mergedAt": "2026-12-02T00:00:00Z"}]
+        one = "- [ ] #11 first <!-- fleet-partial-pr:30 -->"
+        self.assertEqual(self._items(one, merged), [dict(self._ITEM, pr=31)])
+        state = self._leader(one + " <!-- fleet-partial-pr:31 -->", merged)
+        carried = json.loads(json.dumps(state))["repos"]["engine"]["epics"][0]
+        self.assertEqual(carried["checklist"][0]["partial_prs"], [30, 31])
+        self.assertEqual(project_epic_steward(state), [])
+
+    def test_parked_umbrella_still_emits(self):
+        for label in ("fleet:needs-human", "fleet:steward-proposal"):
+            with self.subTest(label):
+                self.assertEqual(
+                    self._items("- [ ] #11 first", labels=["fleet:epic", label]),
+                    [self._ITEM])
+
+    def test_closed_child_emits_only_rollup(self):
+        self.assertEqual(self._items("- [ ] #11 first", closed=True),
+                         [{"kind": "rollup", "repo": "engine", "epic": 10, "child": 11}])
+
+    def test_ticked_child_and_non_child_rows_emit_nothing(self):
+        self.assertEqual(self._items("- [x] #11 first"), [])
+        self.assertEqual(
+            self._items("- [ ] #11 first", [dict(self._MERGED[0], issue=99)]), [])
 
 
 class AdoptOp(unittest.TestCase):

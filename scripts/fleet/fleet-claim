@@ -4427,7 +4427,9 @@ cmd_check_stale() {
 # and a worker declined as delivered by that PR; R14 removes a PR's host pin when a
 # feedback tier was applied after it, so any host can take the review; R15
 # marks a fleet PR ready when it is a GitHub draft without a WIP label, and
-# escalates like R2 when the repair keeps failing. The periodic scout spawn
+# escalates like R2 when the repair keeps failing; R16 reports, and never acts
+# on, an open issue a merged PR names with `Refs` and a queued master-red
+# incident whose workflow is green again. The periodic scout spawn
 # lives in fleet-state-scout.
 
 # reconcile_fs_claims_json
@@ -4498,7 +4500,7 @@ cmd_reconcile() {
     # Report-only by default (detect + report, mutate nothing). With --apply,
     # perform only the host-local, TTL/corroboration-gated auto-fixes
     # (R1/R3/R4/R5/R7-R10, R14, R15), R12's live-confirmed handoff and R13's
-    # live-confirmed close; R2, R6 and R11 stay report-only.
+    # live-confirmed close; R2, R6, R11 and R16 stay report-only.
     local do_apply=0
     local -a repos=()
     while [[ $# -gt 0 ]]; do
@@ -5346,6 +5348,38 @@ for repo in repos:
             "fleet-owned draft, no fleet:wip or human:wip",
             apply={"type": "mark_ready", "repo": repo, "pr": pr.get("number")},
             escalate_unrepaired=True)
+
+# ---- R16 (report only): merged work on an issue that stays open ----
+# A `Refs` merge leaves its issue open on purpose and an incident closes only
+# through its fixing PR, so both are expected state: no apply action, and
+# escalate=False keeps them out of the drift tracker.
+if (isinstance(snapshot, dict) and snapshot.get("repos")
+        and topology.state_age_seconds(snapshot.get("generated_at"), 0,
+                                       now=now) <= STATE_MAX_AGE_S):
+    for repo in repos:
+        repo_state = snapshot["repos"].get(REPO_NS.get(repo)) or {}
+        for row in repo_state.get("merged_refs") or []:
+            merged = topology.parse_generated_at(row.get("mergedAt"))
+            if merged is None:
+                continue
+            add("R16", repo, row["issue"], "issue", ["pr"],
+                "open, and merged PR #%d names it with Refs (merged %d day(s) "
+                "ago); check what that PR left"
+                % (row["pr"], max(0, int(now - merged)) // 86400),
+                "report-only (R16)", escalate=False)
+
+# Only the engine repo's master is watched, and only a fresh watch with every
+# alert read can show that no workflow is still red for an incident.
+import fleet_master_ci as master_ci
+incidents = [n for n, labs in repo_data.get(checks_red.ENGINE_SLUG, {})
+             .get("issue_labels", {}).items() if master_ci.TRACKER_LABEL in labs]
+if incidents and checks_red.master_watch_fresh(state_dir, now=now):
+    alerted = master_ci.alerted_issues(checks_red.alerts_dir())
+    if alerted is not None:
+        for n in sorted(set(incidents) - alerted):
+            add("R16", checks_red.ENGINE_SLUG, n, "issue", ["label"],
+                "green on master, not closed by a PR; check which merge fixed it",
+                "report-only (R16)", escalate=False)
 
 for f in findings:
     print(json.dumps(f))
@@ -7641,7 +7675,13 @@ commands:
                                         mark it ready (the review lane skips
                                         drafts). A repair still failing after
                                         N ticks joins the fleet:state-drift
-                                        tracker.
+                                        tracker;
+                                  R16   (report-only) open issue a merged PR
+                                        names with Refs, one line per PR with
+                                        its age in days, and a queued
+                                        fleet:master-red issue no standing
+                                        alert names while this host's
+                                        master-CI watch is fresh.
                                 R2 (orphaned WIP/feedback PR with no claim,
                                 read as R7 reads it for a WIP PR, naming any
                                 host pin that keeps it off this host;

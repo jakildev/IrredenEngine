@@ -28,6 +28,9 @@
 #     tool shell, which drops that function, is counted once through the shim
 #   - planning assignment: 7th plan= arg -> FLEET_PLAN_ISSUE export;
 #     absent/bare arg stays unset; a resume releases the pre-claim instead
+#   - merged-work brief (T10f): a task, stack or plan target that merged PRs
+#     name with `Refs` is briefed after the role and mode; every other launch
+#     keeps its prompt
 #   - hermeticity: the suite is immune to an inherited FLEET_PLAN_ISSUE
 #     (every planning-assigned worker iteration exports it, so any such
 #     iteration that runs this suite — e.g. while build-verifying a
@@ -497,6 +500,49 @@ python3 -c "import json,sys;d=json.load(open(sys.argv[1]));assert d.get('resumes
 # 2nd resumed clean exit, still in-flight: breaker fires, sidecar cleared.
 STUB_BRANCH="claude/123-foo" STUB_DIRTY=1 STUB_CLAUDE_RC=0 run_wrap sonnet high worker
 [[ ! -f "$SIDECAR" ]] && ok "2nd clean resume cleared the sidecar (loop broken)" || bad "2nd clean resume kept the sidecar (loop!)"
+
+echo "T10f: merged work on the target issue is briefed below the slash command"
+cat > "$FLEET_STATE_DIR/state.json" <<'JSON'
+{"repos": {"engine": {"merged_refs": [
+   {"issue": 1969, "pr": 30, "mergedAt": "2026-12-03T10:00:00Z"},
+   {"issue": 1969, "pr": 29, "mergedAt": "2026-12-01T10:00:00Z", "baseRefName": "claude/1900-parent"},
+   {"issue": 344, "pr": 31, "mergedAt": "2026-12-04T10:00:00Z"}]},
+ "game": {"merged_refs": [{"issue": 7, "pr": 70, "mergedAt": "2026-12-02T10:00:00Z"}]}}}
+JSON
+brief_prompt() {  # <target arg> -> the prompt field of a fresh worker launch
+  local out
+  rm -f "$SIDECAR"
+  out=$(cd "$WT" && FLEET_DISPATCH_PRINT_LAUNCH=1 "$WRAP" pane-3 sonnet high worker "" live "$1" 2>/dev/null)
+  out="${out#* prompt=}"; printf '%s' "${out% argv=claude *}"
+}
+p=$(brief_prompt "target=task:engine:1969")
+[[ "$p" == $'/role-worker live\n\nCheck this before any other work: engine issue #1969 '* ]] \
+  && ok "task: role and mode still open the prompt, the check comes next" || bad "task brief: $p"
+assert_contains "$p" 'PR #30 (merged 2026-12-03), PR #29 (merged 2026-12-01 into `claude/1900-parent`, not `master`)' \
+  "task: each PR named with its merge date and non-master base"
+assert_contains "$p" "before you branch or plan" "task: the comparison precedes branching"
+assert_contains "$p" 'fleet-claim decline task 1969 --reason "<why>" --delivered-by <PR>' "task: the nothing-left exit"
+assert_absent "$p" "#31" "task: another issue's PR is not named"
+p=$(brief_prompt "target=plan:game:7")
+assert_contains "$p" "game issue #7 is open" "plan: the planner is briefed too"
+assert_contains "$p" 'fleet-pr view <PR> --repo game' "plan: the read names the game repo"
+assert_contains "$p" 'fleet-claim --repo game decline plan 7' "plan: the decline names the game repo and kind"
+p=$(brief_prompt "target=stack:engine:344:397")
+assert_contains "$p" "PR #31 (merged 2026-12-04)" "stack: briefed"
+for arg in "target=task:engine:7" "target=feedback:engine:1969" ""; do
+  assert_eq "$(brief_prompt "$arg")" "/role-worker live" "no rows for '$arg': the bare prompt, byte for byte"
+done
+printf '{"session_id":"SID-81","role":"worker","model":"sonnet","effort":"high","target":"task:engine:1969","created_epoch":1}\n' > "$SIDECAR"
+out=$(cd "$WT" && FLEET_DISPATCH_PRINT_LAUNCH=1 "$WRAP" pane-3 sonnet high worker "" live "target=task:engine:1969" 2>/dev/null)
+assert_contains "$out" "prompt=Resume the task you were working on before the interruption; continue from where you left off. argv=claude" \
+  "resume: prompt unchanged"
+for broken in '{"repos": {"engine": {"merged_refs": [{"issue": 1969}]}}}' '{not json' '[]'; do
+  printf '%s' "$broken" > "$FLEET_STATE_DIR/state.json"
+  assert_eq "$(brief_prompt "target=task:engine:1969")" "/role-worker live" "unreadable state '$broken': no text, still launches"
+done
+rm -f "$FLEET_STATE_DIR/state.json"
+assert_eq "$(brief_prompt "target=task:engine:1969")" "/role-worker live" "missing state: no text, still launches"
+rm -f "$SIDECAR"
 
 echo "T15: a clean resumed exit resets the transient-failure streak"
 printf '{"session_id":"SID-OK","role":"worker","model":"sonnet","effort":"high","created_epoch":1,"resume_failures":1}\n' > "$SIDECAR"
