@@ -217,6 +217,21 @@ class GuiVerifyLayoutPolicyTest(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn("shots with no GUI-LAYOUT-SUMMARY line: 1", output)
 
+    def test_hand_off_child_shots_are_outside_the_audit(self) -> None:
+        child = "".join(
+            f"GuiTest {shot + 1}/3: child-{shot}\n" + _coverage_line(shot, 1) + _assert_line(shot)
+            for shot in range(3))
+        suspended = "IREngine.handOff: suspending for IRChild\n" + child
+        audited = _layout_shot(0, 1, 0)
+        resumed = suspended + "IREngine.handOff: resumed (ok)\n" + audited
+        output, exit_code = self.run_main("--", "--gui-layout-check", output=resumed)
+
+        self.assertIsNone(exit_code, output)
+        self.assertIn("0 layout finding(s) over 1 shot(s)", output)
+
+        _, exit_code = self.run_main("--", "--gui-layout-check", output=suspended + audited)
+        self.assertEqual(exit_code, 1, "a hand-off that never resumes leaves no audited shot")
+
     def test_without_the_flag_layout_lines_are_ignored(self) -> None:
         output, exit_code = self.run_main(output=_layout_shot(0, 1, 2))
 

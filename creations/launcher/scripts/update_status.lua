@@ -48,11 +48,6 @@ function M.describe(status)
     }
 end
 
--- The widest form of @p row that fits @p width.
-function M.text(row, width, fits)
-    return fits(row.full, width) and row.full or row.short
-end
-
 -- @p failedLog is the log `--update-failed` names, or nil. Its row stands only
 -- until a status file is read.
 function M.new(failedLog)
