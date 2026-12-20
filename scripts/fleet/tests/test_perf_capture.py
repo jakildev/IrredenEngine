@@ -1086,6 +1086,50 @@ class AdmissionLockTests(unittest.TestCase):
             self.assertTrue(active.exists())
             self.assertFalse(dispatch.exists())
 
+    def test_dispatch_record_first_aborts_runner_before_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            captures = root / "captures"
+            state_dir = root / "state"
+            dispatch_dir = state_dir / "dispatch"
+            dispatch_dir.mkdir(parents=True)
+            (dispatch_dir / "dispatch-id.json").write_text(
+                json.dumps(dispatch_record(0))
+            )
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T03:00:01Z", (LABEL,), "master"
+            )
+            request = parse_request(candidate.body)
+            state_path = (
+                captures / "owed" / "pr-1" / request.request_hash / "state.json"
+            )
+            state_path.parent.mkdir(parents=True)
+            waiting = {
+                "attempt": 0,
+                "status": "waiting-idle",
+                "terminal": False,
+                "label_applied_at": candidate.label_applied_at,
+            }
+            state_path.write_text(json.dumps(waiting))
+            perform = mock.Mock()
+            build = mock.Mock()
+
+            with mock.patch.object(
+                RUNNER, "reread_candidate", side_effect=lambda _r, item, _q: item
+            ), mock.patch.object(RUNNER, "perform_attempt", perform), mock.patch.object(
+                RUNNER, "build_checkouts", build
+            ):
+                self.assertFalse(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", candidate, captures, state_dir
+                ))
+
+            perform.assert_not_called()
+            build.assert_not_called()
+            self.assertFalse((state_dir / "perf-capture-active.json").exists())
+            self.assertEqual(json.loads(state_path.read_text()), waiting)
+            self.assertFalse((state_dir / "dispatch-admission.lock.d").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
