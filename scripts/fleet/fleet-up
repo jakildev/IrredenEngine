@@ -1325,6 +1325,9 @@ baseline = [
     "Bash(fleet-debug:*)",
     "Bash(fleet-edit:*)",
     "Bash(fleet-feedback:*)",
+    # The LuaJIT resolver for headless Lua validators on a host with no
+    # `luajit` on PATH.
+    "Bash(fleet-luajit:*)",
     # Read-only env introspection: role docs print startup context from
     # FLEET_* vars, but a `$VAR` expansion inside any command can never
     # prefix-match an allowlist rule, so on sandbox-less hosts the idiom

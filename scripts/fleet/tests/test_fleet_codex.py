@@ -291,6 +291,21 @@ class Transport(unittest.TestCase):
                     self.assertEqual(text.count('"fleet-jobs"'), len(policy.DISPLAY_PROFILES))
                     self.assertIn('pattern=["fleet-build"], decision="allow"', text)
 
+    def test_fleet_luajit_gets_no_rule(self):
+        # A settings entry for fleet-luajit must not become a prefix allow:
+        # the tool execs an interpreter, so the allow would run any Lua file
+        # outside the sandbox.
+        settings = json.dumps({"permissions": {"allow": [
+            "Bash(fleet-luajit:*)", "Bash(fleet-build:*)"]}})
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(policy.Path, "read_text", return_value=settings):
+            root = Path(temp).resolve()
+            for role in ("worker", "sonnet-reviewer", "opus-reviewer", "merger"):
+                with self.subTest(role=role):
+                    text = policy.rules(root, role)
+                    self.assertNotIn("fleet-luajit", text)
+                    self.assertIn('pattern=["fleet-build"], decision="allow"', text)
+
     @unittest.skipUnless(shutil.which("codex"), "codex CLI absent; text-level case above")
     def test_fleet_jobs_profiles_keep_their_execpolicy_decisions(self):
         cases = (
