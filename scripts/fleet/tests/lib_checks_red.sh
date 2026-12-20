@@ -119,6 +119,15 @@ def api(path):
         fail("gh: Bad Gateway (HTTP 502)")
     if path == SLUG:
         return {"default_branch": "master"}
+    match = re.match(SLUG + r"/actions/runs\?head_sha=(\w+)&per_page=100$", path)
+    if match:
+        return {"workflow_runs": head_runs(match.group(1))}
+    match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
+                     r"&status=completed&per_page=20$", path)
+    if match:
+        run = {"id": 9001, "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
+        run.update(load("master.json", {}).get(match.group(1), {}))
+        return {"workflow_runs": [run]}
     if path == SLUG + "/contents/scripts/ratchet_registry.py?ref=master":
         return {"sha": "1" * 40}
     if path == SLUG + "/contents/scripts/check_ratchet_baseline_edits.py?ref=master":
@@ -136,15 +145,6 @@ def api(path):
                               (base, labelled, "1" * 40, "2" * 40)}]}
     if path.startswith(SLUG + "/git/ref/heads/"):
         return {"object": {"sha": "9" * 40}}
-    match = re.match(SLUG + r"/actions/runs\?head_sha=(\w+)&per_page=100$", path)
-    if match:
-        return {"workflow_runs": head_runs(match.group(1))}
-    match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
-                     r"&status=completed&per_page=20$", path)
-    if match:
-        run = {"id": 9001, "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
-        run.update(load("master.json", {}).get(match.group(1), {}))
-        return {"workflow_runs": [run]}
     match = re.match(SLUG + r"/actions/runs/(\d+)/jobs\?per_page=100$", path)
     if match:
         conclusion = "success" if match.group(1) == "9001" else "failure"

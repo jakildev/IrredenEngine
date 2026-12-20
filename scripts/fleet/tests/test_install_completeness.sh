@@ -109,15 +109,15 @@ step0_missing() {
 # steps123_missing_chmod <install_sh> — declared _SRC vars (excluding
 # completions/) absent from the chmod loop, one var name per line.
 steps123_missing_chmod() {
-    local install="$1" chmod_line needle
-    chmod_line=$(grep -m1 '^for src in ' "$install") || chmod_line=""
+    local install="$1" chmod_lines needle
+    chmod_lines=$(grep '^for src in ' "$install") || chmod_lines=""
     while IFS= read -r var; do
         [[ -z "$var" ]] && continue
         if grep -qE "^${var}_SRC=\"\\\$SCRIPT_DIR/completions/" "$install"; then
             continue  # sourced, not executed — exempt from chmod
         fi
         needle="\"\$${var}_SRC\""
-        [[ "$chmod_line" == *"$needle"* ]] || echo "$var"
+        [[ "$chmod_lines" == *"$needle"* ]] || echo "$var"
     done < <(declared_src_varnames "$install")
 }
 
