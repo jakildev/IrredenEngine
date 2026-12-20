@@ -112,15 +112,69 @@ class _Word(str):
     body = None
 
 
-# What decides where `cd` goes: the working directory, the two variables it
-# reads, and the functions that may call it. None is an unknown directory or an
-# unset variable. `functions` maps a name to its source, and `exported` holds
-# the names child shells inherit. `running` is the source of every function
-# being called, outermost first; `hidden` is what `home` and `cdpath` go back
-# to when the innermost returns. The mappings are replaced, never changed.
-_Shell = namedtuple(
-    "_Shell", "cwd home cdpath functions exported running hidden",
-    defaults=({}, frozenset(), (), {}))
+# One layer of shell variables. `values` maps a tracked variable's name to its
+# value, None once it is unset. `of_call` is True for the locals of a function
+# call and False for the shell's own variables and for a command's assignments.
+_Layer = namedtuple("_Layer", "values of_call")
+
+
+class _Shell(namedtuple("_Shell", "cwd layers functions exported running")):
+    """What decides where `cd` goes; every change makes a new one.
+
+    `cwd` is None when unknown. `layers` holds the two variables `cd` reads, the
+    shell's own first and the innermost scope last: a name means the last layer
+    that has it. `functions` maps a name to its source, and `exported` holds the
+    names child shells inherit. `running` is the source of every function being
+    called, outermost first.
+    """
+
+    __slots__ = ()
+
+    @classmethod
+    def fresh(cls, cwd, home, cdpath):
+        return cls(cwd, (_Layer({"HOME": home, "CDPATH": cdpath}, False),), {}, frozenset(), ())
+
+    def holder(self, name):
+        """The index of the layer `name` is read from and written to."""
+        return max((at for at, layer in enumerate(self.layers) if name in layer.values), default=0)
+
+    def value(self, name):
+        return self.layers[self.holder(name)].values.get(name)
+
+    def _with_values(self, at, values):
+        layer = self.layers[at]._replace(values=values)
+        return self._replace(layers=(*self.layers[:at], layer, *self.layers[at + 1:]))
+
+    def put(self, name, value, at=None):
+        """Set `name` in layer `at`, by default the one that holds it."""
+        at = self.holder(name) if at is None else at
+        return self._with_values(at, {**self.layers[at].values, name: value})
+
+    def drop(self, name, at):
+        """Remove `name` from layer `at`, which uncovers the value under it."""
+        values = self.layers[at].values
+        return self._with_values(at, {key: values[key] for key in values if key != name})
+
+    def unset(self, name):
+        """Unset `name` where it is held: a local stays unset until its own function returns."""
+        at = self.holder(name)
+        if at in (0, self.call_layer()):
+            return self.put(name, None, at)
+        return self.drop(name, at)
+
+    def call_layer(self):
+        """The index of the running function's own layer; 0 outside a function.
+
+        The layer under it holds the assignments before the call.
+        """
+        return max((at for at, layer in enumerate(self.layers) if layer.of_call), default=0)
+
+    def enter(self, of_call=False):
+        return self._replace(layers=(*self.layers, _Layer({}, of_call)))
+
+    def leave_to(self, outer):
+        """This shell once the layers entered since `outer` are gone."""
+        return self._replace(layers=self.layers[:len(outer.layers)], running=outer.running)
 
 
 class _Scope:
@@ -556,8 +610,8 @@ def _tilde(word, shell):
     """
     if word != "~" and not word.startswith("~/"):
         return word
-    known = shell.home if shell.home == os.environ.get("HOME") else None
-    return (known or _DYN) + word[1:]
+    home = shell.value("HOME")
+    return (home if home and home == os.environ.get("HOME") else _DYN) + word[1:]
 
 
 def _options(args, short_valued="", long_valued=(), short_optional="", leading_only=False):
@@ -749,34 +803,54 @@ _DECLARERS = frozenset({"declare", "export", "local", "readonly", "typeset"})
 _LOCALIZERS = frozenset({"declare", "local", "typeset"})
 # Set the variables they name to something the command line does not show.
 _FILLERS = frozenset({"for", "mapfile", "printf", "read", "readarray", "select"})
-_TRACKED = {"HOME": "home", "CDPATH": "cdpath"}
+_TRACKED = frozenset({"HOME", "CDPATH"})
 
 
-def _assigned(shell, words):
-    """`shell` once the `NAME=value` words among `words` have taken effect."""
+def _assigned(shell, words, at=None):
+    """`shell` once the `NAME=value` words among `words` have taken effect in layer `at`."""
     for word in words:
         match = _ASSIGNMENT_RE.match(word)
-        field = _TRACKED.get(match.group(1)) if match else None
-        if field is None:
+        name = match.group(1) if match else None
+        if name not in _TRACKED:
             continue
         value = word[match.end():]
         if word.bare > match.end():
             value = _tilde(value, shell)
         if match.group().endswith("+="):
-            value = (getattr(shell, field) or "") + value
-        shell = shell._replace(**{field: value})
+            held = shell.layers[shell.holder(name) if at is None else at]
+            value = (held.values.get(name) or "") + value
+        shell = shell.put(name, value, at)
     return shell
+
+
+def _during(shell, assignments):
+    """`shell` as the command that `assignments` precede sees it."""
+    inner = shell.enter()
+    for word in assignments:
+        name = _assigned_name(word)
+        if name in _TRACKED:
+            inner = inner.put(name, inner.value(name), len(shell.layers))
+            inner = _assigned(inner, [word])
+    return inner
+
+
+def _assigned_name(word):
+    """The variable a declaration's argument or an assignment names."""
+    return word.partition("=")[0].rstrip("+")
 
 
 def _named(shell, names, value):
     """`shell` with each tracked variable in `names` set to `value`."""
-    return shell._replace(**{_TRACKED[name]: value for name in names if name in _TRACKED})
+    for name in _TRACKED.intersection(names):
+        shell = shell.put(name, value)
+    return shell
 
 
 def _cd_target(shell, path):
     """Where `cd <path>` goes: into the first CDPATH entry that has `path`, else from here."""
-    if shell.cdpath and path.split("/", 1)[0] not in ("", ".", ".."):
-        for entry in shell.cdpath.split(":"):
+    cdpath = shell.value("CDPATH")
+    if cdpath and path.split("/", 1)[0] not in ("", ".", ".."):
+        for entry in cdpath.split(":"):
             base = _resolve_dir(shell.cwd, _tilde(entry, shell) or ".")
             found = _resolve_dir(base, path)
             if found is None:
@@ -792,14 +866,9 @@ def _moved_to(argv, shell):
     if argv[0] == "popd" or (targets and targets[0] == "-"):
         return None
     if not targets:
-        return _cd_target(shell, shell.home) if argv[0] == "cd" and shell.home else None
+        home = shell.value("HOME")
+        return _cd_target(shell, home) if argv[0] == "cd" and home else None
     return _cd_target(shell, targets[0])
-
-
-def _saved(shell, words):
-    """The fields of the tracked variables `words` name or assign, as they are in `shell`."""
-    names = {word.partition("=")[0].rstrip("+") for word in words}
-    return {field: getattr(shell, field) for name, field in _TRACKED.items() if name in names}
 
 
 def _function_call(words, shell):
@@ -812,8 +881,8 @@ def _function_call(words, shell):
     body = shell.functions.get(argv[0]) if calls else None
     if body is None or body in shell.running:
         return None
-    return body, _assigned(shell, assignments)._replace(
-        running=(*shell.running, body), hidden=_saved(shell, assignments))
+    return body, _during(shell, assignments).enter(of_call=True)._replace(
+        running=(*shell.running, body))
 
 
 def _leaves_behind(script, shell):
@@ -823,45 +892,69 @@ def _leaves_behind(script, shell):
     return splitter.after
 
 
-def _declared(name, args, shell):
+def _declared(name, args, assignments, shell):
     """The _Shell once the declaration builtin `name` has run in it."""
     flags = {letter for arg in args if arg.startswith("-") for letter in arg}
     if "f" in flags:
         exports = name == "export" or "x" in flags
         return shell._replace(exported=shell.exported.union(args)) if exports else shell
-    if name in _LOCALIZERS and shell.running and not flags & {"g", "p"}:
-        hidden = {**_saved(shell, args), **shell.hidden}
-        shell = _named(shell, args, None)._replace(hidden=hidden)
-    elif name == "local":
+    if name in _LOCALIZERS and "p" in flags or name == "local" and not shell.running:
         return shell
-    return _assigned(shell, args)
+    if name in _LOCALIZERS and "g" in flags:
+        return _assigned(shell, args, 0)
+    # An assignment before the builtin gives its value to a variable named without one.
+    given = _during(shell, assignments).layers[-1].values
+    own = shell.call_layer()
+    for arg in args:
+        variable = _assigned_name(arg)
+        if variable not in _TRACKED:
+            continue
+        at = shell.holder(variable)
+        if at > own:
+            # Bash has no one rule for a declaration inside an `eval` that assigns the variable.
+            for layer in range(own, at + 1):
+                shell = shell.put(variable, _DYN, layer)
+            continue
+        if name in _LOCALIZERS and own and at < own:
+            # A new local starts from an assignment before a call, else unset.
+            inherited = None if shell.layers[at].of_call or not at else shell.value(variable)
+            shell = shell.drop(variable, own - 1).put(variable, inherited, own)
+            at = own
+        if variable in given:
+            if name in _LOCALIZERS and not own and "x" not in flags:
+                continue  # `X=1 declare X=2` outside a function changes only the X=1
+            appends = "+=" in arg and name not in _LOCALIZERS  # to nothing, not to the X=1
+            shell = shell.put(variable, None if appends else given[variable], at)
+        shell = _assigned(shell, [arg], at)
+    return shell
 
 
 def _shell_after(words, shell):
     """The _Shell once the simple command `words` has run in it."""
     call = _function_call(words, shell)
     if call:
-        after = _leaves_behind(*call)
-        return after._replace(running=shell.running, hidden=shell.hidden, **after.hidden)
+        return _leaves_behind(*call).leave_to(shell)
     argv, assignments = _own_call(words)
-    # Assignments before a command last only as long as it runs.
-    during = _assigned(shell, assignments)
     if not argv:
-        return during
+        return _assigned(shell, assignments)
+    # Assignments before a command last only as long as it runs.
+    during = _during(shell, assignments)
     if argv[0].body is not None:
         return shell._replace(functions={**shell.functions, argv[0]: argv[0].body})
     name, args = argv[0], argv[1:]
     if name in _MOVERS:
         return shell._replace(cwd=_moved_to(argv, during))
     if name == "eval":
-        return _leaves_behind(_eval_script(args), during)._replace(**_saved(shell, assignments))
+        return _leaves_behind(_eval_script(args), during).leave_to(shell)
     if name in _DECLARERS:
-        return _declared(name, args, shell)
+        return _declared(name, args, assignments, shell)
     if name == "unset":
         if "-v" not in args:
             kept = {known: body for known, body in shell.functions.items() if known not in args}
-            shell = shell._replace(functions=kept)
-        return shell if "-f" in args else _named(shell, args, None)
+            during = during._replace(functions=kept)
+        for variable in _TRACKED.intersection(() if "-f" in args else args):
+            during = during.unset(variable)
+        return during.leave_to(shell)
     if name in _FILLERS:
         return _named(shell, args, _DYN)
     return shell
@@ -877,7 +970,8 @@ def _child(shell, program):
     """
     inherited = shell.exported if program == "bash" else ()
     functions = {name: body for name, body in shell.functions.items() if name in inherited}
-    return shell._replace(functions=functions, running=(), hidden={})
+    child = _Shell.fresh(shell.cwd, shell.value("HOME"), shell.value("CDPATH"))
+    return child._replace(functions=functions, exported=shell.exported)
 
 
 def _dash_c_script(args):
@@ -1002,14 +1096,15 @@ def simple_commands(line, shell, depth=0, in_session=True):
         if command.name in _SHELLS:
             script = _dash_c_script(argv[1:])
             persists = False
-            before = _child(before, command.name)
         elif command.name == "eval":
             script = _eval_script(argv[1:])
             persists = persists and own == ["eval"]
         if script is None:
             yield command
         else:
-            inside = _assigned(before, assignments)._replace(cwd=directory)
+            inside = _during(before, assignments)._replace(cwd=directory)
+            if command.name in _SHELLS:
+                inside = _child(inside, command.name)
             yield from simple_commands(script, inside, depth + 1, persists)
 
 
@@ -1272,7 +1367,7 @@ def evaluate(command, cwd):
     if _DYN in command:
         return None
     try:
-        shell = _Shell(cwd, os.environ.get("HOME"), os.environ.get("CDPATH"))
+        shell = _Shell.fresh(cwd, os.environ.get("HOME"), os.environ.get("CDPATH"))
         commands = list(simple_commands(command, shell))
     except (Unparseable, RecursionError) as error:
         _log("command not split, allowed: %s" % error)

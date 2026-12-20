@@ -160,7 +160,7 @@ def log_text():
 
 def commands_from_base(line):
     """The commands `line` runs when its shell starts in `/base`."""
-    return guard.simple_commands(line, guard._Shell("/base", os.environ.get("HOME"), None))
+    return guard.simple_commands(line, guard._Shell.fresh("/base", os.environ.get("HOME"), None))
 
 
 def cases(default, *rows):
@@ -831,8 +831,45 @@ FUNCTIONS = [
     ("f() { local HOME=/; local HOME=@pane@; }; f; cd", "@home@"),
     ("f() { declare -p HOME; cd; }; HOME=/tmp; f", "/tmp"),
     ("local HOME=/tmp; cd", "@home@"),
+    # A local hides the caller's value until its function returns or a callee unsets it.
+    ("f() { local HOME=@pane@; export HOME=/tmp; }; f; cd", "@home@"),
+    ("f() { local HOME=@pane@; unset HOME; HOME=/tmp; }; f; cd", "@home@"),
+    ("g() { unset HOME; HOME=/tmp; }; f() { local HOME=@pane@; g; }; f; cd", "/tmp"),
+    ("g() { unset HOME; cd; }; f() { local HOME=/tmp; g; }; HOME=@pane@/tools; f", "@pane@/tools"),
+    ("f() { local HOME; cd; }; HOME=/tmp f", "/tmp"),
+    ("f() { local HOME; cd; }; HOME=/tmp; f", "@pane@"),
+    ("f() { local CDPATH=@shelf@; local CDPATH+=/none; cd tools; }; f", "@pane@/tools"),
+    # An assignment before a command is a scope of its own.
+    ("f() { unset HOME; HOME=/tmp; }; HOME=@pane@ f; cd", "/tmp"),
+    ('HOME=@pane@ eval "unset HOME; HOME=/tmp"; cd', "/tmp"),
+    ('HOME=@pane@ eval "HOME=/tmp"; cd', "@home@"),
+    ("HOME=/tmp unset HOME; cd", "@home@"),
+    ("HOME=/tmp export HOME; cd", "/tmp"),
+    ("f() { local HOME=/; HOME=@pane@/tools export HOME; cd; }; f", "@pane@/tools"),
+    ("HOME=@pane@/tools declare -x HOME; cd", "@pane@/tools"),
+    ("HOME=/tmp declare HOME; cd", "@home@"),
+    ("HOME=/ export HOME+=/tmp; cd", "/tmp"),
+    ('HOME=@pane@/tools eval "declare -x HOME"; cd', "@pane@/tools"),
 ]
-MOVES = VARIABLES + FUNCTIONS
+
+# The same, for `declare -g`, which needs bash 4.2: it writes the shell's own
+# variable, whatever local or assignment hides it.
+GLOBAL_WRITES = [
+    ("f() { local HOME=@pane@; declare -g HOME=/tmp; }; f; cd", "/tmp"),
+    ("f() { local HOME=@pane@; typeset -g HOME=/tmp; }; f; cd", "/tmp"),
+    ("f() { local HOME=@pane@; local -g HOME=/tmp; }; f; cd", "/tmp"),
+    ("f() { local HOME=@pane@; declare -gx HOME=/tmp; }; f; cd", "/tmp"),
+    ("f() { local CDPATH=@pane@; declare -g CDPATH=@shelf@; }; f; cd tools", "@shelf@/tools"),
+    ("g() { declare -g HOME=/tmp; }; f() { local HOME=@pane@; g; }; f; cd", "/tmp"),
+    ("f() { declare -g HOME=/tmp; }; HOME=@pane@ f; cd", "/tmp"),
+    ('HOME=@pane@ eval "declare -g HOME=/tmp"; cd', "/tmp"),
+    ("f() { local HOME=/; declare -g HOME+=/tmp; }; HOME=; f; cd", "/tmp"),
+    ("g() { unset HOME; cd; }; f() { local HOME=@pane@; declare -g HOME=/tmp; g; }; f", "/tmp"),
+    ("f() { local HOME=/tmp; declare -g HOME=@pane@/tools; }; f; cd", "@pane@/tools"),
+    ("f() { local HOME=@pane@/tools; declare -g HOME=/tmp; cd; }; f", "@pane@/tools"),
+    ("f() { local HOME=/tmp; declare -g HOME; }; HOME=@pane@/tools; f; cd", "@pane@/tools"),
+]
+MOVES = VARIABLES + FUNCTIONS + GLOBAL_WRITES
 LEAVES += [row for row in MOVES if not row[1].startswith("@pane@")]
 
 DENY["leave-worktree"] = [(row[0], row[2] if len(row) > 2 else "pane") for row in LEAVES]
@@ -1357,7 +1394,12 @@ class LeaveWorktree(unittest.TestCase):
     def test_the_shell_itself_goes_where_the_tables_say(self):
         probe = 'eval "$1" >/dev/null; printf %s "$PWD"'
         for bash in BASHES:
+            has_global_writes = subprocess.run(
+                [bash, "--norc", "-c", "declare -g X=1"], stdin=subprocess.DEVNULL,
+                capture_output=True, timeout=60).returncode == 0
             for command, target in MOVES:
+                if not has_global_writes and (command, target) in GLOBAL_WRITES:
+                    continue
                 with self.subTest(bash=bash, command=command):
                     done = subprocess.run(
                         [bash, "--norc", "-c", probe, "probe", expand(command)],
@@ -1562,6 +1604,9 @@ class Splitting(unittest.TestCase):
                 ("pushd a && git status", "/base/a"),
                 ("f() { cd a; }; f && git status", "/base/a"),
                 ("f() { declare -g HOME=/h; }; f; cd; git status", "/h"),
+                ('HOME=/x bash -c "declare -g HOME=/h; cd; git status"', "/h"),
+                ("g() { unset HOME; cd; }; f() { local HOME=/; g; }; HOME=/h; HOME=/x f;"
+                 "git status", "/h"),
                 ("(cd a && true); git status", "/base"),
                 ("(cd a && git status)", "/base/a"),
                 ("echo $(cd a && true) && git status", "/base"),
