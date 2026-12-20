@@ -241,6 +241,7 @@ no findings is the verdict, its sentence, the acceptance count and
 The `fleet-review` marker is written only when `FLEET_DISPATCH_ID` is set
 (a dispatched fleet reviewer); an interactive human drops it. It lets the
 verdict wrapper recognise this dispatch's own review after a swept claim.
+
 **The bright line:** a Nit is truly optional. Anything phrased "must
 resolve before merge", "the comment and code must agree", "needs to be
 reconciled" is needs-fix — move it and drop the verdict. "Approve, but fix
