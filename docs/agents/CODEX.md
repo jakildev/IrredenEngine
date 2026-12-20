@@ -271,7 +271,7 @@ Every host must enable cross-provider review; a Claude-only host declares
 `FLEET_RUNTIMES="claude"` and waits when the required reviewer is Codex. A
 PR last amended by Codex goes to Claude and vice versa.
 
-The target-less `epic-steward` and `design-answerer` stay on Claude while the
+The target-less `epic-steward`, `design-answerer`, and `feedback-review` stay on Claude while the
 Claude usage gate is open and fall back to Codex when it closes.
 `FLEET_WORKER_RUNTIME=claude` pins them to Claude and makes them wait at a
 closed gate; `codex` moves them to Codex even while Claude is available.

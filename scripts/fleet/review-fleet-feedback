@@ -14,7 +14,10 @@ Subcommands:
   apply <file.json>  Mutate .fix-log.jsonl per the decisions in <file.json>.
                      Schema: see `apply --schema`.
   bump               Write current UTC timestamp to .last-reviewed.
-                     Run only after the digest is complete.
+                     Run only after the digest is complete; records every
+                     entry the digest could have read in the reviewed set.
+  weekly-snapshot     Snapshot unread entries into bounded whole-entry slices.
+  weekly-apply        Validate and commit one weekly pass in fail-closed order.
   file-tasks         File a GitHub issue (human:approved) per proposed-status
                      fix-log row so the existing fleet ingest pipeline picks
                      it up. Records the issue URL on the row. --dry-run
@@ -29,11 +32,13 @@ Source of truth: scripts/fleet/review-fleet-feedback in the engine repo.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -41,11 +46,15 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fleet_feedback_review as weekly  # noqa: E402
 import fleet_github  # noqa: E402
 
 FEEDBACK_DIR = Path.home() / ".fleet" / "feedback"
 MARKER = FEEDBACK_DIR / ".last-reviewed"
 FIX_LOG = FEEDBACK_DIR / ".fix-log.jsonl"
+REVIEWED = FEEDBACK_DIR / ".reviewed-entries"
+FILED_LEDGER = FEEDBACK_DIR / ".weekly-filed.jsonl"
+WEEKLY_LOCK = FEEDBACK_DIR / ".review.lock"
 
 DEFAULT_SINCE_HOURS = 24 * 7      # 7d cold-start window
 MAX_SINCE_HOURS = 24 * 90         # cap stale markers at 90d
@@ -366,6 +375,7 @@ FIX_LOG_FIELDS = (
     "proposal", "status", "applied_at", "applied_ref",
     "verified_closed_at", "last_recurrence_at", "recurrence_count", "notes",
     "tracking_issue",
+    "source_pass", "outcome", "incident_entries", "target_repo", "model",
 )
 
 
@@ -434,8 +444,8 @@ def cross_reference(
     """Bucket clusters against the fix-log.
 
     Returns (recurring, still_proposed, closed, fresh, singletons, mutations).
-    `mutations` are pending status flips (flip-to-recurring, flip-to-closed)
-    that the digest emits so `apply` can write them back atomically.
+    `mutations` contains only tracking-issue transitions. Regex clusters are
+    hints; recurrence and closure come from explicit cluster assignments.
     """
     recurring: list[dict] = []
     still_proposed: list[dict] = []
@@ -471,11 +481,6 @@ def cross_reference(
             new_after_apply = applied_dt and last_entry_dt > applied_dt
             if new_after_apply:
                 recurring.append({"row": latest, "cluster": c.to_dict(False)})
-                mutations.append({
-                    "op": "flip-to-recurring",
-                    "id": latest["id"],
-                    "last_recurrence_at": c.entries[-1].ts.replace(" ", "T"),
-                })
         elif latest["status"] == "proposed":
             proposed_dt = parse_dt(latest["proposed_at"])
             new_after_propose = proposed_dt and last_entry_dt > proposed_dt
@@ -508,11 +513,6 @@ def cross_reference(
         if last_rec and last_rec > applied_dt:
             continue  # there was a recurrence we already logged
         closed.append({"row": r, "quiet_days": (now - applied_dt).days})
-        mutations.append({
-            "op": "flip-to-closed",
-            "id": r["id"],
-            "verified_closed_at": now.strftime("%Y-%m-%dT%H:%M:%S"),
-        })
 
     return recurring, still_proposed, closed, fresh, singletons, mutations
 
@@ -667,6 +667,25 @@ def cmd_apply(args: argparse.Namespace) -> int:
     rows = load_fix_log()
     by_id = {r["id"]: r for r in rows}
 
+    assignments = {a["id"]: a for a in d.get("cluster_assignments") or []}
+    complete_read = bool(d.get("complete_read", False))
+    for row_id, assignment in assignments.items():
+        r = by_id.get(row_id)
+        if not r:
+            print(f"WARN: cluster assignment references missing id {row_id}", file=sys.stderr)
+            continue
+        entry_ids = assignment.get("entry_ids") or []
+        if entry_ids and r.get("status") in ("applied", "recurring"):
+            r["status"] = "recurring"
+            r["last_recurrence_at"] = assignment.get("last_seen") or now
+            r["recurrence_count"] = (r.get("recurrence_count") or 0) + 1
+        elif complete_read and not entry_ids and r.get("status") in ("applied", "recurring"):
+            quiet_from = parse_dt(r.get("last_recurrence_at")) or parse_dt(r.get("applied_at"))
+            now_dt = parse_dt(now)
+            if quiet_from and now_dt and (now_dt - quiet_from).days >= AUTO_CLOSE_DAYS:
+                r["status"] = "closed"
+                r["verified_closed_at"] = now
+
     # Pending mutations from the digest (flip-to-recurring, flip-to-closed,
     # flip-to-applied).
     for m in d.get("pending_mutations") or []:
@@ -736,8 +755,226 @@ def cmd_apply(args: argparse.Namespace) -> int:
 def cmd_bump(args: argparse.Namespace) -> int:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     MARKER.parent.mkdir(parents=True, exist_ok=True)
+    reviewed = weekly.load_reviewed(REVIEWED)
+    reviewed.update(entry.identity for entry in weekly.read_entries(FEEDBACK_DIR))
+    weekly.dump_reviewed(REVIEWED, reviewed)
     MARKER.write_text(ts + "\n")
     print(ts)
+    return 0
+
+
+def _weekly_now() -> datetime:
+    raw = os.environ.get("FLEET_FEEDBACK_REVIEW_NOW")
+    return parse_dt(raw) if raw else datetime.now(timezone.utc)
+
+
+def cmd_weekly_snapshot(args: argparse.Namespace) -> int:
+    now = _weekly_now()
+    marker_text = MARKER.read_text().strip() if MARKER.exists() else ""
+    marker = parse_dt(marker_text)
+    entries = weekly.read_entries(FEEDBACK_DIR)
+    reviewed = weekly.load_reviewed(REVIEWED)
+    unread, seed = weekly.unread_entries(entries, reviewed, marker, now)
+    days = int(os.environ.get("FLEET_FEEDBACK_REVIEW_DAYS", "7"))
+    minimum = int(os.environ.get("FLEET_FEEDBACK_REVIEW_MIN_ENTRIES", "20"))
+    is_due = weekly.due(marker, len(unread), now, days, minimum)
+    if not is_due:
+        print(json.dumps({"due": False, "unread": len(unread), "marker": marker_text or None}))
+        return 0
+    attempts_path = FEEDBACK_DIR / ".weekly-attempts.json"
+    attempts = json.loads(attempts_path.read_text()) if attempts_path.exists() else {}
+    attempt_key = marker_text or "cold-start"
+    count = int(attempts.get("count", 0)) if attempts.get("marker") == attempt_key else 0
+    if count >= 3:
+        print(json.dumps({"due": False, "suppressed": "attempt cap", "marker": attempt_key}))
+        return 0
+    attempts_path.write_text(json.dumps({"marker": attempt_key, "count": count + 1}) + "\n")
+    slices, remaining = weekly.slice_entries(
+        unread,
+        int(os.environ.get("FLEET_FEEDBACK_REVIEW_SLICE_BYTES", str(80 * 1024))),
+        int(os.environ.get("FLEET_FEEDBACK_REVIEW_MAX_SLICES", "6")),
+    )
+    selected = [entry for group in slices for entry in group]
+    pid = weekly.pass_id(marker_text, selected)
+    output_dir = Path(args.output_dir) if args.output_dir else FEEDBACK_DIR / ".weekly-review" / pid
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for index, group in enumerate(slices, 1):
+        (output_dir / f"slice-{index}.md").write_text("\n".join(entry.text for entry in group))
+    manifest = {
+        "due": True,
+        "pass_id": pid,
+        "snapshot_at": now.strftime("%Y-%m-%dT%H:%M:%S"),
+        "marker": marker_text or None,
+        "entries": [weekly.json_record(entry) for entry in selected],
+        "seed_reviewed": sorted(seed),
+        "slice_files": [str(output_dir / f"slice-{i}.md") for i in range(1, len(slices) + 1)],
+        "remaining": len(remaining),
+        "complete_read": not remaining,
+        "carried": [row for row in load_fix_log()
+                    if row.get("outcome") == "carried" and not row.get("tracking_issue")],
+    }
+    weekly.write_manifest(output_dir / "manifest.json", manifest)
+    print(json.dumps({**manifest, "entries": len(selected), "seed_reviewed": len(seed)}))
+    return 0
+
+
+def _public_text_ok(row: dict[str, Any]) -> tuple[bool, str]:
+    target = row.get("target_repo", "engine")
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as stream:
+        stream.write(row["title"] + "\n" + row["body"])
+        path = stream.name
+    try:
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("fleet_public_text.py")),
+             "--target-repo", target, "--text-file", path],
+            capture_output=True, text=True, check=False,
+        )
+        return result.returncode == 0, (result.stderr or result.stdout).strip()
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+
+def _cross_repo_quote_ok(row: dict[str, Any], manifest: dict[str, Any]) -> bool:
+    other = ("jakildev/irreden" if row.get("target_repo") == "engine"
+             else "jakildev/IrredenEngine")
+    incidents = set(row.get("incident_entries") or [])
+    body = row.get("body", "")
+    for entry in manifest.get("entries", []):
+        if entry.get("id") not in incidents or other not in entry.get("text", ""):
+            continue
+        if other in body:
+            return False
+        for line in entry.get("text", "").splitlines()[1:]:
+            if len(line.strip()) >= 20 and line.strip() in body:
+                return False
+    return True
+
+
+def _file_weekly_issue(row: dict[str, Any], row_id: str) -> str:
+    repo = "jakildev/IrredenEngine" if row["target_repo"] == "engine" else "jakildev/irreden"
+    body = row["body"] + f"\n\nFeedback review row: `{row_id}`\n"
+    found = fleet_github.run(
+        ["issue", "list", "--repo", repo, "--state", "all", "--search", row_id,
+         "--json", "url", "--limit", "1", "--jq", ".[0].url // empty"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    if found:
+        return found
+    labels = ["fleet:agent-approved"]
+    if row.get("bounded_one_session"):
+        labels.append("fleet:no-plan")
+    command = ["issue", "create", "--repo", repo, "--title", row["title"],
+               "--body", body]
+    for label in labels:
+        command.extend(["--label", label])
+    result = fleet_github.run(command, capture_output=True, text=True, check=True)
+    return result.stdout.strip().splitlines()[-1]
+
+
+def cmd_weekly_apply(args: argparse.Namespace) -> int:
+    manifest = json.loads(Path(args.manifest).read_text())
+    decisions = json.loads(Path(args.decisions).read_text())
+    rows = decisions.get("clusters", [])
+    maximum = int(os.environ.get("FLEET_FEEDBACK_REVIEW_MAX_ISSUES", "5"))
+    file_count = 0
+    output = []
+    for index, row in enumerate(rows, 1):
+        error = weekly.validate_decision(row)
+        if row.get("outcome") == "file" and not error:
+            public, reason = _public_text_ok(row)
+            if not _cross_repo_quote_ok(row, manifest):
+                error = "cross-repository feedback may be cited only by role and date"
+            elif not public:
+                error = "public-text check failed: " + reason
+            elif file_count >= maximum:
+                error = "per-pass filing cap reached"
+            else:
+                file_count += 1
+        effective = "carried" if error == "per-pass filing cap reached" else (
+            "propose" if error else row.get("outcome")
+        )
+        output.append({"row": index, "requested": row.get("outcome"),
+                       "effective": effective,
+                       "reason": error})
+    if args.dry_run:
+        print(json.dumps({"dry_run": True, "decisions": output}, indent=2))
+        return 0
+
+    FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
+    with WEEKLY_LOCK.open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current_marker = MARKER.read_text().strip() if MARKER.exists() else None
+        if current_marker != manifest.get("marker"):
+            print("error: marker moved since snapshot", file=sys.stderr)
+            return 2
+        fix_rows = load_fix_log()
+        ledger = FILED_LEDGER.open("a", encoding="utf-8")
+        try:
+            for index, (row, verdict) in enumerate(zip(rows, output), 1):
+                effective = verdict["effective"]
+                signature = row.get("name") or f"weekly-{manifest['pass_id']}-{index}"
+                carried = next((candidate for candidate in fix_rows
+                                if candidate.get("id") == row.get("carry_id")), None)
+                if carried:
+                    carried.update({"outcome": effective, "notes": verdict.get("reason"),
+                                    "source_pass": manifest["pass_id"]})
+                    continue
+                existing = next((candidate for candidate in fix_rows
+                                 if candidate.get("source_pass") == manifest["pass_id"]
+                                 and candidate.get("signature") == signature), None)
+                if existing:
+                    continue
+                fix_id = next_fix_id(fix_rows)
+                fix_row = {field: None for field in FIX_LOG_FIELDS}
+                fix_row.update({
+                    "id": fix_id,
+                    "signature": signature,
+                    "proposed_at": manifest["snapshot_at"],
+                    "proposal": row.get("proposal") or row.get("title") or row.get("summary"),
+                    "status": "applied" if effective in {"gone"} else "proposed",
+                    "source_pass": manifest["pass_id"],
+                    "outcome": effective,
+                    "incident_entries": row.get("incident_entries"),
+                    "target_repo": row.get("target_repo"),
+                    "model": row.get("model"),
+                    "notes": verdict.get("reason"),
+                })
+                if effective == "covered":
+                    fix_row["tracking_issue"] = row.get("issue")
+                    if row.get("issue_state") == "closed":
+                        fix_row["status"] = "applied"
+                fix_rows.append(fix_row)
+            write_fix_log(fix_rows)
+            if os.environ.get("FLEET_FEEDBACK_REVIEW_STOP_AFTER") == "fix-log":
+                os._exit(91)
+            for index, (row, verdict) in enumerate(zip(rows, output), 1):
+                if verdict["effective"] != "file":
+                    continue
+                row_id = f"feedback-{manifest['pass_id']}-{index}"
+                url = _file_weekly_issue(row, row_id)
+                if os.environ.get("FLEET_FEEDBACK_REVIEW_STOP_AFTER") == "issue-create":
+                    os._exit(92)
+                ledger.write(json.dumps({"pass_id": manifest["pass_id"], "row": row_id,
+                                         "url": url}) + "\n")
+                ledger.flush()
+                os.fsync(ledger.fileno())
+                signature = row.get("name") or f"weekly-{manifest['pass_id']}-{index}"
+                for fix_row in fix_rows:
+                    if (fix_row.get("id") == row.get("carry_id")
+                            or (fix_row.get("source_pass") == manifest["pass_id"]
+                                and fix_row["signature"] == signature)):
+                        fix_row["tracking_issue"] = url
+                        break
+                write_fix_log(fix_rows)
+        finally:
+            ledger.close()
+        reviewed = weekly.load_reviewed(REVIEWED)
+        reviewed.update(manifest.get("seed_reviewed", []))
+        reviewed.update(entry["id"] for entry in manifest["entries"])
+        weekly.dump_reviewed(REVIEWED, reviewed)
+        MARKER.write_text(manifest["snapshot_at"] + "\n")
+    print(json.dumps({"pass_id": manifest["pass_id"], "decisions": output,
+                      "remaining": manifest.get("remaining", 0)}, indent=2))
     return 0
 
 
@@ -881,6 +1118,10 @@ def cluster_examples_for(sig: str) -> list[dict] | None:
 
 
 def cmd_file_tasks(args: argparse.Namespace) -> int:
+    if os.environ.get("FLEET_DISPATCH_ID"):
+        print("error: file-tasks is cue-only and refuses a dispatched iteration",
+              file=sys.stderr)
+        return 2
     rows = load_fix_log()
     if not rows:
         print("no fix-log rows to file", file=sys.stderr)
@@ -948,6 +1189,13 @@ def cmd_file_tasks(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_cue_locked(command, args: argparse.Namespace) -> int:
+    FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
+    with WEEKLY_LOCK.open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return command(args)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="review-fleet-feedback",
@@ -968,6 +1216,16 @@ def main() -> int:
     sub.add_parser("bump",
                    help="Write current UTC timestamp to .last-reviewed.")
 
+    snapshot = sub.add_parser("weekly-snapshot",
+                              help="Write bounded unread-entry slices and a manifest.")
+    snapshot.add_argument("--output-dir")
+
+    weekly_apply = sub.add_parser("weekly-apply",
+                                  help="Validate and commit a weekly pass decision file.")
+    weekly_apply.add_argument("--manifest", required=True)
+    weekly_apply.add_argument("--decisions", required=True)
+    weekly_apply.add_argument("--dry-run", action="store_true")
+
     ft = sub.add_parser("file-tasks",
                         help="File a GitHub issue (label human:approved) per "
                              "proposed-status fix-log row so the fleet queue "
@@ -984,11 +1242,15 @@ def main() -> int:
     if args.cmd == "digest":
         return cmd_digest(args)
     if args.cmd == "apply":
-        return cmd_apply(args)
+        return run_cue_locked(cmd_apply, args)
     if args.cmd == "bump":
-        return cmd_bump(args)
+        return run_cue_locked(cmd_bump, args)
+    if args.cmd == "weekly-snapshot":
+        return cmd_weekly_snapshot(args)
+    if args.cmd == "weekly-apply":
+        return cmd_weekly_apply(args)
     if args.cmd == "file-tasks":
-        return cmd_file_tasks(args)
+        return run_cue_locked(cmd_file_tasks, args)
     return 2
 
 

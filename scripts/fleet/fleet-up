@@ -341,6 +341,14 @@ export FLEET_CONCURRENCY_WORKER
 export FLEET_CONCURRENCY_OPUS_WORKER FLEET_CONCURRENCY_SONNET_AUTHOR  # deprecated
 export FLEET_CONCURRENCY_SONNET_REVIEWER FLEET_CONCURRENCY_OPUS_REVIEWER
 export FLEET_CONCURRENCY_MERGER
+for _feedback_knob in FLEET_FEEDBACK_REVIEW FLEET_FEEDBACK_REVIEW_DAYS \
+    FLEET_FEEDBACK_REVIEW_MIN_ENTRIES FLEET_FEEDBACK_REVIEW_MAX_ISSUES \
+    FLEET_FEEDBACK_REVIEW_MAX_SLICES FLEET_FEEDBACK_REVIEW_SLICE_BYTES \
+    FLEET_CONCURRENCY_FEEDBACK_REVIEW FLEET_MODEL_FEEDBACK_REVIEW \
+    FLEET_EFFORT_FEEDBACK_REVIEW; do
+    [[ -v "$_feedback_knob" ]] && export "$_feedback_knob"
+done
+unset _feedback_knob
 # Per-run launch knobs ir-run reads in every pane (fleet-up.conf.sample
 # documents both). Sourced from the conf above; exported here so a pane's
 # `fleet-run` sees them without the operator also wiring them into shell
@@ -1930,6 +1938,9 @@ def epic_steward_actionable(p):
 def design_answerer_actionable(p):
     return bool(p.get("triggers"))
 
+def feedback_review_actionable(p):
+    return bool(p.get("triggers"))
+
 # Host profile: the dispatcher serves only FLEET_DISPATCH_ROLES when it is
 # set, so a bootstrap trigger for any other role would sit unread forever.
 served = os.environ.get("FLEET_DISPATCH_ROLES", "").replace(",", " ").split()
@@ -1942,6 +1953,7 @@ for role, predicate in [
     ("smoke-worker", smoke_worker_actionable),
     ("epic-steward", epic_steward_actionable),
     ("design-answerer", design_answerer_actionable),
+    ("feedback-review", feedback_review_actionable),
 ]:
     if served and role not in served:
         continue
@@ -1978,7 +1990,7 @@ seed_sidecar_resume_triggers() {
         [[ -f "$sc" ]] || continue
         sc_role=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("role",""))' "$sc" 2>/dev/null | tr -d '\r' || true)
         case "$sc_role" in
-            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer)
+            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer|feedback-review)
                 mkdir -p "$trig_dir"
                 touch "$trig_dir/$sc_role"
                 echo "fleet-up: bootstrap-triggered $sc_role (session sidecar $(basename "$sc") pending resume)"

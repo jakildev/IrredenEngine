@@ -523,6 +523,23 @@
 # FLEET_EFFORT_DESIGN_ANSWERER=xhigh
 # FLEET_MODEL_DESIGN_ANSWERER=       # defaults to the fable class model
 
+# --- Weekly fleet-feedback review -----------------------------------------
+#
+# Host-local feedback is reviewed only on hosts that opt in. The scout fires
+# one opus-class batch pass after the marker is this old and enough entries
+# are unread. Whole entries are read in bounded slices; the filing command
+# creates at most MAX_ISSUES agent-approved defect issues in one pass.
+
+# FLEET_FEEDBACK_REVIEW=0
+# FLEET_FEEDBACK_REVIEW_DAYS=7
+# FLEET_FEEDBACK_REVIEW_MIN_ENTRIES=20
+# FLEET_FEEDBACK_REVIEW_MAX_ISSUES=5
+# FLEET_FEEDBACK_REVIEW_MAX_SLICES=6
+# FLEET_FEEDBACK_REVIEW_SLICE_BYTES=81920
+# FLEET_CONCURRENCY_FEEDBACK_REVIEW=1
+# FLEET_EFFORT_FEEDBACK_REVIEW=xhigh
+# FLEET_MODEL_FEEDBACK_REVIEW=       # defaults to the opus class model
+
 # --- Campaigns (persistent per-objective fable panes) -----------------------
 #
 # FLEET_CAMPAIGNS lists objective slugs (space- or comma-separated). For each,

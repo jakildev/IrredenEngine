@@ -240,11 +240,13 @@ skipped with no line. Neither `list` nor `apply` closes anything.
 
 Two sibling human-gated backlogs — the `fleet:coding-improvement` pile and
 the `~/.fleet/feedback/` channel — have cue-only drain skills
-(`triage-coding-improvements`, `review-fleet-feedback`); `fleet-decisions`
+(`triage-coding-improvements`, `review-fleet-feedback`); the opt-in
+[`feedback-review`](feedback-review-protocol.md) batch pass separately handles
+weekly verified defects and owner proposals. `fleet-decisions`
 flips their cues to OVERDUE past the thresholds (12 open tickets; a
 `.last-reviewed` marker 14+ days old or absent). After step 5, check
 `fleet-decisions` and run each drain whose cue shows, issues first. The
-sweep cue carries the drain cues; the dispatched mode never runs them.
+sweep cue carries the drain cues; dispatched triage never runs them.
 
 ## Graduation
 

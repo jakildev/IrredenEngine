@@ -50,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fleet_alerts
 import fleet_checks_aggregate
 import fleet_checks_red
+import fleet_feedback_review
 import fleet_gh_fallback
 import fleet_github
 import fleet_master_ci
@@ -4636,6 +4637,44 @@ def project_design_answerer(state):
     return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
 
 
+def project_feedback_review(_state):
+    """Project one host-local weekly pass without adding feedback to state.json."""
+    if os.environ.get("FLEET_FEEDBACK_REVIEW", "0") != "1":
+        return []
+    feedback_dir = Path(os.environ.get(
+        "FLEET_FEEDBACK_DIR", str(Path.home() / ".fleet" / "feedback")
+    ))
+    marker_path = feedback_dir / ".last-reviewed"
+    marker_text = marker_path.read_text().strip() if marker_path.exists() else ""
+    attempt_key = marker_text or "cold-start"
+    attempts_path = feedback_dir / ".weekly-attempts.json"
+    attempts = {}
+    if attempts_path.exists():
+        try:
+            attempts = json.loads(attempts_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            attempts = {}
+    alert_dir = Path(os.environ.get("FLEET_ALERTS_DIR", str(feedback_dir.parent / "alerts")))
+    alert = alert_dir / "feedback-review-attempt-cap"
+    if attempts.get("marker") == attempt_key and int(attempts.get("count", 0)) >= 3:
+        alert_dir.mkdir(parents=True, exist_ok=True)
+        alert.write_text(f"marker={attempt_key} attempts={attempts.get('count')}\n")
+        return []
+    alert.unlink(missing_ok=True)
+    marker = fleet_feedback_review.parse_time(marker_text) if marker_text else None
+    now_text = os.environ.get("FLEET_FEEDBACK_REVIEW_NOW")
+    now = fleet_feedback_review.parse_time(now_text) if now_text else datetime.now(timezone.utc)
+    entries = fleet_feedback_review.read_entries(feedback_dir)
+    reviewed = fleet_feedback_review.load_reviewed(feedback_dir / ".reviewed-entries")
+    unread, _seed = fleet_feedback_review.unread_entries(entries, reviewed, marker, now)
+    if not fleet_feedback_review.due(
+            marker, len(unread), now,
+            int(os.environ.get("FLEET_FEEDBACK_REVIEW_DAYS", "7")),
+            int(os.environ.get("FLEET_FEEDBACK_REVIEW_MIN_ENTRIES", "20"))):
+        return []
+    return [{"kind": "weekly", "marker": marker_text or "cold-start"}]
+
+
 PROJECTORS = {
     "worker": project_worker,
     "sonnet-reviewer": project_sonnet_reviewer,
@@ -4646,6 +4685,7 @@ PROJECTORS = {
     "smoke-worker": project_smoke_worker,
     "epic-steward": project_epic_steward,
     "design-answerer": project_design_answerer,
+    "feedback-review": project_feedback_review,
 }
 
 # Roles whose wake suppression is evaluated PER SUB-LANE instead of over the
@@ -5039,6 +5079,10 @@ def slice_design_answerer(state):
     return out
 
 
+def slice_feedback_review(state):
+    return {"triggers": project_feedback_review(state)}
+
+
 SLICERS = {
     "worker": slice_worker,
     "sonnet-reviewer": slice_sonnet_reviewer,
@@ -5049,6 +5093,7 @@ SLICERS = {
     "merger": slice_merger,
     "epic-steward": slice_epic_steward,
     "design-answerer": slice_design_answerer,
+    "feedback-review": slice_feedback_review,
 }
 
 

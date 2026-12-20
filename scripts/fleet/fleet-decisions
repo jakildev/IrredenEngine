@@ -217,6 +217,7 @@ PYTHONIOENCODING=utf-8 python3 - "$manifest" "$workdir" "$feedback_f" "$marker_a
 import base64
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -767,7 +768,24 @@ for raw in am_bytes[am_start:am_end].split(b"\n"):
     if repo in in_scope and entry.get("event") in ("merge", "rollback", "merge-failed"):
         automerges.append((repo, entry))
 
-total = len(merge_queue) + len(decisions) + len(closeouts) + len(master_red)
+feedback_root = Path(os.environ.get("FLEET_HOME", str(Path.home() / ".fleet"))) / "feedback"
+weekly_rows = []
+fix_log = feedback_root / ".fix-log.jsonl"
+if fix_log.exists():
+    for line in fix_log.read_text(errors="replace").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if row.get("source_pass"):
+            weekly_rows.append(row)
+owner_proposals = [row for row in weekly_rows
+                   if row.get("outcome") == "propose" and not row.get("tracking_issue")]
+filed_feedback = {row.get("tracking_issue"): row for row in weekly_rows
+                  if row.get("outcome") == "file" and row.get("tracking_issue")}
+
+total = (len(merge_queue) + len(decisions) + len(closeouts) + len(master_red)
+         + len(owner_proposals))
 scope = "+".join(repo for repo, _, _, _ in repos)
 ready = [row for row in merge_queue if not row[3]]
 held = [row for row in merge_queue if row[3]]
@@ -917,6 +935,13 @@ if cues:
     print("\n## Cues")
     for cue in cues:
         print(f"  {cue}")
+
+if owner_proposals or filed_feedback:
+    print("\n## Weekly feedback review")
+    for row in owner_proposals:
+        print(f"  proposal {row.get('id')}: {row.get('proposal') or row.get('signature')}")
+    for url, row in sorted(filed_feedback.items()):
+        print(f"  filed {row.get('id')}: {url}")
 
 print("\n## Status")
 for repo, open_prs, queued, needs_plan in status:
