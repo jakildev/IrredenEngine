@@ -18,6 +18,7 @@ DEFAULT_PR_TYPES = {"opened", "synchronize", "reopened"}
 WORKFLOW_DIR = ".github/workflows"
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
+SUITE_TOKEN_RE = re.compile(r"[A-Za-z0-9][\w.-]*(?:@[\w?.-]*)?")
 MASTER_WALK_LIMIT = 20
 # The provenance check fleet_restack_carry.py writes on a patch-equal restacked
 # head. Its external id is CARRY_PREFIX + the old head's full sha.
@@ -176,7 +177,9 @@ class GateReader:
         self.gates = None
         self.head_runs = {}
         self.master = {}
+        self.master_listings = {}
         self.suites = {}
+        self.malformed_suites = set()
         self.started = {}
         self.not_started = {}
 
@@ -211,18 +214,28 @@ class GateReader:
             raise Unreadable(f"repos/{self.slug} not found")
         self.branch = info["default_branch"]
 
-    def master_run(self, path):
-        if path not in self.master:
+    def completed_master_runs(self, path):
+        if path not in self.master_listings:
             name = path.rsplit("/", 1)[-1]
             runs = gh_api(
                 f"repos/{self.slug}/actions/workflows/{name}/runs"
                 f"?branch={self.branch}&status=completed"
                 f"&per_page={MASTER_WALK_LIMIT}"
             )
+            self.master_listings[path] = (
+                (runs or {}).get("workflow_runs") or []
+            )[:MASTER_WALK_LIMIT]
+        return self.master_listings[path]
+
+    def master_run(self, path, skip_cancelled=False):
+        """Master's newest completed run that did its work, or None. A
+        cancelled run is returned as it is unless `skip_cancelled`."""
+        key = (path, skip_cancelled)
+        if key not in self.master:
             graded = None
-            for run in ((runs or {}).get("workflow_runs") or [])[
-                :MASTER_WALK_LIMIT
-            ]:
+            for run in self.completed_master_runs(path):
+                if skip_cancelled and run.get("conclusion") == "cancelled":
+                    continue
                 if run.get("conclusion") != "success":
                     graded = run
                     break
@@ -232,8 +245,8 @@ class GateReader:
                 if not any(job.get("conclusion") == "skipped" for job in jobs):
                     graded = run
                     break
-            self.master[path] = graded
-        return self.master[path]
+            self.master[key] = graded
+        return self.master[key]
 
     def master_conclusion(self, path):
         run = self.master_run(path)
@@ -289,7 +302,10 @@ class GateReader:
                 if annotation.get("title") != SUITES_ANNOTATION_TITLE:
                     continue
                 found = found or set()
-                for token in (annotation.get("message") or "").split():
+                tokens = (annotation.get("message") or "").split()
+                if not tokens or not all(map(SUITE_TOKEN_RE.fullmatch, tokens)):
+                    self.malformed_suites.add(run_id)
+                for token in tokens:
                     suite, _, identity = token.partition("@")
                     found.add((suite, identity or UNITEMIZED))
         self.suites[run_id] = found
@@ -305,6 +321,21 @@ class GateReader:
             for suite, identity in head
             if identity == UNITEMIZED or (suite, identity) not in master
         }
+
+    def suite_split(self, head_run, master_run):
+        """`(shared, head_only)`: the head run's failed suites as sorted
+        `<suite>@<identity>` tokens, split by whether master's run fails a suite
+        of the same name. None when either run lacks a well-formed list, which
+        is never evidence that no suite failed."""
+        head = self.failed_suites(head_run["id"])
+        master = self.failed_suites(master_run["id"])
+        if not head or not master or self.malformed_suites & {head_run["id"], master_run["id"]}:
+            return None
+        master_names = {suite for suite, _ in master}
+        shared, head_only = [], []
+        for suite, identity in sorted(head):
+            (shared if suite in master_names else head_only).append(f"{suite}@{identity}")
+        return shared, head_only
 
     def all_runs(self, sha):
         if sha not in self.head_runs:

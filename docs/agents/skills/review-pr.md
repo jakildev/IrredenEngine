@@ -148,15 +148,21 @@ apply that too — the repo checklist is the baseline, the subdirectory's
 rules are the delta.
 
 Read the checks before the verdict. A `FAILURE` in `statusCheckRollup` is
-the PR's own when the same workflow is green on the base branch, or red
-there for a different reason (a different offender, suite, or failing
-assertion within a suite — the run log names it); an own red is needs-fix (REVIEWER-PROTOCOL.md § Nits vs
-needs-fix: "a CI validator the PR turns red"). A red the base already
-carries for the same reason is inherited: name it in the review as
-inherited and do not hold it against the PR. A check with no completed run
-on the head is unread, not green — say so. A verdict written from the
-diff alone, with a red rollup unmentioned, is the gap that let regressions
-merge under approval.
+the PR's own when the same workflow is green on the base branch. When both
+are red, compare the failed suites, never the workflow names: each run's
+`fleet-tests failed suites` annotation lists them
+(`gh api repos/<slug>/check-runs/<job-id>/annotations`).
+
+- A suite only the head fails is the PR's own: needs-fix, naming the suite
+  (REVIEWER-PROTOCOL.md § Nits vs needs-fix: "a CI validator the PR turns red").
+- A suite both fail is inherited, unless the run log shows this PR adding a
+  new failing assertion to it: name it and do not hold it against the PR.
+- A run with no annotation is unread, not inherited: read both run logs, or
+  say in the verdict that the red is unread.
+
+A check with no completed run on the head is unread, not green — say so. A
+verdict written from the diff alone, with a red rollup unmentioned, is the
+gap that let regressions merge under approval.
 
 ### 4b. Grade acceptance against the originating issue
 

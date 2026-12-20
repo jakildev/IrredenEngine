@@ -168,10 +168,19 @@ def _evidence(workflow: str, run: dict, details: dict, conclusion: str) -> str:
         f"Failed jobs: {', '.join(f'`{name}`' for name in jobs) if jobs else '(none reported)'}",
     ]
     if suites:
-        lines.append(f"Failed Fleet Tests suites: {', '.join(f'`{suite}`' for suite in suites)}")
+        lines.append(f"Failed suites: {', '.join(f'`{suite}`' for suite in suites)}")
     else:
-        lines.append("Failed Fleet Tests suites: no suite annotation was reported.")
+        lines.append("Failed suites: no suite annotation was reported.")
     return "\n".join(lines) + "\n"
+
+
+def suite_split_lines(shared: list[str], head_only: list[str]) -> list[str]:
+    """Nested list items naming a head run's failed suites by whether master
+    fails them too."""
+    def row(title: str, suites: list[str]) -> str:
+        return f"  - {title}: {', '.join(f'`{suite}`' for suite in suites) or 'none'}"
+
+    return [row("Also red on master", shared), row("Red only on this head", head_only)]
 
 
 def _tracker_body(workflow: str, run: dict, details: dict) -> str:

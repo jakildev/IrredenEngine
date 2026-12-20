@@ -28,6 +28,11 @@
 # Output: `PASS  <suite> (<N> tests)`, with `, <K> skipped` when any skipped. A
 # suite that exits 0 but reports no `Ran N tests` line, or N = 0, is a FAIL.
 #
+# A failing run also prints a GitHub Actions annotation listing the failed
+# suites, in the form scripts/fleet/fleet_gate_reader.py reads: the fleet
+# compares it with master's to tell a pull request's own red from an inherited
+# one. Never redirect this runner's stdout away from the job log.
+#
 # Exit status:
 #   0  every suite passed
 #   1  at least one suite failed (including one that ran no tests), or no suite
@@ -92,5 +97,8 @@ echo
 echo "$PROG: ${#suites[@]} suite(s) — $passed passed, ${#failed_names[@]} failed"
 if [[ ${#failed_names[@]} -gt 0 ]]; then
     echo "$PROG: failed: ${failed_names[*]}" >&2
+    # `@?`: no failure identity is computed here, so fleet-decisions never
+    # reads two runs of one suite as the same failure.
+    echo "::error title=fleet-tests failed suites::${failed_names[*]/%/@?}"
     exit 1
 fi

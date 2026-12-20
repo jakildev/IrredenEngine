@@ -52,11 +52,21 @@ out=$(reconcile --apply)
 assert_contains "$out" "$R12_REMOVE: head 222222222 was never handed off" "a new red head is not read as an interrupted handoff"
 assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
 
-echo "=== 2a. not its own: the workflow has a master-CI alert ==="
+echo "=== 2a. not its own: master fails every suite the head fails ==="
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
 printf 'master CI red: engine-tests.yml\n' > "$FLEET_ALERTS_DIR/scout-master-ci-engine-tests.yml"
+master_run engine-tests.yml failure "2026-11-10T13:00:00Z"
+assert_quiet "red on master with no suite list on either side"
+assert_contains "$LAST_OUT" "the suites behind linux-build could not be read" "the pass says why"
+failed_suites 701 "test_a.sh@1 test_b.sh@1"
+assert_quiet "a suite list on the head alone"
+failed_suites "$MASTER_RUN" "test_a.sh@2"
+out=$(reconcile)
+assert_contains "$out" "$R12_AUTHOR: head 111111111 failed linux-build; not red on master: test_b.sh" "a suite only the head fails is the PR's own"
+failed_suites 701 "test_a.sh@1"
 assert_quiet "inherited master red"
+assert_contains "$LAST_OUT" "red on master too" "the pass says why"
 rm -f "$STUB_DATA"/live-5101.*; live "fleet:approved" "$H1" "$RED_BUILD,$RED_PERF"
 : > "$CALLS"; out=$(reconcile --apply)
 assert_contains "$out" "$R12_AUTHOR: head 111111111 failed perf-gate" "control: a failure master does not share is still routed"
@@ -66,6 +76,7 @@ echo "=== 2b. not its own: master's newest run failed before the alert exists ==
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
 master_run engine-tests.yml failure "2026-11-10T13:00:00Z"
+failed_suites 701 "test_a.sh@1"; failed_suites "$MASTER_RUN" "test_a.sh@1"
 assert_quiet "red on master's newest run"
 assert_contains "$LAST_OUT" "red on master" "the pass says why"
 
@@ -103,8 +114,10 @@ assert_quiet "a replaced run"
 
 echo "=== 2f. the all-checks aggregate beside an inherited master red ==="
 arm "fleet:approved" red "$H1"
-live "fleet:approved" "$H1" "$GREEN_SET,fleet-tests:Fleet Tests:COMPLETED:FAILURE:$T_FAIL,$AGGREGATE_RED"
+live "fleet:approved" "$H1" "$GREEN_SET,fleet-tests:Fleet Tests:COMPLETED:FAILURE:$T_FAIL:703,$AGGREGATE_RED"
 printf 'master CI red: fleet-tests.yml\n' > "$FLEET_ALERTS_DIR/scout-master-ci-fleet-tests.yml"
+master_run fleet-tests.yml failure "2026-11-10T13:00:00Z"
+failed_suites 703 "test_a.sh@1"; failed_suites "$MASTER_RUN" "test_a.sh@1"
 assert_quiet "a failed all-checks over an inherited red"
 
 echo "=== 2g. a routed head whose failure goes red on master loses the label ==="
@@ -112,6 +125,9 @@ arm "fleet:needs-fix,fleet:checks-red" red "$H1"
 live "fleet:needs-fix,fleet:checks-red" "$H1" "$RED_BUILD"
 seed_routed author "$H1"
 printf 'master CI red: engine-tests.yml\n' > "$FLEET_ALERTS_DIR/scout-master-ci-engine-tests.yml"
+master_run engine-tests.yml failure "2026-11-10T13:00:00Z"
+assert_quiet "a labeled head whose suites cannot be compared"
+failed_suites 701 "test_a.sh@1"; failed_suites "$MASTER_RUN" "test_a.sh@1"
 out=$(reconcile --apply)
 assert_contains "$out" "$R12_REMOVE: head 111111111 has no failed check of its own" "a failure master now shares is reported for removal"
 assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
@@ -175,13 +191,18 @@ echo "=== 4. an unapproved PR whose failures are all inherited names the tracker
 arm "" red "$H1"
 live "" "$H1" "$RED_BUILD"
 master_alert engine-tests.yml
+master_run engine-tests.yml failure "2026-11-10T13:00:00Z"
+assert_quiet "an unapproved head whose suites cannot be compared"
+failed_suites 701 "test_a.sh@1"; failed_suites "$MASTER_RUN" "test_a.sh@2 test_c.sh@1"
 out=$(reconcile --apply)
-assert_contains "$out" "report inherited failure: all failed workflows are red on master; tracker #900" "the inherited report names its tracker"
+assert_contains "$out" "report inherited failure: every failed suite is red on master too; tracker #900" "the inherited report names its tracker"
 assert_contains "$out" "R12 reported inherited master failure on $SLUG PR#5101" "the apply arm posts the report"
 assert_eq "$(commented)/$(edits)" "1/0" "one inherited report is posted and no label moves"
 body=$(comment_body 0)
 assert_contains "$body" "tracked by #900" "the comment names the tracking issue"
-assert_contains "$body" "head=$H1 issues=900" "the comment carries the head-and-tracker dedup marker"
+assert_contains "$body" "Also red on master: \`test_a.sh@1\`" "it lists the suite master fails too"
+assert_contains "$body" "Red only on this head: none" "and that no other suite failed"
+assert_contains "$body" "head=$H1 issues=900 suites=" "the comment carries the head-and-tracker dedup marker"
 assert_quiet "the same head and tracker set"
 python3 - "$STUB_DATA/comments.json" <<'PY' || bad "fixture: no inherited report to forge"
 import json, sys
@@ -194,6 +215,8 @@ assert_eq "$(commented)/$(edits)" "1/0" "a forged report does not replace the fl
 arm "" red "$H1"
 live "" "$H1" "$RED_BUILD,$RED_PERF"
 master_alert engine-tests.yml
+master_run engine-tests.yml failure "2026-11-10T13:00:00Z"
+failed_suites 701 "test_a.sh@1"; failed_suites "$MASTER_RUN" "test_a.sh@1"
 assert_quiet "an unapproved own failure beside an inherited one"
 
 echo "=== 5. live confirmation ==="

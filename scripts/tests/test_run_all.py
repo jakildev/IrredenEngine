@@ -68,6 +68,7 @@ class RunAllRunnerTest(unittest.TestCase):
             r = _run_runner(Path(d))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("2 suite(s) — 2 passed, 0 failed", r.stdout)
+            self.assertNotIn("::error", r.stdout)
 
     def test_failing_suite_exits_nonzero_and_is_named(self):
         with tempfile.TemporaryDirectory() as d:
@@ -77,6 +78,8 @@ class RunAllRunnerTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("FAIL  test_bad.py (exit 3)", r.stdout)
             self.assertIn("test_bad.py", r.stderr)
+            self.assertIn("\n::error title=fleet-tests failed suites::test_bad.py@?\n",
+                          r.stdout)
             # The passing sibling must still be reported as passing — a runner
             # that aborts on first failure hides the rest of the tally.
             self.assertIn("PASS  test_good.py", r.stdout)

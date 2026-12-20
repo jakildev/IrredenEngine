@@ -5234,6 +5234,7 @@ if (isinstance(snapshot, dict) and snapshot.get("repos")
             live = checks_red.live_read(repo, n)
             if live is None:
                 continue
+            checks_red.attach_suite_readings(gates, live)
             op, why, sig, evidence = checks_red.decide(
                 record, live, lambda: checks_red.read_events(repo, n),
                 lambda: checks_red.read_comments(repo, n),
