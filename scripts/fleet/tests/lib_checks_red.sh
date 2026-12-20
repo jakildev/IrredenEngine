@@ -119,6 +119,23 @@ def api(path):
         fail("gh: Bad Gateway (HTTP 502)")
     if path == SLUG:
         return {"default_branch": "master"}
+    if path == SLUG + "/contents/scripts/ratchet_registry.py?ref=master":
+        return {"sha": "1" * 40}
+    if path == SLUG + "/contents/scripts/check_ratchet_baseline_edits.py?ref=master":
+        return {"sha": "2" * 40}
+    match = re.match(SLUG + r"/commits/(\w+)/status$", path)
+    if match:
+        reads = load("live-5101.json", [])
+        row = next((read for read in reversed(reads)
+                    if read.get("headRefOid") == match.group(1)), {})
+        base = "9" * 40 if row.get("baseRefName", "master") != "master" else "master"
+        labelled = any(label.get("name") == "human:baseline-raise"
+                       for label in row.get("labels", []))
+        return {"statuses": [{"context": "baseline-edits", "state": "SUCCESS",
+                              "description": "b:%s;l:%d;r:%s;c:%s" %
+                              (base, labelled, "1" * 40, "2" * 40)}]}
+    if path.startswith(SLUG + "/git/ref/heads/"):
+        return {"object": {"sha": "9" * 40}}
     match = re.match(SLUG + r"/actions/runs\?head_sha=(\w+)&per_page=100$", path)
     if match:
         return {"workflow_runs": head_runs(match.group(1))}
