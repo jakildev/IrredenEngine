@@ -14,17 +14,27 @@
 # launcher at every instant and the previous copy is never removed before the
 # new one is live.
 #
-# This script is the supervisor and never execs. It runs the installed
-# launcher and waits. Exit code 86 (the launcher's "Update launcher" button)
-# means: rebuild, install, run again. Any other code ends the loop with that
-# code. The update happens after the engine has exited, so nothing holds an
-# installed executable open while it runs.
+# This script is the supervisor. It runs the installed launcher and waits.
+# Exit code 86 (the launcher's "Update" button) means: install an update, run
+# again. Any other code ends the session with that code. An update is
+# committed only after the engine has exited, so nothing holds an installed
+# executable open while it is replaced, and the script then execs itself, so
+# the supervisor and the copy it opens come from one source.
+#
+# A Dock launch opens the installed copy first and then refreshes the source,
+# builds and stages an update in a background worker. The launcher reads the
+# worker's progress from build-launcher/launch-status. A launcher that closes
+# before the update is staged cancels it; the objects it compiled stay.
 #
 # One writer per checkout: the supervisor holds build-launcher/lock/ for its
 # whole life and `--update` holds it from recovery to cleanup. A second
 # invocation does not wait; it prints the holder's pid and exits 1 without
 # touching installed/. The lock is the ir-acquire primitive from
 # engine/tools/lib/concurrency_helpers.sh, reached only through its functions.
+#
+# build-launcher/launch.log records every launch: the source refresh, the
+# revisions, the update decision and the outcome. It is where a Dock launch
+# that shows nothing is diagnosed.
 #
 # Stated limit: a supervisor killed with SIGKILL leaves its launcher running
 # under a dead holder pid; the next invocation takes the lock over.
@@ -68,6 +78,12 @@ TREE="build-launcher"
 INST="$TREE/installed"
 LOCK="$TREE/lock"
 LOG="$TREE/update.log"
+LAUNCH_LOG="$TREE/launch.log"
+LAUNCH_LOG_MAX=262144
+STATUS="$TREE/launch-status"
+STAGED="$TREE/staged"
+WORKER_STOP="$TREE/worker.stop"
+WORKER_MERGING="$TREE/worker.merging"
 APP="$HOME/Applications/Irreden.app"
 APP_ID="dev.jakil.irreden.launcher"
 APP_MARKER="Contents/Resources/irreden-launcher-owner"
@@ -78,13 +94,19 @@ usage() {
 }
 
 MODE="supervise"
+DOCK=0
+REOPENED=0
+RECORDING=0
+INSTALLED_REVISION=""
+SOURCE_REVISION=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --update) MODE="update" ;;
         --install-app) MODE="install-app" ;;
         --uninstall-app) MODE="uninstall-app" ;;
-        --app-launch) MODE="app-launch" ;;
-        --app-supervise) MODE="app-supervise" ;;
+        --app-launch) MODE="app-launch"; DOCK=1 ;;
+        --app-supervise) MODE="app-supervise"; DOCK=1 ;;
+        --reopened) REOPENED=1 ;;
         -h|--help) usage; exit 0 ;;
         *)
             echo "ir-launcher: unknown option '$1'" >&2
@@ -105,9 +127,12 @@ source "$HELPERS"
 IR_RUN="$(command -v ir-run 2>/dev/null || true)"
 [[ -n "$IR_RUN" ]] || IR_RUN="$SCRIPT_DIR/ir-run"
 
-cd "$ROOT"
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
+    *)                    IS_WINDOWS=0 ;;
+esac
 
-say() { echo "ir-launcher: $*" >&2; }
+cd "$ROOT"
 
 is_macos() {
     [[ "$(uname -s)" == "Darwin" ]]
@@ -236,79 +261,272 @@ source_revision() {
     git rev-parse HEAD 2>/dev/null || true
 }
 
-source_is_clean() {
-    [[ -z "$(git status --porcelain --untracked-files=normal 2>/dev/null)" ]]
+# --- Launch log and status ----------------------------------------------------
+
+# record <event> <text...> — one line of $LAUNCH_LOG. `$$` is the supervisor's
+# pid in its worker too, so a launch's lines share it.
+record() {
+    { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$*" >> "$LAUNCH_LOG"; } 2>/dev/null || true
 }
 
+say() {
+    echo "ir-launcher: $*" >&2
+    if (( RECORDING )); then record "note $*"; fi
+    return 0
+}
+
+# start_log — under the lock, so nothing else appends while the log is cut.
+start_log() {
+    local size
+    RECORDING=1
+    [[ -f "$LAUNCH_LOG" ]] || return 0
+    size="$(wc -c < "$LAUNCH_LOG" | tr -d ' ')"
+    (( size > LAUNCH_LOG_MAX )) || return 0
+    if tail -c $(( LAUNCH_LOG_MAX / 2 )) "$LAUNCH_LOG" | sed 1d > "$LAUNCH_LOG.tmp"; then
+        mv -f "$LAUNCH_LOG.tmp" "$LAUNCH_LOG" || true
+    fi
+    return 0
+}
+
+# write_status <state> [<reason>] [<log>] — the file IR_SUPERVISOR_STATUS
+# names. One writer at a time: the worker while it runs, else the supervisor.
+write_status() {
+    local state="$1" reason="${2:-}" log="${3:-$LAUNCH_LOG}"
+    if ! { printf 'state=%s\ninstalled=%s\nsource=%s\nreason=%s\nlog=%s\n' "$state" \
+            "${INSTALLED_REVISION:-unknown}" "${SOURCE_REVISION:-unknown}" \
+            "${reason//$'\n'/ }" "$log" > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"; }; then
+        say "could not write $STATUS"
+    fi
+    return 0
+}
+
+revisions() {
+    printf 'installed=%s source=%s' "${INSTALLED_REVISION:-unknown}" "${SOURCE_REVISION:-unknown}"
+}
+
+# fail_update <reason> [<log>]
+fail_update() {
+    say "$1"
+    write_status failed "$1" "${2:-$LAUNCH_LOG}"
+    record "outcome state=failed $(revisions) reason=$1"
+}
+
+# --- Source refresh -------------------------------------------------------------
+
+# The checkout is the user's, and it may be in use while a background refresh
+# reads it: never take the index lock for a status.
+source_is_clean() {
+    [[ -z "$(git --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null)" ]]
+}
+
+skip_refresh() {
+    REFRESH="skipped"
+    REFRESH_REASON="$1"
+}
+
+default_branch() {
+    local ref
+    ref="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    printf '%s' "${ref#origin/}"
+}
+
+current_branch() {
+    git symbolic-ref --quiet --short HEAD 2>/dev/null || true
+}
+
+# A repack detached by `git maintenance` would outlive the supervisor.
+quiet_git() {
+    git -c gc.auto=0 -c maintenance.auto=false "$@"
+}
+
+# fast_forward <ref> — a signal during the checkout would leave the user's
+# tree half updated, so stop_jobs waits while $WORKER_MERGING exists. Each
+# side writes its own file before it reads the other's, so either this sees
+# the stop or stop_jobs sees the merge.
+fast_forward() {
+    local rc=0
+    : > "$WORKER_MERGING"
+    if [[ -e "$WORKER_STOP" ]]; then
+        rm -f "$WORKER_MERGING"
+        return 1
+    fi
+    quiet_git merge --ff-only "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
+    rm -f "$WORKER_MERGING"
+    return "$rc"
+}
+
+# refresh_source — sets REFRESH (unchanged, advanced, skipped) and
+# REFRESH_REASON.
 refresh_source() {
     local branch default_ref before
+    REFRESH="unchanged" REFRESH_REASON=""
     if ! source_is_clean; then
-        say "source update skipped: checkout has local changes"
+        skip_refresh "checkout has local changes"
         return 0
     fi
-    branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
-    default_ref="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
-    default_ref=${default_ref#origin/}
+    branch="$(current_branch)"
+    default_ref="$(default_branch)"
     if [[ -z "$branch" || -z "$default_ref" || "$branch" != "$default_ref" ]]; then
-        say "source update skipped: checkout is not on origin's default branch"
+        skip_refresh "checkout is not on origin's default branch"
         return 0
     fi
-    before="$(git rev-parse HEAD 2>/dev/null || true)"
+    before="$(source_revision)"
     if ! env GIT_TERMINAL_PROMPT=0 \
             GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
             git -c credential.interactive=never -c http.lowSpeedLimit=1 \
-                -c http.lowSpeedTime=15 fetch origin; then
-        say "source update skipped: fetch failed; continuing offline"
+                -c http.lowSpeedTime=15 -c gc.auto=0 -c maintenance.auto=false \
+                fetch origin >> "$LAUNCH_LOG" 2>&1; then
+        skip_refresh "fetch failed; continuing offline"
         return 0
     fi
-    if ! source_is_clean || [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" != "$branch" ]] || \
-            [[ "$(git rev-parse HEAD 2>/dev/null || true)" != "$before" ]]; then
-        say "source update skipped: checkout changed during fetch"
+    if ! source_is_clean || [[ "$(current_branch)" != "$branch" ]] || \
+            [[ "$(source_revision)" != "$before" ]]; then
+        skip_refresh "checkout changed during fetch"
         return 0
     fi
     if ! git merge-base --is-ancestor HEAD "origin/$default_ref" 2>/dev/null; then
-        say "source update skipped: local and remote history are not fast-forward compatible"
+        skip_refresh "local and remote history are not fast-forward compatible"
         return 0
     fi
     if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$default_ref")" ]]; then
-        git merge --ff-only "origin/$default_ref" || {
-            say "source update skipped: fast-forward failed"
+        if ! fast_forward "origin/$default_ref"; then
+            skip_refresh "fast-forward failed"
             return 0
-        }
-        say "source advanced to $(git rev-parse --short HEAD)"
+        fi
+        REFRESH="advanced"
     fi
 }
 
-source_can_refresh_launcher() {
+# update_blocker — why this checkout must not be built for a launch nobody
+# asked to update; empty when it may be.
+update_blocker() {
     local branch default_ref
-    source_is_clean || return 1
-    branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
-    default_ref="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
-    default_ref=${default_ref#origin/}
-    [[ -n "$branch" && "$branch" == "$default_ref" ]] || return 1
-    git merge-base --is-ancestor "origin/$default_ref" HEAD 2>/dev/null
+    if ! source_is_clean; then
+        echo "checkout has local changes"
+        return 0
+    fi
+    branch="$(current_branch)"
+    default_ref="$(default_branch)"
+    if [[ -z "$branch" || "$branch" != "$default_ref" ]]; then
+        echo "checkout is not on origin's default branch"
+    elif ! git merge-base --is-ancestor "origin/$default_ref" HEAD 2>/dev/null; then
+        echo "checkout is missing commits from origin"
+    fi
 }
 
-# --- Children: never exec, never leave one behind ---------------------------
+# --- Children: never exec, never leave one behind -------------------------------
 
-CHILD=""
+CHILD=""      # the launcher, or a foreground build
+WORKER=""     # the background worker
+NOTICE=""     # the "building" dialog
+IN_WORKER=0
 HOLD_LOCK=0
 
+# A forked child runs the inherited traps until it execs or resets them. Bash
+# 3.2 has no BASHPID, so a fresh sh reports its parent's pid.
+in_main_shell() {
+    [[ "${BASHPID:-$(exec sh -c 'echo "$PPID"')}" == "$$" ]]
+}
+
 release_lock() {
-    if (( HOLD_LOCK )) && _ir_lock_owned_by "$LOCK" "$$" "$(ir_self_owner_token)"; then
+    if (( HOLD_LOCK )) && in_main_shell && \
+            _ir_lock_owned_by "$LOCK" "$$" "$(ir_self_owner_token)"; then
         _ir_lock_detach "$LOCK" || say "could not release $LOCK"
     fi
     HOLD_LOCK=0
     return 0
 }
 
+# start_group <cmd...> — runs <cmd> in the background in a process group of
+# its own, and leaves its pid, which is also the group's id, in STARTED. Job
+# control gives it the group and the default SIGINT disposition. Its setup
+# stops a background job whose stderr is the terminal, hence the redirect.
+# stdin is passed through explicitly: a background job otherwise reads
+# /dev/null.
+start_group() {
+    (( IS_WINDOWS )) || set -m 2>/dev/null
+    "$@" <&0 &
+    STARTED=$!
+    (( IS_WINDOWS )) || set +m 2>/dev/null
+    return 0
+}
+
+# run_child <cmd...> — start_group, then its exit code.
+run_child() {
+    local rc=0
+    start_group "$@"
+    CHILD="$STARTED"
+    wait "$CHILD" || rc=$?
+    CHILD=""
+    return "$rc"
+}
+
+job_alive() {
+    [[ -n "$1" ]] && kill -0 "$1" 2>/dev/null
+}
+
+# descendant_groups — the process group of every descendant of this script,
+# its own group excluded.
+descendant_groups() {
+    ps -A -o pid= -o ppid= -o pgid= | awk -v root="$$" '
+        { parent[$1] = $2; group[$1] = $3 }
+        END {
+            for (pid in parent) {
+                at = pid
+                for (hops = 0; at > 1 && at != root && hops < 256; hops++) at = parent[at]
+                if (at == root && pid != root && group[pid] != group[root]) seen[group[pid]] = 1
+            }
+            for (id in seen) print id
+        }'
+}
+
+# stop_jobs — ends everything this script started, a Build the launcher
+# started included. The groups are read before the first signal: a child
+# whose parent has died is no longer a descendant.
+stop_jobs() {
+    local stopped=" " id alive i
+    { : > "$WORKER_STOP"; } 2>/dev/null || true
+    while [[ -e "$WORKER_MERGING" ]]; do
+        [[ -z "$WORKER" ]] || job_alive "$WORKER" || break
+        [[ -n "$(descendant_groups)" ]] || break
+        sleep 0.05
+    done
+    for (( i = 0; i < 60; i++ )); do
+        for id in $(descendant_groups); do
+            [[ "$stopped" != *" $id "* ]] || continue
+            stopped+="$id "
+            kill -TERM -- "-$id" 2>/dev/null || true
+        done
+        alive=0
+        for id in $stopped; do
+            if kill -0 -- "-$id" 2>/dev/null; then alive=1; fi
+        done
+        (( alive )) || break
+        sleep 0.05
+    done
+    for id in $stopped; do
+        kill -KILL -- "-$id" 2>/dev/null || true
+    done
+    for id in $CHILD $WORKER $NOTICE; do
+        wait "$id" 2>/dev/null || true
+    done
+    CHILD="" WORKER="" NOTICE=""
+    return 0
+}
+
 on_signal() {
     local name="$1" number="$2"
-    trap - INT TERM
-    if [[ -n "$CHILD" ]]; then
-        kill -"$name" "$CHILD" 2>/dev/null || true
-        wait "$CHILD" 2>/dev/null || true
-        CHILD=""
+    in_main_shell || exit $(( 128 + number ))
+    trap '' INT TERM
+    if (( RECORDING )); then record "outcome state=interrupted signal=$name"; fi
+    if (( IS_WINDOWS )); then
+        if [[ -n "$CHILD" ]]; then
+            kill -"$name" "$CHILD" 2>/dev/null || true
+            wait "$CHILD" 2>/dev/null || true
+            CHILD=""
+        fi
+    else
+        stop_jobs
     fi
     exit $(( 128 + number ))
 }
@@ -316,19 +534,6 @@ on_signal() {
 trap release_lock EXIT
 trap 'on_signal INT 2' INT
 trap 'on_signal TERM 15' TERM
-
-# run_child <cmd...> — runs <cmd> in the background, so a signal can be
-# forwarded to it, and returns its exit code. stdin is passed through
-# explicitly: a background job of a non-interactive shell otherwise reads
-# /dev/null.
-run_child() {
-    local rc=0
-    "$@" <&0 &
-    CHILD=$!
-    wait "$CHILD" || rc=$?
-    CHILD=""
-    return "$rc"
-}
 
 # --- Lock -------------------------------------------------------------------
 
@@ -341,6 +546,7 @@ acquire_lock() {
     local holder
     holder="$(_ir_lock_holder "$LOCK" 2>/dev/null || true)"
     say "another ir-launcher (pid ${holder:-unknown}) holds $LOCK"
+    record "outcome state=refused reason=another ir-launcher (pid ${holder:-unknown}) holds the lock"
     exit 1
 }
 
@@ -351,20 +557,41 @@ has_exe() {
     [[ -f "$1/IRLauncher" || -f "$1/IRLauncher.exe" ]]
 }
 
+# read_id <file> — sets ID to the <id> the file names, else empty.
+read_id() {
+    ID=""
+    [[ -f "$1" ]] || return 0
+    { IFS= read -r ID; } < "$1" 2>/dev/null || true
+    case "$ID" in
+        */*|*\\*|.|..) ID="" ;;
+    esac
+    return 0
+}
+
 # read_current — sets LIVE to the <id> `current` names when that directory
 # holds the executable, else empty.
 read_current() {
     LIVE=""
-    local id=""
-    [[ -f "$INST/current" ]] || return 0
-    { IFS= read -r id; } < "$INST/current" 2>/dev/null || true
-    case "$id" in
-        ""|*/*|*\\*|.|..) return 0 ;;
-    esac
-    if [[ -d "$INST/$id" ]] && has_exe "$INST/$id"; then
-        LIVE="$id"
+    read_id "$INST/current"
+    if [[ -n "$ID" ]] && has_exe "$INST/$ID"; then
+        LIVE="$ID"
     fi
     return 0
+}
+
+# read_staged — sets PENDING to the <id> of a complete staged copy waiting for
+# commit_staged, else empty.
+read_staged() {
+    PENDING=""
+    read_id "$STAGED"
+    if [[ -n "$ID" ]] && has_exe "$INST/$ID.staging"; then
+        PENDING="$ID"
+    fi
+    return 0
+}
+
+installed_revision() {
+    cat "$INST/$1/irreden-source-revision" 2>/dev/null || true
 }
 
 remove_dir() {
@@ -374,27 +601,33 @@ remove_dir() {
     return 0
 }
 
-# remove_others <id> — best effort: every installed/*/ but <id>.
+# remove_others <id> — best effort: every installed/*/ but <id> and the
+# pending staged copy.
 remove_others() {
     local keep="$1" dir name
     for dir in "$INST"/*/; do
         [[ -d "$dir" ]] || continue
         name="$(basename "$dir")"
-        [[ "$name" == "$keep" ]] && continue
+        [[ "$name" == "$keep" || "$name" == "${PENDING:-}.staging" ]] && continue
         remove_dir "$INST/$name"
     done
     return 0
 }
 
 # recover — runs under the lock before anything else reads installed/.
-# Drops interrupted staging copies; when `current` names a runnable copy,
-# drops every other copy too. Missing or dangling `current` leaves LIVE empty
-# and deletes nothing else: the caller runs first use.
+# Drops interrupted staging copies, keeping a complete one that still waits
+# for its commit; when `current` names a runnable copy, drops every other copy
+# too. Missing or dangling `current` leaves LIVE empty and deletes nothing
+# else: the caller runs first use.
 recover() {
     local dir
+    read_staged
+    [[ -n "$PENDING" ]] || rm -f "$STAGED"
     for dir in "$INST"/*.staging/; do
         [[ -d "$dir" ]] || continue
-        remove_dir "${dir%/}"
+        dir="${dir%/}"
+        [[ -n "$PENDING" && "$dir" == "$INST/$PENDING.staging" ]] && continue
+        remove_dir "$dir"
     done
     rm -f "$INST/current.tmp" 2>/dev/null || true
     read_current
@@ -423,152 +656,422 @@ built_exe_dir() {
     dirname "$exe"
 }
 
-# install_new <carry-from-id> — update steps 1-4. Sets NEW_ID. Returns 1 when
-# a step fails; a step-4 failure leaves installed/$NEW_ID as an orphan for
-# the caller's cleanup.
-install_new() {
-    local carry="$1" built staging rc=0
-    NEW_ID=""
-    say "building IRLauncher in $TREE (log: $LOG)"
-    run_child env IRREDEN_BUILD_DIR="$ROOT/$TREE" "$IR_BUILD" --target IRLauncher \
-        > "$LOG" 2>&1 || rc=$?
+# build_share — the launcher build's job count: an explicit IR_BUILD_JOBS or
+# per_build_max, else 4 and at most half the CPU budget. A launcher build runs
+# beside other work, and a request for every slot would wait for all of it.
+build_share() {
+    local share
+    share="$(_ir_config cpu per_build_max IR_BUILD_JOBS)"
+    if [[ -z "$share" || "$share" == "auto" ]]; then
+        share=$(( $(ir_cpu_budget) / 2 ))
+        (( share <= 4 )) || share=4
+        (( share >= 1 )) || share=1
+    fi
+    echo "$share"
+}
+
+# window_build_jobs — the job count for a Build pressed in the launcher. It
+# leaves build_share free, or that Build and the background update would wait
+# for each other's slots.
+window_build_jobs() {
+    local jobs room
+    jobs="$(ir_per_build_max)"
+    room=$(( $(ir_cpu_budget) - $(build_share) ))
+    (( jobs <= room )) || jobs=$room
+    (( jobs >= 1 )) || jobs=1
+    echo "$jobs"
+}
+
+# A configure stopped between writing its cache and its build files leaves a
+# tree ir-build takes as configured and can never build.
+drop_unfinished_configure() {
+    if [[ -f "$TREE/CMakeCache.txt" && ! -f "$TREE/Makefile" && ! -f "$TREE/build.ninja" ]]; then
+        rm -f "$TREE/CMakeCache.txt"
+    fi
+    return 0
+}
+
+# stage_new — update steps 1 and 2: builds, and leaves a complete
+# installed/<id>.staging/ without save_files, named by $STAGED.
+stage_new() {
+    local built staging jobs rc=0
+    local -a build
+    rm -f "$STAGED"
+    PENDING=""
+    # Read before the build, which another process may advance the checkout
+    # under: a copy that claims a newer source than it has reads as current.
+    SOURCE_REVISION="$(source_revision)"
+    jobs="$(build_share)"
+    drop_unfinished_configure
+    say "building IRLauncher in $TREE with $jobs jobs (log: $LOG)"
+    build=(env IRREDEN_BUILD_DIR="$ROOT/$TREE" IR_BUILD_JOBS="$jobs" "$IR_BUILD" --target IRLauncher)
+    if (( IN_WORKER )); then
+        "${build[@]}" > "$LOG" 2>&1 || rc=$?
+    else
+        run_child "${build[@]}" > "$LOG" 2>&1 || rc=$?
+    fi
     if (( rc != 0 )); then
-        say "build failed (exit $rc); see $LOG"
+        fail_update "build failed (exit $rc); see $LOG" "$LOG"
         return 1
     fi
     if ! built="$(built_exe_dir)"; then
-        say "build succeeded but no IRLauncher executable was found under $TREE"
         echo "ir-launcher: no IRLauncher executable under $TREE" >> "$LOG"
+        fail_update "build succeeded but no IRLauncher executable was found under $TREE" "$LOG"
         return 1
     fi
 
     mkdir -p "$INST"
     new_id
     staging="$INST/$NEW_ID.staging"
-    if ! cp -R "$built" "$staging"; then
-        say "could not copy $built into $staging"
+    if ! { cp -R "$built" "$staging" && rm -rf "$staging/CMakeFiles" "$staging/save_files" && \
+            printf '%s\n' "$SOURCE_REVISION" > "$staging/irreden-source-revision" && \
+            printf '%s\n' "$NEW_ID" > "$STAGED.tmp" && mv -f "$STAGED.tmp" "$STAGED"; }; then
+        fail_update "could not copy $built into $staging"
         return 1
     fi
-    rm -rf "$staging/CMakeFiles" "$staging/save_files"
-    source_revision > "$staging/irreden-source-revision"
-    if [[ -n "$carry" && -d "$INST/$carry/save_files" ]]; then
-        if ! cp -R "$INST/$carry/save_files" "$staging/save_files"; then
-            say "could not carry save_files from $INST/$carry"
-            return 1
-        fi
-    fi
-    if ! mv "$staging" "$INST/$NEW_ID"; then
-        say "could not complete $INST/$NEW_ID"
-        return 1
-    fi
-    if ! { printf '%s\n' "$NEW_ID" > "$INST/current.tmp" && \
-            mv -f "$INST/current.tmp" "$INST/current"; }; then
-        rm -f "$INST/current.tmp" 2>/dev/null || true
-        say "could not point $INST/current at $NEW_ID"
-        return 1
-    fi
-    say "installed $INST/$NEW_ID"
     return 0
 }
 
-# update — recovery has run and LIVE names the running copy. Steps 1-5.
-update() {
-    local rc=0
-    install_new "$LIVE" || rc=$?
+# commit_staged — update steps 3 to 5 for the copy $STAGED names. Runs with no
+# launcher open, so the settings it carries are the session's last. On
+# failure LIVE still names the old copy and the new one is removed. With no
+# old copy it is first use, which removes nothing.
+commit_staged() {
+    local id staging rc=0 replaced="$LIVE"
+    read_staged
+    id="$PENDING" PENDING=""
+    [[ -n "$id" ]] || return 1
+    staging="$INST/$id.staging"
+    rm -rf "$staging/save_files"
+    if [[ -n "$LIVE" && -d "$INST/$LIVE/save_files" ]] && \
+            ! cp -R "$INST/$LIVE/save_files" "$staging/save_files"; then
+        fail_update "could not carry save_files from $INST/$LIVE"
+        rc=1
+    elif ! mv "$staging" "$INST/$id"; then
+        fail_update "could not complete $INST/$id"
+        rc=1
+    elif ! { printf '%s\n' "$id" > "$INST/current.tmp" && \
+            mv -f "$INST/current.tmp" "$INST/current"; }; then
+        rm -f "$INST/current.tmp" 2>/dev/null || true
+        fail_update "could not point $INST/current at $id"
+        rc=1
+    fi
+    rm -f "$STAGED"
     read_current
-    if [[ -n "$LIVE" ]]; then
+    if [[ -n "$replaced" && -n "$LIVE" ]]; then
         remove_others "$LIVE"
     fi
-    return "$rc"
+    (( rc == 0 )) || return 1
+    say "installed $INST/$id"
+    record "outcome state=installed copy=$id revision=$(installed_revision "$id")"
+    return 0
 }
 
-# first_use — no runnable copy: steps 1-4, nothing to carry, nothing removed.
-first_use() {
-    say "no installed launcher; first use"
-    local rc=0
-    install_new "" || rc=$?
-    read_current
-    return "$rc"
+# --- Worker: the updates of a Dock launch ---------------------------------------
+
+# A worker is this script forked into its own process group. It refreshes the
+# source, builds and stages; it never writes `current` and never takes or
+# releases the lock. It exits 1 only when an update failed.
+
+worker_begin() {
+    trap - EXIT INT TERM
+    HOLD_LOCK=0
+    IN_WORKER=1
 }
 
-# --- Modes --------------------------------------------------------------------
+worker_refresh() {
+    refresh_source
+    SOURCE_REVISION="$(source_revision)"
+    record "refresh result=$REFRESH reason=${REFRESH_REASON:-none}"
+}
 
-run_update_once() {
-    acquire_lock
-    recover
-    if [[ -z "$LIVE" ]]; then
-        first_use
-    else
-        update
+worker_build() {
+    record "decision update=yes $(revisions) reason=$1"
+    write_status updating "$1"
+    stage_new || return 1
+    write_status ready "$1"
+    record "outcome state=ready $(revisions)"
+}
+
+background_update() {
+    local blocker
+    worker_begin
+    worker_refresh
+    if [[ -n "$SOURCE_REVISION" && "$INSTALLED_REVISION" == "$SOURCE_REVISION" ]]; then
+        record "decision update=no $(revisions) reason=the installed copy matches the source"
+        if [[ "$REFRESH" == "skipped" ]]; then
+            write_status skipped "$REFRESH_REASON"
+            record "outcome state=skipped $(revisions) reason=$REFRESH_REASON"
+        else
+            write_status current
+            record "outcome state=current $(revisions)"
+        fi
+        return 0
     fi
+    blocker="$(update_blocker)"
+    if [[ -z "$SOURCE_REVISION" ]]; then
+        blocker="the checkout has no commit"
+    fi
+    if [[ -n "$blocker" ]]; then
+        record "decision update=no $(revisions) reason=$blocker"
+        write_status skipped "$blocker"
+        record "outcome state=skipped $(revisions) reason=$blocker"
+        return 0
+    fi
+    worker_build "the installed copy is behind the source"
+}
+
+first_build() {
+    worker_begin
+    worker_refresh
+    worker_build "no installed copy"
+}
+
+requested_build() {
+    worker_begin
+    worker_build "requested from the launcher"
+}
+
+start_worker() {
+    rm -f "$WORKER_STOP" "$WORKER_MERGING"
+    start_group "$1"
+    WORKER="$STARTED"
+}
+
+# reap_worker — waits for the worker and sets WORKER_RC.
+reap_worker() {
+    WORKER_RC=0
+    [[ -z "$WORKER" ]] || wait "$WORKER" || WORKER_RC=$?
+    WORKER=""
+}
+
+# The dialog waits for activation when another app is in front, as it is once
+# the launcher has closed.
+start_notice() {
+    command -v osascript >/dev/null 2>&1 || return 0
+    start_group osascript -e 'activate' \
+        -e "display dialog \"$1\" with title \"Irreden\" buttons {\"Stop\"} with icon note" \
+        >/dev/null 2>&1
+    NOTICE="$STARTED"
+    record "notice pid=$NOTICE text=$1"
+}
+
+stop_notice() {
+    [[ -n "$NOTICE" ]] || return 0
+    kill -TERM "$NOTICE" 2>/dev/null || true
+    wait "$NOTICE" 2>/dev/null || true
+    NOTICE=""
+}
+
+# attend_worker <text> — waits for the worker with a notice on screen and sets
+# WORKER_RC. Returns 1 when the user pressed Stop, with the worker cancelled.
+attend_worker() {
+    local rc
+    start_notice "$1"
+    while job_alive "$WORKER"; do
+        if [[ -n "$NOTICE" ]] && ! job_alive "$NOTICE"; then
+            rc=0
+            wait "$NOTICE" 2>/dev/null || rc=$?
+            NOTICE=""
+            if (( rc == 0 )); then
+                stop_jobs
+                record "outcome state=cancelled reason=stopped from the notice"
+                return 1
+            fi
+            say "the build notice could not be shown (osascript exit $rc)"
+        fi
+        sleep 0.1
+    done
+    reap_worker
+    stop_notice
+    return 0
+}
+
+# --- Sessions -------------------------------------------------------------------
+
+FIRST_BUILD_TEXT="Irreden is building the launcher for the first time. This can take several minutes."
+UPDATE_TEXT="Irreden is updating the launcher. It opens again when the build is done."
+
+# install_now <worker> <notice> — builds and commits with no launcher open.
+# 0 when a new copy is live, 1 on failure, 2 when the user pressed Stop.
+install_now() {
+    if (( DOCK )); then
+        start_worker "$1"
+        attend_worker "$2" || return 2
+        (( WORKER_RC == 0 )) || return 1
+    else
+        record "decision update=yes $(revisions) reason=foreground build"
+        stage_new || return 1
+    fi
+    commit_staged
+}
+
+# open_launcher <update-failed> — runs the live copy and sets LAUNCHER_RC. A
+# Dock launch starts the background update behind it, except after an update
+# that just failed: the same source would fail again, and that update's status
+# stands. The status file's name goes in the environment, which a copy too old
+# to read it ignores; --update-failed is the banner such a copy shows, and a
+# copy that reads the file prefers the file.
+open_launcher() {
+    local failed="$1" behind=0
+    local -a run args
+    INSTALLED_REVISION="$(installed_revision "$LIVE")"
+    SOURCE_REVISION="$(source_revision)"
+    if [[ -n "$SOURCE_REVISION" && "$INSTALLED_REVISION" != "$SOURCE_REVISION" ]]; then
+        behind=1
+    fi
+    record "launch mode=$MODE copy=$LIVE $(revisions)"
+    args=(--window-mode normal --supervised)
+    if (( failed )); then
+        args+=(--update-failed "$LOG")
+    elif (( behind )); then
+        args+=(--update-failed "$LAUNCH_LOG")
+    fi
+    if (( ! failed )); then
+        if (( DOCK )); then
+            write_status checking
+        elif (( behind )); then
+            write_status skipped "a terminal launch updates only on request"
+            record "decision update=no $(revisions) reason=a terminal launch updates only on request"
+        else
+            write_status current
+            record "decision update=no $(revisions) reason=nothing newer to build"
+        fi
+    fi
+    run=(env IR_SUPERVISOR_STATUS="$STATUS"
+        "$IR_RUN" --build-dir "$INST/$LIVE" IRLauncher "${args[@]}")
+    if (( DOCK )); then
+        run=(env IR_BUILD_JOBS="$(window_build_jobs)" "${run[@]}")
+    fi
+    start_group "${run[@]}"
+    CHILD="$STARTED"
+    if (( DOCK && ! failed )); then
+        start_worker background_update
+    fi
+    LAUNCHER_RC=0
+    wait "$CHILD" || LAUNCHER_RC=$?
+    CHILD=""
+    record "exit code=$LAUNCHER_RC"
+}
+
+# end_session — the launcher has closed with LAUNCHER_RC. Sets NEXT: `exit`,
+# `reopen` (a new copy is live) or `retry` (the old copy, after a failed
+# update).
+end_session() {
+    local rc=0 waited=0
+    NEXT="exit"
+    if job_alive "$WORKER"; then
+        if (( LAUNCHER_RC == UPDATE_REQUESTED_EXIT || (LAUNCHER_RC != 0 && ! REOPENED) )); then
+            attend_worker "$UPDATE_TEXT" || { LAUNCHER_RC=0; return 0; }
+            waited=1
+        else
+            stop_jobs
+            record "outcome state=cancelled reason=the launcher closed"
+        fi
+    fi
+    if (( ! waited )); then reap_worker; fi
+    read_staged
+
+    if (( LAUNCHER_RC == UPDATE_REQUESTED_EXIT )); then
+        say "update requested"
+        NEXT="retry"
+        if [[ -n "$PENDING" ]]; then
+            commit_staged || rc=$?
+        elif (( waited && WORKER_RC != 0 )); then
+            rc=1
+        else
+            install_now requested_build "$UPDATE_TEXT" || rc=$?
+        fi
+        case "$rc" in
+            0) NEXT="reopen" ;;
+            2) NEXT="exit"; LAUNCHER_RC=0 ;;
+        esac
+        return 0
+    fi
+    if [[ -n "$PENDING" ]] && commit_staged; then
+        # The copy that failed is gone, so the new one gets one try.
+        if (( LAUNCHER_RC != 0 && ! REOPENED )); then
+            say "the launcher failed (exit $LAUNCHER_RC); opening the new copy"
+            NEXT="reopen"
+        fi
+    fi
+    return 0
+}
+
+# reopen — replaces this process with the checkout's current script, so the
+# supervisor and the copy it opens come from one source. `exec` keeps the pid,
+# and the lock refuses a holder with its own pid, so it is released first.
+reopen() {
+    local -a flags=()
+    (( ! DOCK )) || flags+=(--app-supervise)
+    # Carried across the exec, or a launcher that fails at startup would
+    # rebuild and reopen without end.
+    (( LAUNCHER_RC == 0 || LAUNCHER_RC == UPDATE_REQUESTED_EXIT )) || flags+=(--reopened)
+    release_lock
+    exec "$SCRIPT_PATH" ${flags[@]+"${flags[@]}"}
 }
 
 supervise() {
-    local update_failed="${1:-0}" rc
-    local -a args
+    local failed=0 rc
+    LAUNCHER_RC=0
     acquire_lock
+    start_log
+    recover
+    if [[ -n "$PENDING" ]]; then
+        commit_staged || failed=1
+    fi
     while :; do
-        recover
         if [[ -z "$LIVE" ]]; then
-            if ! first_use || [[ -z "$LIVE" ]]; then
+            say "no installed launcher; first use"
+            INSTALLED_REVISION=""
+            SOURCE_REVISION="$(source_revision)"
+            rc=0
+            install_now first_build "$FIRST_BUILD_TEXT" || rc=$?
+            (( rc != 2 )) || return 0
+            if (( rc != 0 )) || [[ -z "$LIVE" ]]; then
                 say "the launcher is not installed; fix the build and run ir-launcher again"
                 return 1
             fi
+            # The first build's source refresh may have replaced this script.
+            (( ! DOCK )) || reopen
         fi
-        args=(--window-mode normal --supervised)
-        if (( update_failed )); then
-            args+=(--update-failed "$LOG")
-        fi
-        rc=0
-        run_child "$IR_RUN" --build-dir "$INST/$LIVE" IRLauncher "${args[@]}" || rc=$?
-        update_failed=0
-        if (( rc != UPDATE_REQUESTED_EXIT )); then
-            return "$rc"
-        fi
-        say "update requested"
+        open_launcher "$failed"
+        end_session
+        case "$NEXT" in
+            exit) return "$LAUNCHER_RC" ;;
+            reopen) reopen ;;
+        esac
+        failed=1
         recover
-        if [[ -z "$LIVE" ]]; then
-            first_use || update_failed=1
-        else
-            update || update_failed=1
-        fi
     done
 }
 
-app_supervise() {
-    local update_failed=0 installed_revision="" revision
+# --- Modes ----------------------------------------------------------------------
+
+run_update_once() {
     acquire_lock
+    start_log
     recover
-    revision="$(source_revision)"
-    if [[ -n "$LIVE" && -f "$INST/$LIVE/irreden-source-revision" ]]; then
-        installed_revision="$(cat "$INST/$LIVE/irreden-source-revision")"
+    if [[ -n "$LIVE" ]]; then
+        INSTALLED_REVISION="$(installed_revision "$LIVE")"
+    else
+        say "no installed launcher; first use"
     fi
-    if [[ -z "$LIVE" ]]; then
-        if ! first_use || [[ -z "$LIVE" ]]; then
-            say "the launcher is not installed; fix the build and reopen $APP"
-            release_lock
-            return 1
-        fi
-    elif source_can_refresh_launcher && [[ -n "$revision" && "$installed_revision" != "$revision" ]]; then
-        update || update_failed=1
-    fi
-    release_lock
-    supervise "$update_failed"
+    SOURCE_REVISION="$(source_revision)"
+    install_now
 }
 
 app_launch() {
     require_macos --app-launch || return 1
-    refresh_source
-    exec "$SCRIPT_PATH" --app-supervise
+    supervise
 }
 
 rc=0
 case "$MODE" in
     update)    run_update_once || rc=$? ;;
-    supervise) supervise || rc=$? ;;
+    supervise|app-supervise) supervise || rc=$? ;;
     install-app) install_app || rc=$? ;;
     uninstall-app) uninstall_app || rc=$? ;;
     app-launch) app_launch || rc=$? ;;
-    app-supervise) app_supervise || rc=$? ;;
 esac
 exit "$rc"

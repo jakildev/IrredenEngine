@@ -16,6 +16,9 @@
 //
 // `--supervised` is passed only by `ir-launcher`, which reads
 // kUpdateRequestedExit from this process as "update me and relaunch".
+// It names the file in which it reports the update that runs behind this window
+// in kSupervisorStatusEnv; main.lua polls that file (scripts/update_status.lua).
+// `--update-failed` is the banner without a status file.
 //
 // Sessions (python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>
 // --catalog-root creations/launcher/test/fixture_root):
@@ -39,6 +42,9 @@
 //     fixture without losing its asset association.
 //   * dockspace_roundtrip — splitter resize, persistence, revert and panel
 //     docking reflow every zone while a live voxel preview remains attached.
+//   * update_status — the supervisor's skipped, failed, ready and current
+//     status files: the first two name the installed revision and say it is
+//     behind, ready turns Update into Restart, current shows no row.
 //   * multi_root (no --catalog-root) — over a generated base and worktree
 //     `.claude/worktrees/second`: discovery skips the invalid candidates, the
 //     settings panel adds the worktree, the root groups and the picker
@@ -93,6 +99,7 @@
 #include <irreden/script/lua_bindings_default.hpp>
 #include <irreden/script/lua_catalog_bindings.hpp>
 #include <irreden/script/lua_widget_bindings.hpp>
+#include <irreden/utility/file_utils.hpp>
 #include <irreden/utility/path_utils.hpp>
 
 #include <algorithm>
@@ -129,6 +136,7 @@ enum class Session {
     ASSET_PREVIEW,
     THUMBNAIL_CHAIN,
     DOCKSPACE_ROUNDTRIP,
+    UPDATE_STATUS,
     MULTI_ROOT,
 };
 
@@ -136,6 +144,8 @@ IRSystem::SystemId g_dispatchId = IRSystem::kNullSystemId;
 bool g_updateRequested = false;
 int g_autoWarmupFrames = 0;
 Session g_session = Session::NONE;
+// The update_status session's shot, which picks its status fixture.
+int g_updateStatusShot = 0;
 
 // Values main.lua reports through IRTest.report, read by the shot assertions.
 std::unordered_map<std::string, std::string> g_reports;
@@ -164,6 +174,9 @@ Session parseSession(const std::string &name) {
     }
     if (name == "dockspace_roundtrip") {
         return Session::DOCKSPACE_ROUNDTRIP;
+    }
+    if (name == "update_status") {
+        return Session::UPDATE_STATUS;
     }
     if (name == "multi_root") {
         return Session::MULTI_ROOT;
@@ -280,6 +293,32 @@ void useStubRunTools() {
 // PATH; the dynamic loaders do not search it.
 void useStubEditors() {
     setEnvVar("PATH", stubDir("stub_editors").string().c_str());
+}
+
+// Set by `ir-launcher`. A creation this launcher runs inherits it, so it counts
+// only with --supervised.
+constexpr const char *kSupervisorStatusEnv = "IR_SUPERVISOR_STATUS";
+
+// The status file the launcher polls, or nothing without a supervisor. The
+// update_status session reads its committed fixtures instead, selected by the
+// session, never by a Lua value.
+std::optional<std::string> readSupervisorStatus(const std::filesystem::path &root) {
+    constexpr const char *kFixtures[] = {"skipped", "failed", "ready", "current"};
+    std::string path;
+    if (IREngine::args().getFlag("--supervised")) {
+        path = IRUtility::envString(kSupervisorStatusEnv);
+    }
+    if (g_session == Session::UPDATE_STATUS) {
+        path = fmt::format(
+            "creations/launcher/test/update_status/{}.status",
+            kFixtures[g_updateStatusShot]
+        );
+    }
+    if (path.empty()) {
+        return std::nullopt;
+    }
+    const auto file = IRUtility::resolveContainedPath(root, path);
+    return file ? IRUtility::readFile(*file) : std::nullopt;
 }
 
 std::string formatTime(double seconds) {
@@ -531,6 +570,8 @@ constexpr Event kMultiReselectEvents[] = {
     IR_LAUNCHER_CLICK(12, treeRow(kSecondOneRow)),
     move(18, kAwayFromWidgets),
 };
+// Frames for main.lua to read the shot's status file and rebuild the header.
+constexpr Event kStatusEvents[] = {move(0, kAwayFromWidgets), move(12, kAwayFromWidgets)};
 // The worktree is deleted before this shot's first event (onGuiAssertFrame).
 constexpr Event kMultiVanishedEvents[] = {
     IR_LAUNCHER_CLICK(4, kBuildFirstTarget),
@@ -588,6 +629,13 @@ constexpr IRVideo::GuiTestShot kDockspaceShots[] = {
     shot("dockspace_swapped", kDockSwapEvents),
 };
 
+constexpr IRVideo::GuiTestShot kUpdateStatusShots[] = {
+    shot("update_status_skipped", kStatusEvents),
+    shot("update_status_failed", kStatusEvents),
+    shot("update_status_ready", kStatusEvents),
+    shot("update_status_current", kStatusEvents),
+};
+
 constexpr IRVideo::GuiTestShot kMultiRootShots[] = {
     shot("multi_root_discovered"),
     shot("multi_root_added", kMultiAddEvents),
@@ -617,6 +665,8 @@ std::span<const IRVideo::GuiTestShot> sessionShots(Session session) {
         return kThumbnailShots;
     case Session::DOCKSPACE_ROUNDTRIP:
         return kDockspaceShots;
+    case Session::UPDATE_STATUS:
+        return kUpdateStatusShots;
     case Session::MULTI_ROOT:
         return kMultiRootShots;
     case Session::NONE:
@@ -777,6 +827,15 @@ const ReportCheck kDockRestored{"layoutRestored", "true"};
 const ReportCheck kDockSwapped{"layoutPanelXs", "236|504"};
 const ReportCheck kDockContained{"layoutContained", "true"};
 const ReportCheck kDockPreviewRect{"layoutPreviewRect", "242,322,250,146"};
+const ReportCheck kStatusSkipped{"updateRow", "1111111 is behind. Not updated"};
+const ReportCheck kStatusSkippedReason{"log", "UPDATE skipped: checkout has local changes", true};
+const ReportCheck kStatusFailed{"updateRow", "1111111 is behind. Update failed"};
+const ReportCheck kStatusFailedLog{"updateLog", "build-launcher/update.log"};
+const ReportCheck kStatusReady{"updateRow", "1111111 is behind. A newer copy is ready"};
+const ReportCheck kStatusNoRow{"updateRow", "none"};
+const ReportCheck kStatusNoLog{"updateLog", "none"};
+const ReportCheck kUpdateButton{"updateButton", "Update"};
+const ReportCheck kRestartButton{"updateButton", "Restart"};
 
 #undef IR_LAUNCHER_FAVOURITE
 
@@ -910,6 +969,21 @@ const ShotAssertions kDockspaceAssertions[] = {
      predicate(&reportMatches, &kAssetSubjectMatches, "viewport_subject_survived")},
 };
 
+const ShotAssertions kUpdateStatusAssertions[] = {
+    {predicate(&reportMatches, &kStatusSkipped, "skipped_names_the_copy_behind"),
+     predicate(&reportMatches, &kStatusSkippedReason, "skipped_reason_logged"),
+     predicate(&reportMatches, &kStatusNoLog, "skipped_offers_no_log"),
+     predicate(&reportMatches, &kUpdateButton, "skipped_keeps_update")},
+    {predicate(&reportMatches, &kStatusFailed, "failed_names_the_copy_behind"),
+     predicate(&reportMatches, &kStatusFailedLog, "failed_offers_the_log"),
+     predicate(&reportMatches, &kUpdateButton, "failed_keeps_update")},
+    {predicate(&reportMatches, &kStatusReady, "ready_says_so"),
+     predicate(&reportMatches, &kStatusNoLog, "ready_offers_no_log"),
+     predicate(&reportMatches, &kRestartButton, "ready_offers_restart")},
+    {predicate(&reportMatches, &kStatusNoRow, "current_shows_no_row"),
+     predicate(&reportMatches, &kUpdateButton, "current_restores_update")},
+};
+
 const ShotAssertions kMultiRootAssertions[] = {
     {predicate(&reportMatches, &kMultiDiscovered, "invalid_candidates_skipped"),
      predicate(&reportMatches, &kMultiBaseOnly, "base_only_configured"),
@@ -969,6 +1043,8 @@ std::span<const ShotAssertions> sessionAssertions(Session session) {
         return kThumbnailAssertions;
     case Session::DOCKSPACE_ROUNDTRIP:
         return kDockspaceAssertions;
+    case Session::UPDATE_STATUS:
+        return kUpdateStatusAssertions;
     case Session::MULTI_ROOT:
         return kMultiRootAssertions;
     case Session::NONE:
@@ -985,6 +1061,7 @@ static_assert(std::size(kSettingsAssertions) == std::size(kSettingsShots));
 static_assert(std::size(kAssetPreviewAssertions) == std::size(kAssetPreviewShots));
 static_assert(std::size(kThumbnailAssertions) == std::size(kThumbnailShots));
 static_assert(std::size(kDockspaceAssertions) == std::size(kDockspaceShots));
+static_assert(std::size(kUpdateStatusAssertions) == std::size(kUpdateStatusShots));
 static_assert(std::size(kMultiRootAssertions) == std::size(kMultiRootShots));
 
 IRPrefab::GuiTest::LatchState g_assertLatch;
@@ -997,6 +1074,9 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
     const std::span<const ShotAssertions> assertions = sessionAssertions(g_session);
     if (shotIndex < 0 || shotIndex >= static_cast<int>(assertions.size())) {
         return;
+    }
+    if (g_session == Session::UPDATE_STATUS) {
+        g_updateStatusShot = shotIndex;
     }
     const ShotAssertions &shot = assertions[static_cast<std::size_t>(shotIndex)];
     IRPrefab::GuiTest::onFrame(
@@ -1074,6 +1154,7 @@ int main(int argc, char **argv) {
          "asset_preview",
          "thumbnail_chain",
          "dockspace_roundtrip",
+         "update_status",
          "multi_root"},
         "none"
     );
@@ -1186,6 +1267,10 @@ void registerLuaBindings() {
         launcher["updateFailedLog"] = []() -> sol::optional<std::string> {
             std::string log = IREngine::args().getString("--update-failed");
             return log.empty() ? sol::nullopt : sol::optional<std::string>{std::move(log)};
+        };
+        launcher["supervisorStatus"] = [root]() -> sol::optional<std::string> {
+            auto text = IRLauncher::readSupervisorStatus(root);
+            return text ? sol::optional<std::string>{std::move(*text)} : sol::nullopt;
         };
         launcher["runDir"] = []() -> sol::optional<std::string> {
             const auto runDir = IRLauncher::runDirectoryUnderRoot(*IREngine::toolRoot());
@@ -1306,7 +1391,8 @@ void registerLuaBindings() {
             }
             return resolved->string();
         };
-        if (args.getFlag("--supervised")) {
+        if (args.getFlag("--supervised") ||
+            IRLauncher::g_session == IRLauncher::Session::UPDATE_STATUS) {
             launcher["requestUpdate"] = []() {
                 IRLauncher::g_updateRequested = true;
                 IRWindow::closeWindow();
