@@ -120,6 +120,7 @@ gates; each form below prompts or misbehaves under unattended operation.
 - **No `cd <path> && git …`** — use `git -C <path> …`; the compound form
   may need an approval an unattended pane cannot give; whether it does
   differs by host and permission mode.
+- **No `cd` out of the pane's worktree**: it moves every later call and `fleet-guard-bash` refuses it; use `git -C <path>`, an absolute path, or `(cd <dir> && …)`.
 - **No `cmd > file`** — the redirect may need an approval an unattended pane
   cannot give; whether it does differs by host and permission mode. Read stdout
   from the tool result; write files with the **Write** tool.

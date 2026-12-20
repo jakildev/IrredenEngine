@@ -1220,7 +1220,22 @@ unset _p
 # ----------------------------------------------------------------------
 # Step 3: write per-worktree .claude/settings.local.json
 # ----------------------------------------------------------------------
-#
+
+# worktree_tool_shell — print the shell a pane's Bash tool should run under, or
+# nothing to leave the harness's own choice. The harness otherwise runs the host
+# user's login shell; under zsh, unquoted variables do not split and "$V:h" is a
+# history modifier, so bash-shaped commands misread without an error. Native
+# Windows already uses Git Bash, and macOS's system bash 3.2 lacks what the
+# fleet's commands assume.
+worktree_tool_shell() {
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    esac
+    if (( BASH_VERSINFO[0] >= 4 )) && [[ "$BASH" == /* && -x "$BASH" ]]; then
+        printf '%s\n' "$BASH"
+    fi
+}
+
 # Worktrees are treated as separate projects by Claude Code. Without
 # additionalDirectories, any access to the main clone (build/, test/,
 # engine/) triggers a path-scope prompt that blocks unattended operation.
@@ -1248,13 +1263,15 @@ write_worktree_settings() {
     # prone session cwd). argv[4] = $ENGINE — the guard hook lives under the engine
     # clone's scripts/fleet, which game-side worktrees (repo_root=$GAME) can't reach
     # via repo_root; the engine root is the stable source for the hook path.
-    python3 - "$settings_file" "$repo_root" "$wt" "$ENGINE" <<'PYEOF'
+    # argv[5] = the shell for the pane's Bash tool, empty for the harness default.
+    python3 - "$settings_file" "$repo_root" "$wt" "$ENGINE" "$(worktree_tool_shell)" <<'PYEOF'
 import json, sys, os
 
 settings_file = sys.argv[1]
 repo_root     = sys.argv[2]
 worktree      = sys.argv[3]
 engine_root   = sys.argv[4]
+tool_shell    = sys.argv[5]
 
 baseline = [
     "Edit(*)",
@@ -1494,9 +1511,13 @@ for event, groups in existing_hooks.items():
 # env: the authoritative worktree-identity signal for the edit guard and every
 # Bash call in sessions launched from this worktree. Hand-added env entries
 # survive regeneration (same contract as allow/hooks); fleet wins only on
-# its own key.
+# its own keys. CLAUDE_CODE_SHELL is the harness's setting for the Bash tool's
+# shell alone; SHELL would reach every child program too.
 env_out = dict(existing_env)
 env_out["FLEET_ASSIGNED_WORKTREE"] = worktree
+env_out.pop("CLAUDE_CODE_SHELL", None)
+if tool_shell:
+    env_out["CLAUDE_CODE_SHELL"] = tool_shell
 
 out = {
     "permissions": {
