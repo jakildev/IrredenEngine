@@ -33,59 +33,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 #include "ir_surface_material.glsl"
 
 #include "ir_lighting_frame_data.glsl"
-
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;
-    uniform ivec2 trixelCanvasOffsetZ1;
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    // Smooth-camera-Z-yaw per-axis route selector (mirrors
-    // FrameDataVoxelToCanvas::perAxisRoute_). 0 = single canvas; nonzero = lighting
-    // a per-axis canvas, reconstruct world-pos face-locally.
-    uniform int perAxisRoute;
-    uniform ivec2 canvasSizePixels;
-    uniform ivec2 cullIsoMin;
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;
-    uniform float rasterYaw;
-    uniform float residualYaw;
-    // 1.0 for a detached entity canvas (re-voxelize solid), 0.0 for the world
-    // canvas. A detached re-voxelize canvas carries no sun-shadow map / light
-    // volume — unless it opts into world receive, the pass forces shadow = 1.0
-    // and disables the light-volume term so slots 4/5 (inert placeholders) are
-    // never sampled.
-    uniform float isDetachedCanvas;
-    // Per-face 2x2 residual-yaw deformation, cols packed .xy / .zw. The
-    // source-face path below reconstructs each detached face's footprint
-    // from it, so these slots are read here, not just reserved for layout.
-    uniform vec4 faceDeform[3];
-    // Per-slot world FaceId (0..5); must match c_voxel_to_trixel_stage_1.glsl.
-    // Lighting maps the decoded depth slot → world FaceId for the
-    // six-face outward normal used by Lambert + the HDR sky-term.
-    uniform ivec4 visibleFaceIds;
-    // Iso depth axis; (1,1,1) on the world canvas, per-axis on a detached
-    // re-voxelize canvas. Read by the source-face footprint and normal.
-    uniform vec4 voxelDepthAxis;
-    // World-receive offset. `.xyz` = the opt-in world-placed
-    // detached re-voxelize entity's world cell origin; `.w` = 1.0 when the solid
-    // opts into world placement, else 0.0. Recovers each detached voxel's world
-    // pos as (model pos + .xyz) for the shared sun-shadow + light-volume sample.
-    uniform vec4 detachedWorldReceive;
-    // Members between here and perAxisStoreFrame are declared only to reach
-    // its std140 offset.
-    uniform ivec4 _visibleIsoBoundsPadding;
-    uniform ivec4 _resolveFeederPadding;
-    uniform ivec4 _overflowScratchLayoutPadding;
-    uniform ivec4 _overflowSortStepPadding;
-    uniform vec4 _detachedViewToWorldPadding;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into. FrameDataVoxelToCanvas::perAxisStoreFrame_ (offset 256).
-    uniform ivec4 perAxisStoreFrame;
-    ivec4 _fogCeilingPadding;
-    vec4 cameraViewRotation;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 layout(rgba8, binding = 0) uniform image2D trixelColors;
 layout(r32i, binding = 1) readonly uniform iimage2D trixelDistances;

@@ -24,38 +24,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 #define IR_FOG_LOS_BINDING 4
 #include "ir_fog_common.glsl"
 
-// Mirrors FrameDataVoxelToTrixel; std140 layout must match the producer
-// declaration in c_voxel_to_trixel_stage_1.glsl.
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    vec2 frameCanvasOffset;
-    ivec2 trixelCanvasOffsetZ1;
-    ivec2 voxelRenderOptions;
-    ivec2 _voxelDispatchGrid;
-    int _voxelCount;
-    int perAxisRoute;
-    ivec2 canvasSizePixels;
-    ivec2 _cullIsoMin;
-    ivec2 _cullIsoMax;
-    float visualYaw;
-    float rasterYaw;
-    float residualYaw;
-    float _isDetachedCanvas;
-    vec4 _faceDeform[3];
-    ivec4 visibleFaceIds;
-    // Members between here and perAxisStoreFrame are declared only to reach
-    // its std140 offset.
-    vec4 _voxelDepthAxisPadding;
-    vec4 _detachedWorldReceivePadding;
-    ivec4 _visibleIsoBoundsPadding;
-    ivec4 _resolveFeederPadding;
-    ivec4 _overflowScratchLayoutPadding;
-    ivec4 _overflowSortStepPadding;
-    vec4 _detachedViewToWorldPadding;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into. FrameDataVoxelToCanvas::perAxisStoreFrame_ (offset 256).
-    ivec4 perAxisStoreFrame;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 layout(rgba8, binding = 0) uniform image2D trixelColors;
 layout(r32i, binding = 1) readonly uniform iimage2D trixelDistances;

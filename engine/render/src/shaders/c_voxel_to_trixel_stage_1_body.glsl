@@ -27,11 +27,9 @@
 // ir_voxel_face_select.glsl, this body. The per-axis wrappers also define IR_PER_AXIS_PASS;
 // the append wrapper defines IR_OVERFLOW_APPEND and includes ir_per_axis_face_footprint.glsl
 // and ir_per_axis_occlusion.glsl ahead of the body.
-// The body carries no `#include` of its own because its
-// prerequisite chain is macro-parameterized (ir_voxel_face_select.glsl reads
-// IR_VOXEL_FOG_GRID_BINDING; this body reads IR_FEEDER_PASS / IR_STORE_WINNER_ELECTION /
-// IR_PER_AXIS_PASS), and a self-include could resolve a macro-consuming file above the
-// wrapper's `#define`.
+// Only macro-free dependencies such as the frame block can be included here.
+// The wrapper must define IR_VOXEL_FOG_GRID_BINDING before the first
+// inclusion of ir_voxel_face_select.glsl.
 // Variant-only code sits under `#if IR_FEEDER_PASS` / `#if IR_STORE_WINNER_ELECTION` /
 // `#if IR_PER_AXIS_PASS` / `#if IR_OVERFLOW_APPEND` so each kernel compiles with the other
 // variants' branches textually absent: a runtime uniform branch would be predicated on every
@@ -60,99 +58,7 @@ layout(local_size_x = 2, local_size_y = 3, local_size_z = 8) in;
 //   canvasPixel = trixelCanvasOffsetZ1 + floor(cameraIso) + pos3DtoPos2DIso(world)
 // frameCanvasOffset holds floor(cameraIso) from the CPU side.
 // Canvas Y increases upward; the trixel-to-framebuffer pass flips V.
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;         // floor(cameraIso)
-    uniform ivec2 trixelCanvasOffsetZ1;     // canvas origin for Z-face voxels
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    // Smooth-camera-Z-yaw per-axis axis (mirrors
-    // FrameDataVoxelToCanvas::perAxisRoute_): 1/2/3 = the X/Y/Z per-axis canvas
-    // the IR_PER_AXIS_PASS kernels walk. The general kernels never read it.
-    uniform int perAxisRoute;
-    uniform ivec2 canvasSizePixels;         // trixel canvas dimensions
-    uniform ivec2 cullIsoMin;               // iso-space cull viewport (matches CPU chunk mask)
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;                // continuous Z-yaw (radians)
-    uniform float rasterYaw;                // cardinal-snap multiple of pi/2 nearest visualYaw
-    // visualYaw - rasterYaw, in [-pi/4, pi/4]. faceDeform[] absorbs it during
-    // the trixel emit.
-    uniform float residualYaw;
-    // 1.0 for a detached entity canvas, 0.0 for the world canvas. Gates
-    // emitDeformedFace max super-sample level (world: 2, detached: 6).
-    uniform float isDetachedCanvas;
-    // Per-slot deformation matrix packed column-major into vec4: .xy = col0,
-    // .zw = col1 of IRMath::faceDeformationMatrix(axis(visibleFaceIds[slot]),
-    // residualYaw). **Indexed by visible-triplet SLOT (0/1/2)**, not by axis —
-    // at non-zero cardinal the WORLD face whose matrix lives at slot s
-    // changes per `visibleFaceIds[s]`. Identity at residualYaw==0.
-    uniform vec4 faceDeform[3];
-    // Per-slot world FaceId (0..5 = X_NEG/X_POS/Y_NEG/Y_POS/Z_NEG/Z_POS) —
-    // the three camera-visible faces resolved by
-    // `IRMath::visibleFaceTripletCardinal` on the CPU. Slot 0/1/2 map to the
-    // workgroup-local face slot returned by `localIDToFace_2x3`; `.w` != 0
-    // marks a re-voxelize detached canvas. At cardinal 0 the default
-    // {0, 2, 4} = {X_NEG, Y_NEG, Z_NEG}.
-    uniform ivec4 visibleFaceIds;
-    // Model-frame iso depth axis `R⁻¹·(1,1,1)` for the per-voxel occlusion
-    // metric. (1,1,1) for the world canvas / identity entity, so
-    // isoDepthAlongAxis collapses to pos3DtoDistance; a rotated DETACHED
-    // canvas uploads `IRMath::isoDepthAxisModel(rotation)`. `.w` is std140
-    // padding. std140 offset 144.
-    uniform vec4 voxelDepthAxis;
-    // World-receive offset for a world-placed detached re-voxelize solid.
-    // `.xyz` = the entity's world cell origin (`roundVec3HalfUp(translation)`,
-    // the SAME offset c_lighting_to_trixel adds to world-sample shadow + light);
-    // `.w` = 1.0 when world-placed, else 0.0. The detached re-voxelize canvas
-    // rasters its pool in the pool-centered MODEL frame, so the fog cut-face +
-    // own-column tests recover each voxel's WORLD column as
-    // `roundHalfUp(voxelPosition.xy) + roundHalfUp(.xy)`
-    // and decide "hidden" against the shared world fog grid. std140 offset 160,
-    // matching FrameDataVoxelToCanvas; the all-zero value leaves the world /
-    // per-axis / screen-locked canvases unaffected.
-    uniform vec4 detachedWorldReceive;
-    // Un-widened iso cull viewport for the depth-only shadow-feeder path.
-    // Read by stage 2 only; declared here so the reserved lane lands at the same
-    // std140 offset (192) as FrameDataVoxelToCanvas::resolveMode_.
-    uniform ivec4 visibleIsoBounds;
-    // Reserved; no shader reads it. Which per-axis pass a dispatch runs is its
-    // compiled variant. Kept so every binding-7 shader shares one std140 layout.
-    uniform int resolveMode;
-    // Per-voxel Hi-Z occlusion-cull gate, read by the compact only — declared
-    // here so the feeder lanes land at their real std140 offsets (200/204)
-    // behind FrameDataVoxelToCanvas::occlusionCullMipCount_ at 196.
-    uniform int occlusionCullMipCount;
-    // Shadow-feeder dispatch partition. Which pass this kernel is (visible vs
-    // feeder) is the compile-time `IR_FEEDER_PASS`, not a uniform. The feeder
-    // variant reads from the TAIL of the compacted buffer at
-    // feederPassTailBase-1-compactedIdx and rasters a STRIDED micro-grid capped
-    // to feederSubCap per face edge (feederSubCap² cells vs effSub²); the
-    // visible variant never touches these two fields. Feeders are off-screen
-    // shadow casters — their coarser trixel depth feeds only the sun-shadow
-    // bake, never an on-screen pixel. feederSubCap == effSub rasters feeders at
-    // full visible density. Both lanes stay in the std140 block (offsets
-    // 200/204) so every binding-7 shader shares one layout.
-    uniform int feederSubCap;
-    uniform int feederPassTailBase;
-    // Overflow scratch layout: region base offsets (in uints) into the unified
-    // binding-28 scratch + the entry cap. .x is non-zero while this frame's
-    // occluder pyramid is bound for the append, .y = ctrl block (draw args +
-    // counters), .z = overflow entries, .w = entry cap. Region 0 holds winner
-    // ids. std140 offset 208 mirrors
-    // FrameDataVoxelToCanvas::overflowScratchLayout_. Read by the append.
-    uniform ivec4 overflowScratchLayout;
-    uniform ivec4 overflowSortStep;
-    uniform vec4 detachedViewToWorld;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into. FrameDataVoxelToCanvas::perAxisStoreFrame_ (offset 256).
-    uniform ivec4 perAxisStoreFrame;
-    // .x non-zero while the bound fog window has a ceiling-enabled source
-    // live; face selection's one-uniform ceiling gate.
-    // FrameDataVoxelToCanvas::fogCeilingEnabled_ (offset 272).
-    uniform ivec4 fogCeilingEnabled;
-    uniform vec4 cameraViewRotation;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 layout(std430, binding = 5) readonly buffer PositionBuffer {
     vec4 positions[];
@@ -501,7 +407,7 @@ void main() {
     const VoxelFaceSelect sel = selectVoxelFace(
         faceId, reVoxelize, voxels[voxelIndex].reserved, flagsByte,
         voxelPosition, faceSelectRoute, isDetachedCanvas, detachedWorldReceive,
-        detachedViewToWorld, fogCeilingEnabled.x
+        voxelDetachedViewToWorld, voxelFogCeilingEnabled.x
     );
     if (!sel.keepFace) return;
     faceId = sel.faceId;

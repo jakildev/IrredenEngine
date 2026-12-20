@@ -28,36 +28,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 // Per-axis canvases clear to INT_MAX (the per-axis encoding's empty sentinel).
 const int kEmptyDistanceEncoded = 0x7FFFFFFF;
 
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;
-    uniform ivec2 trixelCanvasOffsetZ1;
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    uniform int perAxisRoute;
-    uniform ivec2 canvasSizePixels;       // MAIN canvas size (set by the resolve system)
-    uniform ivec2 cullIsoMin;
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;
-    uniform float rasterYaw;
-    uniform float residualYaw;
-    uniform float _yawPadding;
-    uniform vec4 _faceDeformPadding[3];
-    uniform ivec4 visibleFaceIds;
-    // Members between here and perAxisStoreFrame are declared only to reach
-    // its std140 offset.
-    uniform vec4 _voxelDepthAxisPadding;
-    uniform vec4 _detachedWorldReceivePadding;
-    uniform ivec4 _visibleIsoBoundsPadding;
-    uniform ivec4 _resolveFeederPadding;
-    uniform ivec4 _overflowScratchLayoutPadding;
-    uniform ivec4 _overflowSortStepPadding;
-    uniform vec4 _detachedViewToWorldPadding;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into. FrameDataVoxelToCanvas::perAxisStoreFrame_ (offset 256).
-    uniform ivec4 perAxisStoreFrame;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 // Input: ONE per-axis voxel canvas (face-local in-plane store, R32I).
 layout(r32i, binding = 0) readonly uniform iimage2D perAxisDistances;

@@ -66,36 +66,7 @@
 
 layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 
-// Prefix of FrameDataVoxelToCanvas (binding 7) through overflowSortStep_
-// (offset 224). Only the fields this pass reads are named; every other field
-// is padded so the std140 offsets stay in lockstep with the C++ struct (the
-// c_light_overflow_faces.glsl prefix, extended one ivec4).
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    vec2  _frameCanvasOffset;
-    ivec2 _trixelCanvasOffsetZ1;
-    ivec2 _voxelRenderOptions;
-    ivec2 _voxelDispatchGrid;
-    int   _voxelCount;
-    int   _perAxisRoute;
-    ivec2 _canvasSizePixels;
-    ivec2 _cullIsoMin;
-    ivec2 _cullIsoMax;
-    float _visualYaw;
-    float _rasterYaw;
-    float _residualYaw;
-    float _isDetachedCanvas;
-    vec4  _faceDeformPadding[3];
-    ivec4 _visibleFaceIds;
-    vec4  _voxelDepthAxisUnused;
-    vec4  _detachedWorldReceive;
-    ivec4 _visibleIsoBounds;
-    int   _resolveMode;
-    int   _occlusionCullMipCount;
-    int   _feederSubCap;
-    int   _feederPassTailBase;
-    ivec4 overflowScratchLayout;   // .x reserved, .y ctrl base, .z entry base, .w cap
-    ivec4 overflowSortStep;        // .x mode, .y stage k, .z pLo, .w pHi
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 // The unified per-axis resolve scratch, bound whole at 28 during the
 // per-axis window. Plain (non-atomic) access is safe here: every dispatch of

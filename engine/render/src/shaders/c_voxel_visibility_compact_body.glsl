@@ -11,54 +11,7 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;
-    uniform ivec2 trixelCanvasOffsetZ1;
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    // Per-axis store list-walk split, carried in the perAxisRoute_ slot (which the compact
-    // does not otherwise read). 0 = single full list. Non-zero = split mode: append each
-    // visible voxel into the axis regions it has an exposed face on; the value is the
-    // per-region element capacity, i.e. the stride between those three regions in
-    // compactedVoxelIndices.
-    uniform int perAxisSplitStride;
-    uniform ivec2 canvasSizePixels;
-    uniform ivec2 cullIsoMin;
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;
-    uniform float rasterYaw;
-    uniform float residualYaw;
-    // Prefix through residualYaw is the shared binding-7 head. The remaining fields
-    // match the FrameDataVoxelToCanvas / stage-1 UBO offsets. This pass reads faceDeform and
-    // occlusionCullMipCount (per-voxel occlusion cull) and visibleIsoBounds,
-    // isDetachedCanvas and feederSubCap (feeder classify); the rest are layout placeholders.
-    uniform float isDetachedCanvas;     // offset 76
-    uniform vec4 faceDeform[3];         // offset 80
-    uniform ivec4 visibleFaceIds;       // offset 128
-    uniform vec4 voxelDepthAxis;        // offset 144
-    uniform vec4 detachedWorldReceive;  // offset 160
-    // Un-widened (no shadow-feeder sweep) visible iso viewport. The feeder classify routes a
-    // survivor OUTSIDE this box (an off-screen feeder, stage 2's skip convention) to the
-    // feeder dispatch struct instead of the full-density visible list. The per-voxel
-    // occlusion cull does not gate on this box; its domain is the whole Hi-Z canvas.
-    uniform ivec4 visibleIsoBounds;     // offset 176
-    uniform int resolveMode;            // offset 192
-    // Per-voxel Hi-Z occlusion-cull gate: 0 = off, non-zero = Hi-Z chain level count → run
-    // the per-voxel test.
-    uniform int occlusionCullMipCount;  // offset 196
-    // Shadow-feeder dispatch partition. feederSubCap = the per-face-edge micro-grid cap for
-    // the feeder dispatch (struct 1's zTotal = feederSubCap²); feederPassTailBase is read by
-    // stage 1.
-    uniform int feederSubCap;           // offset 200
-    uniform int feederPassTailBase;     // offset 204
-    ivec4 overflowScratchLayout;
-    ivec4 overflowSortStep;
-    vec4 detachedViewToWorld;
-    ivec4 perAxisStoreFrame;
-    ivec4 fogCeilingEnabled;
-    vec4 cameraViewRotation;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 // Finest Hi-Z downsampled level (conceptual mip 1) over this frame's complete canvas distances, R32I.
 // Bound as a read-only image at unit 1 by VOXEL_TO_TRIXEL_STAGE_1 when this compact runs.
@@ -308,7 +261,7 @@ void finalizeDispatchDims() {
     const uint visibleSlices = uint(voxelDispatchMicroSliceCount(
         voxelRenderOptions.x, voxelRenderOptions.y
     ));
-    if (perAxisSplitStride == 0) {
+    if (perAxisRoute == 0) {
         writeDispatchDims(0u, visibleSlices);
         // Struct 1 = the feeder dispatch, strided to
         // feederSubCap² micro-cells per face (vs effSub² for visible).
@@ -409,7 +362,7 @@ void main() {
                     isoPos.y <= cullIsoMax.y + cullMargin &&
                     (fogWholeBodyExempt || !fogColumnUnexplored(voxelPosRaw) ||
                      fogColumnInVisionCircle(voxelPosRaw)) && ceilingPossible) {
-                    if (perAxisSplitStride == 0) {
+                    if (perAxisRoute == 0) {
                         // Fully-interior drop: a voxel with all six face-occlusion
                         // bits set can emit nothing downstream — stage 1/2 fail
                         // faceIsExposed on every slot, and the opposite-polarity
@@ -467,7 +420,7 @@ void main() {
                         // fully-interior voxel also enters any region adjacent to a possible
                         // ceiling cut, bounded by the lower visibility envelope.
                         uint flagsByte = (voxels[idx].materialFlagBone >> 8u) & 0xFFu;
-                        uint stride = uint(perAxisSplitStride);
+                        uint stride = uint(perAxisRoute);
 #if IR_FOG_CEILING_PASS
                         // Lower envelope of the voxel's own column (every phase's
                         // ceiling height is at most dzUp + span): below 1 means the
@@ -515,7 +468,7 @@ void main() {
     memoryBarrierBuffer();
 
     if (gl_LocalInvocationIndex == 0u) {
-        if (perAxisSplitStride != 0) {
+        if (perAxisRoute != 0) {
             uint uniqueSurvivors = 0u;
             for (int lane = 0; lane < 64; ++lane) {
                 uniqueSurvivors += groupUniqueSurvivors[lane];
