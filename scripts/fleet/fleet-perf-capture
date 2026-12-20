@@ -32,7 +32,6 @@ from fleet_perf_capture import (  # noqa: E402
     idle_ready,
     live_dispatches,
     missing_report_parts,
-    parse_ref_selector,
     parse_request,
     prune_terminal,
     redact_report,
@@ -40,6 +39,7 @@ from fleet_perf_capture import (  # noqa: E402
     request_root,
     substitute_args,
     utc_now,
+    validate_ref_selector,
     validate_tool_args,
     within_window,
 )
@@ -187,21 +187,34 @@ class AdmissionLock:
 
 
 def trusted_ref(candidate: Candidate, checkout_ref: str, repo: str) -> str:
-    pr_number, side = parse_ref_selector(candidate.kind, candidate.number, checkout_ref)
     if candidate.kind == "pr":
-        if side == "head":
-            return f"refs/pull/{pr_number}/head"
-        if side == "base" and candidate.base_ref:
-            return f"refs/heads/{candidate.base_ref}"
-        raise RequestError("PR checkout refs must be pr-head or pr-base")
-    if side == "master":
-        return "refs/heads/master"
-    pull = json.loads(gh(["api", f"repos/{repo}/pulls/{pr_number}"]).stdout)
-    if pull.get("state") != "open" or pull.get("base", {}).get("repo", {}).get("full_name") != repo:
-        raise RequestError(f"declared PR {pr_number} is not an open engine PR")
-    if side == "head":
-        return f"refs/pull/{pr_number}/head"
-    return f"refs/heads/{pull['base']['ref']}"
+        def declaring_base(_number: int) -> str:
+            if not candidate.base_ref:
+                raise RequestError("declaring PR has no resolved base branch")
+            return candidate.base_ref
+
+        return validate_ref_selector(
+            candidate.kind,
+            candidate.number,
+            checkout_ref,
+            resolve_pr_base=declaring_base,
+        )
+
+    def issue_pr_base(pr_number: int) -> str:
+        pull = json.loads(gh(["api", f"repos/{repo}/pulls/{pr_number}"]).stdout)
+        if (
+            pull.get("state") != "open"
+            or pull.get("base", {}).get("repo", {}).get("full_name") != repo
+        ):
+            raise RequestError(f"declared PR {pr_number} is not an open engine PR")
+        return pull["base"]["ref"]
+
+    return validate_ref_selector(
+        candidate.kind,
+        candidate.number,
+        checkout_ref,
+        resolve_pr_base=issue_pr_base,
+    )
 
 
 def write_comment(repo: str, candidate: Candidate, body: str, state_dir: Path) -> None:

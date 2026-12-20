@@ -213,28 +213,31 @@ def authorize_request(
         raise RequestError("capture request changed during the attempt")
 
 
-def parse_ref_selector(kind: str, number: int, selector: str) -> tuple[int | None, str]:
+def validate_ref_selector(
+    kind: str,
+    number: int,
+    selector: str,
+    *,
+    resolve_pr_base: Callable[[int], str] | None = None,
+) -> str:
     if kind == "pr":
         if selector == "pr-head":
-            return number, "head"
+            return f"refs/pull/{number}/head"
         if selector == "pr-base":
-            return number, "base"
+            if resolve_pr_base is None:
+                raise RequestError("pr-base requires the declaring PR's resolved base branch")
+            return f"refs/heads/{resolve_pr_base(number)}"
         raise RequestError("PR checkout refs must be pr-head or pr-base")
     if selector == "master":
-        return None, "master"
+        return "refs/heads/master"
     match = re.fullmatch(r"pr:([1-9][0-9]*):(head|base)", selector)
     if match is None:
         raise RequestError("issue checkout refs must be master or pr:<number>:head|base")
     pr_number, side = match.groups()
-    return int(pr_number), side
-
-
-def validate_ref_selector(kind: str, number: int, selector: str) -> str:
-    pr_number, side = parse_ref_selector(kind, number, selector)
-    if side == "master":
-        return "refs/heads/master"
     if side == "base":
-        raise RequestError("PR-base selectors require the resolved open PR base branch")
+        if resolve_pr_base is None:
+            raise RequestError("issue PR-base selectors require the resolved open PR base branch")
+        return f"refs/heads/{resolve_pr_base(int(pr_number))}"
     return f"refs/pull/{pr_number}/head"
 
 

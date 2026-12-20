@@ -39,12 +39,12 @@ from fleet_perf_capture import (  # noqa: E402
     idle_ready,
     live_dispatches,
     missing_report_parts,
-    parse_ref_selector,
     parse_request,
     prune_terminal,
     redact_report,
     report_parts,
     substitute_args,
+    validate_ref_selector,
     validate_tool_args,
     within_window,
 )
@@ -140,11 +140,16 @@ class RequestParserTests(unittest.TestCase):
         )
 
     def test_ref_selector_grammar_is_shared_with_the_runner(self):
-        self.assertEqual(parse_ref_selector("pr", 7, "pr-head"), (7, "head"))
-        self.assertEqual(parse_ref_selector("issue", 1, "master"), (None, "master"))
-        self.assertEqual(parse_ref_selector("issue", 1, "pr:9:base"), (9, "base"))
+        self.assertEqual(validate_ref_selector("pr", 7, "pr-head"), "refs/pull/7/head")
+        self.assertEqual(validate_ref_selector("issue", 1, "master"), "refs/heads/master")
+        self.assertEqual(
+            validate_ref_selector(
+                "issue", 1, "pr:9:base", resolve_pr_base=lambda number: f"base-{number}"
+            ),
+            "refs/heads/base-9",
+        )
         with self.assertRaises(RequestError):
-            parse_ref_selector("issue", 1, "refs/heads/private")
+            validate_ref_selector("issue", 1, "refs/heads/private")
 
     def test_every_allowlisted_tool_uses_its_native_parser(self):
         with tempfile.TemporaryDirectory() as temporary:
