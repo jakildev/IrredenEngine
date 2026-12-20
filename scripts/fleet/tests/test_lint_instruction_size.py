@@ -6,6 +6,7 @@ since the base side is read from a ref's tree."""
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -76,7 +77,8 @@ class TempTree(unittest.TestCase):
 
     def run_main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
+        env = {"RATCHET_TIGHT_BASE": "0", "RATCHET_ALLOW_BASELINE_RAISE": "0"}
+        with patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
             rc = lint.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
@@ -315,7 +317,8 @@ class AgainstRef(unittest.TestCase):
 
     def run_main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
+        env = {"RATCHET_TIGHT_BASE": "0", "RATCHET_ALLOW_BASELINE_RAISE": "0"}
+        with patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
             rc = lint.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
@@ -563,8 +566,11 @@ class RootFlag(unittest.TestCase):
         self.git("commit", "-qm", "head")
 
     def run_lint(self, *argv):
+        env = os.environ.copy()
+        env["RATCHET_TIGHT_BASE"] = "0"
+        env["RATCHET_ALLOW_BASELINE_RAISE"] = "0"
         proc = subprocess.run([sys.executable, str(SUBJECT), "--root", str(self.root), *argv],
-                              cwd=SUBJECT.parent, capture_output=True, text=True)
+                              cwd=SUBJECT.parent, capture_output=True, text=True, env=env)
         return proc.returncode, proc.stdout, proc.stderr
 
     @staticmethod

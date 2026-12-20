@@ -291,13 +291,21 @@ class CreationSizeTest(unittest.TestCase):
         self.assertEqual(counts["flags"], {self.ROOT: 2})
         self.assertEqual(counts["flag_names"], {self.ROOT: ["--a", "--b"]})
 
-    def test_stale_flags_entry_fails(self):
+    def test_stale_flags_entry_passes_with_notice(self):
         self.add(f"{self.ROOT}/main.cpp", 5)
         self.seed(flags={self.ROOT: 1, "creations/demos/gone": 3})
-        result, _, errors = self.run_main()
+        result, output, errors = self.run_main()
+        self.assertEqual(result, 0, output + errors)
+        self.assertIn("notice: baseline flags entry creations/demos/gone is stale", output)
+
+    def test_stale_flags_entry_does_not_hide_a_regression(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("old", "new"))
+        self.seed(flags={self.ROOT: 1, "creations/demos/gone": 3})
+        result, output, errors = self.run_main()
         self.assertEqual(result, 1)
-        self.assertIn("creations/demos/gone", errors)
-        self.assertIn("no tracked source", errors)
+        self.assertIn("notice: baseline flags entry creations/demos/gone is stale", output)
+        self.assertIn(f"creation {self.ROOT}: 2 argument declaration(s), budget 1", output)
+        self.assertIn("ratchet failed", errors)
 
     def test_declaration_moved_to_sibling_keeps_count(self):
         main = f"{self.ROOT}/main.cpp"
