@@ -326,9 +326,13 @@ def _lane_state(prs, lane=None, game_prs=()):
 
 
 def _ready(num, **over):
+    fork = over.pop("isCrossRepository", False)
     fields = {"labels": ["fleet:approved"], "author": "owner", "checks": "green"}
     fields.update(over)
-    return _pr(num, **fields)
+    pr = _pr(num, **fields)
+    if fork is not None:
+        pr["isCrossRepository"] = fork
+    return pr
 
 
 def _signals(state):
@@ -364,6 +368,16 @@ class AutoMergeLaneWake(unittest.TestCase):
                 self.assertEqual(project_merger(_lane_state([_ready(1, author=author)])), [])
         self.assertEqual(_signals(_lane_state([_ready(1, author="OWNER")])),
                          {("engine", 1): "auto-merge"})
+
+    def test_a_lane_account_fork_or_an_unread_fork_field_is_not_a_row(self):
+        for fork in (True, None):
+            with self.subTest(isCrossRepository=fork):
+                pr = _ready(1, isCrossRepository=fork)
+                self.assertEqual(project_merger(_lane_state([pr])), [])
+                self.assertFalse(_mod._automerge_takes(LANE["engine"], pr, set(pr["labels"])))
+
+    def test_the_pr_list_requests_the_fork_field(self):
+        self.assertIn("isCrossRepository", _mod._PR_LIST_FIELDS.split(","))
 
     def test_a_label_the_lane_refuses_is_not_a_row(self):
         for label in ("human:hold", "fleet:has-nits", "fleet:auto-merged", "fleet:changes-made",

@@ -734,7 +734,11 @@ def derive_closes_refs(body, repo):
 # 10 -> 11: checks_running added (key omitted when false). The queue-manager
 # projection reads it; a schema-10 record would read a red head whose other
 # checks still run as settled.
-PR_RECORD_SCHEMA = 11
+#
+# 11 -> 12: isCrossRepository added. The auto-merge lane's wake predicate
+# reads it; a schema-11 record lacks it and would refuse every PR as a fork
+# until the next ETag flip.
+PR_RECORD_SCHEMA = 12
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -876,7 +880,7 @@ _PR_LIST_FIELDS = (
     # head oid invalidates the cached detail/diff). It rides the same list
     # poll, so requesting it costs no extra call.
     "number,title,headRefName,headRefOid,baseRefName,author,labels,mergeable,"
-    "isDraft,reviews,updatedAt,body"
+    "isDraft,isCrossRepository,reviews,updatedAt,body"
 )
 
 
@@ -4291,19 +4295,19 @@ def _automerge_takes(lane, pr, labels):
     """True when nothing a PR record carries stands between `pr` and the
     auto-merge lane: tier-0's first rung merges it on the next merger tick.
 
-    Account and labels are the lane's own predicates. The lane's remaining
+    Account, fork and labels are the lane's own predicates. The lane's remaining
     gates (changed files read, approval provenance, a red master) are its own
     to read: a row it refuses stays put, arms nothing further, and is retried
     by the stalled-projection re-arm. A merger-set label that refuses the lane
     removes the row, and tier-0 only ever takes such a label off a mergeable
-    PR, so the row cannot re-arm itself. A record with no `checks` reading
-    wakes nothing."""
+    PR, so the row cannot re-arm itself. A record with no `checks` or
+    `isCrossRepository` reading wakes nothing."""
     if not lane:
         return False
     if (pr.get("isDraft") or pr.get("baseRefName", "master") != "master"
             or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != "green"):
         return False
-    if fleet_merge_class.author_block_reason(pr.get("author"), False,
+    if fleet_merge_class.author_block_reason(pr.get("author"), pr.get("isCrossRepository"),
                                              frozenset(lane["authors"])):
         return False
     return fleet_merge_class.label_block_reason(labels, lane["smoke_waits"]) is None

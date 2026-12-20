@@ -125,8 +125,9 @@ refuses its candidates as `repo not in FLEET_AUTOMERGE_REPOS`.
 The lane runs on the merger tick, which the scout arms from its merger
 projection (`project_merger` in `fleet-state-scout`). Where the lane is
 enabled for `all` in a repo and not stopped on the host, that projection
-carries one `auto-merge` row for each PR the lane's account and label
-predicates admit on a green, mergeable, master-based head. A PR turning
+carries one `auto-merge` row for each PR the lane's account, fork and label
+predicates admit on a green, mergeable, master-based head (a record without
+`isCrossRepository` reads as a fork). A PR turning
 ready therefore wakes tier-0, and each merge wakes it again for the next PR,
 since the lane merges one a run. The scout reads the host's own conf and
 kill switch every tick and spends no GitHub request on it.
