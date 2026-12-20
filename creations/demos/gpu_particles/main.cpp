@@ -55,11 +55,13 @@ std::uint32_t g_particleCapacity = IRRender::kGpuParticlePoolCapacity;
 std::uint32_t g_initialParticleCount = kInitialParticleCount;
 
 void seedParticles() {
+    const float lifetime =
+        IREngine::args().wasProvided("--particles") ? kFixtureLifetimeSeconds : kLifetimeSeconds;
     for (std::uint32_t i = 0; i < g_initialParticleCount; ++i) {
         const vec3 pos = IRMath::randomVec(vec3(-kSpawnExtent), vec3(kSpawnExtent));
         const vec3 vel = IRMath::randomVec(vec3(-kVelocityRange), vec3(kVelocityRange));
         const Color color = IRMath::randomColor();
-        IRPrefab::GpuParticles::spawn(pos, vel, kLifetimeSeconds, color);
+        IRPrefab::GpuParticles::spawn(pos, vel, lifetime, color);
     }
 }
 
