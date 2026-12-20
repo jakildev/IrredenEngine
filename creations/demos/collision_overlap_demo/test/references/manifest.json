@@ -31,5 +31,22 @@
       }
     ]
   },
-  "notes": "Two deterministic shots from one run show the projectile yellow during active overlap and cyan after exit. The lit arena also keeps the stopped collision-response body and its orange obstacle in frame. The clip gates require foreground occupancy in the arena ROI so an accidentally blessed blank frame fails."
+  "extra_runs": [
+    {
+      "name": "playground",
+      "demo_args": ["--config-preset", "configs/playground.lua"],
+      "shots": ["playground"],
+      "structural": {
+        "playground": [
+          {
+            "metric": "clip",
+            "roi": [640, 360, 1280, 720],
+            "roi_at": [2560, 1440],
+            "min_occupancy": 0.9
+          }
+        ]
+      }
+    }
+  ],
+  "notes": "Two deterministic shots from one run show the projectile yellow during active overlap and cyan after exit. The lit arena also keeps the stopped collision-response body and its orange obstacle in frame. The clip gates require foreground occupancy in the arena ROI so an accidentally blessed blank frame fails. The playground pass opens configs/playground.lua: the walled arena of mixed-shape bodies, those hit in the last 12 updates in yellow. Its clip gate covers the middle half of the frame, which the arena floor fills and the explainer scene leaves mostly background."
 }
