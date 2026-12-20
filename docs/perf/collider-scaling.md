@@ -345,12 +345,67 @@ Every other cell of the recorded subsets prints the line it printed before
 cadence classes: the event and burst cells against their recorded lines, the
 response and sleep cells against a run of the merge base, `d2b9c4fa2`.
 
-No timing is recorded here. The keep rules need a guarded capture on a quiet
-host:
+### The timed readings
+
+The [capture](https://github.com/jakildev/IrredenEngine/pull/6146#issuecomment-7881028489)
+was taken on `darwin-arm64-m4-max-m4-max`, 2026-12-20, from Release trees of
+the slice at `7a8649d20` and, for rule 4, of master at `909fbfa8a`. The quiet
+guard was off and agent sessions were running. Each run held its own benchmark
+lease, and every counted run is `RESULT=CLEAN`. The unedited reports are linked
+from the capture.
 
 ```
 python3 scripts/perf/collider_controls.py --release --output <fresh-dir> --subset cadence --repeats 5
 ```
+
+Mean `Avg(ms)` an update over five runs, with the lowest and highest run:
+
+| Cell | Workers | Row | Twin | Cadence 4 | Ratio | Ranges overlap at a quarter |
+|---|---|---|---:|---:|---:|---|
+| events-all-cadence4-n1000-m1000-dynamic | w0 | detection | 0.3314 (0.2910–0.4080) | 0.1100 (0.0975–0.1393) | 0.33 | yes |
+| | w0 | index build | 0.0796 (0.0710–0.1020) | 0.0270 (0.0220–0.0350) | 0.34 | yes |
+| | wauto | detection | 0.1454 (0.1340–0.1840) | 0.0660 (0.0506–0.1211) | 0.45 | no |
+| | wauto | index build | 0.0854 (0.0760–0.1170) | 0.0344 (0.0250–0.0700) | 0.40 | yes |
+| events-movers-cadence4-n100000-m10000-static | w0 | detection | 2.7214 (2.6270–2.8250) | 1.2002 (1.1598–1.2723) | 0.44 | no |
+| | w0 | index build | 0.8098 (0.7700–0.8460) | 0.2670 (0.2550–0.2870) | 0.33 | no |
+| | wauto | detection | 1.0164 (0.9100–1.3210) | 0.6722 (0.5739–0.8723) | 0.66 | no |
+| | wauto | index build | 0.8366 (0.7980–0.8940) | 0.2964 (0.2570–0.4180) | 0.35 | no |
+| response-cadence4-n100000-m10000-static | w0 | response | 2.3062 (2.2200–2.4770) | 0.7891 (0.6871–0.9686) | 0.34 | no |
+| | w0 | index build | 0.8176 (0.7960–0.8550) | 0.2756 (0.2340–0.3560) | 0.34 | no |
+| | wauto | response | 1.2436 (1.0950–1.4700) | 0.3480 (0.3210–0.3927) | 0.28 | yes |
+| | wauto | index build | 0.8270 (0.8040–0.8660) | 0.2664 (0.2500–0.3130) | 0.32 | no |
+
+"Ranges overlap at a quarter" says whether a quarter of the twin's run range
+meets the cadence-4 row's.
+
+- **A cadence-4 row costs 0.28 to 0.66 of its twin, median 0.34, not a
+  quarter.** The ranges overlap in 4 of the 12 rows, and in all 12 even the
+  lowest cadence-4 run is above a quarter of the twin's mean.
+- **The index build at 100,000 colliders** does 0.32 of the twin's counted row
+  work over 600 updates: 154 samples of 10,000 movers against 600, and the same
+  539,440 rows of static colliders settling in both cells.
+- **The detection and the response** visit the movers in 153 of 600 updates
+  (0.255), so the counts do not explain the detection's 0.33 to 0.66 or the
+  response's 0.28 to 0.34. For the detection the code suggests the held
+  contacts: the update after a sampled one carries every standing contact over,
+  and the twin has no such update. That share was not measured.
+
+| Keep rule | Detection | Response |
+|---|---|---|
+| 2 (soft), 1.0 ms at 100,000 colliders, wauto | **Over**, 1.0721 ms | **Over**, 1.1600 ms |
+| 3, 300,000 against 100,000 colliders, limit 1.25 | Passes, 1.12 | **Fails**, 1.77 |
+| 4, slice over master's mean `Min(ms)`, limit 1.10 | Passes, 0.036 | **Fails**, 3.828 |
+
+- **Index build:** rule 3 passes in both subsets, at 1.06 and 1.10.
+- **The response failures are older than cadence classes.** Rule 4's cell reads
+  1.076 at the commit before the sleep merge and 4.109 at the sleep merge,
+  `d2b9c4fa2`. The owner
+  [decided](https://github.com/jakildev/IrredenEngine/issues/5676#issuecomment-7882077576)
+  that they do not hold this slice. #6195 carries the fix.
+- **Supported awake-mover count:** 1,000 for the detection at cadence 1
+  (`events-all-n1000-m1000-dynamic`, 0.1729 ms). At cadence 4 it is 10,000 for
+  both systems (detection 0.7887 ms, response 0.3800 ms, at 100,000 colliders).
+  This capture timed no response cell with fewer than 10,000 movers at cadence 1.
 
 ## Reading it again
 
