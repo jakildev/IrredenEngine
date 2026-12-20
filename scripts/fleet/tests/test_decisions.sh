@@ -2068,7 +2068,7 @@ cat > "$TMP/lane-prs.json" << 'EOF'
 EOF
 printf '[]\n' > "$TMP/lane-issues.json"
 run_lane() {
-    GH_STUB_ENGINE_PRS="$TMP/lane-prs.json" GH_STUB_ENGINE_ISSUES="${LANE_ISSUES:-$TMP/lane-issues.json}" \
+    GH_STUB_ENGINE_PRS="${LANE_PRS:-$TMP/lane-prs.json}" GH_STUB_ENGINE_ISSUES="${LANE_ISSUES:-$TMP/lane-issues.json}" \
         run_decisions --repo=engine > /dev/null
     cat "$TMP/out.txt"
 }
@@ -2131,6 +2131,38 @@ printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "
 out=$(LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
 assert_absent "$out" "auto-merging" "a red master pauses the lane"
 assert_contains "$out" "note: the auto-merge lane is paused while master is red (#490); a PR that closes it still merges" "the paused row names the tracker"
+
+# The lane exempts a PR that closes the tracker (the shared
+# master_red_block_reason), so the digest lists it as the lane's. The gh stub
+# ignores --json, so the field request is pinned on the source as well.
+cat > "$TMP/lane-red-prs.json" << 'EOF'
+[
+  {"number": 411, "title": "fleet: fix the red master", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}],
+   "closingIssuesReferences": [{"number": 490, "repository": {"name": "IrredenEngine", "owner": {"login": "jakildev"}}}]},
+  {"number": 412, "title": "game: closes the game's own 490", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}],
+   "closingIssuesReferences": [{"number": 490, "repository": {"name": "irreden", "owner": {"login": "jakildev"}}}]},
+  {"number": 413, "title": "render: unrelated", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}]}
+]
+EOF
+out=$(LANE_PRS="$TMP/lane-red-prs.json" LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "## Merge queue: auto-merging (1)" "only the tracker-closing PR is the lane's while master is red"
+assert_contains "$taking" "engine PR #411" "a PR that closes the red-master tracker stays the lane's"
+ready_section=$(section_of "$out" "## Merge queue: ready")
+assert_absent "$ready_section" "#411" "the tracker-closing PR is not put back in the human queue"
+assert_contains "$ready_section" "engine PR #412" "closing another repository's issue of the same number is no exemption"
+assert_contains "$ready_section" "engine PR #413" "a PR that closes nothing stays paused"
+assert_contains "$decisions_source" "isCrossRepository,closingIssuesReferences --limit 200" \
+    "the PR list requests the closing references the red-master exemption reads"
 
 touch "$TMP/fleet-home/automerge.off"
 out=$(run_lane)

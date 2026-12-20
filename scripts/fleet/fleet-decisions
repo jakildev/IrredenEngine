@@ -155,7 +155,7 @@ for repo in "${REPOS[@]}"; do
     prs_f="$workdir/$idx-prs.json"
     issues_f="$workdir/$idx-issues.json"
     if gh pr list --repo "$repo" --state open \
-            --json number,title,labels,url,headRefOid,mergeable,mergeStateStatus,body,updatedAt,headRefName,baseRefName,isDraft,author,isCrossRepository --limit 200 > "$prs_f" 2>/dev/null \
+            --json number,title,labels,url,headRefOid,mergeable,mergeStateStatus,body,updatedAt,headRefName,baseRefName,isDraft,author,isCrossRepository,closingIssuesReferences --limit 200 > "$prs_f" 2>/dev/null \
         && gh issue list --repo "$repo" --state open \
             --json number,title,labels,url,body,createdAt,updatedAt --limit 200 > "$issues_f" 2>/dev/null; then
         # Only the repo slug and artifact index go in the manifest — never a
@@ -588,7 +588,8 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
         reason = f"base {pr.get('baseRefName')} (it waits for the retarget to master)"
     if reason:
         return f"the auto-merge lane leaves this to you: {reason}", False
-    if red_trackers:
+    if fleet_merge_class.master_red_block_reason(
+            red_trackers, fleet_merge_class.closing_numbers(pr, slug)):
         numbers = ", ".join(f"#{n}" for n in sorted(red_trackers))
         return (f"the auto-merge lane is paused while master is red ({numbers}); "
                 "a PR that closes it still merges"), False

@@ -348,20 +348,6 @@ def once(read):
     return cached
 
 
-def closing_numbers(view, slug):
-    """The issues of `slug` this PR closes on merge."""
-    numbers = set()
-    for ref in view.get("closingIssuesReferences") or []:
-        if not isinstance(ref, dict) or not isinstance(ref.get("number"), int):
-            continue
-        repo = ref.get("repository") or {}
-        owner = (repo.get("owner") or {}).get("login")
-        if owner and repo.get("name") and f"{owner}/{repo['name']}".lower() != slug.lower():
-            continue
-        numbers.add(ref["number"])
-    return numbers
-
-
 def assess(slug, number, enablement, now, master_red, repo_on=True):
     view = gh_json(["pr", "view", str(number), "--repo", slug, "--json", VIEW_FIELDS])
     missing = [f for f in ("state", "isDraft", "baseRefName", "mergeable", "headRefOid", "labels",
@@ -414,7 +400,7 @@ def assess(slug, number, enablement, now, master_red, repo_on=True):
     if provenance is None:
         return refuse("no review on the current head by a lane account, and no auto-rereview "
                       "run that kept the label")
-    reason = mc.master_red_block_reason(master_red(), closing_numbers(view, slug))
+    reason = mc.master_red_block_reason(master_red(), mc.closing_numbers(view, slug))
     if reason:
         return refuse(reason)
     if enablement.hold_secs > 0:

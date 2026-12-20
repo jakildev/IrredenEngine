@@ -268,6 +268,37 @@ class MasterRed(unittest.TestCase):
         self.assertIsNone(mc.master_red_block_reason([900, 905], [7, 905]))
 
 
+class ClosingNumbers(unittest.TestCase):
+    SLUG = "example-owner/Example"
+
+    @staticmethod
+    def ref(number, owner=None, name=None):
+        ref = {"number": number}
+        if owner is not None:
+            ref["repository"] = {"name": name, "owner": {"login": owner}}
+        return ref
+
+    def test_same_repo_references_in_any_case(self):
+        pr = {"closingIssuesReferences": [self.ref(7, "Example-Owner", "example"),
+                                          self.ref(8, "example-owner", "Example")]}
+        self.assertEqual(mc.closing_numbers(pr, self.SLUG), {7, 8})
+
+    def test_another_repository_is_not_closed_here(self):
+        pr = {"closingIssuesReferences": [self.ref(7, "example-owner", "Other")]}
+        self.assertEqual(mc.closing_numbers(pr, self.SLUG), set())
+
+    def test_a_reference_without_its_repository_counts_as_this_one(self):
+        self.assertEqual(mc.closing_numbers({"closingIssuesReferences": [self.ref(9)]},
+                                            self.SLUG), {9})
+
+    def test_missing_or_malformed_references_close_nothing(self):
+        for refs in (None, [], ["9"], [{"number": "9"}], [{}]):
+            with self.subTest(refs=refs):
+                self.assertEqual(
+                    mc.closing_numbers({"closingIssuesReferences": refs}, self.SLUG), set())
+        self.assertEqual(mc.closing_numbers({}, self.SLUG), set())
+
+
 class SummarizePaths(unittest.TestCase):
     def test_areas_order_by_file_count_and_cap(self):
         paths = (["engine/render/src/a.cpp", "engine/render/src/b.cpp", "engine/render/c.hpp",

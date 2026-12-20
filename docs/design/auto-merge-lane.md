@@ -218,10 +218,11 @@ rolls the merges up by largest area, names the ones flagged `fleet-control`
 or `instructions`, and gives each merge's file count and areas.
 
 Where the lane serves a repo, `fleet-decisions` also reads each approved PR
-against the lane's account and label predicates: one the lane takes is listed
-under `## Merge queue: auto-merging` and leaves the count of decisions
-waiting; one it leaves alone stays in the queue with the reason (another
-account, a fork, smoke owed under `wait`, an open red-master tracker). That
+against the lane's account, label and red-master predicates: one the lane
+takes is listed under `## Merge queue: auto-merging` and leaves the count of
+decisions waiting; one it leaves alone stays in the queue with the reason
+(another account, a fork, smoke owed under `wait`, an open red-master tracker
+the PR does not close). That
 reading names a PR as the lane's only under `all`, since the digest reads no
 paths; `fleet-merge-preview` is the lane's own partition. Whatever the lane's
 state, a PR opened by another account or from a fork is listed under

@@ -16,7 +16,7 @@ of its inputs so the hermetic suite pins every arm:
   the lane waits for it. `covers` lets a drift test prove the predicate stays
   a superset of the scout's and `fleet-rebase`'s park sets.
 - `master_red_block_reason` holds the lane while a red-master tracker is open,
-  for every PR except one that closes it.
+  for every PR except one that closes it (`closing_numbers` reads which).
 - `read_enablement` parses `~/.fleet/fleet-up.conf` for the enabled classes,
   the repos the lane may merge in, the lane accounts, the smoke-debt policy,
   and the hold window. It
@@ -225,6 +225,21 @@ def author_block_reason(login, cross_repository, authors):
     if cross_repository is not False:
         return "head branch is in a fork"
     return None
+
+
+def closing_numbers(pr, slug):
+    """The issues of `slug` a PR record's `closingIssuesReferences` closes on
+    merge; a reference into another repository is not one of them."""
+    numbers = set()
+    for ref in pr.get("closingIssuesReferences") or []:
+        if not isinstance(ref, dict) or not isinstance(ref.get("number"), int):
+            continue
+        repo = ref.get("repository") or {}
+        owner = (repo.get("owner") or {}).get("login")
+        if owner and repo.get("name") and f"{owner}/{repo['name']}".lower() != slug.lower():
+            continue
+        numbers.add(ref["number"])
+    return numbers
 
 
 def master_red_block_reason(open_trackers, closes):
