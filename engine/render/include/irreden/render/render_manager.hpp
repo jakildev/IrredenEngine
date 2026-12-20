@@ -27,20 +27,22 @@ using namespace IREntity;
 
 namespace IRRender {
 
-/// Builds a canvas entity that owns a voxel pool and parents it to
-/// @p framebuffer. The pool is a prefab component, so the layer that constructs
-/// the manager supplies the builder. The manager's constructor calls it before
-/// `g_renderManager` is set: it may use the ECS and the render device only.
-using VoxelPoolCanvasFactory =
-    EntityId (*)(std::string name, ivec3 voxelPoolSize, ivec2 trixelSize, EntityId framebuffer);
-
 class RenderManager {
-  public:
+  private:
+    /// Builds a canvas entity that owns a voxel pool and parents it to
+    /// @p framebuffer. The manager's constructor calls it before
+    /// `g_renderManager` is set: it may use the ECS and the render device only.
+    using VoxelPoolCanvasFactory =
+        EntityId (*)(std::string name, ivec3 voxelPoolSize, ivec2 trixelSize, EntityId framebuffer);
+
     RenderManager(
-        ivec2 gameResolution,
-        VoxelPoolCanvasFactory voxelPoolCanvasFactory,
-        FitMode fitMode = FitMode::FIT
+        ivec2 gameResolution, VoxelPoolCanvasFactory voxelPoolCanvasFactory, FitMode fitMode
     );
+
+  public:
+    // Defined in engine/world, which may name the voxel-pool canvas builder;
+    // it delegates to the private constructor with that builder.
+    RenderManager(ivec2 gameResolution, FitMode fitMode = FitMode::FIT);
     ~RenderManager();
 
     // Physical framebuffer extent of the screen target, in pixels.

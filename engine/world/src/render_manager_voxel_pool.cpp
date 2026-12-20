@@ -1,10 +1,18 @@
+#include <irreden/render/entities/entity_voxel_pool_canvas.hpp>
 #include <irreden/render/render_manager.hpp>
 #include <irreden/voxel/voxel_pool_api.hpp>
 
-// `RenderManager` declares these in engine/render, which may not name the
-// voxel-pool prefab. This layer may, so the definitions live here.
+// engine/render may not name the voxel-pool prefab, so every `RenderManager`
+// member that builds or reads a pool is defined here, one layer above it.
 
 namespace IRRender {
+
+RenderManager::RenderManager(ivec2 gameResolution, FitMode fitMode)
+    : RenderManager(
+          gameResolution,
+          &IREntity::Prefab<IREntity::PrefabTypes::kVoxelPoolCanvas>::create,
+          fitMode
+      ) {}
 
 VoxelPoolAllocation RenderManager::allocateVoxels(unsigned int size, std::string canvasName) {
     return IRPrefab::VoxelPool::allocate(size, canvasName);

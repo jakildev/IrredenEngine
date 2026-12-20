@@ -12,7 +12,6 @@
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/run_profile.hpp>
 #include <irreden/render/components/component_window_sized_gui.hpp>
-#include <irreden/render/entities/entity_voxel_pool_canvas.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_default.hpp>
 #include <irreden/render/window_sized_gui.hpp>
@@ -276,7 +275,6 @@ World::World(
               m_worldConfig["game_resolution_width"].get_integer(),
               m_worldConfig["game_resolution_height"].get_integer()
           ),
-          &IREntity::Prefab<IREntity::PrefabTypes::kVoxelPoolCanvas>::create,
           static_cast<IRRender::FitMode>(m_worldConfig["fit_mode"].get_enum())
       }
     , m_audioManager{openAudio(m_startup)}
