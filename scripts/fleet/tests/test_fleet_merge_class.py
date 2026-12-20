@@ -303,7 +303,7 @@ class SummarizePaths(unittest.TestCase):
     def test_areas_order_by_file_count_and_cap(self):
         paths = (["engine/render/src/a.cpp", "engine/render/src/b.cpp", "engine/render/c.hpp",
                   "engine/world/a.cpp", "engine/world/b.cpp", "creations/demos/x/main.cpp",
-                  "test/a.cpp", "cmake/x.cmake", "README.md", "engine/CMakeLists.txt"])
+                  "test/a.cpp", "cmake/x.cmake", "README.md", "engine/toplevel.txt"])
         summary = mc.summarize_paths(paths)
         self.assertEqual(summary["files"], 10)
         self.assertEqual(summary["areas"], ["engine/render", "engine/world", "(root)", "cmake"])
@@ -311,7 +311,7 @@ class SummarizePaths(unittest.TestCase):
         self.assertEqual(summary["flags"], [])
 
     def test_area_boundaries(self):
-        rows = (("README.md", "(root)"), ("engine/CMakeLists.txt", "engine"),
+        rows = (("README.md", "(root)"), ("engine/toplevel.txt", "engine"),
                 ("engine/render/a.cpp", "engine/render"), ("scripts/fleet/x", "scripts/fleet"),
                 ("scripts/x.py", "scripts"), ("docs/design/a.md", "docs/design"),
                 ("test/render/a.cpp", "test"), (".github/workflows/a.yml", ".github"))
