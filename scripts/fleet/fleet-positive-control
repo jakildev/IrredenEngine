@@ -316,7 +316,9 @@ CALLER_SHALLOW=$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-path
 # stage, the suite's included, back at the live repository.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
 
-WORK_AS_MADE=$(mktemp -d)
+# A bare `mktemp -d` ignores TMPDIR on macOS, whose value there ends in a slash.
+WORK_TMP="${TMPDIR:-/tmp}"
+WORK_AS_MADE=$(mktemp -d "${WORK_TMP%/}/fleet-control.XXXXXX")
 SUITE_PID=""
 cleanup() {
     [[ -n "${WORK_AS_MADE:-}" && -d "$WORK_AS_MADE" ]] || return 0

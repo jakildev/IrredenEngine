@@ -842,10 +842,12 @@ FIXTURE
 (cd "$FIX" && TMPDIR="$SIGNAL_TMP" exec "$WRAPPER" "$SIGNAL_SUITE" HEAD) > /dev/null 2>&1 &
 WRAPPER_PID=$!
 for _ in $(seq 1 300); do [[ ! -f "$SIGNAL_PID" ]] || break; sleep 0.1; done
+SIGNAL_STAGES=$(ls -A "$SIGNAL_TMP")
 kill -TERM "$WRAPPER_PID" 2>/dev/null || true
 RC=0
 wait "$WRAPPER_PID" || RC=$?
 assert_eq "$RC" "143" "the wrapper exits with the signal's status"
+assert_contains "$SIGNAL_STAGES" "fleet-control." "the stages were made under TMPDIR"
 assert_eq "$(ls -A "$SIGNAL_TMP")" "" "no stage is left behind"
 if [[ -f "$SIGNAL_PID" ]] && ! kill -0 "$(cat "$SIGNAL_PID")" 2>/dev/null; then
     ok "the suite was started, and stopped"
@@ -855,11 +857,17 @@ fi
 rm -f "$FIX_TESTS"/test_zz_* "$FIXMARK" "$FIX/scripts/fleet/fleet_zz_added_by_fix.py"
 
 echo "--- the live repository is staged whole and left alone ---"
-before=$(git -C "$REPO_ROOT" status --porcelain; git -C "$REPO_ROOT" worktree list)
-run "$WRAPPER" "$SCRIPT_DIR/tests/test_no_bare_bash_argv.py" HEAD
+# Other sessions add worktrees to a shared clone at any time, so the worktree
+# check looks only for one under this run's own temp directory.
+LIVE_TMP="$TMPROOT/live-tmp"
+mkdir -p "$LIVE_TMP"
+before=$(git -C "$REPO_ROOT" status --porcelain)
+run env TMPDIR="$LIVE_TMP" "$WRAPPER" "$SCRIPT_DIR/tests/test_no_bare_bash_argv.py" HEAD
 assert_eq "$RC" "1" "a suite already green at HEAD is VACUOUS against it"
 assert_contains "$OUT" "fails on the working tree too: 0" "... and green on both stages"
-assert_eq "$(git -C "$REPO_ROOT" status --porcelain; git -C "$REPO_ROOT" worktree list)" "$before" "its status and worktrees are unchanged"
+assert_eq "$(git -C "$REPO_ROOT" status --porcelain)" "$before" "its status is unchanged"
+assert_absent "$(git -C "$REPO_ROOT" worktree list)" "$LIVE_TMP" "no stage is registered as its worktree"
+assert_eq "$(ls -A "$LIVE_TMP")" "" "... or left on disk"
 
 echo "--- a lib_* helper the ref lacks is staged beside the suite ---"
 # The helper is untracked, so no ref can hold it: without the copy-over the
