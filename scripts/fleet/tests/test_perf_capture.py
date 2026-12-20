@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from argparse import Namespace
 from datetime import datetime
@@ -44,6 +45,7 @@ from fleet_perf_capture import (  # noqa: E402
     redact_report,
     report_parts,
     substitute_args,
+    tool_result_contract,
     validate_ref_selector,
     validate_tool_args,
     within_window,
@@ -318,6 +320,11 @@ class ReachabilityTests(unittest.TestCase):
 
 
 class StateAndReportTests(unittest.TestCase):
+    def run_git(self, root, *args):
+        return subprocess.run(
+            ["git", "-C", str(root), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
     def test_idle_window_and_native_acquisition_layers(self):
         now = datetime.fromisoformat("2026-12-19T01:00:00-08:00")
         self.assertTrue(within_window(now, "00:00-07:00", 600))
@@ -458,6 +465,315 @@ class StateAndReportTests(unittest.TestCase):
             prune_terminal(root, now=604802)
             self.assertFalse(terminal.exists())
             self.assertTrue(interrupted.exists())
+
+    def test_rule4_contract_accepts_measured_fail_and_requires_witnesses(self):
+        request = parse_request(
+            body(
+                request_data(
+                    tool="scripts/perf/collider_controls.py",
+                    args=[
+                        "--build-dir",
+                        "{head.build}",
+                        "--rule4-master-build-dir",
+                        "{head.build}",
+                    ],
+                )
+            )
+        )
+        report_name, statuses = tool_result_contract(request, request.args)
+        self.assertEqual(report_name, "rule4.md")
+        self.assertEqual(statuses, {0, 2})
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_path = root / "state.json"
+            active = root / "active.json"
+            active.write_text(
+                json.dumps({"pid": os.getpid(), "request_hash": request.request_hash})
+            )
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T00:00:01Z", (LABEL,), "master"
+            )
+
+            def complete_without_witnesses(*_args, **_kwargs):
+                output = root / "attempt-1" / "output"
+                output.mkdir(parents=True, exist_ok=True)
+                (output / "rule4.md").write_text("measured fail\n")
+                return 2
+
+            with mock.patch.object(RUNNER, "build_checkouts"), mock.patch.object(
+                RUNNER, "run_tool", side_effect=complete_without_witnesses
+            ), self.assertRaisesRegex(RequestError, "no host witness rows"):
+                RUNNER.perform_attempt(
+                    "jakildev/IrredenEngine", candidate, request, root,
+                    root, 1, active, state_path
+                )
+
+    def test_report_publication_resumes_parts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T00:00:01Z", (LABEL,), "master"
+            )
+            visible = []
+            parts = report_parts(
+                "report\n", request_hash="f" * 64, attempt=1,
+                host_lines=["- runs: 1"], limit=200
+            )
+
+            def publish(_repo, _candidate, part, _state_dir):
+                visible.append(part)
+
+            with mock.patch.object(
+                RUNNER, "existing_comments", side_effect=lambda *_args: list(visible)
+            ), mock.patch.object(RUNNER, "write_comment", side_effect=publish):
+                outcome = RUNNER.publish_report(
+                    "jakildev/IrredenEngine", candidate, root, root / "bundle.json",
+                    parts=parts, outcome="clean"
+                )
+            self.assertEqual(outcome, "clean")
+            self.assertEqual(visible, parts)
+
+    def test_reapplied_label_rearms_terminal_state_and_cleanup_retries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            captures = root / "captures"
+            state_dir = root / "state"
+            state_dir.mkdir()
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T03:00:01Z", (LABEL,), "master"
+            )
+            request = parse_request(candidate.body)
+            request_state = (
+                captures / "owed" / "pr-1" / request.request_hash / "state.json"
+            )
+            request_state.parent.mkdir(parents=True)
+            request_state.write_text(json.dumps({
+                "attempt": 1,
+                "status": "failed",
+                "terminal": True,
+                "label_applied_at": "2026-12-19T02:00:01Z",
+            }))
+            lock = mock.Mock()
+            lock.acquire.return_value = True
+            delete_error = subprocess.CalledProcessError(1, ["gh"])
+            success = subprocess.CompletedProcess(["gh"], 0, "", "")
+            with mock.patch.object(RUNNER, "AdmissionLock", return_value=lock), mock.patch.object(
+                RUNNER, "fetch_candidates", return_value=[candidate]
+            ), mock.patch.object(
+                RUNNER, "perform_attempt", return_value="clean"
+            ), mock.patch.object(
+                RUNNER, "gh", side_effect=[delete_error, success]
+            ):
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", candidate, captures, state_dir
+                ))
+                pending = json.loads(request_state.read_text())
+                self.assertEqual(pending["status"], "post-pending")
+                self.assertEqual(pending["attempt"], 1)
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", candidate, captures, state_dir
+                ))
+            finished = json.loads(request_state.read_text())
+            self.assertEqual(finished["status"], "clean")
+            self.assertTrue(finished["terminal"])
+
+    def test_disturbance_retries_once_then_stops(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            captures = root / "captures"
+            state_dir = root / "state"
+            state_dir.mkdir()
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T03:00:01Z", (LABEL,), "master"
+            )
+            request = parse_request(candidate.body)
+            state_path = captures / "owed" / "pr-1" / request.request_hash / "state.json"
+            lock = mock.Mock()
+            lock.acquire.return_value = True
+            success = subprocess.CompletedProcess(["gh"], 0, "", "")
+            with mock.patch.object(RUNNER, "AdmissionLock", return_value=lock), mock.patch.object(
+                RUNNER, "fetch_candidates", return_value=[candidate]
+            ), mock.patch.object(
+                RUNNER, "perform_attempt", side_effect=["disturbed", "clean"]
+            ), mock.patch.object(RUNNER, "gh", return_value=success):
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", candidate, captures, state_dir
+                ))
+                retry = json.loads(state_path.read_text())
+                self.assertEqual(retry["status"], "retry")
+                self.assertFalse(retry["terminal"])
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", candidate, captures, state_dir
+                ))
+            clean = json.loads(state_path.read_text())
+            self.assertEqual(clean["attempt"], 2)
+            self.assertEqual(clean["status"], "clean")
+
+            second = RUNNER.Candidate(
+                "pr", 2, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T03:00:01Z", (LABEL,), "master"
+            )
+            second_request = parse_request(second.body)
+            second_state = (
+                captures / "owed" / "pr-2" / second_request.request_hash / "state.json"
+            )
+            with mock.patch.object(RUNNER, "AdmissionLock", return_value=lock), mock.patch.object(
+                RUNNER, "fetch_candidates", return_value=[second]
+            ), mock.patch.object(
+                RUNNER, "perform_attempt", side_effect=["disturbed", "disturbed"]
+            ):
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", second, captures, state_dir
+                ))
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", second, captures, state_dir
+                ))
+                self.assertFalse(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", second, captures, state_dir
+                ))
+            stopped = json.loads(second_state.read_text())
+            self.assertEqual(stopped["status"], "disturbed")
+            self.assertTrue(stopped["terminal"])
+
+    def test_build_checkouts_creates_detached_tree_before_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bare = root / "origin.git"
+            repository = root / "repository"
+            subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+            subprocess.run(["git", "init", str(repository)], check=True, capture_output=True)
+            self.run_git(repository, "config", "user.email", "test@example.invalid")
+            self.run_git(repository, "config", "user.name", "Test")
+            (repository / "value").write_text("main\n")
+            self.run_git(repository, "add", "value")
+            self.run_git(repository, "commit", "-m", "main")
+            commit = self.run_git(repository, "rev-parse", "HEAD")
+            self.run_git(repository, "branch", "-M", "master")
+            self.run_git(repository, "remote", "add", "origin", str(bare))
+            self.run_git(repository, "push", "origin", "master")
+            request = parse_request(body(request_data(checkouts=[{
+                "name": "head", "commit": commit, "ref": "master",
+                "build": "release", "targets": ["IRShapeDebug"],
+            }])))
+            candidate = RUNNER.Candidate(
+                "issue", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T03:00:01Z", (LABEL,), None
+            )
+            roots = {"head": {
+                "checkout": root / "worktrees" / "head",
+                "build": root / "builds" / "head",
+            }}
+            active = root / "active.json"
+            state_path = root / "state.json"
+            active.write_text(
+                json.dumps({"pid": os.getpid(), "request_hash": request.request_hash})
+            )
+            commands = []
+
+            def record_build(command, **_kwargs):
+                commands.append(command)
+                return 0
+
+            with mock.patch.object(RUNNER, "ENGINE_ROOT", repository), mock.patch.object(
+                RUNNER, "run_attempt_process", side_effect=record_build
+            ):
+                RUNNER.build_checkouts(
+                    request, candidate, "jakildev/IrredenEngine", roots, active, state_path
+                )
+                self.assertEqual(
+                    self.run_git(roots["head"]["checkout"], "rev-parse", "HEAD"), commit
+                )
+                self.assertEqual(
+                    self.run_git(roots["head"]["checkout"], "rev-parse", "--abbrev-ref", "HEAD"),
+                    "HEAD",
+                )
+                self.assertIn("--release", commands[0])
+                RUNNER.cleanup_worktrees(roots)
+
+    def test_sigterm_stops_attempt_group_and_marks_resume(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_dir = root / "state"
+            state_dir.mkdir()
+            active = state_dir / "perf-capture-active.json"
+            state_path = root / "request-state.json"
+            code = f"""
+import importlib.machinery, importlib.util, json, os, signal, sys
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader('runner_child', {str(FLEET / 'fleet-perf-capture')!r})
+spec = importlib.util.spec_from_loader(loader.name, loader)
+module = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = module
+loader.exec_module(module)
+signal.signal(signal.SIGTERM, module.handle_termination)
+active = Path({str(active)!r})
+state_path = Path({str(state_path)!r})
+request_hash = 'f' * 64
+module.atomic_json(state_path, {{
+    'attempt': 1, 'status': 'running', 'terminal': False,
+    'label_applied_at': 'event',
+}})
+module.atomic_json(active, {{
+    'pid': os.getpid(), 'request_hash': request_hash, 'attempt': 1,
+    'state_path': str(state_path), 'label_applied_at': 'event',
+}})
+module.run_attempt_process(
+    [sys.executable, '-c', 'import time; time.sleep(60)'],
+    active=active, state_path=state_path, request_hash=request_hash,
+    cwd=Path.cwd(), env=os.environ.copy(), timeout=60, check=False,
+)
+"""
+            environment = {**os.environ, "FLEET_STATE_DIR": str(state_dir)}
+            runner = subprocess.Popen([sys.executable, "-c", code], env=environment)
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    if active.exists() and "process_group" in json.loads(active.read_text()):
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("runner did not publish its child process group")
+                runner.terminate()
+                runner.wait(timeout=10)
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
+                    runner.wait()
+            self.assertFalse(active.exists())
+            interrupted = json.loads(state_path.read_text())
+            self.assertEqual(interrupted["status"], "interrupted")
+            self.assertEqual(interrupted["resume_attempt"], 1)
+
+    def test_dead_owner_recovery_marks_running_attempt_interrupted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            request_hash = "f" * 64
+            state_path = root / "captures" / "owed" / "pr-1" / request_hash / "state.json"
+            state_path.parent.mkdir(parents=True)
+            state_path.write_text(json.dumps({
+                "attempt": 1,
+                "status": "running",
+                "terminal": False,
+                "label_applied_at": "event",
+            }))
+            active = root / "active.json"
+            active.write_text(json.dumps({
+                "pid": 99999999,
+                "request_hash": request_hash,
+                "attempt": 1,
+                "state_path": str(state_path),
+                "label_applied_at": "event",
+            }))
+            self.assertTrue(RUNNER.clear_stale_active(active, root / "captures"))
+            self.assertFalse(active.exists())
+            interrupted = json.loads(state_path.read_text())
+            self.assertEqual(interrupted["status"], "interrupted")
+            self.assertEqual(interrupted["resume_attempt"], 1)
 
 
 class LaneParkMatrixTests(unittest.TestCase):

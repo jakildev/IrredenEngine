@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -22,7 +23,6 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import fleet_github  # noqa: E402
 from fleet_perf_capture import (  # noqa: E402
     LABEL,
-    TOOL_REGISTRY,
     CaptureRequest,
     RequestError,
     acquisition_layer,
@@ -38,6 +38,7 @@ from fleet_perf_capture import (  # noqa: E402
     report_parts,
     request_root,
     substitute_args,
+    tool_result_contract,
     utc_now,
     validate_ref_selector,
     validate_tool_args,
@@ -317,6 +318,8 @@ def build_checkouts(
     candidate: Candidate,
     repo: str,
     roots: dict[str, dict[str, Path]],
+    active: Path,
+    state_path: Path,
 ) -> dict[str, dict[str, Path]]:
     for checkout in request.checkouts:
         ref = trusted_ref(candidate, checkout.ref, repo)
@@ -354,12 +357,15 @@ def build_checkouts(
                 command.append("--release")
             command += ["--target", target]
             environment = {**os.environ, "IRREDEN_BUILD_DIR": str(build_root)}
-            subprocess.run(
+            run_attempt_process(
                 command,
                 cwd=checkout_root,
                 env=environment,
                 check=True,
                 timeout=3600,
+                active=active,
+                state_path=state_path,
+                request_hash=request.request_hash,
             )
     return roots
 
@@ -382,6 +388,51 @@ def cleanup_request_trees(root: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def process_group_alive(process_group: int) -> bool:
+    if process_group <= 0:
+        return False
+    try:
+        os.killpg(process_group, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def stop_process_group(process_group: int) -> None:
+    if not process_group_alive(process_group):
+        return
+    os.killpg(process_group, signal.SIGTERM)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            waited, _status = os.waitpid(process_group, os.WNOHANG)
+            if waited == process_group:
+                return
+        except ChildProcessError:
+            pass
+        if not process_group_alive(process_group):
+            return
+        time.sleep(0.05)
+    try:
+        os.killpg(process_group, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+
+
+def mark_interrupted(state_path: Path, attempt: int, label_applied_at: str = "") -> None:
+    state = {
+        "attempt": attempt,
+        "resume_attempt": attempt,
+        "status": "interrupted",
+        "terminal": False,
+    }
+    if label_applied_at:
+        state["label_applied_at"] = label_applied_at
+    atomic_json(state_path, state)
+
+
 def clear_stale_active(active: Path, capture_root: Path) -> bool:
     if not active.exists():
         return True
@@ -395,16 +446,94 @@ def clear_stale_active(active: Path, capture_root: Path) -> bool:
         pass
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
         return False
-    states = []
-    for state_path in capture_root.glob(f"owed/*/{request_hash}/state.json"):
+    process_group = int(record.get("process_group", 0))
+    if process_group_alive(process_group):
+        return False
+    state_paths = list(capture_root.glob(f"owed/*/{request_hash}/state.json"))
+    recorded_state_path = record.get("state_path")
+    if isinstance(recorded_state_path, str) and recorded_state_path:
+        state_path = Path(recorded_state_path)
+        if state_path not in state_paths:
+            state_paths.append(state_path)
+    if not state_paths:
+        return False
+    for state_path in state_paths:
         try:
-            states.append(json.loads(state_path.read_text()))
+            state = json.loads(state_path.read_text())
         except (OSError, json.JSONDecodeError):
             return False
-    if not states or any(state.get("status") == "running" for state in states):
-        return False
+        if state.get("status") == "running":
+            mark_interrupted(
+                state_path,
+                int(state.get("attempt", record.get("attempt", 1))),
+                str(state.get("label_applied_at", record.get("label_applied_at", ""))),
+            )
     active.unlink()
     return True
+
+
+def _set_active_process_group(
+    active: Path, request_hash: str, process_group: int | None, state_path: Path
+) -> None:
+    if process_group is None and not active.exists():
+        return
+    record = json.loads(active.read_text())
+    if record.get("pid") != os.getpid() or record.get("request_hash") != request_hash:
+        raise RuntimeError("performance-capture active record changed during an attempt")
+    record["state_path"] = str(state_path)
+    if process_group is None:
+        record.pop("process_group", None)
+    else:
+        record["process_group"] = process_group
+    atomic_json(active, record)
+
+
+def run_attempt_process(
+    command: list[str],
+    *,
+    active: Path,
+    state_path: Path,
+    request_hash: str,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: int,
+    check: bool,
+) -> int:
+    process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+    process_group = os.getpgid(process.pid)
+    _set_active_process_group(active, request_hash, process_group, state_path)
+    try:
+        try:
+            returncode = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_process_group(process_group)
+            process.wait()
+            raise
+        if check and returncode != 0:
+            raise subprocess.CalledProcessError(returncode, command)
+        return returncode
+    finally:
+        _set_active_process_group(active, request_hash, None, state_path)
+
+
+def handle_termination(signum: int, _frame: object) -> None:
+    state_dir = Path(os.environ.get("FLEET_STATE_DIR", Path.home() / ".fleet" / "state"))
+    active = state_dir / "perf-capture-active.json"
+    try:
+        record = json.loads(active.read_text())
+    except (OSError, json.JSONDecodeError):
+        raise SystemExit(128 + signum) from None
+    if record.get("pid") == os.getpid():
+        stop_process_group(int(record.get("process_group", 0)))
+        state_path_value = record.get("state_path")
+        if isinstance(state_path_value, str) and state_path_value:
+            mark_interrupted(
+                Path(state_path_value),
+                int(record.get("attempt", 1)),
+                str(record.get("label_applied_at", "")),
+            )
+        active.unlink(missing_ok=True)
+    raise SystemExit(128 + signum)
 
 
 def run_tool(
@@ -413,6 +542,8 @@ def run_tool(
     output_dir: Path,
     witness: Path,
     state_dir: Path,
+    active: Path,
+    state_path: Path,
 ) -> int:
     environment = {
         **os.environ,
@@ -421,12 +552,16 @@ def run_tool(
         "FLEET_DISPATCH_DIR": str(state_dir / "dispatch"),
     }
     command = [sys.executable, str(ENGINE_ROOT / request.tool), *argv]
-    return subprocess.run(
+    return run_attempt_process(
         command,
         cwd=ENGINE_ROOT,
         env=environment,
         timeout=request.timeout_seconds,
-    ).returncode
+        check=False,
+        active=active,
+        state_path=state_path,
+        request_hash=request.request_hash,
+    )
 
 
 def perform_attempt(
@@ -436,6 +571,8 @@ def perform_attempt(
     root: Path,
     state_dir: Path,
     attempt: int,
+    active: Path,
+    state_path: Path,
 ) -> str:
     attempt_root = root / f"attempt-{attempt}"
     output_dir = attempt_root / "output"
@@ -455,16 +592,19 @@ def perform_attempt(
         # runner creates a worktree or starts a build.
         args = substitute_args(request, roots)
         argv = validate_tool_args(request, ENGINE_ROOT, args, output_dir)
-        build_checkouts(request, candidate, repo, roots)
-        status = run_tool(request, argv, output_dir, witness, state_dir)
-        report_path = output_dir / TOOL_REGISTRY[request.tool].report_name
-        if status != 0 or not report_path.exists():
+        build_checkouts(request, candidate, repo, roots, active, state_path)
+        status = run_tool(request, argv, output_dir, witness, state_dir, active, state_path)
+        report_name, accepted_statuses = tool_result_contract(request, argv)
+        report_path = output_dir / report_name
+        if status not in accepted_statuses or not report_path.exists():
             raise RequestError(f"capture tool exited {status} without a complete report")
         rows = (
             [json.loads(line) for line in witness.read_text().splitlines()]
             if witness.exists()
             else []
         )
+        if not rows:
+            raise RequestError("capture tool produced no host witness rows")
         disturbed = [row["run_id"] for row in rows if row.get("overlap")]
         host_lines = [
             f"- Tool: `{request.tool}` (acquisition: `{acquisition_layer(request.tool)}`)",
@@ -545,6 +685,7 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
                 "status": "invalid",
                 "terminal": True,
                 "terminal_at": time.time(),
+                "label_applied_at": candidate.label_applied_at,
             },
         )
         return False
@@ -552,6 +693,9 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
     root.mkdir(parents=True, exist_ok=True)
     state_path = root / "state.json"
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    if state and state.get("label_applied_at") != candidate.label_applied_at:
+        cleanup_request_trees(root)
+        state = {}
     attempt = int(state.get("resume_attempt") or (int(state.get("attempt", 0)) + 1))
     if state.get("terminal") or attempt > 2:
         return False
@@ -571,16 +715,31 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
                 "request_hash": request.request_hash,
                 "attempt": attempt,
                 "started_at": utc_now(),
+                "state_path": str(state_path),
+                "label_applied_at": candidate.label_applied_at,
             },
         )
     finally:
         lock.release()
-    atomic_json(state_path, {"attempt": attempt, "status": "running", "terminal": False})
+    atomic_json(
+        state_path,
+        {
+            "attempt": attempt,
+            "status": "running",
+            "terminal": False,
+            "label_applied_at": candidate.label_applied_at,
+        },
+    )
     try:
-        outcome = perform_attempt(repo, candidate, request, root, state_dir, attempt)
-        current = reread_candidate(repo, candidate, request)
+        outcome = perform_attempt(
+            repo, candidate, request, root, state_dir, attempt, active, state_path
+        )
         if outcome == "clean":
-            remove_label(repo, current)
+            try:
+                current = reread_candidate(repo, candidate, request)
+                remove_label(repo, current)
+            except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+                raise PostPending(f"capture cleanup is incomplete: {error}") from error
             cleanup_request_trees(root)
             atomic_json(
                 state_path,
@@ -589,10 +748,19 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
                     "status": "clean",
                     "terminal": True,
                     "terminal_at": time.time(),
+                    "label_applied_at": candidate.label_applied_at,
                 },
             )
         elif attempt == 1:
-            atomic_json(state_path, {"attempt": attempt, "status": "retry", "terminal": False})
+            atomic_json(
+                state_path,
+                {
+                    "attempt": attempt,
+                    "status": "retry",
+                    "terminal": False,
+                    "label_applied_at": candidate.label_applied_at,
+                },
+            )
         else:
             cleanup_request_trees(root)
             atomic_json(
@@ -602,6 +770,7 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
                     "status": "disturbed",
                     "terminal": True,
                     "terminal_at": time.time(),
+                    "label_applied_at": candidate.label_applied_at,
                 },
             )
         return True
@@ -613,6 +782,7 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
                 "resume_attempt": attempt,
                 "status": "post-pending",
                 "terminal": False,
+                "label_applied_at": candidate.label_applied_at,
             },
         )
         return True
@@ -632,6 +802,7 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
                 "status": "failed",
                 "terminal": True,
                 "terminal_at": time.time(),
+                "label_applied_at": candidate.label_applied_at,
             },
         )
         cleanup_request_trees(root)
@@ -704,6 +875,10 @@ def main(argv: list[str]) -> int:
     if args.once:
         tick(args)
         return 0
+    signal.signal(signal.SIGTERM, handle_termination)
+    signal.signal(signal.SIGINT, handle_termination)
+    state_dir = Path(os.environ.get("FLEET_STATE_DIR", Path.home() / ".fleet" / "state"))
+    (state_dir / "perf-capture-idle-since").unlink(missing_ok=True)
     alert = Path(
         os.environ.get("FLEET_ALERTS_DIR", Path.home() / ".fleet" / "alerts")
     ) / "perf-capture-error"

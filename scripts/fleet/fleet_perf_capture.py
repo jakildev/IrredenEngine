@@ -252,28 +252,58 @@ def fetch_reachable_commit(
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> str:
     trusted_ref = trusted_ref or validate_ref_selector(item_kind, item_number, checkout.ref)
-    result = run(
-        ["git", "-C", str(repository), "fetch", "--quiet", "origin", trusted_ref],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    del result
-    tip = run(
-        ["git", "-C", str(repository), "rev-parse", "FETCH_HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    ancestor = run(
-        ["git", "-C", str(repository), "merge-base", "--is-ancestor", checkout.commit, tip],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if ancestor.returncode != 0:
-        raise RequestError(f"{checkout.commit} is not reachable from declared ref {checkout.ref}")
-    return tip
+    ref_key = hashlib.sha256(
+        f"{item_kind}:{item_number}:{checkout.name}:{trusted_ref}".encode()
+    ).hexdigest()[:16]
+    private_ref = f"refs/fleet/perf-capture/{os.getpid()}/{ref_key}"
+    try:
+        run(
+            [
+                "git",
+                "-C",
+                str(repository),
+                "fetch",
+                "--quiet",
+                "origin",
+                f"+{trusted_ref}:{private_ref}",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        tip = run(
+            ["git", "-C", str(repository), "rev-parse", private_ref],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        ancestor = run(
+            ["git", "-C", str(repository), "merge-base", "--is-ancestor", checkout.commit, tip],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if ancestor.returncode != 0:
+            raise RequestError(
+                f"{checkout.commit} is not reachable from declared ref {checkout.ref}"
+            )
+        return tip
+    finally:
+        run(
+            ["git", "-C", str(repository), "update-ref", "-d", private_ref],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+
+def tool_result_contract(
+    request: CaptureRequest, argv: Sequence[str]
+) -> tuple[str, frozenset[int]]:
+    spec = TOOL_REGISTRY[request.tool]
+    if request.tool == "scripts/perf/collider_controls.py" and "--rule4-master-build-dir" in argv:
+        return "rule4.md", frozenset({0, 2})
+    return spec.report_name, frozenset({0})
 
 
 def substitute_args(request: CaptureRequest, roots: dict[str, dict[str, Path]]) -> list[str]:

@@ -172,6 +172,9 @@ sub="${1:-}"; num="${2:-}"
 replan=""
 [[ "${4:-}" == "--replan" ]] && replan=1
 key="$repo:$num"
+if [[ -n "${STUB_CAPTURE_ON_CLAIM:-}" && "$sub" != *-release && "$sub" != release ]]; then
+    printf '{"pid":%s}\n' "$$" > "$FLEET_STATE_DIR/perf-capture-active.json"
+fi
 case "$sub" in
     *-release|release) exit 0 ;;
     reservation-role)
@@ -1214,5 +1217,28 @@ assert_contains "$out" "target=task:engine:5858] runtime=claude" \
 rm -f "$FLEET_STATE_DIR/usage/github-user-core.json" \
     "$FLEET_STATE_DIR/usage/github-user-graphql.json"
 unset FLEET_RUNTIMES
+
+echo "T40: capture admission preserves the trigger and releases a raced pre-claim"
+write_slice worker '{"tasks_open":[{"issue":"#920","model":"opus","effort":null,"owner":"free","blocked":false,"repo":"engine"}],"feedback_prs":[],"needs_plan":[]}'
+rm -f "$FLEET_STATE_DIR/perf-capture-active.json"
+: > "$FLEET_CLAIM_LOG"; : > "$SEND_LOG"; : > "$FLEET_STATE_DIR/triggers/worker"
+out=$(STUB_CAPTURE_ON_CLAIM=1 tick worker 1)
+assert_contains "$(cat "$FLEET_CLAIM_LOG")" "claim 920 pool-1" \
+    "the forced interleaving lets assignment win before capture publication"
+assert_contains "$(cat "$FLEET_CLAIM_LOG")" "release 920" \
+    "the capture recheck releases the assignment it cannot launch"
+[[ ! -s "$SEND_LOG" && -f "$FLEET_STATE_DIR/triggers/worker" ]] \
+    && ok "capture winner sends no model and keeps the trigger" \
+    || bad "capture winner consumed the trigger or launched a model"
+rm -f "$FLEET_STATE_DIR/perf-capture-active.json"
+
+echo "T40b: a published capture gate prevents assignment"
+: > "$FLEET_CLAIM_LOG"; : > "$SEND_LOG"; : > "$FLEET_STATE_DIR/triggers/worker"
+printf '{"pid":%s}\n' "$$" > "$FLEET_STATE_DIR/perf-capture-active.json"
+out=$(tick worker 1)
+[[ ! -s "$FLEET_CLAIM_LOG" && ! -s "$SEND_LOG" && -f "$FLEET_STATE_DIR/triggers/worker" ]] \
+    && ok "capture gate blocks before claim and preserves the edge" \
+    || bad "published capture gate claimed, launched, or consumed the edge"
+rm -f "$FLEET_STATE_DIR/perf-capture-active.json"
 
 summarize "fleet-dispatcher class-dispatch tests"

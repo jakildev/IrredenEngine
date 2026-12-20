@@ -3974,6 +3974,19 @@ count_panes_reserved_for_other_roles() {
     printf '%s\n' "$reserved"
 }
 
+release_unlaunched_assignment() {
+    local target_arg="$1" pane_basename="$2" reason="$3"
+    if [[ -n "$USAGE_RETEST_RECORD" ]]; then
+        usage_retest_rollback "$USAGE_RETEST_RECORD" "$USAGE_RETEST_STARTED" \
+            "$USAGE_RETEST_TOKEN" || true
+    fi
+    if [[ -n "$ASSIGN_PINNED" ]]; then
+        abandon_release "$target_arg" "$pane_basename" "$reason"
+    elif [[ -n "$target_arg" ]]; then
+        fleet_release_assignment "$target_arg" "$pane_basename"
+    fi
+}
+
 dispatch_role() {
     local role="$1"
     local trigger_file="$TRIGGERS_DIR/$role"
@@ -4350,6 +4363,11 @@ dispatch_role() {
             gap_blocked=1
             break
         fi
+        if [[ -f "$PERF_CAPTURE_ACTIVE" ]]; then
+            ASSIGN_BLOCK_REASON="performance-capture-active"
+            assign_budget_hit=1
+            break
+        fi
         # Assignment before launch: a live dispatch of a target-bound role
         # carries exactly one pre-claimed item. Attempted here — after every
         # skip/stagger gate above — so a claim is never taken for a pane that
@@ -4523,6 +4541,8 @@ dispatch_role() {
         if ! fleet_pid_lock_acquire "$DISPATCH_ADMISSION_LOCK" "$$"; then
             ASSIGN_BLOCK_REASON="capture-admission-lock-held"
             assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "capture admission lock held before launch"
             break
         fi
         local admission_token
@@ -4531,6 +4551,8 @@ dispatch_role() {
             fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK" "$admission_token" || true
             ASSIGN_BLOCK_REASON="performance-capture-active"
             assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "performance capture won admission before launch"
             break
         fi
         write_dispatch_record "$role" "$pane_id" "$(dispatch_class_key "$role")" "$target_arg" \
@@ -4540,24 +4562,15 @@ dispatch_role() {
             rm -f "$(dispatch_record "$pane_id")"
             ASSIGN_BLOCK_REASON="capture-admission-release-failed"
             assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "capture admission lock release failed before launch"
             break
         }
         if ! dispatch_send_keys -t "$pane_id" C-u "$cmd" C-m; then
             log "send-keys timeout/failed for $role -> $pane_id; trying next idle pane"
             rm -f "$(dispatch_record "$pane_id")"
-            if [[ -n "$USAGE_RETEST_RECORD" ]]; then
-                usage_retest_rollback "$USAGE_RETEST_RECORD" "$USAGE_RETEST_STARTED" \
-                    "$USAGE_RETEST_TOKEN" || true
-            fi
-            # Error-path release: the launch failed AFTER a successful
-            # pre-claim. Release under the same basename (any other name
-            # would no-op) and let the next pane re-attempt the claim. A
-            # pinned target also loses the session it was held for.
-            if [[ -n "$ASSIGN_PINNED" ]]; then
-                abandon_release "$target_arg" "$pane_basename" "pinned resume failed to launch"
-            elif [[ -n "$target_arg" ]]; then
-                fleet_release_assignment "$target_arg" "$pane_basename"
-            fi
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "pinned resume failed to launch"
             continue
         fi
         LAST_DISPATCH_EPOCH=$now_epoch
