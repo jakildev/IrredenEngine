@@ -595,8 +595,8 @@ REPORT=$(python3 "$COMPARE" compare --kind "$KIND" \
     --new-output "$WORK/new.out" --new-roots "$WORK/new.roots" --new-tally "$T,$F,$S" \
     | tr -d '\r') || {
     echo "fleet-positive-control: the failing cases of the two runs cannot be matched by name." >&2
-    echo "  Treat this as a setup failure, not a result, and make the suite green on the" >&2
-    echo "  working tree first." >&2
+    echo "  Treat this as a setup failure, not a result: each failure has to belong to a" >&2
+    echo "  named case, and the suite should be green on the working tree first." >&2
     exit 2
 }
 read -r ONLY BOTH UNRUN TREE_UNRUN SKIPPED PASSED <<< "$REPORT"

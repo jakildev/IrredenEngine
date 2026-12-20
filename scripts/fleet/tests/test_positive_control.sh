@@ -765,6 +765,128 @@ assert_eq "$RC" "2" "a class fixture that raises on the working tree is a setup 
 assert_contains "$OUT" "did not run on the working tree: 2" "... for each case behind it"
 assert_absent "$OUT" "For the PR body" "... with no line to paste"
 
+# mixed_suite <name> — classes from stdin beside one case only the fix makes
+# pass and one that always passes.
+mixed_suite() {
+    {
+        cat <<'FIXTURE'
+import unittest
+from pathlib import Path
+
+FIXED = (Path(__file__).parent.parent / "fleet-zz-tmp-fixed").is_file()
+
+
+class Control(unittest.TestCase):
+    def test_fixed(self):
+        self.assertTrue(FIXED)
+
+    def test_passes(self):
+        pass
+
+
+class TwoCases(unittest.TestCase):
+    def test_one(self):
+        pass
+
+    def test_two(self):
+        pass
+
+
+FIXTURE
+        cat
+        printf '\n\nunittest.main()\n'
+    } | new_suite "$1"
+}
+
+SETUP_MIXED=$(mixed_suite test_zz_setup_mixed.py <<'FIXTURE'
+class NeedsTheFix(TwoCases):
+    @classmethod
+    def setUpClass(cls):
+        if not FIXED:
+            raise RuntimeError("nothing to load")
+FIXTURE
+)
+control "$SETUP_MIXED" HEAD
+assert_eq "$RC" "0" "a setUpClass that raises at the ref does not void a failure beside it"
+assert_contains "$OUT" "Ran 4 tests" "unittest leaves the cases behind it out of the ref's total"
+assert_contains "$OUT" "(1 + 0 + 2 + 0 + 3 = 6, the full suite.)" "the kinds add up to the working tree's total"
+
+TEARDOWN_MIXED=$(mixed_suite test_zz_teardown_mixed.py <<'FIXTURE'
+class NeedsTheFix(TwoCases):
+    @classmethod
+    def tearDownClass(cls):
+        if not FIXED:
+            raise RuntimeError("nothing to unload")
+FIXTURE
+)
+control "$TEARDOWN_MIXED" HEAD
+assert_eq "$RC" "0" "a tearDownClass that raises at the ref does not void a failure beside it"
+assert_contains "$OUT" "(1 + 0 + 0 + 0 + 5 = 6, the full suite.)" "the cases before it ran, so none is added"
+
+TEARDOWN_ALONE=$(new_suite test_zz_teardown_alone.py <<'FIXTURE'
+import unittest
+from pathlib import Path
+
+FIXED = (Path(__file__).parent.parent / "fleet-zz-tmp-fixed").is_file()
+
+
+class Control(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        if not FIXED:
+            raise RuntimeError("nothing to unload")
+
+    def test_passes(self):
+        pass
+
+
+unittest.main()
+FIXTURE
+)
+control "$TEARDOWN_ALONE" HEAD
+assert_eq "$RC" "2" "a teardown that raises with no failing case is a setup failure"
+assert_contains "$OUT" "the teardown of __main__.Control raised only at the ref" "... that names the class"
+assert_absent "$OUT" "VACUOUS" "... and is not called vacuous"
+
+SETUP_BOTH=$(mixed_suite test_zz_setup_both.py <<'FIXTURE'
+class BrokenEverywhere(TwoCases):
+    @classmethod
+    def setUpClass(cls):
+        raise RuntimeError("nothing to load")
+FIXTURE
+)
+control "$SETUP_BOTH" HEAD
+assert_eq "$RC" "0" "a setUpClass that raises on both trees takes nothing off the ref-only count"
+assert_contains "$OUT" "did not run on the working tree: 0" "... since the ref did not run its cases either"
+assert_contains "$OUT" "(1 + 0 + 1 + 0 + 3 = 5, the full suite.)" "... and it is one case that could not run"
+
+# The totals agree here, so only the names show which cases the tree never ran.
+SETUP_SWAP=$(mixed_suite test_zz_setup_swap.py <<'FIXTURE'
+class NeedsTheFix(TwoCases):
+    @classmethod
+    def setUpClass(cls):
+        if not FIXED:
+            raise RuntimeError("nothing to load")
+
+
+class BreaksWithTheFix(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if FIXED:
+            raise RuntimeError("nothing to load")
+
+    def test_one(self):
+        self.fail("at the ref")
+
+    def test_two(self):
+        self.fail("at the ref")
+FIXTURE
+)
+control "$SETUP_SWAP" HEAD
+assert_eq "$RC" "0" "two classes hidden on opposite trees leave the real failure counted"
+assert_contains "$OUT" "MEANINGFUL: 1 of 8 cases fail only at HEAD" "... and not the failures the tree never ran"
+assert_contains "$OUT" "(1 + 0 + 4 + 0 + 3 = 8, the full suite.)" "... with both hidden pairs in the arithmetic"
+
 NEWTALLY_SUITE=$(new_suite test_zz_newtally.sh <<FIXTURE
 $FIXTURE_HEAD
 if [[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]]; then echo "stopping early"; exit 3; fi

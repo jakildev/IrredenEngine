@@ -75,6 +75,8 @@ A run whose total falls short of the other's is missing cases. When it is the
 working tree, some of the ref's failures may be cases it never ran (a suite's
 `setup || bad "fixture"` reports only on failure), so each one comes off the
 first count; when none is left, the control is a setup failure.
+Equal totals do not prove the same cases ran: unittest leaves the tests behind
+a setup fixture that raised out of its total, so those are also found by name.
 `--minimal` is the one mode that can leave a file off the stage, so a failing
 ref run whose output names a path the ref has and the stage lacks is refused
 there rather than scored.
